@@ -100,7 +100,7 @@ PY
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
 grep -q "environment: 'jsdom'" "$pkg/vitest.config.ts" && grep -q "setupFiles" "$pkg/vitest.config.ts" && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
-for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts; do
+for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts; do
   [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
 done
 
@@ -225,7 +225,7 @@ for l in (m.group(1).splitlines() if m else []):
 say(len(block) >= 8 and all(root_cat.get(n) == v for n, v in block), "README's catalog block (%d lines) equals the lines of monorepo-root's pnpm-workspace.yaml for the same names" % len(block))
 for name, ver in block:
     say(ver in text and name.split("/")[-1] in text, "README states %s %s" % (name, ver))
-for phrase in ("layout and overflow", "real focus ring", "`:focus-visible` heuristics", "pointer versus keyboard modality", "no React Server Components", "PEER dependencies", "`0` with any unit", "visually-hidden idiom", "Adding a component", "What is tested here, and what is not", "aria-busy", "aria-disabled", "When the contract has no token for what you need", "import { userEvent } from '@testing-library/user-event';"):
+for phrase in ("layout and overflow", "real focus ring", "`:focus-visible` heuristics", "pointer versus keyboard modality", "no React Server Components", "PEER dependencies", "`0` with any unit", "visually-hidden idiom", "Adding a component", "What is tested here, and what is not", "aria-busy", "aria-disabled", "When the contract has no token for what you need", "A structural keyword the table lacks", "A breakpoint: component CSS has none", "There is NO exception", "SVG_GEOMETRY_PROPS", "COLOUR_PROPS", "declareCallbacks", "Owned attributes are found, not declared", "A private variable is not a hiding place", "import { userEvent } from '@testing-library/user-event';"):
     say(phrase in text, "README says: " + phrase)
 labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
 say(len(labels) == 5, "README labels 5 blocks for the walk-through (4 files and the index line), each with its step")
@@ -435,6 +435,82 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rules: a named colour becomes a keyword" test/css.ts "$G" "no CSS named colour" "  'transparent', 'currentcolor', 'none', 'auto', 'normal'," "  'transparent', 'currentcolor', 'none', 'auto', 'normal', 'lightgray',"
     mutate "rules: z-index joins the unitless table" test/css.ts "$G" "unitless numbers allowed" "export const UNITLESS_OK: ReadonlySet<string> = new Set(['flex', " "export const UNITLESS_OK: ReadonlySet<string> = new Set(['z-index', 'flex', "
     mutate "rules: a var() fallback is no longer read" test/css.ts "$G" "raw-value #|unknown-token" "if (after?.kind === 'punct' && after.text === ',') {" "if (after?.kind === 'punct' && after.text === ',' && false) {"
+    # ---- the second review: the handler walk, found-not-declared owned attributes, callbacks, colour properties, SVG, private variables
+    RR=test/support/rendered.ts; RT=test/roles.ts; CSS=test/css.ts; RL=test/rules.ts
+    mutate "rendered: React's props key is no longer found (the handler walk would go quiet)" $RR "$R" "React keeps its props and fiber keys" "const PROPS_PREFIX = '__reactProps\$';" "const PROPS_PREFIX = '__reactPropz\$';"
+    mutate "rendered: the handler walk skips portals (reads the first container only)" $RR "$R" "bad: a dialog scrim in a portal" "const all = [...doc.body.querySelectorAll('*')];" "const all = [...(doc.body.firstElementChild?.querySelectorAll('*') ?? [])];"
+    mutate "rendered: an element inside a label is exempt from the handler walk" $RR "$R" "bad: a clear icon inside a label|bad: a handler on a label itself" "    if (isInteractiveElement(el)) continue;" "    if (isInteractiveElement(el) || el.closest('label') !== null) continue;"
+    mutate "rendered: key handlers are no longer handlers" $RT "$R" "bad: a key-only handler on a focusable div" "'onKeyDown', 'onKeyUp', 'onKeyPress'," "'onKeyUp', 'onKeyPress',"
+    mutate "rendered: a widget role needs no tabindex" $RR "$R" "bad: a role=button div with no tabindex" "role !== null && INTERACTIVE_ROLES.includes(role) && el.hasAttribute('tabindex') &&" "role !== null && INTERACTIVE_ROLES.includes(role) &&"
+    mutate "rendered: the owned-attribute loop is dropped (nothing is re-rendered with the opposite)" $RR "$R" "owned attributes: a component that lets" "  for (const p of plans) {" "  for (const p of plans.slice(0, 0)) {"
+    mutate "rendered: a callback in the rows file has no spy in any row" test/rows/Button.rows.tsx "$R" "lists the callbacks it passes a spy for" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown']" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown', 'onFocus']"
+    mutate "rules: any role makes a component interactive again" $RL "$G" "only a widget role is interactive" "return v === undefined || v.kind !== 'str' || INTERACTIVE_ROLES.includes(v.raw);" "return true;"
+    mutate "rules: a stroke-* property is a colour property again (prefix match)" $CSS "$G" "raw-value #" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop);" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop) || prop.startsWith('stroke');"
+    mutate "rules: SVG geometry joins nothing (stroke-width: 2 is a raw number)" $CSS "$G" "raw-number #" "(UNITLESS_OK.has(prop) || SVG_GEOMETRY_PROPS.has(prop))" "UNITLESS_OK.has(prop)"
+    mutate "rules: rect() is accepted on every property" $CSS "$G" "raw-value #" "name === 'rect' && prop === 'clip'" "name === 'rect'"
+    mutate "rules: display and overlay leave the transition grammar" $CSS "$G" "raw-value #" "'filter', 'display', 'overlay']);" "'filter']);"
+    mutate "rules: a private variable is checked against no property that reads it" $RL "$G" "raw-number #" "    for (const p of uses.get(d.prop) ?? []) {
+      if (p.startsWith('--_')) continue;" "    for (const p of [] as string[]) {
+      if (p.startsWith('--_')) continue;"
+    mutate "rules: the 1px exemption reaches into calc()" $CSS "$G" "raw-length #" " && t.unit === 'px' && top?.math !== true)" " && t.unit === 'px')"
+    mutate "rules: an expression in a paint attribute is not read (fill={RED})" $RL "$G" "raw-value #" "const literals = literalBranches(t.slice(k + 2, end));" "const literals = literalBranches(t.slice(k + 2, end)) ?? [];"
+    mutate "css-contract: a transparent outline colour is not a removal" $CSS "$CC" "bad #" "  if (d.prop === 'outline-color') return v === 'transparent';" "  if (d.prop === 'outline-color') return false;"
+    # ---- README: "a structural keyword the table lacks", performed on a scratch copy of the stylesheet and of KEYWORDS
+    keyword_walk() {
+      local css="$pk/$BC" kw="$pk/$CSS" m mrc
+      control_ok "$G" || { fail "keyword walk: control (unmutated) is not green"; return; }
+      cp "$css" "$tmp/k.css.bak"; cp "$kw" "$tmp/k.kw.bak"
+      patch "$css" "  cursor: not-allowed;" "  cursor: not-allowed;
+  display: wibble-flow;"
+      m="$(pm vitest run "$G")"; mrc=$?
+      verdict "keyword walk: a made-up structural keyword in a stylesheet is a finding" "$mrc" "$m" "no stylesheet has a finding"
+      patch "$kw" "  'transparent', 'currentcolor', 'none', 'auto', 'normal'," "  'transparent', 'currentcolor', 'none', 'auto', 'normal', 'wibble-flow',"
+      m="$(pm vitest run "$G")"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "keyword walk: with the KEYWORDS entry added in the same change the stylesheet is green" || fail "keyword walk: the entry did not make it green" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 200)"
+      cp "$tmp/k.css.bak" "$css"; cp "$tmp/k.kw.bak" "$kw"
+      patch "$kw" "  'transparent', 'currentcolor', 'none', 'auto', 'normal'," "  'transparent', 'currentcolor', 'none', 'auto', 'normal', 'red',"
+      m="$(pm vitest run "$G")"; mrc=$?
+      cp "$tmp/k.css.bak" "$css"; cp "$tmp/k.kw.bak" "$kw"
+      verdict "keyword walk: a colour name added to KEYWORDS" "$mrc" "$m" "no CSS named colour"
+    }
+    keyword_walk
+    # ---- README: "add the token first" with a new controlHeight step, performed on the scratch workspace (tokens, theme, ui)
+    token_example() {
+      local tk="$ws/packages/tokens" th="$ws/packages/theme" probe="$pk/src/components/Button/Probe.css" m mrc
+      local dim="$tk/src/json/dimensions.json" snap="$tk/test/__snapshots__/tokens.css" con="$th/src/contract.ts"
+      pt() { (cd "$1" && shift && timeout 90 pnpm exec "$@" 2>&1); }
+      control_ok "$G" || { fail "token example: control (unmutated ui) is not green"; return; }
+      pt "$th" vitest run >/dev/null || { fail "token example: control (theme tests) is not green"; return; }
+      pt "$tk" vitest run >/dev/null || { fail "token example: control (tokens tests) is not green"; return; }
+      cp "$dim" "$tmp/t.dim.bak"; cp "$snap" "$tmp/t.snap.bak"; cp "$con" "$tmp/t.con.bak"
+      printf '.ds-probe {\n  block-size: var(--ds-control-height-2xl);\n}\n' > "$probe"
+      m="$(pm vitest run "$G")"; mrc=$?
+      verdict "token example: var(--ds-control-height-2xl) before the contract has it (unknown-token)" "$mrc" "$m" "no stylesheet has a finding"
+      patch "$con" "    xl: null,
+  },
+  zIndex" "    xl: null,
+    '2xl': null,
+  },
+  zIndex" || fail "token example: the contract patch did not apply"
+      m="$(pt "$th" vitest run)"; mrc=$?
+      if [[ $mrc -ne 0 ]] && grep -q "missing contract keys: controlHeight.2xl" <<<"$m"; then pass "token example: the contract edited alone is RED in the theme tests (control GREEN)"; nred=$((nred + 1)); else fail "token example: the contract edit alone was not RED in the theme tests" "$(head -c 200 <<<"$m")"; fi
+      patch "$dim" "    \"xl\": { \"\$value\": \"3.5rem\" }
+  }," "    \"xl\": { \"\$value\": \"3.5rem\" },
+    \"2xl\": { \"\$value\": \"4rem\" }
+  }," || fail "token example: the tokens patch did not apply"
+      m="$(pt "$tk" vitest run)"; mrc=$?
+      [[ $mrc -ne 0 ]] && pass "token example: a token change leaves the tokens snapshot RED until it is regenerated (step 2)" || fail "token example: the tokens snapshot stayed green after a token was added"
+      pt "$tk" vitest run -u >/dev/null
+      m="$(pt "$th" vitest run)"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "token example: tokens + snapshot + contract: the theme tests are green" || fail "token example: the theme tests are not green after the three steps" "$(grep -E 'FAIL|Error' <<<"$m" | head -n 2 | head -c 200)"
+      m="$(pt "$tk" vitest run)"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "token example: the regenerated tokens snapshot is green" || fail "token example: the tokens tests are not green after the snapshot was regenerated"
+      m="$(pm vitest run "$G")"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "token example: the ui guard now accepts var(--ds-control-height-2xl)" || fail "token example: the ui guard still refuses the new variable" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 200)"
+      rm -f "$probe"; cp "$tmp/t.dim.bak" "$dim"; cp "$tmp/t.snap.bak" "$snap"; cp "$tmp/t.con.bak" "$con"
+    }
+    token_example
+
     # ---- the stylesheet contract, over parsed declarations
     mutate "css-contract: an outline removed with !important and no replacement" $BC "$CC" "no focus outline is removed" "  cursor: not-allowed;" "  cursor: not-allowed;
   outline: none !important"
@@ -450,7 +526,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
   display: inline-flex;" ".ds-button__icon {
   transition-property: opacity;
   display: inline-flex;"
-    mutate "css-contract: the outline-removal detector never detects" test/css.ts "$CC" "bad #" "  return /^(?:none|0+(?:\\.0+)?[a-z%]*)(?:\\s|\$)/.test(v) || /(?:^|\\s)none(?:\\s|\$)/.test(v);" "  return false;"
+    mutate "css-contract: the outline-removal detector never detects" test/css.ts "$CC" "bad #" "  return /^(?:none|0+(?:\\.0+)?[a-z%]*)(?:\\s|\$)/.test(v) || /(?:^|\\s)(?:none|transparent)(?:\\s|\$)/.test(v);" "  return false;"
     # ---- the rendered tree, over every exported component
     mutate "rendered: {...rest} after the component's own attributes (a caller overrides aria-disabled)" $B "$R $BT" "attributes the component owns" "    <button
       {...rest}

@@ -71,6 +71,8 @@ describe('outline: any removal without a visible replacement in the same rule is
     '.a { outline-style: none; }',
     '.a { outline-width: 0; }',
     '.a { outline-width: 0px !important }',
+    '.a:focus { outline-color: transparent }',
+    '.a:focus { outline: var(--ds-border-width-medium) solid transparent; }',
     '.a:focus-visible { outline: none }',
     '.a { color: inherit; outline: none }',
     '.a:focus { outline: none; box-shadow: none; }',
@@ -83,6 +85,7 @@ describe('outline: any removal without a visible replacement in the same rule is
     '.a { outline: none; outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus); }',
     '.a { margin: 0; }',
     '.a { content: "outline: none"; }',
+    '.a:focus { outline: var(--ds-border-width-medium) solid transparent; box-shadow: 0 0 0 var(--ds-border-width-medium) var(--ds-color-border-focus); }',
   ];
   for (const [n, src] of bad.entries()) it(`bad #${n + 1}: ${src}`, () => expect(outlineFindings(src).length).toBeGreaterThan(0));
   for (const [n, src] of good.entries()) it(`good #${n + 1}: ${src}`, () => expect(outlineFindings(src)).toEqual([]));

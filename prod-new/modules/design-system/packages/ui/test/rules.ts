@@ -6,6 +6,7 @@
 // instead of silently hiding the rest of it (write `&apos;` or move the text into a string).
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { INTERACTIVE_ROLES } from './roles.ts';
 import { CSS_PROPS, keyframeNames, lineIndex, parseCss, preludeFindings, stripCss, valueFindings } from './css.ts';
 
 export interface Finding {
@@ -243,6 +244,36 @@ export function cssFindings(src: string, file: string, known: ReadonlySet<string
     if (d.prop.startsWith('--') && !d.prop.startsWith('--_')) out.push({ rule: 'unknown-token', file, line: d.line, text: `${d.prop} declared (a component-private property starts with --_)` });
     for (const f of valueFindings(d.prop, d.value, { known, keyframes })) out.push({ rule: f.rule, file, line: d.line, text: f.text });
   }
+  // A private `--_x` is not a place to hide a value: its value must obey the grammar of EVERY property where `var(--_x)` is used in
+  // this file (directly, or through another private variable), so `--_z: 9999; z-index: var(--_z)` is the raw-number it is.
+  const uses = new Map<string, Set<string>>();
+  const use = (name: string, prop: string): boolean => {
+    const set = uses.get(name) ?? new Set<string>();
+    uses.set(name, set);
+    const before = set.size;
+    set.add(prop);
+    return set.size !== before;
+  };
+  for (const d of parsed.decls) for (const m of d.value.matchAll(/var\(\s*(--_[\w-]+)/g)) use(m[1] ?? '', d.prop);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const d of parsed.decls) {
+      if (!d.prop.startsWith('--_')) continue;
+      for (const m of d.value.matchAll(/var\(\s*(--_[\w-]+)/g)) for (const p of uses.get(d.prop) ?? []) changed = (p.startsWith('--_') ? false : use(m[1] ?? '', p)) || changed;
+    }
+  }
+  const seen = new Set(out.map((f) => `${f.rule}|${f.line}|${f.text}`));
+  for (const d of parsed.decls) {
+    if (!d.prop.startsWith('--_')) continue;
+    for (const p of uses.get(d.prop) ?? []) {
+      if (p.startsWith('--_')) continue;
+      for (const f of valueFindings(p, d.value, { known, keyframes })) {
+        if (seen.has(`${f.rule}|${d.line}|${f.text}`)) continue;
+        seen.add(`${f.rule}|${d.line}|${f.text}`);
+        out.push({ rule: f.rule, file, line: d.line, text: `${f.text} (${d.prop} is used by ${p})` });
+      }
+    }
+  }
   return out;
 }
 
@@ -263,6 +294,47 @@ function attributeName(t: readonly Token[], k: number): string | null {
   if (!(before.kind === 'id' || before.kind === 'str' || before.kind === 'tpl' || before.text === '}' || before.text === '"')) return null;
   const key = name.replace(/-/g, '').toLowerCase();
   return PRESENTATIONAL.has(key) ? key : null;
+}
+
+/**
+ * The string literals an attribute expression can evaluate to, when it is made ONLY of literals in a conditional
+ * (`on ? 'red' : 'none'`; `undefined` and `null` mean "no attribute"); null for anything else (an identifier, a call, a
+ * template with a substitution): that is not checkable.
+ */
+function literalBranches(e: readonly Token[]): Token[] | null {
+  const only = e.length === 1 ? e[0] : undefined;
+  if (only !== undefined) {
+    if (only.kind === 'str' || (only.kind === 'tpl' && only.opens !== true)) return [only];
+    return only.kind === 'id' && (only.text === 'undefined' || only.text === 'null') ? [] : null;
+  }
+  let depth = 0;
+  let q = -1;
+  for (let j = 0; j < e.length && q < 0; j++) {
+    const x = e[j];
+    if (x?.kind !== 'punct') continue;
+    if (['(', '[', '{'].includes(x.text)) depth++;
+    else if ([')', ']', '}'].includes(x.text)) depth--;
+    else if (x.text === '?' && depth === 0) q = j;
+  }
+  if (q < 0) return null;
+  let c = -1;
+  let nested = 0;
+  depth = 0;
+  for (let j = q + 1; j < e.length && c < 0; j++) {
+    const x = e[j];
+    if (x?.kind !== 'punct') continue;
+    if (['(', '[', '{'].includes(x.text)) depth++;
+    else if ([')', ']', '}'].includes(x.text)) depth--;
+    else if (depth === 0 && x.text === '?') nested++;
+    else if (depth === 0 && x.text === ':') {
+      if (nested === 0) c = j;
+      else nested--;
+    }
+  }
+  if (c < 0) return null;
+  const a = literalBranches(e.slice(q + 1, c));
+  const b = literalBranches(e.slice(c + 1));
+  return a !== null && b !== null ? [...a, ...b] : null;
 }
 
 /** A colour attribute holds a token, `currentColor`, `none`, `inherit`, `transparent` or a `url(#id)` reference; nothing else. */
@@ -319,9 +391,18 @@ export function tsFindings(src: string, file: string, known: ReadonlySet<string>
     }
     if (tok.kind === 'punct' && tok.text === '=' && prev?.kind === 'id') {
       const name = attributeName(t, k - 1);
-      const value = t[next?.text === '{' ? k + 2 : k + 1];
-      if (name !== null && value !== undefined && (value.kind === 'str' || (value.kind === 'tpl' && value.opens !== true))) {
-        for (const f of presentationalFindings(name, value.raw, known)) out.push({ rule: f.rule, file, line: value.line, text: `${name}=${value.raw}: ${f.text}` });
+      if (name !== null && next?.text === '{') {
+        let depth = 0;
+        let end = k + 1;
+        for (; end < t.length; end++) {
+          if (t[end]?.text === '{' && t[end]?.kind === 'punct') depth++;
+          if (t[end]?.text === '}' && t[end]?.kind === 'punct' && --depth === 0) break;
+        }
+        const literals = literalBranches(t.slice(k + 2, end));
+        if (literals === null) add('raw-value', tok.line, `${name}={...}: not checkable (an identifier or other expression): write a string literal, or a conditional of string literals, or use a class and CSS`);
+        else for (const value of literals) for (const f of presentationalFindings(name, value.raw, known)) out.push({ rule: f.rule, file, line: value.line, text: `${name}=${value.raw}: ${f.text}` });
+      } else if (name !== null && next !== undefined && (next.kind === 'str' || (next.kind === 'tpl' && next.opens !== true))) {
+        for (const f of presentationalFindings(name, next.raw, known)) out.push({ rule: f.rule, file, line: next.line, text: `${name}=${next.raw}: ${f.text}` });
       }
     }
     if (tok.kind === 'id') {
@@ -378,7 +459,11 @@ export function isInteractive(componentSource: string): boolean {
     if (tok.kind !== 'id') return false;
     if (INTERACTIVE_PROPS.has(tok.text)) return true;
     if (INTERACTIVE_ELEMENTS.has(tok.text) && t[k - 1]?.text === '<') return true;
-    if (tok.text === 'role' && t[k + 1]?.text === '=') return true;
+    if (tok.text === 'role' && t[k + 1]?.text === '=') {
+      // a widget role (shared with the rendered-tree check) is interactive; `status`, `tooltip`, `alert` are not; role={expr} is, to be safe
+      const v = t[k + 2]?.text === '{' ? t[k + 3] : t[k + 2];
+      return v === undefined || v.kind !== 'str' || INTERACTIVE_ROLES.includes(v.raw);
+    }
     return false;
   });
 }

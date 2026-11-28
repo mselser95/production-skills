@@ -119,6 +119,32 @@ const CASES: readonly Case[] = [
   { rule: 'important', kind: 'css', bad: '.a { margin: 0 ! important }', good: '.a { margin: 0 }' },
   { rule: 'unknown-token', kind: 'css', bad: '.a { --local: var(--ds-space-inset-sm); }', good: '.a { --_local: var(--ds-space-inset-sm); }' },
   { rule: 'unknown-token', kind: 'css', bad: '.a { margin: var(--ds-space-nope); }', good: '.a { margin: var(--ds-space-inset-sm); }' },
+  // ---- properties that take a colour are a list; geometry and keywords of other properties are not colours
+  { rule: 'raw-colour', kind: 'css', bad: '.a { stroke: lightgray; }', good: '.a { stroke: currentcolor; stroke-linecap: round; stroke-linejoin: bevel; }' },
+  { rule: 'raw-colour', kind: 'css', bad: '.a { border-top-color: red; }', good: '.a { border-top-style: dashed; border-top-width: var(--ds-border-width-thin); }' },
+  { rule: 'raw-colour', kind: 'css', bad: '.a { column-rule-color: red; }', good: '.a { column-rule-style: dotted; }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { stroke-linecap: fancy; }', good: '.a { stroke-linecap: round; fill-rule: evenodd; }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { outline-style: wibble; }', good: '.a { outline-style: dashed; }' },
+  // ---- SVG geometry: unitless numbers; a length is a token or nothing
+  { rule: 'raw-length', kind: 'css', bad: '.a { stroke-width: 2px; }', good: '.a { stroke-width: 2; stroke-dasharray: 25 100; stroke-dashoffset: 12.5; stroke-miterlimit: 4; stroke-width: var(--ds-border-width-medium); }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { stroke-linecap: 2; }', good: '.a { stroke-opacity: 0.5; stroke-width: 2; stroke-dasharray: 25 100; stroke-dashoffset: 12.5; stroke-miterlimit: 4; }' },
+  // ---- clip: rect() only on clip (the visually-hidden idiom); display / overlay / allow-discrete in a transition
+  { rule: 'raw-value', kind: 'css', bad: '.a { margin: rect(0 0 0 0); }', good: '.a { clip: rect(0 0 0 0); clip-path: inset(50%); }' },
+  { rule: 'raw-length', kind: 'css', bad: '.a { clip: rect(4px 0 0 0); }', good: '.a { clip: rect(0, 0, 0, 0); }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { transition: visibility2 var(--ds-motion-duration-fast); }', good: '.a { transition: opacity var(--ds-motion-duration-fast) allow-discrete, display var(--ds-motion-duration-fast) allow-discrete, overlay var(--ds-motion-duration-fast) allow-discrete; transition-property: display; }' },
+  // ---- a private variable obeys the grammar of every property that reads it (directly or through another private variable)
+  { rule: 'raw-number', kind: 'css', bad: '.a { --_z: 9999; z-index: var(--_z); }', good: '.a { --_z: var(--ds-z-index-raised); z-index: var(--_z); --_n: 2; flex: var(--_n); }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { --_w: 700; font-weight: var(--_w); }', good: '.a { --_w: var(--ds-font-weight-medium); font-weight: var(--_w); }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { --_a: 5; --_b: var(--_a); z-index: var(--_b); }', good: '.a { --_a: var(--ds-z-index-raised); --_b: var(--_a); z-index: var(--_b); }' },
+  { rule: 'raw-length', kind: 'css', bad: '.a { --_pad: 12px; padding: var(--_pad); }', good: '.a { --_pad: var(--ds-space-inset-sm); padding: var(--_pad); }' },
+  // ---- the 1px exemption is for the visually-hidden idiom, never a factor inside a math function
+  { rule: 'raw-length', kind: 'css', bad: '.a { width: calc(1px * 240); }', good: '.a { width: calc(var(--ds-control-height-md) * 240); inline-size: 1px; }' },
+  { rule: 'raw-length', kind: 'css', bad: '.a { width: calc(var(--_n) * 1px); }', good: '.a { width: calc(var(--ds-control-height-md) * 2); }' },
+  // ---- a presentation attribute is a string literal, or a conditional of string literals; anything else cannot be checked
+  { rule: 'raw-colour', kind: 'ts', bad: "const a = <path fill={on ? 'red' : 'none'} />;", good: "const a = <path fill={on ? 'currentColor' : 'none'} stroke={on ? (hot ? 'none' : undefined) : 'currentColor'} />;" },
+  { rule: 'raw-value', kind: 'ts', bad: 'const a = <path fill={RED} />;', good: 'const a = <path fill="currentColor" />;' },
+  { rule: 'raw-value', kind: 'ts', bad: "const a = <path stroke={on ? RED : 'none'} />;", good: "const a = <path stroke={on ? 'none' : 'currentColor'} />;" },
+  { rule: 'raw-value', kind: 'ts', bad: 'const a = <path fill={getFill()} />;', good: "const a = <path fill={'none'} />;" },
   { rule: 'dangerous-html', kind: 'ts', bad: 'const x = <p dangerouslySetInnerHTML={{ __html: y }} />;', good: '// dangerouslySetInnerHTML is refused\nconst x = <p>{y}</p>;' },
   { rule: 'dangerous-html', kind: 'ts', bad: 'el.innerHTML = y;', good: 'el.textContent = y;' },
   { rule: 'module-scope-global', kind: 'ts', bad: 'const w = window.innerWidth;', good: 'export function f() { return window.innerWidth; }\nconst g = () => document.title;\nexport const ok = typeof window === "undefined";' },
@@ -198,6 +224,14 @@ describe('the value grammar is an allow-list', () => {
     for (const v of ['calc(var(--ds-space-inset-sm) + 4px)', 'clamp(1rem, 5vw, 2rem)', 'attr(data-w)', 'url(x)', 'rgb(0 0 0)', 'var(--ds-space-inset-sm, 0)']) expect(valueFindings('width', v, { known: KNOWN }).length, v).toBeGreaterThan(0);
   });
 
+  it('the idioms the README allows by name are clean together (a spinner, a visually hidden label, a discrete transition)', () => {
+    const sheet = '.a { stroke: currentcolor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 25 100; stroke-dashoffset: 0; fill: none; }'
+      + ' .b { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }'
+      + ' .c { transition: opacity var(--ds-motion-duration-fast) var(--ds-motion-easing-standard), display var(--ds-motion-duration-fast) allow-discrete; }'
+      + ' @media (prefers-reduced-motion: reduce) { .c { transition: none; } }';
+    expect(cssFindings(sheet, 'x.css', KNOWN)).toEqual([]);
+  });
+
   it('a declaration without a trailing semicolon, and one after a nested block, are read', () => {
     expect(css('.a { color: red }')).toEqual(['raw-colour']);
     expect(css('@media (prefers-reduced-motion: reduce) { .a { margin: 4px } .b { color: red } }')).toEqual(['raw-colour', 'raw-length']);
@@ -212,6 +246,14 @@ describe('component interactivity detection', () => {
     expect(isInteractive('export function A() { return <div onClick={f} />; }')).toBe(true);
     expect(isInteractive('export function A() { return <div role="switch" />; }')).toBe(true);
     expect(isInteractive('export function A() { return <hr className="x" />; }')).toBe(false);
+  });
+
+  it('only a widget role is interactive: a status, a tooltip or an alert is not; an expression role is, to be safe', () => {
+    expect(isInteractive('export function A() { return <span role="status">x</span>; }')).toBe(false);
+    expect(isInteractive('export function A() { return <div role="tooltip">x</div>; }')).toBe(false);
+    expect(isInteractive('export function A() { return <div role={"alert"}>x</div>; }')).toBe(false);
+    expect(isInteractive('export function A() { return <div role="button">x</div>; }')).toBe(true);
+    expect(isInteractive('export function A() { return <div role={r}>x</div>; }')).toBe(true);
   });
 
   it('indexExports lists value exports and skips type exports', () => {

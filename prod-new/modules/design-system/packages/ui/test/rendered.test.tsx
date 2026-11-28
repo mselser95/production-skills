@@ -1,18 +1,28 @@
-// provenance: candidate; ttl: 2027-06-30; subject: every exported component, rendered in each state of its rows, has no positive tabindex, no autofocus, no image without alt, no unnamed control, no handler on a non-interactive element, and keeps the attributes it owns against caller props
+// provenance: candidate; ttl: 2027-06-30; subject: every exported component, rendered in each state of its rows, has no positive tabindex, no autofocus, no image without alt, no unnamed control, no handler prop on an element outside the interactive set (read from React's props on every node under document.body), a spy for every callback it declares, and keeps the attributes it owns against caller props
 import { render } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as ui from '../src/index.ts';
-import { clickProbe, isRowModule, lockedFindings, makeSpy, renderedFindings, uncoveredComponents } from './support/rendered.ts';
-import type { Row, Spy, SpyFactory } from './support/rendered.ts';
+import { clickProbe, declareCallbacks, handlerFindings, hasReactKeys, isRowModule, makeSpy, ownedFindings, reactProps, renderedFindings, uncoveredComponents } from './support/rendered.ts';
+import type { AnyComponent, Row, RowModule, Spy, SpyFactory } from './support/rendered.ts';
 
 const rowsDir = join(dirname(fileURLToPath(import.meta.url)), 'rows');
 const rowFiles = readdirSync(rowsDir).filter((f) => f.endsWith('.rows.tsx')).sort();
 const modules: unknown[] = await Promise.all(rowFiles.map((f) => import(`./rows/${f.slice(0, -'.rows.tsx'.length)}.rows.tsx`)));
-const ROWS: Row[] = modules.flatMap((m) => (isRowModule(m) ? [...m.rows] : []));
+const ROW_MODULES: RowModule[] = modules.filter(isRowModule);
+const ROWS: Row[] = ROW_MODULES.flatMap((m) => [...m.rows]);
+
+/** The exported component a row names, as something the owned-attribute check can render again with other props. */
+function componentOf(name: string): AnyComponent {
+  const c: unknown = Reflect.get(ui, name);
+  if (typeof c !== 'function') throw new Error(`${name} is not an exported function component`);
+  return c as AnyComponent;
+}
 
 /** A spy factory that remembers every spy, for the click probe. */
 function spies(): { factory: SpyFactory; all: { name: string; spy: Spy }[] } {
@@ -33,6 +43,7 @@ async function check(make: Row['render']): Promise<string[]> {
   const user = userEvent.setup();
   const view = render(make(factory));
   const found = renderedFindings(document.body);
+  found.push(...handlerFindings(document));
   found.push(...(await clickProbe(view.container, all, user)).findings);
   return found;
 }
@@ -49,6 +60,15 @@ describe('every exported component has rows, and every row is clean when rendere
     expect(Object.keys(ui)).toContain('Button');
   });
 
+  it('every rows file lists the callbacks it passes a spy for, and a row of that file creates a spy named for each', () => {
+    expect(ROW_MODULES.length).toBe(rowFiles.length);
+    for (const [i, m] of ROW_MODULES.entries()) {
+      const names = new Set<string>();
+      for (const r of m.rows) r.render((name) => (names.add(name), makeSpy()));
+      expect(m.callbacks.filter((c) => !names.has(c)), `${rowFiles[i] ?? ''}: callbacks with no spy in any row`).toEqual([]);
+    }
+  });
+
   it('every row names a component the index exports', () => {
     expect(ROWS.filter((r) => typeof Reflect.get(ui, r.component) !== 'function').map((r) => `${r.component}: ${r.state}`)).toEqual([]);
   });
@@ -57,16 +77,26 @@ describe('every exported component has rows, and every row is clean when rendere
     it(`${row.component} (${row.state}): rendered tree has no a11y mistake and no handler on a non-interactive element`, async () => {
       expect(await check(row.render)).toEqual([]);
     });
-    if (row.locked !== undefined) {
-      const locked = row.locked;
-      it(`${row.component} (${row.state}): the attributes the component owns win over caller props`, () => {
-        const { factory } = spies();
-        const view = render(locked.opposed(factory));
-        expect(lockedFindings(view.container, locked)).toEqual([]);
-      });
-    }
+    it(`${row.component} (${row.state}): the attributes the component owns win over caller props`, () => {
+      const { factory } = spies();
+      expect(ownedFindings(row.render(factory), componentOf(row.component), row.overridable)).toEqual([]);
+    });
   }
 });
+
+/** Silent for a click probe that only watches the spies a row passes in: the handlers are read from React's props instead. */
+function Toggle() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <div onClick={() => setOpen(!open)}>Details</div>
+      {open ? <p>More</p> : null}
+    </div>
+  );
+}
+function Scrim({ onClose }: { onClose: () => void }) {
+  return createPortal(<div className="scrim" onClick={onClose} />, document.body);
+}
 
 describe('the rendered checks bite: a bad example is a finding, a good one is not', () => {
   const bad: readonly (readonly [string, (spy: SpyFactory) => ReturnType<Row['render']>, RegExp])[] = [
@@ -81,6 +111,14 @@ describe('the rendered checks bite: a bad example is a finding, a good one is no
     ['a button with no name', () => <button type="button" />, /button <button> has no accessible name/],
     ['a button named only by a hidden icon', () => <button type="button"><span aria-hidden="true">x</span></button>, /no accessible name/],
     ['a role=button div with no name', () => <div role="button" tabIndex={0} />, /no accessible name/],
+    ['an internal-state toggle on a div (no spy involved)', () => <Toggle />, /onClick on <div>/],
+    ['a dialog scrim in a portal on document.body', (spy) => <Scrim onClose={spy('onClose')} />, /onClick on <div class="scrim">/],
+    ['a clear icon inside a label', (spy) => <label>Email<input /><span onClick={spy('onClick')}>x</span></label>, /onClick on <span>/],
+    ['a handler on a label itself', (spy) => <label onClick={spy('onClick')}>Email<input /></label>, /onClick on <label>/],
+    ['a role=button div with no tabindex', () => <div role="button">Go</div>, /role="button" on <div> has no tabindex/],
+    ['a key-only handler on a focusable div with no role', (spy) => <div tabIndex={0} onKeyDown={spy('onKeyDown')}>Go</div>, /onKeyDown on <div>/],
+    ['a touch handler on a span', (spy) => <span onTouchStart={spy('onTouchStart')}>x</span>, /onTouchStart on <span>/],
+    ['an anchor with no href and a handler', (spy) => <a onClick={spy('onClick')}>Go</a>, /onClick on <a>/],
     ['an input with no label', () => <input type="text" />, /textbox <input> has no accessible name/],
   ];
   for (const [what, make, expected] of bad) {
@@ -98,6 +136,10 @@ describe('the rendered checks bite: a bad example is a finding, a good one is no
     ['tabindex 0 and -1', () => <div><button type="button" tabIndex={-1}>A</button><div tabIndex={0}>B</div></div>],
     ['a hidden icon next to text', () => <button type="button"><span aria-hidden="true">x</span>Save</button>],
     ['a labelled input', () => <input aria-label="Name" />],
+    ['status and tooltip elements with no handler', () => <div><span role="status">Loading</span><div role="tooltip">Hint</div></div>],
+    ['a native button, link and input with every kind of handler', (spy) => <div><button type="button" onKeyDown={spy('onKeyDown')} onMouseUp={spy('onMouseUp')} onTouchEnd={spy('onTouchEnd')}>Go</button><a href="/x" onPointerUp={spy('onPointerUp')}>Link</a><input aria-label="Name" onKeyUp={spy('onKeyUp')} onKeyPress={spy('onKeyPress')} /></div>],
+    ['a clear button inside a label', (spy) => <label>Email<input /><button type="button" aria-label="Clear" onClick={spy('onClick')}>x</button></label>],
+    ['a roving tabindex on a widget role', (spy) => <div role="tab" tabIndex={-1} onKeyDown={spy('onKeyDown')}>One</div>],
   ];
   for (const [what, make] of good) {
     it(`good: ${what}`, async () => {
@@ -105,14 +147,53 @@ describe('the rendered checks bite: a bad example is a finding, a good one is no
     });
   }
 
-  it('locked attributes: a component that lets the caller override them is a finding, one that does not is not', () => {
-    const locked = { selector: 'button', attrs: { 'aria-disabled': 'true' }, opposed: () => <span /> };
-    const props: { 'aria-disabled'?: boolean } = { 'aria-disabled': false };
-    const bad = render(<button type="button" aria-disabled="true" {...props} />);
-    expect(lockedFindings(bad.container, locked).join('\n')).toMatch(/aria-disabled is "false"/);
-    bad.unmount();
-    const good = render(<button type="button" {...props} aria-disabled="true" />);
-    expect(lockedFindings(good.container, locked)).toEqual([]);
+  it('React keeps its props and fiber keys on host nodes (the handler and owned-attribute checks read them: a React release that drops them must turn this RED)', () => {
+    const fn = (): void => undefined;
+    const view = render(<button type="button" onClick={fn}>Go</button>);
+    const el = view.container.querySelector('button');
+    expect(el).not.toBeNull();
+    expect(el !== null && hasReactKeys(el)).toBe(true);
+    expect(el === null ? undefined : reactProps(el)?.['onClick']).toBe(fn);
+    // and the walk says so out loud when it can see nothing, instead of reporting a clean tree
+    const plain = document.createElement('div');
+    plain.append(document.createElement('span'));
+    view.unmount();
+    document.body.append(plain);
+    expect(handlerFindings(document).join('\n')).toMatch(/props key was not found/);
+    plain.remove();
+  });
+
+  it('owned attributes: a component that lets a caller override one is a finding, one that does not is not, an overridable one is declared', () => {
+    const Bad: AnyComponent = (props) => <button type="button" aria-disabled="true" {...props} />;
+    const Good: AnyComponent = (props) => <button {...props} type="button" aria-disabled="true" />;
+    const Stub: AnyComponent = (props) => <button {...props} type={props['type'] === 'submit' ? 'submit' : 'button'} />;
+    const row = (C: AnyComponent) => <C>Go</C>;
+    expect(ownedFindings(row(Bad), Bad).join('\n')).toMatch(/aria-disabled is "false" after a caller passed the opposite/);
+    expect(ownedFindings(row(Bad), Bad).join('\n')).toMatch(/type is "submit"/);
+    expect(ownedFindings(row(Good), Good)).toEqual([]);
+    expect(ownedFindings(row(Stub), Stub).join('\n')).toMatch(/type is "submit"/);
+    expect(ownedFindings(row(Stub), Stub, { type: 'a default' })).toEqual([]);
+    expect(ownedFindings(<div />, Good).join('\n')).toMatch(/no root element/);
+  });
+
+  it('owned attributes the caller passed are not owned: an aria-label the caller gave may be anything', () => {
+    const Pass: AnyComponent = (props) => <button type="button" {...props} />;
+    expect(ownedFindings(<Pass aria-label="Close" disabled />, Pass, { type: 'default' })).toEqual([]);
+  });
+
+  it('callbacks: a component-declared on* prop with no spy in the list does not compile, and a list entry that is not a prop does not either', () => {
+    interface Fake {
+      label: string;
+      onClear?: () => void;
+      onOpen?: () => void;
+      onClick?: () => void;
+    }
+    const complete = declareCallbacks<Fake, { label: string; onClick?: () => void }>()(['onClear', 'onOpen']);
+    expect(complete).toEqual(['onClear', 'onOpen']);
+    // @ts-expect-error onOpen is declared by Fake itself and has no spy in the list
+    declareCallbacks<Fake, { label: string; onClick?: () => void }>()(['onClear']);
+    // @ts-expect-error onNope is not a prop of Fake
+    declareCallbacks<Fake, { label: string }>()(['onNope', 'onClear', 'onOpen']);
   });
 
   it('coverage: an export with no row is reported, and a non-component export is not', () => {

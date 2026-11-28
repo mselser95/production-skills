@@ -143,6 +143,13 @@ const COLOUR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'l
 export const UNITLESS_OK: ReadonlySet<string> = new Set(['flex', 'flex-grow', 'flex-shrink', 'order', 'opacity', 'fill-opacity', 'stroke-opacity', 'animation-iteration-count', 'aspect-ratio', 'column-count', 'tab-size', 'orphans', 'widows', 'line-clamp', '-webkit-line-clamp', 'scale']);
 
 /**
+ * SVG geometry: numbers in the SVG user coordinate system, not CSS lengths. The contract has no token for them (a stroke
+ * of the same weight as a border is `var(--ds-border-width-medium)`, and that passes too), so a unitless number is allowed here and a
+ * length (`2px`) is not: use the token.
+ */
+export const SVG_GEOMETRY_PROPS: ReadonlySet<string> = new Set(['stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit']);
+
+/**
  * Where `1px` is allowed because the contract has no token for it: a size of one pixel, for the visually-hidden idiom
  * (`inline-size: 1px; block-size: 1px; margin: -1px`). A border or outline width is NOT here: use `border-width-thin`.
  */
@@ -169,6 +176,7 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   'middle', 'sub', 'super', 'text-top', 'text-bottom', 'ltr', 'rtl', 'horizontal-tb', 'vertical-rl', 'vertical-lr',
   'all', 'contain', 'cover', 'fill', 'stroke', 'scale-down', 'both', 'horizontal', 'vertical', 'block-start', 'inline-start',
   'infinite', 'alternate', 'alternate-reverse', 'forwards', 'backwards', 'running', 'paused', 'reverse', 'allow-discrete',
+  'round', 'butt', 'miter', 'bevel', 'nonzero', 'evenodd',
   'smooth', 'isolate', 'manipulation', 'pan-x', 'pan-y', 'pinch-zoom', 'collapse', 'separate', 'fixed-layout', 'decimal', 'disc', 'circle', 'square', 'inside', 'outside',
 ]);
 
@@ -184,7 +192,7 @@ export const CSS_PROPS: ReadonlySet<string> = new Set([
 ]);
 
 /** Property names a `transition` / `transition-property` may name. */
-const TRANSITION_PROPS = new Set(['all', 'opacity', 'transform', 'color', 'background', 'background-color', 'border-color', 'border', 'box-shadow', 'outline-color', 'outline-offset', 'fill', 'stroke', 'visibility', 'inline-size', 'block-size', 'width', 'height', 'translate', 'rotate', 'scale', 'filter']);
+const TRANSITION_PROPS = new Set(['all', 'opacity', 'transform', 'color', 'background', 'background-color', 'border-color', 'border', 'box-shadow', 'outline-color', 'outline-offset', 'fill', 'stroke', 'visibility', 'inline-size', 'block-size', 'width', 'height', 'translate', 'rotate', 'scale', 'filter', 'display', 'overlay']);
 
 /** Words a media query may use. A NUMBER in a query is always a finding (a breakpoint is a token or nothing). */
 const QUERY_WORDS = new Set(['and', 'or', 'not', 'only', 'all', 'screen', 'print', 'prefers-reduced-motion', 'prefers-color-scheme', 'prefers-contrast', 'prefers-reduced-transparency', 'forced-colors', 'hover', 'any-hover', 'pointer', 'any-pointer', 'orientation', 'reduce', 'no-preference', 'dark', 'light', 'more', 'less', 'custom', 'active', 'none', 'fine', 'coarse', 'landscape', 'portrait']);
@@ -196,9 +204,19 @@ const NEUTRAL_UNITS = new Set(['%', 'deg', 'grad', 'rad', 'turn', 'fr', 'x', 'dp
 
 const isZero = (n: string): boolean => /^[+-]?0*\.?0*(?:e[+-]?\d+)?$/i.test(n) && /0/.test(n);
 
-/** Properties whose value is (or contains) a colour: an unknown identifier there is reported as a raw colour. */
+/**
+ * Properties that TAKE a colour (alone or inside a shorthand): an unknown identifier there is reported as a raw colour. An explicit
+ * list, not a prefix match: `stroke-linecap: round` and `outline-style: dashed` are keywords of other properties.
+ */
+export const COLOUR_PROPS: ReadonlySet<string> = new Set([
+  'color', 'background', 'background-color', 'border', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-block', 'border-inline',
+  'border-block-start', 'border-block-end', 'border-inline-start', 'border-inline-end', 'outline', 'outline-color', 'fill', 'stroke', 'caret-color', 'accent-color',
+  'text-decoration', 'text-decoration-color', 'text-emphasis-color', 'column-rule', 'column-rule-color', 'stop-color', 'flood-color', 'lighting-color', 'box-shadow', 'text-shadow',
+  'scrollbar-color', '-webkit-text-fill-color', '-webkit-text-stroke-color', '-webkit-tap-highlight-color',
+]);
+const BORDER_COLOUR = /^border-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?-color$/;
 export function colourProp(prop: string): boolean {
-  return /(?:^|-)(?:color|background|fill|stroke|shadow|outline|caret|accent)(?:-|$)/.test(prop) || /^(?:border|border-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?|text-decoration|column-rule)$/.test(prop);
+  return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop);
 }
 
 const TOKEN = /\s+|(?<hex>#[0-9a-fA-F]+)|(?<num>[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?<unit>%|[A-Za-z]+)?|(?<ident>-{0,2}[A-Za-z_][\w-]*)(?<call>\()?|(?<str>"[^"]*"|'[^']*')|(?<punct>[(),/*+-])|(?<other>.)/gy;
@@ -267,6 +285,7 @@ export function valueFindings(prop: string, value: string, ctx: ValueContext): V
           k = skipToClose(k + 1) - 1;
         } else k += 2;
       } else if (MATH_FUNCTIONS.has(name)) frames.push({ math: true, scale: false });
+      else if (name === 'rect' && prop === 'clip') frames.push({ math: false, scale: false });
       else if (TRANSFORM_FUNCTIONS.has(name)) frames.push({ math: false, scale: name.startsWith('scale') });
       else {
         add(COLOUR_FUNCTIONS.has(name) ? 'raw-colour' : 'raw-value', `${t.text}(`);
@@ -281,12 +300,12 @@ export function valueFindings(prop: string, value: string, ctx: ValueContext): V
         const prev = tokens[k - 1];
         const next = tokens[k + 1];
         const factor = top?.math === true && ((prev?.kind === 'punct' && (prev.text === '*' || prev.text === '/')) || (next?.kind === 'punct' && next.text === '*'));
-        if (!isZero(t.text) && !factor && !(top?.scale === true) && !(UNITLESS_OK.has(prop) && !TOKEN_ONLY.has(prop)) && !(custom && frames.length === 0)) add('raw-number', text);
+        if (!isZero(t.text) && !factor && !(top?.scale === true) && !((UNITLESS_OK.has(prop) || SVG_GEOMETRY_PROPS.has(prop)) && !TOKEN_ONLY.has(prop)) && !(custom && frames.length === 0)) add('raw-number', text);
       } else if (NEUTRAL_UNITS.has(t.unit)) continue;
       else if (TIME_UNITS.has(t.unit)) {
         if (!isZero(t.text)) add('raw-duration', text);
       } else if (LENGTH_UNITS.has(t.unit)) {
-        if (!isZero(t.text) && !(HAIRLINE_PROPS.has(prop) && Math.abs(Number(t.text)) === 1 && t.unit === 'px')) add('raw-length', text);
+        if (!isZero(t.text) && !(HAIRLINE_PROPS.has(prop) && Math.abs(Number(t.text)) === 1 && t.unit === 'px' && top?.math !== true)) add('raw-length', text);
       } else add('raw-value', text);
     } else if (t.kind === 'ident') {
       const lower = t.text.toLowerCase();
@@ -335,12 +354,13 @@ export function keyframeNames(p: Parsed): Set<string> {
 }
 
 // ---- stylesheet contract (outline, motion): findings as plain strings, `<line> <what>`
-const OUTLINE_PROPS = new Set(['outline', 'outline-style', 'outline-width']);
+const OUTLINE_PROPS = new Set(['outline', 'outline-style', 'outline-width', 'outline-color']);
 const removesOutline = (d: Decl): boolean => {
   const v = d.value.toLowerCase().trim();
   if (d.prop === 'outline-style') return v === 'none' || v === 'hidden';
   if (d.prop === 'outline-width') return /^0+(?:\.0+)?[a-z%]*$/.test(v);
-  return /^(?:none|0+(?:\.0+)?[a-z%]*)(?:\s|$)/.test(v) || /(?:^|\s)none(?:\s|$)/.test(v);
+  if (d.prop === 'outline-color') return v === 'transparent';
+  return /^(?:none|0+(?:\.0+)?[a-z%]*)(?:\s|$)/.test(v) || /(?:^|\s)(?:none|transparent)(?:\s|$)/.test(v);
 };
 const sameBlock = (a: Decl, b: Decl): boolean => a.selector === b.selector && a.atRules.join('|') === b.atRules.join('|');
 
