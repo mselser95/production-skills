@@ -1,6 +1,6 @@
 {
   "id": "design-system",
-  "requires": [],
+  "requires": ["monorepo-root"],
   "conflicts": [],
   "source": ".",
   "slots": {

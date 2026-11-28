@@ -9,11 +9,15 @@ Two framework-free TypeScript packages, assembled into a monorepo as `packages/<
 
 - Needs the `monorepo-root` module (workspace, catalog, root Makefile and CI). It does NOT need `design-system`:
   no package here depends on it, and the module assembles with the root alone.
+  The dependency is declared in `module.json` (`requires: ["monorepo-root"]`): without the root the assembler exits 1 with
+  `module web-react requires module monorepo-root, which is not selected` and writes nothing.
 - One slot, `SCOPE` (npm scope without the leading `@`), the same slot `design-system` declares; give it once and
   it applies to both. Package names become `@<SCOPE>/format` and `@<SCOPE>/api-client`.
 - The module declares both packages as units, so the assembled `repo.yaml` lists them
   (`kind: package`, `language: ts`).
-- Its third-party dependencies (`zod`, `fast-check`) have lines in the root module's catalog.
+- `zod` and `fast-check` are the two entries this module ADDS to the root module's catalog (`@types/node`, `typescript` and
+  `vitest` were already there). An assembly WITHOUT web-react still carries those two entries, unused; neither the root
+  settings check nor the workspace's `catalogMode: strict` objects to an unused catalog entry.
 
 ## What an assembled monorepo runs for these packages
 

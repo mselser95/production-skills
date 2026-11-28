@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # monorepo-assembly-selftest.sh -- the modules assemble TOGETHER into one monorepo with the monorepo-root
-# module, with the real manifests and no corrected copies: each manifest alone, the seven-unit assembly
-# (root, design-system, go x2, rust, python, db-postgres) with its generated repo.yaml, per-unit file ownership,
+# module, with the real manifests and no corrected copies: each manifest alone, the ten-unit assembly
+# (root, design-system, web-react, go x2, rust, python, db-postgres) with its generated repo.yaml, per-unit file ownership,
 # the settings check, the unit list of check-fast, .gitignore anchoring, the db-postgres gate in the tree, the
 # catalog invariant, the GENERATED lockfile (`make lock` under two scopes, then the frozen check), single layout
 # unchanged (and "one service + database" in single layout, for go, rust and python), and one RED mutation per guarded thing, each with
 # a green control. No known gap is pinned: the design-system packages are declared units, so repo.yaml lists
-# them and the root settings check on the seven-unit tree has no finding but lockfile-missing (GREEN once a lockfile exists).
+# them and the root settings check on the ten-unit tree has no finding but lockfile-missing (GREEN once a lockfile exists).
 # Sequential, no Docker; the network is used by ONE section only (make lock needs the npm registry; that section prints a
 # SKIP, never an ok, when pnpm is absent or the registry unreachable). Needs python3 with PyYAML (PYTHON=<interpreter> to choose
 # one; first of python3, python3.14, python3.13, python3.12 that imports yaml). Final line:
@@ -43,7 +43,7 @@ expect() {
 }
 SL=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot PACKAGE=catalog --slot OWNER=demo-owner)
 SLG=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot OWNER=demo-owner) # no PACKAGE: no python module
-# The seven-service/db instance monorepo: root + design-system + web-react + go, rust, python + a SECOND instance of service-go + db-postgres.
+# The ten-unit instance monorepo: root + design-system + web-react + go, rust, python + a SECOND instance of service-go + db-postgres.
 U7=(--module monorepo-root --module design-system --module web-react --unit service-go:catalog --unit service-rust:billing
     --unit "service-python:invoices,PACKAGE=invoices" --unit service-go:catalog-worker --module db-postgres
     --slot REPO=demo-repo --slot SCOPE=demo --slot OWNER=demo-owner)
@@ -108,10 +108,19 @@ github_root_ok() {
 }
 
 # ---- each manifest is accepted by the assembler on its own (one case per module)
+# A package module REQUIRES monorepo-root (its manifest says so): "alone" for it means with the root and nothing else.
 for m in monorepo-root design-system web-react service-go service-rust service-python db-postgres; do
+  req=(); lbl="alone"
+  case "$m" in design-system | web-react) req=(--module monorepo-root --slot REPO=demo-repo); lbl="with the root and nothing else" ;; esac
   # shellcheck disable=SC2046
-  expect "manifest of $m is accepted alone (layout monorepo)" 0 "slots remaining: 0" \
-    A "$mods" --dest "$tmp/alone-$m" --layout monorepo --module "$m" $(slots_for "$m")
+  expect "manifest of $m is accepted $lbl (layout monorepo)" 0 "slots remaining: 0" \
+    A "$mods" --dest "$tmp/alone-$m" --layout monorepo --module "$m" "${req[@]}" $(slots_for "$m")
+done
+# NEGATIVE: each package module WITHOUT the root is refused by the assembler (exit 1, the requires message) and writes no tree
+for m in design-system web-react; do
+  expect "manifest of $m WITHOUT monorepo-root is refused (exit 1, requires message)" 1 "module $m requires module monorepo-root, which is not selected" \
+    A "$mods" --dest "$tmp/noroot-$m" --layout monorepo --module "$m" --slot SCOPE=demo
+  [[ ! -e "$tmp/noroot-$m" ]] && pass "$m without monorepo-root: no tree written" || fail "$m without monorepo-root: $tmp/noroot-$m exists"
 done
 
 # ---- single layout still works for each service module alone, and no file moved: in layout single root
@@ -214,12 +223,12 @@ WR="$tmp/repo-wr"
 expect "assemble monorepo-root + web-react alone (no design-system)" 0 "slots remaining: 0" \
   A "$mods" --dest "$WR" --layout monorepo --module monorepo-root --module web-react --slot REPO=demo-repo --slot SCOPE=demo
 S7="$tmp/seven"
-expect "seven-unit assembly (root, design-system, go x2 as catalog and catalog-worker, rust, python, db-postgres) exits 0" 0 "slots remaining: 0" \
+expect "ten-unit assembly (root, design-system, web-react, go x2 as catalog and catalog-worker, rust, python, db-postgres) exits 0" 0 "slots remaining: 0" \
   A "$mods" --dest "$S7" --layout monorepo "${U7[@]}"
 S6="$tmp/six"
 expect "the same without design-system exits 0" 0 "slots remaining: 0" \
   A "$mods" --dest "$S6" --layout monorepo "${U6[@]}"
-[[ -d "$S7" && -d "$S6" && -d "$DN" && -d "$WR" ]] || { echo "$ok ok, $((bad + 1)) failed (seven-unit tree missing, later cases not run)"; exit 1; }
+[[ -d "$S7" && -d "$S6" && -d "$DN" && -d "$WR" ]] || { echo "$ok ok, $((bad + 1)) failed (ten-unit tree missing, later cases not run)"; exit 1; }
 
 for t in "$D" "$G"; do
   n="${t##*/}"
@@ -233,7 +242,7 @@ for t in "$D" "$G"; do
   [[ -f "$t/services/catalog/Makefile" && ! -e "$t/services/catalog/package.json" ]] \
     && pass "$n: the service is under services/catalog" || fail "$n: service not under services/catalog"
 done
-if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$S7" "$S6" "$DN" "$WR" >/dev/null; then fail "seven/six-unit trees, no-web-react and web-react-only trees: slot placeholders or literals left"; else pass "seven/six-unit trees, no-web-react and web-react-only trees: no slot placeholder or literal left"; fi
+if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$S7" "$S6" "$DN" "$WR" >/dev/null; then fail "ten/six-unit trees, no-web-react and web-react-only trees: slot placeholders or literals left"; else pass "ten/six-unit trees, no-web-react and web-react-only trees: no slot placeholder or literal left"; fi
 "$py" - "$D" "$G" "$S7" "$WR" <<'E' && pass "one root package.json with packageManager, one pnpm-workspace.yaml, no lockfile shipped (it is generated by make lock), all at the root" || fail "root files: see above"
 import os, sys, json
 bad = []
@@ -484,6 +493,21 @@ mut_asm() {
 }
 MROOT=(--layout monorepo --module monorepo-root --slot REPO=demo-repo)
 
+# requires: the "without the root is refused" predicate (exit 1, the requires message, no tree written), on a modules dir
+noroot_refused() { # <modules-dir> <module> <dest>
+  local out rc; out="$(A "$1" --dest "$3" --layout monorepo --module "$2" --slot SCOPE=demo 2>&1)"; rc=$?
+  [[ $rc -eq 1 && ! -e "$3" ]] && grep -Fq "module $2 requires module monorepo-root, which is not selected" <<<"$out"
+}
+for m in design-system web-react; do
+  noroot_refused "$M" "$m" "$tmp/nrc-$m" && pass "control for the next mutation: $m without the root is refused on the unmutated copy" \
+    || fail "control for the requires mutation of $m" "the unmutated copy does not refuse"
+  if jedit "$M/$m/module.json" 'd["requires"]=[]'; then
+    noroot_refused "$M" "$m" "$tmp/nrm-$m" && fail "mutation: requires emptied in $m/module.json is NOT detected (the without-root refusal still holds)" \
+      || pass "mutation: requires emptied in $m/module.json: the without-root refusal goes RED"
+  else fail "mutation: requires emptied in $m/module.json" "the edit changed nothing"; fi
+  reset_mod "$m"
+done
+
 mut_asm "mutation: design-system placement back to unit is refused (it would land under services/)" 2 "SERVICE slot" design-system \
   'd["placement"]["packages/**"]="unit"' --layout monorepo --module monorepo-root --module design-system --module service-python "${SL[@]}"
 
@@ -585,7 +609,7 @@ if [[ $tools_ok -eq 1 ]]; then
 fi
 
 mut_asm "mutation: an unknown key in the design-system manifest is exit 2" 2 "unknown key" design-system \
-  'd["description"]="x"' --layout monorepo --module design-system --slot SCOPE=demo
+  'd["description"]="x"' --layout monorepo --module monorepo-root --module design-system --slot REPO=demo-repo --slot SCOPE=demo
 
 # the root-workflow rule must DEMAND the file when python is present, and refuse anything else under .github:
 # control = the unmutated copy passes; mutants = the workflow key back to "unit", then a stray workflow / stray root file
