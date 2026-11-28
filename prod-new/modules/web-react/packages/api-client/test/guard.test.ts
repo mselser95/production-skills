@@ -486,7 +486,8 @@ export function srcContentUses(file: string, t: readonly Token[], endpoints: Rea
       // an endpoint file, or declared it itself): a binding imported as a value, by a relative path, under a name that is an endpoint of the
       // package (an alias is followed, `import type` and `{ type x }` are not bindings of a value), may not be called, passed, assigned,
       // returned or exported; `ns.name` of a namespace import is the same; an endpoint DECLARED in this file may not be CALLED here.
-      // Every other occurrence of the word (a parameter, a local, a key, a type member, a destructuring) is clean.
+      // Every other occurrence of the word (a parameter, a local, a key, a type member, a destructuring) is clean,
+      // except a CALL of the word in the file that declares the endpoint, and a relative import under an endpoint's name.
       if (bound.has(tok.text) && !isIdent(t[k - 1], 'typeof')) out.push({ tok, text: `\`${tok.text}\` is an endpoint imported from another file and is used as a value or called in src/: ${why}` });
       else if (own.some((e) => e.name === tok.text) && !decl.has(k) && !isIdent(t[k - 1], 'function') && callOpen(t, k) >= 0) out.push({ tok, text: `\`${tok.text}\` is an endpoint declared in this file and is called here: ${why}` });
       else if (spaces.has(tok.text) && !(isP(t[k + 1], '.') || isP(t[k + 1], '?.')) && !isIdent(t[k - 1], 'typeof')) out.push({ tok, text: `\`${tok.text}\` is a namespace import of endpoints and is used as a value in src/: ${why}` });
