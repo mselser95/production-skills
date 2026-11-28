@@ -22,8 +22,7 @@
 # -q -B 1 = present (the target was only up to date), unless a file or directory named like the target sits beside the
 # Makefile and the rule is not .PHONY (the real run says up to date: idle, with a .PHONY hint); -q -B 0 = idle (nothing
 # to run even with everything out of date); an answer of 2 asks -n: 0 = present, 2 = missing. A question that times out is state error (the finding says: timed out, with the limit that applied to that question), the list pass included, except a list pass that timed out after writing its complete list, which is used, and once one question for a unit timed out nothing more is asked for that
-# unit in this run: a unit costs at most 5 s for the list pass plus one timeout (5 s for the control, 20 s for another
-# question). Under -q make executes the recipe lines marked + or containing $(MAKE) of the target and of its
+# unit in this run: a unit costs at most 5 s for the list pass plus one timeout (5 s for the control, 5 s more for the control with no -o that follows a timed-out one, 20 s for another question). Under -q make executes the recipe lines marked + or containing $(MAKE) of the target and of its
 # prerequisites, each recipe at most up to its first line that is neither (an upper bound: it stops at the first
 # out-of-date prerequisite whose recipe starts with a plain line; a file target that a + line just created may be
 # deleted again). The -B question executes the same classes of lines, passed on to sub-makes in question mode as well,
@@ -39,8 +38,7 @@
 # recipe verifies nothing); verify: +false differs too (3.81: -q 2 and -n 2 = missing; 4.3: -q 1 = present) and on both
 # the root make verify ends non-zero; an included makefile that is missing and whose rule does not create it (-include
 # gen.mk with gen.mk: ; @true) is error on 3.81 for every target (the control does not settle) and, on 4.3, judged by
-# the target alone (idle without a recipe, present with one). What runs during the inspection was measured on GNU make
-# 3.81 and 4.3.
+# the target alone (idle without a recipe, present with one). On GNU make 4.4.1 one more shape differs: `-o NAME` restarts for ever when NAME is made by a DOUBLE-COLON rule that has prerequisites (`Makefile:: Makefile.in`, `gen.mk:: gen.in`), where 3.81 and 4.3 end; the control with `-o` then times out (5 s), a second control with no `-o` decides (exit status 0: the unit is judged with no pins, as plain make answers it; a loop again: a timeout, error), so the judgment of those shapes is the same as on 4.3 and costs one more 5 s control. Measured: GNU make 3.81, 4.3 and 4.4.1; no other version was.
 # A unit without an OPTIONAL target is `skip`; a unit without a MANDATORY one for its kind (monorepo_check.py MANDATORY) is
 # a FAIL before any unit TARGET is run. The unit list is read fully before anything runs, each unit gets stdin from /dev/null,
 # and the run asserts it ran as many units as it announced.

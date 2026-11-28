@@ -20,6 +20,7 @@ for c in "${PYTHON:-}" python3 python3.14 python3.13 python3.12; do
 done
 [[ -n "$py" ]] || { echo "FAIL: no python3 with PyYAML found (CI installs PyYAML==6.0.2); set PYTHON=" >&2; exit 2; }
 export PYTHON="$py"
+echo "make: $(make --version 2>&1 | head -n 1) ($(command -v make))"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/monorepo-root.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
@@ -1162,9 +1163,8 @@ five("auto-B: single-colon Makefile: Makefile.in + a real verify", ".PHONY: veri
 five("pattern rule + a real verify (verify: x.out, %.out: %.in)", ".PHONY: verify\n%.out: %.in\n\tcp $< $@\nverify: x.out\n", "present", {"x.in": "x"})
 five("deferred MAKEFILE_LIST + .SECONDEXPANSION + a real verify", ".SECONDEXPANSION:\nROOT = $(dir $(lastword $(MAKEFILE_LIST)))\n.PHONY: verify\nverify: $$(ROOT)build\nbuild: src.c\n\tcp src.c build\n", "present", SRC)
 five("build recipe starts with $(MAKE) (-q 0 when up to date, -q -B 2, -n 0): present", ".PHONY: verify\nverify: build\nbuild: src.c\n\t$(MAKE) -f Makefile copy\ncopy:\n\tcp src.c build\n", "present", SRC)
-# PINNED LIMIT: a makefile rule whose recipe leaves its prerequisite NEWER than the makefile (here `Makefile:: Makefile.in` with `@true`, Makefile.in newer)
-# never converges. Under `-o Makefile` the control question loops on GNU make 3.81 and on 4.3 alike (measured on both): it times out, the state is `error`
-# with the reason `timeout` (the finding says "timed out"), one timeout per unit (nothing more is asked after it). Asserted: error/timeout, quick, on any make.
+# PINNED LIMIT (see the measured note below): a makefile rule whose recipe leaves its prerequisite NEWER than the makefile (here `Makefile:: Makefile.in` with `@true`,
+# Makefile.in newer). Under `-o Makefile` the control question loops on GNU make 3.81, 4.3 and 4.4.1 (measured on all three) and plain `make verify` does not.
 d = os.path.join(UD, "never-converges"); os.makedirs(d)
 open(os.path.join(d, "Makefile"), "w").write(".PHONY: verify\nMakefile:: Makefile.in\n\t@true\nverify: build\nbuild: src.c\n\tcp src.c build\n")
 for f in ("src.c", "Makefile.in", "build"): open(os.path.join(d, f), "w").write("x")
@@ -1173,7 +1173,22 @@ os.utime(os.path.join(d, "Makefile.in"), (946684900, 946684900)); os.utime(os.pa
 def fresh_state(): m._rc_cache.clear(); m._timed_out.clear()
 m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0; fresh_state(); t0 = time.time(); st_nc = m.make_target_state(d, "verify"); st_nc2 = m.make_target_state(d, "check-fast"); el_nc = time.time() - t0
 why_nc = m.unit_why(d); m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
-say(st_nc == "error" and st_nc2 == "error" and why_nc == "timeout" and el_nc < 8, "pinned limit: a makefile rule whose prerequisite stays newer than the makefile is error / timed out (not present, not catch-all), one timeout for two targets, quickly", "state %s %s why %s after %.1fs" % (st_nc, st_nc2, why_nc, el_nc))
+# MEASURED (GNU make 4.4.1, 4.3 and 3.81 alike for the plain command): `make verify` for this unit ends at once with nothing to do, so it is NOT a shape that
+# never converges; only `-o Makefile` loops, and on 4.4.1 the same happens for `-o` on any makefile that a double-colon rule with prerequisites makes. The control
+# with `-o` times out, a second control with no `-o` settles, the unit is judged on its target: present for the real verify, norule for check-fast.
+mk_ver = subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]; is381 = "3.81" in mk_ver
+if is381:  # GNU make 3.81: the control with no -o answers non-zero too (measured), so the first control's timeout stands: error / timed out, as before
+    say(st_nc == "error" and st_nc2 == "error" and why_nc == "timeout" and el_nc < 8, "pinned limit (3.81): `Makefile:: Makefile.in` with @true, prerequisite newer: error / timed out, one timeout for two targets", "state %s %s why %s after %.1fs" % (st_nc, st_nc2, why_nc, el_nc))
+else:
+    say(st_nc == "present" and st_nc2 == "norule" and why_nc is None and el_nc < 8, "pinned limit (4.3, 4.4+): `Makefile:: Makefile.in` with @true, prerequisite newer: -o loops, plain make ends: judged on its target (present / norule, no timeout)", "state %s %s why %s after %.1fs" % (st_nc, st_nc2, why_nc, el_nc))
+# a unit that really never converges for plain make (the recipe changes Makefile every time and leaves Makefile.in newer): both controls time out: error / timeout, one timeout per unit
+d = os.path.join(UD, "never-converges-plain"); os.makedirs(d)
+open(os.path.join(d, "Makefile"), "w").write(".PHONY: verify\nMakefile:: Makefile.in\n\t@echo '# $$$$' >> Makefile; touch -t 203001010000 Makefile.in\nverify: build\nbuild: src.c\n\tcp src.c build\n")
+for f in ("src.c", "Makefile.in", "build"): open(os.path.join(d, f), "w").write("x")
+os.utime(os.path.join(d, "Makefile"), (946684800, 946684800)); os.utime(os.path.join(d, "Makefile.in"), (946684900, 946684900))
+m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0; fresh_state(); t0 = time.time(); st_np = m.make_target_state(d, "verify"); st_np2 = m.make_target_state(d, "check-fast"); el_np = time.time() - t0
+why_np = m.unit_why(d); m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
+say(st_np == "error" and st_np2 == "error" and why_np == "timeout" and el_np < 12, "a makefile rule that never converges for plain make is error / timed out (not present, not catch-all), one timeout for two targets", "state %s %s why %s after %.1fs" % (st_np, st_np2, why_np, el_np))
 # the review's shapes: an included makefile that make REMAKES (a FORCE'd `-include version.mk`) or that is MISSING and whose rule does not create it. Before the
 # list-first order GNU make 3.81 answered `-q` 1 to every target for them: `.PHONY: verify` or `verify: ;` was judged present with nothing to run.
 mk_ver = subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]; is381 = "3.81" in mk_ver
