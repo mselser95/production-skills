@@ -428,8 +428,11 @@ export const endpointNamesOf = (file: string, source: string): string[] => endpo
  * WHAT SRC FILES MAY CONTAIN (rule `src-content`), so that nothing in src/ can sit between an endpoint and its caller:
  *  - src/index.ts holds ONLY `export ... from '...'` and `export type ... from '...'` statements (and comments).
  *  - in every other file but request.ts, parse.ts and src/schemas/ an exported function is an ENDPOINT (its whole body is
- *    `return request(...)`, rule `endpoint-shape`) or a PURE HELPER that never produces a response: no reference to any endpoint of
- *    the package (`endpoints`: every exported function, in any src/ file, whose body is `return request(...)`), no `await`,
+ *    `return request(...)`, rule `endpoint-shape`) or a PURE HELPER that never produces a response: no USE of an endpoint of the
+ *    package (`endpoints`: every exported function, in any src/ file, whose body is `return request(...)`): a binding this file
+ *    IMPORTS as a value from a relative path under an endpoint's name may not be called, passed, assigned, returned or exported
+ *    (a type-only import and every other occurrence of the word are clean), and an endpoint declared in the file may not be called
+ *    in it; there is no scope tracking, the import is the anchor. No `await`,
  *    `async`, `.then(`, `.catch(`, `.finally(`, `new Promise`, `Promise.`. These are read in the WHOLE file, so a private
  *    function that an exported one calls is covered as well.
  * A consumer who wants `getInvoiceTidy` writes it in THEIR code, where the typed result is visible.
@@ -463,11 +466,13 @@ export function srcContentUses(file: string, t: readonly Token[], endpoints: Rea
   for (let k = 0; k < t.length; k++) {
     if ((!isIdent(t[k], 'import') && !isIdent(t[k], 'export')) || isP(t[k - 1], '.')) continue;
     const open = t.findIndex((x, i) => i > k && i <= k + 3 && isP(x, '{'));
-    const from = open >= 0 ? closeBrace(t, open) + 1 : k + 1;
+    const from = open >= 0 ? closeBrace(t, open) + 1 : isIdent(t[k], 'import') && isP(t[k + 1], '*') ? k + 4 : k + 1; // `import * as ns from '...'`
     const end = isIdent(t[from], 'from') && t[from + 1]?.kind === 'str' ? from + 1 : isIdent(t[k], 'import') && t[k + 1]?.kind === 'str' ? k + 1 : -1;
     if (end >= 0) for (let x = k; x <= end; x++) clause.add(x);
   }
   const decl = new Set(own.map((e) => e.nameAt));
+  const { bound, spaces } = endpointImports(t, endpoints);
+  for (const e of own) bound.delete(e.name); // a file cannot both import and declare one name: the declaration is the endpoint here
   const why = 'src/ holds endpoints (`return request(...)`) and pure helpers that never produce a response; code between an endpoint and its caller belongs in the caller, which sees the typed result (README, "Adding an endpoint", step 6)';
   for (let k = 0; k < t.length; k++) {
     const tok = t[k] as Token;
@@ -476,9 +481,109 @@ export function srcContentUses(file: string, t: readonly Token[], endpoints: Rea
     if (!afterDot && (tok.text === 'await' || tok.text === 'async')) out.push({ tok, text: `\`${tok.text}\` in src/: ${why}` });
     else if (afterDot && (tok.text === 'then' || tok.text === 'catch' || tok.text === 'finally') && isP(t[k + 1], '(')) out.push({ tok, text: `\`.${tok.text}(\` in src/: ${why}` });
     else if (!afterDot && tok.text === 'Promise' && (isIdent(t[k - 1], 'new') || isP(t[k + 1], '.'))) out.push({ tok, text: `\`Promise\` used as a value in src/: ${why}` });
-    else if (!afterDot && endpoints.has(tok.text) && !decl.has(k) && !(isP(t[k + 1], ':') && !isP(t[k - 1], '?'))) out.push({ tok, text: `\`${tok.text}\` is an endpoint of this package and is referenced in src/: ${why}` });
+    else if (!afterDot && tok.kind === 'id' && !isKeyPosition(t, k)) {
+      // The endpoint-REFERENCE branch, anchored on the IMPORT (no scope tracking: a word is an endpoint only where this file got it from
+      // an endpoint file, or declared it itself): a binding imported as a value, by a relative path, under a name that is an endpoint of the
+      // package (an alias is followed, `import type` and `{ type x }` are not bindings of a value), may not be called, passed, assigned,
+      // returned or exported; `ns.name` of a namespace import is the same; an endpoint DECLARED in this file may not be CALLED here.
+      // Every other occurrence of the word (a parameter, a local, a key, a type member, a destructuring) is clean,
+      // except a CALL of the word in the file that declares the endpoint, and a relative import under an endpoint's name.
+      if (bound.has(tok.text) && !isIdent(t[k - 1], 'typeof')) out.push({ tok, text: `\`${tok.text}\` is an endpoint imported from another file and is used as a value or called in src/: ${why}` });
+      else if (own.some((e) => e.name === tok.text) && !decl.has(k) && !isIdent(t[k - 1], 'function') && callOpen(t, k) >= 0) out.push({ tok, text: `\`${tok.text}\` is an endpoint declared in this file and is called here: ${why}` });
+      else if (spaces.has(tok.text) && !(isP(t[k + 1], '.') || isP(t[k + 1], '?.')) && !isIdent(t[k - 1], 'typeof')) out.push({ tok, text: `\`${tok.text}\` is a namespace import of endpoints and is used as a value in src/: ${why}` });
+    }
+    if (!afterDot && spaces.has(tok.text) && (isP(t[k + 1], '.') || isP(t[k + 1], '?.')) && endpoints.has(t[k + 2]?.text ?? '') && t[k + 2]?.kind === 'id') out.push({ tok, text: `\`${tok.text}.${t[k + 2]?.text}\` is an endpoint imported from another file and is used in src/: ${why}` });
   }
   return out;
+}
+
+/** A name that is a KEY here and not a reference: `{ name: v }`, a type member `name: T` / `name?: T`, a parameter `name: T` (but `c ? name : x` is a reference). */
+function isKeyPosition(t: readonly Token[], k: number): boolean {
+  if (isP(t[k + 1], ':') && !isP(t[k - 1], '?')) return true;
+  return isP(t[k + 1], '?') && isP(t[k + 2], ':') && !isP(t[k - 1], '?');
+}
+
+/** The value bindings an import statement brings in by a RELATIVE path whose imported name is in `endpoints` (local names), and the local names of relative namespace imports (`import * as ns`). `import type` and `{ type x }` bind no value. */
+function endpointImports(t: readonly Token[], endpoints: ReadonlySet<string>): { bound: Set<string>; spaces: Set<string> } {
+  const bound = new Set<string>();
+  const spaces = new Set<string>();
+  for (let k = 0; k < t.length; k++) {
+    if (!isIdent(t[k], 'import') || isP(t[k - 1], '.')) continue;
+    let x = k + 1;
+    if (isIdent(t[x], 'type') && (isP(t[x + 1], '{') || isP(t[x + 1], '*') || (t[x + 1]?.kind === 'id' && !isIdent(t[x + 1], 'from')))) continue;
+    const from = t.findIndex((q, i) => i > k && isIdent(q, 'from') && t[i + 1]?.kind === 'str');
+    if (from < 0 || from > k + 400) continue;
+    if (!(t[from + 1]?.raw ?? '').startsWith('.')) continue;
+    if (isP(t[x], '*') && isIdent(t[x + 1], 'as') && t[x + 2]?.kind === 'id') { spaces.add(t[x + 2]?.text ?? ''); continue; }
+    const open = t.findIndex((q, i) => i >= x && i < from && isP(q, '{'));
+    if (open < 0) continue;
+    const close = closeBrace(t, open);
+    x = open + 1;
+    while (x < close) {
+      let y = x;
+      while (y < close && !isP(t[y], ',')) y++;
+      const part = t.slice(x, y).filter((q) => q.kind === 'id');
+      const isType = isIdent(part[0], 'type') && part.length >= 2 && !(part.length === 2 && isIdent(part[1], 'as'));
+      if (!isType && part.length > 0) {
+        const imported = (part[0] as Token).text;
+        const local = part.length >= 3 && isIdent(part[1], 'as') ? (part[2] as Token).text : imported;
+        if (endpoints.has(imported)) bound.add(local);
+      }
+      x = y + 1;
+    }
+  }
+  return { bound, spaces };
+}
+
+/**
+ * request.ts and parse.ts are exempt from `src-content` (they DEFINE `request` and forward `parseResponse`), so an endpoint-like function
+ * written in one of them would be seen by the run-time probe only. The one part of that rule that makes sense for them: each may export
+ * ONLY the names pinned here, the ones it exports today (rule `export-pin`). A new exported function, constant or type there is a finding:
+ * write it in a file of its own, next to endpoints.ts, where `src-content` reads it. Adding a name here is a diff in this file with a reason.
+ */
+export const EXPORT_PINS: Readonly<Record<string, readonly string[]>> = {
+  'request.ts': ['ClientConfig', 'FetchInit', 'FetchLike', 'HttpMethod', 'JsonValue', 'MAX_TIMEOUT_MS', 'NoContentSpec', 'RequestSpec', 'request'],
+  'parse.ts': ['ParseContext', 'ResponseLike', 'classifyAbort', 'parseNoContent', 'parseResponse'],
+};
+
+/** Every name a file exports (`export function f`, `export const a`, `export interface I`, `export type T`, `export { a, b as c }`, `export default`, `export * from` as `*`). */
+export function exportedNames(t: readonly Token[]): { name: string; tok: Token }[] {
+  const out: { name: string; tok: Token }[] = [];
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (!isIdent(tok, 'export') || isP(t[k - 1], '.') || isP(t[k - 1], '?.')) continue;
+    let x = k + 1;
+    if (isIdent(t[x], 'default')) { out.push({ name: 'default', tok }); continue; }
+    if (isIdent(t[x], 'type') && (isP(t[x + 1], '{') || isP(t[x + 1], '*'))) x++;
+    if (isP(t[x], '*')) { out.push({ name: '*', tok }); continue; }
+    if (isP(t[x], '{')) {
+      const close = closeBrace(t, x);
+      let from = x + 1;
+      for (let j = x + 1; j <= close; j++) {
+        if (!isP(t[j], ',') && j !== close) continue;
+        const ids = t.slice(from, j).filter((q) => q.kind === 'id' && !(isIdent(q, 'type') && q === t[from] && t.slice(from, j).length > 1 && !isIdent(t[from + 1], 'as')));
+        const lastId = ids[ids.length - 1];
+        if (lastId !== undefined) out.push({ name: lastId.text, tok: lastId });
+        from = j + 1;
+      }
+      continue;
+    }
+    while (isIdent(t[x], 'declare') || isIdent(t[x], 'async') || isIdent(t[x], 'abstract')) x++;
+    const kw = t[x];
+    if (kw?.kind === 'id' && ['function', 'const', 'let', 'var', 'class', 'interface', 'type', 'enum', 'namespace'].includes(kw.text)) {
+      let n = x + 1;
+      if (isP(t[n], '*')) n++;
+      if (t[n]?.kind === 'id') out.push({ name: (t[n] as Token).text, tok: t[n] as Token });
+      else out.push({ name: '?', tok });
+    } else out.push({ name: '?', tok });
+  }
+  return out;
+}
+
+export function exportPinUses(file: string, t: readonly Token[]): { tok: Token; text: string }[] {
+  const pin = EXPORT_PINS[file];
+  if (pin === undefined) return [];
+  return exportedNames(t).filter((e) => !pin.includes(e.name)).map((e) => ({ tok: e.tok, text: `src/${file} exports \`${e.name}\`, which is not one of the names it exports today (${pin.join(', ')}): this file is exempt from \`src-content\`, so a function written here is seen by no rule; put it in a file next to endpoints.ts (README, "Adding an endpoint", step 6), or pin the name in EXPORT_PINS with a reason` }));
 }
 
 /** The `key: value` entries at the top level of the object literal that opens at `open`: the key's text and token, and the value's token range [from, to). A spread or a computed key makes the whole literal unreadable (null; R3 reports it). */
@@ -778,6 +883,7 @@ export function scan(file: string, source: string, endpoints?: ReadonlySet<strin
   }
   for (const u of pinnedNameUses(file, t)) add('pinned-name', u.tok, u.text);
   for (const u of routeUses(file, t)) add('route-literal', u.tok, u.text);
+  for (const u of exportPinUses(file, t)) add('export-pin', u.tok, u.text);
   const shapes = endpointShapes(file, t);
   for (const u of shapes.uses) add('endpoint-shape', u.tok, u.text);
   for (const u of srcContentUses(file, t, endpoints ?? new Set(shapes.endpoints.map((e) => e.name)), shapes.endpoints)) add('src-content', u.tok, u.text);
@@ -1732,7 +1838,7 @@ describe('src-content: src/index.ts only re-exports, and no helper in src/ sits 
   });
   it('an object KEY that shares an endpoint\'s name (`{ ok: true }`) is not a reference', () => {
     expect(scan('x.ts', 'export type R = { readonly ok: true; readonly getInvoice: 1 };\nexport const a = { ok: true, getInvoice: 1 };', NAMES).filter((f) => f.rule === "src-content")).toEqual([]);
-    expect(scan('x.ts', 'export const a = (x: boolean) => (x ? getInvoice : null);', NAMES).filter((f) => f.rule === "src-content")).toHaveLength(1);
+    expect(scan('x.ts', "import { getInvoice } from './invoices.ts';\nexport const a = (x: boolean) => (x ? getInvoice : null);", NAMES).filter((f) => f.rule === "src-content")).toHaveLength(1);
   });
   it('request.ts, parse.ts and src/schemas/ are not read by this rule', () => {
     for (const f of ['request.ts', 'parse.ts', 'schemas/a.ts']) expect(content(`export async function a() { return await x.then(1); }`, f), f).toEqual([]);
@@ -1747,6 +1853,91 @@ describe('src-content: src/index.ts only re-exports, and no helper in src/ sits 
       expect(open.every((l) => l.includes('tidy.ts')), open.join('\n')).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  // The reference branch is anchored on the IMPORT: an endpoint named like an ordinary word must not make ordinary code a finding.
+  const WORD = new Set(['list']);
+  const word = (code: string, file = 'helper.ts'): string[] => scan(file, code, WORD).filter((f) => f.rule === 'src-content').map((f) => f.text);
+  it('the over-blocked forms are clean with an endpoint named `list`: a parameter, an optional parameter, a type member, a local, a destructuring, a shorthand, an imported type', () => {
+    for (const [name, code] of Object.entries({
+      parameter: 'export function a(list: readonly number[]) { return list.length; }',
+      'optional parameter': 'export function a(list?: readonly number[]) { return list?.length ?? 0; }',
+      'type member': 'export interface P { readonly list?: readonly number[]; readonly other: number }',
+      'local variable': 'export function a(x: readonly number[]) { const list = x.filter(Boolean); return list.length; }',
+      destructuring: 'export function a(p: { readonly list: readonly number[] }) { const { list } = p; return list.length; }',
+      shorthand: 'export function a(list: readonly number[]) { return { list }; }',
+      'imported type': "import type { list } from './types.ts';\nexport function a(x: list) { return x; }",
+      'inline type import': "import { type list } from './types.ts';\nexport function a(x: list) { return x; }",
+      'a value of that name from a module that is not relative': "import { list } from 'node:util';\nexport const a = () => list;",
+    })) expect(word(code), name).toEqual([]);
+  });
+  it('a one-hop wrapper that imports an endpoint and calls it is a finding, whatever the form: call, callback, alias, namespace, local export; type-only uses stay clean', () => {
+    const imp = "import { getInvoice } from './invoices.ts';\nimport type { ClientConfig } from './request.ts';\n";
+    const found = (code: string, pre = imp): string[] => scan('tidy.ts', pre + code, NAMES).filter((f) => f.rule === 'src-content').map((f) => f.text);
+    expect(found('export const again = (c: ClientConfig, id: number) => { return getInvoice(c, id); };'), 'call under another name').toHaveLength(1);
+    expect(found('export const all = (c: ClientConfig) => [1, 2].map((id) => getInvoice(c, id));'), 'call in a callback').toHaveLength(1);
+    expect(found('export const run = [getInvoice];'), 'in an array').toHaveLength(1);
+    expect(found('export const run = (f: unknown) => f ?? getInvoice;'), 'as an operand').toHaveLength(1);
+    expect(found('export const g = getInvoice;'), 'assigned').toHaveLength(1);
+    expect(found('export { getInvoice as getInvoiceToo };'), 'a local export under another name').toHaveLength(1);
+    expect(found('export const again = (c: ClientConfig) => gi(c, 1);', "import { getInvoice as gi } from './invoices.ts';\n").length, 'an alias').toBeGreaterThanOrEqual(1);
+    expect(found('export const again = (c: ClientConfig) => inv.getInvoice(c, 1);', "import * as inv from './invoices.ts';\n"), 'a namespace member').toHaveLength(1);
+    expect(found('export const all = inv;', "import * as inv from './invoices.ts';\n"), 'a namespace as a value').toHaveLength(1);
+    expect(found('export const again = (c: ClientConfig) => getInvoice<number>(c, 1);'), 'a generic call').toHaveLength(1);
+    expect(found('export type Fn = typeof getInvoice;'), 'typeof').toEqual([]);
+    expect(found('export type Fn = typeof getInvoice;', "import type { getInvoice } from './invoices.ts';\n"), 'type-only import').toEqual([]);
+    expect(found('export const k = { getInvoice: 1 };'), 'a key').toEqual([]);
+    expect(found('export const v = inv.Other;', "import * as inv from './invoices.ts';\n"), 'a namespace member that is not an endpoint').toEqual([]);
+    expect(found('export const again = (c: ClientConfig) => getOther(c, 1);', "import { getOther } from './invoices.ts';\n"), 'another import').toEqual([]);
+  });
+  it('an endpoint declared in the file may not be called in it', () => {
+    const decl = `import { request } from './request.ts';\nimport type { ClientConfig } from './request.ts';\nimport { InvoiceSchema } from './schemas/index.ts';\n${ENDPOINT}`;
+    const found = (code: string): string[] => scan('invoices.ts', decl + code).filter((f) => f.rule === 'src-content').map((f) => f.text);
+    expect(found('export const again = (c: ClientConfig) => getInvoice(c, 1);'), 'a call').toHaveLength(1);
+    expect(found('export const again = (c: ClientConfig) => getInvoice<number>(c, 1);'), 'a generic call').toHaveLength(1);
+    expect(found(''), 'the endpoint alone').toEqual([]);
+    expect(found('export const k = (getInvoice: number) => getInvoice + 1;'), 'a parameter of that name').toEqual([]);
+  });
+  // The eleven words an endpoint could be named after, each one added in a scratch file next to the shipped sources.
+  for (const name of ['list', 'get', 'search', 'query', 'params', 'path', 'url', 'config', 'options', 'id', 'value']) {
+    it(`an endpoint named \`${name}\` makes no finding in the shipped src files`, () => {
+      const { files } = walkSources(SRC);
+      const sources = new Map(files.map((f) => [f, readFileSync(join(SRC, f), 'utf8')] as const));
+      const scratch = `import { request } from './request.ts';\nimport type { ClientConfig } from './request.ts';\nimport { AccountSchema } from './schemas/index.ts';\nexport function ${name}(c: ClientConfig, id: number) { return request(c, { method: 'GET', route: '/things/{id}', params: { id }, schema: AccountSchema }); }\n`;
+      sources.set('scratch-endpoint.ts', scratch);
+      const names = new Set([...sources].flatMap(([f, src]) => endpointNamesOf(f, src)));
+      expect(names.has(name), 'the scratch endpoint is recognised').toBe(true);
+      const open = [...sources].flatMap(([f, src]) => scan(f, src, names).filter((x) => x.rule === 'src-content').map((x) => `${x.file}:${x.line} ${x.text}`));
+      expect(open).toEqual([]);
+    });
+  }
+  it('request.ts and parse.ts may export only the names they export today: a new exported function, constant, type or re-export there is a finding (rule export-pin)', () => {
+    const pins = (code: string, file: string): string[] => scan(file, code, NAMES).filter((f) => f.rule === 'export-pin').map((f) => f.text);
+    for (const file of ['request.ts', 'parse.ts']) {
+      const pinned = EXPORT_PINS[file] ?? [];
+      expect(pinned.length, file).toBeGreaterThan(0);
+      expect(pins(pinned.map((n) => `export function ${n}() { return 1; }`).join('\n'), file), `${file}: the pinned names are clean`).toEqual([]);
+      for (const [name, code] of Object.entries({
+        function: 'export function getInvoiceTidy(c: number) { return c; }',
+        'async function': 'export async function tidy() { return 1; }',
+        const: 'export const tidy = (c: number) => c;',
+        type: 'export type Tidy = number;',
+        interface: 'export interface Tidy { readonly a: 1 }',
+        'export list': 'function tidy() { return 1; }\nexport { tidy };',
+        'export list, alias': `export { ${pinned[0] ?? ''} as tidy };`,
+        'export list, a pinned name next to a new one': `export { ${pinned[0] ?? ''}, tidy };`,
+        'export list, type': 'export type { Tidy };',
+        star: "export * from './url.ts';",
+        default: 'export default function () { return 1; }',
+      })) expect(pins(code, file).length, `${file}: ${name}`).toBeGreaterThanOrEqual(1);
+      expect(pins('function tidy() { return 1; }\nconst k = 1;', file), `${file}: a private function is not an export`).toEqual([]);
+    }
+    expect(pins('export function tidy() { return 1; }', 'endpoints.ts'), 'another file is not read by this rule').toEqual([]);
+  });
+  it('the pins are the names the shipped files export, no more and no fewer (a stale pin is a finding too)', () => {
+    for (const [file, pinned] of Object.entries(EXPORT_PINS)) {
+      const names = [...new Set(exportedNames(lex(readFileSync(join(SRC, file), 'utf8'))).map((e) => e.name))].sort();
+      expect(names, file).toEqual([...pinned].sort());
     }
   });
   it('the shipped files pass unchanged', () => {
