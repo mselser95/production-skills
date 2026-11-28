@@ -681,7 +681,7 @@ $ENDP_FN_OLD"
       test/guard.test.ts "else if (!inSchemas && clause !== 'import type { z }') add('zod-value'" "else if (false) add('zod-value'" \
       test/guard.test.ts "if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push(" "if (false) out.push(" \
       test/guard.test.ts "$G_R3" "const r3 = (tok: Token | undefined, text: string): void => void [tok, text];" \
-      test/guard.test.ts "  for (const u of endpointShapeUses(file, t)) add('endpoint-shape', u.tok, u.text);" "  void endpointShapeUses;"
+      test/guard.test.ts "  for (const u of shapes.uses) add('endpoint-shape', u.tok, u.text);" "  void shapes;"
     # the walk: discovery by directory, the unknown-export rule, the factory declaration
     mutate "walk: discovery limited to the files an index re-exports" test/schema-walk.ts "test/schema-walk.test.ts" "discovery reads the directory|listSchemaFiles lists" \
       "else if (e.name.endsWith('.ts')) out.push(key);" "else if (e.name.endsWith('.ts') && ['index.ts', 'account.ts', 'page.ts'].includes(key)) out.push(key);"
@@ -963,7 +963,7 @@ export { tidy } from './tidy.ts';" $ET "  ['pageOf', {" "  ['tidy', { reason: 'a
     scenario "endpoints F9: the same with the NOT_ENDPOINTS pin removed is GREEN" "$ET -t NOT_ENDPOINTS.is.PINNED" "-" green 1 \
       src/tidy.ts "$TIDY_TS" src/index.ts "$REP_IDX_OLD" "export { describeError } from './errors.ts';
 export { tidy } from './tidy.ts';" $ET "  ['pageOf', {" "  ['tidy', { reason: 'adds one', args: () => [1] }],
-  ['pageOf', {" $ET "    expect([...NOT_ENDPOINTS.keys()].sort()).toEqual([...PINNED_NOT_ENDPOINTS]);" ""
+  ['pageOf', {" $ET "    expect([...NOT_ENDPOINTS.keys()].sort(), pins).toEqual([...PINNED_NOT_ENDPOINTS]);" ""
     scenario "endpoints F9: a listed helper that calls request (and so fetch) is RED on the proof" "$ET -t every.NOT_ENDPOINTS.entry.is.PROVEN" "is PROVEN" red 1 \
       src/helper.ts "import { AccountSchema } from './schemas/index.ts';
 import { request } from './request.ts';
@@ -987,8 +987,9 @@ export { helper } from './helper.ts';" $ET "  ['pageOf', {" "  ['helper', { reas
       src/endpoints.ts "$GA_OLD" "${GA_OLD//schema: AccountSchema,/schema: AccountSchema.loose(),}"
     # F11 the shape rule: the reviewer's (a), (c), (d). Each is RED in the guard; with the rule removed the guard is blind, and (d) is
     # GREEN in the endpoint test as well (the fixture has no whitespace to trim)
-    SHAPE_OLD="  for (const u of endpointShapeUses(file, t)) add('endpoint-shape', u.tok, u.text);"
-    SHAPE_NEW="  void endpointShapeUses;"
+    # BOTH layers of the source rules removed: the shape rule and `src-content` (what a source file may contain), the two lines of scan()
+    SHAPE_OLD="  for (const u of shapes.uses) add('endpoint-shape', u.tok, u.text);"$'\n'"  for (const u of srcContentUses(file, t, endpoints ?? new Set(shapes.endpoints.map((e) => e.name)), shapes.endpoints)) add('src-content', u.tok, u.text);"
+    SHAPE_NEW="  void shapes; void endpoints;"
     ACC_OBJ="export const accounts = { async get(config: ClientConfig) { const r = await request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: 1 }, schema: AccountSchema }); return r.ok ? r : { ok: true, value: null }; } };
 
 /** An endpoint with no content"
@@ -1002,11 +1003,65 @@ export { helper } from './helper.ts';" $ET "  ['pageOf', {" "  ['helper', { reas
       src/endpoints.ts "$LIST_OLD" "$LIST_BLANK" src/endpoints.ts "$LIST_FN_OLD" "$LIST_FN_NEW" test/guard.test.ts "$SHAPE_OLD" "$SHAPE_NEW"
     scenario "guard F11 (d): a displayName.trim() after the parse is a finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
       src/endpoints.ts "$REN_OLD" "$REN_TRIM" src/endpoints.ts "$REN_FN_OLD" "$REN_FN_NEW"
-    scenario "guard F11 (d): the same is GREEN in the whole endpoint test (the fixture has no whitespace): only the shape rule sees it" "$ET" "-" green 0 \
+    scenario "guard F11 (d): the same is RED in the endpoint test too, in the pass-through probe (no fixture shows whitespace; the probe serves a marker with spaces, mixed case and a non-ASCII character)" "$ET" "each string leaf" red 0 \
       src/endpoints.ts "$REN_OLD" "$REN_TRIM" src/endpoints.ts "$REN_FN_OLD" "$REN_FN_NEW"
     scenario "guard F11 (d): with the shape rule removed the guard is blind to it as well" "test/guard.test.ts -t every.finding.in.src" "-" green 0 \
       src/endpoints.ts "$REN_OLD" "$REN_TRIM" src/endpoints.ts "$REN_FN_OLD" "$REN_FN_NEW" test/guard.test.ts "$SHAPE_OLD" "$SHAPE_NEW"
     mutate "guard F11: the shape rule removed (its own samples of (a), (c), (d) go RED)" test/guard.test.ts "test/guard.test.ts" "the reviewer's four functions|await, .then" "$SHAPE_OLD" "$SHAPE_NEW"
+    # ---- the seventh review: what src/ may contain, routes as constants, the union of fixtures, optional keys, the pass-through probe
+    # The reviewer's one-hop wrapper: getAccount becomes a function that calls ANOTHER endpoint and trims what comes back.
+    HOP_RENAME="export function getAccountBase(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  return request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: id }, schema: AccountSchema, signal: options.signal });
+}"
+    HOP_THEN="${HOP_RENAME}
+
+export function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  return getAccountBase(config, id, options).then((r) => (r.ok ? { ok: true, value: { ...r.value, displayName: r.value.displayName.trim() } } : r));
+}"
+    HOP_ASYNC="${HOP_RENAME}
+
+export async function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  const r = await getAccountBase(config, id, options);
+  return r.ok ? { ok: true, value: { ...r.value, displayName: r.value.displayName.trim() } } : r;
+}"
+    scenario "src-content: a one-hop wrapper that calls another endpoint and trims the result (.then) is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/endpoints.ts "$GA_OLD" "$HOP_THEN"
+    scenario "src-content: the same wrapper written with async / await is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/endpoints.ts "$GA_OLD" "$HOP_ASYNC"
+    scenario "src-content: the wrapper with the shape rule AND src-content removed: the guard is blind" "test/guard.test.ts -t every.finding.in.src" "-" green 0 \
+      src/endpoints.ts "$GA_OLD" "$HOP_THEN" test/guard.test.ts "$SHAPE_OLD" "$SHAPE_NEW"
+    scenario "src-content: the same wrapper, guard off, is RED in the endpoint test's pass-through probe (no fixture shows whitespace)" "$ET" "each string leaf" red 0 \
+      src/endpoints.ts "$GA_OLD" "$HOP_THEN"
+    scenario "src-content: a function written in src/index.ts is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/index.ts "$REP_IDX_OLD" "${REP_IDX_OLD}
+export function stamp(n: number): number { return n + 1; }"
+    mutate "src-content: index.ts is no longer read (its own sample goes RED)" test/guard.test.ts "test/guard.test.ts" "the same wrapper written in src/index.ts" \
+      "  if (file === 'index.ts') {
+    let k = 0;" "  if (file === 'index.ts') { return out;
+    let k = 0;"
+    mutate "pass-through probe: it replaces no leaf (a probe that changes nothing is RED on its own count)" test/endpoints.test.ts "$ET" "each string leaf|control: the probe changes" \
+      "typeof n.value === 'string' ? [MARKER]" "typeof n.value === 'string' ? []"
+    # routes are constants
+    scenario "route-literal: a template route (no params) is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/endpoints.ts "$GA_OLD" "export function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  return request(config, { method: 'GET', route: \`/accounts/\${id}\`, schema: AccountSchema, signal: options.signal });
+}"
+    scenario "route-literal: a placeholder with no params key is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/endpoints.ts "$GA_OLD" "${GA_OLD//accountId: id/other: id}"
+    mutate "url: a path parameter is no longer percent-encoded" src/url.ts "test/request.test.ts" "route is a constant|never changes the path structure|exact encoded" \
+      "const encoded = encodeURIComponent(text);" "const encoded = text;"
+    mutate "guard: a brace in the return type is read as the body again" test/guard.test.ts "test/guard.test.ts" "a brace in the return type" \
+      "      if (!typeLiteral) return x;" "      return x;"
+    # the union of the fixtures of a schema, and the variants of every path
+    mutate "fixtures: no fixture of the statement shows billing.name (billing null in both)" fixtures/statement-get.200.json "test/replay.test.ts" "every schema path is shown by SOME" \
+      '"billing": { "name": "Northwind Traders" }' '"billing": null'
+    mutate "fixtures: no fixture of the statement shows a line (lines empty in both)" fixtures/statement-get.200.json "test/replay.test.ts" "every schema path is shown by SOME" \
+      '"lines": [{ "sku": "WID-100", "qty": 3 }, { "sku": "GAD-7", "qty": 12 }]' '"lines": []'
+    mutate "variants: the removed-field generator skips nested paths (a path loses its variants)" test/support/variants.ts "test/replay.test.ts" "each field removed" \
+      "filter((n) => typeof n.path[n.path.length - 1] === 'string').map((n) => ({ path: n.path, at: fmt(n.path), body: replaceAt(body, n.path, () => undefined) }))" "filter((n) => typeof n.path[n.path.length - 1] === 'string' && n.path.length < 2).map((n) => ({ path: n.path, at: fmt(n.path), body: replaceAt(body, n.path, () => undefined) }))"
+    # optional keys are refused, with the instruction
+    mutate "an optional key on the nullable nested object of the statement is refused by the guard and the walk" src/schemas/statement.ts "test/guard.test.ts test/schema-walk.test.ts" "every finding in src|every export of every schema file" \
+      "z.strictObject({ name: z.string().min(1).max(200) }).nullable()," "z.strictObject({ name: z.string().min(1).max(200) }).nullable().optional(),"
     # the status declared per endpoint: a 202 to a create is an http error, not a result
     mutate "request: the declared success status is no longer checked (a wrong 2xx is accepted)" src/parse.ts "test/endpoints.test.ts" "the error table" \
       "if (context.expectStatus !== undefined && status !== context.expectStatus) return fail(" "if (false) return fail("
@@ -1102,6 +1157,8 @@ export const TransactionSchema = z.strictObject({
   settled: z.boolean(),
   status: z.enum(['pending', 'booked']),
   memo: z.string().min(1).nullable(),
+  payer: z.strictObject({ name: z.string().min(1) }).nullable(),
+  lines: z.array(z.strictObject({ sku: z.string().min(1), qty: z.int().positive() })),
 """ + EXTRA[0] + """});
 export type Transaction = z.output<typeof TransactionSchema>;
 export const TransactionPageSchema = pageOf(TransactionSchema);
@@ -1109,17 +1166,18 @@ export const TransactionPageSchema = pageOf(TransactionSchema);
 if on(2):  # 2. export the schemas and the type from src/schemas/index.ts
     sub('src/schemas/index.ts', "export type { AccountPage, PageOf } from './page.ts';\n", "export type { AccountPage, PageOf } from './page.ts';\nexport { TransactionPageSchema, TransactionSchema } from './transaction.ts';\nexport type { Transaction } from './transaction.ts';\n")
 if on(3):  # 3. the nullable fields go on ALLOWED in test/schema-walk.test.ts
-    sub('test/schema-walk.test.ts', "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n", "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n  { path: '$.memo', kind: 'nullable', reason: 'a transaction may have no memo' },\n  { path: '$.items[].memo', kind: 'nullable', reason: 'a transaction in a list may have no memo' },\n")
+    sub('test/schema-walk.test.ts', "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n", "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n  { path: '$.memo', kind: 'nullable', reason: 'a transaction may have no memo' },\n  { path: '$.items[].memo', kind: 'nullable', reason: 'a transaction in a list may have no memo' },\n  { path: '$.payer', kind: 'nullable', reason: 'a transaction may have no payer' },\n  { path: '$.items[].payer', kind: 'nullable', reason: 'a transaction in a list may have no payer party' },\n")
 if on(4):  # 4. fixtures whose bodies show every field: a GET (memo null), a POST recorded as a 201, two pages, a 204
-    tx = lambda i, memo, st='booked', se=True: withx({"id": i, "amount": "-120.50", "currency": "USD", "settled": se, "status": st, "memo": memo})
+    BILL, LINES = {"name": "Acme Ltd"}, [{"sku": "A-1", "qty": 2}]
+    tx = lambda i, memo, st='booked', se=True, bill=BILL, lines=LINES: withx({"id": i, "amount": "-120.50", "currency": "USD", "settled": se, "status": st, "memo": memo, "payer": bill, "lines": lines})
     fx('transaction-get.200.json', 'GET', '/transactions/9', 200, 'GET /transactions/9: one transaction, no memo', tx(9, None))
-    fx('transaction-create.201.json', 'POST', '/transactions', 201, 'POST /transactions: created, a 201 carrying the new transaction', tx(10, 'rent', 'pending', False))
-    fx('transaction-list.200.json', 'GET', '/transactions?limit=2', 200, 'GET /transactions?limit=2: a first page', {"items": [tx(9, None), tx(10, 'rent')], "page": {"limit": 2, "total": 3, "nextCursor": "c2"}})
+    fx('transaction-create.201.json', 'POST', '/transactions', 201, 'POST /transactions: created, a 201 carrying the new transaction', tx(10, 'rent', 'pending', False, None, []))
+    fx('transaction-list.200.json', 'GET', '/transactions?limit=2', 200, 'GET /transactions?limit=2: a first page', {"items": [tx(9, None), tx(10, 'rent', 'booked', True, None, [])], "page": {"limit": 2, "total": 3, "nextCursor": "c2"}})
     fx('transaction-list-last.200.json', 'GET', '/transactions?limit=2&cursor=c2', 200, 'the last page', {"items": [tx(11, 'fee')], "page": {"limit": 2, "total": 3, "nextCursor": None}})
     wr('fixtures/transaction-delete.204.json', json.dumps({"description": "DELETE /transactions/9: gone, a 204 with no body", "request": {"method": "DELETE", "path": "/transactions/9"}, "status": 204, "headers": {"x-request-id": "req-0a7d41c2e9b4"}, "bodyText": ""}, indent=2) + '\n')
 if on(5):  # 5. the schemas in the import of test/support/targets.ts, one TARGETS row per fixture; the 204 in NO_CONTENT_GOOD
     sub('test/support/targets.ts', "import { AccountPageSchema, AccountSchema } from '../../src/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionPageSchema, TransactionSchema } from '../../src/index.ts';")
-    sub('test/support/targets.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo'] },\n  { fixture: 'transaction-create.201.json', schema: TransactionSchema, nullable: ['$.memo'] },\n  { fixture: 'transaction-list.200.json', schema: TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },\n  { fixture: 'transaction-list-last.200.json', schema: TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },\n")
+    sub('test/support/targets.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo', '$.payer'] },\n  { fixture: 'transaction-create.201.json', schema: TransactionSchema, nullable: ['$.memo', '$.payer'] },\n  { fixture: 'transaction-list.200.json', schema: TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo', '$.items[].payer'] },\n  { fixture: 'transaction-list-last.200.json', schema: TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo', '$.items[].payer'] },\n")
     sub('test/replay.test.ts', "['account-delete.204.json', 'account-delete.205.json'];", "['account-delete.204.json', 'account-delete.205.json', 'transaction-delete.204.json'];")
 if on(6):  # 6. endpoint functions: the whole body is `return request(...)`; a list names its page schema, a create its 201
     sub('src/endpoints.ts', "import { AccountPageSchema, AccountSchema } from './schemas/index.ts';\nimport type { Account, PageOf } from './schemas/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionPageSchema, TransactionSchema } from './schemas/index.ts';\nimport type { Account, PageOf, Transaction } from './schemas/index.ts';")
@@ -1142,9 +1200,9 @@ if on(7):  # 7. export the functions and the types from src/index.ts
 if on(8):  # 8. the rows of ENDPOINTS, and the new schema values in PINNED_VALUES
     sub('test/endpoints.test.ts', "['AccountPageSchema', 'AccountSchema', 'MAX_TIMEOUT_MS'];", "['AccountPageSchema', 'AccountSchema', 'MAX_TIMEOUT_MS', 'TransactionPageSchema', 'TransactionSchema'];")
     sub('test/endpoints.test.ts', "noContent: true },\n];", """noContent: true },
-  { name: 'listTransactions', args: (c, o) => [c, { limit: 2 }, o], fixture: 'transaction-list.200.json', method: 'GET', url: `${BASE}/transactions?limit=2`, schema: pkg.TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },
-  { name: 'listTransactions', args: (c, o) => [c, { limit: 2, cursor: 'c2' }, o], fixture: 'transaction-list-last.200.json', method: 'GET', url: `${BASE}/transactions?limit=2&cursor=c2`, schema: pkg.TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },
-  { name: 'createTransaction', args: (c, o) => [c, { amount: '35.00', currency: 'EUR' }, o], fixture: 'transaction-create.201.json', method: 'POST', url: `${BASE}/transactions`, body: '{"amount":"35.00","currency":"EUR"}', schema: pkg.TransactionSchema, nullable: ['$.memo'] },
+  { name: 'listTransactions', args: (c, o) => [c, { limit: 2 }, o], fixture: 'transaction-list.200.json', method: 'GET', url: `${BASE}/transactions?limit=2`, schema: pkg.TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo', '$.items[].payer'] },
+  { name: 'listTransactions', args: (c, o) => [c, { limit: 2, cursor: 'c2' }, o], fixture: 'transaction-list-last.200.json', method: 'GET', url: `${BASE}/transactions?limit=2&cursor=c2`, schema: pkg.TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo', '$.items[].payer'] },
+  { name: 'createTransaction', args: (c, o) => [c, { amount: '35.00', currency: 'EUR' }, o], fixture: 'transaction-create.201.json', method: 'POST', url: `${BASE}/transactions`, body: '{"amount":"35.00","currency":"EUR"}', schema: pkg.TransactionSchema, nullable: ['$.memo', '$.payer'] },
   { name: 'deleteTransaction', args: (c, o) => [c, 9, o], fixture: 'transaction-delete.204.json', method: 'DELETE', url: `${BASE}/transactions/9`, noContent: true },
 ];""")
 if leaf != 'none':  # the README's "Leaf kinds": the lists a new kind needs, each with the pin line next to it
@@ -1171,7 +1229,7 @@ PY
       if [[ $vt_rc -eq 0 && $w_ok -eq 1 ]]; then echo "green $(grep -E 'Tests +[0-9]+' <<<"$vt_out" | head -n 1 | sed 's/^ *//')"; else echo "red $(head -c 100 <<<"$tsc_out" | tr '\n' ' ') $(grep -E 'FAIL' <<<"$vt_out" | head -n 1 | head -c 140)"; fi
     }
     r="$(walkthrough none)"
-    case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource with a boolean, an enum and a nullable: a list endpoint, a POST answered 201 and a DELETE answered 204; schema file with its page schema, index export, nullable allow-list entries, fixtures, TARGETS rows, endpoints, public exports, ENDPOINTS rows and PINNED_VALUES), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
+    case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource with a boolean, an enum, a nullable, a nullable nested object and an array that is empty in one fixture: a list endpoint, a POST answered 201 and a DELETE answered 204; schema file with its page schema, index export, nullable allow-list entries, fixtures, TARGETS rows, endpoints, public exports, ENDPOINTS rows and PINNED_VALUES), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
     for k in 2 3 5 6 7 8; do
       r="$(walkthrough $k)"
       case "$r" in red*) pass "live: the README's steps with step $k left out are NOT green (the step is needed)";; *) fail "live: the README's steps with step $k left out stayed green";; esac

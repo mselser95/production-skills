@@ -1,0 +1,12 @@
+{
+  "description": "GET /statements/9002: a statement nobody is billed for, with no lines (billing null, lines empty)",
+  "request": { "method": "GET", "path": "/statements/9002" },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-request-id": "req-81be44f0a9d3",
+    "cache-control": "no-store",
+    "date": "Tue, 24 Nov 2026 09:21:03 GMT"
+  },
+  "body": { "id": 9002, "billing": null, "lines": [] }
+}

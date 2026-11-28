@@ -43,6 +43,8 @@ const REFUSED_KINDS: Readonly<Record<string, string>> = {
   transform: 'a transform rewrites a value',
   pipe: 'a pipe can rewrite a value',
 };
+/** The one message for an optional key (also the guard's): the README, "Optional fields", says the same. */
+export const OPTIONAL_REFUSED = 'this client refuses optional keys (a key the API sometimes omits): ask the API to always send the key, null when empty, and declare it `.nullable()` (README, "Optional fields")';
 const isPrimitiveLiteral = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
 /** Every way the schema is looser than "strict, no default, no catch, no transform": one line per problem, `[]` when none. */
@@ -66,7 +68,7 @@ export function relaxations(schema: z.ZodType, allowed: readonly Allowed[], path
     if (def.innerType === undefined) here('a nullable with no inner schema');
     else out.push(...relaxations(def.innerType, allowed, path, used));
   } else if (def.type !== 'nullable' && Object.hasOwn(REFUSED_KINDS, def.type)) {
-    here(`a '${def.type}' node is refused: ${REFUSED_KINDS[def.type]}; the supported kinds are an object, an array, ${LEAF_KINDS.join(', ')} and an allow-listed nullable (README, "Leaf kinds")`);
+    here(`a '${def.type}' node is refused: ${REFUSED_KINDS[def.type]}; ${def.type === 'optional' ? OPTIONAL_REFUSED : `the supported kinds are an object, an array, ${LEAF_KINDS.join(', ')} and an allow-listed nullable (README, "Leaf kinds")`}`);
   } else {
     here(`a '${def.type}' node (not on the allow-list for this path)${def.type === 'nullable' ? '' : `; a strict leaf kind of its own needs '${def.type}' on LEAF_KINDS in test/schema-walk.ts (README, "Leaf kinds")`}`);
   }

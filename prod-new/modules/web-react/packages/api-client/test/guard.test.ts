@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { lex } from './lexer.ts';
 import type { Token } from './lexer.ts';
+import { OPTIONAL_REFUSED as OPTIONAL_MESSAGE } from './schema-walk.ts';
 
 // Trust model: this guards against the MISTAKES of an ordinary maintainer (a `.json()` added in a component-shaped
 // helper, an `as Account` to silence the compiler, a `Number(amount)` for a quick sum). It is not a defence against
@@ -322,25 +323,69 @@ export function pinnedNameUses(file: string, t: readonly Token[]): { tok: Token;
   return out;
 }
 
-/** Files in which `request` may be called in any shape: it is defined there (request.ts), forwarded there (parse.ts) or only re-exported (index.ts); schemas never call it. */
-export const SHAPE_EXEMPT: readonly string[] = ['request.ts', 'parse.ts', 'index.ts'];
+/** Files in which `request` may be called in any shape: it is defined there (request.ts) or forwarded there (parse.ts); schemas never call it. src/index.ts is NOT here: it is checked by `src-content` (re-exports only). */
+export const SHAPE_EXEMPT: readonly string[] = ['request.ts', 'parse.ts'];
+/** The files `src-content` does not read: they define or forward `request`; src/schemas/ is read by the schema rules. */
+export const CONTENT_EXEMPT: readonly string[] = ['request.ts', 'parse.ts'];
+
+export interface EndpointRange { readonly name: string; /** The token of the name where it is declared. */ readonly nameAt: number; readonly from: number; readonly to: number }
+
+/**
+ * From just after a function's parameter list: the index of the `{` that opens its BODY, skipping a return-type annotation
+ * (`: Promise<ParseResult<{ readonly id: number }>>`, `: { a: number }`, `: A & { b: 1 }`: a `{` inside angle brackets, or right
+ * after `:`, `&`, `|`, `<`, `,` or `=>`, is a type literal and is skipped whole). -1 when there is no body (an overload).
+ */
+export function bodyOpen(t: readonly Token[], from: number): number {
+  let angle = 0;
+  let paren = 0;
+  for (let x = from; x < t.length; x++) {
+    const q = t[x] as Token;
+    if (q.kind !== 'punct') continue;
+    if (q.text === '<') angle++;
+    else if (q.text === '<<') angle += 2;
+    else if (/^>+$/.test(q.text)) angle = Math.max(0, angle - q.text.length);
+    else if (q.text === '(' || q.text === '[') paren++;
+    else if (q.text === ')' || q.text === ']') paren--;
+    else if (q.text === '{') {
+      const prev = t[x - 1];
+      const typeLiteral = angle > 0 || paren > 0 || (prev !== undefined && prev.kind === 'punct' && [':', '&', '|', '<', ',', '=>'].includes(prev.text));
+      if (!typeLiteral) return x;
+      x = closeBrace(t, x);
+    } else if (q.text === ';' && angle === 0 && paren === 0) return -1;
+  }
+  return -1;
+}
 
 /**
  * ENDPOINT SHAPE (rule `endpoint-shape`). In every src/ file but SHAPE_EXEMPT and src/schemas/, a call of `request` is legal in
  * exactly two places, both at the top level of the module and both exported: (a) the WHOLE body of a function declaration,
- * `export function f(...) { return request(...); }` (no async, nothing before or after the return), and (b) the whole expression
- * of an arrow, `export const f = (...) => request(...);`. So an endpoint is a pure description: arguments in, the result of
+ * `export function f(...) { return request(...); }` (no async, nothing before or after the return; redundant parentheses around
+ * the call are fine, and so is a return type with braces in it), and (b) the whole expression of an arrow,
+ * `export const f = (...) => request(...);`. So an endpoint is a pure description: arguments in, the result of
  * `request` out, untouched. No `await`, `.then`, variable, `try` or conditional around or after it; no call inside an object
  * literal, a class, a nested function or a callback. What a response needs is done by the CALLER, which sees the typed result.
- * Returns the tokens of every other `request` call. The structure is read at the lexer level: top-level statements by depth.
+ * Returns the tokens of every other `request` call, and the ranges of the legal ones (the endpoints of the file). The structure
+ * is read at the lexer level: top-level statements by depth.
  */
-export function endpointShapeUses(file: string, t: readonly Token[]): { tok: Token; text: string }[] {
+export function endpointShapes(file: string, t: readonly Token[]): { uses: { tok: Token; text: string }[]; endpoints: EndpointRange[] } {
   const out: { tok: Token; text: string }[] = [];
-  if (SHAPE_EXEMPT.includes(file) || file.startsWith('schemas/')) return out;
+  const endpoints: EndpointRange[] = [];
+  if (SHAPE_EXEMPT.includes(file) || file.startsWith('schemas/')) return { uses: out, endpoints };
   const legal = new Set<number>();
   const isCallAt = (k: number): boolean => isIdent(t[k], 'request') && callOpen(t, k) >= 0 && !isP(t[k - 1], '.') && !isP(t[k - 1], '?.') && !isIdent(t[k - 1], 'function');
   /** The index of the token after the call `request(...)` at `k`, else -1. */
   const callEnd = (k: number): number => (isCallAt(k) ? closeOf(t, callOpen(t, k)) + 1 : -1);
+  /** The expression starting at `x` is `request(...)` inside any number of redundant parentheses: where the call is, and the token after the whole expression. */
+  const wholeCall = (x: number): { at: number; end: number } | null => {
+    let n = 0;
+    let a = x;
+    while (isP(t[a], '(')) { a++; n++; }
+    const e = callEnd(a);
+    if (e < 0) return null;
+    let end = e;
+    for (let i = 0; i < n; i++) { if (!isP(t[end], ')')) return null; end++; }
+    return { at: a, end };
+  };
   let depth = 0;
   let start = 0; // the first token of the statement being read
   for (let j = 0; j < t.length; j++) {
@@ -355,26 +400,154 @@ export function endpointShapeUses(file: string, t: readonly Token[]): { tok: Tok
       let x = j + 2;
       if (isP(t[x], '<')) { let d = 0; for (; x < t.length; x++) { const q = t[x] as Token; if (q.kind !== 'punct') continue; if (q.text === '<') d++; else if (q.text === '<<') d += 2; else if (/^>+$/.test(q.text)) { d -= q.text.length; if (d <= 0) { x++; break; } } } }
       if (!isP(t[x], '(')) continue;
-      x = closeOf(t, x) + 1;
-      for (let d = 0; x < t.length; x++) {
-        const q = t[x] as Token;
-        if (isP(q, '(') || isP(q, '[')) d++;
-        else if (isP(q, ')') || isP(q, ']')) d--;
-        else if (d === 0 && (isP(q, '{') || isP(q, ';'))) break;
-      }
-      if (!isP(t[x], '{')) continue;
-      const end = closeBrace(t, x);
-      const after = callEnd(x + 2);
-      if (isIdent(t[x + 1], 'return') && after >= 0 && isP(t[after], ';') && after + 1 === end) legal.add(x + 2);
+      const open = bodyOpen(t, closeOf(t, x) + 1);
+      if (open < 0) continue;
+      const end = closeBrace(t, open);
+      const w = isIdent(t[open + 1], 'return') ? wholeCall(open + 2) : null;
+      if (w !== null && isP(t[w.end], ';') && w.end + 1 === end) { legal.add(w.at); endpoints.push({ name: (t[j + 1] as Token).text, nameAt: j + 1, from: j - 1, to: end }); }
     } else if (isP(p, '=>')) {
       // export const name[: T] = (...)[: R] => request(...);   (the head of the statement is read back to its start)
       const head = isIdent(t[start], 'export') && isIdent(t[start + 1], 'const');
-      const after = callEnd(j + 1);
-      if (head && after >= 0 && (isP(t[after], ';') || after >= t.length)) legal.add(j + 1);
+      const w = wholeCall(j + 1);
+      if (head && w !== null && (isP(t[w.end], ';') || w.end >= t.length)) { legal.add(w.at); endpoints.push({ name: (t[start + 2] as Token).text, nameAt: start + 2, from: start, to: w.end }); }
     }
   }
-  const how = 'an endpoint is `export function f(...) { return request(...); }` or `export const f = (...) => request(...);` at the top level of the module, and nothing else: no await, .then, variable, try or conditional around or after it, no call in an object, a class, a nested function or a callback. What a response needs is done by the caller, which sees the typed result (README, "Adding an endpoint", step 6)';
+  const how = 'an endpoint is `export function f(...) { return request(...); }` or `export const f = (...) => request(...);` at the top level of the module, and nothing else: no await, .then, variable, try or conditional around or after it, no call in an object, a class, a nested function or a callback. If the return type has braces in it, name the return type (`type Row = { ... }`, then `Promise<ParseResult<Row>>`). What a response needs is done by the caller, which sees the typed result (README, "Adding an endpoint", step 6)';
   for (let k = 0; k < t.length; k++) if (isCallAt(k) && !legal.has(k)) out.push({ tok: t[k] as Token, text: `request( is called other than as the whole body of a top-level exported function (\`return request(...);\`) or arrow: ${how}` });
+  return { uses: out, endpoints };
+}
+
+export function endpointShapeUses(file: string, t: readonly Token[]): { tok: Token; text: string }[] {
+  return endpointShapes(file, t).uses;
+}
+
+/** The names of the endpoints a file declares (every exported function whose whole body is `return request(...)`). */
+export const endpointNamesOf = (file: string, source: string): string[] => endpointShapes(file, lex(source)).endpoints.map((e) => e.name);
+
+/**
+ * WHAT SRC FILES MAY CONTAIN (rule `src-content`), so that nothing in src/ can sit between an endpoint and its caller:
+ *  - src/index.ts holds ONLY `export ... from '...'` and `export type ... from '...'` statements (and comments).
+ *  - in every other file but request.ts, parse.ts and src/schemas/ an exported function is an ENDPOINT (its whole body is
+ *    `return request(...)`, rule `endpoint-shape`) or a PURE HELPER that never produces a response: no reference to any endpoint of
+ *    the package (`endpoints`: every exported function, in any src/ file, whose body is `return request(...)`), no `await`,
+ *    `async`, `.then(`, `.catch(`, `.finally(`, `new Promise`, `Promise.`. These are read in the WHOLE file, so a private
+ *    function that an exported one calls is covered as well.
+ * A consumer who wants `getInvoiceTidy` writes it in THEIR code, where the typed result is visible.
+ */
+export function srcContentUses(file: string, t: readonly Token[], endpoints: ReadonlySet<string>, own: readonly EndpointRange[]): { tok: Token; text: string }[] {
+  const out: { tok: Token; text: string }[] = [];
+  if (file.startsWith('schemas/') || CONTENT_EXEMPT.includes(file)) return out;
+  if (file === 'index.ts') {
+    let k = 0;
+    while (k < t.length) {
+      let x = k + 1;
+      let ok = isIdent(t[k], 'export');
+      if (ok && isIdent(t[x], 'type') && (isP(t[x + 1], '{') || isP(t[x + 1], '*'))) x++;
+      if (ok && isP(t[x], '{')) x = closeBrace(t, x) + 1;
+      else if (ok && isP(t[x], '*')) { x++; if (isIdent(t[x], 'as') && t[x + 1]?.kind === 'id') x += 2; } else ok = false;
+      ok = ok && isIdent(t[x], 'from') && t[x + 1]?.kind === 'str';
+      if (ok) { x += 2; if (isP(t[x], ';')) x++; k = x; continue; }
+      out.push({ tok: t[k] as Token, text: 'src/index.ts holds only `export ... from \'...\'` and `export type ... from \'...\'` statements: a function, a constant or an import written here is code no endpoint test covers; put it in a file next to endpoints.ts and re-export it (README, "Adding an endpoint", step 6)' });
+      let d = 0;
+      for (x = k + 1; x < t.length; x++) {
+        const q = t[x] as Token;
+        if (isP(q, '(') || isP(q, '[') || isP(q, '{')) d++;
+        else if (isP(q, ')') || isP(q, ']') || isP(q, '}')) d--;
+        else if (d === 0 && isP(q, ';')) { x++; break; } else if (d === 0 && isIdent(q, 'export')) break;
+      }
+      k = x;
+    }
+    return out;
+  }
+  const clause = new Set<number>();
+  for (let k = 0; k < t.length; k++) {
+    if ((!isIdent(t[k], 'import') && !isIdent(t[k], 'export')) || isP(t[k - 1], '.')) continue;
+    const open = t.findIndex((x, i) => i > k && i <= k + 3 && isP(x, '{'));
+    const from = open >= 0 ? closeBrace(t, open) + 1 : k + 1;
+    const end = isIdent(t[from], 'from') && t[from + 1]?.kind === 'str' ? from + 1 : isIdent(t[k], 'import') && t[k + 1]?.kind === 'str' ? k + 1 : -1;
+    if (end >= 0) for (let x = k; x <= end; x++) clause.add(x);
+  }
+  const decl = new Set(own.map((e) => e.nameAt));
+  const why = 'src/ holds endpoints (`return request(...)`) and pure helpers that never produce a response; code between an endpoint and its caller belongs in the caller, which sees the typed result (README, "Adding an endpoint", step 6)';
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (tok.kind !== 'id' || clause.has(k)) continue;
+    const afterDot = isP(t[k - 1], '.') || isP(t[k - 1], '?.');
+    if (!afterDot && (tok.text === 'await' || tok.text === 'async')) out.push({ tok, text: `\`${tok.text}\` in src/: ${why}` });
+    else if (afterDot && (tok.text === 'then' || tok.text === 'catch' || tok.text === 'finally') && isP(t[k + 1], '(')) out.push({ tok, text: `\`.${tok.text}(\` in src/: ${why}` });
+    else if (!afterDot && tok.text === 'Promise' && (isIdent(t[k - 1], 'new') || isP(t[k + 1], '.'))) out.push({ tok, text: `\`Promise\` used as a value in src/: ${why}` });
+    else if (!afterDot && endpoints.has(tok.text) && !decl.has(k) && !(isP(t[k + 1], ':') && !isP(t[k - 1], '?'))) out.push({ tok, text: `\`${tok.text}\` is an endpoint of this package and is referenced in src/: ${why}` });
+  }
+  return out;
+}
+
+/** The `key: value` entries at the top level of the object literal that opens at `open`: the key's text and token, and the value's token range [from, to). A spread or a computed key makes the whole literal unreadable (null; R3 reports it). */
+function literalEntries(t: readonly Token[], open: number): { key: string; keyTok: Token; from: number; to: number }[] | null {
+  const close = closeBrace(t, open);
+  const out: { key: string; keyTok: Token; from: number; to: number }[] = [];
+  let x = open + 1;
+  while (x < close) {
+    const kt = t[x] as Token;
+    if (isP(kt, '...') || isP(kt, '[')) return null;
+    if (kt.kind !== 'id' && kt.kind !== 'str') return null;
+    const key = kt.kind === 'str' ? (kt.raw ?? '') : kt.text;
+    let from = x + 1;
+    if (isP(t[x + 1], ':')) from = x + 2;
+    let d = 0;
+    let to = from;
+    for (; to < close; to++) {
+      const q = t[to] as Token;
+      if (isP(q, '(') || isP(q, '[') || isP(q, '{')) d++;
+      else if (isP(q, ')') || isP(q, ']') || isP(q, '}')) d--;
+      else if (d === 0 && isP(q, ',')) break;
+    }
+    out.push({ key, keyTok: kt, from: isP(t[x + 1], ':') ? from : x + 1, to: isP(t[x + 1], ':') ? to : x + 1 });
+    x = to + 1;
+  }
+  return out;
+}
+
+/**
+ * ROUTES ARE CONSTANTS (rule `route-literal`). In the spec literal of every `request(` call outside request.ts and parse.ts,
+ * `route` is ONE plain string literal (no template, no concatenation, no identifier: the values go in `params`, which the client
+ * encodes), and its `{name}` placeholders and the keys of the `params` literal are the same set. R3 reads the same literal.
+ */
+export function routeUses(file: string, t: readonly Token[]): { tok: Token; text: string }[] {
+  const out: { tok: Token; text: string }[] = [];
+  if (SCHEMA_FORWARDERS.includes(file) || file.startsWith('schemas/')) return out;
+  for (let k = 0; k < t.length; k++) {
+    if (!isIdent(t[k], 'request') || isP(t[k - 1], '.') || isP(t[k - 1], '?.') || isIdent(t[k - 1], 'function')) continue;
+    const open = callOpen(t, k);
+    if (open < 0) continue;
+    let d = 0;
+    let j = open + 1;
+    for (; j < t.length; j++) {
+      const p = t[j] as Token;
+      if (isP(p, '(') || isP(p, '[') || isP(p, '{')) d++;
+      else if (isP(p, ')') || isP(p, ']') || isP(p, '}')) { if (d === 0) break; d--; } else if (d === 0 && isP(p, ',')) break;
+    }
+    if (!isP(t[j], ',') || !isP(t[j + 1], '{')) continue; // not a literal: R3 says so
+    const entries = literalEntries(t, j + 1);
+    if (entries === null) continue;
+    const route = entries.find((e) => e.key === 'route');
+    const params = entries.find((e) => e.key === 'params');
+    if (route === undefined) continue;
+    const v = t[route.from];
+    if (route.to - route.from !== 1 || v === undefined || v.kind !== 'str') {
+      out.push({ tok: route.keyTok, text: 'route is not one plain string literal (a template, a concatenation or a name builds the path by hand and skips the encoding): write `route: \'/invoices/{invoiceId}\'` and pass the value in `params` (README, "Adding an endpoint", step 6)' });
+      continue;
+    }
+    const placeholders = [...(v.raw ?? '').matchAll(/\{([^{}]*)\}/g)].map((m) => m[1] ?? '');
+    let keys: string[] = [];
+    if (params !== undefined) {
+      if (!isP(t[params.from], '{')) { out.push({ tok: params.keyTok, text: 'params is not an object literal written at the call: its keys must be the {placeholders} of route' }); continue; }
+      const inner = literalEntries(t, params.from);
+      if (inner === null) { out.push({ tok: params.keyTok, text: 'params holds a spread or a computed key: its keys must be the {placeholders} of route' }); continue; }
+      keys = inner.map((e) => e.key);
+    }
+    for (const p of placeholders) if (!keys.includes(p)) out.push({ tok: route.keyTok, text: `route has the placeholder {${p}} and params has no key ${p} (README, "Adding an endpoint", step 6)` });
+    for (const key of keys) if (!placeholders.includes(key)) out.push({ tok: (params ?? route).keyTok, text: `params has the key ${key} and route has no {${key}} placeholder (README, "Adding an endpoint", step 6)` });
+  }
   return out;
 }
 
@@ -589,8 +762,11 @@ export function schemaUses(file: string, t: readonly Token[]): SchemaUse[] {
   return out;
 }
 
-/** Findings for one file. `file` is the path relative to src/, with forward slashes. */
-export function scan(file: string, source: string): Finding[] {
+/**
+ * Findings for one file. `file` is the path relative to src/, with forward slashes. `endpoints` is the set of endpoint names of the
+ * WHOLE package (`auditTree` passes the union over its files); omitted, it is the endpoints of this file alone.
+ */
+export function scan(file: string, source: string, endpoints?: ReadonlySet<string>): Finding[] {
   const out: Finding[] = [];
   const t = lex(source);
   const add = (rule: string, tok: Token | undefined, text: string): void => void out.push({ rule, file, line: tok?.line ?? 0, text });
@@ -601,9 +777,12 @@ export function scan(file: string, source: string): Finding[] {
     for (const u of schemaUses(file, t)) add(u.rule, u.tok, u.text);
   }
   for (const u of pinnedNameUses(file, t)) add('pinned-name', u.tok, u.text);
-  for (const u of endpointShapeUses(file, t)) add('endpoint-shape', u.tok, u.text);
+  for (const u of routeUses(file, t)) add('route-literal', u.tok, u.text);
+  const shapes = endpointShapes(file, t);
+  for (const u of shapes.uses) add('endpoint-shape', u.tok, u.text);
+  for (const u of srcContentUses(file, t, endpoints ?? new Set(shapes.endpoints.map((e) => e.name)), shapes.endpoints)) add('src-content', u.tok, u.text);
   if (inSchemas) for (const tk of destructuringMemberTargets(t)) add('schema-write', tk, `${tk.text}.<member> is an assignment target of a destructuring: a schema file does not write to a value`);
-  for (const u of zodUses(t)) add('zod-loose', u.tok, `${u.text} is not on the zod allow-list: add it to ZOD_MEMBERS / ZOD_METHODS in test/guard.test.ts with a reason`);
+  for (const u of zodUses(t)) add('zod-loose', u.tok, /(^|\.)(optional|exactOptional|nullish)$/.test(u.text) ? `${u.text}: ${OPTIONAL_MESSAGE}` : `${u.text} is not on the zod allow-list: add it to ZOD_MEMBERS / ZOD_METHODS in test/guard.test.ts with a reason`);
   for (const key of destructuredBodyKeys(t)) add('body-reader', key, `{ ${key.text} } destructured from a value: read a response body through parseResponse only`);
   let inModuleStmt = false;
   for (let k = 0; k < t.length; k++) {
@@ -651,7 +830,7 @@ export function scan(file: string, source: string): Finding[] {
       // After `z.` (and `z.iso.`) the member is checked by zodUses (layer 1); in a schema file any other member is layer 2.
       const zRooted = isIdent(t[k - 2], 'z') || (isIdent(t[k - 2], 'iso') && isIdent(t[k - 4], 'z'));
       if (afterDot && !zRooted && !ZOD_METHODS.has(name)) {
-        if (inSchemas && !SCHEMA_NON_ZOD_MEMBERS.has(name)) add('zod-member', tok, `.${name} in a schema file is not a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry: a zod method that relaxes a schema (.catch, .default, .optional, .partial, .loose, .extend, .or, ...) is refused on ANY receiver, a named schema included; extend ZOD_METHODS (a zod method) or SCHEMA_NON_ZOD_MEMBERS (a plain value's member: a superRefine that reads \`value.amount\` needs \`amount\` listed) in test/guard.test.ts with a reason and a control`);
+        if (inSchemas && !SCHEMA_NON_ZOD_MEMBERS.has(name)) add('zod-member', tok, name === 'optional' || name === 'exactOptional' || name === 'nullish' ? `.${name}: ${OPTIONAL_MESSAGE}` : `.${name} in a schema file is not a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry: a zod method that relaxes a schema (.catch, .default, .optional, .partial, .loose, .extend, .or, ...) is refused on ANY receiver, a named schema included; extend ZOD_METHODS (a zod method) or SCHEMA_NON_ZOD_MEMBERS (a plain value's member: a superRefine that reads \`value.amount\` needs \`amount\` listed) in test/guard.test.ts with a reason and a control`);
       }
     } else if (tok.kind === 'punct') {
       const p = tok.text;
@@ -713,7 +892,9 @@ export function walkSources(root: string): { files: string[]; refused: string[] 
 export function auditTree(root: string): { files: string[]; open: string[] } {
   const { files, refused } = walkSources(root);
   const open = refused.map((r) => `refused: ${r}`);
-  for (const f of files) for (const x of scan(f, readFileSync(join(root, f), 'utf8'))) open.push(`${x.rule} ${x.file}:${x.line} ${x.text}`);
+  const sources = new Map(files.map((f) => [f, readFileSync(join(root, f), 'utf8')] as const));
+  const endpoints = new Set([...sources].flatMap(([f, src]) => endpointNamesOf(f, src)));
+  for (const f of files) for (const x of scan(f, sources.get(f) ?? '', endpoints)) open.push(`${x.rule} ${x.file}:${x.line} ${x.text}`);
   return { files, open };
 }
 
@@ -766,7 +947,7 @@ const PKG = fileURLToPath(new URL('../', import.meta.url));
 const rulesAll = (src: string, file = 'x.ts'): string[] => scan(file, src).map((f) => f.rule);
 /** The per-call rules only: the exactly-one count rules of parse.ts and request.ts are checked with rulesAll. */
 // endpoint-shape has its own describe below: the samples that use `rules` are about the OTHER rules and may call request( in any shape.
-const rules = (src: string, file = 'x.ts'): string[] => rulesAll(src, file).filter((r) => !r.endsWith('-count') && r !== 'endpoint-shape');
+const rules = (src: string, file = 'x.ts'): string[] => rulesAll(src, file).filter((r) => !r.endsWith('-count') && r !== 'endpoint-shape' && r !== 'src-content');
 
 describe('the package source (every depth, every TypeScript extension) passes every rule', () => {
   it('there are source files to scan (control)', () => {
@@ -1268,7 +1449,7 @@ describe('real patches and ordinary code (test/controls.json): findings, compile
   const EXPECTED_CONTROLS = { finding: 38, ordinary: 19 } as const;
   const controls = (JSON.parse(readFileSync(join(PKG, 'test/controls.json'), 'utf8')) as { controls: Control[] }).controls;
   // these patches are about the schema rules; endpoint-shape (its own describe) is counted only for a control that lists it
-  const ruleSet = (c: Control): string[] => [...new Set(scan('ctl.ts', c.code.join('\n')).map((f) => f.rule))].filter((r) => r !== 'endpoint-shape' || c.rules.includes(r)).sort();
+  const ruleSet = (c: Control): string[] => [...new Set(scan('ctl.ts', c.code.join('\n')).map((f) => f.rule))].filter((r) => (r !== 'endpoint-shape' && r !== 'src-content') || c.rules.includes(r)).sort();
   it('there are findings and ordinary samples (control: the table is not empty)', () => {
     // PINNED: a control added to test/controls.json changes these two numbers, here, visibly (no count is written in prose)
     expect(controls.filter((c) => c.kind === 'finding').length).toBe(EXPECTED_CONTROLS.finding);
@@ -1279,7 +1460,7 @@ describe('real patches and ordinary code (test/controls.json): findings, compile
     for (const c of controls.filter((x) => x.kind === 'finding')) expect(ruleSet(c), c.name).toEqual([...c.rules]);
   });
   it('every ordinary sample passes every rule of src/', () => {
-    for (const c of controls.filter((x) => x.kind === 'ordinary')) expect(scan('ctl.ts', c.code.join('\n')).map((f) => `${f.rule}: ${f.text}`), c.name).toEqual([]);
+    for (const c of controls.filter((x) => x.kind === 'ordinary')) expect(scan('ctl.ts', c.code.join('\n')).filter((f) => f.rule !== 'src-content').map((f) => `${f.rule}: ${f.text}`), c.name).toEqual([]);
   });
   it('the compile status is declared for each (the live selftest compares it with tsc)', () => {
     for (const c of controls) expect(['ok', 'error'], c.name).toContain(c.tsc);
@@ -1491,9 +1672,125 @@ describe('endpoint-shape: `request(` is the whole body of a top-level exported f
     };
     for (const [name, code] of Object.entries(bad)) expect(shape(code).length, name).toBeGreaterThanOrEqual(1);
   });
-  it('the files that define, forward or re-export request, and src/schemas/, are not scanned; every other file is', () => {
+  it('the files that define or forward request, and src/schemas/, are not scanned; every other file is (src/index.ts too: it is read by src-content as well)', () => {
     const odd = `export async function a(c: ClientConfig) { const r = await ${CALL}; return r; }`;
-    for (const f of ['request.ts', 'parse.ts', 'index.ts', 'schemas/account.ts']) expect(shape(odd, f), f).toEqual([]);
-    for (const f of ['endpoints.ts', 'errors.ts', 'url.ts', 'accounts.ts', 'nested/x.ts']) expect(shape(odd, f).length, f).toBe(1);
+    for (const f of ['request.ts', 'parse.ts', 'schemas/account.ts']) expect(shape(odd, f), f).toEqual([]);
+    for (const f of ['endpoints.ts', 'errors.ts', 'url.ts', 'accounts.ts', 'nested/x.ts', 'index.ts']) expect(shape(odd, f).length, f).toBe(1);
+  });
+});
+
+describe('endpoint-shape reads a return type with braces and redundant parentheses (the lexer skips the annotation up to the body)', () => {
+  const PRE = `import { request } from './request.ts';\nimport type { ClientConfig } from './request.ts';\nimport { AccountSchema } from './schemas/index.ts';\nimport type { ParseResult } from './errors.ts';\n`;
+  const CALL = `request(c, { method: 'GET', route: '/a', schema: AccountSchema })`;
+  const shape = (code: string): string[] => scan('endpoints.ts', PRE + code).filter((f) => f.rule === 'endpoint-shape').map((f) => f.text);
+  it('a brace in the return type, a parenthesised call and a parenthesised arrow are clean; the same with a statement before the return is not', () => {
+    expect(shape(`export function a(c: ClientConfig): Promise<ParseResult<{ readonly id: number }>> { return ${CALL}; }`)).toEqual([]);
+    expect(shape(`export function a(c: ClientConfig): Promise<ParseResult<{ readonly id: number; readonly n: { readonly k: string } }>> {\n  return ${CALL};\n}`)).toEqual([]);
+    expect(shape(`export function a(c: ClientConfig): { readonly id: number } & Other { return ${CALL}; }`)).toEqual([]);
+    expect(shape(`export function a(c: ClientConfig) { return ( ${CALL} ); }`)).toEqual([]);
+    expect(shape(`export const a = (c: ClientConfig) => ( ${CALL} );`)).toEqual([]);
+    expect(shape(`export function a(c: ClientConfig): Promise<ParseResult<{ readonly id: number }>> { log(); return ${CALL}; }`)).toHaveLength(1);
+    expect(shape(`export function a(c: ClientConfig): Promise<ParseResult<{ readonly id: number }>> { return ( ${CALL} ).then((r) => r); }`)).toHaveLength(1);
+    expect(shape(`export function a(c: ClientConfig) { return ( ${CALL} ; }`)).toHaveLength(1);
+  });
+  it('a finding tells the maintainer to name a return type that has braces', () => {
+    expect(shape(`export function a(c: ClientConfig) { log(); return ${CALL}; }`)[0]).toContain('name the return type');
+  });
+});
+
+describe('src-content: src/index.ts only re-exports, and no helper in src/ sits between an endpoint and its caller', () => {
+  const PRE = `import { request } from './request.ts';\nimport type { ClientConfig } from './request.ts';\nimport { InvoiceSchema } from './schemas/index.ts';\nimport { getInvoice } from './invoices.ts';\n`;
+  const ENDPOINT = `export function getInvoice(c: ClientConfig, id: number, o: { readonly signal?: AbortSignal | undefined } = {}) { return request(c, { method: 'GET', route: '/invoices/{id}', params: { id }, schema: InvoiceSchema, signal: o.signal }); }\n`;
+  const NAMES = new Set(['getInvoice']);
+  const content = (code: string, file = 'tidy.ts'): string[] => scan(file, PRE + code, NAMES).filter((f) => f.rule === 'src-content').map((f) => f.text);
+  const TIDY = `export function getInvoiceTidy(config: ClientConfig, id: number, options = {}) { return getInvoice(config, id, options).then((r) => (r.ok && r.value.memo !== null ? { ok: true, value: { ...r.value, memo: r.value.memo.trim() } } : r)); }`;
+  it('controls: the README config helper, a params / route-string builder, an endpoint, type-only code and a private pure function are clean', () => {
+    expect(content(`export function withTrace(config: ClientConfig, traceId: string): ClientConfig {\n  return { ...config, headers: { ...config.headers, 'x-trace-id': traceId } };\n}`)).toEqual([]);
+    expect(content(`export function invoiceParams(id: number, page: number) { return { id, query: { page } }; }\nexport const invoiceRoute = (id: number): string => '/invoices/' + String(id);`)).toEqual([]);
+    expect(content(ENDPOINT, 'invoices.ts')).toEqual([]);
+    expect(content(`export interface Row { readonly id: number }\nexport type Rows = readonly Row[];\nfunction twice(n: number) { return n * 2; }\nexport const double = (n: number) => twice(n);`)).toEqual([]);
+    expect(content(`export { getInvoice } from './invoices.ts';`)).toEqual([]);
+  });
+  it('the reviewer\'s one-hop wrapper, with .then, with async / await, with .catch / .finally, a new Promise and a private caller, is a finding', () => {
+    expect(content(TIDY), 'then').not.toEqual([]);
+    expect(content(`export async function getInvoiceTidy(config: ClientConfig, id: number) { const r = await getInvoice(config, id); return r.ok ? { ok: true, value: { ...r.value, memo: r.value.memo?.trim() ?? '' } } : r; }`).length, 'async / await').toBeGreaterThanOrEqual(2);
+    expect(content(`export function a(config: ClientConfig) { return getInvoice(config, 1); }`), 'a bare call').toHaveLength(1);
+    expect(content(`export const a = (config: ClientConfig) => getInvoice(config, 1);`), 'an arrow').toHaveLength(1);
+    expect(content(`function inner(config: ClientConfig) { return getInvoice(config, 1); }\nexport const a = (config: ClientConfig) => inner(config);`), 'a private caller').toHaveLength(1);
+    expect(content(`export function a(p: PromiseLike<number>) { return p.catch(() => 0); }`)).toHaveLength(1);
+    expect(content(`export function a(p: PromiseLike<number>) { return p.finally(() => 0); }`)).toHaveLength(1);
+    expect(content(`export function a() { return new Promise((r) => r(1)); }`)).toHaveLength(1);
+    expect(content(`export function a() { return Promise.resolve(1); }`)).toHaveLength(1);
+    expect(content(`export const handler = { run: getInvoice };`), 'passed on as a value').toHaveLength(1);
+  });
+  it('the same wrapper written in src/index.ts is a finding, and index.ts may hold only export ... from statements', () => {
+    expect(content(`export { getInvoice } from './invoices.ts';\n${TIDY}`, 'index.ts').length).toBeGreaterThanOrEqual(1);
+    expect(scan('index.ts', "export { a, b } from './a.ts';\nexport type { T } from './a.ts';\nexport * from './b.ts';\nexport type * from './c.ts';\nexport * as ns from './d.ts';\n// a comment\n", NAMES).filter((f) => f.rule === 'src-content')).toEqual([]);
+    for (const [name, code] of Object.entries({ function: 'export function f() { return 1; }', const: 'export const x = 1;', import: "import { a } from './a.ts';", 'local list': 'const a = 1;\nexport { a };', default: 'export default 1;', 'a statement': 'log();', type: 'export type T = number;', 'with a body': "export { a } from './a.ts';\nexport const withTrace = (c: ClientConfig) => c;" })) {
+      expect(scan('index.ts', code, NAMES).filter((f) => f.rule === 'src-content').length, name).toBeGreaterThanOrEqual(1);
+    }
+  });
+  it('an object KEY that shares an endpoint\'s name (`{ ok: true }`) is not a reference', () => {
+    expect(scan('x.ts', 'export type R = { readonly ok: true; readonly getInvoice: 1 };\nexport const a = { ok: true, getInvoice: 1 };', NAMES).filter((f) => f.rule === "src-content")).toEqual([]);
+    expect(scan('x.ts', 'export const a = (x: boolean) => (x ? getInvoice : null);', NAMES).filter((f) => f.rule === "src-content")).toHaveLength(1);
+  });
+  it('request.ts, parse.ts and src/schemas/ are not read by this rule', () => {
+    for (const f of ['request.ts', 'parse.ts', 'schemas/a.ts']) expect(content(`export async function a() { return await x.then(1); }`, f), f).toEqual([]);
+  });
+  it('the endpoint names are read from the files: a wrapper in ANOTHER file of a tree is a finding (auditTree)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'api-client-guard-'));
+    try {
+      writeFileSync(join(dir, 'invoices.ts'), `import { request } from './request.ts';\nimport { InvoiceSchema } from './schemas/index.ts';\n${ENDPOINT.replace("import", '')}`);
+      writeFileSync(join(dir, 'tidy.ts'), `import { getInvoice } from './invoices.ts';\n${TIDY}\n`);
+      const open = auditTree(dir).open.filter((l) => l.startsWith('src-content'));
+      expect(open.length).toBeGreaterThanOrEqual(1);
+      expect(open.every((l) => l.includes('tidy.ts')), open.join('\n')).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('the shipped files pass unchanged', () => {
+    expect(auditTree(SRC).open.filter((l) => l.startsWith('src-content'))).toEqual([]);
+  });
+});
+
+describe('route-literal: route is one plain string literal and its {placeholders} are the keys of params', () => {
+  const PRE = `import { request } from './request.ts';\nimport { InvoiceSchema } from './schemas/index.ts';\n`;
+  const rule = (spec: string): string[] => scan('endpoints.ts', `${PRE}export function a(c: C, id: string) { return request(c, { method: 'GET', ${spec}, schema: InvoiceSchema }); }`).filter((f) => f.rule === 'route-literal').map((f) => f.text);
+  it('controls: a constant route with its params, no params without a placeholder, two placeholders, a string key, a shorthand and a quoted route', () => {
+    expect(rule("route: '/invoices/{id}', params: { id }")).toEqual([]);
+    expect(rule("route: '/invoices', query: { page: 1 }")).toEqual([]);
+    expect(rule("route: \"/o/{org}/i/{id}\", params: { org: 'x', 'id': id }")).toEqual([]);
+    expect(rule("params: { id: id }, route: '/invoices/{id}'")).toEqual([]);
+  });
+  it('a template, a concatenation, an identifier, a call and a no-substitution template are findings', () => {
+    expect(rule('route: `/invoices/${id}`')).toHaveLength(1);
+    expect(rule("route: '/invoices/' + id")).toHaveLength(1);
+    expect(rule('route: ROUTE')).toHaveLength(1);
+    expect(rule("route: path('/invoices')")).toHaveLength(1);
+    expect(rule('route: `/invoices`')).toHaveLength(1);
+  });
+  it('a placeholder with no params key, and a params key with no placeholder, are findings (either way round)', () => {
+    expect(rule("route: '/invoices/{id}'")[0]).toContain('{id}');
+    expect(rule("route: '/invoices/{id}', params: { other: id }").length).toBe(2);
+    expect(rule("route: '/invoices', params: { id }")[0]).toContain('id');
+    expect(rule("route: '/invoices/{id}', params: ids")).toHaveLength(1);
+    expect(rule("route: '/invoices/{id}', params: { ...ids }")).toHaveLength(1);
+  });
+  it('the shipped endpoints pass', () => {
+    expect(auditTree(SRC).open.filter((l) => l.startsWith('route-literal'))).toEqual([]);
+  });
+});
+
+describe('an optional key is refused with ONE message that says what to do instead (the guard and the schema walk say the same)', () => {
+  it('.optional(), .nullish(), z.optional( in a schema file are findings whose text is the refusal, not "add it to ZOD_MEMBERS"', () => {
+    for (const code of ['export const S = z.strictObject({ a: z.string().optional() });', 'export const S = z.strictObject({ a: z.string().nullish() });', 'export const S = z.strictObject({ a: z.optional(z.string()) });']) {
+      const f = scan('schemas/s.ts', `import { z } from 'zod';\n${code}`).filter((x) => x.rule === 'zod-loose' || x.rule === 'zod-member');
+      expect(f.length, code).toBeGreaterThanOrEqual(1);
+      for (const x of f) {
+        expect(x.text, code).toContain('always send the key, null when empty');
+        expect(x.text, code).not.toContain('add it to ZOD_MEMBERS');
+      }
+    }
   });
 });

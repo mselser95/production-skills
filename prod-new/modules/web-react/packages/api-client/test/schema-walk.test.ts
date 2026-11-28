@@ -15,6 +15,7 @@ import type { Allowed, SchemaModule } from './schema-walk.ts';
 // the failure prints the entry to add. The path is `$` (the root), `.key` (an object member), `[]` (an array element).
 const ALLOWED: readonly Allowed[] = [
   { path: '$.page.nextCursor', kind: 'nullable', reason: 'the last page has no cursor: the one nullable field of the envelope' },
+  { path: '$.billing', kind: 'nullable', reason: 'a statement nobody is billed for carries billing: null (the nullable nested object of StatementSchema)' },
 ];
 
 const DIR = fileURLToPath(new URL('../src/schemas/', import.meta.url));
@@ -176,5 +177,16 @@ describe('runtime walk: boolean, literal and enum are STRICT leaves; the kinds t
     const ok = { active: true, status: 'open', kind: 'invoice', version: 2, draft: false };
     expect(FLAGS.safeParse(ok).success).toBe(true);
     for (const bad of [{ ...ok, active: 'true' }, { ...ok, active: 1 }, { ...ok, active: null }, { ...ok, status: 'archived' }, { ...ok, status: 0 }, { ...ok, kind: 'quote' }, { ...ok, version: '2' }, { ...ok, version: 3 }, { ...ok, draft: true }, { ...ok, draft: 'false' }]) expect(FLAGS.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+});
+
+describe('an optional key is refused, and the walk says what to do instead', () => {
+  it('a schema with an optional (or nullish) field is a relaxation naming "always send the key, null when empty ... nullable"', () => {
+    const optional = z.strictObject({ id: z.int(), memo: z.string().optional() });
+    const lines = relaxations(optional, ALLOWED);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('$.memo');
+    expect(lines[0]).toContain('always send the key, null when empty');
+    expect(relaxations(z.strictObject({ memo: z.string().nullish() }), ALLOWED).join()).toContain('always send the key, null when empty');
   });
 });
