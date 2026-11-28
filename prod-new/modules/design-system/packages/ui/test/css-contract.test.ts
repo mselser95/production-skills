@@ -1,9 +1,10 @@
-// provenance: candidate; ttl: 2027-06-30; subject: stylesheet contract of every component, focus ring from the theme's focus token, motion respects reduced motion
+// provenance: candidate; ttl: 2027-06-30; subject: stylesheet contract of every component, focus ring from the theme's focus token, no removed outline, every animation and transition switched off under reduced motion
 // @vitest-environment node
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, stripCss } from './css.ts';
 import { isInteractive } from './rules.ts';
 
 const components = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
@@ -25,19 +26,16 @@ describe('stylesheet contract', () => {
 
     it(`${name}: an interactive component draws its focus ring from color.border.focus on :focus-visible`, () => {
       if (!interactive) return;
-      const rule = /[^{}]*:focus-visible[^{}]*\{([^}]*)\}/.exec(sheet);
-      expect(rule, `${name}.css has no :focus-visible rule`).not.toBeNull();
-      expect(rule?.[1] ?? '').toContain('var(--ds-color-border-focus)');
-      expect(rule?.[1] ?? '').toMatch(/outline\s*:(?!\s*(?:none|0))/);
+      expect(hasFocusVisibleRule(sheet), `${name}.css has no :focus-visible rule`).toBe(true);
+      expect(focusRingOk(sheet), `${name}.css: no :focus-visible rule sets a visible outline from var(--ds-color-border-focus)`).toBe(true);
     });
 
     it(`${name}: no focus outline is removed without a replacement`, () => {
-      expect(sheet).not.toMatch(/outline\s*:\s*(?:none|0)\s*;/);
+      expect(outlineFindings(sheet)).toEqual([]);
     });
 
-    it(`${name}: an animation is switched off under prefers-reduced-motion`, () => {
-      if (!/\banimation\s*:/.test(sheet)) return;
-      expect(sheet).toMatch(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/);
+    it(`${name}: every animation and transition is switched off under prefers-reduced-motion, for the same selector`, () => {
+      expect(motionFindings(sheet)).toEqual([]);
     });
   }
 
@@ -45,5 +43,88 @@ describe('stylesheet contract', () => {
     const sheet = read('Button', 'css');
     for (const c of ['primary', 'secondary', 'destructive', 'sm', 'lg', 'xl', 'loading']) expect(sheet).toContain(`.ds-button--${c}`);
     expect(sheet).toContain('.ds-button:disabled');
+  });
+});
+
+describe('the stylesheet parser reads declarations, not lines', () => {
+  it('finds a last declaration without a semicolon, nested rules, and the at-rules around a declaration', () => {
+    const p = parseCss(stripCss('.a { color: red; margin: 0 } @media (prefers-reduced-motion: reduce) { .a:hover { transition: none } }'));
+    expect(p.decls.map((d) => `${d.selector}|${d.prop}|${d.value}|${d.atRules.join('>')}`)).toEqual([
+      '.a|color|red|',
+      '.a|margin|0|',
+      '.a:hover|transition|none|@media (prefers-reduced-motion: reduce)',
+    ]);
+  });
+
+  it('a comment or a string cannot hide or fake a declaration', () => {
+    expect(parseCss(stripCss('.a { /* outline: none; */ content: "outline: none;"; }')).decls.map((d) => d.prop)).toEqual(['content']);
+  });
+});
+
+describe('outline: any removal without a visible replacement in the same rule is a finding', () => {
+  const bad = [
+    '.a { outline: none; }',
+    '.a { outline: 0; }',
+    '.a { outline: 0px }',
+    '.a { outline: none !important; }',
+    '.a { outline: none !important }',
+    '.a { outline-style: none; }',
+    '.a { outline-width: 0; }',
+    '.a { outline-width: 0px !important }',
+    '.a:focus-visible { outline: none }',
+    '.a { color: inherit; outline: none }',
+    '.a:focus { outline: none; box-shadow: none; }',
+    '.a:focus { outline: none; box-shadow: 0 0 0 var(--ds-border-width-medium) var(--ds-color-border-default); }',
+    '@media (prefers-contrast: more) { .a { outline: none; } } .a { outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus); }',
+  ];
+  const good = [
+    '.a:focus-visible { outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus); }',
+    '.a { outline: none; box-shadow: 0 0 0 var(--ds-border-width-medium) var(--ds-color-border-focus); }',
+    '.a { outline: none; outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus); }',
+    '.a { margin: 0; }',
+    '.a { content: "outline: none"; }',
+  ];
+  for (const [n, src] of bad.entries()) it(`bad #${n + 1}: ${src}`, () => expect(outlineFindings(src).length).toBeGreaterThan(0));
+  for (const [n, src] of good.entries()) it(`good #${n + 1}: ${src}`, () => expect(outlineFindings(src)).toEqual([]));
+});
+
+describe('motion: any animation or transition needs an off-switch for the SAME selector under reduced motion', () => {
+  const reduce = '@media (prefers-reduced-motion: reduce)';
+  const bad = [
+    '.a { animation: x var(--ds-motion-duration-slower) var(--ds-motion-easing-linear) infinite; }',
+    '.a { transition: opacity var(--ds-motion-duration-fast); }',
+    '.a { transition-duration: var(--ds-motion-duration-fast); }',
+    '.a { animation-name: x; }',
+    '.a { animation-duration: var(--ds-motion-duration-slow) }',
+    `.a { animation: x var(--ds-motion-duration-slow); } ${reduce} { .b { animation: none; } }`,
+    `.a { animation: x var(--ds-motion-duration-slow); } ${reduce} { .a { color: inherit; } }`,
+    `.a { animation: x var(--ds-motion-duration-slow); } ${reduce} { .a { transition: none; } }`,
+    `.a { transition: opacity var(--ds-motion-duration-fast); } ${reduce} { .a { animation: none; } }`,
+    `.a { transition: opacity var(--ds-motion-duration-fast); } ${reduce} { .a { transition-duration: var(--ds-motion-duration-fast); } }`,
+    '.a { animation: x var(--ds-motion-duration-slow); } @media (prefers-contrast: more) { .a { animation: none; } }',
+    `.a { animation: x var(--ds-motion-duration-slow); } ${reduce} { .b .a { animation: none; } }`,
+  ];
+  const good = [
+    `.a { animation: x var(--ds-motion-duration-slow); } ${reduce} { .a { animation: none; } }`,
+    `.a { animation: x var(--ds-motion-duration-slow); } ${reduce} { .a { animation-name: none } }`,
+    `.a { animation: x var(--ds-motion-duration-slow); } ${reduce} { .a { animation-duration: 0s; } }`,
+    `.a { transition: opacity var(--ds-motion-duration-fast); } ${reduce} { .a { transition: none !important } }`,
+    `.a { transition: opacity var(--ds-motion-duration-fast); } ${reduce} { .a { transition-duration: 0s; } }`,
+    `.a { transition-property: opacity; } ${reduce} { .a { transition-property: none; } }`,
+    `.a { animation: x var(--ds-motion-duration-slow); transition: opacity var(--ds-motion-duration-fast); } ${reduce} { .a { animation: none; transition: none; } }`,
+    '@media (prefers-reduced-motion: no-preference) { .a { animation: x var(--ds-motion-duration-slow); } }',
+    '.a { margin: 0; }',
+  ];
+  for (const [n, src] of bad.entries()) it(`bad #${n + 1}: ${src}`, () => expect(motionFindings(src).length).toBeGreaterThan(0));
+  for (const [n, src] of good.entries()) it(`good #${n + 1}: ${src}`, () => expect(motionFindings(src)).toEqual([]));
+});
+
+describe('focus ring: a visible outline from the focus token on a :focus-visible rule', () => {
+  it('is found when present and not when the ring is removed, drawn from another token, or on another pseudo-class', () => {
+    expect(focusRingOk('.a:focus-visible { outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus); }')).toBe(true);
+    expect(focusRingOk('.a:focus-visible { outline: none; }')).toBe(false);
+    expect(focusRingOk('.a:focus-visible { outline: var(--ds-border-width-medium) solid var(--ds-color-border-default); }')).toBe(false);
+    expect(focusRingOk('.a:focus { outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus); }')).toBe(false);
+    expect(hasFocusVisibleRule('.a:focus { color: inherit; }')).toBe(false);
   });
 });

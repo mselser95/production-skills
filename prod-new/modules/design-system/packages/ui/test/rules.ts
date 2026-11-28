@@ -6,6 +6,7 @@
 // instead of silently hiding the rest of it (write `&apos;` or move the text into a string).
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { CSS_PROPS, keyframeNames, lineIndex, parseCss, preludeFindings, stripCss, valueFindings } from './css.ts';
 
 export interface Finding {
   readonly rule: Rule;
@@ -28,6 +29,9 @@ export const RULES = [
   'raw-colour',
   'raw-length',
   'raw-duration',
+  'raw-number',
+  'raw-value',
+  'important',
   'unknown-token',
   'dangerous-html',
   'module-scope-global',
@@ -197,7 +201,6 @@ export function lex(src: string): { tokens: Token[]; unterminated: number[] } {
 //   duration `0s` and `0ms`.
 const COLOUR_FUNCTIONS = /\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/g;
 const HEX_COLOUR = /#[0-9a-fA-F]{3,8}\b/g;
-const NAMED_COLOURS = new Set(['black', 'white', 'red', 'green', 'blue', 'gray', 'grey', 'silver', 'maroon', 'purple', 'fuchsia', 'lime', 'olive', 'yellow', 'navy', 'teal', 'aqua', 'orange', 'pink', 'brown', 'gold', 'cyan', 'magenta', 'indigo', 'violet', 'beige', 'coral', 'crimson', 'salmon', 'tomato', 'khaki', 'ivory', 'tan']);
 const LENGTH = /(?<![\w.#])(?<!\w-)(\d*\.?\d+)(px|rem|em|ex|ch|vh|vw|vmin|vmax|vb|vi|svh|svw|dvh|dvw|lvh|lvw|pt|pc|cm|mm|in|cap|lh|rlh)\b/g;
 const DURATION = /(?<![\w.#])(?<!\w-)(\d*\.?\d+)(ms|s)\b/g;
 
@@ -205,16 +208,13 @@ function isZero(n: string): boolean {
   return /^0*\.?0*$/.test(n) && /0/.test(n);
 }
 
-export function rawValueFindings(text: string, file: string, lineOf: (index: number) => number, withNamed: boolean): Finding[] {
+export function rawValueFindings(text: string, file: string, lineOf: (index: number) => number): Finding[] {
   const out: Finding[] = [];
   const add = (rule: Rule, index: number, t: string): void => {
     out.push({ rule, file, line: lineOf(index), text: t });
   };
   for (const m of text.matchAll(HEX_COLOUR)) add('raw-colour', m.index, m[0]);
   for (const m of text.matchAll(COLOUR_FUNCTIONS)) add('raw-colour', m.index, m[0]);
-  if (withNamed) {
-    for (const m of text.matchAll(/(?<![\w-])[A-Za-z]+(?![\w-])/g)) if (NAMED_COLOURS.has(m[0].toLowerCase())) add('raw-colour', m.index, m[0]);
-  }
   for (const m of text.matchAll(LENGTH)) {
     const n = m[1] ?? '';
     if (isZero(n)) continue;
@@ -228,59 +228,58 @@ export function rawValueFindings(text: string, file: string, lineOf: (index: num
   return out;
 }
 
-const lineIndex = (src: string): ((index: number) => number) => {
-  const starts = [0];
-  for (let k = 0; k < src.length; k++) if (src[k] === '\n') starts.push(k + 1);
-  return (index) => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if ((starts[mid] ?? 0) <= index) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo + 1;
-  };
-};
-
-/** Comments removed and string contents blanked, same length and same newlines. */
-function stripCss(src: string): string {
-  let out = '';
-  let i = 0;
-  while (i < src.length) {
-    const c = src[i] ?? '';
-    if (src.startsWith('/*', i)) {
-      const end = src.indexOf('*/', i + 2);
-      const stop = end < 0 ? src.length : end + 2;
-      out += src.slice(i, stop).replace(/[^\n]/g, ' ');
-      i = stop;
-    } else if (c === '"' || c === "'") {
-      let j = i + 1;
-      while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
-      out += c + ' '.repeat(Math.max(0, j - i - 1)) + (src[j] === c ? c : '');
-      i = src[j] === c ? j + 1 : j;
-    } else {
-      out += c;
-      i++;
-    }
+/**
+ * CSS findings: every declaration's value under the allow-list grammar of test/css.ts (a token, an explicit keyword, an
+ * explicit function, a number only where the per-property table allows), plus at-rule headers and `!important`.
+ * `known` is the set of custom property names a component may read (the theme contract's variables).
+ */
+export function cssFindings(src: string, file: string, known: ReadonlySet<string>): Finding[] {
+  const parsed = parseCss(stripCss(src));
+  const keyframes = keyframeNames(parsed);
+  const out: Finding[] = [];
+  for (const p of parsed.preludes) for (const f of preludeFindings(p.text)) out.push({ rule: f.rule, file, line: p.line, text: f.text });
+  for (const d of parsed.decls) {
+    if (d.important) out.push({ rule: 'important', file, line: d.line, text: `${d.prop}: ${d.value} !important` });
+    if (d.prop.startsWith('--') && !d.prop.startsWith('--_')) out.push({ rule: 'unknown-token', file, line: d.line, text: `${d.prop} declared (a component-private property starts with --_)` });
+    for (const f of valueFindings(d.prop, d.value, { known, keyframes })) out.push({ rule: f.rule, file, line: d.line, text: f.text });
   }
   return out;
 }
 
-/** CSS findings. `known` is the set of custom property names a component may read (the theme contract's variables). */
-export function cssFindings(src: string, file: string, known: ReadonlySet<string>): Finding[] {
-  const clean = stripCss(src);
-  const lineOf = lineIndex(src);
-  const out: Finding[] = [];
-  for (const m of clean.matchAll(/var\(\s*(--[\w-]+)/g)) {
-    const name = m[1] ?? '';
-    if (!known.has(name) && !name.startsWith('--_')) out.push({ rule: 'unknown-token', file, line: lineOf(m.index), text: name });
+// ---- values that reach a style or a presentational attribute from TypeScript: the same grammar as the stylesheets.
+const PRESENTATIONAL = new Set(['fill', 'stroke', 'stopcolor', 'floodcolor', 'lightingcolor', 'color', 'bgcolor']);
+const PRESENTATIONAL_PROP: Record<string, string> = { fill: 'fill', stroke: 'stroke', stopcolor: 'stop-color', floodcolor: 'flood-color', lightingcolor: 'lighting-color', color: 'color', bgcolor: 'background-color' };
+
+/** The JSX attribute name that ends at token `k` (`stop-color` is three tokens), or null when `k` is not in an attribute position. */
+function attributeName(t: readonly Token[], k: number): string | null {
+  let j = k;
+  let name = t[j]?.text ?? '';
+  while (t[j - 1]?.text === '-' && t[j - 2]?.kind === 'id') {
+    name = `${t[j - 2]?.text ?? ''}-${name}`;
+    j -= 2;
   }
-  const blanked = clean
-    .replace(/--[\w-]+/g, (s) => ' '.repeat(s.length))
-    .replace(/\.[A-Za-z_-][\w-]*/g, (s) => ' '.repeat(s.length))
-    .replace(/@keyframes\s+[\w-]+/g, (s) => ' '.repeat(s.length));
-  out.push(...rawValueFindings(blanked, file, lineOf, true));
+  const before = t[j - 1];
+  if (before === undefined || (before.kind === 'id' && ['const', 'let', 'var', 'return', 'typeof', 'in', 'of'].includes(before.text))) return null;
+  if (!(before.kind === 'id' || before.kind === 'str' || before.kind === 'tpl' || before.text === '}' || before.text === '"')) return null;
+  const key = name.replace(/-/g, '').toLowerCase();
+  return PRESENTATIONAL.has(key) ? key : null;
+}
+
+/** A colour attribute holds a token, `currentColor`, `none`, `inherit`, `transparent` or a `url(#id)` reference; nothing else. */
+function presentationalFindings(key: string, value: string, known: ReadonlySet<string>): { rule: Rule; text: string }[] {
+  if (/^\s*url\(#[\w-]+\)\s*$/.test(value)) return [];
+  return valueFindings(PRESENTATIONAL_PROP[key] ?? key, value.trim(), { known });
+}
+
+/** CSS written inside a string or template chunk (`color: red; margin: 12px`): each recognised declaration obeys the grammar. */
+function declarationTextFindings(text: string, known: ReadonlySet<string>): { rule: Rule; text: string }[] {
+  const out: { rule: Rule; text: string }[] = [];
+  for (const m of text.matchAll(/(?:^|[;{])\s*([a-zA-Z-]+)\s*:\s*([^;{}]*)/g)) {
+    const prop = (m[1] ?? '').toLowerCase();
+    const value = (m[2] ?? '').trim();
+    if (!CSS_PROPS.has(prop) || value === '') continue;
+    out.push(...valueFindings(prop, value, { known }));
+  }
   return out;
 }
 
@@ -289,7 +288,7 @@ const FC_NAMES = new Set(['FC', 'FunctionComponent', 'VFC', 'VoidFunctionCompone
 const HTML_SINKS = new Set(['dangerouslySetInnerHTML', 'innerHTML', 'outerHTML', 'insertAdjacentHTML']);
 
 /** TypeScript / TSX findings for one source file. */
-export function tsFindings(src: string, file: string): Finding[] {
+export function tsFindings(src: string, file: string, known: ReadonlySet<string> = new Set()): Finding[] {
   const { tokens: t, unterminated } = lex(src);
   const lineOf = lineIndex(src);
   const out: Finding[] = [];
@@ -311,11 +310,19 @@ export function tsFindings(src: string, file: string): Finding[] {
     const next = t[k + 1];
     if (tok.kind === 'str' || tok.kind === 'tpl') {
       const text = tok.raw;
-      for (const f of rawValueFindings(text, file, () => tok.line, false)) out.push(f);
+      for (const f of rawValueFindings(text, file, () => tok.line)) out.push(f);
+      for (const f of declarationTextFindings(text, known)) out.push({ rule: f.rule, file, line: tok.line, text: f.text });
       if (tok.kind === 'str' && /^use (?:client|server)$/.test(text)) add('server-directive', tok.line, `'${text}'`);
       if (text.includes('react-server-dom')) add('server-directive', tok.line, text);
       if (HTML_SINKS.has(text)) add('dangerous-html', tok.line, text);
       if (alias === 'import' || alias === 'export-star') alias = 'none';
+    }
+    if (tok.kind === 'punct' && tok.text === '=' && prev?.kind === 'id') {
+      const name = attributeName(t, k - 1);
+      const value = t[next?.text === '{' ? k + 2 : k + 1];
+      if (name !== null && value !== undefined && (value.kind === 'str' || (value.kind === 'tpl' && value.opens !== true))) {
+        for (const f of presentationalFindings(name, value.raw, known)) out.push({ rule: f.rule, file, line: value.line, text: `${name}=${value.raw}: ${f.text}` });
+      }
     }
     if (tok.kind === 'id') {
       if (HTML_SINKS.has(tok.text)) add('dangerous-html', tok.line, tok.text);

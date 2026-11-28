@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { HAIRLINE_PROPS, KEYWORDS, UNITLESS_OK, valueFindings } from './css.ts';
 import { RULES, cssFindings, indexExports, isInteractive, lex, structureFindings, tsFindings, walk } from './rules.ts';
 import type { Finding, Rule } from './rules.ts';
 
@@ -25,7 +26,7 @@ function contractVars(): Set<string> {
 }
 const KNOWN = contractVars();
 const rulesOf = (f: Finding[]): Rule[] => [...new Set(f.map((x) => x.rule))].sort();
-const ts = (src: string): Rule[] => rulesOf(tsFindings(src, 'x.tsx'));
+const ts = (src: string): Rule[] => rulesOf(tsFindings(src, 'x.tsx', KNOWN));
 const css = (src: string): Rule[] => rulesOf(cssFindings(src, 'x.css', KNOWN));
 
 describe('the guard has something to guard', () => {
@@ -47,7 +48,7 @@ describe('every finding in src', () => {
   it('no TypeScript source has a finding', () => {
     const found: string[] = [];
     for (const f of walk(srcDir).filter((x) => /\.tsx?$/.test(x))) {
-      for (const x of tsFindings(readFileSync(join(srcDir, f), 'utf8'), f)) found.push(`${x.file}:${x.line} ${x.rule} ${x.text}`);
+      for (const x of tsFindings(readFileSync(join(srcDir, f), 'utf8'), f, KNOWN)) found.push(`${x.file}:${x.line} ${x.rule} ${x.text}`);
     }
     expect(found).toEqual([]);
   });
@@ -76,7 +77,7 @@ const CASES: readonly Case[] = [
   { rule: 'raw-colour', kind: 'css', bad: '.a { color: rgb(0 0 0); }', good: '.a { color: currentcolor; }' },
   { rule: 'raw-colour', kind: 'css', bad: '.a { border: var(--ds-border-width-thin) solid red; }', good: '.a { border: var(--ds-border-width-thin) solid var(--ds-color-border-default); }' },
   { rule: 'raw-colour', kind: 'ts', bad: "const c = '#a1b2c3';", good: "const c = 'ds-button';" },
-  { rule: 'raw-length', kind: 'css', bad: '.a { padding: 12px; }', good: '.a { padding: 0; margin: 0px; border-width: 1px; width: 50%; line-height: 1.5; }' },
+  { rule: 'raw-length', kind: 'css', bad: '.a { padding: 12px; }', good: '.a { padding: 0; margin: 0px; inline-size: 1px; width: 50%; flex: 1; }' },
   { rule: 'raw-length', kind: 'css', bad: '.a { margin: -0.5rem; }', good: '.a { margin: calc(var(--ds-space-inset-sm) * -1); }' },
   { rule: 'raw-length', kind: 'css', bad: '.a { width: calc(100% - 4px); }', good: '.a { width: calc(100% - var(--ds-space-inset-xs)); transform: rotate(360deg); }' },
   { rule: 'raw-length', kind: 'ts', bad: "const w = '2rem';", good: "const w = 'ds-button--2xl';" },
@@ -84,6 +85,40 @@ const CASES: readonly Case[] = [
   { rule: 'raw-duration', kind: 'css', bad: '.a { animation: spin 1.5s linear infinite; }', good: '.a { animation: spin var(--ds-motion-duration-slower) linear infinite; }' },
   { rule: 'raw-duration', kind: 'ts', bad: "const t = '0.3s ease';", good: "const t = 'ds-fast';" },
   { rule: 'unknown-token', kind: 'css', bad: '.a { color: var(--ds-color-text-primry); }', good: '.a { color: var(--ds-color-text-primary); --_local: 1; margin: var(--_local); }' },
+  // ---- the allow-list: any other identifier, a fallback, !important, a number where the contract has a token
+  { rule: 'raw-colour', kind: 'css', bad: '.a { color: lightgray; }', good: '.a { color: inherit; }' },
+  { rule: 'raw-colour', kind: 'css', bad: '.a { background: rebeccapurple }', good: '.a { background: transparent }' },
+  { rule: 'raw-colour', kind: 'css', bad: '.a { border-color: Canvas; }', good: '.a { border-color: var(--ds-color-border-default); }' },
+  { rule: 'raw-colour', kind: 'css', bad: '.a { box-shadow: 0 0 0 var(--ds-border-width-thin) GrayText; }', good: '.a { box-shadow: 0 0 0 var(--ds-border-width-thin) var(--ds-color-border-focus); }' },
+  { rule: 'raw-colour', kind: 'css', bad: '.a { color: color-mix(in srgb, var(--ds-color-text-primary) 50%, white); }', good: '.a { color: var(--ds-color-text-primary); }' },
+  { rule: 'raw-colour', kind: 'ts', bad: 'const a = <path fill="red" />;', good: 'const a = <path fill="currentColor" stroke="none" />;' },
+  { rule: 'raw-colour', kind: 'ts', bad: 'const a = <path fill="#fff" />;', good: 'const a = <path fill="url(#grad)" stroke="var(--ds-color-border-default)" />;' },
+  { rule: 'raw-colour', kind: 'ts', bad: 'const a = <stop stop-color="gold" />;', good: 'const a = <stop stopColor="currentColor" />;' },
+  { rule: 'raw-colour', kind: 'ts', bad: "const a = <path stroke={'blue'} />;", good: 'const a = <path stroke={cond ? undefined : "none"} />;' },
+  { rule: 'raw-colour', kind: 'ts', bad: 'const css = `color: red`;', good: 'const css = `color: ${x}`;\nconst note = `Note: red is a colour`;' },
+  { rule: 'raw-colour', kind: 'ts', bad: "const css = 'border: 1px solid tomato';", good: "const css = 'border: var(--ds-border-width-thin) solid currentcolor';" },
+  { rule: 'raw-colour', kind: 'ts', bad: "const a = <svg color=\"navy\" />;", good: 'const color = "primary";\nconst f = ({ color = "primary" }) => color;' },
+  { rule: 'raw-length', kind: 'css', bad: '.a { border: 1px solid currentcolor; }', good: '.a { border: var(--ds-border-width-thin) solid currentcolor; }' },
+  { rule: 'raw-length', kind: 'css', bad: '.a { outline-offset: 1px; }', good: '.a { outline-offset: var(--ds-border-width-medium); }' },
+  { rule: 'raw-length', kind: 'css', bad: '@media (min-width: 40em) { .a { margin: 0; } }', good: '@media (prefers-reduced-motion: reduce) { .a { margin: 0; } }' },
+  { rule: 'raw-length', kind: 'css', bad: '.a { translate: 0 12px; }', good: '.a { margin: -1px; clip-path: inset(50%); }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { z-index: 5; }', good: '.a { z-index: var(--ds-z-index-raised); }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { font-weight: 600 }', good: '.a { font-weight: var(--ds-font-weight-medium) }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { line-height: 1.5; }', good: '.a { line-height: var(--ds-line-height-tight); flex: 1 1 0; opacity: 0.5; order: 2; }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { margin: 4; }', good: '.a { margin: calc(var(--ds-space-inset-sm) * 2) calc(-1 * var(--ds-space-inset-sm)); }' },
+  { rule: 'raw-number', kind: 'css', bad: '.a { width: calc(var(--ds-space-inset-sm) + 3); }', good: '.a { width: calc(var(--ds-space-inset-sm) / 2); transform: scale(1.1) rotate(0.5turn); }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { margin: var(--ds-space-inset-sm, 1px); }', good: '.a { margin: var(--ds-space-inset-sm); }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { font-family: system-ui; }', good: '.a { font-family: var(--ds-font-family-sans); font: inherit; }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { background: url(x.png); }', good: '.a { background: none; content: ""; }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { display: inlne-flex; }', good: '.a { display: inline-flex; cursor: pointer; overflow-wrap: anywhere; }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { animation: spin var(--ds-motion-duration-slower) linear infinite; } @keyframes spin { to { transform: none; } }', good: '.a { animation: spin var(--ds-motion-duration-slower) var(--ds-motion-easing-linear) infinite; } @keyframes spin { to { transform: none; } }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { color: var(--ds-color-text-primary); } @import "x.css";', good: '.a { color: var(--ds-color-text-primary); }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { width: calc(env(safe-area-inset-top) + 0px); }', good: '.a { width: min(100%, var(--ds-control-height-lg)); }' },
+  { rule: 'raw-value', kind: 'css', bad: '.a { transition: wibble var(--ds-motion-duration-fast); }', good: '.a { transition: opacity var(--ds-motion-duration-fast) var(--ds-motion-easing-standard), transform var(--ds-motion-duration-fast) var(--ds-motion-easing-standard); }' },
+  { rule: 'important', kind: 'css', bad: '.a { color: var(--ds-color-text-primary) !important; }', good: '.a { color: var(--ds-color-text-primary); }' },
+  { rule: 'important', kind: 'css', bad: '.a { margin: 0 ! important }', good: '.a { margin: 0 }' },
+  { rule: 'unknown-token', kind: 'css', bad: '.a { --local: var(--ds-space-inset-sm); }', good: '.a { --_local: var(--ds-space-inset-sm); }' },
+  { rule: 'unknown-token', kind: 'css', bad: '.a { margin: var(--ds-space-nope); }', good: '.a { margin: var(--ds-space-inset-sm); }' },
   { rule: 'dangerous-html', kind: 'ts', bad: 'const x = <p dangerouslySetInnerHTML={{ __html: y }} />;', good: '// dangerouslySetInnerHTML is refused\nconst x = <p>{y}</p>;' },
   { rule: 'dangerous-html', kind: 'ts', bad: 'el.innerHTML = y;', good: 'el.textContent = y;' },
   { rule: 'module-scope-global', kind: 'ts', bad: 'const w = window.innerWidth;', good: 'export function f() { return window.innerWidth; }\nconst g = () => document.title;\nexport const ok = typeof window === "undefined";' },
@@ -108,7 +143,7 @@ describe('each rule fires on a bad fixture and stays quiet on a good one', () =>
     const structural: Rule[] = ['component-files', 'export-without-test', 'component-not-exported', 'css-not-imported', 'accessible-name-call'];
     const covered = new Set(CASES.map((c) => c.rule));
     expect(RULES.filter((r) => !covered.has(r) && !structural.includes(r))).toEqual([]);
-    expect(RULES).toHaveLength(20);
+    expect(RULES).toHaveLength(23);
   });
 
   for (const [n, c] of CASES.entries()) {
@@ -128,6 +163,45 @@ describe('each rule fires on a bad fixture and stays quiet on a good one', () =>
   it('lex keeps template text apart from the code in its substitutions', () => {
     const kinds = lex('const t = `a${b}c`;').tokens.map((x) => x.kind);
     expect(kinds).toEqual(['id', 'id', 'punct', 'tpl', 'id', 'tpl', 'punct']);
+  });
+});
+
+// Named colours are NOT a list here: any identifier outside KEYWORDS is a finding. This list is only the check on KEYWORDS.
+const NAMED_AND_SYSTEM_COLOURS = 'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext'.split(' ');
+
+describe('the value grammar is an allow-list', () => {
+  it('no CSS named colour and no system colour is a keyword', () => {
+    expect(NAMED_AND_SYSTEM_COLOURS.filter((c) => KEYWORDS.has(c))).toEqual([]);
+    expect(NAMED_AND_SYSTEM_COLOURS.length).toBeGreaterThan(140);
+  });
+
+  it('every named and system colour is a finding in a colour property, and a bare identifier is not a colour only because it is unlisted', () => {
+    for (const c of NAMED_AND_SYSTEM_COLOURS) expect(css(`.a { color: ${c}; }`), c).toContain('raw-colour');
+    expect(css('.a { display: notakeyword; }')).toEqual(['raw-value']);
+  });
+
+  it('the unitless numbers allowed are exactly the table, and never z-index, font-weight or line-height', () => {
+    for (const p of UNITLESS_OK) expect(valueFindings(p, '3', { known: KNOWN }), p).toEqual([]);
+    for (const p of ['z-index', 'font-weight', 'line-height', 'margin', 'width', 'letter-spacing']) expect(UNITLESS_OK.has(p), p).toBe(false);
+    for (const p of ['z-index', 'font-weight', 'line-height']) expect(valueFindings(p, '3', { known: KNOWN }).map((f) => f.rule), p).toEqual(['raw-number']);
+  });
+
+  it('1px is allowed only on the sizes and margins of the visually-hidden idiom, never on a border or outline', () => {
+    for (const p of HAIRLINE_PROPS) expect(valueFindings(p, '1px', { known: KNOWN }), p).toEqual([]);
+    for (const p of ['border', 'border-width', 'border-block-start', 'outline', 'outline-width', 'outline-offset', 'padding', 'gap']) expect(valueFindings(p, '1px', { known: KNOWN }).map((f) => f.rule), p).toEqual(['raw-length']);
+    expect(valueFindings('width', '2px', { known: KNOWN }).map((f) => f.rule)).toEqual(['raw-length']);
+  });
+
+  it('functions: calc, min, max, clamp and the transform family are allowed with token arguments; anything else is not', () => {
+    const ok = ['calc(var(--ds-space-inset-sm) * 2)', 'clamp(var(--ds-space-inset-sm), 50%, var(--ds-space-inset-lg))', 'min(100%, calc(var(--ds-space-inset-sm) + var(--ds-space-inset-md)))'];
+    for (const v of ok) expect(valueFindings('width', v, { known: KNOWN }), v).toEqual([]);
+    for (const v of ['calc(var(--ds-space-inset-sm) + 4px)', 'clamp(1rem, 5vw, 2rem)', 'attr(data-w)', 'url(x)', 'rgb(0 0 0)', 'var(--ds-space-inset-sm, 0)']) expect(valueFindings('width', v, { known: KNOWN }).length, v).toBeGreaterThan(0);
+  });
+
+  it('a declaration without a trailing semicolon, and one after a nested block, are read', () => {
+    expect(css('.a { color: red }')).toEqual(['raw-colour']);
+    expect(css('@media (prefers-reduced-motion: reduce) { .a { margin: 4px } .b { color: red } }')).toEqual(['raw-colour', 'raw-length']);
+    expect(css('.a { &:hover { color: red } }')).toEqual(['raw-colour']);
   });
 });
 

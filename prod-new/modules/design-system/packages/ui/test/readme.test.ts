@@ -19,18 +19,36 @@ describe('README claims that can be checked by text', () => {
     for (const phrase of ['layout and overflow', 'real focus ring', '`:focus-visible` heuristics', 'pointer versus keyboard modality']) expect(readme).toContain(phrase);
   });
 
-  it('lists the token exemptions: 0, the 1px hairline, 0s, the colour keywords', () => {
-    for (const phrase of ['`0` with any unit', '`1px` hairline', '`0s`', '`transparent`', '`currentcolor`']) expect(readme).toContain(phrase);
+  it('lists the token exemptions: 0, the visually-hidden 1px, 0s, the colour keywords, the unitless table', () => {
+    for (const phrase of ['`0` with any unit', 'visually-hidden idiom', '`0s`', '`transparent`', '`currentcolor`', 'NEVER `z-index`, `font-weight` or `line-height`']) expect(readme).toContain(phrase);
   });
 
-  it('labels each file of the worked example, and the index line to append', () => {
-    const labels = [...readme.matchAll(/<!-- (file|append): (\S+) -->\n```\w*\n/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''}`);
+  it('says what to do when the contract has no token, and names the file and the test', () => {
+    for (const phrase of ['When the contract has no token for what you need', 'packages/theme/src/contract.ts', 'packages/theme/test/theme.test.ts', 'Never write the literal']) expect(readme).toContain(phrase);
+  });
+
+  it('gives the user-event import form that passes tsc under nodenext, and the shipped tests use it', () => {
+    expect(readme).toContain("import { userEvent } from '@testing-library/user-event';");
+    expect(readme).toContain('TS2339');
+    expect(/import\s+userEvent\s+from/.test(readme.replace(/`import userEvent from \.\.\.`/g, ''))).toBe(false);
+  });
+
+  it('labels each file of the worked example and the index line to append, each with the step it performs', () => {
+    const labels = [...readme.matchAll(/<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''} ${m[3] ?? ''}`);
     expect(labels).toEqual([
-      'file src/components/Divider/Divider.tsx',
-      'file src/components/Divider/Divider.css',
-      'file src/components/Divider/Divider.test.tsx',
-      'append src/index.ts',
+      'file src/components/Divider/Divider.tsx 1',
+      'file src/components/Divider/Divider.css 2',
+      'file src/components/Divider/Divider.test.tsx 3',
+      'file test/rows/Divider.rows.tsx 4',
+      'append src/index.ts 5',
     ]);
+  });
+
+  it('the numbered steps are 1 to 6, each ends in how it is checked, and 1 to 5 are the labelled blocks; 6 is the typecheck and test run', () => {
+    const steps = [...readme.matchAll(/^(\d+)\. [\s\S]*?\*Checked by:\s[^*]+\*/gm)].map((m) => Number(m[1]));
+    expect(steps).toEqual([1, 2, 3, 4, 5, 6]);
+    const blocks = [...readme.matchAll(/<!-- (?:file|append): \S+ step: (\d+) -->/g)].map((m) => Number(m[1]));
+    expect(blocks).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('says React is a peer dependency and no server components are used', () => {
@@ -39,7 +57,7 @@ describe('README claims that can be checked by text', () => {
   });
 
   it('every catalog line the README asks for is a dependency of the package', () => {
-    const block = /ADD to `monorepo-root\/pnpm-workspace.yaml`[^`]*\n\n```\n([^`]*)```/.exec(readme)?.[1] ?? '';
+    const block = /<!-- catalog-block -->\n```\n([^`]*)```/.exec(readme)?.[1] ?? '';
     const names = block.split('\n').filter((l) => l.trim() !== '').map((l) => l.trim().split(':')[0]?.replace(/"/g, '') ?? '');
     expect(names.length).toBeGreaterThanOrEqual(8);
     for (const n of names) expect(pkgText, n).toContain(`"${n}"`);

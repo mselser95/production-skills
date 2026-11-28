@@ -122,6 +122,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ds-button {
+    transition: none;
+  }
+
   .ds-button__spinner {
     animation: none;
   }
