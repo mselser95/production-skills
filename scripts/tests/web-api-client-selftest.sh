@@ -140,10 +140,10 @@ rm -f "$tmp/src-mut/y.mts"
 grep -rqE 'guard-allow|@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable' "$pkg/src" && fail "an escape marker or a directive comment is present in src/" || pass "src/ carries no escape marker, no @ts-* and no eslint-disable"
 
 # ---- files: sources, schemas, fixtures, tests, README; provenance headers; the guard rules are present
-for f in src/index.ts src/parse.ts src/request.ts src/url.ts src/errors.ts src/endpoints.ts src/schemas/account.ts src/schemas/page.ts src/schemas/index.ts README.md tsconfig.json package.json test/helpers.ts test/lexer.ts test/schema-walk.ts; do
+for f in src/index.ts src/parse.ts src/request.ts src/url.ts src/errors.ts src/endpoints.ts src/schemas/account.ts src/schemas/page.ts src/schemas/index.ts README.md tsconfig.json package.json test/helpers.ts test/lexer.ts test/schema-walk.ts test/support/variants.ts; do
   [[ -f "$pkg/$f" ]] && pass "$f exists" || fail "$f is missing"
 done
-for t in parse request replay schemas schema-walk errors properties guard readme; do
+for t in parse request replay schemas schema-walk errors properties guard readme endpoints; do
   [[ -f "$pkg/test/$t.test.ts" ]] && pass "required test file test/$t.test.ts exists" || fail "required test file test/$t.test.ts is missing"
 done
 for t in "$pkg"/test/*.test.ts; do
@@ -152,7 +152,7 @@ for t in "$pkg"/test/*.test.ts; do
 done
 grep -q "from 'fast-check'" "$pkg/test/properties.test.ts" 2>/dev/null && grep -qE 'SEED = [0-9]+' "$pkg/test/properties.test.ts" && grep -q 'seed: SEED' "$pkg/test/properties.test.ts" && pass "properties.test.ts uses fast-check with a fixed seed" || fail "properties.test.ts: fast-check with a fixed seed not found"
 # the guard test carries each rule the task pins (a missing rule would pass `pnpm test` unnoticed)
-for r in "'zod-member'" "'zod-import'" "destructuredBodyKeys" "'schema-use'" "'schema-form'" "'schema-import'" "'schema-import-outside'" "'schema-write'" "schemaImportOk" "'zod-value'" "intoSchemas" "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired"; do
+for r in "'zod-member'" "'zod-import'" "destructuredBodyKeys" "'schema-use'" "'schema-form'" "'schema-import'" "'schema-import-outside'" "'schema-write'" "schemaImportOk" "'zod-value'" "intoSchemas" "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired" "'self-barrel-import'" "'pinned-name'" "pinnedNameUses" "callOpen" "isSelfBarrel" "destructuringMemberTargets"; do
   grep -qF -- "$r" "$pkg/test/guard.test.ts" && pass "guard.test.ts carries the rule $r" || fail "guard.test.ts lacks the rule $r"
 done
 python3 -I -B - "$pkg/test/controls.json" <<'PY' && pass "test/controls.json holds the real patches: findings and ordinary samples, each with a declared tsc status" || fail "test/controls.json is malformed"
@@ -239,6 +239,9 @@ grep -qE "^  zod: $pending_zod\$" "$readme" && grep -qF "Zod $pending_zod, pinne
 grep -qF "no-restricted-syntax" "$readme" && grep -qF "TSAsExpression" "$readme" && grep -qF "callee.property.name='json'" "$readme" && grep -qF "NOT VALIDATED" "$readme" && pass "README documents the ESLint selectors and says they are NOT VALIDATED" || fail "README lacks the ESLint selectors or the NOT VALIDATED statement"
 grep -qE '\b[0-9]+ (tests|fixtures|variants|fields|schemas|kinds|mutants)\b' "$readme" && fail "README makes a count claim no test checks" || pass "README makes no count claim of tests / fixtures / variants"
 LC_ALL=C grep -qP '[^\x09\x0a\x20-\x7e]' "$readme" 2>/dev/null && fail "README holds a non-ASCII character" || pass "README is plain ASCII"
+grep -qF 'a coercing <kind>' "$readme" && grep -qF 'a coercing ${def.type}' "$pkg/test/schema-walk.ts" && pass "README quotes the walk's coercion message ('a coercing <kind>'), which test/schema-walk.ts prints" || fail "README and test/schema-walk.ts disagree on the coercion message"
+grep -qF 'PageOf<Account>' "$readme" && grep -qF 'PageOf }' "$pkg/src/index.ts" && grep -qF 'PageOf }' "$pkg/src/schemas/index.ts" && pass "README types a list endpoint as PageOf<Account>, exported by src/index.ts and the schemas barrel" || fail "PageOf is not exported where the README says"
+grep -qF '$.items[].note' "$readme" && grep -qF 'Headers on every call' "$readme" && grep -qF 'withTrace' "$readme" && grep -qF 'step 8' "$pkg/test/endpoints.test.ts" && pass "README documents the [] path grammar, the config helper for headers and step 8 (the ENDPOINTS row)" || fail "README lacks the path grammar, the config helper or step 8"
 
 # ---- nothing generated is shipped or tracked
 junk="$(find "$pkg" \( -name node_modules -o -name dist -o -name coverage -o -name 'pnpm-lock.yaml' -o -name 'package-lock.json' -o -name 'yarn.lock' -o -name '*.tsbuildinfo' -o -name 'vitest.config.*' \) -print 2>/dev/null | head -n 3)"
@@ -477,9 +480,9 @@ export interface Base" \
     mutate "replay: a status variant is dropped (the pinned count)" test/replay.test.ts "test/replay.test.ts" "every non-2xx status" \
       "[301, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503]" \
       "[301, 400, 401, 403, 404, 409, 422, 429, 500, 502]"
-    mutate "replay: the unknown-field variants are dropped (the pinned count)" test/replay.test.ts "test/replay.test.ts" "unknown field added at each object level" \
-      "if (!isObj(node.value)) continue;" \
-      "if (!isObj(node.value) || node.path.length > 0) continue;"
+    mutate "replay: the unknown-field variants are dropped (the pinned count)" test/support/variants.ts "test/replay.test.ts" "unknown field added at each object level" \
+      "nodes(body).filter((n) => isObj(n.value)).map(" \
+      "nodes(body).filter((n) => isObj(n.value) && n.path.length > 0).map("
     # ---- zod: a chain on a NAMED schema, both layers. The reviewer's `.catch('0')` and `.loose()` patches go into the real
     # schema file twice: the guard's src scan alone (RED in 'every finding in src'), and the RUNTIME walk alone (the guard
     # test is not run: the same as the guard rule disabled; RED in 'every exported schema').
@@ -629,7 +632,7 @@ PY
     python3 -I -B "$tmp/ctl.py" write "$pk"; ctl_out="$(pm tsc -p tsconfig.json)"; printf '%s\n' "$ctl_out" > "$tmp/ctl.tsc"; rm -f "$pk"/src/ctl-*.ts
     l="$(python3 -I -B "$tmp/ctl.py" check "$pk" "$tmp/ctl.tsc" 2>&1)"
     case "$l" in "ok   "*) pass "live: ${l#ok   }";; *) fail "live: controls typecheck" "$(head -c 300 <<<"$l")";; esac
-    ENDP_IMP_OLD="import type { Account, AccountPage } from './schemas/index.ts';"
+    ENDP_IMP_OLD="import type { Account, PageOf } from './schemas/index.ts';"
     ENDP_FN_OLD="/** An endpoint with no content"
     REVIEWER_FN="export function getAccountCurrency(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<string>> {
   return request(config, { method: 'GET', route: '/accounts/{accountId}/currency', params: { accountId: id }, schema: CurrencyCode.toLowerCase(), signal: options.signal });
@@ -792,10 +795,10 @@ export { LedgerSchema } from './ledger.ts';"
       "$LOOSE_OLD" "  updatedAt: IsoTimestamp,
 }).superRefine(() => undefined);"
     # the strict leaves: the replay generator flips a boolean and an enum, and the walk checks them
-    mutate "replay: a boolean is no longer flipped to a string / 0 / null (the generated variants are counted)" test/replay.test.ts "test/replay.test.ts" "type-flip" \
+    mutate "replay: a boolean is no longer flipped to a string / 0 / null (the generated variants are counted)" test/support/variants.ts "test/replay.test.ts" "type-flip" \
       "typeof v === 'boolean' ? [\`\${v}\`, 0, null] : " ""
-    mutate "replay: an enum is no longer given a value outside its set" test/replay.test.ts "test/replay.test.ts" "type-flip" \
-      "        if (closed?.kind === 'enum') flips.push('not-a-member-of-the-set');
+    mutate "replay: an enum is no longer given a value outside its set" test/support/variants.ts "test/replay.test.ts" "type-flip" \
+      "    if (closed === 'enum') flips.push('not-a-member-of-the-set');
 " ""
     mutate "walk: a coercing boolean is no longer a problem" test/schema-walk.ts "test/schema-walk.test.ts" "STRICT leaves" \
       "    if (def.coerce === true) here(" "    if (false) here("
@@ -803,13 +806,132 @@ export { LedgerSchema } from './ledger.ts';"
       "!def.values.every(isPrimitiveLiteral)" "false"
     mutate "walk: an enum of non-strings is no longer a problem" test/schema-walk.ts "test/schema-walk.test.ts" "STRICT leaves" \
       "!Object.values(def.entries).every((v) => typeof v === 'string')" "false"
+    # ---- the fifth review: an ENDPOINT test that does not read the source, two text holes, the path grammar, the leaf-kind proof
+    # the reviewer's src/reports.ts: AccountSchema through the package's OWN barrel, request<typeof AccountSchema>(...), .loose(), exported
+    IFS= read -r -d '' REP_TS <<'EOF' || true
+import { AccountSchema } from './index.ts';
+import { request } from './request.ts';
+import type { ClientConfig } from './request.ts';
+
+export function getReport(config: ClientConfig, id: number) {
+  return request<typeof AccountSchema>(config, { method: 'GET', route: '/accounts/{accountId}/report', params: { accountId: id }, schema: AccountSchema.loose() });
+}
+EOF
+    REP_PARTIAL_TS="${REP_TS//AccountSchema.loose()/AccountSchema.partial()}"
+    IFS= read -r -d '' REP_COERCE_TS <<'EOF' || true
+import { z } from 'zod';
+import { request } from './request.ts';
+import type { ClientConfig } from './request.ts';
+
+const Coerced = z.strictObject({ id: z.coerce.number(), displayName: z.string(), balance: z.strictObject({ amount: z.string(), currency: z.string() }), updatedAt: z.string() });
+
+export function getReport(config: ClientConfig, id: number) {
+  return request(config, { method: 'GET', route: '/accounts/{accountId}/report', params: { accountId: id }, schema: Coerced });
+}
+EOF
+    REP_IDX_OLD="export { describeError } from './errors.ts';"
+    REP_IDX_NEW="export { describeError } from './errors.ts';
+export { getReport } from './reports.ts';"
+    IFS= read -r -d '' ROW_ANCHOR <<'EOF' || true
+  { name: 'deleteAccount', args: (c) => [c, 7], fixture: 'account-delete.205.json', method: 'DELETE', url: `${BASE}/accounts/7`, noContent: true },
+EOF
+    IFS= read -r -d '' ROW_NEW <<'EOF' || true
+  { name: 'deleteAccount', args: (c) => [c, 7], fixture: 'account-delete.205.json', method: 'DELETE', url: `${BASE}/accounts/7`, noContent: true },
+  { name: 'getReport', args: (c) => [c, 7], fixture: 'account-get.200.json', method: 'GET', url: `${BASE}/accounts/7/report`, schema: pkg.AccountSchema },
+EOF
+    IFS= read -r -d '' UK_OLD <<'EOF' || true
+      for (const v of variants) {
+        const label = `${labelOf(row)} extra key at ${v.at}`;
+EOF
+    IFS= read -r -d '' UK_NEW <<'EOF' || true
+      for (const v of variants.slice(0, 0)) {
+        const label = `${labelOf(row)} extra key at ${v.at}`;
+EOF
+    # Layer 1: the endpoint test. The reviewer's patch with no row: the coverage check is RED; with a row: the unknown-key cases are RED
+    scenario "endpoints: the reviewer's src/reports.ts (a new exported function, no row) fails the coverage check" "test/endpoints.test.ts" "every exported function is a row" red 1 \
+      src/reports.ts "$REP_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW"
+    scenario "endpoints: the reviewer's patch WITH its row: the unknown-key case is RED (AccountSchema.loose() accepts the extra key)" "test/endpoints.test.ts" "an unknown key at every object level" red 1 \
+      src/reports.ts "$REP_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" test/endpoints.test.ts "$ROW_ANCHOR" "$ROW_NEW"
+    scenario "endpoints: the same with .partial(): the removed-field case is RED" "test/endpoints.test.ts" "each field removed" red 1 \
+      src/reports.ts "$REP_PARTIAL_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" test/endpoints.test.ts "$ROW_ANCHOR" "$ROW_NEW"
+    scenario "endpoints: an inline schema with z.coerce.number() for the id (a value import of zod): the type-flip case is RED" "test/endpoints.test.ts" "type-flipped" red 1 \
+      src/reports.ts "$REP_COERCE_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" test/endpoints.test.ts "$ROW_ANCHOR" "$ROW_NEW"
+    # THE LAYER THAT PROTECTS: the reviewer's patch and its row, with the unknown-key cases removed from the endpoint test, passes it
+    scenario "endpoints: the reviewer's patch with the unknown-key cases removed from the endpoint test passes it (those cases are what bite)" "test/endpoints.test.ts" "-" green 1 \
+      src/reports.ts "$REP_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" test/endpoints.test.ts "$ROW_ANCHOR" "$ROW_NEW" test/endpoints.test.ts "$UK_OLD" "$UK_NEW"
+    scenario "the reviewer's patch is also a guard finding (self-barrel-import and the schema form), whatever the endpoint test says" "test/guard.test.ts" "every finding in src" red 1 \
+      src/reports.ts "$REP_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW"
+    mutate "endpoints: the coverage check removed (its own control of a new exported function goes RED)" test/endpoints.test.ts "test/endpoints.test.ts" "a new exported function with no row is named" \
+      "for (const name of fnNames) if (!notEndpoints.has(name) && !rows.some((r) => r.name === name)) out.push(" "for (const name of fnNames) if (false) out.push("
+    mutate "endpoints: a row pointing at the wrong URL fails (a row cannot name the wrong request silently)" test/endpoints.test.ts "test/endpoints.test.ts" "each row: ok, a value that DEEP-EQUALS" \
+      'method: '"'GET'"', url: `${BASE}/accounts/7`, schema: pkg.AccountSchema },' 'method: '"'GET'"', url: `${BASE}/accounts/8`, schema: pkg.AccountSchema },'
+    mutate_tsc "PageOf<T> drifts from the output of pageOf(...) (the nullable cursor loses its null)" src/schemas/page.ts \
+      "page: { limit: number; total: number; nextCursor: string | null };" "page: { limit: number; total: number; nextCursor: string };"
+    # Layer 2: the two text holes, each rule removed alone (its own tests go RED) and each real form from the review
+    mutate "guard: the self-barrel-import rule removed" test/guard.test.ts "test/guard.test.ts" "every spelling of the barrel" \
+      "if ((viaFrom || viaBare || viaCall) && isSelfBarrel(file, spec)) add(" "if (false) add("
+    mutate "guard: the pinned-name rule removed" test/guard.test.ts "test/guard.test.ts" "every other position is a finding|an alias is a finding" \
+      "for (const u of pinnedNameUses(file, t)) add('pinned-name', u.tok, u.text);" "void pinnedNameUses;"
+    mutate "guard: callOpen no longer skips type arguments" test/guard.test.ts "test/guard.test.ts" "callOpen reads balanced|reviewer's three" \
+      "if (!isP(t[k + 1], '<')) return -1;" "if (!isP(t[k + 1], '<') || true) return -1;"
+    mutate "guard: the balanced skip counts one > per token (a >>> closes only one level)" test/guard.test.ts "test/guard.test.ts" "callOpen reads balanced" \
+      "depth -= p.text.length;" "depth -= 1;"
+    mutate "guard: the destructuring-target rule removed" test/guard.test.ts "test/guard.test.ts" "three forms of the reviewer" \
+      "if (inSchemas) for (const tk of destructuringMemberTargets(t)) add(" "if (inSchemas) for (const tk of destructuringMemberTargets(t).slice(0, 0)) add("
+    A9C_TS="import { request as send } from './request.ts';
+import type { ClientConfig } from './request.ts';
+import { AccountSchema } from './schemas/index.ts';
+
+export function getReport(config: ClientConfig) {
+  return send(config, { method: 'GET', route: '/report', schema: AccountSchema.loose() });
+}"
+    A10B_TS="import { request } from './request.ts';
+import type { ClientConfig } from './request.ts';
+import { AccountSchema } from './schemas/index.ts';
+
+export function getReport(config: ClientConfig) {
+  return request<typeof AccountSchema>(config, { method: 'GET', route: '/report', schema: AccountSchema.loose() });
+}"
+    A7C_TS="import { parseResponse } from './parse.ts';
+import type { ResponseLike } from './parse.ts';
+import { AccountSchema } from './schemas/index.ts';
+
+export function read(res: ResponseLike) {
+  return parseResponse<typeof AccountSchema>(AccountSchema.loose(), res, { endpoint: 'GET /report' });
+}"
+    OK_TS="import { request } from './request.ts';
+import type { ClientConfig } from './request.ts';
+import { AccountSchema } from './schemas/index.ts';
+
+export function ok(config: ClientConfig) {
+  return request<typeof AccountSchema>(config, { method: 'GET', route: '/ok', schema: AccountSchema });
+}"
+    scenario "the reviewer's alias (request as send) with schema: AccountSchema.loose() is a guard finding" "test/guard.test.ts" "every finding in src" red 1 src/reports.ts "$A9C_TS"
+    scenario "the same alias with R2 removed: pinned-name alone still finds it (the alias is the finding)" "test/guard.test.ts" "every finding in src" red 1 src/reports.ts "$A9C_TS" test/guard.test.ts "$G_R2" "if (true || skip.has(k) ||"
+    scenario "the same alias with R2 AND pinned-name removed: the guard's src scan is blind to it" "test/guard.test.ts -t every.finding.in.src" "every finding in src" green 1 src/reports.ts "$A9C_TS" \
+      test/guard.test.ts "$G_R2" "if (true || skip.has(k) ||" test/guard.test.ts "for (const u of pinnedNameUses(file, t)) add('pinned-name', u.tok, u.text);" "void pinnedNameUses;"
+    scenario "the reviewer's request<typeof AccountSchema>(..., AccountSchema.loose()) is a guard finding" "test/guard.test.ts" "every finding in src" red 1 src/reports.ts "$A10B_TS"
+    scenario "the reviewer's parseResponse<typeof AccountSchema>(AccountSchema.loose(), ...) is a guard finding" "test/guard.test.ts" "every finding in src" red 1 src/reports.ts "$A7C_TS"
+    scenario "an ordinary request<typeof AccountSchema>(config, { ..., schema: AccountSchema }) in a new file keeps the guard GREEN" "test/guard.test.ts" "-" green 1 src/ok.ts "$OK_TS"
+    mutate "guard: a member as a destructuring target in a schema file (the reviewer's [b.currency] = ...) is a finding" src/schemas/account.ts "test/guard.test.ts" "every finding in src" \
+      "export type Account = z.output<typeof AccountSchema>;" "export type Account = z.output<typeof AccountSchema>;
+const b = { currency: 'EUR' };
+[b.currency] = ['gbp'];"
+    # the path grammar: `[]` is every array element in the replay list too
+    mutate "replay: the nullable list compared by index again (\$.items[0].note) instead of the shared grammar" test/replay.test.ts "test/replay.test.ts" "type-flipped|each field type-flipped" \
+      "const acceptedNull = v.flip === null && t.nullable.includes(gram(v.path));" "const acceptedNull = v.flip === null && t.nullable.includes(fmt(v.path));"
     # the README's steps, followed literally, keep the suite green; a step left out is not green (the steps are needed)
     cat > "$tmp/walkthrough.py" <<'PY'
 # Applies the README's "Adding an endpoint" steps, literally, for a new Transaction resource, to the package at argv[1].
 # STEP_SKIP=<n> leaves step n out (the selftest shows the suite is then not green).
+# LEAF=uuid|null adds one field of that leaf kind to the resource; ED=zod,leaf says which of the README's two lists are edited
+# (with the pin line next to each): ZOD_MEMBERS in test/guard.test.ts ("zod"), LEAF_KINDS in test/schema-walk.ts ("leaf").
 import json, os, sys
 pk = sys.argv[1]
 skip = os.environ.get('STEP_SKIP', 'none')
+leaf = os.environ.get('LEAF', 'none')
+edits = os.environ.get('ED', '').split(',')
+EXTRA = {'none': ('', None, None), 'uuid': ("  ref: z.uuid(),\n", 'ref', '6f1c1d84-2b0e-4a43-9a8d-0f3c5a7e9b21'), 'null': ("  gone: z.null(),\n", 'gone', None)}[leaf]
 def on(n): return skip != str(n)
 def rd(p): return open(os.path.join(pk, p), encoding='utf-8').read()
 def wr(p, s): open(os.path.join(pk, p), 'w', encoding='utf-8').write(s)
@@ -828,38 +950,53 @@ export const TransactionSchema = z.strictObject({
   settled: z.boolean(),
   status: z.enum(['pending', 'booked']),
   memo: z.string().min(1).nullable(),
-});
+""" + EXTRA[0] + """});
 export type Transaction = z.output<typeof TransactionSchema>;
 """)
 if on(2):  # 2. export the schema and its type from src/schemas/index.ts
-    sub('src/schemas/index.ts', "export type { AccountPage } from './page.ts';\n", "export type { AccountPage } from './page.ts';\nexport { TransactionSchema } from './transaction.ts';\nexport type { Transaction } from './transaction.ts';\n")
+    sub('src/schemas/index.ts', "export type { AccountPage, PageOf } from './page.ts';\n", "export type { AccountPage, PageOf } from './page.ts';\nexport { TransactionSchema } from './transaction.ts';\nexport type { Transaction } from './transaction.ts';\n")
 if on(3):  # 3. the nullable field goes on ALLOWED in test/schema-walk.test.ts
     sub('test/schema-walk.test.ts', "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n", "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n  { path: '$.memo', kind: 'nullable', reason: 'a transaction may have no memo' },\n")
 if on(4):  # 4. a fixture whose body shows every field
     f = {"description": "GET /transactions/9: one transaction", "request": {"method": "GET", "path": "/transactions/9"}, "status": 200,
          "headers": {"content-type": "application/json", "x-request-id": "req-9c1d2e3f40a5"},
          "body": {"id": 9, "amount": "-120.50", "currency": "USD", "settled": True, "status": "booked", "memo": "rent"}}
+    if EXTRA[1]: f["body"][EXTRA[1]] = EXTRA[2]
     wr('fixtures/transaction-get.200.json', json.dumps(f, indent=2) + '\n')
     # a POST recorded as a 201 (README step 4: the status is any the package accepts with a body)
     g = {"description": "POST /transactions: created, a 201 carrying the new transaction", "request": {"method": "POST", "path": "/transactions"}, "status": 201,
          "headers": {"content-type": "application/json", "x-request-id": "req-4d2e3f5061b7", "location": "/transactions/10"},
          "body": {"id": 10, "amount": "35.00", "currency": "EUR", "settled": False, "status": "pending", "memo": None}}
+    if EXTRA[1]: g["body"][EXTRA[1]] = EXTRA[2]
     wr('fixtures/transaction-create.201.json', json.dumps(g, indent=2) + '\n')
 if on(5):  # 5. the schema in the import of test/replay.test.ts, and a TARGETS row
     sub('test/replay.test.ts', "import { AccountPageSchema, AccountSchema, parseNoContent, parseResponse } from '../src/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema, parseNoContent, parseResponse } from '../src/index.ts';")
     sub('test/replay.test.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo'] },\n  { fixture: 'transaction-create.201.json', schema: TransactionSchema, nullable: ['$.memo'] },\n")
 if on(6):  # 6. an endpoint function: schema: TransactionSchema, nothing else
-    sub('src/endpoints.ts', "import { AccountPageSchema, AccountSchema } from './schemas/index.ts';\nimport type { Account, AccountPage } from './schemas/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema } from './schemas/index.ts';\nimport type { Account, AccountPage, Transaction } from './schemas/index.ts';")
+    sub('src/endpoints.ts', "import { AccountPageSchema, AccountSchema } from './schemas/index.ts';\nimport type { Account, PageOf } from './schemas/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema } from './schemas/index.ts';\nimport type { Account, PageOf, Transaction } from './schemas/index.ts';")
     sub('src/endpoints.ts', "/** An endpoint with no content", "export function getTransaction(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Transaction>> {\n  return request(config, { method: 'GET', route: '/transactions/{transactionId}', params: { transactionId: id }, schema: TransactionSchema, signal: options.signal });\n}\n\n/** An endpoint with no content")
 if on(7):  # 7. export the function and the types from src/index.ts
     sub('src/index.ts', "export { deleteAccount, getAccount, listAccounts, renameAccount } from './endpoints.ts';", "export { deleteAccount, getAccount, getTransaction, listAccounts, renameAccount } from './endpoints.ts';")
-    sub('src/index.ts', "export { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage } from './schemas/index.ts';", "export { AccountPageSchema, AccountSchema, TransactionSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, Transaction } from './schemas/index.ts';")
+    sub('src/index.ts', "export { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, PageOf } from './schemas/index.ts';", "export { AccountPageSchema, AccountSchema, TransactionSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, PageOf, Transaction } from './schemas/index.ts';")
+if on(8):  # 8. a row of ENDPOINTS in test/endpoints.test.ts, one per fixture
+    anchor = "noContent: true },\n]"
+    row = "noContent: true },\n  { name: 'getTransaction', args: (c) => [c, 9], fixture: 'transaction-get.200.json', method: 'GET', url: `${BASE}/transactions/9`, schema: pkg.TransactionSchema, nullable: ['$.memo'] },\n  { name: 'getTransaction', args: (c) => [c, 10], fixture: 'transaction-create.201.json', method: 'GET', url: `${BASE}/transactions/10`, schema: pkg.TransactionSchema, nullable: ['$.memo'] },\n]"
+    sub('test/endpoints.test.ts', anchor, row)
+if leaf != 'none':  # the README's "Leaf kinds": the lists a new kind needs, each with the pin line next to it
+    kind = 'uuid' if leaf == 'uuid' else 'null'
+    if 'zod' in edits:
+        sub('test/guard.test.ts', "  'iso', // namespace: only z.iso.datetime (ZOD_ISO)\n", "  '%s', // a new leaf kind\n  'iso', // namespace: only z.iso.datetime (ZOD_ISO)\n" % kind)
+        if kind == 'uuid': sub('test/guard.test.ts', "'strictObject', 'string']);", "'strictObject', 'string', 'uuid']);")
+        else: sub('test/guard.test.ts', "'literal', 'output', 'strictObject'", "'literal', 'null', 'output', 'strictObject'")
+    if 'leaf' in edits:
+        sub('test/schema-walk.ts', "['string', 'number', 'boolean', 'literal', 'enum'];", "['string', 'number', 'boolean', 'literal', 'enum', 'null'];")
+        sub('test/schema-walk.test.ts', "toEqual(['string', 'number', 'boolean', 'literal', 'enum']);", "toEqual(['string', 'number', 'boolean', 'literal', 'enum', 'null']);")
 PY
-    walkthrough() { # <skipped step or none>: apply the README steps to the scratch copy, typecheck + the whole suite, restore
+    walkthrough() { # <skipped step or none> [<leaf: none|uuid|null> <edited lists: zod,leaf>]: apply the README steps to the scratch copy, typecheck + the whole suite, restore
       local skipstep="$1" w_ok=1 tsc_out vt_out vt_rc
-      local -a touched=(src/schemas/index.ts src/endpoints.ts src/index.ts test/schema-walk.test.ts test/replay.test.ts)
+      local -a touched=(src/schemas/index.ts src/endpoints.ts src/index.ts test/schema-walk.test.ts test/replay.test.ts test/endpoints.test.ts test/guard.test.ts test/schema-walk.ts)
       for f in "${touched[@]}"; do cp "$pk/$f" "$tmp/wt.${f//\//_}"; done
-      STEP_SKIP="$skipstep" python3 -I -B "$tmp/walkthrough.py" "$pk" || w_ok=0
+      STEP_SKIP="$skipstep" LEAF="${2:-none}" ED="${3:-}" python3 -I -B "$tmp/walkthrough.py" "$pk" || w_ok=0
       tsc_out="$(pm tsc -p tsconfig.json)" || w_ok=0
       vt_out="$(pm vitest run)"; vt_rc=$?
       for f in "${touched[@]}"; do cp "$tmp/wt.${f//\//_}" "$pk/$f"; done
@@ -869,10 +1006,23 @@ PY
     }
     r="$(walkthrough none)"
     case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource with a boolean, an enum and a nullable: schema file, index export, nullable allow-list entry, fixtures including a POST recorded as a 201, TARGETS rows, endpoint, public export), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
-    for k in 2 3 5; do
+    for k in 2 3 5 8; do
       r="$(walkthrough $k)"
       case "$r" in red*) pass "live: the README's steps with step $k left out are NOT green (the step is needed)";; *) fail "live: the README's steps with step $k left out stayed green";; esac
     done
+    # README "Leaf kinds": the lists a new kind needs, proved on the walk-through resource. A string format (z.uuid()) is a string node:
+    # ONE list (ZOD_MEMBERS, with its pin line). A kind with a node type of its own (z.null()) needs BOTH (with LEAF_KINDS and its pin line).
+    # Each with a list left out is RED, and the message names the other list.
+    r="$(walkthrough none uuid zod)"
+    case "$r" in green*) pass "live: a new leaf kind z.uuid() (a string format), ZOD_MEMBERS and its pin line edited, used in the walk-through resource: the typecheck and the whole suite stay green (${r#green })";; *) fail "live: z.uuid() with ZOD_MEMBERS edited is not green" "$r";; esac
+    r="$(walkthrough none uuid '')"
+    case "$r" in red*) grep -q "ZOD_MEMBERS" "$tmp/wt.last" && pass "live: z.uuid() with NO list edited is RED and the message names ZOD_MEMBERS" || fail "live: z.uuid() with no list edited: RED, but the message does not name ZOD_MEMBERS";; *) fail "live: z.uuid() with no list edited stayed green";; esac
+    r="$(walkthrough none null zod,leaf)"
+    case "$r" in green*) pass "live: a new leaf kind z.null() (its own node type), BOTH lists (ZOD_MEMBERS, LEAF_KINDS) and their pin lines edited, used in the walk-through resource: the typecheck and the whole suite stay green (${r#green })";; *) fail "live: z.null() with both lists edited is not green" "$r";; esac
+    r="$(walkthrough none null zod)"
+    case "$r" in red*) grep -q "LEAF_KINDS" "$tmp/wt.last" && pass "live: z.null() with only ZOD_MEMBERS edited is RED and the walk's message names LEAF_KINDS" || fail "live: z.null() with only ZOD_MEMBERS: RED, but the message does not name LEAF_KINDS";; *) fail "live: z.null() with only ZOD_MEMBERS edited stayed green";; esac
+    r="$(walkthrough none null leaf)"
+    case "$r" in red*) grep -q "ZOD_MEMBERS" "$tmp/wt.last" && pass "live: z.null() with only LEAF_KINDS edited is RED and the guard's message names ZOD_MEMBERS" || fail "live: z.null() with only LEAF_KINDS: RED, but the message does not name ZOD_MEMBERS";; *) fail "live: z.null() with only LEAF_KINDS edited stayed green";; esac
     # the walk-through resource has a boolean and an enum: take `boolean` off the walk's leaf kinds (and off the test that lists them)
     # and ONLY the walk of the new schema can go red, naming the boolean node
     cp "$pk/test/schema-walk.ts" "$tmp/leaf.walk.bak"; cp "$pk/test/schema-walk.test.ts" "$tmp/leaf.test.bak"

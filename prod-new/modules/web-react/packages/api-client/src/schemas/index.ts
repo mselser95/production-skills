@@ -4,4 +4,4 @@
 export { AccountSchema } from './account.ts';
 export type { Account } from './account.ts';
 export { AccountPageSchema, pageOf } from './page.ts';
-export type { AccountPage } from './page.ts';
+export type { AccountPage, PageOf } from './page.ts';

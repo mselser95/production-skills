@@ -2,7 +2,7 @@ import type { ParseResult } from './errors.ts';
 import { request } from './request.ts';
 import type { ClientConfig } from './request.ts';
 import { AccountPageSchema, AccountSchema } from './schemas/index.ts';
-import type { Account, AccountPage } from './schemas/index.ts';
+import type { Account, PageOf } from './schemas/index.ts';
 
 // The example endpoints. Adding one: a schema in src/schemas/ (none for a no-content endpoint), a fixture in fixtures/, one line in
 // test/replay.test.ts's TARGETS table (the bad variants are generated), and a function here.
@@ -15,7 +15,7 @@ export function getAccount(config: ClientConfig, id: number, options: CallOption
   return request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: id }, schema: AccountSchema, signal: options.signal });
 }
 
-export function listAccounts(config: ClientConfig, query: { readonly limit: number; readonly cursor?: string | undefined }, options: CallOptions = {}): Promise<ParseResult<AccountPage>> {
+export function listAccounts(config: ClientConfig, query: { readonly limit: number; readonly cursor?: string | undefined }, options: CallOptions = {}): Promise<ParseResult<PageOf<Account>>> {
   return request(config, { method: 'GET', route: '/accounts', query: { limit: query.limit, cursor: query.cursor }, schema: AccountPageSchema, signal: options.signal });
 }
 

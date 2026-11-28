@@ -7,6 +7,6 @@ export type { ParseContext, ResponseLike } from './parse.ts';
 export { MAX_TIMEOUT_MS, request } from './request.ts';
 export type { ClientConfig, FetchInit, FetchLike, HttpMethod, JsonValue, NoContentSpec, RequestSpec } from './request.ts';
 export { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';
-export type { Account, AccountPage } from './schemas/index.ts';
+export type { Account, AccountPage, PageOf } from './schemas/index.ts';
 export { buildUrl, parseBase, urlProblem } from './url.ts';
 export type { Base, PathParams, QueryParams, UrlResult } from './url.ts';

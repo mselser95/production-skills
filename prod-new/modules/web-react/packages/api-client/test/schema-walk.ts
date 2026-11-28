@@ -68,7 +68,7 @@ export function relaxations(schema: z.ZodType, allowed: readonly Allowed[], path
   } else if (def.type !== 'nullable' && Object.hasOwn(REFUSED_KINDS, def.type)) {
     here(`a '${def.type}' node is refused: ${REFUSED_KINDS[def.type]}; the supported kinds are an object, an array, ${LEAF_KINDS.join(', ')} and an allow-listed nullable (README, "Leaf kinds")`);
   } else {
-    here(`a '${def.type}' node (not on the allow-list for this path)`);
+    here(`a '${def.type}' node (not on the allow-list for this path)${def.type === 'nullable' ? '' : `; a strict leaf kind of its own needs '${def.type}' on LEAF_KINDS in test/schema-walk.ts (README, "Leaf kinds")`}`);
   }
   return out;
 }

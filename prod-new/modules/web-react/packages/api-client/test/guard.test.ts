@@ -139,6 +139,28 @@ function closeOf(t: readonly Token[], open: number): number {
   return t.length;
 }
 
+/**
+ * The index of the `(` of a CALL whose name is the token at `k`: `name(`, or `name<type arguments>(` with the angle brackets
+ * balanced (`request<Foo<Bar<Baz>>>(`; the lexer reads `>>>` as one token, so each `>` counts). -1 when it is not a call:
+ * `request < x`, a name followed by anything else, an unbalanced `<`.
+ */
+export function callOpen(t: readonly Token[], k: number): number {
+  if (isP(t[k + 1], '(')) return k + 1;
+  if (!isP(t[k + 1], '<')) return -1;
+  let depth = 0;
+  for (let j = k + 1; j < t.length; j++) {
+    const p = t[j] as Token;
+    if (p.kind !== 'punct') continue;
+    if (p.text === '<') depth++;
+    else if (p.text === '<<') depth += 2;
+    else if (/^>+$/.test(p.text)) {
+      depth -= p.text.length;
+      if (depth <= 0) return depth === 0 && isP(t[j + 1], '(') ? j + 1 : -1;
+    } else if (p.text === ';') return -1;
+  }
+  return -1;
+}
+
 /** Every use of `z.<member>` that is not on the allow-list, and every method down its call chain that is not. */
 export function zodUses(t: readonly Token[]): { tok: Token; text: string }[] {
   const out: { tok: Token; text: string }[] = [];
@@ -237,6 +259,129 @@ export function intoSchemas(file: string, spec: string): boolean {
 
 const HOW = 'a schema is used as written in src/schemas/: to change it, change it there (R2/R3 in test/guard.test.ts)';
 const isBoundary = (t: Token | undefined): boolean => isP(t, ',') || isP(t, '}');
+
+/**
+ * Does `spec`, written in `file` (relative to src/), name the package's own public barrel src/index.ts? `./index.ts`,
+ * `../index.ts`, `.`, `./`, `./index`, however it is spelled. index.ts is the OUTSIDE surface: inside, a file imports
+ * from where a thing is defined.
+ */
+export function isSelfBarrel(file: string, spec: string): boolean {
+  if (spec !== '.' && spec !== '..' && !spec.startsWith('./') && !spec.startsWith('../')) return false;
+  const resolved = posix.normalize(posix.join(posix.dirname(file), spec)).replace(/\/$/, '');
+  return ['.', 'index', 'index.ts', 'index.mts', 'index.cts', 'index.tsx', 'index.js'].includes(resolved);
+}
+
+/** The two names whose every position is checked outside request.ts and parse.ts (the files that define and forward them). */
+export const PINNED_NAMES: ReadonlySet<string> = new Set(['request', 'parseResponse']);
+
+/**
+ * `request` and `parseResponse`, in every file but the two that define / forward them, may appear ONLY (a) in an import under
+ * their own name (an alias, in either direction, is a finding), in src/index.ts also in its `export { } from` list; and
+ * (b) as a CALL: `request(` or `request<balanced type arguments>(`, not after a dot. Assigned, passed on, wrapped, `.call` /
+ * `.apply` / `.bind`, a key, a declaration of the same name, `typeof request`, re-exported from another file: all findings.
+ */
+export function pinnedNameUses(file: string, t: readonly Token[]): { tok: Token; text: string }[] {
+  const out: { tok: Token; text: string }[] = [];
+  if (SCHEMA_FORWARDERS.includes(file)) return out;
+  const inClause = new Map<number, 'import' | 'export-from' | 'export-list'>();
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (tok.kind !== 'id' || (tok.text !== 'import' && tok.text !== 'export') || isP(t[k - 1], '.') || isP(t[k - 1], '?.')) continue;
+    const isImport = tok.text === 'import';
+    if (isImport && (isP(t[k + 1], '(') || isP(t[k + 1], '.'))) continue;
+    let end = -1;
+    let kind: 'import' | 'export-from' | 'export-list' = isImport ? 'import' : 'export-from';
+    const open = t.findIndex((x, i) => i > k && i <= k + 3 && isP(x, '{'));
+    if (!isImport && open < 0 && !isP(t[k + 1], '*') && !(isIdent(t[k + 1], 'type') && isP(t[k + 2], '*'))) continue;
+    if (open >= 0) {
+      const close = closeBrace(t, open);
+      if (isIdent(t[close + 1], 'from') && t[close + 2]?.kind === 'str') end = close + 2;
+      else if (isImport) end = close;
+      else { end = close; kind = 'export-list'; }
+    } else {
+      for (let j = k + 1; j < t.length; j++) if (t[j]?.kind === 'str') { end = j; break; }
+    }
+    if (end < 0) continue;
+    for (let x = k; x <= end; x++) inClause.set(x, kind);
+  }
+  const how = 'a schema reaches `request` / `parseResponse` only as the literal call written at each endpoint (README, "Adding an endpoint", step 6)';
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (tok.kind !== 'id' || !PINNED_NAMES.has(tok.text)) continue;
+    const kind = inClause.get(k);
+    if (kind !== undefined) {
+      const aliased = isIdent(t[k - 1], 'as') || isIdent(t[k + 1], 'as');
+      if (aliased) out.push({ tok, text: `${tok.text} imported, exported or bound under another name (an alias): ${how}` });
+      else if (kind === 'export-list') out.push({ tok, text: `${tok.text} exported from this file: ${how}` });
+      else if (kind === 'export-from' && file !== SCHEMA_REEXPORT_FILE) out.push({ tok, text: `${tok.text} re-exported from a file other than src/${SCHEMA_REEXPORT_FILE}: ${how}` });
+      continue;
+    }
+    const afterDot = isP(t[k - 1], '.') || isP(t[k - 1], '?.');
+    if (afterDot || isIdent(t[k - 1], 'function') || callOpen(t, k) < 0) out.push({ tok, text: `${tok.text} used other than as a call \`${tok.text}(\` or \`${tok.text}<T>(\` (assigned, passed on, wrapped, .call/.apply/.bind, a key, a member, a declaration): ${how}` });
+  }
+  return out;
+}
+
+/** The index of the `}` that closes the `{` at `open`, or t.length when unbalanced. */
+function closeBrace(t: readonly Token[], open: number): number {
+  let depth = 0;
+  for (let j = open; j < t.length; j++) {
+    if (isP(t[j], '{')) depth++;
+    else if (isP(t[j], '}') && --depth === 0) return j;
+  }
+  return t.length;
+}
+
+/**
+ * In a schema file: a MEMBER used as an assignment target by destructuring (`[b.currency] = [...]`, `({ c: b.currency } = x)`,
+ * `for (b.currency of xs)`), which `schema-write` (an assignment operator right after a member) does not see. The first token of
+ * each such chain. A declaration (`const [a] = ...`) holds identifiers only, so it never matches; a `: Type` annotation is skipped.
+ */
+export function destructuringMemberTargets(t: readonly Token[]): Token[] {
+  const out: Token[] = [];
+  const START = new Set(['[', '{', ',', ':', '...', '(']);
+  const END = new Set([',', ']', '}', '=']);
+  const chainsIn = (from: number, to: number): void => {
+    for (let x = from; x < to; x++) {
+      if (!isP(t[x], '.') && !isP(t[x], '?.')) continue;
+      if (t[x - 1]?.kind !== 'id' || isP(t[x - 2], '.') || isP(t[x - 2], '?.')) continue; // only the first `.` of a chain
+      let e = x + 1;
+      while (t[e]?.kind === 'id' && (isP(t[e + 1], '.') || isP(t[e + 1], '?.'))) e += 2;
+      if (t[e]?.kind !== 'id') continue;
+      const before = t[x - 2];
+      const after = t[e + 1];
+      if (before !== undefined && before.kind === 'punct' && START.has(before.text) && after !== undefined && ((after.kind === 'punct' && END.has(after.text)) || isIdent(after, 'of') || isIdent(after, 'in'))) out.push(t[x - 1] as Token);
+    }
+  };
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (isP(tok, '=') && (isP(t[k - 1], ']') || isP(t[k - 1], '}'))) {
+      const closer = t[k - 1] as Token;
+      const opener = closer.text === ']' ? '[' : '{';
+      let depth = 0;
+      let open = -1;
+      for (let j = k - 1; j >= 0; j--) {
+        if (isP(t[j], closer.text)) depth++;
+        else if (isP(t[j], opener) && --depth === 0) { open = j; break; }
+      }
+      if (open < 0 || isP(t[open - 1], ':') || endsValue(t[open - 1])) continue; // a type annotation, or `x[...] =` (a computed member: refused elsewhere)
+      chainsIn(open + 1, k - 1);
+    }
+    if (isIdent(tok, 'for') && !isP(t[k - 1], '.')) {
+      let j = k + 1;
+      if (isIdent(t[j], 'await')) j++;
+      if (!isP(t[j], '(') || isIdent(t[j + 1], 'const') || isIdent(t[j + 1], 'let') || isIdent(t[j + 1], 'var')) continue;
+      let depth = 0;
+      for (let x = j; x < t.length; x++) {
+        if (isP(t[x], '(') || isP(t[x], '[') || isP(t[x], '{')) depth++;
+        else if (isP(t[x], ')') || isP(t[x], ']') || isP(t[x], '}')) { if (--depth === 0) break; }
+        else if (depth === 1 && isP(t[x], ';')) break;
+        else if (depth === 1 && (isIdent(t[x], 'of') || isIdent(t[x], 'in'))) { chainsIn(j + 1, x + 1); break; }
+      }
+    }
+  }
+  return out;
+}
 
 /** R2 and R3 for ONE file outside src/schemas/. See the header comment of this file for the exact forms. */
 export function schemaUses(file: string, t: readonly Token[]): SchemaUse[] {
@@ -358,9 +503,10 @@ export function schemaUses(file: string, t: readonly Token[]): SchemaUse[] {
   for (let k = 0; k < t.length; k++) {
     const tok = t[k] as Token;
     const afterDotHere = isP(t[k - 1], '.') || isP(t[k - 1], '?.');
-    if (!forwarder && isIdent(tok, 'request') && isP(t[k + 1], '(') && !isIdent(t[k - 1], 'function') && !afterDotHere) specLiteral(k + 1, tok);
-    if (!forwarder && isIdent(tok, 'parseResponse') && isP(t[k + 1], '(') && !isIdent(t[k - 1], 'function')) {
-      const v = schemaValue(k + 2);
+    const open = callOpen(t, k);
+    if (!forwarder && isIdent(tok, 'request') && open >= 0 && !isIdent(t[k - 1], 'function') && !afterDotHere) specLiteral(open, tok);
+    if (!forwarder && isIdent(tok, 'parseResponse') && open >= 0 && !isIdent(t[k - 1], 'function')) {
+      const v = schemaValue(open + 1);
       if (v === null) r3(tok, `the first argument of parseResponse( is not a schema binding or pageOf(<binding>): ${formMsg}`);
       else v.forEach((i) => allowed.add(i));
     }
@@ -398,6 +544,8 @@ export function scan(file: string, source: string): Finding[] {
     for (const u of zodValueUses(t)) add('zod-value', u.tok, `${u.text}: outside src/schemas/ zod is a type (z.output, z.ZodType, z.ZodError); build the schema in src/schemas/ and pass it by name`);
     for (const u of schemaUses(file, t)) add(u.rule, u.tok, u.text);
   }
+  for (const u of pinnedNameUses(file, t)) add('pinned-name', u.tok, u.text);
+  if (inSchemas) for (const tk of destructuringMemberTargets(t)) add('schema-write', tk, `${tk.text}.<member> is an assignment target of a destructuring: a schema file does not write to a value`);
   for (const u of zodUses(t)) add('zod-loose', u.tok, `${u.text} is not on the zod allow-list: add it to ZOD_MEMBERS / ZOD_METHODS in test/guard.test.ts with a reason`);
   for (const key of destructuredBodyKeys(t)) add('body-reader', key, `{ ${key.text} } destructured from a value: read a response body through parseResponse only`);
   let inModuleStmt = false;
@@ -468,6 +616,7 @@ export function scan(file: string, source: string): Finding[] {
       const viaBare = isIdent(prev, 'import');
       const viaCall = isP(prev, '(') && (isIdent(t[k - 2], 'import') || isIdent(t[k - 2], 'require')) && !isP(t[k - 3], '.');
       if (viaFrom || viaBare || viaCall) { const kind = specifierKind(file, spec); if (kind !== null) add(kind, tok, spec); }
+      if ((viaFrom || viaBare || viaCall) && isSelfBarrel(file, spec)) add('self-barrel-import', tok, `${spec}: src/index.ts is the package's outside surface; a file inside src/ imports from the file that defines the thing (a schema reaches an endpoint by its schemas path, R2)`);
       if (inSchemas && (viaFrom || viaBare || viaCall) && !schemaImportOk(file, spec)) add('schema-import-outside', tok, `${spec}: a schema file imports only from zod and from other files under src/schemas/ (a refinement or a helper written elsewhere is how a schema gets relaxed)`);
       if (viaCall && spec === 'zod' && !inSchemas) add('zod-value', tok, `a dynamic import of zod outside src/schemas/`);
       if (viaFrom && spec === 'zod') {
@@ -512,7 +661,7 @@ export function auditTree(root: string): { files: string[]; open: string[] } {
 }
 
 export const SHIPPED_SCRIPTS: Record<string, string> = { test: 'vitest run', typecheck: 'tsc -p tsconfig.json' };
-export const REQUIRED_TESTS = ['parse.test.ts', 'request.test.ts', 'replay.test.ts', 'schemas.test.ts', 'schema-walk.test.ts', 'errors.test.ts', 'properties.test.ts', 'guard.test.ts', 'readme.test.ts'];
+export const REQUIRED_TESTS = ['parse.test.ts', 'request.test.ts', 'replay.test.ts', 'schemas.test.ts', 'schema-walk.test.ts', 'errors.test.ts', 'properties.test.ts', 'guard.test.ts', 'readme.test.ts', 'endpoints.test.ts'];
 
 export function manifestProblems(pkg: unknown): string[] {
   const out: string[] = [];
@@ -1058,7 +1207,7 @@ describe('schema files import only zod and other schema files, and never write t
 
 describe('real patches and ordinary code (test/controls.json): findings, compile errors named by the selftest, and code that must pass', () => {
   interface Control { readonly name: string; readonly kind: 'finding' | 'ordinary'; readonly tsc: 'ok' | 'error'; readonly rules: readonly string[]; readonly code: readonly string[] }
-  const EXPECTED_CONTROLS = { finding: 34, ordinary: 17 } as const;
+  const EXPECTED_CONTROLS = { finding: 38, ordinary: 19 } as const;
   const controls = (JSON.parse(readFileSync(join(PKG, 'test/controls.json'), 'utf8')) as { controls: Control[] }).controls;
   const ruleSet = (c: Control): string[] => [...new Set(scan('ctl.ts', c.code.join('\n')).map((f) => f.rule))].sort();
   it('there are findings and ordinary samples (control: the table is not empty)', () => {
@@ -1110,5 +1259,132 @@ describe('a generic arrow is refused with guidance', () => {
     expect(f.map((x) => x.rule)).toEqual(['assertion-angle']);
     expect(f[0]?.text).toContain('write a `function` declaration for a generic helper');
     expect(rules('export function id<T>(v: T): T { return v; }')).toEqual([]);
+  });
+});
+
+describe('self-barrel-import: no file under src/ imports the package\'s own public barrel src/index.ts', () => {
+  const hit = (code: string, file: string): boolean => rules(code, file).includes('self-barrel-import');
+  it('control: sibling imports, the schemas barrel and a nested file\'s own index are clean', () => {
+    for (const [code, file] of [
+      ["import { request } from './request.ts';", 'endpoints.ts'],
+      ["import { AccountSchema } from './schemas/index.ts';", 'endpoints.ts'],
+      ["import { x } from './indexer.ts';", 'endpoints.ts'],
+      ["import { x } from './index.ts';", 'sub/a.ts'],
+      ["import { x } from '../errors.ts';", 'sub/a.ts'],
+    ] as const) expect(hit(code, file), code).toBe(false);
+  });
+  it('every spelling of the barrel is a finding, as an import, an export-from, a bare import and a dynamic import', () => {
+    for (const [spec, file] of [['./index.ts', 'endpoints.ts'], ['../index.ts', 'schemas/x.ts'], ['.', 'endpoints.ts'], ['./', 'endpoints.ts'], ['./index', 'endpoints.ts'], ['..', 'schemas/x.ts'], ['./schemas/../index.ts', 'endpoints.ts'], ['../index.ts', 'sub/a.ts']] as const) {
+      for (const code of [`import { AccountSchema } from '${spec}';`, `export { AccountSchema } from '${spec}';`, `import '${spec}';`, `const m = import('${spec}');`, `import type { Account } from '${spec}';`]) expect(hit(code, file), `${file}: ${code}`).toBe(true);
+    }
+    expect(isSelfBarrel('endpoints.ts', './index.ts')).toBe(true);
+    expect(isSelfBarrel('endpoints.ts', 'index.ts'), 'a bare specifier is a package, not a path').toBe(false);
+  });
+  it('the reviewer\'s file: src/reports.ts importing AccountSchema from ./index.ts is a finding at the import', () => {
+    const f = scan('reports.ts', "import { AccountSchema } from './index.ts';\nexport const s = AccountSchema;").filter((x) => x.rule === 'self-barrel-import');
+    expect(f).toHaveLength(1);
+    expect(f[0]?.line).toBe(1);
+    expect(f[0]?.text).toContain('outside surface');
+  });
+});
+
+describe('pinned-name: `request` and `parseResponse` appear only in their import, under their own name, and as a call', () => {
+  const PRE = "import { request } from './request.ts';\nimport { parseResponse } from './parse.ts';\nimport { AccountSchema } from './schemas/index.ts';\n";
+  const pinned = (code: string, file = 'endpoints.ts', pre = PRE): string[] => scan(file, pre + code).filter((f) => f.rule === 'pinned-name').map((f) => f.text);
+  it('control: the imports and every spelling of a call are clean, nested generics included', () => {
+    expect(pinned('')).toEqual([]);
+    for (const code of [
+      'const a = request(config, { method: "GET", route: "/a", schema: AccountSchema });',
+      'const a = request<typeof AccountSchema>(config, { method: "GET", route: "/a", schema: AccountSchema });',
+      'const a = request<Foo<Bar<Baz>>>(config, { expect: "no-content" });',
+      'const a = request<Foo<Bar>>(config, { expect: "no-content" });',
+      'const a = request<{ a: 1 }>(config, { expect: "no-content" });',
+      'const a = await request(config, { expect: "no-content" });',
+      'const p = parseResponse(AccountSchema, res, ctx);',
+      'const p = parseResponse<typeof AccountSchema>(AccountSchema, res, ctx);',
+    ]) expect(pinned(code), code).toEqual([]);
+    expect(pinned("const a = request(c, { expect: 'no-content' });", 'endpoints.ts', "import { request } from './request.ts';\nimport type { x } from './x.ts';\n")).toEqual([]);
+  });
+  it('control: callOpen reads balanced angle brackets (the lexer joins `>>>` into one token) and refuses a comparison', () => {
+    const at = (src: string): number => callOpen(lex(src), 0);
+    expect(at('request(a)')).toBe(1);
+    expect(at('request<Foo>(a)')).toBe(4);
+    expect(at('request<Foo<Bar<Baz>>>(a)')).toBe(8);
+    expect(at('request < x')).toBe(-1);
+    expect(at('request < x; (y)')).toBe(-1);
+    expect(at('request<Foo<Bar>(a)')).toBe(-1);
+    expect(at('request<Foo>>(a)')).toBe(-1);
+    expect(at('request.call(a)')).toBe(-1);
+  });
+  it('an alias is a finding: `request as send`, `x as request`, `parseResponse as read`, on import and on export', () => {
+    for (const pre of [
+      "import { request as send } from './request.ts';\n",
+      "import { send as request } from './x.ts';\n",
+      "import { parseResponse as read } from './parse.ts';\n",
+    ]) expect(pinned('', 'endpoints.ts', pre).length, pre).toBeGreaterThan(0);
+    expect(pinned("export { request as send } from './request.ts';", 'index.ts', '').length).toBeGreaterThan(0);
+  });
+  it('every other position is a finding: assigned, passed on, wrapped, .call / .apply / .bind, a key, a member, typeof, a declaration of the name', () => {
+    for (const code of [
+      'const send = request;',
+      'const wrapped = (c: C, s: S) => request(c, s);\nconst again = [request];',
+      'use(request);',
+      'const f = request.bind(null);',
+      'const f = request.call(null, config, spec);',
+      'const f = request.apply(null, args);',
+      'const o = { request };',
+      'const o = { request: 1 };',
+      'type T = typeof request;',
+      'const a = ns.request(config, { schema: AccountSchema });',
+      'function request() {}',
+      'const x = request < y;',
+      'const x = request<Foo<Bar>(c, s);',
+      'const p = parseResponse;',
+      'const p = parseResponse.bind(null);',
+      'export { request };',
+      'export default request;',
+    ]) expect(pinned(code).length, code).toBeGreaterThan(0);
+  });
+  it('a re-export from a file other than src/index.ts is a finding; src/index.ts re-exports under the own name', () => {
+    expect(pinned("export { request } from './request.ts';", 'endpoints.ts', '').length).toBeGreaterThan(0);
+    expect(pinned("export * from './request.ts';\nexport { MAX_TIMEOUT_MS, request } from './request.ts';\nexport { parseNoContent, parseResponse } from './parse.ts';", 'index.ts', '').length, 'only the two named exports are checked, and they are clean in index.ts').toBe(0);
+  });
+  it('the two files that define / forward the names are exempt (control: a spelling that is a finding elsewhere)', () => {
+    expect(pinned('const f = request;', 'endpoints.ts').length).toBeGreaterThan(0);
+    for (const file of SCHEMA_FORWARDERS) expect(pinned('const f = request;', file), file).toEqual([]);
+  });
+  it('the reviewer\'s three leaking forms are findings (R3 now reads `request<T>(` and `parseResponse<T>(` as calls, the alias is a pinned-name finding)', () => {
+    const f = (code: string): string[] => [...new Set(rules(code, 'reports.ts'))].sort();
+    const pre = "import { request } from './request.ts';\nimport { parseResponse } from './parse.ts';\nimport { AccountSchema } from './schemas/index.ts';\n";
+    expect(f(`${pre}export const a = (c: C) => request<typeof AccountSchema>(c, { method: 'GET', route: '/a', schema: AccountSchema.loose() });`)).toEqual(['schema-form', 'schema-use']);
+    expect(f(`${pre}export const b = (r: R) => parseResponse<typeof AccountSchema>(AccountSchema.loose(), r, ctx);`)).toEqual(['schema-form', 'schema-use']);
+    expect(f(`import { request as send } from './request.ts';\nimport { AccountSchema } from './schemas/index.ts';\nexport const c = (c: C) => send(c, { method: 'GET', route: '/a', schema: AccountSchema.loose() });`)).toEqual(['pinned-name', 'schema-use']);
+    expect(f(`${pre}export const d = (c: C) => request<typeof AccountSchema>(c, { method: 'GET', route: '/a', schema: AccountSchema });`), 'control: the ordinary generic call').toEqual([]);
+    expect(f(`${pre}export const e = (c: C) => request(c, { method: 'GET', route: '/a', schema: AccountSchema });`), 'control: the ordinary call').toEqual([]);
+  });
+  it('a generic wrapper that takes a spec is a finding (not possible by design); a config helper with the literal spec at each call is clean', () => {
+    const pre = "import { request } from './request.ts';\nimport type { ClientConfig, RequestSpec } from './request.ts';\nimport { AccountSchema } from './schemas/index.ts';\n";
+    expect([...new Set(rules(`${pre}export function send(config: ClientConfig, spec: RequestSpec<typeof AccountSchema>) {\n  return request(config, spec);\n}`, 'endpoints.ts'))]).toEqual(['schema-form']);
+    expect(rules(`${pre}export function withTrace(config: ClientConfig, traceId: string): ClientConfig {\n  return { ...config, headers: { ...config.headers, 'x-trace-id': traceId } };\n}\nexport function getOne(config: ClientConfig, traceId: string) {\n  return request(withTrace(config, traceId), { method: 'GET', route: '/a', schema: AccountSchema });\n}`, 'endpoints.ts')).toEqual([]);
+  });
+});
+
+describe('schema-write: a member as the target of a destructuring assignment, in a schema file', () => {
+  const writes = (code: string): string[] => scan('schemas/b.ts', code).filter((f) => f.rule === 'schema-write').map((f) => f.text);
+  it('control: declarations, locals, a for-of over a member and a typed declaration are not writes', () => {
+    for (const code of [
+      'const [a, b] = list;', 'const { c: d } = e.f;', 'let a = 1; let b = 2; [a, b] = [b, a];', 'for (const x of items.list) { void x; }', 'for (const [k, v] of pairs.list) { void k; void v; }',
+      'let a: { b: ns.T } = { b: x };', 'for (let i = 0; i < a.length; i++) {}', 'const [a = b.c] = list;', 'for (x of a.b) { void x; }', 'for (const k in a.b) { void k; }',
+    ]) expect(writes(code), code).toEqual([]);
+  });
+  it('the three forms of the reviewer are findings: an array pattern, an object pattern and a for-of / for-in target', () => {
+    for (const code of [
+      "[b.currency] = ['gbp'];", "({ c: b.currency } = { c: 'gbp' });", "for (b.currency of ['gbp']) {}", "for (b.currency in { gbp: 1 }) {}", "for ([b.currency] of [['gbp']]) {}", "for ({ c: b.currency } of [{ c: 'gbp' }]) {}",
+      "[a, b.c.d] = [1, 2];", "[...b.rest] = list;", 'for (b.c of x) {}',
+    ]) expect(writes(code).length, code).toBeGreaterThan(0);
+    expect(destructuringMemberTargets(lex("[b.currency] = ['gbp'];"))).toHaveLength(1);
+  });
+  it('outside a schema file the rule does not apply (an endpoint file may destructure into a member: it is not a schema)', () => {
+    expect(scan('endpoints.ts', "[b.currency] = ['gbp'];").filter((f) => f.rule === 'schema-write')).toEqual([]);
   });
 });

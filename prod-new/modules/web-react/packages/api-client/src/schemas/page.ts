@@ -21,6 +21,15 @@ export function pageOf<T extends z.ZodType>(item: T) {
 
 export const AccountPageSchema = pageOf(AccountSchema);
 
+/**
+ * The type of what `pageOf(<item schema>)` returns, for the signature of a list endpoint: `Promise<ParseResult<PageOf<Account>>>`.
+ * test/endpoints.test.ts proves it is the same type as the schema's output (`AccountPage`), so it cannot drift from `pageOf`.
+ */
+export interface PageOf<T> {
+  items: Array<T>;
+  page: { limit: number; total: number; nextCursor: string | null };
+}
+
 export interface FactoryExample {
   readonly factory: (item: z.ZodType) => z.ZodType;
   readonly example: z.ZodType;

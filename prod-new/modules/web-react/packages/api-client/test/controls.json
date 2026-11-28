@@ -1009,6 +1009,111 @@
     "  return request(config, { method: 'DELETE', route: '/a', expect: 'no-content' });",
     "}"
    ]
+  },
+  {
+   "name": "the reviewer's src/reports.ts: AccountSchema from the package's own ./index.ts, request<typeof AccountSchema>(..., schema: AccountSchema.loose())",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "schema-form",
+    "self-barrel-import"
+   ],
+   "code": [
+    "import { AccountSchema } from './index.ts';",
+    "import type { ClientConfig } from './request.ts';",
+    "import { request } from './request.ts';",
+    "",
+    "export function getReport(config: ClientConfig, id: number) {",
+    "  return request<typeof AccountSchema>(config, { method: 'GET', route: '/accounts/{accountId}/report', params: { accountId: id }, schema: AccountSchema.loose() });",
+    "}"
+   ]
+  },
+  {
+   "name": "the reviewer's alias: request as send, then schema: AccountSchema.loose()",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "pinned-name",
+    "schema-use"
+   ],
+   "code": [
+    "import { request as send } from './request.ts';",
+    "import type { ClientConfig } from './request.ts';",
+    "import { AccountSchema } from './schemas/index.ts';",
+    "",
+    "export function f(config: ClientConfig) {",
+    "  return send(config, { method: 'GET', route: '/a', schema: AccountSchema.loose() });",
+    "}"
+   ]
+  },
+  {
+   "name": "the reviewer's parseResponse<typeof AccountSchema>(AccountSchema.loose(), ...)",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "schema-form",
+    "schema-use"
+   ],
+   "code": [
+    "import { parseResponse } from './parse.ts';",
+    "import type { ResponseLike } from './parse.ts';",
+    "import { AccountSchema } from './schemas/index.ts';",
+    "",
+    "export function f(res: ResponseLike) {",
+    "  return parseResponse<typeof AccountSchema>(AccountSchema.loose(), res, { endpoint: 'GET /a' });",
+    "}"
+   ]
+  },
+  {
+   "name": "a generic wrapper around request that takes a spec (not possible by design)",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "schema-form"
+   ],
+   "code": [
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountSchema } from './schemas/index.ts';",
+    "",
+    "export function send(config: ClientConfig, spec: RequestSpec<typeof AccountSchema>) {",
+    "  return request(config, spec);",
+    "}"
+   ]
+  },
+  {
+   "name": "ordinary: request<typeof AccountSchema>(config, { ..., schema: AccountSchema })",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import { request } from './request.ts';",
+    "import type { ClientConfig } from './request.ts';",
+    "import { AccountSchema } from './schemas/index.ts';",
+    "",
+    "export function f(config: ClientConfig) {",
+    "  return request<typeof AccountSchema>(config, { method: 'GET', route: '/a', schema: AccountSchema });",
+    "}"
+   ]
+  },
+  {
+   "name": "ordinary: a config helper that adds a header, and the literal spec written at the call",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import { request } from './request.ts';",
+    "import type { ClientConfig } from './request.ts';",
+    "import { AccountSchema } from './schemas/index.ts';",
+    "",
+    "export function withTrace(config: ClientConfig, traceId: string): ClientConfig {",
+    "  return { ...config, headers: { ...config.headers, 'x-trace-id': traceId } };",
+    "}",
+    "",
+    "export function f(config: ClientConfig, traceId: string) {",
+    "  return request(withTrace(config, traceId), { method: 'GET', route: '/a', schema: AccountSchema });",
+    "}"
+   ]
   }
  ]
 }

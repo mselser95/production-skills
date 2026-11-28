@@ -63,6 +63,13 @@ describe('runtime walk: everything under src/schemas/ is strict and unrelaxed', 
     expect(problems.some((p) => p.includes("path: '$.page.nextCursor'"))).toBe(true);
     expect(problems.every((p) => p.includes('ALLOWED in test/schema-walk.test.ts'))).toBe(true);
   });
+  it('a nullable inside an array of objects is listed as `$.items[].note` (`[]` is every element; `$.items[0].note` matches nothing), the grammar the replay lists use too', () => {
+    const notes = z.strictObject({ items: z.array(z.strictObject({ id: z.int().positive(), note: z.string().min(1).nullable() })) });
+    const entry = (path: string): Allowed => ({ path, kind: 'nullable', reason: 'a note is optional in the ledger' });
+    expect(relaxations(notes, [entry('$.items[].note')]), 'control: the [] path is accepted').toEqual([]);
+    expect(relaxations(notes, [entry('$.items[0].note')]).join('\n'), 'an index is not the grammar').toContain("'nullable' node");
+    expect(relaxations(notes, []).join('\n')).toContain('$.items[].note');
+  });
   it('a relaxed schema fails the walk (control: green on the shipped one, RED on each relaxation)', () => {
     expect(relaxations(account.AccountSchema, ALLOWED)).toEqual([]);
     expect(relaxations(LOCAL, ALLOWED), 'control: the local base is clean').toEqual([]);

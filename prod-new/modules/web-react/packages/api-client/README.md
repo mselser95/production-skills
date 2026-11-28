@@ -85,7 +85,8 @@ package needs.
       `import type { z } from 'zod'` are accepted (not `import * as z`, not an alias). A schema file imports ONLY from
       `zod` and from other files under `src/schemas/` (`schema-import-outside`: a refinement written in a helper file
       elsewhere and imported would be a way to relax a schema), and it never WRITES to a value (`schema-write`: no
-      assignment to a member such as `a.b = x`, `a.b += x`, `a.b++`, no `delete`; the mutating methods `push`, `splice`,
+      assignment to a member such as `a.b = x`, `a.b += x`, `a.b++`, a member as a destructuring target such as
+      `[a.b] = x`, `({ c: a.b } = x)` or `for (a.b of xs)`, no `delete`; the mutating methods `push`, `splice`,
       `sort`, `Object.assign` and the rest are member names, which the allow-list above already refuses). A refinement
       reads and reports; the package never transforms a value;
     - R1, outside `src/schemas/`: zod is a TYPE. The only form is `import type { z } from 'zod'`, so a value use does
@@ -112,6 +113,19 @@ package needs.
       exception is two files, `request.ts` and `parse.ts`, which carry the parameter on: they may spell exactly
       `schema: S` (the parameter's type), `parseResponse(spec.schema, ...` (request.ts) and `schema.safeParse(`
       (parse.ts), and nothing else with that name. R2 is unchanged and covers every other position of a schema binding.
+      A call may carry type arguments (`request<typeof AccountSchema>(config, { ... })`): the matcher skips balanced `<...>`,
+      so `request<Foo<Bar<Baz>>>(` is read as the call it is;
+    - `self-barrel-import`: no file under `src/` imports the package's own public barrel `src/index.ts` (`./index.ts`,
+      `../index.ts`, `.`, `./`, `./index`; as an import, an `export ... from`, a bare import or a dynamic import).
+      `index.ts` is the OUTSIDE surface; inside, a file imports from the file that defines the thing. (R2 counts a name as
+      a schema binding only when it comes from a `schemas` path, so a schema re-imported through the barrel would be
+      invisible to it: this rule closes that road);
+    - `pinned-name`: the identifiers `request` and `parseResponse`, in every `src/` file but `request.ts` and `parse.ts`
+      (the files that define and forward them), may appear ONLY in their import, under their OWN name (`request as send`
+      is a finding, so is `x as request`), and as a call: `request(` or `request<balanced type arguments>(`. Assigned,
+      passed on, wrapped, `.call` / `.apply` / `.bind`, a key, a member, `typeof request`, a declaration of the same name,
+      or re-exported from a file other than `src/index.ts`: a finding. So a generic wrapper `send(config, spec)` is not
+      possible by design (see "Adding an endpoint", "Headers on every call");
     Every finding says how to fix it. The old by-name rule for members outside `src/schemas/` is gone;
   - `test/schema-walk.test.ts` is the RUNTIME backstop: it reads the directory `src/schemas/` (every `.ts` file at any
     depth, whether or not an index re-exports it), imports each, and walks EVERY export through zod's `_zod.def`
@@ -130,6 +144,20 @@ package needs.
     untouched, so a schema that rewrites anything fails whatever its source looks like; and every `...Schema` the
     schemas barrel exports, and every declared factory applied to its example, must have a good fixture in `TARGETS`
     (the failure names the schema and the steps below);
+  - `test/endpoints.test.ts` is the third backstop and the one that does not read the source at all: it checks what an
+    ENDPOINT FUNCTION does with a response, which nothing above does (a schema relaxed through a spelling no text rule
+    knows, such as a re-export, a wrapper or an alias, passes the guard, the walk and the replay). `ENDPOINTS` is the one
+    list a maintainer edits for it: one row per endpoint function (the function by name, example arguments, the good
+    fixture that answers it, the method and URL it must send). THE CRITERION: an endpoint is every function exported (as
+    a value) from `src/index.ts` except the names of `NOT_ENDPOINTS` (`describeError`, `parseResponse`, `parseNoContent`,
+    `request`, `buildUrl`, `parseBase`, `urlProblem`, `pageOf`, each with its reason); a NEW exported function is an
+    endpoint by default, and without a row (or a listed reason) the suite fails naming it and the step to follow. For
+    each row the function is called against a fake `fetch`: the good fixture must come back `ok` with a value that
+    deep-equals the body (nothing dropped, added or rewritten; `undefined` for a no-content endpoint); the body with ONE
+    unknown key added at each object level (the top level, every nested object, every object of an array), with each
+    field removed in turn, and with each node type-flipped (the same generator as the replay, `test/support/variants.ts`)
+    must each be a `schema` error at that path; a body on a 204 is a `body` error; and the method, URL and request body
+    sent must be the row's;
   - also: `fetch` only in `request.ts` (one call), no type assertion (`as`, `<T>x`, `!`), no `any`, no `unknown`
     outside `parse.ts`, no `console` or storage, imports only inside `src/` or `zod`. `Date` and `Intl` are refused as
     names in `src/` (it uses neither: a timestamp stays an ISO string and is converted for display by the format
@@ -146,7 +174,10 @@ package needs.
 - The guard cannot see a deliberate evasion: a computed property name outside the schema files, an alias of `fetch`, a
   destructured PARAMETER such as `({ body }) => ...` (a destructuring declaration is seen). Bitwise operators: `~`, `^` and the compound assignments are flagged; `>>`, `>>>`, `<<`, `&`
   and `|` are NOT flagged at all (telling them from generics and union/intersection types needs a parser). That is
-  harmless for amounts, which are strings: `tsc` refuses those operators on a string operand.
+  harmless for amounts, which are strings: `tsc` refuses those operators on a string operand. A member written to through a
+  destructuring pattern the matcher does not read (a computed key inside the pattern, for example) is not seen by
+  `schema-write` either: the value it changes is caught at run time, by the replay's output-equals-input test and by
+  `test/endpoints.test.ts`, not by the guard.
 - The consuming app's lint configuration: documented below, not validated here.
 
 ## Error kinds and what a UI shows
@@ -181,7 +212,9 @@ a second walk, for a POST whose recorded answer is a 201, and runs the typecheck
    `...Schema`, `pageOf`, types). A factory function you export from a schema file must be listed in that file's
    `FACTORY_EXAMPLES` with an example argument.
 3. If the schema has a nullable field: add `{ path: '$.<field>', kind: 'nullable', reason: '<why the API sends null>' }`
-   to `ALLOWED` in `test/schema-walk.test.ts`. That is the only edit the walk ever needs: it finds the new file by
+   to `ALLOWED` in `test/schema-walk.test.ts`. The PATH GRAMMAR is the same in every list a maintainer edits (this one,
+   `nullable` of `TARGETS` and `nullable` of `ENDPOINTS`): `$` is the root, `.key` an object member and `[]` EVERY
+   element of an array, so a nullable `note` inside an array of objects is `$.items[].note` (never `$.items[0].note`). That is the only edit the walk ever needs: it finds the new file by
    reading the directory. If a `superRefine` reads a field, add the field name to `SCHEMA_NON_ZOD_MEMBERS` in
    `test/guard.test.ts` with a reason.
 4. Record or hand-write a good response in `fixtures/<name>.<status>.json` (`description`, `request`, `status`,
@@ -190,7 +223,8 @@ a second walk, for a POST whose recorded answer is a 201, and runs the typecheck
    else. Every field of the schema must appear in it, a nullable one too (as its value or as `null`); a
    second fixture for the other branch is welcome (`accounts-list-last.200.json` shows the null cursor).
 5. Add the schema to the import from `../src/index.ts` in `test/replay.test.ts` and one row per fixture to its
-   `TARGETS`, listing the nullable paths in `nullable`. No count is pinned by hand. The bad
+   `TARGETS`, listing the nullable paths in `nullable`, in the grammar of step 3 (`'$.items[].note'` for a nullable in
+   every element of a list). No count is pinned by hand. The bad
    variants are generated from the fixture: each field removed, each field type-flipped (a boolean to `"true"`, `0` and
    `null`; an enum to a value outside its set; a literal to another value), an unknown field at each object level, a
    truncated body, a wrong content type and every non-2xx status. A schema path no fixture shows fails
@@ -198,15 +232,37 @@ a second walk, for a POST whose recorded answer is a 201, and runs the typecheck
 6. Add a function to `src/endpoints.ts` that imports the schema from `./schemas/index.ts` and calls `request` with a
    constant route template and `schema: <Resource>Schema` (or `schema: pageOf(<Resource>Schema)`): the only two forms
    the guard accepts there (R2, R3). Do not build, change or wrap a schema in an endpoint file; change it in
-   `src/schemas/`.
+   `src/schemas/`. Import from the file that defines a thing, never from `./index.ts` (`self-barrel-import`). TYPE the
+   return as `Promise<ParseResult<Account>>`, and a list endpoint as `Promise<ParseResult<PageOf<Account>>>`:
+   `PageOf<T>` is exported by the schemas barrel and by `src/index.ts` (a test proves it is the type `pageOf(...)`
+   returns), so nobody writes `ReturnType<typeof pageOf<...>>`.
 7. Export the function and its types from `src/index.ts` (the package's public surface; the only file that may
    re-export a schema binding).
+8. Add one row to `ENDPOINTS` in `test/endpoints.test.ts`: the function by name, example arguments, the good fixture of
+   step 4 that answers it, and the method and URL it sends (plus `schema` so an enum or a literal gets its flips, and
+   `nullable` in the grammar of step 3). A new exported function with no row fails `every exported function is a row of
+   ENDPOINTS`, naming it and this step; a function that is not an endpoint goes to `NOT_ENDPOINTS` with its reason.
 
 An endpoint that returns NO content (a DELETE answering 204) has no schema: call `request` with
 `expect: 'no-content'` (see `deleteAccount`), which yields `{ ok: true, value: undefined }` only for an empty 204 / 205.
 Record `fixtures/<name>.204.json` (`bodyText: ""`; a 205 is recorded the same way) and the two that must NOT pass (a
 204 carrying a body, a 200 carrying a body) and list them in `test/replay.test.ts`: `NO_CONTENT_GOOD` is a LIST (add
-each empty answer to it) and `NO_CONTENT_BAD` the ones that must fail.
+each empty answer to it) and `NO_CONTENT_BAD` the ones that must fail. Its `ENDPOINTS` row (step 8) says `noContent: true`,
+one row for the 204 and one for the 205.
+
+### Headers on every call
+
+A generic wrapper around `request` that takes a spec (`send(config, spec)`) is NOT possible, by design: the spec literal,
+schema included, is written at every call, which is what lets the guard read it (`schema-form`, `pinned-name`). The
+sanctioned way to send a header on every call is a CONFIG helper, a function that returns a `config` with the header, with
+the literal spec still written at each call:
+
+```ts
+export function withTrace(config: ClientConfig, traceId: string): ClientConfig {
+  return { ...config, headers: { ...config.headers, 'x-trace-id': traceId } };
+}
+// at each call: request(withTrace(config, traceId), { method: 'GET', route: '/accounts', schema: AccountPageSchema })
+```
 
 ### Leaf kinds
 
@@ -223,10 +279,22 @@ The schema leaves that exist, each STRICT (no coercion, no default, no catch):
 
 `z.union`, `z.optional` / `.optional()`, `z.record`, `z.any`, `z.unknown`, `z.coerce.*`, `z.date` and `z.bigint` are NOT
 supported and are refused with a message (the guard: "not on the zod allow-list"; the walk: "a '<kind>' node is
-refused"). To add another leaf kind, edit exactly two lists: `ZOD_MEMBERS` in `test/guard.test.ts` (so that `z.<kind>`
-may be written in a schema file) and `LEAF_KINDS` in `test/schema-walk.ts` (so that the walk checks it as a strict leaf,
-with the extra check the kind needs); then add its flips to the generator in `test/replay.test.ts` and a control for each
-in the tests of those two files.
+refused", and for `z.coerce.*` "a coercing <kind>", for example "a coercing number").
+
+To add another leaf kind there are two lists, and each is pinned by one line in the test file next to it (edit that line
+too: it is how a widening shows in review):
+
+- `ZOD_MEMBERS` in `test/guard.test.ts` (so that `z.<kind>` may be written in a schema file; its pin is the
+  `[...ZOD_MEMBERS].sort()` line of "every shipped form is clean");
+- `LEAF_KINDS` in `test/schema-walk.ts` (so that the walk checks the node as a strict leaf; its pin is the `LEAF_KINDS`
+  line of `test/schema-walk.test.ts`).
+
+A STRING FORMAT (`z.uuid()`, `z.email()`) is a `string` node to the walk, which already checks it: it needs only the first
+list. A kind with a node type of its own (`z.null()`) needs both: with only the first the walk says "a 'null' node ... needs
+'null' on LEAF_KINDS in test/schema-walk.ts"; with only the second the guard says it is not on the zod allow-list and names
+`ZOD_MEMBERS`. Then add its flips to the generator in `test/support/variants.ts` if it needs any beyond the generic ones, and a
+control for it in the tests of those files. The live case "a new leaf kind" of `scripts/tests/web-api-client-selftest.sh`
+does exactly this on a scratch copy (`z.uuid()` with the first list, `z.null()` with both, and each with a list left out).
 
 ## Lint rule for a consuming app
 

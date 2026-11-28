@@ -10,6 +10,7 @@ import { FIXTURE_DIR, loadFixture, responseOf } from './helpers.ts';
 import type { Fixture, Json } from './helpers.ts';
 import type { SchemaModule } from './schema-walk.ts';
 import { FACTORY_EXPORT, closedValues, isFactoryExample, isSchema, kindAt, loadSchemaModules, schemaAt, signature } from './schema-walk.ts';
+import { flipVariants, fmt, gram, isObj, nodes, removedVariants, replaceAt, schemaErrorProblem, unknownKeyVariants } from './support/variants.ts';
 
 // To add an endpoint: put its good fixture in fixtures/ and one row here. Every bad variant below is GENERATED from
 // the fixture's body, so a new field is covered the moment the fixture shows it; a schema field that no fixture
@@ -38,32 +39,15 @@ const FLAGS_TARGET: Target = {
   inline: { description: 'inline', request: { method: 'GET', path: '/flags/1' }, status: 200, headers: { 'content-type': 'application/json', 'x-request-id': 'req-aa11bb22cc33' }, body: { id: 1, active: true, status: 'open', kind: 'invoice', version: 2, paid: false } },
 };
 const fixtureOf = (t: Target): Fixture => t.inline ?? loadFixture(t.fixture);
-const FLIP_TARGETS: readonly Target[] = [...TARGETS, FLAGS_TARGET];
-
-type Step = string | number;
-const fmt = (path: readonly Step[]): string => path.reduce<string>((acc, s) => (typeof s === 'number' ? `${acc}[${s}]` : `${acc}.${s}`), '$');
-const isObj = (v: Json): v is { [k: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** Every node (objects, arrays, leaves) of a body, with its path. */
-function nodes(v: Json, path: Step[] = []): { path: Step[]; value: Json }[] {
-  const out = [{ path, value: v }];
-  if (Array.isArray(v)) v.forEach((x, i) => out.push(...nodes(x, [...path, i])));
-  else if (isObj(v)) for (const [k, x] of Object.entries(v)) out.push(...nodes(x, [...path, k]));
-  return out;
-}
-function replaceAt(root: Json, path: readonly Step[], make: (old: Json) => Json | undefined): Json {
-  if (path.length === 0) return make(root) ?? null;
-  const copy = structuredClone(root);
-  let cur: Json = copy;
-  for (const s of path.slice(0, -1)) cur = Array.isArray(cur) ? (cur[Number(s)] ?? null) : isObj(cur) ? (cur[String(s)] ?? null) : null;
-  const last = path[path.length - 1] as Step;
-  const old = Array.isArray(cur) ? cur[Number(last)] : isObj(cur) ? cur[String(last)] : null;
-  const next = make(old ?? null);
-  if (Array.isArray(cur)) cur[Number(last)] = next ?? null;
-  else if (isObj(cur)) { if (next === undefined) delete cur[String(last)]; else cur[String(last)] = next; }
-  return copy;
-}
-const leafStrings = (v: Json): string[] => nodes(v).flatMap((n) => (typeof n.value === 'string' && n.value.length >= 4 ? [n.value] : []));
+// A nullable INSIDE an array of objects, in the path grammar of every list a maintainer edits (`[]` is EVERY element: the
+// same `$.items[].note` ALLOWED uses in test/schema-walk.test.ts, never `$.items[0].note`), with one element whose note is null.
+const NOTES_TARGET: Target = {
+  fixture: '(inline: an array of objects with a nullable note)',
+  schema: z.strictObject({ items: z.array(z.strictObject({ id: z.int().positive(), note: z.string().min(1).nullable() })) }),
+  nullable: ['$.items[].note'],
+  inline: { description: 'inline', request: { method: 'GET', path: '/notes' }, status: 200, headers: { 'content-type': 'application/json', 'x-request-id': 'req-aa11bb22cc33' }, body: { items: [{ id: 1, note: null }, { id: 2, note: 'second note' }] } },
+};
+const FLIP_TARGETS: readonly Target[] = [...TARGETS, FLAGS_TARGET, NOTES_TARGET];
 
 // The number of variants each generator below must produce, computed HERE from the fixture's body (and three constants
 // for the header and status variants), not from the generators' loops: a generator that skips a case fails its count,
@@ -83,7 +67,7 @@ function expectedCounts(t: Target): { removed: number; flips: number; unknown: n
   return {
     removed: all.filter((n) => typeof n.path[n.path.length - 1] === 'string').length,
     // two flips per node; a flip to null that the target lists as nullable is accepted, not counted
-    flips: all.reduce((a, n) => a + flipCount(n.value, kindAt(schemaAt(t.schema, n.path))), 0) - all.filter((n) => n.value !== null && t.nullable.includes(fmt(n.path))).length,
+    flips: all.reduce((a, n) => a + flipCount(n.value, kindAt(schemaAt(t.schema, n.path))), 0) - all.filter((n) => n.value !== null && t.nullable.includes(gram(n.path))).length,
     unknown: all.filter((n) => isObj(n.value)).length,
     cross: !paged ? 0 : 1 + (items.length >= 2 ? 1 : 0) + (page['limit'] === items.length ? 1 : 0),
   };
@@ -98,16 +82,7 @@ async function runRaw(t: Target, text: string, over: { status?: number; headers?
   const r = await parseResponse(t.schema, responseOf(over.status ?? f.status, over.headers ?? f.headers, text), { endpoint: 'GET /replay' });
   return r.ok ? { ok: true } : { ok: false, error: r.error };
 }
-function expectSchemaError(res: Awaited<ReturnType<typeof run>>, path: string, code: string, label: string, body: Json): string | null {
-  if (res.ok) return `${label}: accepted`;
-  const e = res.error;
-  if (e.kind !== 'schema') return `${label}: got kind ${e.kind}`;
-  const got = JSON.stringify(e.issues);
-  if (got !== JSON.stringify([{ path, code }])) return `${label}: issues ${got}, wanted ${path} ${code}`;
-  const text = JSON.stringify(e);
-  const leaked = leafStrings(body).find((s) => text.includes(s));
-  return leaked === undefined ? null : `${label}: the error holds a response value`;
-}
+const expectSchemaError = schemaErrorProblem;
 const fixtureBody = (t: Target): Json => {
   const b = fixtureOf(t).body;
   if (b === undefined) throw new Error('target fixture has no body');
@@ -193,7 +168,7 @@ describe('replay: recorded good responses', () => {
   });
   it('every schema path is shown by a fixture (a field added to a schema without a fixture fails here)', () => {
     for (const t of TARGETS) {
-      const shown = new Set(nodes(fixtureBody(t)).map((n) => fmt(n.path).replace(/\[\d+\]/g, '[]')));
+      const shown = new Set(nodes(fixtureBody(t)).map((n) => gram(n.path)));
       const declared = new Set(schemaPaths(t.schema));
       for (const p of declared) expect(shown.has(p), `${t.fixture}: schema path ${p} is not shown`).toBe(true);
       for (const p of shown) expect(declared.has(p), `${t.fixture}: fixture path ${p} is not in the schema`).toBe(true);
@@ -239,11 +214,9 @@ describe('replay: generated bad variants', () => {
     let n = 0;
     for (const t of TARGETS) {
       const body = fixtureBody(t);
-      for (const node of nodes(body)) {
-        if (typeof node.path[node.path.length - 1] !== 'string') continue; // only object fields can be removed
-        const variant = replaceAt(body, node.path, () => undefined);
-        const label = `${t.fixture} remove ${fmt(node.path)}`;
-        const problem = expectSchemaError(await run(t, variant), fmt(node.path), 'type', label, variant);
+      for (const v of removedVariants(body)) {
+        const label = `${t.fixture} remove ${v.at}`;
+        const problem = expectSchemaError(await run(t, v.body), v.at, 'type', label, v.body);
         expect(problem, label).toBeNull();
         n++;
       }
@@ -254,22 +227,13 @@ describe('replay: generated bad variants', () => {
     let n = 0;
     for (const t of FLIP_TARGETS) {
       const body = fixtureBody(t);
-      for (const node of nodes(body)) {
-        const v = node.value;
-        const closed = closedValues(schemaAt(t.schema, node.path));
-        const flips: Json[] = typeof v === 'string' ? [7, null] : typeof v === 'number' ? [`${v}`, null] : typeof v === 'boolean' ? [`${v}`, 0, null] : v === null ? [7, true] : [null, 'x'];
-        // an enum given a value outside the set; a literal changed to another value of its type
-        if (closed?.kind === 'enum') flips.push('not-a-member-of-the-set');
-        if (closed?.kind === 'literal') flips.push(typeof v === 'string' ? `${v}-changed` : typeof v === 'number' ? v + 1 : typeof v === 'boolean' ? !v : 'x');
-        for (const flip of flips) {
-          const variant = replaceAt(body, node.path, () => flip);
-          const label = `${t.fixture} flip ${fmt(node.path)} -> ${JSON.stringify(flip)}`;
-          const acceptedNull = flip === null && t.nullable.includes(fmt(node.path));
-          const res = await run(t, variant);
-          if (acceptedNull) { expect(res.ok, label).toBe(true); continue; }
-          expect(expectSchemaError(res, fmt(node.path), 'type', label, variant), label).toBeNull();
-          n++;
-        }
+      for (const v of flipVariants(body, (path) => closedValues(schemaAt(t.schema, path))?.kind ?? null)) {
+        const label = `${t.fixture} flip ${v.at} -> ${JSON.stringify(v.flip)}`;
+        const acceptedNull = v.flip === null && t.nullable.includes(gram(v.path));
+        const res = await run(t, v.body);
+        if (acceptedNull) { expect(res.ok, label).toBe(true); continue; }
+        expect(expectSchemaError(res, v.at, 'type', label, v.body), label).toBeNull();
+        n++;
       }
     }
     expect(n, 'type-flip variants').toBe(total((c) => c.flips, FLIP_TARGETS));
@@ -278,11 +242,9 @@ describe('replay: generated bad variants', () => {
     let n = 0;
     for (const t of TARGETS) {
       const body = fixtureBody(t);
-      for (const node of nodes(body)) {
-        if (!isObj(node.value)) continue;
-        const variant = node.path.length === 0 ? { ...node.value, extraFieldFromServer: 'surprise-value' } : replaceAt(body, node.path, (o) => (isObj(o) ? { ...o, extraFieldFromServer: 'surprise-value' } : o));
-        const label = `${t.fixture} extra field at ${fmt(node.path)}`;
-        expect(expectSchemaError(await run(t, variant), fmt(node.path), 'unknown-key', label, variant), label).toBeNull();
+      for (const v of unknownKeyVariants(body)) {
+        const label = `${t.fixture} extra field at ${v.at}`;
+        expect(expectSchemaError(await run(t, v.body), v.at, 'unknown-key', label, v.body), label).toBeNull();
         n++;
       }
     }
