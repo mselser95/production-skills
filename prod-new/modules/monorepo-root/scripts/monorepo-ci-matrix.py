@@ -12,8 +12,11 @@ through a symlink, a unit whose Makefile answers for any target name (catch-all)
 asked (unparsable, timed out), and a unit without a mandatory target of its kind. A unit that
 lacks an OPTIONAL target is a visible skip (a `notice:` line on stderr), never a failure.
 A service runs its mandatory targets only (check-fast, verify; `test` is part of verify and the
-unit's own CI does not run it separately); app, package and database run every one of ORDER the
-unit has.
+unit's own CI does not run it separately), and when `verify` is there and the language's template
+`verify` has `check-fast` among its prerequisites (VERIFY_RUNS_CHECK_FAST; the selftest pins that
+against the three Makefiles) only `verify` is emitted: the template's CI runs it once, not twice.
+`check-fast` must still exist (a missing one is a failure). App, package and database run every one
+of ORDER the unit has.
 """
 import os
 import shutil
@@ -24,6 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import monorepo_check as mc  # noqa: E402
 
 ORDER = ("check-fast", "verify", "test")
+# service languages whose template Makefile has `verify: check-fast ...` (pinned by monorepo-root-ci-selftest.sh)
+VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python")
 
 
 def state(root, u, target):
@@ -53,6 +58,8 @@ def targets(root, u, errors):
             errors.append("unit %s: path %s: mandatory target %s is missing (%s)" % (u["id"], u["path"], t, st))
         else:
             print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)
+    if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:
+        out = [t for t in out if t != "check-fast"]
     return out
 
 

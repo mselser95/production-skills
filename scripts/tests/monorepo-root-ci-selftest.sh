@@ -136,6 +136,15 @@ for j, job in d["jobs"].items():
             for ln in s["run"].splitlines():
                 if "pnpm install" in ln and not ("--frozen-lockfile" in ln.split() and "--ignore-scripts" in ln.split()):
                     bad.append("job %s: `%s` lacks --frozen-lockfile or --ignore-scripts" % (j, ln.strip()))
+# conditions: a step-level `if` only as the exact per-language selector, a job-level `if` only on `required` (always())
+for j, job in d["jobs"].items():
+    if "if" in job and j != "required":
+        bad.append("job %s has a job-level if (%r): only `required` may, with always()" % (j, job["if"]))
+    for s in job.get("steps", []):
+        if "if" in s and not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"])):
+            bad.append("job %s: step %r has `if: %s` (a gate step may only carry matrix.language == '<lang>')" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
+if isinstance(trig, dict) and "schedule" in trig:
+    bad.append("a schedule trigger: the README states this workflow has no schedule and nothing runs nightly")
 for b in bad:
     print(b)
 sys.exit(1 if bad else 0)
@@ -198,14 +207,17 @@ runfail() { local m="$1" f="$tmp/fk"; step_run "$m" units "run the unit" >"$tmp/
 # extrago <module>: the extra Go steps (probe selftests, govulncheck) run what they say in the unit directory and fail when it fails
 extrago() { local m="$1" f="$tmp/fkx" r="$tmp/fkx-root" k
   rm -rf "$f" "$r"; mkdir -p "$f" "$r/services/a"
-  for k in make govulncheck; do printf '#!/bin/sh\necho "%s $* @$(basename "$PWD")" >>"$FK_LOG"\nexit "${FK_RC:-0}"\n' "$k" >"$f/$k"; chmod +x "$f/$k"; done
+  for k in make govulncheck gosec; do printf '#!/bin/sh\necho "%s $* @$(basename "$PWD")" >>"$FK_LOG"\nexit "${FK_RC:-0}"\n' "$k" >"$f/$k"; chmod +x "$f/$k"; done
   step_run "$m" units "go probe selftests" >"$tmp/x1.sh" || return 99
   step_run "$m" units "go govulncheck" >"$tmp/x2.sh" || return 99
+  step_run "$m" units "go gosec" >"$tmp/x3.sh" || return 99
   xr() { : >"$f/log"; (cd "$r" && PATH="$f:$PATH" FK_LOG="$f/log" FK_RC="$2" UNIT_PATH=services/a bash "$1" >/dev/null 2>&1); }
   xr "$tmp/x1.sh" 0 || return 1; grep -qx "make -C services/a probe-selftests @$(basename "$r")" "$f/log" || return 1
   xr "$tmp/x1.sh" 1 && return 1
   xr "$tmp/x2.sh" 0 || return 1; grep -qx "govulncheck ./... @a" "$f/log" || return 1
   xr "$tmp/x2.sh" 1 && return 1
+  xr "$tmp/x3.sh" 0 || return 1; grep -qx "gosec -exclude-generated ./... @a" "$f/log" || return 1
+  xr "$tmp/x3.sh" 1 && return 1
   return 0; }
 # tsstep <module>: the ts toolchain step's pnpm install is frozen and runs no lifecycle script (the check is static(); this runs the step's
 # script against a fake pnpm and npm and reads the arguments it was called with)
@@ -238,101 +250,407 @@ for b in bad:
 sys.exit(1 if bad else 0)
 E
 }
-# parity <module> <pn>: what each language's single-repo CI workflow runs vs what the root leg for that language runs. <pn> is a
-# prod-new tree (only its workflow files are read). PARSED, not grepped: both workflows as YAML. The unit side: every
-# `make <target>`, every tool installed with `go install`/curl (and whether it is also invoked), every non-plumbing action.
-# The root side: the run-step arm of the language, the steps `if: matrix.language == '<l>'`, and the service targets the
-# discovery script emits. EXC is the pinned list of what the root leg deliberately does not run: an exception that the unit
-# workflow no longer runs, or that the root leg now runs, is stale and RED. A workflow in those directories that is neither
-# compared nor pinned as not compared is RED too.
+# parity <module> <pn>: what each language's single-repo workflows run vs what the root leg for that language RUNS. <pn> is a
+# prod-new tree (only workflow files, Makefiles, rust-toolchain.toml are read). Unit side: EVERY workflow file of the unit
+# template is parsed as YAML and each command line of each `run:` step is CLASSIFIED against an allow-list (plumbing, or an item
+# the reader parses exactly: make targets with their variables, go install, tool runs, scripts, go test/build, venv/pip, a
+# non-plumbing action); a line it cannot classify is RED ("unknown step shape"). Root side: the leg's own scripts for the
+# language are EXECUTED against fakes that log every call, and an item counts as run only when the call log shows it from the
+# unit's directory (a make target also when the template Makefile makes it a prerequisite of a called one). EXC is the pinned
+# list of items the root leg deliberately does not run (the README explains each); a stale exception, an unlisted item, a tool
+# pinned at another version, a missing or changed toolchain setup is RED.
 parity() { "$py" -I -B - "$1" "$2" <<'PYEOF'
-import importlib.util, os, re, sys, yaml
+import importlib.util, os, re, shlex, subprocess, sys, tempfile, yaml
 m, pn = sys.argv[1:3]
 sys.path.insert(0, m + "/scripts"); sys.dont_write_bytecode = True
 import monorepo_check as mc
 spec = importlib.util.spec_from_file_location("mcm", m + "/scripts/monorepo-ci-matrix.py")
 mcm = importlib.util.module_from_spec(spec); spec.loader.exec_module(mcm)
-root = yaml.safe_load(open(m + "/.github/workflows/monorepo-ci.yml"))
-UNIT = {"go": ["template/.github/workflows/ci.yaml"],
-        "python": ["modules/service-python/template/.github/workflows/python-unit.yml"],
-        "rust": []}
-DIRS = {"template/.github/workflows": "go", "modules/service-python/template/.github/workflows": "python",
-        "modules/service-rust/.github/workflows": "rust"}
-NOT_COMPARED = {"template/.github/workflows/pr.yaml": "the Go single-repo PULL REQUEST workflow: runs far more than the root leg (e2e, kill-durability, gosec, test-advisory, changed-line coverage, verify-standard); NOT compared yet, an open decision",
-                "template/.github/workflows/nightly.yaml": "schedule-only (fuzz, chaos, soak, mutation, load, sim): the root workflow has no schedule"}
-EXC = {"go": {"gitleaks": "repo-wide secret scan, not a unit gate; the root workflow has no secret-scan job yet (open)",
-              "syft": "SBOM of a built image: needs the docker-build job, which the root leg does not have",
-              "docker/build-push-action": "image build: a unit's Dockerfile is not a root-leg concern yet"},
-       "python": {"make audit": "the nightly (schedule) job of python-unit.yml only; the audit is part of `make verify`, which the leg runs; the root workflow has no schedule"},
-       "rust": {}}
-PLUMBING = ("actions/checkout", "actions/setup-go", "actions/upload-artifact", "actions/cache")
+WFTEXT = open(m + "/.github/workflows/monorepo-ci.yml").read()
+root = yaml.safe_load(WFTEXT)
+DIRS = {"go": "template/.github/workflows", "python": "modules/service-python/template/.github/workflows",
+        "rust": "modules/service-rust/.github/workflows"}
+EXPECT = {"go": ["ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": []}
+MAKEFILE = {"go": "template/Makefile", "python": "modules/service-python/template/Makefile", "rust": "modules/service-rust/Makefile"}
+TARGETS = {"go": "verify", "python": "verify", "rust": "verify", "ts": "test"}
+EXC = {"go": {"install gitleaks": 1, "run gitleaks": 1, "install syft": 1, "run syft": 1, "uses docker/build-push-action": 1,
+              "make kill-durability": 1, "make test-advisory": 1, "script scripts/coverage.sh": 1,
+              "script scripts/changed-line-coverage.sh": 1, "install actionlint": 1, "script scripts/verify-standard.sh": 1,
+              "go build": 1, "uses actions/attest-build-provenance": 1,
+              "make fuzz [FUZZTIME]": 1, "make chaos [CHAOS_COUNT]": 1, "go test": 1, "install gremlins": 1, "run gremlins": 1,
+              "make load": 1, "make soak [SOAK_MINUTES]": 1, "make sim [SIM_SEED]": 1},
+       "python": {}, "rust": {}}
+PLUMB_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache"}
+PLUMB_CMDS = {"echo", "exit", "mkdir", "set", "true", "[", "[["}
+PLUMB_VARS = {"CHANGED_LINE_COVERAGE_BASE"}
+TOOLS = ("govulncheck", "gosec", "gitleaks", "golangci-lint", "gremlins", "actionlint", "syft")
+KW = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "time"}
+END_KW = {"fi", "done", "esac", "}", "for", "case", "select"}
+CURL_RE = re.compile(r"curl -sSfL https://raw\.githubusercontent\.com/([^/\s]+)/([^/\s]+)/[0-9a-f]{40}/install\.sh \| sh -s -- -b \S+ (v[\d.]+)")
 bad = []
-def runs(wf):
-    return [s["run"] for j in wf["jobs"].values() for s in j.get("steps", []) if "run" in s]
-def nocomment(t):
-    return "\n".join(l for l in t.splitlines() if not l.lstrip().startswith("#"))
-def targets_in(t):
-    return set(re.findall(r"\bmake\b(?:\s+(?:-C\s+\S+|-\w+|[A-Z_]+=\S+))*\s+([a-z][\w-]*)", nocomment(t)))
-def installs(t):
-    out = {}
-    for mod, ver in re.findall(r"\bgo install\s+(\S+)@(\S+)", nocomment(t)):
-        segs = mod.split("/")
-        while len(segs) > 1 and re.fullmatch(r"v\d+", segs[-1]):
-            segs.pop()
-        out[segs[-1]] = (mod, ver)
-    for name in re.findall(r"raw\.githubusercontent\.com/[^/\s]+/([^/\s]+)/", nocomment(t)):
-        out.setdefault(name, ("curl", ""))
-    return out
-def invoked(t, name):
-    t = "\n".join(l for l in nocomment(t).splitlines() if "go install" not in l and "githubusercontent" not in l)
-    return re.search(r'(?:^|[/"\s])%s"?\s+\S' % re.escape(name), t, re.M) is not None
-def uses_of(wf):
-    return {s["uses"].split("@")[0] for j in wf["jobs"].values() for s in j.get("steps", []) if "uses" in s} - set(PLUMBING)
-for d, lang in DIRS.items():
+
+def logical_lines(script):
+    out, cur = [], ""
+    for l in script.splitlines():
+        if not cur and l.lstrip().startswith("#"):
+            continue
+        if l.rstrip().endswith("\\"):
+            cur += l.rstrip()[:-1] + " "
+            continue
+        out.append(cur + l)
+        cur = ""
+    if cur:
+        out.append(cur)
+    return [x.strip() for x in out if x.strip() and not x.strip().startswith("#")]
+
+def statements(line):
+    line = re.sub(r"\[\[.*?\]\]", "[[ ]]", line)
+    out, cur, q, depth, i = [], "", None, 0, 0
+    while i < len(line):
+        c = line[i]
+        if q:
+            cur += c
+            if c == q:
+                q = None
+            elif q == '"' and c == "\\" and i + 1 < len(line):
+                cur += line[i + 1]; i += 1
+        elif c in "'\"":
+            q = c; cur += c
+        elif c == "\\" and i + 1 < len(line):
+            cur += c + line[i + 1]; i += 1
+        elif c == "#" and (not cur or cur[-1].isspace()):
+            break
+        elif c == "(" and (cur.endswith("$") or depth):
+            depth += 1; cur += c
+        elif c == ")" and depth:
+            depth -= 1; cur += c
+        elif c == "&" and (cur.endswith(">") or line[i + 1:i + 2] == ">"):
+            cur += c
+        elif depth == 0 and c in ";|&":
+            if c in "|&" and line[i + 1:i + 2] == c:
+                i += 1
+            out.append(cur); cur = ""
+        else:
+            cur += c
+        i += 1
+    out.append(cur)
+    return [x.strip() for x in out if x.strip()]
+
+def toolname(mod):
+    segs = mod.split("/")
+    while len(segs) > 1 and re.fullmatch(r"v\d+", segs[-1]):
+        segs.pop()
+    return segs[-1]
+
+def install_item(spec_, installed):
+    if "@" not in spec_:
+        return None
+    mod, ver = spec_.rsplit("@", 1)
+    t = toolname(mod)
+    installed.add(t)
+    return ("install " + t, {"mod": mod, "ver": ver})
+
+def classify(stmt, installed):
+    """-> list of (key, meta); an unclassifiable statement is ('step <text>', {'unknown': True})."""
+    unk = [("step " + " ".join(stmt.split()), {"unknown": True})]
+    try:
+        toks = shlex.split(stmt, posix=True)
+    except ValueError:
+        return unk
+    while toks and toks[0] in KW:
+        toks.pop(0)
+    if not toks or toks[0] in END_KW:
+        return []
+    envs = []
+    while toks and re.match(r"[A-Za-z_]\w*=", toks[0]):
+        t = toks.pop(0); name, _, val = t.partition("=")
+        while val.count("(") > val.count(")") and toks:
+            val += " " + toks.pop(0)
+        envs.append(name)
+    if not toks:
+        return []
+    w, a = toks[0], toks[1:]
+    g = re.fullmatch(r"\$\(go env GOPATH\)/bin/([\w-]+)", w)
+    if g:
+        w = g.group(1)
+    if w in PLUMB_CMDS:
+        return []
+    if w == "make":
+        tg, vs = [], list(envs)
+        for t in a:
+            if t in ("--no-print-directory", "-s", "--silent"):
+                continue
+            if re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", t):
+                vs.append(t.split("=")[0])
+            elif re.fullmatch(r"[a-z][a-z0-9_-]*", t):
+                tg.append(t)
+            else:
+                return unk
+        if not tg:
+            return unk
+        vk = sorted(set(vs) - PLUMB_VARS)
+        return [("make " + t + (" [%s]" % ",".join(vk) if vk else ""), {}) for t in tg]
+    if w == "go" and a:
+        if a[0] == "env":
+            return []
+        if a[0] in ("test", "build"):
+            return [("go " + a[0], {})]
+        if a[0] == "install" and len(a) == 2:
+            it = install_item(a[1], installed)
+            return [it] if it else unk
+        return unk
+    if w == "bash" and a:
+        if a[0] == "scripts/retry.sh" and len(a) == 4 and a[1:3] == ["go", "install"]:
+            it = install_item(a[3], installed)
+            return [it] if it else unk
+        if re.fullmatch(r"scripts/[\w./-]+\.sh", a[0]):
+            return [("script " + a[0], {})]
+        return unk
+    if w == "python3" and len(a) == 3 and a[:2] == ["-m", "venv"]:
+        return [("venv", {})]
+    if re.fullmatch(r"(\$RUNNER_TEMP/uv-venv/bin/)?pip", w) and a and a[0] == "install" and "-r" in a[:-1]:
+        return [("pip install -r " + a[a.index("-r") + 1], {"flags": {t for t in a if t.startswith("--")}})]
+    if w in installed:
+        return [("run " + w, {})]
+    return unk
+
+def unit_items(wf, fname):
+    items = []
+    for jn, job in wf["jobs"].items():
+        where = "%s job %s" % (fname, jn)
+        if "uses" in job:
+            items.append(("step job-level uses " + str(job["uses"]), {"unknown": True}, where)); continue
+        installed = set()
+        for st in job.get("steps", []):
+            if "uses" in st:
+                name, _, ref = st["uses"].partition("@")
+                if name in PLUMB_USES:
+                    continue
+                if name == "actions/setup-go":
+                    items.append(("setup actions/setup-go", {"ref": ref, "with": dict(st.get("with") or {})}, where))
+                else:
+                    items.append(("uses " + name, {}, where))
+            for ln in logical_lines(st.get("run", "")):
+                cm = CURL_RE.fullmatch(ln)
+                if cm:
+                    installed.add(cm.group(2))
+                    items.append(("install " + cm.group(2), {"mod": "curl", "ver": cm.group(3)}, where)); continue
+                for s_ in statements(ln):
+                    for key, meta in classify(s_, installed):
+                        items.append((key, meta, where))
+    return items
+
+def prereqs(path):
+    rules = {}
+    for l in open(path):
+        mm = re.match(r"^([A-Za-z][\w.-]*(?:\s+[A-Za-z][\w.-]*)*)\s*:(?!=)\s*([^=#\t]*?)\s*(?:#.*)?$", l.rstrip("\n"))
+        if mm:
+            for t in mm.group(1).split():
+                rules.setdefault(t, set()).update(mm.group(2).split())
+    return rules
+
+def closure(rules, start):
+    seen, todo = set(), list(start)
+    while todo:
+        t = todo.pop()
+        if t not in seen:
+            seen.add(t); todo.extend(rules.get(t, ()))
+    return seen
+
+ustep = root["jobs"]["units"]["steps"]
+def leg_steps(lang):
+    sel = "matrix.language == '%s'" % lang
+    return [s for s in ustep if s.get("if") == sel or ("if" not in s and "run the unit" in s.get("name", ""))]
+
+def run_leg(lang, tmpd):
+    """Execute the leg's scripts against fakes; -> (log [(name, cwd, args)], failure text or '').
+    The result is a pure function of the leg's scripts, the language, its targets and package.json, so it is cached on disk by that
+    content (a mutant that edits one language's leg re-runs only that leg; a mutant of a unit workflow re-runs none)."""
+    import hashlib, json
+    pkg = open(m + "/package.json").read() if os.path.exists(m + "/package.json") else ""
+    ck = hashlib.sha256(json.dumps([lang, TARGETS[lang], pkg, [st.get("run") for st in leg_steps(lang)]]).encode()).hexdigest()[:24]
+    cf = os.path.join(tmpd, "legcache-" + ck)
+    if os.path.exists(cf):
+        cached = json.load(open(cf))
+        return [tuple(x) for x in cached[0]], cached[1]
+    d = tempfile.mkdtemp(prefix="leg-", dir=tmpd); r = os.path.realpath(d) + "/root"; b = os.path.realpath(tmpd) + "/fk-bin"
+    os.makedirs(r + "/services/a/scripts"); os.makedirs(r + "/services/a/ci"); os.makedirs(r + "/tmp")
+    open(r + "/services/a/ci/uv-requirements.txt", "w").write("x\n")
+    if os.path.exists(m + "/package.json"):
+        open(r + "/package.json", "w").write(open(m + "/package.json").read())
+    logger = "printf '%s\\t%s\\t%s\\n' \"NAME\" \"${PWD#$FK_ROOT}\" \"$*\" >>\"$FK_LOG\"\n"
+    def fake(path, name, extra=""):
+        open(path, "w").write("#!/bin/sh\n" + logger.replace("NAME", name) + extra); os.chmod(path, 0o755)
+    if not os.path.isdir(b):   # the fakes do not depend on the run (the paths come from the environment): made once, a fresh executable costs ~0.15 s to the host's first-run scan
+        os.makedirs(b + ".part")
+        for n in ("make", "govulncheck", "gosec", "gitleaks", "golangci-lint", "gremlins", "actionlint", "syft", "pnpm", "npm", "rustup", "cargo", "uv"):
+            fake(b + ".part/" + n, n)
+        fake(b + ".part/go", "go", 'if [ "${1-}" = env ]; then echo "$FK_ROOT/gopath"; fi\n')
+        fake(b + ".part/pipfake", "pip")
+        open(b + ".part/python3", "w").write("#!/bin/sh\nif [ \"${1-}\" = -m ] && [ \"${2-}\" = venv ]; then\n  " + logger.replace("NAME", "python3-venv")
+                                       + "  mkdir -p \"$3/bin\"; cp \"$FK_BIN/pipfake\" \"$3/bin/pip\"; exit 0\nfi\nexec \"$FK_PY\" \"$@\"\n"); os.chmod(b + ".part/python3", 0o755)
+        os.rename(b + ".part", b)
+    open(r + "/services/a/scripts/retry.sh", "w").write("#!/bin/sh\n" + logger.replace("NAME", "retry") + "\"$@\"\n")
+    log = d + "/log"; open(log, "w").close()
+    env = {"PATH": b + ":/usr/bin:/bin", "HOME": d, "PWD": r, "FK_ROOT": r, "FK_LOG": log, "FK_BIN": b, "FK_PY": sys.executable,
+           "UNIT_PATH": "services/a", "LANGUAGE": lang, "TARGETS": TARGETS[lang], "EVENT_BEFORE": "", "PR_BASE_SHA": "abc123",
+           "GITHUB_PATH": d + "/ghpath", "GITHUB_OUTPUT": d + "/ghout", "RUNNER_TEMP": r + "/tmp"}
+    fail = ""
+    for st in leg_steps(lang):
+        if "run" not in st:
+            continue
+        open(d + "/step.sh", "w").write(st["run"])
+        p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", d + "/step.sh"], cwd=r, env=env, capture_output=True, text=True)
+        if p.returncode:
+            fail = "step %r exited %d: %s" % (st.get("name", "?"), p.returncode, (p.stderr or p.stdout).strip()[-160:])
+            break
+    rows = [l.rstrip("\n").split("\t", 2) for l in open(log) if l.count("\t") >= 2]
+    res = [(n, c.lstrip("/"), a) for n, c, a in rows]
+    json.dump([res, fail], open(cf, "w"))
+    return res, fail
+
+def root_items(log):
+    got = {}
+    U = "services/a"
+    for name, cwd, args in log:
+        a = args.split()
+        if name == "make":
+            dr, tg, vs, real, i = cwd, [], [], True, 0
+            while i < len(a):
+                t = a[i]
+                if t == "-C" and i + 1 < len(a):
+                    dr = a[i + 1] if not cwd else cwd + "/" + a[i + 1]; i += 2; continue
+                if t.startswith("-") and t not in ("--no-print-directory", "-s", "--silent"):
+                    real = False
+                elif "=" in t:
+                    vs.append(t.split("=")[0])
+                else:
+                    tg.append(t)
+                i += 1
+            if real and dr == U:
+                vk = sorted(set(vs) - PLUMB_VARS)
+                for t in tg:
+                    got["make " + t + (" [%s]" % ",".join(vk) if vk else "")] = {}
+        elif name == "go":
+            if a[:1] == ["install"] and len(a) == 2 and "@" in a[1]:
+                mod, ver = a[1].rsplit("@", 1); got["install " + toolname(mod)] = {"mod": mod, "ver": ver}
+            elif a[:1] in (["test"], ["build"]) and cwd == U:
+                got["go " + a[0]] = {}
+        elif name in TOOLS and cwd == U:
+            got["run " + name] = {}
+        elif name == "pip" and cwd == U and "install" in a and "-r" in a[:-1]:
+            got["pip install -r " + a[a.index("-r") + 1]] = {"flags": {t for t in a if t.startswith("--")}}
+        elif name == "python3-venv" and cwd == U:
+            got["venv"] = {}
+        elif name in ("rustup", "npm", "pnpm"):
+            got["%s %s" % (name, args)] = {"cwd": cwd}
+    return got
+
+# every workflow file of each unit template
+units = {}
+for lang, d in DIRS.items():
     full = os.path.join(pn, d)
-    if os.path.isdir(full):
-        for f in sorted(os.listdir(full)):
-            rel = d + "/" + f
-            if rel not in UNIT[lang] and rel not in NOT_COMPARED:
-                bad.append("%s: a workflow neither compared nor pinned as not compared (language %s)" % (rel, lang))
-steps = root["jobs"]["units"]["steps"]
-runstep = next(s["run"] for s in steps if "run the unit" in s.get("name", ""))
-def leg(lang):
-    arm = re.search(r"(?ms)^\s*(?:[a-z]+\|)*%s(?:\|[a-z]+)*\)(.*?);;" % lang, runstep)
-    text = (arm.group(1) if arm else "") + "\n" + "\n".join(s.get("run", "") for s in steps if s.get("if") == "matrix.language == '%s'" % lang)
-    return text, targets_in(text) | {t for t in mcm.ORDER if t in mc.MANDATORY["service"]}
-for lang in ("go", "rust", "python"):
-    text, rtargets = leg(lang)
-    utext, uwf = "", []
-    for rel in UNIT[lang]:
-        w = yaml.safe_load(open(os.path.join(pn, rel)))
-        uwf.append(w)
-        utext += "\n".join(runs(w)) + "\n"
-    uinst, rinst = installs(utext), installs(text)
-    things = {"make " + t for t in targets_in(utext)} | set(uinst)
-    for w in uwf:
-        things |= uses_of(w)
-    def covered(key):
+    files = sorted(f for f in os.listdir(full) if f.endswith((".yml", ".yaml"))) if os.path.isdir(full) else []
+    for f in EXPECT[lang]:
+        if f not in files:
+            bad.append("%s: the expected unit workflow %s/%s is missing: renamed or removed, decide its items" % (lang, d, f))
+    items = []
+    for f in files:
+        items += unit_items(yaml.safe_load(open(os.path.join(full, f))), f)
+    units[lang] = items
+    mk = os.path.join(pn, MAKEFILE[lang])
+    rules = prereqs(mk) if os.path.exists(mk) else {}
+    if lang in mcm.VERIFY_RUNS_CHECK_FAST and "check-fast" not in rules.get("verify", ()):
+        bad.append("%s: discovery runs only `verify` (VERIFY_RUNS_CHECK_FAST) but the template Makefile's verify has no check-fast prerequisite" % lang)
+    log, fail = run_leg(lang, os.environ.get("TMPDIR", "/tmp"))
+    if fail:
+        bad.append("%s: the root leg failed against the fakes: %s" % (lang, fail))
+    got = root_items(log)
+    if "make verify" not in got:
+        bad.append("%s: the root leg never ran `make verify` in the unit's directory (call log)" % lang)
+    called = {k.split(" ")[1] for k in got if k.startswith("make ") and "[" not in k}
+    reach = closure(rules, called)
+    def covered(key, meta):
         if key.startswith("make "):
-            return key[5:] in rtargets
-        if key in uinst:
-            return key in rinst and (invoked(text, key) or not invoked(utext, key))
-        return False
-    for key in sorted(things - set(EXC[lang])):
-        if not covered(key):
-            bad.append("%s: the unit's own workflow runs `%s`; the root leg for %s does not" % (lang, key, lang))
+            t = key.split(" ")[1]
+            return key in got or ("[" not in key and t in reach)
+        if key.startswith("script ") or key.startswith("step ") or key.startswith("uses "):
+            return False
+        if key not in got:
+            return False
+        if key.startswith("pip "):
+            return meta.get("flags", set()) <= got[key].get("flags", set())
+        return True
+    things = {}
+    for key, meta, where in items:
+        things.setdefault(key, (meta, where))
+    if os.environ.get("PARITY_TABLE"):
+        for key in sorted(things):
+            print("TABLE %s | %s | %s | %s" % (lang, things[key][1], key, "exception" if key in EXC[lang] else "runs in root leg" if covered(key, things[key][0]) else "NOT RUN"))
+    for key in sorted(things):
+        meta, where = things[key]
+        if key.startswith("setup "):
+            continue
+        if key in EXC[lang]:
+            if covered(key, meta):
+                bad.append("%s: stale exception %s: the root leg runs it now" % (lang, key))
+            continue
+        if meta.get("unknown"):
+            bad.append("%s: unknown step shape in %s: `%s`: teach the reader or list it" % (lang, where, key[5:]))
+        elif not covered(key, meta):
+            bad.append("%s: the unit's own workflow runs `%s` (%s); the root leg for %s does not (call log)" % (lang, key, where, lang))
+        elif key.startswith("install ") and (meta.get("mod"), meta.get("ver")) != (got[key].get("mod"), got[key].get("ver")):
+            bad.append("%s: root installs %s@%s, the unit's workflow installs %s@%s" % (lang, got[key].get("mod"), got[key].get("ver"), meta.get("mod"), meta.get("ver")))
     for key in sorted(EXC[lang]):
         if key not in things:
             bad.append("%s: stale exception %s: the unit's workflow no longer runs it" % (lang, key))
-        elif covered(key):
-            bad.append("%s: stale exception %s: the root leg runs it now" % (lang, key))
-    for n, (mod, ver) in rinst.items():
-        if n in uinst and uinst[n] != (mod, ver):
-            bad.append("%s: root installs %s@%s, the unit's workflow installs %s@%s" % (lang, mod, ver, uinst[n][0], uinst[n][1]))
+    # toolchain SETUP
+    rs = leg_steps(lang)
+    for (ref, w) in {(me["ref"], tuple(sorted(me["with"].items()))) for k, me, _ in items if k == "setup actions/setup-go"}:
+        r_ = [s for s in rs if str(s.get("uses", "")).startswith("actions/setup-go@")]
+        if not r_:
+            bad.append("%s: the unit's workflows use actions/setup-go; the root leg has no such step" % lang); continue
+        R = r_[0]; rref = R["uses"].split("@", 1)[1]; rw = R.get("with") or {}
+        cm = re.search(r"actions/setup-go@%s\s*#\s*(v[\d.]+)" % re.escape(rref), WFTEXT)
+        if not re.fullmatch(r"[0-9a-f]{40}", rref) or not cm or not (cm.group(1) == ref or cm.group(1).startswith(ref + ".")):
+            bad.append("%s: root setup-go is %s (%s), the unit's workflows pin %s: not the same release" % (lang, rref[:12], cm.group(1) if cm else "no version comment", ref))
+        for k, v in w:
+            want = "${{ matrix.path }}/" + v if k == "go-version-file" else v
+            if rw.get(k) != want:
+                bad.append("%s: setup-go `%s` is %r in the root leg, want %r (the unit's own value, at the unit's path)" % (lang, k, rw.get(k), want))
+        if rw.get("cache") is True and rw.get("cache-dependency-path") != "${{ matrix.path }}/go.sum":
+            bad.append("%s: setup-go caches but cache-dependency-path is not the unit's go.sum: the cache is not keyed per unit" % lang)
+    if lang == "rust":
+        tc = os.path.join(pn, "modules/service-rust/rust-toolchain.toml")
+        prof = re.search(r'(?m)^profile\s*=\s*"(\w+)"', open(tc).read()) if os.path.exists(tc) else None
+        want = "rustup toolchain install --profile %s" % (prof.group(1) if prof else "?")
+        have = sorted(k for k in got if k.startswith("rustup "))
+        if have != [want]:
+            bad.append("rust: the root leg's toolchain setup is %r, want exactly `%s` from the unit's rust-toolchain.toml (no version literal)" % (have, want))
+# ts has no unit workflow: its setup is pinned against the root package.json
+log, fail = run_leg("ts", os.environ.get("TMPDIR", "/tmp"))
+if fail:
+    bad.append("ts: the root leg failed against the fakes: %s" % fail)
+got = root_items(log)
+pj = {}
+if os.path.exists(m + "/package.json"):
+    import json
+    pj = json.load(open(m + "/package.json"))
+pmv = str(pj.get("packageManager", "")).split("+")[0]
+if not pmv.startswith("pnpm@") or "install --global " + pmv not in {k[4:] for k in got if k.startswith("npm ")}:
+    bad.append("ts: the leg does not install pnpm at the root package.json packageManager (%r): %r" % (pmv, sorted(k for k in got if k.startswith("npm "))))
+if "install --frozen-lockfile --ignore-scripts" not in {k[5:] for k in got if k.startswith("pnpm ")}:
+    bad.append("ts: the leg does not run a frozen, script-less pnpm install from the repository root")
+sn = [s for s in leg_steps("ts") if str(s.get("uses", "")).startswith("actions/setup-node@")]
+if not (pj.get("engines") or {}).get("node"):
+    bad.append("ts: the root package.json declares no engines.node to pin node against")
+if not sn or (sn[0].get("with") or {}).get("node-version-file") != "package.json" or not re.fullmatch(r"[0-9a-f]{40}", sn[0]["uses"].split("@", 1)[1]):
+    bad.append("ts: the leg has no SHA-pinned actions/setup-node with node-version-file: package.json")
 readme = open(m + "/README.md").read()
+sec = re.split(r"\n#", readme.split("### Pinned exceptions", 1)[-1], maxsplit=1)[0] if "### Pinned exceptions" in readme else ""
 for lang, exc in EXC.items():
     for key in exc:
-        if "`%s`" % key not in readme.split("Pinned exceptions", 1)[-1].split("The Go template's `pr.yaml`", 1)[0]:
+        if "`%s`" % key not in sec:
             bad.append("%s: exception %s is not explained in the README's pinned-exceptions list" % (lang, key))
 for b in bad:
     print(b)
@@ -368,7 +686,10 @@ is "ts toolchain step: pnpm install is --frozen-lockfile --ignore-scripts, pnpm 
 # the unit workflows as the repository has them, and as scratch trees the mutants edit
 pn_real() { local d="$tmp/pn-$1"; rm -rf "$d"; mkdir -p "$d/template/.github/workflows" "$d/modules/service-python/template/.github/workflows" "$d/modules/service-rust"
   cp "$here/prod-new/template/.github/workflows/"*.y*ml "$d/template/.github/workflows/"
+  cp "$here/prod-new/template/Makefile" "$d/template/Makefile"
   cp "$here/prod-new/modules/service-python/template/.github/workflows/"*.y*ml "$d/modules/service-python/template/.github/workflows/"
+  cp "$here/prod-new/modules/service-python/template/Makefile" "$d/modules/service-python/template/Makefile"
+  cp "$here/prod-new/modules/service-rust/Makefile" "$here/prod-new/modules/service-rust/rust-toolchain.toml" "$d/modules/service-rust/"
   echo "$d"; }
 PN="$(pn_real base)"
 is "parity: each language's root leg runs what its own single-repo workflow runs (go, python; rust has none), exceptions pinned" 0 parity "$R" "$PN"
@@ -389,7 +710,7 @@ if out.returncode:
     print(out.stderr); sys.exit(1)
 inc = json.loads(out.stdout)["include"]
 inv = yaml.safe_load(open(root + "/repo.yaml"))["units"]
-want_t = {"service": "check-fast verify", "package": "test", "app": "test", "database": ""}
+want_t = {"service": "verify", "package": "test", "app": "test", "database": ""}
 want = [{"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"], "targets": want_t[u["kind"]]} for u in inv]
 if inc != want:
     print("matrix %r != inventory %r" % (inc, want)); sys.exit(1)
@@ -424,7 +745,7 @@ fx_optional() { local r; r="$(mkinv optional "$(uline db database sql db)" "$(ul
 d_optional() { local r; r="$(fx_optional)"; local out; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: u["targets"] for u in json.loads(sys.argv[1])["include"]}
-sys.exit(0 if inc == {"db": "check-fast", "lib": "verify test", "api": "check-fast verify"} else 1)' "$out"; }
+sys.exit(0 if inc == {"db": "check-fast", "lib": "verify test", "api": "verify"} else 1)' "$out"; }
 # d_refuses <module> <fixture-fn> <pattern>: discovery exits 1 with nothing on stdout and a message matching the pattern
 d_refuses() { local r out rc; r="$($2)"; out="$("$py" -I -B "$1/$DISC" "$r" 2>"$tmp/err")"; rc=$?
   [[ $rc -eq 1 && -z "$out" ]] && grep -Eq -- "$3" "$tmp/err"; }
@@ -519,35 +840,119 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$d
   if [[ $rc -eq 0 ]]; then fail "mutant: $name" "still GREEN after the edit"; elif ! grep -Eq -- "$pat" <<<"$out"; then fail "mutant: $name" "RED but lacks /$pat/: $(head -c 200 <<<"$out")"; else pass "mutant: $name -> RED naming it (control GREEN)"; fi; }
 GOWF="template/.github/workflows/ci.yaml"; PYWF="modules/service-python/template/.github/workflows/python-unit.yml"
 
-# --- parity (the blocker)
-mutn "go: .*probe-selftests" "go leg without probe-selftests" "$WF" 'run: make -C "$UNIT_PATH" probe-selftests' 'run: "true"' parity "$PN"
-mutn "go: .*govulncheck" "go leg that installs govulncheck but never runs it" "$WF" '          govulncheck ./...' '          true' parity "$PN"
-mutn "go: .*govulncheck" "go leg without govulncheck at all" "$WF" '          bash scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+# --- parity (the blocker): root-leg edits (the call log must show the run), unit-workflow edits (items), exceptions, README
+PROBE='run: make -C "$UNIT_PATH" probe-selftests'
+mutn "go: the unit's own workflow runs .make probe-selftests" "go leg without probe-selftests" "$WF" "$PROBE" 'run: "true"' parity "$PN"
+mutn "go: the unit's own workflow runs .make probe-selftests" "a MENTION is not a run: echo make probe-selftests" "$WF" "$PROBE" 'run: echo make -C "$UNIT_PATH" probe-selftests' parity "$PN"
+mutn "go: the unit's own workflow runs .make probe-selftests" "a dry run is not a run: make -n probe-selftests" "$WF" "$PROBE" 'run: make -n -C "$UNIT_PATH" probe-selftests' parity "$PN"
+mutn "go: the unit's own workflow runs .make probe-selftests" "a heredoc is not a run: make probe-selftests inside cat <<EOF" "$WF" "$PROBE" 'run: |
+          cat <<'"'"'EOF'"'"'
+          make -C "$UNIT_PATH" probe-selftests
+          EOF' parity "$PN"
+mutn "go: the unit's own workflow runs .make probe-selftests" "a dead branch is not a run: if false; then make probe-selftests; fi" "$WF" "$PROBE" 'run: if false; then make -C "$UNIT_PATH" probe-selftests; fi' parity "$PN"
+mutn "go: .*run govulncheck" "go leg that installs govulncheck but never runs it" "$WF" '          govulncheck ./...' '          true' parity "$PN"
+mutn "go: .*run govulncheck" "a MENTION is not a run: echo govulncheck" "$WF" '          govulncheck ./...' '          echo govulncheck ./...' parity "$PN"
+mutn "go: .*install govulncheck" "go leg without govulncheck at all" "$WF" '          bash scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
 ' '' parity "$PN"
-mutn "installs golang.org/x/vuln/cmd/govulncheck@v1.6.0, the unit's workflow installs golang.org/x/vuln/cmd/govulncheck@v1.7.0" "go leg pins govulncheck at another version than ci.yaml" "$WF" 'govulncheck@v1.7.0' 'govulncheck@v1.6.0' parity "$PN"
-mutn "go: .*golangci-lint" "go leg without golangci-lint" "$WF" '          bash scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+mutn "root installs golang.org/x/vuln/cmd/govulncheck@v1.6.0, the unit's workflow installs golang.org/x/vuln/cmd/govulncheck@v1.7.0" "go leg pins govulncheck at another version than ci.yaml" "$WF" 'govulncheck@v1.7.0' 'govulncheck@v1.6.0' parity "$PN"
+mutn "go: .*install golangci-lint" "go leg without golangci-lint" "$WF" '          bash scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
 ' '' parity "$PN"
-mutn "go: stale exception gitleaks: the root leg runs it now" "go leg that now runs gitleaks while it is still pinned as an exception" "$WF" '          govulncheck ./...' '          govulncheck ./...
+mutn "go: .*install gosec" "go leg without gosec (pr.yaml runs it)" "$WF" '          bash scripts/retry.sh go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
+' '' parity "$PN"
+mutn "go: .*run gosec" "go leg that never runs gosec" "$WF" '          gosec -exclude-generated ./...' '          true' parity "$PN"
+mutn "go: stale exception (install|run) gitleaks: the root leg runs it now" "go leg that now runs gitleaks while it is still an exception" "$WF" '          govulncheck ./...' '          govulncheck ./...
           bash scripts/retry.sh go install github.com/zricethezav/gitleaks/v8@v8.21.2
           gitleaks detect --source . --no-banner' parity "$PN"
+mutn "python: .*pip install -r ci/uv-requirements.txt" "python leg installs uv without --require-hashes" "$WF" '--require-hashes ' '' parity "$PN"
+mutn "rust: the root leg's toolchain setup" "rust leg hard-codes a toolchain version" "$WF" 'rustup toolchain install --profile minimal' 'rustup toolchain install 1.99.1 --profile minimal' parity "$PN"
+mutn "ts: the leg does not install pnpm at the root package.json packageManager" "ts leg pins pnpm by a literal" "$WF" 'npm install --global "${pm%%+*}"' 'npm install --global pnpm@9.0.0' parity "$PN"
+mutn "ts: the leg has no SHA-pinned actions/setup-node" "ts leg without node setup" "$WF" "      - name: ts node (the version the root package.json engines declares)
+        if: matrix.language == 'ts'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: package.json
+" '' parity "$PN"
+mutn "go: the unit's workflows use actions/setup-go; the root leg has no such step" "go leg without setup-go" "$WF" "      - name: go setup (actions/setup-go as the Go template's workflows use it, cache keyed per unit)
+        if: matrix.language == 'go'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: \${{ matrix.path }}/go.mod
+          cache: true
+          cache-dependency-path: \${{ matrix.path }}/go.sum
+" '' parity "$PN"
+mutn "go: setup-go .go-version-file. is 'go.mod' in the root leg" "setup-go reads the repository's go.mod, not the unit's" "$WF" 'go-version-file: ${{ matrix.path }}/go.mod' 'go-version-file: go.mod' parity "$PN"
+mutn "go: setup-go caches but cache-dependency-path is not the unit's go.sum" "setup-go cache not keyed per unit" "$WF" '          cache-dependency-path: ${{ matrix.path }}/go.sum
+' '' parity "$PN"
+mutn "go: root setup-go is .* \(v4.0.0\), the unit's workflows pin v5" "setup-go pinned to another release than the template's v5" "$WF" '# v5.6.0' '# v4.0.0' parity "$PN"
+pmut "pr.yaml setup-go reads another file than the leg does" "go: setup-go .go-version-file. is" "template/.github/workflows/pr.yaml" "          go-version-file: go.mod" "          go-version-file: go.work"
+pmut "a new gate in the Go template's pr.yaml (make brand-new-gate)" "go: .*.make brand-new-gate" "template/.github/workflows/pr.yaml" "      - run: make e2e" "      - run: make e2e
+      - run: make brand-new-gate"
+pmut "the Go template's pr.yaml stops running kill-durability (a stale exception)" "go: stale exception make kill-durability: the unit's workflow no longer runs it" "template/.github/workflows/pr.yaml" "      - run: make kill-durability" "      - run: echo skipped"
 pmut "a new make step in the Go template's ci.yaml" "go: .*make foo" "$GOWF" "        run: make probe-selftests" "        run: make probe-selftests
       - run: make foo"
-pmut "a new gate tool in the Go template's ci.yaml (go install + run)" "go: .*gosec" "$GOWF" "      - run: govulncheck ./..." "      - run: govulncheck ./...
-      - run: bash scripts/retry.sh go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
-      - run: gosec ./..."
-pmut "the Go template's ci.yaml stops running gitleaks (a stale exception)" "go: stale exception gitleaks: the unit's workflow no longer runs it" "$GOWF" '          bash scripts/retry.sh go install github.com/zricethezav/gitleaks/v8@v8.21.2
-          "$(go env GOPATH)/bin/gitleaks" detect --source . --no-banner --redact --exit-code 1' '          echo skip'
+pmut "a new gate tool in the Go template's ci.yaml (go install + run)" "go: .*newgate" "$GOWF" "      - run: govulncheck ./..." "      - run: govulncheck ./...
+      - run: bash scripts/retry.sh go install example.com/x/newgate/cmd/newgate@v1.0.0
+      - run: newgate ./..."
 pmut "a new make step in python-unit.yml" "python: .*make foo" "$PYWF" "        run: make check-fast" "        run: make check-fast
       - run: make foo"
-pmut "python-unit.yml stops running its nightly audit (a stale exception)" "python: stale exception make audit" "$PYWF" "- if: steps.guard.outputs.unit == 'true'
-        run: make audit" "- if: steps.guard.outputs.unit == 'true'
-        run: make verify"
-mutn "gitleaks is not explained in the README" "go: exception gitleaks is not explained" "README.md" 'Go `gitleaks`: a repo-wide' 'Go gitleaks: a repo-wide' parity "$PN"
-# rust has no single-repo workflow: one appearing must be added to the derived table, not ignored
-rust_wf() { local d out; d="$(pn_real rust)"; parity "$R" "$d" >/dev/null 2>&1 || return 1; mkdir -p "$d/modules/service-rust/.github/workflows"; printf 'name: x\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make cargo-deny\n' >"$d/modules/service-rust/.github/workflows/rust-unit.yml"; out="$(parity "$R" "$d" 2>&1)" && return 1; grep -q 'rust-unit.yml: a workflow neither compared' <<<"$out"; }
-is "mutant: a Rust single-repo workflow appears -> RED (not silently ignored); control above is GREEN" 0 rust_wf
-new_wf() { local d out; d="$(pn_real newwf)"; parity "$R" "$d" >/dev/null 2>&1 || return 1; cp "$d/template/.github/workflows/ci.yaml" "$d/template/.github/workflows/ci2.yaml"; out="$(parity "$R" "$d" 2>&1)" && return 1; grep -q 'ci2.yaml: a workflow neither compared' <<<"$out"; }
-is "mutant: an unpinned new workflow in the Go template directory -> RED (control above is GREEN)" 0 new_wf
+pmut "the Go template's verify no longer has check-fast (discovery would drop it for nothing)" "go: discovery runs only .verify." "template/Makefile" "verify: check-fast lint" "verify: lint"
+# the reader is an allow-list: each form it does not parse exactly is RED, or is seen exactly
+CIANCHOR="        run: make probe-selftests"
+pmut "unit reader: make a b (the second target is taken too)" "go: .*.make b." "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: make a b"
+pmut "unit reader: make with a matrix expression" "go: unknown step shape in ci.yaml job production-gates: .make " "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: make \${{ matrix.t }}"
+pmut "unit reader: \$MAKE x" "go: unknown step shape.*MAKE x" "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: \$MAKE x"
+pmut "unit reader: bash scripts/x.sh is an item (not run by the leg)" "go: .*.script scripts/x.sh." "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: bash scripts/x.sh"
+pmut "unit reader: go run module@version" "go: unknown step shape.*go run" "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: go run example.com/m@v1.0.0"
+pmut "unit reader: npx" "go: unknown step shape.*npx" "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: npx somegate"
+pmut "unit reader: a tool that is not installed in that job" "go: unknown step shape.*shellcheck" "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: shellcheck scripts/x.sh"
+pmut "unit reader: make -f other.mk g" "go: unknown step shape.*other.mk" "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: make -f other.mk g"
+pmut "unit reader: make -C dir g" "go: unknown step shape.*make -C" "$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: make -C sub g"
+pmut "unit reader: a job-level uses (a reusable workflow)" "go: unknown step shape.*job-level uses" "$GOWF" "  secret-scan:
+    runs-on: ubuntu-latest" "  reuse:
+    uses: ./.github/workflows/other.yml
+  secret-scan:
+    runs-on: ubuntu-latest"
+# pgreen: a harmless line (echo of a gate name is plumbing, never a gate) leaves parity GREEN
+pgreen() { local d; mi=$((mi + 1)); d="$(pn_real "g$mi")"
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$d/$GOWF" "$CIANCHOR" "$CIANCHOR
+      - run: echo make not-a-gate" || { fail "control: an echo line in ci.yaml" "the edit changed nothing"; return; }
+  if parity "$R" "$d" >/dev/null 2>&1; then pass "reader: an echo of a make line is plumbing, parity stays GREEN"; else fail "reader: an echo of a make line is plumbing" "parity went RED"; fi; }
+pgreen
+mutn "go: exception make kill-durability is not explained" "make kill-durability is not explained in the README" "README.md" '- `make kill-durability`:' '- make kill-durability:' parity "$PN"
+# a workflow appearing in a unit template directory is read item by item, never skipped
+rust_wf() { local d out; d="$(pn_real rust)"; parity "$R" "$d" >/dev/null 2>&1 || return 1; mkdir -p "$d/modules/service-rust/.github/workflows"; printf 'name: x\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make cargo-deny\n' >"$d/modules/service-rust/.github/workflows/rust-unit.yml"; out="$(parity "$R" "$d" 2>&1)" && return 1; grep -q 'rust: .*make cargo-deny' <<<"$out"; }
+is "mutant: a Rust single-repo workflow appears -> RED naming its item (control above is GREEN)" 0 rust_wf
+new_wf() { local d out; d="$(pn_real newwf)"; parity "$R" "$d" >/dev/null 2>&1 || return 1; cp "$d/template/.github/workflows/ci.yaml" "$d/template/.github/workflows/ci2.yaml"; printf '      - run: make fresh-gate\n' >>"$d/template/.github/workflows/ci2.yaml"; out="$(parity "$R" "$d" 2>&1)" && return 1; grep -q 'go: .*make fresh-gate' <<<"$out"; }
+is "mutant: a new workflow in the Go template directory with a new gate -> RED naming it (control above is GREEN)" 0 new_wf
+gone_wf() { local d out; d="$(pn_real gonewf)"; parity "$R" "$d" >/dev/null 2>&1 || return 1; rm "$d/template/.github/workflows/nightly.yaml"; out="$(parity "$R" "$d" 2>&1)" && return 1; grep -q 'expected unit workflow .*nightly.yaml is missing' <<<"$out"; }
+is "mutant: the Go nightly workflow disappears -> RED (control above is GREEN)" 0 gone_wf
+# discovery runs verify only for a service (check-fast is a prerequisite of verify): behaviour on the assembled mixed tree
+m_mixed() { matches "$mixed" "$1"; }
+mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
+# step-level and job-level conditions
+mut "a step-level if never on the run-the-targets step" "$WF" "      - name: run the unit's targets
+        env:" "      - name: run the unit's targets
+        if: github.event_name == 'never'
+        env:" static
+mut "a selector condition with an extra clause on the gosec step" "$WF" "      - name: go gosec (as pr.yaml runs it)
+        if: matrix.language == 'go'" "      - name: go gosec (as pr.yaml runs it)
+        if: matrix.language == 'go' && github.event_name == 'never'" static
+mut "a job-level if on units" "$WF" "    needs: discover
+    runs-on: ubuntu-latest" "    needs: discover
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest" static
 
 # --- warnings and missing tests
 mut "required without root in needs" "$WF" "needs: [discover, root, units]" "needs: [discover, units]" static
@@ -590,6 +995,7 @@ mut "run step: || true on the go verify make" "$WF" 'make -C "$UNIT_PATH" verify
 mut "run step: || true on the ts pnpm run" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) pnpm --dir "$UNIT_PATH" run "$t" || true;;' runfail
 mut "probe-selftests step: || true" "$WF" 'run: make -C "$UNIT_PATH" probe-selftests' 'run: make -C "$UNIT_PATH" probe-selftests || true' extrago
 mut "govulncheck step: || true" "$WF" '          govulncheck ./...' '          govulncheck ./... || true' extrago
+mut "gosec step: || true" "$WF" '          gosec -exclude-generated ./...' '          gosec -exclude-generated ./... || true' extrago
 # discovery
 mut "discovery: a service's mandatory target is not asked of the checker" "$DISC" "        elif t in mandatory:" "        elif False:" d_svc_missing
 mut "discovery: a catch-all Makefile is a skip, not a failure" "$DISC" 'elif st in ("catch-all", "error"):' 'elif st in ("error",):' d_db_catchall

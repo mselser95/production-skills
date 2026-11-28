@@ -8,9 +8,16 @@
 # or failed needed job is red, so a leg that did not run cannot leave the pull request green).
 # The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
 # `required` still fails, because `needs.units.result` is `failure` when any leg failed.
-# What a language's leg runs is checked against that language's own single-repo workflow by
-# scripts/tests/monorepo-root-ci-selftest.sh (every `make` target and gate tool the unit's workflow
-# runs must be run here, or be on the suite's pinned exception list, which the README explains).
+# What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
+# check-fast and e2e), `make probe-selftests`, govulncheck and gosec, from the unit's directory with
+# the template's pinned tool versions; Python and Rust run `make verify`; TS runs its package targets.
+# NOT run, by name: Go `make kill-durability` (needs a docker daemon and the unit's image),
+# `make test-advisory` (advisory, continue-on-error in the template), the changed-line-coverage
+# scripts, `scripts/verify-standard.sh` with actionlint, attest-build, the secret scan (gitleaks),
+# the image build and SBOM, and every schedule-only item of nightly.yaml (this workflow has no
+# schedule: nothing runs them nightly in a monorepo). That list is pinned item by item, per workflow
+# file of each unit template, by scripts/tests/monorepo-root-ci-selftest.sh (PARITY): a gate the
+# template adds, or an exception that goes stale, is red there; the README explains each exception.
 # No path filter on purpose: a filter is how a unit gets skipped. Same file for every monorepo
 # (no unit is named here). No secrets, no pull_request_target, no continue-on-error anywhere.
 name: monorepo-ci
@@ -74,7 +81,14 @@ jobs:
             echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
             exit 1
           fi
-      - name: go toolchain (golangci-lint and govulncheck, pinned as the Go template pins them)
+      - name: go setup (actions/setup-go as the Go template's workflows use it, cache keyed per unit)
+        if: matrix.language == 'go'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ${{ matrix.path }}/go.mod
+          cache: true
+          cache-dependency-path: ${{ matrix.path }}/go.sum
+      - name: go toolchain (golangci-lint, govulncheck and gosec, pinned as the Go template pins them)
         if: matrix.language == 'go'
         env:
           UNIT_PATH: ${{ matrix.path }}
@@ -82,6 +96,7 @@ jobs:
           cd "$UNIT_PATH"
           bash scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
           bash scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          bash scripts/retry.sh go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: rust toolchain (the unit's rust-toolchain.toml)
         if: matrix.language == 'rust'
@@ -99,6 +114,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/uv-venv"
           "$RUNNER_TEMP/uv-venv/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: -r ci/uv-requirements.txt
           echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+      - name: ts node (the version the root package.json engines declares)
+        if: matrix.language == 'ts'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: package.json
       - name: ts toolchain (pnpm at the root packageManager version, frozen lockfile)
         if: matrix.language == 'ts'
         run: |
@@ -139,7 +159,7 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: go probe selftests (ci.yaml runs them; make verify does not)
+      - name: go probe selftests (ci.yaml and pr.yaml run them; make verify does not)
         if: matrix.language == 'go'
         env:
           UNIT_PATH: ${{ matrix.path }}
@@ -151,6 +171,13 @@ jobs:
         run: |
           cd "$UNIT_PATH"
           govulncheck ./...
+      - name: go gosec (as pr.yaml runs it)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "$UNIT_PATH"
+          gosec -exclude-generated ./...
 
   required:
     # The one required check. Runs even when a needed job failed, was cancelled or was skipped;
