@@ -189,14 +189,14 @@ version that differs from the unit workflow's is RED. Toolchain SETUP is part of
 `go-version-file` at the unit's `go.mod`, cache keyed by the unit's `go.sum`, pinned by commit SHA where the template uses the
 `v5` tag), Python's `venv` and hash-pinned `pip install -r ci/uv-requirements.txt`; Rust has no unit workflow, so its leg is
 pinned against `rust-toolchain.toml` (no version literal in the leg, `--profile` as the file declares); TS has none either, so
-it is pinned against the root `package.json` (`packageManager` for pnpm, `engines.node` through `setup-node`).
+it is pinned against the root `package.json` (`packageManager` for pnpm, `.nvmrc` through `setup-node`: the MAJOR it names (`26`), which `monorepo_check` keeps inside `engines.node`; the floating `engines.node` range is not used for the toolchain).
 
 | Language | What a pull request gets in the root leg | Source |
 |----------|-------------------------------------------|--------|
-| Go | `make verify` (includes `check-fast`, `e2e`, `lint`, `race`, `coverage`, `chaos`, `fuzz`, `acceptance-audit`) once, `make probe-selftests`, `govulncheck ./...`, `gosec -exclude-generated ./...`, golangci-lint | `ci.yaml`, `pr.yaml` |
+| Go | `make verify` (includes `check-fast`, `e2e`, `lint`, `race`, `coverage`, `chaos`, `fuzz`, `acceptance-audit`: the audit measures the unit's changed lines only when the unit has `acceptance/*.yaml` specs, and with none, as scaffolded, prints `0 specs -- nothing to audit yet` and audits nothing) once, `make probe-selftests`, `govulncheck ./...`, `gosec -exclude-generated ./...`, golangci-lint | `ci.yaml`, `pr.yaml` |
 | Python | `make verify` (includes `check-fast`, `lock-check`, `test-lanes-cover`, `audit`), after the hash-pinned uv install | `python-unit.yml` |
 | Rust | `make verify` (includes `check-fast`), after `rustup toolchain install --profile minimal` from the unit's `rust-toolchain.toml` | none exists |
-| TS | the package's `pnpm run` targets, after node (`engines.node`) and pnpm (`packageManager`) | none exists |
+| TS | the package's `pnpm run` targets, after node (the major in `.nvmrc`) and pnpm (`packageManager`) | none exists |
 
 Discovery emits only `verify` for a service whose template `verify` has `check-fast` as a prerequisite (all three service languages;
 the suite reads the three Makefiles), so `check-fast` is not run twice; a missing `check-fast` is still a discovery failure.
@@ -208,7 +208,7 @@ The root leg does NOT run these, on purpose (the list lives in the selftest; eac
 - `uses docker/build-push-action`: the image build; the root leg builds no image.
 - `make kill-durability`: SIGKILLs a real container (`scripts/kill-durability.sh`), so it needs a docker daemon and the unit's image, which the root leg does not build.
 - `make test-advisory`: advisory in the template (`continue-on-error: true`); this workflow forbids `continue-on-error`, so a blocking run would change its meaning.
-- `script scripts/coverage.sh`, `script scripts/changed-line-coverage.sh`: advisory in the template (`continue-on-error: true`); the script diffs repository-relative paths against a module-relative coverage profile, so it needs a diff made relative to the unit (`git diff --relative`) before it can run per unit. The acceptance audit inside `make verify` is the blocking changed-line check.
+- `script scripts/coverage.sh`, `script scripts/changed-line-coverage.sh`: advisory in the template (`continue-on-error: true`), so the root leg does not call them as separate steps. `changed-line-coverage.sh` itself works from a unit directory (it diffs with `git diff --relative`, so paths are relative to the directory holding `go.mod`, as the coverage profile's are; the suite of the template checks a module at `services/a` against the same module at the repository top). It is reached through `make acceptance-audit` inside `make verify`, and that audits something only when the unit has `acceptance/*.yaml` specs; with none (as scaffolded) it prints `0 specs -- nothing to audit yet` and exits 0. So a scaffolded unit has NO blocking changed-line check here, and a unit with specs has one per unit.
 - `install actionlint`, `script scripts/verify-standard.sh`: the four-group production-standard probe with actionlint, merged across artifacts; it reads a repository-shaped unit tree (its own `.github/workflows`, which a monorepo unit does not have in a place GitHub reads) and has not been shown to run from a unit directory: NOT run, not proven.
 - `go build`, `uses actions/attest-build-provenance`: build provenance of `./cmd/<SERVICE>`; needs `id-token: write` and `attestations: write`, which this workflow (`contents: read`) refuses.
 - Schedule-only items of `nightly.yaml`: `make fuzz [FUZZTIME]`, `make chaos [CHAOS_COUNT]`, `go test`, `install gremlins`, `run gremlins`, `make load`, `make soak [SOAK_MINUTES]`, `make sim [SIM_SEED]`. This workflow has no `schedule` trigger and no nightly leg: NOTHING RUNS THESE NIGHTLY IN A MONOREPO (the default-length `fuzz` and `chaos` still run inside `make verify`).

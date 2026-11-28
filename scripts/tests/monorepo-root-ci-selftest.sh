@@ -51,6 +51,25 @@ for s in d["jobs"][sys.argv[2]]["steps"]:
 sys.exit(1)
 E
 }
+# step_env <module> <job> <name-substring>: the variable names the step may read: its own env:, its job's, the workflow's
+step_env() { "$py" -I -B - "$1/$WF" "$2" "$3" <<'E'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); job = d["jobs"][sys.argv[2]]
+for s in job["steps"]:
+    if sys.argv[3] in s.get("name", "") and "run" in s:
+        print(" ".join(sorted(set(d.get("env") or {}) | set(job.get("env") or {}) | set(s.get("env") or {})))); sys.exit(0)
+sys.exit(1)
+E
+}
+# scoped <declared names> [VAR=val ...] -- cmd...: run cmd the way GitHub runs a step: an EMPTY environment (plus HOME, CI=true, PATH
+# and the harness's own FK_* when given) and only those of the given assignments the step declares. An undeclared variable is not set.
+bashbin="$(command -v bash)"
+scoped() { local dec=" $1 " kv; shift; local -a ev=()
+  while [[ "$1" != -- ]]; do kv="$1"; shift
+    case "${kv%%=*}" in PATH|FK_*) ev+=("$kv");; *) [[ "$dec" == *" ${kv%%=*} "* ]] && ev+=("$kv");; esac
+  done
+  shift; [[ "$1" == bash ]] && shift && set -- "$bashbin" "$@"
+  env -i HOME="$HOME" CI=true "${ev[@]+"${ev[@]}"}" "$@"; }
 # static <module>: the rules of the YAML itself; one finding per line, exit 1 when any
 static() { "$py" -I -B - "$1/$WF" <<'E'
 import re, sys, yaml
@@ -143,6 +162,18 @@ for j, job in d["jobs"].items():
     for s in job.get("steps", []):
         if "if" in s and not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"])):
             bad.append("job %s: step %r has `if: %s` (a gate step may only carry matrix.language == '<lang>')" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
+# every variable a step's script reads is declared in ITS OWN env: (or the job's / the workflow's); the runner's own defaults are the pinned exception
+DEFAULTS = re.compile(r"GITHUB_\w*|RUNNER_\w*|HOME|PATH|CI")
+for j, job in d["jobs"].items():
+    for s in job.get("steps", []):
+        run = s.get("run")
+        if not run:
+            continue
+        declared = set(d.get("env") or {}) | set(job.get("env") or {}) | set(s.get("env") or {})
+        local = set(re.findall(r"(?m)(?:^|[;&|(]|\bdo|\bthen|\belse)\s*([A-Za-z_]\w*)=", run)) | set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", run))
+        for v in sorted(set(re.findall(r"\$\{?([A-Za-z_]\w*)", run)) - local - declared):
+            if not DEFAULTS.fullmatch(v):
+                bad.append("job %s: step %r reads $%s but does not declare it in its own env:" % (j, s.get("name", run[:30]), v))
 if isinstance(trig, dict) and "schedule" in trig:
     bad.append("a schedule trigger: the README states this workflow has no schedule and nothing runs nightly")
 for b in bad:
@@ -165,8 +196,9 @@ agg_ok() { local m="$1" r
   return 0; }
 # pathstep <module>: the unit-path step accepts a unit directory and refuses the rest
 pathstep() { local m="$1" r="$tmp/ps"; step_run "$m" units "validate the unit path" >"$tmp/ps.sh" || return 99
+  local dec; dec="$(step_env "$m" units "validate the unit path")" || return 99
   rm -rf "$r"; mkdir -p "$r/services/ok" "$r/services/x" "$r/db" "$r/outside"
-  ps() { (cd "$r" && UNIT_PATH="$1" bash "$tmp/ps.sh" >/dev/null 2>&1); }
+  ps() { (cd "$r" && scoped "$dec" UNIT_PATH="$1" -- bash "$tmp/ps.sh" >/dev/null 2>&1); }
   ps services/ok || return 1; ps db || return 1
   ps services/../outside && return 1
   ps "$r/outside" && return 1
@@ -177,7 +209,8 @@ pathstep() { local m="$1" r="$tmp/ps"; step_run "$m" units "validate the unit pa
 # runstep <module>: the run step per language, with fake make and pnpm that log their arguments
 runstep() { local m="$1" f="$tmp/fk"; step_run "$m" units "run the unit" >"$tmp/run.sh" || return 99
   rm -rf "$f"; mkdir -p "$f"; printf '#!/bin/sh\necho "make $*" >>"$FK_LOG"\nexit "${FK_RC:-0}"\n' >"$f/make"; printf '#!/bin/sh\necho "pnpm $*" >>"$FK_LOG"\nexit "${FK_RC:-0}"\n' >"$f/pnpm"; chmod +x "$f/make" "$f/pnpm"
-  run() { : >"$f/log"; PATH="$f:$PATH" FK_LOG="$f/log" UNIT_PATH="$1" LANGUAGE="$2" TARGETS="$3" EVENT_BEFORE="${4-}" PR_BASE_SHA="${5-}" bash "$tmp/run.sh" >/dev/null 2>&1; }
+  local dec; dec="$(step_env "$m" units "run the unit")" || return 99
+  run() { : >"$f/log"; scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" UNIT_PATH="$1" LANGUAGE="$2" TARGETS="$3" EVENT_BEFORE="${4-}" PR_BASE_SHA="${5-}" -- bash "$tmp/run.sh" >/dev/null 2>&1; }
   run services/a go "check-fast verify" "" abc123 || return 1
   grep -qx "make -C services/a verify CHANGED_LINE_COVERAGE_BASE=abc123" "$f/log" || return 1
   grep -qx "make -C services/a check-fast" "$f/log" || return 1
@@ -196,7 +229,8 @@ runstep() { local m="$1" f="$tmp/fk"; step_run "$m" units "run the unit" >"$tmp/
 # and stops at the first failing target
 runfail() { local m="$1" f="$tmp/fk"; step_run "$m" units "run the unit" >"$tmp/run.sh" || return 99
   rm -rf "$f"; mkdir -p "$f"; printf '#!/bin/sh\necho "make $*" >>"$FK_LOG"\nexit "${FK_RC:-0}"\n' >"$f/make"; printf '#!/bin/sh\necho "pnpm $*" >>"$FK_LOG"\nexit "${FK_RC:-0}"\n' >"$f/pnpm"; chmod +x "$f/make" "$f/pnpm"
-  frun() { : >"$f/log"; PATH="$f:$PATH" FK_LOG="$f/log" FK_RC=1 UNIT_PATH="$1" LANGUAGE="$2" TARGETS="$3" EVENT_BEFORE="" PR_BASE_SHA="abc" bash "$tmp/run.sh" >/dev/null 2>&1; }
+  local dec; dec="$(step_env "$m" units "run the unit")" || return 99
+  frun() { : >"$f/log"; scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" FK_RC=1 UNIT_PATH="$1" LANGUAGE="$2" TARGETS="$3" EVENT_BEFORE="" PR_BASE_SHA="abc" -- bash "$tmp/run.sh" >/dev/null 2>&1; }
   local l
   for l in go rust python sql; do frun services/a "$l" "check-fast verify" && return 1; done
   frun packages/t ts "test" && return 1
@@ -211,20 +245,26 @@ extrago() { local m="$1" f="$tmp/fkx" r="$tmp/fkx-root" k
   step_run "$m" units "go probe selftests" >"$tmp/x1.sh" || return 99
   step_run "$m" units "go govulncheck" >"$tmp/x2.sh" || return 99
   step_run "$m" units "go gosec" >"$tmp/x3.sh" || return 99
-  xr() { : >"$f/log"; (cd "$r" && PATH="$f:$PATH" FK_LOG="$f/log" FK_RC="$2" UNIT_PATH=services/a bash "$1" >/dev/null 2>&1); }
+  local d1 d2 d3; d1="$(step_env "$m" units "go probe selftests")" && d2="$(step_env "$m" units "go govulncheck")" && d3="$(step_env "$m" units "go gosec")" || return 99
+  xr() { local dec="$d1"; case "$1" in */x2.sh) dec="$d2";; */x3.sh) dec="$d3";; esac
+    : >"$f/log"; (cd "$r" && scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" FK_RC="$2" UNIT_PATH="${3-services/a}" -- bash "$1" >/dev/null 2>&1); }
   xr "$tmp/x1.sh" 0 || return 1; grep -qx "make -C services/a probe-selftests @$(basename "$r")" "$f/log" || return 1
   xr "$tmp/x1.sh" 1 && return 1
   xr "$tmp/x2.sh" 0 || return 1; grep -qx "govulncheck ./... @a" "$f/log" || return 1
   xr "$tmp/x2.sh" 1 && return 1
   xr "$tmp/x3.sh" 0 || return 1; grep -qx "gosec -exclude-generated ./... @a" "$f/log" || return 1
   xr "$tmp/x3.sh" 1 && return 1
+  # an EMPTY unit path must fail the steps that cd (on GitHub `cd ""` is a no-op and the tool would scan the repository root)
+  xr "$tmp/x2.sh" 0 "" && return 1
+  xr "$tmp/x3.sh" 0 "" && return 1
   return 0; }
 # tsstep <module>: the ts toolchain step's pnpm install is frozen and runs no lifecycle script (the check is static(); this runs the step's
 # script against a fake pnpm and npm and reads the arguments it was called with)
 tsstep() { local m="$1" f="$tmp/fkt"; step_run "$m" units "ts toolchain" >"$tmp/t.sh" || return 99
   rm -rf "$f"; mkdir -p "$f/w"; printf '{"packageManager":"pnpm@10.34.3+sha512.ab"}' >"$f/w/package.json"
   printf '#!/bin/sh\necho "pnpm $*" >>"$FK_LOG"\n' >"$f/pnpm"; printf '#!/bin/sh\necho "npm $*" >>"$FK_LOG"\n' >"$f/npm"; chmod +x "$f/pnpm" "$f/npm"
-  : >"$f/log"; (cd "$f/w" && PATH="$f:$PATH" FK_LOG="$f/log" bash "$tmp/t.sh" >/dev/null 2>&1) || return 1
+  local dec; dec="$(step_env "$m" units "ts toolchain")" || return 99
+  : >"$f/log"; (cd "$f/w" && scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" -- bash "$tmp/t.sh" >/dev/null 2>&1) || return 1
   grep -qx "pnpm install --frozen-lockfile --ignore-scripts" "$f/log" || return 1
   grep -qx "npm install --global pnpm@10.34.3" "$f/log" || return 1
   return 0; }
@@ -266,24 +306,60 @@ sys.path.insert(0, m + "/scripts"); sys.dont_write_bytecode = True
 import monorepo_check as mc
 spec = importlib.util.spec_from_file_location("mcm", m + "/scripts/monorepo-ci-matrix.py")
 mcm = importlib.util.module_from_spec(spec); spec.loader.exec_module(mcm)
+import hashlib, pickle
+def load_yaml(text):
+    """safe_load, cached on disk by the text's hash: the pure-Python YAML parse was most of a parity run, and a mutant changes one file of five."""
+    ck = os.path.join(os.environ.get("TMPDIR", "/tmp"), "yamlcache-" + hashlib.sha256(text.encode()).hexdigest()[:24])
+    if os.path.exists(ck):
+        with open(ck, "rb") as fh:
+            return pickle.load(fh)
+    v = yaml.safe_load(text)
+    with open(ck + ".%d" % os.getpid(), "wb") as fh:
+        pickle.dump(v, fh)
+    os.rename(ck + ".%d" % os.getpid(), ck)
+    return v
 WFTEXT = open(m + "/.github/workflows/monorepo-ci.yml").read()
-root = yaml.safe_load(WFTEXT)
+root = load_yaml(WFTEXT)
 DIRS = {"go": "template/.github/workflows", "python": "modules/service-python/template/.github/workflows",
         "rust": "modules/service-rust/.github/workflows"}
 EXPECT = {"go": ["ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": []}
 MAKEFILE = {"go": "template/Makefile", "python": "modules/service-python/template/Makefile", "rust": "modules/service-rust/Makefile"}
 TARGETS = {"go": "verify", "python": "verify", "rust": "verify", "ts": "test"}
-EXC = {"go": {"install gitleaks": 1, "run gitleaks": 1, "install syft": 1, "run syft": 1, "uses docker/build-push-action": 1,
-              "make kill-durability": 1, "make test-advisory": 1, "script scripts/coverage.sh": 1,
-              "script scripts/changed-line-coverage.sh": 1, "install actionlint": 1, "script scripts/verify-standard.sh": 1,
-              "go build": 1, "uses actions/attest-build-provenance": 1,
-              "make fuzz [FUZZTIME]": 1, "make chaos [CHAOS_COUNT]": 1, "go test": 1, "install gremlins": 1, "run gremlins": 1,
-              "make load": 1, "make soak [SOAK_MINUTES]": 1, "make sim [SIM_SEED]": 1},
-       "python": {}, "rust": {}}
+EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step): ONE occurrence each
+        ('go build', 'go build -trimpath -o svc-bin ./cmd/<SERVICE>', 'pr.yaml', 'attest-build', '#2'),
+        ('go test', 'go test -race -count=25 -timeout=20m ./...', 'nightly.yaml', 'soak', '#2'),
+        ('install actionlint', 'install actionlint', 'pr.yaml', 'verify-standard-group', 'Install probe tooling (static group)'),
+        ('install gitleaks', 'install gitleaks', 'ci.yaml', 'secret-scan', 'secret scanning (blocking)'),
+        ('install gitleaks', 'install gitleaks', 'pr.yaml', 'secret-scan', 'secret scanning (blocking)'),
+        ('install gremlins', 'install gremlins', 'nightly.yaml', 'mutation-baseline', 'Install gremlins'),
+        ('install syft', 'install syft', 'ci.yaml', 'sbom', 'Install syft'),
+        ('make chaos [CHAOS_COUNT]', 'make chaos [CHAOS_COUNT]', 'nightly.yaml', 'extended-chaos', '#2'),
+        ('make fuzz [FUZZTIME]', 'make fuzz [FUZZTIME]', 'nightly.yaml', 'extended-fuzz', '#2'),
+        ('make kill-durability', 'make kill-durability', 'pr.yaml', 'kill-durability', '#1'),
+        ('make load', 'make load', 'nightly.yaml', 'load-baseline', 'Sweep offered load and write the baseline'),
+        ('make sim [SIM_SEED]', 'make sim [SIM_SEED]', 'nightly.yaml', 'simulation-sweep', 'Sweep seeds derived from the run id'),
+        ('make soak [SOAK_MINUTES]', 'make soak [SOAK_MINUTES]', 'nightly.yaml', 'soak-under-load', 'Hold sustained load and check for resource growth'),
+        ('make test-advisory', 'make test-advisory', 'pr.yaml', 'advisory', '#2'),
+        ('run gitleaks', 'run gitleaks detect --source . --no-banner --redact --exit-code 1', 'ci.yaml', 'secret-scan', 'secret scanning (blocking)'),
+        ('run gitleaks', 'run gitleaks detect --source . --no-banner --redact --exit-code 1', 'pr.yaml', 'secret-scan', 'secret scanning (blocking)'),
+        ('run gremlins', 'run gremlins unleash ./internal/app --workers 2 --timeout-coefficient 2 --output .prod/mutation/app_mutations.json', 'nightly.yaml', 'mutation-baseline', 'Run mutation testing baseline'),
+        ('run gremlins', 'run gremlins unleash ./internal/domain --workers 2 --timeout-coefficient 2 --output .prod/mutation/domain_mutations.json', 'nightly.yaml', 'mutation-baseline', 'Run mutation testing baseline'),
+        ('run syft', 'run syft dir:. -o cyclonedx-json=sbom.cdx.json -o spdx-json=sbom.spdx.json', 'ci.yaml', 'sbom', '#2'),
+        ('script scripts/changed-line-coverage.sh', 'script scripts/changed-line-coverage.sh', 'pr.yaml', 'changed-line-coverage', '#3'),
+        ('script scripts/coverage.sh', 'script scripts/coverage.sh', 'pr.yaml', 'changed-line-coverage', '#2'),
+        ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard', 'Merge the groups and decide'),
+        ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard-group', 'Verify this group of the production standard'),
+        ('uses actions/attest-build-provenance', 'uses actions/attest-build-provenance', 'pr.yaml', 'attest-build', '#3'),
+        ('uses docker/build-push-action', 'uses docker/build-push-action', 'ci.yaml', 'docker-build', '#1'),
+        ], "python": [], "rust": []}
 PLUMB_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache"}
 PLUMB_CMDS = {"echo", "exit", "mkdir", "set", "true", "[", "[["}
 PLUMB_VARS = {"CHANGED_LINE_COVERAGE_BASE"}
 TOOLS = ("govulncheck", "gosec", "gitleaks", "golangci-lint", "gremlins", "actionlint", "syft")
+IGN_ARGS = {"-v"}   # the pinned list of ignorable argument variations (verbose output changes nothing a gate decides)
+def argstr(a):
+    t = [x for x in a if x not in IGN_ARGS]
+    return (" " + " ".join(t)) if t else ""
 KW = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "time"}
 END_KW = {"fi", "done", "esac", "}", "for", "case", "select"}
 CURL_RE = re.compile(r"curl -sSfL https://raw\.githubusercontent\.com/([^/\s]+)/([^/\s]+)/[0-9a-f]{40}/install\.sh \| sh -s -- -b \S+ (v[\d.]+)")
@@ -394,7 +470,7 @@ def classify(stmt, installed):
         if a[0] == "env":
             return []
         if a[0] in ("test", "build"):
-            return [("go " + a[0], {})]
+            return [("go " + a[0] + argstr(a[1:]), {})]
         if a[0] == "install" and len(a) == 2:
             it = install_item(a[1], installed)
             return [it] if it else unk
@@ -411,17 +487,21 @@ def classify(stmt, installed):
     if re.fullmatch(r"(\$RUNNER_TEMP/uv-venv/bin/)?pip", w) and a and a[0] == "install" and "-r" in a[:-1]:
         return [("pip install -r " + a[a.index("-r") + 1], {"flags": {t for t in a if t.startswith("--")}})]
     if w in installed:
-        return [("run " + w, {})]
+        return [("run " + w + argstr(a), {})]
     return unk
+
+def W(where):
+    return "%s job %s step %s" % where
 
 def unit_items(wf, fname):
     items = []
     for jn, job in wf["jobs"].items():
-        where = "%s job %s" % (fname, jn)
+        where = (fname, jn, "-")
         if "uses" in job:
             items.append(("step job-level uses " + str(job["uses"]), {"unknown": True}, where)); continue
         installed = set()
-        for st in job.get("steps", []):
+        for si, st in enumerate(job.get("steps", [])):
+            where = (fname, jn, str(st.get("name") or "#%d" % si))
             if "uses" in st:
                 name, _, ref = st["uses"].partition("@")
                 if name in PLUMB_USES:
@@ -441,13 +521,27 @@ def unit_items(wf, fname):
     return items
 
 def prereqs(path):
-    rules = {}
+    """-> (rules, risky). rules: target -> prerequisite names, read as TEXT. risky: target -> why the text cannot be trusted for it
+    (a rule line inside ifdef/ifndef/ifeq/ifneq, or a prerequisite that is not a plain name: $(var), a pattern). make is not asked:
+    the database it prints differs between GNU make 3.81 (macOS) and 4.x (CI), and a reader of printed text is what this one is.
+    So it REFUSES (RED "cannot prove") whenever a target of a called target's closure is risky, instead of guessing."""
+    rules, risky, depth = {}, {}, 0
     for l in open(path):
-        mm = re.match(r"^([A-Za-z][\w.-]*(?:\s+[A-Za-z][\w.-]*)*)\s*:(?!=)\s*([^=#\t]*?)\s*(?:#.*)?$", l.rstrip("\n"))
+        raw = l.rstrip("\n")
+        if re.match(r"^ *(ifdef|ifndef|ifeq|ifneq)\b", raw):
+            depth += 1; continue
+        if re.match(r"^ *endif\b", raw):
+            depth = max(depth - 1, 0); continue
+        mm = re.match(r"^([A-Za-z][\w.-]*(?:\s+[A-Za-z][\w.-]*)*)\s*:(?!=)\s*([^=#\t]*?)\s*(?:#.*)?$", raw)
         if mm:
+            pre = mm.group(2).split()
             for t in mm.group(1).split():
-                rules.setdefault(t, set()).update(mm.group(2).split())
-    return rules
+                rules.setdefault(t, set()).update(pre)
+                if depth:
+                    risky[t] = "a rule line for it sits inside a conditional"
+                elif any(re.search(r"[$%*?\[]", x) for x in pre):
+                    risky[t] = "a prerequisite is not a plain name"
+    return rules, risky
 
 def closure(rules, start):
     seen, todo = set(), list(start)
@@ -468,7 +562,7 @@ def run_leg(lang, tmpd):
     content (a mutant that edits one language's leg re-runs only that leg; a mutant of a unit workflow re-runs none)."""
     import hashlib, json
     pkg = open(m + "/package.json").read() if os.path.exists(m + "/package.json") else ""
-    ck = hashlib.sha256(json.dumps([lang, TARGETS[lang], pkg, [st.get("run") for st in leg_steps(lang)]]).encode()).hexdigest()[:24]
+    ck = hashlib.sha256(json.dumps([lang, TARGETS[lang], pkg, [[st.get("run"), st.get("env")] for st in leg_steps(lang)]]).encode()).hexdigest()[:24]
     cf = os.path.join(tmpd, "legcache-" + ck)
     if os.path.exists(cf):
         cached = json.load(open(cf))
@@ -500,7 +594,10 @@ def run_leg(lang, tmpd):
         if "run" not in st:
             continue
         open(d + "/step.sh", "w").write(st["run"])
-        p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", d + "/step.sh"], cwd=r, env=env, capture_output=True, text=True)
+        # a step sees ONLY what it declares (its env:, the job's, the workflow's) plus the runner's own defaults, like GitHub
+        declared = set(root.get("env") or {}) | set(root["jobs"]["units"].get("env") or {}) | set(st.get("env") or {})
+        senv = {k: v for k, v in env.items() if k in ("PATH", "HOME", "PWD", "CI") or k.startswith(("FK_", "GITHUB_", "RUNNER_")) or k in declared}
+        p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", d + "/step.sh"], cwd=r, env=senv, capture_output=True, text=True)
         if p.returncode:
             fail = "step %r exited %d: %s" % (st.get("name", "?"), p.returncode, (p.stderr or p.stdout).strip()[-160:])
             break
@@ -535,9 +632,9 @@ def root_items(log):
             if a[:1] == ["install"] and len(a) == 2 and "@" in a[1]:
                 mod, ver = a[1].rsplit("@", 1); got["install " + toolname(mod)] = {"mod": mod, "ver": ver}
             elif a[:1] in (["test"], ["build"]) and cwd == U:
-                got["go " + a[0]] = {}
+                got["go " + a[0] + argstr(a[1:])] = {}
         elif name in TOOLS and cwd == U:
-            got["run " + name] = {}
+            got["run " + name + argstr(a)] = {}
         elif name == "pip" and cwd == U and "install" in a and "-r" in a[:-1]:
             got["pip install -r " + a[a.index("-r") + 1]] = {"flags": {t for t in a if t.startswith("--")}}
         elif name == "python3-venv" and cwd == U:
@@ -556,10 +653,10 @@ for lang, d in DIRS.items():
             bad.append("%s: the expected unit workflow %s/%s is missing: renamed or removed, decide its items" % (lang, d, f))
     items = []
     for f in files:
-        items += unit_items(yaml.safe_load(open(os.path.join(full, f))), f)
+        items += unit_items(load_yaml(open(os.path.join(full, f)).read()), f)
     units[lang] = items
     mk = os.path.join(pn, MAKEFILE[lang])
-    rules = prereqs(mk) if os.path.exists(mk) else {}
+    rules, risky = prereqs(mk) if os.path.exists(mk) else ({}, {})
     if lang in mcm.VERIFY_RUNS_CHECK_FAST and "check-fast" not in rules.get("verify", ()):
         bad.append("%s: discovery runs only `verify` (VERIFY_RUNS_CHECK_FAST) but the template Makefile's verify has no check-fast prerequisite" % lang)
     log, fail = run_leg(lang, os.environ.get("TMPDIR", "/tmp"))
@@ -570,6 +667,8 @@ for lang, d in DIRS.items():
         bad.append("%s: the root leg never ran `make verify` in the unit's directory (call log)" % lang)
     called = {k.split(" ")[1] for k in got if k.startswith("make ") and "[" not in k}
     reach = closure(rules, called)
+    for t in sorted(reach & set(risky)):
+        bad.append("%s: cannot prove the prerequisites of `%s` (%s): the reader refuses a Makefile whose prerequisites it cannot read as plain text" % (lang, t, risky[t]))
     def covered(key, meta):
         if key.startswith("make "):
             t = key.split(" ")[1]
@@ -581,29 +680,31 @@ for lang, d in DIRS.items():
         if key.startswith("pip "):
             return meta.get("flags", set()) <= got[key].get("flags", set())
         return True
+    # one thing per OCCURRENCE (command, file, job, step): an exception names exactly one, never every use of a tool
     things = {}
     for key, meta, where in items:
-        things.setdefault(key, (meta, where))
+        things.setdefault((key, where), meta)
+    excl = {(k, (f, j, st)): doc for doc, k, f, j, st in EXC[lang]}
     if os.environ.get("PARITY_TABLE"):
-        for key in sorted(things):
-            print("TABLE %s | %s | %s | %s" % (lang, things[key][1], key, "exception" if key in EXC[lang] else "runs in root leg" if covered(key, things[key][0]) else "NOT RUN"))
-    for key in sorted(things):
-        meta, where = things[key]
+        for key, where in sorted(things):
+            print("TABLE %s | %s | %s | %s" % (lang, W(where), key, "exception" if (key, where) in excl else "runs in root leg" if covered(key, things[(key, where)]) else "NOT RUN"))
+    for key, where in sorted(things):
+        meta = things[(key, where)]
         if key.startswith("setup "):
             continue
-        if key in EXC[lang]:
+        if (key, where) in excl:
             if covered(key, meta):
-                bad.append("%s: stale exception %s: the root leg runs it now" % (lang, key))
+                bad.append("%s: stale exception %s (%s): the root leg runs it now" % (lang, key, W(where)))
             continue
         if meta.get("unknown"):
-            bad.append("%s: unknown step shape in %s: `%s`: teach the reader or list it" % (lang, where, key[5:]))
+            bad.append("%s: unknown step shape in %s (step %s): `%s`: teach the reader or list it" % (lang, "%s job %s" % where[:2], where[2], key[5:]))
         elif not covered(key, meta):
-            bad.append("%s: the unit's own workflow runs `%s` (%s); the root leg for %s does not (call log)" % (lang, key, where, lang))
+            bad.append("%s: the unit's own workflow runs `%s` (%s); the root leg for %s does not (call log)" % (lang, key, W(where), lang))
         elif key.startswith("install ") and (meta.get("mod"), meta.get("ver")) != (got[key].get("mod"), got[key].get("ver")):
             bad.append("%s: root installs %s@%s, the unit's workflow installs %s@%s" % (lang, got[key].get("mod"), got[key].get("ver"), meta.get("mod"), meta.get("ver")))
-    for key in sorted(EXC[lang]):
-        if key not in things:
-            bad.append("%s: stale exception %s: the unit's workflow no longer runs it" % (lang, key))
+    for k_, w_ in sorted(excl):
+        if (k_, w_) not in things:
+            bad.append("%s: stale exception %s (%s): the unit's workflow no longer runs it" % (lang, k_, W(w_)))
     # toolchain SETUP
     rs = leg_steps(lang)
     for (ref, w) in {(me["ref"], tuple(sorted(me["with"].items()))) for k, me, _ in items if k == "setup actions/setup-go"}:
@@ -644,14 +745,17 @@ if "install --frozen-lockfile --ignore-scripts" not in {k[5:] for k in got if k.
 sn = [s for s in leg_steps("ts") if str(s.get("uses", "")).startswith("actions/setup-node@")]
 if not (pj.get("engines") or {}).get("node"):
     bad.append("ts: the root package.json declares no engines.node to pin node against")
-if not sn or (sn[0].get("with") or {}).get("node-version-file") != "package.json" or not re.fullmatch(r"[0-9a-f]{40}", sn[0]["uses"].split("@", 1)[1]):
-    bad.append("ts: the leg has no SHA-pinned actions/setup-node with node-version-file: package.json")
+if not sn or (sn[0].get("with") or {}).get("node-version-file") != ".nvmrc" or not re.fullmatch(r"[0-9a-f]{40}", sn[0]["uses"].split("@", 1)[1]):
+    bad.append("ts: the leg has no SHA-pinned actions/setup-node with node-version-file: .nvmrc (the pin the workspace keeps; package.json's engines.node is a range and floats)")
+nv = open(m + "/.nvmrc").read().strip() if os.path.exists(m + "/.nvmrc") else ""
+if not re.fullmatch(r"\d+(\.\d+){0,2}", nv):
+    bad.append("ts: the module has no .nvmrc holding a Node version (%r): there is nothing to pin the leg to" % nv)
 readme = open(m + "/README.md").read()
 sec = re.split(r"\n#", readme.split("### Pinned exceptions", 1)[-1], maxsplit=1)[0] if "### Pinned exceptions" in readme else ""
 for lang, exc in EXC.items():
-    for key in exc:
-        if "`%s`" % key not in sec:
-            bad.append("%s: exception %s is not explained in the README's pinned-exceptions list" % (lang, key))
+    for doc in sorted({e[0] for e in exc}):
+        if "`%s`" % doc not in sec:
+            bad.append("%s: exception %s is not explained in the README's pinned-exceptions list" % (lang, doc))
 for b in bad:
     print(b)
 sys.exit(1 if bad else 0)
@@ -684,13 +788,13 @@ is "run step with a FAILING make / pnpm: every language's script exits non-zero 
 is "go extra steps: probe-selftests and govulncheck run in the unit directory and fail when the tool fails" 0 extrago "$R"
 is "ts toolchain step: pnpm install is --frozen-lockfile --ignore-scripts, pnpm pinned from packageManager" 0 tsstep "$R"
 # the unit workflows as the repository has them, and as scratch trees the mutants edit
-pn_real() { local d="$tmp/pn-$1"; rm -rf "$d"; mkdir -p "$d/template/.github/workflows" "$d/modules/service-python/template/.github/workflows" "$d/modules/service-rust"
-  cp "$here/prod-new/template/.github/workflows/"*.y*ml "$d/template/.github/workflows/"
-  cp "$here/prod-new/template/Makefile" "$d/template/Makefile"
-  cp "$here/prod-new/modules/service-python/template/.github/workflows/"*.y*ml "$d/modules/service-python/template/.github/workflows/"
-  cp "$here/prod-new/modules/service-python/template/Makefile" "$d/modules/service-python/template/Makefile"
-  cp "$here/prod-new/modules/service-rust/Makefile" "$here/prod-new/modules/service-rust/rust-toolchain.toml" "$d/modules/service-rust/"
-  echo "$d"; }
+pn_base="$tmp/pn-source"; mkdir -p "$pn_base/template/.github/workflows" "$pn_base/modules/service-python/template/.github/workflows" "$pn_base/modules/service-rust"
+cp "$here/prod-new/template/.github/workflows/"*.y*ml "$pn_base/template/.github/workflows/"
+cp "$here/prod-new/template/Makefile" "$pn_base/template/Makefile"
+cp "$here/prod-new/modules/service-python/template/.github/workflows/"*.y*ml "$pn_base/modules/service-python/template/.github/workflows/"
+cp "$here/prod-new/modules/service-python/template/Makefile" "$pn_base/modules/service-python/template/Makefile"
+cp "$here/prod-new/modules/service-rust/Makefile" "$here/prod-new/modules/service-rust/rust-toolchain.toml" "$pn_base/modules/service-rust/"
+pn_real() { local d="$tmp/pn-$1"; rm -rf "$d"; mkdir -p "$d" && cp -R "$pn_base/." "$d/"; echo "$d"; }
 PN="$(pn_real base)"
 is "parity: each language's root leg runs what its own single-repo workflow runs (go, python; rust has none), exceptions pinned" 0 parity "$R" "$PN"
 
@@ -860,18 +964,19 @@ mutn "go: .*install golangci-lint" "go leg without golangci-lint" "$WF" '       
 mutn "go: .*install gosec" "go leg without gosec (pr.yaml runs it)" "$WF" '          bash scripts/retry.sh go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
 ' '' parity "$PN"
 mutn "go: .*run gosec" "go leg that never runs gosec" "$WF" '          gosec -exclude-generated ./...' '          true' parity "$PN"
-mutn "go: stale exception (install|run) gitleaks: the root leg runs it now" "go leg that now runs gitleaks while it is still an exception" "$WF" '          govulncheck ./...' '          govulncheck ./...
+mutn "go: stale exception run gitleaks detect --source \. --no-banner --redact --exit-code 1 \(ci.yaml job secret-scan .*\): the root leg runs it now" "go leg that now runs gitleaks while it is still an exception" "$WF" '          govulncheck ./...' '          govulncheck ./...
           bash scripts/retry.sh go install github.com/zricethezav/gitleaks/v8@v8.21.2
-          gitleaks detect --source . --no-banner' parity "$PN"
+          gitleaks detect --source . --no-banner --redact --exit-code 1' parity "$PN"
 mutn "python: .*pip install -r ci/uv-requirements.txt" "python leg installs uv without --require-hashes" "$WF" '--require-hashes ' '' parity "$PN"
 mutn "rust: the root leg's toolchain setup" "rust leg hard-codes a toolchain version" "$WF" 'rustup toolchain install --profile minimal' 'rustup toolchain install 1.99.1 --profile minimal' parity "$PN"
 mutn "ts: the leg does not install pnpm at the root package.json packageManager" "ts leg pins pnpm by a literal" "$WF" 'npm install --global "${pm%%+*}"' 'npm install --global pnpm@9.0.0' parity "$PN"
-mutn "ts: the leg has no SHA-pinned actions/setup-node" "ts leg without node setup" "$WF" "      - name: ts node (the version the root package.json engines declares)
+mutn "ts: the leg has no SHA-pinned actions/setup-node" "ts leg without node setup" "$WF" "      - name: ts node (the major .nvmrc pins, which monorepo_check keeps inside engines.node)
         if: matrix.language == 'ts'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version-file: package.json
+          node-version-file: .nvmrc
 " '' parity "$PN"
+mutn "ts: the leg has no SHA-pinned actions/setup-node with node-version-file: .nvmrc" "ts leg back on the floating engines.node range (node-version-file: package.json)" "$WF" 'node-version-file: .nvmrc' 'node-version-file: package.json' parity "$PN"
 mutn "go: the unit's workflows use actions/setup-go; the root leg has no such step" "go leg without setup-go" "$WF" "      - name: go setup (actions/setup-go as the Go template's workflows use it, cache keyed per unit)
         if: matrix.language == 'go'
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -887,7 +992,7 @@ mutn "go: root setup-go is .* \(v4.0.0\), the unit's workflows pin v5" "setup-go
 pmut "pr.yaml setup-go reads another file than the leg does" "go: setup-go .go-version-file. is" "template/.github/workflows/pr.yaml" "          go-version-file: go.mod" "          go-version-file: go.work"
 pmut "a new gate in the Go template's pr.yaml (make brand-new-gate)" "go: .*.make brand-new-gate" "template/.github/workflows/pr.yaml" "      - run: make e2e" "      - run: make e2e
       - run: make brand-new-gate"
-pmut "the Go template's pr.yaml stops running kill-durability (a stale exception)" "go: stale exception make kill-durability: the unit's workflow no longer runs it" "template/.github/workflows/pr.yaml" "      - run: make kill-durability" "      - run: echo skipped"
+pmut "the Go template's pr.yaml stops running kill-durability (a stale exception)" "go: stale exception make kill-durability \(pr.yaml job kill-durability step #1\): the unit's workflow no longer runs it" "template/.github/workflows/pr.yaml" "      - run: make kill-durability" "      - run: echo skipped"
 pmut "a new make step in the Go template's ci.yaml" "go: .*make foo" "$GOWF" "        run: make probe-selftests" "        run: make probe-selftests
       - run: make foo"
 pmut "a new gate tool in the Go template's ci.yaml (go install + run)" "go: .*newgate" "$GOWF" "      - run: govulncheck ./..." "      - run: govulncheck ./...
@@ -900,7 +1005,7 @@ pmut "the Go template's verify no longer has check-fast (discovery would drop it
 CIANCHOR="        run: make probe-selftests"
 pmut "unit reader: make a b (the second target is taken too)" "go: .*.make b." "$GOWF" "$CIANCHOR" "$CIANCHOR
       - run: make a b"
-pmut "unit reader: make with a matrix expression" "go: unknown step shape in ci.yaml job production-gates: .make " "$GOWF" "$CIANCHOR" "$CIANCHOR
+pmut "unit reader: make with a matrix expression" "go: unknown step shape in ci.yaml job production-gates \(step .*\): .make " "$GOWF" "$CIANCHOR" "$CIANCHOR
       - run: make \${{ matrix.t }}"
 pmut "unit reader: \$MAKE x" "go: unknown step shape.*MAKE x" "$GOWF" "$CIANCHOR" "$CIANCHOR
       - run: \$MAKE x"
@@ -938,6 +1043,45 @@ new_wf() { local d out; d="$(pn_real newwf)"; parity "$R" "$d" >/dev/null 2>&1 |
 is "mutant: a new workflow in the Go template directory with a new gate -> RED naming it (control above is GREEN)" 0 new_wf
 gone_wf() { local d out; d="$(pn_real gonewf)"; parity "$R" "$d" >/dev/null 2>&1 || return 1; rm "$d/template/.github/workflows/nightly.yaml"; out="$(parity "$R" "$d" 2>&1)" && return 1; grep -q 'expected unit workflow .*nightly.yaml is missing' <<<"$out"; }
 is "mutant: the Go nightly workflow disappears -> RED (control above is GREEN)" 0 gone_wf
+# W1: items are keyed by command; an exception matches ONE occurrence. A blocking `go test -tags=contract ./...` in pr.yaml is not swallowed
+pmut "a blocking go test with other arguments added to pr.yaml (the nightly go test exception must not swallow it)" "go: the unit's own workflow runs .go test -tags=contract \./\.\.\.. \(pr.yaml job " "template/.github/workflows/pr.yaml" "      - run: make e2e" "      - run: make e2e
+      - run: go test -tags=contract ./..."
+pmut "the same go test command as the nightly exception, added a second time to pr.yaml (a different job and step: not excepted)" "go: the unit's own workflow runs .go test -race -count=25 -timeout=20m \./\.\.\.. \(pr.yaml job " "template/.github/workflows/pr.yaml" "      - run: make e2e" "      - run: make e2e
+      - run: go test -race -count=25 -timeout=20m ./..."
+pmut "a tool run with other arguments than its exception (gitleaks detect --verbose in pr.yaml)" "go: the unit's own workflow runs .run gitleaks detect --source \. --no-banner --redact --exit-code 1 --verbose" "template/.github/workflows/pr.yaml" '--no-banner --redact --exit-code 1' '--no-banner --redact --exit-code 1 --verbose'
+# W2: parity compares the full normalised command of a tool item, not its name
+mutn "go: the unit's own workflow runs .run gosec -exclude-generated \./\.\.\.." "gosec --help is not gosec -exclude-generated ./..." "$WF" '          gosec -exclude-generated ./...' '          gosec --help' parity "$PN"
+mutn "go: the unit's own workflow runs .run govulncheck \./\.\.\.." "govulncheck ./cmd/nothing is not govulncheck ./..." "$WF" '          govulncheck ./...' '          govulncheck ./cmd/nothing' parity "$PN"
+mutn "go: the unit's own workflow runs .run gosec -exclude-generated \./\.\.\.." "gosec with its flag dropped (gosec ./...)" "$WF" '          gosec -exclude-generated ./...' '          gosec ./...' parity "$PN"
+# W3: the prerequisite reader refuses what it cannot read as plain text (it does not ask make: see prereqs())
+pmut "e2e is a prerequisite of verify only under ifdef NEVER_SET" "go: cannot prove the prerequisites of .verify. \(a rule line for it sits inside a conditional" "template/Makefile" "verify: check-fast lint architecture race coverage chaos e2e fuzz acceptance-audit" "verify: check-fast lint architecture race coverage chaos fuzz acceptance-audit
+ifdef NEVER_SET
+verify: e2e
+endif"
+pmut "verify's prerequisites come through a make variable" "go: cannot prove the prerequisites of .verify. \(a prerequisite is not a plain name" "template/Makefile" "verify: check-fast lint architecture race coverage chaos e2e fuzz acceptance-audit" "verify: check-fast lint architecture race coverage chaos \$(GATES) fuzz acceptance-audit"
+# W4: a step declares every variable its script reads, in its own env: (static rule), and runs with only that (behaviour: `:?` fails)
+GOSEC_ENV="        env:
+          UNIT_PATH: \${{ matrix.path }}
+        run: |
+          cd \"\${UNIT_PATH:?}\"
+          gosec"
+mut "gosec step without its own env: UNIT_PATH (static rule)" "$WF" "$GOSEC_ENV" '        run: |
+          cd "${UNIT_PATH:?}"
+          gosec' static
+mut "gosec step without its own env: UNIT_PATH (behaviour: the step is run with its declared env only)" "$WF" "$GOSEC_ENV" '        run: |
+          cd "${UNIT_PATH:?}"
+          gosec' extrago
+mutn "go: the root leg failed against the fakes: step 'go gosec" "gosec step without env: UNIT_PATH (the root leg's run of it)" "$WF" "$GOSEC_ENV" '        run: |
+          cd "${UNIT_PATH:?}"
+          gosec' parity "$PN"
+mut "gosec step: cd without the :? guard (an empty UNIT_PATH is a no-op cd)" "$WF" 'cd "${UNIT_PATH:?}"
+          gosec' 'cd "$UNIT_PATH"
+          gosec' extrago
+mut "govulncheck step: cd without the :? guard" "$WF" 'cd "${UNIT_PATH:?}"
+          govulncheck' 'cd "$UNIT_PATH"
+          govulncheck' extrago
+mut "the run step reads LANGUAGE without declaring it (static rule)" "$WF" "          LANGUAGE: \${{ matrix.language }}
+" "" static
 # discovery runs verify only for a service (check-fast is a prerequisite of verify): behaviour on the assembled mixed tree
 m_mixed() { matches "$mixed" "$1"; }
 mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed

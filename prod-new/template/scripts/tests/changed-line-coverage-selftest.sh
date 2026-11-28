@@ -157,6 +157,83 @@ out="$(cd "$r" && env PATH="$tmp/bin:$PATH" CHANGED_LINE_COVERAGE_BASE=unrelated
 if [[ "$rc" -eq 0 && "$out" == "changed-line coverage: 100% (0/0 lines)" ]]; then ok "(vii-b) the same failure with the variable unset keeps the old 0/0 behaviour"
 else fail "(vii-b) unset keeps old behaviour (rc=$rc)" "$out"; fi
 
+# (viii) a module that is NOT at the repository top (a unit of a monorepo). The same
+# module and change must measure the same at services/a as at the top: `git diff`
+# paths are repo-relative, the profile's are module-relative, and only --relative
+# makes the two agree (and limits the diff to the unit). A stub `go` that reads the
+# module path from the go.mod of the working directory serves both layouts.
+mkdir -p "$tmp/bin2"
+printf '#!/bin/sh\n[ "$1" = list ] && awk '"'"'/^module/{print $2}'"'"' go.mod && exit 0\nexit 1\n' > "$tmp/bin2/go"; chmod +x "$tmp/bin2/go"
+# mkrepo <dir> <prefix>: unit at <dir>/<prefix> ("" = top); base commit tagged base, then a change commit.
+mkrepo() {
+  local d="$1" pre="$2" u
+  u="$d${pre:+/$pre}"
+  mkdir -p "$u/scripts"; cp "$script" "$u/scripts/changed-line-coverage.sh"
+  (
+    cd "$d" || exit 1
+    git init -q -b main .
+    printf 'module example.test/a\n\ngo 1.21\n' > "${pre:+$pre/}go.mod"
+    printf 'package a\n\nfunc F(x int) int {\n\treturn x\n}\n\nfunc G(x int) int {\n\treturn x\n}\n' > "${pre:+$pre/}a.go"
+    printf 'package a\n\nfunc O() int {\n\treturn 1\n}\n\nfunc P() int { return 2 }\n\nfunc Q() int { return 3 }\n' > "${pre:+$pre/}old.go"
+    printf 'package a\n\nfunc D() int { return 4 }\n' > "${pre:+$pre/}del.go"
+    printf 'package a\n\nfunc S() int {\n\treturn 5\n}\n' > "${pre:+$pre/}my file.go"
+    mkdir -p "${pre:+$pre/}../b" 2>/dev/null
+    git add -A && git commit -q -m base && git tag base
+    git checkout -q -b work
+    printf 'package a\n\nfunc F(x int) int {\n\ty := x + 1\n\treturn y\n}\n\nfunc G(x int) int {\n\tz := x\n\treturn z\n}\n' > "${pre:+$pre/}a.go"
+    git mv "${pre:+$pre/}old.go" "${pre:+$pre/}ren.go"
+    printf 'package a\n\nfunc O() int {\n\treturn 1\n}\n\nfunc P() int { return 2 }\n\nfunc Q() int { return 33 }\n' > "${pre:+$pre/}ren.go"
+    git rm -q "${pre:+$pre/}del.go"
+    printf 'package a\n\nfunc S() int {\n\treturn 55\n}\n' > "${pre:+$pre/}my file.go"
+    git add -A && git commit -q -m change
+  ) || return 1
+  cat > "$u/cover.out" <<'PROF'
+mode: atomic
+example.test/a/a.go:3.20,6.2 1 1
+example.test/a/a.go:8.20,11.2 1 0
+example.test/a/ren.go:9.1,9.30 1 1
+example.test/a/my file.go:3.1,6.2 1 1
+example.test/a/x.go:1.1,9.2 1 1
+PROF
+}
+nrun() { # nrun <dir-to-run-in>
+  ( cd "$1" && env PATH="$tmp/bin2:$PATH" CHANGED_LINE_COVERAGE_BASE=base COVERAGE_OUT=cover.out bash scripts/changed-line-coverage.sh 2>&1 )
+}
+want8="changed-line coverage: 66.7% (4/6 lines)"
+top="$tmp/top"; nest="$tmp/nest"
+mkrepo "$top" "" && mkrepo "$nest" "services/a" || { echo "changed-line-coverage selftest: nested fixture could not be built"; exit 1; }
+# noise OUTSIDE the unit, committed on the work branch: a top-level x.go (its name is in unit a's
+# profile) and another unit services/b. Neither may count for unit a.
+(
+  cd "$nest" || exit 1
+  mkdir -p services/b; printf 'package b\n\nfunc B() int {\n\treturn 7\n}\n' > services/b/b.go
+  printf 'package a\n\nfunc X() int {\n\treturn 9\n}\n' > x.go
+  printf 'module example.test/b\n\ngo 1.21\n' > services/b/go.mod
+  git add -A && git commit -q -m outside
+) >/dev/null 2>&1
+o_top="$(nrun "$top")"; o_nest="$(nrun "$nest/services/a")"
+if [[ "$o_top" == "$want8" && "$o_nest" == "$o_top" ]]; then ok "(viii) nested unit measures the same as the top-level module ($o_nest)"
+else fail "(viii) nested vs top (top: $o_top | nested: $o_nest | want: $want8)"; fi
+if [[ "$o_nest" == "$want8" ]]; then ok "(viii-b) changes outside the unit (top-level x.go, services/b) do not count"
+else fail "(viii-b) outside changes counted: $o_nest"; fi
+# renamed (ren.go), deleted (del.go) and space-named (my file.go) files are inside the 4/6 above:
+# a regression of any of them changes the number, so name each one on its own.
+for want in "ren.go" "my file.go"; do
+  cp "$nest/services/a/cover.out" "$nest/services/a/cover.keep"
+  { echo 'mode: atomic'; grep -F "/$want:" "$nest/services/a/cover.keep"; } > "$nest/services/a/cover.out"
+  o="$(nrun "$nest/services/a")"; mv "$nest/services/a/cover.keep" "$nest/services/a/cover.out"
+  if [[ "$o" == "changed-line coverage: 100.0% (1/1 lines)" ]]; then ok "(viii-c) '$want' counts exactly its changed line from the nested unit"
+  else fail "(viii-c) '$want' nested (got: $o)"; fi
+done
+# MUTANT: drop --relative from the copy -> the nested unit reports 0/0, the top-level module is unaffected.
+sed 's/git diff --relative /git diff /' "$script" > "$nest/services/a/scripts/changed-line-coverage.sh"
+cp "$nest/services/a/scripts/changed-line-coverage.sh" "$top/scripts/changed-line-coverage.sh"
+if ! cmp -s "$script" "$top/scripts/changed-line-coverage.sh"; then
+  m_nest="$(nrun "$nest/services/a")"; m_top="$(nrun "$top")"
+  if [[ "$m_nest" == "changed-line coverage: 100% (0/0 lines)" && "$m_top" == "$want8" ]]; then ok "(viii-d) mutant without --relative: nested 0/0 (RED), top-level unchanged (green control)"
+  else fail "(viii-d) mutant without --relative not caught (nested: $m_nest | top: $m_top)"; fi
+else fail "(viii-d) the mutation did not change the script"; fi
+
 if (( bad )); then echo "changed-line-coverage selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
 if (( pass == 0 )); then echo "changed-line-coverage selftest: ZERO cases ran"; exit 1; fi
 echo "changed-line-coverage selftest: ok -- $pass case(s)"
