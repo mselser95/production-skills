@@ -30,13 +30,28 @@ SCRIPT=${TRAIN_SCRIPT:-$HERE/../integration-train.py}
 REAL_GIT=$(command -v git)
 export REAL_GIT
 # ---- the sections, and two lanes ---------------------------------------------
-# ONE list of the sections this file defines. `layout_problems` derives the same list from the file's own
-# guards, which have ONE recognised form: a line that starts, at column 0, with `if sec X; then` or
-# `if subsec X; then` (X lower-case letters). Any other line that calls `sec`/`subsec` is a finding, unless it
-# carries the marker comment `# layout: not a guard` (the two definitions and the fixture loop); a marker on a
-# real guard is a finding too. So a block guarded in some other way cannot run under LANES=1 and be missed by
-# the two-lane driver. A typo here, or a new block nobody listed, is caught the same way (the `driver` section
-# runs that check on this very file; a full run runs it before any job).
+# HOW TO ADD A SECTION (the three lines to edit, nothing else):
+#   1. put the block in the file as   `if sec NAME; then`  ...  `fi # NAME`   (NAME = lower-case letters; the guard
+#      is ONE line starting at column 0, at the TOP level of the file, not inside another guard);
+#   2. add NAME to ALL_SECTIONS below;
+#   3. add NAME to exactly ONE job in JOBS (a sub-block of `newc` is `if subsec NAME; then` and goes in a job of
+#      its own, or in `newc`'s: see JOBS); and to NOFIX if it needs no helper fixture.
+# Two checks guard that:
+#   TEXT (early, readable): `layout_problems` scans the file's own text. The recognised guard is a line that starts,
+#   at column 0, with `if sec X; then` or `if subsec X; then`. `sec`/`subsec` as the first word of any other simple
+#   command (after `&&`, `;`, `if`, `case ... )`, `(`, ...; not inside a quote, a comment or a heredoc body) is a
+#   finding unless the line carries `# layout: not a guard` (the definitions and the fixture loop); a marker on a real
+#   guard is a finding. A section the file defines but ALL_SECTIONS/JOBS/lanes do not agree on is a finding.
+#   RUN TIME (the backstop, independent of how the file is written): `sec`/`subsec` returning true makes that section
+#   CURRENT; `ok`/`bad`/`skip` append the current section's name to the job's record file the first time a case is
+#   counted under it (a case with no current section is recorded as NOSECTION). At the end of every job (the driver
+#   compares the job's file with the job's sections; a LANES=1 or SECTIONS=... process compares its own) the set of
+#   sections that recorded a case must EQUAL the set it was asked to run: a section asked for that ran no case, a
+#   section that ran cases but was not asked for, a case outside any section: each is a FAIL naming it. The umbrella
+#   `newc` is expanded to its `subsec` sections; it holds no case itself. A SKIP counts as activity for its section
+#   (a section whose cases a host cannot run records the skip, so it is not a false alarm). Limit: the current
+#   section is the last guard that returned true, so a nested guard that runs is credited with the rest of its
+#   parent's block; the parent still recorded its earlier cases.
 # The ITRAIN_* overrides exist for the `driver` section's stub layouts only.
 SUITE=$HERE/${0##*/}
 SELF=${ITRAIN_SELF:-$SUITE}
@@ -54,21 +69,86 @@ LANE_A=${ITRAIN_LANE_A-"newch newcf sigmid"}
 LANE_B=${ITRAIN_LANE_B-"oracle early rest newcr"}
 LANE_C=${ITRAIN_LANE_C-"sweep"}
 
+# one pass over the file: D <name> = a recognised guard, S <name> = ... and it is a `subsec`, U/M = a finding
+# (unrecognised form / marker on a guard). A hit is `sec`/`subsec` as the first word of a simple command, outside
+# quotes (single or double, across lines), comments and heredoc bodies.
+scan_guards() {
+    awk -v mk='# layout: not a guard' '
+        function isop(c) { return c == ";" || c == "|" || c == "&" || c == "(" || c == ")" }
+        function iskw(w) { return w == "if" || w == "elif" || w == "while" || w == "until" || w == "!" || w == "then" || w == "do" || w == "else" || w == "{" || w == "time" }
+        function scan(s,   n, i, c, st, w, t, r) {
+            nhit = 0; n = length(s); i = 1; cmd = 1
+            while (i <= n) {
+                if (q == "") {
+                    c = substr(s, i, 1)
+                    if (c == " " || c == "\t") { i++; continue }
+                    if (c == "#") return
+                    if (isop(c)) { cmd = 1; i++; continue }
+                }
+                st = i
+                cont = (q != "")
+                while (i <= n) {
+                    c = substr(s, i, 1)
+                    if (q == "") {
+                        if (c == " " || c == "\t" || isop(c)) break
+                        if (c == "\\") { i += 2; continue }
+                        if (c == "\047") q = "\047"
+                        else if (c == "\"") q = "\""
+                    } else if (q == "\047") { if (c == "\047") q = "" }
+                    else { if (c == "\\") { i += 2; continue } ; if (c == "\"") q = "" }
+                    i++
+                }
+                w = substr(s, st, i - st)
+                if (cont) { cmd = 0; continue }
+                if (pend) { t = w; gsub(/[\047"\\]/, "", t); hd = t; pend = 0; cmd = 0; continue }
+                if (w ~ /^<<-?/ && w !~ /^<<</) {
+                    t = w; sub(/^<<-?/, "", t); hdd = (substr(w, 3, 1) == "-")
+                    if (t == "") pend = 1; else { gsub(/[\047"\\]/, "", t); hd = t }
+                    cmd = 0; continue
+                }
+                if (cmd && (w == "sec" || w == "subsec")) {
+                    r = substr(s, i)
+                    if (r ~ /^\(\)/ || r ~ /^[ \t]+[^ \t]/) { nhit++; if (nhit == 1) hpos = st }
+                }
+                if (iskw(w) || w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { } else cmd = 0
+            }
+        }
+        {
+            if (hd != "") { t = $0; if (hdd) sub(/^\t+/, "", t); if (t == hd) hd = ""; next }
+            scan($0)
+            if (nhit == 0) next
+            mark = index($0, mk) > 0
+            if (match($0, /^if (sec|subsec) [a-z]+; then/) && nhit == 1 && hpos == 4) {
+                g = substr($0, 1, RLENGTH); split(g, a, " "); v = a[3]; sub(/;$/, "", v)
+                if (mark) print "M " NR ": " $0
+                else { print "D " v; if (a[2] == "subsec") print "S " v }
+            } else if (!mark) print "U " NR ": " $0
+        }' "$SELF"
+}
+# the sections a process asked for NAME(s) runs: the umbrella stands for its `subsec` sections
+expand_req() {
+    local n
+    for n in $1; do
+        if [ -n "${UMBRELLA:-}" ] && [ "$n" = "$UMBRELLA" ]; then scan_guards | sed -n 's/^S //p' | sort -u; else echo "$n"; fi
+    done | sort -u | tr '\n' ' '
+}
+# the run-time check: REQ (space-separated sections asked for) against RECFILE (the sections that counted a case)
+rec_problems() {
+    local req=$1 rec=$2 got n
+    got=$(sort -u "$rec" 2>/dev/null)
+    for n in $got; do
+        if [ "$n" = NOSECTION ]; then echo "a case ran outside any section (no section guard was entered before it)"; continue; fi
+        case " $req " in *" $n "*) ;; *) echo "section '$n' ran cases but was not requested" ;; esac
+    done
+    for n in $req; do
+        case $'\n'$got$'\n' in *$'\n'"$n"$'\n'*) ;; *) echo "section '$n' was requested but ran no case" ;; esac
+    done
+}
+
 # every problem of the layout above, one line each; empty = consistent
 layout_problems() {
     local derived hand want got j n aw
-    # one pass over the file: D <name> = a recognised guard, U/M = a finding (unrecognised form / marker on a guard)
-    aw=$(awk -v mk='# layout: not a guard' '
-        function tok(s) { return match(s, /(^|[^A-Za-z0-9_$.\/-])(sec|subsec)([[:space:]]+[^[:space:]]|\(\))/) }
-        /^[[:space:]]*#/ { next }
-        { mark = index($0, mk) > 0
-          if (match($0, /^if (sec|subsec) [a-z]+; then/)) {
-              g = substr($0, 1, RLENGTH); rest = substr($0, RLENGTH + 1)
-              if (mark) print "M " NR ": " $0
-              else if (tok(rest)) print "U " NR ": " $0
-              else { split(g, a, " "); v = a[3]; sub(/;$/, "", v); print "D " v }
-              next }
-          if (tok($0) && !mark) print "U " NR ": " $0 }' "$SELF")
+    aw=$(scan_guards)
     derived=$(printf '%s\n' "$aw" | sed -n 's/^D //p' | sort -u)
     printf '%s\n' "$aw" | sed -n -e 's/^U \([0-9]*\): /section guard in an unrecognised form at line \1: /p' \
         -e 's/^M \([0-9]*\): /layout marker on a real section guard at line \1: /p'
@@ -131,7 +211,7 @@ if [ -z "${SECTIONS:-}" ] && [ -z "${FAILFAST:-}" ] && [ "${LANES:-2}" != 1 ]; t
         set -m
         trap 'kill -TERM -- "-$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; exit 143' TERM INT HUP
         for n in "${@:2}"; do
-            ( trap - INT QUIT; SECTIONS=$(jobsecs "$n") exec bash "$SELF" ) >"$LD/$n.out" 2>&1 &
+            ( trap - INT QUIT; SECTIONS=$(jobsecs "$n") ITRAIN_REC="$LD/$n.sec" exec bash "$SELF" ) >"$LD/$n.out" 2>&1 &
             cpid=$!
             wait "$cpid"
             echo $? >"$LD/$n.rc"
@@ -172,6 +252,12 @@ if [ -z "${SECTIONS:-}" ] && [ -z "${FAILFAST:-}" ] && [ "${LANES:-2}" != 1 ]; t
         sline=${sline#*failed, }
         SKIP=$((SKIP + ${sline%% skipped,*}))
         nfl=$(grep -c '^FAIL' "$LD/$n.out")
+        # run time: the sections that counted a case must equal the sections this job was asked to run
+        while IFS= read -r rl; do
+            [ -n "$rl" ] || continue
+            echo "FAIL: lane job $n: $rl"
+            FAIL=$((FAIL + 1))
+        done <<<"$(rec_problems "$(expand_req "$(jobsecs "$n" | tr , ' ')")" "$LD/$n.sec")"
         [ "$jp" -gt 0 ] || { echo "FAIL: lane job $n ran no case (0 ok)"; FAIL=$((FAIL + 1)); }
         [ "$nfl" -eq 0 ] || [ "$jf" -gt 0 ] || { echo "FAIL: lane job $n printed $nfl FAIL line(s) but its summary says 0 failed"; FAIL=$((FAIL + 1)); }
         [ "$(cat "$LD/$n.rc")" = 0 ] || [ "$jf" -gt 0 ] || [ "$nfl" -gt 0 ] || { echo "FAIL: lane job $n exited $(cat "$LD/$n.rc") with no FAIL line"; FAIL=$((FAIL + 1)); }
@@ -186,6 +272,11 @@ trap 'rm -rf -- "$S"' EXIT
 trap 'exit 143' TERM HUP
 trap 'exit 130' INT
 mkdir -p "$S/tmp" "$S/bin" "$S/logs" "$S/home"
+# the record file: the driver names it for a job (ITRAIN_REC); a process on its own checks its own
+REC=${ITRAIN_REC:-}
+unset ITRAIN_REC
+SELFCHECK=
+[ -n "$REC" ] || { REC=$S/sections.rec; SELFCHECK=1; }
 export TMPDIR=$S/tmp
 export HOME=$S/home
 export PLOG=$S/plog
@@ -196,13 +287,19 @@ PASS=0
 FAIL=0
 SKIP=0
 T0=$SECONDS
-sec() { [ -z "${SECTIONS:-}" ] && return 0; case ",$SECTIONS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; } # layout: not a guard
+# BEGIN section bookkeeping (the `driver` section's stub suites source exactly this block)
+CUR='' SEEN=''
+_sel() { [ -z "${SECTIONS:-}" ] && return 0; case ",$SECTIONS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+sec() { _sel "$1" || return 1; CUR=$1; } # layout: not a guard
 # a sub-block of `newc`: selected by newc (all of it) or by its own name
-subsec() { sec newc || sec "$1"; } # layout: not a guard
-skip() { SKIP=$((SKIP + 1)); echo "skipped: $1"; }
+subsec() { { _sel newc || _sel "$1"; } && CUR=$1; } # layout: not a guard
+# a case was counted: record its section (once per section) in the job's record file
+note_case() { local k=${CUR:-NOSECTION}; case " $SEEN " in *" $k "*) ;; *) SEEN="$SEEN $k"; echo "$k" >>"$REC" ;; esac; }
+# END section bookkeeping
+skip() { SKIP=$((SKIP + 1)); note_case; echo "skipped: $1"; }
 
-ok() { PASS=$((PASS + 1)); }
-bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; [ -z "${SHOWOUT:-}" ] || echo "   last train output: ${OUT:-}" | cut -c1-600; [ -z "${FAILFAST:-}" ] || exit 1; }
+ok() { PASS=$((PASS + 1)); note_case; }
+bad() { FAIL=$((FAIL + 1)); note_case; echo "FAIL: $1"; [ -z "${SHOWOUT:-}" ] || echo "   last train output: ${OUT:-}" | cut -c1-600; [ -z "${FAILFAST:-}" ] || exit 1; }
 check() { # desc, then a test command
     local d=$1
     shift
@@ -2065,6 +2162,7 @@ if sec newc; then NCB=1; fi
 if sec newcr; then NCB=1; fi
 if sec newcf; then NCB=1; fi
 if sec newch; then NCB=1; fi
+CUR= # the umbrella lines above ran no case
 if [ -n "$NCB" ]; then
 # ---- the later tool changes: a private-repo snapshot per run, uncheckoutable content, flags,
 # escaping, signals around delivery, item 0 (scratch repository NC, nothing planted) ----------
@@ -2881,13 +2979,23 @@ if sec driver; then
     mkdir -p "$DS/tmp"
     # the stub's section definitions are what the driver derives the list from (printf: this file's own
     # derivation must not see them)
-    printf '%s\n' '# stub suite' >"$DS/stub.sh"
+    # the stub uses the REAL bookkeeping (sec/subsec/note_case, cut out of this file), so a stub case is recorded the
+    # way a real one is; STUB_FORCE=name makes the job select that section too
+    sed -n '/^# BEGIN section bookkeeping/,/^# END section bookkeeping/p' "$SUITE" >"$DS/helpers.sh"
+    cat >"$DS/pro.sh" <<'STUBEOF'
+# stub suite
+. "$STUB_HELPERS"
+REC=${ITRAIN_REC:-}
+[ -z "${STUB_FORCE:-}" ] || SECTIONS=$SECTIONS,$STUB_FORCE
+c() { note_case; }
+STUBEOF
     SC=sec
     SSC=subsec
-    printf 'if %s %s; then :; fi\n' "$SC" alpha >>"$DS/stub.sh"
-    printf 'if %s %s; then :; fi\n' "$SSC" beta >>"$DS/stub.sh"
-    printf 'if %s %s; then :; fi\n' "$SC" gamma >>"$DS/stub.sh"
-    cat >>"$DS/stub.sh" <<'STUBEOF'
+    cp "$DS/pro.sh" "$DS/stub.sh"
+    printf 'if %s %s; then c; fi\n' "$SC" alpha >>"$DS/stub.sh"
+    printf 'if %s %s; then c; fi\n' "$SSC" beta >>"$DS/stub.sh"
+    printf 'if %s %s; then c; fi\n' "$SC" gamma >>"$DS/stub.sh"
+    cat >"$DS/epi.sh" <<'STUBEOF'
 case "${STUB_MODE:-good}" in
     good) echo "integration-train selftest: 3 ok, 0 failed, 0 skipped, 0 s" ;;
     zero) echo "integration-train selftest: 0 ok, 0 failed, 0 skipped, 0 s" ;;
@@ -2896,9 +3004,11 @@ case "${STUB_MODE:-good}" in
     kill) kill -9 $$ ;;
 esac
 STUBEOF
+    cat "$DS/epi.sh" >>"$DS/stub.sh"
+    mkstub() { { cat "$DS/pro.sh"; printf '%s\n' "${@:2}"; cat "$DS/epi.sh"; } >"$1"; }
     drv() { # env assignments for the driver; sets DOUT (output) and DRC (exit status)
         DOUT=$(env -u SECTIONS -u FAILFAST -u LANES TMPDIR="$DS/tmp" ITRAIN_SELF="$DS/stub.sh" ITRAIN_UMBRELLA=none \
-            ITRAIN_ALL="alpha beta gamma" ITRAIN_NOFIX= ITRAIN_JOBS="j1:alpha j2:beta,gamma" ITRAIN_LANE_A=j1 ITRAIN_LANE_B=j2 ITRAIN_LANE_C= \
+            STUB_HELPERS="$DS/helpers.sh" ITRAIN_ALL="alpha beta gamma" ITRAIN_NOFIX= ITRAIN_JOBS="j1:alpha j2:beta,gamma" ITRAIN_LANE_A=j1 ITRAIN_LANE_B=j2 ITRAIN_LANE_C= \
             "$@" bash "$SUITE" 2>&1)
         DRC=$?
     }
@@ -2965,11 +3075,42 @@ STUBEOF
     drv ITRAIN_NOFIX="alpha nosuch"
     check "driver: a no-fixture name that is not a section is RED" test "$DRC" -ne 0
     check "driver: ... and is named" has "$DOUT" "section 'nosuch' is in the no-fixture list but not in ALL_SECTIONS"
+    # the run-time check: what a section actually EXECUTED, whatever the text looks like
+    mkstub "$DS/nest.sh" 'if sec alpha; then c' 'if sec delta; then c; fi' 'fi' 'if subsec beta; then c; fi' 'if sec gamma; then c; fi'
+    drv ITRAIN_SELF="$DS/nest.sh" ITRAIN_ALL="alpha beta gamma delta" ITRAIN_JOBS="j1:alpha,delta j2:beta,gamma"
+    check "driver: a guard nested in another section's body, listed in a job that runs the outer section too, is GREEN" eq "$DRC" 0
+    drv ITRAIN_SELF="$DS/nest.sh" ITRAIN_ALL="alpha beta gamma delta" ITRAIN_JOBS="j1:alpha j2:beta,gamma,delta"
+    check "driver: ... the same guard in a job that does NOT run the outer section is RED" test "$DRC" -ne 0
+    check "driver: ... and the section that never ran is named" has "$DOUT" "section 'delta' was requested but ran no case"
+    mkstub "$DS/empty.sh" 'if sec alpha; then :; fi' 'if subsec beta; then c; fi' 'if sec gamma; then c; fi'
+    drv ITRAIN_SELF="$DS/empty.sh"
+    check "driver: a section whose block runs no case is RED" test "$DRC" -ne 0
+    check "driver: ... and is named" has "$DOUT" "section 'alpha' was requested but ran no case"
+    mkstub "$DS/outside.sh" 'c' 'if sec alpha; then c; fi' 'if subsec beta; then c; fi' 'if sec gamma; then c; fi'
+    drv ITRAIN_SELF="$DS/outside.sh"
+    check "driver: a case executed outside any section is RED" test "$DRC" -ne 0
+    check "driver: ... and says so" has "$DOUT" "a case ran outside any section"
+    mkstub "$DS/quoted.sh" 'if sec alpha; then c; fi' 'if subsec beta; then c; fi' 'if sec gamma; then c; fi' 'if "sec" omega; then c; fi'
+    drv ITRAIN_SELF="$DS/quoted.sh"
+    check "driver: a guard with a QUOTED command word (unseen by the text check) is GREEN while its section is not selected" eq "$DRC" 0
+    drv ITRAIN_SELF="$DS/quoted.sh" STUB_FORCE=omega
+    check "driver: ... and RED when it runs although no job asked for it" test "$DRC" -ne 0
+    check "driver: ... and the unrequested section is named" has "$DOUT" "section 'omega' ran cases but was not requested"
     OUT=$(env -u FAILFAST -u LANES SECTIONS=nosuchsection bash "$SUITE" 2>&1)
     RC=$?
     check "driver: an unknown name in SECTIONS exits non-zero (it would run nothing)" test "$RC" -ne 0
     check "driver: ... and names it" has "$OUT" "unknown section 'nosuchsection'"
 fi # driver
+
+# a process that is not a lane job (LANES=1, SECTIONS=..., FAILFAST) compares its own record
+if [ -n "$SELFCHECK" ]; then
+    if [ -n "${SECTIONS:-}" ]; then _req=$(expand_req "$(printf '%s' "$SECTIONS" | tr ',' ' ')")
+    else _req=$(expand_req "$(printf '%s\n' $ALL_SECTIONS | grep -vx -- "${UMBRELLA:-}" | tr '\n' ' ')"); fi
+    while IFS= read -r _rl; do
+        [ -n "$_rl" ] || continue
+        bad "run time: $_rl"
+    done <<<"$(rec_problems "$_req" "$REC")"
+fi
 
 # A skipped block replaces several checks on hosts where it cannot run (case-folding or
 # Unicode-normalising filesystem, sha256 git, root user, no chflags): the ok count therefore
