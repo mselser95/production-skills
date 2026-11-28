@@ -1,0 +1,9 @@
+{
+  "description": "DELETE /accounts/42: the account is gone, a 204 with no body (the endpoint is declared expect: 'no-content')",
+  "request": { "method": "DELETE", "path": "/accounts/42" },
+  "status": 204,
+  "headers": {
+    "x-request-id": "req-0a7d41c2e9b3"
+  },
+  "bodyText": ""
+}
