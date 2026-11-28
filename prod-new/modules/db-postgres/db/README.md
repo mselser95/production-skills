@@ -27,6 +27,26 @@ What the module contributes (the human text of the former descriptive manifest):
 
 | Path | Role |
 | --- | --- |
+| `module.json` | the assembler manifest: placement (`db/**` and `scripts/**` to the repository root), one unit `db` (kind `database`, language `sql`, path `db`); not copied into the assembled tree |
+| `db/README.md` | this file |
+| `db/compose.yml` | the plain PostgreSQL 18 stack with the hardened baseline (digest-pinned image, TLS init one-shot, secrets as files, no published port) |
+| `db/compose.timescale.yml` | override: the Timescale image instead of plain PostgreSQL, for time-series data only |
+| `db/conf/pg_hba.conf` | `scram-sha-256` only, TCP only over TLS, reject rules first, default deny |
+| `db/conf/postgresql.conf` | the hardened PostgreSQL 18 baseline; replaces the data directory's own file |
+| `db/conf/postgresql.timescale.conf` | the Timescale variant: the base file plus the extension's preload library |
+| `db/bootstrap/README.md` | what runs before migrations (init hooks run once on an empty data directory) and the "Secrets" section |
+| `db/bootstrap/roles.sql` | the role split, schema, grants and per-role limits; idempotent |
+| `db/bootstrap/10-roles.sh` | init hook: runs `roles.sql`, feeding the role passwords on stdin so only SCRAM verifiers reach SQL |
+| `db/bootstrap/20-extensions.sql` | extensions that must exist before migrations (`pg_stat_statements`); idempotent |
+| `db/bootstrap/99-final.sql` | runs last: resets `pg_stat_statements` so the statistics start empty |
+| `db/bootstrap/timescale/30-timescaledb.sql` | Timescale variant only: `CREATE EXTENSION IF NOT EXISTS timescaledb` |
+| `db/bootstrap/tls-init.sh` | one-shot that generates a self-signed, development-only server certificate when none exists or it expires within 30 days |
+| `db/.env.example` | optional `DB_SECRETS_DIR` to move the secrets directory |
+| `db/.gitignore` | ignores `.env` and `.env.*` except `.env.example` |
+| `db/secrets/.gitignore` | ignores every file in `db/secrets/` except `*.example` and itself |
+| `db/secrets/db_*_password.example` | one placeholder per role password (app, migrator, monitor, readonly, superuser); copy without `.example` and fill in |
+| `db/observability/exporter-allowlist.txt` | the only flags and variables the exporter may start with; read by `parity-check.sh` and `db-scrape-test.sh` |
+| `scripts/db-ci-wired.sh` | offline gate (`make gates`): parses `pr.yaml` and checks that job `db` runs `make db-test` with nothing that could make it pass without running |
 | `db/image.lock` | the tested image pair (tags, per-platform digests, observed versions, verification date) |
 | `scripts/db-pin-check.sh` | offline gate (`make gates`): no latest, index digest on every reference, PG 18, pair rule, tag/version/data_directory consistency, staleness; checks compose files against the lock |
 | `scripts/db_pin_compose.py` | PyYAML parse of one compose file for the gate (services, build/extends refusal, duplicate keys) |
@@ -47,10 +67,10 @@ What the module contributes (the human text of the former descriptive manifest):
 
 Assembly (`scripts/assemble.py`, manifest `unit` = database / sql): `db/**` and `scripts/**` are placed at the
 repository root in BOTH layouts, so `db/image.lock` and `scripts/db-pin-check.sh` keep the `$here/../db` relationship
-the scripts assume. This README is the one UNIT file: in layout `monorepo` it lands at `db/README.md` and gives the
-instance its `repo.yaml` entry (`id` `db`, kind `database`, path `db`). In layout `single` a unit file lands at the
-repository root, so this README would collide with a service's `README.md`: the single-layout add-on to a service
-repository is not assemblable until the assembler can place a unit file under another directory.
+the scripts assume. This README therefore lands at `db/README.md` in both layouts and never collides with a service's
+root `README.md`. Measured with the real assembler: db-postgres alone, and with each of service-go, service-rust and
+service-python, assembles with exit 0 in layout `single` and in layout `monorepo` (no refusal); the module writes no
+`repo.yaml` (none appeared in any of those eight assemblies; the inventory is not this module's).
 
 ## The bootstrap test (Docker)
 

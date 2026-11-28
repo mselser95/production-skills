@@ -129,7 +129,7 @@ timeouts, a request-size limit, and connection and rate limits per client.
 
 Layout `single`: everything at the repository root. Layout `monorepo`: every file of this module is a UNIT file
 and lands under `services/<id>/` (its own `.gitignore`, `Makefile`, `production.yaml`), so two instances never
-collide, EXCEPT the one reusable workflow `.github/workflows/python-unit.yml`, which lands at the repository root in both layouts because GitHub reads workflows only there. It is byte-identical for every unit (it names no unit), so several Python units share the one copy. The root-level caller that invokes it per unit belongs to the monorepo-root module and is a later step. Its manifest also places `.github/`, `AGENTS.md`, `registries/`, `.prod/`, `docs/` and `scripts/` as unit files should the template gain them.
+collide, EXCEPT the one reusable workflow `.github/workflows/python-unit.yml`, which lands at the repository root in both layouts because GitHub reads workflows only there. It is byte-identical for every unit (it names no unit), so several Python units share the one copy. The root-level caller that invokes it per unit belongs to the monorepo-root module and is a later step. Until that caller exists, the root copy does nothing on its own triggers in a monorepo (its guard step says so in the log and the jobs end green); in the single layout it runs on every trigger. Its manifest also places `.github/`, `AGENTS.md`, `registries/`, `.prod/`, `docs/` and `scripts/` as unit files should the template gain them.
 
 ## Gates
 
@@ -161,7 +161,12 @@ manual step (its path filters include the workflow file itself). GitHub runs a w
 reach that directory, so in a monorepo the same file lands at the ROOT's `.github/workflows/`
 and the root's own caller uses it with `working-directory: services/<SERVICE>`; its filters
 are relative to the repository root, so nothing of a service triggers it from there (the root
-owns the prefixed filters, and drops or keeps the schedule). The concurrency group names the
+owns the prefixed filters, and drops or keeps the schedule). On its OWN triggers (pull request, push,
+the nightly schedule) the workflow runs in whatever repository holds it, so right after checkout each job
+runs a guard step: where the repository root is a Python unit (`ci/uv-requirements.txt` and `pyproject.toml`
+there: the single layout) the jobs run as described; at a monorepo root (no such unit) the guard prints a
+`::notice::` saying so and every later step is skipped, so the jobs end green having run nothing until the
+root caller runs the workflow per unit with `working-directory`. The concurrency group names the
 unit, so two units calling it in one run never cancel each other. Actions are pinned by commit
 SHA, `uv` by version AND wheel hash (`ci/uv-requirements.txt`, installed with
 `pip install --require-hashes`: the hashes are PyPI's published sha256 for the 0.13.7 wheels of

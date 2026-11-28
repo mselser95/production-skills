@@ -7,6 +7,12 @@
 # `paths` filters are relative to the repository root, so at a monorepo root they match nothing
 # of a service (no double trigger from here), and the root's own caller carries the prefixed
 # filters. No secrets are used or referenced.
+# Own triggers (pull_request, push, schedule) fire in whatever repository holds this file. In the
+# single layout the root is the unit and the jobs run. At a monorepo root there is no unit (no
+# ci/uv-requirements.txt): a guard step right after checkout detects that, prints a notice and
+# every later step is skipped, so the jobs end green having run nothing, until the root caller runs
+# this workflow per unit. A job-level `if` cannot do this: it sees no workspace (hashFiles is a
+# step-level function), and the `inputs` context is empty on the workflow's own triggers.
 name: python-unit
 
 on:
@@ -69,16 +75,32 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: guard (is this directory a Python unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f ci/uv-requirements.txt ] && [ -f pyproject.toml ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root caller runs it once per unit with working-directory."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: install uv (hash-pinned)
+        if: steps.guard.outputs.unit == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/uv-venv"
           "$RUNNER_TEMP/uv-venv/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: -r ci/uv-requirements.txt
           echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
       - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        if: steps.guard.outputs.unit == 'true'
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-${{ hashFiles(format('{0}/uv.lock', inputs.working-directory || '.')) }}
-      - run: make check-fast
+      - if: steps.guard.outputs.unit == 'true'
+        run: make check-fast
 
   verify:
     # Everything gated: check-fast + lock consistency + dependency audit (network, fails
@@ -94,16 +116,32 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: guard (is this directory a Python unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f ci/uv-requirements.txt ] && [ -f pyproject.toml ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root caller runs it once per unit with working-directory."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: install uv (hash-pinned)
+        if: steps.guard.outputs.unit == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/uv-venv"
           "$RUNNER_TEMP/uv-venv/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: -r ci/uv-requirements.txt
           echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
       - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        if: steps.guard.outputs.unit == 'true'
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-${{ hashFiles(format('{0}/uv.lock', inputs.working-directory || '.')) }}
-      - run: make verify
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify
 
   nightly:
     # Scheduled: the audit alone against today's advisory database. Mutation testing is not
@@ -118,9 +156,24 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: guard (is this directory a Python unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f ci/uv-requirements.txt ] && [ -f pyproject.toml ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root caller runs it once per unit with working-directory."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: install uv (hash-pinned)
+        if: steps.guard.outputs.unit == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/uv-venv"
           "$RUNNER_TEMP/uv-venv/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: -r ci/uv-requirements.txt
           echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
-      - run: make audit
+      - if: steps.guard.outputs.unit == 'true'
+        run: make audit
