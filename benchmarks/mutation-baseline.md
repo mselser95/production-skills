@@ -54,7 +54,7 @@ here would be a threshold nobody derived.
 | `go-unit-root-selftest.sh` | 145 |
 | `install-hosts-mutations-selftest.sh` | 38 |
 | `install-hosts-selftest.sh` | 52 |
-| `integration-train-selftest.sh` | 623 |
+| `integration-train-selftest.sh` | 633 |
 | `lint-parallel-selftest.sh` | 44 |
 | `monorepo-assembly-selftest.sh` | 114 |
 | `monorepo-root-ci-selftest.sh` | 127 |
@@ -68,4 +68,4 @@ here would be a threshold nobody derived.
 | `token-report-selftest.sh` | 20 |
 | `web-api-client-selftest.sh` | 129 |
 | `web-format-selftest.sh` | 56 |
-| **total** | **5072** |
+| **total** | **5082** |
