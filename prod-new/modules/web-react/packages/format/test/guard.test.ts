@@ -21,9 +21,29 @@ import { describe, expect, it } from 'vitest';
 //
 // Rules (a finding is `file | kind | text | line`):
 //   member    .toFixed .toPrecision .toExponential .toLocaleString .toString .valueOf (any use)
-//   call      parseFloat( parseInt( Number( String( isFinite( isNaN(   (Number.isInteger / Number.isNaN / isSafeInteger are not these)
-//   numparse  Number.parseFloat / Number.parseInt
-//   math      Math.<anything>
+//   call      parseFloat( parseInt( Number( String( BigInt( isFinite( isNaN(   (a call, or a `new`, of one of the globals)
+//   global    the globals of the ALLOW-LIST below, in any position the other rules do not name: a bare value or a key
+//             (`xs.map(Number)`, `const n = Number`, `(Number)(s)`, `Number['parseFloat']`, `{ Number: 1 }`, `JSON`), a member
+//             that is not on the list (`Number.isFinite`, `Number.EPSILON`, `String.raw`, `JSON.parse`), `BigInt` and `String` as a
+//             value, `parseFloat` / `parseInt` ANYWHERE (bare, after a dot, as a key or a value), `isFinite` / `isNaN` not after a
+//             dot (or after a global-object prefix)
+//   numparse  Number.parseFloat / Number.parseInt (also `Number?.parseInt`)
+//   math      Math.<anything>, and `Math` not followed by a dot (`const m = Math`, `Math['round']`)
+//
+//   THE ALLOW-LIST OF GLOBALS (a rule on WHERE a name may appear, not a list of banned spellings: a deny-list of spellings
+//   let `Number.parseFloat(x)`, `Number.parseInt(x, 10)` and `xs.map(Number)` through). Of the globals below, exactly the
+//   members src/ really uses are allowed, and only as `Name.member` (a call or a callback), never as a bare value:
+//       Number.isInteger  Number.isSafeInteger  Number.isNaN      (tests of a number that is already there: no coercion)
+//       String.fromCharCode                                       (an ASCII digit from a code, round.ts)
+//       JSON.stringify                                            (a cache key built from options, locale.ts)
+//   Everything else of `Number`, `String`, `BigInt`, `JSON`, `Math`, `Intl`, `parseFloat`, `parseInt`, `isFinite`, `isNaN` is
+//   a finding in every position. The uses that remain findings and are exempt, `Math.min` / `Math.max` (digit-count and slice
+//   bounds) and `String(value)` after `Number.isSafeInteger`, are per-line ALLOW entries below, as before: that mechanism is
+//   KEPT, because it pins the exact source line and the count, which a member list cannot; the list above only holds the
+//   members whose use is a non-finding by nature. A property merely NAMED `Number` / `String` / `JSON` on another object
+//   (`x.Number`, `o.String(1)`) is not the global; one NAMED `parseFloat` / `parseInt` IS a finding (src has no reason to
+//   spell it, so the rule does not try to tell it from the global). A comment or a string containing `Number(x)` is neither.
+//
 //   unary     a prefix + (any operand) or a prefix - on a non-literal operand: after an operator, an opener, a keyword such as
 //             `return` / `await` / `yield`, a logical `!`, or the `)` of an if / while / for / with head (a postfix non-null `x!` is a value)
 //   arith     * / % ** and their compound assignments (text = the operator with its neighbours); a generator's `function*` is not
@@ -46,7 +66,7 @@ import { describe, expect, it } from 'vitest';
 // NOT flagged (documented, not hidden): binary `+` and `-` in general (index arithmetic and string concatenation are
 // everywhere and the rule would need types: `x - y` on strings converts like `* 1`), `++` / `--`, `|` between two
 // non-literals (it is the type-union token), `valueOf` reached by a computed member name (`x['valueOf']()`), any
-// other computed member name or string-built name (`Math['round']`, `globalThis['Number']`, `'for' + 'mat'`; a string that is
+// other computed member name or string-built name (`x['toFixed']`, `globalThis['Number']`, `'for' + 'mat'`; a string that is
 // exactly one of the five Intl names IS flagged), unicode-escaped identifiers
 // (`\u004dath`), a statement that begins with a sign right after a block (`}` then `+x;`; after the head of an `if` / `while` /
 // `for` / `with` it IS flagged), integer literals below ten digits (fixed samples such as 1, -1, 1000), a type position `Intl.X` after
@@ -176,7 +196,15 @@ export interface Finding {
 }
 
 const MEMBERS = new Set(['toFixed', 'toPrecision', 'toExponential', 'toLocaleString', 'toString', 'valueOf']);
-const CALLS = new Set(['parseFloat', 'parseInt', 'Number', 'String', 'isFinite', 'isNaN']);
+/** The members of the globals that src/ really uses and that coerce nothing: the ONLY non-finding uses (see the header). */
+export const GLOBAL_MEMBERS: Readonly<Record<string, ReadonlySet<string>>> = {
+  Number: new Set(['isInteger', 'isSafeInteger', 'isNaN']),
+  String: new Set(['fromCharCode']),
+  JSON: new Set(['stringify']),
+};
+const PARSERS = new Set(['parseFloat', 'parseInt']);
+const SLOPPY = new Set(['isFinite', 'isNaN']);
+const CONSTRUCTORS = new Set(['Number', 'String', 'BigInt']);
 const ARITH = new Set(['*', '/', '%', '**', '*=', '/=', '%=', '**=']);
 const BITWISE = new Set(['~', '^', '&', '<<', '>>', '>>>', '|=', '&=', '^=', '<<=', '>>=', '>>>=']);
 const INTL_MEMBERS = new Set(['format', 'formatToParts', 'formatRange', 'formatRangeToParts', 'resolvedOptions']);
@@ -231,9 +259,22 @@ export function scan(source: string): Finding[] {
       // `globalThis.Math` is as much `Math` as the bare name: only a prefix that is NOT a global object makes a member
       const isMember = dotBefore && !GLOBAL_OBJECTS.has(t[i - 2]?.text ?? '');
       if (dotBefore && MEMBERS.has(tok.text)) add('member', '.' + tok.text, tok.line);
-      if (!isMember && CALLS.has(tok.text) && next?.text === '(') add('call', tok.text + '(', tok.line);
-      if (!isMember && tok.text === 'Number' && next?.text === '.' && /^parse/.test(t[i + 2]?.text ?? '')) add('numparse', 'Number.' + (t[i + 2]?.text ?? ''), tok.line);
-      if (!isMember && tok.text === 'Math' && next?.text === '.') add('math', 'Math.' + (t[i + 2]?.text ?? ''), tok.line);
+      const callNext = next?.text === '(';
+      const dotNext = next?.text === '.' || next?.text === '?.';
+      const member = t[i + 2]?.text ?? '';
+      if (!isMember && (CONSTRUCTORS.has(tok.text) || SLOPPY.has(tok.text)) && callNext) add('call', tok.text + '(', tok.line);
+      // parseFloat / parseInt are refused wherever the name appears, but `Number.parseFloat` is reported once, as numparse
+      if (PARSERS.has(tok.text) && !(dotBefore && t[i - 2]?.text === 'Number')) add(!isMember && callNext ? 'call' : 'global', !isMember && callNext ? tok.text + '(' : tok.text, tok.line);
+      if (!isMember && SLOPPY.has(tok.text) && !callNext) add('global', tok.text, tok.line);
+      if (!isMember && (tok.text === 'Number' || tok.text === 'String' || tok.text === 'JSON') && !(tok.text !== 'JSON' && callNext)) {
+        const allowed = GLOBAL_MEMBERS[tok.text];
+        if (!dotNext) add('global', tok.text, tok.line);
+        else if (tok.text === 'Number' && /^parse/.test(member)) add('numparse', 'Number.' + member, tok.line);
+        else if (!(allowed?.has(member) ?? false)) add('global', `${tok.text}.${member}`, tok.line);
+      }
+      if (!isMember && tok.text === 'JSON' && callNext) add('global', 'JSON', tok.line);
+      if (!isMember && tok.text === 'BigInt' && !callNext) add('global', 'BigInt', tok.line);
+      if (!isMember && tok.text === 'Math') add('math', dotNext ? 'Math.' + member : 'Math', tok.line);
       if (dotBefore && INTL_MEMBERS.has(tok.text)) add('intlcall', '.' + tok.text + (next?.text === '(' ? argsAfter(i + 1) : ''), tok.line);
       // the five names are RESERVED in src/: as a whole identifier anywhere else (a destructuring pattern, an object key or
       // shorthand, a local, a parameter, a type member) they would let a bound method escape the `.format(` rule
@@ -669,6 +710,52 @@ describe('the source contains no float-based formatting or arithmetic on values,
     expect(kinds('// format() here\n/* const { format } = nf */ const s = "use format() here"; const t = `a format b`;')).toEqual([]);
     // string concatenation stays documented as not flagged
     expect(kinds('const a = nf[\'for\' + \'mat\'](v);')).toEqual([]);
+  });
+  it('the allow-list of globals: every patch a maintainer might write to coerce through a float is a finding, whatever its spelling (control)', () => {
+    // the reviewer's three first (a deny-list of spellings let `.map(Number)` through), then the other spellings
+    const patches = [
+      'Number.parseFloat(s)', 'Number.parseInt(s, 10)', 'xs.map(Number)', 'const n = Number; n(s)', 'Array.from(xs, Number)', 'new Number(s)',
+      '(Number)(s)', 'globalThis.Number(s)', "Number['parseFloat'](s)", 'const { parseFloat: pf } = Number', 'globalThis.parseFloat(s)',
+      'JSON.parse(s)', 'Number.isFinite(Number(s))', 'Math.round(x)', 'Math.trunc(x)', 'x.toFixed(2)', 'BigInt(s)', 'String(x)', 'isNaN(s)',
+      'Number?.parseFloat(s)', 'Number.EPSILON', 'Number.MAX_SAFE_INTEGER', 'const o = { Number: 1 }', 'xs.map(parseFloat)', 'xs.map(String)',
+      'xs.filter(isNaN)', 'xs.filter(isFinite)', 'const f = parseInt', 'x.parseFloat(s)', 'window.parseInt(s)', 'window.Number.parseFloat(s)',
+      'const m = Math', "Math['round'](x)", 'globalThis.Math.max(x, 1)', 'xs.map(BigInt)', 'const B = BigInt', 'String.raw`a`', 'String.fromCodePoint(1)',
+      'JSON', 'JSON.parse', 'const j = JSON', 'globalThis.isNaN(s)', 'x.map(JSON.parse)', 'type T = { parseFloat: string }',
+    ];
+    for (const code of patches) expect(scan(`const q = () => { ${code}; };`), code).not.toEqual([]);
+  });
+  it('the allow-list of globals: the members src/ uses are not findings, only as Name.member (control)', () => {
+    const used = [
+      'Number.isInteger(x)', 'Number.isSafeInteger(x)', 'Number.isNaN(x)', 'xs.every(Number.isInteger)', 'globalThis.Number.isSafeInteger(x)',
+      'String.fromCharCode(d.charCodeAt(0) + 1)', 'JSON.stringify(style)', 'globalThis.JSON.stringify(o)',
+      'Number.isSafeInteger(x) ? `${x}` : null',
+    ];
+    for (const code of used) expect(kinds(`const q = ${code};`), code).toEqual([]);
+    // the same names as a bare value, a call or another member are findings again
+    expect(kinds('const a = Number.isInteger;')).toEqual([]);
+    expect(kinds('const a = Number;')).toEqual(['global:Number']);
+    expect(kinds('const a = String;')).toEqual(['global:String']);
+    expect(kinds('const a = JSON;')).toEqual(['global:JSON']);
+    expect(kinds('const a = JSON.parse(s);')).toEqual(['global:JSON.parse']);
+    expect(kinds('const a = Number.isFinite(x);')).toEqual(['global:Number.isFinite']);
+    expect(kinds('const a = BigInt(s);')).toEqual(['call:BigInt(']);
+    expect(kinds('xs.map(Number)')).toEqual(['global:Number']);
+    expect(kinds('const { parseFloat: pf } = Number;')).toEqual(['global:parseFloat', 'global:Number']);
+    expect(kinds('const a = Math;')).toEqual(['math:Math']);
+    expect(kinds('const a = Math.max(1, 2);')).toEqual(['math:Math.max']);
+    // the data the README states: the members of the allow-list, nothing more
+    expect(Object.fromEntries(Object.entries(GLOBAL_MEMBERS).map(([k, v]) => [k, [...v].sort()]))).toEqual({
+      Number: ['isInteger', 'isNaN', 'isSafeInteger'], String: ['fromCharCode'], JSON: ['stringify'],
+    });
+  });
+  it('a property merely NAMED like a global is not the global, except parseFloat / parseInt; a comment or a string naming one is neither (control)', () => {
+    expect(kinds('const q = x.Number; const r = x.Number(1); const s = o.String(1); const t = o.JSON; const u = o.BigInt(1);')).toEqual([]);
+    expect(kinds('const q = o.isNaN(1); const r = o.isFinite(1);')).toEqual([]);
+    // src has no reason to spell these two names, so the rule does not try to tell a property from the global
+    expect(kinds('const q = x.parseFloat; const r = x.parseInt(1);')).toEqual(['global:parseFloat', 'global:parseInt']);
+    // a key named like a global is the global's name used as a value position: refused
+    expect(kinds('const o = { Number: 1 };')).toEqual(['global:Number']);
+    expect(kinds('// Number(x), parseFloat(y), JSON.parse(z)\n/* xs.map(Number) */\nconst a = "Number(x) parseInt JSON.parse"; const b = `BigInt(${1})`;')).toEqual([]);
   });
   it('the scanner is not fooled: comments, strings, regex literals, a marker and a leading `*` hide nothing and fake nothing (control)', () => {
     expect(kinds('// x.toFixed(2)\n/* Number(x) */\n/*\n * Number(x)\n */')).toEqual([]);

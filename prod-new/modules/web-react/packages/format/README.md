@@ -97,7 +97,16 @@ value lies outside what it reads; `test/` is not scanned and cannot be imported 
 and `test`, and keys ALLOW entries on the path relative to `src/`. It lexes each file (comments, strings, template code
 and regex literals handled by state, no per-line escape
 marker). It flags: `.toFixed` / `.toPrecision` / `.toExponential` / `.toLocaleString` / `.toString` / `.valueOf`;
-`parseFloat(` / `parseInt(` / `Number(` / `String(` / `isFinite(` / `isNaN(`; `Math.*`; unary `+` and non-literal unary
+the globals by an ALLOW-LIST, not a list of spellings (a deny-list let `Number.parseFloat(x)`,
+`Number.parseInt(x, 10)` and `xs.map(Number)` through): of `Number`, `String` and `JSON` exactly these members are allowed,
+only as `Name.member` and never as a bare value, a `new`, a callback, an alias or a key: `Number.isInteger`,
+`Number.isSafeInteger`, `Number.isNaN`, `String.fromCharCode`, `JSON.stringify` (the members `src/` uses). Every other use of
+`Number`, `String`, `BigInt`, `JSON` or `Math` is a finding in every position (`Number(`, `new Number(`, `.map(Number)`,
+`const n = Number`, `(Number)(s)`, `Number['parseFloat']`, `Number.isFinite`, `Number.EPSILON`, `JSON.parse`, `BigInt(`,
+`String(`, `Math.*` and a bare `Math`), `parseFloat` and `parseInt` are findings anywhere the name appears (bare, after a dot,
+as a key or a value), and `isFinite` / `isNaN` are findings as a call or a value unless reached as `Number.isNaN`. A property
+merely NAMED `Number`, `String` or `JSON` on another object (`x.Number`) is not the global; a comment or a string that
+contains `Number(x)` is not a finding. The few uses that remain are per-line ALLOW entries (below); unary `+` and non-literal unary
 `-`; `* / % **` (and compound forms; a generator's `function*` is not one); bitwise `~ ^ & << >> >>>` (and compound
 forms) and `|` next to a numeric literal; a binary `- 0`; float or 10-digit numeric literals; every `Intl` call,
 construction or alias; and every `.format(` / `.formatToParts(` / `.formatRange(` / `.formatRangeToParts(` /
@@ -112,7 +121,7 @@ entry pinning its file, the finding and the full source LINE of its site, so eac
 for another fails.
 
 What the guard does NOT flag, by design (it has no types): binary `+` / `-` in general, `++` / `--`, `|` between two
-non-literals (the type-union token), other computed or string-built member names (`Math['round']`, `x['valueOf']()`, `'for' + 'mat'`; a literal key that is
+non-literals (the type-union token), other computed or string-built member names (`x['valueOf']()`, `'for' + 'mat'`; a literal key that is
 exactly one of the five Intl names IS flagged), unicode-escaped identifiers, integer literals below ten digits, a statement that begins with a sign right after a block (`}` then `+x;`; after the head of an
 `if` / `while` / `for` / `with` it IS flagged), a
 type-position `Intl.X`. The backstop for FLOAT paths is behavioural: the 30-digit round-trip properties and the BigInt

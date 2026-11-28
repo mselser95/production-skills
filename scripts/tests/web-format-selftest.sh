@@ -263,6 +263,30 @@ export const leak = (nf: Intl.NumberFormat, v: string): Intl.NumberFormatPart[] 
       "export const PLACEHOLDER = '\u2014';" \
       "export const PLACEHOLDER = '\u2014';
 export const leak = (n: number): number => n | 0;"
+    # ---- the allow-list rule for the globals (a deny-list of spellings let the first three through in review of the sibling)
+    mutate "guard: Number.parseFloat added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): number => Number.parseFloat(s);"
+    mutate "guard: Number.parseInt added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): number => Number.parseInt(s, 10);"
+    mutate "guard: xs.map(Number) added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (xs: string[]): number[] => xs.map(Number);"
+    mutate "guard: JSON.parse added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): unknown => JSON.parse(s);"
+    mutate "guard: BigInt(s) added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): bigint => BigInt(s);"
+    mutate "guard: the allow-list replaced by the old deny-list (.map(Number) passes again)" test/guard.test.ts "test/guard.test.ts" "allow-list of globals" \
+      "if (!isMember && (tok.text === 'Number' || tok.text === 'String' || tok.text === 'JSON') && !(tok.text !== 'JSON' && callNext)) {" \
+      "if (!isMember && tok.text === 'Number' && dotNext && /^parse/.test(member)) {"
     mutate "an option is read twice" src/types.ts "test/options.test.ts" "reads every option once" \
       "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = v;" \
       "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = (options as Record<string, unknown>)[k];"
