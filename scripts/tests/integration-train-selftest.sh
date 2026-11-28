@@ -31,12 +31,19 @@ REAL_GIT=$(command -v git)
 export REAL_GIT
 # ---- the sections, and two lanes ---------------------------------------------
 # ONE list of the sections this file defines. `layout_problems` derives the same list from the file's own
-# `if sec X` / `if subsec X` lines and fails on any difference, so a typo here, or a new block nobody listed,
-# is caught (the `driver` section runs that check on this very file; a full run runs it before any job).
+# guards, which have ONE recognised form: a line that starts, at column 0, with `if sec X; then` or
+# `if subsec X; then` (X lower-case letters). Any other line that calls `sec`/`subsec` is a finding, unless it
+# carries the marker comment `# layout: not a guard` (the two definitions and the fixture loop); a marker on a
+# real guard is a finding too. So a block guarded in some other way cannot run under LANES=1 and be missed by
+# the two-lane driver. A typo here, or a new block nobody listed, is caught the same way (the `driver` section
+# runs that check on this very file; a full run runs it before any job).
 # The ITRAIN_* overrides exist for the `driver` section's stub layouts only.
 SUITE=$HERE/${0##*/}
 SELF=${ITRAIN_SELF:-$SUITE}
 ALL_SECTIONS=${ITRAIN_ALL:-"base h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch driver"}
+# the sections that get NO helper fixture (the fixture block below runs for every other section); each must be
+# in ALL_SECTIONS, which `layout_problems` checks, so a new section has the fixture unless it is listed here
+NOFIX=${ITRAIN_NOFIX-"base h oracle table driver"}
 UMBRELLA=${ITRAIN_UMBRELLA-newc} # selects newcr+newcf+newch together: never a job's own section
 # the jobs, in the order their outputs are printed: name:sections (each defined section in exactly ONE job)
 JOBS=${ITRAIN_JOBS:-"early:base,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newch:newch sweep:sweep"}
@@ -49,11 +56,28 @@ LANE_C=${ITRAIN_LANE_C-"sweep"}
 
 # every problem of the layout above, one line each; empty = consistent
 layout_problems() {
-    local derived hand want got j n
-    derived=$(awk '/^if /{for(i=1;i<NF;i++) if($i=="sec"||$i=="subsec"){v=$(i+1); sub(/[;)]*$/,"",v); print v}}' "$SELF" | sort -u)
+    local derived hand want got j n aw
+    # one pass over the file: D <name> = a recognised guard, U/M = a finding (unrecognised form / marker on a guard)
+    aw=$(awk -v mk='# layout: not a guard' '
+        function tok(s) { return match(s, /(^|[^A-Za-z0-9_$.\/-])(sec|subsec)([[:space:]]+[^[:space:]]|\(\))/) }
+        /^[[:space:]]*#/ { next }
+        { mark = index($0, mk) > 0
+          if (match($0, /^if (sec|subsec) [a-z]+; then/)) {
+              g = substr($0, 1, RLENGTH); rest = substr($0, RLENGTH + 1)
+              if (mark) print "M " NR ": " $0
+              else if (tok(rest)) print "U " NR ": " $0
+              else { split(g, a, " "); v = a[3]; sub(/;$/, "", v); print "D " v }
+              next }
+          if (tok($0) && !mark) print "U " NR ": " $0 }' "$SELF")
+    derived=$(printf '%s\n' "$aw" | sed -n 's/^D //p' | sort -u)
+    printf '%s\n' "$aw" | sed -n -e 's/^U \([0-9]*\): /section guard in an unrecognised form at line \1: /p' \
+        -e 's/^M \([0-9]*\): /layout marker on a real section guard at line \1: /p'
     hand=$(printf '%s\n' $ALL_SECTIONS | sort)
     for n in $(printf '%s\n' "$hand" | uniq -d); do echo "section '$n' is listed twice in ALL_SECTIONS"; done
     hand=$(printf '%s\n' "$hand" | sort -u)
+    for n in $NOFIX; do
+        case " $ALL_SECTIONS " in *" $n "*) ;; *) echo "section '$n' is in the no-fixture list but not in ALL_SECTIONS" ;; esac
+    done
     for n in $(comm -23 <(printf '%s\n' "$derived") <(printf '%s\n' "$hand")); do echo "section '$n' is defined in the file but missing from ALL_SECTIONS"; done
     for n in $(comm -13 <(printf '%s\n' "$derived") <(printf '%s\n' "$hand")); do echo "section '$n' is in ALL_SECTIONS but the file never defines it"; done
     want=$(printf '%s\n' "$derived" | grep -vx -- "${UMBRELLA:-}")
@@ -172,9 +196,9 @@ PASS=0
 FAIL=0
 SKIP=0
 T0=$SECONDS
-sec() { [ -z "${SECTIONS:-}" ] && return 0; case ",$SECTIONS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+sec() { [ -z "${SECTIONS:-}" ] && return 0; case ",$SECTIONS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; } # layout: not a guard
 # a sub-block of `newc`: selected by newc (all of it) or by its own name
-subsec() { sec newc || sec "$1"; }
+subsec() { sec newc || sec "$1"; } # layout: not a guard
 skip() { SKIP=$((SKIP + 1)); echo "skipped: $1"; }
 
 ok() { PASS=$((PASS + 1)); }
@@ -1339,7 +1363,9 @@ fi # table
 # file outside every repository; whatever the caller's config says, that log must stay empty.
 # ============================================================================================
 NEW=
-for sname in allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch; do sec "$sname" && NEW=1; done
+for sname in $ALL_SECTIONS; do
+    case " $NOFIX " in *" $sname "*) ;; *) sec "$sname" && NEW=1 ;; esac # layout: not a guard
+done
 if [ -n "$NEW" ]; then
 cat >"$S/helper.py" <<'PYEOF'
 import hashlib, json, os, random, signal, subprocess, sys, time
@@ -2034,7 +2060,12 @@ done <<<"$SWO"
 check "sweep: the planted-program log is EMPTY after $NSW random signals" plog_empty
 fi
 
-if sec newc || sec newcr || sec newcf || sec newch; then
+NCB=
+if sec newc; then NCB=1; fi
+if sec newcr; then NCB=1; fi
+if sec newcf; then NCB=1; fi
+if sec newch; then NCB=1; fi
+if [ -n "$NCB" ]; then
 # ---- the later tool changes: a private-repo snapshot per run, uncheckoutable content, flags,
 # escaping, signals around delivery, item 0 (scratch repository NC, nothing planted) ----------
 NC=$S/nc
@@ -2463,7 +2494,7 @@ def tool(extra_env, sig, delay, anchor=None):
     seen = out + err.decode("utf-8", "replace")
     return {"since": since, "errtxt": err.decode("utf-8", "replace"),
             "rc": "DEADLINE" if dead else p.returncode if not bad_stderr(err) else "STDERR%s" % bad_stderr(err),
-            "fast": int(elapsed < 8), "left": left, "unk": int("could NOT be determined" in seen),
+            "fast": int(elapsed < 8), "elapsed": elapsed, "left": left, "unk": int("could NOT be determined" in seen),
             "conf": int("could NOT be confirmed" in seen), "namedb": int("train-hangbr" in seen), "ref": len(rs), "line": len(lines), "lock": len(locks),
             "lockc": int(kept == "planted by another process\n"),
             "dyes": int("DOES exist" in js.get("delivery_error", "")),
@@ -2567,7 +2598,7 @@ elif mode == "budget":  # ONE shared deadline for everything done with the signa
     elif which == "prod":
         print(fmt(o, ["rc", "ref", "line", "json"]))
     elif which == "produr":
-        print("rc=%s ownbound=%d absent=%d fast=%d" % (o["rc"], int("git update-ref did not finish within 10s" in t), int(o["ref"] == 0), o["fast"]))
+        print("rc=%s ownbound=%d absent=%d quick=%d elapsed=%.1f" % (o["rc"], int("git update-ref did not finish within 10s" in t), int(o["ref"] == 0), int(o["elapsed"] < 20), o["elapsed"]))
     elif which == "msg_unknown":
         print("rc=%s lead=%d claim=%d" % (o["rc"], int("error: verified; delivery could NOT be confirmed: " in t),
                                           int("NOT delivered" in t)))
@@ -2766,7 +2797,8 @@ check "budget: read-back and exit look would both hang: the look is skipped (ONE
 check "budget: hooks set without TRAIN_SELFTEST are ignored (production mode keeps the real bounds): delivered, rc 0" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" prod)" "rc=0 ref=1 line=1 json=1"
 # derived: contract clause "update-ref has a hard timeout" (the tool's comment at the delivery block); the 10 s is the
 # tool's own UPDATE_REF_TIMEOUT: without that bound only this driver's 25 s watchdog ends the run (rc DEADLINE)
-check "delivery, production mode: a hung update-ref is ended by the tool's own bound (exit 2, the bound's own message, no ref), not by a watchdog" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" produr)" "rc=2 ownbound=1 absent=1 fast=0"
+PRODUR=$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" produr)
+check "delivery, production mode: a hung update-ref is ended by the tool's own bound (exit 2, the bound's own message, no ref) well inside the 25 s watchdog (measured ${PRODUR##*elapsed=} s, must be < 20)" eq "${PRODUR% elapsed=*}" "rc=2 ownbound=1 absent=1 quick=1"
 check "message: an unknown branch state claims nothing ('delivery could NOT be confirmed', never 'NOT delivered')" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_unknown)" "rc=2 lead=1 claim=0"
 check "message: update-ref failed but the ref exists: 'update-ref did not report success but the branch DOES exist'" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_exists)" "rc=2 lead=1 claim=0"
 check "message: a known absent branch keeps 'verified but NOT delivered'" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_absent)" "rc=2 lead=1 unk=0"
@@ -2850,9 +2882,11 @@ if sec driver; then
     # the stub's section definitions are what the driver derives the list from (printf: this file's own
     # derivation must not see them)
     printf '%s\n' '# stub suite' >"$DS/stub.sh"
-    printf 'if sec %s; then :; fi\n' alpha >>"$DS/stub.sh"
-    printf 'if subsec %s; then :; fi\n' beta >>"$DS/stub.sh"
-    printf 'if sec %s || sec %s; then :; fi\n' gamma gamma >>"$DS/stub.sh"
+    SC=sec
+    SSC=subsec
+    printf 'if %s %s; then :; fi\n' "$SC" alpha >>"$DS/stub.sh"
+    printf 'if %s %s; then :; fi\n' "$SSC" beta >>"$DS/stub.sh"
+    printf 'if %s %s; then :; fi\n' "$SC" gamma >>"$DS/stub.sh"
     cat >>"$DS/stub.sh" <<'STUBEOF'
 case "${STUB_MODE:-good}" in
     good) echo "integration-train selftest: 3 ok, 0 failed, 0 skipped, 0 s" ;;
@@ -2864,7 +2898,7 @@ esac
 STUBEOF
     drv() { # env assignments for the driver; sets DOUT (output) and DRC (exit status)
         DOUT=$(env -u SECTIONS -u FAILFAST -u LANES TMPDIR="$DS/tmp" ITRAIN_SELF="$DS/stub.sh" ITRAIN_UMBRELLA=none \
-            ITRAIN_ALL="alpha beta gamma" ITRAIN_JOBS="j1:alpha j2:beta,gamma" ITRAIN_LANE_A=j1 ITRAIN_LANE_B=j2 ITRAIN_LANE_C= \
+            ITRAIN_ALL="alpha beta gamma" ITRAIN_NOFIX= ITRAIN_JOBS="j1:alpha j2:beta,gamma" ITRAIN_LANE_A=j1 ITRAIN_LANE_B=j2 ITRAIN_LANE_C= \
             "$@" bash "$SUITE" 2>&1)
         DRC=$?
     }
@@ -2903,6 +2937,34 @@ STUBEOF
     check "driver: a job killed with -9 is RED" test "$DRC" -ne 0
     check "driver: ... and has no summary line" has "$DOUT" "produced no summary line"
     check "driver: no lane directory is left after the RED runs" nolanes
+    # the guard form: a variant stub is the good stub plus ONE extra line; the extra line must be named, no job runs
+    variant() { # $1 = the extra line (printf format), rest = its arguments; sets DOUT and DRC
+        local fmt=$1
+        shift
+        { cat "$DS/stub.sh"; printf "$fmt\n" "$@"; } >"$DS/stub2.sh"
+        drv ITRAIN_SELF="$DS/stub2.sh"
+    }
+    LN=$(($(wc -l <"$DS/stub.sh") + 1))
+    variant '  if %s foo; then :; fi' "$SC"
+    check "driver: an INDENTED section guard is RED (exit 2)" eq "$DRC" 2
+    check "driver: ... names the line" has "$DOUT" "section guard in an unrecognised form at line $LN:   if $SC foo; then :; fi"
+    check "driver: ... and no job ran" lacks "$DOUT" "ok, 0 failed"
+    variant '%s foo && :' "$SC"
+    check "driver: a guard joined with && (no if) is RED (exit 2)" eq "$DRC" 2
+    check "driver: ... names the line" has "$DOUT" "section guard in an unrecognised form at line $LN: $SC foo && :"
+    variant 'case x in x) if %s foo; then :; fi ;; esac' "$SC"
+    check "driver: a guard inside a case is RED (exit 2)" eq "$DRC" 2
+    check "driver: ... names the line" has "$DOUT" "section guard in an unrecognised form at line $LN: case x in x) if $SC foo"
+    variant 'if %s foo; then :; fi # layout: not a guard' "$SC"
+    check "driver: a marker comment on a real guard is RED (exit 2)" eq "$DRC" 2
+    check "driver: ... names the line" has "$DOUT" "layout marker on a real section guard at line $LN:"
+    variant '%s() { :; } # layout: not a guard' "$SC"
+    check "driver: a marked non-guard line is GREEN" eq "$DRC" 0
+    variant '%s() { :; }' "$SC"
+    check "driver: the same line without the marker is RED" eq "$DRC" 2
+    drv ITRAIN_NOFIX="alpha nosuch"
+    check "driver: a no-fixture name that is not a section is RED" test "$DRC" -ne 0
+    check "driver: ... and is named" has "$DOUT" "section 'nosuch' is in the no-fixture list but not in ALL_SECTIONS"
     OUT=$(env -u FAILFAST -u LANES SECTIONS=nosuchsection bash "$SUITE" 2>&1)
     RC=$?
     check "driver: an unknown name in SECTIONS exits non-zero (it would run nothing)" test "$RC" -ne 0
