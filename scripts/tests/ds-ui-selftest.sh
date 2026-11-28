@@ -1,0 +1,596 @@
+#!/usr/bin/env bash
+# ds-ui-selftest.sh -- the design-system `ui` package (prod-new/modules/design-system/packages/ui).
+# The default run is hermetic: static checks only, no network, no install, no node. It proves the manifest stays inside
+# the workspace rules (React is a peer, every version is `catalog:`), the tsconfig inherits the strict base and turns on only
+# the JSX and DOM settings, the sources hold no raw colour / length / duration, no server-component directive, no default
+# export, every component directory is complete, every test file has a provenance header, the README states what the
+# package can and cannot prove, and the catalog block in the README equals the catalog lines of the monorepo root's
+# pnpm-workspace.yaml.
+# DS_UI_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3 and the registry) adds the live
+# section: copy the package and its theme/tokens siblings plus the root's workspace file to a scratch workspace,
+# `pnpm install --ignore-scripts`, typecheck + vitest, the README walk-through (the six numbered steps of "Adding a
+# component" performed with the README's own Divider; the suite fails when the README's step list and the steps the walk
+# performs differ), then MUTATIONS of the package, each proven RED after its unmutated control ran GREEN the same way.
+# PKG_SRC=<dir> tests another copy of the package (mutation proofs of this script). Final line:
+# `<N> ok, <M> failed[, K skipped]`. Exit: 0 all ok - 1 a case failed - 2 cannot run.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root_mod="$here/prod-new/modules/monorepo-root"
+ds_pkgs="$here/prod-new/modules/design-system/packages"
+pkg="${PKG_SRC:-$ds_pkgs/ui}"
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
+[[ -f "$pkg/package.json" ]] || { echo "FAIL: no package at $pkg" >&2; exit 2; }
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-ui.XXXXXX")" || exit 2
+trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
+
+ok=0; bad=0; skipped=0
+pass() { ok=$((ok + 1)); echo "ok   $1"; }
+fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
+skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
+  local l
+  while IFS= read -r l; do
+    case "$l" in
+      "ok   "*) pass "${l#ok   }";;
+      "FAIL "*) fail "${l#FAIL }";;
+      "SKIP "*) l="${l#SKIP }"; skip "${l%% -- *}" "${l#* -- }";;
+    esac
+  done <<<"$1"
+}
+
+# ---- manifest: allow-list and catalog rules, read from the monorepo-root module's own definitions
+py_out="$(python3 -I -B - "$pkg/package.json" "$root_mod" <<'PY'
+import ast, json, re, sys
+pj, root = sys.argv[1:3]
+out = []
+def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
+d = json.load(open(pj))
+src = open(root + "/scripts/monorepo_check.py").read()
+vals = {}
+for node in ast.parse(src).body:
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        vals[node.targets[0].id] = node.value
+dep_fields = ast.literal_eval(vals["DEP_FIELDS"])
+ws = vals["WORKSPACE_PKG_KEYS"].args[0]
+allowed = set(ast.literal_eval(ws.left)) | set(dep_fields)
+extra = sorted(set(d) - allowed)
+say(not extra, "package.json keys are inside the workspace allow-list" + ("" if not extra else ": refused " + ",".join(extra)))
+say(d.get("name") == "@ds-scope/ui", "package name is @ds-scope/ui (the scope slot literal)")
+say(d.get("private") is True and d.get("type") == "module", "private, ESM")
+rootpkg = json.load(open(root + "/package.json"))
+say(d.get("engines") == {"node": rootpkg["engines"]["node"]}, "engines match the root's node range")
+life = {"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "preprepare", "postprepare"}
+say(not (set(d.get("scripts", {})) & life), "no lifecycle script")
+say(d.get("scripts") == {"test": "vitest run", "typecheck": "tsc -p tsconfig.json"}, "scripts equal the sibling packages' texts exactly (test: vitest run, typecheck: tsc -p tsconfig.json)")
+say(d.get("exports") == {".": "./src/index.ts"}, "exports is exactly the one entry ./src/index.ts")
+say(d.get("sideEffects") == ["**/*.css"], "sideEffects names the stylesheets only (**/*.css), so a bundler keeps the CSS imports and may drop the rest")
+say("dependencies" not in d and "optionalDependencies" not in d, "no runtime dependencies: only peers and dev dependencies")
+say(d.get("peerDependencies") == {"react": "catalog:", "react-dom": "catalog:"}, "react and react-dom are the peer dependencies, from the catalog (nothing else is a peer)")
+dev = d.get("devDependencies", {})
+say(len(dev) > 0 and all(v in ("catalog:", "workspace:*") for v in dev.values()), "every devDependency is `catalog:` or `workspace:*` (no exact or range version in the manifest)")
+say(dev.get("react") == "catalog:" and dev.get("react-dom") == "catalog:", "react and react-dom are also dev dependencies (the tests render them)")
+say(dev.get("@ds-scope/theme") == "workspace:*", "the theme contract is a workspace dev dependency")
+say(not any(k in dev for k in ("@vitejs/plugin-react", "happy-dom", "playwright", "@vitest/browser", "@vitest/browser-playwright", "react-aria", "react-aria-components", "styled-components", "@emotion/react", "tailwindcss")), "no browser binary tool, CSS-in-JS runtime, utility framework or second DOM environment is installed")
+cat = open(root + "/pnpm-workspace.yaml").read()
+m = re.search(r"^catalog:\n((?:  .*\n)+)", cat, re.M)
+names = {re.sub(r"[\"']", "", l.split(":")[0].strip()) for l in m.group(1).splitlines()} if m else set()
+needed = set(dev) | set(d.get("peerDependencies", {}))
+for n in sorted(needed):
+    if dev.get(n) == "workspace:*" or d.get("peerDependencies", {}).get(n) == "workspace:*": continue
+    say(n in names, ("catalog entry exists for " if n in names else "no catalog entry in monorepo-root's pnpm-workspace.yaml for ") + n)
+sys.stdout.write("\n".join(out) + "\n")
+PY
+)" || { fail "manifest checker did not run" "$py_out"; py_out=""; }
+report "$py_out"
+[[ -n "$py_out" ]] || fail "manifest checker produced no output"
+
+# ---- tsconfig: inherits the strict base; the package turns on JSX and the DOM lib and nothing else
+python3 -I -B - "$pkg/tsconfig.json" "$root_mod/tsconfig.base.json" <<'PY' && pass "tsconfig extends the base, sets only jsx=react-jsx and the DOM lib, and the base is strict (strict, noUncheckedIndexedAccess, exactOptionalPropertyTypes, verbatimModuleSyntax, ...)" || fail "tsconfig strictness"
+import json, sys
+t = json.load(open(sys.argv[1])); b = json.load(open(sys.argv[2]))["compilerOptions"]
+assert t.get("extends") == "../../tsconfig.base.json", t.get("extends")
+assert t.get("compilerOptions") == {"jsx": "react-jsx", "lib": ["es2023", "dom", "dom.iterable"]}, t.get("compilerOptions")
+assert set(t.get("include", [])) == {"src", "test", "vitest.config.ts"}, t.get("include")
+assert not b.get("allowJs") and not b.get("checkJs"), "the base must not build JavaScript sources"
+for k in ("strict", "noUncheckedIndexedAccess", "exactOptionalPropertyTypes", "noImplicitOverride", "noFallthroughCasesInSwitch", "verbatimModuleSyntax", "isolatedModules", "noImplicitReturns", "erasableSyntaxOnly", "noUncheckedSideEffectImports"):
+    assert b.get(k) is True, k
+PY
+extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
+[[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
+grep -q "environment: 'jsdom'" "$pkg/vitest.config.ts" && grep -q "setupFiles" "$pkg/vitest.config.ts" && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
+for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts; do
+  [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
+done
+
+# ---- nothing generated is shipped or tracked
+junk="$(find "$pkg" \( -name node_modules -o -name dist -o -name coverage -o -name 'pnpm-lock.yaml' -o -name 'package-lock.json' -o -name 'yarn.lock' -o -name '*.tsbuildinfo' \) -print 2>/dev/null | head -n 3)"
+[[ -z "$junk" ]] && pass "no node_modules / dist / coverage / lockfile / tsbuildinfo in the package" || fail "generated files in the package" "$junk"
+if git -C "$here" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  tracked="$(git -C "$here" ls-files -- "$pkg" 2>/dev/null | grep -E '(^|/)(node_modules|dist|coverage)/|pnpm-lock\.yaml|package-lock\.json|yarn\.lock' | head -n 3)"
+  [[ -z "$tracked" ]] && pass "git tracks no generated file or lockfile under the package" || fail "tracked generated files" "$tracked"
+else skip "git tracked-file check" "not a git work tree"; fi
+
+# ---- source text checks (a COARSE first line: the real guards are test/guard.test.ts and test/css-contract.test.ts,
+# which run in the live section and in `pnpm test`). One python process per directory, never one per line.
+cat > "$tmp/scan.py" <<'PY'
+import os, re, sys
+src = sys.argv[1]
+hits = []
+HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+FN = re.compile(r"\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color-mix)\(")
+LEN = re.compile(r"(?<![\w.#])(?<!\w-)(\d*\.?\d+)(px|rem|em|ex|ch|vh|vw|vmin|vmax|pt|pc|cm|mm|in)\b")
+DUR = re.compile(r"(?<![\w.#])(?<!\w-)(\d*\.?\d+)(ms|s)\b")
+for dp, _, files in os.walk(src):
+    for f in sorted(files):
+        p = os.path.join(dp, f)
+        text = open(p, encoding="utf-8").read()
+        if f.endswith(".css"):
+            body = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+            body = re.sub(r"--[\w-]+", "", body)
+            body = re.sub(r"\.[A-Za-z_-][\w-]*", "", body)
+            for rx, what in ((HEX, "colour"), (FN, "colour function")):
+                for m in rx.finditer(body): hits.append("%s: raw %s %s" % (f, what, m.group(0)))
+            for m in LEN.finditer(body):
+                if float(m.group(1)) != 0 and m.group(0) != "1px": hits.append("%s: raw length %s" % (f, m.group(0)))
+            for m in DUR.finditer(body):
+                if float(m.group(1)) != 0: hits.append("%s: raw duration %s" % (f, m.group(0)))
+        elif re.search(r"\.tsx?$", f):
+            for rx, what in ((r"dangerouslySetInnerHTML", "dangerouslySetInnerHTML"), (r"['\"]use (?:client|server)['\"]", "a server-component directive"), (r"export\s+default\b", "a default export"), (r"\bReact\.FC\b|\bFunctionComponent\b", "React.FC"), (r":\s*any\b|<any>|\bas\s+any\b", "any"), (r"react-server-dom", "react-server-dom"), (r"\bstyle=\{", "an inline style")):
+                if re.search(rx, text): hits.append("%s: %s" % (f, what))
+sys.stdout.write("\n".join(sorted(hits)) + ("\n" if hits else ""))
+PY
+scan() { python3 -I -B "$tmp/scan.py" "$1"; }
+hits="$(scan "$pkg/src")"
+[[ -z "$hits" ]] && pass "src/ holds no raw colour, length or duration, no server-component directive, default export, React.FC, any, inline style or dangerouslySetInnerHTML (text scan)" || fail "src/ text scan" "$(head -c 300 <<<"$hits")"
+n_src="$(find "$pkg/src" -type f | wc -l | tr -d ' ')"
+[[ "$n_src" -ge 6 ]] && pass "src/ has $n_src files (the scan reads something)" || fail "src/ has only $n_src files"
+# the scan bites: each copy with one forbidden line is caught, the clean copy is not
+scan_mutant() { # <name> <relative file> <line appended>
+  rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"; printf '%s\n' "$3" >> "$tmp/src-mut/$2"
+  if [[ -z "$(scan "$tmp/src-mut")" ]]; then fail "scan mutant: $1 went unnoticed"; else pass "scan mutant: $1 is caught"; fi
+}
+cp -R "$pkg/src" "$tmp/src-ctl"
+[[ -z "$(scan "$tmp/src-ctl")" ]] && pass "scan control: the unmutated copy is clean" || fail "scan control: the unmutated copy was flagged"
+scan_mutant "a hex colour in the stylesheet" components/Button/Button.css '.x { color: #ffffff; }'
+scan_mutant "a 12px length in the stylesheet" components/Button/Button.css '.x { padding: 12px; }'
+scan_mutant "a 200ms duration in the stylesheet" components/Button/Button.css '.x { transition: opacity 200ms; }'
+scan_mutant "an rgb() colour in the stylesheet" components/Button/Button.css '.x { color: rgb(0 0 0); }'
+scan_mutant "a default export" components/Button/Button.tsx 'export default Button;'
+scan_mutant "dangerouslySetInnerHTML" components/Button/Button.tsx 'export const x = { dangerouslySetInnerHTML: 1 };'
+scan_mutant "a use client directive" components/Button/Button.tsx "'use client';"
+scan_mutant "an any annotation" components/Button/Button.tsx 'export const y = (z: any) => z;'
+printf '.x { border: 1px solid transparent; margin: 0px; width: 50%%; flex: 1; transform: rotate(360deg); animation-delay: 0s; }\n' >> "$tmp/src-ctl/components/Button/Button.css"
+[[ -z "$(scan "$tmp/src-ctl")" ]] && pass "scan exemptions: 0, 0px, 1px, a percentage, a unitless number, an angle and 0s are not findings" || fail "scan exemptions: an exempt value was flagged"
+
+# ---- every test file has a provenance header on line 1
+while IFS= read -r t; do
+  first="$(head -n 1 "$t")"
+  grep -qE '^// provenance: (candidate; ttl: [0-9]{4}-[0-9]{2}-[0-9]{2}|derived; clause: .+); subject: ' <<<"$first" && pass "${t#"$pkg"/} has a provenance header" || fail "${t#"$pkg"/} lacks a provenance header on line 1"
+done < <(find "$pkg/src" "$pkg/test" -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) | sort)
+
+# ---- component directories: three files each, an export each, an accessible-name call in every test of an interactive one
+cat > "$tmp/struct.py" <<'PY'
+import os, re, sys
+src = sys.argv[1]
+root = os.path.join(src, "components")
+index = open(os.path.join(src, "index.ts"), encoding="utf-8").read()
+out = []
+dirs = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
+if not dirs: out.append("no component directory")
+for n in dirs:
+    d = os.path.join(root, n)
+    for f in (n + ".tsx", n + ".test.tsx"):
+        if not os.path.isfile(os.path.join(d, f)): out.append("%s/%s is missing" % (n, f))
+    if not (os.path.isfile(os.path.join(d, n + ".css")) or os.path.isfile(os.path.join(d, n + ".module.css"))): out.append("%s has no stylesheet" % n)
+    if not re.search(r"export\s*\{[^}]*\b%s\b[^}]*\}\s*from\s*'\./components/%s/%s\.tsx'" % (n, n, n), index): out.append("%s is not exported from src/index.ts" % n)
+    tsx = os.path.join(d, n + ".tsx")
+    if os.path.isfile(tsx) and os.path.isfile(os.path.join(d, n + ".test.tsx")):
+        s = open(tsx, encoding="utf-8").read()
+        if re.search(r"<(button|a|input|select|textarea|summary|details|dialog)\b|\bon(Click|Change|Input|KeyDown)\b|\brole=", s):
+            if "expectAccessibleName(" not in open(os.path.join(d, n + ".test.tsx"), encoding="utf-8").read(): out.append("%s is interactive and its test never calls expectAccessibleName(" % n)
+for m in re.finditer(r"from\s*'\./components/(\w+)/\1\.tsx'", index):
+    if not os.path.isfile(os.path.join(root, m.group(1), m.group(1) + ".test.tsx")): out.append("%s is exported without a test file" % m.group(1))
+sys.stdout.write("\n".join(sorted(set(out))) + ("\n" if out else ""))
+PY
+struct() { python3 -I -B "$tmp/struct.py" "$1"; }
+hits="$(struct "$pkg/src")"
+[[ -z "$hits" ]] && pass "every component directory has Component.tsx, a stylesheet and Component.test.tsx, an export, and an expectAccessibleName( call when interactive (text scan)" || fail "component directories" "$(head -c 300 <<<"$hits")"
+rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"
+mkdir -p "$tmp/src-mut/components/Ghost"; printf "import './Ghost.css';\nexport function Ghost() { return null; }\n" > "$tmp/src-mut/components/Ghost/Ghost.tsx"; : > "$tmp/src-mut/components/Ghost/Ghost.css"
+printf "export { Ghost } from './components/Ghost/Ghost.tsx';\n" >> "$tmp/src-mut/index.ts"
+[[ -n "$(struct "$tmp/src-mut")" ]] && pass "structure mutant: a component exported without a test file is caught (text scan)" || fail "structure mutant: a component without a test went unnoticed"
+rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"
+python3 -I -B -c 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("expectAccessibleName(","expectAccessibleNom("))' "$tmp/src-mut/components/Button/Button.test.tsx"
+[[ -n "$(struct "$tmp/src-mut")" ]] && pass "structure mutant: an interactive component whose test never calls expectAccessibleName( is caught (text scan)" || fail "structure mutant: a missing accessible-name call went unnoticed"
+
+# ---- README claims that can be checked by text; the README's catalog block is the list this suite injects
+py_out="$(python3 -I -B - "$pkg/README.md" "$root_mod/pnpm-workspace.yaml" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+cat = open(sys.argv[2], encoding="utf-8").read()
+cm = re.search(r"^catalog:\n((?:  .*\n)+)", cat, re.M)
+root_cat = {}
+for l in (cm.group(1).splitlines() if cm else []):
+    mm = re.fullmatch(r'  "?([^":]+)"?: (\d+\.\d+\.\d+)', l)
+    if mm: root_cat[mm.group(1)] = mm.group(2)
+out = []
+def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
+m = re.search(r"<!-- catalog-block -->\n```\n([^`]*)```", text)
+block = []
+for l in (m.group(1).splitlines() if m else []):
+    mm = re.fullmatch(r'  "?([^":]+)"?: (\d+\.\d+\.\d+)', l)
+    if mm: block.append((mm.group(1), mm.group(2)))
+say(len(block) >= 8 and all(root_cat.get(n) == v for n, v in block), "README's catalog block (%d lines) equals the lines of monorepo-root's pnpm-workspace.yaml for the same names" % len(block))
+for name, ver in block:
+    say(ver in text and name.split("/")[-1] in text, "README states %s %s" % (name, ver))
+for phrase in ("layout and overflow", "real focus ring", "`:focus-visible` heuristics", "pointer versus keyboard modality", "no React Server Components", "PEER dependencies", "`0` with any unit", "visually-hidden idiom", "Adding a component", "What is tested here, and what is not", "aria-busy", "aria-disabled", "When the contract has no token for what you need", "A structural keyword the table lacks", "A breakpoint: component CSS has none", "There is NO exception", "SVG_GEOMETRY_PROPS", "COLOUR_PROPS", "declareCallbacks", "Owned attributes are found, not declared", "A private variable is not a hiding place", "import { userEvent } from '@testing-library/user-event';"):
+    say(phrase in text, "README says: " + phrase)
+labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
+say(len(labels) == 5, "README labels 5 blocks for the walk-through (4 files and the index line), each with its step")
+sec = re.search(r"## Adding a component\n(.*?)\n## ", text, re.S)
+steps = [int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)] if sec else []
+say(steps == [1, 2, 3, 4, 5, 6], "README has the numbered steps 1 to 6 in Adding a component")
+say(len(re.findall(r"\*Checked by:\s[^*]+\*", sec.group(1) if sec else "")) == 6, "every numbered step ends in how it is checked")
+say(sorted(int(l[2]) for l in labels) == [1, 2, 3, 4, 5], "the labelled blocks perform steps 1 to 5 (step 6 is the typecheck and test run)")
+sys.stdout.write("\n".join(out) + "\n")
+PY
+)" || { fail "README checker did not run"; py_out=""; }
+report "$py_out"
+
+# ---- the repo's own brand gate, with the neutral example list (the user's real list is not in this repo): it must run and find nothing
+if [[ -x "$here/_shared/probes/brand-strings.sh" || -f "$here/_shared/probes/brand-strings.sh" ]] && [[ -f "$here/_shared/brand-denylist.example.txt" ]]; then
+  bs="$(bash "$here/_shared/probes/brand-strings.sh" "$pkg" --denylist "$here/_shared/brand-denylist.example.txt" 2>&1)" && pass "brand-strings.sh finds nothing in the package (example denylist; the real list is the user's)" || fail "brand-strings.sh" "$(tail -n 2 <<<"$bs" | head -c 200)"
+else skip "brand-strings.sh run" "probe or example denylist not found"; fi
+
+# ---- live: scratch workspace, install, typecheck, vitest, README walk-through, mutations
+if [[ -z "${DS_UI_LIVE:-}" ]]; then
+  skip "live section (install, typecheck, vitest, README walk-through, mutations)" "DS_UI_LIVE is not set; the default run is hermetic"
+elif ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
+  skip "live section" "node or pnpm not found"
+else
+  ws="$tmp/ws"; mkdir -p "$ws/packages" "$tmp/pnpmhome"
+  export PNPM_HOME="$tmp/pnpmhome" npm_config_cache="$tmp/cache" npm_config_store_dir="$tmp/store" CI=true
+  cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$root_mod/pnpm-workspace.yaml" "$ws/"
+  cp -R "$ds_pkgs/tokens" "$ws/packages/tokens"; cp -R "$ds_pkgs/theme" "$ws/packages/theme"; cp -R "$pkg" "$ws/packages/ui"; pk="$ws/packages/ui"
+  ins="$(cd "$ws" && NODE_OPTIONS="--dns-result-order=ipv4first --no-network-family-autoselection" timeout 200 pnpm install --ignore-scripts 2>&1 | tail -n 3)"
+  if [[ ! -d "$pk/node_modules" ]]; then fail "live: pnpm install" "$(tr '\n' ' ' <<<"$ins" | head -c 240)"
+  else
+    pass "live: pnpm install --ignore-scripts into a scratch workspace (strict catalog, minimumReleaseAge, strict peers)"
+    pm() { (cd "$pk" && timeout 90 pnpm exec "$@" 2>&1); }
+    out="$(pm tsc -p tsconfig.json)" && pass "live: typecheck (tsc -p tsconfig.json) is clean" || fail "live: typecheck" "$(head -c 300 <<<"$out")"
+    out="$(pm vitest run)"; rc=$?
+    summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
+    [[ $rc -eq 0 ]] && pass "live: vitest run is green ($summary_line)" || fail "live: vitest run" "$(grep -E 'FAIL|Error' <<<"$out" | head -n 3 | head -c 300)"
+
+    # the README walk-through: write the labelled blocks of a README into the package, then typecheck + the whole vitest run
+    # (which runs the guards and the rendered checks over the new component). The steps the README numbers and the steps the
+    # walk performs (the blocks' `step:` labels, plus 6 for the typecheck and test run) must be the same set. Restores the package.
+    walk() { # <readme> -> 0 when green
+      local readme="$1" w rc2
+      cp "$pk/src/index.ts" "$tmp/index.bak"
+      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 5"; return 3; }
+import os, re, sys
+text = open(sys.argv[1], encoding="utf-8").read(); root = sys.argv[2]
+blocks = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n(.*?)```", text, re.S)
+assert len(blocks) == 5, len(blocks)
+sec = re.search(r"## Adding a component\n(.*?)\n## ", text, re.S)
+readme_steps = {int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)} if sec else set()
+performed = {int(step) for _, _, step, _ in blocks} | {6}
+assert readme_steps == performed, (sorted(readme_steps), sorted(performed))
+for kind, path, _, body in blocks:
+    target = os.path.join(root, path)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "a" if kind == "append" else "w", encoding="utf-8") as fh: fh.write(body)
+PY
+      w="$(pm tsc -p tsconfig.json)"; rc2=$?
+      if [[ $rc2 -eq 0 ]]; then w="$(pm vitest run)"; rc2=$?; fi
+      rm -rf "$pk/src/components/Divider"; cp "$tmp/index.bak" "$pk/src/index.ts"
+      [[ -e "$pk/test/rows/Divider.rows.tsx" ]] && mv -f "$pk/test/rows/Divider.rows.tsx" "$tmp/gone.Divider.rows.tsx"
+      walk_out="$w"
+      return $rc2
+    }
+    if walk "$pk/README.md"; then
+      pass "live: README walk-through (the six numbered steps of Adding a component, with Divider, including its user-event import and its render rows) is green: typecheck, vitest, the guards and the rendered checks"; walk_ok=1
+    else walk_ok=0; fail "live: README walk-through" "$(grep -E 'FAIL|error|differ' <<<"${walk_out:-}" | head -n 3 | head -c 300)"; fi
+    [[ ! -e "$pk/src/components/Divider" && ! -e "$pk/test/rows/Divider.rows.tsx" ]] && cmp -s "$tmp/index.bak" "$pk/src/index.ts" && pass "live: the walk-through left the package as it was" || fail "live: the walk-through left files behind"
+    readme_mutant() { # <name> <sed script> : the README with one edit must make the walk RED (control above was GREEN)
+      local name="$1"
+      sed "$2" "$pk/README.md" > "$tmp/README.mut"
+      if cmp -s "$pk/README.md" "$tmp/README.mut"; then fail "README mutant $name: the patch did not change the README"
+      elif [[ $walk_ok -ne 1 ]]; then fail "README mutant $name: the control walk-through was not green"
+      elif walk "$tmp/README.mut" >/dev/null 2>&1; then fail "README mutant $name: still GREEN (the walk-through does not bite)"
+      else pass "README mutant $name: control walk-through GREEN, the mutated README is RED"; nred=$((nred + 1)); fi
+    }
+    nred=0
+    readme_mutant "a wrong index line" 's#from '"'"'./components/Divider/Divider.tsx'"'"';#from '"'"'./components/Divider/Divid.tsx'"'"';#'
+    readme_mutant "the test file block is no longer a block" 's#^<!-- file: src/components/Divider/Divider.test.tsx step: 3 -->#<!-- note: src/components/Divider/Divider.test.tsx -->#'
+    readme_mutant "the render-rows block is no longer a block" 's#^<!-- file: test/rows/Divider.rows.tsx step: 4 -->#<!-- note: test/rows/Divider.rows.tsx -->#'
+    readme_mutant "prose step 5 is no longer a numbered step" 's#^5\. Add the export#- Add the export#'
+    readme_mutant "prose step 6 is no longer a numbered step" 's#^6\. Run #- Run #'
+    readme_mutant "the worked test imports user-event by default (tsc TS2339)" "s#^import { userEvent } from '@testing-library/user-event';#import userEvent from '@testing-library/user-event';#"
+
+    # patch <file> <old> <new> [<old> <new> ...]: every old must occur exactly once (or `@all:` for every occurrence)
+    patch() {
+      python3 -I -B - "$@" <<'PY'
+import sys
+p = sys.argv[1]; rest = sys.argv[2:]
+s = open(p, encoding="utf-8").read()
+for old, new in zip(rest[0::2], rest[1::2]):
+    if old.startswith("@all:"):
+        old = old[5:]
+        if s.count(old) < 1: sys.exit(3)
+    elif s.count(old) != 1: sys.exit(3)
+    s = s.replace(old, new)
+open(p, "w", encoding="utf-8").write(s)
+PY
+    }
+    control_ok() { # <test files>: the unmutated tree is GREEN for them (memoised per test set)
+      local key c
+      key="$tmp/ctl.$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+      [[ -f "$key" ]] && return 0
+      # shellcheck disable=SC2086
+      c="$(pm vitest run $1)" || { ctl_out="$c"; return 1; }
+      : > "$key"
+    }
+    verdict() { # <name> <mrc> <output> <regex> <control-tests>
+      local name="$1" mrc="$2" m="$3" must="$4"
+      if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
+      elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
+      else pass "mutant $name: control GREEN, mutant RED in /$must/"; nred=$((nred + 1)); fi
+    }
+    # mutate <name> <file under the package> <test files> <failing-test regex> <old> <new> [<old> <new> ...]
+    mutate() {
+      local name="$1" file="$pk/$2" tests="$3" must="$4" m mrc; shift 4
+      cp "$file" "$tmp/orig.bak"
+      control_ok "$tests" || { fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"${ctl_out:-}" | head -n 2 | head -c 200)"; return; }
+      if ! patch "$file" "$@"; then fail "mutant $name: the patch did not apply exactly as written"; cp "$tmp/orig.bak" "$file"; return; fi
+      if cmp -s "$file" "$tmp/orig.bak"; then fail "mutant $name: the patch did not change the file"; return; fi
+      # shellcheck disable=SC2086
+      m="$(pm vitest run $tests)"; mrc=$?
+      cp "$tmp/orig.bak" "$file"
+      verdict "$name" "$mrc" "$m" "$must"
+    }
+    B=src/components/Button/Button.tsx; BC=src/components/Button/Button.css; BT=src/components/Button/Button.test.tsx
+    G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx
+    # ---- behaviour of Button
+    mutate "<button> replaced by <div role=button>" $B "$BT" "renders a real" "    <button
+      {...rest}" "    <div
+      role=\"button\"
+      {...rest}" "    </button>" "    </div>"
+    mutate "default type removed" $B "$BT" "renders a real" "  type = 'button'," "  type,"
+    mutate "type hard-coded to button (submit does not pass through)" $B "$BT" "passes type" "      type={type}" "      type=\"button\""
+    mutate "onClick called twice per activation" $B "$BT" "fire onClick exactly once" "    onClick?.(event);" "    onClick?.(event);
+    onClick?.(event);"
+    mutate "disabled forced off" $B "$BT" "disabled button fires nothing" "      ref={ref}
+      type={type}" "      ref={ref}
+      disabled={false}
+      type={type}"
+    mutate "loading no longer blocks onClick" $B "$BT" "stays focusable|does not submit" "    if (loading) {" "    if (loading && false) {"
+    mutate "loading no longer prevents the form submit" $B "$BT" "does not submit its form" "      event.preventDefault();
+" ""
+    mutate "aria-busy removed" $B "$BT" "announces aria-busy" "      aria-busy={loading ? true : rest['aria-busy']}
+" ""
+    mutate "loading uses native disabled instead of aria-disabled" $B "$BT" "announces aria-busy|stays focusable" "      aria-disabled={loading ? true : rest['aria-disabled']}" "      disabled={loading}"
+    mutate "label hidden from assistive technology (no accessible name)" $B "$BT" "renders a real|takes the name" "<span className=\"ds-button__label\">" "<span className=\"ds-button__label\" aria-hidden=\"true\">"
+    mutate "unknown props no longer reach the element" $B "$BT" "unknown and native|icon-only" "    <button
+      {...rest}
+" "    <button
+"
+    mutate "ref not forwarded" $B "$BT" "forwards ref" "      ref={ref}
+" ""
+    mutate "inline style written (test and guard)" $B "$BT $G" "writes no inline style|every finding in src" "      ref={ref}
+" "      ref={ref}
+      style={{ padding: '12px' }}
+"
+    mutate "class names renamed (class contract)" $B "$BT" "class contract" "\`ds-button--\${variant}\`" "\`ds-btn--\${variant}\`"
+    mutate "a variant the tokens cannot express (ghost)" $B "$BT" "one variant per color.action" "['primary', 'secondary', 'destructive']" "['primary', 'secondary', 'destructive', 'ghost']"
+    mutate "icons exposed to assistive technology" $B "$BT" "icons are decorative" "<span className=\"ds-button__icon\" aria-hidden=\"true\">
+          {leadingIcon}" "<span className=\"ds-button__icon\">
+          {leadingIcon}"
+    # ---- the shared test helper bites
+    mutate "expectAccessibleName no longer checks anything" test/support/a11y.ts "test/support/a11y.test.tsx" "fails an icon-only|fails an empty" ".toContain(element)" ".toBeDefined()"
+    # ---- guards: values and constructs
+    mutate "guard: a raw hex colour in the stylesheet" $BC "$G" "no stylesheet has a finding" "  background-color: var(--ds-color-action-primary-default);
+  color: var(--ds-color-text-on-action);" "  background-color: var(--ds-color-action-primary-default);
+  color: #ffffff;"
+    mutate "guard: a raw 12px in the stylesheet" $BC "$G" "no stylesheet has a finding" "  padding-block: var(--ds-space-inset-xs);" "  padding-block: 12px;"
+    mutate "guard: a raw 200ms in the stylesheet" $BC "$G" "no stylesheet has a finding" "transition: background-color var(--ds-motion-duration-fast)" "transition: background-color 200ms"
+    mutate "guard: a variable the contract does not offer" $BC "$G" "no stylesheet has a finding" "solid var(--ds-color-border-focus);" "solid var(--ds-color-border-focuss);"
+    mutate "guard: a default export" $B "$G" "no TypeScript source has a finding" "export type ButtonSize = (typeof BUTTON_SIZES)[number];" "export type ButtonSize = (typeof BUTTON_SIZES)[number];
+export default BUTTON_SIZES;"
+    mutate "guard: dangerouslySetInnerHTML" $B "$G" "no TypeScript source has a finding" "      onClick={handleClick}
+" "      onClick={handleClick}
+      dangerouslySetInnerHTML={{ __html: '' }}
+"
+    mutate "guard: window read at module scope" $B "$G" "no TypeScript source has a finding" "export type ButtonSize = (typeof BUTTON_SIZES)[number];" "export type ButtonSize = (typeof BUTTON_SIZES)[number];
+export const viewport = window.innerWidth;"
+    mutate "guard: a type assertion" $B "$G" "no TypeScript source has a finding" "export type ButtonSize = (typeof BUTTON_SIZES)[number];" "export type ButtonSize = (typeof BUTTON_SIZES)[number];
+export const total = BUTTON_SIZES.length as number;"
+    mutate "guard: React.FC" $B "$G" "no TypeScript source has a finding" "import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';" "import type { ComponentPropsWithRef, FC, MouseEvent, ReactNode } from 'react';"
+    mutate "guard: a use client directive" $B "$G" "no TypeScript source has a finding" "import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';" "'use client';
+import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
+    mutate "guard: the stylesheet loses its focus ring" $BC "$CC" "draws its focus ring" "  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);" "  outline: none;"
+    mutate "guard: the spinner is no longer switched off under reduced motion" $BC "$CC" "switched off under prefers-reduced-motion" "@media (prefers-reduced-motion: reduce)" "@media (prefers-contrast: more)"
+    mutate "guard: a test that does not call expectAccessibleName" $BT "$G" "every component directory" "@all:expectAccessibleName(" "expectAccessibleNom("
+    # ---- the allow-list value grammar: each of the reviewer's silent cases, one mutant of the SHIPPED sheet or source
+    mutate "guard: a named colour outside any short list (lightgray)" $BC "$G" "no stylesheet has a finding" "  cursor: not-allowed;" "  cursor: not-allowed;
+  outline-color: lightgray;"
+    mutate "guard: a var() fallback with a raw length" $BC "$G" "no stylesheet has a finding" "  padding-block: var(--ds-space-inset-xs);" "  padding-block: var(--ds-space-inset-xs, 1px);"
+    mutate "guard: !important" $BC "$G" "no stylesheet has a finding" "  cursor: progress;" "  cursor: progress !important;"
+    mutate "guard: a 1px border where the contract has border-width-thin" $BC "$G" "no stylesheet has a finding" "  border: var(--ds-border-width-thin) solid transparent;" "  border: 1px solid transparent;"
+    mutate "guard: a bare z-index number" $BC "$G" "no stylesheet has a finding" "  cursor: pointer;" "  cursor: pointer;
+  z-index: 5;"
+    mutate "guard: a bare font-weight number" $BC "$G" "no stylesheet has a finding" "  font-weight: var(--ds-font-weight-medium);" "  font-weight: 500;"
+    mutate "guard: a breakpoint literal in a media query" $BC "$G" "no stylesheet has a finding" "@media (prefers-reduced-motion: reduce) {" "@media (min-width: 40em) {
+  .ds-button { margin: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {"
+    mutate "guard: a named colour in an svg fill attribute (TypeScript)" $B "$G" "no TypeScript source has a finding" "<span className=\"ds-button__spinner\" aria-hidden=\"true\" />" "<svg fill=\"red\" aria-hidden=\"true\" />"
+    mutate "guard: CSS text with a named colour in a template chunk (TypeScript)" $B "$G" "no TypeScript source has a finding" "\`ds-button--\${size}\`," "\`ds-button--\${size}\`, \`color: red\`,"
+    mutate "guard: a hex colour in an svg fill attribute (TypeScript)" $B "$G" "no TypeScript source has a finding" "<span className=\"ds-button__spinner\" aria-hidden=\"true\" />" "<svg fill=\"#fff\" aria-hidden=\"true\" />"
+    mutate "rules: the guard stops reading the fill attribute" test/rules.ts "$G" "raw-colour" "const PRESENTATIONAL = new Set(['fill', " "const PRESENTATIONAL = new Set(["
+    mutate "rules: a named colour becomes a keyword" test/css.ts "$G" "no CSS named colour" "  'transparent', 'currentcolor', 'none', 'auto', 'normal'," "  'transparent', 'currentcolor', 'none', 'auto', 'normal', 'lightgray',"
+    mutate "rules: z-index joins the unitless table" test/css.ts "$G" "unitless numbers allowed" "export const UNITLESS_OK: ReadonlySet<string> = new Set(['flex', " "export const UNITLESS_OK: ReadonlySet<string> = new Set(['z-index', 'flex', "
+    mutate "rules: a var() fallback is no longer read" test/css.ts "$G" "raw-value #|unknown-token" "if (after?.kind === 'punct' && after.text === ',') {" "if (after?.kind === 'punct' && after.text === ',' && false) {"
+    # ---- the second review: the handler walk, found-not-declared owned attributes, callbacks, colour properties, SVG, private variables
+    RR=test/support/rendered.ts; RT=test/roles.ts; CSS=test/css.ts; RL=test/rules.ts
+    mutate "rendered: React's props key is no longer found (the handler walk would go quiet)" $RR "$R" "React keeps its props and fiber keys" "const PROPS_PREFIX = '__reactProps\$';" "const PROPS_PREFIX = '__reactPropz\$';"
+    mutate "rendered: the handler walk skips portals (reads the first container only)" $RR "$R" "bad: a dialog scrim in a portal" "const all = [...doc.body.querySelectorAll('*')];" "const all = [...(doc.body.firstElementChild?.querySelectorAll('*') ?? [])];"
+    mutate "rendered: an element inside a label is exempt from the handler walk" $RR "$R" "bad: a clear icon inside a label|bad: a handler on a label itself" "    if (isInteractiveElement(el)) continue;" "    if (isInteractiveElement(el) || el.closest('label') !== null) continue;"
+    mutate "rendered: key handlers are no longer handlers" $RT "$R" "bad: a key-only handler on a focusable div" "'onKeyDown', 'onKeyUp', 'onKeyPress'," "'onKeyUp', 'onKeyPress',"
+    mutate "rendered: a widget role needs no tabindex" $RR "$R" "bad: a role=button div with no tabindex" "role !== null && INTERACTIVE_ROLES.includes(role) && el.hasAttribute('tabindex') &&" "role !== null && INTERACTIVE_ROLES.includes(role) &&"
+    mutate "rendered: the owned-attribute loop is dropped (nothing is re-rendered with the opposite)" $RR "$R" "owned attributes: a component that lets" "  for (const p of plans) {" "  for (const p of plans.slice(0, 0)) {"
+    mutate "rendered: a callback in the rows file has no spy in any row" test/rows/Button.rows.tsx "$R" "lists the callbacks it passes a spy for" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown']" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown', 'onFocus']"
+    mutate "rules: any role makes a component interactive again" $RL "$G" "only a widget role is interactive" "return v === undefined || v.kind !== 'str' || INTERACTIVE_ROLES.includes(v.raw);" "return true;"
+    mutate "rules: a stroke-* property is a colour property again (prefix match)" $CSS "$G" "raw-value #" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop);" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop) || prop.startsWith('stroke');"
+    mutate "rules: SVG geometry joins nothing (stroke-width: 2 is a raw number)" $CSS "$G" "raw-number #" "(UNITLESS_OK.has(prop) || SVG_GEOMETRY_PROPS.has(prop))" "UNITLESS_OK.has(prop)"
+    mutate "rules: rect() is accepted on every property" $CSS "$G" "raw-value #" "name === 'rect' && prop === 'clip'" "name === 'rect'"
+    mutate "rules: display and overlay leave the transition grammar" $CSS "$G" "raw-value #" "'filter', 'display', 'overlay']);" "'filter']);"
+    mutate "rules: a private variable is checked against no property that reads it" $RL "$G" "raw-number #" "    for (const p of uses.get(d.prop) ?? []) {
+      if (p.startsWith('--_')) continue;" "    for (const p of [] as string[]) {
+      if (p.startsWith('--_')) continue;"
+    mutate "rules: the 1px exemption reaches into calc()" $CSS "$G" "raw-length #" " && t.unit === 'px' && top?.math !== true)" " && t.unit === 'px')"
+    mutate "rules: an expression in a paint attribute is not read (fill={RED})" $RL "$G" "raw-value #" "const literals = literalBranches(t.slice(k + 2, end));" "const literals = literalBranches(t.slice(k + 2, end)) ?? [];"
+    mutate "css-contract: a transparent outline colour is not a removal" $CSS "$CC" "bad #" "  if (d.prop === 'outline-color') return v === 'transparent';" "  if (d.prop === 'outline-color') return false;"
+    # ---- README: "a structural keyword the table lacks", performed on a scratch copy of the stylesheet and of KEYWORDS
+    keyword_walk() {
+      local css="$pk/$BC" kw="$pk/$CSS" m mrc
+      control_ok "$G" || { fail "keyword walk: control (unmutated) is not green"; return; }
+      cp "$css" "$tmp/k.css.bak"; cp "$kw" "$tmp/k.kw.bak"
+      patch "$css" "  cursor: not-allowed;" "  cursor: not-allowed;
+  display: wibble-flow;"
+      m="$(pm vitest run "$G")"; mrc=$?
+      verdict "keyword walk: a made-up structural keyword in a stylesheet is a finding" "$mrc" "$m" "no stylesheet has a finding"
+      patch "$kw" "  'transparent', 'currentcolor', 'none', 'auto', 'normal'," "  'transparent', 'currentcolor', 'none', 'auto', 'normal', 'wibble-flow',"
+      m="$(pm vitest run "$G")"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "keyword walk: with the KEYWORDS entry added in the same change the stylesheet is green" || fail "keyword walk: the entry did not make it green" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 200)"
+      cp "$tmp/k.css.bak" "$css"; cp "$tmp/k.kw.bak" "$kw"
+      patch "$kw" "  'transparent', 'currentcolor', 'none', 'auto', 'normal'," "  'transparent', 'currentcolor', 'none', 'auto', 'normal', 'red',"
+      m="$(pm vitest run "$G")"; mrc=$?
+      cp "$tmp/k.css.bak" "$css"; cp "$tmp/k.kw.bak" "$kw"
+      verdict "keyword walk: a colour name added to KEYWORDS" "$mrc" "$m" "no CSS named colour"
+    }
+    keyword_walk
+    # ---- README: "add the token first" with a new controlHeight step, performed on the scratch workspace (tokens, theme, ui)
+    token_example() {
+      local tk="$ws/packages/tokens" th="$ws/packages/theme" probe="$pk/src/components/Button/Probe.css" m mrc
+      local dim="$tk/src/json/dimensions.json" snap="$tk/test/__snapshots__/tokens.css" con="$th/src/contract.ts"
+      pt() { (cd "$1" && shift && timeout 90 pnpm exec "$@" 2>&1); }
+      control_ok "$G" || { fail "token example: control (unmutated ui) is not green"; return; }
+      pt "$th" vitest run >/dev/null || { fail "token example: control (theme tests) is not green"; return; }
+      pt "$tk" vitest run >/dev/null || { fail "token example: control (tokens tests) is not green"; return; }
+      cp "$dim" "$tmp/t.dim.bak"; cp "$snap" "$tmp/t.snap.bak"; cp "$con" "$tmp/t.con.bak"
+      printf '.ds-probe {\n  block-size: var(--ds-control-height-2xl);\n}\n' > "$probe"
+      m="$(pm vitest run "$G")"; mrc=$?
+      verdict "token example: var(--ds-control-height-2xl) before the contract has it (unknown-token)" "$mrc" "$m" "no stylesheet has a finding"
+      patch "$con" "    xl: null,
+  },
+  zIndex" "    xl: null,
+    '2xl': null,
+  },
+  zIndex" || fail "token example: the contract patch did not apply"
+      m="$(pt "$th" vitest run)"; mrc=$?
+      if [[ $mrc -ne 0 ]] && grep -q "missing contract keys: controlHeight.2xl" <<<"$m"; then pass "token example: the contract edited alone is RED in the theme tests (control GREEN)"; nred=$((nred + 1)); else fail "token example: the contract edit alone was not RED in the theme tests" "$(head -c 200 <<<"$m")"; fi
+      patch "$dim" "    \"xl\": { \"\$value\": \"3.5rem\" }
+  }," "    \"xl\": { \"\$value\": \"3.5rem\" },
+    \"2xl\": { \"\$value\": \"4rem\" }
+  }," || fail "token example: the tokens patch did not apply"
+      m="$(pt "$tk" vitest run)"; mrc=$?
+      [[ $mrc -ne 0 ]] && pass "token example: a token change leaves the tokens snapshot RED until it is regenerated (step 2)" || fail "token example: the tokens snapshot stayed green after a token was added"
+      pt "$tk" vitest run -u >/dev/null
+      m="$(pt "$th" vitest run)"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "token example: tokens + snapshot + contract: the theme tests are green" || fail "token example: the theme tests are not green after the three steps" "$(grep -E 'FAIL|Error' <<<"$m" | head -n 2 | head -c 200)"
+      m="$(pt "$tk" vitest run)"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "token example: the regenerated tokens snapshot is green" || fail "token example: the tokens tests are not green after the snapshot was regenerated"
+      m="$(pm vitest run "$G")"; mrc=$?
+      [[ $mrc -eq 0 ]] && pass "token example: the ui guard now accepts var(--ds-control-height-2xl)" || fail "token example: the ui guard still refuses the new variable" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 200)"
+      rm -f "$probe"; cp "$tmp/t.dim.bak" "$dim"; cp "$tmp/t.snap.bak" "$snap"; cp "$tmp/t.con.bak" "$con"
+    }
+    token_example
+
+    # ---- the stylesheet contract, over parsed declarations
+    mutate "css-contract: an outline removed with !important and no replacement" $BC "$CC" "no focus outline is removed" "  cursor: not-allowed;" "  cursor: not-allowed;
+  outline: none !important"
+    mutate "css-contract: the transition has no off-switch under reduced motion" $BC "$CC" "switched off under prefers-reduced-motion" "  .ds-button {
+    transition: none;
+  }
+
+" ""
+    mutate "css-contract: the off-switch names another selector" $BC "$CC" "switched off under prefers-reduced-motion" "  .ds-button {
+    transition: none;" "  .ds-button__label {
+    transition: none;"
+    mutate "css-contract: a transition-property longhand with no off-switch" $BC "$CC" "switched off under prefers-reduced-motion" ".ds-button__icon {
+  display: inline-flex;" ".ds-button__icon {
+  transition-property: opacity;
+  display: inline-flex;"
+    mutate "css-contract: the outline-removal detector never detects" test/css.ts "$CC" "bad #" "  return /^(?:none|0+(?:\\.0+)?[a-z%]*)(?:\\s|\$)/.test(v) || /(?:^|\\s)(?:none|transparent)(?:\\s|\$)/.test(v);" "  return false;"
+    # ---- the rendered tree, over every exported component
+    mutate "rendered: {...rest} after the component's own attributes (a caller overrides aria-disabled)" $B "$R $BT" "attributes the component owns" "    <button
+      {...rest}
+      ref={ref}" "    <button
+      ref={ref}" "      onClick={handleClick}
+    >" "      onClick={handleClick}
+      {...rest}
+    >"
+    mutate "rendered: a handler on a non-interactive wrapper (onMouseDown on a div)" $B "$R" "no a11y mistake and no handler" "    <button
+      {...rest}" "    <div onMouseDown={rest.onMouseDown}><button
+      {...rest}" "    </button>
+  );" "    </button></div>
+  );"
+    mutate "rendered: an image with no alt" $B "$R" "no a11y mistake and no handler" "<span className=\"ds-button__spinner\" aria-hidden=\"true\" />" "<img src=\"spin.png\" />"
+    mutate "rendered: a positive tabindex" $B "$R" "no a11y mistake and no handler" "      type={type}" "      type={type}
+      tabIndex={5}"
+    mutate "rendered: autoFocus" $B "$R" "no a11y mistake and no handler" "      type={type}" "      type={type}
+      autoFocus"
+    mutate "rendered: a row names a component the index does not export" test/rows/Button.rows.tsx "$R" "has at least one row|names a component" "@all:component: 'Button'" "component: 'Buttn'"
+    mutate "rendered: the click probe stops clicking" test/support/rendered.ts "$R" "bad: a clickable div|bad: a div that acts" "    await user.click(el);
+" ""
+    mutate "rendered: the positive-tabindex check is loosened" test/support/rendered.ts "$R" "bad: tabIndex 5" "getAttribute('tabindex')) > 0" "getAttribute('tabindex')) > 99"
+    # a component directory added by hand: files written, control GREEN first, removed afterwards
+    ghost() { # <name> <files...> : a Ghost component exported from index.ts
+      local name="$1" f d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" c m mrc; shift
+      control_ok "$G" || { fail "mutant $name: control (unmutated) is not green"; return; }
+      cp "$pk/src/index.ts" "$idx_bak"; mkdir -p "$d"
+      for f in "$@"; do
+        case "$f" in
+          tsx) printf "import './Ghost.css';\nexport function Ghost() { return <hr />; }\n" > "$d/Ghost.tsx";;
+          css) printf '.ds-ghost { margin: 0; }\n' > "$d/Ghost.css";;
+          test) printf '// provenance: candidate; ttl: 2027-06-30; subject: ghost\nexport const ghost = 1;\n' > "$d/Ghost.test.tsx";;
+        esac
+      done
+      printf "export { Ghost } from './components/Ghost/Ghost.tsx';\n" >> "$pk/src/index.ts"
+      m="$(pm vitest run "$G")"; mrc=$?
+      rm -rf "$pk/src/components/Ghost"; cp "$idx_bak" "$pk/src/index.ts"
+      verdict "$name" "$mrc" "$m" "every component directory"
+    }
+    ghost_rows() { # a complete Ghost (tsx, css, test) exported from index.ts, with NO render row: the rendered test must go red
+      local d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" m mrc
+      control_ok "$R" || { fail "mutant a component with no render row: control (unmutated) is not green"; return; }
+      cp "$pk/src/index.ts" "$idx_bak"; mkdir -p "$d"
+      printf "import './Ghost.css';\nexport function Ghost() { return <hr />; }\n" > "$d/Ghost.tsx"
+      printf '.ds-ghost { margin: 0; }\n' > "$d/Ghost.css"
+      printf '// provenance: candidate; ttl: 2027-06-30; subject: ghost\nexport const ghost = 1;\n' > "$d/Ghost.test.tsx"
+      printf "export { Ghost } from './components/Ghost/Ghost.tsx';\n" >> "$pk/src/index.ts"
+      m="$(pm vitest run "$R")"; mrc=$?
+      rm -rf "$pk/src/components/Ghost"; cp "$idx_bak" "$pk/src/index.ts"
+      verdict "a component exported with no render row" "$mrc" "$m" "has at least one row"
+    }
+    ghost_rows
+    ghost "a component exported without a test file" tsx css
+    ghost "a component without a stylesheet" tsx test
+    # a type error is RED for the typechecker, and the clean tree was GREEN above
+    printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
+    out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    rm -f "$pk/src/zz-type-error.ts"
+    # the final tree is the control tree: everything is green again
+    out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"
+    echo "mutants: $nred RED with green controls"
+  fi
+fi
+
+summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
+[[ $((ok + bad)) -gt 0 ]] || exit 2
+[[ $bad -eq 0 ]]

@@ -1,0 +1,325 @@
+# @ds-scope/ui
+
+React components over the design-system theme contract (`@ds-scope/theme`). Native elements first, plain CSS that reads only
+theme custom properties, no CSS-in-JS runtime, no utility framework, no React Server Components (no `use client` /
+`use server` directive anywhere, no `react-server-dom-*`).
+
+Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES` and the types `ButtonProps`, `ButtonVariant`,
+`ButtonSize`. No default exports.
+
+## Decisions (public sources; checked 2026-11-28 against the registry)
+
+| Question | Choice | Why |
+|---|---|---|
+| React | 19.3.1, `react` and `react-dom` are PEER dependencies and dev dependencies; `jsx: react-jsx`; `ref` is a plain prop | current stable major (react.dev/versions); 19.3.1 was published 2026-10-14, older than the workspace's `minimumReleaseAge` (10080 minutes, 7 days) |
+| DOM for tests | jsdom 31.0.1, with `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2, `@testing-library/user-event` 14.6.13 | no browser download; better fidelity for focus, keyboard and ARIA than the lighter DOM emulations; slower than they are, which does not matter at this size. Testing Library 16 declares React 18 and 19 and `@testing-library/dom` ^10 as peers |
+| Styling | one co-located `*.css` per component, `var(--ds-...)` only | the theme contract is a typed set of CSS custom properties (`contractShape`, `contract.color.text.primary === 'var(--ds-color-text-primary)'`); apps load `@ds-scope/tokens/css` and the theme CSS once |
+| Elements | `Button` renders a `<button>`, `type="button"` by default | native keyboard, focus and `disabled` semantics |
+
+Versions of the tools used to measure the package: Node 26.7.0, pnpm 10.34.3, TypeScript 7.0.2, Vitest 5.1.1.
+The `catalog:` entries in this package's `package.json` resolve through the catalog lines below. They live in the monorepo root's
+workspace file (`monorepo-root/pnpm-workspace.yaml`); this package does not edit that file, and the suite
+(`scripts/tests/ds-ui-selftest.sh`) compares this block with it line by line:
+
+<!-- catalog-block -->
+```
+  "@testing-library/dom": 10.4.2
+  "@testing-library/react": 16.3.3
+  "@testing-library/user-event": 14.6.13
+  "@types/react": 19.3.0
+  "@types/react-dom": 19.3.0
+  jsdom: 31.0.1
+  react: 19.3.1
+  react-dom: 19.3.1
+```
+
+`jsdom` 31 needs Node ^22.22.2, ^24.15.0 or >=26; the workspace range is `>=24 <27`, so Node 24 below 24.15 will not install it.
+
+## Button
+
+Variants and sizes are exactly what the theme contract can express: `primary`, `secondary`, `destructive` (one per
+`color.action.<name>`) and `sm`, `md`, `lg`, `xl` (one per `controlHeight.<name>`). There is no `ghost` variant because
+the tokens carry no colours for one; a test fails if a variant appears without a contract group.
+
+- `disabled` is the native attribute: not focusable, no click, no submit.
+- `loading` keeps the button focusable and sets `aria-busy="true"` and `aria-disabled="true"`, and does not set `disabled`.
+  Why: the WAI-ARIA Authoring Practices ("Focusability of disabled controls", keyboard interface practices) advise keeping
+  a control that is only temporarily unavailable in the tab order so a keyboard or screen-reader user does not lose their
+  place; a native `disabled` button drops out of the tab order. The handler therefore swallows the click and calls
+  `preventDefault()` so a `type="submit"` button does not submit. (Cited from the practices as known; not re-fetched.)
+- `leadingIcon` / `trailingIcon` are decorative (`aria-hidden`); the accessible name comes from the children, or from
+  `aria-label` for an icon-only button.
+- Focus ring: `.ds-button:focus-visible` draws an outline from `--ds-color-border-focus`.
+
+## Adding a component
+
+The repository suite (`scripts/tests/ds-ui-selftest.sh`, live section) follows these six steps literally, with the `Divider`
+below, in a scratch copy, and requires the result to be green. Every step is tagged with how it is checked, the suite
+fails when the README's numbered steps and the steps the walk-through performs are not the same set, and it proves the walk
+bites by breaking a block. Replace `Divider` by your name.
+
+1. `src/components/<Name>/<Name>.tsx` (PascalCase directory): start from the native element, use a named export (never
+   `export default`), import `./<Name>.css`, name classes `ds-<name>` with `--modifier` suffixes, assemble them with `cx`
+   from `src/internal/cx.ts`, extend `ComponentPropsWithRef<'<element>'>`; `ref` is an ordinary prop in React 19. No `any`,
+   no `as`, no `style`, no `dangerouslySetInnerHTML`, no `document`/`window` at module scope. A state the component owns
+   (`aria-busy`, `aria-disabled`, `type`) goes AFTER `{...rest}`, so a caller prop cannot override it. *Checked by:
+   `test/guard.test.ts`, `tsc`.*
+2. `src/components/<Name>/<Name>.css` (or `<Name>.module.css`): every colour, space, radius, font size, weight, line height,
+   z-index and motion value is a `var(--ds-...)` the theme contract offers (see the token rule below). An interactive
+   component draws `:focus-visible` from `--ds-color-border-focus`; every `animation` / `transition` has an off-switch for
+   the same selector under `@media (prefers-reduced-motion: reduce)`. *Checked by: `test/guard.test.ts`,
+   `test/css-contract.test.ts`.*
+3. `src/components/<Name>/<Name>.test.tsx`: line 1 is a provenance header; test with `@testing-library/react` and
+   `@testing-library/user-event` only (no jsdom APIs). The import form that passes both vitest and `tsc` under `nodenext`
+   is the NAMED export, `import { userEvent } from '@testing-library/user-event';` then `const user = userEvent.setup();`.
+   The default import (`import userEvent from ...`) is refused by `tsc` with TS2339. An interactive component's test calls
+   `expectAccessibleName` from `test/support/a11y.ts`. *Checked by: `test/guard.test.ts`, `tsc`, `vitest`.*
+4. `test/rows/<Name>.rows.tsx`: export `rows`, one `Row` (`test/support/rendered.ts`) per interesting state of the
+   component (default, each variant, disabled, loading, icon-only ...), and `callbacks`, made with
+   `declareCallbacks<Props, NativeProps>()([...])`: every callback prop a row passes a spy for (an `on*` prop the component
+   declares itself and the list lacks does not compile; an entry no row passes a spy for fails the test). Attributes the
+   component owns are found by the test, not declared: any `aria-*`, `disabled`, `type` or `role` on the root that the row
+   did not pass must hold when the caller passes the opposite, or the row lists it in `overridable` with a reason.
+   `test/rendered.test.tsx` renders every row and fails on a positive `tabindex`, an autofocus, an `<img>` with no `alt`, an
+   interactive element with an empty accessible name, a click, mouse, pointer, key or touch handler on any element under
+   `document.body` that is not a button, link, form control or focusable widget role, and an owned attribute that a caller prop
+   overrides. A component exported from the index with no row is red. *Checked by: `test/rendered.test.tsx`.*
+5. Add the export to `src/index.ts`: the value and its props type, from `./components/<Name>/<Name>.tsx`. *Checked by:
+   `test/guard.test.ts` (`component-not-exported`, `export-without-test`) and the row coverage of step 4.*
+6. Run `pnpm -F @ds-scope/ui typecheck` and `pnpm -F @ds-scope/ui test`. *Checked by: the walk-through runs both.*
+
+The worked example, one labelled block per file (the label names the step it performs):
+
+<!-- file: src/components/Divider/Divider.tsx step: 1 -->
+```tsx
+import type { ComponentPropsWithRef } from 'react';
+import { cx } from '../../internal/cx.ts';
+import './Divider.css';
+
+export type DividerProps = ComponentPropsWithRef<'hr'>;
+
+export function Divider({ className, ref, ...rest }: DividerProps) {
+  return <hr {...rest} ref={ref} className={cx('ds-divider', className)} />;
+}
+```
+
+<!-- file: src/components/Divider/Divider.css step: 2 -->
+```css
+.ds-divider {
+  margin-block: var(--ds-space-stack-sm);
+  margin-inline: 0;
+  border: 0;
+  border-block-start: var(--ds-border-width-thin) solid var(--ds-color-border-subtle);
+}
+```
+
+<!-- file: src/components/Divider/Divider.test.tsx step: 3 -->
+```tsx
+// provenance: candidate; ttl: 2027-06-30; subject: Divider renders a native hr with the separator role and its class contract
+import { render, screen } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { Divider } from './Divider.tsx';
+
+describe('Divider', () => {
+  it('renders a native <hr> with the separator role and the class contract', () => {
+    render(<Divider className="extra" />);
+    const rule = screen.getByRole('separator');
+    expect(rule.tagName).toBe('HR');
+    expect(rule.className).toBe('ds-divider extra');
+  });
+
+  it('is not interactive: a click leaves it as it was', async () => {
+    const user = userEvent.setup();
+    render(<Divider />);
+    const rule = screen.getByRole('separator');
+    await user.click(rule);
+    expect(rule.className).toBe('ds-divider');
+  });
+});
+```
+
+<!-- file: test/rows/Divider.rows.tsx step: 4 -->
+```tsx
+import type { ComponentPropsWithRef } from 'react';
+import { Divider } from '../../src/index.ts';
+import type { DividerProps } from '../../src/index.ts';
+import { declareCallbacks } from '../support/rendered.ts';
+import type { Row } from '../support/rendered.ts';
+
+// An <hr> declares no callback of its own, so there is nothing to list.
+export const callbacks = declareCallbacks<DividerProps, ComponentPropsWithRef<'hr'>>()([]);
+
+export const rows: readonly Row[] = [
+  { component: 'Divider', state: 'default', render: () => <Divider /> },
+  { component: 'Divider', state: 'with a caller class', render: () => <Divider className="extra" /> },
+];
+```
+
+<!-- append: src/index.ts step: 5 -->
+```ts
+export { Divider } from './components/Divider/Divider.tsx';
+export type { DividerProps } from './components/Divider/Divider.tsx';
+```
+
+## The token rule: an allow-list per declaration
+
+Every colour, space, radius, font size, weight, line height, z-index and motion value in `src/` comes from a token. A
+declaration's value is made ONLY of:
+
+- `var(--ds-<token>)` for a token the theme contract offers (or a component-private `var(--_name)`), never with a fallback
+  argument: `var(--ds-space-inset-sm, 1px)` is `raw-value`;
+- the structural keywords in the `KEYWORDS` table of `test/css.ts` (display, alignment, border style, cursor ...; there is no
+  colour name in it) and the colour keywords `transparent`, `currentcolor`, `inherit`;
+- the functions `calc`, `min`, `max`, `clamp` and the transform family (`rotate`, `scale`, `translate`, `skew`, `inset`),
+  whose arguments obey the same rule;
+- numbers only where the per-property tables of `test/css.ts` allow them (below).
+
+Anything else is a finding, so ANY unknown identifier is one (`lightgray`, `rebeccapurple`, a system colour, `system-ui`),
+and so are `!important`, `url(`, `env(`, `color-mix(`, a colour function, a custom property that does not start with `--_`.
+`test/guard.test.ts` reports:
+
+- `raw-colour`: a hex colour, `rgb(` / `hsl(` / `oklch(` / `color-mix(` and the like, or an identifier that is not a keyword
+  in a property that TAKES a colour (a named colour), in CSS or in a TypeScript string. Exempt: `transparent`,
+  `currentcolor`, `inherit`, `none`. The properties that take a colour are an explicit list, `COLOUR_PROPS` in `test/css.ts`
+  (`color`, `background`, `background-color`, `border*` and `border-*-color`, `outline`, `outline-color`, `fill`, `stroke`,
+  `caret-color`, `accent-color`, `text-decoration*`, `column-rule*`, `stop-color`, `flood-color`, `lighting-color`,
+  `box-shadow`, `text-shadow`, `scrollbar-color`, ...), not a prefix match: `stroke-linecap: round` and
+  `outline-style: dashed` are not colours, and an unknown word in them is `raw-value`.
+- `raw-length`: a number with `px`, `rem`, `em`, `vh`, `vw`, `ch`, `pt`, ... in CSS (also in an `@media` query: a breakpoint
+  is a token or nothing) or in a TypeScript string. Exempt: `0` with any unit; `1px` only on the sizes and margins of the
+  visually-hidden idiom (`width`, `height`, `inline-size`, `block-size`, their `min-`/`max-` forms, `margin*`), never on a
+  border or an outline: those use `--ds-border-width-thin`. Percentages, angles (`360deg`) and `fr` are not lengths.
+- `raw-duration`: a number with `ms` or `s`. Exempt: `0s`, `0ms`.
+- `raw-number`: a bare non-zero number where it is a design value. Allowed only on `flex`, `flex-grow`, `flex-shrink`,
+  `order`, `opacity`, `animation-iteration-count`, `aspect-ratio`, `column-count`, `tab-size`, `orphans`, `widows`,
+  `line-clamp` and the opacity of `fill`/`stroke`, on the SVG geometry properties below, and as the factor of `*` or `/` inside `calc()`/`min()`/`max()`/
+  `clamp()`, and inside `scale()`. NEVER `z-index`, `font-weight` or `line-height`: the contract has tokens for them.
+  `opacity` is allowed because the contract has no opacity token.
+- SVG geometry has its own row, `SVG_GEOMETRY_PROPS` in `test/css.ts`: `stroke-width`, `stroke-dasharray`,
+  `stroke-dashoffset`, `stroke-miterlimit` take unitless numbers (SVG user units: `stroke-width: 2`, `stroke-dasharray: 25 100`).
+  The contract has no stroke-width token; one that matches a border is also fine (`stroke-width: var(--ds-border-width-medium)`).
+  A length there (`2px`) is `raw-length`. The line-cap and line-join keywords (`round`, `butt`, `miter`, `bevel`) and the fill
+  rules (`nonzero`, `evenodd`) are in `KEYWORDS`.
+- Two idioms that look like values and are allowed by name: `clip: rect(0 0 0 0)` (the function `rect(` is accepted on `clip`
+  only, for the visually-hidden idiom; any other property is `raw-value`) and a `transition` / `transition-property` that
+  names `display` or `overlay` with `allow-discrete`.
+- A private variable is not a hiding place. A `--_x` declaration's value must obey the grammar of EVERY property where
+  `var(--_x)` is used in the same file (directly or through another private variable): `--_z: 9999; z-index: var(--_z)` is
+  `raw-number`, `--_w: 700; font-weight: var(--_w)` too, while `--_z: var(--ds-z-index-raised)` passes. A private variable that
+  nothing reads is checked on its own value (a bare number is allowed there).
+- The `1px` exemption does not reach into math: `calc(1px * 240)` and `calc(var(--_n) * 1px)` are `raw-length`; inside `calc`
+  a length factor is a token, and a bare number is the factor only of `*` and `/`.
+- `raw-value`: any other identifier, a `var()` fallback, a function outside the list, a string outside `content`/`quotes`,
+  an at-rule other than `@media`, `@keyframes`, `@layer`, `@starting-style`.
+- `important`: `!important`.
+- `unknown-token`: `var(--ds-...)` naming a variable the theme contract does not offer (a typo, or a token a component may
+  not use yet), or a custom property declared without the `--_` prefix.
+
+Values that reach a style or a presentational attribute from TypeScript obey the same grammar: the `fill`, `stroke`,
+`stop-color`, `flood-color`, `lighting-color`, `color` and `bgColor` attributes of a JSX element (`<path fill="red" />` is a
+finding; `currentColor`, `none`, `url(#id)` and a `var(--ds-...)` are not) and any string or template chunk that reads as a
+CSS declaration (`` `color: red` ``). The attribute's value must be a string literal that passes, or a conditional made only of
+such literals (`fill={on ? 'currentColor' : 'none'}`; `undefined` is "no attribute"). An identifier, a call or any other
+expression (`fill={RED}`, `fill={getFill()}`) is `raw-value`, "not checkable": use a class and CSS. `style` itself stays refused.
+
+A structural keyword the table lacks. A new word a property legitimately takes (a new `display` value, an `object-fit`
+keyword) is `raw-value` until it is added to `KEYWORDS` in `test/css.ts`, in the same change as the stylesheet that uses it;
+nothing else is needed. Colour names can never be added: `test/guard.test.ts` ("no CSS named colour and no system colour is a
+keyword") holds a list of every CSS named and system colour and fails when one of them is in `KEYWORDS`. The live selftest
+(`scripts/tests/ds-ui-selftest.sh`, `DS_UI_LIVE=1`) performs it: a made-up keyword is a finding, with the `KEYWORDS` entry it is
+green, and `red` in `KEYWORDS` is RED.
+
+Other guard rules over `src/`: `dangerous-html` (`dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`,
+`insertAdjacentHTML`), `module-scope-global` (`document`, `window`, `navigator`, ... read while the module loads, so an
+import is safe on a server), `default-export`, `react-fc` (`FC`, `FunctionComponent`), `any`, `type-assertion` (`as`
+except `as const` and import/export renames), `non-null` (postfix `!`), `ts-directive` (`@ts-ignore`, `@ts-expect-error`,
+`@ts-nocheck`), `inline-style` (a `style` prop or key), `server-directive` (`use client`, `use server`,
+`react-server-dom`), `unterminated-string`.
+
+Structure rules: `component-files` (the three files exist, PascalCase directory), `component-not-exported` (an entry in
+`src/index.ts`), `export-without-test` (an export whose test file does not exist), `css-not-imported`,
+`accessible-name-call` (an interactive component's test calls `expectAccessibleName`; "interactive" is a native control or a
+WIDGET role, the one list in `test/roles.ts` that the rendered-tree check also uses: `role="status"` or `role="tooltip"` does
+not make a component interactive). `test/css-contract.test.ts` adds,
+over parsed declarations (a last declaration without `;` counts): an interactive component has a `:focus-visible` rule
+drawn from `--ds-color-border-focus`; any `outline`, `outline-style` or `outline-width` that removes the outline (`none`,
+`0`, `0px`, with or without `!important`) needs, in the same rule, a visible outline or a focus-token `box-shadow`; any
+`animation*` or `transition*` property, longhands included, needs a `@media (prefers-reduced-motion: reduce)` block that
+turns that same family off (`none` or a zero duration) for the SAME selector (a declaration inside
+`(prefers-reduced-motion: no-preference)` is already conditional).
+
+Limits of the guard, stated plainly: for TypeScript it is a recogniser of this package's text, not a parser; for CSS it is a
+small declaration parser (rules, nesting, at-rules), not a CSS engine, and it knows nothing about selectors beyond their text.
+JSX text with an apostrophe is
+reported as `unterminated-string` (write `&apos;`); a global read inside a module-level object is seen, one inside a
+function body is allowed (it is lazy); `typeof window` is allowed but the next `window.` in the same statement is not. The
+rendered-tree checks (step 4) are the second line: they look at what the component produced, not at its text.
+
+## When the contract has no token for what you need
+
+Never write the literal. Two cases, and they differ.
+
+**A value that a declaration can read through `var()`** (a size, a colour, a duration): add the token to the theme contract
+first, then use it. The measured example is a new control height, `2xl`. In this order: (1) put the value in
+`packages/tokens/src/json/dimensions.json` under `controlHeight`; (2) regenerate the tokens snapshot (`vitest run -u` in
+`packages/tokens`: the test "css matches the reviewed snapshot" is red until you do, and the diff of the snapshot is the
+review); (3) add the key to `contractShape` in `packages/theme/src/contract.ts` (`controlHeight: { ..., '2xl': null }`). Nothing
+is filled in per theme: `light.ts` and `dark.ts` are `createTheme('light')` and `createTheme('dark')`, and `createTheme` reads
+every value from the tokens package. The test that asks for the pair is `packages/theme/test/theme.test.ts`: with the contract
+key and no token, the theme module refuses to build ("theme ... is missing contract keys: controlHeight.2xl") and the whole
+file is red; with the token and no contract key nothing is offered to components. Only when both exist does
+`var(--ds-control-height-2xl)` pass `unknown-token` in this package (`test/guard.test.ts`, "no stylesheet has a finding").
+`Button`'s own test ("one size per controlHeight") then asks for the matching size, which is the contract working. The live
+selftest performs exactly this on a scratch copy: the contract edit alone is RED in the theme tests, the token and the contract
+together are green and the guard accepts the new variable.
+
+**A breakpoint: component CSS has none.** `var()` is not valid inside a media query, so a token cannot be read there, and the
+prelude grammar of `test/css.ts` refuses a size query outright (a number with a unit in a query is `raw-length`, and the word
+`min-width` is not a word a query may use). The tokens package does hold `breakpoint.compact`, `medium` and `expanded`
+(`packages/tokens/src/json/dimensions.json`), but they are NOT in the theme contract today, so no `--ds-breakpoint-*` variable
+exists and nothing here can use them. What a component does instead: lay itself out from what it is given (intrinsic CSS:
+`flex-wrap`, `grid` with `min()` / `clamp()` of tokens, logical properties), and leave "which layout at which viewport" to the
+consumer, which owns the page and may use its own container or media queries around the component. A future route would be
+a size query whose value the guard reads from those tokens; it does not exist, so do not write one.
+
+Other cases the contract cannot express today: a mixed colour (`color-mix(...)` is `raw-colour`), a hairline that is not a
+border, an opacity step (a bare number on `opacity` is allowed because there is no token, but a named step is better).
+They follow the first case: token, snapshot, contract, then the variable.
+
+## What is tested here, and what is not
+
+Tested here, in jsdom (a DOM emulation, no browser): the element type and attributes, ARIA attributes, accessible name,
+click and keyboard activation (Enter, Space) through `user-event`, focus order (`tab`), `disabled` and loading behaviour,
+form submission, the class-name contract, the stylesheet text (focus-visible rule, token use), and, for every exported
+component in every row state, the rendered tree: no positive `tabindex`, no autofocus, an `alt` on every image, a name on
+every control, and, read from React's own props on EVERY element under `document.body` (portals and labels included), no
+`onClick`, `onDoubleClick`, `onMouseDown/Up`, `onPointerDown/Up`, `onKeyDown/Up/Press` or `onTouchStart/End` on an element
+outside the interactive set (a native `button`, `a[href]`, `input`, `select`, `textarea`, `summary`, or an element with a
+widget role from `test/roles.ts` that also carries a `tabindex`). A `<div role="button">` with no `tabindex` is a finding
+(it cannot take focus) and so is a key-only handler on `<div tabIndex={0}>` (no role). There is NO exception: a handler on a
+wrapper for event delegation is a finding too. The handler walk is the rule; a click probe that presses every non-interactive
+element in the row stays as a second check. The walk reads React's `__reactProps$...` key, found by prefix at run time;
+`test/rendered.test.tsx` asserts the key exists on a known element and that the walk reports "props key was not found" when it
+sees nothing, so a React release that removes it turns the suite red instead of the check quiet.
+
+Two more checks per rows file (`test/rows/<Name>.rows.tsx`). Callbacks: the file exports `callbacks`, made with
+`declareCallbacks<Props, NativeProps>()([...])`, and a row of the file passes a spy named for each entry; an `on*` prop the
+component declares ITSELF (not one of the native element's) that the list lacks fails to compile, and the test fails when an
+entry has no spy in any row. Owned attributes are found, not declared: after a row renders, every `aria-*`, `disabled`, `type`
+or `role` attribute on the component's root that the caller did not pass is owned; the row is rendered again with the caller
+passing the opposite, and the owned value must hold, unless the row lists the attribute in `overridable` with a reason (Button's
+`type` is a default, so its rows say so). Dropping a lock from the component turns this red without anyone having declared it.
+
+A DOM emulation can NOT prove, and no test in this package claims it: layout and overflow (long labels, narrow
+containers, wrapping), the real focus ring (that the outline is painted, visible against its background, not clipped),
+`:focus-visible` heuristics (the browser decides whether a focus shows a ring), pointer versus keyboard modality, real
+colour contrast of the painted result, reduced-motion behaviour, and anything that depends on a stylesheet being applied
+(jsdom does not load the CSS: the class contract and the stylesheet text are checked separately). Those belong to the browser
+test tier, a later task, together with end-to-end tests. The test files use only standard DOM and Testing
+Library APIs so they can run there unchanged; the switch is in `vitest.config.ts` alone.
+
+## Commands
+
+`pnpm -F @ds-scope/ui test` (vitest run), `pnpm -F @ds-scope/ui typecheck` (`tsc -p tsconfig.json`; the package turns on
+`jsx: react-jsx` and the DOM `lib`, everything else comes from the shared strict base).
