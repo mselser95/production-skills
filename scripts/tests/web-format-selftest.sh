@@ -474,47 +474,80 @@ import { parseDecimal } from './grammar.ts';"
       "      if (!isMember && tok.text === 'JSON' && callNext) add('global', 'JSON', tok.line);
       // \`Date.parse\` / \`Date.UTC\` read a string"
     mutate "guard: the any rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
-      "if (!dotBefore && tok.text === 'any') add('cast', 'any', tok.line);" \
+      "if (!dotBefore && tok.text === 'any' && !key) add('cast', 'any', tok.line);" \
       "void dotBefore;"
+    mutate "guard: the assertion allow-list removed (any other as T passes)" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (tok.text === 'as' && !dotBefore && next?.text !== 'const'" \
+      "if (false && tok.text === 'as' && !dotBefore && next?.text !== 'const'"
+    mutate "guard: the comment-directive rule removed" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (m) add('directive', m[0], c.line);" \
+      "void m;"
+    mutate "guard: the type-guard rule removed" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (tok.text === 'is' && prev?.kind === 'id'" \
+      "if (false && tok.text === 'is' && prev?.kind === 'id'"
+    mutate "guard: the angle-bracket assertion rule removed" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (tok.text === '<' && next?.text !== 'any'" \
+      "if (false && tok.text === '<' && next?.text !== 'any'"
+    mutate "guard: an import rename counted as an assertion" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "&& prev?.text !== '*' && !inClause(i)) add(" \
+      "&& prev?.text !== '*') add("
+    mutate "guard: an object key named any counted as the type" test/guard.test.ts "test/guard.test.ts" "the identifier" \
+      "const key = (prev?.text === '{'" \
+      "const key = false && (prev?.text === '{'"
     mutate "guard: the double-assertion rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
       "if (tok.text === 'as' && next?.text === 'unknown' && t[i + 2]?.text === 'as') add('cast', 'as unknown as', tok.line);" \
       "void next;"
     mutate "guard: the Date.parse rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
       "(member === 'parse' || member === 'UTC')) add(" \
       "(false)) add("
-    # followdoc: the README's "new member" steps, literally, on the scratch copy: a use of Number.MAX_SAFE_INTEGER is a finding;
-    # with the documented ALLOW entry AND the ALLOW_COUNT bump it is green; with the entry and no bump it is red
+    # followdoc: the README's "new member" steps, followed literally on the scratch copy. A use of Number.MAX_SAFE_INTEGER is a
+    # finding; the ALLOW entry's file, kind, text and line are PARSED from the finding the test prints (not typed here); the
+    # four states: bare RED in the finding test, entry without the count bump RED in the count test, entry plus bump GREEN,
+    # count bump without the entry RED in the finding test again
     followdoc() {
-      local f="$pk/src/limits.ts" g="$pk/test/guard.test.ts" line c m1 m2 m3 r1 r2 r3
+      local f="$pk/src/limits.ts" g="$pk/test/guard.test.ts" line c m1 m2 m3 m4 r1 r2 r3 r4
       line='export const top = Number.MAX_SAFE_INTEGER;'
       c="$(pm vitest run test/guard.test.ts)"; crc=$?
       if [[ $crc -ne 0 ]]; then fail "README steps: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"$c" | head -n 2 | head -c 200)"; return; fi
       cp "$g" "$tmp/guard.bak"
       printf '%s\n' "$line" > "$f"
       m1="$(pm vitest run test/guard.test.ts)"; r1=$?
-      edit_allow() { python3 -I -B -c 'import re, sys
-p, mode, line = sys.argv[1:4]
+      # edit_allow entry <vitest output>: append the entry copied from the printed finding; edit_allow count: bump ALLOW_COUNT
+      edit_allow() { python3 -I -B -c 'import json, re, sys
+p, mode, out = sys.argv[1:4]
 s = open(p, encoding="utf-8").read()
 if mode == "entry":
+    out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+    m = re.search(r"^[^\"\n]*(\"limits\.ts:[0-9]+ .*\"),?[ \t\r]*$", out, re.M)
+    if m is None: sys.exit(3)
+    f = re.match(r"^(\S+?):[0-9]+ (\S+) \"(.*)\" \| (.*)$", json.loads(m.group(1)), re.S)
+    if f is None: sys.exit(3)
+    file, kind, text, src = f.groups()
+    q = lambda x: "\x27" + x.replace("\\", "\\\\").replace("\x27", "\\\x27") + "\x27"
     a = "];\nexport const ALLOW_COUNT = "
     if s.count(a) != 1: sys.exit(3)
-    s = s.replace(a, "  { file: \x27limits.ts\x27, kind: \x27global\x27, text: \x27Number.MAX_SAFE_INTEGER\x27, line: \x27" + line + "\x27, why: \x27a documented one-off\x27 },\n" + a)
+    s = s.replace(a, "  { file: %s, kind: %s, text: %s, line: %s, why: %s },\n" % (q(file), q(kind), q(text), q(src), q("a documented one-off")) + a)
 else:
     m = re.search(r"export const ALLOW_COUNT = ([0-9]+);", s)
     if m is None: sys.exit(3)
     s = s.replace(m.group(0), "export const ALLOW_COUNT = " + str(int(m.group(1)) + 1) + ";")
-open(p, "w", encoding="utf-8").write(s)' "$g" "$1" "$line"; }
-      edit_allow entry || { fail "README steps: the ALLOW entry did not apply"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
+open(p, "w", encoding="utf-8").write(s)' "$g" "$1" "$m1"; }
+      edit_allow entry || { fail "README steps: the ALLOW entry could not be taken from the printed finding" "$(printf '%s' "$m1" | grep -n 'limits' | head -5 | cat -v | cut -c1-300)"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
       m3="$(pm vitest run test/guard.test.ts)"; r3=$?
       edit_allow count || { fail "README steps: the count bump did not apply"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
       m2="$(pm vitest run test/guard.test.ts)"; r2=$?
+      cp "$tmp/guard.bak" "$g"
+      edit_allow count || { fail "README steps: the count bump did not apply"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
+      m4="$(pm vitest run test/guard.test.ts)"; r4=$?
       cp "$tmp/guard.bak" "$g"; rm -f "$f"
       if [[ $r1 -eq 0 ]]; then fail "README steps: a use of Number.MAX_SAFE_INTEGER is not a finding"
       elif ! grep -Eq -- "(FAIL|×).*every finding in src" <<<"$m1"; then fail "README steps: the bare use is RED, but not in the finding test"
       elif [[ $r3 -eq 0 ]]; then fail "README steps: the entry without the count bump stayed GREEN"
       elif ! grep -Eq -- "(FAIL|×).*ALLOW has exactly" <<<"$m3"; then fail "README steps: the entry without the bump is RED, but not in the count test"
       elif [[ $r2 -ne 0 ]]; then fail "README steps: the entry plus the count bump is not green" "$(grep -E 'FAIL|×' <<<"$m2" | head -n 2 | head -c 240)"
-      else pass "README steps: Number.MAX_SAFE_INTEGER is RED bare, GREEN with the ALLOW entry and the count bump, RED with the entry and no bump"; fi
+      elif [[ $r4 -eq 0 ]]; then fail "README steps: the count bump without the entry stayed GREEN"
+      elif ! grep -Eq -- "(FAIL|×).*every finding in src" <<<"$m4"; then fail "README steps: the bump without the entry is RED, but not in the finding test"
+      else pass "README steps: entry parsed from the printed finding; RED bare, RED with no bump, GREEN with entry and bump, RED with the bump and no entry"; fi
     }
     followdoc
     # dropfile <name> <test file>: a required test file deleted, control GREEN first, restored afterwards

@@ -106,9 +106,16 @@ only as `Name.member` and never as a bare value, a `new`, a callback, an alias o
 `String(`, `Math.*`, a bare `Math`, `Date.parse` and `Date.UTC`), `parseFloat` and `parseInt` are findings anywhere the name appears (bare, after a dot,
 as a key or a value), and `isFinite` / `isNaN` are findings as a call or a value unless reached as `Number.isNaN`. A property
 merely NAMED `Number`, `String` or `JSON` on another object (`x.Number`) is not the global; a comment or a string that
-contains `Number(x)` is not a finding. The few uses that remain are per-line ALLOW entries (below); the identifier `any` and the
-double assertion `as unknown as` (`src/` has neither, so no value is pushed past the type checker into an operator or a typed
-array); unary `+` and non-literal unary
+contains `Number(x)` is not a finding. The few uses that remain are per-line ALLOW entries (below). Type assertions work from an
+ALLOW-LIST too: in `src/` the keyword `as` is allowed ONLY as `as const` and in `import ... as` / `export ... as` renames (which are
+no assertion); every other assertion is a finding, whatever the type (`x as T`, `as never`, `as {}`, `as object`, `as unknown`,
+`as unknown as T`, `<T>x`), as is every user-defined type guard (`v is T`, `this is T`) and assertion signature (`asserts v`),
+and a `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` comment directive anywhere in `src/` (comments are otherwise dropped
+before the rules run). `satisfies` is allowed (it checks and changes no type). The identifier `any` is a finding as a type in every
+position (`x: any`, `<T = any>`, `Record<string, any>`); an object KEY named `any` (`{ any: 1 }`, `{ any?: T }`, after `{` `,` `;` and
+before `:`) is not the type and is clean. So a value is never pushed past the type checker by the author's word without a
+visible `ALLOW` entry; `src/` has exactly three such entries (`isSupportedLocale`'s `locale is string` guard, and `as Record` and
+`as T` in `readOptions`), each with its reason; unary `+` and non-literal unary
 `-`; `* / % **` (and compound forms; a generator's `function*` is not one); bitwise `~ ^ & << >> >>>` (and compound
 forms) and `|` next to a numeric literal; a binary `- 0`; float or 10-digit numeric literals; every `Intl` call,
 construction or alias; and every `.format(` / `.formatToParts(` / `.formatRange(` / `.formatRangeToParts(` /
@@ -131,11 +138,14 @@ What the guard does NOT flag, by design (it has no types): binary `+` / `-` in g
 non-literals (the type-union token), other computed or string-built member names (`x['valueOf']()`, `'for' + 'mat'`; a literal key that is
 exactly one of the five Intl names IS flagged), unicode-escaped identifiers, integer literals below ten digits, a statement that begins with a sign right after a block (`}` then `+x;`; after the head of an
 `if` / `while` / `for` / `with` it IS flagged), a
-type-position `Intl.X`. Since `any` and `as unknown as` are findings, the silent coercions that need one of them are NOT in
-this list any more (`(x as any) == 0`, `(x as any) > 0`, `x -= 1` on an `any`, `new Float64Array([x] as unknown as number[])`);
-a type-correct operator on two non-literals is the case the guard cannot see. The backstop for FLOAT paths is behavioural (a review measured: two float paths placed in a real function turned seven property tests
-red, the round-trip and the BigInt oracle among them): the 30-digit round-trip properties and the BigInt
-oracle fail as soon as a float is in the path (a float loses digits beyond 2^53). They cannot see a value sent to Intl
+type-position `Intl.X`, a bare shorthand `{ any }` IS flagged (conservative), and a `.tsx` file's JSX tag reads as an angle-bracket
+assertion (also flagged; `src/` has none). Because every assertion is a finding, a silent coercion that needs a cast is not in this
+list; what remains unseen is a type-correct operator on two non-literals where the compiler itself accepts the types (`a + b` on two
+strings the author believes are numbers is typed `string`, and nothing says it is wrong): the guard has no types, so for that case the
+backstop is the tests. The backstop for FLOAT paths is behavioural: the 30-digit round-trip properties and the BigInt oracle fail as
+soon as a float is in the path (a float loses digits beyond 2^53), and how many of them fail depends on WHERE the float is placed; the
+live selftest pins one placement, its mutant `rounding through Number().toFixed` (a float in `round.ts`'s rounding step turns the
+`digits round-trip` property test red). They cannot see a value sent to Intl
 as a string (Intl reads strings exactly): for a value routed through Intl the guard is the check, with the rounding-mode
 and negative-zero tests as a partial second line. The hermetic repo selftest only runs a coarse grep with no exemption marker; this test is
 the real guard.

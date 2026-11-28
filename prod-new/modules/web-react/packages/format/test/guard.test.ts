@@ -29,9 +29,12 @@ import { describe, expect, it } from 'vitest';
 //             dot (or after a global-object prefix)
 //   numparse  Number.parseFloat / Number.parseInt (also `Number?.parseInt`)
 //   math      Math.<anything>, and `Math` not followed by a dot (`const m = Math`, `Math['round']`)
-//   cast      the identifier `any` (a type, an assertion `x as any`, `<any>x`) and the double assertion `as unknown as`: either one
-//             lets an operator or a typed array take a value the compiler would have refused (`(x as any) == 0`, `x -= 1` on an
-//             any, `new Float64Array([x] as unknown as number[])`); src/ has neither
+//   cast      an ALLOW-LIST of assertions: `as` is allowed ONLY as `as const` and in `import { a as b }` / `import * as ns` /
+//             `export { a as b }` renames; every other `as T` (`as never`, `as {}`, `as unknown`, `as unknown as T`) and every
+//             angle-bracket assertion `<T>x` is a finding (a generic arrow `<T>(x) => y` is not); `satisfies` is allowed. And the
+//             identifier `any` as a TYPE in any position (a property KEY `{ any: 1 }` after `{` `,` `;` before `:` is clean)
+//   guard     a user-defined type guard (`v is T`, `this is T`) or assertion signature (`asserts v`)
+//   directive a `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` comment (the only rule that reads comments)
 //   Date.parse / Date.UTC are findings of kind `global` too: a string read into a float of milliseconds, with no cast to show for it
 //
 //   A NEW MEMBER OF A GLOBAL: GLOBAL_MEMBERS is pinned (the README list must equal it, and every entry must still be used in src/),
@@ -99,7 +102,7 @@ const ID_START = /[A-Za-z_$]/;
 const ID_PART = /[A-Za-z0-9_$]/;
 const KEYWORDS_BEFORE_REGEX = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'instanceof', 'else', 'do', 'await', 'yield']);
 
-export function lex(src: string): Token[] {
+export function lex(src: string, comments?: { text: string; line: number }[]): Token[] {
   const out: Token[] = [];
   let i = 0;
   let line = 1;
@@ -137,11 +140,14 @@ export function lex(src: string): Token[] {
     const two = src.slice(i, i + 2);
     if (c === '\n') { line++; i++; continue; }
     if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
-    if (two === '//') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (two === '//') { const from = i; while (i < src.length && src[i] !== '\n') i++; comments?.push({ text: src.slice(from, i), line }); continue; }
     if (two === '/*') {
+      const from = i;
+      const first = line;
       i += 2;
       while (i < src.length && src.slice(i, i + 2) !== '*/') { if (src[i] === '\n') line++; i++; }
       i += 2;
+      comments?.push({ text: src.slice(from, i), line: first });
       continue;
     }
     if (c === '"' || c === "'") {
@@ -235,7 +241,8 @@ export function globalUses(source: string): string[] {
 }
 
 export function scan(source: string): Finding[] {
-  const t = lex(source);
+  const comments: { text: string; line: number }[] = [];
+  const t = lex(source, comments);
   const lines = source.split('\n');
   const found: Finding[] = [];
   const add = (kind: string, text: string, line: number): void => void found.push({ kind, text, line, src: (lines[line - 1] ?? '').trim() });
@@ -274,6 +281,50 @@ export function scan(source: string): Finding[] {
     if (x.kind === 'id') return !KEYWORDS_BEFORE_REGEX.has(x.text);
     return x.kind !== 'tpl' || x.opens !== true;
   };
+  /** Is the token at `k` inside the braces of an `import { ... }` / `export { ... }` clause (a rename `a as b` there is no assertion)? */
+  const inClause = (k: number): boolean => {
+    let depth = 0;
+    for (let j = k - 1; j >= 0; j--) {
+      const x = t[j];
+      if (x?.kind !== 'punct') continue;
+      if (x.text === '}') depth++;
+      else if (x.text === '{') {
+        if (depth > 0) { depth--; continue; }
+        let h = j - 1;
+        if (t[h]?.text === 'type') h--;
+        while (t[h]?.kind === 'id' && t[h - 1]?.text === ',' && t[h - 2]?.kind === 'id') h -= 2; // `import a, { x }`
+        if (t[h]?.text === ',' && t[h - 1]?.kind === 'id') h--;
+        const head = t[h]?.text;
+        return head === 'import' || head === 'export' || (t[h]?.kind === 'id' && t[h - 1]?.text === 'import') || (t[h]?.kind === 'id' && t[h - 1]?.text === 'type' && t[h - 2]?.text === 'import');
+      }
+      else if (x.text === ';') return false;
+    }
+    return false;
+  };
+  /** Does the `<` at `k`, in a position where no value ends before it, open an angle-bracket assertion `<T>x` (not a generic arrow or signature `<T>(x) => y`)? */
+  const angleAssertion = (k: number): boolean => {
+    let depth = 0;
+    let j = k;
+    for (; j < t.length; j++) {
+      const x = t[j];
+      if (x?.kind !== 'punct') continue;
+      if (x.text === '<') depth++;
+      else if (x.text === '>') depth--;
+      else if (x.text === '>>') depth -= 2;
+      else if (x.text === '>>>') depth -= 3;
+      if (depth <= 0) break;
+    }
+    if (t[j + 1]?.text !== '(') return true;
+    let d = 0;
+    let m = j + 1;
+    for (; m < t.length; m++) {
+      const x = t[m];
+      if (x?.kind !== 'punct') continue;
+      if (x.text === '(') d++;
+      else if (x.text === ')' && --d === 0) break;
+    }
+    return !(t[m + 1]?.text === '=>' || t[m + 1]?.text === ':');
+  };
   t.forEach((tok, i) => {
     const prev = t[i - 1];
     const next = t[i + 1];
@@ -299,8 +350,17 @@ export function scan(source: string): Finding[] {
       // `Date.parse` / `Date.UTC` read a string into a float number of milliseconds with no cast to show for it
       if (!isMember && tok.text === 'Date' && dotNext && (member === 'parse' || member === 'UTC')) add('global', 'Date.' + member, tok.line);
       // a cast that hides a type from the compiler is how a float or a string gets into arithmetic without a trace
-      if (!dotBefore && tok.text === 'any') add('cast', 'any', tok.line);
+      // the identifier `any` is the TYPE, except as a property KEY (`{ any: 1 }`, `{ any?: T }`, after `{` `,` `;` and before `:`)
+      const key = (prev?.text === '{' || prev?.text === ',' || prev?.text === ';') && (next?.text === ':' || (next?.text === '?' && t[i + 2]?.text === ':'));
+      if (!dotBefore && tok.text === 'any' && !key) add('cast', 'any', tok.line);
+      // the ALLOW-LIST of assertions: `as` is allowed only as `as const` and in an import / export rename; every other
+      // `as T` is a finding (the compiler takes the author's word), and so is an angle-bracket assertion (below)
       if (tok.text === 'as' && next?.text === 'unknown' && t[i + 2]?.text === 'as') add('cast', 'as unknown as', tok.line);
+      const doubleTail = prev?.text === 'unknown' && t[i - 2]?.text === 'as'; // the second `as` of `as unknown as`: reported once, above
+      if (tok.text === 'as' && !dotBefore && next?.text !== 'const' && next?.text !== 'any' && !doubleTail && !(next?.text === 'unknown' && t[i + 2]?.text === 'as') && prev?.text !== '*' && !inClause(i)) add('cast', 'as ' + (next?.text ?? ''), tok.line);
+      // a user-defined type guard (`x is T`, `this is T`) and an assertion signature (`asserts x`) let the author's word through
+      if (tok.text === 'is' && prev?.kind === 'id' && !KEYWORDS_BEFORE_REGEX.has(prev.text)) add('guard', `${prev.text} is ${next?.text ?? ''}`, tok.line);
+      if (tok.text === 'asserts' && prev?.text === ':' && next?.kind === 'id') add('guard', 'asserts ' + (next?.text ?? ''), tok.line);
       if (!isMember && tok.text === 'BigInt' && !callNext) add('global', 'BigInt', tok.line);
       if (!isMember && tok.text === 'Math') add('math', dotNext ? 'Math.' + member : 'Math', tok.line);
       if (dotBefore && INTL_MEMBERS.has(tok.text)) add('intlcall', '.' + tok.text + (next?.text === '(' ? argsAfter(i + 1) : ''), tok.line);
@@ -327,6 +387,7 @@ export function scan(source: string): Finding[] {
       if (/[.eE]/.test(tok.text) && !/^0[xX]/.test(tok.text)) add('literal', tok.text, tok.line);
       else if (tok.text.replace(/_/g, '').length >= 10) add('literal', tok.text, tok.line);
     } else if (tok.kind === 'punct') {
+      if (tok.text === '<' && next?.text !== 'any' && !(prev !== undefined && endsValue(i - 1)) && angleAssertion(i)) add('cast', '<' + (next?.text ?? '') + '>', tok.line);
       // `function* gen`, `yield* x`, `export * from` and `import * as ns` are not multiplications
       const generator = prev?.kind === 'id' && ['function', 'yield', 'async', 'export', 'import'].includes(prev.text);
       const binary = prev !== undefined && endsValue(i - 1) && !generator;
@@ -339,6 +400,11 @@ export function scan(source: string): Finding[] {
       if (tok.text === '|' && (next?.kind === 'num' || prev?.kind === 'num')) add('bitwise', `${prev?.text ?? ''} | ${next?.text ?? ''}`, tok.line);
     }
   });
+  // a comment directive switches the compiler's check off for a line or a file
+  for (const c of comments) {
+    const m = /@ts-(ignore|expect-error|nocheck)\b/.exec(c.text);
+    if (m) add('directive', m[0], c.line);
+  }
   return found;
 }
 
@@ -390,8 +456,11 @@ export const ALLOW: readonly Allowed[] = [
   { file: 'number.ts', kind: 'member', text: '.toString', line: 'if (typeof value === \'bigint\') text = value.toString();', why: 'a bigint as digits' },
   { file: 'number.ts', kind: 'call', text: 'String(', line: 'else if (typeof value === \'number\') text = Number.isSafeInteger(value) ? String(value) : undefined;', why: 'a safe integer (Number.isSafeInteger checked on the same line) as digits' },
   { file: 'round.ts', kind: 'arith', text: 'lastKept % 2', line: 'return mode === \'half-up\' ? true : lastKept % 2 === 1;', why: 'parity of one ASCII digit (half-even)' },
+  { file: 'locale.ts', kind: 'guard', text: 'locale is string', line: 'export function isSupportedLocale(locale: unknown): locale is string {', why: 'the one user-defined type guard: its body tests typeof string, a length bound and both supportedLocalesOf lists, so the narrowing is earned, and every caller needs the string type' },
+  { file: 'types.ts', kind: 'cast', text: 'as Record', line: 'const v = (options as Record<string, unknown>)[k]; // read first: a hostile accessor or Proxy `get` is `bad-options`', why: 'options is already proven a non-null non-array object two lines above; the cast only allows an index read of an unknown-valued record' },
+  { file: 'types.ts', kind: 'cast', text: 'as T', line: 'return out as T;', why: 'readOptions<T> is the one place a snapshot record becomes the caller-declared options type; every key is read from the caller\'s own list and each caller validates the values (bad-options on a wrong one)' },
 ];
-export const ALLOW_COUNT = 37;
+export const ALLOW_COUNT = 40;
 
 /** Findings of `source` that no remaining allow entry covers (entries are consumed from `allow`). */
 export function judge(file: string, source: string, allow: Allowed[]): { open: string[] } {
@@ -828,10 +897,62 @@ describe('the source contains no float-based formatting or arithmetic on values,
     expect(kinds('const f = new Float64Array([x] as unknown as number[]);')).toEqual(['cast:as unknown as']);
     expect(kinds('const a = Date.parse(s); const b = Date.UTC(1, 2);')).toEqual(['global:Date.parse', 'global:Date.UTC']);
     expect(kinds('const a = globalThis.Date.parse(s);')).toEqual(['global:Date.parse']);
-    // the good fixtures: a single assertion, `unknown` alone, a property named any, a comment, a string, a Date built from parts
-    expect(kinds('const a = x as unknown; const b = y as number; const c = Promise.any(p); const d = o.any; const e = new Date(s); const f = d.getTime();')).toEqual([]);
+    // the good fixtures: `unknown` alone, a property named any, a comment, a string, a Date built from parts (a plain `as T` is a finding now: see the next test)
+    expect(kinds('const a: unknown = x; const b = Promise.all(y); const c = Promise.any(p); const d = o.any; const e = new Date(s); const f = d.getTime();')).toEqual([]);
     expect(kinds('// (x as any) == 0\nconst s = "as unknown as number"; const t = `any`;')).toEqual([]);
     expect(kinds('const a = x.Date.parse(s);')).toEqual([]);
+  });
+  it('the ALLOW-LIST of assertions: every `as T`, angle-bracket assertion, type guard and compiler directive is a finding; `as const`, `satisfies` and import / export renames are not (bad + good fixtures)', () => {
+    const bad: Record<string, string> = {
+      'never then compare': 'const a = (s as never) > 0;',
+      'double through {}': 'const a = [x] as {} as number[];',
+      'double through object': 'const a = [x] as object as number[];',
+      'parenthesised unknown': 'const a = ([x] as unknown) as number[];',
+      'unknown held in a local': 'const u = s as unknown; const a = (u as number) > 0;',
+      'a plain as T': 'const b = y as number;',
+      'as T on a call result': 'const b = f() as string;',
+      'angle-bracket': 'const b = <number>y;',
+      'angle-bracket over a parenthesis': 'const b = <number>(y);',
+      'nested angle-bracket': 'const b = <Array<number>>y;',
+      'ts-ignore line': '// @ts-ignore\nconst n: number = s;',
+      'ts-expect-error line': '// @ts-expect-error\nconst n: number = s;',
+      'ts-nocheck block': '/* @ts-nocheck */\nconst n = 1;',
+      'ts-ignore trailing': 'const n: number = s; // @ts-ignore',
+      'lying guard': 'function ok(v: unknown): v is number { return true; }',
+      'lying guard on this': 'class A { m(): this is B { return true; } }',
+      'assertion signature': 'function ok(v: unknown): asserts v { }',
+    };
+    for (const [name, src] of Object.entries(bad)) expect(scan(src).length, name).toBeGreaterThan(0);
+    expect(kinds('const a = (s as never) > 0;')).toEqual(['cast:as never']);
+    expect(kinds('const a = [x] as {} as number[];')).toEqual(['cast:as {', 'cast:as number']);
+    expect(kinds('const b = <number>y;')).toEqual(['cast:<number>']);
+    expect(kinds('// @ts-ignore\nconst n = 1;')).toEqual(['directive:@ts-ignore']);
+    expect(kinds('function ok(v: unknown): v is number { return true; }')).toEqual(['guard:v is number']);
+    const good: Record<string, string> = {
+      'as const': 'export const K = ["a", "b"] as const; const o = { a: 1 } as const;',
+      'satisfies': 'const o = { a: 1 } satisfies Record<string, number>;',
+      'import rename': 'import { a as b, type c as d } from "./x"; import * as ns from "./y"; import e, { f as g } from "./z";',
+      'export rename': 'const a = 1; export { a as b }; export * as ns from "./y"; export { c as d } from "./z";',
+      'type import rename': 'import type { A as B } from "./x";',
+      'generic arrow': 'const f = <T>(x: T): T => x; type G = <T>(x: T) => T;',
+      'generic call': 'const a = f<number>(1); const m = new Map<string, number>();',
+      'comparison': 'const a = i < n; const b = (i) < (n);',
+      'a word in a comment or string': '// x as T, <T>x, v is number, @ts-ignored\nconst s = "// @ts-ignore as number v is T";',
+      'a member named is / as': 'const a = o.is(1); const b = o.as;',
+    };
+    for (const [name, src] of Object.entries(good)) expect(kinds(src), name).toEqual([]);
+    // the `as` after a value inside an object that merely sits in an import-like position is still an assertion
+    expect(kinds('export const v = { a: x as number };')).toEqual(['cast:as number']);
+    expect(kinds('export default y as number;')).toEqual(['cast:as number']);
+  });
+  it('the identifier `any`: a property KEY is clean, the TYPE is a finding in every position (decision pinned, bad + good)', () => {
+    expect(kinds('const a = { any: 1 }; type T = { any: infer U }; const b = { x: 1, any: 2 };')).toEqual([]);
+    expect(kinds('type T = { any?: string };')).toEqual([]);
+    expect(kinds('const a = o.any; const b = { any: 1 }.any;')).toEqual([]);
+    expect(kinds('type F<T = any> = T;')).toEqual(['cast:any']);
+    expect(kinds('type C<T> = T extends string ? any : never;')).toEqual(['cast:any']);
+    expect(kinds('type R = Record<string, any>; type U = [any, number]; let x: any;')).toEqual(['cast:any', 'cast:any', 'cast:any']);
+    expect(kinds('const a = { any };')).toEqual(['cast:any']);
   });
   it('the finding text is clean for an optional call or index on a global, and `Name?.member` is a member access like `Name.member` (control)', () => {
     // the text must never print a half member such as `Number.(`
