@@ -56,9 +56,9 @@ here would be a threshold nobody derived.
 | `install-hosts-selftest.sh` | 52 |
 | `integration-train-selftest.sh` | 633 |
 | `lint-parallel-selftest.sh` | 44 |
-| `monorepo-assembly-selftest.sh` | 114 |
-| `monorepo-root-ci-selftest.sh` | 127 |
-| `monorepo-root-selftest.sh` | 490 |
+| `monorepo-assembly-selftest.sh` | 138 |
+| `monorepo-root-ci-selftest.sh` | 130 |
+| `monorepo-root-selftest.sh` | 501 |
 | `mutation-baseline-selftest.sh` | 31 |
 | `plan-dag-selftest.sh` | 347 |
 | `run-once-selftest.sh` | 172 |
@@ -66,6 +66,6 @@ here would be a threshold nobody derived.
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
 | `token-report-selftest.sh` | 20 |
-| `web-api-client-selftest.sh` | 129 |
-| `web-format-selftest.sh` | 56 |
-| **total** | **5082** |
+| `web-api-client-selftest.sh` | 131 |
+| `web-format-selftest.sh` | 57 |
+| **total** | **5123** |
