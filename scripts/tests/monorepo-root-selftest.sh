@@ -196,7 +196,7 @@ for u in a b c; do
   printf 'check-fast:\n\t@echo "%s check-fast" >> "$(LOG)"\nverify:\n\t@echo "%s verify" >> "$(LOG)"; %s\n' "$u" "$u" "$([[ $u == b ]] && echo 'exit 3' || echo true)" > "$F/services/$u/Makefile"
 done
 printf 'check-fast:\n\t@echo "db check-fast" >> "$(LOG)"\n' > "$F/db/Makefile"
-printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"test":"x","typecheck":"x"}}\n' > "$F/packages/p/package.json"
+printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"test":"vitest run","typecheck":"tsc -p tsconfig.json"}}\n' > "$F/packages/p/package.json"
 printf "lockfileVersion: '9.0'\n" > "$F/pnpm-lock.yaml"
 printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\n' > "$F/fakepnpm"; chmod +x "$F/fakepnpm"
 cat > "$F/repo.yaml" <<'E'
@@ -225,7 +225,7 @@ expect "the settings-check target runs the check (the fake tree is valid)" 0 "^O
 B="$tmp/base"; cp -R "$alone" "$B"
 for p in a dist; do
   mkdir -p "$B/packages/$p"
-  printf '{"name":"%s","version":"1.0.0","private":true,"scripts":{"typecheck":"true","test":"true"},"dependencies":{"typescript":"catalog:"}}\n' "$p" > "$B/packages/$p/package.json"
+  printf '{"name":"%s","version":"1.0.0","private":true,"scripts":{"typecheck":"tsc -p tsconfig.json","test":"vitest run"},"dependencies":{"typescript":"catalog:"}}\n' "$p" > "$B/packages/$p/package.json"
 done
 sed -i.b 's|^units: \[\]|units:\n  - { id: pkg-a, kind: package, language: ts, path: packages/a }\n  - { id: pkg-dist, kind: package, language: ts, path: packages/dist }|' "$B/repo.yaml"; rm "$B/repo.yaml.b"
 minlock "$B"
@@ -383,7 +383,7 @@ logis() { [[ "$(tr '\n' ',' < "$LOG")" == "$1" ]]; }
 TP="$(cd "$tmp" && pwd -P)"
 tsroot() { # <dir>: a root with one package unit, pkg-p, whose scripts are typecheck and test
   local d="$1"; mkfake "$d"; mkdir -p "$d/packages/p"
-  printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"typecheck":"x","test":"x"}}\n' > "$d/packages/p/package.json"
+  printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"typecheck":"tsc -p tsconfig.json","test":"vitest run"}}\n' > "$d/packages/p/package.json"
   minlock "$d"
   printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-p, kind: package, language: ts, path: packages/p }\n' > "$d/repo.yaml"
   printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\n[[ "$*" == *" run typecheck" && -n "${FAIL_TC:-}" ]] && exit 4\nexit 0\n' > "$d/fakepnpm"; chmod +x "$d/fakepnpm"
@@ -1433,6 +1433,86 @@ os.rmdir(os.path.join(W, "services")) if os.path.isdir(os.path.join(W, "services
 P
 while IFS= read -r l; do case "$l" in "ok   "*) pass "${l#ok   }";; "FAIL "*) fail "${l#FAIL }";; *) fail "matrix output" "$l";; esac; done < "$tmp/matrix.out"
 [[ -s "$tmp/matrix.out" ]] || fail "matrix produced no output"
+
+# ---- the manifest rules `ts-typecheck`, `ts-test` (a script that cannot fail is no gate) and `pkg-name` (one valid name each)
+# candidate fixtures: a root with TS package units whose `scripts` / `name` are written as RAW JSON, then checked.
+vr() { # <dir> <name> <typecheck json> <test json> [<pkg dir name>]: the package at packages/<dir name> (default p), appended to repo.yaml
+  local d="$1" pd="${5:-p}"; mkdir -p "$d/packages/$pd"
+  printf '{"name":%s,"version":"1.0.0","private":true,"scripts":{"typecheck":%s,"test":%s}}\n' "$2" "$3" "$4" > "$d/packages/$pd/package.json"
+  if [[ -f "$d/repo.yaml" ]]; then printf '  - { id: pkg-%s, kind: package, language: ts, path: packages/%s }\n' "$pd" "$pd" >> "$d/repo.yaml"
+  else printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-%s, kind: package, language: ts, path: packages/%s }\n' "$pd" "$pd" > "$d/repo.yaml"; fi
+  minlock "$d"
+}
+vri=0
+vnew() { vri=$((vri + 1)); VR="$TP/vr$vri"; mkfake "$VR"; }
+vcase() { # <label> <rule> <typecheck json> <test json>: RED naming the rule and the file, at the script's line
+  local out rc; vnew; vr "$VR" '"p"' "$3" "$4"; out="$(check "$VR" 2>&1)"; rc=$?
+  if [[ $rc -eq 1 ]] && grep -Eq "^packages/p/package.json:[0-9]+: $2 unit pkg-p: scripts\.${2#ts-} " <<<"$out" && [[ "$(grep -c ': ts-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
+}
+vgood() { local out rc; vnew; vr "$VR" "${VGN:-\"p\"}" "$2" "$3"; out="$(check "$VR" 2>&1)"; rc=$?; [[ $rc -eq 0 ]] && grep -q '^OK' <<<"$out" && pass "$1" || fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; }
+for v in '""' '"true"' '"exit 0"' '"echo skip"' 'null' '7' '"tsc -p tsconfig.json || true"' '"tsc -p ../other/tsconfig.json"' '"echo ok && tsc -p tsconfig.json"' '"tsc -p tsconfig.json; true"' '"tsc -p tsconfig.json | cat"' '"tsc -p $(echo x)"'; do
+  vcase "ts-typecheck: typecheck = $v is RED" ts-typecheck "$v" '"vitest run"'
+done
+for v in '"tsc -p tsconfig.json"' '"tsc --project tsconfig.json"' '"tsc --noEmit"' '"tsc -p tsconfig.json --noEmit"' '"tsc --noEmit -p tsconfig.json"' '"  tsc -p ./src/tsconfig.build.json  "'; do
+  vgood "ts-typecheck: typecheck = $v is accepted" "$v" '"vitest run"'
+done
+for v in '""' 'null' '7' '"true"' '"exit 0"' '":"' '"vitest run || true"'; do
+  vcase "ts-test: test = $v is RED" ts-test '"tsc -p tsconfig.json"' "$v"
+done
+for v in '"vitest run"' '"node --test"' '"jest"'; do vgood "ts-test: test = $v is accepted (the runner is not constrained)" '"tsc -p tsconfig.json"' "$v"; done
+# pkg-name: duplicates (between two packages, and with the root), and invalid names
+ncase() { # <label> <name json> <egrep for the finding>
+  local out rc; vnew; vr "$VR" "$2" '"tsc -p tsconfig.json"' '"vitest run"'; out="$(check "$VR" 2>&1)"; rc=$?
+  if [[ $rc -eq 1 ]] && grep -Eq -- "$3" <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
+}
+vnew; vr "$VR" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' a; vr "$VR" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' b
+out="$(check "$VR" 2>&1)"; rc=$?
+if [[ $rc -eq 1 ]] && grep -Eq "^packages/a/package.json:1: pkg-name name '@acme/format' is also the name of packages/b/package.json" <<<"$out" \
+   && grep -Eq "^packages/b/package.json:1: pkg-name name '@acme/format' is also the name of packages/a/package.json" <<<"$out"; then pass "pkg-name: two packages of one name are RED, one finding per file naming the other"
+else fail "pkg-name: duplicate between packages" "exit $rc: $(head -c 300 <<<"$out")"; fi
+rootname="$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' "$VR/package.json")"
+ncase "pkg-name: a package named like the root package.json is RED, in both files" "\"$rootname\"" "^packages/p/package.json:1: pkg-name name '$rootname' is also the name of package.json"
+vnew; vr "$VR" "\"$rootname\"" '"tsc -p tsconfig.json"' '"vitest run"'; out="$(check "$VR" 2>&1)"
+grep -Eq "^package.json:[0-9]+: pkg-name name '$rootname' is also the name of packages/p/package.json" <<<"$out" && pass "pkg-name: the root manifest is named too, with the package's file" || fail "pkg-name: root side of the duplicate" "$(head -c 300 <<<"$out")"
+ncase "pkg-name: an upper-case name is RED" '"Acme"' "^packages/p/package.json:1: pkg-name .*'Acme' is not a valid npm package name"
+ncase "pkg-name: a name with a space is RED" '"my pkg"' "^packages/p/package.json:1: pkg-name .*'my pkg' is not a valid"
+ncase "pkg-name: an empty name is RED" '""' "^packages/p/package.json:1: pkg-name .*must be a non-empty string"
+ncase "pkg-name: a name with a leading underscore is RED" '"_p"' "pkg-name .*'_p' is not a valid"
+ncase "pkg-name: a name with a leading dot is RED" '".p"' "pkg-name .*'.p' is not a valid"
+ncase "pkg-name: a scope with upper case is RED" '"@Acme/p"' "pkg-name .*'@Acme/p' is not a valid"
+ncase "pkg-name: a name over 214 characters is RED" "\"$(printf 'a%.0s' $(seq 1 215))\"" "pkg-name .*longer than 214"
+ncase "pkg-name: a name that is not a string is RED" '7' "^packages/p/package.json:1: pkg-name .*must be a non-empty string"
+vnew; vr "$VR" '"p"' '"tsc -p tsconfig.json"' '"vitest run"'; "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["name"];json.dump(d,open(p,"w"),indent=2)' "$VR/packages/p/package.json"
+out="$(check "$VR" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^packages/p/package.json:1: pkg-name .*must be a non-empty string" <<<"$out" && pass "pkg-name: a manifest with no name is RED" || fail "pkg-name: missing name" "exit $rc: $(head -c 300 <<<"$out")"
+VGN='"@acme/p.q_r~s-t"' vgood "pkg-name: a scoped name with dot, underscore, tilde, dash is accepted (control)" '"tsc -p tsconfig.json"' '"vitest run"'
+# mutants: the rule removed -> the bad fixture passes; each has a control (the unmutated copy, placed the same way, must be RED)
+vmi=0
+vmut() { # <name> <old> <new> <fixture fn>: the fixture function prints a bad tree's check output for the copy in $1; control must contain "pkg-name|ts-" lines, mutant none
+  local name="$1" old="$2" new="$3" fx="$4" pat="$5"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
+  "$fx" "$c"; "$fx" "$m"
+  grep -Eq -- "$pat" <<<"$(check "$c" 2>&1)" || { fail "control for mutant: $name" "the unmutated copy does not report $pat"; return; }
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/scripts/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if grep -Eq -- "$pat" <<<"$(check "$m" 2>&1)"; then fail "mutant: $name" "the finding is still reported after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+fx_tc() { mkfake "$1"; vr "$1" '"p"' '"true"' '"vitest run"'; }
+fx_te() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"exit 0"'; }
+fx_dup() { mkfake "$1"; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' a; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' b; }
+fx_inv() { mkfake "$1"; vr "$1" '"Acme P"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+vmut "ts-typecheck removed" 'for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):' 'for sname, prob in (("test", test_problem),):' fx_tc "ts-typecheck"
+vmut "ts-typecheck accepts any non-empty string" 'if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    toks' 'if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    return None
+    toks' fx_tc "ts-typecheck"
+vmut "ts-test removed" 'for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):' 'for sname, prob in (("typecheck", typecheck_problem),):' fx_te "ts-test"
+vmut "pkg-name uniqueness removed" '            if len(holders) > 1:' '            if False:' fx_dup "pkg-name .*is also the name of"
+vmut "pkg-name validity removed" '        why = name_problem(data.get("name"))' '        why = None' fx_inv "pkg-name .*not a valid"
+vmut "pkg-name check not called" '    check_names(root, pkgs, f)
+' '' fx_dup "pkg-name"
 
 # ---- pnpm: the assembled root really installs (offline, zero third-party dependencies); live section, MONOREPO_LIVE=1
 have_pm="$(pnpm -v 2>/dev/null | tail -1)"

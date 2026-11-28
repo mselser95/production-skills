@@ -616,6 +616,85 @@ def path_problem(root, rel):
     return None
 
 
+NPM_NAME_PART = r"[a-z0-9][a-z0-9._~-]*"
+NPM_NAME_RX = re.compile(r"(?:@%s/)?%s" % (NPM_NAME_PART, NPM_NAME_PART), re.ASCII)
+TS_PATH_CH = re.compile(r"[A-Za-z0-9_@.-]+", re.ASCII)
+VACUOUS_TEST_RX = re.compile(r"\s*(?:true|:|exit(?:\s+0)?)\s*;?\s*|.*\|\|\s*true\s*;?\s*", re.DOTALL)
+
+
+def name_problem(name):
+    """None, or why `name` is not a valid npm package name (scoped or not): a non-empty string of at most 214
+    characters, lower case, only a-z 0-9 - . _ ~ (and one `@scope/` prefix), no leading dot or underscore."""
+    if not isinstance(name, str) or not name:
+        return "must be a non-empty string"
+    if len(name) > 214:
+        return "is longer than 214 characters"
+    if not NPM_NAME_RX.fullmatch(name):
+        return "%r is not a valid npm package name (lower case a-z 0-9 - . _ ~ only, no leading . or _, optional @scope/ prefix)" % name
+    return None
+
+
+def _ts_path_ok(tok):
+    segs = tok.split("/")
+    return not tok.startswith("-") and all(sg and sg != ".." and TS_PATH_CH.fullmatch(sg) for sg in segs)
+
+
+def typecheck_problem(cmd):
+    """None, or why a TypeScript unit's `typecheck` script is not a real compiler call. Grammar (after trim, single
+    spaces): `tsc --noEmit` | `tsc -p|--project PATH` | `tsc -p|--project PATH --noEmit` | `tsc --noEmit -p|--project
+    PATH`; PATH is relative, inside the unit (no `..`, not absolute), made of A-Za-z0-9 _ @ . - and `/`."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    toks = cmd.strip().split(" ")
+    ok = False
+    if toks[0] == "tsc" and all(toks[1:]):
+        r = toks[1:]
+        flag = ("-p", "--project")
+        if r == ["--noEmit"]:
+            ok = True
+        elif len(r) == 2 and r[0] in flag and _ts_path_ok(r[1]):
+            ok = True
+        elif len(r) == 3 and r[0] in flag and _ts_path_ok(r[1]) and r[2] == "--noEmit":
+            ok = True
+        elif len(r) == 3 and r[0] == "--noEmit" and r[1] in flag and _ts_path_ok(r[2]):
+            ok = True
+    if not ok:
+        return ("%r is not one of `tsc --noEmit`, `tsc -p|--project <path>`, `tsc -p|--project <path> --noEmit`, "
+                "`tsc --noEmit -p|--project <path>` (<path> relative, inside the unit, no `..`; nothing chained)" % cmd)
+    return None
+
+
+def test_problem(cmd):
+    """None, or why a TypeScript unit's `test` script runs nothing: not a string, empty, or `true`, `:`, `exit [0]`,
+    anything ending in `|| true`. Which runner it names is not constrained."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    if VACUOUS_TEST_RX.fullmatch(cmd):
+        return "%r runs no test (empty, `true`, `:`, `exit 0` or ends in `|| true`)" % cmd
+    return None
+
+
+def check_names(root, pkgs, f):
+    """rule `pkg-name`: every manifest (root included) has a valid npm name, unique across the workspace."""
+    owner = {}
+    for d, data, text in pkgs:
+        if not isinstance(data, dict):
+            continue
+        pf = os.path.relpath(os.path.join(d, "package.json"), root)
+        ln = line_of(text, "name", "name")
+        why = name_problem(data.get("name"))
+        if why:
+            f.append((pf, ln if "name" in data else 1, "pkg-name", "package.json `name` %s" % why))
+            continue
+        owner.setdefault(data["name"], []).append((pf, ln))
+    for name, holders in owner.items():
+        for i, (pf, ln) in enumerate(holders):
+            if len(holders) > 1:
+                other = holders[1] if i == 0 else holders[0]
+                f.append((pf, ln, "pkg-name", "name %r is also the name of %s: pnpm cannot tell two workspace packages "
+                          "of one name apart" % (name, other[0])))
+
+
 def check_workspace(root, f):
     """The allow-list check of pnpm-workspace.yaml -> (catalog, catalogs, globs, glob line map)."""
     wsfile = "pnpm-workspace.yaml"
@@ -836,6 +915,7 @@ def check(root):
         pkgs.append((d, data, text))
     for d, data, text in pkgs:
         check_package(root, d, data, text, pm, eng, cat, cats, f)
+    check_names(root, pkgs, f)
     check_files(root, set(d for d, _, _ in pkgs) | parse_failed, f)
     if wsdirs and os.path.isfile(os.path.join(root, "pnpm-workspace.yaml")) \
             and not os.path.isfile(os.path.join(root, "pnpm-lock.yaml")):
@@ -873,7 +953,7 @@ def check(root):
             if not os.path.isfile(pj):
                 f.append((u["path"] + "/package.json", 1, "unit-target", "unit %s: package.json missing" % u["id"]))
                 continue
-            _, _, perr = read_json(pj)
+            pdata, ptext, perr = read_json(pj)
             if perr:  # one finding for a manifest that does not parse; the rules that read it are skipped
                 if p not in parse_failed:
                     parse_failed.add(p)
@@ -889,6 +969,11 @@ def check(root):
                               "unit %s: package.json has no `%s` script%s" % (
                                   u["id"], st, " (the type check: the `check-fast` target of a TypeScript unit runs it)"
                                   if t == "check-fast" else "")))
+            scr = pdata.get("scripts") if isinstance(pdata, dict) else None
+            for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):
+                if isinstance(scr, dict) and sname in scr and prob(scr[sname]):
+                    f.append((u["path"] + "/package.json", line_of(ptext, "scripts", sname),
+                              "ts-" + sname, "unit %s: scripts.%s %s" % (u["id"], sname, prob(scr[sname]))))
             continue
         mk = u["path"] + "/Makefile"
         if unit_catch_all(p):
