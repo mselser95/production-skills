@@ -56,13 +56,13 @@ here would be a threshold nobody derived.
 | `integration-train-selftest.sh` | 584 |
 | `lint-parallel-selftest.sh` | 44 |
 | `monorepo-assembly-selftest.sh` | 113 |
-| `monorepo-root-selftest.sh` | 488 |
+| `monorepo-root-selftest.sh` | 490 |
 | `mutation-baseline-selftest.sh` | 31 |
 | `plan-dag-selftest.sh` | 347 |
 | `run-once-selftest.sh` | 172 |
-| `service-python-gates-selftest.sh` | 97 |
+| `service-python-gates-selftest.sh` | 109 |
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
 | `token-report-selftest.sh` | 20 |
 | `web-format-selftest.sh` | 54 |
-| **total** | **4644** |
+| **total** | **4658** |

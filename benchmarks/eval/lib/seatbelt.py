@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """seatbelt.py <workdir> <home> <gocache> <tmpdir> <read-only|workspace-write>
-              [--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]...   -> sandbox-exec profile on stdout
+              [--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs]   -> sandbox-exec profile on stdout
 
 WHY. Claude Code has no OS sandbox of its own here (Codex does). A tool
 allowlist is a prefix match: `go test -exec <prog>`, `go build -o /anywhere`,
@@ -32,6 +32,8 @@ Profile, in this order (Seatbelt uses the LAST matching rule):
   6. `--readonly-file P` (a staged credential inside the RW home): `(deny file-write* (literal P))` last of
      all, so the file stays READABLE but cannot be written, truncated, unlinked, renamed over, replaced by a
      symlink or created anew under that name (proved by selftest 14v3). P is taken as dirname-realpath + basename.
+  7. `--allow-managed-prefs` (no value; passed by the Codex host ONLY): ONE extra delimited block after the IPC block,
+     see MANAGED_PREFS_BLOCK. Without the flag the profile is byte-identical to what it was before the flag existed.
 Fail closed (exit 2): a re-allowed path that IS or CONTAINS a denied root, a `--deny-read` path or a
 `--protect` path (the profile's own dir): the re-allow would re-open what is denied. Paths are
 resolved with realpath (/var -> /private/var) because seatbelt matches the resolved path. No
@@ -46,7 +48,49 @@ DEFAULT_ROOTS = ("/Users", "/Volumes", "/private/tmp", "/tmp", "/private/var/fol
 RUNTIME_DENY = ("/private/var/run", "/var/run")
 SOCK_RE = r'(docker\.sock|agent[^/]*\.sock|S\.gpg-agent[^/]*|S\.ssh-agent[^/]*|/Listeners)$'
 USAGE = ("usage: seatbelt.py <workdir> <home> <gocache> <tmpdir> <read-only|workspace-write> "
-         "[--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]...")
+         "[--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs]")
+
+# ONE delimited block, emitted last. `(allow default)` leaves every kernel/IPC channel open that does not touch a file path,
+# and those persist or act OUTSIDE the cell (a shared-memory name holding the staged credential outlives the cell; a
+# `kill -9` of the harness's holder process disables the credential wipe). Each rule below was shown OPEN by a probe before it was
+# added (selftest section 24); channels that were already closed (unix sockets and xattr outside the cell, launchd `submit`,
+# `defaults write` into the real user domain) have a case and no rule. Operation names are those macOS 27.2 accepts: an unknown
+# name makes sandbox-exec reject the whole profile, which the adapters turn into exit 79 (they run `sandbox-exec -f P /usr/bin/true` first).
+IPC_BLOCK = [
+    ";; BEGIN ipc-and-signal denies (seatbelt.py IPC_BLOCK)",
+    "(deny ipc-posix-shm*)",                      # POSIX shm: a named segment would outlive the cell and carry data out
+    "(deny ipc-posix-sem*)",                      # POSIX named semaphores: same, a name outside the cell
+    "(deny ipc-sysv-shm)",                        # SysV shared memory: a segment outlives the cell
+    "(deny ipc-sysv-sem)",                        # SysV semaphores
+    "(deny ipc-sysv-msg)",                        # SysV message queues
+    "(deny signal)",                              # no signal to any process ...
+    "(allow signal (target same-sandbox))",       # ... except the cell's own (itself and its children): the holder and the harness are outside
+    '(deny mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.pboard"))',    # the user's pasteboard (pbcopy)
+    ";; END ipc-and-signal denies",
+]
+
+# Codex >= 0.157 calls CFPreferencesAppSynchronize("com.openai.codex") at start (loader source read for 0.157 to 0.172, file
+# codex-rs/config/src/loader/macos.rs) and exits with "Failed to synchronize managed preferences" when it returns 0; there is no
+# documented switch. Measured on macOS 27.2: the denied operation is `ipc-posix-shm-read-data` on cfprefsd's shared-memory pages
+# (names apple.cfprefs.daemonv1 and apple.cfprefs.<uid>v1), blocked by the `(deny ipc-posix-shm*)` of IPC_BLOCK; mach lookups were
+# never the problem. Only with --allow-managed-prefs, emitted after IPC_BLOCK. Precedence, measured: a rule on the SPECIFIC operation
+# (ipc-posix-shm-read-data) beats the `(deny ipc-posix-shm*)` parent wherever it sits (the allow placed BEFORE the deny works too), so
+# the position is for readers, not for effect; selftest 24l proves the behaviour and 24p/24q that the allow stays read-data and two names.
+# Measured: the profile language cannot scope preference reads by domain (`user-preference-read` with `preference-domain` loads and
+# changes nothing; a file-read deny on /Library/Managed Preferences does not stop cfprefsd either).
+# EXPOSED with the flag: forced (administrator-managed) values of ANY domain, and the global and system domains through the
+# preferences API (without the flag that API returns defaults; the same values were already readable as FILES under /Library), and
+# the counters of the per-user page, which change when any application writes a preference (an observable signal, read-only).
+# STILL BLOCKED: per-user domains (the /Users file deny reaches cfprefsd, measured) and every preference write.
+MANAGED_PREFS_BLOCK = [
+    ";; BEGIN managed-prefs (seatbelt.py MANAGED_PREFS_BLOCK, --allow-managed-prefs)",
+    # READ-DATA only on exactly cfprefsd's two pages: no shm create/write, no apple.shm.notification_center (not needed: sync returns 1 without it)
+    '(allow ipc-posix-shm-read-data (ipc-posix-name-regex #"^apple\\.cfprefs\\.(daemon|[0-9]+)v1$"))',
+    # writes to user defaults are persistence outside the cell: denied by name, on top of the file-write deny on ~/Library/Preferences
+    # (the explicit rule is the one that decides when the user's home is not a denied root; selftest 24o)
+    "(deny user-preference-write)",
+    ";; END managed-prefs",
+]
 
 
 def bad(p):
@@ -69,11 +113,20 @@ def main():
         return 2
     workdir, home, gocache, tmpdir, mode = sys.argv[1:6]
     rest = sys.argv[6:]
-    if len(rest) % 2:
-        print("seatbelt.py: option without a value", file=sys.stderr)
-        return 2
     roots, allow_read, deny_read, protect, reallow, rofiles = [], [], [], [], [], []
-    for flag, val in zip(rest[0::2], rest[1::2]):
+    managed = False
+    i = 0
+    while i < len(rest):
+        flag = rest[i]
+        if flag == "--allow-managed-prefs":   # the only option without a value
+            managed = True
+            i += 1
+            continue
+        if i + 1 >= len(rest):
+            print("seatbelt.py: option without a value", file=sys.stderr)
+            return 2
+        val = rest[i + 1]
+        i += 2
         if flag == "--deny-root":
             roots.append(val)
         elif flag == "--allow-read":
@@ -172,6 +225,9 @@ def main():
         out.append('(deny file-write* (literal "%s"))' % os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(p))), os.path.basename(p)))
     out.append('(deny file-read* file-write* (regex #"%s"))' % SOCK_RE)
     out.append('(deny network-outbound (remote unix-socket (path-regex #"%s")))' % SOCK_RE)
+    out += IPC_BLOCK
+    if managed:
+        out += MANAGED_PREFS_BLOCK
     print("\n".join(out))
     return 0
 

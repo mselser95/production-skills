@@ -395,6 +395,10 @@ def makefile_names(unitdir):
                 # unit stays a timeout, as before. Without pins a question may remake a makefile (the recipe is the user's own and the
                 # list pass already ran it once).
                 saved = {k: _rc_cache.pop(k) for k in (("timeout", unitdir), ("limit", unitdir))}
+                # The `== 0` protects GNU make 3.81 (the macOS default): there a makefile that cannot be remade answers `-q` 1 to EVERY
+                # target, so accepting any status that is not a timeout would judge a do-nothing `verify` present. On 4.3 and 4.4.1 this
+                # path never sees a non-zero, non-timeout status, so CI (4.4.1) cannot notice a weaker check; the selftest case
+                # "a double-colon makefile rule with a newer prerequisite plus a FORCE'd -include" pins it, and goes RED on 3.81 only.
                 if make_ask(unitdir, CONTROL_NAME, "-q", "-f", mk, "-f", lm, cache=False, assume_old=False) == 0:
                     names, rc = [], 0
                 else:

@@ -189,6 +189,7 @@ ALLOWED = {
 }
 SELF = ".github/workflows/python-unit.yml"
 WORKDIR = "${{ inputs.working-directory || '.' }}"
+GUARD_IF = "steps.guard.outputs.unit == 'true'"
 pin = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 inject = re.compile(r"\$\{\{\s*(github\.event\.|github\.head_ref|inputs\.)")
 
@@ -253,6 +254,17 @@ def findings(path, root):
             elif wd != WORKDIR:
                 bad.append(f"WORKDIR: job {name} working-directory is {wd!r}, want {WORKDIR!r}")
             workdirs.add(wd)
+        # The guard: step 0 is checkout, step 1 the guard (id guard, writes `unit`), every later step
+        # is skipped unless the guard said unit=true.
+        if len(steps) < 3 or not str(steps[0].get("uses", "")).startswith("actions/checkout@"):
+            bad.append(f"GUARD: job {name} does not start with checkout")
+        elif steps[1].get("id") != "guard" or "unit=" not in str(steps[1].get("run", "")) \
+                or "GITHUB_OUTPUT" not in str(steps[1].get("run", "")):
+            bad.append(f"GUARD: job {name} has no guard step right after checkout")
+        else:
+            for later in steps[2:]:
+                if str(later.get("if", "")).strip() != GUARD_IF:
+                    bad.append(f"GUARD: job {name} step {later.get('name') or later.get('run') or later.get('uses')!r} lacks the guard if")
         for step in steps:
             use = step.get("uses")
             if use is not None:
@@ -323,10 +335,10 @@ mutate_wf "job-level permissions: write-all -> RED" "    timeout-minutes: 10
     permissions: write-all
 " "PERMISSIONS: job check-fast"
 mutate_wf "pull_request_target -> RED" "  pull_request:" "  pull_request_target:" "PRT:"
-mutate_wf "event data interpolated into run: -> RED" "      - run: make check-fast" \
-  '      - run: echo "${{ github.event.pull_request.title }}"' "INJECTION:"
-mutate_wf "inputs.working-directory interpolated into run: -> RED" "      - run: make check-fast" \
-  '      - run: make -C ${{ inputs.working-directory }} check-fast' "INJECTION:"
+mutate_wf "event data interpolated into run: -> RED" "        run: make check-fast" \
+  '        run: echo "${{ github.event.pull_request.title }}"' "INJECTION:"
+mutate_wf "inputs.working-directory interpolated into run: -> RED" "        run: make check-fast" \
+  '        run: make -C ${{ inputs.working-directory }} check-fast' "INJECTION:"
 mutate_wf "no concurrency -> RED" "concurrency:" "x-concurrency:" "CONCURRENCY:"
 mutate_wf "concurrency group without the unit -> RED" "group: python-unit/\${{ inputs.working-directory || '.' }}/" \
   "group: python-unit/" "CONCURRENCY-GROUP: the group does not name the unit"
@@ -347,6 +359,12 @@ mutate_wf "well-formed but wrong checkout SHA -> RED" "11bd71901bbe5b1630ceea73d
 mutate_wf "well-formed but wrong cache SHA -> RED" "0400d5f644dc74513175e3cd8d07132dd4860809" "0400d5f644dc74513175e3cd8d07132dd4860808" "SHA: actions/cache"
 mutate_wf "check-fast job without the working-directory default -> RED" "$WDIR" "" "WORKDIR: job check-fast has no" 1
 mutate_wf "nightly job without the working-directory default -> RED" "$WDIR" "" "WORKDIR: job nightly has no" 3
+mutate_wf "guard step removed from the verify job -> RED" "        id: guard
+" "" "GUARD: job verify has no guard" 2
+mutate_wf "one later step without its if (make verify) -> RED" "      - if: steps.guard.outputs.unit == 'true'
+        run: make verify" "      - run: make verify" "GUARD: job verify step" 1
+mutate_wf "one later step without its if (cache) -> RED" "        if: steps.guard.outputs.unit == 'true'
+        with:" "        with:" "GUARD: job check-fast step" 1
 mutate_wf "pip install without --require-hashes -> RED" "--require-hashes " "" "HASHES:"
 mutate_wf "uv installed by version only (no hashes) -> RED" "--require-hashes --only-binary=:all: -r ci/uv-requirements.txt" '"uv==0.13.7"' "HASHES:"
 
@@ -361,6 +379,65 @@ for i in $(seq 1 "$n"); do
     if [[ "$rc" == 1 && "$o" == *"${needles[$i]}"* ]]; then r=0; else r=1; fi; check "${labels[$i]}" "$r" "rc=$rc out=$o"
   fi
 done
+
+# ---------------------------------------------------------------- the guard, RUN (not only read)
+# The guard step's shell text is extracted from the YAML and executed the way a runner does
+# (`bash -e`, cwd = the job's working directory, UNIT_DIR from the input, GITHUB_OUTPUT a file).
+"${PYY[@]}" - "$WF" "$T" <<'PYEOF'
+import sys
+
+import yaml
+
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8").read())
+for name, job in doc["jobs"].items():
+    step = job["steps"][1]
+    open(f"{sys.argv[2]}/guard-{name}.sh", "w", encoding="utf-8").write(step["run"])
+    env = step.get("env") or {}
+    open(f"{sys.argv[2]}/guard-{name}.env", "w", encoding="utf-8").write(str(env.get("UNIT_DIR", "")))
+PYEOF
+GM="$T/gmono"
+assemble_mono_root() { # <dest>: monorepo root module + one Python unit
+  python3 -I -B "$here/scripts/assemble.py" --dest "$1" --layout monorepo --module monorepo-root \
+    --unit service-python:ledger-svc,PACKAGE=ledger_svc --slot OWNER=acme --slot REPO=my-repo \
+    >"$T/assemble-gm.log" 2>&1
+}
+if assemble_mono_root "$GM" && [[ -f "$GM/Makefile" && ! -e "$GM/ci/uv-requirements.txt" ]]; then r=0; else r=1; fi
+check "guard fixture: an assembled monorepo ROOT has a Makefile and no ci/uv-requirements.txt" "$r" "$(tail -n 1 "$T/assemble-gm.log")"
+# guard_run <script> <cwd> <UNIT_DIR>: prints "<unit value>|<stdout>"
+guard_run() {
+  local out="$T/gout"; rm -f "$out"; : >"$out"
+  local so
+  so="$(cd "$2" && UNIT_DIR="$3" GITHUB_OUTPUT="$out" bash -e "$1" 2>&1)" || so="rc=$? $so"
+  echo "$(tr -d '\n' <"$out")|$so"
+}
+# guard_cases <script>: sets g_a g_b g_c (the three outputs)
+guard_cases() {
+  g_a="$(guard_run "$1" "$A" "")"
+  g_b="$(guard_run "$1" "$GM" "")"
+  g_c="$(guard_run "$1" "$GM/services/ledger-svc" "services/ledger-svc")"
+}
+same=0
+for j in check-fast verify nightly; do
+  cmp -s "$T/guard-$j.sh" "$T/guard-check-fast.sh" || same=1
+  [[ "$(cat "$T/guard-$j.env")" == '${{ inputs.working-directory }}' ]] || same=1
+done
+check "the guard step is the same text, fed by inputs.working-directory, in all three jobs" "$same"
+guard_cases "$T/guard-check-fast.sh"
+if [[ "$g_a" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (a): assembled single layout (root is the unit) -> unit=true" "$r" "got $g_a"
+if [[ "$g_b" == "unit=false|::notice::"*monorepo*"does nothing"*"per unit"* ]]; then r=0; else r=1; fi; check "guard (b): assembled monorepo root, own trigger -> unit=false and the monorepo notice" "$r" "got $g_b"
+if [[ "$g_c" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (c): monorepo, working-directory input = a unit -> unit=true for that directory" "$r" "got $g_c"
+# the same cases through the nightly job's copy, so the three copies cannot drift apart silently
+guard_cases "$T/guard-nightly.sh"
+if [[ "$g_a" == "unit=true|" && "$g_b" == "unit=false|::notice::"* && "$g_c" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (a)(b)(c) through the nightly job's copy" "$r" "a=$g_a b=$g_b c=$g_c"
+# mutant: the guard hard-wired to true; control (above, unmutated) was green
+sed 's/unit=false/unit=true/' "$T/guard-check-fast.sh" >"$T/guard-mut.sh"
+if cmp -s "$T/guard-mut.sh" "$T/guard-check-fast.sh"; then r=1; else r=0; fi; check "guard mutant applied (file differs from the control)" "$r"
+guard_cases "$T/guard-mut.sh"
+if [[ "$g_b" == "unit=false|"* ]]; then r=1; else r=0; fi; check "guard hard-wired to true -> case (b) RED" "$r" "got $g_b"
+# mutant: the guard no longer looks at the repository (always false) -> (a) RED
+sed 's/unit=true/unit=false/g' "$T/guard-check-fast.sh" >"$T/guard-mut2.sh"
+guard_cases "$T/guard-mut2.sh"
+if [[ "$g_a" == "unit=true|" ]]; then r=1; else r=0; fi; check "guard hard-wired to false -> case (a) RED" "$r" "got $g_a"
 
 # ---------------------------------------------------------------- the uv requirement is hash-pinned
 reqcheck() { # <file>: 0 when uv is pinned with at least one sha256 hash and nothing unhashed
