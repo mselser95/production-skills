@@ -2,7 +2,7 @@
 """monorepo_check.py -- the monorepo root's repo.yaml reader and static settings check.
 
   monorepo_check.py check ROOT              settings check; one `file:line: RULE message` per finding
-  monorepo_check.py units ROOT TARGET       TSV `id kind path has-target(1|0) mandatory(1|0)` per unit, for the runner
+  monorepo_check.py units ROOT TARGET       TSV `id kind path has-target(1|0) mandatory(1|0) steps` per unit, for the runner
   monorepo_check.py validate FILE           validate one repo.yaml against docs/repo-schema.md
 
 Exit: 0 clean - 1 findings - 2 cannot run (PyYAML missing, repo.yaml unreadable for `units`).
@@ -79,7 +79,7 @@ MANDATORY = {"service": ("check-fast", "verify"), "app": ("check-fast", "test"),
 # The ONE place that says what a TypeScript (app/package) unit runs for each target of the vocabulary: the package.json
 # SCRIPTS behind it, in run order. `check-fast` is the type check (`tsc`; vitest does not type-check), `test` is the
 # tests, `verify` is both, type check first, each once. The scripts keep their own names (`typecheck`, `test`) because
-# the packages pin them. The runner, the CI matrix and the settings check all read this table through ts_steps.
+# three packages (format, api-client, ui) pin them in their own suites; this checker requires them in every TS unit. The runner, the CI matrix and the settings check all read this table through ts_steps.
 TS_STEPS = {"check-fast": ("typecheck",), "test": ("test",), "verify": ("typecheck", "test")}
 TS_KINDS = ("app", "package")
 
