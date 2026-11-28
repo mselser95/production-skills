@@ -50,6 +50,9 @@ Rules (each is pinned by a test):
   that first read. `orPlaceholder` shows text only for
   `{ ok: true, text: string }`; anything else (null included) is the placeholder, and a non-string placeholder
   argument falls back to the dash. An options object without `locale` is `bad-locale`.
+- **A wrong option value is refused.** A PRESENT option whose value is not valid for it, `null` included, is
+  `bad-options` (`bad-locale` for `locale`, `bad-time-zone` for `timeZone`); only an absent or `undefined` option takes its
+  default. `null` is never read as "use the default".
 - **Unknown option keys are refused.** A key the function does not know (a typo such as `maximumFractionDigits` for
   `maxFractionDigits`, or another formatter's key) is `bad-options`: an unknown OWN ENUMERABLE key is never silently
   ignored. Options are a plain record: a known name is read only when it is an OWN property (enumerable or not, so
@@ -115,7 +118,8 @@ before the rules run). `satisfies` is allowed (it checks and changes no type). T
 position (`x: any`, `<T = any>`, `Record<string, any>`); an object or type KEY named `any` or `as` (`{ any: 1 }`, `{ as?: T }`, after
 `{` `,` `;` and before `:` or `?:`, or after a dot) is not the type or the keyword and is clean. `Array` and `Reflect` hand back `any`
 from library types (`Array.isArray(v)` narrows an unknown to `any[]`, `Reflect.get` returns `any`), so every use of either is a finding
-(`Array.from`, `Reflect.get`, a bare `Array`) except the TYPE `Array<T>`. So a value is never pushed past the type checker by the
+(`Array.from`, `Reflect.get`, `new Array(3)`, a bare `Array`) except `Array` followed by `<`: the type `Array<T>` and
+`new Array<T>(n)`, whose results are typed. A use the source really needs takes a counted `ALLOW` entry, like any other finding. So a value is never pushed past the type checker by the
 author's word without a visible `ALLOW` entry; `src/` has exactly three entries of those kinds (`as Record` and `as T` in `readOptions`,
 and its one `Array.isArray`, whose result is only a boolean), each with its reason; unary `+` and non-literal unary
 `-`; `* / % **` (and compound forms; a generator's `function*` is not one); bitwise `~ ^ & << >> >>>` (and compound

@@ -370,7 +370,7 @@ export function scan(source: string): Finding[] {
         else if (!(allowed?.has(member) ?? false)) add('global', `${tok.text}.${member}`, tok.line);
       }
       // `Array` and `Reflect` hand back `any` from library types (`Array.isArray(v)` narrows an unknown to any[], `Reflect.get` returns any),
-      // and an `any` is a number the compiler no longer sees: every use is a finding, except the TYPE `Array<T>`
+      // and an `any` is a number the compiler no longer sees: every use is a finding, except `Array` followed by `<` (the type `Array<T>`, `new Array<T>(n)`: typed)
       if (!isMember && (tok.text === 'Reflect' || (tok.text === 'Array' && next?.text !== '<'))) add('global', dotNext ? `${tok.text}.${member}` : tok.text, tok.line);
       // `Date.parse` / `Date.UTC` read a string into a float number of milliseconds with no cast to show for it
       if (!isMember && tok.text === 'Date' && dotNext && (member === 'parse' || member === 'UTC')) add('global', 'Date.' + member, tok.line);
