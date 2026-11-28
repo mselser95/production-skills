@@ -413,3 +413,30 @@ setTimeout(() => { clearTimeout(h); console.log(JSON.stringify({ over, max })); 
     expect(got.over ?? 1000).toBeLessThan(100);
   });
 });
+
+describe('a route is a constant and its value is encoded: one parameter holding / ? # % a space and a non-ASCII character', () => {
+  it('buildUrl and a real endpoint send the encoded form, not INV/2026/1 as three path segments', async () => {
+    const nasty = 'INV/2026/1 ?#% é';
+    const r = buildUrl('https://h.test/v1', '/invoices/{invoiceId}', { invoiceId: nasty }, {});
+    expect(r).toEqual({ ok: true, url: 'https://h.test/v1/invoices/INV%2F2026%2F1%20%3F%23%25%20%C3%A9' });
+    const rec = recorder();
+    await request(config(rec.fetch), { method: 'GET', route: '/accounts/{accountId}', params: { accountId: nasty }, schema: AccountSchema });
+    expect(rec.calls.map((c) => c.url)).toEqual(['https://api.example.test/v1/accounts/INV%2F2026%2F1%20%3F%23%25%20%C3%A9']);
+  });
+});
+
+describe('what each kind of query value does (the README table is measured here)', () => {
+  const q = (v: unknown): string => {
+    const r = buildUrl('https://h.test', '/a', {}, { k: v as string });
+    return r.ok ? r.url : r.reason;
+  };
+  it('undefined is dropped; a string, a safe integer and a boolean are written; null, an array, an object, a float and a bigint are refused (bad-query)', () => {
+    expect(q(undefined)).toBe('https://h.test/a');
+    expect(q('x y')).toBe('https://h.test/a?k=x%20y');
+    expect(q('')).toBe('https://h.test/a?k=');
+    expect(q(0)).toBe('https://h.test/a?k=0');
+    expect(q(false)).toBe('https://h.test/a?k=false');
+    expect(q(true)).toBe('https://h.test/a?k=true');
+    for (const bad of [null, ['a', 'b'], [], { a: 1 }, 1.5, 10n]) expect(q(bad), String(bad)).toBe('bad-query');
+  });
+});

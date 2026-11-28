@@ -91,7 +91,7 @@ export function flipVariants(body: Json, closedAt: (path: readonly Step[]) => 'e
  * so, else a line saying what was wrong.
  */
 export function schemaErrorProblem(res: { ok: true } | { ok: false; error: ApiError }, path: string, code: string, label: string, body: Json): string | null {
-  if (res.ok) return `${label}: accepted`;
+  if (res.ok) return `${label}: accepted (if the schema declares this node nullable, list its path in \`nullable\` of its TARGETS rows and ENDPOINTS rows, README "Adding an endpoint", step 3; otherwise the schema is looser than the fixture says)`;
   const e = res.error;
   if (e.kind !== 'schema') return `${label}: got kind ${e.kind}`;
   const got = JSON.stringify(e.issues);

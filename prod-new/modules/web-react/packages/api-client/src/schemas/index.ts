@@ -5,3 +5,5 @@ export { AccountSchema } from './account.ts';
 export type { Account } from './account.ts';
 export { AccountPageSchema, pageOf } from './page.ts';
 export type { AccountPage, PageOf } from './page.ts';
+export { StatementSchema } from './statement.ts';
+export type { Statement } from './statement.ts';

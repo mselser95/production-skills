@@ -10,7 +10,7 @@ import { FIXTURE_DIR, loadFixture, responseOf } from './helpers.ts';
 import type { Fixture, Json } from './helpers.ts';
 import type { SchemaModule } from './schema-walk.ts';
 import { FACTORY_EXPORT, closedValues, isFactoryExample, isSchema, kindAt, loadSchemaModules, schemaAt, signature } from './schema-walk.ts';
-import { TARGETS, showsProblems } from './support/targets.ts';
+import { TARGETS, schemaNodes, schemaPaths, showsProblems } from './support/targets.ts';
 import type { Target } from './support/targets.ts';
 import { flipVariants, fmt, gram, isObj, nodes, removedVariants, replaceAt, schemaErrorProblem, unknownKeyVariants } from './support/variants.ts';
 
@@ -159,14 +159,20 @@ describe('replay: recorded good responses', () => {
   });
   it('every fixture file is either a replay target or a known error fixture (a new file must be wired in)', () => {
     const files = readdirSync(FIXTURE_DIR).filter((n) => n.endsWith('.json')).sort();
-    expect(files).toEqual([...TARGETS.map((t) => t.fixture), ...ERROR_FIXTURES, ...NO_CONTENT_GOOD, ...NO_CONTENT_BAD].sort());
+    const listed = [...TARGETS.map((t) => t.fixture), ...ERROR_FIXTURES, ...NO_CONTENT_GOOD, ...NO_CONTENT_BAD];
+    expect(files.filter((f) => !listed.includes(f)), 'a file in fixtures/ that no list names: add a row to TARGETS (test/support/targets.ts) for a good body, or list it in NO_CONTENT_GOOD / NO_CONTENT_BAD (no-content endpoints) or ERROR_FIXTURES at the top of test/replay.test.ts (README, "Adding an endpoint", steps 4, 5 and "A no-content endpoint")').toEqual([]);
+    expect(listed.filter((f) => !files.includes(f)), 'a name in TARGETS / NO_CONTENT_GOOD / NO_CONTENT_BAD / ERROR_FIXTURES with no file in fixtures/ (README, step 4)').toEqual([]);
+    expect(files).toEqual([...listed].sort());
   });
-  it('every schema path is shown by a fixture (a field added to a schema without a fixture fails here)', () => {
-    for (const t of TARGETS) {
-      const shown = new Set(nodes(fixtureBody(t)).map((n) => gram(n.path)));
-      const declared = new Set(schemaPaths(t.schema));
-      for (const p of declared) expect(shown.has(p), `${t.fixture}: schema path ${p} is not shown`).toBe(true);
-      for (const p of shown) expect(declared.has(p), `${t.fixture}: fixture path ${p} is not in the schema`).toBe(true);
+  it('every schema path is shown by SOME fixture of that schema (the union: a field added to a schema without a fixture fails here), and no fixture shows a path the schema lacks', () => {
+    for (const schema of new Set(TARGETS.map((t) => t.schema))) {
+      const own = TARGETS.filter((t) => t.schema === schema);
+      const shown = new Set(own.flatMap((t) => nodes(fixtureBody(t)).map((n) => gram(n.path))));
+      for (const p of schemaPaths(schema)) expect(shown.has(p), `${own.map((t) => t.fixture).join(' + ')}: schema path ${p} is not shown by any fixture of the schema (README, "Adding an endpoint", step 4)`).toBe(true);
+      for (const t of own) {
+        const declared = new Set(schemaPaths(schema));
+        for (const p of new Set(nodes(fixtureBody(t)).map((n) => gram(n.path)))) expect(declared.has(p), `${t.fixture}: fixture path ${p} is not in the schema`).toBe(true);
+      }
     }
   });
   it('the fixtures of each schema show it whole TOGETHER: every array with an element, every nullable path as null in one and as a value in another', () => {
@@ -180,6 +186,16 @@ describe('replay: recorded good responses', () => {
     expect(showsProblems(arr, [mk('n', ['a'], ['$.note'])]).join()).toContain('no fixture shows it null');
     expect(showsProblems(arr, [mk(null, ['a'], ['$.note'])]).join()).toContain('no fixture shows it with a value');
     expect(showsProblems(arr, [])).toEqual(['no target has this schema']);
+  });
+  it('a nullable nested object and an array: fixtures {object present + non-empty array, object null + empty array} are green; drop the first and the paths no fixture shows are named', () => {
+    const [present, empty] = ['statement-get.200.json', 'statement-empty.200.json'].map((n) => TARGETS.find((t) => t.fixture === n) as Target);
+    const schema = (present as Target).schema;
+    expect(showsProblems(schema, [present as Target, empty as Target])).toEqual([]);
+    expect(isObj(fixtureBody(empty as Target)) && fixtureBody(empty as Target)).toMatchObject({ billing: null, lines: [] });
+    const named = showsProblems(schema, [empty as Target]).join('\n');
+    for (const p of ['$.billing.name', '$.lines[]', '$.lines[].sku', '$.lines[].qty']) expect(named, p).toContain(p);
+    expect(named).toContain('no fixture shows it with a value');
+    expect(showsProblems(schema, [present as Target]).join('\n')).toContain('no fixture shows it null');
   });
   it('every ...Schema the schemas barrel exports, and every declared factory applied to its example, has a good fixture in TARGETS', async () => {
     const missing = uncovered(barrel, await loadSchemaModules(fileURLToPath(new URL('../src/schemas/', import.meta.url))), TARGETS);
@@ -208,15 +224,34 @@ describe('replay: recorded good responses', () => {
   });
 });
 
-/** The paths a schema declares, read from the schema value itself (an independent view of what the fixture must show). */
-function schemaPaths(schema: z.ZodType, prefix = '$'): string[] {
-  if (schema instanceof z.ZodNullable) return schemaPaths(schema.unwrap() as z.ZodType, prefix);
-  if (schema instanceof z.ZodArray) return [prefix, ...schemaPaths(schema.element as z.ZodType, `${prefix}[]`)];
-  if (schema instanceof z.ZodObject) return [prefix, ...Object.entries(schema.shape as Record<string, z.ZodType>).flatMap(([k, s]) => schemaPaths(s, `${prefix}.${k}`))];
-  return [prefix];
+/**
+ * Every schema path must get its variants from at least one fixture that SHOWS it: the paths that produced a variant, over all
+ * the fixtures of a schema, are exactly the paths the schema declares for that generator (a removed variant: every object
+ * field; an unknown key: every object; a flip: every path). `[]` when so, else one line per schema naming what lost its variants.
+ */
+function coverageOfVariants(targets: readonly Target[], make: (body: Json) => { path: readonly (string | number)[] }[], want: (n: { path: string; object: boolean; field: boolean }) => boolean, what: string): string[] {
+  const out: string[] = [];
+  for (const schema of new Set(targets.map((t) => t.schema))) {
+    const got = new Set(targets.filter((t) => t.schema === schema).flatMap((t) => make(fixtureBody(t)).map((v) => gram(v.path))));
+    const expected = new Set(schemaNodes(schema).filter(want).map((n) => n.path));
+    const lost = [...expected].filter((p) => !got.has(p));
+    const extra = [...got].filter((p) => !expected.has(p));
+    if (lost.length > 0 || extra.length > 0) out.push(`${what}: paths with no variants [${lost.join(', ')}]; variants at paths the schema lacks [${extra.join(', ')}]`);
+  }
+  return out;
 }
 
 describe('replay: generated bad variants', () => {
+  it('control: variants for the nested paths come from the fixture that shows them; with only the fixture that hides them (billing null, lines empty) the lost paths are named', () => {
+    const both = TARGETS.filter((t) => t.fixture.startsWith('statement-'));
+    expect(both).toHaveLength(2);
+    expect(coverageOfVariants(both, removedVariants, (x) => x.field, 'removed')).toEqual([]);
+    expect(coverageOfVariants(both, unknownKeyVariants, (x) => x.object, 'unknown-key')).toEqual([]);
+    const onlyEmpty = both.filter((t) => t.fixture === 'statement-empty.200.json');
+    const lost = coverageOfVariants(onlyEmpty, removedVariants, (x) => x.field, 'removed').join('\n');
+    for (const p of ['$.billing.name', '$.lines[].sku', '$.lines[].qty']) expect(lost, p).toContain(p);
+    expect(coverageOfVariants(onlyEmpty, unknownKeyVariants, (x) => x.object, 'unknown-key').join('\n')).toContain('$.lines[]');
+  });
   it('each field removed yields a schema error at exactly that path', async () => {
     let n = 0;
     for (const t of TARGETS) {
@@ -229,6 +264,7 @@ describe('replay: generated bad variants', () => {
       }
     }
     expect(n, 'removed-field variants').toBe(total((c) => c.removed));
+    expect(coverageOfVariants(TARGETS, removedVariants, (x) => x.field, 'removed')).toEqual([]);
   });
   it('each field type-flipped (string to number, number to string, anything to null, object to a string) yields the right error', async () => {
     let n = 0;
@@ -244,6 +280,7 @@ describe('replay: generated bad variants', () => {
       }
     }
     expect(n, 'type-flip variants').toBe(total((c) => c.flips, FLIP_TARGETS));
+    expect(coverageOfVariants(FLIP_TARGETS, (b) => flipVariants(b), () => true, 'flip')).toEqual([]);
   });
   it('an unknown field added at each object level is a schema error at that object (unknown-key)', async () => {
     let n = 0;
@@ -256,6 +293,7 @@ describe('replay: generated bad variants', () => {
       }
     }
     expect(n, 'unknown-field variants').toBe(total((c) => c.unknown));
+    expect(coverageOfVariants(TARGETS, unknownKeyVariants, (x) => x.object, 'unknown-key')).toEqual([]);
   });
   it('a truncated body is a body error (invalid-json), at several cut points', async () => {
     let n = 0;

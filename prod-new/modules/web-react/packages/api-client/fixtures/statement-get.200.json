@@ -1,0 +1,16 @@
+{
+  "description": "GET /statements/9001: a statement with a billing party and two lines",
+  "request": { "method": "GET", "path": "/statements/9001" },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-request-id": "req-3c91d07a5e22",
+    "cache-control": "no-store",
+    "date": "Tue, 24 Nov 2026 09:20:41 GMT"
+  },
+  "body": {
+    "id": 9001,
+    "billing": { "name": "Northwind Traders" },
+    "lines": [{ "sku": "WID-100", "qty": 3 }, { "sku": "GAD-7", "qty": 12 }]
+  }
+}

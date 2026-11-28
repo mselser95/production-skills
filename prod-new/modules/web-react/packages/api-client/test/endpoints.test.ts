@@ -8,7 +8,7 @@ import { loadFixture, responseOf } from './helpers.ts';
 import type { Json } from './helpers.ts';
 import { closedValues, schemaAt } from './schema-walk.ts';
 import { TARGETS, showsProblems } from './support/targets.ts';
-import { flipVariants, gram, isObj, nodes, removedVariants, schemaErrorProblem, unknownKeyVariants } from './support/variants.ts';
+import { flipVariants, gram, isObj, nodes, removedVariants, replaceAt, schemaErrorProblem, unknownKeyVariants } from './support/variants.ts';
 
 // The specs handed to `request`, seen at the boundary every endpoint crosses (the real `request` still runs).
 const seen = vi.hoisted(() => ({ specs: [] as Record<string, unknown>[] }));
@@ -102,6 +102,29 @@ export const ENDPOINTS: readonly Row[] = [
   { name: 'deleteAccount', args: (c, o) => [c, 42, o], fixture: 'account-delete.204.json', method: 'DELETE', url: `${BASE}/accounts/42`, noContent: true },
   { name: 'deleteAccount', args: (c, o) => [c, 43, o], fixture: 'account-delete.205.json', method: 'DELETE', url: `${BASE}/accounts/43`, noContent: true },
 ];
+
+/** The text every string leaf is tried with: leading and trailing spaces, mixed case and a non-ASCII character (what a trim, a case fold or an ASCII-only rewrite would change). */
+export const MARKER = '  Mixed-Case \u00dcn\u00ef  ';
+/**
+ * The good body with every STRING leaf the schema accepts an arbitrary string at replaced by MARKER, and every NUMBER leaf by a
+ * distinctive in-range value, found by TRYING each against the schema (a leaf the schema refuses the marker or the number at,
+ * a decimal, a currency code, a timestamp, an enum member, a count tied to another field, keeps its served value). It does
+ * not depend on what a fixture shows: a function that trims, folds case, rounds or defaults a value changes it. Returns the
+ * body and how many leaves were replaced.
+ */
+export function passThroughBody(schema: z.ZodType, body: Json): { body: Json; replaced: number } {
+  let cur = body;
+  let replaced = 0;
+  for (const n of nodes(body)) {
+    if (n.path.length === 0) continue;
+    const candidates: Json[] = typeof n.value === 'string' ? [MARKER] : typeof n.value === 'number' ? [n.value + 77, n.value + 1013, 31337, 123457] : [];
+    for (const c of candidates) {
+      const next = replaceAt(cur, n.path, () => c);
+      if (schema.safeParse(next).success) { cur = next; replaced++; break; }
+    }
+  }
+  return { body: cur, replaced };
+}
 
 const isFn = (v: unknown): v is (...a: unknown[]) => unknown => typeof v === 'function';
 const isClass = (v: unknown): boolean => isFn(v) && /^class[\s{]/.test(Function.prototype.toString.call(v));
@@ -245,7 +268,9 @@ describe('endpoints: the exported surface is only functions, types and pinned va
     expect(coverageProblems(pkg, ENDPOINTS, NOT_ENDPOINTS)).toEqual([]);
   });
   it('NOT_ENDPOINTS is PINNED: its exact names are a sorted literal here (a new entry is a diff in two places), and so are the two exemptions', () => {
-    expect([...NOT_ENDPOINTS.keys()].sort()).toEqual([...PINNED_NOT_ENDPOINTS]);
+    const names = [...NOT_ENDPOINTS.keys()].sort();
+    const pins = `NOT_ENDPOINTS and PINNED_NOT_ENDPOINTS (test/endpoints.test.ts) must list the same names: a helper that is not an endpoint is pinned in BOTH, with its reason (README, "Adding an endpoint", step 8). In NOT_ENDPOINTS only: [${names.filter((k) => !PINNED_NOT_ENDPOINTS.includes(k)).join(', ')}]; in PINNED_NOT_ENDPOINTS only: [${PINNED_NOT_ENDPOINTS.filter((k) => !names.includes(k)).join(', ')}]`;
+    expect([...NOT_ENDPOINTS.keys()].sort(), pins).toEqual([...PINNED_NOT_ENDPOINTS]);
     expect([...NOT_ENDPOINTS].filter(([, e]) => e.exempt !== undefined).map(([k]) => k).sort()).toEqual([...PINNED_EXEMPT]);
   });
   it('every NOT_ENDPOINTS entry is PROVEN: called with its example args, with a fetch spy on config.fetch and globalThis, it never fetches', async () => {
@@ -347,6 +372,28 @@ describe('endpoints: every good answer comes back unchanged, and the request is 
         same((await callRow(row, respond(f.status, f.headers, JSON.stringify(ob)))).result, ob, `${labelOf(row)} serving ${other}`);
       }
     }
+  });
+  it('each row, every fixture of its schema with each string leaf the schema accepts rewritten to a marker (spaces, mixed case, non-ASCII) and each number to another in-range value: the value comes back strict-equal to what was served (nothing trimmed, folded, rounded or defaulted, whatever the fixtures show)', async () => {
+    let replaced = 0;
+    for (const row of jsonRows) {
+      const f = loadFixture(row.fixture);
+      for (const other of targetFixtures(row)) {
+        const ob = loadFixture(other).body;
+        if (ob === undefined) throw new Error(`${other} has no body`);
+        const probe = passThroughBody(row.schema, ob);
+        replaced += probe.replaced;
+        same((await callRow(row, respond(f.status, f.headers, JSON.stringify(probe.body)))).result, probe.body, `${labelOf(row)} serving ${other} with marked leaves`);
+      }
+    }
+    expect(replaced, 'the probe replaced some leaves (a probe that changes nothing proves nothing)').toBeGreaterThan(0);
+  });
+  it('control: the probe changes a free string and a number, leaves a decimal, an enum and a tied count alone, and a function that trims is named by it', () => {
+    const schema = z.strictObject({ memo: z.string(), amount: z.string().regex(/^[0-9]+$/), status: z.enum(['a', 'b']), qty: z.int().positive() });
+    const probe = passThroughBody(schema, { memo: 'x', amount: '12', status: 'a', qty: 3 });
+    expect(probe.body).toStrictEqual({ memo: MARKER, amount: '12', status: 'a', qty: 80 });
+    expect(probe.replaced).toBe(2);
+    const trimmed = (b: Json): Json => (isObj(b) && typeof b['memo'] === 'string' ? { ...b, memo: b['memo'].trim() } : b);
+    expect(trimmed(probe.body)).not.toStrictEqual(probe.body);
   });
   it('each no-content row: ok with an undefined value for the recorded empty answer, and the request it says', async () => {
     expect(emptyRows.length, 'a no-content row with a 204 and one with a 205').toBeGreaterThanOrEqual(2);

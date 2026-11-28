@@ -37,7 +37,7 @@ package needs.
 - `request` builds URLs with every path and query parameter percent-encoded as one component. Only a string, a safe
   integer or a boolean is converted, by `typeof`: an array, an object, `null`, a symbol, a bigint, `NaN`, `Infinity`
   and `-0` are refused as a `request` error before any `toString` runs, and an empty, `.` or `..` path value is refused
-  on its final text. A query value that is an array is NOT supported (no repeated keys): refused. After building, the
+  on its final text. Query values, as measured by the tests: `undefined` is DROPPED (the key is not sent, so `{ cursor: undefined }` is the same as no cursor), a string is written (an empty string as `key=`), a safe integer and a boolean are written as their text (`0`, `true`, `false`), and `null`, an array (no repeated keys), an object, a float and a bigint are refused as `bad-query`. After building, the
   URL is parsed and must have the base's origin, a path equal to the base prefix plus the built segments, as many
   query pairs as were built and no fragment; otherwise `url-escaped`. `baseUrl` must be absolute `https:` or `http:`
   with no credentials, query or fragment (`bad-base-url`); a trailing slash and dot segments are normalised.
@@ -184,6 +184,7 @@ package needs.
   are only as true as the person who recorded them. A generator from the service's contract would remove the drift.
 - Semantics beyond shape: a well-formed balance can still be wrong. Business rules belong in the backend.
 - A hard cap on body size, retries, caching or request de-duplication. Not provided.
+- Anything but JSON in a request body: `body` is a JSON value, sent with `content-type: application/json`. There is no multipart upload, form post or binary body. A call that needs one is written in the app (its own `fetch` wrapper, outside this package), where its response is validated with `parseResponse` and a schema from this package; it is not an endpoint here.
 - The guard cannot see a deliberate evasion: a computed property name outside the schema files, an alias of `fetch`, a
   destructured PARAMETER such as `({ body }) => ...` (a destructuring declaration is seen). Bitwise operators: `~`, `^` and the compound assignments are flagged; `>>`, `>>>`, `<<`, `&`
   and `|` are NOT flagged at all (telling them from generics and union/intersection types needs a parser). That is
@@ -212,8 +213,7 @@ Never render a field of a failed response, and never fall back to a blank: show 
 
 Follow these in order; the suite is green after the last one and no other edit is needed. The live case "the README's
 steps, followed literally, keep the suite green" of `scripts/tests/web-api-client-selftest.sh` applies them to a
-scratch copy for a new `Transaction` resource (with a nullable `memo`, a boolean `settled` and an enum `status`) and, in
-with a list endpoint, a POST answered 201 and a DELETE answered 204, and runs the typecheck and the tests.
+scratch copy for a new `Transaction` resource (with a nullable `memo`, a nullable nested object `billing`, an array `lines` that is empty in one fixture, a boolean `settled` and an enum `status`), with a list endpoint, a POST answered 201 and a DELETE answered 204, and runs the typecheck and the tests.
 
 1. Write the schema in a NEW file `src/schemas/<resource>.ts`: `import { z } from 'zod'` (the one place a value import
    is allowed), strict objects only (`z.strictObject`), decimals as the `DecimalString` rule (import it from
@@ -229,22 +229,20 @@ with a list endpoint, a POST answered 201 and a DELETE answered 204, and runs th
 3. If the schema has a nullable field: add `{ path: '$.<field>', kind: 'nullable', reason: '<why the API sends null>' }`
    to `ALLOWED` in `test/schema-walk.test.ts`. The PATH GRAMMAR is the same in every list a maintainer edits (this one,
    `nullable` of `TARGETS` and `nullable` of `ENDPOINTS`): `$` is the root, `.key` an object member and `[]` EVERY
-   element of an array, so a nullable `note` inside an array of objects is `$.items[].note` (never `$.items[0].note`). That is the only edit the walk ever needs: it finds the new file by
-   reading the directory. If a `superRefine` reads a field, add the field name to `SCHEMA_NON_ZOD_MEMBERS` in
+   element of an array, so a nullable `note` inside an array of objects is `$.items[].note` (never `$.items[0].note`). A nullable OBJECT is listed the same way (`$.billing`; its members are `$.billing.name`). A resource with a list endpoint has a SECOND schema, the page, in which the same field sits one level down: list `$.items[].memo` too, for the page schema, and give the list rows the same path in `nullable`. That is the only edit the walk ever needs: it finds the new file by
+   reading the directory. A key the API sometimes OMITS is not a nullable: see "Optional fields". If a `superRefine` reads a field, add the field name to `SCHEMA_NON_ZOD_MEMBERS` in
    `test/guard.test.ts` with a reason.
 4. Record or hand-write a good response in `fixtures/<name>.<status>.json` (`description`, `request`, `status`,
    `headers`, `body`). The status is any the package accepts with a body (a 2xx other than 204 / 205): a POST recorded
    as `fixtures/invoice-create.201.json` is as good as a GET recorded as a 200, and its `TARGETS` row needs nothing
-   else. Every field of the schema must appear in it, a nullable one too (as its value or as `null`); a
-   second fixture for the other branch is welcome (`accounts-list-last.200.json` shows the null cursor).
+   else. The fixtures of ONE schema show it TOGETHER (the union over all of them, not each alone): every schema path appears in at least one fixture, so a single fixture may hold an empty array or a null object as long as another shows what it hides; every array is non-empty in some fixture; every nullable is `null` in one fixture and a value in another, so a nullable needs two fixtures (`accounts-list-last.200.json` shows the null cursor, `statement-empty.200.json` a null object and an empty array beside `statement-get.200.json`).
 5. Add the schema to the import from `../../src/index.ts` in `test/support/targets.ts` and one row per fixture to its
    `TARGETS` (the table the replay and `ENDPOINTS` share), listing the nullable paths in `nullable`, in the grammar of step 3 (`'$.items[].note'` for a nullable in
    every element of a list). No count is pinned by hand. The bad
    variants are generated from the fixture: each field removed, each field type-flipped (a boolean to `"true"`, `0` and
    `null`; an enum to a value outside its set; a literal to another value), an unknown field at each object level, a
-   truncated body, a wrong content type and every non-2xx status. A schema path no fixture shows fails
-   `every schema path is shown by a fixture`; an array no fixture shows with an element, and a nullable path that is not
-   null in one fixture and a value in another, fail `the fixtures of each schema show it whole TOGETHER`.
+   truncated body, a wrong content type and every non-2xx status. Every schema path must be shown by SOME fixture of the schema (`every schema path is shown by SOME fixture`: it names the paths no fixture shows); an array no fixture shows with an element, and a nullable path that is not
+   null in one fixture and a value in another, fail `the fixtures of each schema show it whole TOGETHER`. Each path gets its variants from the fixtures that show it, and the replay fails if any schema path loses its variants.
 6. Add a function to `src/endpoints.ts` that imports the schema from `./schemas/index.ts` and calls `request` with a
    constant route template and `schema: <Resource>Schema` (a list: `schema: <Resource>PageSchema`; the guard also accepts an
    inline `pageOf(<Resource>Schema)`, but a row cannot name an inline schema, so use the named one) (R2, R3). Do not build, change or wrap a schema in an endpoint file; change it in
@@ -252,12 +250,12 @@ with a list endpoint, a POST answered 201 and a DELETE answered 204, and runs th
    return as `Promise<ParseResult<Account>>`, and a list endpoint as `Promise<ParseResult<PageOf<Account>>>`:
    `PageOf<T>` is exported by the schemas barrel and by `src/index.ts` (a test proves it is the type `pageOf(...)`
    returns), so nobody writes `ReturnType<typeof pageOf<...>>`. THE SHAPE: the body of the function is exactly
-   `return request(...);` (or `export const f = (...) => request(...);`): no `await`, `.then`, variable, `try` or
+   `return request(...);` (or `export const f = (...) => request(...);`; redundant parentheses around the call are fine): no `await`, `.then`, variable, `try` or
    conditional, no `async`, and no call in an object, a class or a callback; anything a response needs belongs to the
-   caller, which sees the typed result (`endpoint-shape` names the call). The success status is the spec's `status`
+   caller, which sees the typed result (`endpoint-shape` names the call). A return type with braces in it (`Promise<ParseResult<{ readonly id: number }>>`) is read; if the guard still refuses a body, name the return type (`type Row = { ... }`, then `Promise<ParseResult<Row>>`) and try again. THE ROUTE is one plain string literal, `route: '/invoices/{invoiceId}'`: never a template (`` `/invoices/${id}` ``), a concatenation or a name, because the client encodes what goes in `params` (an id such as `INV/2026/1` is sent as `INV%2F2026%2F1`); every `{name}` in the route has a `params` key and every `params` key a placeholder (`route-literal`). NOTHING else may sit between an endpoint and its caller (`src-content`): every other exported function in `src/` is a PURE HELPER (it builds a config, a params object or a route string) and may not call an endpoint, `await`, be `async`, use `.then(` / `.catch(` / `.finally(` or `new Promise`. A function such as `getInvoiceTidy` (call `getInvoice`, then trim the memo) is written in YOUR code, where the typed result is visible, never in `src/`. The success status is the spec's `status`
    (default 200: a create writes `status: 201`); any other 2xx is an `http` error carrying that status.
 7. Export the function and its types from `src/index.ts` (the package's public surface; the only file that may
-   re-export a schema binding). A schema is a value: each `...Schema` that `src/index.ts` exports goes into `PINNED_VALUES`
+   re-export a schema binding). `src/index.ts` holds ONLY `export ... from '...'` and `export type ... from '...'` statements (and comments): no function, constant or import is written there (`src-content`). A schema is a value: each `...Schema` that `src/index.ts` exports goes into `PINNED_VALUES`
    in `test/endpoints.test.ts` (step 8), or the suite names it as an unpinned export.
 8. Add one row to `ENDPOINTS` in `test/endpoints.test.ts`: the function by name, example arguments (`config` first and
    `options` last: `(c, o) => [c, id, o]`, so an abort is tried), the good fixture of step 4 that answers it, the
@@ -266,9 +264,9 @@ with a list endpoint, a POST answered 201 and a DELETE answered 204, and runs th
    of that schema's fixtures), plus `nullable` in the grammar of step 3; and add the new `...Schema` names exported in step 7
    to `PINNED_VALUES` in the same file. A new exported function with no row fails
    `every exported function is a row of ENDPOINTS`, naming it and this step. A function that is not an endpoint (a
-   helper such as `withTrace` exported from `src/index.ts`) needs a PINNED entry in `NOT_ENDPOINTS` with its reason and
+   helper such as `withTrace`, written in a file next to `src/endpoints.ts` and re-exported from `src/index.ts`) needs a PINNED entry in `NOT_ENDPOINTS` with its reason and
    example arguments, and its name in `PINNED_NOT_ENDPOINTS`; the suite calls it with those arguments and fails if it
-   fetches. Keep a helper out of `src/index.ts` when it need not be public.
+   fetches. Do not re-export a helper that need not be public.
 
 An endpoint that returns NO content (a DELETE answering 204) has no schema: call `request` with
 `expect: 'no-content'` (see `deleteAccount`), which yields `{ ok: true, value: undefined }` only for an empty 204 / 205.
@@ -295,9 +293,13 @@ export function listAccountsTraced(config: ClientConfig, traceId: string): Promi
 }
 ```
 
-A helper such as `withTrace` is not an endpoint. Keep it out of `src/index.ts`, or, if it is exported there, give it a PINNED
+A helper such as `withTrace` is not an endpoint. Write it in a `src/` file next to `endpoints.ts` (never in `src/index.ts`, which only re-exports) and, if you re-export it there, give it a PINNED
 entry in `NOT_ENDPOINTS` (reason and example arguments) and its name in `PINNED_NOT_ENDPOINTS` in `test/endpoints.test.ts`:
 the suite calls it and fails if it fetches.
+
+### Optional fields
+
+This client REFUSES optional keys. A key the API sometimes omits cannot be declared (`.optional()`, `.nullish()` and `z.optional(...)` are findings of the guard, and the schema walk refuses an `optional` node): ask the API to always send the key, `null` when it is empty, and declare it `.nullable()` (steps 3 to 5). The reason is the contract at the top of this file: a missing key and a present one are two shapes, and a client that accepts both has to say what the missing one means, which is a coerced value or a blank.
 
 ### Leaf kinds
 
@@ -312,7 +314,7 @@ The schema leaves that exist, each STRICT (no coercion, no default, no catch):
 - structure: `z.strictObject`, `z.array`, `.nullable()` (only on an `ALLOWED` path), `.superRefine` that reports a path and
   a code.
 
-`z.union`, `z.optional` / `.optional()`, `z.record`, `z.any`, `z.unknown`, `z.coerce.*`, `z.date` and `z.bigint` are NOT
+`z.union`, `z.optional` / `.optional()` (see "Optional fields"), `z.record`, `z.any`, `z.unknown`, `z.coerce.*`, `z.date` and `z.bigint` are NOT
 supported and are refused with a message (the guard: "not on the zod allow-list"; the walk: "a '<kind>' node is
 refused", and for `z.coerce.*` "a coercing <kind>", for example "a coercing number").
 

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ResponseLike } from '../src/index.ts';
 
@@ -18,6 +18,7 @@ export interface Fixture {
 export const FIXTURE_DIR = fileURLToPath(new URL('../fixtures/', import.meta.url));
 
 export function loadFixture(name: string): Fixture {
+  if (!existsSync(FIXTURE_DIR + name)) throw new Error(`fixture ${name} does not exist in fixtures/: record or hand-write it (README, "Adding an endpoint", step 4), and check the file name in TARGETS / ENDPOINTS`);
   const raw: unknown = JSON.parse(readFileSync(FIXTURE_DIR + name, 'utf8'));
   if (typeof raw !== 'object' || raw === null || !('status' in raw) || !('headers' in raw) || !('request' in raw) || !('description' in raw)) throw new Error(`fixture ${name} has no status/headers/request/description`);
   return raw as Fixture;
