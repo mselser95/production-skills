@@ -113,7 +113,7 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n).toBeGreaterThan(20);
+    expect(n, 'removed-field variants').toBe(34);
   });
   it('each field type-flipped (string to number, number to string, anything to null, object to a string) yields the right error', async () => {
     let n = 0;
@@ -133,7 +133,7 @@ describe('replay: generated bad variants', () => {
         }
       }
     }
-    expect(n).toBeGreaterThan(30);
+    expect(n, 'type-flip variants').toBe(79);
   });
   it('an unknown field added at each object level is a schema error at that object (unknown-key)', async () => {
     let n = 0;
@@ -147,19 +147,23 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n).toBeGreaterThan(5);
+    expect(n, 'unknown-field variants').toBe(12);
   });
   it('a truncated body is a body error (invalid-json), at several cut points', async () => {
+    let n = 0;
     for (const t of TARGETS) {
       const text = JSON.stringify(fixtureBody(t));
       for (const cut of [1, Math.floor(text.length / 3), Math.floor(text.length / 2), text.length - 1]) {
         const res = await runRaw(t, text.slice(0, cut));
         expect(res.ok, `${t.fixture} cut ${cut}`).toBe(false);
         expect(!res.ok && res.error).toMatchObject({ kind: 'body', reason: 'invalid-json' });
+        n++;
       }
     }
+    expect(n, 'truncated variants').toBe(12);
   });
   it('a wrong or missing content type is a body error (content-type)', async () => {
+    let n = 0;
     for (const t of TARGETS) {
       const f = loadFixture(t.fixture);
       for (const ct of ['text/html', 'text/plain; charset=utf-8', 'application/xml', undefined]) {
@@ -168,30 +172,60 @@ describe('replay: generated bad variants', () => {
         if (ct !== undefined) headers['content-type'] = ct;
         const res = await run(t, fixtureBody(t), { headers });
         expect(!res.ok && res.error, `${t.fixture} ${String(ct)}`).toMatchObject({ kind: 'body', reason: 'content-type', requestId: f.headers['x-request-id'] ?? null });
+        n++;
       }
     }
+    expect(n, 'content-type variants').toBe(12);
   });
   it('every non-2xx status over a good body is an http error carrying the request id', async () => {
+    let n = 0;
     for (const t of TARGETS) {
       const f = loadFixture(t.fixture);
       for (const status of [301, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503]) {
         const res = await run(t, fixtureBody(t), { status });
         expect(!res.ok && res.error, `${t.fixture} ${status}`).toEqual({ kind: 'http', endpoint: 'GET /replay', requestId: f.headers['x-request-id'] ?? null, status });
+        n++;
       }
     }
+    expect(n, 'status variants').toBe(33);
+  });
+  it('a page whose numbers disagree with its items is a schema error at the field that is wrong (generated from each page fixture)', async () => {
+    let n = 0;
+    for (const t of TARGETS) {
+      const body = fixtureBody(t);
+      const page = isObj(body) ? body['page'] : undefined;
+      const items = isObj(body) ? body['items'] : undefined;
+      if (page === undefined || !isObj(page) || items === undefined || !Array.isArray(items) || items.length === 0) continue;
+      const cases: [string, Json, string][] = [
+        ['total below the items', replaceAt(body, ['page', 'total'], () => items.length - 1), '$.page.total'],
+        ['limit below the items', replaceAt(body, ['page', 'limit'], () => items.length - 1), '$.page.limit'],
+        ['one more item than the limit', replaceAt(replaceAt(body, ['items', items.length], () => items[0] ?? null), ['page', 'total'], () => 1000), '$.page.limit'],
+      ];
+      for (const [what, variant, path] of cases) {
+        if (what === 'one more item than the limit' && page['limit'] !== items.length) continue; // only a full page can overflow by one
+        if (what === 'limit below the items' && items.length < 2) continue; // a limit of 0 is a different error (not positive)
+        const label = `${t.fixture} ${what}`;
+        expect(expectSchemaError(await run(t, variant), path, 'other', label, variant), label).toBeNull();
+        n++;
+      }
+    }
+    expect(n, 'cross-field variants').toBe(4);
   });
 });
 
 describe('replay: recorded error responses', () => {
   it('each error fixture is an http error with its status and request id, whatever schema is asked for', async () => {
+    let n = 0;
     for (const name of ERROR_FIXTURES) {
       const f: Fixture = loadFixture(name);
       const text = f.bodyText ?? JSON.stringify(f.body);
       for (const schema of [AccountSchema, AccountPageSchema]) {
         const r = await parseResponse(schema, responseOf(f.status, f.headers, text), { endpoint: 'GET /replay' });
         expect(r).toEqual({ ok: false, error: { kind: 'http', endpoint: 'GET /replay', requestId: f.headers['x-request-id'] ?? null, status: f.status } });
+        n++;
       }
     }
+    expect(n, 'error-fixture runs').toBe(4);
   });
   it('there is at least one error fixture and it is not 2xx', () => {
     expect(ERROR_FIXTURES.length).toBeGreaterThan(0);

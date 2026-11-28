@@ -26,7 +26,7 @@ export interface ClientConfig {
   readonly credentials: 'omit' | 'same-origin' | 'include';
   /** Sent on every request (an auth header the caller decided to send); this package never looks one up. */
   readonly headers: Readonly<Record<string, string>>;
-  /** A positive safe integer, in milliseconds. */
+  /** An integer in `[1, MAX_TIMEOUT_MS]`, in milliseconds. */
   readonly timeoutMs: number;
 }
 
@@ -41,10 +41,13 @@ export interface RequestSpec<S extends z.ZodType> {
   readonly signal?: AbortSignal | undefined;
 }
 
+/** The largest delay a timer honours: Node fires a longer one after 1 ms, so a "long" timeout would be an instant one. */
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+
 export async function request<S extends z.ZodType>(config: ClientConfig, spec: RequestSpec<S>): Promise<ParseResult<z.output<S>>> {
   const endpoint = `${spec.method} ${spec.route}`;
   try {
-    if (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs <= 0) return { ok: false, error: { kind: 'request', endpoint, reason: 'bad-timeout' } };
+    if (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > MAX_TIMEOUT_MS) return { ok: false, error: { kind: 'request', endpoint, reason: 'bad-timeout' } };
     const built = buildUrl(config.baseUrl, spec.route, spec.params ?? {}, spec.query ?? {});
     if (!built.ok) return { ok: false, error: { kind: 'request', endpoint, reason: built.reason } };
     let body: string | undefined;
@@ -59,13 +62,34 @@ export async function request<S extends z.ZodType>(config: ClientConfig, spec: R
     const signal = spec.signal === undefined ? timeout : AbortSignal.any([spec.signal, timeout]);
     const headers = { ...config.headers, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
     const init: FetchInit = { method: spec.method, headers, credentials: config.credentials, signal, ...(body === undefined ? {} : { body }) };
-    let response: ResponseLike;
+    const url = built.url;
+    // The exchange (fetch, then the body read) never rejects and is RACED against the deadline and the caller's abort:
+    // the result is `network` / `timeout` or `abort` at that moment whatever the injected fetch (or a body read) does
+    // with the signal. An abandoned exchange that settles later has nothing left to reject into: it catches its own.
+    const exchange = async (): Promise<ParseResult<z.output<S>>> => {
+      try {
+        let response: ResponseLike;
+        try {
+          response = await config.fetch(url, init);
+        } catch {
+          return { ok: false, error: { kind: 'network', endpoint, reason: classifyAbort(signal) ?? 'failed' } };
+        }
+        return await parseResponse(spec.schema, response, { endpoint, signal });
+      } catch {
+        return { ok: false, error: { kind: 'request', endpoint, reason: 'unusable-input' } };
+      }
+    };
+    let onAbort: () => void = () => undefined;
+    const deadline = new Promise<ParseResult<z.output<S>>>((resolve) => {
+      onAbort = () => resolve({ ok: false, error: { kind: 'network', endpoint, reason: classifyAbort(signal) ?? 'abort' } });
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    });
     try {
-      response = await config.fetch(built.url, init);
-    } catch {
-      return { ok: false, error: { kind: 'network', endpoint, reason: classifyAbort(signal) ?? 'failed' } };
+      return await Promise.race([exchange(), deadline]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
     }
-    return await parseResponse(spec.schema, response, { endpoint, signal });
   } catch {
     return { ok: false, error: { kind: 'request', endpoint, reason: 'unusable-input' } };
   }

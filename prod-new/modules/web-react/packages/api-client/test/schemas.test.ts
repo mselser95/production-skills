@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import * as barrel from '../src/schemas/index.ts';
-import { AccountPageSchema, AccountSchema, pageOf } from '../src/schemas/index.ts';
-import { GOOD_ACCOUNT } from './helpers.ts';
+import { AccountPageSchema, AccountSchema, DECIMAL_PATTERN, MAX_DECIMAL_LENGTH, pageOf } from '../src/schemas/index.ts';
+import { parseResponse } from '../src/index.ts';
+import { GOOD_ACCOUNT, responseOf } from './helpers.ts';
 
 /** Every object in a schema tree is strict (its catchall is `never`); returns the offending object paths. */
 function looseObjects(schema: z.ZodType, path = '$'): string[] {
@@ -65,5 +66,47 @@ describe('scalar rules', () => {
     expect(withField({ displayName: '' })).toBe(false);
     expect(withField({ displayName: 'x'.repeat(201) })).toBe(false);
     expect(withField({ displayName: 'x'.repeat(200) })).toBe(true);
+  });
+});
+
+describe('decimal seam with @ds-scope/format: the same grammar and the same length limit', () => {
+  const amountOk = (amount: string): boolean => AccountSchema.safeParse({ ...(GOOD_ACCOUNT as { balance: object }), balance: { amount, currency: 'EUR' } }).success;
+  it('the limit is 128 characters, a sign and a point counted: 128 passes, 129 is refused (format answers `too-long` at 129)', () => {
+    expect(MAX_DECIMAL_LENGTH).toBe(128);
+    expect(amountOk('1'.repeat(128))).toBe(true);
+    expect(amountOk('1'.repeat(129))).toBe(false);
+    expect(amountOk(`-${'1'.repeat(127)}`)).toBe(true);
+    expect(amountOk(`-${'1'.repeat(128)}`)).toBe(false);
+    expect(amountOk(`1.${'0'.repeat(126)}`)).toBe(true);
+    expect(amountOk(`1.${'0'.repeat(127)}`)).toBe(false);
+    expect(amountOk('1'.repeat(10_000))).toBe(false);
+  });
+  it('the grammar text is the one format parses (the repo selftest compares both files; this pins this side)', () => {
+    expect(DECIMAL_PATTERN.source).toBe('^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$');
+  });
+  it('a too-long amount is a `range` issue at the amount path and carries no value', async () => {
+    const r = await parseResponse(AccountSchema, responseOf(200, { 'content-type': 'application/json' }, JSON.stringify({ ...(GOOD_ACCOUNT as object), balance: { amount: '7'.repeat(129), currency: 'EUR' } })), { endpoint: 'GET /a' });
+    expect(r).toMatchObject({ ok: false, error: { kind: 'schema', issues: [{ path: '$.balance.amount', code: 'range' }] } });
+    expect(JSON.stringify(r)).not.toContain('7777');
+  });
+});
+
+describe('page cross-field checks: items never exceed limit, total is never below the items', () => {
+  const acc = (id: number): object => ({ ...(GOOD_ACCOUNT as object), id });
+  const page = (items: number, limit: number, total: number): object => ({ items: Array.from({ length: items }, (_, i) => acc(i + 1)), page: { limit, total, nextCursor: null } });
+  const issuesOf = async (body: object): Promise<unknown> => {
+    const r = await parseResponse(AccountPageSchema, responseOf(200, { 'content-type': 'application/json' }, JSON.stringify(body)), { endpoint: 'GET /a' });
+    return r.ok ? 'ok' : r.error.kind === 'schema' ? r.error.issues : r.error.kind;
+  };
+  it('consistent pages pass: empty, full, partial, total beyond the page', async () => {
+    for (const [i, l, t] of [[0, 1, 0], [2, 2, 2], [1, 5, 1], [2, 2, 40], [0, 10, 3]] as const) expect(await issuesOf(page(i, l, t)), `${i}/${l}/${t}`).toBe('ok');
+  });
+  it('more items than limit is an `other` issue at $.page.limit; a total below the items is one at $.page.total; both are reported; no value is carried', async () => {
+    expect(await issuesOf(page(3, 2, 9))).toEqual([{ path: '$.page.limit', code: 'other' }]);
+    expect(await issuesOf(page(3, 9, 2))).toEqual([{ path: '$.page.total', code: 'other' }]);
+    expect(await issuesOf(page(3, 2, 2))).toEqual([{ path: '$.page.limit', code: 'other' }, { path: '$.page.total', code: 'other' }]);
+  });
+  it('a type error elsewhere is reported alone: the cross-field checks do not run over a malformed envelope', async () => {
+    expect(await issuesOf({ items: [acc(1)], page: { limit: '1', total: 0, nextCursor: null } })).toEqual([{ path: '$.page.limit', code: 'type' }]);
   });
 });

@@ -10,7 +10,7 @@ const README = readFileSync(fileURLToPath(new URL('../README.md', import.meta.ur
 const KINDS: Record<ApiErrorKind, true> = { schema: true, http: true, network: true, body: true, request: true };
 export const SELECTORS: readonly string[] = [
   "CallExpression[callee.name='fetch']",
-  "CallExpression[callee.object.name='globalThis'][callee.property.name='fetch']",
+  "CallExpression[callee.type='MemberExpression'][callee.property.name='fetch'][callee.object.name=/^(globalThis|window|self)$/]",
   "CallExpression[callee.property.name='json']",
   "TSAsExpression[expression.type='AwaitExpression']",
   "TSAsExpression[expression.property.name='value']",

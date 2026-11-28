@@ -34,13 +34,37 @@ package needs.
 - Errors carry paths, codes, statuses, the endpoint label and the request id (when the header is a plain token), and
   NEVER a value from the response or the underlying exception message: responses can hold personal data and errors
   get logged. At most twenty issues are listed.
-- `request` builds URLs with every path and query parameter percent-encoded as one component (a path parameter of
-  `..` or an empty string is refused), takes `fetch` as an injected dependency, passes `credentials` and `headers`
-  explicitly (it never reads a token from storage, a cookie or the environment), and times out through an
-  `AbortSignal`.
-- `src/` is checked by `test/guard.test.ts`: no `fetch`, `.json()` or `.text()` outside `request.ts` / `parse.ts`, no
-  type assertion (`as`, `<T>x`, `!`), no float coercion, no `any`, no `unknown` outside `parse.ts`, no `console`, no
-  `z.object` / `z.number` / `coerce` / `transform` / `passthrough`, imports only inside `src/` or `zod`.
+- `request` builds URLs with every path and query parameter percent-encoded as one component. Only a string, a safe
+  integer or a boolean is converted, by `typeof`: an array, an object, `null`, a symbol, a bigint, `NaN`, `Infinity`
+  and `-0` are refused as a `request` error before any `toString` runs, and an empty, `.` or `..` path value is refused
+  on its final text. A query value that is an array is NOT supported (no repeated keys): refused. After building, the
+  URL is parsed and must have the base's origin, a path equal to the base prefix plus the built segments, as many
+  query pairs as were built and no fragment; otherwise `url-escaped`. `baseUrl` must be absolute `https:` or `http:`
+  with no credentials, query or fragment (`bad-base-url`); a trailing slash and dot segments are normalised.
+- `request` takes `fetch` as an injected dependency, passes `credentials` and `headers` explicitly (it never reads a
+  token from storage, a cookie or the environment), and times out by itself: the whole exchange (fetch and body read)
+  is raced against the deadline and the caller's abort, so the typed `timeout` or `abort` arrives on time even from a
+  `fetch` that ignores its signal; an abandoned exchange that fails later raises no unhandled rejection. `timeoutMs`
+  is an integer in `[1, 2147483647]` (a longer delay would fire after 1 ms in Node): anything else is `bad-timeout`.
+- Amounts follow ONE decimal rule with `@ds-scope/format`: at most 128 characters (`MAX_DECIMAL_LENGTH` here,
+  `MAX_INPUT_LENGTH` there) and the same grammar. A list page also refuses more items than its `limit` and a `total`
+  below its items (an `other` issue at `$.page.limit` / `$.page.total`, no value). The repo-level selftest reads both
+  files and fails, naming both places, when the two limits or grammars differ.
+- `src/` is checked by `test/guard.test.ts`, mostly by ALLOW-LISTS (a deny-list of spellings loses):
+  - numbers: `Number` only as `Number.isSafeInteger` / `Number.isInteger`; `parseFloat`, `parseInt`, `String`,
+    `BigInt`, `isFinite`, `isNaN` and every `Math` use are findings wherever they appear (a call, a callback such as
+    `.map(Number)`, an alias, an object key); unary `+`, `*` `/` `%` `**` and `.toFixed` / `.toString` / `.valueOf`
+    style members too. A property that is merely NAMED `parseFloat` is refused as well (src has no reason to spell it);
+    `x.Number` on another receiver is not the global and passes;
+  - the response body: no member access named `body`, `json`, `text`, `arrayBuffer`, `blob`, `formData`, `bytes` or
+    `getReader` outside `parse.ts` (which reads `.text()` exactly once), no `TextDecoder`, `ReadableStream` or `Blob`;
+    the request payload `spec.body` in `request.ts` and the `body` key of fetch's init are not member reads and pass;
+  - schemas: after `z.` only `strictObject`, `string`, `int`, `array`, `iso.datetime`, `ZodType`, `ZodError`, `output`,
+    and down a chain only `regex`, `min`, `max`, `positive`, `nonnegative`, `nullable`, `superRefine`; anything else
+    (`z.any`, `z.unknown`, `z.record`, `z.object`, `z.coerce`, `passthrough`, `catchall`) is a finding that says to add
+    the member to the list in the guard with a reason; only `{ z }` is imported from `zod`;
+  - also: `fetch` only in `request.ts` (one call), no type assertion (`as`, `<T>x`, `!`), no `any`, no `unknown`
+    outside `parse.ts`, no `console` or storage, imports only inside `src/` or `zod`.
 
 ## What it does not guarantee
 
@@ -48,7 +72,10 @@ package needs.
   are only as true as the person who recorded them. A generator from the service's contract would remove the drift.
 - Semantics beyond shape: a well-formed balance can still be wrong. Business rules belong in the backend.
 - A hard cap on body size, retries, caching or request de-duplication. Not provided.
-- The guard cannot see a deliberate evasion: a computed property name, an alias of `fetch`, a bitwise `| 0`.
+- The guard cannot see a deliberate evasion: a computed property name, an alias of `fetch`, a destructured
+  `const { body } = res`. Bitwise operators: `~`, `^` and the compound assignments are flagged; `>>`, `>>>`, `<<`, `&`
+  and `|` are NOT flagged at all (telling them from generics and union/intersection types needs a parser). That is
+  harmless for amounts, which are strings: `tsc` refuses those operators on a string operand.
 - The consuming app's lint configuration: documented below, not validated here.
 
 ## Error kinds and what a UI shows
@@ -85,7 +112,7 @@ for every file except `packages/api-client/**`:
 ```js
 'no-restricted-syntax': ['error',
   { selector: "CallExpression[callee.name='fetch']", message: 'Use @ds-scope/api-client.' },
-  { selector: "CallExpression[callee.object.name='globalThis'][callee.property.name='fetch']", message: 'Use @ds-scope/api-client.' },
+  { selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='fetch'][callee.object.name=/^(globalThis|window|self)$/]", message: 'Use @ds-scope/api-client.' },
   { selector: "CallExpression[callee.property.name='json']", message: 'Responses are read by parseResponse only.' },
   { selector: "TSAsExpression[expression.type='AwaitExpression']", message: 'No assertion on an awaited result.' },
   { selector: "TSAsExpression[expression.property.name='value']", message: 'No assertion on a parsed value.' },
@@ -93,7 +120,8 @@ for every file except `packages/api-client/**`:
 '@typescript-eslint/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
 ```
 
-NOT VALIDATED: ESLint is not a pinned dependency of this module, so these selectors are documented and checked only
+The first selector matches `fetch(...)` by name, the second `globalThis.fetch(...)`, `window.fetch(...)` and
+`self.fetch(...)`. NOT VALIDATED: ESLint is not a pinned dependency of this module, so these selectors are documented and checked only
 for their text (`test/readme.test.ts`), not run against code samples. The app task that wires them must prove each
 one red on a sample.
 

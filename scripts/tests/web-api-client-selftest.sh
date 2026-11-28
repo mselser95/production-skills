@@ -94,7 +94,7 @@ PY
 # ---- src/: a COARSE hermetic first line (grep, no node). The real guard is the lexer-based test/guard.test.ts, which
 # runs in the live section and in `pnpm test`. This grep has no escape marker at all.
 #   rule A: float coercion; rule B: a body reader or fetch where it does not belong; rule C: a type assertion or any.
-float_rx='\.toFixed\(|\.toPrecision\(|\.toExponential\(|\.toLocaleString\(|\bparseFloat\(|\bparseInt\(|\bNumber\(|\bMath\.'
+float_rx='\.toFixed\(|\.toPrecision\(|\.toExponential\(|\.toLocaleString\(|\bparseFloat\b|\bparseInt\b|\bNumber([^.A-Za-z0-9_]|$)|\bMath\.'
 reader_rx='\.json\(|\.arrayBuffer\(|\.blob\(|\bconsole\.|\blocalStorage\b|\bsessionStorage\b'
 assert_rx='[^A-Za-z0-9_.]as (any|unknown|const|[A-Z][A-Za-z0-9_]*)\b|:[[:space:]]*any\b|<any>|[]A-Za-z0-9_)]!(\.|\[|;|,|\))'
 src_hits() { # <dir>: offending lines, comment-only lines excluded (no per-line exemption exists)
@@ -121,6 +121,8 @@ probe() { # <label> <file under src> <line> <hits fn>: append the line to a copy
   cp "$pkg/src/$2" "$tmp/src-mut/$2"
 }
 probe "Number(x) appended to a schema file is caught" schemas/account.ts 'export const leak = (x: string): number => Number(x);' src_hits
+probe "Number.parseFloat(x) appended to a schema file is caught" schemas/account.ts 'export const leak2 = (x: string): number => Number.parseFloat(x);' src_hits
+probe ".map(Number) appended to a schema file is caught" schemas/account.ts 'export const leak3 = (x: string[]): number[] => x.map(Number);' src_hits
 probe "res.json() appended to request.ts is caught" request.ts 'export const bad = (r: { json(): string }): string => r.json();' src_hits
 probe "x as Account appended to endpoints.ts is caught" endpoints.ts 'export const cast = (x: object) => x as Account;' src_hits
 probe "x! appended to url.ts is caught" url.ts 'export const nn = (x: string | null): number => x!.length;' src_hits
@@ -184,6 +186,36 @@ while IFS= read -r l; do
 done <<<"$fx_out"
 [[ -n "$fx_out" ]] || fail "fixture checker produced no output"
 
+# ---- decimal seam with packages/format: the same length limit and the same grammar, read from both source files
+fmt_src="$here/prod-new/modules/web-react/packages/format/src"
+if [[ -f "$fmt_src/types.ts" && -f "$fmt_src/grammar.ts" ]]; then
+  seam_out="$(python3 -I -B - "$fmt_src" "$pkg/src/schemas/account.ts" <<'PY'
+import re, sys
+fmt, acct = sys.argv[1], sys.argv[2]
+types = open(fmt + "/types.ts").read(); grammar = open(fmt + "/grammar.ts").read(); account = open(acct).read()
+out = []
+def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
+a = re.search(r"export const MAX_INPUT_LENGTH = (\d+);", types)
+b = re.search(r"export const MAX_DECIMAL_LENGTH = (\d+);", account)
+say(bool(a and b and a.group(1) == b.group(1)),
+    "decimal seam: format's MAX_INPUT_LENGTH (%s, packages/format/src/types.ts) equals api-client's MAX_DECIMAL_LENGTH (%s, packages/api-client/src/schemas/account.ts)" % (a.group(1) if a else "missing", b.group(1) if b else "missing"))
+fr = re.search(r"const DECIMAL = /(\^.*\$)/;", grammar)
+ar = re.search(r"export const DECIMAL_PATTERN = /(\^.*\$)/;", account)
+say(bool(fr and ar), "decimal seam: both decimal grammars are found (format's DECIMAL in grammar.ts, api-client's DECIMAL_PATTERN in schemas/account.ts)")
+if fr and ar:
+    f = re.compile(fr.group(1)); g = re.compile(ar.group(1))
+    probes = ["0", "-0", "1", "10.50", "-0.05", "1234567.8900", "01", "00", "-", "", ".5", "5.", "1.", "+1", "1e5", "1,5", " 1", "1 ", "NaN", "Infinity", "0x10", "1.2.3", "--1", "-.5", "0.0", "-1.0", "9" * 128, "9" * 129, "1.2\n", "١"]
+    same = [p for p in probes if bool(f.fullmatch(p)) != bool(g.fullmatch(p))]
+    say(not same, "decimal seam: format's grammar and api-client's accept the same %d probe strings%s" % (len(probes), "" if not same else "; they differ on " + repr(same)))
+sys.stdout.write("\n".join(out) + "\n")
+PY
+)" || { fail "decimal seam checker did not run"; seam_out=""; }
+  while IFS= read -r l; do
+    case "$l" in "ok   "*) pass "${l#ok   }";; "FAIL "*) fail "${l#FAIL }";; esac
+  done <<<"$seam_out"
+  [[ -n "$seam_out" ]] || fail "decimal seam checker produced no output"
+else skip "decimal seam with packages/format" "the format package is not beside this one"; fi
+
 # ---- README claims that can be checked by text
 readme="$pkg/README.md"
 for k in schema body http network request; do
@@ -232,23 +264,31 @@ else
     summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
     [[ $rc -eq 0 ]] && pass "live: vitest run is green ($summary_line)" || fail "live: vitest run" "$(grep -E 'FAIL|Error' <<<"$out" | head -n 3 | head -c 300)"
 
-    # mutate <name> <file under the package> <test files> <failing-test regex> <old> <new>
+    # mutate <name> <file under the package> <test args> <failing-test regex> <old> <new> [<old2> <new2> [<old3> <new3>]]
+    # Every <old> must occur exactly once. `EXPECT=green mutate ...` is for a mutant that ANOTHER layer must still catch:
+    # it passes only when the tests stay GREEN (its RED sibling, with the other layer removed too, follows it).
     mutate() {
-      local name="$1" file="$pk/$2" tests="$3" must="$4" old="$5" new="$6" c m
+      local name="$1" file="$pk/$2" tests="$3" must="$4" c m; shift 4
       cp "$file" "$tmp/orig.bak"
       c="$(pm vitest run $tests)"; crc=$?
       if [[ $crc -ne 0 ]]; then fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"$c" | head -n 2 | head -c 200)"; return; fi
       if ! python3 -I -B -c 'import sys
-p, old, new = sys.argv[1:4]
+p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
-if s.count(old) != 1: sys.exit(3)
-open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$file" "$old" "$new"; then
+pairs = sys.argv[2:]
+for i in range(0, len(pairs), 2):
+    if s.count(pairs[i]) != 1: sys.exit(3)
+    s = s.replace(pairs[i], pairs[i + 1])
+open(p, "w", encoding="utf-8").write(s)' "$file" "$@"; then
         fail "mutant $name: the patch did not apply exactly once"; cp "$tmp/orig.bak" "$file"; return
       fi
       if cmp -s "$file" "$tmp/orig.bak"; then fail "mutant $name: the patch did not change the file"; return; fi
       m="$(pm vitest run $tests)"; mrc=$?
       cp "$tmp/orig.bak" "$file"
-      if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
+      if [[ "${EXPECT:-red}" == green ]]; then
+        if [[ $mrc -eq 0 ]]; then pass "mutant $name: control GREEN, mutant stays GREEN (another layer catches it)"
+        else fail "mutant $name: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"; fi
+      elif [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
       elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /$must/ ($(grep -cE '^ *(FAIL|×)' <<<"$m") failing lines)"; fi
     }
@@ -314,15 +354,15 @@ export const balanceNumber = (a: string): number => Number(a);"
       "  id: z.int().positive()," \
       "  id: z.number().positive(),"
     mutate "money amount accepts any string" src/schemas/account.ts "test/schemas.test.ts test/replay.test.ts" "decimal STRING" \
-      "export const DecimalString = z.string().regex(DECIMAL_PATTERN);" \
+      "export const DecimalString = z.string().max(MAX_DECIMAL_LENGTH).regex(DECIMAL_PATTERN);" \
       "export const DecimalString = z.string();"
     mutate "recorded fixture: the id flips from number to string" fixtures/account-get.200.json "test/replay.test.ts test/parse.test.ts" "every good fixture parses|parses to the schema value" \
       '"id": 4821,' \
       '"id": "4821",'
     # ---- the guard and the README are themselves tested
     mutate "guard: the .json() rule removed" test/guard.test.ts "test/guard.test.ts" "the body is read in one place" \
-      "if (name === 'json') add('json-call', tok, '.json(');" \
-      "void name;"
+      "if (afterDot && BODY_MEMBERS.has(name)) {" \
+      "if (afterDot && BODY_MEMBERS.has(name) && name !== 'json') {"
     mutate "guard: the assertion-as rule removed" test/guard.test.ts "test/guard.test.ts" "no type assertions" \
       "if (name === 'as' && !afterDot && !inModuleStmt && next?.kind !== 'punct') add('assertion-as', tok, 'as');" \
       "void next;"
@@ -335,6 +375,94 @@ export const balanceNumber = (a: string): number => Number(a);"
     mutate "README: a lint selector no longer matches the tested list" README.md "test/readme.test.ts" "shows the lint selectors|exactly the tested list" \
       "callee.property.name='json'" \
       "callee.property.name='jsonx'"
+    # ---- the second review: allow-lists, the URL invariant, the deadline race, the schemas, the pinned counts
+    # the reviewer's three float coercions, each inserted into src: tsc and the old guard passed all three
+    for coercion in 'Number.parseFloat(a)' 'Number.parseInt(a, 10)' '[a].map(Number)[0]'; do
+      mutate "guard src scan: $coercion on the balance amount" src/schemas/account.ts "test/guard.test.ts" "every finding in src" \
+        "export type Account = z.output<typeof AccountSchema>;" \
+        "export type Account = z.output<typeof AccountSchema>;
+export const balanceNumber = (a: string): number => $coercion;"
+    done
+    mutate "guard src scan: a body read by getReader in request.ts" src/request.ts "test/guard.test.ts" "every finding in src" \
+      "    return await parseResponse(spec.schema, response, { endpoint, signal });" \
+      "    const reader = response.body?.getReader();
+    void reader;
+    return await parseResponse(spec.schema, response, { endpoint, signal });"
+    mutate "guard src scan: z.coerce.number() in a schema" src/schemas/account.ts "test/guard.test.ts" "every finding in src" \
+      "export type Account = z.output<typeof AccountSchema>;" \
+      "export type Account = z.output<typeof AccountSchema>;
+export const Loose = z.coerce.number();"
+    mutate "guard: the Number member allow-list becomes any Number.x" test/guard.test.ts "test/guard.test.ts" "every coercion spelling" \
+      "isP(next, '.') && !NUMBER_MEMBERS.has(t[k + 2]?.text ?? '')" \
+      "isP(next, '.') && false"
+    mutate "guard: the bare-value rule for Number is removed" test/guard.test.ts "test/guard.test.ts" "every coercion spelling" \
+      "name === 'Number' && !isMember && !isP(next, '.')" \
+      "false"
+    mutate "guard: the zod allow-list becomes a deny-list of any only" test/guard.test.ts "test/guard.test.ts" "every banned form is a finding" \
+      "} else if (!ZOD_MEMBERS.has(member.text)) out.push(" \
+      "} else if (member.text === 'any') out.push("
+    mutate "guard: the body member rule is limited to calls" test/guard.test.ts "test/guard.test.ts" "every other road to the body" \
+      "if (afterDot && BODY_MEMBERS.has(name)) {" \
+      "if (afterDot && BODY_MEMBERS.has(name) && isP(next, '(')) {"
+    mutate "typeof rule removed from scalar(): an array is stringified" src/url.ts "test/request.test.ts" "typeof-table" \
+      "  return null;
+}
+
+export interface Base" \
+      "  return \`\${value}\`;
+}
+
+export interface Base"
+    # the invariant alone: with the typeof rule AND the dot-segment check gone, the final-URL check still refuses a dot
+    # segment (GREEN); with it gone too, the dot segment escapes (RED)
+    EXPECT=green mutate "typeof rule and dot check removed, final URL invariant kept" src/url.ts "test/request.test.ts -t url-invariant-dots" "url-invariant-dots" \
+      "  return null;
+}
+
+export interface Base" \
+      "  return \`\${value}\`;
+}
+
+export interface Base" \
+      "if (text === null || text === '' || text === '.' || text === '..') return { ok: false, reason: 'bad-path-param' };" \
+      "if (text === null) return { ok: false, reason: 'bad-path-param' };"
+    mutate "typeof rule, dot check and final URL invariant all removed" src/url.ts "test/request.test.ts -t url-invariant-dots" "url-invariant-dots" \
+      "  return null;
+}
+
+export interface Base" \
+      "  return \`\${value}\`;
+}
+
+export interface Base" \
+      "if (text === null || text === '' || text === '.' || text === '..') return { ok: false, reason: 'bad-path-param' };" \
+      "if (text === null) return { ok: false, reason: 'bad-path-param' };" \
+      "if (urlProblem(base, url, segments, pairs.length)) return { ok: false, reason: 'url-escaped' };" \
+      ""
+    mutate "the base URL scheme check is removed" src/url.ts "test/request.test.ts" "base-table" \
+      "if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;" \
+      ""
+    mutate "the base URL credentials check is removed" src/url.ts "test/request.test.ts" "base-table" \
+      "u.username !== '' || u.password !== '' || " \
+      ""
+    mutate "the timeout upper bound is removed" src/request.ts "test/request.test.ts" "the bounds" \
+      " || config.timeoutMs > MAX_TIMEOUT_MS" \
+      ""
+    mutate "the deadline race is removed (the exchange alone)" src/request.ts "test/request.test.ts" "race-timeout|race-abort|race-body" \
+      "return await Promise.race([exchange(), deadline]);" \
+      "return await exchange();"
+    mutate "the amount length bound is removed" src/schemas/account.ts "test/schemas.test.ts" "decimal seam" \
+      ".max(MAX_DECIMAL_LENGTH)" \
+      ""
+    mutate "the page cross-field checks are removed" src/schemas/page.ts "test/schemas.test.ts test/replay.test.ts" "page cross-field|numbers disagree" \
+      "if (envelope.items.length > envelope.page.total)" \
+      "if (false)"
+    mutate "replay: a status variant is dropped (the pinned count)" test/replay.test.ts "test/replay.test.ts" "every non-2xx status" \
+      "[301, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503]" \
+      "[301, 400, 401, 403, 404, 409, 422, 429, 500, 502]"
+    mutate "replay: the unknown-field variants are dropped (the pinned count)" test/replay.test.ts "test/replay.test.ts" "unknown field added at each object level" \
+      "if (!isObj(node.value)) continue;" \
+      "if (!isObj(node.value) || node.path.length > 0) continue;"
     # addfile <name> <path under the package> <content> [must]: a NEW source file, control GREEN first, removed afterwards
     addfile() {
       local name="$1" file="$pk/$2" content="$3" must="${4:-every finding in src}" c m

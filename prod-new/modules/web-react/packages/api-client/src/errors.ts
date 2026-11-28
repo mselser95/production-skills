@@ -45,7 +45,7 @@ export interface BodyError {
   readonly reason: BodyReason;
 }
 
-export type RequestReason = 'bad-route' | 'missing-path-param' | 'unused-path-param' | 'bad-path-param' | 'bad-query' | 'bad-body' | 'bad-timeout' | 'unusable-input';
+export type RequestReason = 'bad-route' | 'missing-path-param' | 'unused-path-param' | 'bad-path-param' | 'bad-query' | 'bad-body' | 'bad-timeout' | 'bad-base-url' | 'url-escaped' | 'unusable-input';
 
 /** The call itself was malformed (a programming error): nothing was sent. */
 export interface RequestError {

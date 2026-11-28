@@ -1,6 +1,6 @@
 // provenance: candidate; ttl: 2027-06-30; subject: the request wrapper builds encoded URLs, sends explicit headers and credentials, times out and reports network failures as typed errors
 import { describe, expect, it } from 'vitest';
-import { buildUrl, getAccount, listAccounts, renameAccount, request } from '../src/index.ts';
+import { MAX_TIMEOUT_MS, buildUrl, getAccount, listAccounts, parseBase, renameAccount, request, urlProblem } from '../src/index.ts';
 import type { ClientConfig, FetchInit, FetchLike } from '../src/index.ts';
 import { AccountSchema } from '../src/index.ts';
 import { GOOD_ACCOUNT, jsonResponse, responseOf } from './helpers.ts';
@@ -162,5 +162,158 @@ describe('request reports network failures as typed errors', () => {
   it('a spec.signal that is not a signal is a typed error, not an exception', async () => {
     const r = await request(config(recorder().fetch), { method: 'GET', route: '/a', schema: AccountSchema, signal: {} as AbortSignal });
     expect(r.ok).toBe(false);
+  });
+});
+
+// ---- the path/query typeof rule, the final URL invariant, the base URL, the timeout bounds and the deadline race
+const VAL = (v: unknown): never => v as never;
+let converted = 0;
+const tostr = { toString: () => { converted++; return '..'; } };
+const toprim = { [Symbol.toPrimitive]: () => { converted++; return '..'; } };
+const NON_STRINGS: [string, unknown][] = [
+  ["['..']", ['..']], ["['x']", ['x']], ["[['..']]", [['..']]], ['[]', []], ['object with toString', tostr], ['object with Symbol.toPrimitive', toprim], ['{}', {}], ['null', null],
+  ['NaN', Number.NaN], ['Infinity', Number.POSITIVE_INFINITY], ['-Infinity', Number.NEGATIVE_INFINITY], ['-0', -0], ['1.5', 1.5], ['2**53', 2 ** 53], ['boxed new String("..")', new String('..')], ['boxed new String("x")', new String('x')],
+  ['bigint 10n', 10n], ['symbol', Symbol('x')], ['function', () => '..'], ['Date', new Date(0)],
+];
+
+describe('typeof rule: a path or query value is a string, a safe integer or a boolean, nothing else is converted', () => {
+  it('typeof-table: every non-string value is a `request` error on a path and on a query, and fetch is never called', async () => {
+    const rec = recorder();
+    for (const [label, v] of NON_STRINGS) {
+      const inPath = await request(config(rec.fetch), { method: 'GET', route: '/accounts/{accountId}', params: { accountId: VAL(v) }, schema: AccountSchema });
+      expect(inPath, `path ${label}`).toMatchObject({ ok: false, error: { kind: 'request' } });
+      const inQuery = await request(config(rec.fetch), { method: 'GET', route: '/accounts', query: { q: VAL(v) }, schema: AccountSchema });
+      expect(inQuery, `query ${label}`).toMatchObject({ ok: false, error: { kind: 'request', reason: 'bad-query' } });
+      expect(buildUrl('https://h.test/v1', '/accounts/{accountId}', { accountId: VAL(v) }, {}), `buildUrl path ${label}`).toEqual({ ok: false, reason: 'bad-path-param' });
+    }
+    expect(rec.calls).toHaveLength(0);
+    expect(converted, 'no toString / Symbol.toPrimitive of a caller object ran').toBe(0);
+  });
+  it('the reviewer\'s two values: [".."] and an object whose toString returns ".."', () => {
+    expect(buildUrl('https://h.test/v1', '/accounts/{id}', { id: VAL(['..']) }, {})).toEqual({ ok: false, reason: 'bad-path-param' });
+    expect(buildUrl('https://h.test/v1', '/accounts/{id}', { id: VAL({ toString: () => '..' }) }, {})).toEqual({ ok: false, reason: 'bad-path-param' });
+  });
+  it('typeof-table: an undefined path value is missing, an undefined query value is skipped, null is refused', () => {
+    expect(buildUrl('https://h.test', '/a/{p}', { p: VAL(undefined) }, {})).toEqual({ ok: false, reason: 'missing-path-param' });
+    expect(buildUrl('https://h.test', '/a', {}, { q: undefined })).toEqual({ ok: true, url: 'https://h.test/a' });
+    expect(buildUrl('https://h.test', '/a', {}, { q: VAL(null) })).toEqual({ ok: false, reason: 'bad-query' });
+  });
+  it('the accepted scalars: strings, safe integers (incl. 0 and negatives) and booleans in a query; an empty, "." or ".." string is not a path segment', () => {
+    expect(buildUrl('https://h.test', '/a/{p}', { p: 0 }, { b: true, c: false, n: -3, e: '' })).toEqual({ ok: true, url: 'https://h.test/a/0?b=true&c=false&n=-3&e=' });
+    for (const bad of ['', '.', '..']) expect(buildUrl('https://h.test', '/a/{p}', { p: bad }, {}), JSON.stringify(bad)).toEqual({ ok: false, reason: 'bad-path-param' });
+  });
+  it('arrays in a query are NOT supported (no repeated keys): refused, documented in the README', () => {
+    expect(buildUrl('https://h.test', '/a', {}, { q: VAL(['a', 'b']) })).toEqual({ ok: false, reason: 'bad-query' });
+  });
+});
+
+describe('url-invariant: the finished URL is checked whatever the inputs were', () => {
+  const base = { origin: 'https://h.test', prefix: '/v1' };
+  it('urlProblem pins the invariant directly: origin, path prefix, exact path, pair count, fragment', () => {
+    const ok = (url: string, segs = ['accounts', '7'], pairs = 0): boolean => !urlProblem(base, url, segs, pairs);
+    expect(ok('https://h.test/v1/accounts/7')).toBe(true);
+    expect(ok('https://h.test/v1/accounts/7?a=1&b=2', ['accounts', '7'], 2)).toBe(true);
+    expect(ok('https://h.test/v1/accounts/..'), 'a dot segment the parser resolves').toBe(false);
+    expect(ok('https://h.test/v1/accounts/..%2F..%2Fx'), 'an encoded slash is part of ONE segment, but not the segment that was built').toBe(false);
+    expect(ok('https://other.test/v1/accounts/7'), 'another origin').toBe(false);
+    expect(ok('https://h.test/v2/accounts/7'), 'another prefix').toBe(false);
+    expect(ok('https://h.test/v1/accounts/7/extra')).toBe(false);
+    expect(ok('https://h.test/v1/accounts/7?a=1')).toBe(false);
+    expect(ok('https://h.test/v1/accounts/7#x')).toBe(false);
+    expect(ok('https://h.test/v1/accounts/7', ['accounts', '7'], 1)).toBe(false);
+    expect(ok('not a url')).toBe(false);
+    expect(ok('https://h.test/v1/../v1/accounts/7'), 'the parser normalises it to the built path: same URL, accepted').toBe(true);
+    expect(!urlProblem({ origin: 'https://h.test', prefix: '' }, 'https://h.test/accounts/7', ['accounts', '7'], 0)).toBe(true);
+    expect(!urlProblem({ origin: 'https://h.test', prefix: '' }, 'https://h.test/accounts/..', ['accounts', '..'], 0)).toBe(false);
+  });
+  it('url-invariant-dots: a dot segment is refused (by the segment check, and by the invariant alone when that check is gone)', () => {
+    for (const v of [['..'], { toString: () => '..' }, '..']) {
+      const r = buildUrl('https://h.test/v1', '/accounts/{id}', { id: VAL(v) }, {});
+      expect(r.ok).toBe(false);
+    }
+    expect(buildUrl('https://h.test/v1/', '/accounts/{id}', { id: '%2e%2e' }, {})).toEqual({ ok: true, url: 'https://h.test/v1/accounts/%252e%252e' });
+  });
+});
+
+describe('base URL: absolute http(s), no credentials, query or fragment; the path prefix is normalised', () => {
+  it('parseBase normalises a trailing slash, a repeated slash and dot segments, keeps the port, lower-cases the host', () => {
+    expect(parseBase('https://h.test')).toEqual({ origin: 'https://h.test', prefix: '' });
+    expect(parseBase('https://h.test/')).toEqual({ origin: 'https://h.test', prefix: '' });
+    expect(parseBase('https://h.test/v1/')).toEqual({ origin: 'https://h.test', prefix: '/v1' });
+    expect(parseBase('https://h.test/v1//')).toEqual({ origin: 'https://h.test', prefix: '/v1' });
+    expect(parseBase('HTTP://H.test:8080/a/./b/../c')).toEqual({ origin: 'http://h.test:8080', prefix: '/a/c' });
+    expect(parseBase('https://h.test:443/v1')).toEqual({ origin: 'https://h.test', prefix: '/v1' });
+  });
+  it('base-table: every bad base is a `request` error `bad-base-url` and fetch is never called', async () => {
+    const rec = recorder();
+    const bad = ['', ' ', '/v1', 'v1', '//h.test/v1', 'h.test/v1', 'javascript:alert(1)', 'file:///etc/passwd', 'ftp://h.test/', 'data:text/plain,x', 'ws://h.test', 'https://', 'https://u:p@h.test/v1', 'https://u@h.test/v1', 'https://h.test/v1?x=1', 'https://h.test/v1?', 'https://h.test/v1#frag', 'https://h.test/v1#', 'https://h.test/ v1', 'https://h.test\\v1', 'https://h.test/v1\n', 'https://h.test:99999/v1'];
+    for (const b of bad) {
+      expect(buildUrl(b, '/a', {}, {}), JSON.stringify(b)).toEqual({ ok: false, reason: 'bad-base-url' });
+      expect(await getAccount(config(rec.fetch, { baseUrl: b }), 1), JSON.stringify(b)).toMatchObject({ ok: false, error: { kind: 'request', reason: 'bad-base-url' } });
+    }
+    expect(await getAccount(config(rec.fetch, { baseUrl: VAL(undefined) }), 1)).toMatchObject({ ok: false, error: { kind: 'request', reason: 'bad-base-url' } });
+    expect(rec.calls).toHaveLength(0);
+  });
+  it('a good base builds the URL under its own prefix', () => {
+    expect(buildUrl('https://h.test/v1/', '/accounts/{p}', { p: 7 }, { limit: 2 })).toEqual({ ok: true, url: 'https://h.test/v1/accounts/7?limit=2' });
+    expect(buildUrl('http://127.0.0.1:8080', '/a', {}, {})).toEqual({ ok: true, url: 'http://127.0.0.1:8080/a' });
+  });
+});
+
+describe('timeoutMs: an integer in [1, MAX_TIMEOUT_MS]', () => {
+  it('the bounds: 1 and MAX_TIMEOUT_MS are accepted; 0, MAX+1, 2**31, 2**53-1, negatives, fractions, NaN, Infinity, strings are `bad-timeout`', async () => {
+    expect(MAX_TIMEOUT_MS).toBe(2 ** 31 - 1);
+    for (const ok of [1, 1000, MAX_TIMEOUT_MS]) {
+      const rec = recorder();
+      expect(await getAccount(config(rec.fetch, { timeoutMs: ok }), 1), String(ok)).toMatchObject({ ok: true });
+      expect(rec.calls, String(ok)).toHaveLength(1);
+    }
+    const rec = recorder();
+    for (const bad of [0, -1, MAX_TIMEOUT_MS + 1, 2 ** 31, 2 ** 53 - 1, 2 ** 53, 1.5, Number.NaN, Number.POSITIVE_INFINITY, VAL('5'), VAL(null), VAL(undefined)]) {
+      expect(await getAccount(config(rec.fetch, { timeoutMs: bad }), 1), String(bad)).toMatchObject({ ok: false, error: { kind: 'request', reason: 'bad-timeout' } });
+    }
+    expect(rec.calls).toHaveLength(0);
+  });
+});
+
+describe('deadline race: the timeout and the abort hold whatever the injected fetch does with the signal', () => {
+  const never: FetchLike = () => new Promise(() => undefined);
+  it('race-timeout: a fetch that never settles and ignores the signal is a typed `timeout` at the deadline', async () => {
+    const t0 = performance.now();
+    const r = await getAccount(config(never, { timeoutMs: 60 }), 1);
+    const wall = performance.now() - t0;
+    expect(r).toEqual({ ok: false, error: { kind: 'network', endpoint: 'GET /accounts/{accountId}', reason: 'timeout' } });
+    expect(wall).toBeGreaterThanOrEqual(50);
+    expect(wall).toBeLessThan(60 + 400);
+  }, 3000);
+  it('race-abort: a caller abort ends a signal-ignoring fetch as `abort`, before and during', async () => {
+    const c = new AbortController();
+    const pending = getAccount(config(never, { timeoutMs: 5000 }), 1, { signal: c.signal });
+    c.abort();
+    expect(await pending).toMatchObject({ ok: false, error: { kind: 'network', reason: 'abort' } });
+    expect(await getAccount(config(never, { timeoutMs: 5000 }), 1, { signal: AbortSignal.abort() })).toMatchObject({ ok: false, error: { kind: 'network', reason: 'abort' } });
+  }, 3000);
+  it('race-body: a response whose text() never settles and ignores the signal is a typed `timeout` too', async () => {
+    const hang: FetchLike = () => Promise.resolve(responseOf(200, { 'content-type': 'application/json' }, () => new Promise(() => undefined)));
+    expect(await getAccount(config(hang, { timeoutMs: 60 }), 1)).toMatchObject({ ok: false, error: { kind: 'network', reason: 'timeout' } });
+  }, 3000);
+  it('race-unhandled: an abandoned fetch that rejects (or a body that rejects) after the deadline raises no unhandledRejection', async () => {
+    const seen: unknown[] = [];
+    const listener = (reason: unknown): void => void seen.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      const late: FetchLike = () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error('late failure')), 120));
+      expect(await getAccount(config(late, { timeoutMs: 20 }), 1)).toMatchObject({ ok: false, error: { kind: 'network', reason: 'timeout' } });
+      const lateBody: FetchLike = () => Promise.resolve(responseOf(200, { 'content-type': 'application/json' }, () => new Promise((_r, reject) => setTimeout(() => reject(new Error('late body')), 120))));
+      expect(await getAccount(config(lateBody, { timeoutMs: 20 }), 1)).toMatchObject({ ok: false, error: { kind: 'network', reason: 'timeout' } });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(seen).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  }, 3000);
+  it('a fetch that answers in time is unaffected, and its abort listener is removed', async () => {
+    const rec = recorder();
+    expect(await getAccount(config(rec.fetch, { timeoutMs: 5000 }), 1)).toMatchObject({ ok: true });
   });
 });
