@@ -43,8 +43,8 @@ expect() {
 }
 SL=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot PACKAGE=catalog --slot OWNER=demo-owner)
 SLG=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot OWNER=demo-owner) # no PACKAGE: no python module
-# The seven-unit monorepo: root + design-system + go, rust, python + a SECOND instance of service-go + db-postgres.
-U7=(--module monorepo-root --module design-system --unit service-go:catalog --unit service-rust:billing
+# The seven-service/db instance monorepo: root + design-system + web-react + go, rust, python + a SECOND instance of service-go + db-postgres.
+U7=(--module monorepo-root --module design-system --module web-react --unit service-go:catalog --unit service-rust:billing
     --unit "service-python:invoices,PACKAGE=invoices" --unit service-go:catalog-worker --module db-postgres
     --slot REPO=demo-repo --slot SCOPE=demo --slot OWNER=demo-owner)
 U6=(--module monorepo-root --unit service-go:catalog --unit service-rust:billing
@@ -53,7 +53,7 @@ U6=(--module monorepo-root --unit service-go:catalog --unit service-rust:billing
 slots_for() { # the slots one module declares (an unknown or undeclared slot is exit 2)
   case "$1" in
     monorepo-root) echo "--slot REPO=demo-repo" ;;
-    design-system) echo "--slot SCOPE=demo" ;;
+    design-system | web-react) echo "--slot SCOPE=demo" ;;
     service-go | service-rust) echo "--slot SERVICE=catalog --slot OWNER=demo-owner" ;;
     service-python) echo "--slot SERVICE=catalog --slot PACKAGE=catalog --slot OWNER=demo-owner" ;;
     *) echo "" ;;
@@ -108,7 +108,7 @@ github_root_ok() {
 }
 
 # ---- each manifest is accepted by the assembler on its own (one case per module)
-for m in monorepo-root design-system service-go service-rust service-python db-postgres; do
+for m in monorepo-root design-system web-react service-go service-rust service-python db-postgres; do
   # shellcheck disable=SC2046
   expect "manifest of $m is accepted alone (layout monorepo)" 0 "slots remaining: 0" \
     A "$mods" --dest "$tmp/alone-$m" --layout monorepo --module "$m" $(slots_for "$m")
@@ -200,30 +200,41 @@ done
 
 # ---- the assembly: monorepo-root + design-system + a service, real manifests, no corrected copies
 D="$tmp/repo"
-expect "assemble monorepo-root + design-system + service-python" 0 "slots remaining: 0" \
-  A "$mods" --dest "$D" --layout monorepo --module monorepo-root --module design-system --module service-python "${SL[@]}"
+expect "assemble monorepo-root + design-system + web-react + service-python" 0 "slots remaining: 0" \
+  A "$mods" --dest "$D" --layout monorepo --module monorepo-root --module design-system --module web-react --module service-python "${SL[@]}"
 [[ -d "$D" ]] || { echo "$ok ok, $((bad + 1)) failed (nothing assembled, later cases not run)"; exit 1; }
 G="$tmp/repo-go"
-expect "assemble monorepo-root + design-system + service-go" 0 "slots remaining: 0" \
-  A "$mods" --dest "$G" --layout monorepo --module monorepo-root --module design-system --module service-go "${SLG[@]}"
+expect "assemble monorepo-root + design-system + web-react + service-go" 0 "slots remaining: 0" \
+  A "$mods" --dest "$G" --layout monorepo --module monorepo-root --module design-system --module web-react --module service-go "${SLG[@]}"
+# the same two without web-react (DN), and web-react with only the root (WR): web-react needs nothing of design-system
+DN="$tmp/repo-nowr"
+expect "assemble monorepo-root + design-system + service-python (no web-react)" 0 "slots remaining: 0" \
+  A "$mods" --dest "$DN" --layout monorepo --module monorepo-root --module design-system --module service-python "${SL[@]}"
+WR="$tmp/repo-wr"
+expect "assemble monorepo-root + web-react alone (no design-system)" 0 "slots remaining: 0" \
+  A "$mods" --dest "$WR" --layout monorepo --module monorepo-root --module web-react --slot REPO=demo-repo --slot SCOPE=demo
 S7="$tmp/seven"
 expect "seven-unit assembly (root, design-system, go x2 as catalog and catalog-worker, rust, python, db-postgres) exits 0" 0 "slots remaining: 0" \
   A "$mods" --dest "$S7" --layout monorepo "${U7[@]}"
 S6="$tmp/six"
 expect "the same without design-system exits 0" 0 "slots remaining: 0" \
   A "$mods" --dest "$S6" --layout monorepo "${U6[@]}"
-[[ -d "$S7" && -d "$S6" ]] || { echo "$ok ok, $((bad + 1)) failed (seven-unit tree missing, later cases not run)"; exit 1; }
+[[ -d "$S7" && -d "$S6" && -d "$DN" && -d "$WR" ]] || { echo "$ok ok, $((bad + 1)) failed (seven-unit tree missing, later cases not run)"; exit 1; }
 
 for t in "$D" "$G"; do
   n="${t##*/}"
   if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$t" >/dev/null; then fail "$n: slot placeholders or literals left"; else pass "$n: no slot placeholder or literal left"; fi
   [[ -f "$t/packages/tokens/package.json" && -f "$t/packages/theme/package.json" && ! -e "$t/services/catalog/packages" ]] \
     && pass "$n: design-system packages are at packages/, none under services/" || fail "$n: design-system packages misplaced"
+  [[ -f "$t/packages/format/package.json" && -f "$t/packages/api-client/package.json" && ! -e "$t/services/catalog/packages" && ! -e "$t/packages/README.md" ]] \
+    && pass "$n: web-react packages (format, api-client) are at packages/, none under services/" || fail "$n: web-react packages misplaced"
+  grep -q '"name": "@demo/format"' "$t/packages/format/package.json" && grep -q '"name": "@demo/api-client"' "$t/packages/api-client/package.json" \
+    && pass "$n: the SCOPE slot is applied to web-react's package names (@demo/format, @demo/api-client)" || fail "$n: web-react package names not scoped"
   [[ -f "$t/services/catalog/Makefile" && ! -e "$t/services/catalog/package.json" ]] \
     && pass "$n: the service is under services/catalog" || fail "$n: service not under services/catalog"
 done
-if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$S7" "$S6" >/dev/null; then fail "seven/six-unit trees: slot placeholders or literals left"; else pass "seven/six-unit trees: no slot placeholder or literal left"; fi
-"$py" - "$D" "$G" "$S7" <<'E' && pass "one root package.json with packageManager, one pnpm-workspace.yaml, no lockfile shipped (it is generated by make lock), all at the root" || fail "root files: see above"
+if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$S7" "$S6" "$DN" "$WR" >/dev/null; then fail "seven/six-unit trees, no-web-react and web-react-only trees: slot placeholders or literals left"; else pass "seven/six-unit trees, no-web-react and web-react-only trees: no slot placeholder or literal left"; fi
+"$py" - "$D" "$G" "$S7" "$WR" <<'E' && pass "one root package.json with packageManager, one pnpm-workspace.yaml, no lockfile shipped (it is generated by make lock), all at the root" || fail "root files: see above"
 import os, sys, json
 bad = []
 for root in sys.argv[1:]:
@@ -281,12 +292,13 @@ for b in bad[:20]: print("  " + b)
 sys.exit(1 if bad else 0)
 E
 
-# ---- repo.yaml written by the assembler: the services (instances), the database and the three packages (declared units)
+# ---- repo.yaml written by the assembler: the services (instances), the database and the five packages (declared units)
 inv_ok() { "$py" - "$1" <<'E'
 import sys, yaml
 got = sorted((u["id"], u["kind"], u["language"], u["path"]) for u in yaml.safe_load(open(sys.argv[1]))["units"])
 want = sorted([("db", "database", "sql", "db"), ("tokens", "package", "ts", "packages/tokens"),
-               ("theme", "package", "ts", "packages/theme"), ("ui", "package", "ts", "packages/ui"), ("billing", "service", "rust", "services/billing"),
+               ("theme", "package", "ts", "packages/theme"), ("ui", "package", "ts", "packages/ui"),
+               ("format", "package", "ts", "packages/format"), ("api-client", "package", "ts", "packages/api-client"), ("billing", "service", "rust", "services/billing"),
                ("invoices", "service", "python", "services/invoices"), ("catalog", "service", "go", "services/catalog"),
                ("catalog-worker", "service", "go", "services/catalog-worker")])
 for g in got:
@@ -296,7 +308,7 @@ for w in want:
 sys.exit(0 if got == want else 1)
 E
 }
-inv_ok "$S7/repo.yaml" && pass "repo.yaml lists exactly eight units: db, tokens, theme, ui, billing, invoices, catalog, catalog-worker (id, kind, language, path)" || fail "repo.yaml units differ"
+inv_ok "$S7/repo.yaml" && pass "repo.yaml lists exactly ten units: db, tokens, theme, ui, format, api-client, billing, invoices, catalog, catalog-worker (id, kind, language, path)" || fail "repo.yaml units differ"
 
 # ---- the root module's settings check on the assembled trees: no manual edit anywhere, the assembler wrote
 # every entry (the design-system packages are declared units)
@@ -306,7 +318,7 @@ inv_ok "$S7/repo.yaml" && pass "repo.yaml lists exactly eight units: db, tokens,
 # network section below proves that with the generated lockfile). S6 has no JS package: GREEN with no lockfile.
 minlock() { printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$1/pnpm-lock.yaml"; }
 expect "settings check GREEN on the assembled tree ${S6##*/} (no JS package, so no lockfile needed), no manual edit" 0 "^OK monorepo-settings-check" check "$S6"
-for t in "$S7" "$D" "$G"; do
+for t in "$S7" "$D" "$G" "$DN" "$WR"; do
   out="$(check "$t" 2>&1)"; rc=$?; found="$(grep -E '^[^ :]+:[0-9]+: ' <<<"$out")"
   if [[ $rc -eq 1 && "$found" == "pnpm-lock.yaml:1: lockfile-missing "* && $(wc -l <<<"$found") -eq 1 ]]; then
     pass "settings check on the fresh assembled tree ${t##*/}: exactly ONE finding, lockfile-missing"
@@ -320,11 +332,24 @@ out="$(make --no-print-directory -n -C "$S7" check-fast 2>&1)"   # GNU make 4 pr
 [[ "$(grep -n . <<<"$out" | sed -n 1p | cut -d: -f2-)" == "bash scripts/monorepo-settings-check.sh" && "$(grep -n . <<<"$out" | sed -n 2p | cut -d: -f2-)" == "bash scripts/monorepo-run.sh check-fast" ]] \
   && pass "root make -n check-fast shows the settings check first, then the unit runner" || fail "root make -n check-fast order" "$out"
 units="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" check-fast 2>&1)"
-"$py" - "$units" <<'E' && pass "check-fast covers exactly the four services (billing, catalog, catalog-worker, invoices); db, tokens, theme, ui have none; eight units listed" || fail "check-fast unit list wrong: $units"
+"$py" - "$units" <<'E' && pass "check-fast covers exactly the four services (billing, catalog, catalog-worker, invoices); db, tokens, theme, ui, format, api-client have none; ten units listed" || fail "check-fast unit list wrong: $units"
 import sys
 rows = [l.split("\t") for l in sys.argv[1].splitlines() if l]
 has = sorted(r[0] for r in rows if r[3] == "1")
-sys.exit(0 if has == ["billing", "catalog", "catalog-worker", "invoices"] and {r[0] for r in rows} == {"db", "theme", "tokens", "ui", "billing", "invoices", "catalog", "catalog-worker"} else 1)
+sys.exit(0 if has == ["billing", "catalog", "catalog-worker", "invoices"] and {r[0] for r in rows} == {"db", "theme", "tokens", "ui", "format", "api-client", "billing", "invoices", "catalog", "catalog-worker"} else 1)
+E
+# the `test` target: both web-react packages list with the target present and mandatory (what `make test` at the root runs for them)
+utest="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" test 2>&1)"
+"$py" - "$utest" <<'E' && pass "units test lists format and api-client with the test target present (package units: test is the one gate an assembled monorepo runs)" || fail "units test list wrong: $utest"
+import sys
+rows = {l.split("\t")[0]: l.split("\t") for l in sys.argv[1].splitlines() if l}
+sys.exit(0 if all(k in rows and rows[k][1] == "package" and rows[k][2] == "packages/" + k and rows[k][3] == "1" for k in ("format", "api-client")) else 1)
+E
+utest="$("$py" -B "$WR/scripts/monorepo_check.py" units "$WR" test 2>&1)"
+"$py" - "$utest" <<'E' && pass "web-react alone (no design-system): units test lists exactly format and api-client, both with the test target" || fail "web-react-only units test list wrong: $utest"
+import sys
+rows = [l.split("\t") for l in sys.argv[1].splitlines() if l]
+sys.exit(0 if sorted((r[0], r[3]) for r in rows) == [("api-client", "1"), ("format", "1")] else 1)
 E
 
 # ---- .gitignore: the service's anchored patterns follow the service into services/<id>/
@@ -341,8 +366,12 @@ expect "db-postgres: db-pin-check.sh runs in the assembled tree (no Docker) and 
 expect "db-postgres: db-pin-check.sh finds its default lock ($here/../db/image.lock)" 0 "^OK db-pin-check" \
   env PATH="$(dirname "$(command -v "$py")"):$PATH" bash "$S7/scripts/db-pin-check.sh"
 
-# ---- F4: every dependency is catalog:, and the catalog holds exact versions
-"$py" - "$D" <<'E' && pass "design-system packages hold only catalog: / workspace:*; the catalog holds exact versions and covers every one" || fail "catalog invariant"
+# ---- F4: every dependency is catalog:, and the catalog holds exact versions.
+# DECISION (a): "a catalog entry used by no package is an error" holds only for an assembly that contains EVERY module that owns
+# packages (design-system and web-react: $D, $G, $S7), because the one root catalog is written for all of them. In a smaller
+# assembly (no web-react) the entries fast-check and zod are legitimately unused, and the settings check has no unused-catalog
+# rule: that case is pinned below on $DN, so the difference between the two is explicit rather than a deleted check.
+"$py" - "$D" <<'E' && pass "design-system and web-react packages hold only catalog: / workspace:*; the catalog holds exact versions, covers every one, and every entry is used (assembly with every package-owning module)" || fail "catalog invariant"
 import sys, json, glob, re, yaml
 root = sys.argv[1]
 cat = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))["catalog"]
@@ -359,6 +388,19 @@ for k in cat:
     if k not in names: bad.append("catalog entry %s is used by no package" % k)
 for b in bad: print("  " + b)
 sys.exit(1 if bad or not names else 0)
+E
+"$py" - "$DN" <<'E' && pass "assembly WITHOUT web-react: the catalog entries used by no package are exactly fast-check and zod (accepted: the settings check has no unused-catalog rule; the invariant above needs web-react)" || fail "catalog in the assembly without web-react"
+import sys, json, glob, yaml
+root = sys.argv[1]
+cat = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))["catalog"]
+names = set()
+for p in glob.glob(root + "/packages/*/package.json"):
+    d = json.load(open(p))
+    for f in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+        names.update(k for k, v in d.get(f, {}).items() if v == "catalog:")
+unused = sorted(k for k in cat if k not in names)
+print("  unused:", unused)
+sys.exit(0 if unused == ["fast-check", "zod"] else 1)
 E
 
 # ---- the lockfile is GENERATED (never shipped): `make lock` writes it, `make lock-check` (frozen, lockfile-only,
@@ -399,7 +441,7 @@ fi
 # scenario on the unmutated copy, placed the same way) that runs first and must pass
 M="$tmp/x/modules"; mkdir -p "$M" "$tmp/x"
 cp -R "$here/prod-new/template" "$tmp/x/template"
-for m in monorepo-root design-system service-go service-rust service-python db-postgres; do cp -R "$mods/$m" "$M/$m"; done
+for m in monorepo-root design-system web-react service-go service-rust service-python db-postgres; do cp -R "$mods/$m" "$M/$m"; done
 # jedit <manifest> <python statements>: edits the parsed manifest (d) and may touch files (dd = module dir);
 # fails when the edit changed neither the manifest nor... the statements raise or leave d unchanged AND no file
 jedit() { "$py" -c '
@@ -545,6 +587,31 @@ reset_mod service-python
 G0="$tmp/mwfg"; A "$M" --dest "$G0" --layout monorepo --module monorepo-root --unit service-go:catalog --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 \
   && { mkdir -p "$G0/.github/workflows"; : >"$G0/.github/workflows/python-unit.yml"; github_root_ok "$G0" 0 >/dev/null && fail "mutation: python-unit.yml at the root without a python unit is accepted" || pass "mutation: python-unit.yml under the root .github with no python unit is RED"; } \
   || fail "mutation: the go-only assembly for the no-python check did not assemble"
+
+# ---- web-react mutations (each: green control = the unmutated tree/copy, placed the same way, first)
+# units: format removed from web-react/module.json -> the package is on disk but not a listed unit
+jedit "$M/web-react/module.json" 'd["units"]=[u for u in d["units"] if u["id"]!="format"]' && A "$M" --dest "$tmp/mwu" --layout monorepo "${U7[@]}" >/dev/null 2>&1
+[[ -d "$tmp/mwu" ]] && expect "mutation: the format unit removed from web-react/module.json: the settings check on the assembled tree is RED (unit-unlisted packages/format; control: S7 is GREEN above)" 1 "unit-unlisted packages/format" check "$tmp/mwu" \
+  || fail "mutation: web-react without the format unit should still assemble"
+reset_mod web-react
+# a web-react package depending on a name with no catalog entry
+c="$tmp/mw1"; cp -R "$WR" "$c"; minlock "$c"
+expect "control for the next mutation: the web-react-only tree with a lockfile is GREEN" 0 "^OK monorepo-settings-check" check "$c"
+sed -i.b 's|"zod": "catalog:"|"zod": "catalog:", "left-pad": "catalog:"|' "$c/packages/api-client/package.json"; rm "$c/packages/api-client/package.json.b"
+grep -q left-pad "$c/packages/api-client/package.json" && expect "mutation: a web-react package depends on a name with no catalog entry: the settings check is RED (catalog-missing)" 1 "catalog-missing .*left-pad" check "$c" \
+  || fail "mutation catalog-missing: the edit changed nothing"
+# zod removed from the catalog
+c="$tmp/mw2"; cp -R "$WR" "$c"; minlock "$c"
+sed -i.b '/^  zod: /d' "$c/pnpm-workspace.yaml"; rm "$c/pnpm-workspace.yaml.b"
+grep -q 'zod:' "$c/pnpm-workspace.yaml" && fail "mutation: zod still in the catalog" \
+  || expect "mutation: zod removed from the catalog: the settings check is RED and names zod (control: the same tree with zod is GREEN above)" 1 "catalog-missing .*zod" check "$c"
+# the scope literal left unsubstituted in a web-react file: the SCOPE slot removed from the manifest, so the assembler never replaces the
+# literal, and the leftover-literal grep (the one used on every tree above) is RED. Control: the unmutated web-react-only tree is clean.
+if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$WR" >/dev/null; then fail "control for the literal mutation: the web-react-only tree is clean"; else pass "control for the next mutation: the web-react-only tree has no scope literal left"; fi
+if jedit "$M/web-react/module.json" 'del d["slots"]' && A "$M" --dest "$tmp/mwl" --layout monorepo --module monorepo-root --module web-react --slot REPO=demo-repo >/dev/null 2>&1; then
+  grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$tmp/mwl" >/dev/null && pass "mutation: the scope literal left unsubstituted in the web-react files is found by the leftover-literal grep (RED)" || fail "mutation: an unsubstituted scope literal in web-react went unnoticed"
+else fail "mutation: web-react without the SCOPE slot should still assemble"; fi
+reset_mod web-react
 
 # ---- mutation on a scratch copy of the ASSEMBLER (placed where it finds template/: $tmp/x/scripts): the single-layout
 # exemption removed (an instance's root unit directory is compared with a declared directory again) makes each
