@@ -355,26 +355,69 @@ export function keyframeNames(p: Parsed): Set<string> {
 
 // ---- stylesheet contract (outline, motion): findings as plain strings, `<line> <what>`
 const OUTLINE_PROPS = new Set(['outline', 'outline-style', 'outline-width', 'outline-color']);
-const removesOutline = (d: Decl): boolean => {
+/** What each part of an outline must look like to count as removed (`outline-style: none`, a zero width, a transparent colour). */
+const partRemoves = (part: 'style' | 'width' | 'color', v: string): boolean => (part === 'style' ? v === 'none' || v === 'hidden' : part === 'width' ? /^0+(?:\.0+)?[a-z%]*$/.test(v) : v === 'transparent');
+const STYLE_WORDS = new Set(['none', 'hidden', 'dotted', 'dashed', 'solid', 'double', 'groove', 'ridge', 'inset', 'outset', 'auto']);
+type OutlinePart = 'style' | 'width' | 'color';
+/** The parts a declaration sets; a shorthand sets all three (a part it does not name is reset: `''`, neither removed nor visible). */
+function outlineParts(d: Decl): Partial<Record<OutlinePart, string>> {
   const v = d.value.toLowerCase().trim();
-  if (d.prop === 'outline-style') return v === 'none' || v === 'hidden';
-  if (d.prop === 'outline-width') return /^0+(?:\.0+)?[a-z%]*$/.test(v);
-  if (d.prop === 'outline-color') return v === 'transparent';
-  return /^(?:none|0+(?:\.0+)?[a-z%]*)(?:\s|$)/.test(v) || /(?:^|\s)(?:none|transparent)(?:\s|$)/.test(v);
-};
-const sameBlock = (a: Decl, b: Decl): boolean => a.selector === b.selector && a.atRules.join('|') === b.atRules.join('|');
+  if (d.prop === 'outline-style') return { style: v };
+  if (d.prop === 'outline-width') return { width: v };
+  if (d.prop === 'outline-color') return { color: v };
+  const out: Record<OutlinePart, string> = { style: '', width: '', color: '' };
+  for (const t of v.split(/\s+(?![^(]*\))/)) {
+    if (STYLE_WORDS.has(t)) out.style = t;
+    else if (/^(?:thin|medium|thick)$/.test(t) || /^\d*\.?\d+[a-z%]*$/.test(t) || (t.startsWith('var(') && t.includes('width'))) out.width = t;
+    else out.color = t;
+  }
+  return out;
+}
+const removesOutline = (d: Decl): boolean => Object.entries(outlineParts(d)).some(([part, v]) => (part === 'style' || part === 'width' || part === 'color') && partRemoves(part, v));
 
 /**
- * An outline that is removed (`none`, `0`, `0px`, `outline-style: none`, with or without `!important`) in a rule that does not
- * also give a visible focus style: a non-removing outline or a `box-shadow` drawn from the focus token in the same block.
+ * The EFFECTIVE outline of every selector, in cascade order within the file. Declarations (and rules) of an equal selector and
+ * equal at-rule context are applied in source order: the later one wins, an `!important` one beats a later plain one, and a
+ * longhand overrides only its own part of an earlier shorthand. An outline that is effectively removed (`none` or `hidden`
+ * style, a zero width, a transparent colour: whichever declaration set it last) is a finding unless the same selector's effective
+ * `box-shadow` is drawn from the focus token. `outline: ring; outline: none` in one rule, a later `.x:focus-visible {
+ * outline-style: none }` and `outline-color: transparent` after a ring are all removals.
  */
 export function outlineFindings(src: string): string[] {
   const { decls } = parseCss(stripCss(src));
   const out: string[] = [];
+  const groups = new Map<string, Decl[]>();
   for (const d of decls) {
-    if (!OUTLINE_PROPS.has(d.prop) || !removesOutline(d)) continue;
-    const replaced = decls.some((o) => sameBlock(o, d) && o !== d && ((OUTLINE_PROPS.has(o.prop) && !removesOutline(o)) || (o.prop === 'box-shadow' && o.value.toLowerCase().trim() !== 'none' && o.value.includes('var(--ds-color-border-focus)'))));
-    if (!replaced) out.push(`${d.line} ${d.selector}: ${d.prop}: ${d.value}${d.important ? ' !important' : ''} removes the outline`);
+    if (!OUTLINE_PROPS.has(d.prop) && d.prop !== 'box-shadow') continue;
+    const key = `${d.atRules.join('|')}\u0000${d.selector}`;
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
+  for (const group of groups.values()) {
+    const effective = new Map<OutlinePart, { v: string; d: Decl }>();
+    let shadow: Decl | undefined;
+    let shadowImportant = false;
+    for (const d of group) {
+      if (d.prop === 'box-shadow') {
+        if (shadow === undefined || d.important || !shadowImportant) {
+          shadow = d;
+          shadowImportant = d.important;
+        }
+        continue;
+      }
+      for (const [part, v] of Object.entries(outlineParts(d))) {
+        if (part !== 'style' && part !== 'width' && part !== 'color') continue;
+        const was = effective.get(part);
+        if (was === undefined || d.important || !was.d.important) effective.set(part, { v, d });
+      }
+    }
+    const replaced = shadow !== undefined && shadow.value.toLowerCase().trim() !== 'none' && shadow.value.includes('var(--ds-color-border-focus)');
+    if (replaced) continue;
+    const seen = new Set<Decl>();
+    for (const [part, { v, d }] of effective) {
+      if (!partRemoves(part, v) || seen.has(d)) continue;
+      seen.add(d);
+      out.push(`${d.line} ${d.selector}: ${d.prop}: ${d.value}${d.important ? ' !important' : ''} removes the outline`);
+    }
   }
   return out;
 }

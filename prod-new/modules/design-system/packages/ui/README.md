@@ -62,8 +62,10 @@ bites by breaking a block. Replace `Divider` by your name.
    `export default`), import `./<Name>.css`, name classes `ds-<name>` with `--modifier` suffixes, assemble them with `cx`
    from `src/internal/cx.ts`, extend `ComponentPropsWithRef<'<element>'>`; `ref` is an ordinary prop in React 19. No `any`,
    no `as`, no `style`, no `dangerouslySetInnerHTML`, no `document`/`window` at module scope. A state the component owns
-   (`aria-busy`, `aria-disabled`, `type`) goes AFTER `{...rest}`, so a caller prop cannot override it. *Checked by:
-   `test/guard.test.ts`, `tsc`.*
+   (`aria-busy`, `aria-disabled`, `type`) goes AFTER `{...rest}`, so a caller prop cannot override it; the text guard has NO
+   spread-order rule, the order is checked at run time by the owned-attribute test of step 4, on every element the
+   caller's rest props land on. *Checked by: `test/guard.test.ts` and `tsc` for everything above except the spread order;
+   `test/rendered.test.tsx` (the owned-attribute test of step 4) for the spread order.*
 2. `src/components/<Name>/<Name>.css` (or `<Name>.module.css`): every colour, space, radius, font size, weight, line height,
    z-index and motion value is a `var(--ds-...)` the theme contract offers (see the token rule below). An interactive
    component draws `:focus-visible` from `--ds-color-border-focus`; every `animation` / `transition` has an off-switch for
@@ -77,9 +79,12 @@ bites by breaking a block. Replace `Divider` by your name.
 4. `test/rows/<Name>.rows.tsx`: export `rows`, one `Row` (`test/support/rendered.ts`) per interesting state of the
    component (default, each variant, disabled, loading, icon-only ...), and `callbacks`, made with
    `declareCallbacks<Props, NativeProps>()([...])`: every callback prop a row passes a spy for (an `on*` prop the component
-   declares itself and the list lacks does not compile; an entry no row passes a spy for fails the test). Attributes the
-   component owns are found by the test, not declared: any `aria-*`, `disabled`, `type` or `role` on the root that the row
-   did not pass must hold when the caller passes the opposite, or the row lists it in `overridable` with a reason.
+   declares itself and the list lacks does not compile; an entry no row passes a spy for fails the test). Also export
+   `overridable` (`Overridable`, `{}` when nothing is): per component, the attributes a caller MAY override, each with its
+   reason, declared once; a row names them in its own `overridable: ['type']`, and the suite pins the count per component.
+   Attributes the component owns are found by the test, not declared (see "Owned attributes" below): any `aria-*`,
+   `disabled`, `type` or `role` on an element that receives the caller's rest props, that the row did not pass, must hold
+   when the caller passes the opposite, or be one of the component's `overridable` attributes.
    `test/rendered.test.tsx` renders every row and fails on a positive `tabindex`, an autofocus, an `<img>` with no `alt`, an
    interactive element with an empty accessible name, a click, mouse, pointer, key or touch handler on any element under
    `document.body` that is not a button, link, form control or focusable widget role, and an owned attribute that a caller prop
@@ -145,10 +150,11 @@ import type { ComponentPropsWithRef } from 'react';
 import { Divider } from '../../src/index.ts';
 import type { DividerProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
-import type { Row } from '../support/rendered.ts';
+import type { Overridable, Row } from '../support/rendered.ts';
 
-// An <hr> declares no callback of its own, so there is nothing to list.
+// An <hr> declares no callback of its own, so there is nothing to list, and a caller may override none of its attributes.
 export const callbacks = declareCallbacks<DividerProps, ComponentPropsWithRef<'hr'>>()([]);
+export const overridable: Overridable = {};
 
 export const rows: readonly Row[] = [
   { component: 'Divider', state: 'default', render: () => <Divider /> },
@@ -244,7 +250,12 @@ WIDGET role, the one list in `test/roles.ts` that the rendered-tree check also u
 not make a component interactive). `test/css-contract.test.ts` adds,
 over parsed declarations (a last declaration without `;` counts): an interactive component has a `:focus-visible` rule
 drawn from `--ds-color-border-focus`; any `outline`, `outline-style` or `outline-width` that removes the outline (`none`,
-`0`, `0px`, with or without `!important`) needs, in the same rule, a visible outline or a focus-token `box-shadow`; any
+`0`, `0px`, a transparent colour, with or without `!important`) is judged by the EFFECTIVE outline of its selector, in cascade
+order within the file (and the same at-rule context): a later declaration or a later rule of an equal selector wins, `!important`
+beats a later plain one, a longhand overrides only its own part of an earlier shorthand. If the effective result is removed it
+needs a focus-token `box-shadow` (also the effective one); `outline: <ring>; outline: none` and a later
+`.x:focus-visible { outline-style: none }` are findings, `outline: none; outline: <ring>` is not. Selectors that merely look
+alike (`.a` and `.a:hover`) are different selectors; the guard does not model specificity between them; any
 `animation*` or `transition*` property, longhands included, needs a `@media (prefers-reduced-motion: reduce)` block that
 turns that same family off (`none` or a zero duration) for the SAME selector (a declaration inside
 `(prefers-reduced-motion: no-preference)` is already conditional).
@@ -294,7 +305,9 @@ click and keyboard activation (Enter, Space) through `user-event`, focus order (
 form submission, the class-name contract, the stylesheet text (focus-visible rule, token use), and, for every exported
 component in every row state, the rendered tree: no positive `tabindex`, no autofocus, an `alt` on every image, a name on
 every control, and, read from React's own props on EVERY element under `document.body` (portals and labels included), no
-`onClick`, `onDoubleClick`, `onMouseDown/Up`, `onPointerDown/Up`, `onKeyDown/Up/Press` or `onTouchStart/End` on an element
+handler (every event base of the `EVENT_BASES` table of `test/roles.ts` times its `Capture` form: click, double and aux click,
+context menu, mouse and pointer down/up/enter/leave/over/out, key down/up/press, touch start/end, the drag family and drop;
+hover-only interactivity counts, since a tooltip trigger must be focusable anyway) on an element
 outside the interactive set (a native `button`, `a[href]`, `input`, `select`, `textarea`, `summary`, or an element with a
 widget role from `test/roles.ts` that also carries a `tabindex`). A `<div role="button">` with no `tabindex` is a finding
 (it cannot take focus) and so is a key-only handler on `<div tabIndex={0}>` (no role). There is NO exception: a handler on a
@@ -304,12 +317,56 @@ element in the row stays as a second check. The walk reads React's `__reactProps
 sees nothing, so a React release that removes it turns the suite red instead of the check quiet.
 
 Two more checks per rows file (`test/rows/<Name>.rows.tsx`). Callbacks: the file exports `callbacks`, made with
-`declareCallbacks<Props, NativeProps>()([...])`, and a row of the file passes a spy named for each entry; an `on*` prop the
-component declares ITSELF (not one of the native element's) that the list lacks fails to compile, and the test fails when an
-entry has no spy in any row. Owned attributes are found, not declared: after a row renders, every `aria-*`, `disabled`, `type`
-or `role` attribute on the component's root that the caller did not pass is owned; the row is rendered again with the caller
-passing the opposite, and the owned value must hold, unless the row lists the attribute in `overridable` with a reason (Button's
-`type` is a default, so its rows say so). Dropping a lock from the component turns this red without anyone having declared it.
+`declareCallbacks<Props, NativeProps>()([...])`, and a row of the file passes a spy named for each entry. A component's OWN
+callbacks are the `on*` keys of its props whose TYPE differs from the native element's prop of the same name, plus the keys the
+native element has no prop for (a Tabs `onChange(index)` that replaces the native `onChange` is own); one the list lacks fails
+to compile, and the test fails when an entry has no spy in any row. Function props that do not start with `on`
+(`renderItem`, `filter`) are out of scope of this check.
+
+**Owned attributes are found, not declared.** Each instance of the component in a row is rendered again with a unique probe
+attribute (`data-ds-probe`) passed as a prop; the element(s) that carry it are where the component spreads the caller's rest
+props, wherever they are mounted (a portal's content, a Dialog's inner panel, a Checkbox's input inside a label wrapper), not
+only the root. A component that spreads rest onto NO element or onto SEVERAL is a finding, unless the row declares
+`restLanding: { allow: 'none' | 'several', reason }`. On each element that receives the rest props, every `aria-*`, `disabled`,
+`type` or `role` attribute the row did not pass is owned: the component is rendered with the caller passing the opposite, and
+the owned value must hold. An attribute that points at another element (`aria-labelledby`, `aria-controls`, ...) holds a
+generated id that differs on every mount, so it holds when the caller's value did not win. A caller may override an attribute
+only if it is in the rows file's `overridable` table for the component (Button's `type` is a default; the count is pinned in
+`test/rendered.test.tsx`). Dropping a lock, or spreading rest AFTER the component's own attributes, turns this red without
+anyone having declared it. Fixtures: `test/composite.test.tsx` (a Dialog with the spread on its inner panel, a Checkbox with
+its input in a label wrapper: the caller's props after the component's own attributes are red, before them are green).
+
+## Overlays and composite widgets: the idioms the checks accept
+
+The handler rule says a click or key handler belongs on a native control or a focusable widget. The Authoring Practices patterns
+for dialogs, tabs and listboxes need more than that, so the rules know them. Components of these idioms are in
+`test/fixtures/idioms.tsx` and rendered by `test/composite.test.tsx` through the same checks a real component's rows go
+through.
+
+- **Composite roles** (`COMPOSITE_ROLES` in `test/roles.ts`: `dialog`, `alertdialog`, `tablist`, `listbox`, `menu`, `menubar`,
+  `grid`, `tree`, `treegrid`, `radiogroup`, `toolbar`). Pattern: the keyboard interface of a composite widget. Key events reach a
+  container only from a focused descendant (or from itself when it holds focus), so an element with a composite role may carry
+  `onKeyDown` and `onKeyUp` (and their `Capture` forms). A click or pointer handler on it stays a finding: a keyboard user
+  cannot reach it.
+- **The scrim** of a modal is `<button type="button" tabIndex={-1} aria-label="...">`, not a `div` with `onClick`: it is a native
+  control, so it may take the click; `tabIndex={-1}` keeps it out of the tab order (the dialog has its own Close button).
+- **Escape for a dialog** goes on the element with `role="dialog"`: `onKeyDown` there, with focus moved into the dialog when it
+  opens (give the panel `tabIndex={-1}` and focus it). Pattern: Dialog (Modal). Focus that moves INTO an element with role
+  `dialog` or `alertdialog` on mount is not reported as an autofocus mistake; focus moved on mount anywhere else still is. A
+  `document.addEventListener('keydown', ...)` in an effect also works at run time, but no check can see it: do not use it.
+- **Tabs**: a roving tabindex (`tabIndex` 0 on the selected tab, -1 on the others) and the arrow keys as `onKeyDown` on the
+  `tablist` element, or on each tab. Pattern: Tabs.
+- **Listbox with an active descendant** (also `tree`, `grid`, `menu`): the container has a composite role, `tabIndex={0}`
+  and the `aria-activedescendant` prop (undefined while nothing is active: the prop counts, not the attribute). It then manages
+  focus for its widget-role children (`option`, `treeitem`, `gridcell`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab`; `ACTIVE_DESCENDANT_CHILD_ROLES`):
+  they need NO tabindex, MAY carry click and pointer handlers, and each MUST have an `id`; a set `aria-activedescendant` must be
+  the id of a descendant. Pattern: managing focus in composites with `aria-activedescendant`. Without `aria-activedescendant`
+  on a focusable container the children follow the roving rule (tabindex required).
+
+Still impossible, and why: a click or pointer handler on a composite container itself (a dialog's backdrop as a `div`, a listbox
+`ul`); any handler on a `div` or `span` that is not a native control and not a widget role with a tabindex; a click handler on
+an `option` outside an active-descendant container; hover-only handlers on non-interactive elements. Each of these is an
+interaction a keyboard user cannot reach.
 
 A DOM emulation can NOT prove, and no test in this package claims it: layout and overflow (long labels, narrow
 containers, wrapping), the real focus ring (that the outline is painted, visible against its background, not clipped),

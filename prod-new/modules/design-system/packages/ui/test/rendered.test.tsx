@@ -8,8 +8,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as ui from '../src/index.ts';
-import { clickProbe, declareCallbacks, handlerFindings, hasReactKeys, isRowModule, makeSpy, ownedFindings, reactProps, renderedFindings, uncoveredComponents } from './support/rendered.ts';
-import type { AnyComponent, Row, RowModule, Spy, SpyFactory } from './support/rendered.ts';
+import { clickProbe, declareCallbacks, handlerFindings, hasReactKeys, isRowModule, makeSpy, ownedFindings, reactProps, renderedCheck, renderedFindings, spyBag, uncoveredComponents } from './support/rendered.ts';
+import type { AnyComponent, Row, RowModule, SpyFactory } from './support/rendered.ts';
+
+/** How many attributes each component may let a caller override: a new one is a review decision, not a free-text edit of a row. */
+const OVERRIDABLE_COUNT: Readonly<Record<string, number>> = { Button: 1 };
 
 const rowsDir = join(dirname(fileURLToPath(import.meta.url)), 'rows');
 const rowFiles = readdirSync(rowsDir).filter((f) => f.endsWith('.rows.tsx')).sort();
@@ -24,29 +27,8 @@ function componentOf(name: string): AnyComponent {
   return c as AnyComponent;
 }
 
-/** A spy factory that remembers every spy, for the click probe. */
-function spies(): { factory: SpyFactory; all: { name: string; spy: Spy }[] } {
-  const all: { name: string; spy: Spy }[] = [];
-  return {
-    all,
-    factory: (name) => {
-      const spy = makeSpy();
-      all.push({ name, spy });
-      return spy;
-    },
-  };
-}
-
-/** Everything the rendered checks say about one rendered example. */
-async function check(make: Row['render']): Promise<string[]> {
-  const { factory, all } = spies();
-  const user = userEvent.setup();
-  const view = render(make(factory));
-  const found = renderedFindings(document.body);
-  found.push(...handlerFindings(document));
-  found.push(...(await clickProbe(view.container, all, user)).findings);
-  return found;
-}
+const spies = spyBag;
+const check = renderedCheck;
 
 describe('every exported component has rows, and every row is clean when rendered', () => {
   it('the row files are found and every one exports a well-formed rows list', () => {
@@ -79,10 +61,31 @@ describe('every exported component has rows, and every row is clean when rendere
     });
     it(`${row.component} (${row.state}): the attributes the component owns win over caller props`, () => {
       const { factory } = spies();
-      expect(ownedFindings(row.render(factory), componentOf(row.component), row.overridable)).toEqual([]);
+      expect(ownedFindings(row.render(factory), componentOf(row.component), overridableOf(row), row.restLanding)).toEqual([]);
     });
   }
+
+  it('the overridable attributes are declared once per component, with a reason, and counted', () => {
+    const declared = Object.fromEntries(ROW_MODULES.flatMap((m) => Object.entries(m.overridable)).map(([c, table]) => [c, Object.keys(table).length]));
+    expect(declared).toEqual(OVERRIDABLE_COUNT);
+    for (const m of ROW_MODULES) {
+      const used = new Set(m.rows.flatMap((r) => (r.overridable ?? []).map((a) => `${r.component}.${a}`)));
+      for (const [c, table] of Object.entries(m.overridable)) for (const a of Object.keys(table)) expect(used.has(`${c}.${a}`), `${c}.${a} is declared overridable and no row uses it`).toBe(true);
+    }
+  });
 });
+
+/** The overridable attributes a row names, each with the reason its rows file declared once for the component. */
+function overridableOf(row: Row): Record<string, string> {
+  const table = ROW_MODULES.map((m) => m.overridable[row.component]).find((t) => t !== undefined) ?? {};
+  const out: Record<string, string> = {};
+  for (const a of row.overridable ?? []) {
+    const reason = table[a];
+    if (reason === undefined) throw new Error(`${row.component}: row "${row.state}" lists ${a} as overridable, but the rows file's overridable table has no entry for it`);
+    out[a] = reason;
+  }
+  return out;
+}
 
 /** Silent for a click probe that only watches the spies a row passes in: the handlers are read from React's props instead. */
 function Toggle() {

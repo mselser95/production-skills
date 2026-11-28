@@ -2,14 +2,16 @@ import type { ComponentPropsWithRef } from 'react';
 import { Button } from '../../src/index.ts';
 import type { ButtonProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
-import type { Row } from '../support/rendered.ts';
+import type { Overridable, Row } from '../support/rendered.ts';
 
 // Every callback prop a row below passes a spy for. A callback the component declares ITSELF (not one of the native
 // button's) that is missing here fails to compile; test/rendered.test.tsx checks a row really creates each spy.
 export const callbacks = declareCallbacks<ButtonProps, ComponentPropsWithRef<'button'>>()(['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown']);
 
-// `type` is a default (`button`), not a lock: a caller passes `submit` or `reset`. Every other owned attribute must hold.
-const TYPE_IS_A_DEFAULT = { type: 'a default of button: a caller passes submit or reset' };
+// Declared ONCE per component, with its reason, and counted by test/rendered.test.tsx: `type` is a default (`button`), not a
+// lock: a caller passes `submit` or `reset`. Every other owned attribute must hold.
+export const overridable: Overridable = { Button: { type: 'a default of button: a caller passes submit or reset' } };
+const TYPE_IS_A_DEFAULT = ['type'];
 
 // One row per interesting state of Button. The wrapper <div> gives the click probe something non-interactive to press.
 export const rows: readonly Row[] = [

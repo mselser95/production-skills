@@ -131,3 +131,27 @@ describe('focus ring: a visible outline from the focus token on a :focus-visible
     expect(hasFocusVisibleRule('.a:focus { color: inherit; }')).toBe(false);
   });
 });
+
+describe('outline: the EFFECTIVE outline per selector in cascade order, not the presence of a ring somewhere in the block', () => {
+  const RING = 'var(--ds-border-width-medium) solid var(--ds-color-border-focus)';
+  const bad = [
+    `.a { outline: ${RING}; outline: none; }`,
+    `.a:focus-visible { outline: ${RING}; } .a:focus-visible { outline-style: none; }`,
+    `.a:focus-visible { outline: ${RING}; outline-color: transparent; }`,
+    `.a { outline: ${RING}; outline-width: 0; }`,
+    `.a { outline: none !important; outline: ${RING}; }`,
+    `.a { outline: ${RING}; } .a { outline: 0 }`,
+    `.a { outline: none; box-shadow: 0 0 0 var(--ds-border-width-medium) var(--ds-color-border-focus); box-shadow: none; }`,
+  ];
+  const good = [
+    '.a { outline: none; outline-style: solid; outline-width: var(--ds-border-width-medium); outline-color: var(--ds-color-border-focus); }',
+    '.a { outline-style: none; outline-style: solid; }',
+    '.a { outline-color: transparent; outline-color: var(--ds-color-border-focus); }',
+    `.a { outline: none; } .a { outline: ${RING}; }`,
+    `.a { outline: ${RING} !important; outline: none; }`,
+    '.a { outline: none; box-shadow: none; box-shadow: 0 0 0 var(--ds-border-width-medium) var(--ds-color-border-focus); }',
+    `.a { outline: ${RING}; } .a:hover { outline: none; box-shadow: 0 0 0 var(--ds-border-width-medium) var(--ds-color-border-focus); }`,
+  ];
+  for (const [n, src] of bad.entries()) it(`bad #${n + 1}: ${src}`, () => expect(outlineFindings(src).length).toBeGreaterThan(0));
+  for (const [n, src] of good.entries()) it(`good #${n + 1}: ${src}`, () => expect(outlineFindings(src)).toEqual([]));
+});
