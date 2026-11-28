@@ -278,6 +278,11 @@ else
     summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
     [[ $rc -eq 0 ]] && pass "live: vitest run is green ($summary_line)" || fail "live: vitest run" "$(grep -E 'FAIL|Error' <<<"$out" | head -n 3 | head -c 300)"
 
+    # the debug listing of the pass-through probe: which leaves it substituted and which it skipped, for each row and fixture
+    out="$(API_CLIENT_PROBE_LIST=1 pm vitest run test/endpoints.test.ts -t 'string.leaf' --reporter=verbose)"
+    n_list="$(grep -c 'probe .* substituted \[' <<<"$out")"
+    [[ "$n_list" -ge 1 ]] && grep -q 'skipped \[' <<<"$out" && pass "live: the pass-through probe lists its substituted and skipped leaves ($n_list lines; first: $(grep -m1 -o 'probe .*' <<<"$out" | head -c 150))" || fail "live: the pass-through probe prints no substituted / skipped listing" "$(head -c 200 <<<"$out")"
+
     # mutate <name> <file under the package> <test args> <failing-test regex> <old> <new> [<old2> <new2> [<old3> <new3>]]
     # Every <old> must occur exactly once. `EXPECT=green mutate ...` is for a mutant that ANOTHER layer must still catch:
     # it passes only when the tests stay GREEN (its RED sibling, with the other layer removed too, follows it).
@@ -1039,8 +1044,55 @@ export function stamp(n: number): number { return n + 1; }"
       "  if (file === 'index.ts') {
     let k = 0;" "  if (file === 'index.ts') { return out;
     let k = 0;"
+    # the ninth review: the endpoint-REFERENCE branch of src-content is anchored on the import (an ordinary word is never a finding)
+    REF_OLD="if (bound.has(tok.text) && !isIdent(t[k - 1], 'typeof'))"
+    REF_NEW="if (false)"
+    OWN_OLD="else if (own.some((e) => e.name === tok.text) && !decl.has(k) && !isIdent(t[k - 1], 'function') && callOpen(t, k) >= 0)"
+    REF_ALL="if (endpoints.has(tok.text) && !decl.has(k))"
+    REEXPORT_TS="import { getAccount } from './endpoints.ts';
+import type { ClientConfig } from './request.ts';
+
+export const fetchAccount = (config: ClientConfig, id: number) => {
+  return getAccount(config, id);
+};"
+    scenario "src-content: a wrapper that only imports an endpoint and calls it (no .then, no await) is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 1 \
+      src/reexport.ts "$REEXPORT_TS"
+    scenario "src-content: the same wrapper with the reference branch removed: the guard is blind to it (no .then, no await)" "test/guard.test.ts -t every.finding.in.src" "-" green 1 \
+      src/reexport.ts "$REEXPORT_TS" test/guard.test.ts "$REF_OLD" "$REF_NEW"
+    mutate "src-content: the import-anchored reference branch removed (its own wrapper sample goes RED)" test/guard.test.ts "test/guard.test.ts" "one-hop wrapper that imports an endpoint" \
+      "$REF_OLD" "$REF_NEW"
+    mutate "src-content: the same-file call branch removed (its own sample goes RED)" test/guard.test.ts "test/guard.test.ts" "declared in the file may not be called" \
+      "$OWN_OLD" "else if (false)"
+    mutate "src-content: the branch widened back to every identifier named like an endpoint (the over-blocked forms and the eleven names go RED)" test/guard.test.ts "test/guard.test.ts" "over-blocked forms are clean|makes no finding in the shipped src files" \
+      "$REF_OLD" "$REF_ALL"
+    # request.ts and parse.ts: the pinned export lists
+    scenario "export-pin: a new exported function written in src/request.ts is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/request.ts "export function request(config: ClientConfig, spec: NoContentSpec): Promise<ParseResult<undefined>>;" "export function tidy(n: number): number { return n + 1; }
+export function request(config: ClientConfig, spec: NoContentSpec): Promise<ParseResult<undefined>>;"
+    mutate "export-pin: the pinned list of request.ts grows silently (the stale-pin test goes RED)" test/guard.test.ts "test/guard.test.ts" "the pins are the names the shipped files export" \
+      "'request.ts': ['ClientConfig'," "'request.ts': ['Tidy', 'ClientConfig',"
+    mutate "export-pin: the rule is removed (its own samples go RED)" test/guard.test.ts "test/guard.test.ts" "may export only the names they export today" \
+      "  if (pin === undefined) return [];" "  return [];"
+    # the pass-through probe: the ladder of markers and the bounded integers
+    mutate "pass-through probe: the ladder is cut back to the first marker (a string bounded under it is skipped again)" test/endpoints.test.ts "$ET" "string bounded under the marker" \
+      "chosen = MARKERS.find(accepts);" "chosen = [MARKER].find(accepts);"
+    mutate "pass-through probe: no search for a bounded integer (the control of a bounded count goes RED)" test/endpoints.test.ts "$ET" "string bounded under the marker" \
+      "if (chosen === undefined && Number.isSafeInteger(v)) {" "if (false) {"
+    # showsProblems is the UNION of the fixtures; a per-fixture check is RED on the nullable-object / empty-array pair
+    mutate "showsProblems: the union of fixtures turned back into a per-fixture check (the nullable-object / empty-array pair goes RED)" test/support/targets.ts "test/replay.test.ts test/endpoints.test.ts" "a nullable nested object and an array|show it whole TOGETHER|show it whole|each row" \
+      "  if (own.length === 0) return ['no target has this schema'];" "  if (own.length === 0) return ['no target has this schema'];
+  if (own.length > 1) return own.flatMap((t) => showsProblems(schema, [t]));"
+    # coverageOfVariants: a path SHOWN by a fixture whose generator gave it no variant (the count stays right: another path is doubled)
+    COV_GEN_OLD="  return nodes(body).filter((n) => typeof n.path[n.path.length - 1] === 'string').map((n) => ({ path: n.path, at: fmt(n.path), body: replaceAt(body, n.path, () => undefined) }));"
+    COV_GEN_NEW="  return nodes(body).filter((n) => typeof n.path[n.path.length - 1] === 'string').map((n) => (gram(n.path) === '\$.lines[].sku' ? (nodes(body).find((m) => gram(m.path) === '\$.lines[].qty') ?? n) : n)).map((n) => ({ path: n.path, at: fmt(n.path), body: replaceAt(body, n.path, () => undefined) }));"
+    COV_A_OLD="    expect(coverageOfVariants(both, removedVariants, (x) => x.field, 'removed')).toEqual([]);"
+    COV_B_OLD="    expect(coverageOfVariants(TARGETS, removedVariants, (x) => x.field, 'removed')).toEqual([]);"
+    scenario "coverageOfVariants: a generator that doubles one path and skips another (same count) is RED in the coverage check alone" "test/replay.test.ts" "each field removed" red 0 \
+      test/support/variants.ts "$COV_GEN_OLD" "$COV_GEN_NEW"
+    scenario "coverageOfVariants: the same generator with the two coverage checks removed is GREEN (nothing else sees it: showsProblems reads the fixtures, the count is unchanged)" "test/replay.test.ts" "-" green 0 \
+      test/support/variants.ts "$COV_GEN_OLD" "$COV_GEN_NEW" test/replay.test.ts "$COV_A_OLD" "" test/replay.test.ts "$COV_B_OLD" ""
     mutate "pass-through probe: it replaces no leaf (a probe that changes nothing is RED on its own count)" test/endpoints.test.ts "$ET" "each string leaf|control: the probe changes" \
-      "typeof n.value === 'string' ? [MARKER]" "typeof n.value === 'string' ? []"
+      "chosen = MARKERS.find(accepts);" "chosen = undefined;"
     # routes are constants
     scenario "route-literal: a template route (no params) is a guard finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
       src/endpoints.ts "$GA_OLD" "export function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {

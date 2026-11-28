@@ -8,7 +8,7 @@ import { loadFixture, responseOf } from './helpers.ts';
 import type { Json } from './helpers.ts';
 import { closedValues, schemaAt } from './schema-walk.ts';
 import { TARGETS, showsProblems } from './support/targets.ts';
-import { flipVariants, gram, isObj, nodes, removedVariants, replaceAt, schemaErrorProblem, unknownKeyVariants } from './support/variants.ts';
+import { flipVariants, fmt, gram, isObj, nodes, removedVariants, replaceAt, schemaErrorProblem, unknownKeyVariants } from './support/variants.ts';
 
 // The specs handed to `request`, seen at the boundary every endpoint crosses (the real `request` still runs).
 const seen = vi.hoisted(() => ({ specs: [] as Record<string, unknown>[] }));
@@ -104,26 +104,46 @@ export const ENDPOINTS: readonly Row[] = [
 ];
 
 /** The text every string leaf is tried with: leading and trailing spaces, mixed case and a non-ASCII character (what a trim, a case fold or an ASCII-only rewrite would change). */
-export const MARKER = '  Mixed-Case \u00dcn\u00ef  ';
+export const MARKER = '  Mixed-Case Ünï  ';
 /**
- * The good body with every STRING leaf the schema accepts an arbitrary string at replaced by MARKER, and every NUMBER leaf by a
- * distinctive in-range value, found by TRYING each against the schema (a leaf the schema refuses the marker or the number at,
- * a decimal, a currency code, a timestamp, an enum member, a count tied to another field, keeps its served value). It does
- * not depend on what a fixture shows: a function that trims, folds case, rounds or defaults a value changes it. Returns the
- * body and how many leaves were replaced.
+ * The ladder of markers, from long to short: a string with a `.max()` under the marker's length is tried with the next one down.
+ * Every rung keeps an edge space and a non-ASCII or mixed-case character, so a trim or a case fold still changes it.
  */
-export function passThroughBody(schema: z.ZodType, body: Json): { body: Json; replaced: number } {
+export const MARKERS: readonly string[] = [MARKER, ' Mixed-Case Ü ', ' Mixed Ü ', ' Ünï ', ' Ü ', ' Ü'];
+export interface Probed { readonly body: Json; readonly replaced: number; readonly substituted: readonly string[]; readonly skipped: readonly string[] }
+/**
+ * The good body with every STRING leaf the schema accepts an arbitrary string at replaced by a MARKER (the first rung of the ladder
+ * the schema accepts), and every NUMBER leaf by a distinctive in-range value (the usual candidates first; then, for a bounded
+ * integer, the nearest accepted values found by galloping up and down from the served one), found by TRYING each against the
+ * schema (a leaf the schema refuses every candidate at, a decimal, a currency code, a timestamp, an enum member, a count tied to
+ * another field, keeps its served value). It does not depend on what a fixture shows: a function that trims, folds case, rounds
+ * or defaults a value changes it. Returns the body, how many leaves were replaced, and which leaves were substituted and which skipped.
+ */
+export function passThroughBody(schema: z.ZodType, body: Json): Probed {
   let cur = body;
-  let replaced = 0;
+  const substituted: string[] = [];
+  const skipped: string[] = [];
   for (const n of nodes(body)) {
     if (n.path.length === 0) continue;
-    const candidates: Json[] = typeof n.value === 'string' ? [MARKER] : typeof n.value === 'number' ? [n.value + 77, n.value + 1013, 31337, 123457] : [];
-    for (const c of candidates) {
-      const next = replaceAt(cur, n.path, () => c);
-      if (schema.safeParse(next).success) { cur = next; replaced++; break; }
-    }
+    const accepts = (c: Json): boolean => schema.safeParse(replaceAt(cur, n.path, () => c)).success;
+    let chosen: Json | undefined;
+    if (typeof n.value === 'string') chosen = MARKERS.find(accepts);
+    else if (typeof n.value === 'number') {
+      const v = n.value;
+      chosen = [v + 77, v + 1013, 31337, 123457].find((c) => accepts(c));
+      if (chosen === undefined && Number.isSafeInteger(v)) {
+        for (const dir of [1, -1]) {
+          let best = v;
+          for (let step = 1; step <= 2 ** 30; step *= 2) { if (accepts(v + dir * step)) best = v + dir * step; else break; }
+          if (best !== v) { chosen = best; break; }
+        }
+      }
+    } else continue;
+    if (chosen === undefined) { skipped.push(fmt(n.path)); continue; }
+    cur = replaceAt(cur, n.path, () => chosen);
+    substituted.push(fmt(n.path));
   }
-  return { body: cur, replaced };
+  return { body: cur, replaced: substituted.length, substituted, skipped };
 }
 
 const isFn = (v: unknown): v is (...a: unknown[]) => unknown => typeof v === 'function';
@@ -382,7 +402,8 @@ describe('endpoints: every good answer comes back unchanged, and the request is 
         if (ob === undefined) throw new Error(`${other} has no body`);
         const probe = passThroughBody(row.schema, ob);
         replaced += probe.replaced;
-        same((await callRow(row, respond(f.status, f.headers, JSON.stringify(probe.body)))).result, probe.body, `${labelOf(row)} serving ${other} with marked leaves`);
+        if (process.env['API_CLIENT_PROBE_LIST'] !== undefined) console.log(`probe ${labelOf(row)} serving ${other}: substituted [${probe.substituted.join(' ')}] skipped [${probe.skipped.join(' ')}]`);
+        same((await callRow(row, respond(f.status, f.headers, JSON.stringify(probe.body)))).result, probe.body, `${labelOf(row)} serving ${other} with marked leaves (substituted: ${probe.substituted.join(' ') || 'none'}; skipped, kept as served: ${probe.skipped.join(' ') || 'none'})`);
       }
     }
     expect(replaced, 'the probe replaced some leaves (a probe that changes nothing proves nothing)').toBeGreaterThan(0);
@@ -394,6 +415,17 @@ describe('endpoints: every good answer comes back unchanged, and the request is 
     expect(probe.replaced).toBe(2);
     const trimmed = (b: Json): Json => (isObj(b) && typeof b['memo'] === 'string' ? { ...b, memo: b['memo'].trim() } : b);
     expect(trimmed(probe.body)).not.toStrictEqual(probe.body);
+  });
+  it('control: a string bounded under the marker (`.min(1).max(8)`) and a bounded integer are still substituted, the ladder says which leaves were and were not, and a trimming function is RED against it', () => {
+    const schema = z.strictObject({ code: z.string().min(1).max(8), n: z.int().min(1).max(4), exact: z.string().length(7), amount: z.string().regex(/^[0-9]+$/), tag: z.string().max(1) });
+    const probe = passThroughBody(schema, { code: 'abc', n: 3, exact: 'abcdefg', amount: '12', tag: 'x' });
+    expect(probe.body).toStrictEqual({ code: MARKERS[3], n: 4, exact: 'abcdefg', amount: '12', tag: 'x' });
+    expect(probe.substituted).toEqual(['$.code', '$.n']);
+    expect(probe.skipped, 'a leaf no rung fits (an exact length, a pattern, a one-character bound) is named, not hidden').toEqual(['$.exact', '$.amount', '$.tag']);
+    for (const m of MARKERS) expect(m !== m.trim() && /[^\x00-\x7f]/.test(m), `the rung ${JSON.stringify(m)} keeps an edge space and a non-ASCII character`).toBe(true);
+    const trimming = (b: Json): Json => (isObj(b) && typeof b['code'] === 'string' ? { ...b, code: b['code'].trim() } : b);
+    expect(trimming(probe.body), 'the trimming function changes the probed body: the probe names it').not.toStrictEqual(probe.body);
+    expect(trimming({ code: 'abc', n: 3, exact: 'abcdefg', amount: '12', tag: 'x' }), 'the served body alone shows nothing to trim').toStrictEqual({ code: 'abc', n: 3, exact: 'abcdefg', amount: '12', tag: 'x' });
   });
   it('each no-content row: ok with an undefined value for the recorded empty answer, and the request it says', async () => {
     expect(emptyRows.length, 'a no-content row with a 204 and one with a 205').toBeGreaterThanOrEqual(2);
