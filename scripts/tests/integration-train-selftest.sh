@@ -17,6 +17,8 @@
 #   SHOWOUT=1           after each FAIL line print the last train run's output (debugging)
 #   SECTIONS=a,b        run only these sections (base h oracle table allcfg callers sigmid sweep
 #                       iso rm state unrel fs newc); unset = all. Mutation proofs use it.
+#   SECTIONS=...,newcr,newcf,newch   newc is the union of these three (blocks of one section run by the lanes)
+#   LANES=1             run everything in this process (the default FULL run is a driver: see "two lanes")
 #   ORC_N=n             generated oracle scenarios (default 8, candidates <= 4)
 #   TRAIN_ORACLE_FULL=1 the full sweep: 60 oracle scenarios of up to 6 candidates, the whole
 #                       model table, 20 random signals, a 40k-file signal case. CI's NIGHTLY
@@ -27,8 +29,138 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=${TRAIN_SCRIPT:-$HERE/../integration-train.py}
 REAL_GIT=$(command -v git)
 export REAL_GIT
+# ---- the sections, and two lanes ---------------------------------------------
+# ONE list of the sections this file defines. `layout_problems` derives the same list from the file's own
+# `if sec X` / `if subsec X` lines and fails on any difference, so a typo here, or a new block nobody listed,
+# is caught (the `driver` section runs that check on this very file; a full run runs it before any job).
+# The ITRAIN_* overrides exist for the `driver` section's stub layouts only.
+SUITE=$HERE/${0##*/}
+SELF=${ITRAIN_SELF:-$SUITE}
+ALL_SECTIONS=${ITRAIN_ALL:-"base h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch driver"}
+UMBRELLA=${ITRAIN_UMBRELLA-newc} # selects newcr+newcf+newch together: never a job's own section
+# the jobs, in the order their outputs are printed: name:sections (each defined section in exactly ONE job)
+JOBS=${ITRAIN_JOBS:-"early:base,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newch:newch sweep:sweep"}
+# the lanes: job names, run one after the other. measured alone: newch 45 s, newcf 17, oracle 11, early 7,
+# rest 6, newcr 7, sigmid 5 (lanes of about 50 s each). The sweep draws its signal instants from the duration
+# of a first run (a start-up on a QUIET host), so lane C runs alone, after A and B.
+LANE_A=${ITRAIN_LANE_A-"newch newcf sigmid"}
+LANE_B=${ITRAIN_LANE_B-"oracle early rest newcr"}
+LANE_C=${ITRAIN_LANE_C-"sweep"}
+
+# every problem of the layout above, one line each; empty = consistent
+layout_problems() {
+    local derived hand want got j n
+    derived=$(awk '/^if /{for(i=1;i<NF;i++) if($i=="sec"||$i=="subsec"){v=$(i+1); sub(/[;)]*$/,"",v); print v}}' "$SELF" | sort -u)
+    hand=$(printf '%s\n' $ALL_SECTIONS | sort)
+    for n in $(printf '%s\n' "$hand" | uniq -d); do echo "section '$n' is listed twice in ALL_SECTIONS"; done
+    hand=$(printf '%s\n' "$hand" | sort -u)
+    for n in $(comm -23 <(printf '%s\n' "$derived") <(printf '%s\n' "$hand")); do echo "section '$n' is defined in the file but missing from ALL_SECTIONS"; done
+    for n in $(comm -13 <(printf '%s\n' "$derived") <(printf '%s\n' "$hand")); do echo "section '$n' is in ALL_SECTIONS but the file never defines it"; done
+    want=$(printf '%s\n' "$derived" | grep -vx -- "${UMBRELLA:-}")
+    got=$(for j in $JOBS; do printf '%s\n' "${j#*:}" | tr ',' '\n'; done | sort)
+    for n in $(printf '%s\n' "$got" | uniq -d); do echo "section '$n' is in more than one job (or twice in one)"; done
+    got=$(printf '%s\n' "$got" | sort -u)
+    for n in $(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$got")); do echo "section '$n' is defined but no job runs it"; done
+    for n in $(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$got")); do echo "section '$n' is in a job but is not a defined section"; done
+    want=$(for j in $JOBS; do printf '%s\n' "${j%%:*}"; done | sort)
+    got=$(printf '%s\n' $LANE_A $LANE_B $LANE_C | sort)
+    for n in $(printf '%s\n' "$want" | uniq -d); do echo "job '$n' is named twice in JOBS"; done
+    for n in $(printf '%s\n' "$got" | uniq -d); do echo "job '$n' is in more than one lane"; done
+    for n in $(comm -23 <(printf '%s\n' "$want" | sort -u) <(printf '%s\n' "$got" | sort -u)); do echo "job '$n' is in no lane"; done
+    for n in $(comm -13 <(printf '%s\n' "$want" | sort -u) <(printf '%s\n' "$got" | sort -u)); do echo "lane names job '$n' which JOBS does not define"; done
+}
+
+# a name in SECTIONS that is not a known section would silently run nothing
+if [ -n "${SECTIONS:-}" ]; then
+    for _n in $(printf '%s' "$SECTIONS" | tr ',' ' '); do
+        case " $ALL_SECTIONS " in
+            *" $_n "*) ;;
+            *) echo "integration-train selftest: unknown section '$_n' in SECTIONS (known: $ALL_SECTIONS)" >&2; exit 2 ;;
+        esac
+    done
+fi
+
+# A FULL run (no SECTIONS, no FAILFAST, LANES unset or 2) is a driver: it runs this very file again as
+# jobs (`SECTIONS=<names>`, each with its OWN scratch tree, repositories and counters), two lanes at
+# a time, and prints their outputs in the order of JOBS, with the counts summed. LANES=1
+# runs it all in this process, the way the file always ran. Case lines are the child's, verbatim.
+if [ -z "${SECTIONS:-}" ] && [ -z "${FAILFAST:-}" ] && [ "${LANES:-2}" != 1 ]; then
+    LP=$(layout_problems)
+    if [ -n "$LP" ]; then
+        printf 'FAIL: layout: %s\n' "$LP"
+        echo "integration-train selftest: layout inconsistent, no job ran"
+        exit 2
+    fi
+    LD=$(mktemp -d "${TMPDIR:-/tmp}/itrain-lanes.XXXXXX")
+    LPIDS=
+    trap 'rm -rf -- "$LD"' EXIT
+    # TERM/INT/HUP: stop every lane (each kills its job's whole process group), wait for them, clean up
+    stop() { trap '' INT TERM HUP; [ -z "$LPIDS" ] || kill -TERM $LPIDS 2>/dev/null; [ -z "$LPIDS" ] || wait $LPIDS 2>/dev/null; exit "$1"; }
+    trap 'stop 143' TERM HUP
+    trap 'stop 130' INT
+    jobsecs() { local j; for j in $JOBS; do [ "${j%%:*}" = "$1" ] && { echo "${j#*:}"; return; }; done; }
+    lane() { # lane name, then job names: run one after the other
+        local n cpid=
+        # each job is its own process group (job control), so a stop reaches the suite AND what it started;
+        # and a background job has INT and QUIT ignored, which would make the tool's early-signal cases test a
+        # different process: the job gets the default disposition back before it execs the suite
+        set -m
+        trap 'kill -TERM -- "-$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; exit 143' TERM INT HUP
+        for n in "${@:2}"; do
+            ( trap - INT QUIT; SECTIONS=$(jobsecs "$n") exec bash "$SELF" ) >"$LD/$n.out" 2>&1 &
+            cpid=$!
+            wait "$cpid"
+            echo $? >"$LD/$n.rc"
+        done
+    }
+    # shellcheck disable=SC2086
+    lane A $LANE_A &
+    LPIDS=$!
+    # shellcheck disable=SC2086
+    lane B $LANE_B &
+    LPIDS="$LPIDS $!"
+    wait $LPIDS
+    if [ -n "$LANE_C" ]; then
+        # shellcheck disable=SC2086
+        lane C $LANE_C &
+        LPIDS=$!
+        wait $LPIDS
+    fi
+    LPIDS=
+    PASS=0 FAIL=0 SKIP=0
+    SUMRE='^integration-train selftest: [0-9]+ ok, [0-9]+ failed, [0-9]+ skipped, [0-9]+ s$'
+    for j in $JOBS; do
+        n=${j%%:*}
+        if [ ! -s "$LD/$n.out" ] || ! grep -Eq "$SUMRE" "$LD/$n.out"; then
+            echo "FAIL: lane job $n produced no summary line (exit $(cat "$LD/$n.rc" 2>/dev/null || echo none)); its output:"
+            tail -n 20 "$LD/$n.out" 2>/dev/null
+            FAIL=$((FAIL + 1))
+            continue
+        fi
+        grep -v '^integration-train selftest: ' "$LD/$n.out"
+        sline=$(grep -E "$SUMRE" "$LD/$n.out" | tail -n 1)
+        sline=${sline#integration-train selftest: }
+        jp=${sline%% ok,*}
+        PASS=$((PASS + jp))
+        sline=${sline#*ok, }
+        jf=${sline%% failed,*}
+        FAIL=$((FAIL + jf))
+        sline=${sline#*failed, }
+        SKIP=$((SKIP + ${sline%% skipped,*}))
+        nfl=$(grep -c '^FAIL' "$LD/$n.out")
+        [ "$jp" -gt 0 ] || { echo "FAIL: lane job $n ran no case (0 ok)"; FAIL=$((FAIL + 1)); }
+        [ "$nfl" -eq 0 ] || [ "$jf" -gt 0 ] || { echo "FAIL: lane job $n printed $nfl FAIL line(s) but its summary says 0 failed"; FAIL=$((FAIL + 1)); }
+        [ "$(cat "$LD/$n.rc")" = 0 ] || [ "$jf" -gt 0 ] || [ "$nfl" -gt 0 ] || { echo "FAIL: lane job $n exited $(cat "$LD/$n.rc") with no FAIL line"; FAIL=$((FAIL + 1)); }
+    done
+    echo "integration-train selftest: $PASS ok, $FAIL failed, $SKIP skipped, $SECONDS s"
+    [ "$FAIL" -eq 0 ]
+    exit
+fi
 S=$(mktemp -d "${TMPDIR:-/tmp}/itrain-selftest.XXXXXX")
 trap 'rm -rf -- "$S"' EXIT
+# TERM/INT/HUP end the run through the EXIT trap (a bare bash dies without running it and leaves $S behind)
+trap 'exit 143' TERM HUP
+trap 'exit 130' INT
 mkdir -p "$S/tmp" "$S/bin" "$S/logs" "$S/home"
 export TMPDIR=$S/tmp
 export HOME=$S/home
@@ -41,6 +173,8 @@ FAIL=0
 SKIP=0
 T0=$SECONDS
 sec() { [ -z "${SECTIONS:-}" ] && return 0; case ",$SECTIONS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+# a sub-block of `newc`: selected by newc (all of it) or by its own name
+subsec() { sec newc || sec "$1"; }
 skip() { SKIP=$((SKIP + 1)); echo "skipped: $1"; }
 
 ok() { PASS=$((PASS + 1)); }
@@ -1205,7 +1339,7 @@ fi # table
 # file outside every repository; whatever the caller's config says, that log must stay empty.
 # ============================================================================================
 NEW=
-for sname in allcfg callers sigmid sweep iso rm state unrel fs newc; do sec "$sname" && NEW=1; done
+for sname in allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch; do sec "$sname" && NEW=1; done
 if [ -n "$NEW" ]; then
 cat >"$S/helper.py" <<'PYEOF'
 import hashlib, json, os, random, signal, subprocess, sys, time
@@ -1850,7 +1984,7 @@ done
 # (b) a signal exactly between "objects written to the caller" and "ref created"
 ident_begin "$AC"
 : >"$S/hc"
-SIGOK=1 WRAPDIR=$S/sigbin REPOARG=$AC TENV="HOOK_SUB=update-ref HOOK_SCOPE=caller HOOK_NTH=1 HOOK_MODE=now HOOK_SIG=TERM HOOK_COUNT=$S/hc" trn --keep hg g2
+SIGOK=1 WRAPDIR=$S/sigbin REPOARG=$AC TENV="TRAIN_SELFTEST=1 TRAIN_TEST_UPDATEREF_TIMEOUT=2 HOOK_SUB=update-ref HOOK_SCOPE=caller HOOK_NTH=1 HOOK_MODE=now HOOK_SIG=TERM HOOK_COUNT=$S/hc" trn --keep hg g2
 check "signal between objects and ref: exit 143" eq "$RC" 143
 BR=
 ident_end "signal between objects and ref (only objects may differ)" "$AC" objects
@@ -1900,7 +2034,7 @@ done <<<"$SWO"
 check "sweep: the planted-program log is EMPTY after $NSW random signals" plog_empty
 fi
 
-if sec newc; then
+if sec newc || sec newcr || sec newcf || sec newch; then
 # ---- the later tool changes: a private-repo snapshot per run, uncheckoutable content, flags,
 # escaping, signals around delivery, item 0 (scratch repository NC, nothing planted) ----------
 NC=$S/nc
@@ -1937,6 +2071,7 @@ nc_commit enc "100644 blob $ENCA\t.gitattributes\n100644 blob $ENCB\tz.dat\n1006
 no_ctl() { ! printf '%s' "$1" | LC_ALL=C tr -d '\n' | LC_ALL=C grep -q '[[:cntrl:]]'; }
 NCV='if grep -rq POISON . ; then echo FAIL poison; exit 1; fi; echo ok'
 
+if subsec newcr; then
 # (a) a verify that keeps state in the SHARED private repository voids the run: exit 2, nothing lands
 for variant in config stash gitdir; do
     case $variant in
@@ -2041,6 +2176,8 @@ check "signal after delivery: the delivered branch exists and the caller's objec
 check "signal after delivery: no itrain-* left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
 ident_end "signal after delivery" "$NC" objects
 
+fi # newcr: (a)-(e)
+
 # ONE helper for "the tool printed no traceback": every signal driver below imports it (the invariant is a clean
 # stderr, not only the right exit status; a SIG_IGN set while a second signal is queued prints "Exception ignored
 # ... Signal N ignored due to race condition" and still exits 128+n)
@@ -2055,6 +2192,7 @@ def bad_stderr(text):
     return [m for m in MARKS if m in text]
 PYEOF
 
+if subsec newcf; then
 # (f) EARLY signals, deterministic: the tool pauses right after its handlers are installed and writes the
 # ready file first; a signal sent once it exists must end in a NORMAL exit 128+n (handler), never death by
 # the signal (the shell's $? hides that difference, so a python driver reads the real returncode)
@@ -2221,6 +2359,8 @@ for pair in TERM+INT INT+TERM HUP+INT INT+HUP; do
     rm -rf -- "$S"/holdtmp/itrain-*
 done
 
+fi # newcf: (f)
+if subsec newcr; then
 # (g) item 0: a member red ALONE is retried once against the final landed set
 V_FIX='if grep -rq POISON . ; then echo FAIL poison; exit 1; fi; if [ -f n1.txt ] && [ ! -f n3.txt ]; then echo FAIL n1 needs n3; exit 1; fi; echo ok'
 ident_begin "$NC"
@@ -2240,6 +2380,8 @@ REPOARG=$NC V="$V_FIX" trn --no-recover --keep n1 n2
 check "item 0: --no-recover leaves the red-alone member exactly as measured (no red_with, no retry)" eq "$(lacks "$JSON" red_with && lacks "$JSON" verified_red_alone && has "$JSON" '"runs":3,' && echo y)" y
 [ -n "$BR" ] && "$REAL_GIT" -C "$NC" branch -D "$BR" >/dev/null 2>&1
 
+fi # newcr: (g)
+if subsec newch; then
 # (h) delivery is all-or-nothing AS OBSERVED, for a signal at any instant: at exit either the ref does not
 # exist and nothing names it, or it exists and the branch line and the JSON name it. Deterministic cases: a
 # test hook (TRAIN_SELFTEST only) pauses right after update-ref was spawned, before it is waited for; "complete"
@@ -2394,6 +2536,12 @@ elif mode == "budget":  # ONE shared deadline for everything done with the signa
         extra = {"PATH": bb + ":" + os.environ["PATH"], "HANG_COUNT": cnt, "HANG_PIDS": pids, "TRAIN_SELFTEST": None,
                  "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "0.1", "TRAIN_TEST_BLOCKED_BUDGET": "0.1", "RB_SLOW": "0.5"}
         sig = None
+    elif which == "produr":  # PRODUCTION mode (no TRAIN_SELFTEST): a hung update-ref is ended by the tool's OWN 10 s bound
+        # (the 40 s stand-in is outlived by this driver's 25 s watchdog: rc DEADLINE would mean the tool kept no bound)
+        os.environ["DELIV_DEADLINE"] = "25"
+        extra = {"PATH": os.path.join(os.path.dirname(ready), "urbin") + ":" + os.environ["PATH"], "HANG_PIDS": pids,
+                 "TRAIN_SELFTEST": None, "TRAIN_TEST_BRANCH": None}
+        sig = None
     elif which == "msg_unknown":  # the read-back hangs, no signal
         extra.update({"TRAIN_TEST_UPDATEREF": "complete", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "1", "HANG_FROM": "1"})
         sig = None
@@ -2418,6 +2566,8 @@ elif mode == "budget":  # ONE shared deadline for everything done with the signa
         print("rc=%s one=%d unk=%d calls=%d" % (o["rc"], int(o["since"] < limit), o["unk"], n))
     elif which == "prod":
         print(fmt(o, ["rc", "ref", "line", "json"]))
+    elif which == "produr":
+        print("rc=%s ownbound=%d absent=%d fast=%d" % (o["rc"], int("git update-ref did not finish within 10s" in t), int(o["ref"] == 0), o["fast"]))
     elif which == "msg_unknown":
         print("rc=%s lead=%d claim=%d" % (o["rc"], int("error: verified; delivery could NOT be confirmed: " in t),
                                           int("NOT delivered" in t)))
@@ -2579,6 +2729,17 @@ XEOF
 chmod +x "$S/hangbin/git"
 # budget stand-in: the rev-parse calls on a train branch are counted; call number RB_SLOW_N (default 1) sleeps RB_SLOW
 # seconds and then answers like the real git; every call from number HANG_FROM on (0 = none) hangs (30 s, pid recorded)
+# update-ref stand-in: `update-ref refs/heads/train-*` hangs for 40 s (pid recorded), everything else is the real git
+mkdir -p "$S/urbin"
+cat >"$S/urbin/git" <<'XEOF'
+#!/bin/bash
+case " $* " in *" update-ref refs/heads/train-"*)
+    echo $$ >>"$HANG_PIDS"
+    exec sleep 40 ;;
+esac
+exec "$REAL_GIT" "$@"
+XEOF
+chmod +x "$S/urbin/git"
 mkdir -p "$S/budgetbin"
 cat >"$S/budgetbin/git" <<'XEOF'
 #!/bin/bash
@@ -2603,6 +2764,9 @@ check "budget: update-ref hangs, a slow read-back, the exit look hangs, a signal
 check "budget: the read-back answers inside the budget, the exit look gets only what is left: exit 130 within budget + cleanup" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" B)" "rc=130 within=1 unk=1"
 check "budget: read-back and exit look would both hang: the look is skipped (ONE rev-parse call, one limit)" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" two)" "rc=130 one=1 unk=1 calls=1"
 check "budget: hooks set without TRAIN_SELFTEST are ignored (production mode keeps the real bounds): delivered, rc 0" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" prod)" "rc=0 ref=1 line=1 json=1"
+# derived: contract clause "update-ref has a hard timeout" (the tool's comment at the delivery block); the 10 s is the
+# tool's own UPDATE_REF_TIMEOUT: without that bound only this driver's 25 s watchdog ends the run (rc DEADLINE)
+check "delivery, production mode: a hung update-ref is ended by the tool's own bound (exit 2, the bound's own message, no ref), not by a watchdog" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" produr)" "rc=2 ownbound=1 absent=1 fast=0"
 check "message: an unknown branch state claims nothing ('delivery could NOT be confirmed', never 'NOT delivered')" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_unknown)" "rc=2 lead=1 claim=0"
 check "message: update-ref failed but the ref exists: 'update-ref did not report success but the branch DOES exist'" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_exists)" "rc=2 lead=1 claim=0"
 check "message: a known absent branch keeps 'verified but NOT delivered'" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_absent)" "rc=2 lead=1 unk=0"
@@ -2631,6 +2795,8 @@ check "verdict contract: exit 0 prints the JSON as the last stdout line" eq "$RC
 REPOARG=$NC V="exit 1" trn n1
 check "verdict contract: exit 1 prints the JSON as the last stdout line" eq "$RC$(printf '%s' "$OUT" | tail -n 1 | python3 -I -B -c 'import json,sys; json.loads(sys.stdin.read()); print("J")')" 1J
 
+fi # newch: (h)
+if subsec newcr; then
 # (i) the private repository's state channels a verify could use to carry a result from one run to the next.
 # Each verify below is RED the first time (it leaves a mark in the shared private git directory, which it reaches
 # by climbing two levels from its worktree) and GREEN when it finds the mark: without detection a later red run lands.
@@ -2671,7 +2837,77 @@ for phrase in 'git commit' 'git fetch' 'git gc' 'git repack' 'git pack-refs' 'wo
     'red includes: timed out' "'conflict' or 'uncheckoutable'" 'the JSON is LOST' 'exit 2 prints a' 'own stale lock is removed' 'removable with' "the exit code and the JSON are the verdict's"; do
     check "--help states: $phrase" has "$HELPN" "$phrase"
 done
+fi # newcr: (i)
 fi # newc
+
+# ---- driver: the layout of the jobs and the way a full run judges them (stub suites, no real case) ----------
+# The full-run driver at the top of this file is logic of its own. Each case below runs THIS file as a driver
+# against a stub suite (ITRAIN_SELF) whose jobs print a chosen outcome, and reads only the driver's exit status
+# and its words. candidate (TTL 2027-02-28), pinning: true (the messages named are the driver's own words).
+if sec driver; then
+    DS=$S/drv
+    mkdir -p "$DS/tmp"
+    # the stub's section definitions are what the driver derives the list from (printf: this file's own
+    # derivation must not see them)
+    printf '%s\n' '# stub suite' >"$DS/stub.sh"
+    printf 'if sec %s; then :; fi\n' alpha >>"$DS/stub.sh"
+    printf 'if subsec %s; then :; fi\n' beta >>"$DS/stub.sh"
+    printf 'if sec %s || sec %s; then :; fi\n' gamma gamma >>"$DS/stub.sh"
+    cat >>"$DS/stub.sh" <<'STUBEOF'
+case "${STUB_MODE:-good}" in
+    good) echo "integration-train selftest: 3 ok, 0 failed, 0 skipped, 0 s" ;;
+    zero) echo "integration-train selftest: 0 ok, 0 failed, 0 skipped, 0 s" ;;
+    failline) echo "FAIL: planted"; echo "integration-train selftest: 3 ok, 0 failed, 0 skipped, 0 s" ;;
+    failrc) echo "integration-train selftest: 3 ok, 0 failed, 0 skipped, 0 s"; exit 1 ;;
+    kill) kill -9 $$ ;;
+esac
+STUBEOF
+    drv() { # env assignments for the driver; sets DOUT (output) and DRC (exit status)
+        DOUT=$(env -u SECTIONS -u FAILFAST -u LANES TMPDIR="$DS/tmp" ITRAIN_SELF="$DS/stub.sh" ITRAIN_UMBRELLA=none \
+            ITRAIN_ALL="alpha beta gamma" ITRAIN_JOBS="j1:alpha j2:beta,gamma" ITRAIN_LANE_A=j1 ITRAIN_LANE_B=j2 ITRAIN_LANE_C= \
+            "$@" bash "$SUITE" 2>&1)
+        DRC=$?
+    }
+    nolanes() { [ -z "$(ls "$DS/tmp")" ]; }
+    # the real layout of this very file is consistent (a LANES=1 run checks it too)
+    check "driver: the real layout (section list, jobs, lanes) is consistent with the sections this file defines" eq "$(layout_problems)" ""
+    drv
+    check "driver: the good stub layout is GREEN: exit 0" eq "$DRC" 0
+    check "driver: the good stub layout sums both jobs" has "$DOUT" "integration-train selftest: 6 ok, 0 failed, 0 skipped"
+    check "driver: the good stub layout leaves no lane directory" nolanes
+    drv ITRAIN_JOBS="j1:alpha j2:beta,gama"
+    check "driver: a misspelled section in the job list is RED (exit non-zero)" test "$DRC" -ne 0
+    check "driver: ... and names the misspelled section" has "$DOUT" "'gama'"
+    check "driver: ... and the layout is refused before any job runs" lacks "$DOUT" "6 ok"
+    drv ITRAIN_JOBS="j1:alpha j2:beta"
+    check "driver: a defined section nobody listed is RED" test "$DRC" -ne 0
+    check "driver: ... and is named" has "$DOUT" "section 'gamma' is defined but no job runs it"
+    drv ITRAIN_JOBS="j1:alpha,beta j2:beta,gamma"
+    check "driver: a section listed in two jobs is RED" test "$DRC" -ne 0
+    check "driver: ... and is named" has "$DOUT" "section 'beta' is in more than one job"
+    drv ITRAIN_ALL="alpha beta gama"
+    check "driver: a typo in the hand list is RED" test "$DRC" -ne 0
+    check "driver: ... and the defined name is reported" has "$DOUT" "section 'gamma' is defined in the file but missing from ALL_SECTIONS"
+    drv ITRAIN_LANE_B=
+    check "driver: a job in no lane is RED" test "$DRC" -ne 0
+    check "driver: ... and is named" has "$DOUT" "job 'j2' is in no lane"
+    drv STUB_MODE=zero
+    check "driver: a job whose summary says 0 ok is RED" test "$DRC" -ne 0
+    check "driver: ... and says it ran no case" has "$DOUT" "ran no case (0 ok)"
+    drv STUB_MODE=failline
+    check "driver: a job that printed a FAIL line with '0 failed' is RED" test "$DRC" -ne 0
+    check "driver: ... and says so" has "$DOUT" "FAIL line(s) but its summary says 0 failed"
+    drv STUB_MODE=failrc
+    check "driver: a job that exits non-zero with a clean summary is RED" test "$DRC" -ne 0
+    drv STUB_MODE=kill
+    check "driver: a job killed with -9 is RED" test "$DRC" -ne 0
+    check "driver: ... and has no summary line" has "$DOUT" "produced no summary line"
+    check "driver: no lane directory is left after the RED runs" nolanes
+    OUT=$(env -u FAILFAST -u LANES SECTIONS=nosuchsection bash "$SUITE" 2>&1)
+    RC=$?
+    check "driver: an unknown name in SECTIONS exits non-zero (it would run nothing)" test "$RC" -ne 0
+    check "driver: ... and names it" has "$OUT" "unknown section 'nosuchsection'"
+fi # driver
 
 # A skipped block replaces several checks on hosts where it cannot run (case-folding or
 # Unicode-normalising filesystem, sha256 git, root user, no chflags): the ok count therefore
