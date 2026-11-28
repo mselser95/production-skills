@@ -15,7 +15,8 @@ lockfile, `tsconfig.base.json` and `.gitignore` belong to the monorepo-root modu
 `catalog:` and the sibling is `workspace:*`; the versions live in monorepo-root's `pnpm-workspace.yaml`.
 It is no longer a standalone workspace: assemble it with monorepo-root (`--layout monorepo --module monorepo-root
 --module design-system`), then in the assembled repo `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`,
-`pnpm -r build` (or the same per package). Requires Node >=24 <27 and pnpm 10.34.3 (pinned there).
+`pnpm -r build` (or the same per package). At the root, `make check-fast` runs each package's `typecheck`, `make test` its `test`,
+`make verify` both, and the CI ts leg both, once each. Requires Node >=24 <27 and pnpm 10.34.3 (pinned there).
 
 The root `pnpm-lock.yaml` is not shipped (it would name one scope): in a monorepo, run `make lock` at the root after assembly
 (monorepo-root's README, "The lockfile"). The manifest DECLARES the three packages as units (`units`: ids `tokens`, `theme` and `ui`,

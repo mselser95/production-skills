@@ -74,7 +74,18 @@ OTHER_REFUSED_NAMES = frozenset((".npmrc", "package.yaml", "package.json5"))
 PNPMFILE_RX = re.compile(r"\.?pnpmfile\..*")
 SKIP_DIRS = frozenset(("node_modules", ".git"))
 # The targets a unit of each kind MUST have; the runner fails (never skips) when one is missing.
-MANDATORY = {"service": ("check-fast", "verify"), "app": ("test",), "package": ("test",), "database": ()}
+MANDATORY = {"service": ("check-fast", "verify"), "app": ("check-fast", "test"), "package": ("check-fast", "test"),
+             "database": ()}
+# The ONE place that says what a TypeScript (app/package) unit runs for each target of the vocabulary: the package.json
+# SCRIPTS behind it, in run order. `check-fast` is the type check (`tsc`; vitest does not type-check), `test` is the
+# tests, `verify` is both, type check first, each once. The scripts keep their own names (`typecheck`, `test`) because
+# the packages pin them. The runner, the CI matrix and the settings check all read this table through ts_steps.
+TS_STEPS = {"check-fast": ("typecheck",), "test": ("test",), "verify": ("typecheck", "test")}
+TS_KINDS = ("app", "package")
+
+
+def ts_steps(target):
+    return TS_STEPS.get(target, (target,))
 
 
 class Loader(yaml.SafeLoader):
@@ -588,7 +599,7 @@ def unit_has(root, unit, target):
     p = os.path.join(root, unit["path"])
     if unit["kind"] in ("service", "database"):
         return has_make_target(p, target)
-    return has_script(p, target)
+    return all(has_script(p, st) for st in ts_steps(target))
 
 
 def path_problem(root, rel):
@@ -868,10 +879,16 @@ def check(root):
                     parse_failed.add(p)
                     f.append((u["path"] + "/package.json", 1, "pkg-parse", perr))
                 continue
+            seen = set()
             for t in MANDATORY[u["kind"]]:
-                if not unit_has(root, u, t):
+                for st in ts_steps(t):
+                    if st in seen or has_script(p, st):
+                        continue
+                    seen.add(st)
                     f.append((u["path"] + "/package.json", 1, "unit-target",
-                              "unit %s: package.json has no `%s` script" % (u["id"], t)))
+                              "unit %s: package.json has no `%s` script%s" % (
+                                  u["id"], st, " (the type check: the `check-fast` target of a TypeScript unit runs it)"
+                                  if t == "check-fast" else "")))
             continue
         mk = u["path"] + "/Makefile"
         if unit_catch_all(p):
@@ -987,8 +1004,10 @@ def cmd_units(root, target):
     if refused:
         return 2
     for u in data["units"]:
-        must = 1 if target in MANDATORY[u["kind"]] else 0
-        print("%s\t%s\t%s\t%d\t%d" % (u["id"], u["kind"], u["path"], 1 if has[u["id"]] else 0, must))
+        # a TS unit's `verify` is derived (type check, then tests): its two scripts are mandatory, so it is too
+        must = 1 if target in MANDATORY[u["kind"]] or (u["kind"] in TS_KINDS and target == "verify") else 0
+        steps = ",".join(ts_steps(target)) if u["kind"] in TS_KINDS else "-"
+        print("%s\t%s\t%s\t%d\t%d\t%s" % (u["id"], u["kind"], u["path"], 1 if has[u["id"]] else 0, must, steps))
     return 0
 
 

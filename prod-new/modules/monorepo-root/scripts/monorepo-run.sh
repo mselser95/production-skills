@@ -39,6 +39,7 @@
 # the root make verify ends non-zero; an included makefile that is missing and whose rule does not create it (-include
 # gen.mk with gen.mk: ; @true) is error on 3.81 for every target (the control does not settle) and, on 4.3, judged by
 # the target alone (idle without a recipe, present with one). On GNU make 4.4.1 one more shape differs: `-o NAME` restarts for ever when NAME is made by a DOUBLE-COLON rule that has prerequisites (`Makefile:: Makefile.in`, `gen.mk:: gen.in`), where 3.81 and 4.3 end; the control with `-o` then times out (5 s), a second control with no `-o` decides (exit status 0: the unit is judged with no pins, as plain make answers it; a loop again: a timeout, error), so the judgment of those shapes is the same as on 4.3 and costs one more 5 s control. Measured: GNU make 3.81, 4.3 and 4.4.1; no other version was.
+# An app/package runs the package.json scripts behind a target (monorepo_check.py TS_STEPS): check-fast = typecheck, test = test, verify = typecheck then test.
 # A unit without an OPTIONAL target is `skip`; a unit without a MANDATORY one for its kind (monorepo_check.py MANDATORY) is
 # a FAIL before any unit TARGET is run. The unit list is read fully before anything runs, each unit gets stdin from /dev/null,
 # and the run asserts it ran as many units as it announced.
@@ -73,7 +74,7 @@ while IFS= read -r row; do [[ -n "$row" ]] && rows+=("$row"); done <<<"$listing"
 total=${#rows[@]}
 will=0; missing=0
 for row in ${rows[@]+"${rows[@]}"}; do
-  IFS=$'\t' read -r id _kind path has must <<<"$row"
+  IFS=$'\t' read -r id _kind path has must _steps <<<"$row"
   if [[ "$has" == "1" ]]; then will=$((will + 1))
   elif [[ "$must" == "1" ]]; then echo "$target $id: FAIL (mandatory target $target missing in $path)"; missing=$((missing + 1)); fi
 done
@@ -81,15 +82,23 @@ done
 echo "monorepo-run: $target will run in $will of $total unit(s)"
 ran=0
 for row in ${rows[@]+"${rows[@]}"}; do
-  IFS=$'\t' read -r id kind path has _must <<<"$row"
+  IFS=$'\t' read -r id kind path has _must steps <<<"$row"
   if [[ "$has" != "1" ]]; then echo "$target $id: skip (no $target)"; continue; fi
   if [[ "$kind" == "service" || "$kind" == "database" ]]; then
     run_child make -C "$root/$path" "$target" </dev/null
+    rc=$?
   else
-    run_child "$pnpm_bin" --dir "$root/$path" run "$target" </dev/null
+    # an app/package: the scripts behind the target, in order, from monorepo_check.py's ts_steps (the one table); the
+    # first failing script stops the unit
+    rc=0; failed=""
+    IFS=, read -r -a scripts <<<"$steps"
+    for sc in "${scripts[@]}"; do
+      run_child "$pnpm_bin" --dir "$root/$path" run "$sc" </dev/null
+      rc=$?
+      if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi
+    done
   fi
-  rc=$?
-  if [[ $rc -ne 0 ]]; then echo "$target $id: FAIL ($rc)"; exit 1; fi
+  if [[ $rc -ne 0 ]]; then echo "$target $id: FAIL ($rc)${failed:-}"; exit 1; fi
   ran=$((ran + 1))
   echo "$target $id: ok"
 done

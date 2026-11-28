@@ -17,7 +17,9 @@ Two framework-free TypeScript packages, assembled into a monorepo as `packages/<
 
 ## What an assembled monorepo runs for these packages
 
-- Only each package's `test` script (vitest): `make test` at the root and the root CI ts leg.
-- NOT run by anything in an assembled monorepo yet: `typecheck` (tsc). The same is true of the design-system packages.
+- Each package's `typecheck` script (tsc) and its `test` script (vitest), the type check first: root `make check-fast`
+  runs `typecheck`, `make test` runs `test`, `make verify` runs both, and the root CI ts leg runs both, once each
+  (vitest does not type-check). The same holds for the design-system packages. A package without a `typecheck` script
+  is a finding of the root settings check.
 - The packages' own guard suites in this repository (`scripts/tests/web-*-selftest.sh`) are separate and are not
   part of an assembled tree.
