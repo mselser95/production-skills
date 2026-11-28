@@ -1,0 +1,128 @@
+/* Every value is a token (var(--ds-...)). The guard in test/guard.test.ts refuses a raw colour, length or duration. */
+.ds-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-inline-sm);
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-block-size: var(--ds-control-height-md);
+  padding-block: var(--ds-space-inset-xs);
+  padding-inline: var(--ds-space-inline-md);
+  border: var(--ds-border-width-thin) solid transparent;
+  border-radius: var(--ds-radius-md);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-tight);
+  text-align: center;
+  cursor: pointer;
+  transition: background-color var(--ds-motion-duration-fast) var(--ds-motion-easing-standard);
+}
+
+.ds-button__label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.ds-button__icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.ds-button--sm {
+  min-block-size: var(--ds-control-height-sm);
+  padding-inline: var(--ds-space-inline-sm);
+  font-size: var(--ds-font-size-sm);
+}
+
+.ds-button--lg {
+  min-block-size: var(--ds-control-height-lg);
+  padding-inline: var(--ds-space-inline-lg);
+  font-size: var(--ds-font-size-lg);
+}
+
+.ds-button--xl {
+  min-block-size: var(--ds-control-height-xl);
+  padding-inline: var(--ds-space-inline-lg);
+  font-size: var(--ds-font-size-xl);
+}
+
+.ds-button--primary {
+  background-color: var(--ds-color-action-primary-default);
+  color: var(--ds-color-text-on-action);
+}
+
+.ds-button--primary:hover {
+  background-color: var(--ds-color-action-primary-hover);
+}
+
+.ds-button--primary:active {
+  background-color: var(--ds-color-action-primary-pressed);
+}
+
+.ds-button--secondary {
+  background-color: var(--ds-color-action-secondary-default);
+  border-color: var(--ds-color-border-default);
+  color: var(--ds-color-text-primary);
+}
+
+.ds-button--secondary:hover {
+  background-color: var(--ds-color-action-secondary-hover);
+}
+
+.ds-button--secondary:active {
+  background-color: var(--ds-color-action-secondary-pressed);
+}
+
+.ds-button--destructive {
+  background-color: var(--ds-color-action-destructive-default);
+  color: var(--ds-color-text-on-action);
+}
+
+.ds-button--destructive:hover {
+  background-color: var(--ds-color-action-destructive-hover);
+}
+
+.ds-button--destructive:active {
+  background-color: var(--ds-color-action-destructive-pressed);
+}
+
+.ds-button:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-button:disabled {
+  background-color: var(--ds-color-surface-disabled);
+  border-color: var(--ds-color-border-disabled);
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ds-button--loading {
+  cursor: progress;
+}
+
+.ds-button__spinner {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: var(--ds-space-inline-md);
+  block-size: var(--ds-space-inline-md);
+  border: var(--ds-border-width-medium) solid currentcolor;
+  border-inline-end-color: transparent;
+  border-radius: var(--ds-radius-full);
+  animation: ds-button-spin var(--ds-motion-duration-slower) var(--ds-motion-easing-linear) infinite;
+}
+
+@keyframes ds-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-button__spinner {
+    animation: none;
+  }
+}

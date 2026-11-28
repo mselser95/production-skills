@@ -1,10 +1,12 @@
 # design-system module
 
-Brand-neutral design tokens and a typed theme contract. No React yet: components come later.
+Brand-neutral design tokens, a typed theme contract and React components. Tokens and theme stay framework-free; React
+lives only in `packages/ui`, where it is a PEER dependency (the consuming app supplies it).
 
 ```
 packages/tokens   DTCG JSON sources, alias resolver, CSS + JSON + typed TS emitters, contrast helpers
 packages/theme    typed theme contract over CSS variables, light and dark themes filled from the tokens
+packages/ui       React components over the theme contract (first one: Button); react and react-dom are peers
 ```
 
 This module contributes PACKAGES, not a repository root. `module.json` places `packages/**` at the repository's
@@ -16,11 +18,11 @@ It is no longer a standalone workspace: assemble it with monorepo-root (`--layou
 `pnpm -r build` (or the same per package). Requires Node >=24 <27 and pnpm 10.34.3 (pinned there).
 
 The root `pnpm-lock.yaml` is not shipped (it would name one scope): in a monorepo, run `make lock` at the root after assembly
-(monorepo-root's README, "The lockfile"). The manifest DECLARES the two packages as units (`units`: ids `tokens` and `theme`,
-kind `package`, language `ts`), so with monorepo-root the generated `repo.yaml` lists both and the root settings check has
+(monorepo-root's README, "The lockfile"). The manifest DECLARES the three packages as units (`units`: ids `tokens`, `theme` and `ui`,
+kind `package`, language `ts`), so with monorepo-root the generated `repo.yaml` lists all three and the root settings check has
 no `unit-unlisted` finding.
 
-Manifest summary: id `design-system`, declared units `tokens` and `theme` (kind package), lands at `packages/tokens` and `packages/theme`; this README is not placed.
+Manifest summary: id `design-system`, declared units `tokens`, `theme` and `ui` (kind package), lands at `packages/tokens`, `packages/theme` and `packages/ui`; this README is not placed.
 
 ## Token layers (`packages/tokens/src/json`)
 
@@ -57,7 +59,7 @@ Choice: a plain typed contract over CSS custom properties, not vanilla-extract.
 ## Slot
 
 `<SCOPE>` as a literal token cannot be a pnpm dependency name, so the module uses the literal `ds-scope`
-(`@ds-scope/tokens`, `@ds-scope/theme`) and `module.json` declares it as slot `SCOPE` (npm scope without `@`, e.g. `acme`). Assembly replaces the literal.
+(`@ds-scope/tokens`, `@ds-scope/theme`, `@ds-scope/ui`) and `module.json` declares it as slot `SCOPE` (npm scope without `@`, e.g. `acme`). Assembly replaces the literal.
 
 ## Stubs and limits
 

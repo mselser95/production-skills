@@ -279,12 +279,12 @@ for b in bad[:20]: print("  " + b)
 sys.exit(1 if bad else 0)
 E
 
-# ---- repo.yaml written by the assembler: the services (instances), the database and the two packages (declared units)
+# ---- repo.yaml written by the assembler: the services (instances), the database and the three packages (declared units)
 inv_ok() { "$py" - "$1" <<'E'
 import sys, yaml
 got = sorted((u["id"], u["kind"], u["language"], u["path"]) for u in yaml.safe_load(open(sys.argv[1]))["units"])
 want = sorted([("db", "database", "sql", "db"), ("tokens", "package", "ts", "packages/tokens"),
-               ("theme", "package", "ts", "packages/theme"), ("billing", "service", "rust", "services/billing"),
+               ("theme", "package", "ts", "packages/theme"), ("ui", "package", "ts", "packages/ui"), ("billing", "service", "rust", "services/billing"),
                ("invoices", "service", "python", "services/invoices"), ("catalog", "service", "go", "services/catalog"),
                ("catalog-worker", "service", "go", "services/catalog-worker")])
 for g in got:
@@ -294,7 +294,7 @@ for w in want:
 sys.exit(0 if got == want else 1)
 E
 }
-inv_ok "$S7/repo.yaml" && pass "repo.yaml lists exactly seven units: db, tokens, theme, billing, invoices, catalog, catalog-worker (id, kind, language, path)" || fail "repo.yaml units differ"
+inv_ok "$S7/repo.yaml" && pass "repo.yaml lists exactly eight units: db, tokens, theme, ui, billing, invoices, catalog, catalog-worker (id, kind, language, path)" || fail "repo.yaml units differ"
 
 # ---- the root module's settings check on the assembled trees: no manual edit anywhere, the assembler wrote
 # every entry (the design-system packages are declared units)
@@ -318,11 +318,11 @@ out="$(make --no-print-directory -n -C "$S7" check-fast 2>&1)"   # GNU make 4 pr
 [[ "$(grep -n . <<<"$out" | sed -n 1p | cut -d: -f2-)" == "bash scripts/monorepo-settings-check.sh" && "$(grep -n . <<<"$out" | sed -n 2p | cut -d: -f2-)" == "bash scripts/monorepo-run.sh check-fast" ]] \
   && pass "root make -n check-fast shows the settings check first, then the unit runner" || fail "root make -n check-fast order" "$out"
 units="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" check-fast 2>&1)"
-"$py" - "$units" <<'E' && pass "check-fast covers exactly the four services (billing, catalog, catalog-worker, invoices); db, tokens, theme have none; seven units listed" || fail "check-fast unit list wrong: $units"
+"$py" - "$units" <<'E' && pass "check-fast covers exactly the four services (billing, catalog, catalog-worker, invoices); db, tokens, theme, ui have none; eight units listed" || fail "check-fast unit list wrong: $units"
 import sys
 rows = [l.split("\t") for l in sys.argv[1].splitlines() if l]
 has = sorted(r[0] for r in rows if r[3] == "1")
-sys.exit(0 if has == ["billing", "catalog", "catalog-worker", "invoices"] and {r[0] for r in rows} == {"db", "theme", "tokens", "billing", "invoices", "catalog", "catalog-worker"} else 1)
+sys.exit(0 if has == ["billing", "catalog", "catalog-worker", "invoices"] and {r[0] for r in rows} == {"db", "theme", "tokens", "ui", "billing", "invoices", "catalog", "catalog-worker"} else 1)
 E
 
 # ---- .gitignore: the service's anchored patterns follow the service into services/<id>/

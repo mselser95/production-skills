@@ -1,0 +1,451 @@
+// The rules behind test/guard.test.ts, as plain functions over source TEXT so each can be tried on a fixture.
+// The TypeScript lexer is a small state machine in the style of the one in the web-react `format` package's
+// test/guard.test.ts (comments dropped by state, strings and template text kept apart from code, `${...}` code scanned);
+// it is a recogniser of this package's own sources, not a TypeScript parser. Known limit: JSX text is not code, and an
+// apostrophe inside it looks like the start of a string; the lexer reports such a line as `unterminated-string`
+// instead of silently hiding the rest of it (write `&apos;` or move the text into a string).
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+export interface Finding {
+  readonly rule: Rule;
+  readonly file: string;
+  readonly line: number;
+  readonly text: string;
+}
+
+export interface Token {
+  readonly kind: 'id' | 'num' | 'str' | 'tpl' | 'regex' | 'punct';
+  readonly text: string;
+  /** The content of a string or template chunk (unblanked); equal to `text` for the other kinds. */
+  readonly raw: string;
+  readonly line: number;
+  /** A template chunk that ends in `${`: code follows. */
+  readonly opens?: boolean;
+}
+
+export const RULES = [
+  'raw-colour',
+  'raw-length',
+  'raw-duration',
+  'unknown-token',
+  'dangerous-html',
+  'module-scope-global',
+  'default-export',
+  'react-fc',
+  'any',
+  'type-assertion',
+  'non-null',
+  'ts-directive',
+  'inline-style',
+  'server-directive',
+  'unterminated-string',
+  'component-files',
+  'export-without-test',
+  'component-not-exported',
+  'css-not-imported',
+  'accessible-name-call',
+] as const;
+export type Rule = (typeof RULES)[number];
+
+const MULTI = ['!==', '===', '...', '=>', '==', '!=', '<=', '>=', '&&', '||', '??', '?.', '++', '--'];
+const ID_START = /[A-Za-z_$]/;
+const ID_PART = /[A-Za-z0-9_$]/;
+const REGEX_AFTER_KEYWORD = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'instanceof', 'else', 'do', 'await', 'yield']);
+const VALUE_KEYWORDS = new Set([...REGEX_AFTER_KEYWORD, 'as', 'satisfies', 'extends', 'if', 'while', 'for', 'with', 'import', 'export', 'from', 'default']);
+
+export function lex(src: string): { tokens: Token[]; unterminated: number[] } {
+  const tokens: Token[] = [];
+  const unterminated: number[] = [];
+  let i = 0;
+  let line = 1;
+  const stack: ('code' | 'tpl')[] = ['code'];
+  const braces: number[] = [0];
+  const push = (kind: Token['kind'], text: string, raw: string, opens?: boolean): void => {
+    tokens.push({ kind, text, raw, line, ...(opens === true ? { opens } : {}) });
+  };
+  const regexAllowed = (): boolean => {
+    const p = tokens[tokens.length - 1];
+    if (p === undefined) return true;
+    if (p.kind === 'punct') return ![')', ']', '}', '<'].includes(p.text);
+    if (p.kind === 'id') return REGEX_AFTER_KEYWORD.has(p.text);
+    if (p.kind === 'tpl') return p.opens === true;
+    return false;
+  };
+  const template = (): void => {
+    let raw = '';
+    while (i < src.length) {
+      const c = src[i] ?? '';
+      if (c === '\\') {
+        raw += src.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (c === '`') {
+        i++;
+        push('tpl', ' ', raw);
+        stack.pop();
+        braces.pop();
+        return;
+      }
+      if (c === '$' && src[i + 1] === '{') {
+        i += 2;
+        push('tpl', ' ', raw, true);
+        stack.push('code');
+        braces.push(0);
+        return;
+      }
+      if (c === '\n') line++;
+      raw += c;
+      i++;
+    }
+  };
+  while (i < src.length) {
+    if (stack[stack.length - 1] === 'tpl') {
+      template();
+      continue;
+    }
+    const c = src[i] ?? '';
+    const two = src.slice(i, i + 2);
+    if (c === '\n') {
+      line++;
+      i++;
+      continue;
+    }
+    if (c === ' ' || c === '\t' || c === '\r') {
+      i++;
+      continue;
+    }
+    if (two === '//') {
+      while (i < src.length && src[i] !== '\n') i++;
+      continue;
+    }
+    if (two === '/*') {
+      i += 2;
+      while (i < src.length && src.slice(i, i + 2) !== '*/') {
+        if (src[i] === '\n') line++;
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
+      if (src[j] !== c) unterminated.push(line);
+      push('str', ' ', src.slice(i + 1, j));
+      i = src[j] === c ? j + 1 : j;
+      continue;
+    }
+    if (c === '`') {
+      i++;
+      stack.push('tpl');
+      braces.push(0);
+      continue;
+    }
+    if (c === '/' && regexAllowed()) {
+      let j = i + 1;
+      let inClass = false;
+      while (j < src.length && (src[j] !== '/' || inClass) && src[j] !== '\n') {
+        if (src[j] === '\\') j++;
+        else if (src[j] === '[') inClass = true;
+        else if (src[j] === ']') inClass = false;
+        j++;
+      }
+      j++;
+      while (j < src.length && ID_PART.test(src[j] ?? '')) j++;
+      push('regex', '/re/', '/re/');
+      i = j;
+      continue;
+    }
+    if (ID_START.test(c)) {
+      let j = i + 1;
+      while (j < src.length && ID_PART.test(src[j] ?? '')) j++;
+      push('id', src.slice(i, j), src.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (/[0-9]/.test(c)) {
+      let j = i + 1;
+      while (j < src.length && /[\w.]/.test(src[j] ?? '')) j++;
+      push('num', src.slice(i, j), src.slice(i, j));
+      i = j;
+      continue;
+    }
+    const multi = MULTI.find((m) => src.startsWith(m, i));
+    const text = multi ?? c;
+    i += text.length;
+    if (text === '{') braces[braces.length - 1] = (braces[braces.length - 1] ?? 0) + 1;
+    if (text === '}') {
+      if ((braces[braces.length - 1] ?? 0) === 0 && stack.length > 1) {
+        // the `}` that closes a template substitution: template text continues
+        stack.pop();
+        braces.pop();
+        continue;
+      }
+      braces[braces.length - 1] = (braces[braces.length - 1] ?? 0) - 1;
+    }
+    push('punct', text, text);
+  }
+  return { tokens, unterminated };
+}
+
+// ---- raw values: colours, lengths, durations (decision 3). Exemptions, as data:
+//   colour   `transparent`, `currentcolor`, `inherit` and `none` are keywords, not colours.
+//   length   `0` with any unit, and the 1px hairline. Percentages, unitless numbers (line-height, flex, opacity,
+//            z-index ...), `deg`/`turn` angles and `fr` are not lengths.
+//   duration `0s` and `0ms`.
+const COLOUR_FUNCTIONS = /\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/g;
+const HEX_COLOUR = /#[0-9a-fA-F]{3,8}\b/g;
+const NAMED_COLOURS = new Set(['black', 'white', 'red', 'green', 'blue', 'gray', 'grey', 'silver', 'maroon', 'purple', 'fuchsia', 'lime', 'olive', 'yellow', 'navy', 'teal', 'aqua', 'orange', 'pink', 'brown', 'gold', 'cyan', 'magenta', 'indigo', 'violet', 'beige', 'coral', 'crimson', 'salmon', 'tomato', 'khaki', 'ivory', 'tan']);
+const LENGTH = /(?<![\w.#])(?<!\w-)(\d*\.?\d+)(px|rem|em|ex|ch|vh|vw|vmin|vmax|vb|vi|svh|svw|dvh|dvw|lvh|lvw|pt|pc|cm|mm|in|cap|lh|rlh)\b/g;
+const DURATION = /(?<![\w.#])(?<!\w-)(\d*\.?\d+)(ms|s)\b/g;
+
+function isZero(n: string): boolean {
+  return /^0*\.?0*$/.test(n) && /0/.test(n);
+}
+
+export function rawValueFindings(text: string, file: string, lineOf: (index: number) => number, withNamed: boolean): Finding[] {
+  const out: Finding[] = [];
+  const add = (rule: Rule, index: number, t: string): void => {
+    out.push({ rule, file, line: lineOf(index), text: t });
+  };
+  for (const m of text.matchAll(HEX_COLOUR)) add('raw-colour', m.index, m[0]);
+  for (const m of text.matchAll(COLOUR_FUNCTIONS)) add('raw-colour', m.index, m[0]);
+  if (withNamed) {
+    for (const m of text.matchAll(/(?<![\w-])[A-Za-z]+(?![\w-])/g)) if (NAMED_COLOURS.has(m[0].toLowerCase())) add('raw-colour', m.index, m[0]);
+  }
+  for (const m of text.matchAll(LENGTH)) {
+    const n = m[1] ?? '';
+    if (isZero(n)) continue;
+    if (m[0] === '1px') continue;
+    add('raw-length', m.index, m[0]);
+  }
+  for (const m of text.matchAll(DURATION)) {
+    if (isZero(m[1] ?? '')) continue;
+    add('raw-duration', m.index, m[0]);
+  }
+  return out;
+}
+
+const lineIndex = (src: string): ((index: number) => number) => {
+  const starts = [0];
+  for (let k = 0; k < src.length; k++) if (src[k] === '\n') starts.push(k + 1);
+  return (index) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((starts[mid] ?? 0) <= index) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+};
+
+/** Comments removed and string contents blanked, same length and same newlines. */
+function stripCss(src: string): string {
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i] ?? '';
+    if (src.startsWith('/*', i)) {
+      const end = src.indexOf('*/', i + 2);
+      const stop = end < 0 ? src.length : end + 2;
+      out += src.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
+      out += c + ' '.repeat(Math.max(0, j - i - 1)) + (src[j] === c ? c : '');
+      i = src[j] === c ? j + 1 : j;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** CSS findings. `known` is the set of custom property names a component may read (the theme contract's variables). */
+export function cssFindings(src: string, file: string, known: ReadonlySet<string>): Finding[] {
+  const clean = stripCss(src);
+  const lineOf = lineIndex(src);
+  const out: Finding[] = [];
+  for (const m of clean.matchAll(/var\(\s*(--[\w-]+)/g)) {
+    const name = m[1] ?? '';
+    if (!known.has(name) && !name.startsWith('--_')) out.push({ rule: 'unknown-token', file, line: lineOf(m.index), text: name });
+  }
+  const blanked = clean
+    .replace(/--[\w-]+/g, (s) => ' '.repeat(s.length))
+    .replace(/\.[A-Za-z_-][\w-]*/g, (s) => ' '.repeat(s.length))
+    .replace(/@keyframes\s+[\w-]+/g, (s) => ' '.repeat(s.length));
+  out.push(...rawValueFindings(blanked, file, lineOf, true));
+  return out;
+}
+
+const GLOBALS = new Set(['document', 'window', 'navigator', 'localStorage', 'sessionStorage', 'location', 'matchMedia', 'history']);
+const FC_NAMES = new Set(['FC', 'FunctionComponent', 'VFC', 'VoidFunctionComponent']);
+const HTML_SINKS = new Set(['dangerouslySetInnerHTML', 'innerHTML', 'outerHTML', 'insertAdjacentHTML']);
+
+/** TypeScript / TSX findings for one source file. */
+export function tsFindings(src: string, file: string): Finding[] {
+  const { tokens: t, unterminated } = lex(src);
+  const lineOf = lineIndex(src);
+  const out: Finding[] = [];
+  const add = (rule: Rule, line: number, text: string): void => {
+    out.push({ rule, file, line, text });
+  };
+  for (const line of unterminated) add('unterminated-string', line, 'a string that does not end on its line');
+  for (const m of src.matchAll(/@ts-(?:ignore|expect-error|nocheck)/g)) add('ts-directive', lineOf(m.index), m[0]);
+
+  // Brace kinds: a `{` that follows an operator or an opener holds data (eager); any other holds code (a body).
+  const kinds: ('data' | 'code')[] = [];
+  let lazy = false;
+  let alias: 'none' | 'import' | 'export-braces' | 'export-star' = 'none';
+  let aliasDepth = 0;
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k];
+    if (tok === undefined) continue;
+    const prev = t[k - 1];
+    const next = t[k + 1];
+    if (tok.kind === 'str' || tok.kind === 'tpl') {
+      const text = tok.raw;
+      for (const f of rawValueFindings(text, file, () => tok.line, false)) out.push(f);
+      if (tok.kind === 'str' && /^use (?:client|server)$/.test(text)) add('server-directive', tok.line, `'${text}'`);
+      if (text.includes('react-server-dom')) add('server-directive', tok.line, text);
+      if (HTML_SINKS.has(text)) add('dangerous-html', tok.line, text);
+      if (alias === 'import' || alias === 'export-star') alias = 'none';
+    }
+    if (tok.kind === 'id') {
+      if (HTML_SINKS.has(tok.text)) add('dangerous-html', tok.line, tok.text);
+      if (tok.text === 'any' && prev?.text !== '.') add('any', tok.line, 'any');
+      if (FC_NAMES.has(tok.text)) add('react-fc', tok.line, tok.text);
+      if (tok.text === 'default' && prev?.text === 'export') add('default-export', tok.line, 'export default');
+      if (tok.text === 'default' && prev?.text === 'as') add('default-export', tok.line, 'export { x as default }');
+      if (tok.text === 'style' && prev?.text !== '.' && (next?.text === '=' || next?.text === ':' || next?.text === '?')) add('inline-style', tok.line, 'style');
+      if (tok.text === 'import') alias = 'import';
+      if (tok.text === 'export') {
+        const after = next?.text === 'type' ? t[k + 2] : next;
+        if (after?.text === '{') {
+          alias = 'export-braces';
+          aliasDepth = 0;
+        } else if (after?.text === '*') alias = 'export-star';
+      }
+      if (tok.text === 'as' && alias === 'none' && next?.text !== 'const') add('type-assertion', tok.line, 'as');
+      if (GLOBALS.has(tok.text) && kinds.every((x) => x === 'data') && !lazy && prev?.text !== '.' && prev?.text !== 'typeof' && prev?.text !== '?.') add('module-scope-global', tok.line, tok.text);
+      if (tok.text === 'function' || tok.text === 'class') lazy = true;
+    }
+    if (tok.kind === 'punct') {
+      if (tok.text === '=>') lazy = true;
+      if (tok.text === ';') lazy = false;
+      if (tok.text === '{') {
+        kinds.push(prev !== undefined && ['=', '(', ',', ':', '[', '?', '??', '||', '&&', '...'].includes(prev.text) || prev?.text === 'return' ? 'data' : 'code');
+        if (alias === 'export-braces') aliasDepth++;
+      }
+      if (tok.text === '}') {
+        kinds.pop();
+        if (alias === 'export-braces') {
+          aliasDepth--;
+          if (aliasDepth <= 0) alias = 'none';
+        }
+        if (kinds.length === 0) lazy = false;
+      }
+      if (tok.text === '!' && prev !== undefined) {
+        const valueEnd = prev.kind === 'id' ? !VALUE_KEYWORDS.has(prev.text) : prev.kind === 'str' || prev.kind === 'num' || prev.text === ')' || prev.text === ']';
+        if (valueEnd) add('non-null', tok.line, '!');
+      }
+    }
+  }
+  return out;
+}
+
+// ---- component directories (the rule the next components live under)
+const INTERACTIVE_ELEMENTS = new Set(['button', 'a', 'input', 'select', 'textarea', 'summary', 'details', 'dialog', 'option']);
+const INTERACTIVE_PROPS = new Set(['onClick', 'onChange', 'onInput', 'onKeyDown', 'onKeyUp', 'onPointerDown', 'tabIndex', 'contentEditable']);
+
+/** A component is interactive when its JSX can hold focus or take input. A text recogniser, deliberately generous. */
+export function isInteractive(componentSource: string): boolean {
+  const { tokens: t } = lex(componentSource);
+  return t.some((tok, k) => {
+    if (tok.kind !== 'id') return false;
+    if (INTERACTIVE_PROPS.has(tok.text)) return true;
+    if (INTERACTIVE_ELEMENTS.has(tok.text) && t[k - 1]?.text === '<') return true;
+    if (tok.text === 'role' && t[k + 1]?.text === '=') return true;
+    return false;
+  });
+}
+
+/** Exports of `src/index.ts` that come from a component file: `{ name, from }` pairs (type-only exports are skipped). */
+export function indexExports(indexSource: string): { name: string; from: string }[] {
+  const { tokens: t } = lex(indexSource);
+  const out: { name: string; from: string }[] = [];
+  let start = 0;
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k];
+    if (tok?.kind !== 'str') continue;
+    let head = t.slice(start, k);
+    while (head[0]?.text === ';') head = head.slice(1);
+    start = k + 1;
+    if (head[0]?.text !== 'export' || head[1]?.text === 'type') continue;
+    let inBraces = false;
+    for (const h of head) {
+      if (h.text === '{') inBraces = true;
+      else if (h.text === '}') inBraces = false;
+      else if (inBraces && h.kind === 'id' && h.text !== 'type' && h.text !== 'as') out.push({ name: h.text, from: tok.raw });
+    }
+  }
+  return out;
+}
+
+const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
+
+/** Structure findings for `<srcDir>/components/*` and `<srcDir>/index.ts`. */
+export function structureFindings(srcDir: string): Finding[] {
+  const out: Finding[] = [];
+  const add = (rule: Rule, file: string, text: string): void => {
+    out.push({ rule, file, line: 1, text });
+  };
+  const root = join(srcDir, 'components');
+  const dirs = existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
+  const indexFile = join(srcDir, 'index.ts');
+  const exported = existsSync(indexFile) ? indexExports(readFileSync(indexFile, 'utf8')) : [];
+  for (const name of dirs) {
+    const dir = join(root, name);
+    const has = (f: string): boolean => existsSync(join(dir, f));
+    if (!COMPONENT_NAME.test(name)) add('component-files', dir, `${name}: a component directory is named in PascalCase`);
+    for (const f of [`${name}.tsx`, `${name}.test.tsx`]) if (!has(f)) add('component-files', dir, `${name}/${f} is missing`);
+    if (!has(`${name}.css`) && !has(`${name}.module.css`)) add('component-files', dir, `${name}/${name}.css (or ${name}.module.css) is missing`);
+    if (!exported.some((e) => e.name === name && e.from === `./components/${name}/${name}.tsx`)) {
+      add('component-not-exported', indexFile, `${name} has no \`export { ${name} } from './components/${name}/${name}.tsx'\` in src/index.ts`);
+    }
+    if (has(`${name}.tsx`)) {
+      const source = readFileSync(join(dir, `${name}.tsx`), 'utf8');
+      const imports = lex(source).tokens.filter((x) => x.kind === 'str').map((x) => x.raw);
+      if (!imports.includes(`./${name}.css`) && !imports.includes(`./${name}.module.css`)) add('css-not-imported', join(dir, `${name}.tsx`), `${name}.tsx does not import its stylesheet`);
+      if (isInteractive(source) && has(`${name}.test.tsx`)) {
+        const test = lex(readFileSync(join(dir, `${name}.test.tsx`), 'utf8')).tokens;
+        const called = test.some((x, k) => x.kind === 'id' && x.text === 'expectAccessibleName' && test[k + 1]?.text === '(');
+        if (!called) add('accessible-name-call', join(dir, `${name}.test.tsx`), `${name} is interactive and its test never calls expectAccessibleName(`);
+      }
+    }
+  }
+  for (const e of exported) {
+    const m = /^\.\/components\/([^/]+)\/\1\.tsx$/.exec(e.from);
+    const comp = m?.[1];
+    if (comp === undefined) continue;
+    if (!existsSync(join(root, comp, `${comp}.test.tsx`))) add('export-without-test', indexFile, `${e.name} is exported from src/index.ts but ${comp}/${comp}.test.tsx does not exist`);
+  }
+  return out;
+}
+
+/** All `*.ts`/`*.tsx`/`*.css` files under `dir`, relative paths, sorted, excluding test files for the TS rules. */
+export function walk(dir: string, rel = ''): string[] {
+  const out: string[] = [];
+  for (const d of readdirSync(join(dir, rel), { withFileTypes: true })) {
+    const r = rel === '' ? d.name : `${rel}/${d.name}`;
+    if (d.isDirectory()) out.push(...walk(dir, r));
+    else out.push(r);
+  }
+  return out.sort();
+}
