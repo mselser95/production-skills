@@ -168,6 +168,8 @@ c="$(fresh tgt2)"; sed -i.b 's/^check-fast:/check-fasx:/' "$c/services/orders/Ma
 expect "a service without the check-fast target is RED" 1 "unit-target .*no check-fast" check "$c"
 c="$(fresh tgt3)"; jedit "$c/packages/tokens/package.json" 'del d["scripts"]["test"]'
 expect "a package without a test script is RED" 1 "packages/tokens/package.json:1: unit-target .*no .test" check "$c"
+c="$(fresh tgt4)"; jedit "$c/packages/tokens/package.json" 'del d["scripts"]["typecheck"]'
+expect "a package without a typecheck script (the type check, the check-fast target of a TS unit) is RED, naming the unit and the script" 1 "packages/tokens/package.json:1: unit-target unit tokens: package.json has no .typecheck. script \\(the type check" check "$c"
 
 # ---- repo.yaml schema: malformed files are refused
 V() { printf '%s' "$2" > "$tmp/v-$1.yaml"; bash -c '"$0" -B "$1" validate "$2"' "$py" "$D/scripts/monorepo_check.py" "$tmp/v-$1.yaml"; }
@@ -194,7 +196,7 @@ for u in a b c; do
   printf 'check-fast:\n\t@echo "%s check-fast" >> "$(LOG)"\nverify:\n\t@echo "%s verify" >> "$(LOG)"; %s\n' "$u" "$u" "$([[ $u == b ]] && echo 'exit 3' || echo true)" > "$F/services/$u/Makefile"
 done
 printf 'check-fast:\n\t@echo "db check-fast" >> "$(LOG)"\n' > "$F/db/Makefile"
-printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"test":"x","check-fast":"x"}}\n' > "$F/packages/p/package.json"
+printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"test":"x","typecheck":"x"}}\n' > "$F/packages/p/package.json"
 printf "lockfileVersion: '9.0'\n" > "$F/pnpm-lock.yaml"
 printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\n' > "$F/fakepnpm"; chmod +x "$F/fakepnpm"
 cat > "$F/repo.yaml" <<'E'
@@ -211,7 +213,7 @@ export LOG="$tmp/calls.log"; export PNPM="$F/fakepnpm"
 : > "$LOG"; expect "make check-fast: one line per unit, every unit that has it runs" 0 "check-fast svc-a: ok" make -s -C "$F" check-fast
 want=$'svc-a: ok\ncheck-fast svc-b: ok\ncheck-fast pkg-p: ok\ncheck-fast svc-c: ok\ncheck-fast db: ok'
 out="$(make -s -C "$F" check-fast 2>&1)"; [[ "$out" == *"$want"* && "$out" == *"over 5 unit(s)" ]] && pass "make check-fast prints one line per unit, in repo.yaml order" || fail "check-fast lines" "$out"
-[[ "$(tr '\n' ' ' < "$LOG")" == "a check-fast b check-fast pnpm --dir $F/packages/p run check-fast c check-fast db check-fast a check-fast b check-fast pnpm --dir $F/packages/p run check-fast c check-fast db check-fast " ]] \
+[[ "$(tr '\n' ' ' < "$LOG")" == "a check-fast b check-fast pnpm --dir $F/packages/p run typecheck c check-fast db check-fast a check-fast b check-fast pnpm --dir $F/packages/p run typecheck c check-fast db check-fast " ]] \
   && pass "units are called by their own mechanism (make -C / pnpm --dir) in order" || fail "call log" "$(tr '\n' ' ' < "$LOG")"
 : > "$LOG"; expect "make verify: the first failing unit fails the run" 2 "verify svc-b: FAIL \(2\)" make -s -C "$F" verify
 [[ "$(tr '\n' ' ' < "$LOG")" == "a verify b verify " ]] && pass "first failure stops: later units are not called" || fail "stop on first failure" "$(tr '\n' ' ' < "$LOG")"
@@ -223,7 +225,7 @@ expect "the settings-check target runs the check (the fake tree is valid)" 0 "^O
 B="$tmp/base"; cp -R "$alone" "$B"
 for p in a dist; do
   mkdir -p "$B/packages/$p"
-  printf '{"name":"%s","version":"1.0.0","private":true,"scripts":{"test":"true"},"dependencies":{"typescript":"catalog:"}}\n' "$p" > "$B/packages/$p/package.json"
+  printf '{"name":"%s","version":"1.0.0","private":true,"scripts":{"typecheck":"true","test":"true"},"dependencies":{"typescript":"catalog:"}}\n' "$p" > "$B/packages/$p/package.json"
 done
 sed -i.b 's|^units: \[\]|units:\n  - { id: pkg-a, kind: package, language: ts, path: packages/a }\n  - { id: pkg-dist, kind: package, language: ts, path: packages/dist }|' "$B/repo.yaml"; rm "$B/repo.yaml.b"
 minlock "$B"
@@ -374,6 +376,57 @@ repo_yaml() { # <dir> <id:path>...
     for u in "$@"; do printf '  - { id: %s, kind: service, language: go, path: %s }\n' "${u%%:*}" "${u#*:}"; done; } > "$d/repo.yaml"
 }
 logis() { [[ "$(tr '\n' ',' < "$LOG")" == "$1" ]]; }
+
+# ---- a TypeScript unit's type check: mandatory, run by check-fast and verify, not by test (vitest does not type-check)
+# `check-fast` for a TS unit is its `typecheck` script, `test` its `test` script, `verify` both in that order, once each
+# (monorepo_check.py TS_STEPS is the one table). A fake pnpm logs its calls and fails `run typecheck` when FAIL_TC is set.
+TP="$(cd "$tmp" && pwd -P)"
+tsroot() { # <dir>: a root with one package unit, pkg-p, whose scripts are typecheck and test
+  local d="$1"; mkfake "$d"; mkdir -p "$d/packages/p"
+  printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"typecheck":"x","test":"x"}}\n' > "$d/packages/p/package.json"
+  minlock "$d"
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-p, kind: package, language: ts, path: packages/p }\n' > "$d/repo.yaml"
+  printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\n[[ "$*" == *" run typecheck" && -n "${FAIL_TC:-}" ]] && exit 4\nexit 0\n' > "$d/fakepnpm"; chmod +x "$d/fakepnpm"
+}
+ts_missing() { jedit "$1/packages/p/package.json" 'del d["scripts"]["typecheck"]'; local out rc; out="$(check "$1" 2>&1)"; rc=$?
+  [[ $rc -eq 1 ]] && grep -Eq 'packages/p/package.json:1: unit-target unit pkg-p: package.json has no .typecheck. script' <<<"$out"; }
+ts_units() { local d="$1" t row
+  for t in check-fast:typecheck verify:typecheck,test test:test; do
+    row="$("$py" -B "$d/scripts/monorepo_check.py" units "$d" "${t%%:*}" 2>&1)"
+    [[ "$row" == "$(printf 'pkg-p\tpackage\tpackages/p\t1\t1\t%s' "${t#*:}")" ]] || return 1
+  done; }
+ts_run() { local d="$1" want="$3"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" "$2" >/dev/null 2>&1 || return 1; [[ "$(cat "$LOG")" == "$want" ]]; }
+ts_checkfast() { ts_run "$1" check-fast "pnpm --dir $1/packages/p run typecheck"; }
+ts_verify() { ts_run "$1" verify "pnpm --dir $1/packages/p run typecheck"$'\n'"pnpm --dir $1/packages/p run test"; }
+ts_test() { ts_run "$1" test "pnpm --dir $1/packages/p run test"; }
+ts_fail() { local d="$1" t out rc
+  for t in check-fast verify; do
+    : > "$LOG"; out="$(FAIL_TC=1 PNPM="$d/fakepnpm" make -s -C "$d" "$t" 2>&1)"; rc=$?
+    [[ $rc -ne 0 && "$out" == *"$t pkg-p: FAIL (4) in script typecheck"* && "$(cat "$LOG")" == "pnpm --dir $d/packages/p run typecheck" ]] || return 1
+  done; }
+tsn=0
+tsok() { local name="$1"; shift; tsn=$((tsn + 1)); local d="$TP/ts-$tsn"; tsroot "$d"; if "$@" "$d"; then pass "TS unit: $name"; else fail "TS unit: $name"; fi; }
+tsok "no typecheck script: the settings check is RED naming the unit and the script" ts_missing
+tsok "units check-fast / verify / test list pkg-p with the target present and mandatory (scripts typecheck / typecheck,test / test)" ts_units
+tsok "make check-fast runs pnpm run typecheck, once" ts_checkfast
+tsok "make verify runs the type check then the tests, once each" ts_verify
+tsok "make test runs the tests only (the type check is check-fast's)" ts_test
+tsok "a failing type check fails check-fast and verify, names the unit and the script, and verify does not go on to the tests" ts_fail
+tsi=0
+tsmut() { # <name> <file in the root> <old> <new> <check>: the check is GREEN on an unmutated copy placed the same way, RED after the edit
+  local name="$1" f="$2" old="$3" new="$4" chk="$5"; tsi=$((tsi + 1)); local c="$TP/tsm$tsi-ctl" m="$TP/tsm$tsi"
+  tsroot "$c"; tsroot "$m"
+  "$chk" "$c" >/dev/null 2>&1 || { fail "control for mutant: $name" "the unmutated copy fails the check"; return; }
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if "$chk" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+tsmut "the mandatory rule for the type check removed" scripts/monorepo_check.py '"app": ("check-fast", "test"), "package": ("check-fast", "test"),' '"app": ("test",), "package": ("test",),' ts_missing
+tsmut "the runner skips check-fast for a TS unit" scripts/monorepo-run.sh 'if [[ "$has" != "1" ]]; then echo "$target $id: skip (no $target)"; continue; fi' 'if [[ "$has" != "1" || ( "$kind" == package && "$target" == check-fast ) ]]; then echo "$target $id: skip (no $target)"; continue; fi' ts_checkfast
+tsmut "verify of a TS unit leaves the type check out" scripts/monorepo_check.py '"verify": ("typecheck", "test")' '"verify": ("test",)' ts_verify
+tsmut "the runner goes on after a failed script of a TS unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi' 'if false; then break; fi' ts_fail
 M1="$tmp/b3a"; mkfake "$M1"; svc_make "$M1/services/x" x "check-fast verify"; svc_make "$M1/services/y" y "check-fast"
 repo_yaml "$M1" svc-x:services/x svc-y:services/y
 : > "$LOG"; out="$(make -s -C "$M1" verify 2>&1)"; rc=$?

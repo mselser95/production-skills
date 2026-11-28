@@ -10,7 +10,8 @@
 # `required` still fails, because `needs.units.result` is `failure` when any leg failed.
 # What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
 # check-fast and e2e), `make probe-selftests`, govulncheck and gosec, from the unit's directory with
-# the template's pinned tool versions; Python and Rust run `make verify`; TS runs its package targets.
+# the template's pinned tool versions; Python and Rust run `make verify`; TS runs its type check (the package script `typecheck`, tsc) and then its tests
+# (`test`), once each; the matrix lists those script names, so the run step below maps nothing.
 # Inside a Go unit's `make verify`, `acceptance-audit` measures the unit's changed lines per unit
 # (changed-line-coverage.sh diffs relative to the unit) ONLY when the unit has acceptance/*.yaml
 # specs; with none (as scaffolded) it prints "0 specs -- nothing to audit yet" and audits nothing.

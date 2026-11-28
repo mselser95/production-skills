@@ -16,7 +16,7 @@ Each unit has exactly `id`, `kind`, `language`, `path`; `id` and `path` are uniq
 | kind | language | path | the root delegates through |
 |------|----------|------|----------------------------|
 | service | go, rust, python | `services/<name>` | the unit's `Makefile` (`check-fast` and `verify` are mandatory, `test` optional) |
-| app | ts | `apps/<name>` | `package.json` scripts (`test` mandatory; `check-fast`, `verify` optional) |
+| app | ts | `apps/<name>` | `package.json` scripts (`typecheck` and `test` mandatory: the `check-fast` target of a TypeScript unit is its `typecheck` script, `tsc`; its `verify` is `typecheck` then `test`) |
 | package | ts | `packages/<name>` | the same |
 | database | sql | `db` | the unit's `Makefile`, whichever of the targets it defines (none mandatory) |
 
@@ -25,7 +25,7 @@ stanza can be generated from this file. A unit lacks a target when make says so 
 (make would run something: the target) or 0 (nothing out of date); on 0 a second look, `make -C <unit> -q -B <target>` (every file considered out of date),
 decides: 1 = the target (it was only up to date), 0 = missing (nothing to run even then: `<target>: ;`, a name only in `.PHONY`, `<target>: other` where
 `other` has no recipe; a file named like the target without `.PHONY` is missing too); exit 2 (no rule, no Makefile, an error) asks `make -n`, or the unit
-does not answer in time (service, database); or `package.json` has no such script (app, package). Whatever the
+does not answer in time (service, database); or `package.json` has no such script (app, package: the target `check-fast` is the script `typecheck`, `test` is `test`, `verify` is both in that order; `monorepo_check.py` `TS_STEPS` is the one table). Whatever the
 Makefile prints or silences (`-s`, `.SILENT`, `$(info)`, a `define` that imitates a rule data base) is never read. An
 optional one is a `skip` line in the runner; a mandatory one above is refused by the settings check (`unit-target`) and
 FAILs the runner before any unit target is run. A file named like the target beside a rule without `.PHONY` hides it, so

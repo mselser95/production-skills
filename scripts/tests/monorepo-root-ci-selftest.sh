@@ -218,8 +218,8 @@ runstep() { local m="$1" f="$tmp/fk"; step_run "$m" units "run the unit" >"$tmp/
   grep -qx "make -C services/a verify CHANGED_LINE_COVERAGE_BASE=HEAD~1" "$f/log" || return 1
   run services/a rust "check-fast verify" || return 1
   run services/a python "check-fast verify" || return 1
-  run packages/t ts "test" || return 1
-  grep -qx "pnpm --dir packages/t run test" "$f/log" || return 1
+  run packages/t ts "typecheck test" || return 1
+  [[ "$(cat "$f/log")" == $'pnpm --dir packages/t run typecheck\npnpm --dir packages/t run test' ]] || return 1   # the type check, then the tests, once each
   run db sql "" || return 1
   run services/a go "" && return 1
   run services/a cobol "check-fast" && return 1
@@ -233,6 +233,8 @@ runfail() { local m="$1" f="$tmp/fk"; step_run "$m" units "run the unit" >"$tmp/
   frun() { : >"$f/log"; scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" FK_RC=1 UNIT_PATH="$1" LANGUAGE="$2" TARGETS="$3" EVENT_BEFORE="" PR_BASE_SHA="abc" -- bash "$tmp/run.sh" >/dev/null 2>&1; }
   local l
   for l in go rust python sql; do frun services/a "$l" "check-fast verify" && return 1; done
+  frun packages/t ts "typecheck test" && return 1
+  [[ "$(cat "$f/log")" == "pnpm --dir packages/t run typecheck" ]] || return 1   # a failing type check fails the leg and the tests are not run
   frun packages/t ts "test" && return 1
   frun services/a go "verify" && return 1
   frun services/a go "check-fast verify" && return 1
@@ -814,7 +816,7 @@ if out.returncode:
     print(out.stderr); sys.exit(1)
 inc = json.loads(out.stdout)["include"]
 inv = yaml.safe_load(open(root + "/repo.yaml"))["units"]
-want_t = {"service": "verify", "package": "test", "app": "test", "database": ""}
+want_t = {"service": "verify", "package": "typecheck test", "app": "typecheck test", "database": ""}
 want = [{"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"], "targets": want_t[u["kind"]]} for u in inv]
 if inc != want:
     print("matrix %r != inventory %r" % (inc, want)); sys.exit(1)
@@ -843,13 +845,13 @@ fx_db_catchall() { local r; r="$(mkinv dbcatch "$(uline db database sql db)")"; 
 fx_db_broken() { local r; r="$(mkinv dbbroken "$(uline db database sql db)")"; mkunit "$r" db $'check-fast:\n\t@echo ok\n$(error boom)'; echo "$r"; }
 fx_optional() { local r; r="$(mkinv optional "$(uline db database sql db)" "$(uline lib package ts packages/lib)" "$(svc api services/api)")"
   mkunit "$r" db $'.PHONY: check-fast\ncheck-fast:\n\t@echo ok'
-  mkdir -p "$r/packages/lib"; printf '{"name":"lib","scripts":{"test":"x","verify":"y"}}\n' >"$r/packages/lib/package.json"
+  mkdir -p "$r/packages/lib"; printf '{"name":"lib","scripts":{"typecheck":"x","test":"x","verify":"y"}}\n' >"$r/packages/lib/package.json"
   mkunit "$r" services/api $'.PHONY: check-fast verify test\ncheck-fast verify test:\n\t@echo ok'; echo "$r"; }
-# d_optional <module>: optional targets are detected (db: check-fast only; package: verify and test; service: mandatory only, test is NOT run)
+# d_optional <module>: optional targets are detected (db: check-fast only; service: mandatory only, test is NOT run; package: its type check then its tests, once each: its own `verify` script is not emitted)
 d_optional() { local r; r="$(fx_optional)"; local out; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: u["targets"] for u in json.loads(sys.argv[1])["include"]}
-sys.exit(0 if inc == {"db": "check-fast", "lib": "verify test", "api": "verify"} else 1)' "$out"; }
+sys.exit(0 if inc == {"db": "check-fast", "lib": "typecheck test", "api": "verify"} else 1)' "$out"; }
 # d_refuses <module> <fixture-fn> <pattern>: discovery exits 1 with nothing on stdout and a message matching the pattern
 d_refuses() { local r out rc; r="$($2)"; out="$("$py" -I -B "$1/$DISC" "$r" 2>"$tmp/err")"; rc=$?
   [[ $rc -eq 1 && -z "$out" ]] && grep -Eq -- "$3" "$tmp/err"; }
@@ -857,7 +859,7 @@ d_svc_missing() { d_refuses "$1" fx_svc_missing 'unit nov: path services/nov: ma
 d_db_catchall() { d_refuses "$1" fx_db_catchall 'unit db: path db: target check-fast cannot be decided \(Makefile answers for any target name'; }
 d_db_broken() { d_refuses "$1" fx_db_broken 'unit db: path db: target check-fast cannot be decided \(make could not be asked'; }
 d_skip_visible() { local r out; r="$(fx_optional)"; out="$(disc "$1" "$r" 2>&1 >/dev/null)"; grep -q 'notice: unit db: no target verify, skipped' <<<"$out"; }
-is "discovery: optional targets are detected per kind (db check-fast; package verify+test; service mandatory only)" 0 d_optional "$R"
+is "discovery: targets per kind (db check-fast; a ts package typecheck then test, each once, its own verify script not emitted; service mandatory only)" 0 d_optional "$R"
 is "discovery refuses: a service without its mandatory target verify (message names unit and target)" 0 d_svc_missing "$R"
 is "discovery refuses: a database whose Makefile is a catch-all (message names the unit)" 0 d_db_catchall "$R"
 is "discovery refuses: a database whose Makefile make cannot read (message names the unit)" 0 d_db_broken "$R"
@@ -1136,6 +1138,7 @@ mut "pnpm install without --ignore-scripts" "$WF" "pnpm install --frozen-lockfil
 mut "pnpm install without --ignore-scripts (behaviour: the fake pnpm sees the arguments)" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" tsstep
 mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql) make -C "$UNIT_PATH" "$t" || true;;' runfail
 mut "run step: || true on the go verify make" "$WF" 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"' 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base" || true' runfail
+mut "run step: the ts leg skips the type check (typecheck)" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) [ "$t" = typecheck ] || pnpm --dir "$UNIT_PATH" run "$t";;' runstep
 mut "run step: || true on the ts pnpm run" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) pnpm --dir "$UNIT_PATH" run "$t" || true;;' runfail
 mut "probe-selftests step: || true" "$WF" 'run: make -C "$UNIT_PATH" probe-selftests' 'run: make -C "$UNIT_PATH" probe-selftests || true' extrago
 mut "govulncheck step: || true" "$WF" '          govulncheck ./...' '          govulncheck ./... || true' extrago
@@ -1145,6 +1148,8 @@ mut "discovery: a service's mandatory target is not asked of the checker" "$DISC
 mut "discovery: a catch-all Makefile is a skip, not a failure" "$DISC" 'elif st in ("catch-all", "error"):' 'elif st in ("error",):' d_db_catchall
 mut "discovery: an unreadable Makefile is a skip, not a failure" "$DISC" 'elif st in ("catch-all", "error"):' 'elif st in ("catch-all",):' d_db_broken
 mut "discovery: optional targets are not detected (only the mandatory ones)" "$DISC" 'else list(ORDER)' 'else [t for t in ORDER if t in mandatory]' d_optional
+mut "discovery: a ts package's matrix entries drop the type check (typecheck)" "$DISC" 'for sc in mc.ts_steps(t)]' 'for sc in mc.ts_steps(t) if sc != "typecheck"]' d_optional
+mut "discovery: a ts package also asks verify (the type check and the tests would run twice)" "$DISC" '[t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS' 'list(ORDER) if u["kind"] in mc.TS_KINDS' d_optional
 mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
 mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python")' '("go", "rust", "python", "zig")' langtable
 

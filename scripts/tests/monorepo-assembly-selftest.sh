@@ -332,12 +332,32 @@ out="$(make --no-print-directory -n -C "$S7" check-fast 2>&1)"   # GNU make 4 pr
 [[ "$(grep -n . <<<"$out" | sed -n 1p | cut -d: -f2-)" == "bash scripts/monorepo-settings-check.sh" && "$(grep -n . <<<"$out" | sed -n 2p | cut -d: -f2-)" == "bash scripts/monorepo-run.sh check-fast" ]] \
   && pass "root make -n check-fast shows the settings check first, then the unit runner" || fail "root make -n check-fast order" "$out"
 units="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" check-fast 2>&1)"
-"$py" - "$units" <<'E' && pass "check-fast covers exactly the four services (billing, catalog, catalog-worker, invoices); db, tokens, theme, ui, format, api-client have none; ten units listed" || fail "check-fast unit list wrong: $units"
+"$py" - "$units" <<'E' && pass "check-fast covers the four services (billing, catalog, catalog-worker, invoices) and the five TS packages (tokens, theme, ui, format, api-client: the type check); only db has none; ten units listed" || fail "check-fast unit list wrong: $units"
 import sys
 rows = [l.split("\t") for l in sys.argv[1].splitlines() if l]
 has = sorted(r[0] for r in rows if r[3] == "1")
-sys.exit(0 if has == ["billing", "catalog", "catalog-worker", "invoices"] and {r[0] for r in rows} == {"db", "theme", "tokens", "ui", "format", "api-client", "billing", "invoices", "catalog", "catalog-worker"} else 1)
+sys.exit(0 if has == ["api-client", "billing", "catalog", "catalog-worker", "format", "invoices", "theme", "tokens", "ui"] and all(r[5] == "typecheck" for r in rows if r[1] == "package") and {r[0] for r in rows} == {"db", "theme", "tokens", "ui", "format", "api-client", "billing", "invoices", "catalog", "catalog-worker"} else 1)
 E
+# `verify`: the five TS packages carry the derived verify (type check, then tests) as present and mandatory
+uver="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" verify 2>&1)"
+"$py" - "$uver" <<'E' && pass "units verify lists the five TS packages with verify present and mandatory (scripts typecheck then test), db without it" || fail "units verify list wrong: $uver"
+import sys
+rows = {l.split("\t")[0]: l.split("\t") for l in sys.argv[1].splitlines() if l}
+ts = ("tokens", "theme", "ui", "format", "api-client")
+sys.exit(0 if all(rows[k][1] == "package" and rows[k][3] == "1" and rows[k][4] == "1" and rows[k][5] == "typecheck,test" for k in ts) and rows["db"][3] == "0" else 1)
+E
+# mutation: the type-check script removed from one REAL package of the assembled tree (the control is the GREEN S7 check)
+# (the assembled tree has no lockfile: the generated one is not shipped, so a minimal one is written, as the root suite does)
+cp -R "$S7" "$tmp/s7-tc-ctl"
+printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$tmp/s7-tc-ctl/pnpm-lock.yaml"
+expect "control: the settings check on a copy of the assembled tree S7 with a minimal lockfile is OK (every TS package has its typecheck script)" 0 "^OK monorepo-settings-check" check "$tmp/s7-tc-ctl"
+for tsp in format tokens; do
+  cp -R "$tmp/s7-tc-ctl" "$tmp/s7-no-tc-$tsp"
+  jedit_pkg() { "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["scripts"]["typecheck"];json.dump(d,open(p,"w"),indent=2)' "$1"; }
+  jedit_pkg "$tmp/s7-no-tc-$tsp/packages/$tsp/package.json" \
+    && expect "mutation: typecheck removed from the real package $tsp: the settings check is RED naming the unit and the script" 1 "packages/$tsp/package.json:1: unit-target unit $tsp: package.json has no .typecheck. script" check "$tmp/s7-no-tc-$tsp" \
+    || fail "mutation: could not remove typecheck from $tsp"
+done
 # the `test` target: both web-react packages list with the target present and mandatory (what `make test` at the root runs for them)
 utest="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" test 2>&1)"
 "$py" - "$utest" <<'E' && pass "units test lists format and api-client with the test target present (package units: test is the one gate an assembled monorepo runs)" || fail "units test list wrong: $utest"

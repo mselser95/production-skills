@@ -15,8 +15,8 @@ A service runs its mandatory targets only (check-fast, verify; `test` is part of
 unit's own CI does not run it separately), and when `verify` is there and the language's template
 `verify` has `check-fast` among its prerequisites (VERIFY_RUNS_CHECK_FAST; the selftest pins that
 against the three Makefiles) only `verify` is emitted: the template's CI runs it once, not twice.
-`check-fast` must still exist (a missing one is a failure). App, package and database run every one
-of ORDER the unit has.
+`check-fast` must still exist (a missing one is a failure). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
+package.json script names behind check-fast and test (`typecheck test`; `verify` is those two, so it is not emitted); a database runs every one of ORDER the unit has.
 """
 import os
 import shutil
@@ -43,7 +43,10 @@ def state(root, u, target):
 def targets(root, u, errors):
     """The unit's targets in run order; appends to errors a message for every unit-level failure."""
     mandatory = mc.MANDATORY[u["kind"]]
-    asked = [t for t in ORDER if t in mandatory] if u["kind"] == "service" else list(ORDER)
+    # a service asks its mandatory targets; a TS unit asks check-fast (the type check) and test and NOT verify (verify
+    # is those two, derived: emitting it as well would run both twice); a database asks every target of ORDER
+    asked = ([t for t in ORDER if t in mandatory] if u["kind"] == "service" else
+             [t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS else list(ORDER))
     out = []
     for t in asked:
         st, why = state(root, u, t)
@@ -58,6 +61,10 @@ def targets(root, u, errors):
             errors.append("unit %s: path %s: mandatory target %s is missing (%s)" % (u["id"], u["path"], t, st))
         else:
             print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)
+    if u["kind"] in mc.TS_KINDS:
+        # the entries a TS leg runs are the package.json SCRIPT names behind the targets (monorepo_check.ts_steps, the one
+        # table): `typecheck` then `test`, so the workflow's `pnpm run <entry>` needs no mapping of its own
+        out = [sc for t in out for sc in mc.ts_steps(t)]
     if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:
         out = [t for t in out if t != "check-fast"]
     return out
