@@ -2,13 +2,21 @@
 """monorepo-ci-matrix.py <root> [<github-output-file>] -- the units of <root>/repo.yaml as a JSON matrix.
 
 Prints {"include":[{"id","path","kind","language","targets"}]} (targets: space-separated, in
-run order) and, with a second argument, appends matrix=<json> and count=<n> to that file.
-Reads repo.yaml through monorepo_check.py (the one reader). Exit 1, a message naming the unit and
-nothing on stdout, for: an unreadable or invalid repo.yaml (this includes an unknown language, a
-duplicate id or path, a path with .. or an absolute path), no unit at all, a unit directory that
-is missing, not a directory or reached through a symlink. Never an empty matrix.
+run order) and, with a second argument, appends matrix=<json> to that file.
+Reads repo.yaml through monorepo_check.py (the one reader) and asks it, for EVERY kind, whether a
+unit has a target: the same make_target_state / unit_has the root `make` runner asks (nothing is
+re-implemented here). Exit 1, a message naming the unit and nothing on stdout, for: an unreadable
+or invalid repo.yaml (this includes an unknown language, a duplicate id or path, a path with .. or
+an absolute path), no unit at all, a unit directory that is missing, not a directory or reached
+through a symlink, a unit whose Makefile answers for any target name (catch-all) or cannot be
+asked (unparsable, timed out), and a unit without a mandatory target of its kind. A unit that
+lacks an OPTIONAL target is a visible skip (a `notice:` line on stderr), never a failure.
+A service runs its mandatory targets only (check-fast, verify; `test` is part of verify and the
+unit's own CI does not run it separately); app, package and database run every one of ORDER the
+unit has.
 """
 import os
+import shutil
 import sys
 
 sys.dont_write_bytecode = True
@@ -18,12 +26,34 @@ import monorepo_check as mc  # noqa: E402
 ORDER = ("check-fast", "verify", "test")
 
 
-def targets(root, u):
-    """Mandatory targets of the kind, plus (app, package, database) the optional ones the unit has."""
+def state(root, u, target):
+    """The checker's own verdict: 'present' | 'idle' | 'norule' | 'catch-all' | 'error' (+ why)."""
+    p = os.path.join(root, u["path"])
+    if u["kind"] in ("service", "database"):
+        st = mc.make_target_state(p, target)
+        return st, (mc.unit_why(p) or "") if st == "error" else ""
+    return ("present" if mc.unit_has(root, u, target) else "norule"), ""
+
+
+def targets(root, u, errors):
+    """The unit's targets in run order; appends to errors a message for every unit-level failure."""
     mandatory = mc.MANDATORY[u["kind"]]
-    if u["kind"] == "service":
-        return [t for t in ORDER if t in mandatory]
-    return [t for t in ORDER if t in mandatory or mc.unit_has(root, u, t)]
+    asked = [t for t in ORDER if t in mandatory] if u["kind"] == "service" else list(ORDER)
+    out = []
+    for t in asked:
+        st, why = state(root, u, t)
+        if st == "present":
+            out.append(t)
+        elif st in ("catch-all", "error"):
+            errors.append("unit %s: path %s: target %s cannot be decided (%s%s)" % (
+                u["id"], u["path"], t, "Makefile answers for any target name" if st == "catch-all" else "make could not be asked",
+                ": " + why if why else ""))
+            return out
+        elif t in mandatory:
+            errors.append("unit %s: path %s: mandatory target %s is missing (%s)" % (u["id"], u["path"], t, st))
+        else:
+            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)
+    return out
 
 
 def main(argv):
@@ -41,6 +71,10 @@ def main(argv):
     if not data["units"]:
         print("repo.yaml: no unit: a root workflow that runs nothing must not be green", file=sys.stderr)
         return 1
+    if shutil.which("make") is None:
+        print("monorepo-ci-matrix: make is not installed; cannot decide which targets the units have", file=sys.stderr)
+        return 1
+    mc.install_signal_handlers()
     include, problems = [], 0
     for u in data["units"]:
         pp = mc.path_problem(root, u["path"])
@@ -50,15 +84,20 @@ def main(argv):
             print("repo.yaml: unit %s: path %s: %s" % (u["id"], u["path"], pp), file=sys.stderr)
             problems += 1
             continue
+        errors = []
+        ts = targets(root, u, errors)
+        for e in errors:
+            print("repo.yaml: " + e, file=sys.stderr)
+        problems += len(errors)
         include.append({"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"],
-                        "targets": " ".join(targets(root, u))})
+                        "targets": " ".join(ts)})
     if problems:
         return 1
     matrix = mc.json.dumps({"include": include}, separators=(",", ":"))
     print(matrix)
     if len(argv) == 3:
         with open(argv[2], "a", encoding="utf-8") as f:
-            f.write("matrix=%s\ncount=%d\n" % (matrix, len(include)))
+            f.write("matrix=%s\n" % matrix)
     return 0
 
 

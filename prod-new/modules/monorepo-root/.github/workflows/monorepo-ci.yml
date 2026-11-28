@@ -1,11 +1,18 @@
 # monorepo-ci.yml -- the ROOT workflow of a monorepo: it runs every unit of repo.yaml. In a
 # monorepo the Go and Rust unit workflows live under services/<id>/.github/, where GitHub never
 # reads them; this file, at the repository root, is what runs those units' gates.
-# Shape: discover (repo.yaml -> matrix, fails on an empty or broken inventory) -> units (one leg
-# per unit: toolchain, then the unit's own make/pnpm targets) -> required (the ONE required check:
-# green only when discovery and every leg succeeded and the matrix has as many legs as units).
+# Shape: discover (repo.yaml -> matrix, fails on an empty or broken inventory) + root (the root
+# gate: `make settings-check`, workspace and catalog rules) -> units (one leg per unit: toolchain,
+# then the unit's own make/pnpm targets, then the language's extra gates) -> required (the ONE
+# required check: green only when discover, root and units are ALL `success`; a skipped, cancelled
+# or failed needed job is red, so a leg that did not run cannot leave the pull request green).
+# The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
+# `required` still fails, because `needs.units.result` is `failure` when any leg failed.
+# What a language's leg runs is checked against that language's own single-repo workflow by
+# scripts/tests/monorepo-root-ci-selftest.sh (every `make` target and gate tool the unit's workflow
+# runs must be run here, or be on the suite's pinned exception list, which the README explains).
 # No path filter on purpose: a filter is how a unit gets skipped. Same file for every monorepo
-# (no unit is named here). No secrets, no pull_request_target.
+# (no unit is named here). No secrets, no pull_request_target, no continue-on-error anywhere.
 name: monorepo-ci
 
 on:
@@ -26,7 +33,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
-      count: ${{ steps.matrix.outputs.count }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -34,6 +40,18 @@ jobs:
       - name: units from repo.yaml
         id: matrix
         run: python3 -I -B scripts/monorepo-ci-matrix.py . "$GITHUB_OUTPUT"
+
+  root:
+    # The root gate: workspace and catalog rules (pnpm-workspace.yaml, package.json keys, lockfile,
+    # repo.yaml, unit targets). The same target `make check-fast` runs first; no pnpm, no network.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: root settings check
+        run: make settings-check
 
   units:
     needs: discover
@@ -56,13 +74,14 @@ jobs:
             echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
             exit 1
           fi
-      - name: go toolchain (golangci-lint, pinned as the Go template pins it)
+      - name: go toolchain (golangci-lint and govulncheck, pinned as the Go template pins them)
         if: matrix.language == 'go'
         env:
           UNIT_PATH: ${{ matrix.path }}
         run: |
           cd "$UNIT_PATH"
           bash scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+          bash scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: rust toolchain (the unit's rust-toolchain.toml)
         if: matrix.language == 'rust'
@@ -85,7 +104,7 @@ jobs:
         run: |
           pm="$(python3 -I -B -c 'import json; print(json.load(open("package.json"))["packageManager"])')"
           npm install --global "${pm%%+*}"
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --ignore-scripts
       - name: run the unit's targets
         env:
           UNIT_PATH: ${{ matrix.path }}
@@ -120,33 +139,35 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: go probe selftests (ci.yaml runs them; make verify does not)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: make -C "$UNIT_PATH" probe-selftests
+      - name: go govulncheck (as ci.yaml runs it)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "$UNIT_PATH"
+          govulncheck ./...
+
   required:
-    # The one required check. Runs even when a needed job failed, was cancelled or was skipped.
+    # The one required check. Runs even when a needed job failed, was cancelled or was skipped;
+    # every job above is in `needs` and is checked here (the selftest asserts both).
     if: always()
-    needs: [discover, units]
+    needs: [discover, root, units]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: every unit ran and passed
+      - name: every job succeeded
         env:
           DISCOVER_RESULT: ${{ needs.discover.result }}
+          ROOT_RESULT: ${{ needs.root.result }}
           UNITS_RESULT: ${{ needs.units.result }}
-          UNIT_COUNT: ${{ needs.discover.outputs.count }}
-          MATRIX: ${{ needs.discover.outputs.matrix }}
         run: |
           fail=0
           [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover: $DISCOVER_RESULT"; fail=1; }
+          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
           [ "$UNITS_RESULT" = success ] || { echo "::error::units: $UNITS_RESULT"; fail=1; }
-          python3 -I -B - <<'PY' || fail=1
-          import json, os, sys
-          try:
-              count = int(os.environ["UNIT_COUNT"])
-              legs = len(json.loads(os.environ["MATRIX"])["include"])
-          except (KeyError, ValueError, TypeError) as e:
-              print("::error::no usable discovery output: %s" % e)
-              sys.exit(1)
-          if count < 1 or legs != count:
-              print("::error::%d unit(s) discovered, %d leg(s) in the matrix" % (count, legs))
-              sys.exit(1)
-          PY
           exit "$fail"

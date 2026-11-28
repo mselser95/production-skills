@@ -250,8 +250,9 @@ done
 bad_root=""
 for p in AGENTS.md CODEOWNERS registries .prod docs/RUNBOOK.md scripts/verify-standard.sh scripts/coverage-floors.txt; do [[ -e "$S7/$p" ]] && bad_root+=" $p"; done
 [[ -z "$bad_root" ]] && pass "no service file at the repository root (AGENTS.md, CODEOWNERS, registries/, .prod/, verify-standard.sh ...)" || fail "service files at the root:$bad_root"
-# the one exception: service-python's reusable workflow. With a python unit the root's .github holds exactly
-# .github/workflows/python-unit.yml; without one the root has no .github at all
+# the one per-unit exception: service-python's workflow. The root's .github always holds the root workflow
+# (workflows/monorepo-ci.yml); with a python unit it holds exactly that and workflows/python-unit.yml, without one
+# exactly workflows/monorepo-ci.yml
 for t in "$S7" "$S6" "$D"; do
   gh_msg="$(github_root_ok "$t" 1)" && pass "${t##*/}: the root .github holds exactly workflows/monorepo-ci.yml and workflows/python-unit.yml (a python unit is present)" || fail "${t##*/}: root .github" "$gh_msg"
 done
