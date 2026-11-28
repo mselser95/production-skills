@@ -827,6 +827,188 @@
     "  return request(config, { method: 'GET', route: '/a', schema: AccountSchema });",
     "}"
    ]
+  },
+  {
+   "name": "the spec in a variable, then request(config, spec)",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "schema-form",
+    "schema-use"
+   ],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "const spec: RequestSpec<typeof AccountSchema> = { method: 'GET', route: '/a', schema: AccountSchema };",
+    "export function f(config: ClientConfig) {",
+    "  return request(config, spec);",
+    "}"
+   ]
+  },
+  {
+   "name": "a spread of a base spec in the literal",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "schema-form"
+   ],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "const base: Omit<RequestSpec<typeof AccountSchema>, 'schema'> = { method: 'GET', route: '/a' };",
+    "export function f(config: ClientConfig) {",
+    "  return request(config, { ...base, schema: AccountSchema });",
+    "}"
+   ]
+  },
+  {
+   "name": "a conditional of two spec literals",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "schema-form",
+    "schema-use"
+   ],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "export function f(config: ClientConfig, flag: boolean) {",
+    "  return request(config, flag ? { method: 'GET', route: '/a', schema: AccountSchema } : { method: 'GET', route: '/b', schema: AccountSchema });",
+    "}"
+   ]
+  },
+  {
+   "name": "a spec built by a call",
+   "kind": "finding",
+   "tsc": "ok",
+   "rules": [
+    "schema-form",
+    "schema-use"
+   ],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "function makeSpec(): RequestSpec<typeof AccountSchema> {",
+    "  return { method: 'GET', route: '/a', schema: AccountSchema };",
+    "}",
+    "export function f(config: ClientConfig) {",
+    "  return request(config, makeSpec());",
+    "}"
+   ]
+  },
+  {
+   "name": "ordinary: a parameter named schema",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "export function describeIt(schema: string): string {",
+    "  return schema;",
+    "}"
+   ]
+  },
+  {
+   "name": "ordinary: a string value under a schema key",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "export const doc = { schema: 'v1' };"
+   ]
+  },
+  {
+   "name": "ordinary: an OpenAPI-style schema object",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "export const api = { schema: { type: 'string' } };"
+   ]
+  },
+  {
+   "name": "ordinary: an interface member named schema",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "export interface Doc {",
+    "  readonly schema: string;",
+    "}"
+   ]
+  },
+  {
+   "name": "ordinary: destructuring a schema property",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "const doc = { schema: 'v1' };",
+    "const { schema } = doc;",
+    "export const s2 = schema;"
+   ]
+  },
+  {
+   "name": "ordinary: a no-content spec with no schema",
+   "kind": "ordinary",
+   "tsc": "ok",
+   "rules": [],
+   "code": [
+    "import type { ParseResult } from './errors.ts';",
+    "import { request } from './request.ts';",
+    "import type { ClientConfig, RequestSpec } from './request.ts';",
+    "import { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';",
+    "import type { Account, AccountPage } from './schemas/index.ts';",
+    "",
+    "export function f(config: ClientConfig) {",
+    "  return request(config, { method: 'DELETE', route: '/a', expect: 'no-content' });",
+    "}"
+   ]
   }
  ]
 }

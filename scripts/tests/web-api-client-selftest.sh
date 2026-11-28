@@ -152,7 +152,7 @@ for t in "$pkg"/test/*.test.ts; do
 done
 grep -q "from 'fast-check'" "$pkg/test/properties.test.ts" 2>/dev/null && grep -qE 'SEED = [0-9]+' "$pkg/test/properties.test.ts" && grep -q 'seed: SEED' "$pkg/test/properties.test.ts" && pass "properties.test.ts uses fast-check with a fixed seed" || fail "properties.test.ts: fast-check with a fixed seed not found"
 # the guard test carries each rule the task pins (a missing rule would pass `pnpm test` unnoticed)
-for r in "'zod-member'" "'zod-import'" "destructuredBodyKeys" "'schema-use'" "'schema-form'" "'schema-import'" "'zod-value'" "intoSchemas" "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired"; do
+for r in "'zod-member'" "'zod-import'" "destructuredBodyKeys" "'schema-use'" "'schema-form'" "'schema-import'" "'schema-import-outside'" "'schema-write'" "schemaImportOk" "'zod-value'" "intoSchemas" "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired"; do
   grep -qF -- "$r" "$pkg/test/guard.test.ts" && pass "guard.test.ts carries the rule $r" || fail "guard.test.ts lacks the rule $r"
 done
 python3 -I -B - "$pkg/test/controls.json" <<'PY' && pass "test/controls.json holds the real patches: findings and ordinary samples, each with a declared tsc status" || fail "test/controls.json is malformed"
@@ -516,7 +516,7 @@ export const DecimalString = DecimalBase.catch('0');"
     mutate "no-content: a body on a 204 is ignored" src/parse.ts "test/replay.test.ts test/request.test.ts" "not an empty 204|generated bad variants|a 205 is ok too" \
       "return read.content === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');" \
       "return { ok: true, value: undefined };"
-    mutate "no-content: the zero-bytes rule goes back to trimming (a whitespace-only 204 body is accepted)" src/parse.ts "test/replay.test.ts test/request.test.ts" "recorded 204 with an empty body|generated bad variants" \
+    mutate "no-content: the zero-bytes rule goes back to trimming (a whitespace-only 204 body is accepted)" src/parse.ts "test/replay.test.ts test/request.test.ts" "every recorded empty answer|generated bad variants" \
       "return read.content === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');" \
       "return read.content.trim() === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');"
     mutate "request: an already-aborted caller signal still calls fetch" src/request.ts "test/request.test.ts" "ZERO times" \
@@ -577,6 +577,39 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$pk/${a[i*3]}" "${a[
       elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /$must/"; fi
     }
+    # scenario <name> <tests> <must> <red|green> <n new files> [<path> <content>]... [<file> <old> <new>]...: NEW files and patches applied
+    # together, control (unmutated tree) GREEN first, everything put back afterwards (a new file is moved into the scratch
+    # directory, which the exit trap removes); `red` needs RED in /must/, `green` needs the mutated tree to stay GREEN
+    scenario() {
+      local name="$1" tests="$2" must="$3" want="$4" nn="$5" c m i j n; shift 5
+      local -a nf=("${@:1:$((nn * 2))}"); shift $((nn * 2))
+      local -a a=("$@")
+      c="$(pm vitest run $tests)"; crc=$?
+      if [[ $crc -ne 0 ]]; then fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"$c" | head -n 2 | head -c 200)"; return; fi
+      n=$(( ${#a[@]} / 3 ))
+      for ((i = 0; i < n; i++)); do cp "$pk/${a[i*3]}" "$tmp/sc.$i"; done
+      for ((i = 0; i < nn; i++)); do mkdir -p "$(dirname "$pk/${nf[i*2]}")"; printf '%s\n' "${nf[i*2+1]}" > "$pk/${nf[i*2]}"; done
+      for ((i = 0; i < n; i++)); do
+        if ! python3 -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+if s.count(old) != 1: sys.exit(3)
+open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$pk/${a[i*3]}" "${a[i*3+1]}" "${a[i*3+2]}"; then
+          fail "mutant $name: patch $((i + 1)) did not apply exactly once"
+          for ((j = n - 1; j >= 0; j--)); do cp "$tmp/sc.$j" "$pk/${a[j*3]}"; done
+          for ((j = 0; j < nn; j++)); do mv -f "$pk/${nf[j*2]}" "$tmp/gone.$j"; done; return
+        fi
+      done
+      m="$(pm vitest run $tests)"; mrc=$?
+      for ((i = n - 1; i >= 0; i--)); do cp "$tmp/sc.$i" "$pk/${a[i*3]}"; done
+      for ((i = 0; i < nn; i++)); do mv -f "$pk/${nf[i*2]}" "$tmp/gone.$i"; done
+      if [[ "$want" == green ]]; then
+        if [[ $mrc -eq 0 ]]; then pass "mutant $name: control GREEN, the layer is blind to it (stays GREEN)"
+        else fail "mutant $name: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"; fi
+      elif [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
+      elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
+      else pass "mutant $name: control GREEN, mutant RED in /$must/"; fi
+    }
     # the real patches of test/controls.json, each as src/ctl-NN.ts, in ONE tsc run: the declared status must be the real one
     cat > "$tmp/ctl.py" <<'PY'
 import json, re, sys
@@ -610,15 +643,15 @@ import { CurrencyCode } from './schemas/account.ts';"
     EXPECT=green mutate "the reviewer's patch: the runtime walk alone stays GREEN (an inline schema is never exported: that is why R2 and R3 exist)" src/endpoints.ts "test/schema-walk.test.ts" "every export" \
       "$ENDP_IMP_OLD" "$REVIEWER_IMP" "$ENDP_FN_OLD" "$REVIEWER_FN"
     G_R2='if (!isBinding(tok) || skip.has(k) ||'
-    G_R3="else if (!forwarder) find('schema-form', tok, formMsg);"
+    G_R3="const r3 = (tok: Token | undefined, text: string): void => find('schema-form', tok, text);"
     mutate_files "R2 removed alone: the reviewer's patch is still a finding (R3 sees the member form)" test/guard.test.ts "every finding in src" red \
       src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R2" "if (true || skip.has(k) ||"
     mutate_files "R3 removed alone: the reviewer's patch is still a finding (R2 sees the binding used as a receiver)" test/guard.test.ts "every finding in src" red \
-      src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R3" "else if (!forwarder) void formMsg;"
+      src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R3" "const r3 = (tok: Token | undefined, text: string): void => void [tok, text];"
     mutate_files "R2 AND R3 removed: the reviewer's patch passes the guard" "test/guard.test.ts -t every.finding.in.src" "every finding in src" green \
-      src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R2" "if (true || skip.has(k) ||" test/guard.test.ts "$G_R3" "else if (!forwarder) void formMsg;"
+      src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R2" "if (true || skip.has(k) ||" test/guard.test.ts "$G_R3" "const r3 = (tok: Token | undefined, text: string): void => void [tok, text];"
     mutate "R2 removed: a binding assigned, passed on or used as a receiver is no longer a finding" test/guard.test.ts "test/guard.test.ts" "R2: outside" "$G_R2" "if (true || skip.has(k) ||"
-    mutate "R3 removed: a member, a call, a parameter or a local as the schema: value is no longer a finding" test/guard.test.ts "test/guard.test.ts" "R3: outside" "$G_R3" "else if (!forwarder) void formMsg;"
+    mutate "R3 removed: a member, a call, a parameter or a local as the schema: value is no longer a finding" test/guard.test.ts "test/guard.test.ts" "R3: outside" "$G_R3" "const r3 = (tok: Token | undefined, text: string): void => void [tok, text];"
     mutate "R2: the namespace-import ban removed" test/guard.test.ts "test/guard.test.ts" "R2: outside" \
       "if (isP(t[x], '*')) find('schema-import', t[x]," "if (false) find('schema-import', t[x],"
     mutate "R2: the dynamic-import ban removed" test/guard.test.ts "test/guard.test.ts" "R2: outside" \
@@ -644,7 +677,7 @@ $ENDP_FN_OLD"
       src/endpoints.ts "$ENDP_IMP_OLD" "$Z_PATCH_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$Z_PATCH_FN" \
       test/guard.test.ts "else if (!inSchemas && clause !== 'import type { z }') add('zod-value'" "else if (false) add('zod-value'" \
       test/guard.test.ts "if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push(" "if (false) out.push(" \
-      test/guard.test.ts "$G_R3" "else if (!forwarder) void formMsg;"
+      test/guard.test.ts "$G_R3" "const r3 = (tok: Token | undefined, text: string): void => void [tok, text];"
     # the walk: discovery by directory, the unknown-export rule, the factory declaration
     mutate "walk: discovery limited to the files an index re-exports" test/schema-walk.ts "test/schema-walk.test.ts" "discovery reads the directory|listSchemaFiles lists" \
       "else if (e.name.endsWith('.ts')) out.push(key);" "else if (e.name.endsWith('.ts') && ['index.ts', 'account.ts', 'page.ts'].includes(key)) out.push(key);"
@@ -677,6 +710,99 @@ open(p, "w", encoding="utf-8").write(s.replace(old, "else if (e.name.endsWith(\x
     out="$(pm vitest run test/schema-walk.test.ts -t every.export.of.every.schema.file)"; rc=$?
     cp "$tmp/walk.bak" "$pk/test/schema-walk.ts"; rm -f "$pk/src/schemas/tx.ts"
     [[ $rc -eq 0 ]] && pass "mutant walk limited to the re-exported files, an unexported loose tx.ts: the walk passes it (blind), where the unmutated discovery turned RED just above" || fail "mutant walk limited to the re-exported files: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$out" | head -n 2 | head -c 200)"
+    # ---- the fourth review: a recorded answer that is not a 200, R3 scoped to the spec literal, the helper road, strict leaves
+    PIN_OLD='expect(success, `${t.fixture}: a good fixture carries a status the package accepts with a body`).toContain(f.status);'
+    mutate "replay: a good fixture's status pinned to === 200 again (the shipped 201 fixture fails)" test/replay.test.ts "test/replay.test.ts" "every good fixture parses" \
+      "$PIN_OLD" "expect(f.status).toBe(200);"
+    mutate "replay: the list of no-content fixtures shrinks back to one" test/replay.test.ts "test/replay.test.ts" "every fixture file is either|every recorded empty answer" \
+      "['account-delete.204.json', 'account-delete.205.json']" "['account-delete.204.json']"
+    mutate "guard: R3 widened back to EVERY schema: token (the ordinary controls become findings)" test/guard.test.ts "test/guard.test.ts" "ordinary code that merely|every ordinary sample" \
+      "    const afterDotHere = isP(t[k - 1], '.') || isP(t[k - 1], '?.');" \
+      "    const afterDotHere = isP(t[k - 1], '.') || isP(t[k - 1], '?.');
+    if (!forwarder && isIdent(tok, 'schema') && !afterDotHere) r3(tok, 'x');"
+    mutate "guard: R3's rule that the spec of request( must be a literal removed" test/guard.test.ts "test/guard.test.ts" "must BE an object literal|every real patch" \
+      "if (!isP(t[j], ',') || !isP(t[start], '{')) { r3(at, specMsg); return; }" "if (!isP(t[start], '{')) return;"
+    mutate "guard: a spread inside the spec literal is no longer a finding" test/guard.test.ts "test/guard.test.ts" "inside the literal|every real patch" \
+      "if (isP(p, '...')) r3(p," "if (false) r3(p,"
+    mutate "guard: the member-assignment rule for schema files removed" test/guard.test.ts "test/guard.test.ts" "the same callback written INSIDE" \
+      "if (inSchemas && ASSIGN_OPS.has(p) && memberBefore) add(" "if (false) add("
+    mutate "guard: z.boolean removed from the zod allow-list" test/guard.test.ts "test/guard.test.ts" "every shipped form is clean" \
+      "  'boolean', // flags: strict, no coercion (\"true\", 1 and null are refused)
+" ""
+    # the helper road (the reviewer's): a callback that writes lives OUTSIDE src/schemas/, a schema file imports it and wraps AccountSchema
+    RELAX_TS="import type { z } from 'zod';
+
+export function relax<T extends { balance: { currency: string } }>(s: z.ZodType<T>): z.ZodType<T> {
+  return s.refine((a) => {
+    a.balance.currency = a.balance.currency.toLowerCase();
+    return true;
+  });
+}"
+    ACC_IMP_OLD="import { z } from 'zod';
+"
+    ACC_IMP_NEW="import { z } from 'zod';
+import { relax } from '../relax.ts';
+"
+    ACC_OPEN_OLD="export const AccountSchema = z.strictObject({"
+    ACC_OPEN_NEW="export const AccountSchema = relax(z.strictObject({"
+    ACC_CLOSE_NEW="  updatedAt: IsoTimestamp,
+}));"
+    G_IMPORT_OLD="!schemaImportOk(file, spec)) add('schema-import-outside'"
+    G_IMPORT_NEW="false) add('schema-import-outside'"
+    scenario "helper road: relax() in src/relax.ts, imported by a schema file, is a guard finding (schema-import-outside)" "test/guard.test.ts" "every finding in src" red 1 \
+      src/relax.ts "$RELAX_TS" src/schemas/account.ts "$ACC_IMP_OLD" "$ACC_IMP_NEW" src/schemas/account.ts "$ACC_OPEN_OLD" "$ACC_OPEN_NEW" src/schemas/account.ts "$LOOSE_OLD" "$ACC_CLOSE_NEW"
+    scenario "helper road with the schema-file import rule removed: the guard's src scan is blind to it" "test/guard.test.ts -t every.finding.in.src" "every finding in src" green 1 \
+      src/relax.ts "$RELAX_TS" src/schemas/account.ts "$ACC_IMP_OLD" "$ACC_IMP_NEW" src/schemas/account.ts "$ACC_OPEN_OLD" "$ACC_OPEN_NEW" src/schemas/account.ts "$LOOSE_OLD" "$ACC_CLOSE_NEW" \
+      test/guard.test.ts "$G_IMPORT_OLD" "$G_IMPORT_NEW"
+    scenario "helper road with the import rule removed: the replay's output-equals-input test is still RED (the second layer)" "test/replay.test.ts" "the schema never transforms" red 1 \
+      src/relax.ts "$RELAX_TS" src/schemas/account.ts "$ACC_IMP_OLD" "$ACC_IMP_NEW" src/schemas/account.ts "$ACC_OPEN_OLD" "$ACC_OPEN_NEW" src/schemas/account.ts "$LOOSE_OLD" "$ACC_CLOSE_NEW" \
+      test/guard.test.ts "$G_IMPORT_OLD" "$G_IMPORT_NEW"
+    XFORM_OLD="if (!isDeepEqual(r.data, pristine) || JSON.stringify(r.data) !== JSON.stringify(pristine)) out.push("
+    scenario "helper road with the output-equals-input check removed from the replay test: blind (the check is what bites)" "test/replay.test.ts -t the.schema.never.transforms" "the schema never transforms" green 1 \
+      src/relax.ts "$RELAX_TS" src/schemas/account.ts "$ACC_IMP_OLD" "$ACC_IMP_NEW" src/schemas/account.ts "$ACC_OPEN_OLD" "$ACC_OPEN_NEW" src/schemas/account.ts "$LOOSE_OLD" "$ACC_CLOSE_NEW" \
+      test/replay.test.ts "$XFORM_OLD" "if (false) out.push("
+    mutate "replay: the output-equals-input check removed (its own control of a rewriting schema goes RED)" test/replay.test.ts "test/replay.test.ts" "a schema that rewrites a value on the way out" \
+      "$XFORM_OLD" "if (false) out.push("
+    # a relaxed sibling exported from the barrel with no TARGETS row
+    LEDGER_TS="import { z } from 'zod';
+export const LedgerSchema = z.strictObject({ id: z.int().positive() });"
+    LEDGER_IDX_OLD="export { AccountSchema } from './account.ts';"
+    LEDGER_IDX_NEW="export { AccountSchema } from './account.ts';
+export { LedgerSchema } from './ledger.ts';"
+    COV_OLD="if (isSchema(value) && !targets.some((t) => t.schema === value)) missing.push("
+    scenario "a barrel schema export with no TARGETS row fails the coverage check" "test/replay.test.ts" "schemas barrel exports" red 1 \
+      src/schemas/ledger.ts "$LEDGER_TS" src/schemas/index.ts "$LEDGER_IDX_OLD" "$LEDGER_IDX_NEW"
+    scenario "the same export with the TARGETS-coverage check removed: blind" "test/replay.test.ts -t schemas.barrel.exports" "schemas barrel exports" green 1 \
+      src/schemas/ledger.ts "$LEDGER_TS" src/schemas/index.ts "$LEDGER_IDX_OLD" "$LEDGER_IDX_NEW" test/replay.test.ts "$COV_OLD" "if (false) missing.push("
+    mutate "replay: the TARGETS-coverage check removed (its own control of an uncovered export goes RED)" test/replay.test.ts "test/replay.test.ts" "an exported schema no target uses" \
+      "$COV_OLD" "if (false) missing.push("
+    # a stale ALLOWED entry
+    ALLOWED_OLD="reason: 'the last page has no cursor: the one nullable field of the envelope' },
+"
+    scenario "a stale ALLOWED entry (a path no schema has) is a walk failure naming it" "test/schema-walk.test.ts" "a stale ALLOWED entry" red 0 \
+      test/schema-walk.test.ts "$ALLOWED_OLD" "$ALLOWED_OLD  { path: '\$.gone', kind: 'nullable', reason: 'a field that was renamed' },
+"
+    mutate "walk: the stale-ALLOWED check removed (its own control of a stale entry goes RED)" test/schema-walk.ts "test/schema-walk.test.ts" "a stale ALLOWED entry" \
+      ".filter((a) => !used.includes(a.path))" ".filter(() => false)"
+    mutate "walk: a nullable that is used no longer counts as used (the shipped list looks stale)" test/schema-walk.ts "test/schema-walk.test.ts" "a stale ALLOWED entry|every walked ALLOWED path" \
+      "    used?.add(path);
+" ""
+    # a no-op refinement on a shipped schema must NOT break an unrelated control (the controls build their own variants)
+    EXPECT=green mutate "a no-op superRefine on the shipped AccountSchema leaves the walk's controls and every other test GREEN" src/schemas/account.ts "test/schema-walk.test.ts test/schemas.test.ts test/replay.test.ts test/guard.test.ts" "-" \
+      "$LOOSE_OLD" "  updatedAt: IsoTimestamp,
+}).superRefine(() => undefined);"
+    # the strict leaves: the replay generator flips a boolean and an enum, and the walk checks them
+    mutate "replay: a boolean is no longer flipped to a string / 0 / null (the generated variants are counted)" test/replay.test.ts "test/replay.test.ts" "type-flip" \
+      "typeof v === 'boolean' ? [\`\${v}\`, 0, null] : " ""
+    mutate "replay: an enum is no longer given a value outside its set" test/replay.test.ts "test/replay.test.ts" "type-flip" \
+      "        if (closed?.kind === 'enum') flips.push('not-a-member-of-the-set');
+" ""
+    mutate "walk: a coercing boolean is no longer a problem" test/schema-walk.ts "test/schema-walk.test.ts" "STRICT leaves" \
+      "    if (def.coerce === true) here(" "    if (false) here("
+    mutate "walk: a literal of null is no longer a problem" test/schema-walk.ts "test/schema-walk.test.ts" "STRICT leaves" \
+      "!def.values.every(isPrimitiveLiteral)" "false"
+    mutate "walk: an enum of non-strings is no longer a problem" test/schema-walk.ts "test/schema-walk.test.ts" "STRICT leaves" \
+      "!Object.values(def.entries).every((v) => typeof v === 'string')" "false"
     # the README's steps, followed literally, keep the suite green; a step left out is not green (the steps are needed)
     cat > "$tmp/walkthrough.py" <<'PY'
 # Applies the README's "Adding an endpoint" steps, literally, for a new Transaction resource, to the package at argv[1].
@@ -699,6 +825,8 @@ export const TransactionSchema = z.strictObject({
   id: z.int().positive(),
   amount: DecimalString,
   currency: CurrencyCode,
+  settled: z.boolean(),
+  status: z.enum(['pending', 'booked']),
   memo: z.string().min(1).nullable(),
 });
 export type Transaction = z.output<typeof TransactionSchema>;
@@ -710,11 +838,16 @@ if on(3):  # 3. the nullable field goes on ALLOWED in test/schema-walk.test.ts
 if on(4):  # 4. a fixture whose body shows every field
     f = {"description": "GET /transactions/9: one transaction", "request": {"method": "GET", "path": "/transactions/9"}, "status": 200,
          "headers": {"content-type": "application/json", "x-request-id": "req-9c1d2e3f40a5"},
-         "body": {"id": 9, "amount": "-120.50", "currency": "USD", "memo": "rent"}}
+         "body": {"id": 9, "amount": "-120.50", "currency": "USD", "settled": True, "status": "booked", "memo": "rent"}}
     wr('fixtures/transaction-get.200.json', json.dumps(f, indent=2) + '\n')
+    # a POST recorded as a 201 (README step 4: the status is any the package accepts with a body)
+    g = {"description": "POST /transactions: created, a 201 carrying the new transaction", "request": {"method": "POST", "path": "/transactions"}, "status": 201,
+         "headers": {"content-type": "application/json", "x-request-id": "req-4d2e3f5061b7", "location": "/transactions/10"},
+         "body": {"id": 10, "amount": "35.00", "currency": "EUR", "settled": False, "status": "pending", "memo": None}}
+    wr('fixtures/transaction-create.201.json', json.dumps(g, indent=2) + '\n')
 if on(5):  # 5. the schema in the import of test/replay.test.ts, and a TARGETS row
     sub('test/replay.test.ts', "import { AccountPageSchema, AccountSchema, parseNoContent, parseResponse } from '../src/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema, parseNoContent, parseResponse } from '../src/index.ts';")
-    sub('test/replay.test.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo'] },\n")
+    sub('test/replay.test.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo'] },\n  { fixture: 'transaction-create.201.json', schema: TransactionSchema, nullable: ['$.memo'] },\n")
 if on(6):  # 6. an endpoint function: schema: TransactionSchema, nothing else
     sub('src/endpoints.ts', "import { AccountPageSchema, AccountSchema } from './schemas/index.ts';\nimport type { Account, AccountPage } from './schemas/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema } from './schemas/index.ts';\nimport type { Account, AccountPage, Transaction } from './schemas/index.ts';")
     sub('src/endpoints.ts', "/** An endpoint with no content", "export function getTransaction(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Transaction>> {\n  return request(config, { method: 'GET', route: '/transactions/{transactionId}', params: { transactionId: id }, schema: TransactionSchema, signal: options.signal });\n}\n\n/** An endpoint with no content")
@@ -730,15 +863,28 @@ PY
       tsc_out="$(pm tsc -p tsconfig.json)" || w_ok=0
       vt_out="$(pm vitest run)"; vt_rc=$?
       for f in "${touched[@]}"; do cp "$tmp/wt.${f//\//_}" "$pk/$f"; done
-      rm -f "$pk/src/schemas/transaction.ts" "$pk/fixtures/transaction-get.200.json"
+      rm -f "$pk/src/schemas/transaction.ts" "$pk/fixtures/transaction-get.200.json" "$pk/fixtures/transaction-create.201.json"
+      printf '%s\n' "$vt_out" > "$tmp/wt.last"
       if [[ $vt_rc -eq 0 && $w_ok -eq 1 ]]; then echo "green $(grep -E 'Tests +[0-9]+' <<<"$vt_out" | head -n 1 | sed 's/^ *//')"; else echo "red $(head -c 100 <<<"$tsc_out" | tr '\n' ' ') $(grep -E 'FAIL' <<<"$vt_out" | head -n 1 | head -c 140)"; fi
     }
     r="$(walkthrough none)"
-    case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource: schema file, index export, nullable allow-list entry, fixture, TARGETS row, endpoint, public export), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
-    for k in 2 3; do
+    case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource with a boolean, an enum and a nullable: schema file, index export, nullable allow-list entry, fixtures including a POST recorded as a 201, TARGETS rows, endpoint, public export), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
+    for k in 2 3 5; do
       r="$(walkthrough $k)"
       case "$r" in red*) pass "live: the README's steps with step $k left out are NOT green (the step is needed)";; *) fail "live: the README's steps with step $k left out stayed green";; esac
     done
+    # the walk-through resource has a boolean and an enum: take `boolean` off the walk's leaf kinds (and off the test that lists them)
+    # and ONLY the walk of the new schema can go red, naming the boolean node
+    cp "$pk/test/schema-walk.ts" "$tmp/leaf.walk.bak"; cp "$pk/test/schema-walk.test.ts" "$tmp/leaf.test.bak"
+    python3 -I -B -c 'import sys
+for p, old, new in ((sys.argv[1], "[\x27string\x27, \x27number\x27, \x27boolean\x27, \x27literal\x27, \x27enum\x27];", "[\x27string\x27, \x27number\x27, \x27literal\x27, \x27enum\x27];"), (sys.argv[2], "toEqual([\x27string\x27, \x27number\x27, \x27boolean\x27, \x27literal\x27, \x27enum\x27]);", "toEqual([\x27string\x27, \x27number\x27, \x27literal\x27, \x27enum\x27]);")):
+    s = open(p, encoding="utf-8").read()
+    if s.count(old) != 1: sys.exit(3)
+    open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$pk/test/schema-walk.ts" "$pk/test/schema-walk.test.ts" || fail "mutant boolean off the walk's leaves: the patch did not apply exactly once"
+    cmp -s "$pk/test/schema-walk.ts" "$tmp/leaf.walk.bak" && fail "mutant boolean off the walk's leaves: the patch did not change the file"
+    r="$(walkthrough none)"
+    cp "$tmp/leaf.walk.bak" "$pk/test/schema-walk.ts"; cp "$tmp/leaf.test.bak" "$pk/test/schema-walk.test.ts"
+    case "$r" in red*) grep -q "'boolean' node" "$tmp/wt.last" && pass "mutant boolean off the walk's leaves: the README walk-through control GREEN (above), mutant RED, in the walk of the new schema (a 'boolean' node)" || fail "mutant boolean off the walk's leaves: RED, but not in the walk of the boolean node";; *) fail "mutant boolean off the walk's leaves: the walk-through stayed green";; esac
     # addfile <name> <path under the package> <content> [must]: a NEW source file, control GREEN first, removed afterwards
     addfile() {
       local name="$1" file="$pk/$2" content="$3" must="${4:-every finding in src}" c m

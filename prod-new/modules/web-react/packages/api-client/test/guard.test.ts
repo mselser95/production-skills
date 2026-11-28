@@ -62,22 +62,34 @@ const ZOD_BANNED = new Set(['transform', 'preprocess', 'looseObject', 'passthrou
 //     import is a finding, and a value use of a type-only import does not compile), and after `z.` only ZOD_TYPE_MEMBERS.
 //  R2 (rules `schema-use`, `schema-import`). Outside src/schemas/ every NON-type binding imported from a path under
 //     `schemas` is a schema binding (the package exports only `...Schema` names and `pageOf` from src/schemas/index.ts: a
-//     test below pins that). A binding may appear ONLY in: its import, as the whole value of a `schema:` property, as the
-//     whole argument of `pageOf(` where that call is itself the whole value of a `schema:` property, in a `typeof X`
+//     test below pins that). A binding may appear ONLY in: its import, as the whole value of the `schema:` property of a
+//     `request(` spec literal (or the first argument of `parseResponse(`), as the whole argument of `pageOf(` where that
+//     call is itself such a value, in a `typeof X`
 //     type query, and in the export list of src/index.ts. Followed by `.`, `[`, `(`, `?.`, assigned, passed on, spread,
 //     put in an array or under another key, returned: a finding. A namespace import, a default import, `export *` and a
 //     dynamic import of a schemas path are findings.
-//  R3 (rule `schema-form`). Outside src/schemas/ the `schema:` property of a request spec (and the first argument of
-//     `parseResponse(`) is syntactically a schema binding, or `pageOf(` a schema binding `)`. Anything else is a finding.
+//  R3 (rule `schema-form`). Outside src/schemas/ a schema is handed to the package in two places only, and R3 looks at
+//     those two and at no other `schema` token (a parameter, a string, an OpenAPI `{ schema: {...} }` are ordinary code):
+//     (a) the spec argument of `request(` is an object literal WRITTEN AT THE CALL (not a variable, a spread, a call, a
+//     conditional, a member), with no spread and no computed key inside it, whose `schema` property is a schema binding
+//     or `pageOf(` a schema binding `)`, or which says `expect: 'no-content'` (and then has no schema); (b) the first
+//     argument of `parseResponse(` is a schema binding or `pageOf(` a schema binding `)`. Anything else is a finding.
 //     The two FORWARDER files (request.ts, parse.ts: SCHEMA_FORWARDERS) carry the parameter on: they may spell exactly
 //     `schema: S` (the type of the parameter), `parseResponse(spec.schema, ...` in request.ts and `schema.safeParse(` in
 //     parse.ts, and nothing else with the name `schema`.
+//  Inside src/schemas/ two more rules close the helper road (a refinement written elsewhere and imported):
+//     `schema-import-outside`: a schema file imports ONLY from `zod` and from other files under src/schemas/;
+//     `schema-write`: no assignment to a member (`a.b = x`, `a.b.c += x`, `a.b++`) and no `delete`; the mutating methods
+//     (`push`, `splice`, `sort`, `Object.assign`, ...) are member names, which layer 2 already refuses.
 // Findings say how to extend. test/schema-walk.test.ts is the RUNTIME backstop over everything under src/schemas/.
 export const ZOD_MEMBERS: ReadonlySet<string> = new Set([
   'strictObject', // objects that refuse an unknown key
   'string', // strings; decimals and timestamps stay strings
   'int', // safe integers
   'array', // lists
+  'boolean', // flags: strict, no coercion ("true", 1 and null are refused)
+  'literal', // one constant value (a string, number or boolean literal): the walk checks the value is a primitive
+  'enum', // a closed set of string literals: the walk checks every value is a string
   'iso', // namespace: only z.iso.datetime (ZOD_ISO)
   'ZodType', // the schema type in signatures
   'ZodError', // the error type parse.ts reads paths and codes from
@@ -180,6 +192,17 @@ export function destructuredBodyKeys(t: readonly Token[]): Token[] {
   return out;
 }
 
+/** A file under src/schemas/ may import only `zod` and other files under src/schemas/ (the helper road is closed here). */
+export function schemaImportOk(file: string, spec: string): boolean {
+  if (spec === 'zod') return true;
+  return intoSchemas(file, spec);
+}
+
+/** Assignment operators: with a member expression on the left they WRITE (`a.b = x`, `a.b += x`). */
+const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=', '&=', '|=', '^=', '&&=', '||=', '??=']);
+/** Member names that mutate their receiver: none may be on the allow-list of a schema file (a test pins it). */
+export const MUTATING_MEMBERS: readonly string[] = ['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin', 'assign', 'defineProperty', 'defineProperties', 'setPrototypeOf', 'set', 'add', 'delete', 'clear'];
+
 export function specifierKind(file: string, spec: string): 'import-outside-src' | 'import-ext' | 'import-bare' | null {
   if (spec.startsWith('./') || spec.startsWith('../')) {
     const resolved = posix.normalize(posix.join(posix.dirname(file), spec));
@@ -278,7 +301,6 @@ export function schemaUses(file: string, t: readonly Token[]): SchemaUse[] {
   }
   const isBinding = (x: Token | undefined): x is Token => x !== undefined && x.kind === 'id' && bindings.has(x.text);
   const isPageOf = (x: Token | undefined): boolean => isBinding(x) && bindings.get(x.text) === 'pageOf';
-  const isSchemaKey = (x: Token | undefined): boolean => x !== undefined && ((x.kind === 'id' && x.text === 'schema') || (x.kind === 'str' && x.raw === 'schema'));
   /** The `schema:` value at `v` is a binding, or `pageOf(` binding `)`: the indices of the tokens that make it, else null. */
   const schemaValue = (v: number): number[] | null => {
     const x = t[v];
@@ -287,18 +309,59 @@ export function schemaUses(file: string, t: readonly Token[]): SchemaUse[] {
     return null;
   };
   const allowed = new Set<number>();
-  const formMsg = `the schema: property is a name imported from src/schemas, or pageOf(<such a name>), and nothing else: ${HOW}`;
+  const formMsg = `a schema is a name imported from src/schemas, or pageOf(<such a name>), and nothing else: ${HOW}`;
+  /** R3: the one place its findings are made (the live selftest disables R3 by replacing this line). */
+  const r3 = (tok: Token | undefined, text: string): void => find('schema-form', tok, text);
+  const specMsg = `the spec argument of request( must be an object literal written at the call (not a variable, a spread, a call, a conditional or a member): ${formMsg}`;
+  /** R3 (a): the spec argument of the `request(` whose `(` is at `open`. */
+  const specLiteral = (open: number, at: Token): void => {
+    let depth = 0;
+    let j = open + 1;
+    for (; j < t.length; j++) {
+      const p = t[j] as Token;
+      if (isP(p, '(') || isP(p, '[') || isP(p, '{')) depth++;
+      else if (isP(p, ')') || isP(p, ']') || isP(p, '}')) { if (depth === 0) break; depth--; }
+      else if (depth === 0 && isP(p, ',')) break;
+    }
+    const start = j + 1;
+    if (!isP(t[j], ',') || !isP(t[start], '{')) { r3(at, specMsg); return; }
+    let d = 0;
+    let entry = false;
+    let end = t.length;
+    let sawSchema = false;
+    let noContent = false;
+    for (let x = start; x < t.length; x++) {
+      const p = t[x] as Token;
+      const opens = isP(p, '(') || isP(p, '[') || isP(p, '{');
+      const closes = isP(p, ')') || isP(p, ']') || isP(p, '}');
+      if (d === 1 && entry) {
+        entry = false;
+        if (isP(p, '...')) r3(p, `a spread inside the spec literal of request(: ${specMsg}`);
+        else if (isP(p, '[')) r3(p, `a computed key inside the spec literal of request(: ${specMsg}`);
+        else if (p.kind === 'id' || p.kind === 'str') {
+          const key = p.kind === 'str' ? (p.raw ?? '') : p.text;
+          if (key === 'schema') {
+            sawSchema = true;
+            const v = isP(t[x + 1], ':') ? schemaValue(x + 2) : null;
+            if (v !== null) v.forEach((i) => allowed.add(i));
+            else r3(p, `the schema property of the spec of request( is not a schema binding or pageOf(<binding>) (a shorthand \`schema\` is not either): ${formMsg}`);
+          } else if (key === 'expect' && isP(t[x + 1], ':') && t[x + 2]?.kind === 'str' && t[x + 2]?.raw === 'no-content' && isBoundary(t[x + 3])) noContent = true;
+        }
+      }
+      if (opens) { d++; if (d === 1) entry = true; }
+      else if (closes) { d--; if (d === 0) { end = x; break; } }
+      else if (d === 1 && isP(p, ',')) entry = true;
+    }
+    if (!isP(t[end + 1], ',') && !isP(t[end + 1], ')')) r3(at, `the spec literal of request( is followed by something other than , or ): ${specMsg}`);
+    if (!sawSchema && !noContent) r3(at, `the spec of request( has neither a schema property nor expect: 'no-content': ${formMsg}`);
+  };
   for (let k = 0; k < t.length; k++) {
     const tok = t[k] as Token;
-    if (isSchemaKey(tok) && isP(t[k + 1], ':') && !isP(t[k - 1], '.') && !isP(t[k - 1], '?.') && (tok.kind === 'id' || isP(t[k - 1], '{') || isP(t[k - 1], ','))) {
-      const v = schemaValue(k + 2);
-      if (v !== null) v.forEach((i) => allowed.add(i));
-      else if (!forwarder) find('schema-form', tok, formMsg);
-    }
-    if (!forwarder && tok.kind === 'id' && tok.text === 'schema' && (isP(t[k - 1], '{') || isP(t[k - 1], ',')) && isBoundary(t[k + 1])) find('schema-form', tok, `a shorthand \`schema\` property carries a variable: ${formMsg}`);
+    const afterDotHere = isP(t[k - 1], '.') || isP(t[k - 1], '?.');
+    if (!forwarder && isIdent(tok, 'request') && isP(t[k + 1], '(') && !isIdent(t[k - 1], 'function') && !afterDotHere) specLiteral(k + 1, tok);
     if (!forwarder && isIdent(tok, 'parseResponse') && isP(t[k + 1], '(') && !isIdent(t[k - 1], 'function')) {
       const v = schemaValue(k + 2);
-      if (v === null) find('schema-form', tok, `the first argument of parseResponse( is not a schema binding or pageOf(<binding>): ${formMsg}`);
+      if (v === null) r3(tok, `the first argument of parseResponse( is not a schema binding or pageOf(<binding>): ${formMsg}`);
       else v.forEach((i) => allowed.add(i));
     }
     if (forwarder && tok.kind === 'id') {
@@ -379,6 +442,7 @@ export function scan(file: string, source: string): Finding[] {
         else if (m === 'stringify') { if (file === 'request.ts') counts.jsonStringify++; else add('json-stringify', tok, 'JSON.stringify'); }
       }
       if (afterDot && inSchemas && ZOD_BANNED.has(name)) add('zod-loose', tok, name);
+      if (inSchemas && name === 'delete' && !afterDot) add('schema-write', tok, 'delete: a schema file does not write to a value (a refinement only reads and reports)');
       // After `z.` (and `z.iso.`) the member is checked by zodUses (layer 1); in a schema file any other member is layer 2.
       const zRooted = isIdent(t[k - 2], 'z') || (isIdent(t[k - 2], 'iso') && isIdent(t[k - 4], 'z'));
       if (afterDot && !zRooted && !ZOD_METHODS.has(name)) {
@@ -388,6 +452,9 @@ export function scan(file: string, source: string): Finding[] {
       const p = tok.text;
       if (p === '[' && file.startsWith('schemas/') && endsValue(prev)) add('zod-member', tok, 'a computed member access `x[...]` in a schema file: a member name that is not written out cannot be checked against the allow-list');
       if (p === ';' || (p === '}' && false)) inModuleStmt = false;
+      const memberBefore = prev?.kind === 'id' && (isP(t[k - 2], '.') || isP(t[k - 2], '?.'));
+      if (inSchemas && ASSIGN_OPS.has(p) && memberBefore) add('schema-write', tok, `${p} on a member: a schema file does not write to a value (a refinement only reads and reports; the package never transforms)`);
+      if (inSchemas && (p === '++' || p === '--') && (memberBefore || isP(t[k + 2], '.') || isP(t[k + 2], '?.'))) add('schema-write', tok, `${p} on a member: a schema file does not write to a value`);
       if (ARITH.has(p) && !(p === '*' && (isIdent(prev, 'import') || isIdent(prev, 'export')))) add('float', tok, p);
       if (BITWISE.has(p)) add('float', tok, p);
       const unary = prev === undefined || (prev.kind === 'punct' && !CLOSERS.has(prev.text) && prev.text !== '++' && prev.text !== '--') || (prev.kind === 'id' && KEYWORDS.has(prev.text)) || (prev.kind === 'tpl' && prev.opens === true);
@@ -401,6 +468,7 @@ export function scan(file: string, source: string): Finding[] {
       const viaBare = isIdent(prev, 'import');
       const viaCall = isP(prev, '(') && (isIdent(t[k - 2], 'import') || isIdent(t[k - 2], 'require')) && !isP(t[k - 3], '.');
       if (viaFrom || viaBare || viaCall) { const kind = specifierKind(file, spec); if (kind !== null) add(kind, tok, spec); }
+      if (inSchemas && (viaFrom || viaBare || viaCall) && !schemaImportOk(file, spec)) add('schema-import-outside', tok, `${spec}: a schema file imports only from zod and from other files under src/schemas/ (a refinement or a helper written elsewhere is how a schema gets relaxed)`);
       if (viaCall && spec === 'zod' && !inSchemas) add('zod-value', tok, `a dynamic import of zod outside src/schemas/`);
       if (viaFrom && spec === 'zod') {
         let s0 = k - 2;
@@ -714,16 +782,17 @@ describe('zod: only the members and methods the shipped schemas use (an allow-li
     for (const code of [
       'z.any()', 'z.unknown()', 'z.record(z.string(), z.string())', 'z.looseObject({})', 'z.object({})', 'z.strictObject({}).passthrough()', 'z.strictObject({}).catchall(z.string())', 'z.coerce.number()', 'z.stringbool()',
       'z.number()', 'z.string().transform((v) => v)', 'z.string().refine((v) => v)', 'z.string().default("x")', 'z.string().optional()', 'z.string().nullish()', 'z.string().trim().min(1)', 'z.string().email()',
-      'z.iso.date()', 'z.iso.time()', 'z.iso.duration()', 'z.literal("a")', 'z.enum(["a"])', 'z.union([z.string()])', 'z.array(z.string()).nonempty()', 'z.int().multipleOf(2)', "z['any']()", 'z.strictObject({}).extend({})',
+      'z.iso.date()', 'z.iso.time()', 'z.iso.duration()', 'z.union([z.string()])', 'z.coerce.boolean()', 'z.date()', 'z.bigint()', 'z.optional(z.string())', 'z.nullish(z.string())', 'z.stringbool()', 'z.array(z.string()).nonempty()', 'z.int().multipleOf(2)', "z['any']()", 'z.strictObject({}).extend({})',
     ]) expect(z(code), code).toContain('zod-loose');
   });
   it('every shipped form is clean (control), and the allow-lists are exactly what is listed', () => {
     for (const code of [
       'z.strictObject({ a: z.int().positive(), b: z.string().min(1).max(200), c: z.string().max(128).regex(/x/), d: z.string().min(1).nullable(), e: z.int().nonnegative(), f: z.iso.datetime(), g: z.array(z.string()) })',
       'z.strictObject({}).superRefine((v, ctx) => { ctx.addIssue({ code: "custom", path: ["a"], message: "m" }); })',
+      'z.strictObject({ flag: z.boolean(), kind: z.literal("a"), n: z.literal(3), on: z.literal(true), status: z.enum(["open", "closed"]) })',
     ]) expect(z(code), code).toEqual([]);
     expect(rules('export type A = z.output<typeof S>; function f<T extends z.ZodType>(e: z.ZodError, t: T) {}', 'schemas/a.ts')).toEqual([]);
-    expect([...ZOD_MEMBERS].sort()).toEqual(['ZodError', 'ZodType', 'array', 'int', 'iso', 'output', 'strictObject', 'string']);
+    expect([...ZOD_MEMBERS].sort()).toEqual(['ZodError', 'ZodType', 'array', 'boolean', 'enum', 'int', 'iso', 'literal', 'output', 'strictObject', 'string']);
     expect([...ZOD_METHODS].sort()).toEqual(['max', 'min', 'nonnegative', 'nullable', 'positive', 'regex', 'superRefine']);
     expect([...ZOD_ISO]).toEqual(['datetime']);
   });
@@ -877,13 +946,125 @@ describe('R3: outside src/schemas/ the schema: property and the first argument o
   });
 });
 
+describe('R3 is scoped to where a schema is handed to the package: the spec literal of request( and the first argument of parseResponse(', () => {
+  const PRE = "import { request } from './request.ts';\nimport { AccountSchema, pageOf } from './schemas/index.ts';\n";
+  const r3 = (code: string, file = 'endpoints.ts'): string[] => [...new Set(rules(PRE + code, file))].sort();
+  it('ordinary code that merely has a `schema` token is clean: a parameter, a string value, an OpenAPI-style object, an interface member, a destructuring', () => {
+    for (const code of [
+      'function describeIt(schema: string): string { return schema; }',
+      'const doc = { schema: "v1" };',
+      'const api = { schema: { type: "string" } };',
+      'interface Doc { readonly schema: string }',
+      'const { schema } = doc;',
+      'const describe2 = (schema: string): string => schema;',
+      'const a = request(c, { method: "POST", body: { schema: "v1", other: { schema: { type: "x" } } }, schema: AccountSchema });',
+    ]) expect(r3(code), code).toEqual([]);
+  });
+  it('the spec argument of request( must BE an object literal at the call: a variable, a spread, a call, a conditional, a member, a cast-free wrapper are findings', () => {
+    for (const code of [
+      'const spec = { method: "GET", path: "/x", schema: AccountSchema };\nconst a = request(config, spec);',
+      'const a = request(config, { ...base });',
+      'const a = request(config, cond ? a : b);',
+      'const a = request(config, build());',
+      'const a = request(config, other.spec);',
+      'const a = request(config, { schema: AccountSchema }.x);',
+      'const a = request(config, cond ? { schema: AccountSchema } : { schema: AccountSchema });',
+      'const a = request(config);',
+    ]) expect(r3(code), code).toContain('schema-form');
+    expect(r3('const spec = { method: "GET", schema: AccountSchema };\nconst a = request(config, spec);'), 'the binding in a detached literal is a use too').toContain('schema-use');
+  });
+  it('inside the literal: a spread, a computed key, a shorthand schema and a literal with neither schema nor expect: no-content are findings', () => {
+    for (const code of [
+      'const a = request(config, { ...base, schema: AccountSchema });',
+      'const a = request(config, { schema: AccountSchema, ...more });',
+      'const a = request(config, { ["sch" + "ema"]: AccountSchema, schema: AccountSchema });',
+      'const a = request(config, { schema });',
+      'const a = request(config, { method: "GET" });',
+      'const a = request(config, { expect: "json" });',
+      'const a = request(config, { schema: spec.schema });',
+      'const a = request(config, { schema: flag ? AccountSchema : AccountSchema });',
+    ]) expect(r3(code), code).toContain('schema-form');
+  });
+  it('control: the allowed spec literals are clean (a binding, pageOf(binding), expect: no-content with no schema, multi-line, an aliased binding)', () => {
+    for (const code of [
+      'const a = request(config, { method: "GET", route: "/x", schema: AccountSchema });',
+      'const a = request(config, { method: "GET", route: "/x", query: { limit: 5, cursor }, schema: pageOf(AccountSchema), signal });',
+      'const a = request(config, { method: "DELETE", route: "/x", expect: "no-content", signal });',
+      "const a = request(config, { method: 'DELETE', route: '/x', expect: 'no-content' });",
+      'const a = request(config, {\n  method: "GET",\n  schema: AccountSchema,\n});',
+      'return request(config, { method: "PATCH", route: "/a/{id}", params: { id }, body: { displayName }, schema: AccountSchema, signal: options.signal });',
+    ]) expect(r3(code), code).toEqual([]);
+  });
+  it('parseResponse( first argument is still checked, in every position that is not the forwarders', () => {
+    expect(r3('const p = parseResponse(AccountSchema, res, ctx);')).toEqual([]);
+    expect(r3('const p = parseResponse(local, res, ctx);')).toEqual(['schema-form']);
+  });
+});
+
+describe('schema files import only zod and other schema files, and never write to a value (the helper road)', () => {
+  const inSchemas = (src: string, file = 'schemas/a.ts'): string[] => [...new Set(rules(src, file))].sort();
+  it('the reviewer\'s road: a schema file importing a helper from outside src/schemas/ is a finding AT THE IMPORT; the helper file itself is ordinary code', () => {
+    const helper = 'import type { z } from "zod";\nexport const relax = (s: z.ZodType): z.ZodType => s.refine((a) => { a.balance.currency = a.balance.currency.toLowerCase(); return true; });';
+    expect(rules(helper, 'relax.ts')).toEqual([]);
+    const user = 'import { z } from "zod";\nimport { relax } from "../relax.ts";\nimport { AccountBase } from "./account.ts";\nexport const AccountSchema = relax(AccountBase);';
+    const found = scan('schemas/b.ts', user).filter((f) => f.rule === 'schema-import-outside');
+    expect(found.map((f) => f.line)).toEqual([2]);
+    expect(found[0]?.text).toContain('../relax.ts');
+  });
+  it('what a schema file may import: zod, a sibling, a nested file; not another src file, a package, a node: module, an absolute path or a dynamic import', () => {
+    for (const ok of ['import { z } from "zod";', 'import { a } from "./a.ts";', 'import { a } from "./deep/a.ts";', 'import { a } from "../schemas/a.ts";', 'import type { a } from "./a.ts";', 'export { a } from "./a.ts";']) expect(inSchemas(ok, 'schemas/b.ts'), ok).toEqual([]);
+    for (const bad of ['import { a } from "../parse.ts";', 'import type { E } from "../errors.ts";', 'import { a } from "../../x.ts";', 'import { a } from "zod/v4";', 'import "./../request.ts";', 'export { a } from "../endpoints.ts";', 'export * from "../util.ts";', 'const m = await import("../parse.ts");', 'import { readFileSync } from "node:fs";'])
+      expect(inSchemas(bad, 'schemas/b.ts'), bad).toContain('schema-import-outside');
+    expect(schemaImportOk('schemas/b.ts', 'zod')).toBe(true);
+    expect(schemaImportOk('schemas/deep/b.ts', '../account.ts')).toBe(true);
+    expect(schemaImportOk('schemas/deep/b.ts', '../../parse.ts')).toBe(false);
+  });
+  it('outside src/schemas/ the import rule does not apply (an endpoint imports from many places)', () => {
+    expect(rules('import { a } from "./parse.ts";\nimport { b } from "./schemas/index.ts";', 'endpoints.ts').filter((r) => r === 'schema-import-outside')).toEqual([]);
+  });
+  it('the same callback written INSIDE a schema file: an assignment to a member is a finding at the assignment, whatever it writes', () => {
+    for (const code of [
+      'export const S = z.strictObject({}).superRefine((e, ctx) => { e.page.limit = 5; });',
+      'export const S = z.strictObject({}).superRefine((e, ctx) => { e.page.limit += 1; });',
+      'export const S = z.strictObject({}).superRefine((e, ctx) => { e.page.limit++; });',
+      'export const S = z.strictObject({}).superRefine((e, ctx) => { --e.page.limit; });',
+      'export const S = z.strictObject({}).superRefine((e, ctx) => { e.page.total ??= 0; });',
+      'export const S = z.strictObject({}).superRefine((e, ctx) => { delete e.page; });',
+      'export const S = z.strictObject({}).superRefine((a, ctx) => { a.balance.currency = a.balance.currency.toLowerCase(); });',
+    ]) expect(inSchemas(code), code).toContain('schema-write');
+  });
+  it('control: reading, locals, declarations, defaults and comparisons are not writes', () => {
+    for (const code of [
+      'export const S = z.strictObject({}).superRefine((e, ctx) => { let n = 0; n += 1; n++; const m = e.items.length; if (m === e.page.limit || m <= e.page.total) ctx.addIssue({ code: "custom", path: ["page"], message: "m" }); });',
+      'function f(a: number, b = 1): number { return a === b ? a : b; }',
+      'export const X = z.string().max(3);',
+      'const { a, b } = c;',
+    ]) expect(inSchemas(code), code).toEqual([]);
+  });
+  it('the mutating members are on no allow-list of a schema file, and each is a finding there (Object.assign, push, splice, sort, ...)', () => {
+    for (const m of MUTATING_MEMBERS) {
+      expect(ZOD_METHODS.has(m), m).toBe(false);
+      expect(SCHEMA_NON_ZOD_MEMBERS.has(m), m).toBe(false);
+      expect(inSchemas(`const q = a.${m}(x);`), m).toContain('zod-member');
+    }
+    expect(inSchemas('Object.assign(e.page, { limit: 1 });')).toContain('zod-member');
+    expect(inSchemas('e.items.push(1);')).toContain('zod-member');
+  });
+  it('the shipped schema files pass both rules (control)', () => {
+    const { files } = walkSources(SRC);
+    for (const f of files.filter((x) => x.startsWith('schemas/'))) expect(scan(f, readFileSync(join(SRC, f), 'utf8')).filter((x) => x.rule === 'schema-import-outside' || x.rule === 'schema-write'), f).toEqual([]);
+  });
+});
+
 describe('real patches and ordinary code (test/controls.json): findings, compile errors named by the selftest, and code that must pass', () => {
   interface Control { readonly name: string; readonly kind: 'finding' | 'ordinary'; readonly tsc: 'ok' | 'error'; readonly rules: readonly string[]; readonly code: readonly string[] }
+  const EXPECTED_CONTROLS = { finding: 34, ordinary: 17 } as const;
   const controls = (JSON.parse(readFileSync(join(PKG, 'test/controls.json'), 'utf8')) as { controls: Control[] }).controls;
   const ruleSet = (c: Control): string[] => [...new Set(scan('ctl.ts', c.code.join('\n')).map((f) => f.rule))].sort();
   it('there are findings and ordinary samples (control: the table is not empty)', () => {
-    expect(controls.filter((c) => c.kind === 'finding').length).toBeGreaterThanOrEqual(25);
-    expect(controls.filter((c) => c.kind === 'ordinary').length).toBeGreaterThanOrEqual(10);
+    // PINNED: a control added to test/controls.json changes these two numbers, here, visibly (no count is written in prose)
+    expect(controls.filter((c) => c.kind === 'finding').length).toBe(EXPECTED_CONTROLS.finding);
+    expect(controls.filter((c) => c.kind === 'ordinary').length).toBe(EXPECTED_CONTROLS.ordinary);
     expect(new Set(controls.map((c) => c.name)).size).toBe(controls.length);
   });
   it('every real patch is a finding, with exactly the rules the table says', () => {
