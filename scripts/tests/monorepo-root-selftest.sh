@@ -1192,8 +1192,11 @@ say(st_np == "error" and st_np2 == "error" and why_np == "timeout" and el_np < 3
 # THE DANGEROUS DIRECTION of the fallback control (one case, every make version): a unit that COMBINES a double-colon makefile rule whose prerequisite is newer
 # (`Makefile:: Makefile.in`, recipe `@true`) with a FORCE'd `-include version.mk` whose recipe writes it, and a `verify` that does nothing (`.PHONY` only, and `verify: ;`).
 # Whatever the version, such a unit must never be judged "present" (nothing would run, and a root verify must not call it verified). What each version answers is MEASURED:
-# both units are error / timed out, same on all three: 4.4.1 and 4.3 (the control with and the control without `-o` both loop: 15.0 s at the module's 5 s limits, 6 s at the
-# 2 s limits used here), 3.81 (the control with `-o` loops, the one without answers 1: 5.2 s at 5 s limits, 2.1 s here). Two units only: each costs 6 s on 4.4.1.
+# on 3.81 both units are error / timed out every time (the control with `-o` loops, the one without answers 1: 5.2 s at 5 s limits, 2.1 s here). On 4.3 and 4.4.1 they are
+# USUALLY error / timed out (the control with and the control without `-o` both loop: 15.0 s at the module's 5 s limits, 6 s at the 2 s limits used here), but the FORCE'd
+# include makes make restart a timing-dependent number of times there, and a run can settle and judge the unit "idle" instead (seen 1 run in 3 on 4.4.1 for the `.PHONY`
+# unit). Both answers are safe; "present" is the one that is not. So the state is asserted exactly on 3.81 and as "error with a timeout, or idle" on 4.x.
+# Two units only: each costs 6 s on 4.4.1.
 # CODE COMMENT, what this case does and does not catch: the second control (no `-o`) in monorepo_check.makefile_names is accepted only on exit status 0. Weaken it to
 # "any status that is not a timeout" (or remove the check) and GNU make 3.81, whose `-q` answers 1 for every target while a makefile cannot be remade, turns these
 # units into "present". On 4.3 and 4.4.1 the path never sees such a status, so those mutants stay GREEN there: CI (4.4.1) cannot catch them, only a run on 3.81 does.
@@ -1206,7 +1209,11 @@ for tag, tail in (("phony", ".PHONY: verify FORCE\n"), ("semi", ".PHONY: verify 
     fresh_state(); comb_state[tag] = (m.make_target_state(d, "verify"), m.unit_why(d))
 m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
 say(all(v[0] != "present" for v in comb_state.values()), "a double-colon makefile rule with a newer prerequisite plus a FORCE'd -include and a do-nothing verify (`.PHONY` only; `verify: ;`) is never judged present, on any make", "%s" % comb_state)
-say(comb_state == {"phony": ("error", "timeout"), "semi": ("error", "timeout")}, "the same two units: error / timed out on every make version measured (3.81, 4.3, 4.4.1), nothing is asked of them beyond the controls", "%s" % comb_state)
+comb_381 = "3.81" in subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]
+if comb_381:
+    say(comb_state == {"phony": ("error", "timeout"), "semi": ("error", "timeout")}, "the same two units on GNU make 3.81: error / timed out, nothing is asked of them beyond the controls", "%s" % comb_state)
+else:
+    say(all(v == ("error", "timeout") or v[0] == "idle" for v in comb_state.values()), "the same two units on GNU make 4.x: error / timed out, or idle when make settles (timing-dependent restarts of the FORCE'd include); never anything else", "%s" % comb_state)
 # the review's shapes: an included makefile that make REMAKES (a FORCE'd `-include version.mk`) or that is MISSING and whose rule does not create it. Before the
 # list-first order GNU make 3.81 answered `-q` 1 to every target for them: `.PHONY: verify` or `verify: ;` was judged present with nothing to run.
 mk_ver = subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]; is381 = "3.81" in mk_ver
