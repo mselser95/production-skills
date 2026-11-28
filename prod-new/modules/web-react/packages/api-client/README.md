@@ -51,6 +51,8 @@ package needs.
   The deadline is the package's own timer, cleared on every path and NOT unref'd, so a result is delivered even when
   nothing else keeps the process alive (a `fetch` that holds no handle). A caller signal that is already aborted gives
   `abort` and `fetch` is not called.
+- A success status is declared, never guessed: `request` accepts the ONE 2xx its spec names (`status`, default 200; a create says
+  `status: 201`), and any other 2xx is an `http` error carrying that status, so a 202 where a 201 was promised is not a result.
 - A response with no content is declared, never guessed: `request(config, { ..., expect: 'no-content' })` (no schema)
   returns `{ ok: true, value: undefined }` ONLY for a 204 / 205 whose body is EMPTY: zero characters. A body of one
   space or a newline is a body, so it is an error too (an unexpected response stays an error; nothing is trimmed). A
@@ -144,20 +146,31 @@ package needs.
     untouched, so a schema that rewrites anything fails whatever its source looks like; and every `...Schema` the
     schemas barrel exports, and every declared factory applied to its example, must have a good fixture in `TARGETS`
     (the failure names the schema and the steps below);
-  - `test/endpoints.test.ts` is the third backstop and the one that does not read the source at all: it checks what an
-    ENDPOINT FUNCTION does with a response, which nothing above does (a schema relaxed through a spelling no text rule
-    knows, such as a re-export, a wrapper or an alias, passes the guard, the walk and the replay). `ENDPOINTS` is the one
-    list a maintainer edits for it: one row per endpoint function (the function by name, example arguments, the good
-    fixture that answers it, the method and URL it must send). THE CRITERION: an endpoint is every function exported (as
-    a value) from `src/index.ts` except the names of `NOT_ENDPOINTS` (`describeError`, `parseResponse`, `parseNoContent`,
-    `request`, `buildUrl`, `parseBase`, `urlProblem`, `pageOf`, each with its reason); a NEW exported function is an
-    endpoint by default, and without a row (or a listed reason) the suite fails naming it and the step to follow. For
-    each row the function is called against a fake `fetch`: the good fixture must come back `ok` with a value that
-    deep-equals the body (nothing dropped, added or rewritten; `undefined` for a no-content endpoint); the body with ONE
-    unknown key added at each object level (the top level, every nested object, every object of an array), with each
-    field removed in turn, and with each node type-flipped (the same generator as the replay, `test/support/variants.ts`)
-    must each be a `schema` error at that path; a body on a 204 is a `body` error; and the method, URL and request body
-    sent must be the row's;
+  - what an endpoint does with a response is guarded by THREE layers, each blind to what the others see. (1) The SHAPE RULE
+    (`endpoint-shape` in `test/guard.test.ts`) reads the source: `request` is called only as the whole body of a top-level
+    exported function, `return request(...);`, or as the expression of a top-level exported arrow `=> request(...)`, so
+    nothing can happen to a response after `request` returns, on any path (no `await`, `.then`, variable, `try`,
+    conditional, object, class, nested function or callback). It cannot see what the arguments say. (2) `test/endpoints.test.ts`
+    RUNS each endpoint function against a fake `fetch` and proves its behaviour on every path the fixtures of ITS schema show:
+    the good body, each other fixture of the schema and each null of a nullable path come back `toStrictEqual` the body
+    served; a body with one unknown key at each object level, with each field removed and with each node type-flipped (the
+    generator of the replay, `test/support/variants.ts`) is a `schema` error at that path; the error table (a network
+    failure, an abort, 401, 403, 404, 429, 500, a wrong content type, a cut body, a 2xx other than the declared one) is the
+    right typed error; the method, URL and body sent are the row's, and the row's method and URL are the ones its fixture
+    recorded. It cannot see a relaxation on a path NO fixture shows. (3) The schema walk and the replay read each schema
+    and require every path of it to be shown by a fixture. A row is BOUND to its schema: it names a `TARGETS` schema, its
+    fixture is one of that target's fixtures, and the spec `request` receives carries that very schema object (seen at the
+    `request` boundary), so an endpoint is never tested against a poorer fixture than its schema's target has (an array
+    shown with an element, a nullable shown as null in one fixture and as a value in another).
+    `ENDPOINTS` is the one list a maintainer edits for it: one row per endpoint function (the function by name, example
+    arguments with the `options` last, the good fixture, the schema, the method and URL it must send). THE CRITERION: an
+    endpoint is every function exported from `src/index.ts` except the names of `NOT_ENDPOINTS`; a NEW exported function
+    is an endpoint by default, and without a row (or a pinned entry) the suite fails naming it and the step to follow.
+    `src/index.ts` exports functions, types and the values pinned in `PINNED_VALUES` only (an exported object, a class, a
+    function that carries properties or an unpinned constant is red, so nothing callable hides in a value), and the
+    `exports` map of `package.json` is exactly `"."`. `NOT_ENDPOINTS` is PINNED: its names are a sorted literal
+    (`PINNED_NOT_ENDPOINTS`), so an entry is a visible diff in two places, and each entry is PROVEN: it is called with its
+    own example arguments and must never call `fetch` (only `request` and `parseResponse` are exempt, by name);
   - also: `fetch` only in `request.ts` (one call), no type assertion (`as`, `<T>x`, `!`), no `any`, no `unknown`
     outside `parse.ts`, no `console` or storage, imports only inside `src/` or `zod`. `Date` and `Intl` are refused as
     names in `src/` (it uses neither: a timestamp stays an ISO string and is converted for display by the format
@@ -200,15 +213,17 @@ Never render a field of a failed response, and never fall back to a blank: show 
 Follow these in order; the suite is green after the last one and no other edit is needed. The live case "the README's
 steps, followed literally, keep the suite green" of `scripts/tests/web-api-client-selftest.sh` applies them to a
 scratch copy for a new `Transaction` resource (with a nullable `memo`, a boolean `settled` and an enum `status`) and, in
-a second walk, for a POST whose recorded answer is a 201, and runs the typecheck and the tests.
+with a list endpoint, a POST answered 201 and a DELETE answered 204, and runs the typecheck and the tests.
 
 1. Write the schema in a NEW file `src/schemas/<resource>.ts`: `import { z } from 'zod'` (the one place a value import
    is allowed), strict objects only (`z.strictObject`), decimals as the `DecimalString` rule (import it from
    `./account.ts`), ids as `z.int()`, flags as `z.boolean()`, closed sets as `z.enum([...])` and constants as
    `z.literal(...)` (see "Leaf kinds" below). Export the whole-resource schema as `<Resource>Schema` and its type
-   (`export type <Resource> = z.output<typeof <Resource>Schema>`). A leaf schema stays in the file or is exported from a
+   (`export type <Resource> = z.output<typeof <Resource>Schema>`). A resource with a list endpoint also exports its page
+   schema from the same file, as `AccountPageSchema` does: `export const <Resource>PageSchema = pageOf(<Resource>Schema)`
+   (`import { pageOf } from './page.ts'`), so the list row can name it. A leaf schema stays in the file or is exported from a
    schema file only.
-2. Export `<Resource>Schema` and the type from `src/schemas/index.ts` (the only names that leave `src/schemas/`:
+2. Export `<Resource>Schema`, `<Resource>PageSchema` (when there is one) and the type from `src/schemas/index.ts` (the only names that leave `src/schemas/`:
    `...Schema`, `pageOf`, types). A factory function you export from a schema file must be listed in that file's
    `FACTORY_EXAMPLES` with an example argument.
 3. If the schema has a nullable field: add `{ path: '$.<field>', kind: 'nullable', reason: '<why the API sends null>' }`
@@ -222,33 +237,46 @@ a second walk, for a POST whose recorded answer is a 201, and runs the typecheck
    as `fixtures/invoice-create.201.json` is as good as a GET recorded as a 200, and its `TARGETS` row needs nothing
    else. Every field of the schema must appear in it, a nullable one too (as its value or as `null`); a
    second fixture for the other branch is welcome (`accounts-list-last.200.json` shows the null cursor).
-5. Add the schema to the import from `../src/index.ts` in `test/replay.test.ts` and one row per fixture to its
-   `TARGETS`, listing the nullable paths in `nullable`, in the grammar of step 3 (`'$.items[].note'` for a nullable in
+5. Add the schema to the import from `../../src/index.ts` in `test/support/targets.ts` and one row per fixture to its
+   `TARGETS` (the table the replay and `ENDPOINTS` share), listing the nullable paths in `nullable`, in the grammar of step 3 (`'$.items[].note'` for a nullable in
    every element of a list). No count is pinned by hand. The bad
    variants are generated from the fixture: each field removed, each field type-flipped (a boolean to `"true"`, `0` and
    `null`; an enum to a value outside its set; a literal to another value), an unknown field at each object level, a
    truncated body, a wrong content type and every non-2xx status. A schema path no fixture shows fails
-   `every schema path is shown by a fixture`.
+   `every schema path is shown by a fixture`; an array no fixture shows with an element, and a nullable path that is not
+   null in one fixture and a value in another, fail `the fixtures of each schema show it whole TOGETHER`.
 6. Add a function to `src/endpoints.ts` that imports the schema from `./schemas/index.ts` and calls `request` with a
-   constant route template and `schema: <Resource>Schema` (or `schema: pageOf(<Resource>Schema)`): the only two forms
-   the guard accepts there (R2, R3). Do not build, change or wrap a schema in an endpoint file; change it in
+   constant route template and `schema: <Resource>Schema` (a list: `schema: <Resource>PageSchema`; the guard also accepts an
+   inline `pageOf(<Resource>Schema)`, but a row cannot name an inline schema, so use the named one) (R2, R3). Do not build, change or wrap a schema in an endpoint file; change it in
    `src/schemas/`. Import from the file that defines a thing, never from `./index.ts` (`self-barrel-import`). TYPE the
    return as `Promise<ParseResult<Account>>`, and a list endpoint as `Promise<ParseResult<PageOf<Account>>>`:
    `PageOf<T>` is exported by the schemas barrel and by `src/index.ts` (a test proves it is the type `pageOf(...)`
-   returns), so nobody writes `ReturnType<typeof pageOf<...>>`.
+   returns), so nobody writes `ReturnType<typeof pageOf<...>>`. THE SHAPE: the body of the function is exactly
+   `return request(...);` (or `export const f = (...) => request(...);`): no `await`, `.then`, variable, `try` or
+   conditional, no `async`, and no call in an object, a class or a callback; anything a response needs belongs to the
+   caller, which sees the typed result (`endpoint-shape` names the call). The success status is the spec's `status`
+   (default 200: a create writes `status: 201`); any other 2xx is an `http` error carrying that status.
 7. Export the function and its types from `src/index.ts` (the package's public surface; the only file that may
-   re-export a schema binding).
-8. Add one row to `ENDPOINTS` in `test/endpoints.test.ts`: the function by name, example arguments, the good fixture of
-   step 4 that answers it, and the method and URL it sends (plus `schema` so an enum or a literal gets its flips, and
-   `nullable` in the grammar of step 3). A new exported function with no row fails `every exported function is a row of
-   ENDPOINTS`, naming it and this step; a function that is not an endpoint goes to `NOT_ENDPOINTS` with its reason.
+   re-export a schema binding). A schema is a value: each `...Schema` that `src/index.ts` exports goes into `PINNED_VALUES`
+   in `test/endpoints.test.ts` (step 8), or the suite names it as an unpinned export.
+8. Add one row to `ENDPOINTS` in `test/endpoints.test.ts`: the function by name, example arguments (`config` first and
+   `options` last: `(c, o) => [c, id, o]`, so an abort is tried), the good fixture of step 4 that answers it, the
+   method and URL it sends (they must equal the `request` the fixture recorded, so a fixture recorded for a GET is not
+   reused by a PATCH: record its own) and `schema` (REQUIRED on a JSON row: a schema of `TARGETS`, and the fixture is one
+   of that schema's fixtures), plus `nullable` in the grammar of step 3; and add the new `...Schema` names exported in step 7
+   to `PINNED_VALUES` in the same file. A new exported function with no row fails
+   `every exported function is a row of ENDPOINTS`, naming it and this step. A function that is not an endpoint (a
+   helper such as `withTrace` exported from `src/index.ts`) needs a PINNED entry in `NOT_ENDPOINTS` with its reason and
+   example arguments, and its name in `PINNED_NOT_ENDPOINTS`; the suite calls it with those arguments and fails if it
+   fetches. Keep a helper out of `src/index.ts` when it need not be public.
 
 An endpoint that returns NO content (a DELETE answering 204) has no schema: call `request` with
 `expect: 'no-content'` (see `deleteAccount`), which yields `{ ok: true, value: undefined }` only for an empty 204 / 205.
 Record `fixtures/<name>.204.json` (`bodyText: ""`; a 205 is recorded the same way) and the two that must NOT pass (a
 204 carrying a body, a 200 carrying a body) and list them in `test/replay.test.ts`: `NO_CONTENT_GOOD` is a LIST (add
-each empty answer to it) and `NO_CONTENT_BAD` the ones that must fail. Its `ENDPOINTS` row (step 8) says `noContent: true`,
-one row for the 204 and one for the 205.
+each empty answer to it) and `NO_CONTENT_BAD` the ones that must fail. Its `ENDPOINTS` row (step 8) says `noContent: true`:
+ONE no-content row per DELETE is enough (a test requires a 204 row and a 205 row among all rows, and `deleteAccount`
+already has both), and a new DELETE adds its 204 fixture to `NO_CONTENT_GOOD` and its row; a DELETE that answers 205 adds a second.
 
 ### Headers on every call
 
@@ -261,8 +289,15 @@ the literal spec still written at each call:
 export function withTrace(config: ClientConfig, traceId: string): ClientConfig {
   return { ...config, headers: { ...config.headers, 'x-trace-id': traceId } };
 }
-// at each call: request(withTrace(config, traceId), { method: 'GET', route: '/accounts', schema: AccountPageSchema })
+// each endpoint still returns request(...) directly, with the literal spec written in it (`endpoint-shape`):
+export function listAccountsTraced(config: ClientConfig, traceId: string): Promise<ParseResult<PageOf<Account>>> {
+  return request(withTrace(config, traceId), { method: 'GET', route: '/accounts', schema: AccountPageSchema });
+}
 ```
+
+A helper such as `withTrace` is not an endpoint. Keep it out of `src/index.ts`, or, if it is exported there, give it a PINNED
+entry in `NOT_ENDPOINTS` (reason and example arguments) and its name in `PINNED_NOT_ENDPOINTS` in `test/endpoints.test.ts`:
+the suite calls it and fails if it fetches.
 
 ### Leaf kinds
 

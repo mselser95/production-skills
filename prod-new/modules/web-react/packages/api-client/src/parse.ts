@@ -17,6 +17,8 @@ export interface ParseContext {
   readonly endpoint: string;
   /** The signal the request ran under: lets a body read that dies on abort or timeout be told from a broken stream. */
   readonly signal?: AbortSignal | undefined;
+  /** The one 2xx status that is a success with a body (`request` passes the spec's `status`, default 200); any other 2xx is an `http` error. Absent: any 2xx with a body. */
+  readonly expectStatus?: number | undefined;
 }
 
 const MAX_ISSUES = 20;
@@ -103,6 +105,7 @@ export async function parseResponse<S extends z.ZodType>(schema: S, response: Re
       return fail({ kind: 'http', endpoint, requestId, status: Number.isInteger(status) ? status : 0 });
     }
     if (status === 204 || status === 205) return bodyFail('empty');
+    if (context.expectStatus !== undefined && status !== context.expectStatus) return fail({ kind: 'http', endpoint, requestId, status });
     const contentType = response.headers.get('content-type');
     if (typeof contentType !== 'string' || !JSON_TYPE.test(contentType.trim().toLowerCase())) return bodyFail('content-type');
     const read = await readText(response, endpoint, requestId, context.signal);

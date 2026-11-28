@@ -18,7 +18,7 @@ export interface SchemaError {
   readonly issues: readonly SchemaIssue[];
 }
 
-/** The server answered with a non-2xx status. The body is NOT read as data. */
+/** The server answered with a non-2xx status, or with a 2xx other than the one the endpoint declares. The body is NOT read as data. */
 export interface HttpError {
   readonly kind: 'http';
   readonly endpoint: string;

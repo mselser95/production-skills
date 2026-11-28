@@ -44,6 +44,8 @@ interface CommonSpec {
 export interface RequestSpec<S extends z.ZodType> extends CommonSpec {
   readonly schema: S;
   readonly expect?: 'json' | undefined;
+  /** The ONE 2xx status that is a success (default 200; a create says 201): any other 2xx is an `http` error carrying that status. */
+  readonly status?: number | undefined;
 }
 
 /**
@@ -98,7 +100,7 @@ export async function request(config: ClientConfig, spec: NoContentSpec | Reques
             return { ok: false, error: { kind: 'network', endpoint, reason: classifyAbort(signal) ?? 'failed' } };
           }
           if (spec.expect === 'no-content') return await parseNoContent(response, { endpoint, signal });
-          return await parseResponse(spec.schema, response, { endpoint, signal });
+          return await parseResponse(spec.schema, response, { endpoint, signal, expectStatus: spec.status ?? 200 });
         } catch {
           return { ok: false, error: { kind: 'request', endpoint, reason: 'unusable-input' } };
         }

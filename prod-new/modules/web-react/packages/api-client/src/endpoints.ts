@@ -5,7 +5,8 @@ import { AccountPageSchema, AccountSchema } from './schemas/index.ts';
 import type { Account, PageOf } from './schemas/index.ts';
 
 // The example endpoints. Adding one: a schema in src/schemas/ (none for a no-content endpoint), a fixture in fixtures/, one line in
-// test/replay.test.ts's TARGETS table (the bad variants are generated), and a function here.
+// test/support/targets.ts's TARGETS table (the bad variants are generated), and a function here whose whole body is `return request(...)`
+// (rule `endpoint-shape`), then a row in test/endpoints.test.ts.
 
 export interface CallOptions {
   readonly signal?: AbortSignal | undefined;

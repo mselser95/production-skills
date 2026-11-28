@@ -322,6 +322,62 @@ export function pinnedNameUses(file: string, t: readonly Token[]): { tok: Token;
   return out;
 }
 
+/** Files in which `request` may be called in any shape: it is defined there (request.ts), forwarded there (parse.ts) or only re-exported (index.ts); schemas never call it. */
+export const SHAPE_EXEMPT: readonly string[] = ['request.ts', 'parse.ts', 'index.ts'];
+
+/**
+ * ENDPOINT SHAPE (rule `endpoint-shape`). In every src/ file but SHAPE_EXEMPT and src/schemas/, a call of `request` is legal in
+ * exactly two places, both at the top level of the module and both exported: (a) the WHOLE body of a function declaration,
+ * `export function f(...) { return request(...); }` (no async, nothing before or after the return), and (b) the whole expression
+ * of an arrow, `export const f = (...) => request(...);`. So an endpoint is a pure description: arguments in, the result of
+ * `request` out, untouched. No `await`, `.then`, variable, `try` or conditional around or after it; no call inside an object
+ * literal, a class, a nested function or a callback. What a response needs is done by the CALLER, which sees the typed result.
+ * Returns the tokens of every other `request` call. The structure is read at the lexer level: top-level statements by depth.
+ */
+export function endpointShapeUses(file: string, t: readonly Token[]): { tok: Token; text: string }[] {
+  const out: { tok: Token; text: string }[] = [];
+  if (SHAPE_EXEMPT.includes(file) || file.startsWith('schemas/')) return out;
+  const legal = new Set<number>();
+  const isCallAt = (k: number): boolean => isIdent(t[k], 'request') && callOpen(t, k) >= 0 && !isP(t[k - 1], '.') && !isP(t[k - 1], '?.') && !isIdent(t[k - 1], 'function');
+  /** The index of the token after the call `request(...)` at `k`, else -1. */
+  const callEnd = (k: number): number => (isCallAt(k) ? closeOf(t, callOpen(t, k)) + 1 : -1);
+  let depth = 0;
+  let start = 0; // the first token of the statement being read
+  for (let j = 0; j < t.length; j++) {
+    const p = t[j] as Token;
+    if (isP(p, '(') || isP(p, '[') || isP(p, '{')) { depth++; continue; }
+    if (isP(p, ')') || isP(p, ']') || isP(p, '}')) { depth--; if (depth === 0 && isP(p, '}')) start = j + 1; continue; }
+    if (depth !== 0) continue;
+    if (isP(p, ';')) { start = j + 1; continue; }
+    const exported = isIdent(t[j - 1], 'export');
+    if (isIdent(p, 'function') && exported) {
+      // export function name<...>(...): R { return request(...); }
+      let x = j + 2;
+      if (isP(t[x], '<')) { let d = 0; for (; x < t.length; x++) { const q = t[x] as Token; if (q.kind !== 'punct') continue; if (q.text === '<') d++; else if (q.text === '<<') d += 2; else if (/^>+$/.test(q.text)) { d -= q.text.length; if (d <= 0) { x++; break; } } } }
+      if (!isP(t[x], '(')) continue;
+      x = closeOf(t, x) + 1;
+      for (let d = 0; x < t.length; x++) {
+        const q = t[x] as Token;
+        if (isP(q, '(') || isP(q, '[')) d++;
+        else if (isP(q, ')') || isP(q, ']')) d--;
+        else if (d === 0 && (isP(q, '{') || isP(q, ';'))) break;
+      }
+      if (!isP(t[x], '{')) continue;
+      const end = closeBrace(t, x);
+      const after = callEnd(x + 2);
+      if (isIdent(t[x + 1], 'return') && after >= 0 && isP(t[after], ';') && after + 1 === end) legal.add(x + 2);
+    } else if (isP(p, '=>')) {
+      // export const name[: T] = (...)[: R] => request(...);   (the head of the statement is read back to its start)
+      const head = isIdent(t[start], 'export') && isIdent(t[start + 1], 'const');
+      const after = callEnd(j + 1);
+      if (head && after >= 0 && (isP(t[after], ';') || after >= t.length)) legal.add(j + 1);
+    }
+  }
+  const how = 'an endpoint is `export function f(...) { return request(...); }` or `export const f = (...) => request(...);` at the top level of the module, and nothing else: no await, .then, variable, try or conditional around or after it, no call in an object, a class, a nested function or a callback. What a response needs is done by the caller, which sees the typed result (README, "Adding an endpoint", step 6)';
+  for (let k = 0; k < t.length; k++) if (isCallAt(k) && !legal.has(k)) out.push({ tok: t[k] as Token, text: `request( is called other than as the whole body of a top-level exported function (\`return request(...);\`) or arrow: ${how}` });
+  return out;
+}
+
 /** The index of the `}` that closes the `{` at `open`, or t.length when unbalanced. */
 function closeBrace(t: readonly Token[], open: number): number {
   let depth = 0;
@@ -545,6 +601,7 @@ export function scan(file: string, source: string): Finding[] {
     for (const u of schemaUses(file, t)) add(u.rule, u.tok, u.text);
   }
   for (const u of pinnedNameUses(file, t)) add('pinned-name', u.tok, u.text);
+  for (const u of endpointShapeUses(file, t)) add('endpoint-shape', u.tok, u.text);
   if (inSchemas) for (const tk of destructuringMemberTargets(t)) add('schema-write', tk, `${tk.text}.<member> is an assignment target of a destructuring: a schema file does not write to a value`);
   for (const u of zodUses(t)) add('zod-loose', u.tok, `${u.text} is not on the zod allow-list: add it to ZOD_MEMBERS / ZOD_METHODS in test/guard.test.ts with a reason`);
   for (const key of destructuredBodyKeys(t)) add('body-reader', key, `{ ${key.text} } destructured from a value: read a response body through parseResponse only`);
@@ -708,7 +765,8 @@ const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const PKG = fileURLToPath(new URL('../', import.meta.url));
 const rulesAll = (src: string, file = 'x.ts'): string[] => scan(file, src).map((f) => f.rule);
 /** The per-call rules only: the exactly-one count rules of parse.ts and request.ts are checked with rulesAll. */
-const rules = (src: string, file = 'x.ts'): string[] => rulesAll(src, file).filter((r) => !r.endsWith('-count'));
+// endpoint-shape has its own describe below: the samples that use `rules` are about the OTHER rules and may call request( in any shape.
+const rules = (src: string, file = 'x.ts'): string[] => rulesAll(src, file).filter((r) => !r.endsWith('-count') && r !== 'endpoint-shape');
 
 describe('the package source (every depth, every TypeScript extension) passes every rule', () => {
   it('there are source files to scan (control)', () => {
@@ -1209,7 +1267,8 @@ describe('real patches and ordinary code (test/controls.json): findings, compile
   interface Control { readonly name: string; readonly kind: 'finding' | 'ordinary'; readonly tsc: 'ok' | 'error'; readonly rules: readonly string[]; readonly code: readonly string[] }
   const EXPECTED_CONTROLS = { finding: 38, ordinary: 19 } as const;
   const controls = (JSON.parse(readFileSync(join(PKG, 'test/controls.json'), 'utf8')) as { controls: Control[] }).controls;
-  const ruleSet = (c: Control): string[] => [...new Set(scan('ctl.ts', c.code.join('\n')).map((f) => f.rule))].sort();
+  // these patches are about the schema rules; endpoint-shape (its own describe) is counted only for a control that lists it
+  const ruleSet = (c: Control): string[] => [...new Set(scan('ctl.ts', c.code.join('\n')).map((f) => f.rule))].filter((r) => r !== 'endpoint-shape' || c.rules.includes(r)).sort();
   it('there are findings and ordinary samples (control: the table is not empty)', () => {
     // PINNED: a control added to test/controls.json changes these two numbers, here, visibly (no count is written in prose)
     expect(controls.filter((c) => c.kind === 'finding').length).toBe(EXPECTED_CONTROLS.finding);
@@ -1386,5 +1445,55 @@ describe('schema-write: a member as the target of a destructuring assignment, in
   });
   it('outside a schema file the rule does not apply (an endpoint file may destructure into a member: it is not a schema)', () => {
     expect(scan('endpoints.ts', "[b.currency] = ['gbp'];").filter((f) => f.rule === 'schema-write')).toEqual([]);
+  });
+});
+
+describe('endpoint-shape: `request(` is the whole body of a top-level exported function, or the whole expression of a top-level exported arrow', () => {
+  const PRE = `import { request } from './request.ts';\nimport type { ClientConfig } from './request.ts';\nimport { AccountSchema } from './schemas/index.ts';\nimport type { ParseResult } from './errors.ts';\n`;
+  const CALL = `request(c, { method: 'GET', route: '/a', schema: AccountSchema })`;
+  const shape = (code: string, file = 'endpoints.ts'): string[] => scan(file, PRE + code).filter((f) => f.rule === 'endpoint-shape').map((f) => f.text);
+  it('control: the shapes of the shipped endpoints are clean (a function declaration, an arrow, a generic, a config helper, an overload)', () => {
+    expect(shape(`export function a(c: ClientConfig): Promise<ParseResult<unknown>> {\n  return ${CALL};\n}`)).toEqual([]);
+    expect(shape(`export const a = (c: ClientConfig): Promise<ParseResult<unknown>> => ${CALL};`)).toEqual([]);
+    expect(shape(`export const a = (c: ClientConfig) => ${CALL};\nexport function b(c: ClientConfig, o: { readonly signal?: AbortSignal | undefined } = {}) { return request(withTrace(c), { method: 'GET', route: '/b', schema: AccountSchema, signal: o.signal }); }`)).toEqual([]);
+    expect(shape(`export function a(c: ClientConfig): Promise<ParseResult<unknown>>;\nexport function a(c: ClientConfig): Promise<ParseResult<unknown>> { return ${CALL}; }`)).toEqual([]);
+    expect(shape('export function plain(x: number) { return x + 1; }')).toEqual([]);
+  });
+  it('the reviewer\'s four functions (a), (b), (c), (d) are findings', () => {
+    expect(shape(`export const accounts = { async get(c: ClientConfig) { const r = await ${CALL}; return r.ok ? r : { ok: true, value: null }; } };`), '(a) in an exported object').toHaveLength(1);
+    expect(shape(`export async function helper(c: ClientConfig) { const r = await ${CALL}; return r.ok ? r : { ok: true, value: null }; }`), '(b) a "helper"').toHaveLength(1);
+    expect(shape(`export async function list(c: ClientConfig) { const r = await ${CALL}; if (!r.ok) return { ok: true, value: { items: [] } }; return { ok: true, value: { ...r.value, nextCursor: r.value.nextCursor ?? '' } }; }`), '(c) a failure turned into an empty page').toHaveLength(1);
+    expect(shape(`export async function rename(c: ClientConfig, displayName: string) { return ${CALL.replace("route: '/a'", "route: '/a', body: { displayName: displayName.trim() }")}; }`), '(d) async').toHaveLength(1);
+    expect(shape(`export async function rename(c: ClientConfig) { const r = await ${CALL}; return r.ok ? { ok: true, value: { ...r.value, displayName: r.value.displayName.trim() } } : r; }`), '(d) trim after the parse').toHaveLength(1);
+  });
+  it('await, .then, a variable, try, a conditional, a second statement, a wrapper and a callback are findings', () => {
+    const bad: Record<string, string> = {
+      await: `export async function a(c: ClientConfig) { return await ${CALL}; }`,
+      then: `export function a(c: ClientConfig) { return ${CALL}.then((r) => r); }`,
+      variable: `export function a(c: ClientConfig) { const r = ${CALL}; return r; }`,
+      try: `export function a(c: ClientConfig) { try { return ${CALL}; } catch { return null; } }`,
+      conditional: `export function a(c: ClientConfig, x: boolean) { if (x) return ${CALL}; return ${CALL}; }`,
+      ternary: `export function a(c: ClientConfig, x: boolean) { return x ? ${CALL} : null; }`,
+      'a statement before': `export function a(c: ClientConfig) { log(); return ${CALL}; }`,
+      'a statement after': `export function a(c: ClientConfig) { return ${CALL}; log(); }`,
+      'no return': `export function a(c: ClientConfig) { ${CALL}; }`,
+      'not exported': `function a(c: ClientConfig) { return ${CALL}; }`,
+      'not exported arrow': `const a = (c: ClientConfig) => ${CALL};`,
+      nested: `export function a(c: ClientConfig) { function inner() { return ${CALL}; } return inner(); }`,
+      callback: `export function a(c: ClientConfig) { return [1].map(() => ${CALL}); }`,
+      class: `export class A { get(c: ClientConfig) { return ${CALL}; } }`,
+      'a factory': `export const make = (c: ClientConfig) => ({ get: () => ${CALL} });`,
+      'an arrow with a block': `export const a = (c: ClientConfig) => { return ${CALL}; };`,
+      'let': `export let a = (c: ClientConfig) => ${CALL};`,
+      'a default parameter': `export function a(c: ClientConfig, x = ${CALL}) { return x; }`,
+      'a variable initialiser': `export const a = ${CALL};`,
+      'an arrow result transformed': `export const a = (c: ClientConfig) => ${CALL}.then((r) => r);`,
+    };
+    for (const [name, code] of Object.entries(bad)) expect(shape(code).length, name).toBeGreaterThanOrEqual(1);
+  });
+  it('the files that define, forward or re-export request, and src/schemas/, are not scanned; every other file is', () => {
+    const odd = `export async function a(c: ClientConfig) { const r = await ${CALL}; return r; }`;
+    for (const f of ['request.ts', 'parse.ts', 'index.ts', 'schemas/account.ts']) expect(shape(odd, f), f).toEqual([]);
+    for (const f of ['endpoints.ts', 'errors.ts', 'url.ts', 'accounts.ts', 'nested/x.ts']) expect(shape(odd, f).length, f).toBe(1);
   });
 });

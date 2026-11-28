@@ -140,7 +140,7 @@ rm -f "$tmp/src-mut/y.mts"
 grep -rqE 'guard-allow|@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable' "$pkg/src" && fail "an escape marker or a directive comment is present in src/" || pass "src/ carries no escape marker, no @ts-* and no eslint-disable"
 
 # ---- files: sources, schemas, fixtures, tests, README; provenance headers; the guard rules are present
-for f in src/index.ts src/parse.ts src/request.ts src/url.ts src/errors.ts src/endpoints.ts src/schemas/account.ts src/schemas/page.ts src/schemas/index.ts README.md tsconfig.json package.json test/helpers.ts test/lexer.ts test/schema-walk.ts test/support/variants.ts; do
+for f in src/index.ts src/parse.ts src/request.ts src/url.ts src/errors.ts src/endpoints.ts src/schemas/account.ts src/schemas/page.ts src/schemas/index.ts README.md tsconfig.json package.json test/helpers.ts test/lexer.ts test/schema-walk.ts test/support/variants.ts test/support/targets.ts; do
   [[ -f "$pkg/$f" ]] && pass "$f exists" || fail "$f is missing"
 done
 for t in parse request replay schemas schema-walk errors properties guard readme endpoints; do
@@ -338,10 +338,10 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$file" "$old" "$new"
       "export type Account = z.output<typeof AccountSchema>;
 export const balanceNumber = (a: string): number => Number(a);"
     mutate "guard: a second .json() in request.ts bypasses parseResponse" src/request.ts "test/guard.test.ts" "every finding in src" \
-      "    return await parseResponse(spec.schema, response, { endpoint, signal });" \
+      "    return await parseResponse(spec.schema, response, { endpoint, signal, expectStatus: spec.status ?? 200 });" \
       "    const bypass = await response.json();
     void bypass;
-    return await parseResponse(spec.schema, response, { endpoint, signal });"
+    return await parseResponse(spec.schema, response, { endpoint, signal, expectStatus: spec.status ?? 200 });"
     mutate "SchemaError carries the offending value" src/parse.ts "test/parse.test.ts" "hold no response values" \
       "issues: issuesOf(parsed.error) });" \
       "issues: issuesOf(parsed.error), sample: JSON.stringify(raw) });"
@@ -404,10 +404,10 @@ export const balanceNumber = (a: string): number => Number(a);"
 export const balanceNumber = (a: string): number => $coercion;"
     done
     mutate "guard src scan: a body read by getReader in request.ts" src/request.ts "test/guard.test.ts" "every finding in src" \
-      "    return await parseResponse(spec.schema, response, { endpoint, signal });" \
+      "    return await parseResponse(spec.schema, response, { endpoint, signal, expectStatus: spec.status ?? 200 });" \
       "    const reader = response.body?.getReader();
     void reader;
-    return await parseResponse(spec.schema, response, { endpoint, signal });"
+    return await parseResponse(spec.schema, response, { endpoint, signal, expectStatus: spec.status ?? 200 });"
     mutate "guard src scan: z.coerce.number() in a schema" src/schemas/account.ts "test/guard.test.ts" "every finding in src" \
       "export type Account = z.output<typeof AccountSchema>;" \
       "export type Account = z.output<typeof AccountSchema>;
@@ -676,11 +676,12 @@ $ENDP_FN_OLD"
       src/endpoints.ts "$ENDP_IMP_OLD" "$Z_PATCH_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$Z_PATCH_FN" \
       test/guard.test.ts "else if (!inSchemas && clause !== 'import type { z }') add('zod-value'" "else if (false) add('zod-value'" \
       test/guard.test.ts "if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push(" "if (false) out.push("
-    mutate_files "R1 loosened AND R3 removed: schema: z.strictObject(...) in an endpoint passes the guard" "test/guard.test.ts -t every.finding.in.src" "every finding in src" green \
+    mutate_files "R1 loosened AND R3 removed AND the shape rule removed: schema: z.strictObject(...) in an endpoint passes the guard (R3 is the layer; the shape rule is a second one)" "test/guard.test.ts -t every.finding.in.src" "every finding in src" green \
       src/endpoints.ts "$ENDP_IMP_OLD" "$Z_PATCH_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$Z_PATCH_FN" \
       test/guard.test.ts "else if (!inSchemas && clause !== 'import type { z }') add('zod-value'" "else if (false) add('zod-value'" \
       test/guard.test.ts "if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push(" "if (false) out.push(" \
-      test/guard.test.ts "$G_R3" "const r3 = (tok: Token | undefined, text: string): void => void [tok, text];"
+      test/guard.test.ts "$G_R3" "const r3 = (tok: Token | undefined, text: string): void => void [tok, text];" \
+      test/guard.test.ts "  for (const u of endpointShapeUses(file, t)) add('endpoint-shape', u.tok, u.text);" "  void endpointShapeUses;"
     # the walk: discovery by directory, the unknown-export rule, the factory declaration
     mutate "walk: discovery limited to the files an index re-exports" test/schema-walk.ts "test/schema-walk.test.ts" "discovery reads the directory|listSchemaFiles lists" \
       "else if (e.name.endsWith('.ts')) out.push(key);" "else if (e.name.endsWith('.ts') && ['index.ts', 'account.ts', 'page.ts'].includes(key)) out.push(key);"
@@ -833,11 +834,11 @@ EOF
     REP_IDX_NEW="export { describeError } from './errors.ts';
 export { getReport } from './reports.ts';"
     IFS= read -r -d '' ROW_ANCHOR <<'EOF' || true
-  { name: 'deleteAccount', args: (c) => [c, 7], fixture: 'account-delete.205.json', method: 'DELETE', url: `${BASE}/accounts/7`, noContent: true },
+  { name: 'deleteAccount', args: (c, o) => [c, 43, o], fixture: 'account-delete.205.json', method: 'DELETE', url: `${BASE}/accounts/43`, noContent: true },
 EOF
     IFS= read -r -d '' ROW_NEW <<'EOF' || true
-  { name: 'deleteAccount', args: (c) => [c, 7], fixture: 'account-delete.205.json', method: 'DELETE', url: `${BASE}/accounts/7`, noContent: true },
-  { name: 'getReport', args: (c) => [c, 7], fixture: 'account-get.200.json', method: 'GET', url: `${BASE}/accounts/7/report`, schema: pkg.AccountSchema },
+  { name: 'deleteAccount', args: (c, o) => [c, 43, o], fixture: 'account-delete.205.json', method: 'DELETE', url: `${BASE}/accounts/43`, noContent: true },
+  { name: 'getReport', args: (c, o) => [c, 4821, o], fixture: 'account-get.200.json', method: 'GET', url: `${BASE}/accounts/4821/report`, schema: pkg.AccountSchema },
 EOF
     IFS= read -r -d '' UK_OLD <<'EOF' || true
       for (const v of variants) {
@@ -857,14 +858,158 @@ EOF
     scenario "endpoints: an inline schema with z.coerce.number() for the id (a value import of zod): the type-flip case is RED" "test/endpoints.test.ts" "type-flipped" red 1 \
       src/reports.ts "$REP_COERCE_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" test/endpoints.test.ts "$ROW_ANCHOR" "$ROW_NEW"
     # THE LAYER THAT PROTECTS: the reviewer's patch and its row, with the unknown-key cases removed from the endpoint test, passes it
-    scenario "endpoints: the reviewer's patch with the unknown-key cases removed from the endpoint test passes it (those cases are what bite)" "test/endpoints.test.ts" "-" green 1 \
+    scenario "endpoints: the reviewer's patch with the unknown-key cases removed from the endpoint test passes it (those cases are what bite)" "test/endpoints.test.ts -t an.unknown.key.at.every.object.level" "-" green 1 \
       src/reports.ts "$REP_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" test/endpoints.test.ts "$ROW_ANCHOR" "$ROW_NEW" test/endpoints.test.ts "$UK_OLD" "$UK_NEW"
     scenario "the reviewer's patch is also a guard finding (self-barrel-import and the schema form), whatever the endpoint test says" "test/guard.test.ts" "every finding in src" red 1 \
       src/reports.ts "$REP_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW"
     mutate "endpoints: the coverage check removed (its own control of a new exported function goes RED)" test/endpoints.test.ts "test/endpoints.test.ts" "a new exported function with no row is named" \
       "for (const name of fnNames) if (!notEndpoints.has(name) && !rows.some((r) => r.name === name)) out.push(" "for (const name of fnNames) if (false) out.push("
-    mutate "endpoints: a row pointing at the wrong URL fails (a row cannot name the wrong request silently)" test/endpoints.test.ts "test/endpoints.test.ts" "each row: ok, a value that DEEP-EQUALS" \
-      'method: '"'GET'"', url: `${BASE}/accounts/7`, schema: pkg.AccountSchema },' 'method: '"'GET'"', url: `${BASE}/accounts/8`, schema: pkg.AccountSchema },'
+    mutate "endpoints: a row pointing at the wrong URL fails (a row cannot name the wrong request silently)" test/endpoints.test.ts "test/endpoints.test.ts" "the good fixture: ok, a value that STRICT-EQUALS|the method and URL a row says" \
+      'method: '"'GET'"', url: `${BASE}/accounts/4821`, schema: pkg.AccountSchema },' 'method: '"'GET'"', url: `${BASE}/accounts/4822`, schema: pkg.AccountSchema },'
+    # ---- the sixth review: a family of the endpoint test, each shown to BITE: a bad endpoint is RED in the family's own test with
+    # the unmutated test, and GREEN when ONLY that family is emptied (or, where a pin guards the family, the emptied family is RED)
+    ET="test/endpoints.test.ts"
+    GA_OLD="export function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  return request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: id }, schema: AccountSchema, signal: options.signal });
+}"
+    GA_UPPER="export async function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  const r = await request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: id }, schema: AccountSchema, signal: options.signal });
+  return r.ok ? { ok: true, value: { ...r.value, displayName: r.value.displayName.toUpperCase() } } : r;
+}"
+    GA_REORDER="export async function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  const r = await request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: id }, schema: AccountSchema, signal: options.signal });
+  return r.ok ? { ok: true, value: { updatedAt: r.value.updatedAt, balance: r.value.balance, displayName: r.value.displayName, id: r.value.id } } : r;
+}"
+    LIST_OLD="  return request(config, { method: 'GET', route: '/accounts', query: { limit: query.limit, cursor: query.cursor }, schema: AccountPageSchema, signal: options.signal });"
+    LIST_FN_OLD="export function listAccounts("
+    LIST_FN_NEW="export async function listAccounts("
+    LIST_BLANK="  const r = await request(config, { method: 'GET', route: '/accounts', query: { limit: query.limit, cursor: query.cursor }, schema: AccountPageSchema, signal: options.signal });
+  return r.ok ? { ok: true, value: { ...r.value, page: { ...r.value.page, nextCursor: r.value.page.nextCursor ?? '' } } } : r;"
+    LIST_EMPTYPAGE="  const r = await request(config, { method: 'GET', route: '/accounts', query: { limit: query.limit, cursor: query.cursor }, schema: AccountPageSchema, signal: options.signal });
+  return r.ok ? r : { ok: true, value: { items: [], page: { limit: query.limit, total: 0, nextCursor: null } } };"
+    DEL_OLD="  return request(config, { method: 'DELETE', route: '/accounts/{accountId}', params: { accountId: id }, expect: 'no-content', signal: options.signal });"
+    DEL_FN_OLD="export function deleteAccount("
+    DEL_FN_NEW="export async function deleteAccount("
+    DEL_LENIENT="  const r = await request(config, { method: 'DELETE', route: '/accounts/{accountId}', params: { accountId: id }, expect: 'no-content', signal: options.signal });
+  return !r.ok && r.error.kind === 'body' && r.error.reason === 'unexpected-body' ? { ok: true, value: undefined } : r;"
+    REN_OLD="  return request(config, { method: 'PATCH', route: '/accounts/{accountId}', params: { accountId: id }, body: { displayName }, schema: AccountSchema, signal: options.signal });"
+    REN_FN_OLD="export function renameAccount("
+    REN_FN_NEW="export async function renameAccount("
+    REN_TRIM="  const r = await request(config, { method: 'PATCH', route: '/accounts/{accountId}', params: { accountId: id }, body: { displayName }, schema: AccountSchema, signal: options.signal });
+  return r.ok ? { ok: true, value: { ...r.value, displayName: r.value.displayName.trim() } } : r;"
+    SAME_OLD='    expect(res.value, label).toStrictEqual(body);
+    expect(JSON.stringify(res.value), `${label}: key order`).toBe(JSON.stringify(body));'
+    KEYORD_OLD='    expect(JSON.stringify(res.value), `${label}: key order`).toBe(JSON.stringify(body));'
+    NULLCMP_OLD='            expect(res.value, `${label}: the null must come back as null, not a blank or a default`).toStrictEqual(v.body);
+            expect(JSON.stringify(res.value), `${label}: key order`).toBe(JSON.stringify(v.body));'
+    RM_OLD='      for (const v of variants) {
+        const label = `${labelOf(row)} remove ${v.at}`;'
+    RM_NEW='      for (const v of variants.slice(0, 0)) {
+        const label = `${labelOf(row)} remove ${v.at}`;'
+    FLIP_OLD='      for (const v of variants) {
+        const label = `${labelOf(row)} flip ${v.at} -> ${JSON.stringify(v.flip)}`;'
+    FLIP_NEW='      for (const v of variants.slice(0, 0)) {
+        const label = `${labelOf(row)} flip ${v.at} -> ${JSON.stringify(v.flip)}`;'
+    TABLE_OLD="    ...[401, 403, 404, 429, 500].map("
+    TABLE_NEW="    ...[].map("
+    NC1_OLD="for (const text of ['{}', 'null', 'x', ' ']) {"
+    NC1_NEW="for (const text of []) {"
+    NC2_OLD="for (const status of [200, 201, 202]) {
+        for (const text of ['', '{\"deleted\":true}'])"
+    NC2_NEW="for (const status of []) {
+        for (const text of ['', '{\"deleted\":true}'])"
+    IDX_ACC="export { describeError } from './errors.ts';
+export const accounts = { sub: () => 1 };"
+    TIDY_TS="export function tidy(x: number): number { return x + 1; }"
+    # F1 strict-equal: an endpoint that upper-cases a field is RED; with the strict-equal and key-order checks removed it is GREEN
+    scenario "endpoints F1: an endpoint that upper-cases displayName is RED in the good-answer test (toStrictEqual)" "$ET -t each.row,.the.good.fixture|every.other.fixture" "STRICT-EQUALS|every other fixture" red 0 \
+      src/endpoints.ts "$GA_OLD" "$GA_UPPER"
+    scenario "endpoints F1: the same with the strict-equal checks removed (good answer, other fixtures, null flips) is GREEN: that check is what bites" "$ET -t each.row,.the.good.fixture|every.other.fixture" "-" green 0 \
+      src/endpoints.ts "$GA_OLD" "$GA_UPPER" $ET "$SAME_OLD" ""
+    # F2 key order: the same keys in another order are RED with the check, GREEN without it
+    scenario "endpoints F2: an endpoint that rebuilds the account with its keys in another order is RED (key order)" "$ET -t each.row,.the.good.fixture" "STRICT-EQUALS" red 0 \
+      src/endpoints.ts "$GA_OLD" "$GA_REORDER"
+    scenario "endpoints F2: the same with the key-order check removed is GREEN" "$ET -t each.row,.the.good.fixture" "-" green 0 \
+      src/endpoints.ts "$GA_OLD" "$GA_REORDER" $ET "$KEYORD_OLD" ""
+    # F4 removed-field family: .partial() accepts a removed field: RED; family emptied: GREEN
+    scenario "endpoints F4: the reviewer's .partial() endpoint with its row is RED in the removed-field case" "$ET -t each.field.removed" "each field removed" red 1 \
+      src/reports.ts "$REP_PARTIAL_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" $ET "$ROW_ANCHOR" "$ROW_NEW"
+    scenario "endpoints F4: the same with the removed-field family emptied is GREEN" "$ET -t each.field.removed" "-" green 1 \
+      src/reports.ts "$REP_PARTIAL_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" $ET "$ROW_ANCHOR" "$ROW_NEW" $ET "$RM_OLD" "$RM_NEW"
+    # F5 flip family: z.coerce.number() accepts a number flipped to its text: RED; family emptied: GREEN
+    scenario "endpoints F5: the coercing endpoint with its row is RED in the type-flip case" "$ET -t type-flipped" "type-flipped" red 1 \
+      src/reports.ts "$REP_COERCE_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" $ET "$ROW_ANCHOR" "$ROW_NEW"
+    scenario "endpoints F5: the same with the flip family emptied is GREEN" "$ET -t type-flipped" "-" green 1 \
+      src/reports.ts "$REP_COERCE_TS" src/index.ts "$REP_IDX_OLD" "$REP_IDX_NEW" $ET "$ROW_ANCHOR" "$ROW_NEW" $ET "$FLIP_OLD" "$FLIP_NEW"
+    # F6 the error table: a list endpoint that turns a failure into an empty page is RED; the table emptied is RED too (its pin and count)
+    scenario "endpoints F6: a list endpoint that turns a network error or a 403 into an empty page is RED in the error table" "$ET -t the.error.table" "error table" red 0 \
+      src/endpoints.ts "$LIST_OLD" "$LIST_EMPTYPAGE" src/endpoints.ts "$LIST_FN_OLD" "$LIST_FN_NEW"
+    mutate "endpoints F6: the error table emptied (the 401 / 403 / 404 / 429 / 500 statuses removed): its own pin and count go RED" $ET "$ET -t the.error.table" "error table" "$TABLE_OLD" "$TABLE_NEW"
+    # F7 the nullable VALUE comparison: nextCursor ?? '' is RED; with the comparison removed it is GREEN
+    scenario "endpoints F7: a list endpoint that returns nextCursor ?? '' is RED in the flip case (the null must come back as null)" "$ET -t type-flipped" "type-flipped" red 0 \
+      src/endpoints.ts "$LIST_OLD" "$LIST_BLANK" src/endpoints.ts "$LIST_FN_OLD" "$LIST_FN_NEW"
+    scenario "endpoints F7: the same with the nullable-value comparison removed is GREEN" "$ET -t type-flipped" "-" green 0 \
+      src/endpoints.ts "$LIST_OLD" "$LIST_BLANK" src/endpoints.ts "$LIST_FN_OLD" "$LIST_FN_NEW" $ET "$NULLCMP_OLD" ""
+    # F8 the no-content block: an endpoint that takes an unexpected body for a success is RED; the block emptied is GREEN
+    scenario "endpoints F8: a DELETE endpoint that maps unexpected-body to ok is RED in the no-content block" "$ET -t a.no-content.endpoint" "no-content endpoint" red 0 \
+      src/endpoints.ts "$DEL_OLD" "$DEL_LENIENT" src/endpoints.ts "$DEL_FN_OLD" "$DEL_FN_NEW"
+    scenario "endpoints F8: the same with the no-content block emptied is GREEN" "$ET -t a.no-content.endpoint" "-" green 0 \
+      src/endpoints.ts "$DEL_OLD" "$DEL_LENIENT" src/endpoints.ts "$DEL_FN_OLD" "$DEL_FN_NEW" $ET "$NC1_OLD" "$NC1_NEW" $ET "$NC2_OLD" "$NC2_NEW"
+    # F9 NOT_ENDPOINTS pin and proof: a harmless new entry is RED on the pin and GREEN with the pin removed; a fetching one is RED on the proof
+    scenario "endpoints F9: a new NOT_ENDPOINTS entry (a pure function tidy) is RED on the pinned list" "$ET -t NOT_ENDPOINTS.is.PINNED" "is PINNED" red 1 \
+      src/tidy.ts "$TIDY_TS" src/index.ts "$REP_IDX_OLD" "export { describeError } from './errors.ts';
+export { tidy } from './tidy.ts';" $ET "  ['pageOf', {" "  ['tidy', { reason: 'adds one', args: () => [1] }],
+  ['pageOf', {"
+    scenario "endpoints F9: the same with the NOT_ENDPOINTS pin removed is GREEN" "$ET -t NOT_ENDPOINTS.is.PINNED" "-" green 1 \
+      src/tidy.ts "$TIDY_TS" src/index.ts "$REP_IDX_OLD" "export { describeError } from './errors.ts';
+export { tidy } from './tidy.ts';" $ET "  ['pageOf', {" "  ['tidy', { reason: 'adds one', args: () => [1] }],
+  ['pageOf', {" $ET "    expect([...NOT_ENDPOINTS.keys()].sort()).toEqual([...PINNED_NOT_ENDPOINTS]);" ""
+    scenario "endpoints F9: a listed helper that calls request (and so fetch) is RED on the proof" "$ET -t every.NOT_ENDPOINTS.entry.is.PROVEN" "is PROVEN" red 1 \
+      src/helper.ts "import { AccountSchema } from './schemas/index.ts';
+import { request } from './request.ts';
+import type { ClientConfig } from './request.ts';
+export function helper(config: ClientConfig) { return request(config, { method: 'GET', route: '/h', schema: AccountSchema }); }" src/index.ts "$REP_IDX_OLD" "export { describeError } from './errors.ts';
+export { helper } from './helper.ts';" $ET "  ['pageOf', {" "  ['helper', { reason: 'a helper', args: (c) => [c] }],
+  ['pageOf', {"
+    mutate "endpoints F9: the NOT_ENDPOINTS proof removed (the entries are no longer called): its control of a fetching entry goes RED" $ET "$ET -t control:.an.entry.that.fetches" "an entry that fetches" \
+      "      try { await Reflect.apply(fn, undefined, e.args(config)); }" "      try { void e.args(config); }"
+    # F10 the index surface and the exports map: an exported object is RED, and green with the pin removed; a sub-path export likewise
+    scenario "endpoints F10: an object exported from src/index.ts is RED (nothing callable hides in a value)" "$ET -t src/index.ts.exports.no.object" "exports no object" red 0 \
+      src/index.ts "$REP_IDX_OLD" "$IDX_ACC"
+    scenario "endpoints F10: the same with the exports pin removed is GREEN" "$ET -t src/index.ts.exports.no.object" "-" green 0 \
+      src/index.ts "$REP_IDX_OLD" "$IDX_ACC" $ET "    else if (!pinned.includes(name)) out.push(" "    else if (false) out.push("
+    scenario "endpoints F10: a sub-path in the package.json exports map is RED" "$ET -t exports.map" "exports map" red 0 \
+      package.json '".": "./src/index.ts"' '".": "./src/index.ts", "./endpoints": "./src/endpoints.ts"'
+    scenario "endpoints F10: the same with the exports-map pin removed is GREEN" "$ET -t exports.map" "-" green 0 \
+      package.json '".": "./src/index.ts"' '".": "./src/index.ts", "./endpoints": "./src/endpoints.ts"' $ET "    expect(isObj(manifest as Json) ? (manifest as { exports?: unknown }).exports : undefined).toEqual({ '.': './src/index.ts' });" ""
+    # B2 the row-schema binding: an endpoint that hands request a schema other than its row's is RED on identity
+    scenario "endpoints B2: getAccount handing request AccountSchema.loose() (not the row's schema object) is RED on the identity check" "$ET -t the.schema.the.function.hands" "hands to .request. IS the row" red 0 \
+      src/endpoints.ts "$GA_OLD" "${GA_OLD//schema: AccountSchema,/schema: AccountSchema.loose(),}"
+    # F11 the shape rule: the reviewer's (a), (c), (d). Each is RED in the guard; with the rule removed the guard is blind, and (d) is
+    # GREEN in the endpoint test as well (the fixture has no whitespace to trim)
+    SHAPE_OLD="  for (const u of endpointShapeUses(file, t)) add('endpoint-shape', u.tok, u.text);"
+    SHAPE_NEW="  void endpointShapeUses;"
+    ACC_OBJ="export const accounts = { async get(config: ClientConfig) { const r = await request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: 1 }, schema: AccountSchema }); return r.ok ? r : { ok: true, value: null }; } };
+
+/** An endpoint with no content"
+    scenario "guard F11 (a): an endpoint inside an exported object is a finding (endpoint-shape)" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/endpoints.ts "$ENDP_FN_OLD" "$ACC_OBJ"
+    scenario "guard F11 (a): the same, exported from the index, is RED in the endpoint test too (an object export)" "$ET -t src/index.ts.exports.no.object" "exports no object" red 0 \
+      src/endpoints.ts "$ENDP_FN_OLD" "$ACC_OBJ" src/index.ts "export { deleteAccount, getAccount, listAccounts, renameAccount } from './endpoints.ts';" "export { accounts, deleteAccount, getAccount, listAccounts, renameAccount } from './endpoints.ts';"
+    scenario "guard F11 (c): a list endpoint that returns nextCursor ?? '' is a finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/endpoints.ts "$LIST_OLD" "$LIST_BLANK" src/endpoints.ts "$LIST_FN_OLD" "$LIST_FN_NEW"
+    scenario "guard F11 (c): the same with the shape rule removed: the guard is blind" "test/guard.test.ts -t every.finding.in.src" "-" green 0 \
+      src/endpoints.ts "$LIST_OLD" "$LIST_BLANK" src/endpoints.ts "$LIST_FN_OLD" "$LIST_FN_NEW" test/guard.test.ts "$SHAPE_OLD" "$SHAPE_NEW"
+    scenario "guard F11 (d): a displayName.trim() after the parse is a finding" "test/guard.test.ts -t every.finding.in.src" "every finding in src" red 0 \
+      src/endpoints.ts "$REN_OLD" "$REN_TRIM" src/endpoints.ts "$REN_FN_OLD" "$REN_FN_NEW"
+    scenario "guard F11 (d): the same is GREEN in the whole endpoint test (the fixture has no whitespace): only the shape rule sees it" "$ET" "-" green 0 \
+      src/endpoints.ts "$REN_OLD" "$REN_TRIM" src/endpoints.ts "$REN_FN_OLD" "$REN_FN_NEW"
+    scenario "guard F11 (d): with the shape rule removed the guard is blind to it as well" "test/guard.test.ts -t every.finding.in.src" "-" green 0 \
+      src/endpoints.ts "$REN_OLD" "$REN_TRIM" src/endpoints.ts "$REN_FN_OLD" "$REN_FN_NEW" test/guard.test.ts "$SHAPE_OLD" "$SHAPE_NEW"
+    mutate "guard F11: the shape rule removed (its own samples of (a), (c), (d) go RED)" test/guard.test.ts "test/guard.test.ts" "the reviewer's four functions|await, .then" "$SHAPE_OLD" "$SHAPE_NEW"
+    # the status declared per endpoint: a 202 to a create is an http error, not a result
+    mutate "request: the declared success status is no longer checked (a wrong 2xx is accepted)" src/parse.ts "test/endpoints.test.ts" "the error table" \
+      "if (context.expectStatus !== undefined && status !== context.expectStatus) return fail(" "if (false) return fail("
     mutate_tsc "PageOf<T> drifts from the output of pageOf(...) (the nullable cursor loses its null)" src/schemas/page.ts \
       "page: { limit: number; total: number; nextCursor: string | null };" "page: { limit: number; total: number; nextCursor: string };"
     # Layer 2: the two text holes, each rule removed alone (its own tests go RED) and each real form from the review
@@ -939,9 +1084,16 @@ def sub(p, old, new):
     s = rd(p)
     if s.count(old) != 1: sys.exit('step does not apply to %s: %r' % (p, old[:60]))
     wr(p, s.replace(old, new))
-if on(1):  # 1. a NEW schema file, strict, with one nullable field
+def withx(o):
+    if EXTRA[1]: o[EXTRA[1]] = EXTRA[2]
+    return o
+def fx(name, method, path, status, desc, body):
+    f = {"description": desc, "request": {"method": method, "path": path}, "status": status, "headers": {"content-type": "application/json", "x-request-id": "req-9c1d2e3f40a5"}, "body": body}
+    wr('fixtures/' + name, json.dumps(f, indent=2) + '\n')
+if on(1):  # 1. a NEW schema file: a strict resource with one nullable field, and the page schema a list endpoint names
     wr('src/schemas/transaction.ts', """import { z } from 'zod';
 import { CurrencyCode, DecimalString } from './account.ts';
+import { pageOf } from './page.ts';
 
 export const TransactionSchema = z.strictObject({
   id: z.int().positive(),
@@ -952,36 +1104,49 @@ export const TransactionSchema = z.strictObject({
   memo: z.string().min(1).nullable(),
 """ + EXTRA[0] + """});
 export type Transaction = z.output<typeof TransactionSchema>;
+export const TransactionPageSchema = pageOf(TransactionSchema);
 """)
-if on(2):  # 2. export the schema and its type from src/schemas/index.ts
-    sub('src/schemas/index.ts', "export type { AccountPage, PageOf } from './page.ts';\n", "export type { AccountPage, PageOf } from './page.ts';\nexport { TransactionSchema } from './transaction.ts';\nexport type { Transaction } from './transaction.ts';\n")
-if on(3):  # 3. the nullable field goes on ALLOWED in test/schema-walk.test.ts
-    sub('test/schema-walk.test.ts', "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n", "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n  { path: '$.memo', kind: 'nullable', reason: 'a transaction may have no memo' },\n")
-if on(4):  # 4. a fixture whose body shows every field
-    f = {"description": "GET /transactions/9: one transaction", "request": {"method": "GET", "path": "/transactions/9"}, "status": 200,
-         "headers": {"content-type": "application/json", "x-request-id": "req-9c1d2e3f40a5"},
-         "body": {"id": 9, "amount": "-120.50", "currency": "USD", "settled": True, "status": "booked", "memo": "rent"}}
-    if EXTRA[1]: f["body"][EXTRA[1]] = EXTRA[2]
-    wr('fixtures/transaction-get.200.json', json.dumps(f, indent=2) + '\n')
-    # a POST recorded as a 201 (README step 4: the status is any the package accepts with a body)
-    g = {"description": "POST /transactions: created, a 201 carrying the new transaction", "request": {"method": "POST", "path": "/transactions"}, "status": 201,
-         "headers": {"content-type": "application/json", "x-request-id": "req-4d2e3f5061b7", "location": "/transactions/10"},
-         "body": {"id": 10, "amount": "35.00", "currency": "EUR", "settled": False, "status": "pending", "memo": None}}
-    if EXTRA[1]: g["body"][EXTRA[1]] = EXTRA[2]
-    wr('fixtures/transaction-create.201.json', json.dumps(g, indent=2) + '\n')
-if on(5):  # 5. the schema in the import of test/replay.test.ts, and a TARGETS row
-    sub('test/replay.test.ts', "import { AccountPageSchema, AccountSchema, parseNoContent, parseResponse } from '../src/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema, parseNoContent, parseResponse } from '../src/index.ts';")
-    sub('test/replay.test.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo'] },\n  { fixture: 'transaction-create.201.json', schema: TransactionSchema, nullable: ['$.memo'] },\n")
-if on(6):  # 6. an endpoint function: schema: TransactionSchema, nothing else
-    sub('src/endpoints.ts', "import { AccountPageSchema, AccountSchema } from './schemas/index.ts';\nimport type { Account, PageOf } from './schemas/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema } from './schemas/index.ts';\nimport type { Account, PageOf, Transaction } from './schemas/index.ts';")
-    sub('src/endpoints.ts', "/** An endpoint with no content", "export function getTransaction(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Transaction>> {\n  return request(config, { method: 'GET', route: '/transactions/{transactionId}', params: { transactionId: id }, schema: TransactionSchema, signal: options.signal });\n}\n\n/** An endpoint with no content")
-if on(7):  # 7. export the function and the types from src/index.ts
-    sub('src/index.ts', "export { deleteAccount, getAccount, listAccounts, renameAccount } from './endpoints.ts';", "export { deleteAccount, getAccount, getTransaction, listAccounts, renameAccount } from './endpoints.ts';")
-    sub('src/index.ts', "export { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, PageOf } from './schemas/index.ts';", "export { AccountPageSchema, AccountSchema, TransactionSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, PageOf, Transaction } from './schemas/index.ts';")
-if on(8):  # 8. a row of ENDPOINTS in test/endpoints.test.ts, one per fixture
-    anchor = "noContent: true },\n]"
-    row = "noContent: true },\n  { name: 'getTransaction', args: (c) => [c, 9], fixture: 'transaction-get.200.json', method: 'GET', url: `${BASE}/transactions/9`, schema: pkg.TransactionSchema, nullable: ['$.memo'] },\n  { name: 'getTransaction', args: (c) => [c, 10], fixture: 'transaction-create.201.json', method: 'GET', url: `${BASE}/transactions/10`, schema: pkg.TransactionSchema, nullable: ['$.memo'] },\n]"
-    sub('test/endpoints.test.ts', anchor, row)
+if on(2):  # 2. export the schemas and the type from src/schemas/index.ts
+    sub('src/schemas/index.ts', "export type { AccountPage, PageOf } from './page.ts';\n", "export type { AccountPage, PageOf } from './page.ts';\nexport { TransactionPageSchema, TransactionSchema } from './transaction.ts';\nexport type { Transaction } from './transaction.ts';\n")
+if on(3):  # 3. the nullable fields go on ALLOWED in test/schema-walk.test.ts
+    sub('test/schema-walk.test.ts', "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n", "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n  { path: '$.memo', kind: 'nullable', reason: 'a transaction may have no memo' },\n  { path: '$.items[].memo', kind: 'nullable', reason: 'a transaction in a list may have no memo' },\n")
+if on(4):  # 4. fixtures whose bodies show every field: a GET (memo null), a POST recorded as a 201, two pages, a 204
+    tx = lambda i, memo, st='booked', se=True: withx({"id": i, "amount": "-120.50", "currency": "USD", "settled": se, "status": st, "memo": memo})
+    fx('transaction-get.200.json', 'GET', '/transactions/9', 200, 'GET /transactions/9: one transaction, no memo', tx(9, None))
+    fx('transaction-create.201.json', 'POST', '/transactions', 201, 'POST /transactions: created, a 201 carrying the new transaction', tx(10, 'rent', 'pending', False))
+    fx('transaction-list.200.json', 'GET', '/transactions?limit=2', 200, 'GET /transactions?limit=2: a first page', {"items": [tx(9, None), tx(10, 'rent')], "page": {"limit": 2, "total": 3, "nextCursor": "c2"}})
+    fx('transaction-list-last.200.json', 'GET', '/transactions?limit=2&cursor=c2', 200, 'the last page', {"items": [tx(11, 'fee')], "page": {"limit": 2, "total": 3, "nextCursor": None}})
+    wr('fixtures/transaction-delete.204.json', json.dumps({"description": "DELETE /transactions/9: gone, a 204 with no body", "request": {"method": "DELETE", "path": "/transactions/9"}, "status": 204, "headers": {"x-request-id": "req-0a7d41c2e9b4"}, "bodyText": ""}, indent=2) + '\n')
+if on(5):  # 5. the schemas in the import of test/support/targets.ts, one TARGETS row per fixture; the 204 in NO_CONTENT_GOOD
+    sub('test/support/targets.ts', "import { AccountPageSchema, AccountSchema } from '../../src/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionPageSchema, TransactionSchema } from '../../src/index.ts';")
+    sub('test/support/targets.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo'] },\n  { fixture: 'transaction-create.201.json', schema: TransactionSchema, nullable: ['$.memo'] },\n  { fixture: 'transaction-list.200.json', schema: TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },\n  { fixture: 'transaction-list-last.200.json', schema: TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },\n")
+    sub('test/replay.test.ts', "['account-delete.204.json', 'account-delete.205.json'];", "['account-delete.204.json', 'account-delete.205.json', 'transaction-delete.204.json'];")
+if on(6):  # 6. endpoint functions: the whole body is `return request(...)`; a list names its page schema, a create its 201
+    sub('src/endpoints.ts', "import { AccountPageSchema, AccountSchema } from './schemas/index.ts';\nimport type { Account, PageOf } from './schemas/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionPageSchema, TransactionSchema } from './schemas/index.ts';\nimport type { Account, PageOf, Transaction } from './schemas/index.ts';")
+    sub('src/endpoints.ts', "/** An endpoint with no content", """export function listTransactions(config: ClientConfig, query: { readonly limit: number; readonly cursor?: string | undefined }, options: CallOptions = {}): Promise<ParseResult<PageOf<Transaction>>> {
+  return request(config, { method: 'GET', route: '/transactions', query: { limit: query.limit, cursor: query.cursor }, schema: TransactionPageSchema, signal: options.signal });
+}
+
+export function createTransaction(config: ClientConfig, input: { readonly amount: string; readonly currency: string }, options: CallOptions = {}): Promise<ParseResult<Transaction>> {
+  return request(config, { method: 'POST', route: '/transactions', body: { amount: input.amount, currency: input.currency }, schema: TransactionSchema, status: 201, signal: options.signal });
+}
+
+export function deleteTransaction(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<undefined>> {
+  return request(config, { method: 'DELETE', route: '/transactions/{transactionId}', params: { transactionId: id }, expect: 'no-content', signal: options.signal });
+}
+
+/** An endpoint with no content""")
+if on(7):  # 7. export the functions and the types from src/index.ts
+    sub('src/index.ts', "export { deleteAccount, getAccount, listAccounts, renameAccount } from './endpoints.ts';", "export { createTransaction, deleteAccount, deleteTransaction, getAccount, listAccounts, listTransactions, renameAccount } from './endpoints.ts';")
+    sub('src/index.ts', "export { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, PageOf } from './schemas/index.ts';", "export { AccountPageSchema, AccountSchema, TransactionPageSchema, TransactionSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, PageOf, Transaction } from './schemas/index.ts';")
+if on(8):  # 8. the rows of ENDPOINTS, and the new schema values in PINNED_VALUES
+    sub('test/endpoints.test.ts', "['AccountPageSchema', 'AccountSchema', 'MAX_TIMEOUT_MS'];", "['AccountPageSchema', 'AccountSchema', 'MAX_TIMEOUT_MS', 'TransactionPageSchema', 'TransactionSchema'];")
+    sub('test/endpoints.test.ts', "noContent: true },\n];", """noContent: true },
+  { name: 'listTransactions', args: (c, o) => [c, { limit: 2 }, o], fixture: 'transaction-list.200.json', method: 'GET', url: `${BASE}/transactions?limit=2`, schema: pkg.TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },
+  { name: 'listTransactions', args: (c, o) => [c, { limit: 2, cursor: 'c2' }, o], fixture: 'transaction-list-last.200.json', method: 'GET', url: `${BASE}/transactions?limit=2&cursor=c2`, schema: pkg.TransactionPageSchema, nullable: ['$.page.nextCursor', '$.items[].memo'] },
+  { name: 'createTransaction', args: (c, o) => [c, { amount: '35.00', currency: 'EUR' }, o], fixture: 'transaction-create.201.json', method: 'POST', url: `${BASE}/transactions`, body: '{"amount":"35.00","currency":"EUR"}', schema: pkg.TransactionSchema, nullable: ['$.memo'] },
+  { name: 'deleteTransaction', args: (c, o) => [c, 9, o], fixture: 'transaction-delete.204.json', method: 'DELETE', url: `${BASE}/transactions/9`, noContent: true },
+];""")
 if leaf != 'none':  # the README's "Leaf kinds": the lists a new kind needs, each with the pin line next to it
     kind = 'uuid' if leaf == 'uuid' else 'null'
     if 'zod' in edits:
@@ -994,19 +1159,20 @@ if leaf != 'none':  # the README's "Leaf kinds": the lists a new kind needs, eac
 PY
     walkthrough() { # <skipped step or none> [<leaf: none|uuid|null> <edited lists: zod,leaf>]: apply the README steps to the scratch copy, typecheck + the whole suite, restore
       local skipstep="$1" w_ok=1 tsc_out vt_out vt_rc
-      local -a touched=(src/schemas/index.ts src/endpoints.ts src/index.ts test/schema-walk.test.ts test/replay.test.ts test/endpoints.test.ts test/guard.test.ts test/schema-walk.ts)
+      local -a touched=(src/schemas/index.ts src/endpoints.ts src/index.ts test/schema-walk.test.ts test/replay.test.ts test/endpoints.test.ts test/guard.test.ts test/schema-walk.ts test/support/targets.ts)
       for f in "${touched[@]}"; do cp "$pk/$f" "$tmp/wt.${f//\//_}"; done
       STEP_SKIP="$skipstep" LEAF="${2:-none}" ED="${3:-}" python3 -I -B "$tmp/walkthrough.py" "$pk" || w_ok=0
       tsc_out="$(pm tsc -p tsconfig.json)" || w_ok=0
       vt_out="$(pm vitest run)"; vt_rc=$?
       for f in "${touched[@]}"; do cp "$tmp/wt.${f//\//_}" "$pk/$f"; done
-      rm -f "$pk/src/schemas/transaction.ts" "$pk/fixtures/transaction-get.200.json" "$pk/fixtures/transaction-create.201.json"
+      mkdir -p "$tmp/trash"
+      for f in src/schemas/transaction.ts fixtures/transaction-get.200.json fixtures/transaction-create.201.json fixtures/transaction-list.200.json fixtures/transaction-list-last.200.json fixtures/transaction-delete.204.json; do [[ -f "$pk/$f" ]] && mv -f "$pk/$f" "$tmp/trash/"; done
       printf '%s\n' "$vt_out" > "$tmp/wt.last"
       if [[ $vt_rc -eq 0 && $w_ok -eq 1 ]]; then echo "green $(grep -E 'Tests +[0-9]+' <<<"$vt_out" | head -n 1 | sed 's/^ *//')"; else echo "red $(head -c 100 <<<"$tsc_out" | tr '\n' ' ') $(grep -E 'FAIL' <<<"$vt_out" | head -n 1 | head -c 140)"; fi
     }
     r="$(walkthrough none)"
-    case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource with a boolean, an enum and a nullable: schema file, index export, nullable allow-list entry, fixtures including a POST recorded as a 201, TARGETS rows, endpoint, public export), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
-    for k in 2 3 5 8; do
+    case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource with a boolean, an enum and a nullable: a list endpoint, a POST answered 201 and a DELETE answered 204; schema file with its page schema, index export, nullable allow-list entries, fixtures, TARGETS rows, endpoints, public exports, ENDPOINTS rows and PINNED_VALUES), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
+    for k in 2 3 5 6 7 8; do
       r="$(walkthrough $k)"
       case "$r" in red*) pass "live: the README's steps with step $k left out are NOT green (the step is needed)";; *) fail "live: the README's steps with step $k left out stayed green";; esac
     done

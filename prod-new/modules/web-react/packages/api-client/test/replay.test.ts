@@ -10,18 +10,13 @@ import { FIXTURE_DIR, loadFixture, responseOf } from './helpers.ts';
 import type { Fixture, Json } from './helpers.ts';
 import type { SchemaModule } from './schema-walk.ts';
 import { FACTORY_EXPORT, closedValues, isFactoryExample, isSchema, kindAt, loadSchemaModules, schemaAt, signature } from './schema-walk.ts';
+import { TARGETS, showsProblems } from './support/targets.ts';
+import type { Target } from './support/targets.ts';
 import { flipVariants, fmt, gram, isObj, nodes, removedVariants, replaceAt, schemaErrorProblem, unknownKeyVariants } from './support/variants.ts';
 
-// To add an endpoint: put its good fixture in fixtures/ and one row here. Every bad variant below is GENERATED from
+// To add an endpoint: put its good fixture in fixtures/ and one row in TARGETS (test/support/targets.ts). Every bad variant below is GENERATED from
 // the fixture's body, so a new field is covered the moment the fixture shows it; a schema field that no fixture
 // shows fails 'every schema path is shown by a fixture'.
-interface Target { readonly fixture: string; readonly schema: z.ZodType; readonly nullable: readonly string[]; readonly inline?: Fixture }
-const TARGETS: readonly Target[] = [
-  { fixture: 'account-get.200.json', schema: AccountSchema, nullable: [] },
-  { fixture: 'account-create.201.json', schema: AccountSchema, nullable: [] },
-  { fixture: 'accounts-list.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },
-  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },
-];
 const ERROR_FIXTURES = ['account-get.404.json', 'account-get.502.json'];
 // Endpoints declared `expect: 'no-content'`: the good ones (an empty 204, an empty 205; any number of them) and the two that
 // are NOT no-content.
@@ -174,9 +169,21 @@ describe('replay: recorded good responses', () => {
       for (const p of shown) expect(declared.has(p), `${t.fixture}: fixture path ${p} is not in the schema`).toBe(true);
     }
   });
+  it('the fixtures of each schema show it whole TOGETHER: every array with an element, every nullable path as null in one and as a value in another', () => {
+    for (const schema of new Set(TARGETS.map((t) => t.schema))) expect(showsProblems(schema, TARGETS)).toEqual([]);
+  });
+  it('control: an array no fixture fills, and a nullable shown only as null or only as a value, are each named', () => {
+    const arr = z.strictObject({ items: z.array(z.string()), note: z.string().nullable() });
+    const mk = (note: string | null, items: string[], nullable: string[]): Target => ({ fixture: 'inline', schema: arr, nullable, inline: { description: 'inline', request: { method: 'GET', path: '/x' }, status: 200, headers: {}, body: { items, note } } });
+    expect(showsProblems(arr, [mk('n', ['a'], ['$.note']), mk(null, [], ['$.note'])])).toEqual([]);
+    expect(showsProblems(arr, [mk('n', [], ['$.note']), mk(null, [], ['$.note'])]).join()).toContain('$.items: an array that no fixture shows with an element');
+    expect(showsProblems(arr, [mk('n', ['a'], ['$.note'])]).join()).toContain('no fixture shows it null');
+    expect(showsProblems(arr, [mk(null, ['a'], ['$.note'])]).join()).toContain('no fixture shows it with a value');
+    expect(showsProblems(arr, [])).toEqual(['no target has this schema']);
+  });
   it('every ...Schema the schemas barrel exports, and every declared factory applied to its example, has a good fixture in TARGETS', async () => {
     const missing = uncovered(barrel, await loadSchemaModules(fileURLToPath(new URL('../src/schemas/', import.meta.url))), TARGETS);
-    expect(missing.map((m) => `${m}. Add a good fixture in fixtures/ and a row in TARGETS of test/replay.test.ts (README, "Adding an endpoint", steps 4 and 5)`)).toEqual([]);
+    expect(missing.map((m) => `${m}. Add a good fixture in fixtures/ and a row in TARGETS of test/support/targets.ts (README, "Adding an endpoint", steps 4 and 5)`)).toEqual([]);
   });
   it('control: an exported schema no target uses, and a factory whose result no target has, are both named as uncovered', async () => {
     const extra = z.strictObject({ id: z.int().positive() });
