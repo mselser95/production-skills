@@ -1,0 +1,24 @@
+import type { ParseResult } from './errors.ts';
+import { request } from './request.ts';
+import type { ClientConfig } from './request.ts';
+import { AccountPageSchema, AccountSchema } from './schemas/index.ts';
+import type { Account, AccountPage } from './schemas/index.ts';
+
+// The example endpoints. Adding one: a schema in src/schemas/, a fixture in fixtures/, one line in
+// test/replay.test.ts's TARGETS table (the bad variants are generated), and a function here.
+
+export interface CallOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
+export function getAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  return request(config, { method: 'GET', route: '/accounts/{accountId}', params: { accountId: id }, schema: AccountSchema, signal: options.signal });
+}
+
+export function listAccounts(config: ClientConfig, query: { readonly limit: number; readonly cursor?: string | undefined }, options: CallOptions = {}): Promise<ParseResult<AccountPage>> {
+  return request(config, { method: 'GET', route: '/accounts', query: { limit: query.limit, cursor: query.cursor }, schema: AccountPageSchema, signal: options.signal });
+}
+
+export function renameAccount(config: ClientConfig, id: number, displayName: string, options: CallOptions = {}): Promise<ParseResult<Account>> {
+  return request(config, { method: 'PATCH', route: '/accounts/{accountId}', params: { accountId: id }, body: { displayName }, schema: AccountSchema, signal: options.signal });
+}

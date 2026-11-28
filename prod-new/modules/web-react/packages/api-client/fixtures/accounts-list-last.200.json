@@ -1,0 +1,20 @@
+{
+  "description": "GET /accounts?limit=2&cursor=...: the last page, no next cursor",
+  "request": { "method": "GET", "path": "/accounts?limit=2&cursor=eyJhZnRlciI6NDgyNH0" },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req-c91e4470d3f5"
+  },
+  "body": {
+    "items": [
+      {
+        "id": 4825,
+        "displayName": "Payroll – 東京",
+        "balance": { "amount": "0", "currency": "JPY" },
+        "updatedAt": "2026-11-20T00:00:00.000Z"
+      }
+    ],
+    "page": { "limit": 2, "total": 5, "nextCursor": null }
+  }
+}

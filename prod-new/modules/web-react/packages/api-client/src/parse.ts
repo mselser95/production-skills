@@ -1,0 +1,116 @@
+import type { z } from 'zod';
+import type { ApiError, BodyReason, IssueCode, NetworkReason, ParseResult, SchemaIssue } from './errors.ts';
+
+// parseResponse is the ONLY code in the package that reads a response body (`.text()` and `JSON.parse` appear here
+// and nowhere else; test/guard.test.ts pins it). It never throws for anything a server or the network can do, and it
+// never returns a value that did not pass the schema.
+
+/** The part of a fetch `Response` this package uses. A real `Response` satisfies it. */
+export interface ResponseLike {
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  text(): Promise<string>;
+}
+
+export interface ParseContext {
+  /** A route label such as `GET /accounts/{accountId}`: constant text, never user input. */
+  readonly endpoint: string;
+  /** The signal the request ran under: lets a body read that dies on abort or timeout be told from a broken stream. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+const MAX_ISSUES = 20;
+const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const JSON_TYPE = /^application\/(?:[a-z0-9.+-]+\+)?json\s*(?:;.*)?$/;
+const SEGMENT = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/** 'timeout' / 'abort' when the signal has fired, null while it has not (or when there is none). */
+export function classifyAbort(signal: AbortSignal | undefined): Extract<NetworkReason, 'abort' | 'timeout'> | null {
+  if (signal === undefined || !signal.aborted) return null;
+  const reason: unknown = signal.reason;
+  const named = typeof reason === 'object' && reason !== null && 'name' in reason && reason.name === 'TimeoutError';
+  return named ? 'timeout' : 'abort';
+}
+
+function requestIdOf(response: ResponseLike): string | null {
+  try {
+    const v = response.headers.get('x-request-id');
+    return typeof v === 'string' && REQUEST_ID.test(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function pathOf(path: readonly PropertyKey[]): string {
+  let out = '$';
+  for (const seg of path) {
+    if (typeof seg === 'number') out += `[${seg}]`;
+    else if (typeof seg === 'string' && SEGMENT.test(seg)) out += `.${seg}`;
+    else out += '.?';
+  }
+  return out;
+}
+
+function codeOf(code: string): IssueCode {
+  switch (code) {
+    case 'invalid_type':
+    case 'invalid_value':
+    case 'invalid_union':
+      return 'type';
+    case 'invalid_format':
+      return 'format';
+    case 'too_small':
+    case 'too_big':
+    case 'not_multiple_of':
+      return 'range';
+    case 'unrecognized_keys':
+      return 'unknown-key';
+    default:
+      return 'other';
+  }
+}
+
+function issuesOf(error: z.ZodError): SchemaIssue[] {
+  return error.issues.slice(0, MAX_ISSUES).map((i) => ({ path: pathOf(i.path), code: codeOf(i.code) }));
+}
+
+function fail(error: ApiError): { readonly ok: false; readonly error: ApiError } {
+  return { ok: false, error };
+}
+
+export async function parseResponse<S extends z.ZodType>(schema: S, response: ResponseLike, context: ParseContext): Promise<ParseResult<z.output<S>>> {
+  const endpoint = context.endpoint;
+  let requestId: string | null = null;
+  const bodyFail = (reason: BodyReason): ParseResult<never> => fail({ kind: 'body', endpoint, requestId, reason });
+  try {
+    requestId = requestIdOf(response);
+    const status = response.status;
+    if (!Number.isInteger(status) || status < 200 || status >= 300) {
+      return fail({ kind: 'http', endpoint, requestId, status: Number.isInteger(status) ? status : 0 });
+    }
+    if (status === 204 || status === 205) return bodyFail('empty');
+    const contentType = response.headers.get('content-type');
+    if (typeof contentType !== 'string' || !JSON_TYPE.test(contentType.trim().toLowerCase())) return bodyFail('content-type');
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      const aborted = classifyAbort(context.signal);
+      if (aborted !== null) return fail({ kind: 'network', endpoint, reason: aborted });
+      return bodyFail('read-failed');
+    }
+    if (typeof text !== 'string' || text.trim() === '') return bodyFail('empty');
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return bodyFail('invalid-json');
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) return fail({ kind: 'schema', endpoint, requestId, issues: issuesOf(parsed.error) });
+    return { ok: true, value: parsed.data };
+  } catch {
+    // A hostile response object or a throwing schema: still a typed error, never an exception.
+    return bodyFail('read-failed');
+  }
+}
