@@ -21,9 +21,41 @@ import { describe, expect, it } from 'vitest';
 //
 // Rules (a finding is `file | kind | text | line`):
 //   member    .toFixed .toPrecision .toExponential .toLocaleString .toString .valueOf (any use)
-//   call      parseFloat( parseInt( Number( String( isFinite( isNaN(   (Number.isInteger / Number.isNaN / isSafeInteger are not these)
-//   numparse  Number.parseFloat / Number.parseInt
-//   math      Math.<anything>
+//   call      parseFloat( parseInt( Number( String( BigInt( isFinite( isNaN(   (a call, or a `new`, of one of the globals)
+//   global    the globals of the ALLOW-LIST below, in any position the other rules do not name: a bare value or a key
+//             (`xs.map(Number)`, `const n = Number`, `(Number)(s)`, `Number['parseFloat']`, `{ Number: 1 }`, `JSON`), a member
+//             that is not on the list (`Number.isFinite`, `Number.EPSILON`, `String.raw`, `JSON.parse`), `BigInt` and `String` as a
+//             value, `parseFloat` / `parseInt` ANYWHERE (bare, after a dot, as a key or a value), `isFinite` / `isNaN` not after a
+//             dot (or after a global-object prefix)
+//   numparse  Number.parseFloat / Number.parseInt (also `Number?.parseInt`)
+//   math      Math.<anything>, and `Math` not followed by a dot (`const m = Math`, `Math['round']`)
+//   cast      an ALLOW-LIST of assertions: `as` is allowed ONLY as `as const` and in `import { a as b }` / `import * as ns` /
+//             `export { a as b }` renames; every other `as T` (`as never`, `as {}`, `as unknown`, `as unknown as T`) and every
+//             angle-bracket assertion `<T>x` is a finding (a generic arrow `<T>(x) => y` is not); `satisfies` is allowed. And the
+//             identifier `any` as a TYPE in any position (a property KEY `{ any: 1 }` after `{` `,` `;` before `:` is clean)
+//   guard     a user-defined type guard (`v is T`, `this is T`) or assertion signature (`asserts v`)
+//   directive a `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck` comment (the only rule that reads comments)
+//   Date.parse / Date.UTC are findings of kind `global` too: a string read into a float of milliseconds, with no cast to show for it
+//
+//   A NEW MEMBER OF A GLOBAL: GLOBAL_MEMBERS is pinned (the README list must equal it, and every entry must still be used in src/),
+//   so a one-off need (`Number.MAX_SAFE_INTEGER`, `Number.isFinite`, `String(n)`, `Math.max`) is an ALLOW entry for its one line
+//   (file, kind and text as the failure prints them, the whole source line, a why) plus a bump of ALLOW_COUNT. The suite follows
+//   these steps literally on a scratch copy (scripts/tests/web-format-selftest.sh, live section).
+//
+//   THE ALLOW-LIST OF GLOBALS (a rule on WHERE a name may appear, not a list of banned spellings: a deny-list of spellings
+//   let `xs.map(Number)`, `const n = Number` and `JSON.parse(s)` through: measured on the parent guard). Of the globals below, exactly the
+//   members src/ really uses are allowed, and only as `Name.member` (a call or a callback), never as a bare value:
+//       Number.isInteger  Number.isSafeInteger  Number.isNaN      (tests of a number that is already there: no coercion)
+//       String.fromCharCode                                       (an ASCII digit from a code, round.ts)
+//       JSON.stringify                                            (a cache key built from options, locale.ts)
+//   Everything else of `Number`, `String`, `BigInt`, `JSON`, `Math`, `Intl`, `parseFloat`, `parseInt`, `isFinite`, `isNaN` is
+//   a finding in every position. The uses that remain findings and are exempt, `Math.min` / `Math.max` (digit-count and slice
+//   bounds) and `String(value)` after `Number.isSafeInteger`, are per-line ALLOW entries below, as before: that mechanism is
+//   KEPT, because it pins the exact source line and the count, which a member list cannot; the list above only holds the
+//   members whose use is a non-finding by nature. A property merely NAMED `Number` / `String` / `JSON` on another object
+//   (`x.Number`, `o.String(1)`) is not the global; one NAMED `parseFloat` / `parseInt` IS a finding (src has no reason to
+//   spell it, so the rule does not try to tell it from the global). A comment or a string containing `Number(x)` is neither.
+//
 //   unary     a prefix + (any operand) or a prefix - on a non-literal operand: after an operator, an opener, a keyword such as
 //             `return` / `await` / `yield`, a logical `!`, or the `)` of an if / while / for / with head (a postfix non-null `x!` is a value)
 //   arith     * / % ** and their compound assignments (text = the operator with its neighbours); a generator's `function*` is not
@@ -46,7 +78,7 @@ import { describe, expect, it } from 'vitest';
 // NOT flagged (documented, not hidden): binary `+` and `-` in general (index arithmetic and string concatenation are
 // everywhere and the rule would need types: `x - y` on strings converts like `* 1`), `++` / `--`, `|` between two
 // non-literals (it is the type-union token), `valueOf` reached by a computed member name (`x['valueOf']()`), any
-// other computed member name or string-built name (`Math['round']`, `globalThis['Number']`, `'for' + 'mat'`; a string that is
+// other computed member name or string-built name (`x['toFixed']`, `globalThis['Number']`, `'for' + 'mat'`; a string that is
 // exactly one of the five Intl names IS flagged), unicode-escaped identifiers
 // (`\u004dath`), a statement that begins with a sign right after a block (`}` then `+x;`; after the head of an `if` / `while` /
 // `for` / `with` it IS flagged), integer literals below ten digits (fixed samples such as 1, -1, 1000), a type position `Intl.X` after
@@ -70,7 +102,7 @@ const ID_START = /[A-Za-z_$]/;
 const ID_PART = /[A-Za-z0-9_$]/;
 const KEYWORDS_BEFORE_REGEX = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'instanceof', 'else', 'do', 'await', 'yield']);
 
-export function lex(src: string): Token[] {
+export function lex(src: string, comments?: { text: string; line: number }[]): Token[] {
   const out: Token[] = [];
   let i = 0;
   let line = 1;
@@ -108,11 +140,14 @@ export function lex(src: string): Token[] {
     const two = src.slice(i, i + 2);
     if (c === '\n') { line++; i++; continue; }
     if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
-    if (two === '//') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (two === '//') { const from = i; while (i < src.length && src[i] !== '\n') i++; comments?.push({ text: src.slice(from, i), line }); continue; }
     if (two === '/*') {
+      const from = i;
+      const first = line;
       i += 2;
       while (i < src.length && src.slice(i, i + 2) !== '*/') { if (src[i] === '\n') line++; i++; }
       i += 2;
+      comments?.push({ text: src.slice(from, i), line: first });
       continue;
     }
     if (c === '"' || c === "'") {
@@ -176,15 +211,38 @@ export interface Finding {
 }
 
 const MEMBERS = new Set(['toFixed', 'toPrecision', 'toExponential', 'toLocaleString', 'toString', 'valueOf']);
-const CALLS = new Set(['parseFloat', 'parseInt', 'Number', 'String', 'isFinite', 'isNaN']);
+/** The members of the globals that src/ really uses and that coerce nothing: the ONLY non-finding uses (see the header). */
+export const GLOBAL_MEMBERS: Readonly<Record<string, ReadonlySet<string>>> = {
+  Number: new Set(['isInteger', 'isSafeInteger', 'isNaN']),
+  String: new Set(['fromCharCode']),
+  JSON: new Set(['stringify']),
+};
+const PARSERS = new Set(['parseFloat', 'parseInt']);
+const SLOPPY = new Set(['isFinite', 'isNaN']);
+const CONSTRUCTORS = new Set(['Number', 'String', 'BigInt']);
 const ARITH = new Set(['*', '/', '%', '**', '*=', '/=', '%=', '**=']);
 const BITWISE = new Set(['~', '^', '&', '<<', '>>', '>>>', '|=', '&=', '^=', '<<=', '>>=', '>>>=']);
 const INTL_MEMBERS = new Set(['format', 'formatToParts', 'formatRange', 'formatRangeToParts', 'resolvedOptions']);
 const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self', 'global']);
 const CLOSERS = new Set([')', ']', '}']);
 
-export function scan(source: string): Finding[] {
+/** The `Name.member` uses of the globals of GLOBAL_MEMBERS in a source (any prefix but another object's), for the stale check. */
+export function globalUses(source: string): string[] {
   const t = lex(source);
+  const out: string[] = [];
+  t.forEach((tok, i) => {
+    const dotBefore = t[i - 1]?.text === '.' || t[i - 1]?.text === '?.';
+    const own = !dotBefore || GLOBAL_OBJECTS.has(t[i - 2]?.text ?? '');
+    const dotNext = t[i + 1]?.text === '.' || t[i + 1]?.text === '?.';
+    const m = t[i + 2];
+    if (tok.kind === 'id' && own && dotNext && m?.kind === 'id' && (GLOBAL_MEMBERS[tok.text]?.has(m.text) ?? false)) out.push(`${tok.text}.${m.text}`);
+  });
+  return out;
+}
+
+export function scan(source: string): Finding[] {
+  const comments: { text: string; line: number }[] = [];
+  const t = lex(source, comments);
   const lines = source.split('\n');
   const found: Finding[] = [];
   const add = (kind: string, text: string, line: number): void => void found.push({ kind, text, line, src: (lines[line - 1] ?? '').trim() });
@@ -223,6 +281,72 @@ export function scan(source: string): Finding[] {
     if (x.kind === 'id') return !KEYWORDS_BEFORE_REGEX.has(x.text);
     return x.kind !== 'tpl' || x.opens !== true;
   };
+  /** Is the token at `k` inside the braces of an `import { ... }` / `export { ... }` clause (a rename `a as b` there is no assertion)? */
+  const inClause = (k: number): boolean => {
+    let depth = 0;
+    for (let j = k - 1; j >= 0; j--) {
+      const x = t[j];
+      if (x?.kind !== 'punct') continue;
+      if (x.text === '}') depth++;
+      else if (x.text === '{') {
+        if (depth > 0) { depth--; continue; }
+        let h = j - 1;
+        if (t[h]?.text === 'type') h--;
+        while (t[h]?.kind === 'id' && t[h - 1]?.text === ',' && t[h - 2]?.kind === 'id') h -= 2; // `import a, { x }`
+        if (t[h]?.text === ',' && t[h - 1]?.kind === 'id') h--;
+        const head = t[h]?.text;
+        return head === 'import' || head === 'export' || (t[h]?.kind === 'id' && t[h - 1]?.text === 'import') || (t[h]?.kind === 'id' && t[h - 1]?.text === 'type' && t[h - 2]?.text === 'import');
+      }
+      else if (x.text === ';') return false;
+    }
+    return false;
+  };
+  /** Does the `<` at `k`, in a position where no value ends before it, open an angle-bracket assertion `<T>x` (not a generic arrow or signature `<T>(x) => y`)? */
+  const angleAssertion = (k: number): boolean => {
+    let depth = 0;
+    let j = k;
+    for (; j < t.length; j++) {
+      const x = t[j];
+      if (x?.kind !== 'punct') continue;
+      if (x.text === '<') depth++;
+      else if (x.text === '>') depth--;
+      else if (x.text === '>>') depth -= 2;
+      else if (x.text === '>>>') depth -= 3;
+      if (depth <= 0) break;
+    }
+    if (t[j + 1]?.text !== '(') return true;
+    let d = 0;
+    let m = j + 1;
+    for (; m < t.length; m++) {
+      const x = t[m];
+      if (x?.kind !== 'punct') continue;
+      if (x.text === '(') d++;
+      else if (x.text === ')' && --d === 0) break;
+    }
+    return !(t[m + 1]?.text === '=>' || t[m + 1]?.text === ':');
+  };
+  // the `>>` / `>>>` that closes nested type arguments (`Map<string, Array<number>>`) is no shift: the `<` after an identifier opens
+  // a generic when its balanced walk lands EXACTLY on zero at that token, sees only type-shaped tokens, and a type-follower comes next
+  const typeClose = new Set<number>();
+  const TYPE_PUNCT = new Set(['<', '>', '>>', '>>>', ',', '.', '[', ']', '|', '&', '?', ':', ';', '{', '}', '(', ')', '=>', '=']);
+  t.forEach((open, k) => {
+    if (open.text !== '<' || t[k - 1]?.kind !== 'id') return;
+    let depth = 0;
+    for (let j = k; j < t.length; j++) {
+      const x = t[j];
+      if (x === undefined || x.kind === 'num' || (x.kind === 'punct' && !TYPE_PUNCT.has(x.text))) return;
+      if (x.text === '<') depth++;
+      else if (x.text === '>') depth--;
+      else if (x.text === '>>') depth -= 2;
+      else if (x.text === '>>>') depth -= 3;
+      if (depth < 0) return;
+      if (depth === 0) {
+        const after = t[j + 1];
+        if ((x.text === '>>' || x.text === '>>>') && after?.kind === 'punct') typeClose.add(j);
+        return;
+      }
+    }
+  });
   t.forEach((tok, i) => {
     const prev = t[i - 1];
     const next = t[i + 1];
@@ -231,9 +355,39 @@ export function scan(source: string): Finding[] {
       // `globalThis.Math` is as much `Math` as the bare name: only a prefix that is NOT a global object makes a member
       const isMember = dotBefore && !GLOBAL_OBJECTS.has(t[i - 2]?.text ?? '');
       if (dotBefore && MEMBERS.has(tok.text)) add('member', '.' + tok.text, tok.line);
-      if (!isMember && CALLS.has(tok.text) && next?.text === '(') add('call', tok.text + '(', tok.line);
-      if (!isMember && tok.text === 'Number' && next?.text === '.' && /^parse/.test(t[i + 2]?.text ?? '')) add('numparse', 'Number.' + (t[i + 2]?.text ?? ''), tok.line);
-      if (!isMember && tok.text === 'Math' && next?.text === '.') add('math', 'Math.' + (t[i + 2]?.text ?? ''), tok.line);
+      const callNext = next?.text === '(';
+      // a member access `Name.member` / `Name?.member`; `Name?.(x)` and `Name?.[k]` are no member access, so no member name
+      const dotNext = (next?.text === '.' || next?.text === '?.') && t[i + 2]?.kind === 'id';
+      const member = dotNext ? (t[i + 2]?.text ?? '') : '';
+      if (!isMember && (CONSTRUCTORS.has(tok.text) || SLOPPY.has(tok.text)) && callNext) add('call', tok.text + '(', tok.line);
+      // parseFloat / parseInt are refused wherever the name appears, but `Number.parseFloat` is reported once, as numparse
+      if (PARSERS.has(tok.text) && !(dotBefore && t[i - 2]?.text === 'Number')) add(!isMember && callNext ? 'call' : 'global', !isMember && callNext ? tok.text + '(' : tok.text, tok.line);
+      if (!isMember && SLOPPY.has(tok.text) && !callNext) add('global', tok.text, tok.line);
+      if (!isMember && (tok.text === 'Number' || tok.text === 'String' || tok.text === 'JSON') && !(tok.text !== 'JSON' && callNext)) {
+        const allowed = GLOBAL_MEMBERS[tok.text];
+        if (!dotNext) add('global', tok.text, tok.line);
+        else if (tok.text === 'Number' && /^parse/.test(member)) add('numparse', 'Number.' + member, tok.line);
+        else if (!(allowed?.has(member) ?? false)) add('global', `${tok.text}.${member}`, tok.line);
+      }
+      // `Array` and `Reflect` hand back `any` from library types (`Array.isArray(v)` narrows an unknown to any[], `Reflect.get` returns any),
+      // and an `any` is a number the compiler no longer sees: every use is a finding, except the TYPE `Array<T>`
+      if (!isMember && (tok.text === 'Reflect' || (tok.text === 'Array' && next?.text !== '<'))) add('global', dotNext ? `${tok.text}.${member}` : tok.text, tok.line);
+      // `Date.parse` / `Date.UTC` read a string into a float number of milliseconds with no cast to show for it
+      if (!isMember && tok.text === 'Date' && dotNext && (member === 'parse' || member === 'UTC')) add('global', 'Date.' + member, tok.line);
+      // a cast that hides a type from the compiler is how a float or a string gets into arithmetic without a trace
+      // the identifier `any` is the TYPE, except as a property KEY (`{ any: 1 }`, `{ any?: T }`, after `{` `,` `;` and before `:`)
+      const key = (prev?.text === '{' || prev?.text === ',' || prev?.text === ';') && (next?.text === ':' || (next?.text === '?' && t[i + 2]?.text === ':'));
+      if (!dotBefore && tok.text === 'any' && !key) add('cast', 'any', tok.line);
+      // the ALLOW-LIST of assertions: `as` is allowed only as `as const` and in an import / export rename; every other
+      // `as T` is a finding (the compiler takes the author's word), and so is an angle-bracket assertion (below); a property KEY named `as` is not
+      if (tok.text === 'as' && next?.text === 'unknown' && t[i + 2]?.text === 'as') add('cast', 'as unknown as', tok.line);
+      const doubleTail = prev?.text === 'unknown' && t[i - 2]?.text === 'as'; // the second `as` of `as unknown as`: reported once, above
+      if (tok.text === 'as' && !dotBefore && next?.text !== 'const' && next?.text !== 'any' && !doubleTail && !(next?.text === 'unknown' && t[i + 2]?.text === 'as') && prev?.text !== '*' && !key && !inClause(i)) add('cast', 'as ' + (next?.text ?? ''), tok.line);
+      // a user-defined type guard (`x is T`, `this is T`) and an assertion signature (`asserts x`) let the author's word through
+      if (tok.text === 'is' && prev?.kind === 'id' && !KEYWORDS_BEFORE_REGEX.has(prev.text)) add('guard', `${prev.text} is ${next?.text ?? ''}`, tok.line);
+      if (tok.text === 'asserts' && prev?.text === ':' && next?.kind === 'id') add('guard', 'asserts ' + (next?.text ?? ''), tok.line);
+      if (!isMember && tok.text === 'BigInt' && !callNext) add('global', 'BigInt', tok.line);
+      if (!isMember && tok.text === 'Math') add('math', dotNext ? 'Math.' + member : 'Math', tok.line);
       if (dotBefore && INTL_MEMBERS.has(tok.text)) add('intlcall', '.' + tok.text + (next?.text === '(' ? argsAfter(i + 1) : ''), tok.line);
       // the five names are RESERVED in src/: as a whole identifier anywhere else (a destructuring pattern, an object key or
       // shorthand, a local, a parameter, a type member) they would let a bound method escape the `.format(` rule
@@ -258,6 +412,7 @@ export function scan(source: string): Finding[] {
       if (/[.eE]/.test(tok.text) && !/^0[xX]/.test(tok.text)) add('literal', tok.text, tok.line);
       else if (tok.text.replace(/_/g, '').length >= 10) add('literal', tok.text, tok.line);
     } else if (tok.kind === 'punct') {
+      if (tok.text === '<' && next?.text !== 'any' && !(prev !== undefined && endsValue(i - 1)) && angleAssertion(i)) add('cast', '<' + (next?.text ?? '') + '>', tok.line);
       // `function* gen`, `yield* x`, `export * from` and `import * as ns` are not multiplications
       const generator = prev?.kind === 'id' && ['function', 'yield', 'async', 'export', 'import'].includes(prev.text);
       const binary = prev !== undefined && endsValue(i - 1) && !generator;
@@ -266,10 +421,15 @@ export function scan(source: string): Finding[] {
       }
       if (tok.text === '-' && binary && next?.kind === 'num' && Number(next.text.replace(/_/g, '')) === 0) add('coerce', `${prev?.text ?? ''} - ${next.text}`, tok.line);
       if (ARITH.has(tok.text) && binary) add('arith', `${prev?.text ?? ''} ${tok.text} ${next?.text ?? ''}`, tok.line);
-      if (BITWISE.has(tok.text)) add('bitwise', `${prev?.text ?? ''} ${tok.text} ${next?.text ?? ''}`, tok.line);
+      if (BITWISE.has(tok.text) && !typeClose.has(i)) add('bitwise', `${prev?.text ?? ''} ${tok.text} ${next?.text ?? ''}`, tok.line);
       if (tok.text === '|' && (next?.kind === 'num' || prev?.kind === 'num')) add('bitwise', `${prev?.text ?? ''} | ${next?.text ?? ''}`, tok.line);
     }
   });
+  // a comment directive switches the compiler's check off for a line or a file
+  for (const c of comments) {
+    const m = /@ts-(ignore|expect-error|nocheck)\b/.exec(c.text);
+    if (m) add('directive', m[0], c.line);
+  }
   return found;
 }
 
@@ -321,8 +481,11 @@ export const ALLOW: readonly Allowed[] = [
   { file: 'number.ts', kind: 'member', text: '.toString', line: 'if (typeof value === \'bigint\') text = value.toString();', why: 'a bigint as digits' },
   { file: 'number.ts', kind: 'call', text: 'String(', line: 'else if (typeof value === \'number\') text = Number.isSafeInteger(value) ? String(value) : undefined;', why: 'a safe integer (Number.isSafeInteger checked on the same line) as digits' },
   { file: 'round.ts', kind: 'arith', text: 'lastKept % 2', line: 'return mode === \'half-up\' ? true : lastKept % 2 === 1;', why: 'parity of one ASCII digit (half-even)' },
+  { file: 'types.ts', kind: 'cast', text: 'as Record', line: 'const v = (options as Record<string, unknown>)[k]; // read first: a hostile accessor or Proxy `get` is `bad-options`', why: 'options is already proven a non-null non-array object two lines above; the cast only allows an index read of an unknown-valued record' },
+  { file: 'types.ts', kind: 'cast', text: 'as T', line: 'return out as T;', why: 'readOptions<T> is the one place a snapshot record becomes the caller-declared options type; every key is read from the caller\'s own `checks` record (the type demands one entry per option) and a present value that fails its check is `bad-options` before the snapshot is returned, so the values are validated here, for every caller (locale and timeZone are `checkedLater`: bad-locale / bad-time-zone)' },
+  { file: 'types.ts', kind: 'global', text: 'Array.isArray', line: 'if (typeof options !== \'object\' || options === null || Array.isArray(options)) return undefined;', why: 'the one use of Array: its result is only a boolean refusing an array as options; the narrowed any[] is never read' },
 ];
-export const ALLOW_COUNT = 37;
+export const ALLOW_COUNT = 40;
 
 /** Findings of `source` that no remaining allow entry covers (entries are consumed from `allow`). */
 export function judge(file: string, source: string, allow: Allowed[]): { open: string[] } {
@@ -358,7 +521,7 @@ export function scriptsProblems(scripts: unknown): string[] {
 export function missingRequired(have: readonly string[]): string[] {
   return REQUIRED_TESTS.filter((n) => !have.includes(n));
 }
-export const REQUIRED_TESTS = ['readme.test.ts', 'ownoptions.test.ts', 'guard.test.ts', 'options.test.ts', 'mingrouping.test.ts', 'robust.test.ts', 'rtl.test.ts', 'contract.test.ts'];
+export const REQUIRED_TESTS = ['readme.test.ts', 'ownoptions.test.ts', 'guard.test.ts', 'options.test.ts', 'mingrouping.test.ts', 'robust.test.ts', 'rtl.test.ts', 'contract.test.ts', 'optionchecks.test.ts'];
 export const BARE_ALLOW: readonly string[] = [];
 
 /** The finding kind of one module specifier written in `file` (path relative to src/, forward slashes), or null when it stays inside src/. */
@@ -422,6 +585,12 @@ export function importFindings(file: string, source: string): { kind: string; te
 }
 
 const kinds = (s: string): string[] => scan(s).map((f) => `${f.kind}:${f.text}`);
+
+/** The `Name.member` entries the README lists as the allowed members of the globals (between the marker phrase and "(the members"). */
+export function readmeMembers(readme: string): string[] {
+  const m = /exactly these members are allowed[^:]*:([^]*?)\(the members/.exec(readme);
+  return m === null ? [] : [...(m[1] ?? '').matchAll(/`((?:Number|String|JSON)\.[A-Za-z]+)`/g)].map((x) => x[1] ?? '');
+}
 
 // The set of files the guard scans is the set the compiler builds: EVERY file under src/, at any depth, with a TypeScript
 // extension (`.d.ts` and `.d.mts` end in one). The package tsconfig includes the whole `src` directory, so a file the
@@ -670,6 +839,52 @@ describe('the source contains no float-based formatting or arithmetic on values,
     // string concatenation stays documented as not flagged
     expect(kinds('const a = nf[\'for\' + \'mat\'](v);')).toEqual([]);
   });
+  it('the allow-list of globals: every patch a maintainer might write to coerce through a float is a finding, whatever its spelling (control)', () => {
+    // the reviewer's three first (a deny-list of spellings let `.map(Number)` through), then the other spellings
+    const patches = [
+      'Number.parseFloat(s)', 'Number.parseInt(s, 10)', 'xs.map(Number)', 'const n = Number; n(s)', 'Array.from(xs, Number)', 'new Number(s)',
+      '(Number)(s)', 'globalThis.Number(s)', "Number['parseFloat'](s)", 'const { parseFloat: pf } = Number', 'globalThis.parseFloat(s)',
+      'JSON.parse(s)', 'Number.isFinite(Number(s))', 'Math.round(x)', 'Math.trunc(x)', 'x.toFixed(2)', 'BigInt(s)', 'String(x)', 'isNaN(s)',
+      'Number?.parseFloat(s)', 'Number.EPSILON', 'Number.MAX_SAFE_INTEGER', 'const o = { Number: 1 }', 'xs.map(parseFloat)', 'xs.map(String)',
+      'xs.filter(isNaN)', 'xs.filter(isFinite)', 'const f = parseInt', 'x.parseFloat(s)', 'window.parseInt(s)', 'window.Number.parseFloat(s)',
+      'const m = Math', "Math['round'](x)", 'globalThis.Math.max(x, 1)', 'xs.map(BigInt)', 'const B = BigInt', 'String.raw`a`', 'String.fromCodePoint(1)',
+      'JSON', 'JSON.parse', 'const j = JSON', 'globalThis.isNaN(s)', 'x.map(JSON.parse)', 'type T = { parseFloat: string }',
+    ];
+    for (const code of patches) expect(scan(`const q = () => { ${code}; };`), code).not.toEqual([]);
+  });
+  it('the allow-list of globals: the members src/ uses are not findings, only as Name.member (control)', () => {
+    const used = [
+      'Number.isInteger(x)', 'Number.isSafeInteger(x)', 'Number.isNaN(x)', 'xs.every(Number.isInteger)', 'globalThis.Number.isSafeInteger(x)',
+      'String.fromCharCode(d.charCodeAt(0) + 1)', 'JSON.stringify(style)', 'globalThis.JSON.stringify(o)',
+      'Number.isSafeInteger(x) ? `${x}` : null',
+    ];
+    for (const code of used) expect(kinds(`const q = ${code};`), code).toEqual([]);
+    // the same names as a bare value, a call or another member are findings again
+    expect(kinds('const a = Number.isInteger;')).toEqual([]);
+    expect(kinds('const a = Number;')).toEqual(['global:Number']);
+    expect(kinds('const a = String;')).toEqual(['global:String']);
+    expect(kinds('const a = JSON;')).toEqual(['global:JSON']);
+    expect(kinds('const a = JSON.parse(s);')).toEqual(['global:JSON.parse']);
+    expect(kinds('const a = Number.isFinite(x);')).toEqual(['global:Number.isFinite']);
+    expect(kinds('const a = BigInt(s);')).toEqual(['call:BigInt(']);
+    expect(kinds('xs.map(Number)')).toEqual(['global:Number']);
+    expect(kinds('const { parseFloat: pf } = Number;')).toEqual(['global:parseFloat', 'global:Number']);
+    expect(kinds('const a = Math;')).toEqual(['math:Math']);
+    expect(kinds('const a = Math.max(1, 2);')).toEqual(['math:Math.max']);
+    // the data the README states: the members of the allow-list, nothing more
+    expect(Object.fromEntries(Object.entries(GLOBAL_MEMBERS).map(([k, v]) => [k, [...v].sort()]))).toEqual({
+      Number: ['isInteger', 'isNaN', 'isSafeInteger'], String: ['fromCharCode'], JSON: ['stringify'],
+    });
+  });
+  it('a property merely NAMED like a global is not the global, except parseFloat / parseInt; a comment or a string naming one is neither (control)', () => {
+    expect(kinds('const q = x.Number; const r = x.Number(1); const s = o.String(1); const t = o.JSON; const u = o.BigInt(1);')).toEqual([]);
+    expect(kinds('const q = o.isNaN(1); const r = o.isFinite(1);')).toEqual([]);
+    // src has no reason to spell these two names, so the rule does not try to tell a property from the global
+    expect(kinds('const q = x.parseFloat; const r = x.parseInt(1);')).toEqual(['global:parseFloat', 'global:parseInt']);
+    // a key named like a global is the global's name used as a value position: refused
+    expect(kinds('const o = { Number: 1 };')).toEqual(['global:Number']);
+    expect(kinds('// Number(x), parseFloat(y), JSON.parse(z)\n/* xs.map(Number) */\nconst a = "Number(x) parseInt JSON.parse"; const b = `BigInt(${1})`;')).toEqual([]);
+  });
   it('the scanner is not fooled: comments, strings, regex literals, a marker and a leading `*` hide nothing and fake nothing (control)', () => {
     expect(kinds('// x.toFixed(2)\n/* Number(x) */\n/*\n * Number(x)\n */')).toEqual([]);
     expect(kinds('const a = "x.toFixed(2)"; const b = \'Number(x)\'; const c = `Math.round(1.5)`; const d = "nf.format(x)";')).toEqual([]);
@@ -698,6 +913,118 @@ describe('the source contains no float-based formatting or arithmetic on values,
     const moved = [entry];
     expect(judge('f.ts', 'const q = 0;\nconst a2 = x.toString();', moved).open).toHaveLength(1);
     expect(moved).toHaveLength(1);
+  });
+  it('a cast that hides a type (any, as unknown as) and Date.parse / Date.UTC are findings, each in a bad and a good fixture (control)', () => {
+    expect(kinds('const a = (x as any) == 0;')).toEqual(['cast:any']);
+    expect(kinds('const a = (x as any) > 0;')).toEqual(['cast:any']);
+    expect(kinds('let x: any = 1; x -= 1;')).toEqual(['cast:any']);
+    expect(kinds('const a = <any>x; const r: Record<string, any> = {};')).toEqual(['cast:any', 'cast:any']);
+    expect(kinds('const f = new Float64Array([x] as unknown as number[]);')).toEqual(['cast:as unknown as']);
+    expect(kinds('const a = Date.parse(s); const b = Date.UTC(1, 2);')).toEqual(['global:Date.parse', 'global:Date.UTC']);
+    expect(kinds('const a = globalThis.Date.parse(s);')).toEqual(['global:Date.parse']);
+    // the good fixtures: `unknown` alone, a property named any, a comment, a string, a Date built from parts (a plain `as T` is a finding now: see the next test)
+    expect(kinds('const a: unknown = x; const b = Promise.all(y); const c = Promise.any(p); const d = o.any; const e = new Date(s); const f = d.getTime();')).toEqual([]);
+    expect(kinds('// (x as any) == 0\nconst s = "as unknown as number"; const t = `any`;')).toEqual([]);
+    expect(kinds('const a = x.Date.parse(s);')).toEqual([]);
+  });
+  it('the ALLOW-LIST of assertions: every `as T`, angle-bracket assertion, type guard and compiler directive is a finding; `as const`, `satisfies` and import / export renames are not (bad + good fixtures)', () => {
+    const bad: Record<string, string> = {
+      'never then compare': 'const a = (s as never) > 0;',
+      'double through {}': 'const a = [x] as {} as number[];',
+      'double through object': 'const a = [x] as object as number[];',
+      'parenthesised unknown': 'const a = ([x] as unknown) as number[];',
+      'unknown held in a local': 'const u = s as unknown; const a = (u as number) > 0;',
+      'a plain as T': 'const b = y as number;',
+      'as T on a call result': 'const b = f() as string;',
+      'angle-bracket': 'const b = <number>y;',
+      'angle-bracket over a parenthesis': 'const b = <number>(y);',
+      'nested angle-bracket': 'const b = <Array<number>>y;',
+      'ts-ignore line': '// @ts-ignore\nconst n: number = s;',
+      'ts-expect-error line': '// @ts-expect-error\nconst n: number = s;',
+      'ts-nocheck block': '/* @ts-nocheck */\nconst n = 1;',
+      'ts-ignore trailing': 'const n: number = s; // @ts-ignore',
+      'lying guard': 'function ok(v: unknown): v is number { return true; }',
+      'lying guard on this': 'class A { m(): this is B { return true; } }',
+      'assertion signature': 'function ok(v: unknown): asserts v { }',
+    };
+    for (const [name, src] of Object.entries(bad)) expect(scan(src).length, name).toBeGreaterThan(0);
+    expect(kinds('const a = (s as never) > 0;')).toEqual(['cast:as never']);
+    expect(kinds('const a = [x] as {} as number[];')).toEqual(['cast:as {', 'cast:as number']);
+    expect(kinds('const b = <number>y;')).toEqual(['cast:<number>']);
+    expect(kinds('// @ts-ignore\nconst n = 1;')).toEqual(['directive:@ts-ignore']);
+    expect(kinds('function ok(v: unknown): v is number { return true; }')).toEqual(['guard:v is number']);
+    const good: Record<string, string> = {
+      'as const': 'export const K = ["a", "b"] as const; const o = { a: 1 } as const;',
+      'satisfies': 'const o = { a: 1 } satisfies Record<string, number>;',
+      'import rename': 'import { a as b, type c as d } from "./x"; import * as ns from "./y"; import e, { f as g } from "./z";',
+      'export rename': 'const a = 1; export { a as b }; export * as ns from "./y"; export { c as d } from "./z";',
+      'type import rename': 'import type { A as B } from "./x";',
+      'generic arrow': 'const f = <T>(x: T): T => x; type G = <T>(x: T) => T;',
+      'generic call': 'const a = f<number>(1); const m = new Map<string, number>();',
+      'comparison': 'const a = i < n; const b = (i) < (n);',
+      'a word in a comment or string': '// x as T, <T>x, v is number, @ts-ignored\nconst s = "// @ts-ignore as number v is T";',
+      'a member named is / as': 'const a = o.is(1); const b = o.as;',
+      'a KEY named as': 'const a = { as: 1 }; const b = { x: 1, as: 2 }; type T = { as: string }; type U = { x: number; as?: string }; const c = o?.as;',
+    };
+    for (const [name, src] of Object.entries(good)) expect(kinds(src), name).toEqual([]);
+    // the `as` after a value inside an object that merely sits in an import-like position is still an assertion
+    expect(kinds('export const v = { a: x as number };')).toEqual(['cast:as number']);
+    expect(kinds('export default y as number;')).toEqual(['cast:as number']);
+    expect(kinds('const a = { as: x as number };')).toEqual(['cast:as number']);
+  });
+  it('the identifier `any`: a property KEY is clean, the TYPE is a finding in every position (decision pinned, bad + good)', () => {
+    expect(kinds('const a = { any: 1 }; type T = { any: infer U }; const b = { x: 1, any: 2 };')).toEqual([]);
+    expect(kinds('type T = { any?: string };')).toEqual([]);
+    expect(kinds('const a = o.any; const b = { any: 1 }.any;')).toEqual([]);
+    expect(kinds('type F<T = any> = T;')).toEqual(['cast:any']);
+    expect(kinds('type C<T> = T extends string ? any : never;')).toEqual(['cast:any']);
+    expect(kinds('type R = Record<string, any>; type U = [any, number]; let x: any;')).toEqual(['cast:any', 'cast:any', 'cast:any']);
+    expect(kinds('const a = { any };')).toEqual(['cast:any']);
+  });
+  it('Array and Reflect hand back any from library types: every use is a finding, except the type Array<T> (bad + good)', () => {
+    expect(kinds('if (Array.isArray(v)) return v[0] > 0;')).toEqual(['global:Array.isArray']);
+    expect(kinds('const a = Reflect.get(o, "k") > 0;')).toEqual(['global:Reflect.get']);
+    expect(kinds('const a = Array.from(xs); const b = Array?.of(1); const c = globalThis.Array.isArray(v);')).toEqual(['global:Array.from', 'global:Array.of', 'global:Array.isArray']);
+    expect(kinds('const A = Array; const R = Reflect; new Array(3);')).toEqual(['global:Array', 'global:Reflect', 'global:Array']);
+    expect(kinds('const a: Array<number> = []; const m = new Map<string, Array<number>>(); const o = x.Array; const r = x.Reflect.get(1);')).toEqual([]);
+  });
+  it('nested type arguments closing with >> / >>> are not a shift; a real shift and a comparison are still findings (bad + good)', () => {
+    expect(kinds('const m = new Map<string, Array<number>>(); const n = new Map<string, Set<Array<number>>>();')).toEqual([]);
+    expect(kinds('type T = Record<string, Array<number>>; let a: Map<string, Array<number>> = new Map();')).toEqual([]);
+    expect(kinds('const a = x >> 1; const b = y >>> 2; const c = f(a < b, c < d, e >> 2);')).toEqual(['bitwise:x >> 1', 'bitwise:y >>> 2', 'bitwise:e >> 2']);
+    // the documented blind spot (README): two earlier `<` and a punctuation token after the `>>` read as nested type arguments
+    expect(kinds('const c = f(a < b, c < d, e >> (1));')).toEqual([]);
+    expect(kinds('const a = (i < n) >> 1; const b = x >> y;')).toEqual(['bitwise:) >> 1', 'bitwise:x >> y']);
+  });
+  it('the finding text is clean for an optional call or index on a global, and `Name?.member` is a member access like `Name.member` (control)', () => {
+    // the text must never print a half member such as `Number.(`
+    expect(kinds('const a = Number?.(x);')).toEqual(['global:Number']);
+    expect(kinds("const a = Number?.['parseFloat'](x);")).toEqual(['global:Number']);
+    expect(kinds('const a = Math?.(x);')).toEqual(['math:Math']);
+    expect(kinds('const a = JSON(s);')).toEqual(['global:JSON']);
+    // only the `?.` path decides these: an allowed member through `?.` is no finding, an unlisted one names its member
+    expect(kinds('const a = Number?.isNaN(x);')).toEqual([]);
+    expect(kinds('const a = Number?.isFinite(x);')).toEqual(['global:Number.isFinite']);
+    expect(kinds('const a = Math?.max(1, 2);')).toEqual(['math:Math.max']);
+  });
+  it('every GLOBAL_MEMBERS entry is still used in src/ (a stale entry would allow a coercion nobody uses) (control)', () => {
+    const uses = new Set<string>();
+    for (const f of files) for (const u of globalUses(readFileSync(join(root, f), 'utf8'))) uses.add(u);
+    const stale = Object.entries(GLOBAL_MEMBERS).flatMap(([name, set]) => [...set].map((m) => `${name}.${m}`)).filter((e) => !uses.has(e));
+    expect(stale).toEqual([]);
+    // the collector itself
+    expect(globalUses('const a = Number.isNaN(x) && globalThis.JSON.stringify(y) && Number?.isInteger(z);').sort()).toEqual(['JSON.stringify', 'Number.isInteger', 'Number.isNaN']);
+    expect(globalUses('const a = o.Number.isNaN(x); const b = Number.isFinite(x); const c = "Number.isNaN"; // JSON.stringify')).toEqual([]);
+  });
+  it('the README list of allowed global members equals GLOBAL_MEMBERS, exactly (control)', () => {
+    const readme = readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
+    const fromReadme = readmeMembers(readme);
+    const fromCode = Object.entries(GLOBAL_MEMBERS).flatMap(([name, set]) => [...set].map((m) => `${name}.${m}`));
+    expect(fromReadme.length).toBeGreaterThan(0);
+    expect(fromReadme.slice().sort()).toEqual(fromCode.sort());
+    // the parser, on fixtures
+    expect(readmeMembers('exactly these members are allowed, only as `Name.member`: `Number.isNaN`, `JSON.stringify` (the members `src/` uses)')).toEqual(['Number.isNaN', 'JSON.stringify']);
+    expect(readmeMembers('no such sentence')).toEqual([]);
   });
 });
 

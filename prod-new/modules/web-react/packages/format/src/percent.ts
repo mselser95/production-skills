@@ -1,7 +1,7 @@
 import { parseDecimal } from './grammar.ts';
 import type { Decimal } from './grammar.ts';
 import { isSupportedLocale, learnTemplates, numberSymbols } from './locale.ts';
-import { applyTemplate, renderBody, resolveFraction } from './number.ts';
+import { FRACTION_CHECKS, applyTemplate, renderBody, resolveFraction } from './number.ts';
 import type { FractionOptions } from './number.ts';
 import { failWith, okText, readOptions } from './types.ts';
 import type { FormatResult } from './types.ts';
@@ -20,7 +20,7 @@ export function shiftTwo(d: Decimal): Decimal {
  * with U+00A0, tr-TR "%12,34").
  */
 export function formatPercent(ratio: string, opts: FractionOptions): FormatResult {
-  const options = readOptions<FractionOptions>(opts, ['locale', 'minFractionDigits', 'maxFractionDigits', 'rounding', 'signDisplay']);
+  const options = readOptions<FractionOptions>(opts, FRACTION_CHECKS);
   if (options === undefined) return failWith('bad-options');
   const r = resolveFraction(options, 0, 2);
   if (r === undefined) return failWith('bad-options');

@@ -41,22 +41,40 @@ export function orPlaceholder(result: FormatResult, placeholder: string = PLACEH
   return typeof placeholder === 'string' ? placeholder : PLACEHOLDER;
 }
 
+/** A check of ONE option value (it is never called for an absent, `undefined`, option). */
+export type Check = (v: unknown) => boolean;
+
+/** For an option whose wrong value is reported by a LATER, more specific check (`bad-locale`, `bad-time-zone`). */
+export const checkedLater: Check = () => true;
+export const isBoolean: Check = (v) => typeof v === 'boolean';
+/** A string equal to one of `allowed`. */
+export const oneOf = (allowed: readonly string[]): Check => (v) => typeof v === 'string' && allowed.includes(v);
+/** An integer from 0 to MAX_FRACTION_DIGITS. */
+export const isDigits: Check = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_FRACTION_DIGITS;
+
 /**
  * A snapshot of the options a formatter reads: each key is read ONCE, inside a try, so a getter that throws (or a
  * revoked Proxy) makes the call `bad-options` instead of throwing at render time. A key the function does not know
  * (a typo such as `maximumFractionDigit`) is `bad-options` too, so a mistyped own enumerable option can never be ignored silently.
+ * `checks` has one entry per option of T (the type forces it): a PRESENT value (anything but `undefined`, so `null` too) that
+ * fails its check is `bad-options`, so a wrong option is never read as the default. The only exceptions are `locale` and
+ * `timeZone`, whose wrong value is `bad-locale` / `bad-time-zone` from a later check (`checkedLater`).
  * Options are a plain record: a known name is read ONLY when it is an OWN property (enumerable or not); an inherited one
  * is treated as absent.
- * `undefined` = not a plain options object (null, a primitive, an array), unreadable, or carrying an unknown key.
+ * `undefined` = not a plain options object (null, a primitive, an array), unreadable, carrying an unknown key, or a wrong value.
  */
-export function readOptions<T>(options: unknown, keys: readonly string[]): T | undefined {
+export function readOptions<T>(options: unknown, checks: Readonly<Record<Extract<keyof T, string>, Check>>): T | undefined {
   try {
     if (typeof options !== 'object' || options === null || Array.isArray(options)) return undefined;
+    const table: Readonly<Record<string, Check>> = checks;
+    const keys = Object.keys(table);
     if (Object.keys(options).some((k) => !keys.includes(k))) return undefined;
     const out: Record<string, unknown> = {};
-    for (const k of keys) {
+    for (const [k, check] of Object.entries(table)) {
       const v = (options as Record<string, unknown>)[k]; // read first: a hostile accessor or Proxy `get` is `bad-options`
-      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = v;
+      if (v === undefined || !Object.prototype.hasOwnProperty.call(options, k)) continue;
+      if (!check(v)) return undefined;
+      out[k] = v;
     }
     return out as T;
   } catch {

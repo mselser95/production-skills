@@ -3,8 +3,8 @@ import type { Decimal, Parsed } from './grammar.ts';
 import { groupDigits, isSupportedLocale, learnTemplates, numberSymbols } from './locale.ts';
 import type { NumberSymbols, Template, Templates } from './locale.ts';
 import { fitFraction, isZero, roundMagnitude } from './round.ts';
-import { MAX_FRACTION_DIGITS, failWith, okText, readOptions } from './types.ts';
-import type { FormatResult, RoundingMode, SignDisplay } from './types.ts';
+import { MAX_FRACTION_DIGITS, checkedLater, failWith, isBoolean, isDigits, okText, oneOf, readOptions } from './types.ts';
+import type { Check, FormatResult, RoundingMode, SignDisplay } from './types.ts';
 
 export interface FractionOptions {
   /** BCP 47 tag, REQUIRED: there is no ambient default locale. An unsupported tag is `bad-locale`. */
@@ -23,6 +23,17 @@ export interface DecimalOptions extends FractionOptions {
 
 const MODES: readonly string[] = ['half-up', 'half-even', 'trunc'];
 const SIGNS: readonly string[] = ['auto', 'always'];
+
+/** The checks of the options every fraction-taking formatter shares (percent, decimal; money takes the last three). */
+export const ROUNDING_CHECK: Check = oneOf(MODES);
+export const SIGN_CHECK: Check = oneOf(SIGNS);
+export const FRACTION_CHECKS: Readonly<Record<keyof FractionOptions, Check>> = {
+  locale: checkedLater,
+  minFractionDigits: isDigits,
+  maxFractionDigits: isDigits,
+  rounding: ROUNDING_CHECK,
+  signDisplay: SIGN_CHECK,
+};
 
 export interface Resolved {
   readonly min: number;
@@ -75,7 +86,7 @@ export function applyTemplate(t: Templates, d: Decimal, body: Body, sign: SignDi
   return tpl.prefix + body.text + tpl.suffix;
 }
 
-function withParsed(p: Parsed, locale: unknown, r: Resolved | undefined, run: (d: Decimal, r: Resolved, locale: string) => string): FormatResult {
+function withParsed(p: Parsed, locale: string, r: Resolved | undefined, run: (d: Decimal, r: Resolved, locale: string) => string): FormatResult {
   if (r === undefined) return failWith('bad-options');
   if (!isSupportedLocale(locale)) return failWith('bad-locale');
   if (!p.ok) return failWith(p.reason);
@@ -95,7 +106,7 @@ function plain(d: Decimal, r: Resolved, locale: string, grouping: boolean): stri
  * Checks run in this order: options, locale, value.
  */
 export function formatDecimal(value: string, options: DecimalOptions): FormatResult {
-  const o = readOptions<DecimalOptions>(options, ['locale', 'minFractionDigits', 'maxFractionDigits', 'rounding', 'signDisplay', 'grouping']);
+  const o = readOptions<DecimalOptions>(options, { ...FRACTION_CHECKS, grouping: isBoolean });
   if (o === undefined) return failWith('bad-options');
   return withParsed(parseDecimal(value), o.locale, resolveFraction(o, 0, 3), (d, rr, loc) => plain(d, rr, loc, o.grouping ?? true));
 }
@@ -115,7 +126,7 @@ export function formatNum(value: string | bigint | number, options: NumOptions):
   if (typeof value === 'bigint') text = value.toString();
   else if (typeof value === 'number') text = Number.isSafeInteger(value) ? String(value) : undefined;
   const p = parseInteger(text);
-  const o = readOptions<NumOptions>(options, ['locale', 'signDisplay', 'grouping']);
+  const o = readOptions<NumOptions>(options, { locale: checkedLater, signDisplay: SIGN_CHECK, grouping: isBoolean });
   if (o === undefined) return failWith('bad-options');
   const r = resolveFraction({ locale: '', minFractionDigits: 0, maxFractionDigits: 0, ...(o.signDisplay === undefined ? {} : { signDisplay: o.signDisplay }) }, 0, 0);
   return withParsed(p, o.locale, r, (d, rr, loc) => plain(d, rr, loc, o.grouping ?? true));

@@ -126,7 +126,7 @@ for t in "$pkg"/test/*.test.ts; do
   first="$(head -n 1 "$t")"
   grep -qE '^// provenance: (candidate; ttl: [0-9]{4}-[0-9]{2}-[0-9]{2}|derived; clause: .+); subject: ' <<<"$first" && pass "$(basename "$t") has a provenance header" || fail "$(basename "$t") lacks a provenance header on line 1"
 done
-for t in readme ownoptions guard options mingrouping robust rtl contract; do
+for t in readme ownoptions guard options mingrouping robust rtl contract optionchecks; do
   [[ -f "$pkg/test/$t.test.ts" ]] && pass "required test file test/$t.test.ts exists" || fail "required test file test/$t.test.ts is missing"
 done
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
@@ -263,15 +263,39 @@ export const leak = (nf: Intl.NumberFormat, v: string): Intl.NumberFormatPart[] 
       "export const PLACEHOLDER = '\u2014';" \
       "export const PLACEHOLDER = '\u2014';
 export const leak = (n: number): number => n | 0;"
+    # ---- the allow-list rule for the globals (a deny-list of spellings let the first three through in review of the sibling)
+    mutate "guard: Number.parseFloat added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): number => Number.parseFloat(s);"
+    mutate "guard: Number.parseInt added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): number => Number.parseInt(s, 10);"
+    mutate "guard: xs.map(Number) added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (xs: string[]): number[] => xs.map(Number);"
+    mutate "guard: JSON.parse added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): unknown => JSON.parse(s);"
+    mutate "guard: BigInt(s) added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (s: string): bigint => BigInt(s);"
+    mutate "guard: the allow-list replaced by the old deny-list (.map(Number) passes again)" test/guard.test.ts "test/guard.test.ts" "allow-list of globals" \
+      "if (!isMember && (tok.text === 'Number' || tok.text === 'String' || tok.text === 'JSON') && !(tok.text !== 'JSON' && callNext)) {" \
+      "if (!isMember && tok.text === 'Number' && dotNext && /^parse/.test(member)) {"
     mutate "an option is read twice" src/types.ts "test/options.test.ts" "reads every option once" \
-      "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = v;" \
-      "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = (options as Record<string, unknown>)[k];"
+      "      out[k] = v;" \
+      "      out[k] = (options as Record<string, unknown>)[k];"
     mutate "an unknown option key is ignored" src/types.ts "test/options.test.ts" "unknown option key|typo or a foreign key" \
       "    if (Object.keys(options).some((k) => !keys.includes(k))) return undefined;" \
       "    void keys;"
     mutate "formatNum without options is bad-locale again" src/number.ts "test/options.test.ts test/num.test.ts" "formatNum without an options|locales and sign display" \
-      "readOptions<NumOptions>(options, ['locale', 'signDisplay', 'grouping']);" \
-      "readOptions<NumOptions>(options ?? {}, ['locale', 'signDisplay', 'grouping']);"
+      "readOptions<NumOptions>(options, { locale: checkedLater, signDisplay: SIGN_CHECK, grouping: isBoolean });" \
+      "readOptions<NumOptions>(options ?? {}, { locale: checkedLater, signDisplay: SIGN_CHECK, grouping: isBoolean });"
     # ---- third review (T29b): the five Intl method names are reserved identifiers, minimum grouping 3
     mutate "guard: a destructured bound format escapes the dot rule" src/locale.ts "test/guard.test.ts" "every finding in src" \
       "const hasGroup = (parts: Intl.NumberFormatPart[]): boolean => parts.some((p) => p.type === 'group');" \
@@ -309,8 +333,8 @@ export const bound = (nf: Intl.NumberFormat): ((v: never) => string) => { const 
       "money 33 locales" \
       "money 34 locales"
     mutate "an inherited option key is honoured again" src/types.ts "test/ownoptions.test.ts" "inherited maxFractionDigits" \
-      "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = v;" \
-      "      if (v !== undefined) out[k] = v;"
+      "      if (v === undefined || !Object.prototype.hasOwnProperty.call(options, k)) continue;" \
+      "      if (v === undefined) continue;"
     # ---- fifth review (T29b): an import that leaves src/, the pinned tsconfig/scripts, the owned README line
     mutate "guard: money.ts imports ../extra/fast.ts" src/money.ts "test/guard.test.ts" "every finding in src" \
       "import { parseDecimal } from './grammar.ts';" \
@@ -429,6 +453,151 @@ import { parseDecimal } from './grammar.ts';"
     addfile "a nested src/sub/x.ts hands a value to Intl" src/sub/x.ts "export const viaIntl = (l: string, v: string): string => new Intl.NumberFormat(l).format(v);"
     addfile "a src/y.mts hands a value to Intl" src/y.mts "export const viaIntl = (l: string, v: string): string => new Intl.NumberFormat(l).format(v);"
     addfile "an extra tsconfig.build.json beside tsconfig.json" tsconfig.build.json '{ "extends": "../../tsconfig.base.json", "include": ["src", "../other"] }' "scripts equal the shipped"
+    addfile "a src file takes a value past the type checker with an any assertion" src/cast-any.ts "export const isZero = (x: unknown): boolean => (x as any) == 0;"
+    addfile "a src file builds a typed array from a double assertion" src/cast-double.ts "export const arr = (x: string): Float64Array => new Float64Array([x] as unknown as number[]);"
+    addfile "a src file reads a date string with Date.parse" src/date-parse.ts "export const ms = (s: string): number => Date.parse(s);"
+    # ---- review close: the README's new-member steps, the member list, the optional-call text, the cast rule
+    mutate "guard: the README list of allowed members swaps one member" README.md "test/guard.test.ts" "README list of allowed global members" \
+      '`Number.isNaN`, `String.fromCharCode`' \
+      '`Number.isFinite`, `String.fromCharCode`'
+    mutate "guard: the only use of Number.isNaN is removed from src" src/date.ts "test/guard.test.ts" "GLOBAL_MEMBERS entry is still used" \
+      "if (Number.isNaN(instant.getTime())) return failWith('bad-instant');" \
+      "if (instant.getTime() !== instant.getTime()) return failWith('bad-instant');"
+    mutate "guard: Name?.member is no member access again (only the ?. path decides)" test/guard.test.ts "test/guard.test.ts" "optional call or index" \
+      "const dotNext = (next?.text === '.' || next?.text === '?.') && t[i + 2]?.kind === 'id';" \
+      "const dotNext = next?.text === '.' && t[i + 2]?.kind === 'id';"
+    mutate "guard: Number?.(x) prints a half member again" test/guard.test.ts "test/guard.test.ts" "optional call or index" \
+      "const dotNext = (next?.text === '.' || next?.text === '?.') && t[i + 2]?.kind === 'id';" \
+      "const dotNext = next?.text === '.' || next?.text === '?.';"
+    mutate "guard: JSON( is reported twice again (the dead line restored)" test/guard.test.ts "test/guard.test.ts" "optional call or index" \
+      "      // \`Date.parse\` / \`Date.UTC\` read a string" \
+      "      if (!isMember && tok.text === 'JSON' && callNext) add('global', 'JSON', tok.line);
+      // \`Date.parse\` / \`Date.UTC\` read a string"
+    mutate "guard: the any rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
+      "if (!dotBefore && tok.text === 'any' && !key) add('cast', 'any', tok.line);" \
+      "void dotBefore;"
+    mutate "guard: the assertion allow-list removed (any other as T passes)" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (tok.text === 'as' && !dotBefore && next?.text !== 'const'" \
+      "if (false && tok.text === 'as' && !dotBefore && next?.text !== 'const'"
+    mutate "guard: the comment-directive rule removed" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (m) add('directive', m[0], c.line);" \
+      "void m;"
+    mutate "guard: the type-guard rule removed" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (tok.text === 'is' && prev?.kind === 'id'" \
+      "if (false && tok.text === 'is' && prev?.kind === 'id'"
+    mutate "guard: the angle-bracket assertion rule removed" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "if (tok.text === '<' && next?.text !== 'any'" \
+      "if (false && tok.text === '<' && next?.text !== 'any'"
+    mutate "guard: an import rename counted as an assertion" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "&& prev?.text !== '*' && !key && !inClause(i)) add(" \
+      "&& prev?.text !== '*' && !key) add("
+    mutate "guard: an object key named any counted as the type" test/guard.test.ts "test/guard.test.ts" "the identifier" \
+      "const key = (prev?.text === '{'" \
+      "const key = false && (prev?.text === '{'"
+    mutate "guard: the double-assertion rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
+      "if (tok.text === 'as' && next?.text === 'unknown' && t[i + 2]?.text === 'as') add('cast', 'as unknown as', tok.line);" \
+      "void next;"
+    mutate "guard: the Date.parse rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
+      "(member === 'parse' || member === 'UTC')) add(" \
+      "(false)) add("
+    # ---- third review (format guard): every option of every formatter is checked; Array / Reflect; a key named as; nested >>
+    mutate "option grouping unchecked in formatDecimal (a wrong value is read as the default)" src/number.ts "test/optionchecks.test.ts" "grouping" \
+      "{ ...FRACTION_CHECKS, grouping: isBoolean }" \
+      "{ ...FRACTION_CHECKS, grouping: checkedLater }"
+    mutate "option grouping unchecked in formatNum" src/number.ts "test/optionchecks.test.ts" "grouping" \
+      "signDisplay: SIGN_CHECK, grouping: isBoolean }" \
+      "signDisplay: SIGN_CHECK, grouping: checkedLater }"
+    mutate "a null option is read as absent (the default) again" src/types.ts "test/optionchecks.test.ts" "wrong-typed pool" \
+      "      if (v === undefined || !Object.prototype.hasOwnProperty.call(options, k)) continue;" \
+      "      if (v === undefined || v === null || !Object.prototype.hasOwnProperty.call(options, k)) continue;"
+    mutate "option currencyDisplay unchecked in formatMoney (null reads as the default)" src/money.ts "test/optionchecks.test.ts" "currencyDisplay" \
+      "currencyDisplay: oneOf(DISPLAYS) })" \
+      "currencyDisplay: checkedLater })"
+    mutate "option dateStyle unchecked in formatCalendarDate" src/date.ts "test/optionchecks.test.ts" "dateStyle" \
+      "{ locale: checkedLater, dateStyle: oneOf(STYLES) })" \
+      "{ locale: checkedLater, dateStyle: checkedLater })"
+    mutate "guard: an Array.isArray(v) && v[0] > 0 added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (v: unknown): boolean => Array.isArray(v) && v[0] > 0;"
+    mutate "guard: a Reflect.get(o, 'k') > 0 added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (o: object): boolean => Reflect.get(o, 'k') > 0;"
+    mutate "guard: the Array / Reflect rule removed" test/guard.test.ts "test/guard.test.ts" "Array and Reflect hand back" \
+      "if (!isMember && (tok.text === 'Reflect' ||" \
+      "if (false && !isMember && (tok.text === 'Reflect' ||"
+    mutate "guard: a key named as counted as the keyword again" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "&& !key && !inClause(i)) add(" \
+      "&& !inClause(i)) add("
+    mutate "guard: a nested >> in type arguments read as a shift again" test/guard.test.ts "test/guard.test.ts" "nested type arguments" \
+      "if (BITWISE.has(tok.text) && !typeClose.has(i)) add(" \
+      "if (BITWISE.has(tok.text)) add("
+    # the compile-time coverage: an option added to an options type without a check (and a table row) is a type error, not a silent gap
+    pm tsc -p tsconfig.json >/dev/null && tsc_ok=1 || tsc_ok=0
+    cp "$pk/src/number.ts" "$tmp/number.bak"
+    python3 -I -B -c 'import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "  readonly signDisplay?: SignDisplay;\n}\nexport interface DecimalOptions"
+if s.count(a) != 1: sys.exit(3)
+open(p, "w", encoding="utf-8").write(s.replace(a, "  readonly signDisplay?: SignDisplay;\n  readonly zzNew?: boolean;\n}\nexport interface DecimalOptions"))' "$pk/src/number.ts" || tsc_ok=0
+    out="$(pm tsc -p tsconfig.json)"; trc=$?
+    cp "$tmp/number.bak" "$pk/src/number.ts"
+    if [[ $tsc_ok -ne 1 ]]; then fail "mutant option added without a check: control (typecheck) is not green or the patch did not apply"
+    elif [[ $trc -eq 0 ]]; then fail "mutant option added without a check: typecheck stayed GREEN"
+    elif ! grep -q 'optionchecks.test.ts' <<<"$out" || ! grep -q 'src/number.ts' <<<"$out"; then fail "mutant option added without a check: RED, but not in both the checks record and the test table" "$(head -c 240 <<<"$out")"
+    else pass "mutant option added without a check: typecheck control GREEN, mutant RED in src/number.ts and test/optionchecks.test.ts"; fi
+    # followdoc: the README's "new member" steps, followed literally on the scratch copy. A use of Number.MAX_SAFE_INTEGER is a
+    # finding; the ALLOW entry's file, kind, text and line are PARSED from the finding the test prints (not typed here); the
+    # four states: bare RED in the finding test, entry without the count bump RED in the count test, entry plus bump GREEN,
+    # count bump without the entry RED in the finding test again
+    followdoc() {
+      local f="$pk/src/limits.ts" g="$pk/test/guard.test.ts" line c m1 m2 m3 m4 r1 r2 r3 r4
+      line='export const top = Number.MAX_SAFE_INTEGER;'
+      c="$(pm vitest run test/guard.test.ts)"; crc=$?
+      if [[ $crc -ne 0 ]]; then fail "README steps: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"$c" | head -n 2 | head -c 200)"; return; fi
+      cp "$g" "$tmp/guard.bak"
+      printf '%s\n' "$line" > "$f"
+      m1="$(pm vitest run test/guard.test.ts)"; r1=$?
+      # edit_allow entry <vitest output>: append the entry copied from the printed finding; edit_allow count: bump ALLOW_COUNT
+      edit_allow() { python3 -I -B -c 'import json, re, sys
+p, mode, out = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+if mode == "entry":
+    out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+    m = re.search(r"^[^\"\n]*(\"limits\.ts:[0-9]+ .*\"),?[ \t\r]*$", out, re.M)
+    if m is None: sys.exit(3)
+    f = re.match(r"^(\S+?):[0-9]+ (\S+) \"(.*)\" \| (.*)$", json.loads(m.group(1)), re.S)
+    if f is None: sys.exit(3)
+    file, kind, text, src = f.groups()
+    q = lambda x: "\x27" + x.replace("\\", "\\\\").replace("\x27", "\\\x27") + "\x27"
+    a = "];\nexport const ALLOW_COUNT = "
+    if s.count(a) != 1: sys.exit(3)
+    s = s.replace(a, "  { file: %s, kind: %s, text: %s, line: %s, why: %s },\n" % (q(file), q(kind), q(text), q(src), q("a documented one-off")) + a)
+else:
+    m = re.search(r"export const ALLOW_COUNT = ([0-9]+);", s)
+    if m is None: sys.exit(3)
+    s = s.replace(m.group(0), "export const ALLOW_COUNT = " + str(int(m.group(1)) + 1) + ";")
+open(p, "w", encoding="utf-8").write(s)' "$g" "$1" "$m1"; }
+      edit_allow entry || { fail "README steps: the ALLOW entry could not be taken from the printed finding" "$(printf '%s' "$m1" | grep -n 'limits' | head -5 | cat -v | cut -c1-300)"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
+      m3="$(pm vitest run test/guard.test.ts)"; r3=$?
+      edit_allow count || { fail "README steps: the count bump did not apply"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
+      m2="$(pm vitest run test/guard.test.ts)"; r2=$?
+      cp "$tmp/guard.bak" "$g"
+      edit_allow count || { fail "README steps: the count bump did not apply"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
+      m4="$(pm vitest run test/guard.test.ts)"; r4=$?
+      cp "$tmp/guard.bak" "$g"; rm -f "$f"
+      if [[ $r1 -eq 0 ]]; then fail "README steps: a use of Number.MAX_SAFE_INTEGER is not a finding"
+      elif ! grep -Eq -- "(FAIL|×).*every finding in src" <<<"$m1"; then fail "README steps: the bare use is RED, but not in the finding test"
+      elif [[ $r3 -eq 0 ]]; then fail "README steps: the entry without the count bump stayed GREEN"
+      elif ! grep -Eq -- "(FAIL|×).*ALLOW has exactly" <<<"$m3"; then fail "README steps: the entry without the bump is RED, but not in the count test"
+      elif [[ $r2 -ne 0 ]]; then fail "README steps: the entry plus the count bump is not green" "$(grep -E 'FAIL|×' <<<"$m2" | head -n 2 | head -c 240)"
+      elif [[ $r4 -eq 0 ]]; then fail "README steps: the count bump without the entry stayed GREEN"
+      elif ! grep -Eq -- "(FAIL|×).*every finding in src" <<<"$m4"; then fail "README steps: the bump without the entry is RED, but not in the finding test"
+      else pass "README steps: entry parsed from the printed finding; RED bare, RED with no bump, GREEN with entry and bump, RED with the bump and no entry"; fi
+    }
+    followdoc
     # dropfile <name> <test file>: a required test file deleted, control GREEN first, restored afterwards
     dropfile() {
       local name="$1" file="$pk/test/$2" c m
