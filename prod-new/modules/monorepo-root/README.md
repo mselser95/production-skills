@@ -140,6 +140,28 @@ a human or CI that installs should pass `--ignore-scripts` (`pnpm install --froz
 live selftest does for its network installs.
 Measured on GNU make 3.81 (macOS), 4.3 (Debian bookworm) and 4.4.1 (Ubuntu 26.04, the CI image): the judgments above, except one known divergence of 4.3: a recipe whose `+` / `$(MAKE)` first lines SUCCEED with nothing to do (`verify:` with `+true`, or `$(MAKE) check-fast` where `check-fast: ;`) answers `-q` 0 there, so it is judged idle = missing (RED, fail closed), where 3.81 judges it present. Not proven: other GNU make versions. Limits of the list pass, the control and `-o`: an included makefile that is a PREREQUISITE of the target counts as old, so `verify: gen.mk` (with `gen.mk` an included makefile that has a rule) is idle. A makefile included only when `MAKECMDGOALS` contains the target is not listed (the list pass uses a random goal): UNUSUAL, not handled; for such a unit the look may remake that makefile, so "no makefile is remade" holds for the makefiles the list pass names, not for those. A target that lives only in a generated makefile is seen after the list pass has generated it (the pass is run first and generates it); a unit whose generation needs a step outside make should run that step first. A makefile rule whose recipe leaves its prerequisite NEWER than the makefile (`Makefile:: Makefile.in` with `@true`, `Makefile.in` newer) ends for plain `make` (the user's own `make verify` runs), but `make -o Makefile` loops on 3.81, 4.3 and 4.4.1 (4.4.1 also when the prerequisite is older): the control with `-o` times out (5 s), a second control with no `-o` settles, and the unit is judged on its target (present for a real `verify`; the unit costs the 5 s of the first control); on 3.81 the second control does not settle either, so the unit stays error with the finding "timed out" there. A makefile rule that really never converges for plain `make` (its recipe changes the makefile every time and leaves the prerequisite newer) is state error with the finding "timed out" on every version (RED, whatever `verify` is, a real one too), and nothing more is asked for it in that run. Measured: on 4.3 and 4.4.1 both controls time out (the one with `-o`, then the one without), 15 s in all with the list pass; on 3.81 the control with `-o` times out (5.0 s) and the control without `-o` answers 1 in 0.1 s, so the first timeout stands: 5.2 s in all with the list pass. An included makefile that is MISSING and whose rule does not create it (`-include gen.mk` with `gen.mk: ; @true`, or a FORCE'd `-include version.mk` whose recipe writes nothing) is the one stated difference between the versions: GNU make 3.81 answers `-q` 1 to every target for it (it wants to remake the makefile), which would judge the target present with nothing to run, so the control catches it first and the unit is error ("the unit's makefiles do not settle"), RED, even for a real `verify`; 4.3 judges the target alone (idle without a recipe, present with one). CI runs 4.4.1.
 
+## The root CI workflow (`.github/workflows/monorepo-ci.yml`)
+
+In a monorepo the Go and Rust unit workflows under `services/<id>/.github/` are not read by GitHub; THIS root workflow is
+what runs those units' gates (and every other unit's). Jobs: `discover` (reads `repo.yaml` through `scripts/monorepo-ci-matrix.py`,
+which uses `monorepo_check.py`, the one reader, and emits the matrix; FAILS on an unreadable or invalid inventory, an unknown language,
+a duplicate id or path, a unit directory that is missing or a symlink, and on zero units), `units` (one leg per unit: the language's
+toolchain, then the unit's own targets: `make check-fast` and `make verify` for a service, `pnpm run test` and whichever of
+`check-fast`/`verify` exist for an app or package, whichever of the three a database defines, possibly none; a language with no branch FAILS the leg)
+and `required` (`if: always()`; the one required check: green only when `discover` and `units` succeeded and the matrix has as many
+legs as units were discovered, so a skipped, cancelled or failed leg cannot leave the pull request green). Security: every action pinned by commit SHA,
+`permissions: contents: read`, no `pull_request_target`, no secret, `concurrency` per ref, the unit path validated again in the leg before use, no `${{ }}` in a `run:`.
+
+Design, in five lines. (A) The root workflow runs `make` per unit itself, with one toolchain step per language; (B) calling each unit's
+reusable workflow was refused: only `python-unit.yml` is reusable and at the root (Go's and Rust's sit inside the unit and are not `workflow_call`),
+and a `uses:` must be static, so a matrix cannot choose it. A is the only design that runs ALL languages today without editing the pinned Go template,
+with one matrix and one aggregate count. The cost: the Python toolchain step (hash-pinned uv) repeats `python-unit.yml`'s, and
+`python-unit.yml` stays for the single layout. The Go leg installs the golangci-lint the Go template pins and passes `CHANGED_LINE_COVERAGE_BASE`.
+
+No path filter in this version, on purpose: a filter is how a unit gets silently skipped; a later change can add a tested one.
+A monorepo with no unit yet has a red root workflow (discovery refuses zero units): add the first unit, or do not enable the check until then.
+Needs PyYAML on the runner's `python3` (the module already requires it). Tested by `scripts/tests/monorepo-root-ci-selftest.sh`; it has not run on GitHub.
+
 ## Adding a unit
 
 Create its directory (`services/<name>`, `apps/<name>`, `packages/<name>`, or `db`) and add one entry
@@ -162,7 +184,7 @@ a workspace with JS packages and no root `pnpm-lock.yaml` (`lockfile-missing`), 
 
 ## Not here
 
-A CI workflow, at the repository root, that calls each unit's workflow (a unit's own `.github/workflows/` under `services/<id>/` is not read by GitHub), a CI workflow that runs `pnpm install --frozen-lockfile` (the settings check itself runs in `make check-fast` and `make verify`), the
+A CI workflow that runs `pnpm install --frozen-lockfile` (the settings check itself runs in `make check-fast` and `make verify`), the
 root `production.yaml` v2 `units:` stanza (a later step generates it from `repo.yaml`), the tools a unit
 uses (eslint, vitest config), Docker.
 

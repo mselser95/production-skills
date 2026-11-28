@@ -1,0 +1,152 @@
+# monorepo-ci.yml -- the ROOT workflow of a monorepo: it runs every unit of repo.yaml. In a
+# monorepo the Go and Rust unit workflows live under services/<id>/.github/, where GitHub never
+# reads them; this file, at the repository root, is what runs those units' gates.
+# Shape: discover (repo.yaml -> matrix, fails on an empty or broken inventory) -> units (one leg
+# per unit: toolchain, then the unit's own make/pnpm targets) -> required (the ONE required check:
+# green only when discovery and every leg succeeded and the matrix has as many legs as units).
+# No path filter on purpose: a filter is how a unit gets skipped. Same file for every monorepo
+# (no unit is named here). No secrets, no pull_request_target.
+name: monorepo-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monorepo-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      count: ${{ steps.matrix.outputs.count }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: units from repo.yaml
+        id: matrix
+        run: python3 -I -B scripts/monorepo-ci-matrix.py . "$GITHUB_OUTPUT"
+
+  units:
+    needs: discover
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    name: unit ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: validate the unit path
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
+            exit 1
+          fi
+      - name: go toolchain (golangci-lint, pinned as the Go template pins it)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "$UNIT_PATH"
+          bash scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: rust toolchain (the unit's rust-toolchain.toml)
+        if: matrix.language == 'rust'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "$UNIT_PATH"
+          rustup toolchain install --profile minimal
+      - name: python toolchain (uv, hash-pinned by the unit)
+        if: matrix.language == 'python'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "$UNIT_PATH"
+          python3 -m venv "$RUNNER_TEMP/uv-venv"
+          "$RUNNER_TEMP/uv-venv/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: -r ci/uv-requirements.txt
+          echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+      - name: ts toolchain (pnpm at the root packageManager version, frozen lockfile)
+        if: matrix.language == 'ts'
+        run: |
+          pm="$(python3 -I -B -c 'import json; print(json.load(open("package.json"))["packageManager"])')"
+          npm install --global "${pm%%+*}"
+          pnpm install --frozen-lockfile
+      - name: run the unit's targets
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+          LANGUAGE: ${{ matrix.language }}
+          TARGETS: ${{ matrix.targets }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+          base="${PR_BASE_SHA:-$EVENT_BEFORE}"
+          case "$base" in ""|0000000000000000000000000000000000000000) base="HEAD~1";; esac
+          if [ -z "$TARGETS" ]; then
+            if [ "$LANGUAGE" = sql ]; then
+              echo "::notice::$UNIT_PATH defines no check-fast, verify or test target (a database unit may define none)"
+              exit 0
+            fi
+            echo "::error::unit $UNIT_PATH has no target to run"; exit 1
+          fi
+          for t in $TARGETS; do
+            echo "::group::$UNIT_PATH: $t"
+            case "$LANGUAGE" in
+              go)
+                if [ "$t" = verify ]; then
+                  make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"
+                else
+                  make -C "$UNIT_PATH" "$t"
+                fi;;
+              rust|python|sql) make -C "$UNIT_PATH" "$t";;
+              ts) pnpm --dir "$UNIT_PATH" run "$t";;
+              *) echo "::error::unit $UNIT_PATH: language '$LANGUAGE' has no branch in this workflow"; exit 1;;
+            esac
+            echo "::endgroup::"
+          done
+
+  required:
+    # The one required check. Runs even when a needed job failed, was cancelled or was skipped.
+    if: always()
+    needs: [discover, units]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every unit ran and passed
+        env:
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          UNITS_RESULT: ${{ needs.units.result }}
+          UNIT_COUNT: ${{ needs.discover.outputs.count }}
+          MATRIX: ${{ needs.discover.outputs.matrix }}
+        run: |
+          fail=0
+          [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover: $DISCOVER_RESULT"; fail=1; }
+          [ "$UNITS_RESULT" = success ] || { echo "::error::units: $UNITS_RESULT"; fail=1; }
+          python3 -I -B - <<'PY' || fail=1
+          import json, os, sys
+          try:
+              count = int(os.environ["UNIT_COUNT"])
+              legs = len(json.loads(os.environ["MATRIX"])["include"])
+          except (KeyError, ValueError, TypeError) as e:
+              print("::error::no usable discovery output: %s" % e)
+              sys.exit(1)
+          if count < 1 or legs != count:
+              print("::error::%d unit(s) discovered, %d leg(s) in the matrix" % (count, legs))
+              sys.exit(1)
+          PY
+          exit "$fail"
