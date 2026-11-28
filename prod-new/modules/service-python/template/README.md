@@ -159,14 +159,14 @@ the repository root's `.github/workflows/`, where it runs on pull requests and p
 manual step (its path filters include the workflow file itself). GitHub runs a workflow only from
 `.github/workflows` of the repository root, and a local `uses: ./.github/workflows/...` can only
 reach that directory, so in a monorepo the same file lands at the ROOT's `.github/workflows/`
-and the root's own caller uses it with `working-directory: services/<SERVICE>`; its filters
-are relative to the repository root, so nothing of a service triggers it from there (the root
-owns the prefixed filters, and drops or keeps the schedule). On its OWN triggers (pull request, push,
+where the root's own workflow (`monorepo-ci.yml`, from the monorepo-root module) does NOT call it:
+the root workflow runs each Python unit's `make check-fast` and `make verify` itself, in the unit's
+directory. The nightly `make audit` of this file runs nowhere in a monorepo. On its OWN triggers (pull request, push,
 the nightly schedule) the workflow runs in whatever repository holds it, so right after checkout each job
 runs a guard step: where the repository root is a Python unit (`ci/uv-requirements.txt` and `pyproject.toml`
 there: the single layout) the jobs run as described; at a monorepo root (no such unit) the guard prints a
-`::notice::` saying so and every later step is skipped, so the jobs end green having run nothing until the
-root caller runs the workflow per unit with `working-directory`. The concurrency group names the
+`::notice::` saying so and every later step is skipped, so the jobs end green having run nothing; the unit's
+gates run in the root workflow instead. The concurrency group names the
 unit, so two units calling it in one run never cancel each other. Actions are pinned by commit
 SHA, `uv` by version AND wheel hash (`ci/uv-requirements.txt`, installed with
 `pip install --require-hashes`: the hashes are PyPI's published sha256 for the 0.13.7 wheels of

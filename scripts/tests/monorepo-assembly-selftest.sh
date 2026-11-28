@@ -94,15 +94,16 @@ gitignore_ok() {
   return $bad
 }
 
-# github_root_ok <assembled-tree> <1|0 python unit present>: with python the root's .github is EXACTLY the one
-# reusable workflow (no other file, no other workflow); without python the root has no .github. Prints the finding.
+# github_root_ok <assembled-tree> <1|0 python unit present>: the root's .github holds EXACTLY the monorepo-root module's
+# root workflow (monorepo-ci.yml, always) plus, with a python unit, the one reusable python workflow: no other file, no
+# other workflow. Prints the finding.
 github_root_ok() {
   local t="$1" haspy="$2" found
   found="$(cd "$t" && find .github 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')"
   if [[ "$haspy" == 1 ]]; then
-    [[ "$found" == ".github .github/workflows .github/workflows/python-unit.yml " ]] || { echo "  root .github is: ${found:-absent}"; return 1; }
+    [[ "$found" == ".github .github/workflows .github/workflows/monorepo-ci.yml .github/workflows/python-unit.yml " ]] || { echo "  root .github is: ${found:-absent}"; return 1; }
   else
-    [[ -z "$found" ]] || { echo "  root .github is: $found"; return 1; }
+    [[ "$found" == ".github .github/workflows .github/workflows/monorepo-ci.yml " ]] || { echo "  root .github is: ${found:-absent}"; return 1; }
   fi
 }
 
@@ -249,12 +250,13 @@ done
 bad_root=""
 for p in AGENTS.md CODEOWNERS registries .prod docs/RUNBOOK.md scripts/verify-standard.sh scripts/coverage-floors.txt; do [[ -e "$S7/$p" ]] && bad_root+=" $p"; done
 [[ -z "$bad_root" ]] && pass "no service file at the repository root (AGENTS.md, CODEOWNERS, registries/, .prod/, verify-standard.sh ...)" || fail "service files at the root:$bad_root"
-# the one exception: service-python's reusable workflow. With a python unit the root's .github holds exactly
-# .github/workflows/python-unit.yml; without one the root has no .github at all
+# the one per-unit exception: service-python's workflow. The root's .github always holds the root workflow
+# (workflows/monorepo-ci.yml); with a python unit it holds exactly that and workflows/python-unit.yml, without one
+# exactly workflows/monorepo-ci.yml
 for t in "$S7" "$S6" "$D"; do
-  gh_msg="$(github_root_ok "$t" 1)" && pass "${t##*/}: the root .github holds exactly workflows/python-unit.yml (a python unit is present)" || fail "${t##*/}: root .github" "$gh_msg"
+  gh_msg="$(github_root_ok "$t" 1)" && pass "${t##*/}: the root .github holds exactly workflows/monorepo-ci.yml and workflows/python-unit.yml (a python unit is present)" || fail "${t##*/}: root .github" "$gh_msg"
 done
-gh_msg="$(github_root_ok "$G" 0)" && pass "repo-go: no .github at the repository root (no python unit)" || fail "repo-go: root .github" "$gh_msg"
+gh_msg="$(github_root_ok "$G" 0)" && pass "repo-go: the root .github holds exactly workflows/monorepo-ci.yml (no python unit)" || fail "repo-go: root .github" "$gh_msg"
 miss=""
 for u in catalog catalog-worker; do for p in AGENTS.md CODEOWNERS .github/workflows/pr.yaml registries/waivers.yaml .prod/context/change-plan.yaml scripts/verify-standard.sh docs/RUNBOOK.md; do [[ -f "$S7/services/$u/$p" ]] || miss+=" $u:$p"; done; done
 for p in registries/waivers.yaml .gitignore; do [[ -f "$S7/services/billing/$p" ]] || miss+=" billing:$p"; done
@@ -527,11 +529,13 @@ mut_asm "mutation: an unknown key in the design-system manifest is exit 2" 2 "un
 # control = the unmutated copy passes; mutants = the workflow key back to "unit", then a stray workflow / stray root file
 pyargs=(--layout monorepo --module monorepo-root --unit "service-python:invoices,PACKAGE=invoices" --slot REPO=demo-repo --slot OWNER=demo-owner)
 if A "$M" --dest "$tmp/mwfc" "${pyargs[@]}" >/dev/null 2>&1 && github_root_ok "$tmp/mwfc" 1 >/dev/null; then
-  pass "control for the next mutations: the unmutated copy puts exactly python-unit.yml under the root .github"
+  pass "control for the next mutations: the unmutated copy puts exactly monorepo-ci.yml and python-unit.yml under the root .github"
   : >"$tmp/mwfc/.github/workflows/other.yml"
   github_root_ok "$tmp/mwfc" 1 >/dev/null && fail "mutation: a second root workflow is accepted" || pass "mutation: a second workflow under the root .github is RED"
   rm "$tmp/mwfc/.github/workflows/other.yml"; : >"$tmp/mwfc/.github/CODEOWNERS"
   github_root_ok "$tmp/mwfc" 1 >/dev/null && fail "mutation: a stray root .github file is accepted" || pass "mutation: a stray file under the root .github is RED"
+  mv "$tmp/mwfc/.github/CODEOWNERS" "$tmp/mwfc-stray"; mv "$tmp/mwfc/.github/workflows/monorepo-ci.yml" "$tmp/mwfc-ci.yml"
+  github_root_ok "$tmp/mwfc" 1 >/dev/null && fail "mutation: a root without monorepo-ci.yml is accepted" || pass "mutation: a root .github without the root workflow monorepo-ci.yml is RED"
 else fail "control for the root-workflow mutations" "the unmutated copy does not pass"; fi
 if jedit "$M/service-python/module.json" 'd["placement"][".github/workflows/python-unit.yml"]="unit"' \
   && A "$M" --dest "$tmp/mwfm" "${pyargs[@]}" >/dev/null 2>&1; then
@@ -539,7 +543,7 @@ if jedit "$M/service-python/module.json" 'd["placement"][".github/workflows/pyth
 else fail "mutation: python-unit.yml placed in the unit" "the edit changed nothing or the copy does not assemble"; fi
 reset_mod service-python
 G0="$tmp/mwfg"; A "$M" --dest "$G0" --layout monorepo --module monorepo-root --unit service-go:catalog --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 \
-  && { mkdir -p "$G0/.github/workflows"; : >"$G0/.github/workflows/python-unit.yml"; github_root_ok "$G0" 0 >/dev/null && fail "mutation: a root .github without a python unit is accepted" || pass "mutation: a root .github with no python unit is RED"; } \
+  && { mkdir -p "$G0/.github/workflows"; : >"$G0/.github/workflows/python-unit.yml"; github_root_ok "$G0" 0 >/dev/null && fail "mutation: python-unit.yml at the root without a python unit is accepted" || pass "mutation: python-unit.yml under the root .github with no python unit is RED"; } \
   || fail "mutation: the go-only assembly for the no-python check did not assemble"
 
 # ---- mutation on a scratch copy of the ASSEMBLER (placed where it finds template/: $tmp/x/scripts): the single-layout

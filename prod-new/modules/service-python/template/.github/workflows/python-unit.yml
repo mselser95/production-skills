@@ -2,17 +2,21 @@
 # .github/workflows/ (the only place GitHub runs a workflow from, and the only place a local
 # `uses: ./.github/workflows/python-unit.yml` can reach), placed at the repository root by the
 # assembler. Single layout: the unit IS the root, so the triggers below run it unchanged.
-# Monorepo layout: the root workflow calls it with `working-directory` set to the unit's directory
-# under `services/`; this file never names a unit, so it is byte-identical for every unit; the
-# `paths` filters are relative to the repository root, so at a monorepo root they match nothing
-# of a service (no double trigger from here), and the root's own caller carries the prefixed
-# filters. No secrets are used or referenced.
+# Monorepo layout: the monorepo's ROOT workflow (monorepo-ci.yml, from the monorepo-root module)
+# does NOT call this file: it runs each Python unit's own `make check-fast` and `make verify` in a
+# matrix leg of its own. Nothing calls the `workflow_call` entry below in a monorepo. This file
+# never names a unit, so it is byte-identical for every unit. Its own triggers (below) still fire
+# at the monorepo root when a listed path changes (the root `Makefile` and this file match; a
+# service's files live under services/<id>/ and match nothing) and on the nightly schedule, but the
+# guard step finds no Python unit at the root and every later step is skipped. So the Python gates
+# run ONCE per unit, from the root workflow; the nightly `audit` job is not run at the root at all
+# (`make verify` includes the audit). No secrets are used or referenced.
 # Own triggers (pull_request, push, schedule) fire in whatever repository holds this file. In the
 # single layout the root is the unit and the jobs run. At a monorepo root there is no unit (no
 # ci/uv-requirements.txt): a guard step right after checkout detects that, prints a notice and
-# every later step is skipped, so the jobs end green having run nothing, until the root caller runs
-# this workflow per unit. A job-level `if` cannot do this: it sees no workspace (hashFiles is a
-# step-level function), and the `inputs` context is empty on the workflow's own triggers.
+# every later step is skipped, so the jobs end green having run nothing. A job-level `if` cannot do
+# this: it sees no workspace (hashFiles is a step-level function), and the `inputs` context is empty
+# on the workflow's own triggers.
 name: python-unit
 
 on:
@@ -85,7 +89,7 @@ jobs:
           elif [ -f ci/uv-requirements.txt ] && [ -f pyproject.toml ]; then
             echo "unit=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root caller runs it once per unit with working-directory."
+            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Python unit's gates itself."
             echo "unit=false" >> "$GITHUB_OUTPUT"
           fi
       - name: install uv (hash-pinned)
@@ -126,7 +130,7 @@ jobs:
           elif [ -f ci/uv-requirements.txt ] && [ -f pyproject.toml ]; then
             echo "unit=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root caller runs it once per unit with working-directory."
+            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Python unit's gates itself."
             echo "unit=false" >> "$GITHUB_OUTPUT"
           fi
       - name: install uv (hash-pinned)
@@ -166,7 +170,7 @@ jobs:
           elif [ -f ci/uv-requirements.txt ] && [ -f pyproject.toml ]; then
             echo "unit=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root caller runs it once per unit with working-directory."
+            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Python unit's gates itself."
             echo "unit=false" >> "$GITHUB_OUTPUT"
           fi
       - name: install uv (hash-pinned)

@@ -137,8 +137,108 @@ Install scripts: `strictDepBuilds` and `onlyBuiltDependencies: []` govern DEPEND
 `preinstall` / `postinstall` / `prepare` scripts are the repository's own code and DO run on a plain `pnpm install`.
 This module's root Makefile and root `package.json` have no install target (they only delegate to `monorepo-run.sh`);
 a human or CI that installs should pass `--ignore-scripts` (`pnpm install --frozen-lockfile --ignore-scripts`), as the
-live selftest does for its network installs.
+live selftest does for its network installs and the root CI workflow's `ts` leg does.
 Measured on GNU make 3.81 (macOS), 4.3 (Debian bookworm) and 4.4.1 (Ubuntu 26.04, the CI image): the judgments above, except one known divergence of 4.3: a recipe whose `+` / `$(MAKE)` first lines SUCCEED with nothing to do (`verify:` with `+true`, or `$(MAKE) check-fast` where `check-fast: ;`) answers `-q` 0 there, so it is judged idle = missing (RED, fail closed), where 3.81 judges it present. Not proven: other GNU make versions. Limits of the list pass, the control and `-o`: an included makefile that is a PREREQUISITE of the target counts as old, so `verify: gen.mk` (with `gen.mk` an included makefile that has a rule) is idle. A makefile included only when `MAKECMDGOALS` contains the target is not listed (the list pass uses a random goal): UNUSUAL, not handled; for such a unit the look may remake that makefile, so "no makefile is remade" holds for the makefiles the list pass names, not for those. A target that lives only in a generated makefile is seen after the list pass has generated it (the pass is run first and generates it); a unit whose generation needs a step outside make should run that step first. A makefile rule whose recipe leaves its prerequisite NEWER than the makefile (`Makefile:: Makefile.in` with `@true`, `Makefile.in` newer) ends for plain `make` (the user's own `make verify` runs), but `make -o Makefile` loops on 3.81, 4.3 and 4.4.1 (4.4.1 also when the prerequisite is older): the control with `-o` times out (5 s), a second control with no `-o` settles, and the unit is judged on its target (present for a real `verify`; the unit costs the 5 s of the first control); on 3.81 the second control does not settle either, so the unit stays error with the finding "timed out" there. A makefile rule that really never converges for plain `make` (its recipe changes the makefile every time and leaves the prerequisite newer) is state error with the finding "timed out" on every version (RED, whatever `verify` is, a real one too), and nothing more is asked for it in that run. Measured: on 4.3 and 4.4.1 both controls time out (the one with `-o`, then the one without), 15 s in all with the list pass; on 3.81 the control with `-o` times out (5.0 s) and the control without `-o` answers 1 in 0.1 s, so the first timeout stands: 5.2 s in all with the list pass. An included makefile that is MISSING and whose rule does not create it (`-include gen.mk` with `gen.mk: ; @true`, or a FORCE'd `-include version.mk` whose recipe writes nothing) is the one stated difference between the versions: GNU make 3.81 answers `-q` 1 to every target for it (it wants to remake the makefile), which would judge the target present with nothing to run, so the control catches it first and the unit is error ("the unit's makefiles do not settle"), RED, even for a real `verify`; 4.3 judges the target alone (idle without a recipe, present with one). CI runs 4.4.1.
+
+## The root CI workflow (`.github/workflows/monorepo-ci.yml`)
+
+In a monorepo the Go and Rust unit workflows under `services/<id>/.github/` are not read by GitHub, and this root workflow
+runs a SUBSET of what a unit's own workflows run: on a pull request a Go unit gets `make verify` (which includes `check-fast`
+and `e2e`), `make probe-selftests`, `govulncheck ./...` and `gosec -exclude-generated ./...`, each from the unit's directory
+at the version the Go template pins; a Python or Rust unit gets `make verify`; a TS package gets its package targets. What a
+unit's workflows run and this one does not is listed BY NAME under "Pinned exceptions" below, and that list is pinned item by
+item by the suite (it compares every workflow file of each unit template, `ci.yaml`, `pr.yaml` and `nightly.yaml` for Go).
+Jobs:
+`discover` (reads `repo.yaml` through `scripts/monorepo-ci-matrix.py` and emits the matrix; FAILS on an unreadable or invalid
+inventory, an unknown language, a duplicate id or path, a unit directory that is missing or a symlink, on zero units, and
+on a unit the checker cannot decide for: a Makefile that answers for any target name, one make cannot read or that times
+out, or a service without a mandatory target), `root` (`make settings-check`: the workspace and catalog rules of this
+README; needs python3 with PyYAML and make, no pnpm, no network), `units` (one leg per unit: the language's toolchain,
+then the unit's own targets, then the language's extra gates; a language with no branch FAILS the leg) and `required`
+(`if: always()`; the one required check).
+
+What protects against a skipped unit. `required` needs EVERY other job and tests that each `needs.<job>.result` is
+`success`: a failed, cancelled or skipped `discover`, `root` or `units` is red, and `units` is `success` only when every leg
+of the matrix succeeded. There is no separate "legs equal units" count: it would compare the discovery output with itself
+(the matrix is the only list of units there is), so it could not fail. The matrix is exactly the discovery output (the
+selftest refuses a hard-coded one), discovery refuses zero units, and the strategy is `fail-fast: false` so one red unit does not
+cancel the other legs' evidence; `required` still fails in that case, because `needs.units.result` is `failure` as soon as one leg failed.
+
+Targets per kind, asked of the checker (`monorepo_check.py`'s `make_target_state` / `unit_has`, the function the root `make`
+runner asks; the script does not re-implement it). A service must have its mandatory targets, `check-fast` and `verify`, and runs `verify` (which includes `check-fast`, see below)
+(`test` is part of `verify`, and the Go template's own CI never runs it separately); an app or package runs `test` and
+whichever of `check-fast` / `verify` its `package.json` has; a database runs whichever of the three its Makefile defines,
+possibly none. "Has no such optional target" is a visible skip (a `notice:` line in the discover log); a mandatory
+target that is missing, or any unit the checker cannot decide for, fails discovery naming the unit.
+
+Per language, derived from the unit's own single-repo workflows and CHECKED by the selftest (`PARITY`). The suite reads EVERY
+workflow file of the unit template (Go: `ci.yaml`, `pr.yaml`, `nightly.yaml`; Python: `python-unit.yml`; Rust: whatever exists)
+step by step and CLASSIFIES each command line of each `run:` step: plumbing (a pinned list: `echo`, `exit`, `mkdir`, shell
+keywords and tests, checkout, upload/download-artifact, cache), or an ITEM it understands exactly (`make <targets>` with every
+target taken and the variables it sets, a `go install <module>@<version>`, a tool installed in the same job and run, `bash
+scripts/<x>.sh`, `go test` / `go build`, the uv `venv` and `pip install` lines, a non-plumbing action). A command line it cannot
+classify (`make -f` / `-C` / `-n`, `$MAKE x`, `make ${{ ... }}`, `go run`, `npx`, a tool not installed in that job, a job-level
+`uses:`) is RED ("unknown step shape: teach the reader or list it"). Each item must then be RUN by the root leg or be a pinned
+exception. "The root leg runs it" is BEHAVIOURAL: the suite executes the leg's own scripts for that language against fake
+`make` / tools that log every call, and an item counts only when the log shows that call from the unit's directory (an `echo`, a
+`make -n`, a heredoc or an `if false` is not a run). A `make` target counts when it was called, or is a prerequisite
+(transitively) of a called target in the template's own Makefile (`verify` runs `check-fast`, `e2e`, `fuzz`, `chaos`...), but an
+item that carries variables (`make fuzz FUZZTIME=...`) is only the call with those variables. An exception whose item the unit
+workflows no longer have, or that the leg now runs, is stale and RED; an item that is neither run nor listed is RED; a tool
+version that differs from the unit workflow's is RED. Toolchain SETUP is part of it: Go `actions/setup-go` (same action,
+`go-version-file` at the unit's `go.mod`, cache keyed by the unit's `go.sum`, pinned by commit SHA where the template uses the
+`v5` tag), Python's `venv` and hash-pinned `pip install -r ci/uv-requirements.txt`; Rust has no unit workflow, so its leg is
+pinned against `rust-toolchain.toml` (no version literal in the leg, `--profile` as the file declares); TS has none either, so
+it is pinned against the root `package.json` (`packageManager` for pnpm, `engines.node` through `setup-node`).
+
+| Language | What a pull request gets in the root leg | Source |
+|----------|-------------------------------------------|--------|
+| Go | `make verify` (includes `check-fast`, `e2e`, `lint`, `race`, `coverage`, `chaos`, `fuzz`, `acceptance-audit`) once, `make probe-selftests`, `govulncheck ./...`, `gosec -exclude-generated ./...`, golangci-lint | `ci.yaml`, `pr.yaml` |
+| Python | `make verify` (includes `check-fast`, `lock-check`, `test-lanes-cover`, `audit`), after the hash-pinned uv install | `python-unit.yml` |
+| Rust | `make verify` (includes `check-fast`), after `rustup toolchain install --profile minimal` from the unit's `rust-toolchain.toml` | none exists |
+| TS | the package's `pnpm run` targets, after node (`engines.node`) and pnpm (`packageManager`) | none exists |
+
+Discovery emits only `verify` for a service whose template `verify` has `check-fast` as a prerequisite (all three service languages;
+the suite reads the three Makefiles), so `check-fast` is not run twice; a missing `check-fast` is still a discovery failure.
+
+### Pinned exceptions
+The root leg does NOT run these, on purpose (the list lives in the selftest; each line is one item of the Go template's workflows):
+- `install gitleaks`, `run gitleaks`: a repo-wide secret scan, not a per-unit gate, and the root workflow has no secret-scan job: nothing scans a monorepo pull request for secrets here.
+- `install syft`, `run syft`: the SBOM of a built image; the root leg builds none.
+- `uses docker/build-push-action`: the image build; the root leg builds no image.
+- `make kill-durability`: SIGKILLs a real container (`scripts/kill-durability.sh`), so it needs a docker daemon and the unit's image, which the root leg does not build.
+- `make test-advisory`: advisory in the template (`continue-on-error: true`); this workflow forbids `continue-on-error`, so a blocking run would change its meaning.
+- `script scripts/coverage.sh`, `script scripts/changed-line-coverage.sh`: advisory in the template (`continue-on-error: true`); the script diffs repository-relative paths against a module-relative coverage profile, so it needs a diff made relative to the unit (`git diff --relative`) before it can run per unit. The acceptance audit inside `make verify` is the blocking changed-line check.
+- `install actionlint`, `script scripts/verify-standard.sh`: the four-group production-standard probe with actionlint, merged across artifacts; it reads a repository-shaped unit tree (its own `.github/workflows`, which a monorepo unit does not have in a place GitHub reads) and has not been shown to run from a unit directory: NOT run, not proven.
+- `go build`, `uses actions/attest-build-provenance`: build provenance of `./cmd/<SERVICE>`; needs `id-token: write` and `attestations: write`, which this workflow (`contents: read`) refuses.
+- Schedule-only items of `nightly.yaml`: `make fuzz [FUZZTIME]`, `make chaos [CHAOS_COUNT]`, `go test`, `install gremlins`, `run gremlins`, `make load`, `make soak [SOAK_MINUTES]`, `make sim [SIM_SEED]`. This workflow has no `schedule` trigger and no nightly leg: NOTHING RUNS THESE NIGHTLY IN A MONOREPO (the default-length `fuzz` and `chaos` still run inside `make verify`).
+- Python: the `nightly` job of `python-unit.yml` is `make audit`; the audit runs inside `make verify` on every pull request and push, but nothing re-runs it on a clock in a monorepo.
+- Rust: no unit workflow exists, so nothing is compared beyond the setup pin; a workflow appearing in `service-rust/.github/workflows` is red until its items are run or listed.
+
+Python gates run once. `python-unit.yml` is placed at the root by the assembler and has its own triggers (pull request and push
+with `paths:` filters relative to the repository root, and a nightly schedule) and a `workflow_call` entry. This root workflow
+does not call it and nothing else does. At a monorepo root those triggers can fire (a change to the root `Makefile` or to the file
+itself matches), but its guard step finds no Python unit there (no `ci/uv-requirements.txt`) and skips every later step. So a Python
+unit's `check-fast` and `verify` run once, from the matrix leg; the nightly audit runs nowhere in a monorepo.
+
+The `ts` leg installs with `pnpm install --frozen-lockfile --ignore-scripts`. Which setting governs: `strictDepBuilds` and
+`onlyBuiltDependencies: []` in `pnpm-workspace.yaml` govern the DEPENDENCIES' install scripts only; a workspace package's own
+`preinstall` / `postinstall` / `prepare` are not covered by them (see "Install scripts"), so the command-line flag is what keeps
+them from running in CI.
+
+Security: every action pinned by commit SHA, `permissions: contents: read`, no `pull_request_target`, no secret, no
+`continue-on-error` anywhere, `persist-credentials: false` on every checkout, `concurrency` per ref, the unit path validated
+again in the leg before use, no `${{ }}` in a `run:`.
+
+Design, in five lines. (A) The root workflow runs `make` per unit itself, with one toolchain step per language; (B) calling each unit's
+reusable workflow was refused: only `python-unit.yml` is reusable and at the root (Go's and Rust's sit inside the unit and are not `workflow_call`),
+and a `uses:` must be static, so a matrix cannot choose it. A is the only design that runs ALL languages today without editing the pinned Go template,
+with one matrix and one aggregate. The cost: the Python toolchain step (hash-pinned uv) repeats `python-unit.yml`'s, and
+`python-unit.yml` stays for the single layout. The Go leg installs the golangci-lint and govulncheck the Go template pins and passes `CHANGED_LINE_COVERAGE_BASE`.
+
+No path filter in this version, on purpose (the selftest refuses `paths` / `paths-ignore`): a filter is how a unit gets silently skipped; a later change can add a tested one.
+A monorepo with no unit yet has a red root workflow (discovery refuses zero units): add the first unit, or do not enable the check until then.
+Needs PyYAML on the runner's `python3` (the module already requires it). Tested by `scripts/tests/monorepo-root-ci-selftest.sh`; it has not run on GitHub.
 
 ## Adding a unit
 
@@ -162,8 +262,10 @@ a workspace with JS packages and no root `pnpm-lock.yaml` (`lockfile-missing`), 
 
 ## Not here
 
-A CI workflow, at the repository root, that calls each unit's workflow (a unit's own `.github/workflows/` under `services/<id>/` is not read by GitHub), a CI workflow that runs `pnpm install --frozen-lockfile` (the settings check itself runs in `make check-fast` and `make verify`), the
-root `production.yaml` v2 `units:` stanza (a later step generates it from `repo.yaml`), the tools a unit
+A root-level `pnpm install` (only the `ts` legs of the root workflow install, with `--frozen-lockfile --ignore-scripts`; the settings
+check runs in `make check-fast`, `make verify` and the workflow's `root` job), a secret-scan job, image build and SBOM jobs, a scheduled
+(nightly) run, the root
+`production.yaml` v2 `units:` stanza (a later step generates it from `repo.yaml`), the tools a unit
 uses (eslint, vitest config), Docker.
 
 Tested by `scripts/tests/monorepo-root-selftest.sh` (needs python3 with PyYAML). The default run is hermetic
