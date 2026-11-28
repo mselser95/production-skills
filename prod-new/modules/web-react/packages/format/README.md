@@ -97,16 +97,18 @@ value lies outside what it reads; `test/` is not scanned and cannot be imported 
 and `test`, and keys ALLOW entries on the path relative to `src/`. It lexes each file (comments, strings, template code
 and regex literals handled by state, no per-line escape
 marker). It flags: `.toFixed` / `.toPrecision` / `.toExponential` / `.toLocaleString` / `.toString` / `.valueOf`;
-the globals by an ALLOW-LIST, not a list of spellings (a deny-list let `Number.parseFloat(x)`,
-`Number.parseInt(x, 10)` and `xs.map(Number)` through): of `Number`, `String` and `JSON` exactly these members are allowed,
+the globals by an ALLOW-LIST, not a list of spellings (the earlier deny-list of spellings let `xs.map(Number)`,
+`const n = Number` and `JSON.parse(s)` through; measured against it): of `Number`, `String` and `JSON` exactly these members are allowed,
 only as `Name.member` and never as a bare value, a `new`, a callback, an alias or a key: `Number.isInteger`,
 `Number.isSafeInteger`, `Number.isNaN`, `String.fromCharCode`, `JSON.stringify` (the members `src/` uses). Every other use of
 `Number`, `String`, `BigInt`, `JSON` or `Math` is a finding in every position (`Number(`, `new Number(`, `.map(Number)`,
 `const n = Number`, `(Number)(s)`, `Number['parseFloat']`, `Number.isFinite`, `Number.EPSILON`, `JSON.parse`, `BigInt(`,
-`String(`, `Math.*` and a bare `Math`), `parseFloat` and `parseInt` are findings anywhere the name appears (bare, after a dot,
+`String(`, `Math.*`, a bare `Math`, `Date.parse` and `Date.UTC`), `parseFloat` and `parseInt` are findings anywhere the name appears (bare, after a dot,
 as a key or a value), and `isFinite` / `isNaN` are findings as a call or a value unless reached as `Number.isNaN`. A property
 merely NAMED `Number`, `String` or `JSON` on another object (`x.Number`) is not the global; a comment or a string that
-contains `Number(x)` is not a finding. The few uses that remain are per-line ALLOW entries (below); unary `+` and non-literal unary
+contains `Number(x)` is not a finding. The few uses that remain are per-line ALLOW entries (below); the identifier `any` and the
+double assertion `as unknown as` (`src/` has neither, so no value is pushed past the type checker into an operator or a typed
+array); unary `+` and non-literal unary
 `-`; `* / % **` (and compound forms; a generator's `function*` is not one); bitwise `~ ^ & << >> >>>` (and compound
 forms) and `|` next to a numeric literal; a binary `- 0`; float or 10-digit numeric literals; every `Intl` call,
 construction or alias; and every `.format(` / `.formatToParts(` / `.formatRange(` / `.formatRangeToParts(` /
@@ -116,7 +118,12 @@ interface member, a string that is exactly the name as in `nf['format']`), so a 
 called out of sight; `formatMoney` is another identifier, and a comment or a longer string is not a finding. A
 `globalThis.` / `window.` / `self.` / `global.` prefix hides nothing. Number-style Intl
 calls are allowed only in `locale.ts` (and `resolvedOptions` in `money.ts`) with a numeric literal argument; the date
-calls only in `date.ts`. The exemptions are an explicit allow-list in the test (`ALLOW`, exact expected length), each
+calls only in `date.ts`. A new member of `Number`, `String`, `JSON` or `Math` does not become allowed by editing the member list: that list
+(`GLOBAL_MEMBERS`) is pinned, the list above must equal it and each entry must still be used in `src/`. A one-off need
+(`Number.MAX_SAFE_INTEGER`, `Number.isFinite`, `String(n)`, `Math.max`) is a per-line `ALLOW` entry in `test/guard.test.ts`: append
+`{ file, kind, text, line, why }` to `ALLOW`, copying file, kind and text from the failure the test prints and `line` as the whole
+trimmed source line, and raise `ALLOW_COUNT` by one. An entry without the count bump, or a count bump without the entry, fails;
+the repo selftest follows these steps literally on a scratch copy. The exemptions are an explicit allow-list in the test (`ALLOW`, exact expected length), each
 entry pinning its file, the finding and the full source LINE of its site, so each is a visible diff and swapping one use
 for another fails.
 
@@ -124,7 +131,10 @@ What the guard does NOT flag, by design (it has no types): binary `+` / `-` in g
 non-literals (the type-union token), other computed or string-built member names (`x['valueOf']()`, `'for' + 'mat'`; a literal key that is
 exactly one of the five Intl names IS flagged), unicode-escaped identifiers, integer literals below ten digits, a statement that begins with a sign right after a block (`}` then `+x;`; after the head of an
 `if` / `while` / `for` / `with` it IS flagged), a
-type-position `Intl.X`. The backstop for FLOAT paths is behavioural: the 30-digit round-trip properties and the BigInt
+type-position `Intl.X`. Since `any` and `as unknown as` are findings, the silent coercions that need one of them are NOT in
+this list any more (`(x as any) == 0`, `(x as any) > 0`, `x -= 1` on an `any`, `new Float64Array([x] as unknown as number[])`);
+a type-correct operator on two non-literals is the case the guard cannot see. The backstop for FLOAT paths is behavioural (a review measured: two float paths placed in a real function turned seven property tests
+red, the round-trip and the BigInt oracle among them): the 30-digit round-trip properties and the BigInt
 oracle fail as soon as a float is in the path (a float loses digits beyond 2^53). They cannot see a value sent to Intl
 as a string (Intl reads strings exactly): for a value routed through Intl the guard is the check, with the rounding-mode
 and negative-zero tests as a partial second line. The hermetic repo selftest only runs a coarse grep with no exemption marker; this test is

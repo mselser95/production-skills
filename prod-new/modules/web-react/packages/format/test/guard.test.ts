@@ -29,9 +29,18 @@ import { describe, expect, it } from 'vitest';
 //             dot (or after a global-object prefix)
 //   numparse  Number.parseFloat / Number.parseInt (also `Number?.parseInt`)
 //   math      Math.<anything>, and `Math` not followed by a dot (`const m = Math`, `Math['round']`)
+//   cast      the identifier `any` (a type, an assertion `x as any`, `<any>x`) and the double assertion `as unknown as`: either one
+//             lets an operator or a typed array take a value the compiler would have refused (`(x as any) == 0`, `x -= 1` on an
+//             any, `new Float64Array([x] as unknown as number[])`); src/ has neither
+//   Date.parse / Date.UTC are findings of kind `global` too: a string read into a float of milliseconds, with no cast to show for it
+//
+//   A NEW MEMBER OF A GLOBAL: GLOBAL_MEMBERS is pinned (the README list must equal it, and every entry must still be used in src/),
+//   so a one-off need (`Number.MAX_SAFE_INTEGER`, `Number.isFinite`, `String(n)`, `Math.max`) is an ALLOW entry for its one line
+//   (file, kind and text as the failure prints them, the whole source line, a why) plus a bump of ALLOW_COUNT. The suite follows
+//   these steps literally on a scratch copy (scripts/tests/web-format-selftest.sh, live section).
 //
 //   THE ALLOW-LIST OF GLOBALS (a rule on WHERE a name may appear, not a list of banned spellings: a deny-list of spellings
-//   let `Number.parseFloat(x)`, `Number.parseInt(x, 10)` and `xs.map(Number)` through). Of the globals below, exactly the
+//   let `xs.map(Number)`, `const n = Number` and `JSON.parse(s)` through: measured on the parent guard). Of the globals below, exactly the
 //   members src/ really uses are allowed, and only as `Name.member` (a call or a callback), never as a bare value:
 //       Number.isInteger  Number.isSafeInteger  Number.isNaN      (tests of a number that is already there: no coercion)
 //       String.fromCharCode                                       (an ASCII digit from a code, round.ts)
@@ -211,6 +220,20 @@ const INTL_MEMBERS = new Set(['format', 'formatToParts', 'formatRange', 'formatR
 const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self', 'global']);
 const CLOSERS = new Set([')', ']', '}']);
 
+/** The `Name.member` uses of the globals of GLOBAL_MEMBERS in a source (any prefix but another object's), for the stale check. */
+export function globalUses(source: string): string[] {
+  const t = lex(source);
+  const out: string[] = [];
+  t.forEach((tok, i) => {
+    const dotBefore = t[i - 1]?.text === '.' || t[i - 1]?.text === '?.';
+    const own = !dotBefore || GLOBAL_OBJECTS.has(t[i - 2]?.text ?? '');
+    const dotNext = t[i + 1]?.text === '.' || t[i + 1]?.text === '?.';
+    const m = t[i + 2];
+    if (tok.kind === 'id' && own && dotNext && m?.kind === 'id' && (GLOBAL_MEMBERS[tok.text]?.has(m.text) ?? false)) out.push(`${tok.text}.${m.text}`);
+  });
+  return out;
+}
+
 export function scan(source: string): Finding[] {
   const t = lex(source);
   const lines = source.split('\n');
@@ -260,8 +283,9 @@ export function scan(source: string): Finding[] {
       const isMember = dotBefore && !GLOBAL_OBJECTS.has(t[i - 2]?.text ?? '');
       if (dotBefore && MEMBERS.has(tok.text)) add('member', '.' + tok.text, tok.line);
       const callNext = next?.text === '(';
-      const dotNext = next?.text === '.' || next?.text === '?.';
-      const member = t[i + 2]?.text ?? '';
+      // a member access `Name.member` / `Name?.member`; `Name?.(x)` and `Name?.[k]` are no member access, so no member name
+      const dotNext = (next?.text === '.' || next?.text === '?.') && t[i + 2]?.kind === 'id';
+      const member = dotNext ? (t[i + 2]?.text ?? '') : '';
       if (!isMember && (CONSTRUCTORS.has(tok.text) || SLOPPY.has(tok.text)) && callNext) add('call', tok.text + '(', tok.line);
       // parseFloat / parseInt are refused wherever the name appears, but `Number.parseFloat` is reported once, as numparse
       if (PARSERS.has(tok.text) && !(dotBefore && t[i - 2]?.text === 'Number')) add(!isMember && callNext ? 'call' : 'global', !isMember && callNext ? tok.text + '(' : tok.text, tok.line);
@@ -272,7 +296,11 @@ export function scan(source: string): Finding[] {
         else if (tok.text === 'Number' && /^parse/.test(member)) add('numparse', 'Number.' + member, tok.line);
         else if (!(allowed?.has(member) ?? false)) add('global', `${tok.text}.${member}`, tok.line);
       }
-      if (!isMember && tok.text === 'JSON' && callNext) add('global', 'JSON', tok.line);
+      // `Date.parse` / `Date.UTC` read a string into a float number of milliseconds with no cast to show for it
+      if (!isMember && tok.text === 'Date' && dotNext && (member === 'parse' || member === 'UTC')) add('global', 'Date.' + member, tok.line);
+      // a cast that hides a type from the compiler is how a float or a string gets into arithmetic without a trace
+      if (!dotBefore && tok.text === 'any') add('cast', 'any', tok.line);
+      if (tok.text === 'as' && next?.text === 'unknown' && t[i + 2]?.text === 'as') add('cast', 'as unknown as', tok.line);
       if (!isMember && tok.text === 'BigInt' && !callNext) add('global', 'BigInt', tok.line);
       if (!isMember && tok.text === 'Math') add('math', dotNext ? 'Math.' + member : 'Math', tok.line);
       if (dotBefore && INTL_MEMBERS.has(tok.text)) add('intlcall', '.' + tok.text + (next?.text === '(' ? argsAfter(i + 1) : ''), tok.line);
@@ -463,6 +491,12 @@ export function importFindings(file: string, source: string): { kind: string; te
 }
 
 const kinds = (s: string): string[] => scan(s).map((f) => `${f.kind}:${f.text}`);
+
+/** The `Name.member` entries the README lists as the allowed members of the globals (between the marker phrase and "(the members"). */
+export function readmeMembers(readme: string): string[] {
+  const m = /exactly these members are allowed[^:]*:([^]*?)\(the members/.exec(readme);
+  return m === null ? [] : [...(m[1] ?? '').matchAll(/`((?:Number|String|JSON)\.[A-Za-z]+)`/g)].map((x) => x[1] ?? '');
+}
 
 // The set of files the guard scans is the set the compiler builds: EVERY file under src/, at any depth, with a TypeScript
 // extension (`.d.ts` and `.d.mts` end in one). The package tsconfig includes the whole `src` directory, so a file the
@@ -785,6 +819,49 @@ describe('the source contains no float-based formatting or arithmetic on values,
     const moved = [entry];
     expect(judge('f.ts', 'const q = 0;\nconst a2 = x.toString();', moved).open).toHaveLength(1);
     expect(moved).toHaveLength(1);
+  });
+  it('a cast that hides a type (any, as unknown as) and Date.parse / Date.UTC are findings, each in a bad and a good fixture (control)', () => {
+    expect(kinds('const a = (x as any) == 0;')).toEqual(['cast:any']);
+    expect(kinds('const a = (x as any) > 0;')).toEqual(['cast:any']);
+    expect(kinds('let x: any = 1; x -= 1;')).toEqual(['cast:any']);
+    expect(kinds('const a = <any>x; const r: Record<string, any> = {};')).toEqual(['cast:any', 'cast:any']);
+    expect(kinds('const f = new Float64Array([x] as unknown as number[]);')).toEqual(['cast:as unknown as']);
+    expect(kinds('const a = Date.parse(s); const b = Date.UTC(1, 2);')).toEqual(['global:Date.parse', 'global:Date.UTC']);
+    expect(kinds('const a = globalThis.Date.parse(s);')).toEqual(['global:Date.parse']);
+    // the good fixtures: a single assertion, `unknown` alone, a property named any, a comment, a string, a Date built from parts
+    expect(kinds('const a = x as unknown; const b = y as number; const c = Promise.any(p); const d = o.any; const e = new Date(s); const f = d.getTime();')).toEqual([]);
+    expect(kinds('// (x as any) == 0\nconst s = "as unknown as number"; const t = `any`;')).toEqual([]);
+    expect(kinds('const a = x.Date.parse(s);')).toEqual([]);
+  });
+  it('the finding text is clean for an optional call or index on a global, and `Name?.member` is a member access like `Name.member` (control)', () => {
+    // the text must never print a half member such as `Number.(`
+    expect(kinds('const a = Number?.(x);')).toEqual(['global:Number']);
+    expect(kinds("const a = Number?.['parseFloat'](x);")).toEqual(['global:Number']);
+    expect(kinds('const a = Math?.(x);')).toEqual(['math:Math']);
+    expect(kinds('const a = JSON(s);')).toEqual(['global:JSON']);
+    // only the `?.` path decides these: an allowed member through `?.` is no finding, an unlisted one names its member
+    expect(kinds('const a = Number?.isNaN(x);')).toEqual([]);
+    expect(kinds('const a = Number?.isFinite(x);')).toEqual(['global:Number.isFinite']);
+    expect(kinds('const a = Math?.max(1, 2);')).toEqual(['math:Math.max']);
+  });
+  it('every GLOBAL_MEMBERS entry is still used in src/ (a stale entry would allow a coercion nobody uses) (control)', () => {
+    const uses = new Set<string>();
+    for (const f of files) for (const u of globalUses(readFileSync(join(root, f), 'utf8'))) uses.add(u);
+    const stale = Object.entries(GLOBAL_MEMBERS).flatMap(([name, set]) => [...set].map((m) => `${name}.${m}`)).filter((e) => !uses.has(e));
+    expect(stale).toEqual([]);
+    // the collector itself
+    expect(globalUses('const a = Number.isNaN(x) && globalThis.JSON.stringify(y) && Number?.isInteger(z);').sort()).toEqual(['JSON.stringify', 'Number.isInteger', 'Number.isNaN']);
+    expect(globalUses('const a = o.Number.isNaN(x); const b = Number.isFinite(x); const c = "Number.isNaN"; // JSON.stringify')).toEqual([]);
+  });
+  it('the README list of allowed global members equals GLOBAL_MEMBERS, exactly (control)', () => {
+    const readme = readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
+    const fromReadme = readmeMembers(readme);
+    const fromCode = Object.entries(GLOBAL_MEMBERS).flatMap(([name, set]) => [...set].map((m) => `${name}.${m}`));
+    expect(fromReadme.length).toBeGreaterThan(0);
+    expect(fromReadme.slice().sort()).toEqual(fromCode.sort());
+    // the parser, on fixtures
+    expect(readmeMembers('exactly these members are allowed, only as `Name.member`: `Number.isNaN`, `JSON.stringify` (the members `src/` uses)')).toEqual(['Number.isNaN', 'JSON.stringify']);
+    expect(readmeMembers('no such sentence')).toEqual([]);
   });
 });
 

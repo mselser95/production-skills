@@ -453,6 +453,70 @@ import { parseDecimal } from './grammar.ts';"
     addfile "a nested src/sub/x.ts hands a value to Intl" src/sub/x.ts "export const viaIntl = (l: string, v: string): string => new Intl.NumberFormat(l).format(v);"
     addfile "a src/y.mts hands a value to Intl" src/y.mts "export const viaIntl = (l: string, v: string): string => new Intl.NumberFormat(l).format(v);"
     addfile "an extra tsconfig.build.json beside tsconfig.json" tsconfig.build.json '{ "extends": "../../tsconfig.base.json", "include": ["src", "../other"] }' "scripts equal the shipped"
+    addfile "a src file takes a value past the type checker with an any assertion" src/cast-any.ts "export const isZero = (x: unknown): boolean => (x as any) == 0;"
+    addfile "a src file builds a typed array from a double assertion" src/cast-double.ts "export const arr = (x: string): Float64Array => new Float64Array([x] as unknown as number[]);"
+    addfile "a src file reads a date string with Date.parse" src/date-parse.ts "export const ms = (s: string): number => Date.parse(s);"
+    # ---- review close: the README's new-member steps, the member list, the optional-call text, the cast rule
+    mutate "guard: the README list of allowed members swaps one member" README.md "test/guard.test.ts" "README list of allowed global members" \
+      '`Number.isNaN`, `String.fromCharCode`' \
+      '`Number.isFinite`, `String.fromCharCode`'
+    mutate "guard: the only use of Number.isNaN is removed from src" src/date.ts "test/guard.test.ts" "GLOBAL_MEMBERS entry is still used" \
+      "if (Number.isNaN(instant.getTime())) return failWith('bad-instant');" \
+      "if (instant.getTime() !== instant.getTime()) return failWith('bad-instant');"
+    mutate "guard: Name?.member is no member access again (only the ?. path decides)" test/guard.test.ts "test/guard.test.ts" "optional call or index" \
+      "const dotNext = (next?.text === '.' || next?.text === '?.') && t[i + 2]?.kind === 'id';" \
+      "const dotNext = next?.text === '.' && t[i + 2]?.kind === 'id';"
+    mutate "guard: Number?.(x) prints a half member again" test/guard.test.ts "test/guard.test.ts" "optional call or index" \
+      "const dotNext = (next?.text === '.' || next?.text === '?.') && t[i + 2]?.kind === 'id';" \
+      "const dotNext = next?.text === '.' || next?.text === '?.';"
+    mutate "guard: JSON( is reported twice again (the dead line restored)" test/guard.test.ts "test/guard.test.ts" "optional call or index" \
+      "      // \`Date.parse\` / \`Date.UTC\` read a string" \
+      "      if (!isMember && tok.text === 'JSON' && callNext) add('global', 'JSON', tok.line);
+      // \`Date.parse\` / \`Date.UTC\` read a string"
+    mutate "guard: the any rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
+      "if (!dotBefore && tok.text === 'any') add('cast', 'any', tok.line);" \
+      "void dotBefore;"
+    mutate "guard: the double-assertion rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
+      "if (tok.text === 'as' && next?.text === 'unknown' && t[i + 2]?.text === 'as') add('cast', 'as unknown as', tok.line);" \
+      "void next;"
+    mutate "guard: the Date.parse rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
+      "(member === 'parse' || member === 'UTC')) add(" \
+      "(false)) add("
+    # followdoc: the README's "new member" steps, literally, on the scratch copy: a use of Number.MAX_SAFE_INTEGER is a finding;
+    # with the documented ALLOW entry AND the ALLOW_COUNT bump it is green; with the entry and no bump it is red
+    followdoc() {
+      local f="$pk/src/limits.ts" g="$pk/test/guard.test.ts" line c m1 m2 m3 r1 r2 r3
+      line='export const top = Number.MAX_SAFE_INTEGER;'
+      c="$(pm vitest run test/guard.test.ts)"; crc=$?
+      if [[ $crc -ne 0 ]]; then fail "README steps: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"$c" | head -n 2 | head -c 200)"; return; fi
+      cp "$g" "$tmp/guard.bak"
+      printf '%s\n' "$line" > "$f"
+      m1="$(pm vitest run test/guard.test.ts)"; r1=$?
+      edit_allow() { python3 -I -B -c 'import re, sys
+p, mode, line = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+if mode == "entry":
+    a = "];\nexport const ALLOW_COUNT = "
+    if s.count(a) != 1: sys.exit(3)
+    s = s.replace(a, "  { file: \x27limits.ts\x27, kind: \x27global\x27, text: \x27Number.MAX_SAFE_INTEGER\x27, line: \x27" + line + "\x27, why: \x27a documented one-off\x27 },\n" + a)
+else:
+    m = re.search(r"export const ALLOW_COUNT = ([0-9]+);", s)
+    if m is None: sys.exit(3)
+    s = s.replace(m.group(0), "export const ALLOW_COUNT = " + str(int(m.group(1)) + 1) + ";")
+open(p, "w", encoding="utf-8").write(s)' "$g" "$1" "$line"; }
+      edit_allow entry || { fail "README steps: the ALLOW entry did not apply"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
+      m3="$(pm vitest run test/guard.test.ts)"; r3=$?
+      edit_allow count || { fail "README steps: the count bump did not apply"; cp "$tmp/guard.bak" "$g"; rm -f "$f"; return; }
+      m2="$(pm vitest run test/guard.test.ts)"; r2=$?
+      cp "$tmp/guard.bak" "$g"; rm -f "$f"
+      if [[ $r1 -eq 0 ]]; then fail "README steps: a use of Number.MAX_SAFE_INTEGER is not a finding"
+      elif ! grep -Eq -- "(FAIL|×).*every finding in src" <<<"$m1"; then fail "README steps: the bare use is RED, but not in the finding test"
+      elif [[ $r3 -eq 0 ]]; then fail "README steps: the entry without the count bump stayed GREEN"
+      elif ! grep -Eq -- "(FAIL|×).*ALLOW has exactly" <<<"$m3"; then fail "README steps: the entry without the bump is RED, but not in the count test"
+      elif [[ $r2 -ne 0 ]]; then fail "README steps: the entry plus the count bump is not green" "$(grep -E 'FAIL|×' <<<"$m2" | head -n 2 | head -c 240)"
+      else pass "README steps: Number.MAX_SAFE_INTEGER is RED bare, GREEN with the ALLOW entry and the count bump, RED with the entry and no bump"; fi
+    }
+    followdoc
     # dropfile <name> <test file>: a required test file deleted, control GREEN first, restored afterwards
     dropfile() {
       local name="$1" file="$pk/test/$2" c m
