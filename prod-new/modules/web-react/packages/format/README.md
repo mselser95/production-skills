@@ -112,12 +112,14 @@ no assertion); every other assertion is a finding, whatever the type (`x as T`, 
 `as unknown as T`, `<T>x`), as is every user-defined type guard (`v is T`, `this is T`) and assertion signature (`asserts v`),
 and a `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` comment directive anywhere in `src/` (comments are otherwise dropped
 before the rules run). `satisfies` is allowed (it checks and changes no type). The identifier `any` is a finding as a type in every
-position (`x: any`, `<T = any>`, `Record<string, any>`); an object KEY named `any` (`{ any: 1 }`, `{ any?: T }`, after `{` `,` `;` and
-before `:`) is not the type and is clean. So a value is never pushed past the type checker by the author's word without a
-visible `ALLOW` entry; `src/` has exactly three such entries (`isSupportedLocale`'s `locale is string` guard, and `as Record` and
-`as T` in `readOptions`), each with its reason; unary `+` and non-literal unary
+position (`x: any`, `<T = any>`, `Record<string, any>`); an object or type KEY named `any` or `as` (`{ any: 1 }`, `{ as?: T }`, after
+`{` `,` `;` and before `:` or `?:`, or after a dot) is not the type or the keyword and is clean. `Array` and `Reflect` hand back `any`
+from library types (`Array.isArray(v)` narrows an unknown to `any[]`, `Reflect.get` returns `any`), so every use of either is a finding
+(`Array.from`, `Reflect.get`, a bare `Array`) except the TYPE `Array<T>`. So a value is never pushed past the type checker by the
+author's word without a visible `ALLOW` entry; `src/` has exactly three entries of those kinds (`as Record` and `as T` in `readOptions`,
+and its one `Array.isArray`, whose result is only a boolean), each with its reason; unary `+` and non-literal unary
 `-`; `* / % **` (and compound forms; a generator's `function*` is not one); bitwise `~ ^ & << >> >>>` (and compound
-forms) and `|` next to a numeric literal; a binary `- 0`; float or 10-digit numeric literals; every `Intl` call,
+forms; a `>>` that closes nested type arguments, `new Map<string, Array<number>>()`, is not a shift) and `|` next to a numeric literal; a binary `- 0`; float or 10-digit numeric literals; every `Intl` call,
 construction or alias; and every `.format(` / `.formatToParts(` / `.formatRange(` / `.formatRangeToParts(` /
 `.resolvedOptions(` member. Those five Intl method names are reserved identifiers in `src/`: the guard flags each as a
 whole identifier wherever it occurs (a destructuring pattern, an object key or shorthand, a local, a parameter, an
@@ -135,12 +137,15 @@ entry pinning its file, the finding and the full source LINE of its site, so eac
 for another fails.
 
 What the guard does NOT flag, by design (it has no types): binary `+` / `-` in general, `++` / `--`, `|` between two
-non-literals (the type-union token), other computed or string-built member names (`x['valueOf']()`, `'for' + 'mat'`; a literal key that is
+non-literals (the type-union token), a value a library types as `any` that is then compared or indexed (`Object.values(o)[0] > 0` with
+`o: object`; measured: tsc and the guard both accept it; `Array` and `Reflect` are refused above, `Object.values` / `Object.entries` are
+not), a `>>` read as closing type arguments in `f(a < b, c < d, e >> (1))` (a shift hidden behind two earlier `<` and a following
+punctuation token), other computed or string-built member names (`x['valueOf']()`, `'for' + 'mat'`; a literal key that is
 exactly one of the five Intl names IS flagged), unicode-escaped identifiers, integer literals below ten digits, a statement that begins with a sign right after a block (`}` then `+x;`; after the head of an
 `if` / `while` / `for` / `with` it IS flagged), a
 type-position `Intl.X`, a bare shorthand `{ any }` IS flagged (conservative), and a `.tsx` file's JSX tag reads as an angle-bracket
 assertion (also flagged; `src/` has none). Because every assertion is a finding, a silent coercion that needs a cast is not in this
-list; what remains unseen is a type-correct operator on two non-literals where the compiler itself accepts the types (`a + b` on two
+list; what remains unseen is a type-correct operator on two non-literals, or on an `any` from a library, where the compiler itself accepts the types (`a + b` on two
 strings the author believes are numbers is typed `string`, and nothing says it is wrong): the guard has no types, so for that case the
 backstop is the tests. The backstop for FLOAT paths is behavioural: the 30-digit round-trip properties and the BigInt oracle fail as
 soon as a float is in the path (a float loses digits beyond 2^53), and how many of them fail depends on WHERE the float is placed; the

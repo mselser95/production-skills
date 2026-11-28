@@ -325,6 +325,28 @@ export function scan(source: string): Finding[] {
     }
     return !(t[m + 1]?.text === '=>' || t[m + 1]?.text === ':');
   };
+  // the `>>` / `>>>` that closes nested type arguments (`Map<string, Array<number>>`) is no shift: the `<` after an identifier opens
+  // a generic when its balanced walk lands EXACTLY on zero at that token, sees only type-shaped tokens, and a type-follower comes next
+  const typeClose = new Set<number>();
+  const TYPE_PUNCT = new Set(['<', '>', '>>', '>>>', ',', '.', '[', ']', '|', '&', '?', ':', ';', '{', '}', '(', ')', '=>', '=']);
+  t.forEach((open, k) => {
+    if (open.text !== '<' || t[k - 1]?.kind !== 'id') return;
+    let depth = 0;
+    for (let j = k; j < t.length; j++) {
+      const x = t[j];
+      if (x === undefined || x.kind === 'num' || (x.kind === 'punct' && !TYPE_PUNCT.has(x.text))) return;
+      if (x.text === '<') depth++;
+      else if (x.text === '>') depth--;
+      else if (x.text === '>>') depth -= 2;
+      else if (x.text === '>>>') depth -= 3;
+      if (depth < 0) return;
+      if (depth === 0) {
+        const after = t[j + 1];
+        if ((x.text === '>>' || x.text === '>>>') && after?.kind === 'punct') typeClose.add(j);
+        return;
+      }
+    }
+  });
   t.forEach((tok, i) => {
     const prev = t[i - 1];
     const next = t[i + 1];
@@ -347,6 +369,9 @@ export function scan(source: string): Finding[] {
         else if (tok.text === 'Number' && /^parse/.test(member)) add('numparse', 'Number.' + member, tok.line);
         else if (!(allowed?.has(member) ?? false)) add('global', `${tok.text}.${member}`, tok.line);
       }
+      // `Array` and `Reflect` hand back `any` from library types (`Array.isArray(v)` narrows an unknown to any[], `Reflect.get` returns any),
+      // and an `any` is a number the compiler no longer sees: every use is a finding, except the TYPE `Array<T>`
+      if (!isMember && (tok.text === 'Reflect' || (tok.text === 'Array' && next?.text !== '<'))) add('global', dotNext ? `${tok.text}.${member}` : tok.text, tok.line);
       // `Date.parse` / `Date.UTC` read a string into a float number of milliseconds with no cast to show for it
       if (!isMember && tok.text === 'Date' && dotNext && (member === 'parse' || member === 'UTC')) add('global', 'Date.' + member, tok.line);
       // a cast that hides a type from the compiler is how a float or a string gets into arithmetic without a trace
@@ -354,10 +379,10 @@ export function scan(source: string): Finding[] {
       const key = (prev?.text === '{' || prev?.text === ',' || prev?.text === ';') && (next?.text === ':' || (next?.text === '?' && t[i + 2]?.text === ':'));
       if (!dotBefore && tok.text === 'any' && !key) add('cast', 'any', tok.line);
       // the ALLOW-LIST of assertions: `as` is allowed only as `as const` and in an import / export rename; every other
-      // `as T` is a finding (the compiler takes the author's word), and so is an angle-bracket assertion (below)
+      // `as T` is a finding (the compiler takes the author's word), and so is an angle-bracket assertion (below); a property KEY named `as` is not
       if (tok.text === 'as' && next?.text === 'unknown' && t[i + 2]?.text === 'as') add('cast', 'as unknown as', tok.line);
       const doubleTail = prev?.text === 'unknown' && t[i - 2]?.text === 'as'; // the second `as` of `as unknown as`: reported once, above
-      if (tok.text === 'as' && !dotBefore && next?.text !== 'const' && next?.text !== 'any' && !doubleTail && !(next?.text === 'unknown' && t[i + 2]?.text === 'as') && prev?.text !== '*' && !inClause(i)) add('cast', 'as ' + (next?.text ?? ''), tok.line);
+      if (tok.text === 'as' && !dotBefore && next?.text !== 'const' && next?.text !== 'any' && !doubleTail && !(next?.text === 'unknown' && t[i + 2]?.text === 'as') && prev?.text !== '*' && !key && !inClause(i)) add('cast', 'as ' + (next?.text ?? ''), tok.line);
       // a user-defined type guard (`x is T`, `this is T`) and an assertion signature (`asserts x`) let the author's word through
       if (tok.text === 'is' && prev?.kind === 'id' && !KEYWORDS_BEFORE_REGEX.has(prev.text)) add('guard', `${prev.text} is ${next?.text ?? ''}`, tok.line);
       if (tok.text === 'asserts' && prev?.text === ':' && next?.kind === 'id') add('guard', 'asserts ' + (next?.text ?? ''), tok.line);
@@ -396,7 +421,7 @@ export function scan(source: string): Finding[] {
       }
       if (tok.text === '-' && binary && next?.kind === 'num' && Number(next.text.replace(/_/g, '')) === 0) add('coerce', `${prev?.text ?? ''} - ${next.text}`, tok.line);
       if (ARITH.has(tok.text) && binary) add('arith', `${prev?.text ?? ''} ${tok.text} ${next?.text ?? ''}`, tok.line);
-      if (BITWISE.has(tok.text)) add('bitwise', `${prev?.text ?? ''} ${tok.text} ${next?.text ?? ''}`, tok.line);
+      if (BITWISE.has(tok.text) && !typeClose.has(i)) add('bitwise', `${prev?.text ?? ''} ${tok.text} ${next?.text ?? ''}`, tok.line);
       if (tok.text === '|' && (next?.kind === 'num' || prev?.kind === 'num')) add('bitwise', `${prev?.text ?? ''} | ${next?.text ?? ''}`, tok.line);
     }
   });
@@ -456,9 +481,9 @@ export const ALLOW: readonly Allowed[] = [
   { file: 'number.ts', kind: 'member', text: '.toString', line: 'if (typeof value === \'bigint\') text = value.toString();', why: 'a bigint as digits' },
   { file: 'number.ts', kind: 'call', text: 'String(', line: 'else if (typeof value === \'number\') text = Number.isSafeInteger(value) ? String(value) : undefined;', why: 'a safe integer (Number.isSafeInteger checked on the same line) as digits' },
   { file: 'round.ts', kind: 'arith', text: 'lastKept % 2', line: 'return mode === \'half-up\' ? true : lastKept % 2 === 1;', why: 'parity of one ASCII digit (half-even)' },
-  { file: 'locale.ts', kind: 'guard', text: 'locale is string', line: 'export function isSupportedLocale(locale: unknown): locale is string {', why: 'the one user-defined type guard: its body tests typeof string, a length bound and both supportedLocalesOf lists, so the narrowing is earned, and every caller needs the string type' },
   { file: 'types.ts', kind: 'cast', text: 'as Record', line: 'const v = (options as Record<string, unknown>)[k]; // read first: a hostile accessor or Proxy `get` is `bad-options`', why: 'options is already proven a non-null non-array object two lines above; the cast only allows an index read of an unknown-valued record' },
-  { file: 'types.ts', kind: 'cast', text: 'as T', line: 'return out as T;', why: 'readOptions<T> is the one place a snapshot record becomes the caller-declared options type; every key is read from the caller\'s own list and each caller validates the values (bad-options on a wrong one)' },
+  { file: 'types.ts', kind: 'cast', text: 'as T', line: 'return out as T;', why: 'readOptions<T> is the one place a snapshot record becomes the caller-declared options type; every key is read from the caller\'s own `checks` record (the type demands one entry per option) and a present value that fails its check is `bad-options` before the snapshot is returned, so the values are validated here, for every caller (locale and timeZone are `checkedLater`: bad-locale / bad-time-zone)' },
+  { file: 'types.ts', kind: 'global', text: 'Array.isArray', line: 'if (typeof options !== \'object\' || options === null || Array.isArray(options)) return undefined;', why: 'the one use of Array: its result is only a boolean refusing an array as options; the narrowed any[] is never read' },
 ];
 export const ALLOW_COUNT = 40;
 
@@ -496,7 +521,7 @@ export function scriptsProblems(scripts: unknown): string[] {
 export function missingRequired(have: readonly string[]): string[] {
   return REQUIRED_TESTS.filter((n) => !have.includes(n));
 }
-export const REQUIRED_TESTS = ['readme.test.ts', 'ownoptions.test.ts', 'guard.test.ts', 'options.test.ts', 'mingrouping.test.ts', 'robust.test.ts', 'rtl.test.ts', 'contract.test.ts'];
+export const REQUIRED_TESTS = ['readme.test.ts', 'ownoptions.test.ts', 'guard.test.ts', 'options.test.ts', 'mingrouping.test.ts', 'robust.test.ts', 'rtl.test.ts', 'contract.test.ts', 'optionchecks.test.ts'];
 export const BARE_ALLOW: readonly string[] = [];
 
 /** The finding kind of one module specifier written in `file` (path relative to src/, forward slashes), or null when it stays inside src/. */
@@ -939,11 +964,13 @@ describe('the source contains no float-based formatting or arithmetic on values,
       'comparison': 'const a = i < n; const b = (i) < (n);',
       'a word in a comment or string': '// x as T, <T>x, v is number, @ts-ignored\nconst s = "// @ts-ignore as number v is T";',
       'a member named is / as': 'const a = o.is(1); const b = o.as;',
+      'a KEY named as': 'const a = { as: 1 }; const b = { x: 1, as: 2 }; type T = { as: string }; type U = { x: number; as?: string }; const c = o?.as;',
     };
     for (const [name, src] of Object.entries(good)) expect(kinds(src), name).toEqual([]);
     // the `as` after a value inside an object that merely sits in an import-like position is still an assertion
     expect(kinds('export const v = { a: x as number };')).toEqual(['cast:as number']);
     expect(kinds('export default y as number;')).toEqual(['cast:as number']);
+    expect(kinds('const a = { as: x as number };')).toEqual(['cast:as number']);
   });
   it('the identifier `any`: a property KEY is clean, the TYPE is a finding in every position (decision pinned, bad + good)', () => {
     expect(kinds('const a = { any: 1 }; type T = { any: infer U }; const b = { x: 1, any: 2 };')).toEqual([]);
@@ -953,6 +980,21 @@ describe('the source contains no float-based formatting or arithmetic on values,
     expect(kinds('type C<T> = T extends string ? any : never;')).toEqual(['cast:any']);
     expect(kinds('type R = Record<string, any>; type U = [any, number]; let x: any;')).toEqual(['cast:any', 'cast:any', 'cast:any']);
     expect(kinds('const a = { any };')).toEqual(['cast:any']);
+  });
+  it('Array and Reflect hand back any from library types: every use is a finding, except the type Array<T> (bad + good)', () => {
+    expect(kinds('if (Array.isArray(v)) return v[0] > 0;')).toEqual(['global:Array.isArray']);
+    expect(kinds('const a = Reflect.get(o, "k") > 0;')).toEqual(['global:Reflect.get']);
+    expect(kinds('const a = Array.from(xs); const b = Array?.of(1); const c = globalThis.Array.isArray(v);')).toEqual(['global:Array.from', 'global:Array.of', 'global:Array.isArray']);
+    expect(kinds('const A = Array; const R = Reflect; new Array(3);')).toEqual(['global:Array', 'global:Reflect', 'global:Array']);
+    expect(kinds('const a: Array<number> = []; const m = new Map<string, Array<number>>(); const o = x.Array; const r = x.Reflect.get(1);')).toEqual([]);
+  });
+  it('nested type arguments closing with >> / >>> are not a shift; a real shift and a comparison are still findings (bad + good)', () => {
+    expect(kinds('const m = new Map<string, Array<number>>(); const n = new Map<string, Set<Array<number>>>();')).toEqual([]);
+    expect(kinds('type T = Record<string, Array<number>>; let a: Map<string, Array<number>> = new Map();')).toEqual([]);
+    expect(kinds('const a = x >> 1; const b = y >>> 2; const c = f(a < b, c < d, e >> 2);')).toEqual(['bitwise:x >> 1', 'bitwise:y >>> 2', 'bitwise:e >> 2']);
+    // the documented blind spot (README): two earlier `<` and a punctuation token after the `>>` read as nested type arguments
+    expect(kinds('const c = f(a < b, c < d, e >> (1));')).toEqual([]);
+    expect(kinds('const a = (i < n) >> 1; const b = x >> y;')).toEqual(['bitwise:) >> 1', 'bitwise:x >> y']);
   });
   it('the finding text is clean for an optional call or index on a global, and `Name?.member` is a member access like `Name.member` (control)', () => {
     // the text must never print a half member such as `Number.(`

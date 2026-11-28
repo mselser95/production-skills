@@ -126,7 +126,7 @@ for t in "$pkg"/test/*.test.ts; do
   first="$(head -n 1 "$t")"
   grep -qE '^// provenance: (candidate; ttl: [0-9]{4}-[0-9]{2}-[0-9]{2}|derived; clause: .+); subject: ' <<<"$first" && pass "$(basename "$t") has a provenance header" || fail "$(basename "$t") lacks a provenance header on line 1"
 done
-for t in readme ownoptions guard options mingrouping robust rtl contract; do
+for t in readme ownoptions guard options mingrouping robust rtl contract optionchecks; do
   [[ -f "$pkg/test/$t.test.ts" ]] && pass "required test file test/$t.test.ts exists" || fail "required test file test/$t.test.ts is missing"
 done
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
@@ -288,14 +288,14 @@ export const leak = (s: string): bigint => BigInt(s);"
       "if (!isMember && (tok.text === 'Number' || tok.text === 'String' || tok.text === 'JSON') && !(tok.text !== 'JSON' && callNext)) {" \
       "if (!isMember && tok.text === 'Number' && dotNext && /^parse/.test(member)) {"
     mutate "an option is read twice" src/types.ts "test/options.test.ts" "reads every option once" \
-      "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = v;" \
-      "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = (options as Record<string, unknown>)[k];"
+      "      out[k] = v;" \
+      "      out[k] = (options as Record<string, unknown>)[k];"
     mutate "an unknown option key is ignored" src/types.ts "test/options.test.ts" "unknown option key|typo or a foreign key" \
       "    if (Object.keys(options).some((k) => !keys.includes(k))) return undefined;" \
       "    void keys;"
     mutate "formatNum without options is bad-locale again" src/number.ts "test/options.test.ts test/num.test.ts" "formatNum without an options|locales and sign display" \
-      "readOptions<NumOptions>(options, ['locale', 'signDisplay', 'grouping']);" \
-      "readOptions<NumOptions>(options ?? {}, ['locale', 'signDisplay', 'grouping']);"
+      "readOptions<NumOptions>(options, { locale: checkedLater, signDisplay: SIGN_CHECK, grouping: isBoolean });" \
+      "readOptions<NumOptions>(options ?? {}, { locale: checkedLater, signDisplay: SIGN_CHECK, grouping: isBoolean });"
     # ---- third review (T29b): the five Intl method names are reserved identifiers, minimum grouping 3
     mutate "guard: a destructured bound format escapes the dot rule" src/locale.ts "test/guard.test.ts" "every finding in src" \
       "const hasGroup = (parts: Intl.NumberFormatPart[]): boolean => parts.some((p) => p.type === 'group');" \
@@ -333,8 +333,8 @@ export const bound = (nf: Intl.NumberFormat): ((v: never) => string) => { const 
       "money 33 locales" \
       "money 34 locales"
     mutate "an inherited option key is honoured again" src/types.ts "test/ownoptions.test.ts" "inherited maxFractionDigits" \
-      "      if (v !== undefined && Object.prototype.hasOwnProperty.call(options, k)) out[k] = v;" \
-      "      if (v !== undefined) out[k] = v;"
+      "      if (v === undefined || !Object.prototype.hasOwnProperty.call(options, k)) continue;" \
+      "      if (v === undefined) continue;"
     # ---- fifth review (T29b): an import that leaves src/, the pinned tsconfig/scripts, the owned README line
     mutate "guard: money.ts imports ../extra/fast.ts" src/money.ts "test/guard.test.ts" "every finding in src" \
       "import { parseDecimal } from './grammar.ts';" \
@@ -489,8 +489,8 @@ import { parseDecimal } from './grammar.ts';"
       "if (tok.text === '<' && next?.text !== 'any'" \
       "if (false && tok.text === '<' && next?.text !== 'any'"
     mutate "guard: an import rename counted as an assertion" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
-      "&& prev?.text !== '*' && !inClause(i)) add(" \
-      "&& prev?.text !== '*') add("
+      "&& prev?.text !== '*' && !key && !inClause(i)) add(" \
+      "&& prev?.text !== '*' && !key) add("
     mutate "guard: an object key named any counted as the type" test/guard.test.ts "test/guard.test.ts" "the identifier" \
       "const key = (prev?.text === '{'" \
       "const key = false && (prev?.text === '{'"
@@ -500,6 +500,54 @@ import { parseDecimal } from './grammar.ts';"
     mutate "guard: the Date.parse rule removed" test/guard.test.ts "test/guard.test.ts" "a cast that hides a type" \
       "(member === 'parse' || member === 'UTC')) add(" \
       "(false)) add("
+    # ---- third review (format guard): every option of every formatter is checked; Array / Reflect; a key named as; nested >>
+    mutate "option grouping unchecked in formatDecimal (a wrong value is read as the default)" src/number.ts "test/optionchecks.test.ts" "grouping" \
+      "{ ...FRACTION_CHECKS, grouping: isBoolean }" \
+      "{ ...FRACTION_CHECKS, grouping: checkedLater }"
+    mutate "option grouping unchecked in formatNum" src/number.ts "test/optionchecks.test.ts" "grouping" \
+      "signDisplay: SIGN_CHECK, grouping: isBoolean }" \
+      "signDisplay: SIGN_CHECK, grouping: checkedLater }"
+    mutate "a null option is read as absent (the default) again" src/types.ts "test/optionchecks.test.ts" "wrong-typed pool" \
+      "      if (v === undefined || !Object.prototype.hasOwnProperty.call(options, k)) continue;" \
+      "      if (v === undefined || v === null || !Object.prototype.hasOwnProperty.call(options, k)) continue;"
+    mutate "option currencyDisplay unchecked in formatMoney (null reads as the default)" src/money.ts "test/optionchecks.test.ts" "currencyDisplay" \
+      "currencyDisplay: oneOf(DISPLAYS) })" \
+      "currencyDisplay: checkedLater })"
+    mutate "option dateStyle unchecked in formatCalendarDate" src/date.ts "test/optionchecks.test.ts" "dateStyle" \
+      "{ locale: checkedLater, dateStyle: oneOf(STYLES) })" \
+      "{ locale: checkedLater, dateStyle: checkedLater })"
+    mutate "guard: an Array.isArray(v) && v[0] > 0 added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (v: unknown): boolean => Array.isArray(v) && v[0] > 0;"
+    mutate "guard: a Reflect.get(o, 'k') > 0 added to src" src/types.ts "test/guard.test.ts" "every finding in src" \
+      "export const PLACEHOLDER = '\u2014';" \
+      "export const PLACEHOLDER = '\u2014';
+export const leak = (o: object): boolean => Reflect.get(o, 'k') > 0;"
+    mutate "guard: the Array / Reflect rule removed" test/guard.test.ts "test/guard.test.ts" "Array and Reflect hand back" \
+      "if (!isMember && (tok.text === 'Reflect' ||" \
+      "if (false && !isMember && (tok.text === 'Reflect' ||"
+    mutate "guard: a key named as counted as the keyword again" test/guard.test.ts "test/guard.test.ts" "ALLOW-LIST of assertions" \
+      "&& !key && !inClause(i)) add(" \
+      "&& !inClause(i)) add("
+    mutate "guard: a nested >> in type arguments read as a shift again" test/guard.test.ts "test/guard.test.ts" "nested type arguments" \
+      "if (BITWISE.has(tok.text) && !typeClose.has(i)) add(" \
+      "if (BITWISE.has(tok.text)) add("
+    # the compile-time coverage: an option added to an options type without a check (and a table row) is a type error, not a silent gap
+    pm tsc -p tsconfig.json >/dev/null && tsc_ok=1 || tsc_ok=0
+    cp "$pk/src/number.ts" "$tmp/number.bak"
+    python3 -I -B -c 'import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "  readonly signDisplay?: SignDisplay;\n}\nexport interface DecimalOptions"
+if s.count(a) != 1: sys.exit(3)
+open(p, "w", encoding="utf-8").write(s.replace(a, "  readonly signDisplay?: SignDisplay;\n  readonly zzNew?: boolean;\n}\nexport interface DecimalOptions"))' "$pk/src/number.ts" || tsc_ok=0
+    out="$(pm tsc -p tsconfig.json)"; trc=$?
+    cp "$tmp/number.bak" "$pk/src/number.ts"
+    if [[ $tsc_ok -ne 1 ]]; then fail "mutant option added without a check: control (typecheck) is not green or the patch did not apply"
+    elif [[ $trc -eq 0 ]]; then fail "mutant option added without a check: typecheck stayed GREEN"
+    elif ! grep -q 'optionchecks.test.ts' <<<"$out" || ! grep -q 'src/number.ts' <<<"$out"; then fail "mutant option added without a check: RED, but not in both the checks record and the test table" "$(head -c 240 <<<"$out")"
+    else pass "mutant option added without a check: typecheck control GREEN, mutant RED in src/number.ts and test/optionchecks.test.ts"; fi
     # followdoc: the README's "new member" steps, followed literally on the scratch copy. A use of Number.MAX_SAFE_INTEGER is a
     # finding; the ALLOW entry's file, kind, text and line are PARSED from the finding the test prints (not typed here); the
     # four states: bare RED in the finding test, entry without the count bump RED in the count test, entry plus bump GREEN,

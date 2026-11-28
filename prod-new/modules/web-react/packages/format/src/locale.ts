@@ -37,7 +37,7 @@ function remember<T>(cache: Map<string, T>, key: string, make: () => T): T {
 
 /** True when `locale` is a well-formed tag the engine really supports. An unsupported tag is NOT allowed to fall
  * back to the ambient default locale: that would make the output depend on the machine. */
-export function isSupportedLocale(locale: unknown): locale is string {
+export function isSupportedLocale(locale: unknown): boolean {
   if (typeof locale !== 'string' || locale.length === 0 || locale.length > 64) return false;
   try {
     return Intl.NumberFormat.supportedLocalesOf([locale]).length === 1 && Intl.DateTimeFormat.supportedLocalesOf([locale]).length === 1;

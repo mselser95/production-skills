@@ -1,8 +1,8 @@
 import { parseDecimal } from './grammar.ts';
 import { isSupportedLocale, learnTemplates, numberSymbols } from './locale.ts';
-import { applyTemplate, renderBody, resolveFraction } from './number.ts';
+import { ROUNDING_CHECK, SIGN_CHECK, applyTemplate, renderBody, resolveFraction } from './number.ts';
 import type { Resolved } from './number.ts';
-import { failWith, okText, readOptions } from './types.ts';
+import { checkedLater, failWith, okText, oneOf, readOptions } from './types.ts';
 import type { FormatResult, RoundingMode, SignDisplay } from './types.ts';
 
 export interface MoneyOptions {
@@ -27,7 +27,7 @@ const DISPLAYS: readonly string[] = ['symbol', 'narrowSymbol', 'code'];
  * pattern: never accounting parentheses. Zero after rounding carries no sign ("-0.004" USD -> "$0.00").
  */
 export function formatMoney(amount: string, currency: string, opts: MoneyOptions): FormatResult {
-  const options = readOptions<MoneyOptions>(opts, ['locale', 'rounding', 'signDisplay', 'currencyDisplay']);
+  const options = readOptions<MoneyOptions>(opts, { locale: checkedLater, rounding: ROUNDING_CHECK, signDisplay: SIGN_CHECK, currencyDisplay: oneOf(DISPLAYS) });
   if (options === undefined) return failWith('bad-options');
   const display = options.currencyDisplay ?? 'symbol';
   const base = resolveFraction({ locale: '', rounding: options.rounding ?? 'half-up', signDisplay: options.signDisplay ?? 'auto' }, 0, 0);
