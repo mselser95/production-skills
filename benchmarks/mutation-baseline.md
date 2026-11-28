@@ -49,7 +49,7 @@ here would be a threshold nobody derived.
 | `probe-self-gate-selftest.sh` | 29 |
 | `assemble-multi-unit-selftest.sh` | 155 |
 | `assemble-parity-selftest.sh` | 242 |
-| `ds-ui-selftest.sh` | 109 |
+| `ds-ui-selftest.sh` | 116 |
 | `evidence-record-selftest.sh` | 85 |
 | `go-unit-root-selftest.sh` | 145 |
 | `install-hosts-mutations-selftest.sh` | 38 |
@@ -57,7 +57,7 @@ here would be a threshold nobody derived.
 | `integration-train-selftest.sh` | 610 |
 | `lint-parallel-selftest.sh` | 44 |
 | `monorepo-assembly-selftest.sh` | 114 |
-| `monorepo-root-ci-selftest.sh` | 112 |
+| `monorepo-root-ci-selftest.sh` | 127 |
 | `monorepo-root-selftest.sh` | 490 |
 | `mutation-baseline-selftest.sh` | 31 |
 | `plan-dag-selftest.sh` | 347 |
@@ -68,4 +68,4 @@ here would be a threshold nobody derived.
 | `token-report-selftest.sh` | 20 |
 | `web-api-client-selftest.sh` | 129 |
 | `web-format-selftest.sh` | 56 |
-| **total** | **5037** |
+| **total** | **5059** |
