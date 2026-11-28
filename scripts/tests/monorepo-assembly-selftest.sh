@@ -360,7 +360,7 @@ for tsp in format tokens; do
 done
 # the `test` target: both web-react packages list with the target present and mandatory (what `make test` at the root runs for them)
 utest="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" test 2>&1)"
-"$py" - "$utest" <<'E' && pass "units test lists format and api-client with the test target present (package units: test is the one gate an assembled monorepo runs)" || fail "units test list wrong: $utest"
+"$py" - "$utest" <<'E' && pass "units test lists format and api-client with the test target present (package units: the `test` target runs the test script)" || fail "units test list wrong: $utest"
 import sys
 rows = {l.split("\t")[0]: l.split("\t") for l in sys.argv[1].splitlines() if l}
 sys.exit(0 if all(k in rows and rows[k][1] == "package" and rows[k][2] == "packages/" + k and rows[k][3] == "1" for k in ("format", "api-client")) else 1)
