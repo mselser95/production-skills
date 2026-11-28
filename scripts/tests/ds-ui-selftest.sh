@@ -225,7 +225,7 @@ for l in (m.group(1).splitlines() if m else []):
 say(len(block) >= 8 and all(root_cat.get(n) == v for n, v in block), "README's catalog block (%d lines) equals the lines of monorepo-root's pnpm-workspace.yaml for the same names" % len(block))
 for name, ver in block:
     say(ver in text and name.split("/")[-1] in text, "README states %s %s" % (name, ver))
-for phrase in ("layout and overflow", "real focus ring", "`:focus-visible` heuristics", "pointer versus keyboard modality", "no React Server Components", "PEER dependencies", "`0` with any unit", "visually-hidden idiom", "Adding a component", "What is tested here, and what is not", "aria-busy", "aria-disabled", "When the contract has no token for what you need", "A structural keyword the table lacks", "A breakpoint: component CSS has none", "There is NO exception", "SVG_GEOMETRY_PROPS", "COLOUR_PROPS", "declareCallbacks", "Owned attributes are found, not declared", "A private variable is not a hiding place", "import { userEvent } from '@testing-library/user-event';"):
+for phrase in ("layout and overflow", "real focus ring", "`:focus-visible` heuristics", "pointer versus keyboard modality", "no React Server Components", "PEER dependencies", "`0` with any unit", "visually-hidden idiom", "Adding a component", "What is tested here, and what is not", "aria-busy", "aria-disabled", "When the contract has no token for what you need", "A structural keyword the table lacks", "A breakpoint: component CSS has none", "There is NO exception", "SVG_GEOMETRY_PROPS", "COLOUR_PROPS", "declareCallbacks", "Owned attributes are found, not declared", "data-ds-probe", "Still impossible, and why", "COMPOSITE_ROLES", "aria-activedescendant", "the text guard has NO", "A private variable is not a hiding place", "import { userEvent } from '@testing-library/user-event';"):
     say(phrase in text, "README says: " + phrase)
 labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
 say(len(labels) == 5, "README labels 5 blocks for the walk-through (4 files and the index line), each with its step")
@@ -440,7 +440,9 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rendered: React's props key is no longer found (the handler walk would go quiet)" $RR "$R" "React keeps its props and fiber keys" "const PROPS_PREFIX = '__reactProps\$';" "const PROPS_PREFIX = '__reactPropz\$';"
     mutate "rendered: the handler walk skips portals (reads the first container only)" $RR "$R" "bad: a dialog scrim in a portal" "const all = [...doc.body.querySelectorAll('*')];" "const all = [...(doc.body.firstElementChild?.querySelectorAll('*') ?? [])];"
     mutate "rendered: an element inside a label is exempt from the handler walk" $RR "$R" "bad: a clear icon inside a label|bad: a handler on a label itself" "    if (isInteractiveElement(el)) continue;" "    if (isInteractiveElement(el) || el.closest('label') !== null) continue;"
-    mutate "rendered: key handlers are no longer handlers" $RT "$R" "bad: a key-only handler on a focusable div" "'onKeyDown', 'onKeyUp', 'onKeyPress'," "'onKeyUp', 'onKeyPress',"
+    mutate "rendered: key handlers are no longer handlers" $RT "$R" "bad: a key-only handler on a focusable div" "  'KeyDown', 'KeyUp', 'KeyPress',
+" "  'KeyUp', 'KeyPress',
+"
     mutate "rendered: a widget role needs no tabindex" $RR "$R" "bad: a role=button div with no tabindex" "role !== null && INTERACTIVE_ROLES.includes(role) && el.hasAttribute('tabindex') &&" "role !== null && INTERACTIVE_ROLES.includes(role) &&"
     mutate "rendered: the owned-attribute loop is dropped (nothing is re-rendered with the opposite)" $RR "$R" "owned attributes: a component that lets" "  for (const p of plans) {" "  for (const p of plans.slice(0, 0)) {"
     mutate "rendered: a callback in the rows file has no spy in any row" test/rows/Button.rows.tsx "$R" "lists the callbacks it passes a spy for" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown']" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown', 'onFocus']"
@@ -454,7 +456,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
       if (p.startsWith('--_')) continue;"
     mutate "rules: the 1px exemption reaches into calc()" $CSS "$G" "raw-length #" " && t.unit === 'px' && top?.math !== true)" " && t.unit === 'px')"
     mutate "rules: an expression in a paint attribute is not read (fill={RED})" $RL "$G" "raw-value #" "const literals = literalBranches(t.slice(k + 2, end));" "const literals = literalBranches(t.slice(k + 2, end)) ?? [];"
-    mutate "css-contract: a transparent outline colour is not a removal" $CSS "$CC" "bad #" "  if (d.prop === 'outline-color') return v === 'transparent';" "  if (d.prop === 'outline-color') return false;"
+    mutate "css-contract: a transparent outline colour is not a removal" $CSS "$CC" "bad #" "width' ? /^0+(?:\\.0+)?[a-z%]*\$/.test(v) : v === 'transparent');" "width' ? /^0+(?:\\.0+)?[a-z%]*\$/.test(v) : false);"
     # ---- README: "a structural keyword the table lacks", performed on a scratch copy of the stylesheet and of KEYWORDS
     keyword_walk() {
       local css="$pk/$BC" kw="$pk/$CSS" m mrc
@@ -526,7 +528,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
   display: inline-flex;" ".ds-button__icon {
   transition-property: opacity;
   display: inline-flex;"
-    mutate "css-contract: the outline-removal detector never detects" test/css.ts "$CC" "bad #" "  return /^(?:none|0+(?:\\.0+)?[a-z%]*)(?:\\s|\$)/.test(v) || /(?:^|\\s)(?:none|transparent)(?:\\s|\$)/.test(v);" "  return false;"
+    mutate "css-contract: the outline-removal detector never detects" test/css.ts "$CC" "bad #" "const partRemoves = (part: 'style' | 'width' | 'color', v: string): boolean => (" "const partRemoves = (part: 'style' | 'width' | 'color', v: string): boolean => false && ("
     # ---- the rendered tree, over every exported component
     mutate "rendered: {...rest} after the component's own attributes (a caller overrides aria-disabled)" $B "$R $BT" "attributes the component owns" "    <button
       {...rest}
@@ -549,6 +551,31 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rendered: the click probe stops clicking" test/support/rendered.ts "$R" "bad: a clickable div|bad: a div that acts" "    await user.click(el);
 " ""
     mutate "rendered: the positive-tabindex check is loosened" test/support/rendered.ts "$R" "bad: tabIndex 5" "getAttribute('tabindex')) > 0" "getAttribute('tabindex')) > 99"
+    COMP=test/composite.test.tsx; IR=test/idioms-readme.test.ts; RTS=test/support/rendered.ts
+    mutate "composite: a key handler on a composite container is a finding again" $RR "$COMP" "good: Escape on the element with role=dialog|good: a key handler on a tablist" "      if (composite && KEY_HANDLER_PROPS.includes(name)) continue;" "      if (false) continue;"
+    mutate "composite: a click handler is allowed on a composite container (onClick joins the key handlers)" $RT "$COMP" "bad: a click handler on a dialog|the handler table" "export const KEY_HANDLER_PROPS: readonly string[] = ['onKeyDown'," "export const KEY_HANDLER_PROPS: readonly string[] = ['onClick', 'onKeyDown',"
+    mutate "composite: an active-descendant container no longer frees its children from tabindex" $RR "$COMP" "good: a listbox with an active descendant" "    if (container !== null && managesFocus(container)) {" "    if (false && container !== null && managesFocus(container)) {"
+    mutate "composite: every focusable composite counts as managing focus (aria-activedescendant not needed)" $RR "$COMP" "bad: an option under a focusable listbox that carries no" "  return el.hasAttribute('aria-activedescendant') || 'aria-activedescendant' in (reactProps(el) ?? {});" "  return true;"
+    mutate "composite: an option under an active-descendant container needs no id" $RR "$COMP" "bad: an option with no id" "      if ((el.getAttribute('id') ?? '') === '') out.push(" "      if (false) out.push("
+    mutate "composite: aria-activedescendant may name nothing" $RR "$COMP" "bad: aria-activedescendant pointing at nothing" "![...el.querySelectorAll('[id]')].some((d) => d.id === active)" "false"
+    mutate "composite: a tabindex 0 container with a role that is not composite still frees its options" $RT "$COMP" "bad: an option under|good: Escape on the element" "export const COMPOSITE_ROLES: readonly string[] = ['dialog', 'alertdialog'," "export const COMPOSITE_ROLES: readonly string[] = ['alertdialog',"
+    mutate "composite: focus moved into a dialog on mount is reported as an autofocus mistake" $RR "$COMP" "good: Escape on the element with role=dialog" "root.contains(active) && active.closest(DIALOG_SELECTOR) === null)" "root.contains(active))"
+    mutate "composite: focus moved on mount anywhere is exempt" $RR "$COMP" "bad: focus moved on mount outside a dialog" "root.contains(active) && active.closest(DIALOG_SELECTOR) === null)" "root.contains(active) && false)"
+    mutate "composite: the handler table loses its Capture forms" $RT "$COMP" "the handler table" "flatMap((b) => [\`on\${b}\`, \`on\${b}Capture\`])" "flatMap((b) => [\`on\${b}\`])"
+    mutate "owned: the instance search reads the render container only (a portal is never found)" $RR "$COMP" "portal|Dialog \\(portal" "const found = instancesOf(first.baseElement, component);" "const found = instancesOf(first.container, component);"
+    mutate "owned: a component that spreads rest nowhere is never reported" $RR "$COMP" "spreads rest nowhere" "if (targets.length === 0 && restLanding?.allow !== 'none')" "if (false)"
+    mutate "owned: a component that spreads rest onto several elements is never reported" $RR "$COMP" "spreads rest nowhere" "if (targets.length > 1 && restLanding?.allow !== 'several')" "if (false)"
+    mutate "owned: only the first element that receives the rest props is checked" $RR "$COMP" "Checkbox whose input|Dialog whose rest" "const targets = [...probe.baseElement.querySelectorAll(\`[\${PROBE}]\`)];" "const targets = [...probe.baseElement.querySelectorAll(\`[\${PROBE}]\`)].slice(0, 0);"
+    mutate "owned: a reference attribute (aria-labelledby) always holds, even when the caller's value wins" $RR "$COMP" "Dialog whose rest" "REFERENCE_ATTRS.test(p.name) && now !== null && now !== opp" "REFERENCE_ATTRS.test(p.name) && now !== null"
+    mutate "owned: a generated id (useId) counts as the caller winning" $RR "$COMP" "pass the checks a real component passes" "REFERENCE_ATTRS.test(p.name) && now !== null" "false && now !== null"
+    mutate "owned: the overridable table of a rows file is no longer counted" test/rows/Button.rows.tsx "$R" "declared once per component" "export const overridable: Overridable = { Button: { type: 'a default of button: a caller passes submit or reset' } };" "export const overridable: Overridable = { Button: { type: 'a default of button: a caller passes submit or reset', 'aria-busy': 'free text' } };"
+    mutate "owned: a row names an attribute the overridable table does not declare" test/rows/Button.rows.tsx "$R" "attributes the component owns win" "const TYPE_IS_A_DEFAULT = ['type'];" "const TYPE_IS_A_DEFAULT = ['type', 'aria-busy'];"
+    mutate "css-contract: the later declaration no longer wins (first one does)" $CSS "$CC" "bad #" "if (was === undefined || d.important || !was.d.important) effective.set(part, { v, d });" "if (was === undefined) effective.set(part, { v, d });"
+    mutate "css-contract: !important no longer beats a later plain declaration" $CSS "$CC" "bad #|good #" "if (was === undefined || d.important || !was.d.important) effective.set(part, { v, d });" "effective.set(part, { v, d });"
+    mutate "css-contract: the first box-shadow replaces the outline even when a later one removes it" $CSS "$CC" "bad #" "if (shadow === undefined || d.important || !shadowImportant) {" "if (shadow === undefined) {"
+    mutate "readme: the spread-order claim credits the text guard again" README.md "$IR" "does not credit the text guard" "the text guard has NO
+   spread-order rule" "the text guard checks the
+   spread order"
     # a component directory added by hand: files written, control GREEN first, removed afterwards
     ghost() { # <name> <files...> : a Ghost component exported from index.ts
       local name="$1" f d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" c m mrc; shift
@@ -581,6 +608,14 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     ghost_rows
     ghost "a component exported without a test file" tsx css
     ghost "a component without a stylesheet" tsx test
+    # own callbacks: an on* prop whose type differs from the native prop is no longer the component's own, so a Tabs onChange(index)
+    # may be left off the list: nothing fails at run time, the typechecker is what turns RED (the clean tree was GREEN above)
+    cp "$pk/$RTS" "$tmp/rts.bak"
+    if ! patch "$pk/$RTS" "([Differs<P[K], Native[K]>] extends [never] ? never : K)" "never" || cmp -s "$pk/$RTS" "$tmp/rts.bak"; then fail "mutant own callbacks: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant own callbacks (type-different on* prop is not own): typecheck stayed GREEN" || { pass "mutant own callbacks (type-different on* prop is not own): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/rts.bak" "$pk/$RTS"
     # a type error is RED for the typechecker, and the clean tree was GREEN above
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
