@@ -45,7 +45,17 @@ package needs.
   token from storage, a cookie or the environment), and times out by itself: the whole exchange (fetch and body read)
   is raced against the deadline and the caller's abort, so the typed `timeout` or `abort` arrives on time even from a
   `fetch` that ignores its signal; an abandoned exchange that fails later raises no unhandled rejection. `timeoutMs`
-  is an integer in `[1, 2147483647]` (a longer delay would fire after 1 ms in Node): anything else is `bad-timeout`.
+  is an integer in `[1, 2147483647]`: anything else is `bad-timeout`. The bound is measured, not assumed: on Node 26.7.0
+  a `setTimeout` of 2**31 ms prints a `TimeoutOverflowWarning` and fires after about 1 ms (a "long" timeout would be an
+  instant one), while 2**31 - 1 does not; `test/request.test.ts` measures it in a child process and fails if Node changes.
+  The deadline is the package's own timer, cleared on every path and NOT unref'd, so a result is delivered even when
+  nothing else keeps the process alive (a `fetch` that holds no handle). A caller signal that is already aborted gives
+  `abort` and `fetch` is not called.
+- A response with no content is declared, never guessed: `request(config, { ..., expect: 'no-content' })` (no schema)
+  returns `{ ok: true, value: undefined }` ONLY for a 204 / 205 with an empty body. A body on a 204 / 205, a 200 with a
+  JSON body, and any 2xx other than 204 / 205 are a `body` error `unexpected-body`; a non-2xx is the usual `http`
+  error. Without `expect`, an empty 204 stays `body:empty`: the default is "a JSON body that passes the schema". No
+  body is ever read without a schema.
 - Amounts follow ONE decimal rule with `@ds-scope/format`: at most 128 characters (`MAX_DECIMAL_LENGTH` here,
   `MAX_INPUT_LENGTH` there) and the same grammar. A list page also refuses more items than its `limit` and a `total`
   below its items (an `other` issue at `$.page.limit` / `$.page.total`, no value). The repo-level selftest reads both
@@ -59,12 +69,27 @@ package needs.
   - the response body: no member access named `body`, `json`, `text`, `arrayBuffer`, `blob`, `formData`, `bytes` or
     `getReader` outside `parse.ts` (which reads `.text()` exactly once), no `TextDecoder`, `ReadableStream` or `Blob`;
     the request payload `spec.body` in `request.ts` and the `body` key of fetch's init are not member reads and pass;
-  - schemas: after `z.` only `strictObject`, `string`, `int`, `array`, `iso.datetime`, `ZodType`, `ZodError`, `output`,
-    and down a chain only `regex`, `min`, `max`, `positive`, `nonnegative`, `nullable`, `superRefine`; anything else
-    (`z.any`, `z.unknown`, `z.record`, `z.object`, `z.coerce`, `passthrough`, `catchall`) is a finding that says to add
-    the member to the list in the guard with a reason; only `{ z }` is imported from `zod`;
+  - schemas, an allow-list in three layers: after `z.` only `strictObject`, `string`, `int`, `array`, `iso.datetime`,
+    `ZodType`, `ZodError`, `output`, and down a chain only `regex`, `min`, `max`, `positive`, `nonnegative`, `nullable`,
+    `superRefine`; in every file under `src/schemas/` EVERY member name on ANY receiver (a named schema included:
+    `DecimalString.catch('0')`, `AccountSchema.loose()`, `.partial()`, `.default()`, `.extend()`, `.or()`,
+    `.optional()`) must be one of those methods or a listed plain member (`ctx.addIssue`, `items`, `page`, `limit`,
+    `total`, `length`), and a computed member `x[...]` is a finding; in the other `src/` files a member named like ANY
+    zod schema member is a finding (a schema built inline in an endpoint), except a short listed set (`parse`,
+    `safeParse`, `trim`, `toLowerCase`, `length`, `startsWith`, `size`, `url`). That set of zod names is read from the
+    installed `zod` when the test runs, so a method a later zod adds is refused by default. Every finding says how to
+    extend the list. Only `import { z } from 'zod'` and `import type { z } from 'zod'` are accepted (not
+    `import * as z`, not an alias);
+  - `test/schema-walk.test.ts` is the RUNTIME backstop: it walks every exported schema through zod's `_zod.def`
+    (pinned to the zod version it was written for) and fails when an object is not strict at any level, or a node is a
+    catch, default, transform, pipe, optional, union, any or coercing leaf, or a nullable outside its short
+    `(path, reason)` list, whatever the source text looked like;
   - also: `fetch` only in `request.ts` (one call), no type assertion (`as`, `<T>x`, `!`), no `any`, no `unknown`
-    outside `parse.ts`, no `console` or storage, imports only inside `src/` or `zod`.
+    outside `parse.ts`, no `console` or storage, imports only inside `src/` or `zod`. `Date` and `Intl` are refused as
+    names in `src/` (it uses neither: a timestamp stays an ISO string and is converted for display by the format
+    package). A generic ARROW `<T,>(v: T) => v` reads as an angle-bracket assertion and is a finding: write a `function`
+    declaration for a generic helper. A destructuring declaration whose key is a body member
+    (`const { body } = res`, `const { json: j } = res`) is a finding.
 
 ## What it does not guarantee
 
@@ -72,8 +97,8 @@ package needs.
   are only as true as the person who recorded them. A generator from the service's contract would remove the drift.
 - Semantics beyond shape: a well-formed balance can still be wrong. Business rules belong in the backend.
 - A hard cap on body size, retries, caching or request de-duplication. Not provided.
-- The guard cannot see a deliberate evasion: a computed property name, an alias of `fetch`, a destructured
-  `const { body } = res`. Bitwise operators: `~`, `^` and the compound assignments are flagged; `>>`, `>>>`, `<<`, `&`
+- The guard cannot see a deliberate evasion: a computed property name outside the schema files, an alias of `fetch`, a
+  destructured PARAMETER such as `({ body }) => ...` (a destructuring declaration is seen). Bitwise operators: `~`, `^` and the compound assignments are flagged; `>>`, `>>>`, `<<`, `&`
   and `|` are NOT flagged at all (telling them from generics and union/intersection types needs a parser). That is
   harmless for amounts, which are strings: `tsc` refuses those operators on a string operand.
 - The consuming app's lint configuration: documented below, not validated here.
@@ -86,7 +111,7 @@ a view name and a retry hint.
 | `kind` | When | UI view (from `describeError`) |
 | --- | --- | --- |
 | `schema` | 2xx JSON that is not the expected shape | `unexpected-data`, not retryable; show "unexpected data" and the request id |
-| `body` | 2xx but wrong content type, empty, truncated JSON, or the stream broke | `unexpected-data` (retryable only when the stream broke) |
+| `body` | 2xx but wrong content type, empty, truncated JSON, or the stream broke; for a no-content endpoint, anything but an empty 204 / 205 (`unexpected-body`) | `unexpected-data` (retryable only when the stream broke) |
 | `http` | non-2xx; the body is not read as data | `sign-in` (401), `forbidden` (403), `not-found` (404), `server-unavailable` (408, 429, 5xx, retryable), `rejected` (other) |
 | `network` | fetch rejected, aborted or timed out | `offline` (failed), `timeout`, `cancelled` (abort; show nothing) |
 | `request` | the call itself was malformed; nothing was sent | `bug`; log it, it is a programming error |
@@ -103,6 +128,11 @@ Never render a field of a failed response, and never fall back to a blank: show 
    removed, each field type-flipped, an unknown field at each object level, a truncated body, a wrong content type and
    every non-2xx status. A schema path no fixture shows fails `every schema path is shown by a fixture`.
 4. Add a function to `src/endpoints.ts` that calls `request` with a constant route template.
+
+An endpoint that returns NO content (a DELETE answering 204) has no schema: call `request` with
+`expect: 'no-content'` (see `deleteAccount`), which yields `{ ok: true, value: undefined }` only for an empty 204 / 205.
+Record `fixtures/<name>.204.json` (`bodyText: ""`) and the two that must NOT pass (a 204 carrying a body, a 200
+carrying a body) and list them in `test/replay.test.ts` (`NO_CONTENT_GOOD`, `NO_CONTENT_BAD`).
 
 ## Lint rule for a consuming app
 

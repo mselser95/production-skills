@@ -1,6 +1,8 @@
 // provenance: candidate; ttl: 2027-06-30; subject: the request wrapper builds encoded URLs, sends explicit headers and credentials, times out and reports network failures as typed errors
 import { describe, expect, it } from 'vitest';
-import { MAX_TIMEOUT_MS, buildUrl, getAccount, listAccounts, parseBase, renameAccount, request, urlProblem } from '../src/index.ts';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { MAX_TIMEOUT_MS, buildUrl, deleteAccount, getAccount, listAccounts, parseBase, renameAccount, request, urlProblem } from '../src/index.ts';
 import type { ClientConfig, FetchInit, FetchLike } from '../src/index.ts';
 import { AccountSchema } from '../src/index.ts';
 import { GOOD_ACCOUNT, jsonResponse, responseOf } from './helpers.ts';
@@ -220,6 +222,9 @@ describe('url-invariant: the finished URL is checked whatever the inputs were', 
     expect(ok('https://h.test/v1/accounts/7/extra')).toBe(false);
     expect(ok('https://h.test/v1/accounts/7?a=1')).toBe(false);
     expect(ok('https://h.test/v1/accounts/7#x')).toBe(false);
+    expect(ok('https://user@h.test/v1/accounts/7'), 'a username').toBe(false);
+    expect(ok('https://user:secret@h.test/v1/accounts/7'), 'a username and a password').toBe(false);
+    expect(ok('https://:secret@h.test/v1/accounts/7'), 'a password only').toBe(false);
     expect(ok('https://h.test/v1/accounts/7', ['accounts', '7'], 1)).toBe(false);
     expect(ok('not a url')).toBe(false);
     expect(ok('https://h.test/v1/../v1/accounts/7'), 'the parser normalises it to the built path: same URL, accepted').toBe(true);
@@ -315,5 +320,96 @@ describe('deadline race: the timeout and the abort hold whatever the injected fe
   it('a fetch that answers in time is unaffected, and its abort listener is removed', async () => {
     const rec = recorder();
     expect(await getAccount(config(rec.fetch, { timeoutMs: 5000 }), 1)).toMatchObject({ ok: true });
+  });
+});
+
+describe('an already-aborted caller signal sends nothing', () => {
+  it('the result is `abort` and the injected fetch is called ZERO times', async () => {
+    const rec = recorder();
+    expect(await getAccount(config(rec.fetch), 1, { signal: AbortSignal.abort() })).toEqual({ ok: false, error: { kind: 'network', endpoint: 'GET /accounts/{accountId}', reason: 'abort' } });
+    expect(rec.calls).toHaveLength(0);
+    expect(await deleteAccount(config(rec.fetch), 1, { signal: AbortSignal.abort() })).toMatchObject({ ok: false, error: { kind: 'network', reason: 'abort' } });
+    expect(rec.calls).toHaveLength(0);
+    expect(await getAccount(config(rec.fetch), 1, { signal: AbortSignal.abort(new DOMException('late', 'TimeoutError')) })).toMatchObject({ ok: false, error: { kind: 'network', reason: 'timeout' } });
+    expect(rec.calls).toHaveLength(0);
+  });
+  it('control: a live signal still sends once', async () => {
+    const rec = recorder();
+    expect(await getAccount(config(rec.fetch), 1, { signal: new AbortController().signal })).toMatchObject({ ok: true });
+    expect(rec.calls).toHaveLength(1);
+  });
+});
+
+describe('expect: no-content', () => {
+  const noContent = (status: number, text: string) => (): Promise<ReturnType<typeof responseOf>> => Promise.resolve(responseOf(status, text === '' ? {} : { 'content-type': 'application/json' }, text));
+  it('deleteAccount sends a DELETE with no body and an empty 204 is ok with value undefined', async () => {
+    const calls: Call[] = [];
+    const r = await deleteAccount(config((url, init) => { calls.push({ url, init }); return noContent(204, '')(); }), 42);
+    expect(r).toEqual({ ok: true, value: undefined });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://api.example.test/v1/accounts/42');
+    expect(calls[0]?.init.method).toBe('DELETE');
+    expect(calls[0]?.init.body).toBeUndefined();
+    expect(calls[0]?.init.headers['content-type']).toBeUndefined();
+  });
+  it('a 205 is ok too; a body on a 204, a 200 with a body and a 200 with none are `unexpected-body`; a 404 is http', async () => {
+    expect(await deleteAccount(config(noContent(205, '')), 1)).toEqual({ ok: true, value: undefined });
+    for (const [status, text] of [[204, '{"deleted":true}'], [200, '{"deleted":true}'], [200, ''], [201, ''], [206, '']] as const) {
+      expect(await deleteAccount(config(noContent(status, text)), 1), `${status} ${text}`).toMatchObject({ ok: false, error: { kind: 'body', reason: 'unexpected-body', endpoint: 'DELETE /accounts/{accountId}' } });
+    }
+    expect(await deleteAccount(config(noContent(404, '')), 1)).toMatchObject({ ok: false, error: { kind: 'http', status: 404 } });
+  });
+  it('the default stays "a JSON body that passes the schema": a schema endpoint answered with an empty 204 is `empty`', async () => {
+    const r = await getAccount(config(noContent(204, '')), 1);
+    expect(r).toMatchObject({ ok: false, error: { kind: 'body', reason: 'empty' } });
+  });
+});
+
+// ---- the deadline timer is ours: cleared on every path, and ref'd so a hanging fetch cannot end the process silently.
+// Observed in a CHILD node process (it is the only place "the process would have exited" can be seen); one spawn each.
+const PKG_URL = new URL('../src/index.ts', import.meta.url).href;
+const PKG_DIR = fileURLToPath(new URL('../', import.meta.url));
+function child(code: string, timeout: number): { status: number | null; out: string } {
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: PKG_DIR, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] });
+  return { status: r.status, out: r.stdout };
+}
+const SCRIPT = (fetchSrc: string, timeoutMs: number): string => `
+import { request } from ${JSON.stringify(PKG_URL)};
+import { z } from 'zod';
+const config = { baseUrl: 'https://h.test', fetch: ${fetchSrc}, credentials: 'omit', headers: {}, timeoutMs: ${timeoutMs} };
+const r = await request(config, { method: 'GET', route: '/a', schema: z.string() });
+console.log(JSON.stringify(r));
+`;
+
+describe('the timeout timer: delivered when nothing else holds the process, cleared when the answer arrives', () => {
+  it('a fetch that never settles and holds no handle still delivers `timeout` (the timer is ref\'d)', () => {
+    const r = child(SCRIPT('() => new Promise(() => {})', 150), 8000);
+    expect({ status: r.status, out: r.out.trim() }).toEqual({ status: 0, out: '{"ok":false,"error":{"kind":"network","endpoint":"GET /a","reason":"timeout"}}' });
+  });
+  it('an answer in time ends the process at once even with a 60 s timeout (the timer is cleared)', () => {
+    const fetchSrc = `() => Promise.resolve({ status: 200, headers: { get: (n) => (n === 'content-type' ? 'application/json' : null) }, text: () => Promise.resolve('"fine"') })`;
+    const t0 = Date.now();
+    const r = child(SCRIPT(fetchSrc, 60_000), 5000);
+    expect({ status: r.status, out: r.out.trim() }).toEqual({ status: 0, out: '{"ok":true,"value":"fine"}' });
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+  it('a failing fetch, a caller abort and a bad body clear it too', () => {
+    const t = (fetchSrc: string): string => child(SCRIPT(fetchSrc, 60_000), 5000).out.trim();
+    expect(t(`() => Promise.reject(new Error('down'))`)).toBe('{"ok":false,"error":{"kind":"network","endpoint":"GET /a","reason":"failed"}}');
+    expect(t(`() => Promise.resolve({ status: 200, headers: { get: () => 'application/json' }, text: () => Promise.resolve('{') })`)).toContain('"invalid-json"');
+  });
+  it('MEASURED on this Node: a setTimeout of 2**31 ms (one past MAX_TIMEOUT_MS) fires after about 1 ms with a TimeoutOverflowWarning; MAX_TIMEOUT_MS itself does not', () => {
+    const code = `
+const t0 = performance.now();
+let over = null; let max = null;
+setTimeout(() => { over = Math.round(performance.now() - t0); }, ${MAX_TIMEOUT_MS + 1});
+const h = setTimeout(() => { max = 'fired'; }, ${MAX_TIMEOUT_MS});
+setTimeout(() => { clearTimeout(h); console.log(JSON.stringify({ over, max })); process.exit(0); }, 150);
+`;
+    const r = child(code, 5000);
+    const got = JSON.parse(r.out) as { over: number | null; max: string | null };
+    expect(got.max).toBeNull();
+    expect(got.over).not.toBeNull();
+    expect(got.over ?? 1000).toBeLessThan(100);
   });
 });

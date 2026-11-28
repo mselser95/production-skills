@@ -53,13 +53,13 @@ export function parseBase(baseUrl: string): Base | null {
 /**
  * True when `url` is NOT exactly what was meant: another origin, a path that is not `prefix` + the encoded segments
  * (a `..` that the URL parser resolved, for one), a query whose number of pairs differs from the built one (the text is
- * not compared: the parser re-encodes a few query characters), or a fragment.
+ * not compared: the parser re-encodes a few query characters), a fragment, or a username / password.
  */
 export function urlProblem(base: Base, url: string, segments: readonly string[], pairCount: number): boolean {
   try {
     const u = new URL(url);
     const path = `${base.prefix}/${segments.join('/')}`;
-    return u.origin !== base.origin || !u.pathname.startsWith(`${base.prefix}/`) || u.pathname !== path || u.searchParams.size !== pairCount || u.hash !== '';
+    return u.origin !== base.origin || !u.pathname.startsWith(`${base.prefix}/`) || u.pathname !== path || u.searchParams.size !== pairCount || u.hash !== '' || u.username !== '' || u.password !== '';
   } catch {
     return true;
   }

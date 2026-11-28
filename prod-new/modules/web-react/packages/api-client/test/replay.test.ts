@@ -2,7 +2,7 @@
 import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { AccountPageSchema, AccountSchema, parseResponse } from '../src/index.ts';
+import { AccountPageSchema, AccountSchema, parseNoContent, parseResponse } from '../src/index.ts';
 import type { ApiError } from '../src/index.ts';
 import { FIXTURE_DIR, loadFixture, responseOf } from './helpers.ts';
 import type { Fixture, Json } from './helpers.ts';
@@ -17,6 +17,9 @@ const TARGETS: readonly Target[] = [
   { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },
 ];
 const ERROR_FIXTURES = ['account-get.404.json', 'account-get.502.json'];
+// Endpoints declared `expect: 'no-content'`: the good one (an empty 204) and the two that are NOT no-content.
+const NO_CONTENT_GOOD = 'account-delete.204.json';
+const NO_CONTENT_BAD = ['account-delete.204-body.json', 'account-delete.200-body.json'];
 
 type Step = string | number;
 const fmt = (path: readonly Step[]): string => path.reduce<string>((acc, s) => (typeof s === 'number' ? `${acc}[${s}]` : `${acc}.${s}`), '$');
@@ -79,7 +82,7 @@ describe('replay: recorded good responses', () => {
   });
   it('every fixture file is either a replay target or a known error fixture (a new file must be wired in)', () => {
     const files = readdirSync(FIXTURE_DIR).filter((n) => n.endsWith('.json')).sort();
-    expect(files).toEqual([...TARGETS.map((t) => t.fixture), ...ERROR_FIXTURES].sort());
+    expect(files).toEqual([...TARGETS.map((t) => t.fixture), ...ERROR_FIXTURES, NO_CONTENT_GOOD, ...NO_CONTENT_BAD].sort());
   });
   it('every schema path is shown by a fixture (a field added to a schema without a fixture fails here)', () => {
     for (const t of TARGETS) {
@@ -230,5 +233,50 @@ describe('replay: recorded error responses', () => {
   it('there is at least one error fixture and it is not 2xx', () => {
     expect(ERROR_FIXTURES.length).toBeGreaterThan(0);
     for (const name of ERROR_FIXTURES) expect(loadFixture(name).status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe('replay: a no-content endpoint (expect: no-content)', () => {
+  const ctx = { endpoint: 'DELETE /replay' };
+  const fx = (name: string): Fixture => loadFixture(name);
+  const text = (f: Fixture): string => (f.bodyText !== undefined ? f.bodyText : JSON.stringify(f.body));
+  it('the recorded 204 with an empty body is ok with no value; 205 too', async () => {
+    const f = fx(NO_CONTENT_GOOD);
+    expect(f.status).toBe(204);
+    expect(await parseNoContent(responseOf(f.status, f.headers, text(f)), ctx)).toEqual({ ok: true, value: undefined });
+    expect(await parseNoContent(responseOf(205, f.headers, ''), ctx)).toEqual({ ok: true, value: undefined });
+    expect(await parseNoContent(responseOf(204, f.headers, ' \n'), ctx), 'whitespace is empty').toEqual({ ok: true, value: undefined });
+  });
+  it('each recorded response that is not an empty 204 / 205 is a body error unexpected-body, carrying the request id', async () => {
+    for (const name of NO_CONTENT_BAD) {
+      const f = fx(name);
+      const r = await parseNoContent(responseOf(f.status, f.headers, text(f)), ctx);
+      expect(r, name).toEqual({ ok: false, error: { kind: 'body', endpoint: 'DELETE /replay', requestId: f.headers['x-request-id'] ?? null, reason: 'unexpected-body' } });
+      expect(JSON.stringify(r), name).not.toContain('deleted');
+    }
+  });
+  it('generated bad variants: every 2xx other than 204 / 205, with or without a body, and a body on 204 / 205, is unexpected-body', async () => {
+    const f = fx(NO_CONTENT_GOOD);
+    for (let status = 200; status < 300; status++) {
+      for (const t of ['', '{}', 'null', 'x']) {
+        const r = await parseNoContent(responseOf(status, f.headers, t), ctx);
+        const empty = (status === 204 || status === 205) && t === '';
+        if (empty) expect(r, `${status} ${t}`).toEqual({ ok: true, value: undefined });
+        else expect(r, `${status} ${t}`).toMatchObject({ ok: false, error: { kind: 'body', reason: 'unexpected-body' } });
+      }
+    }
+  });
+  it('a non-2xx is the usual http error, a failing body read is read-failed or the abort, and nothing throws', async () => {
+    const e = fx('account-get.404.json');
+    expect(await parseNoContent(responseOf(e.status, e.headers, text(e)), ctx)).toMatchObject({ ok: false, error: { kind: 'http', status: 404, requestId: 'req-5e20ab9917cd' } });
+    expect(await parseNoContent(responseOf(204, {}, () => Promise.reject(new Error('boom'))), ctx)).toMatchObject({ ok: false, error: { kind: 'body', reason: 'read-failed' } });
+    const c = new AbortController();
+    c.abort();
+    expect(await parseNoContent(responseOf(204, {}, () => Promise.reject(new Error('boom'))), { ...ctx, signal: c.signal })).toMatchObject({ ok: false, error: { kind: 'network', reason: 'abort' } });
+    expect(await parseNoContent({ get status(): number { throw new Error('hostile'); }, headers: { get: () => null }, text: () => Promise.resolve('') }, ctx)).toMatchObject({ ok: false, error: { kind: 'body', reason: 'read-failed' } });
+  });
+  it('the default stays "a JSON body that passes the schema": the same empty 204 is `empty` for a schema endpoint', async () => {
+    const f = fx(NO_CONTENT_GOOD);
+    expect(await parseResponse(AccountSchema, responseOf(f.status, f.headers, ''), ctx)).toMatchObject({ ok: false, error: { kind: 'body', reason: 'empty' } });
   });
 });

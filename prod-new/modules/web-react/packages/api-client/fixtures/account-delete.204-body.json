@@ -1,0 +1,10 @@
+{
+  "description": "DELETE /accounts/42: a 204 that nevertheless carries a JSON body (unexpected: a body error, never ignored)",
+  "request": { "method": "DELETE", "path": "/accounts/42" },
+  "status": 204,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req-0a7d41c2e9b4"
+  },
+  "body": { "deleted": true, "id": 42 }
+}

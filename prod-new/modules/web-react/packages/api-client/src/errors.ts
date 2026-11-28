@@ -35,9 +35,12 @@ export interface NetworkError {
   readonly reason: NetworkReason;
 }
 
-export type BodyReason = 'content-type' | 'empty' | 'invalid-json' | 'read-failed';
+export type BodyReason = 'content-type' | 'empty' | 'invalid-json' | 'read-failed' | 'unexpected-body';
 
-/** A 2xx response whose body is not usable JSON: wrong content type, empty, truncated, or the stream broke. */
+/**
+ * A 2xx response whose body is not usable JSON (wrong content type, empty, truncated, the stream broke), or, for an
+ * endpoint declared `expect: 'no-content'`, a 2xx that is not an empty 204 / 205 (`unexpected-body`).
+ */
 export interface BodyError {
   readonly kind: 'body';
   readonly endpoint: string;

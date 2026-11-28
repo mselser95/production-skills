@@ -78,6 +78,20 @@ function fail(error: ApiError): { readonly ok: false; readonly error: ApiError }
   return { ok: false, error };
 }
 
+type TextRead = { readonly ok: true; readonly content: string } | { readonly ok: false; readonly error: ApiError };
+
+/** The ONE body read of the package: `response.text()`, a failed read told apart as abort / timeout or `read-failed`. */
+async function readText(response: ResponseLike, endpoint: string, requestId: string | null, signal: AbortSignal | undefined): Promise<TextRead> {
+  try {
+    const text = await response.text();
+    return typeof text === 'string' ? { ok: true, content: text } : { ok: false, error: { kind: 'body', endpoint, requestId, reason: 'empty' } };
+  } catch {
+    const aborted = classifyAbort(signal);
+    if (aborted !== null) return { ok: false, error: { kind: 'network', endpoint, reason: aborted } };
+    return { ok: false, error: { kind: 'body', endpoint, requestId, reason: 'read-failed' } };
+  }
+}
+
 export async function parseResponse<S extends z.ZodType>(schema: S, response: ResponseLike, context: ParseContext): Promise<ParseResult<z.output<S>>> {
   const endpoint = context.endpoint;
   let requestId: string | null = null;
@@ -91,15 +105,10 @@ export async function parseResponse<S extends z.ZodType>(schema: S, response: Re
     if (status === 204 || status === 205) return bodyFail('empty');
     const contentType = response.headers.get('content-type');
     if (typeof contentType !== 'string' || !JSON_TYPE.test(contentType.trim().toLowerCase())) return bodyFail('content-type');
-    let text: string;
-    try {
-      text = await response.text();
-    } catch {
-      const aborted = classifyAbort(context.signal);
-      if (aborted !== null) return fail({ kind: 'network', endpoint, reason: aborted });
-      return bodyFail('read-failed');
-    }
-    if (typeof text !== 'string' || text.trim() === '') return bodyFail('empty');
+    const read = await readText(response, endpoint, requestId, context.signal);
+    if (!read.ok) return fail(read.error);
+    const text = read.content;
+    if (text.trim() === '') return bodyFail('empty');
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -111,6 +120,31 @@ export async function parseResponse<S extends z.ZodType>(schema: S, response: Re
     return { ok: true, value: parsed.data };
   } catch {
     // A hostile response object or a throwing schema: still a typed error, never an exception.
+    return bodyFail('read-failed');
+  }
+}
+
+/**
+ * The answer of an endpoint declared `expect: 'no-content'`: `{ ok: true, value: undefined }` ONLY for a 204 / 205
+ * whose body is empty. A non-2xx is the same `http` error as everywhere. Any other 2xx (a 200 with a JSON body, a 200
+ * with none) and a body on a 204 / 205 are a `body` error `unexpected-body`: an unexpected response stays an error.
+ * No body is ever parsed here: there is no schema to parse it with.
+ */
+export async function parseNoContent(response: ResponseLike, context: ParseContext): Promise<ParseResult<undefined>> {
+  const endpoint = context.endpoint;
+  let requestId: string | null = null;
+  const bodyFail = (reason: BodyReason): ParseResult<never> => fail({ kind: 'body', endpoint, requestId, reason });
+  try {
+    requestId = requestIdOf(response);
+    const status = response.status;
+    if (!Number.isInteger(status) || status < 200 || status >= 300) {
+      return fail({ kind: 'http', endpoint, requestId, status: Number.isInteger(status) ? status : 0 });
+    }
+    if (status !== 204 && status !== 205) return bodyFail('unexpected-body');
+    const read = await readText(response, endpoint, requestId, context.signal);
+    if (!read.ok) return fail(read.error);
+    return read.content.trim() === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');
+  } catch {
     return bodyFail('read-failed');
   }
 }

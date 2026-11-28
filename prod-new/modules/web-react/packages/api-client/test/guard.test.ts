@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { lex } from './lexer.ts';
 import type { Token } from './lexer.ts';
 
@@ -39,14 +40,29 @@ const BITWISE = new Set(['~', '^', '|=', '&=', '^=', '<<=', '>>=', '>>>=']);
 // anything. What in src/ would hit it: `spec.body` in request.ts (the REQUEST payload being sent: allowed there, and
 // only with the receiver named `spec`); the `body` OBJECT KEY of fetch's init (`{ body }`, `body?: string`) is not a
 // member access and passes. `init.body = ...` is a finding: build the init object literally. A destructuring
-// `const { body } = res` is indistinguishable from an object key and is not seen (a deliberate evasion).
+// DECLARATION (`const { body } = res`, `const { json: j } = res`) whose key is on the list is a finding too
+// (`destructuredBodyKeys`); a destructured PARAMETER (`({ body }) => ...`) is indistinguishable from an object
+// literal and is not seen (a deliberate evasion).
 const BODY_MEMBERS = new Set(['body', 'json', 'text', 'arrayBuffer', 'blob', 'formData', 'bytes', 'getReader']);
-const AMBIENT = new Set(['TextDecoder', 'ReadableStream', 'Blob', 'console', 'localStorage', 'sessionStorage', 'indexedDB', 'document', 'window', 'globalThis', 'self', 'process', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon', 'eval', 'Function', 'require', 'cookieStore']);
+const AMBIENT = new Set(['TextDecoder', 'ReadableStream', 'Blob', 'console', 'localStorage', 'sessionStorage', 'indexedDB', 'document', 'window', 'globalThis', 'self', 'process', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon', 'eval', 'Function', 'require', 'cookieStore', 'Date', 'Intl']);
+// `Date` and `Intl` are refused as ambient names: src/ uses neither (a timestamp stays an ISO STRING in the schemas and
+// is converted for display by the format package), so a `Date.parse(s)` / `new Date(s)` / `Intl.*` on a response value
+// is a finding here instead of a README caveat. A need for one is a change to this list, made visibly, with a reason.
 const ZOD_BANNED = new Set(['transform', 'preprocess', 'looseObject', 'passthrough', 'strip', 'catchall']);
-// ZOD, an allow-list. After `z.` in src/ only these members (the constructors/types the shipped schemas use) and, down
-// the call chain that starts at one, only these methods. Anything else (z.any, z.unknown, z.record, z.object,
-// z.looseObject, z.coerce.*, z.stringbool, .passthrough(), .catchall(), .transform()) is a finding. To extend: add
-// the member to ZOD_MEMBERS / ZOD_METHODS with a reason and add a control for it in 'zod: ...' below.
+// ZOD, an allow-list, in THREE layers (a deny-list of spellings is how `DecimalString.catch('0')` got through):
+//  1. After `z.` in src/ only the members ZOD_MEMBERS, and down a call chain that starts at one only ZOD_METHODS.
+//  2. In files under src/schemas/ EVERY member name (`x.name`, `x?.name`, on ANY receiver, a named schema included) must
+//     be a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry, and a computed member (`x[...]`) is a finding. So
+//     `AccountSchema.partial()`, `DecimalString.catch('0')`, `.loose()`, `.default()`, `.extend()`, `.or()`,
+//     `.optional()` are findings in a schema file whatever they are called on.
+//  3. In every OTHER src/ file (an endpoint building a schema inline: `parseResponse(AccountSchema.partial(), ...)`) a
+//     member whose name is a zod schema member (ZOD_SCHEMA_NAMES) is a finding unless it is a ZOD_METHODS entry or an
+//     OUTSIDE_SCHEMA_OK entry. ZOD_SCHEMA_NAMES is READ FROM THE INSTALLED zod at test time (the own and inherited
+//     member names of a wide set of real schema instances, see zodSchemaNames), not typed here: a method a later zod
+//     adds is refused by default, not allowed by omission. This rule is by NAME because a schema reaches a function
+//     under any parameter name; its false positives are the short OUTSIDE_SCHEMA_OK list.
+// Findings say how to extend. test/schema-walk.test.ts is the RUNTIME backstop: it walks the exported schema objects
+// and fails on a relaxed one even if every text rule here were fooled.
 export const ZOD_MEMBERS: ReadonlySet<string> = new Set([
   'strictObject', // objects that refuse an unknown key
   'string', // strings; decimals and timestamps stay strings
@@ -62,6 +78,47 @@ export const ZOD_METHODS: ReadonlySet<string> = new Set([
   'regex', 'min', 'max', 'positive', 'nonnegative', 'nullable', // shape and range of one field
   'superRefine', // cross-field checks that report a path and a code, never a value
 ]);
+/** The members of NON-zod values that the files under src/schemas/ use today (read off the shipped files). */
+export const SCHEMA_NON_ZOD_MEMBERS: ReadonlyMap<string, string> = new Map([
+  ['addIssue', 'ctx.addIssue(...) in a superRefine: how a cross-field check reports a path and a code'],
+  ['items', 'envelope.items: the parsed list a cross-field check counts'],
+  ['page', 'envelope.page: the parsed page object a cross-field check reads'],
+  ['limit', 'envelope.page.limit: the number a cross-field check compares with'],
+  ['total', 'envelope.page.total: the number a cross-field check compares with'],
+  ['length', 'items.length: the count a cross-field check compares'],
+]);
+/** Zod schema member names that src/ files OTHER than src/schemas/ use on non-schema values today. */
+export const OUTSIDE_SCHEMA_OK: ReadonlyMap<string, string> = new Map([
+  ['parse', 'JSON.parse in parse.ts: the one JSON parse of the package'],
+  ['safeParse', 'schema.safeParse in parse.ts: the one call that applies a schema to a body'],
+  ['trim', 'string.trim() in parse.ts (content type, empty body)'],
+  ['toLowerCase', 'string.toLowerCase() in parse.ts (content type)'],
+  ['length', 'array/string length in url.ts'],
+  ['startsWith', 'string.startsWith in url.ts (route and path checks)'],
+  ['size', 'URLSearchParams.size in url.ts (the pair count)'],
+  ['url', 'built.url in request.ts: the string the URL builder returns'],
+]);
+
+/** Every member name of a wide set of real zod 4 schema instances (own and inherited), read from the installed library. */
+export function zodSchemaNames(): ReadonlySet<string> {
+  const str = z.string();
+  const instances: unknown[] = [
+    str, z.int(), z.number(), z.boolean(), z.bigint(), z.date(), z.literal('a'), z.enum(['a']), z.any(), z.unknown(), z.never(), z.null(),
+    z.object({}), z.strictObject({}), z.looseObject({}), z.array(str), z.tuple([str]), z.record(str, str), z.map(str, str), z.set(str),
+    z.union([str, str]), z.intersection(str, str), z.discriminatedUnion('t', [z.strictObject({ t: z.literal('a') })]), z.lazy(() => str),
+    z.iso.datetime(), z.iso.date(), z.email(), z.url(), z.uuid(), z.coerce.number(), z.stringbool(), z.json(), z.file(), z.templateLiteral(['a']), z.custom(() => true),
+    str.optional(), str.nullable(), str.nullish(), str.default('a'), str.prefault('a'), str.catch('a'), str.readonly(), str.brand('a'),
+    str.transform((v) => v), str.pipe(str), str.refine(() => true), str.array(), str.or(str), str.and(str), str.nonoptional(),
+  ];
+  const names = new Set<string>();
+  for (const inst of instances) {
+    for (let o: object | null = typeof inst === 'object' ? inst : null; o !== null && o !== Object.prototype; o = Object.getPrototypeOf(o) as object | null) {
+      for (const k of Object.getOwnPropertyNames(o)) if (k !== 'constructor' && /^[A-Za-z][A-Za-z0-9]*$/.test(k)) names.add(k);
+    }
+  }
+  return names;
+}
+export const ZOD_SCHEMA_NAMES: ReadonlySet<string> = zodSchemaNames();
 export const BARE_ALLOW: readonly string[] = ['zod'];
 /** Files that may mention `unknown`: the one place that holds a not-yet-validated JSON value. */
 export const UNKNOWN_FILES: readonly string[] = ['parse.ts'];
@@ -115,6 +172,30 @@ export function zodUses(t: readonly Token[]): { tok: Token; text: string }[] {
   return out;
 }
 
+/**
+ * The BODY_MEMBERS keys of a destructuring DECLARATION (`const|let|var { ... } = value`, nested patterns included):
+ * `const { body } = res`, `const { json: j } = res`. A key is an identifier right after `{` or `,`. A parameter pattern
+ * cannot be told from an object literal and is not seen.
+ */
+export function destructuredBodyKeys(t: readonly Token[]): Token[] {
+  const out: Token[] = [];
+  for (let k = 0; k < t.length - 1; k++) {
+    if (!(isIdent(t[k], 'const') || isIdent(t[k], 'let') || isIdent(t[k], 'var')) || !isP(t[k + 1], '{')) continue;
+    let depth = 0;
+    let end = k + 1;
+    for (; end < t.length; end++) {
+      if (isP(t[end], '{')) depth++;
+      else if (isP(t[end], '}') && --depth === 0) break;
+    }
+    if (!isP(t[end + 1], '=')) continue;
+    for (let j = k + 2; j < end; j++) {
+      const key = t[j] as Token;
+      if (key.kind === 'id' && BODY_MEMBERS.has(key.text) && (isP(t[j - 1], '{') || isP(t[j - 1], ',')) && !isP(t[j + 1], '.')) out.push(key);
+    }
+  }
+  return out;
+}
+
 export function specifierKind(file: string, spec: string): 'import-outside-src' | 'import-ext' | 'import-bare' | null {
   if (spec.startsWith('./') || spec.startsWith('../')) {
     const resolved = posix.normalize(posix.join(posix.dirname(file), spec));
@@ -131,6 +212,7 @@ export function scan(file: string, source: string): Finding[] {
   const add = (rule: string, tok: Token | undefined, text: string): void => void out.push({ rule, file, line: tok?.line ?? 0, text });
   const counts = { fetchCall: 0, textCall: 0, specBody: 0, jsonParse: 0, jsonStringify: 0 };
   for (const u of zodUses(t)) add('zod-loose', u.tok, `${u.text} is not on the zod allow-list: add it to ZOD_MEMBERS / ZOD_METHODS in test/guard.test.ts with a reason`);
+  for (const key of destructuredBodyKeys(t)) add('body-reader', key, `{ ${key.text} } destructured from a value: read a response body through parseResponse only`);
   let inModuleStmt = false;
   for (let k = 0; k < t.length; k++) {
     const tok = t[k] as Token;
@@ -173,8 +255,16 @@ export function scan(file: string, source: string): Finding[] {
         else if (m === 'stringify') { if (file === 'request.ts') counts.jsonStringify++; else add('json-stringify', tok, 'JSON.stringify'); }
       }
       if (afterDot && ZOD_BANNED.has(name)) add('zod-loose', tok, name);
+      // After `z.` (and `z.iso.`) the member is checked by zodUses; any other member is checked by layer 2 or 3.
+      const zRooted = isIdent(t[k - 2], 'z') || (isIdent(t[k - 2], 'iso') && isIdent(t[k - 4], 'z'));
+      if (afterDot && !zRooted && !ZOD_METHODS.has(name)) {
+        if (file.startsWith('schemas/')) {
+          if (!SCHEMA_NON_ZOD_MEMBERS.has(name)) add('zod-member', tok, `.${name} in a schema file is not a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry: a zod method that relaxes a schema (.catch, .default, .optional, .partial, .loose, .extend, .or, ...) is refused on ANY receiver, a named schema included; extend ZOD_METHODS (a zod method) or SCHEMA_NON_ZOD_MEMBERS (a plain value's member) in test/guard.test.ts with a reason and a control`);
+        } else if (ZOD_SCHEMA_NAMES.has(name) && !OUTSIDE_SCHEMA_OK.has(name)) add('zod-member', tok, `.${name} is the name of a zod schema member and may relax a schema: build schemas in src/schemas/ only and pass them by name; extend OUTSIDE_SCHEMA_OK (a plain value's member) or ZOD_METHODS in test/guard.test.ts with a reason and a control`);
+      }
     } else if (tok.kind === 'punct') {
       const p = tok.text;
+      if (p === '[' && file.startsWith('schemas/') && endsValue(prev)) add('zod-member', tok, 'a computed member access `x[...]` in a schema file: a member name that is not written out cannot be checked against the allow-list');
       if (p === ';' || (p === '}' && false)) inModuleStmt = false;
       if (ARITH.has(p) && !(p === '*' && (isIdent(prev, 'import') || isIdent(prev, 'export')))) add('float', tok, p);
       if (BITWISE.has(p)) add('float', tok, p);
@@ -182,7 +272,7 @@ export function scan(file: string, source: string): Finding[] {
       if (p === '+' && unary) add('float', tok, 'unary +');
       if (p === '-' && unary && (next?.kind === 'id' || isP(next, '('))) add('float', tok, 'unary -');
       if (p === '!' && endsValue(prev)) add('non-null', tok, '!');
-      if (p === '<' && prev !== undefined && ((prev.kind === 'punct' && !CLOSERS.has(prev.text) && prev.text !== '>') || (prev.kind === 'id' && KEYWORDS.has(prev.text) && prev.text !== 'extends'))) add('assertion-angle', tok, '<');
+      if (p === '<' && prev !== undefined && ((prev.kind === 'punct' && !CLOSERS.has(prev.text) && prev.text !== '>') || (prev.kind === 'id' && KEYWORDS.has(prev.text) && prev.text !== 'extends'))) add('assertion-angle', tok, '< (an angle-bracket assertion; a generic arrow `<T,>(v: T) => v` reads the same: write a `function` declaration for a generic helper)');
     } else if (tok.kind === 'str') {
       const spec = tok.raw ?? '';
       const viaFrom = isIdent(prev, 'from');
@@ -193,7 +283,7 @@ export function scan(file: string, source: string): Finding[] {
         let s0 = k - 2;
         while (s0 > 0 && !isIdent(t[s0], 'import') && !isIdent(t[s0], 'export')) s0--;
         const clause = t.slice(s0, k - 1).map((x) => x.text).join(' ');
-        if (!['import { z }', 'import type { z }', 'import * as z'].includes(clause)) add('zod-import', tok, clause);
+        if (!['import { z }', 'import type { z }'].includes(clause)) add('zod-import', tok, `${clause} (only \`import { z } from 'zod'\` and \`import type { z } from 'zod'\` are accepted)`);
       }
       if (viaFrom || viaBare) inModuleStmt = false;
     }
@@ -230,7 +320,7 @@ export function auditTree(root: string): { files: string[]; open: string[] } {
 }
 
 export const SHIPPED_SCRIPTS: Record<string, string> = { test: 'vitest run', typecheck: 'tsc -p tsconfig.json' };
-export const REQUIRED_TESTS = ['parse.test.ts', 'request.test.ts', 'replay.test.ts', 'schemas.test.ts', 'errors.test.ts', 'properties.test.ts', 'guard.test.ts', 'readme.test.ts'];
+export const REQUIRED_TESTS = ['parse.test.ts', 'request.test.ts', 'replay.test.ts', 'schemas.test.ts', 'schema-walk.test.ts', 'errors.test.ts', 'properties.test.ts', 'guard.test.ts', 'readme.test.ts'];
 
 export function manifestProblems(pkg: unknown): string[] {
   const out: string[] = [];
@@ -322,7 +412,7 @@ describe('the rules, each shown on a sample (control: the clean sample is clean)
     expect(rules('const a = b!.c;')).toEqual(['non-null']);
     expect(rules('const a = f()!;')).toEqual(['non-null']);
     expect(rules('const a = b![0];')).toEqual(['non-null']);
-    expect(rules('import * as z from "zod";\nimport { a as b } from "./a.ts";\nexport { c as d };\nexport type { E as F } from "./e.ts";\n')).toEqual([]);
+    expect(rules('import { z } from "zod";\nimport { a as b } from "./a.ts";\nexport { c as d };\nexport type { E as F } from "./e.ts";\n')).toEqual([]);
     expect(rules('import { a as b } from "./a.ts";\nconst x = y as Z;')).toEqual(['assertion-as']);
     expect(rules('const a = !b; const c = d !== e; const f = g != h; if (!i) { return !j; }')).toEqual([]);
     expect(rules('const a = new Array<number>(); const b = c < d; for (let i = 0; i < n; i++) {}')).toEqual([]);
@@ -348,7 +438,7 @@ describe('the rules, each shown on a sample (control: the clean sample is clean)
     for (const code of ['z.object({})', 'z.number()', 'z.coerce.number()', 'z.string().transform((s) => s)', 'z.strictObject({}).passthrough()', 'z.strictObject({}).catchall(z.string())', 'z.looseObject({})', 'a.strip()', 'z.preprocess(f, s)']) {
       expect(rules(`const s = ${code};`, 'schemas/a.ts'), code).toContain('zod-loose');
     }
-    expect(rules('const s = z.strictObject({ id: z.int(), a: z.string().regex(/x/), b: z.array(z.string()) }); const o = other.object();', 'schemas/a.ts')).toEqual([]);
+    expect(rules('const s = z.strictObject({ id: z.int(), a: z.string().regex(/x/), b: z.array(z.string()) }); const o = other.items.length;', 'schemas/a.ts')).toEqual([]);
   });
   it('specifiers: siblings inside src pass; leaving src, a missing extension, a bare name other than zod, node: and import() are findings', () => {
     expect(specifierKind('schemas/a.ts', './b.ts')).toBeNull();
@@ -505,5 +595,85 @@ describe('zod: only the members and methods the shipped schemas use (an allow-li
     expect(rules('import { z } from "zod";\nimport type { z as zz } from "zod";')).toEqual(['zod-import']);
     expect(rules('import { string } from "zod";')).toEqual(['zod-import']);
     expect(rules('import { z } from "zod";')).toEqual([]);
+  });
+});
+
+describe('zod: a chain on a NAMED schema is checked too (the reviewer\'s seven forms), inside and outside src/schemas/', () => {
+  const SEVEN = ["DecimalString.catch('0')", 'AccountSchema.loose()', 'AccountSchema.partial()', "DecimalString.default('0')", 'AccountSchema.extend({ ssn: z.string() })', 'AccountSchema.or(z.int())', 'AccountSchema.optional()'];
+  const inside = (code: string): string[] => rules(`export const X = ${code};`, 'schemas/a.ts');
+  const inEndpoint = (code: string, file = 'endpoints.ts'): string[] => rules(`const r = parseResponse(${code}, res, { endpoint: 'GET /a' });`, file);
+  it('control: the shipped forms are clean in a schema file and in an endpoint', () => {
+    expect(inside('z.strictObject({ a: DecimalString, b: AccountSchema.min(1) })')).toEqual([]);
+    expect(inEndpoint('AccountSchema')).toEqual([]);
+    expect(inEndpoint('pageOf(AccountSchema)')).toEqual([]);
+    expect(rules('const q = schema.safeParse(JSON.parse(t)); const n = s.trim().toLowerCase().length;', 'parse.ts')).toEqual([]);
+  });
+  it('each of the seven forms is a finding inside src/schemas/', () => {
+    for (const code of SEVEN) expect(inside(code), code).toContain('zod-member');
+  });
+  it('each of the seven forms is a finding inline in an endpoint and in the other src files', () => {
+    for (const code of SEVEN) for (const file of ['endpoints.ts', 'request.ts', 'parse.ts']) expect(inEndpoint(code, file), `${file}: ${code}`).toContain('zod-member');
+  });
+  it('a computed member in a schema file is a finding; an array literal is not', () => {
+    expect(inside("AccountSchema['catch']('0')")).toContain('zod-member');
+    expect(inside('z.array(z.string())').concat(rules('const a = [1, 2]; const b = f(a);', 'schemas/a.ts'))).toEqual([]);
+  });
+  it('the zod names are READ FROM THE LIBRARY: a method no list mentions is refused by default', () => {
+    for (const n of ['catch', 'default', 'prefault', 'loose', 'passthrough', 'partial', 'optional', 'nullish', 'or', 'and', 'pipe', 'transform', 'overwrite', 'extend', 'omit', 'pick', 'catchall', 'strip', 'unwrap', 'refine', 'nonoptional', 'required', 'readonly', 'brand', 'check']) {
+      expect(ZOD_SCHEMA_NAMES.has(n), n).toBe(true);
+    }
+    expect(ZOD_SCHEMA_NAMES.size).toBeGreaterThan(100);
+    // every allow-list entry is a real zod name or is justified as a non-zod member
+    for (const m of ZOD_METHODS) expect(ZOD_SCHEMA_NAMES.has(m), m).toBe(true);
+    for (const [n, why] of [...SCHEMA_NON_ZOD_MEMBERS, ...OUTSIDE_SCHEMA_OK]) expect(why.length, n).toBeGreaterThan(10);
+    expect(rules('const q = a.someFutureZodMethod();', 'schemas/a.ts')).toContain('zod-member');
+    expect(rules('const q = a.someFutureZodMethod();', 'url.ts')).toEqual([]);
+  });
+  it('a finding says how to extend the list', () => {
+    expect(scan('schemas/a.ts', 'const s = A.partial();')[0]?.text).toContain('SCHEMA_NON_ZOD_MEMBERS');
+    expect(scan('endpoints.ts', 'const s = A.partial();')[0]?.text).toContain('OUTSIDE_SCHEMA_OK');
+  });
+  it('the src member names that look like zod members are exactly the listed ones (no stale entry in OUTSIDE_SCHEMA_OK)', () => {
+    const seen = new Set<string>();
+    const { files } = walkSources(SRC);
+    for (const f of files.filter((x) => !x.startsWith('schemas/'))) {
+      const t = lex(readFileSync(join(SRC, f), 'utf8'));
+      t.forEach((tok, k) => { if (tok.kind === 'id' && (isP(t[k - 1], '.') || isP(t[k - 1], '?.')) && OUTSIDE_SCHEMA_OK.has(tok.text)) seen.add(tok.text); });
+    }
+    expect([...seen].sort()).toEqual([...OUTSIDE_SCHEMA_OK.keys()].sort());
+  });
+});
+
+describe('zod import: exactly `import { z } from "zod"` (and the type-only form)', () => {
+  it('a namespace import, an alias, another name and a default import are findings; the two accepted forms are clean', () => {
+    expect(rules('import * as z from "zod";')).toEqual(['zod-import']);
+    expect(rules('import type * as z from "zod";')).toContain('zod-import');
+    expect(rules('import zod from "zod";')).toEqual(['zod-import']);
+    expect(rules('import { z as zz } from "zod";')).toEqual(['zod-import']);
+    expect(rules('import { z } from "zod";')).toEqual([]);
+    expect(rules('import type { z } from "zod";')).toEqual([]);
+  });
+});
+
+describe('Date and Intl are not used in src/ and are refused', () => {
+  it('Date, new Date, Date.parse and Intl.* are findings; a member of another value named Date is not', () => {
+    for (const code of ['new Date(s)', 'Date.parse(s)', 'Date.now()', 'new Intl.DateTimeFormat("en")', 'Intl.NumberFormat']) expect(rules(`const x = ${code};`), code).toContain('ambient');
+    expect(rules('const x = a.Date;')).toEqual([]);
+  });
+});
+
+describe('a destructured response member is a finding', () => {
+  it('const { body }, { json: j }, a nested pattern and let/var are findings; other keys, a renamed target and a type are not', () => {
+    for (const code of ['const { body } = res;', 'const { json: j } = res;', 'let { text } = res;', 'var { a, blob } = res;', 'const { a: { getReader } } = res;', 'const { status, arrayBuffer = null } = res;']) expect(rules(code, 'url.ts'), code).toContain('body-reader');
+    for (const code of ['const { status, headers } = res;', 'const { x: body } = res;', 'const o = { body };', 'const { a } = b.body;']) expect(rules(code, 'url.ts').filter((r) => r === 'body-reader').length, code).toBe(code === 'const { a } = b.body;' ? 1 : 0);
+  });
+});
+
+describe('a generic arrow is refused with guidance', () => {
+  it('`<T,>(v: T) => v` is an assertion-angle finding that says to write a function declaration', () => {
+    const f = scan('x.ts', 'export const id = <T,>(v: T) => v;');
+    expect(f.map((x) => x.rule)).toEqual(['assertion-angle']);
+    expect(f[0]?.text).toContain('write a `function` declaration for a generic helper');
+    expect(rules('export function id<T>(v: T): T { return v; }')).toEqual([]);
   });
 });

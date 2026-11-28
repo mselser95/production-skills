@@ -4,7 +4,7 @@ import type { ClientConfig } from './request.ts';
 import { AccountPageSchema, AccountSchema } from './schemas/index.ts';
 import type { Account, AccountPage } from './schemas/index.ts';
 
-// The example endpoints. Adding one: a schema in src/schemas/, a fixture in fixtures/, one line in
+// The example endpoints. Adding one: a schema in src/schemas/ (none for a no-content endpoint), a fixture in fixtures/, one line in
 // test/replay.test.ts's TARGETS table (the bad variants are generated), and a function here.
 
 export interface CallOptions {
@@ -21,4 +21,9 @@ export function listAccounts(config: ClientConfig, query: { readonly limit: numb
 
 export function renameAccount(config: ClientConfig, id: number, displayName: string, options: CallOptions = {}): Promise<ParseResult<Account>> {
   return request(config, { method: 'PATCH', route: '/accounts/{accountId}', params: { accountId: id }, body: { displayName }, schema: AccountSchema, signal: options.signal });
+}
+
+/** An endpoint with no content: a 204 / 205 with an empty body is `{ ok: true, value: undefined }`, anything else an error. */
+export function deleteAccount(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<undefined>> {
+  return request(config, { method: 'DELETE', route: '/accounts/{accountId}', params: { accountId: id }, expect: 'no-content', signal: options.signal });
 }

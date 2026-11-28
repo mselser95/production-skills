@@ -138,10 +138,10 @@ rm -f "$tmp/src-mut/y.mts"
 grep -rqE 'guard-allow|@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable' "$pkg/src" && fail "an escape marker or a directive comment is present in src/" || pass "src/ carries no escape marker, no @ts-* and no eslint-disable"
 
 # ---- files: sources, schemas, fixtures, tests, README; provenance headers; the guard rules are present
-for f in src/index.ts src/parse.ts src/request.ts src/url.ts src/errors.ts src/endpoints.ts src/schemas/account.ts src/schemas/page.ts src/schemas/index.ts README.md tsconfig.json package.json test/helpers.ts test/lexer.ts; do
+for f in src/index.ts src/parse.ts src/request.ts src/url.ts src/errors.ts src/endpoints.ts src/schemas/account.ts src/schemas/page.ts src/schemas/index.ts README.md tsconfig.json package.json test/helpers.ts test/lexer.ts test/schema-walk.ts; do
   [[ -f "$pkg/$f" ]] && pass "$f exists" || fail "$f is missing"
 done
-for t in parse request replay schemas errors properties guard readme; do
+for t in parse request replay schemas schema-walk errors properties guard readme; do
   [[ -f "$pkg/test/$t.test.ts" ]] && pass "required test file test/$t.test.ts exists" || fail "required test file test/$t.test.ts is missing"
 done
 for t in "$pkg"/test/*.test.ts; do
@@ -150,7 +150,7 @@ for t in "$pkg"/test/*.test.ts; do
 done
 grep -q "from 'fast-check'" "$pkg/test/properties.test.ts" 2>/dev/null && grep -qE 'SEED = [0-9]+' "$pkg/test/properties.test.ts" && grep -q 'seed: SEED' "$pkg/test/properties.test.ts" && pass "properties.test.ts uses fast-check with a fixed seed" || fail "properties.test.ts: fast-check with a fixed seed not found"
 # the guard test carries each rule the task pins (a missing rule would pass `pnpm test` unnoticed)
-for r in "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired"; do
+for r in "'zod-member'" "'zod-import'" "destructuredBodyKeys" "ZOD_SCHEMA_NAMES" "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired"; do
   grep -qF -- "$r" "$pkg/test/guard.test.ts" && pass "guard.test.ts carries the rule $r" || fail "guard.test.ts lacks the rule $r"
 done
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
@@ -335,8 +335,8 @@ export const balanceNumber = (a: string): number => Number(a);"
       "const encoded = encodeURIComponent(text);" \
       "const encoded = text;"
     mutate "the timeout is removed" src/request.ts "test/request.test.ts" "the timeout fires" \
-      "const timeout = AbortSignal.timeout(config.timeoutMs);" \
-      "const timeout = new AbortController().signal;"
+      "const timer = setTimeout(() => deadlineSignal.abort(new DOMException('The operation timed out.', 'TimeoutError')), config.timeoutMs);" \
+      "const timer = setTimeout(() => undefined, config.timeoutMs);"
     mutate_tsc "an error kind is added without handling in the exhaustive switch" src/errors.ts \
       "export type ApiError = SchemaError | HttpError | NetworkError | BodyError | RequestError;" \
       "export type ApiError = SchemaError | HttpError | NetworkError | BodyError | RequestError | { readonly kind: 'rate-limited'; readonly endpoint: string };"
@@ -345,8 +345,14 @@ export const balanceNumber = (a: string): number => Number(a);"
       "if (typeof contentType !== 'string' || !JSON_TYPE.test(contentType.trim().toLowerCase())) return bodyFail('content-type');" \
       "void contentType;"
     mutate "a 4xx and 5xx response is treated as success" src/parse.ts "test/parse.test.ts test/replay.test.ts" "treats 1xx|every non-2xx status" \
-      "status < 200 || status >= 300" \
-      "status < 200 || status >= 600"
+      "status >= 300) {
+      return fail({ kind: 'http', endpoint, requestId, status: Number.isInteger(status) ? status : 0 });
+    }
+    if (status === 204 || status === 205) return bodyFail('empty');" \
+      "status >= 600) {
+      return fail({ kind: 'http', endpoint, requestId, status: Number.isInteger(status) ? status : 0 });
+    }
+    if (status === 204 || status === 205) return bodyFail('empty');"
     mutate "an unknown key reports a generic code" src/parse.ts "test/replay.test.ts" "unknown field added at each object level" \
       "    case 'unrecognized_keys':" \
       "    case 'unrecognized_keys_renamed':"
@@ -463,6 +469,61 @@ export interface Base" \
     mutate "replay: the unknown-field variants are dropped (the pinned count)" test/replay.test.ts "test/replay.test.ts" "unknown field added at each object level" \
       "if (!isObj(node.value)) continue;" \
       "if (!isObj(node.value) || node.path.length > 0) continue;"
+    # ---- zod: a chain on a NAMED schema, both layers. The reviewer's `.catch('0')` and `.loose()` patches go into the real
+    # schema file twice: the guard's src scan alone (RED in 'every finding in src'), and the RUNTIME walk alone (the guard
+    # test is not run: the same as the guard rule disabled; RED in 'every exported schema').
+    CATCH_OLD="export const DecimalString = z.string().max(MAX_DECIMAL_LENGTH).regex(DECIMAL_PATTERN);"
+    CATCH_NEW="const DecimalBase = z.string().max(MAX_DECIMAL_LENGTH).regex(DECIMAL_PATTERN);
+export const DecimalString = DecimalBase.catch('0');"
+    mutate "guard src scan: DecimalString.catch('0') in a schema file" src/schemas/account.ts "test/guard.test.ts" "every finding in src" "$CATCH_OLD" "$CATCH_NEW"
+    mutate "runtime walk alone (guard not run): an exported schema holds .catch('0')" src/schemas/account.ts "test/schema-walk.test.ts" "every exported schema|finds the schemas the package exports" "$CATCH_OLD" "$CATCH_NEW"
+    LOOSE_OLD="  updatedAt: IsoTimestamp,
+});"
+    LOOSE_NEW="  updatedAt: IsoTimestamp,
+}).loose();"
+    mutate "guard src scan: AccountSchema made .loose()" src/schemas/account.ts "test/guard.test.ts" "every finding in src" "$LOOSE_OLD" "$LOOSE_NEW"
+    mutate "runtime walk alone (guard not run): AccountSchema made .loose()" src/schemas/account.ts "test/schema-walk.test.ts" "every exported schema" "$LOOSE_OLD" "$LOOSE_NEW"
+    mutate "guard: the member rule limited to chains that start with z. again" test/guard.test.ts "test/guard.test.ts" "each of the seven forms" \
+      "if (afterDot && !zRooted && !ZOD_METHODS.has(name)) {" \
+      "if (afterDot && zRooted && false) {"
+    mutate "guard: the member rule outside src/schemas/ removed" test/guard.test.ts "test/guard.test.ts" "inline in an endpoint" \
+      "} else if (ZOD_SCHEMA_NAMES.has(name) && !OUTSIDE_SCHEMA_OK.has(name)) add(" \
+      "} else if (false) add("
+    mutate "guard: import * as z accepted again" test/guard.test.ts "test/guard.test.ts" "a namespace import" \
+      "['import { z }', 'import type { z }'].includes(clause)" \
+      "['import { z }', 'import type { z }', 'import * as z'].includes(clause)"
+    mutate "guard: a destructured body member is not seen" test/guard.test.ts "test/guard.test.ts" "destructured response member" \
+      "BODY_MEMBERS.has(key.text) && (isP(t[j - 1], '{')" \
+      "false && BODY_MEMBERS.has(key.text) && (isP(t[j - 1], '{')"
+    mutate "runtime walk: the strictness check removed" test/schema-walk.ts "test/schema-walk.test.ts" "a relaxed schema fails the walk" \
+      "if (def.catchall === undefined || defOf(def.catchall).type !== 'never') here(" \
+      "if (false) here("
+    mutate "runtime walk: a nullable off the (path, reason) list is allowed" test/schema-walk.ts "test/schema-walk.test.ts" "a relaxed schema fails the walk|the allow-list is used" \
+      "} else if (def.type === 'nullable' && allowed.some((a) => a.path === path && a.kind === 'nullable')) {" \
+      "} else if (def.type === 'nullable') {"
+    # ---- no-content, the abort-first check, the timer, the URL credentials
+    mutate "no-content: any 2xx is accepted (the status check removed)" src/parse.ts "test/replay.test.ts test/request.test.ts" "generated bad variants|a 205 is ok too" \
+      "if (status !== 204 && status !== 205) return bodyFail('unexpected-body');" \
+      ""
+    mutate "no-content: a body on a 204 is ignored" src/parse.ts "test/replay.test.ts test/request.test.ts" "not an empty 204|generated bad variants|a 205 is ok too" \
+      "return read.content.trim() === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');" \
+      "return { ok: true, value: undefined };"
+    mutate "request: an already-aborted caller signal still calls fetch" src/request.ts "test/request.test.ts" "ZERO times" \
+      "      if (signal.aborted) return { ok: false, error: { kind: 'network', endpoint, reason: classifyAbort(signal) ?? 'abort' } };" \
+      ""
+    mutate "request: the deadline timer is unref'd (a silent process exit)" src/request.ts "test/request.test.ts" "never settles and holds no handle" \
+      "config.timeoutMs);
+    const signal =" \
+      "config.timeoutMs);
+    timer.unref();
+    const signal ="
+    mutate "request: the deadline timer is never cleared" src/request.ts "test/request.test.ts" "answer in time ends the process" \
+      "      clearTimeout(timer);
+" \
+      ""
+    mutate "url: a username or password on the built URL is not flagged" src/url.ts "test/request.test.ts" "urlProblem pins the invariant" \
+      "u.hash !== '' || u.username !== '' || u.password !== '';" \
+      "u.hash !== '';"
     # addfile <name> <path under the package> <content> [must]: a NEW source file, control GREEN first, removed afterwards
     addfile() {
       local name="$1" file="$pk/$2" content="$3" must="${4:-every finding in src}" c m
