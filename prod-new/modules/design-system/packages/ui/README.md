@@ -365,8 +365,17 @@ through.
 
 Still impossible, and why: a click or pointer handler on a composite container itself (a dialog's backdrop as a `div`, a listbox
 `ul`); any handler on a `div` or `span` that is not a native control and not a widget role with a tabindex; a click handler on
-an `option` outside an active-descendant container; hover-only handlers on non-interactive elements. Each of these is an
+an `option` that has no tabindex and sits outside an active-descendant container; hover-only handlers on non-interactive elements. Each of these is an
 interaction a keyboard user cannot reach.
+
+Not checked here, so review these by hand: that an element with `role="dialog"` really is a dialog (the focus-on-mount
+allowance applies to any element carrying that role), has an accessible name and `aria-modal`, and returns focus when it
+closes; that a component keeps a caller's `aria-labelledby` or other id reference (only the component's OWN reference is
+checked, and an attribute a row passes is not probed); that option ids are unique. Two idioms are not written up yet and
+have no fixture: a menu button (move focus to the first `menuitem` when the USER opens it, never on mount: a row that starts
+open is reported as focus moved on mount) and a tooltip (put the hover and focus handlers on the trigger element itself; a
+bubble that must stay open while hovered has no legal handler position). A row whose component renders nothing (a closed
+dialog) fails with "no root element": give the row an open state.
 
 A DOM emulation can NOT prove, and no test in this package claims it: layout and overflow (long labels, narrow
 containers, wrapping), the real focus ring (that the outline is painted, visible against its background, not clipped),
