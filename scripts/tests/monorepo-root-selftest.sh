@@ -552,7 +552,8 @@ bsx() { # <red|green> <label> <unit Makefile text>: like bs_root / bs_red, with 
   bsxn=$((bsxn + 1)); d="$(mk2 "bsx-$bsxn" "$3")"; echo src > "$d/services/x/src.c"; echo in > "$d/services/x/gen.in"; echo in > "$d/services/x/Makefile.in"
   touch -t 200001010000 "$d/services/x/gen.in" "$d/services/x/Makefile.in"
   for n in first second third; do
-    : > "$LOG"; out="$(make -s -C "$d" verify 2>&1)"; rc=$?
+    # test hook: these shapes make the list pass and the control wait out their limit on GNU make 4.x (5 s each by default); 1 s is enough: a settled question answers in milliseconds
+    : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=1 make -s -C "$d" verify 2>&1)"; rc=$?
     if [[ "$1" == green && $rc -eq 0 && "$out" == *"verify svc-x: ok"* ]]; then pass "double-colon, $2: the root make verify is green on the $n run"
     elif [[ "$1" == red && $rc -ne 0 && ! -s "$LOG" && "$out" == *"svc-x: Makefile has no verify target"* ]]; then pass "double-colon, $2: the root make verify is RED on the $n run, no recipe ran"
     else fail "double-colon, $2: root make verify, $n run" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"; fi
@@ -602,12 +603,12 @@ QL="$tmp/questions.log"; : > "$QL"; MONOREPO_QUESTION_LOG="$QL" bash "$T5/script
 [[ -s "$QL" ]] && ! grep -qvE "__monorepo_(probe|control)_" "$QL" && pass "a catch-all unit is asked only about the random probe name and the control name (every logged question names one), never about verify" \
   || fail "probe first" "$(head -c 300 "$QL")"
 # a question that times out leaves nothing running: every question is its own process group, killed on timeout and afterwards.
-# MONOREPO_QUESTION_TIMEOUT=2 is the test hook (default 20 s). Markers: `sleep 3737.<pid>` / `sleep 3738.<pid>` / `MARK=storm<pid>`.
+# MONOREPO_QUESTION_TIMEOUT=1 is the test hook (default 20 s). Markers: `sleep 3737.<pid>` / `sleep 3738.<pid>` / `MARK=storm<pid>`.
 leftover() { pgrep -f -- "$1" > /dev/null 2>&1; }
 LKM="3737.$$"; BGM="3738.$$"
 TLK="$(mk2 leak "$CFR"'verify: build\nbuild:\n\t+$(MAKE) -f sub.mk t\n')"; printf 't:\n\t+sleep %s\n' "$LKM" > "$TLK/services/x/sub.mk"; : > "$TLK/services/x/build"
-SECONDS=0; : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=2 make -s -C "$TLK" verify 2>&1)"; rc=$?; el=$SECONDS
-if [[ $rc -ne 0 && "$out" == *"unit svc-x: timed out asking make about the verify target"* ]] && ! leftover "sleep $LKM" && ((el < 60)); then # bounded, not fast: catches a hang; 4 questions x 2 s by design, a loaded runner needs headroom
+SECONDS=0; : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=1 make -s -C "$TLK" verify 2>&1)"; rc=$?; el=$SECONDS
+if [[ $rc -ne 0 && "$out" == *"unit svc-x: timed out asking make about the verify target"* ]] && ! leftover "sleep $LKM" && ((el < 60)); then # bounded, not fast: catches a hang; 4 questions x 1 s by design, a loaded runner needs headroom
   pass "a question that times out (a sub-make of a + line sleeping) is judged missing and no process of that tree is left (${el}s)"
 else fail "timeout leaves processes" "rc=$rc el=$el left=$(pgrep -f -- "sleep $LKM" | tr '\n' ' ') $(head -c 300 <<<"$out")"; fi
 leftover "sleep $LKM" && pkill -f -- "sleep $LKM"
@@ -1130,9 +1131,12 @@ def five(label, text, want, extra=None):
         if os.path.exists(os.path.join(d, f)): os.utime(os.path.join(d, f), (946684800, 946684800))
     def judge(): m._rc_cache.clear(); return m.make_target_state(d, "verify")
     def real(): subprocess.run(["make", "-C", d, "verify"], capture_output=True)
+    # the double-colon shapes make every judgement wait out the probe limit on GNU make 4.x (5 s by default, 25 s per case): 1 s, as the cases below that need a timeout
+    m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0
     pts = [judge()]; real(); pts.append(judge()); pts.append(judge())
     if os.path.exists(os.path.join(d, "src.c")): os.utime(os.path.join(d, "src.c"), None)
     pts.append(judge()); real(); pts.append(judge())
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
     say(pts == [want] * 5, "-B look pinned, %s: judged %s at all five points" % (label, want), "points %s" % pts)
 SRC = {"src.c": "x"}
 five("`-include gen.mk` with a rule + .PHONY verify (no rule runs anything)", GEN + ".PHONY: verify\n", "idle")
@@ -1186,7 +1190,7 @@ d = os.path.join(UD, "never-converges-plain"); os.makedirs(d)
 open(os.path.join(d, "Makefile"), "w").write(".PHONY: verify\nMakefile:: Makefile.in\n\t@echo '# $$$$' >> Makefile; touch -t 203001010000 Makefile.in\nverify: build\nbuild: src.c\n\tcp src.c build\n")
 for f in ("src.c", "Makefile.in", "build"): open(os.path.join(d, f), "w").write("x")
 os.utime(os.path.join(d, "Makefile"), (946684800, 946684800)); os.utime(os.path.join(d, "Makefile.in"), (946684900, 946684900))
-m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0; fresh_state(); t0 = time.time(); st_np = m.make_target_state(d, "verify"); st_np2 = m.make_target_state(d, "check-fast"); el_np = time.time() - t0
+m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0; fresh_state(); t0 = time.time(); st_np = m.make_target_state(d, "verify"); st_np2 = m.make_target_state(d, "check-fast"); el_np = time.time() - t0
 why_np = m.unit_why(d); m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
 say(st_np == "error" and st_np2 == "error" and why_np == "timeout" and el_np < 30, "a makefile rule that never converges for plain make is error / timed out (not present, not catch-all), one timeout for two targets", "state %s %s why %s after %.1fs" % (st_np, st_np2, why_np, el_np))
 # THE DANGEROUS DIRECTION of the fallback control (one case, every make version): a unit that COMBINES a double-colon makefile rule whose prerequisite is newer
@@ -1200,7 +1204,7 @@ say(st_np == "error" and st_np2 == "error" and why_np == "timeout" and el_np < 3
 # CODE COMMENT, what this case does and does not catch: the second control (no `-o`) in monorepo_check.makefile_names is accepted only on exit status 0. Weaken it to
 # "any status that is not a timeout" (or remove the check) and GNU make 3.81, whose `-q` answers 1 for every target while a makefile cannot be remade, turns these
 # units into "present". On 4.3 and 4.4.1 the path never sees such a status, so those mutants stay GREEN there: CI (4.4.1) cannot catch them, only a run on 3.81 does.
-m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0; comb_state = {}
+m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0; comb_state = {}
 for tag, tail in (("phony", ".PHONY: verify FORCE\n"), ("semi", ".PHONY: verify FORCE\nverify: ;\n")):
     d = os.path.join(UD, "comb-" + tag); os.makedirs(d)
     open(os.path.join(d, "Makefile"), "w").write("Makefile:: Makefile.in\n\t@true\n-include version.mk\nversion.mk: FORCE\n\t@echo V=1 > version.mk\nFORCE:\n" + tail)
@@ -1217,7 +1221,7 @@ else:
 # the review's shapes: an included makefile that make REMAKES (a FORCE'd `-include version.mk`) or that is MISSING and whose rule does not create it. Before the
 # list-first order GNU make 3.81 answered `-q` 1 to every target for them: `.PHONY: verify` or `verify: ;` was judged present with nothing to run.
 mk_ver = subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]; is381 = "3.81" in mk_ver
-m.MAKE_TIMEOUT = 3.0; m.PROBE_TIMEOUT = 3.0
+m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0
 def shape(tag, inc, verify, extra=None):
     d = os.path.join(UD, "inc-" + tag); os.makedirs(d); open(os.path.join(d, "Makefile"), "w").write(inc + verify)
     for f, body in (extra or {}).items(): open(os.path.join(d, f), "w").write(body)
@@ -1314,8 +1318,10 @@ m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
 if "GNU Make 4" in mk_ver:
     FW = lproot("force", "-include version.mk\nversion.mk: FORCE\n\t@echo V=1 > version.mk\nFORCE:\n.PHONY: verify check-fast FORCE\nverify:\n\t@echo ok\ncheck-fast:\n\t@echo ok\n")
     n_ok, worst = 0, 0.0
+    m.PROBE_TIMEOUT = 2.0  # the list pass runs to this limit on every inspection (5 s by default); the complete list it wrote is used either way
     for i in range(3):
         t = time.time(); o = lpun(FW); d = time.time() - t; worst = max(worst, d); n_ok += o == []
+    m.PROBE_TIMEOUT = 5.0
     say(n_ok == 3 and worst <= 30, "make 4.x: a FORCE'd `-include version.mk` whose recipe writes it, with a real verify: present %d of 3 inspections (slowest %.1fs, limit 30 s)" % (n_ok, worst), "%d ok of 3, slowest %.1fs" % (n_ok, worst))
 # a GENERATED makefile (an include with a rule that writes it through a redirect, slower than a blink): the list pass waits for make, so on a fresh clone
 # the unit carrying the target is present, the generated file is complete and the user's own make still works; the generation ran under the list pass only
