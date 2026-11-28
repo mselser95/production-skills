@@ -7,14 +7,14 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 2c739eaeaa9bdc8da8116db367b5efd532797710f1bbaae460a3808cfbc23e12
-short: 2c739eaeaa9b
+digest: 7e76cd6a89a2b463750e6f87e00f9e869ebcddadff6f4805ac82b80facd79c3c
+short: 7e76cd6a89a2
 files: 40
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
   scripts/acceptance-coverage.sh: 3374d0217793aed8330161f4fca6ce126308aae72aa6a4e8668c88dd221ef2db
   scripts/acceptance-gap.sh: e9a1b187c4de2e924621e9cf94dab2ad23697c3a61493b91f4934a0c725f9bc2
-  scripts/changed-line-coverage.sh: d465d8a7f076a19b8a30183dfb7054d1e6e4c821ed0c6a9ba7c256ee20f30483
+  scripts/changed-line-coverage.sh: 7c756c5181277b284ee61a87153115f0e8e9c6a2abf1dc8ccc8841d02473be6c
   scripts/check-registries.sh: e7ff0d459fb6455cb77f78808bcd6968f4f9c43155a96e30119e644719464978
   scripts/check-template-drift.sh: 2dd8f30ac4bbe0fcd8bca07b2c3a1b432de6157310171fe7f08a38c30f560a7b
   scripts/coverage.sh: 9ca791aaa31b8ce26ea7ede20c81d2085dffac5fdca0409f971530f3c64a19cd
@@ -34,7 +34,7 @@ per_file:
   scripts/tests/changed-line-coverage-golden/empty-variable.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/normal.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/profile-missing.golden: 5ab4818318c592b2a149d2c667d0b3e7fdf155a7b5388f34ceda3a05f19939c0
-  scripts/tests/changed-line-coverage-selftest.sh: e8c54afecfbf00d6fa45652c1a78c4f4ed50b274945531f6639e6bf132fe4534
+  scripts/tests/changed-line-coverage-selftest.sh: 60a9a3190cc027a3b8725196bc88174e971c1d403b737713bd472d102ecc56f3
   scripts/tests/check-registries-selftest.sh: fd7ac9e58b71ad527ececbeb4a1ecfa7e0afe09223c61544f97fa6b333669b59
   scripts/tests/check-template-drift-selftest.sh: 468f67bd4520d655c2d736ae783129299d8bdc97fca5dd47880798d1800a2205
   scripts/tests/coverage-ratchet-selftest.sh: aad5c4d270f7ebdf3976b9953e38f6995b6dc9a2701d70cc1ad77a10659c1b0b
