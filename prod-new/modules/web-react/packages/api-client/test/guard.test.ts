@@ -49,20 +49,30 @@ const AMBIENT = new Set(['TextDecoder', 'ReadableStream', 'Blob', 'console', 'lo
 // is converted for display by the format package), so a `Date.parse(s)` / `new Date(s)` / `Intl.*` on a response value
 // is a finding here instead of a README caveat. A need for one is a change to this list, made visibly, with a reason.
 const ZOD_BANNED = new Set(['transform', 'preprocess', 'looseObject', 'passthrough', 'strip', 'catchall']);
-// ZOD, an allow-list, in THREE layers (a deny-list of spellings is how `DecimalString.catch('0')` got through):
-//  1. After `z.` in src/ only the members ZOD_MEMBERS, and down a call chain that starts at one only ZOD_METHODS.
-//  2. In files under src/schemas/ EVERY member name (`x.name`, `x?.name`, on ANY receiver, a named schema included) must
-//     be a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry, and a computed member (`x[...]`) is a finding. So
-//     `AccountSchema.partial()`, `DecimalString.catch('0')`, `.loose()`, `.default()`, `.extend()`, `.or()`,
-//     `.optional()` are findings in a schema file whatever they are called on.
-//  3. In every OTHER src/ file (an endpoint building a schema inline: `parseResponse(AccountSchema.partial(), ...)`) a
-//     member whose name is a zod schema member (ZOD_SCHEMA_NAMES) is a finding unless it is a ZOD_METHODS entry or an
-//     OUTSIDE_SCHEMA_OK entry. ZOD_SCHEMA_NAMES is READ FROM THE INSTALLED zod at test time (the own and inherited
-//     member names of a wide set of real schema instances, see zodSchemaNames), not typed here: a method a later zod
-//     adds is refused by default, not allowed by omission. This rule is by NAME because a schema reaches a function
-//     under any parameter name; its false positives are the short OUTSIDE_SCHEMA_OK list.
-// Findings say how to extend. test/schema-walk.test.ts is the RUNTIME backstop: it walks the exported schema objects
-// and fails on a relaxed one even if every text rule here were fooled.
+// ZOD and SCHEMAS. Schemas are built ONLY in src/schemas/; everywhere else a schema is passed along by its imported name.
+// A rule on member NAMES outside src/schemas/ cannot tell a schema from a string or a promise (it blocked `promise.catch`,
+// `result.value`, a field called `description`, and still let `.toLowerCase()` through), so outside src/schemas/ the rules
+// are about SYNTAX, and need no list of method names:
+//  Layer 1. After `z.` in src/ only the members ZOD_MEMBERS, and down a call chain that starts at one only ZOD_METHODS.
+//  Layer 2. In files under src/schemas/ EVERY member name (`x.name`, `x?.name`, on ANY receiver, a named schema included)
+//     must be a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry, and a computed member (`x[...]`) is a finding. So
+//     `AccountSchema.partial()`, `DecimalString.catch('0')`, `.loose()`, `.default()`, `.extend()`, `.or()`, `.optional()`
+//     are findings in a schema file whatever they are called on.
+//  R1 (rule `zod-value`). Outside src/schemas/ zod is a TYPE: the only import is `import type { z } from 'zod'` (a value
+//     import is a finding, and a value use of a type-only import does not compile), and after `z.` only ZOD_TYPE_MEMBERS.
+//  R2 (rules `schema-use`, `schema-import`). Outside src/schemas/ every NON-type binding imported from a path under
+//     `schemas` is a schema binding (the package exports only `...Schema` names and `pageOf` from src/schemas/index.ts: a
+//     test below pins that). A binding may appear ONLY in: its import, as the whole value of a `schema:` property, as the
+//     whole argument of `pageOf(` where that call is itself the whole value of a `schema:` property, in a `typeof X`
+//     type query, and in the export list of src/index.ts. Followed by `.`, `[`, `(`, `?.`, assigned, passed on, spread,
+//     put in an array or under another key, returned: a finding. A namespace import, a default import, `export *` and a
+//     dynamic import of a schemas path are findings.
+//  R3 (rule `schema-form`). Outside src/schemas/ the `schema:` property of a request spec (and the first argument of
+//     `parseResponse(`) is syntactically a schema binding, or `pageOf(` a schema binding `)`. Anything else is a finding.
+//     The two FORWARDER files (request.ts, parse.ts: SCHEMA_FORWARDERS) carry the parameter on: they may spell exactly
+//     `schema: S` (the type of the parameter), `parseResponse(spec.schema, ...` in request.ts and `schema.safeParse(` in
+//     parse.ts, and nothing else with the name `schema`.
+// Findings say how to extend. test/schema-walk.test.ts is the RUNTIME backstop over everything under src/schemas/.
 export const ZOD_MEMBERS: ReadonlySet<string> = new Set([
   'strictObject', // objects that refuse an unknown key
   'string', // strings; decimals and timestamps stay strings
@@ -87,38 +97,12 @@ export const SCHEMA_NON_ZOD_MEMBERS: ReadonlyMap<string, string> = new Map([
   ['total', 'envelope.page.total: the number a cross-field check compares with'],
   ['length', 'items.length: the count a cross-field check compares'],
 ]);
-/** Zod schema member names that src/ files OTHER than src/schemas/ use on non-schema values today. */
-export const OUTSIDE_SCHEMA_OK: ReadonlyMap<string, string> = new Map([
-  ['parse', 'JSON.parse in parse.ts: the one JSON parse of the package'],
-  ['safeParse', 'schema.safeParse in parse.ts: the one call that applies a schema to a body'],
-  ['trim', 'string.trim() in parse.ts (content type, empty body)'],
-  ['toLowerCase', 'string.toLowerCase() in parse.ts (content type)'],
-  ['length', 'array/string length in url.ts'],
-  ['startsWith', 'string.startsWith in url.ts (route and path checks)'],
-  ['size', 'URLSearchParams.size in url.ts (the pair count)'],
-  ['url', 'built.url in request.ts: the string the URL builder returns'],
-]);
-
-/** Every member name of a wide set of real zod 4 schema instances (own and inherited), read from the installed library. */
-export function zodSchemaNames(): ReadonlySet<string> {
-  const str = z.string();
-  const instances: unknown[] = [
-    str, z.int(), z.number(), z.boolean(), z.bigint(), z.date(), z.literal('a'), z.enum(['a']), z.any(), z.unknown(), z.never(), z.null(),
-    z.object({}), z.strictObject({}), z.looseObject({}), z.array(str), z.tuple([str]), z.record(str, str), z.map(str, str), z.set(str),
-    z.union([str, str]), z.intersection(str, str), z.discriminatedUnion('t', [z.strictObject({ t: z.literal('a') })]), z.lazy(() => str),
-    z.iso.datetime(), z.iso.date(), z.email(), z.url(), z.uuid(), z.coerce.number(), z.stringbool(), z.json(), z.file(), z.templateLiteral(['a']), z.custom(() => true),
-    str.optional(), str.nullable(), str.nullish(), str.default('a'), str.prefault('a'), str.catch('a'), str.readonly(), str.brand('a'),
-    str.transform((v) => v), str.pipe(str), str.refine(() => true), str.array(), str.or(str), str.and(str), str.nonoptional(),
-  ];
-  const names = new Set<string>();
-  for (const inst of instances) {
-    for (let o: object | null = typeof inst === 'object' ? inst : null; o !== null && o !== Object.prototype; o = Object.getPrototypeOf(o) as object | null) {
-      for (const k of Object.getOwnPropertyNames(o)) if (k !== 'constructor' && /^[A-Za-z][A-Za-z0-9]*$/.test(k)) names.add(k);
-    }
-  }
-  return names;
-}
-export const ZOD_SCHEMA_NAMES: ReadonlySet<string> = zodSchemaNames();
+/** Outside src/schemas/ zod is a type: the members that may follow `z.` there (`z.output<S>`, `z.ZodType`, `z.ZodError`). */
+export const ZOD_TYPE_MEMBERS: ReadonlySet<string> = new Set(['output', 'ZodType', 'ZodError']);
+/** The two files that carry a schema parameter on (R3): request.ts and parse.ts. */
+export const SCHEMA_FORWARDERS: readonly string[] = ['request.ts', 'parse.ts'];
+/** The one file that may re-export a schema binding (the package's public surface). */
+export const SCHEMA_REEXPORT_FILE = 'index.ts';
 export const BARE_ALLOW: readonly string[] = ['zod'];
 /** Files that may mention `unknown`: the one place that holds a not-yet-validated JSON value. */
 export const UNKNOWN_FILES: readonly string[] = ['parse.ts'];
@@ -205,12 +189,152 @@ export function specifierKind(file: string, spec: string): 'import-outside-src' 
   return BARE_ALLOW.includes(spec) ? null : 'import-bare';
 }
 
+/** R1: every `z.<member>` outside src/schemas/ whose member is not a type member (ZOD_TYPE_MEMBERS), and `z[...]`. */
+export function zodValueUses(t: readonly Token[]): { tok: Token; text: string }[] {
+  const out: { tok: Token; text: string }[] = [];
+  for (let k = 0; k < t.length; k++) {
+    const z = t[k] as Token;
+    if (!isIdent(z, 'z') || isP(t[k - 1], '.') || isP(t[k - 1], '?.')) continue;
+    if (isP(t[k + 1], '[')) out.push({ tok: z, text: 'z[...]' });
+    if (!isP(t[k + 1], '.')) continue;
+    const member = t[k + 2];
+    if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push({ tok: z, text: `z.${member?.text ?? '[...]'}` });
+  }
+  return out;
+}
+
+export interface SchemaUse { readonly tok: Token | undefined; readonly rule: 'schema-use' | 'schema-import' | 'schema-form'; readonly text: string }
+
+/** Does the specifier, written in `file` (relative to src/), name a path under src/schemas/? */
+export function intoSchemas(file: string, spec: string): boolean {
+  if (!spec.startsWith('./') && !spec.startsWith('../')) return false;
+  const resolved = posix.normalize(posix.join(posix.dirname(file), spec));
+  return resolved === 'schemas' || resolved.startsWith('schemas/');
+}
+
+const HOW = 'a schema is used as written in src/schemas/: to change it, change it there (R2/R3 in test/guard.test.ts)';
+const isBoundary = (t: Token | undefined): boolean => isP(t, ',') || isP(t, '}');
+
+/** R2 and R3 for ONE file outside src/schemas/. See the header comment of this file for the exact forms. */
+export function schemaUses(file: string, t: readonly Token[]): SchemaUse[] {
+  const out: SchemaUse[] = [];
+  const bindings = new Map<string, string>(); // local name -> imported name (every NON-type import from a schemas path)
+  const skip = new Set<number>(); // tokens inside an import / export-from statement
+  const exportLists: [number, number][] = []; // `export { a, b };` without `from`
+  const find = (rule: SchemaUse['rule'], tok: Token | undefined, text: string): void => void out.push({ tok, rule, text });
+  const forwarder = SCHEMA_FORWARDERS.includes(file);
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (tok.kind !== 'id' || isP(t[k - 1], '.') || isP(t[k - 1], '?.')) continue;
+    if (tok.text !== 'import' && tok.text !== 'export') continue;
+    const isImport = tok.text === 'import';
+    const n1 = t[k + 1];
+    if (isImport && (isP(n1, '(') || isP(n1, '.'))) {
+      if (isP(n1, '(') && t[k + 2]?.kind === 'str' && intoSchemas(file, t[k + 2]?.raw ?? '')) find('schema-import', tok, `a dynamic import of a schemas path: ${HOW}`);
+      continue;
+    }
+    if (isImport && n1?.kind === 'str') { skip.add(k); skip.add(k + 1); continue; }
+    const typeOnly = isIdent(n1, 'type') && (isP(t[k + 2], '{') || isP(t[k + 2], '*') || (isImport && t[k + 2]?.kind === 'id' && !isIdent(t[k + 2], 'from')));
+    const j = typeOnly ? k + 2 : k + 1;
+    if (!isImport && !isP(t[j], '{') && !isP(t[j], '*')) continue;
+    let clauseEnd = j;
+    let spec = -1;
+    if (isP(t[j], '{')) {
+      let depth = 0;
+      for (; clauseEnd < t.length; clauseEnd++) {
+        if (isP(t[clauseEnd], '{')) depth++;
+        else if (isP(t[clauseEnd], '}') && --depth === 0) break;
+      }
+      if (isIdent(t[clauseEnd + 1], 'from') && t[clauseEnd + 2]?.kind === 'str') spec = clauseEnd + 2;
+    } else {
+      while (clauseEnd < t.length && !isP(t[clauseEnd], ';') && !(isIdent(t[clauseEnd], 'from') && t[clauseEnd + 1]?.kind === 'str')) clauseEnd++;
+      if (isIdent(t[clauseEnd], 'from')) spec = clauseEnd + 1;
+    }
+    if (!isImport && spec < 0) { exportLists.push([j, clauseEnd]); continue; }
+    for (let x = k; x <= (spec >= 0 ? spec : clauseEnd); x++) skip.add(x);
+    if (spec < 0 || typeOnly || !intoSchemas(file, t[spec]?.raw ?? '')) continue;
+    if (!isImport) {
+      if (isP(t[j], '*')) find('schema-import', tok, `export * from a schemas path: ${HOW}`);
+      else if (file !== SCHEMA_REEXPORT_FILE) find('schema-use', tok, `a schema binding re-exported outside src/${SCHEMA_REEXPORT_FILE}: ${HOW}`);
+      continue;
+    }
+    if (!isP(t[j], '{') && !isP(t[j], '*')) find('schema-import', tok, `a default import from a schemas path: ${HOW}`);
+    for (let x = j; x < clauseEnd; x++) if (isP(t[x], '*')) find('schema-import', t[x], `a namespace import of a schemas path: ${HOW}`);
+    const open = t.slice(j, clauseEnd).findIndex((x) => isP(x, '{'));
+    if (open < 0) continue;
+    const groups: Token[][] = [[]];
+    for (let x = j + open + 1; x < clauseEnd; x++) {
+      if (isP(t[x], '}')) break;
+      if (isP(t[x], ',')) groups.push([]);
+      else (groups[groups.length - 1] as Token[]).push(t[x] as Token);
+    }
+    for (const g of groups) {
+      if (g.length === 0) continue;
+      if (isIdent(g[0], 'type') && g.length >= 2 && !isIdent(g[1], 'as')) continue; // `type X`: a type, not a schema
+      const imported = (g[0] as Token).text;
+      const local = g.length >= 3 && isIdent(g[1], 'as') ? (g[g.length - 1] as Token).text : imported;
+      bindings.set(local, imported);
+    }
+  }
+  const isBinding = (x: Token | undefined): x is Token => x !== undefined && x.kind === 'id' && bindings.has(x.text);
+  const isPageOf = (x: Token | undefined): boolean => isBinding(x) && bindings.get(x.text) === 'pageOf';
+  const isSchemaKey = (x: Token | undefined): boolean => x !== undefined && ((x.kind === 'id' && x.text === 'schema') || (x.kind === 'str' && x.raw === 'schema'));
+  /** The `schema:` value at `v` is a binding, or `pageOf(` binding `)`: the indices of the tokens that make it, else null. */
+  const schemaValue = (v: number): number[] | null => {
+    const x = t[v];
+    if (isBinding(x) && !isPageOf(x) && isBoundary(t[v + 1])) return [v];
+    if (isPageOf(x) && isP(t[v + 1], '(') && isBinding(t[v + 2]) && !isPageOf(t[v + 2]) && isP(t[v + 3], ')') && isBoundary(t[v + 4])) return [v, v + 2];
+    return null;
+  };
+  const allowed = new Set<number>();
+  const formMsg = `the schema: property is a name imported from src/schemas, or pageOf(<such a name>), and nothing else: ${HOW}`;
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (isSchemaKey(tok) && isP(t[k + 1], ':') && !isP(t[k - 1], '.') && !isP(t[k - 1], '?.') && (tok.kind === 'id' || isP(t[k - 1], '{') || isP(t[k - 1], ','))) {
+      const v = schemaValue(k + 2);
+      if (v !== null) v.forEach((i) => allowed.add(i));
+      else if (!forwarder) find('schema-form', tok, formMsg);
+    }
+    if (!forwarder && tok.kind === 'id' && tok.text === 'schema' && (isP(t[k - 1], '{') || isP(t[k - 1], ',')) && isBoundary(t[k + 1])) find('schema-form', tok, `a shorthand \`schema\` property carries a variable: ${formMsg}`);
+    if (!forwarder && isIdent(tok, 'parseResponse') && isP(t[k + 1], '(') && !isIdent(t[k - 1], 'function')) {
+      const v = schemaValue(k + 2);
+      if (v === null) find('schema-form', tok, `the first argument of parseResponse( is not a schema binding or pageOf(<binding>): ${formMsg}`);
+      else v.forEach((i) => allowed.add(i));
+    }
+    if (forwarder && tok.kind === 'id') {
+      const afterDot = isP(t[k - 1], '.') || isP(t[k - 1], '?.');
+      if (tok.text === 'schema' && !afterDot) {
+        const decl = isP(t[k + 1], ':') && isIdent(t[k + 2], 'S') && (isP(t[k + 3], ';') || isP(t[k + 3], ',') || isP(t[k + 3], ')'));
+        const apply = file === 'parse.ts' && isP(t[k + 1], '.') && isIdent(t[k + 2], 'safeParse') && isP(t[k + 3], '(');
+        if (!decl && !apply) find('schema-form', tok, `${file} may spell \`schema: S\` and, in parse.ts, \`schema.safeParse(\` and nothing else with this name: ${formMsg}`);
+      }
+      if (tok.text === 'schema' && afterDot) {
+        const pass = file === 'request.ts' && isIdent(t[k - 2], 'spec') && isP(t[k - 3], '(') && isIdent(t[k - 4], 'parseResponse') && isP(t[k + 1], ',');
+        if (!pass) find('schema-form', tok, `.schema may only be the first argument of parseResponse( in request.ts: ${formMsg}`);
+      }
+    }
+  }
+  for (let k = 0; k < t.length; k++) {
+    const tok = t[k] as Token;
+    if (!isBinding(tok) || skip.has(k) || isP(t[k - 1], '.') || isP(t[k - 1], '?.') || allowed.has(k)) continue;
+    if (isIdent(t[k - 1], 'typeof')) continue;
+    if (file === SCHEMA_REEXPORT_FILE && exportLists.some(([a, b]) => k > a && k < b)) continue;
+    find('schema-use', tok, `${tok.text} is a schema binding used in a position other than \`schema: ${tok.text}\`, \`pageOf(${tok.text})\` or \`typeof ${tok.text}\`: ${HOW}`);
+  }
+  return out;
+}
+
 /** Findings for one file. `file` is the path relative to src/, with forward slashes. */
 export function scan(file: string, source: string): Finding[] {
   const out: Finding[] = [];
   const t = lex(source);
   const add = (rule: string, tok: Token | undefined, text: string): void => void out.push({ rule, file, line: tok?.line ?? 0, text });
   const counts = { fetchCall: 0, textCall: 0, specBody: 0, jsonParse: 0, jsonStringify: 0 };
+  const inSchemas = file.startsWith('schemas/');
+  if (!inSchemas) {
+    for (const u of zodValueUses(t)) add('zod-value', u.tok, `${u.text}: outside src/schemas/ zod is a type (z.output, z.ZodType, z.ZodError); build the schema in src/schemas/ and pass it by name`);
+    for (const u of schemaUses(file, t)) add(u.rule, u.tok, u.text);
+  }
   for (const u of zodUses(t)) add('zod-loose', u.tok, `${u.text} is not on the zod allow-list: add it to ZOD_MEMBERS / ZOD_METHODS in test/guard.test.ts with a reason`);
   for (const key of destructuredBodyKeys(t)) add('body-reader', key, `{ ${key.text} } destructured from a value: read a response body through parseResponse only`);
   let inModuleStmt = false;
@@ -254,13 +378,11 @@ export function scan(file: string, source: string): Finding[] {
         if (m === 'parse') { if (file === 'parse.ts') counts.jsonParse++; else add('json-parse', tok, 'JSON.parse'); }
         else if (m === 'stringify') { if (file === 'request.ts') counts.jsonStringify++; else add('json-stringify', tok, 'JSON.stringify'); }
       }
-      if (afterDot && ZOD_BANNED.has(name)) add('zod-loose', tok, name);
-      // After `z.` (and `z.iso.`) the member is checked by zodUses; any other member is checked by layer 2 or 3.
+      if (afterDot && inSchemas && ZOD_BANNED.has(name)) add('zod-loose', tok, name);
+      // After `z.` (and `z.iso.`) the member is checked by zodUses (layer 1); in a schema file any other member is layer 2.
       const zRooted = isIdent(t[k - 2], 'z') || (isIdent(t[k - 2], 'iso') && isIdent(t[k - 4], 'z'));
       if (afterDot && !zRooted && !ZOD_METHODS.has(name)) {
-        if (file.startsWith('schemas/')) {
-          if (!SCHEMA_NON_ZOD_MEMBERS.has(name)) add('zod-member', tok, `.${name} in a schema file is not a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry: a zod method that relaxes a schema (.catch, .default, .optional, .partial, .loose, .extend, .or, ...) is refused on ANY receiver, a named schema included; extend ZOD_METHODS (a zod method) or SCHEMA_NON_ZOD_MEMBERS (a plain value's member) in test/guard.test.ts with a reason and a control`);
-        } else if (ZOD_SCHEMA_NAMES.has(name) && !OUTSIDE_SCHEMA_OK.has(name)) add('zod-member', tok, `.${name} is the name of a zod schema member and may relax a schema: build schemas in src/schemas/ only and pass them by name; extend OUTSIDE_SCHEMA_OK (a plain value's member) or ZOD_METHODS in test/guard.test.ts with a reason and a control`);
+        if (inSchemas && !SCHEMA_NON_ZOD_MEMBERS.has(name)) add('zod-member', tok, `.${name} in a schema file is not a ZOD_METHODS entry or a SCHEMA_NON_ZOD_MEMBERS entry: a zod method that relaxes a schema (.catch, .default, .optional, .partial, .loose, .extend, .or, ...) is refused on ANY receiver, a named schema included; extend ZOD_METHODS (a zod method) or SCHEMA_NON_ZOD_MEMBERS (a plain value's member: a superRefine that reads \`value.amount\` needs \`amount\` listed) in test/guard.test.ts with a reason and a control`);
       }
     } else if (tok.kind === 'punct') {
       const p = tok.text;
@@ -279,11 +401,13 @@ export function scan(file: string, source: string): Finding[] {
       const viaBare = isIdent(prev, 'import');
       const viaCall = isP(prev, '(') && (isIdent(t[k - 2], 'import') || isIdent(t[k - 2], 'require')) && !isP(t[k - 3], '.');
       if (viaFrom || viaBare || viaCall) { const kind = specifierKind(file, spec); if (kind !== null) add(kind, tok, spec); }
+      if (viaCall && spec === 'zod' && !inSchemas) add('zod-value', tok, `a dynamic import of zod outside src/schemas/`);
       if (viaFrom && spec === 'zod') {
         let s0 = k - 2;
         while (s0 > 0 && !isIdent(t[s0], 'import') && !isIdent(t[s0], 'export')) s0--;
         const clause = t.slice(s0, k - 1).map((x) => x.text).join(' ');
         if (!['import { z }', 'import type { z }'].includes(clause)) add('zod-import', tok, `${clause} (only \`import { z } from 'zod'\` and \`import type { z } from 'zod'\` are accepted)`);
+        else if (!inSchemas && clause !== 'import type { z }') add('zod-value', tok, `${clause}: outside src/schemas/ zod is imported with \`import type { z } from 'zod'\` or not at all`);
       }
       if (viaFrom || viaBare) inModuleStmt = false;
     }
@@ -348,6 +472,21 @@ export function tsconfigProblems(t: unknown): string[] {
 }
 export const missingRequired = (have: readonly string[]): string[] => REQUIRED_TESTS.filter((n) => !have.includes(n));
 
+/** The names a barrel exports as VALUES (`export { a, b as c } from ...`; `export type { ... }` is skipped). */
+export function barrelValueNames(source: string): string[] {
+  const t = lex(source);
+  const out: string[] = [];
+  for (let k = 0; k < t.length; k++) {
+    if (!isIdent(t[k], 'export') || !isP(t[k + 1], '{')) continue;
+    let last = '';
+    for (let j = k + 2; j < t.length && !isP(t[j], '}'); j++) {
+      if (isP(t[j], ',')) { if (last !== '') out.push(last); last = ''; } else if ((t[j] as Token).kind === 'id') last = (t[j] as Token).text;
+    }
+    if (last !== '') out.push(last);
+  }
+  return out;
+}
+
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const PKG = fileURLToPath(new URL('../', import.meta.url));
 const rulesAll = (src: string, file = 'x.ts'): string[] => scan(file, src).map((f) => f.rule);
@@ -383,7 +522,7 @@ describe('the package source (every depth, every TypeScript extension) passes ev
 
 describe('the rules, each shown on a sample (control: the clean sample is clean)', () => {
   it('a clean sample is clean', () => {
-    expect(rules('import { z } from "zod";\nimport type { A } from "./a.ts";\nexport { b as c } from "./b.ts";\nexport const f = (x: Array<number>, y: string | null): string => `${y}${x.length}`;\n')).toEqual([]);
+    expect(rules('import type { z } from "zod";\nimport type { A } from "./a.ts";\nexport { b as c } from "./b.ts";\nexport const f = (x: Array<number>, y: string | null): string => `${y}${x.length}`;\n')).toEqual([]);
   });
   it('the body is read in one place: fetch, .json(), .text(), JSON.parse, JSON.stringify and body readers', () => {
     expect(rules('const r = await fetch(u);')).toEqual(['fetch-outside']);
@@ -412,7 +551,7 @@ describe('the rules, each shown on a sample (control: the clean sample is clean)
     expect(rules('const a = b!.c;')).toEqual(['non-null']);
     expect(rules('const a = f()!;')).toEqual(['non-null']);
     expect(rules('const a = b![0];')).toEqual(['non-null']);
-    expect(rules('import { z } from "zod";\nimport { a as b } from "./a.ts";\nexport { c as d };\nexport type { E as F } from "./e.ts";\n')).toEqual([]);
+    expect(rules('import type { z } from "zod";\nimport { a as b } from "./a.ts";\nexport { c as d };\nexport type { E as F } from "./e.ts";\n')).toEqual([]);
     expect(rules('import { a as b } from "./a.ts";\nconst x = y as Z;')).toEqual(['assertion-as']);
     expect(rules('const a = !b; const c = d !== e; const f = g != h; if (!i) { return !j; }')).toEqual([]);
     expect(rules('const a = new Array<number>(); const b = c < d; for (let i = 0; i < n; i++) {}')).toEqual([]);
@@ -592,66 +731,181 @@ describe('zod: only the members and methods the shipped schemas use (an allow-li
     expect(scan('schemas/a.ts', 'const s = z.any();')[0]?.text).toContain('ZOD_MEMBERS');
   });
   it('a named import from zod other than `z` is a finding (the namespace rule cannot be walked around)', () => {
-    expect(rules('import { z } from "zod";\nimport type { z as zz } from "zod";')).toEqual(['zod-import']);
-    expect(rules('import { string } from "zod";')).toEqual(['zod-import']);
-    expect(rules('import { z } from "zod";')).toEqual([]);
+    expect(rules('import { z } from "zod";\nimport type { z as zz } from "zod";', 'schemas/a.ts')).toEqual(['zod-import']);
+    expect(rules('import { string } from "zod";', 'schemas/a.ts')).toEqual(['zod-import']);
+    expect(rules('import { z } from "zod";', 'schemas/a.ts')).toEqual([]);
   });
 });
 
-describe('zod: a chain on a NAMED schema is checked too (the reviewer\'s seven forms), inside and outside src/schemas/', () => {
+describe('zod, layer 2: inside src/schemas/ a chain on a NAMED schema is checked too (the reviewer\'s seven forms)', () => {
   const SEVEN = ["DecimalString.catch('0')", 'AccountSchema.loose()', 'AccountSchema.partial()', "DecimalString.default('0')", 'AccountSchema.extend({ ssn: z.string() })', 'AccountSchema.or(z.int())', 'AccountSchema.optional()'];
   const inside = (code: string): string[] => rules(`export const X = ${code};`, 'schemas/a.ts');
-  const inEndpoint = (code: string, file = 'endpoints.ts'): string[] => rules(`const r = parseResponse(${code}, res, { endpoint: 'GET /a' });`, file);
-  it('control: the shipped forms are clean in a schema file and in an endpoint', () => {
+  it('control: the shipped forms are clean in a schema file, and in parse.ts', () => {
     expect(inside('z.strictObject({ a: DecimalString, b: AccountSchema.min(1) })')).toEqual([]);
-    expect(inEndpoint('AccountSchema')).toEqual([]);
-    expect(inEndpoint('pageOf(AccountSchema)')).toEqual([]);
     expect(rules('const q = schema.safeParse(JSON.parse(t)); const n = s.trim().toLowerCase().length;', 'parse.ts')).toEqual([]);
   });
   it('each of the seven forms is a finding inside src/schemas/', () => {
     for (const code of SEVEN) expect(inside(code), code).toContain('zod-member');
   });
-  it('each of the seven forms is a finding inline in an endpoint and in the other src files', () => {
-    for (const code of SEVEN) for (const file of ['endpoints.ts', 'request.ts', 'parse.ts']) expect(inEndpoint(code, file), `${file}: ${code}`).toContain('zod-member');
-  });
   it('a computed member in a schema file is a finding; an array literal is not', () => {
     expect(inside("AccountSchema['catch']('0')")).toContain('zod-member');
     expect(inside('z.array(z.string())').concat(rules('const a = [1, 2]; const b = f(a);', 'schemas/a.ts'))).toEqual([]);
   });
-  it('the zod names are READ FROM THE LIBRARY: a method no list mentions is refused by default', () => {
-    for (const n of ['catch', 'default', 'prefault', 'loose', 'passthrough', 'partial', 'optional', 'nullish', 'or', 'and', 'pipe', 'transform', 'overwrite', 'extend', 'omit', 'pick', 'catchall', 'strip', 'unwrap', 'refine', 'nonoptional', 'required', 'readonly', 'brand', 'check']) {
-      expect(ZOD_SCHEMA_NAMES.has(n), n).toBe(true);
-    }
-    expect(ZOD_SCHEMA_NAMES.size).toBeGreaterThan(100);
-    // every allow-list entry is a real zod name or is justified as a non-zod member
-    for (const m of ZOD_METHODS) expect(ZOD_SCHEMA_NAMES.has(m), m).toBe(true);
-    for (const [n, why] of [...SCHEMA_NON_ZOD_MEMBERS, ...OUTSIDE_SCHEMA_OK]) expect(why.length, n).toBeGreaterThan(10);
-    expect(rules('const q = a.someFutureZodMethod();', 'schemas/a.ts')).toContain('zod-member');
-    expect(rules('const q = a.someFutureZodMethod();', 'url.ts')).toEqual([]);
+  it('every ZOD_METHODS entry is a real method of a zod schema (read from the installed library), and every plain member has a reason', () => {
+    const samples: object[] = [z.string(), z.int(), z.strictObject({})];
+    for (const m of ZOD_METHODS) expect(samples.some((x) => typeof Reflect.get(x, m) === 'function'), m).toBe(true);
+    for (const [n, why] of SCHEMA_NON_ZOD_MEMBERS) expect(why.length, n).toBeGreaterThan(10);
   });
-  it('a finding says how to extend the list', () => {
-    expect(scan('schemas/a.ts', 'const s = A.partial();')[0]?.text).toContain('SCHEMA_NON_ZOD_MEMBERS');
-    expect(scan('endpoints.ts', 'const s = A.partial();')[0]?.text).toContain('OUTSIDE_SCHEMA_OK');
-  });
-  it('the src member names that look like zod members are exactly the listed ones (no stale entry in OUTSIDE_SCHEMA_OK)', () => {
-    const seen = new Set<string>();
-    const { files } = walkSources(SRC);
-    for (const f of files.filter((x) => !x.startsWith('schemas/'))) {
-      const t = lex(readFileSync(join(SRC, f), 'utf8'));
-      t.forEach((tok, k) => { if (tok.kind === 'id' && (isP(t[k - 1], '.') || isP(t[k - 1], '?.')) && OUTSIDE_SCHEMA_OK.has(tok.text)) seen.add(tok.text); });
-    }
-    expect([...seen].sort()).toEqual([...OUTSIDE_SCHEMA_OK.keys()].sort());
+  it('a finding says how to extend the list, and the example of a superRefine reading a field', () => {
+    const text = scan('schemas/a.ts', 'const s = A.partial();')[0]?.text ?? '';
+    expect(text).toContain('SCHEMA_NON_ZOD_MEMBERS');
+    expect(text).toContain('value.amount');
+    expect(rules('const s = z.strictObject({}).superRefine((value, ctx) => { if (value.amount.length > 3) ctx.addIssue({ code: "custom", path: ["amount"], message: "m" }); });', 'schemas/a.ts')).toEqual(['zod-member']);
   });
 });
 
-describe('zod import: exactly `import { z } from "zod"` (and the type-only form)', () => {
-  it('a namespace import, an alias, another name and a default import are findings; the two accepted forms are clean', () => {
-    expect(rules('import * as z from "zod";')).toEqual(['zod-import']);
-    expect(rules('import type * as z from "zod";')).toContain('zod-import');
-    expect(rules('import zod from "zod";')).toEqual(['zod-import']);
-    expect(rules('import { z as zz } from "zod";')).toEqual(['zod-import']);
-    expect(rules('import { z } from "zod";')).toEqual([]);
-    expect(rules('import type { z } from "zod";')).toEqual([]);
+describe('R1: outside src/schemas/ zod is a type (import type, z.output / z.ZodType / z.ZodError), never a value', () => {
+  it('the type-only import and the type members are clean in an endpoint file', () => {
+    expect(rules('import type { z } from "zod";\nexport type A = z.output<typeof S>;\nexport function f<T extends z.ZodType>(e: z.ZodError, t: T) {}', 'endpoints.ts')).toEqual([]);
+    expect(rules('export const a = 1;', 'endpoints.ts')).toEqual([]);
+  });
+  it('a value import of zod outside src/schemas/ is a finding; inside it the same import is clean (control)', () => {
+    expect(rules('import { z } from "zod";', 'endpoints.ts')).toEqual(['zod-value']);
+    expect(rules('import { z } from "zod";', 'request.ts')).toEqual(['zod-value']);
+    expect(rules('import { z } from "zod";', 'schemas/a.ts')).toEqual([]);
+    expect(rules('import type { z } from "zod";', 'schemas/a.ts')).toEqual([]);
+    expect(rules('const m = await import("zod");', 'endpoints.ts')).toContain('zod-value');
+  });
+  it('a z.<member> that builds or calls something is a finding outside src/schemas/, whatever the import', () => {
+    for (const code of ['z.strictObject({})', 'z.string()', 'z.int()', 'z.array(a)', 'z.iso.datetime()', 'z.object({})', "z['string']()", 'z.coerce.number()']) {
+      expect(rules(`import type { z } from "zod";\nconst s = ${code};`, 'endpoints.ts'), code).toContain('zod-value');
+      expect(rules(`const s = ${code};`, 'schemas/a.ts').includes('zod-value'), `inside: ${code}`).toBe(false);
+    }
+  });
+  it('the guard has no exception: parse.ts and request.ts use type positions only (z.output, z.ZodType, z.ZodError)', () => {
+    for (const f of ['parse.ts', 'request.ts']) {
+      const src = readFileSync(join(SRC, f), 'utf8');
+      expect(src, f).toContain("import type { z } from 'zod';");
+      expect(scan(f, src).filter((x) => x.rule === 'zod-value'), f).toEqual([]);
+    }
+  });
+});
+
+describe('R2: outside src/schemas/ a schema binding appears only where the README allows it', () => {
+  const PRE = "import { request } from './request.ts';\nimport { AccountSchema, pageOf } from './schemas/index.ts';\n";
+  const uniq = (code: string, file = 'endpoints.ts', pre = PRE): string[] => [...new Set(rules(pre + code, file))].sort();
+  it('control: every allowed position is clean', () => {
+    for (const code of [
+      'const a = request(c, { schema: AccountSchema });',
+      'const a = request(c, { method: "GET", schema: AccountSchema, signal });',
+      'const a = request(c, {\n  schema: AccountSchema,\n});',
+      'const a = request(c, { schema: pageOf(AccountSchema) });',
+      'const a = request(c, { schema: pageOf(AccountSchema), signal });',
+      'type A = z.output<typeof AccountSchema>;',
+      'const p = parseResponse(AccountSchema, res, ctx);',
+      'const p = parseResponse(pageOf(AccountSchema), res, ctx);',
+    ]) expect(uniq(code), code).toEqual([]);
+    expect(rules("import { AccountSchema as A } from './schemas/index.ts';\nconst a = request(c, { schema: A });", 'endpoints.ts')).toEqual([]);
+    expect(rules("import type { Account } from './schemas/index.ts';\nimport { type AccountPage } from './schemas/index.ts';\nexport const n = (a: Account, b: AccountPage): number => b.items.length;", 'endpoints.ts')).toEqual([]);
+  });
+  it('the public surface re-exports the bindings in src/index.ts only', () => {
+    expect(rules("export { AccountSchema, pageOf } from './schemas/index.ts';", 'index.ts')).toEqual([]);
+    expect(rules("import { AccountSchema } from './schemas/index.ts';\nexport { AccountSchema };", 'index.ts')).toEqual([]);
+    expect(rules("export { AccountSchema } from './schemas/index.ts';", 'endpoints.ts')).toEqual(['schema-use']);
+    expect(rules("import { AccountSchema } from './schemas/index.ts';\nexport { AccountSchema };", 'endpoints.ts')).toEqual(['schema-use']);
+    expect(rules("export type { Account } from './schemas/index.ts';", 'endpoints.ts')).toEqual([]);
+    expect(rules("export * from './schemas/index.ts';", 'index.ts')).toEqual(['schema-import']);
+  });
+  it('a binding followed by a member, an index, a call or ?., assigned, passed on, spread, in an array, under another key or returned is a finding (R2 alone: no schema: property is wrong here)', () => {
+    for (const code of [
+      'const S = AccountSchema.loose();', 'const S = AccountSchema;', 'const S = AccountSchema?.loose();', 'const S = AccountSchema["loose"]();', 'const S = AccountSchema();',
+      'const p = pageOf(AccountSchema);', 'const p = pageOf(AccountSchema).loose();', 'export const X = AccountSchema;', 'keep(AccountSchema);', 'const o = { ...AccountSchema };',
+      'const a = [AccountSchema];', 'const o = { other: AccountSchema };', 'const o = { AccountSchema };', 'function g() { return AccountSchema; }', 'const q = typeof AccountSchema === "x" ? AccountSchema : null;',
+      'const a = request(c, { other: AccountSchema });', 'const a = request(c, { schema: pageOf(AccountSchema, 1) });',
+    ]) expect(uniq(code), code).toContain('schema-use');
+  });
+  it('imports: a namespace import, a default import, export * and a dynamic import of a schemas path are findings; other paths are not', () => {
+    expect(rules("import * as S from './schemas/index.ts';", 'endpoints.ts')).toEqual(['schema-import']);
+    expect(rules("import * as S from './schemas/account.ts';", 'endpoints.ts')).toEqual(['schema-import']);
+    expect(rules("import S from './schemas/account.ts';", 'endpoints.ts')).toEqual(['schema-import']);
+    expect(rules("const m = await import('./schemas/account.ts');", 'endpoints.ts')).toEqual(['schema-import']);
+    expect(rules("const m = await import('../schemas/index.ts');", 'sub/x.ts')).toEqual(['schema-import']);
+    expect(rules("import * as E from './errors.ts';\nconst m = await import('./errors.ts');", 'endpoints.ts')).toEqual([]);
+  });
+  it('a relative path that resolves under schemas is a schemas import, however it is spelled', () => {
+    expect(intoSchemas('endpoints.ts', './schemas/index.ts')).toBe(true);
+    expect(intoSchemas('endpoints.ts', './schemas')).toBe(true);
+    expect(intoSchemas('endpoints.ts', './x/../schemas/account.ts')).toBe(true);
+    expect(intoSchemas('sub/x.ts', '../schemas/index.ts')).toBe(true);
+    expect(intoSchemas('endpoints.ts', './errors.ts')).toBe(false);
+    expect(intoSchemas('endpoints.ts', 'schemas')).toBe(false);
+  });
+  it('R2 is not limited to a name: a leaf schema imported straight from a schema file is a binding too', () => {
+    expect(rules("import { CurrencyCode } from './schemas/account.ts';\nconst c = request(k, { schema: CurrencyCode });", 'endpoints.ts')).toEqual([]);
+    expect(rules("import { CurrencyCode } from './schemas/account.ts';\nconst c = CurrencyCode.toLowerCase();", 'endpoints.ts')).toContain('schema-use');
+    expect(rules("import { MAX_DECIMAL_LENGTH as M } from './schemas/account.ts';\nconst c = M;", 'endpoints.ts')).toContain('schema-use');
+  });
+  it('src/schemas/index.ts exports to other files only whole-resource schemas (...Schema), pageOf and types', () => {
+    expect(barrelValueNames(readFileSync(join(SRC, 'schemas/index.ts'), 'utf8'))).toEqual(expect.arrayContaining(['AccountPageSchema', 'AccountSchema', 'pageOf']));
+    expect(barrelValueNames("export { DecimalString, A as BSchema } from './a.ts';\nexport type { T } from './a.ts';\nexport { pageOf } from './p.ts';").sort()).toEqual(['BSchema', 'DecimalString', 'pageOf']);
+    for (const n of barrelValueNames(readFileSync(join(SRC, 'schemas/index.ts'), 'utf8'))) expect(n === 'pageOf' || n.endsWith('Schema'), n).toBe(true);
+  });
+});
+
+describe('R3: outside src/schemas/ the schema: property and the first argument of parseResponse( are a bound name or pageOf(<bound name>)', () => {
+  const PRE = "import { request } from './request.ts';\nimport { AccountSchema } from './schemas/index.ts';\n";
+  const uniq = (code: string, file = 'endpoints.ts'): string[] => [...new Set(rules(PRE + code, file))].sort();
+  it('R3 alone (no schema binding is touched): a member, a call, a conditional of locals, a parameter, a shorthand, a string key', () => {
+    for (const code of [
+      'const a = request(c, { schema: spec.schema });', 'const a = request(c, { schema: build() });', 'const a = request(c, { schema: flag ? one : two });', 'const a = request(c, { schema });',
+      'const a = request(c, { schema: local });', 'const a = request(c, { "schema": local });', 'const a = request(c, { schema: [one][0] });', 'const a = request(c, { schema: pageOf(local) });',
+      'const p = parseResponse(spec.schema, res, ctx);', 'const p = parseResponse(build(), res, ctx);', 'const p = parseResponse(local, res, ctx);',
+    ]) expect(uniq(code), code).toEqual(['schema-form']);
+  });
+  it('the two forwarder files carry the parameter on in exactly the forms they use today, and nothing else', () => {
+    expect(rules('interface R<S extends z.ZodType> { readonly schema: S; }\nconst p = await parseResponse(spec.schema, response, ctx);', 'request.ts')).toEqual([]);
+    expect(rules('export async function parseResponse<S extends z.ZodType>(schema: S, r: R) { return schema.safeParse(raw); }', 'parse.ts')).toEqual([]);
+    expect(rules('const p = await parseResponse(spec.schema.partial(), response, ctx);', 'request.ts')).toContain('schema-form');
+    expect(rules('const p = await parseResponse(wrap(spec.schema), response, ctx);', 'request.ts')).toContain('schema-form');
+    expect(rules('const s = spec.schema; const p = await parseResponse(s, response, ctx);', 'request.ts')).toContain('schema-form');
+    expect(rules('export async function parseResponse<S extends z.ZodType>(schema: S, r: R) { return schema.partial().safeParse(raw); }', 'parse.ts')).toContain('schema-form');
+    expect(rules('export async function parseResponse<S extends z.ZodType>(schema: S, r: R) { const s = schema; return s.safeParse(raw); }', 'parse.ts')).toContain('schema-form');
+    expect(rules('const x = spec.schema.safeParse(raw);', 'request.ts')).toContain('schema-form');
+  });
+  it('the exact shipped forms are what the forwarders use (control: src has no schema-form finding)', () => {
+    for (const f of ['parse.ts', 'request.ts', 'endpoints.ts', 'index.ts']) expect(scan(f, readFileSync(join(SRC, f), 'utf8')).filter((x) => x.rule.startsWith('schema-') || x.rule === 'zod-value'), f).toEqual([]);
+  });
+});
+
+describe('real patches and ordinary code (test/controls.json): findings, compile errors named by the selftest, and code that must pass', () => {
+  interface Control { readonly name: string; readonly kind: 'finding' | 'ordinary'; readonly tsc: 'ok' | 'error'; readonly rules: readonly string[]; readonly code: readonly string[] }
+  const controls = (JSON.parse(readFileSync(join(PKG, 'test/controls.json'), 'utf8')) as { controls: Control[] }).controls;
+  const ruleSet = (c: Control): string[] => [...new Set(scan('ctl.ts', c.code.join('\n')).map((f) => f.rule))].sort();
+  it('there are findings and ordinary samples (control: the table is not empty)', () => {
+    expect(controls.filter((c) => c.kind === 'finding').length).toBeGreaterThanOrEqual(25);
+    expect(controls.filter((c) => c.kind === 'ordinary').length).toBeGreaterThanOrEqual(10);
+    expect(new Set(controls.map((c) => c.name)).size).toBe(controls.length);
+  });
+  it('every real patch is a finding, with exactly the rules the table says', () => {
+    for (const c of controls.filter((x) => x.kind === 'finding')) expect(ruleSet(c), c.name).toEqual([...c.rules]);
+  });
+  it('every ordinary sample passes every rule of src/', () => {
+    for (const c of controls.filter((x) => x.kind === 'ordinary')) expect(scan('ctl.ts', c.code.join('\n')).map((f) => `${f.rule}: ${f.text}`), c.name).toEqual([]);
+  });
+  it('the compile status is declared for each (the live selftest compares it with tsc)', () => {
+    for (const c of controls) expect(['ok', 'error'], c.name).toContain(c.tsc);
+    expect(controls.filter((c) => c.tsc === 'error').length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('zod import: exactly `import { z } from "zod"` in src/schemas/ (and the type-only form anywhere)', () => {
+  it('a namespace import, an alias, another name and a default import are findings; the two accepted forms are clean in a schema file', () => {
+    expect(rules('import * as z from "zod";', 'schemas/a.ts')).toEqual(['zod-import']);
+    expect(rules('import type * as z from "zod";', 'schemas/a.ts')).toContain('zod-import');
+    expect(rules('import zod from "zod";', 'schemas/a.ts')).toEqual(['zod-import']);
+    expect(rules('import { z as zz } from "zod";', 'schemas/a.ts')).toEqual(['zod-import']);
+    expect(rules('import { z } from "zod";', 'schemas/a.ts')).toEqual([]);
+    expect(rules('import type { z } from "zod";', 'endpoints.ts')).toEqual([]);
   });
 });
 

@@ -52,7 +52,9 @@ package needs.
   nothing else keeps the process alive (a `fetch` that holds no handle). A caller signal that is already aborted gives
   `abort` and `fetch` is not called.
 - A response with no content is declared, never guessed: `request(config, { ..., expect: 'no-content' })` (no schema)
-  returns `{ ok: true, value: undefined }` ONLY for a 204 / 205 with an empty body. A body on a 204 / 205, a 200 with a
+  returns `{ ok: true, value: undefined }` ONLY for a 204 / 205 whose body is EMPTY: zero characters. A body of one
+  space or a newline is a body, so it is an error too (an unexpected response stays an error; nothing is trimmed). A
+  `content-length` header is not read: only the text the body read returns counts. A body on a 204 / 205, a 200 with a
   JSON body, and any 2xx other than 204 / 205 are a `body` error `unexpected-body`; a non-2xx is the usual `http`
   error. Without `expect`, an empty 204 stays `body:empty`: the default is "a JSON body that passes the schema". No
   body is ever read without a schema.
@@ -69,21 +71,48 @@ package needs.
   - the response body: no member access named `body`, `json`, `text`, `arrayBuffer`, `blob`, `formData`, `bytes` or
     `getReader` outside `parse.ts` (which reads `.text()` exactly once), no `TextDecoder`, `ReadableStream` or `Blob`;
     the request payload `spec.body` in `request.ts` and the `body` key of fetch's init are not member reads and pass;
-  - schemas, an allow-list in three layers: after `z.` only `strictObject`, `string`, `int`, `array`, `iso.datetime`,
-    `ZodType`, `ZodError`, `output`, and down a chain only `regex`, `min`, `max`, `positive`, `nonnegative`, `nullable`,
-    `superRefine`; in every file under `src/schemas/` EVERY member name on ANY receiver (a named schema included:
-    `DecimalString.catch('0')`, `AccountSchema.loose()`, `.partial()`, `.default()`, `.extend()`, `.or()`,
-    `.optional()`) must be one of those methods or a listed plain member (`ctx.addIssue`, `items`, `page`, `limit`,
-    `total`, `length`), and a computed member `x[...]` is a finding; in the other `src/` files a member named like ANY
-    zod schema member is a finding (a schema built inline in an endpoint), except a short listed set (`parse`,
-    `safeParse`, `trim`, `toLowerCase`, `length`, `startsWith`, `size`, `url`). That set of zod names is read from the
-    installed `zod` when the test runs, so a method a later zod adds is refused by default. Every finding says how to
-    extend the list. Only `import { z } from 'zod'` and `import type { z } from 'zod'` are accepted (not
-    `import * as z`, not an alias);
-  - `test/schema-walk.test.ts` is the RUNTIME backstop: it walks every exported schema through zod's `_zod.def`
-    (pinned to the zod version it was written for) and fails when an object is not strict at any level, or a node is a
-    catch, default, transform, pipe, optional, union, any or coercing leaf, or a nullable outside its short
-    `(path, reason)` list, whatever the source text looked like;
+  - schemas are BUILT in `src/schemas/` only, and everywhere else a schema is passed along by its imported name (a rule
+    on member NAMES outside `src/schemas/` cannot tell a schema from a string or a promise, so there is none; the rules
+    there are about syntax):
+    - inside `src/schemas/`, an allow-list: after `z.` only `strictObject`, `string`, `int`, `array`, `iso.datetime`,
+      `ZodType`, `ZodError`, `output`, and down a chain only `regex`, `min`, `max`, `positive`, `nonnegative`,
+      `nullable`, `superRefine`; EVERY member name on ANY receiver (a named schema included: `DecimalString.catch('0')`,
+      `AccountSchema.loose()`, `.partial()`, `.default()`, `.extend()`, `.or()`, `.optional()`) must be one of those
+      methods or a listed plain member (`SCHEMA_NON_ZOD_MEMBERS`: `ctx.addIssue`, `items`, `page`, `limit`, `total`,
+      `length`), and a computed member `x[...]` is a finding. A `superRefine` that READS a field (`value.amount`) needs
+      that field name added to `SCHEMA_NON_ZOD_MEMBERS` in `test/guard.test.ts`, with a reason: the example is
+      `['amount', 'value.amount: the decimal string a cross-field check measures']`. Only `import { z } from 'zod'` and
+      `import type { z } from 'zod'` are accepted (not `import * as z`, not an alias);
+    - R1, outside `src/schemas/`: zod is a TYPE. The only form is `import type { z } from 'zod'`, so a value use does
+      not compile, and after `z.` only `output`, `ZodType` and `ZodError` (`parse.ts` and `request.ts` use nothing
+      else: there is no exception). A value import, a dynamic `import('zod')` or `z.strictObject(...)` is a finding;
+    - R2, outside `src/schemas/`: every NON-type name imported from a path under `schemas` (`import { AccountSchema }`,
+      with its alias) is a schema binding, and it may appear ONLY in its import; as the whole value of a `schema:`
+      property (`schema: AccountSchema`); as the whole argument of `pageOf(`, that call being the whole value of a
+      `schema:` property; in a `typeof X` type query; and in the export list of `src/index.ts`. Followed by `.`, `[`,
+      `(` or `?.`, assigned to a variable, passed to a function, spread, put in an array or under another key, or
+      returned, it is a finding: a schema is used as written in `src/schemas/`; to change it, change it there. A
+      namespace import, a default import, `export *` and a dynamic `import()` of a schemas path are findings. Type
+      imports (`import type { Account }`, `import { type Account }`) are not bindings. What leaves `src/schemas/` for
+      other files: `src/schemas/index.ts` exports only whole-resource schemas (`...Schema`), `pageOf` and types (a test
+      pins it); leaf schemas (`DecimalString`, `CurrencyCode`, `IsoTimestamp`) and the constants stay in their schema
+      file, and a name imported straight from a schema file is a binding like any other;
+    - R3, outside `src/schemas/`: the `schema:` property of a request spec, and the first argument of `parseResponse(`,
+      is a schema binding or `pageOf(` a schema binding `)`: a member expression, a call, a conditional, a local variable,
+      a parameter or a shorthand `{ schema }` is a finding. The one exception is two files, `request.ts` and `parse.ts`,
+      which carry the parameter on: they may spell exactly `schema: S` (the parameter's type), `parseResponse(spec.schema, ...`
+      (request.ts) and `schema.safeParse(` (parse.ts), and nothing else with that name.
+    Every finding says how to fix it. The old by-name rule for members outside `src/schemas/` is gone;
+  - `test/schema-walk.test.ts` is the RUNTIME backstop: it reads the directory `src/schemas/` (every `.ts` file at any
+    depth, whether or not an index re-exports it), imports each, and walks EVERY export through zod's `_zod.def`
+    (pinned to the zod version it was written for). It fails when an object is not strict at any level, or a node is a
+    catch, default, transform, pipe, optional, union, any or coercing leaf, or a nullable outside the `ALLOWED`
+    `(path, reason)` list of that file (the one list a maintainer edits; the failure prints the entry to add).
+    A function a schema file exports (such as `pageOf`) is a factory only when that file's `FACTORY_EXAMPLES` declares
+    it with an example argument: the walk applies it and walks the result. A number, string, boolean or regular
+    expression is a constant. Any other export (a plain object, an array, an undeclared function) is a problem, so
+    nothing escapes by being exported in an unexpected shape. A schema built inline in an endpoint is never exported
+    and the walk cannot see it: that is what R2 and R3 are for;
   - also: `fetch` only in `request.ts` (one call), no type assertion (`as`, `<T>x`, `!`), no `any`, no `unknown`
     outside `parse.ts`, no `console` or storage, imports only inside `src/` or `zod`. `Date` and `Intl` are refused as
     names in `src/` (it uses neither: a timestamp stays an ISO string and is converted for display by the format
@@ -120,14 +149,36 @@ Never render a field of a failed response, and never fall back to a blank: show 
 
 ## Adding an endpoint
 
-1. Write the schema in `src/schemas/` (strict objects only; decimals as `DecimalString`; ids as `z.int()`), and export
-   it from `src/schemas/index.ts`.
-2. Record or hand-write a good response in `fixtures/<name>.<status>.json` (`description`, `request`, `status`,
-   `headers`, `body`).
-3. Add one row to `TARGETS` in `test/replay.test.ts`. The bad variants are generated from the fixture: each field
-   removed, each field type-flipped, an unknown field at each object level, a truncated body, a wrong content type and
-   every non-2xx status. A schema path no fixture shows fails `every schema path is shown by a fixture`.
-4. Add a function to `src/endpoints.ts` that calls `request` with a constant route template.
+Follow these in order; the suite is green after the last one and no other edit is needed. The live case "the README's
+steps, followed literally, keep the suite green" of `scripts/tests/web-api-client-selftest.sh` applies them to a
+scratch copy for a new `Transaction` resource (with a nullable `memo`) and runs the typecheck and the tests.
+
+1. Write the schema in a NEW file `src/schemas/<resource>.ts`: `import { z } from 'zod'` (the one place a value import
+   is allowed), strict objects only (`z.strictObject`), decimals as the `DecimalString` rule (import it from
+   `./account.ts`), ids as `z.int()`. Export the whole-resource schema as `<Resource>Schema` and its type
+   (`export type <Resource> = z.output<typeof <Resource>Schema>`). A leaf schema stays in the file or is exported from a
+   schema file only.
+2. Export `<Resource>Schema` and the type from `src/schemas/index.ts` (the only names that leave `src/schemas/`:
+   `...Schema`, `pageOf`, types). A factory function you export from a schema file must be listed in that file's
+   `FACTORY_EXAMPLES` with an example argument.
+3. If the schema has a nullable field: add `{ path: '$.<field>', kind: 'nullable', reason: '<why the API sends null>' }`
+   to `ALLOWED` in `test/schema-walk.test.ts`. That is the only edit the walk ever needs: it finds the new file by
+   reading the directory. If a `superRefine` reads a field, add the field name to `SCHEMA_NON_ZOD_MEMBERS` in
+   `test/guard.test.ts` with a reason.
+4. Record or hand-write a good response in `fixtures/<name>.<status>.json` (`description`, `request`, `status`,
+   `headers`, `body`). Every field of the schema must appear in it, a nullable one too (as its value or as `null`); a
+   second fixture for the other branch is welcome (`accounts-list-last.200.json` shows the null cursor).
+5. Add the schema to the import from `../src/index.ts` in `test/replay.test.ts` and one row per fixture to its
+   `TARGETS`, listing the nullable paths in `nullable`. No count is pinned by hand. The bad
+   variants are generated from the fixture: each field removed, each field type-flipped, an unknown field at each
+   object level, a truncated body, a wrong content type and every non-2xx status. A schema path no fixture shows fails
+   `every schema path is shown by a fixture`.
+6. Add a function to `src/endpoints.ts` that imports the schema from `./schemas/index.ts` and calls `request` with a
+   constant route template and `schema: <Resource>Schema` (or `schema: pageOf(<Resource>Schema)`): the only two forms
+   the guard accepts there (R2, R3). Do not build, change or wrap a schema in an endpoint file; change it in
+   `src/schemas/`.
+7. Export the function and its types from `src/index.ts` (the package's public surface; the only file that may
+   re-export a schema binding).
 
 An endpoint that returns NO content (a DELETE answering 204) has no schema: call `request` with
 `expect: 'no-content'` (see `deleteAccount`), which yields `{ ok: true, value: undefined }` only for an empty 204 / 205.

@@ -126,7 +126,7 @@ export async function parseResponse<S extends z.ZodType>(schema: S, response: Re
 
 /**
  * The answer of an endpoint declared `expect: 'no-content'`: `{ ok: true, value: undefined }` ONLY for a 204 / 205
- * whose body is empty. A non-2xx is the same `http` error as everywhere. Any other 2xx (a 200 with a JSON body, a 200
+ * whose body is EMPTY: zero characters (a body of one space or a newline is a body, not an empty one; a `content-length` header is not read). A non-2xx is the same `http` error as everywhere. Any other 2xx (a 200 with a JSON body, a 200
  * with none) and a body on a 204 / 205 are a `body` error `unexpected-body`: an unexpected response stays an error.
  * No body is ever parsed here: there is no schema to parse it with.
  */
@@ -143,7 +143,7 @@ export async function parseNoContent(response: ResponseLike, context: ParseConte
     if (status !== 204 && status !== 205) return bodyFail('unexpected-body');
     const read = await readText(response, endpoint, requestId, context.signal);
     if (!read.ok) return fail(read.error);
-    return read.content.trim() === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');
+    return read.content === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');
   } catch {
     return bodyFail('read-failed');
   }

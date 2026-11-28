@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { z } from 'zod';
 
 // The RUNTIME walk of a zod schema (zod 4, `schema._zod.def`: the documented introspection of zod core, the one the
@@ -41,4 +43,71 @@ export function relaxations(schema: z.ZodType, allowed: readonly Allowed[], path
     here(`a '${def.type}' node (not on the allow-list for this path)`);
   }
   return out;
+}
+
+// ---- DISCOVERY: every `*.ts` file under src/schemas/ (read from the directory, at any depth), every export of each.
+
+/** An export that is a zod schema. */
+export const isSchema = (v: unknown): v is z.ZodType => typeof v === 'object' && v !== null && '_zod' in v;
+
+/** The `*.ts` files under `dir`, as sorted paths relative to it with forward slashes. */
+export function listSchemaFiles(dir: string, rel = ''): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+    const key = rel === '' ? e.name : `${rel}/${e.name}`;
+    if (e.isDirectory()) out.push(...listSchemaFiles(dir, key));
+    else if (e.name.endsWith('.ts')) out.push(key);
+  }
+  return out.sort();
+}
+
+export interface SchemaModule { readonly file: string; readonly exports: Readonly<Record<string, unknown>> }
+
+/** The reserved export of a schema file that declares its factories: `[{ factory, example }]`, applied and walked. */
+export const FACTORY_EXPORT = 'FACTORY_EXAMPLES';
+
+const isFactoryExample = (v: unknown): v is { factory: (item: z.ZodType) => z.ZodType; example: z.ZodType } => typeof v === 'object' && v !== null && 'factory' in v && 'example' in v && typeof v.factory === 'function' && isSchema(v.example);
+
+function hint(line: string): string {
+  const path = line.slice(0, line.indexOf(': '));
+  return line.includes("'nullable' node") ? `${line}; if this nullable is intended, add { path: '${path}', kind: 'nullable', reason: '<why the API sends null here>' } to ALLOWED in test/schema-walk.test.ts` : line;
+}
+
+/**
+ * Walk every export of every module. A schema is walked; the declared factories (the FACTORY_EXAMPLES export of any
+ * module) are applied to their example and the result is walked; a number, string, boolean or RegExp is a constant.
+ * Anything else (a plain object, an array, a function that is not a declared factory, a class) is a PROBLEM: nothing
+ * escapes the walk by being exported in an unexpected shape.
+ */
+export function walkModules(modules: readonly SchemaModule[], allowed: readonly Allowed[]): { problems: string[]; walked: string[] } {
+  const problems: string[] = [];
+  const walked: string[] = [];
+  const seen = new Set<unknown>();
+  const declared = new Set<unknown>();
+  const check = (label: string, schema: z.ZodType): void => {
+    walked.push(label);
+    if (seen.has(schema)) return;
+    seen.add(schema);
+    for (const line of relaxations(schema, allowed)) problems.push(`${label} ${hint(line)}`);
+  };
+  for (const m of modules) {
+    const list = m.exports[FACTORY_EXPORT];
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || !list.every(isFactoryExample)) problems.push(`${m.file}#${FACTORY_EXPORT}: must be an array of { factory, example } (a function and a schema)`);
+    else for (const f of list) declared.add(f.factory);
+  }
+  for (const m of modules) {
+    for (const [name, value] of Object.entries(m.exports)) {
+      const label = `${m.file}#${name}`;
+      if (name === FACTORY_EXPORT) {
+        if (Array.isArray(value)) for (const f of value) if (isFactoryExample(f)) check(`${label}[${f.factory.name}(example)]`, f.factory(f.example));
+      } else if (isSchema(value)) check(label, value);
+      else if (typeof value === 'function') {
+        if (!declared.has(value)) problems.push(`${label}: an exported function that is not a declared factory: list it in ${FACTORY_EXPORT} of its schema file with an example argument, or do not export it from src/schemas/`);
+      } else if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean' || value instanceof RegExp) {
+        continue;
+      } else problems.push(`${label}: an export that is neither a schema, a declared factory nor a constant (${Array.isArray(value) ? 'an array' : typeof value}): it escapes the walk`);
+    }
+  }
+  return { problems, walked };
 }

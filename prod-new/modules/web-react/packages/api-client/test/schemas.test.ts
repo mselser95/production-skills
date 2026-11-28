@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import * as barrel from '../src/schemas/index.ts';
-import { AccountPageSchema, AccountSchema, DECIMAL_PATTERN, MAX_DECIMAL_LENGTH, pageOf } from '../src/schemas/index.ts';
+import { AccountPageSchema, AccountSchema, pageOf } from '../src/schemas/index.ts';
+import { DECIMAL_PATTERN, MAX_DECIMAL_LENGTH } from '../src/schemas/account.ts';
 import { parseResponse } from '../src/index.ts';
 import { GOOD_ACCOUNT, responseOf } from './helpers.ts';
 

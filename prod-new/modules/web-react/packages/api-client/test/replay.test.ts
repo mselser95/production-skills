@@ -46,6 +46,28 @@ function replaceAt(root: Json, path: readonly Step[], make: (old: Json) => Json 
 }
 const leafStrings = (v: Json): string[] => nodes(v).flatMap((n) => (typeof n.value === 'string' && n.value.length >= 4 ? [n.value] : []));
 
+// The number of variants each generator below must produce, computed HERE from the fixture's body (and three constants
+// for the header and status variants), not from the generators' loops: a generator that skips a case fails its count,
+// and a fixture added to TARGETS needs no count edited.
+const STATUS_VARIANTS = 11;
+const CUT_VARIANTS = 4;
+const CONTENT_TYPE_VARIANTS = 4;
+function expectedCounts(t: Target): { removed: number; flips: number; unknown: number; cross: number } {
+  const all = nodes(fixtureBody(t));
+  const body = fixtureBody(t);
+  const page = isObj(body) ? body['page'] : undefined;
+  const items = isObj(body) ? body['items'] : undefined;
+  const paged = page !== undefined && isObj(page) && items !== undefined && Array.isArray(items) && items.length > 0;
+  return {
+    removed: all.filter((n) => typeof n.path[n.path.length - 1] === 'string').length,
+    // two flips per node; a flip to null that the target lists as nullable is accepted, not counted
+    flips: 2 * all.length - all.filter((n) => n.value !== null && t.nullable.includes(fmt(n.path))).length,
+    unknown: all.filter((n) => isObj(n.value)).length,
+    cross: !paged ? 0 : 1 + (items.length >= 2 ? 1 : 0) + (page['limit'] === items.length ? 1 : 0),
+  };
+}
+const total = (pick: (c: ReturnType<typeof expectedCounts>) => number): number => TARGETS.reduce((a, t) => a + pick(expectedCounts(t)), 0);
+
 async function run(t: Target, body: Json, over: { status?: number; headers?: Record<string, string> } = {}): Promise<{ ok: true } | { ok: false; error: ApiError }> {
   return runRaw(t, JSON.stringify(body), over);
 }
@@ -116,7 +138,7 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n, 'removed-field variants').toBe(34);
+    expect(n, 'removed-field variants').toBe(total((c) => c.removed));
   });
   it('each field type-flipped (string to number, number to string, anything to null, object to a string) yields the right error', async () => {
     let n = 0;
@@ -136,7 +158,7 @@ describe('replay: generated bad variants', () => {
         }
       }
     }
-    expect(n, 'type-flip variants').toBe(79);
+    expect(n, 'type-flip variants').toBe(total((c) => c.flips));
   });
   it('an unknown field added at each object level is a schema error at that object (unknown-key)', async () => {
     let n = 0;
@@ -150,7 +172,7 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n, 'unknown-field variants').toBe(12);
+    expect(n, 'unknown-field variants').toBe(total((c) => c.unknown));
   });
   it('a truncated body is a body error (invalid-json), at several cut points', async () => {
     let n = 0;
@@ -163,7 +185,7 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n, 'truncated variants').toBe(12);
+    expect(n, 'truncated variants').toBe(TARGETS.length * CUT_VARIANTS);
   });
   it('a wrong or missing content type is a body error (content-type)', async () => {
     let n = 0;
@@ -178,7 +200,7 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n, 'content-type variants').toBe(12);
+    expect(n, 'content-type variants').toBe(TARGETS.length * CONTENT_TYPE_VARIANTS);
   });
   it('every non-2xx status over a good body is an http error carrying the request id', async () => {
     let n = 0;
@@ -190,7 +212,7 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n, 'status variants').toBe(33);
+    expect(n, 'status variants').toBe(TARGETS.length * STATUS_VARIANTS);
   });
   it('a page whose numbers disagree with its items is a schema error at the field that is wrong (generated from each page fixture)', async () => {
     let n = 0;
@@ -212,7 +234,7 @@ describe('replay: generated bad variants', () => {
         n++;
       }
     }
-    expect(n, 'cross-field variants').toBe(4);
+    expect(n, 'cross-field variants').toBe(total((c) => c.cross));
   });
 });
 
@@ -245,7 +267,9 @@ describe('replay: a no-content endpoint (expect: no-content)', () => {
     expect(f.status).toBe(204);
     expect(await parseNoContent(responseOf(f.status, f.headers, text(f)), ctx)).toEqual({ ok: true, value: undefined });
     expect(await parseNoContent(responseOf(205, f.headers, ''), ctx)).toEqual({ ok: true, value: undefined });
-    expect(await parseNoContent(responseOf(204, f.headers, ' \n'), ctx), 'whitespace is empty').toEqual({ ok: true, value: undefined });
+    // EMPTY means zero characters: a body of whitespace is a body (an unexpected response stays an error)
+    expect(await parseNoContent(responseOf(204, f.headers, ' \n'), ctx), 'whitespace is not empty').toMatchObject({ ok: false, error: { kind: 'body', reason: 'unexpected-body' } });
+    expect(await parseNoContent(responseOf(204, { ...f.headers, 'content-length': '5' }, ''), ctx), 'content-length is not read').toEqual({ ok: true, value: undefined });
   });
   it('each recorded response that is not an empty 204 / 205 is a body error unexpected-body, carrying the request id', async () => {
     for (const name of NO_CONTENT_BAD) {

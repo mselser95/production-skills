@@ -20,4 +20,17 @@ export function pageOf<T extends z.ZodType>(item: T) {
 }
 
 export const AccountPageSchema = pageOf(AccountSchema);
+
+export interface FactoryExample {
+  readonly factory: (item: z.ZodType) => z.ZodType;
+  readonly example: z.ZodType;
+}
+
+/**
+ * Every factory this directory exports, with an example argument: test/schema-walk.test.ts applies each to its example and
+ * walks the result. An exported function that is not listed here is a problem for the walk (not a schema, not a factory).
+ */
+export const FACTORY_EXAMPLES: ReadonlyArray<FactoryExample> = [
+  { factory: pageOf, example: AccountSchema },
+];
 export type AccountPage = z.output<typeof AccountPageSchema>;

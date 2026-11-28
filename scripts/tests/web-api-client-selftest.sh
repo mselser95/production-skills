@@ -7,7 +7,9 @@
 # test file has a provenance header, the README states what the code has, and nothing generated is committed.
 # WEB_API_CLIENT_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3 and the registry) adds the
 # live section: copy the package to a scratch workspace, `pnpm install --ignore-scripts`, typecheck + vitest, then
-# MUTATIONS of the source, each proven RED after its unmutated control ran GREEN the same way.
+# MUTATIONS of the source, each proven RED after its unmutated control ran GREEN the same way, the real patches of
+# test/controls.json typechecked in one tsc run, and the README's "Adding an endpoint" steps applied literally to the
+# scratch copy (a new Transaction resource) with the typecheck and the whole suite green after the last step.
 # PKG_SRC=<dir> tests another copy of the package (mutation proofs of this script). Final line:
 # `<N> ok, <M> failed[, K skipped]`. Exit: 0 all ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
@@ -150,9 +152,18 @@ for t in "$pkg"/test/*.test.ts; do
 done
 grep -q "from 'fast-check'" "$pkg/test/properties.test.ts" 2>/dev/null && grep -qE 'SEED = [0-9]+' "$pkg/test/properties.test.ts" && grep -q 'seed: SEED' "$pkg/test/properties.test.ts" && pass "properties.test.ts uses fast-check with a fixed seed" || fail "properties.test.ts: fast-check with a fixed seed not found"
 # the guard test carries each rule the task pins (a missing rule would pass `pnpm test` unnoticed)
-for r in "'zod-member'" "'zod-import'" "destructuredBodyKeys" "ZOD_SCHEMA_NAMES" "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired"; do
+for r in "'zod-member'" "'zod-import'" "destructuredBodyKeys" "'schema-use'" "'schema-form'" "'schema-import'" "'zod-value'" "intoSchemas" "'fetch-outside'" "'json-call'" "'text-call'" "'assertion-as'" "'assertion-angle'" "'non-null'" "'any'" "'float'" "'ambient'" "'zod-loose'" "'import-bare'" "'import-outside-src'" "'fetch-count'" "'json-parse-count'" "manifestProblems" "tsconfigProblems" "missingRequired"; do
   grep -qF -- "$r" "$pkg/test/guard.test.ts" && pass "guard.test.ts carries the rule $r" || fail "guard.test.ts lacks the rule $r"
 done
+python3 -I -B - "$pkg/test/controls.json" <<'PY' && pass "test/controls.json holds the real patches: findings and ordinary samples, each with a declared tsc status" || fail "test/controls.json is malformed"
+import json, sys
+c = json.load(open(sys.argv[1]))["controls"]
+assert len({x["name"] for x in c}) == len(c)
+for x in c:
+    assert x["kind"] in ("finding", "ordinary") and x["tsc"] in ("ok", "error") and isinstance(x["rules"], list) and x["code"], x["name"]
+    assert (x["kind"] == "ordinary") == (x["rules"] == []), x["name"]
+assert sum(x["kind"] == "finding" for x in c) >= 25 and sum(x["kind"] == "ordinary" for x in c) >= 10
+PY
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
 
@@ -476,19 +487,16 @@ export interface Base" \
     CATCH_NEW="const DecimalBase = z.string().max(MAX_DECIMAL_LENGTH).regex(DECIMAL_PATTERN);
 export const DecimalString = DecimalBase.catch('0');"
     mutate "guard src scan: DecimalString.catch('0') in a schema file" src/schemas/account.ts "test/guard.test.ts" "every finding in src" "$CATCH_OLD" "$CATCH_NEW"
-    mutate "runtime walk alone (guard not run): an exported schema holds .catch('0')" src/schemas/account.ts "test/schema-walk.test.ts" "every exported schema|finds the schemas the package exports" "$CATCH_OLD" "$CATCH_NEW"
+    mutate "runtime walk alone (guard not run): an exported schema holds .catch('0')" src/schemas/account.ts "test/schema-walk.test.ts" "every export of every schema file" "$CATCH_OLD" "$CATCH_NEW"
     LOOSE_OLD="  updatedAt: IsoTimestamp,
 });"
     LOOSE_NEW="  updatedAt: IsoTimestamp,
 }).loose();"
     mutate "guard src scan: AccountSchema made .loose()" src/schemas/account.ts "test/guard.test.ts" "every finding in src" "$LOOSE_OLD" "$LOOSE_NEW"
-    mutate "runtime walk alone (guard not run): AccountSchema made .loose()" src/schemas/account.ts "test/schema-walk.test.ts" "every exported schema" "$LOOSE_OLD" "$LOOSE_NEW"
+    mutate "runtime walk alone (guard not run): AccountSchema made .loose()" src/schemas/account.ts "test/schema-walk.test.ts" "every export of every schema file" "$LOOSE_OLD" "$LOOSE_NEW"
     mutate "guard: the member rule limited to chains that start with z. again" test/guard.test.ts "test/guard.test.ts" "each of the seven forms" \
       "if (afterDot && !zRooted && !ZOD_METHODS.has(name)) {" \
       "if (afterDot && zRooted && false) {"
-    mutate "guard: the member rule outside src/schemas/ removed" test/guard.test.ts "test/guard.test.ts" "inline in an endpoint" \
-      "} else if (ZOD_SCHEMA_NAMES.has(name) && !OUTSIDE_SCHEMA_OK.has(name)) add(" \
-      "} else if (false) add("
     mutate "guard: import * as z accepted again" test/guard.test.ts "test/guard.test.ts" "a namespace import" \
       "['import { z }', 'import type { z }'].includes(clause)" \
       "['import { z }', 'import type { z }', 'import * as z'].includes(clause)"
@@ -506,8 +514,11 @@ export const DecimalString = DecimalBase.catch('0');"
       "if (status !== 204 && status !== 205) return bodyFail('unexpected-body');" \
       ""
     mutate "no-content: a body on a 204 is ignored" src/parse.ts "test/replay.test.ts test/request.test.ts" "not an empty 204|generated bad variants|a 205 is ok too" \
-      "return read.content.trim() === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');" \
+      "return read.content === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');" \
       "return { ok: true, value: undefined };"
+    mutate "no-content: the zero-bytes rule goes back to trimming (a whitespace-only 204 body is accepted)" src/parse.ts "test/replay.test.ts test/request.test.ts" "recorded 204 with an empty body|generated bad variants" \
+      "return read.content === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');" \
+      "return read.content.trim() === '' ? { ok: true, value: undefined } : bodyFail('unexpected-body');"
     mutate "request: an already-aborted caller signal still calls fetch" src/request.ts "test/request.test.ts" "ZERO times" \
       "      if (signal.aborted) return { ok: false, error: { kind: 'network', endpoint, reason: classifyAbort(signal) ?? 'abort' } };" \
       ""
@@ -524,6 +535,210 @@ export const DecimalString = DecimalBase.catch('0');"
     mutate "url: a username or password on the built URL is not flagged" src/url.ts "test/request.test.ts" "urlProblem pins the invariant" \
       "u.hash !== '' || u.username !== '' || u.password !== '';" \
       "u.hash !== '';"
+    # ---- the third review: schemas are built in src/schemas/ ONLY (R1, R2, R3) and the walk reads the directory
+    # mutate_files <name> <tests> <must> <red|green> <file> <old> <new> [<file> <old> <new> ...]: several patches applied together;
+    # control (unmutated tree) GREEN first; `red` needs RED in /must/, `green` needs the mutated tree to stay GREEN
+    mutate_files() {
+      local name="$1" tests="$2" must="$3" want="$4" c m i j n; shift 4
+      local -a a=("$@")
+      c="$(pm vitest run $tests)"; crc=$?
+      if [[ $crc -ne 0 ]]; then fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"$c" | head -n 2 | head -c 200)"; return; fi
+      n=$(( ${#a[@]} / 3 ))
+      for ((i = 0; i < n; i++)); do cp "$pk/${a[i*3]}" "$tmp/bak.$i"; done
+      for ((i = 0; i < n; i++)); do
+        if ! python3 -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+if s.count(old) != 1: sys.exit(3)
+open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$pk/${a[i*3]}" "${a[i*3+1]}" "${a[i*3+2]}"; then
+          fail "mutant $name: patch $((i + 1)) did not apply exactly once"; for ((j = n - 1; j >= 0; j--)); do cp "$tmp/bak.$j" "$pk/${a[j*3]}"; done; return
+        fi
+      done
+      m="$(pm vitest run $tests)"; mrc=$?
+      for ((i = n - 1; i >= 0; i--)); do cp "$tmp/bak.$i" "$pk/${a[i*3]}"; done
+      if [[ "$want" == green ]]; then
+        if [[ $mrc -eq 0 ]]; then pass "mutant $name: control GREEN, mutant stays GREEN (the guard is blind to it)"
+        else fail "mutant $name: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"; fi
+      elif [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
+      elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
+      else pass "mutant $name: control GREEN, mutant RED in /$must/"; fi
+    }
+    # addfile_t <name> <path under the package> <content> <tests> <must> <red|green>: a NEW file, control GREEN first, removed afterwards
+    addfile_t() {
+      local name="$1" file="$pk/$2" content="$3" tests="$4" must="$5" want="$6" c m
+      c="$(pm vitest run $tests)"; crc=$?
+      if [[ $crc -ne 0 ]]; then fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"$c" | head -n 2 | head -c 200)"; return; fi
+      mkdir -p "$(dirname "$file")"; printf '%s\n' "$content" > "$file"
+      m="$(pm vitest run $tests)"; mrc=$?
+      rm -f "$file"; rmdir "$pk/src/schemas/deep/er" "$pk/src/schemas/deep" 2>/dev/null || true
+      if [[ "$want" == green ]]; then
+        [[ $mrc -eq 0 ]] && pass "mutant $name: control GREEN, the new file keeps the suite GREEN with no list edited" || fail "mutant $name: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
+      elif [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
+      elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
+      else pass "mutant $name: control GREEN, mutant RED in /$must/"; fi
+    }
+    # the real patches of test/controls.json, each as src/ctl-NN.ts, in ONE tsc run: the declared status must be the real one
+    cat > "$tmp/ctl.py" <<'PY'
+import json, re, sys
+mode, pk = sys.argv[1], sys.argv[2]
+ctl = json.load(open(pk + "/test/controls.json"))["controls"]
+if mode == "write":
+    for i, x in enumerate(ctl): open("%s/src/ctl-%02d.ts" % (pk, i), "w").write("\n".join(x["code"]) + "\n")
+else:
+    out = open(sys.argv[3]).read()
+    errs = {int(m.group(1)) for m in re.finditer(r"^src/ctl-(\d+)\.ts\(\d+,\d+\): error TS", out, re.M)}
+    other = [l for l in out.splitlines() if re.match(r"^\S+\(\d+,\d+\): error TS", l) and not l.startswith("src/ctl-")]
+    bad = ["%s: declared %s, tsc %s" % (x["name"], x["tsc"], "error" if i in errs else "ok") for i, x in enumerate(ctl) if (i in errs) != (x["tsc"] == "error")]
+    bad += other[:2]
+    n_err = sum(x["tsc"] == "error" for x in ctl)
+    print(("FAIL " + "; ".join(bad)) if bad else "ok   the %d real patches and samples typecheck as declared (%d ok, %d compile errors, in one tsc run)" % (len(ctl), len(ctl) - n_err, n_err))
+PY
+    python3 -I -B "$tmp/ctl.py" write "$pk"; ctl_out="$(pm tsc -p tsconfig.json)"; printf '%s\n' "$ctl_out" > "$tmp/ctl.tsc"; rm -f "$pk"/src/ctl-*.ts
+    l="$(python3 -I -B "$tmp/ctl.py" check "$pk" "$tmp/ctl.tsc" 2>&1)"
+    case "$l" in "ok   "*) pass "live: ${l#ok   }";; *) fail "live: controls typecheck" "$(head -c 300 <<<"$l")";; esac
+    ENDP_IMP_OLD="import type { Account, AccountPage } from './schemas/index.ts';"
+    ENDP_FN_OLD="/** An endpoint with no content"
+    REVIEWER_FN="export function getAccountCurrency(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<string>> {
+  return request(config, { method: 'GET', route: '/accounts/{accountId}/currency', params: { accountId: id }, schema: CurrencyCode.toLowerCase(), signal: options.signal });
+}
+
+$ENDP_FN_OLD"
+    REVIEWER_IMP="$ENDP_IMP_OLD
+import { CurrencyCode } from './schemas/account.ts';"
+    mutate "the reviewer's patch (getAccountCurrency, schema: CurrencyCode.toLowerCase()) is a guard finding" src/endpoints.ts "test/guard.test.ts" "every finding in src" \
+      "$ENDP_IMP_OLD" "$REVIEWER_IMP" "$ENDP_FN_OLD" "$REVIEWER_FN"
+    EXPECT=green mutate "the reviewer's patch: the runtime walk alone stays GREEN (an inline schema is never exported: that is why R2 and R3 exist)" src/endpoints.ts "test/schema-walk.test.ts" "every export" \
+      "$ENDP_IMP_OLD" "$REVIEWER_IMP" "$ENDP_FN_OLD" "$REVIEWER_FN"
+    G_R2='if (!isBinding(tok) || skip.has(k) ||'
+    G_R3="else if (!forwarder) find('schema-form', tok, formMsg);"
+    mutate_files "R2 removed alone: the reviewer's patch is still a finding (R3 sees the member form)" test/guard.test.ts "every finding in src" red \
+      src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R2" "if (true || skip.has(k) ||"
+    mutate_files "R3 removed alone: the reviewer's patch is still a finding (R2 sees the binding used as a receiver)" test/guard.test.ts "every finding in src" red \
+      src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R3" "else if (!forwarder) void formMsg;"
+    mutate_files "R2 AND R3 removed: the reviewer's patch passes the guard" "test/guard.test.ts -t every.finding.in.src" "every finding in src" green \
+      src/endpoints.ts "$ENDP_IMP_OLD" "$REVIEWER_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$REVIEWER_FN" test/guard.test.ts "$G_R2" "if (true || skip.has(k) ||" test/guard.test.ts "$G_R3" "else if (!forwarder) void formMsg;"
+    mutate "R2 removed: a binding assigned, passed on or used as a receiver is no longer a finding" test/guard.test.ts "test/guard.test.ts" "R2: outside" "$G_R2" "if (true || skip.has(k) ||"
+    mutate "R3 removed: a member, a call, a parameter or a local as the schema: value is no longer a finding" test/guard.test.ts "test/guard.test.ts" "R3: outside" "$G_R3" "else if (!forwarder) void formMsg;"
+    mutate "R2: the namespace-import ban removed" test/guard.test.ts "test/guard.test.ts" "R2: outside" \
+      "if (isP(t[x], '*')) find('schema-import', t[x]," "if (false) find('schema-import', t[x],"
+    mutate "R2: the dynamic-import ban removed" test/guard.test.ts "test/guard.test.ts" "R2: outside" \
+      "if (isP(n1, '(') && t[k + 2]?.kind === 'str' && intoSchemas(file, t[k + 2]?.raw ?? '')) find(" "if (false) find("
+    mutate "R1: the value-import rule removed" test/guard.test.ts "test/guard.test.ts" "R1: outside" \
+      "else if (!inSchemas && clause !== 'import type { z }') add('zod-value'" "else if (false) add('zod-value'"
+    mutate "R1: the member rule (z.strictObject outside src/schemas/) removed" test/guard.test.ts "test/guard.test.ts" "R1: outside" \
+      "if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push(" "if (false) out.push("
+    Z_PATCH_IMP="import { z } from 'zod';
+$ENDP_IMP_OLD"
+    Z_PATCH_FN="export function getInline(config: ClientConfig, options: CallOptions = {}): Promise<ParseResult<{ readonly id: string }>> {
+  return request(config, { method: 'GET', route: '/inline', schema: z.strictObject({ id: z.string() }), signal: options.signal });
+}
+
+$ENDP_FN_OLD"
+    mutate "a value import of zod and z.strictObject(...) in an endpoint is a guard finding" src/endpoints.ts "test/guard.test.ts" "every finding in src" \
+      "$ENDP_IMP_OLD" "$Z_PATCH_IMP" "$ENDP_FN_OLD" "$Z_PATCH_FN"
+    mutate_files "R1 loosened (a value import and z.<member> allowed in endpoints) alone: z.strictObject(...) is still a finding (R3)" test/guard.test.ts "every finding in src" red \
+      src/endpoints.ts "$ENDP_IMP_OLD" "$Z_PATCH_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$Z_PATCH_FN" \
+      test/guard.test.ts "else if (!inSchemas && clause !== 'import type { z }') add('zod-value'" "else if (false) add('zod-value'" \
+      test/guard.test.ts "if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push(" "if (false) out.push("
+    mutate_files "R1 loosened AND R3 removed: schema: z.strictObject(...) in an endpoint passes the guard" "test/guard.test.ts -t every.finding.in.src" "every finding in src" green \
+      src/endpoints.ts "$ENDP_IMP_OLD" "$Z_PATCH_IMP" src/endpoints.ts "$ENDP_FN_OLD" "$Z_PATCH_FN" \
+      test/guard.test.ts "else if (!inSchemas && clause !== 'import type { z }') add('zod-value'" "else if (false) add('zod-value'" \
+      test/guard.test.ts "if (member?.kind !== 'id' || !ZOD_TYPE_MEMBERS.has(member.text)) out.push(" "if (false) out.push(" \
+      test/guard.test.ts "$G_R3" "else if (!forwarder) void formMsg;"
+    # the walk: discovery by directory, the unknown-export rule, the factory declaration
+    mutate "walk: discovery limited to the files an index re-exports" test/schema-walk.ts "test/schema-walk.test.ts" "discovery reads the directory|listSchemaFiles lists" \
+      "else if (e.name.endsWith('.ts')) out.push(key);" "else if (e.name.endsWith('.ts') && ['index.ts', 'account.ts', 'page.ts'].includes(key)) out.push(key);"
+    mutate "walk: the unknown-export rule removed" test/schema-walk.ts "test/schema-walk.test.ts" "neither a schema, a declared factory" \
+      "      } else problems.push(\`\${label}: an export that is neither" "      } else void (\`\${label}: an export that is neither"
+    mutate "walk: an exported function need not be a declared factory" test/schema-walk.ts "test/schema-walk.test.ts" "neither a schema, a declared factory" \
+      "if (!declared.has(value)) problems.push(" "if (false) problems.push("
+    mutate "walk: a declared factory is not applied to its example" test/schema-walk.ts "test/schema-walk.test.ts" "declared factory is applied" \
+      "check(\`\${label}[\${f.factory.name}(example)]\`, f.factory(f.example));" "void f;"
+    TX_LOOSE="import { AccountSchema } from './account.ts';
+export const TxSchema = AccountSchema.loose();"
+    addfile_t "a new src/schemas/tx.ts (not re-exported from the index) exports a loose schema: the walk finds it by the directory" src/schemas/tx.ts "$TX_LOOSE" "test/schema-walk.test.ts" "every export of every schema file" red
+    addfile_t "a new src/schemas/tx.ts exports a strict schema (no list edited)" src/schemas/tx.ts "import { z } from 'zod';
+export const TxSchema = z.strictObject({ id: z.int().positive() });" "test/schema-walk.test.ts test/guard.test.ts test/schemas.test.ts" "-" green
+    addfile_t "a new src/schemas/tx.ts exports a plain object" src/schemas/tx.ts "export const settings = { a: 1 };" "test/schema-walk.test.ts" "every export of every schema file" red
+    addfile_t "a new src/schemas/tx.ts exports a function that is not a declared factory" src/schemas/tx.ts "export function helper(): number {
+  return 1;
+}" "test/schema-walk.test.ts" "every export of every schema file" red
+    addfile_t "a new nested src/schemas/deep/er/tx.ts exports a loose schema" src/schemas/deep/er/tx.ts "import { AccountSchema } from '../../account.ts';
+export const TxSchema = AccountSchema.loose();" "test/schema-walk.test.ts" "every export of every schema file" red
+    # discovery limited to the index AND a loose tx.ts: the walk is blind to it (the unmutated discovery sees it: RED just above)
+    cp "$pk/test/schema-walk.ts" "$tmp/walk.bak"; printf '%s\n' "$TX_LOOSE" > "$pk/src/schemas/tx.ts"
+    python3 -I -B -c 'import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+old = "else if (e.name.endsWith(\x27.ts\x27)) out.push(key);"
+if s.count(old) != 1: sys.exit(3)
+open(p, "w", encoding="utf-8").write(s.replace(old, "else if (e.name.endsWith(\x27.ts\x27) && [\x27index.ts\x27, \x27account.ts\x27, \x27page.ts\x27].includes(key)) out.push(key);"))' "$pk/test/schema-walk.ts"
+    cmp -s "$pk/test/schema-walk.ts" "$tmp/walk.bak" && fail "mutant walk limited to the re-exported files: the patch did not change the file"
+    out="$(pm vitest run test/schema-walk.test.ts -t every.export.of.every.schema.file)"; rc=$?
+    cp "$tmp/walk.bak" "$pk/test/schema-walk.ts"; rm -f "$pk/src/schemas/tx.ts"
+    [[ $rc -eq 0 ]] && pass "mutant walk limited to the re-exported files, an unexported loose tx.ts: the walk passes it (blind), where the unmutated discovery turned RED just above" || fail "mutant walk limited to the re-exported files: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$out" | head -n 2 | head -c 200)"
+    # the README's steps, followed literally, keep the suite green; a step left out is not green (the steps are needed)
+    cat > "$tmp/walkthrough.py" <<'PY'
+# Applies the README's "Adding an endpoint" steps, literally, for a new Transaction resource, to the package at argv[1].
+# STEP_SKIP=<n> leaves step n out (the selftest shows the suite is then not green).
+import json, os, sys
+pk = sys.argv[1]
+skip = os.environ.get('STEP_SKIP', 'none')
+def on(n): return skip != str(n)
+def rd(p): return open(os.path.join(pk, p), encoding='utf-8').read()
+def wr(p, s): open(os.path.join(pk, p), 'w', encoding='utf-8').write(s)
+def sub(p, old, new):
+    s = rd(p)
+    if s.count(old) != 1: sys.exit('step does not apply to %s: %r' % (p, old[:60]))
+    wr(p, s.replace(old, new))
+if on(1):  # 1. a NEW schema file, strict, with one nullable field
+    wr('src/schemas/transaction.ts', """import { z } from 'zod';
+import { CurrencyCode, DecimalString } from './account.ts';
+
+export const TransactionSchema = z.strictObject({
+  id: z.int().positive(),
+  amount: DecimalString,
+  currency: CurrencyCode,
+  memo: z.string().min(1).nullable(),
+});
+export type Transaction = z.output<typeof TransactionSchema>;
+""")
+if on(2):  # 2. export the schema and its type from src/schemas/index.ts
+    sub('src/schemas/index.ts', "export type { AccountPage } from './page.ts';\n", "export type { AccountPage } from './page.ts';\nexport { TransactionSchema } from './transaction.ts';\nexport type { Transaction } from './transaction.ts';\n")
+if on(3):  # 3. the nullable field goes on ALLOWED in test/schema-walk.test.ts
+    sub('test/schema-walk.test.ts', "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n", "reason: 'the last page has no cursor: the one nullable field of the envelope' },\n  { path: '$.memo', kind: 'nullable', reason: 'a transaction may have no memo' },\n")
+if on(4):  # 4. a fixture whose body shows every field
+    f = {"description": "GET /transactions/9: one transaction", "request": {"method": "GET", "path": "/transactions/9"}, "status": 200,
+         "headers": {"content-type": "application/json", "x-request-id": "req-9c1d2e3f40a5"},
+         "body": {"id": 9, "amount": "-120.50", "currency": "USD", "memo": "rent"}}
+    wr('fixtures/transaction-get.200.json', json.dumps(f, indent=2) + '\n')
+if on(5):  # 5. the schema in the import of test/replay.test.ts, and a TARGETS row
+    sub('test/replay.test.ts', "import { AccountPageSchema, AccountSchema, parseNoContent, parseResponse } from '../src/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema, parseNoContent, parseResponse } from '../src/index.ts';")
+    sub('test/replay.test.ts', "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n", "  { fixture: 'accounts-list-last.200.json', schema: AccountPageSchema, nullable: ['$.page.nextCursor'] },\n  { fixture: 'transaction-get.200.json', schema: TransactionSchema, nullable: ['$.memo'] },\n")
+if on(6):  # 6. an endpoint function: schema: TransactionSchema, nothing else
+    sub('src/endpoints.ts', "import { AccountPageSchema, AccountSchema } from './schemas/index.ts';\nimport type { Account, AccountPage } from './schemas/index.ts';", "import { AccountPageSchema, AccountSchema, TransactionSchema } from './schemas/index.ts';\nimport type { Account, AccountPage, Transaction } from './schemas/index.ts';")
+    sub('src/endpoints.ts', "/** An endpoint with no content", "export function getTransaction(config: ClientConfig, id: number, options: CallOptions = {}): Promise<ParseResult<Transaction>> {\n  return request(config, { method: 'GET', route: '/transactions/{transactionId}', params: { transactionId: id }, schema: TransactionSchema, signal: options.signal });\n}\n\n/** An endpoint with no content")
+if on(7):  # 7. export the function and the types from src/index.ts
+    sub('src/index.ts', "export { deleteAccount, getAccount, listAccounts, renameAccount } from './endpoints.ts';", "export { deleteAccount, getAccount, getTransaction, listAccounts, renameAccount } from './endpoints.ts';")
+    sub('src/index.ts', "export { AccountPageSchema, AccountSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage } from './schemas/index.ts';", "export { AccountPageSchema, AccountSchema, TransactionSchema, pageOf } from './schemas/index.ts';\nexport type { Account, AccountPage, Transaction } from './schemas/index.ts';")
+PY
+    walkthrough() { # <skipped step or none>: apply the README steps to the scratch copy, typecheck + the whole suite, restore
+      local skipstep="$1" w_ok=1 tsc_out vt_out vt_rc
+      local -a touched=(src/schemas/index.ts src/endpoints.ts src/index.ts test/schema-walk.test.ts test/replay.test.ts)
+      for f in "${touched[@]}"; do cp "$pk/$f" "$tmp/wt.${f//\//_}"; done
+      STEP_SKIP="$skipstep" python3 -I -B "$tmp/walkthrough.py" "$pk" || w_ok=0
+      tsc_out="$(pm tsc -p tsconfig.json)" || w_ok=0
+      vt_out="$(pm vitest run)"; vt_rc=$?
+      for f in "${touched[@]}"; do cp "$tmp/wt.${f//\//_}" "$pk/$f"; done
+      rm -f "$pk/src/schemas/transaction.ts" "$pk/fixtures/transaction-get.200.json"
+      if [[ $vt_rc -eq 0 && $w_ok -eq 1 ]]; then echo "green $(grep -E 'Tests +[0-9]+' <<<"$vt_out" | head -n 1 | sed 's/^ *//')"; else echo "red $(head -c 100 <<<"$tsc_out" | tr '\n' ' ') $(grep -E 'FAIL' <<<"$vt_out" | head -n 1 | head -c 140)"; fi
+    }
+    r="$(walkthrough none)"
+    case "$r" in green*) pass "live: the README's steps, followed literally (a new Transaction resource: schema file, index export, nullable allow-list entry, fixture, TARGETS row, endpoint, public export), keep the typecheck and the whole suite green (${r#green })";; *) fail "live: the README's steps do not keep the suite green" "$r";; esac
+    for k in 2 3; do
+      r="$(walkthrough $k)"
+      case "$r" in red*) pass "live: the README's steps with step $k left out are NOT green (the step is needed)";; *) fail "live: the README's steps with step $k left out stayed green";; esac
+    done
     # addfile <name> <path under the package> <content> [must]: a NEW source file, control GREEN first, removed afterwards
     addfile() {
       local name="$1" file="$pk/$2" content="$3" must="${4:-every finding in src}" c m
