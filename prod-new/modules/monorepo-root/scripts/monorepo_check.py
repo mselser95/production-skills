@@ -2,7 +2,7 @@
 """monorepo_check.py -- the monorepo root's repo.yaml reader and static settings check.
 
   monorepo_check.py check ROOT              settings check; one `file:line: RULE message` per finding
-  monorepo_check.py units ROOT TARGET       TSV `id kind path has-target(1|0) mandatory(1|0)` per unit, for the runner
+  monorepo_check.py units ROOT TARGET       TSV `id kind path has-target(1|0) mandatory(1|0) steps` per unit, for the runner
   monorepo_check.py validate FILE           validate one repo.yaml against docs/repo-schema.md
 
 Exit: 0 clean - 1 findings - 2 cannot run (PyYAML missing, repo.yaml unreadable for `units`).
@@ -74,7 +74,18 @@ OTHER_REFUSED_NAMES = frozenset((".npmrc", "package.yaml", "package.json5"))
 PNPMFILE_RX = re.compile(r"\.?pnpmfile\..*")
 SKIP_DIRS = frozenset(("node_modules", ".git"))
 # The targets a unit of each kind MUST have; the runner fails (never skips) when one is missing.
-MANDATORY = {"service": ("check-fast", "verify"), "app": ("test",), "package": ("test",), "database": ()}
+MANDATORY = {"service": ("check-fast", "verify"), "app": ("check-fast", "test"), "package": ("check-fast", "test"),
+             "database": ()}
+# The ONE place that says what a TypeScript (app/package) unit runs for each target of the vocabulary: the package.json
+# SCRIPTS behind it, in run order. `check-fast` is the type check (`tsc`; vitest does not type-check), `test` is the
+# tests, `verify` is both, type check first, each once. The scripts keep their own names (`typecheck`, `test`) because
+# three packages (format, api-client, ui) pin them in their own suites; this checker requires them in every TS unit. The runner, the CI matrix and the settings check all read this table through ts_steps.
+TS_STEPS = {"check-fast": ("typecheck",), "test": ("test",), "verify": ("typecheck", "test")}
+TS_KINDS = ("app", "package")
+
+
+def ts_steps(target):
+    return TS_STEPS.get(target, (target,))
 
 
 class Loader(yaml.SafeLoader):
@@ -193,6 +204,36 @@ def line_of(text, section, name):
     for i in range(start, len(lines)):
         if re.match(r'\s*"%s"\s*:' % re.escape(name), lines[i]):
             return i + 1
+    return 1
+
+
+def top_level_line(text, key):
+    """1-based line of the top-level `"key":` of a JSON object (nested keys of that name are skipped); 1 if absent."""
+    depth, line, i, n = 0, 1, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+        elif c in "{[":
+            depth += 1
+        elif c in "}]":
+            depth -= 1
+        elif c == '"':
+            j, start = i + 1, line
+            while j < n and text[j] != '"':
+                if text[j] == "\\":
+                    j += 1
+                if j < n and text[j] == "\n":
+                    line += 1
+                j += 1
+            tok = text[i + 1:j]
+            k = j + 1
+            while k < n and text[k] in " \t\r\n":
+                k += 1
+            if depth == 1 and tok == key and k < n and text[k] == ":":
+                return start
+            i = j
+        i += 1
     return 1
 
 
@@ -588,7 +629,7 @@ def unit_has(root, unit, target):
     p = os.path.join(root, unit["path"])
     if unit["kind"] in ("service", "database"):
         return has_make_target(p, target)
-    return has_script(p, target)
+    return all(has_script(p, st) for st in ts_steps(target))
 
 
 def path_problem(root, rel):
@@ -603,6 +644,244 @@ def path_problem(root, rel):
     if rp != real and not rp.startswith(real + os.sep):
         return "resolves outside the repository"
     return None
+
+
+NPM_NAME_PART = r"[a-z0-9][a-z0-9._-]*"
+NPM_NAME_RX = re.compile(r"(?:@%s/)?%s" % (NPM_NAME_PART, NPM_NAME_PART), re.ASCII)
+NPM_RESERVED = ("node_modules", "favicon.ico")
+TS_PATH_CH = re.compile(r"[A-Za-z0-9_@.-]+", re.ASCII)
+NOOP_RX = re.compile(r"(?:true|:|exit(?: 0)?)")
+
+
+def name_problem(name):
+    """None, or why `name` is not a valid npm package name (scoped or not): a non-empty string of at most 214
+    characters, lower case, only a-z 0-9 - . _ (and one `@scope/` prefix), each part starting with a-z or 0-9,
+    and not one of the names npm reserves (`node_modules`, `favicon.ico`)."""
+    if not isinstance(name, str) or not name:
+        return "must be a non-empty string"
+    if len(name) > 214:
+        return "is longer than 214 characters"
+    if not NPM_NAME_RX.fullmatch(name):
+        return ("%r is not a valid npm package name (lower case a-z 0-9 - . _ only, first character of the name "
+                "and of the scope a-z or 0-9, optional @scope/ prefix)" % name)
+    if name in NPM_RESERVED:
+        return "%r is a name npm reserves (%s)" % (name, ", ".join(NPM_RESERVED))
+    return None
+
+
+def _ts_path_ok(tok):
+    segs = tok.split("/")
+    return not tok.startswith("-") and all(sg and sg != ".." and TS_PATH_CH.fullmatch(sg) for sg in segs)
+
+
+def typecheck_problem(cmd):
+    """None, or why a TypeScript unit's `typecheck` script is not a real compiler call. Grammar (runs of spaces and
+    tabs count as one space, ends trimmed; a newline is refused): `tsc --noEmit` | `tsc -p|--project PATH` | `tsc
+    -p|--project PATH --noEmit` | `tsc --noEmit -p|--project PATH` | `tsc -b|--build [PATH]`; PATH is relative,
+    inside the unit (no `..`, not absolute), made of A-Za-z0-9 _ @ . - and `/`."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    toks = re.sub(r"[ \t]+", " ", cmd).strip(" \t").split(" ")
+    ok = False
+    if toks[0] == "tsc" and all(toks[1:]):
+        r = toks[1:]
+        flag = ("-p", "--project")
+        if r == ["--noEmit"]:
+            ok = True
+        elif len(r) == 2 and r[0] in flag and _ts_path_ok(r[1]):
+            ok = True
+        elif len(r) == 3 and r[0] in flag and _ts_path_ok(r[1]) and r[2] == "--noEmit":
+            ok = True
+        elif len(r) == 3 and r[0] == "--noEmit" and r[1] in flag and _ts_path_ok(r[2]):
+            ok = True
+        elif r and r[0] in ("-b", "--build") and (len(r) == 1 or (len(r) == 2 and _ts_path_ok(r[1]))):
+            ok = True
+    if not ok:
+        return ("%r is not one of `tsc --noEmit`, `tsc -p|--project <path>`, `tsc -p|--project <path> --noEmit`, "
+                "`tsc --noEmit -p|--project <path>`, `tsc -b|--build [<path>]` (<path> relative, inside the unit, no "
+                "`..`; runs of spaces and tabs count as one space; nothing chained; a flag outside this list goes "
+                "in tsconfig.json)" % cmd)
+    return None
+
+
+def _top_level_split(cmd):
+    """(operators, segments) of `cmd` outside quotes: operators in order from `||` `;` newline `&&`; segments are the
+    pieces between `&&` only. A backslash escapes the next character; an unterminated quote runs to the end."""
+    ops, segs, cur, i, q = [], [], [], 0, None
+    while i < len(cmd):
+        c = cmd[i]
+        if q:
+            if c == q:
+                q = None
+            elif c == "\\" and q == '"':
+                cur.append(c)
+                i += 1
+                c = cmd[i] if i < len(cmd) else ""
+            cur.append(c)
+        elif c in "'\"":
+            q = c
+            cur.append(c)
+        elif c == "\\":
+            cur.append(c)
+            i += 1
+            cur.append(cmd[i] if i < len(cmd) else "")
+        elif cmd.startswith("||", i):
+            ops.append("||")
+            i += 1
+        elif c == ";" or c == "\n":
+            ops.append(";" if c == ";" else "newline")
+        elif cmd.startswith("&&", i):
+            segs.append("".join(cur))
+            cur = []
+            i += 1
+        else:
+            cur.append(c)
+        i += 1
+    segs.append("".join(cur))
+    return ops, segs
+
+
+def test_problem(cmd):
+    """None, or why a TypeScript unit's `test` script is refused: its status can be replaced by a later command, it
+    ends in a step that adds nothing, or it runs nothing. Refused: not a
+    string; empty; `||`, `;` or a newline outside quotes (each lets a later command's status replace the runner's);
+    a last `&&` step that is a no-op (`true`, `:`, `exit`, `exit 0`); a whole script that is a no-op. Which runner it
+    names, and whether it is a weak one, is not constrained."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    ops, segs = _top_level_split(cmd)
+    if ops:
+        return ("%r uses `%s` outside quotes: a later command's status replaces the runner's, so the script can pass "
+                "whatever the tests do (chain real steps with `&&`)" % (cmd, ops[0]))
+    last = re.sub(r"[ \t]+", " ", segs[-1]).strip(" \t")
+    if NOOP_RX.fullmatch(last):
+        if len(segs) == 1:
+            return "%r is a no-op (`true`, `:`, `exit`, `exit 0`): it runs no test" % cmd
+        return "%r ends in a no-op `&&` step (`true`, `:`, `exit`, `exit 0`) that adds nothing: remove it" % cmd
+    return None
+
+
+# ---- the browser tier (README, "Browser tiers"): a TS unit of kind `app` has one iff its package.json has an `e2e`
+# script; it then MUST carry e2e/runner-image, ONE line naming the container image the CI job runs in, pinned by digest.
+# The reference is untrusted DATA wherever it goes (the CI matrix, `container.image`): this ONE anchored allow-list is
+# the only door. No whitespace, no shell metacharacter, a tag AND a digest, and the tag is not `latest`.
+E2E_IMAGE_FILE = "e2e/runner-image"
+E2E_IMAGE_RX = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?"      # registry host[:port]
+                          r"(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+"               # repository path, one segment or more
+                          r":[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"                # tag
+                          r"@sha256:[0-9a-f]{64}")                              # digest
+
+
+def image_problem(text):
+    """None, or why `text` (the whole content of an e2e/runner-image file) is not exactly one pinned image reference
+    (`<registry>/<path>:<tag>@sha256:<64 hex>`, one trailing newline allowed, nothing else)."""
+    body = text[:-1] if text.endswith("\n") else text
+    if not body:
+        return "is empty"
+    if not E2E_IMAGE_RX.fullmatch(body):
+        return ("%r is not exactly one image reference of the shape <registry>/<path>:<tag>@sha256:<64 hex> "
+                "(lower-case path, no whitespace, no second line, no shell metacharacter)" % body[:120])
+    host = body.split("/", 1)[0]
+    if ":" in host:
+        port = host.rsplit(":", 1)[1]
+        if port != str(int(port)):
+            return "%r names a registry port with a leading zero" % body[:120]
+        if not 1 <= int(port) <= 65535:
+            return "%r names a registry port outside 1-65535" % body[:120]
+    if body.split("@", 1)[0].rsplit(":", 1)[1] == "latest":
+        return "%r has the tag `latest`: pin a version tag as well as the digest" % body[:120]
+    return None
+
+
+def read_runner_image(pkgdir):
+    """(image, None) or (None, why): the validated content of <pkgdir>/e2e/runner-image."""
+    path = os.path.join(pkgdir, E2E_IMAGE_FILE)
+    # ONE check owns links: a link at ANY part from the unit directory to the file (the `e2e` directory or the file) is refused
+    cur = pkgdir
+    for part in E2E_IMAGE_FILE.split("/"):
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return None, "is not a regular file (`%s` is a link: a link at any part of the path is refused)" % part
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, "is missing"
+    except OSError as e:
+        return None, "is unreadable (%s)" % e.strerror
+    if not os.path.isfile(path):
+        return None, "is not a regular file (a link or a directory is refused)"
+    if st.st_size > 1024:
+        return None, "is larger than 1024 bytes"
+    try:
+        with open(path, "rb") as fh:
+            text = fh.read().decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        return None, "is unreadable or not ASCII"
+    why = image_problem(text)
+    if why:
+        return None, why
+    return text[:-1] if text.endswith("\n") else text, None
+
+
+def ts_scripts(pkgdir):
+    data, _, err = read_json(os.path.join(pkgdir, "package.json"))
+    scr = data.get("scripts") if err is None and isinstance(data, dict) else None
+    return scr if isinstance(scr, dict) else {}
+
+
+def e2e_tier(root, unit):
+    """(has_tier, has_prepare) of a unit: only a TS unit of kind `app` with an `e2e` script has a browser tier."""
+    if unit["kind"] != "app":
+        return False, False
+    scr = ts_scripts(os.path.join(root, unit["path"]))
+    return "e2e" in scr, "e2e:prepare" in scr
+
+
+def e2e_findings(u, pkgdir, scr, ptext):
+    """The `e2e-image` and `e2e-script` findings of one TS (app or package) unit whose package.json parsed."""
+    pj = u["path"] + "/package.json"
+    out = []
+    scr = scr if isinstance(scr, dict) else {}
+    has = "e2e" in scr
+    declared = os.path.lexists(os.path.join(pkgdir, E2E_IMAGE_FILE))
+    if has and u["kind"] != "app":
+        out.append((pj, line_of(ptext, "scripts", "e2e"), "e2e-image",
+                    "unit %s: kind %s has an `e2e` script: only a TypeScript app has a browser tier" % (u["id"], u["kind"])))
+    elif has:
+        _, why = read_runner_image(pkgdir)
+        if why:
+            out.append((u["path"] + "/" + E2E_IMAGE_FILE, 1, "e2e-image",
+                        "unit %s: has an `e2e` script, so %s %s" % (u["id"], E2E_IMAGE_FILE, why)))
+    elif declared:
+        out.append((u["path"] + "/" + E2E_IMAGE_FILE, 1, "e2e-image",
+                    "unit %s: %s without an `e2e` script is a dead declaration: remove it or add the script"
+                    % (u["id"], E2E_IMAGE_FILE)))
+    for sname in ("e2e", "e2e:prepare"):
+        if sname in scr and test_problem(scr[sname]):
+            out.append((pj, line_of(ptext, "scripts", sname), "e2e-script",
+                        "unit %s: scripts.%s %s" % (u["id"], sname, test_problem(scr[sname]))))
+    return out
+
+
+def check_names(root, pkgs, f):
+    """rule `pkg-name`: every manifest (root included) has a valid npm name, unique across the workspace."""
+    owner = {}
+    for d, data, text in pkgs:
+        if not isinstance(data, dict):
+            continue
+        pf = os.path.relpath(os.path.join(d, "package.json"), root)
+        ln = top_level_line(text, "name")
+        why = name_problem(data.get("name"))
+        if why:
+            f.append((pf, ln if "name" in data else 1, "pkg-name", "package.json `name` %s" % why))
+            continue
+        owner.setdefault(data["name"], []).append((pf, ln))
+    for name, holders in owner.items():
+        for i, (pf, ln) in enumerate(holders):
+            if len(holders) > 1:
+                other = holders[1] if i == 0 else holders[0]
+                f.append((pf, ln, "pkg-name", "name %r is also the name of %s: pnpm cannot tell two workspace packages "
+                          "of one name apart" % (name, other[0])))
 
 
 def check_workspace(root, f):
@@ -825,6 +1104,7 @@ def check(root):
         pkgs.append((d, data, text))
     for d, data, text in pkgs:
         check_package(root, d, data, text, pm, eng, cat, cats, f)
+    check_names(root, pkgs, f)
     check_files(root, set(d for d, _, _ in pkgs) | parse_failed, f)
     if wsdirs and os.path.isfile(os.path.join(root, "pnpm-workspace.yaml")) \
             and not os.path.isfile(os.path.join(root, "pnpm-lock.yaml")):
@@ -862,16 +1142,28 @@ def check(root):
             if not os.path.isfile(pj):
                 f.append((u["path"] + "/package.json", 1, "unit-target", "unit %s: package.json missing" % u["id"]))
                 continue
-            _, _, perr = read_json(pj)
+            pdata, ptext, perr = read_json(pj)
             if perr:  # one finding for a manifest that does not parse; the rules that read it are skipped
                 if p not in parse_failed:
                     parse_failed.add(p)
                     f.append((u["path"] + "/package.json", 1, "pkg-parse", perr))
                 continue
+            seen = set()
             for t in MANDATORY[u["kind"]]:
-                if not unit_has(root, u, t):
+                for st in ts_steps(t):
+                    if st in seen or has_script(p, st):
+                        continue
+                    seen.add(st)
                     f.append((u["path"] + "/package.json", 1, "unit-target",
-                              "unit %s: package.json has no `%s` script" % (u["id"], t)))
+                              "unit %s: package.json has no `%s` script%s" % (
+                                  u["id"], st, " (the type check: the `check-fast` target of a TypeScript unit runs it)"
+                                  if t == "check-fast" else "")))
+            scr = pdata.get("scripts") if isinstance(pdata, dict) else None
+            for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):
+                if isinstance(scr, dict) and sname in scr and prob(scr[sname]):
+                    f.append((u["path"] + "/package.json", line_of(ptext, "scripts", sname),
+                              "ts-" + sname, "unit %s: scripts.%s %s" % (u["id"], sname, prob(scr[sname]))))
+            f.extend(e2e_findings(u, p, scr, ptext))
             continue
         mk = u["path"] + "/Makefile"
         if unit_catch_all(p):
@@ -971,6 +1263,14 @@ def cmd_units(root, target):
             refused += 1
     if refused:
         return 2
+    if target == "e2e":
+        # the browser tier is not a make target: a unit has it iff it is an app with an `e2e` script (steps: its
+        # `e2e:prepare` when declared, then `e2e`); a service or database is never asked, and none is mandatory
+        for u in data["units"]:
+            tier, prep = e2e_tier(root, u)
+            print("%s\t%s\t%s\t%d\t0\t%s" % (u["id"], u["kind"], u["path"], 1 if tier else 0,
+                                             ("e2e:prepare,e2e" if prep else "e2e") if tier else "-"))
+        return 0
     if shutil.which("make") is None:
         print("monorepo-run: make is not installed; cannot decide which units have %s" % target, file=sys.stderr)
         return 2
@@ -987,8 +1287,10 @@ def cmd_units(root, target):
     if refused:
         return 2
     for u in data["units"]:
-        must = 1 if target in MANDATORY[u["kind"]] else 0
-        print("%s\t%s\t%s\t%d\t%d" % (u["id"], u["kind"], u["path"], 1 if has[u["id"]] else 0, must))
+        # a TS unit's `verify` is derived (type check, then tests): its two scripts are mandatory, so it is too
+        must = 1 if target in MANDATORY[u["kind"]] or (u["kind"] in TS_KINDS and target == "verify") else 0
+        steps = ",".join(ts_steps(target)) if u["kind"] in TS_KINDS else "-"
+        print("%s\t%s\t%s\t%d\t%d\t%s" % (u["id"], u["kind"], u["path"], 1 if has[u["id"]] else 0, must, steps))
     return 0
 
 

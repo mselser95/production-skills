@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""monorepo-ci-matrix.py <root> [<github-output-file>] -- the units of <root>/repo.yaml as a JSON matrix.
+
+Prints {"include":[{"id","path","kind","language","targets"}]} (targets: space-separated, in
+run order) and, with a second argument, appends matrix=<json> to that file.
+Reads repo.yaml through monorepo_check.py (the one reader) and asks it, for EVERY kind, whether a
+unit has a target: the same make_target_state / unit_has the root `make` runner asks (nothing is
+re-implemented here). Exit 1, a message naming the unit and nothing on stdout, for: an unreadable
+or invalid repo.yaml (this includes an unknown language, a duplicate id or path, a path with .. or
+an absolute path), no unit at all, a unit directory that is missing, not a directory or reached
+through a symlink, a unit whose Makefile answers for any target name (catch-all) or cannot be
+asked (unparsable, timed out), and a unit without a mandatory target of its kind. A unit that
+lacks an OPTIONAL target is a visible skip (a `notice:` line on stderr), never a failure.
+A service runs its mandatory targets only (check-fast, verify; `test` is part of verify and the
+unit's own CI does not run it separately), and when `verify` is there and the language's template
+`verify` has `check-fast` among its prerequisites (VERIFY_RUNS_CHECK_FAST; the selftest pins that
+against the three Makefiles) only `verify` is emitted: the template's CI runs it once, not twice.
+`check-fast` must still exist (a missing one is a failure). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
+package.json script names behind check-fast and test (`typecheck test`; `verify` is those two, so it is not emitted); a database runs every one of ORDER the unit has.
+With a second argument it appends THREE lines: matrix=<json> (the line above, byte for byte what it was before the browser
+tier existed), e2e=<json> and has_e2e=true|false. e2e is {"include":[{"id","path","image","prepare"}]} for the units that
+have a browser tier (a TS app with an `e2e` script; monorepo_check.e2e_tier), `prepare` true when the unit declares
+`e2e:prepare`; its `image` is the content of the unit's e2e/runner-image, validated by monorepo_check.image_problem (the one
+anchored allow-list) before it is written: a missing, unpinned or malformed one is exit 1 naming the unit. has_e2e is `false`
+(and e2e {"include":[]}) when no unit has a tier: the workflow skips the e2e job on it, an empty matrix being an error there.
+"""
+import os
+import shutil
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import monorepo_check as mc  # noqa: E402
+
+ORDER = ("check-fast", "verify", "test")
+# service languages whose template Makefile has `verify: check-fast ...` (pinned by monorepo-root-ci-selftest.sh)
+VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python")
+
+
+def state(root, u, target):
+    """The checker's own verdict: 'present' | 'idle' | 'norule' | 'catch-all' | 'error' (+ why)."""
+    p = os.path.join(root, u["path"])
+    if u["kind"] in ("service", "database"):
+        st = mc.make_target_state(p, target)
+        return st, (mc.unit_why(p) or "") if st == "error" else ""
+    return ("present" if mc.unit_has(root, u, target) else "norule"), ""
+
+
+def targets(root, u, errors):
+    """The unit's targets in run order; appends to errors a message for every unit-level failure."""
+    mandatory = mc.MANDATORY[u["kind"]]
+    # a service asks its mandatory targets; a TS unit asks check-fast (the type check) and test and NOT verify (verify
+    # is those two, derived: emitting it as well would run both twice); a database asks every target of ORDER
+    asked = ([t for t in ORDER if t in mandatory] if u["kind"] == "service" else
+             [t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS else list(ORDER))
+    out = []
+    for t in asked:
+        st, why = state(root, u, t)
+        if st == "present":
+            out.append(t)
+        elif st in ("catch-all", "error"):
+            errors.append("unit %s: path %s: target %s cannot be decided (%s%s)" % (
+                u["id"], u["path"], t, "Makefile answers for any target name" if st == "catch-all" else "make could not be asked",
+                ": " + why if why else ""))
+            return out
+        elif t in mandatory:
+            errors.append("unit %s: path %s: mandatory target %s is missing (%s)" % (u["id"], u["path"], t, st))
+        else:
+            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)
+    if u["kind"] in mc.TS_KINDS:
+        # the entries a TS leg runs are the package.json SCRIPT names behind the targets (monorepo_check.ts_steps, the one
+        # table): `typecheck` then `test`, so the workflow's `pnpm run <entry>` needs no mapping of its own
+        out = [sc for t in out for sc in mc.ts_steps(t)]
+    if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:
+        out = [t for t in out if t != "check-fast"]
+    return out
+
+
+def main(argv):
+    if len(argv) not in (2, 3):
+        print("usage: monorepo-ci-matrix.py <root> [<github-output-file>]", file=sys.stderr)
+        return 2
+    root = argv[1]
+    ryaml = os.path.join(root, "repo.yaml")
+    data, err = mc.load_yaml(ryaml)
+    bad = mc.validate_repo(data, mc.unit_lines(ryaml)) if not err else [(1, err)]
+    if bad:
+        for ln, msg in bad:
+            print("repo.yaml:%d: %s" % (ln, msg), file=sys.stderr)
+        return 1
+    if not data["units"]:
+        print("repo.yaml: no unit: a root workflow that runs nothing must not be green", file=sys.stderr)
+        return 1
+    if shutil.which("make") is None:
+        print("monorepo-ci-matrix: make is not installed; cannot decide which targets the units have", file=sys.stderr)
+        return 1
+    mc.install_signal_handlers()
+    include, e2e, problems = [], [], 0
+    for u in data["units"]:
+        pp = mc.path_problem(root, u["path"])
+        if pp is None and not os.path.isdir(os.path.join(root, u["path"])):
+            pp = "directory is missing"
+        if pp:
+            print("repo.yaml: unit %s: path %s: %s" % (u["id"], u["path"], pp), file=sys.stderr)
+            problems += 1
+            continue
+        errors = []
+        ts = targets(root, u, errors)
+        for e in errors:
+            print("repo.yaml: " + e, file=sys.stderr)
+        problems += len(errors)
+        include.append({"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"],
+                        "targets": " ".join(ts)})
+        tier, prep = mc.e2e_tier(root, u)
+        if tier:
+            image, why = mc.read_runner_image(os.path.join(root, u["path"]))
+            if why:
+                print("repo.yaml: unit %s: path %s: %s %s" % (u["id"], u["path"], mc.E2E_IMAGE_FILE, why), file=sys.stderr)
+                problems += 1
+            else:
+                e2e.append({"id": u["id"], "path": u["path"], "image": image, "prepare": prep})
+    if problems:
+        return 1
+    matrix = mc.json.dumps({"include": include}, separators=(",", ":"))
+    print(matrix)
+    if len(argv) == 3:
+        with open(argv[2], "a", encoding="utf-8") as f:
+            f.write("matrix=%s\n" % matrix)
+            f.write("e2e=%s\n" % mc.json.dumps({"include": e2e}, separators=(",", ":")))
+            f.write("has_e2e=%s\n" % ("true" if e2e else "false"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

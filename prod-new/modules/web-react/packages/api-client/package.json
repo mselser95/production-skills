@@ -1,0 +1,25 @@
+{
+  "name": "@ds-scope/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The one place a generated web app talks to the backend API: a typed request wrapper and ONE parseResponse that turns anything a server or the network can do into a typed result.",
+  "engines": { "node": ">=24 <27" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": ["src"],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "fast-check": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

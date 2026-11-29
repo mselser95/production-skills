@@ -1,0 +1,10 @@
+{
+  "description": "DELETE /accounts/42: a 200 with a JSON body where none is expected (a body error: only an empty 204 / 205 is no-content)",
+  "request": { "method": "DELETE", "path": "/accounts/42" },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req-0a7d41c2e9b5"
+  },
+  "body": { "deleted": true, "id": 42 }
+}

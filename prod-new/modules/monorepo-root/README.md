@@ -14,7 +14,7 @@ Not placed in the assembled repo (`exclude`): this README.
 | `pnpm-workspace.yaml` | workspace globs `apps/*` and `packages/*`; the ONE `catalog:` (every version is written here); install policy (below) |
 | `.nvmrc` | `26`, inside `engines.node` |
 | `tsconfig.base.json` | the strict TypeScript base every TS unit extends; this module is its only owner |
-| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic |
+| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic; `make e2e` (not part of those three) runs the browser tier of the units that have one (no install, no container) |
 | `repo.yaml`, `docs/repo-schema.md` | the unit inventory and its schema |
 | `scripts/monorepo-settings-check.sh`, `scripts/monorepo_check.py`, `scripts/monorepo-run.sh` | the settings gate, the one `repo.yaml` reader, the Makefile's runner |
 | `.gitignore`, `.editorconfig` | `.gitignore` merges by `union-lines` (`root_merge`), so a service that declares the same glob composes |
@@ -67,6 +67,47 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   `node_modules/` is not walked) is refused: a service that needs JS tooling becomes a workspace package on purpose.
   `tracked-node-modules`: a file under `node_modules/` that git tracks is refused (`git ls-files`, asked only when the root has a
   `.git`; a tree that is not a git repository cannot tell a committed `node_modules/` from an install, so it gets no finding).
+- `ts-typecheck`: a TypeScript unit's `scripts.typecheck` (when present; a missing one is `unit-target`) must be a
+  non-empty string that is exactly one of five families: `tsc --noEmit`; `tsc -p <path>` / `tsc --project <path>`;
+  `tsc -p <path> --noEmit`; `tsc --noEmit -p <path>` (also `--project` in both); `tsc -b [<path>]` /
+  `tsc --build [<path>]` (the build form, optionally followed by ONE project path, and nothing else: `tsc -b --noEmit`
+  is valid only in newer compilers and is refused). Runs of spaces and tabs count as one space and the ends are
+  trimmed (whitespace is not a finding); a newline is refused. Nothing is chained or piped (`&&`, `||`, `;`, `|`,
+  backticks, `$(`: all refused, so `|| true` cannot hide a failure).
+  `<path>` is relative and inside the unit: characters `A-Za-z0-9_@.-` and `/`, no empty or `..` segment, no leading
+  `-`, not absolute. `""`, `null`, a number, `true`, `exit 0`, `echo skip` are refused. The check does not read the
+  unit's `tsconfig.json` (that `strict` and `noEmit` or an `outDir` are set is not checked).
+  A flag the grammar does not have goes in `tsconfig.json`, not on the command line: `tsc --incremental --noEmit`
+  becomes `"incremental": true` under `compilerOptions`, and `tsc --pretty --noEmit` becomes `"pretty": true`.
+  `npx tsc` and `pnpm exec tsc` are refused because `pnpm run` already puts the workspace's compiler on `PATH`.
+  `ts-test`: `scripts.test` must be a non-empty string whose exit status is the runner's. Grammar, outside quotes
+  (single or double; a backslash escapes the next character): the script is REFUSED when it contains `||`, `;` or a
+  newline (the status of a later command can replace the runner's: `a ; b` exits with `b`'s, and so does `a || b` when `a` fails), when its
+  last `&&` step is a no-op (`true`, `:`, `exit`, `exit 0`: `vitest run && true` still fails when the tests fail, but the step adds nothing and is refused as noise), or when the whole script is a
+  no-op. Refused: `vitest run || exit 0`, `vitest run || :`, `vitest run; true`, `vitest run; exit 0`,
+  `vitest run; echo done`, `vitest run || echo failed`, `vitest run && true`. Accepted: `vitest run`,
+  `vitest run --coverage`, `tsc -p tsconfig.json && vitest run` (a script of two real steps chains them with `&&`),
+  `node -e "a;b"` (the `;` is inside quotes). NOT caught, because the rule refuses failure-swallowing and empty
+  scripts, not weak ones: `vitest run --passWithNoTests`, `echo "no tests"`, `node -e ""`, any pipe
+  (`vitest run | tee log` exits with the last command's status), any single `&` (`vitest run & true`), a swallow
+  hidden in quotes or a subshell (`sh -c "vitest run || true"`, `vitest run && (true)`). Which runner it names is NOT constrained.
+- `e2e-image`: a TypeScript unit of kind `app` whose `package.json` has an `e2e` script has a browser tier and MUST have
+  `e2e/runner-image`: exactly one line, `<registry>/<path>:<tag>@sha256:<64 lower-case hex>` (one trailing newline allowed,
+  nothing else: no second line, no whitespace, no CRLF, no shell metacharacter, a tag AND a digest, the tag is not `latest`;
+  one anchored allow-list, the only door the reference passes before it reaches the CI matrix, where it is DATA). A missing,
+  unreadable, oversized or malformed file, and a link at ANY part of the path (the file, or its `e2e` directory), is a finding at the file; a `runner-image` in a unit with NO `e2e` script is
+  a finding too (a dead declaration); an `e2e` script on a `package` is a finding (only an app has a browser tier).
+  `e2e-script`: the `e2e` and `e2e:prepare` scripts (when present, on any TS unit) follow the `ts-test` grammar: no `||`, `;` or
+  newline outside quotes, no no-op `&&` tail, not a no-op as a whole, a non-empty string.
+- `pkg-name`: every `package.json` (the workspace packages and the root) has a `name` that is a non-empty string of at
+  most 214 characters, lower case `a-z 0-9 - . _`, whose first character (and the scope's) is `a-z` or `0-9`
+  (so no leading `.`, `_`, `-` or `~`), optionally `@scope/` first (the scope follows the same character rules). `~`
+  is refused anywhere (npm refuses it in new names; a workspace-private name has no use for it), and so are the two
+  names npm reserves, `node_modules` and `favicon.ico` (core-module names are not checked). The name must also be
+  UNIQUE across the root and the workspace packages: a duplicate is one
+  finding per offending file, naming the other file (pnpm refuses or mis-resolves two workspace packages of one name
+  at install time, far from the cause). A finding is reported at the line of the top-level `"name"` key (a nested key
+  of that name written first does not mislead it).
 - `repo.yaml` (`repo-yaml`, `unit-path`), `unit-unlisted` (a directory under `apps/`, `packages/`,
   `services/`, or `db/`, that is not in `repo.yaml`), `unit-target` (a unit lacks a mandatory target, or its
   Makefile answers for any target name).
@@ -76,7 +117,7 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
 | kind | mandatory | optional (a missing one is a `skip` line) |
 |------|-----------|-------------------------------------------|
 | service | `check-fast`, `verify` | `test` |
-| app, package | `test` | `check-fast`, `verify` |
+| app, package | `check-fast` (the script `typecheck`, `tsc`), `test`; `verify` is derived: `typecheck` then `test` | none |
 | database | none | `check-fast`, `verify`, `test` |
 
 One function decides "this unit has target T", used by the check and by `scripts/monorepo-run.sh`: for a service
@@ -113,7 +154,7 @@ random-name probe is asked for each unit (after the list pass and the control qu
 for any name is refused as a catch-all before any target question is asked of it; a unit on which a question hangs (a forwarding `%: ; +$(MAKE) $@`) is state error, finding "timed out", not a catch-all, and nothing more is
 asked of it. Test hooks, not settings: `MONOREPO_QUESTION_TIMEOUT=<seconds>` lowers both limits (a timeout case costs 2 s),
 `MONOREPO_QUESTION_LOG=<file>` appends one line per question actually asked. For an
-app or package the function reads `package.json` `scripts`. A unit that lacks a mandatory target makes the runner
+app or package the function reads `package.json` `scripts`: the target `check-fast` is the script `typecheck` (vitest does not type-check, so without it a type error that no test runs ships green), `test` is `test`, and `verify` needs both and runs them in that order, each once (`monorepo_check.py` `TS_STEPS` is the one table the runner, the CI matrix and the settings check read; the packages keep the script names `typecheck` / `test`: three of them (`format`, `api-client`, `ui`) pin those names in their own suites, and the settings check requires both scripts in every TypeScript unit; a unit's own `check-fast` or `verify` script, if it has one, is NOT run by the root. The settings check asks that a `typecheck` script exists (`unit-target`) and that it is a real compiler call and `test` is not vacuous: rules `ts-typecheck` and `ts-test`, grammar in the rule list above). A TS unit without a `typecheck` script is a `unit-target` finding. A unit that lacks a mandatory target makes the runner
 FAIL before any unit target is run, and `make check-fast` / `make verify` stop at the settings check first. The inspection asks `make` about a unit in a fixed order, by EXIT STATUS only (nothing printed is read), and every question after the first carries `-o <each makefile make read>` (--assume-old: no makefile is remade by it, so a makefile being remade can never be the thing that answers). 1) The list pass, always first: `make -C <unit> -q -f <unit makefile> -f <list makefile> <random name>`; the module-owned list makefile, written into a private temp dir, records `$(MAKEFILE_LIST)` in a file by a parse-time `$(shell printf ...)` and declares `.PHONY: <random control name>` with no rule; the exit status of the pass is not used for the verdict (it only picks the words of the finding when no list was written), and a list that is empty, or names something that does not exist as a path from the unit directory (a name with a space or a newline splits into words that do not), leaves the unit unanswerable: error, fail closed (a name that does exist is accepted, for example `../common.mk`, which is also what `-o` names). The list file is written atomically (a name made in the private directory, then moved over the final name), so a pass that is cut at any moment leaves a complete list or none: the pass waits for make to exit; a pass that reaches its 5 s limit is killed like any other question (SIGKILL to its process group) and, when it had written its complete list, is not an error: that list is used. A pass that wrote no list is told apart in the finding: it timed out (the finding says it timed out listing the unit's makefiles, with the seconds), make could not read the Makefile (it exited non-zero, as with an error guard or a syntax error: the finding says so and gives the exit status), or the list names something that is not a path from the unit directory (the words above). A makefile that rewrites an included makefile on every parse (version.mk: FORCE with a recipe that writes it) makes make 4.3 restart during the list pass: the pass then runs to its 5 s limit and the complete list it already wrote is used, so the unit is judged correctly but costs about 5 s per inspection there (3.81: about 0.1 s). A generated makefile whose generation takes longer than the list pass's limit is cut at the limit and the unit is then an error or judged without it: measured on 3.81 and 4.3 with a generation of sleep 8 written through a redirect, the first inspection judges the unit without it (no rule for the target) after 5.1 s, the killed generation leaves the file EMPTY (0 bytes: the redirect created it and the kill skips make's delete-on-interrupt), the next inspections say the same in 0.1 s, and the user's own make verify fails (no rule to make target) until that file is deleted or regenerated; a generation that ends inside the limit leaves a complete file (2 s: present, one generation, under the list pass only). The list pass is the one place where an included makefile that has a rule may be remade (a parse-time `$(shell ...)` runs there too). 2) The control question: `make -C <unit> -q -f <unit makefile> -f <list makefile> -o <each listed makefile> <control name>`; it answers 0 only when every makefile make read has settled; non-zero or a timeout (a makefile that make still wants to remake and cannot pin: an included makefile that is missing and whose rule does not create it, or a makefile rule that never converges) is state error, fail closed: the unit's makefiles do not settle. 3) `make -C <unit> -q -o ... <target>`; only if that answers 0 does it ask `make -C <unit> -q -B -o ... <target>` (the same question with every file considered out of date, so the verdict does not depend on whether the unit's outputs are fresh); only if the last question asked answered 2 does it ask `make -C <unit> -n -o ... <target>`. The random-name probe for a catch-all (a `%:` rule or `.DEFAULT:`) is asked as question 3 too, with `-o`. Verdict: -q 1 = present; -q 0 and -q -B 1 = present (the target was only up to date), unless a file or directory named like the target sits beside the Makefile and the rule is not `.PHONY` (the real run says up to date: idle, with a `.PHONY` hint); -q -B 0 = idle (nothing to run even with everything out of date); an answer of 2 asks -n: 0 = present, 2 = missing. A question that times out is state error (the finding says: timed out, with the limit that applied to that question), the list pass included, except a list pass that timed out after writing its complete list, which is used, and once one question for a unit timed out nothing more is asked for that unit in this run: a unit costs at most 5 s for the list pass plus one timeout (5 s for the control, 5 s more for the control with no -o that follows a timed-out one, 20 s for another question). Under `-q` make executes the recipe lines marked `+` or containing `$(MAKE)` of the target and of its prerequisites, each recipe at most up to its first line that is neither (an upper bound: it stops at the first out-of-date prerequisite whose recipe starts with a plain line; a file target that a `+` line just created may be deleted again). The `-B` question executes the same classes of lines, passed on to sub-makes in question mode as well, but MORE of them, since nothing counts as up to date. Under `-n` make walks the WHOLE recipe, so every `+` / `$(MAKE)` line of the target and of all its out-of-date prerequisites runs (a sub-make in dry-run mode runs its `+` lines and not its plain lines). Apart from the remake in the list pass and from -n, no plain recipe line runs under any question. The judgment is the same on GNU make 3.81 and 4.3 for every shape measured, and the same before and after a real run (an included makefile that has a rule, with no rule that runs anything for the target, is idle, and so is verify: gen.mk with gen.mk such an included makefile; the same unit with verify: build or a $(MAKE) build line is present; an included makefile that a rule creates, or a generated makefile that carries the target, is judged like a plain one), except: a recipe made only of `+` / `$(MAKE)` lines that run nothing (`verify:` with `+true`, `+@echo ok`, or `$(MAKE) check-fast` with `check-fast: ;`): 3.81 answers 1 to `-q` (present), 4.3 answers 0 to `-q` and to `-q -B` (idle, fail-closed: such a recipe verifies nothing); `verify: +false` differs too (3.81: `-q` 2 and `-n` 2 = missing; 4.3: `-q` 1 = present) and on both the root `make verify` ends non-zero; an included makefile that is missing and whose rule does not create it (`-include gen.mk` with `gen.mk: ; @true`) is error on 3.81 for every target (the control does not settle) and, on 4.3, judged by the target alone (idle without a recipe, present with one). On GNU make 4.4.1 one more shape differs: `-o NAME` restarts for ever when NAME is made by a DOUBLE-COLON rule that has prerequisites (`Makefile:: Makefile.in`, `gen.mk:: gen.in`), where 3.81 and 4.3 end; the control with `-o` then times out (5 s), a second control with no `-o` decides (exit status 0: the unit is judged with no pins, as plain make answers it; a loop again: a timeout, error), so the judgment of those shapes is the same as on 4.3 and costs one more 5 s control. Measured: GNU make 3.81, 4.3 and 4.4.1; no other version was.
 The runner runs each unit with stdin from `/dev/null`, reads the whole unit list before running any, refuses a
 unit path that is a symlink or resolves outside the repository, announces how many units it will run and
@@ -137,8 +178,156 @@ Install scripts: `strictDepBuilds` and `onlyBuiltDependencies: []` govern DEPEND
 `preinstall` / `postinstall` / `prepare` scripts are the repository's own code and DO run on a plain `pnpm install`.
 This module's root Makefile and root `package.json` have no install target (they only delegate to `monorepo-run.sh`);
 a human or CI that installs should pass `--ignore-scripts` (`pnpm install --frozen-lockfile --ignore-scripts`), as the
-live selftest does for its network installs.
+live selftest does for its network installs and the root CI workflow's `ts` leg does.
 Measured on GNU make 3.81 (macOS), 4.3 (Debian bookworm) and 4.4.1 (Ubuntu 26.04, the CI image): the judgments above, except one known divergence of 4.3: a recipe whose `+` / `$(MAKE)` first lines SUCCEED with nothing to do (`verify:` with `+true`, or `$(MAKE) check-fast` where `check-fast: ;`) answers `-q` 0 there, so it is judged idle = missing (RED, fail closed), where 3.81 judges it present. Not proven: other GNU make versions. Limits of the list pass, the control and `-o`: an included makefile that is a PREREQUISITE of the target counts as old, so `verify: gen.mk` (with `gen.mk` an included makefile that has a rule) is idle. A makefile included only when `MAKECMDGOALS` contains the target is not listed (the list pass uses a random goal): UNUSUAL, not handled; for such a unit the look may remake that makefile, so "no makefile is remade" holds for the makefiles the list pass names, not for those. A target that lives only in a generated makefile is seen after the list pass has generated it (the pass is run first and generates it); a unit whose generation needs a step outside make should run that step first. A makefile rule whose recipe leaves its prerequisite NEWER than the makefile (`Makefile:: Makefile.in` with `@true`, `Makefile.in` newer) ends for plain `make` (the user's own `make verify` runs), but `make -o Makefile` loops on 3.81, 4.3 and 4.4.1 (4.4.1 also when the prerequisite is older): the control with `-o` times out (5 s), a second control with no `-o` settles, and the unit is judged on its target (present for a real `verify`; the unit costs the 5 s of the first control); on 3.81 the second control does not settle either, so the unit stays error with the finding "timed out" there. A makefile rule that really never converges for plain `make` (its recipe changes the makefile every time and leaves the prerequisite newer) is state error with the finding "timed out" on every version (RED, whatever `verify` is, a real one too), and nothing more is asked for it in that run. Measured: on 4.3 and 4.4.1 both controls time out (the one with `-o`, then the one without), 15 s in all with the list pass; on 3.81 the control with `-o` times out (5.0 s) and the control without `-o` answers 1 in 0.1 s, so the first timeout stands: 5.2 s in all with the list pass. An included makefile that is MISSING and whose rule does not create it (`-include gen.mk` with `gen.mk: ; @true`, or a FORCE'd `-include version.mk` whose recipe writes nothing) is the one stated difference between the versions: GNU make 3.81 answers `-q` 1 to every target for it (it wants to remake the makefile), which would judge the target present with nothing to run, so the control catches it first and the unit is error ("the unit's makefiles do not settle"), RED, even for a real `verify`; 4.3 judges the target alone (idle without a recipe, present with one). CI runs 4.4.1.
+
+## The root CI workflow (`.github/workflows/monorepo-ci.yml`)
+
+In a monorepo the Go and Rust unit workflows under `services/<id>/.github/` are not read by GitHub, and this root workflow
+runs a SUBSET of what a unit's own workflows run: on a pull request a Go unit gets `make verify` (which includes `check-fast`
+and `e2e`), `make probe-selftests`, `govulncheck ./...` and `gosec -exclude-generated ./...`, each from the unit's directory
+at the version the Go template pins; a Python or Rust unit gets `make verify`; a TS package gets its package targets. What a
+unit's workflows run and this one does not is listed BY NAME under "Pinned exceptions" below, and that list is pinned item by
+item by the suite (it compares every workflow file of each unit template, `ci.yaml`, `pr.yaml` and `nightly.yaml` for Go).
+Jobs:
+`discover` (reads `repo.yaml` through `scripts/monorepo-ci-matrix.py` and emits the matrix; FAILS on an unreadable or invalid
+inventory, an unknown language, a duplicate id or path, a unit directory that is missing or a symlink, on zero units, and
+on a unit the checker cannot decide for: a Makefile that answers for any target name, one make cannot read or that times
+out, or a service without a mandatory target), `root` (`make settings-check`: the workspace and catalog rules of this
+README; needs python3 with PyYAML and make, no pnpm, no network), `units` (one leg per unit: the language's toolchain,
+then the unit's own targets, then the language's extra gates; a language with no branch FAILS the leg), `e2e` (only when a
+unit has a browser tier: see "Browser tiers") and `required`
+(`if: always()`; the one required check).
+
+What protects against a skipped unit. `required` needs EVERY other job and tests that each `needs.<job>.result` is
+`success`: a failed, cancelled or skipped `discover`, `root` or `units` is red, and `units` is `success` only when every leg
+of the matrix succeeded. There is no separate "legs equal units" count: it would compare the discovery output with itself
+(the matrix is the only list of units there is), so it could not fail. The matrix is exactly the discovery output (the
+selftest refuses a hard-coded one), discovery refuses zero units, and the strategy is `fail-fast: false` so one red unit does not
+cancel the other legs' evidence; `required` still fails in that case, because `needs.units.result` is `failure` as soon as one leg failed.
+
+Targets per kind, asked of the checker (`monorepo_check.py`'s `make_target_state` / `unit_has`, the function the root `make`
+runner asks; the script does not re-implement it). A service must have its mandatory targets, `check-fast` and `verify`, and runs `verify` (which includes `check-fast`, see below)
+(`test` is part of `verify`, and the Go template's own CI never runs it separately); an app or package must have `typecheck` and `test` and runs both, the type check first (its `targets` entries are those script names, `typecheck test`; its `verify` is those two, so it is not emitted: no double run); a database runs whichever of the three its Makefile defines,
+possibly none. "Has no such optional target" is a visible skip (a `notice:` line in the discover log); a mandatory
+target that is missing, or any unit the checker cannot decide for, fails discovery naming the unit.
+
+Per language, derived from the unit's own single-repo workflows and CHECKED by the selftest (`PARITY`). The suite reads EVERY
+workflow file of the unit template (Go: `ci.yaml`, `pr.yaml`, `nightly.yaml`; Python: `python-unit.yml`; Rust: whatever exists)
+step by step and CLASSIFIES each command line of each `run:` step: plumbing (a pinned list: `echo`, `exit`, `mkdir`, shell
+keywords and tests, checkout, upload/download-artifact, cache), or an ITEM it understands exactly (`make <targets>` with every
+target taken and the variables it sets, a `go install <module>@<version>`, a tool installed in the same job and run, `bash
+scripts/<x>.sh`, `go test` / `go build`, the uv `venv` and `pip install` lines, a non-plumbing action). A command line it cannot
+classify (`make -f` / `-C` / `-n`, `$MAKE x`, `make ${{ ... }}`, `go run`, `npx`, a tool not installed in that job, a job-level
+`uses:`) is RED ("unknown step shape: teach the reader or list it"). Each item must then be RUN by the root leg or be a pinned
+exception. "The root leg runs it" is BEHAVIOURAL: the suite executes the leg's own scripts for that language against fake
+`make` / tools that log every call, and an item counts only when the log shows that call from the unit's directory (an `echo`, a
+`make -n`, a heredoc or an `if false` is not a run). A `make` target counts when it was called, or is a prerequisite
+(transitively) of a called target in the template's own Makefile (`verify` runs `check-fast`, `e2e`, `fuzz`, `chaos`...), but an
+item that carries variables (`make fuzz FUZZTIME=...`) is only the call with those variables. An exception whose item the unit
+workflows no longer have, or that the leg now runs, is stale and RED; an item that is neither run nor listed is RED; a tool
+version that differs from the unit workflow's is RED. Toolchain SETUP is part of it: Go `actions/setup-go` (same action,
+`go-version-file` at the unit's `go.mod`, cache keyed by the unit's `go.sum`, pinned by commit SHA where the template uses the
+`v5` tag), Python's `venv` and hash-pinned `pip install -r ci/uv-requirements.txt`; Rust has no unit workflow, so its leg is
+pinned against `rust-toolchain.toml` (no version literal in the leg, `--profile` as the file declares); TS has none either, so
+it is pinned against the root `package.json` (`packageManager` for pnpm, `.nvmrc` through `setup-node`: the MAJOR it names (`26`), which `monorepo_check` keeps inside `engines.node`; the floating `engines.node` range is not used for the toolchain).
+
+| Language | What a pull request gets in the root leg | Source |
+|----------|-------------------------------------------|--------|
+| Go | `make verify` (includes `check-fast`, `e2e`, `lint`, `race`, `coverage`, `chaos`, `fuzz`, `acceptance-audit`: the audit measures the unit's changed lines only when the unit has `acceptance/*.yaml` specs, and with none, as scaffolded, prints `0 specs -- nothing to audit yet` and audits nothing) once, `make probe-selftests`, `govulncheck ./...`, `gosec -exclude-generated ./...`, golangci-lint | `ci.yaml`, `pr.yaml` |
+| Python | `make verify` (includes `check-fast`, `lock-check`, `test-lanes-cover`, `audit`), after the hash-pinned uv install | `python-unit.yml` |
+| Rust | `make verify` (includes `check-fast`), after `rustup toolchain install --profile minimal` from the unit's `rust-toolchain.toml` | none exists |
+| TS | the package's `pnpm run` targets, after node (the major in `.nvmrc`) and pnpm (`packageManager`) | none exists |
+
+Discovery emits only `verify` for a service whose template `verify` has `check-fast` as a prerequisite (all three service languages;
+the suite reads the three Makefiles), so `check-fast` is not run twice; a missing `check-fast` is still a discovery failure.
+
+### Pinned exceptions
+The root leg does NOT run these, on purpose (the list lives in the selftest; each line is one item of the Go template's workflows):
+- `install gitleaks`, `run gitleaks`: a repo-wide secret scan, not a per-unit gate, and the root workflow has no secret-scan job: nothing scans a monorepo pull request for secrets here.
+- `install syft`, `run syft`: the SBOM of a built image; the root leg builds none.
+- `uses docker/build-push-action`: the image build; the root leg builds no image.
+- `make kill-durability`: SIGKILLs a real container (`scripts/kill-durability.sh`), so it needs a docker daemon and the unit's image, which the root leg does not build.
+- `make test-advisory`: advisory in the template (`continue-on-error: true`); this workflow forbids `continue-on-error`, so a blocking run would change its meaning.
+- `script scripts/coverage.sh`, `script scripts/changed-line-coverage.sh`: advisory in the template (`continue-on-error: true`), so the root leg does not call them as separate steps. `changed-line-coverage.sh` itself works from a unit directory (it diffs with `git diff --relative`, so paths are relative to the directory holding `go.mod`, as the coverage profile's are; the suite of the template checks a module at `services/a` against the same module at the repository top). It is reached through `make acceptance-audit` inside `make verify`, and that audits something only when the unit has `acceptance/*.yaml` specs; with none (as scaffolded) it prints `0 specs -- nothing to audit yet` and exits 0. So a scaffolded unit has NO blocking changed-line check here, and a unit with specs has one per unit.
+- `install actionlint`, `script scripts/verify-standard.sh`: the four-group production-standard probe with actionlint, merged across artifacts; it reads a repository-shaped unit tree (its own `.github/workflows`, which a monorepo unit does not have in a place GitHub reads) and has not been shown to run from a unit directory: NOT run, not proven.
+- `go build`, `uses actions/attest-build-provenance`: build provenance of `./cmd/<SERVICE>`; needs `id-token: write` and `attestations: write`, which this workflow (`contents: read`) refuses.
+- Schedule-only items of `nightly.yaml`: `make fuzz [FUZZTIME]`, `make chaos [CHAOS_COUNT]`, `go test`, `install gremlins`, `run gremlins`, `make load`, `make soak [SOAK_MINUTES]`, `make sim [SIM_SEED]`. This workflow has no `schedule` trigger and no nightly leg: NOTHING RUNS THESE NIGHTLY IN A MONOREPO (the default-length `fuzz` and `chaos` still run inside `make verify`).
+- Python: the `nightly` job of `python-unit.yml` is `make audit`; the audit runs inside `make verify` on every pull request and push, but nothing re-runs it on a clock in a monorepo.
+- Rust: no unit workflow exists, so nothing is compared beyond the setup pin; a workflow appearing in `service-rust/.github/workflows` is red until its items are run or listed.
+
+Python gates run once. `python-unit.yml` is placed at the root by the assembler and has its own triggers (pull request and push
+with `paths:` filters relative to the repository root, and a nightly schedule) and a `workflow_call` entry. This root workflow
+does not call it and nothing else does. At a monorepo root those triggers can fire (a change to the root `Makefile` or to the file
+itself matches), but its guard step finds no Python unit there (no `ci/uv-requirements.txt`) and skips every later step. So a Python
+unit's `check-fast` and `verify` run once, from the matrix leg; the nightly audit runs nowhere in a monorepo.
+
+The `ts` leg installs with `pnpm install --frozen-lockfile --ignore-scripts`. Which setting governs: `strictDepBuilds` and
+`onlyBuiltDependencies: []` in `pnpm-workspace.yaml` govern the DEPENDENCIES' install scripts only; a workspace package's own
+`preinstall` / `postinstall` / `prepare` are not covered by them (see "Install scripts"), so the command-line flag is what keeps
+them from running in CI.
+
+Security: every action pinned by commit SHA, `permissions: contents: read`, no `pull_request_target`, no secret, no
+`continue-on-error` anywhere, `persist-credentials: false` on every checkout (the `units` checkout also sets `fetch-depth: 0`: the units job fetches full history, and its run step resolves a base commit from the pull request base or the push's previous head), `concurrency` per ref, the unit path validated
+again in the leg before use, no `${{ }}` in a `run:`.
+
+Design, in five lines. (A) The root workflow runs `make` per unit itself, with one toolchain step per language; (B) calling each unit's
+reusable workflow was refused: only `python-unit.yml` is reusable and at the root (Go's and Rust's sit inside the unit and are not `workflow_call`),
+and a `uses:` must be static, so a matrix cannot choose it. A is the only design that runs ALL languages today without editing the pinned Go template,
+with one matrix and one aggregate. The cost: the Python toolchain step (hash-pinned uv) repeats `python-unit.yml`'s, and
+`python-unit.yml` stays for the single layout. The Go leg installs the golangci-lint and govulncheck the Go template pins and passes `CHANGED_LINE_COVERAGE_BASE`.
+
+No path filter in this version, on purpose (the selftest refuses `paths` / `paths-ignore`): a filter is how a unit gets silently skipped; a later change can add a tested one.
+A monorepo with no unit yet has a red root workflow (discovery refuses zero units): add the first unit, or do not enable the check until then.
+Needs PyYAML on the runner's `python3` (the module already requires it). Tested by `scripts/tests/monorepo-root-ci-selftest.sh`; it has not run on GitHub.
+
+## Browser tiers
+
+A TypeScript unit of kind `app` HAS a browser tier iff its `package.json` has a script named `e2e`. The contract, which the web
+app of a repository implements and this root only runs:
+
+- `e2e/runner-image` in the unit directory: exactly one line, a container image reference pinned by digest
+  (`<registry>/<path>:<tag>@sha256:<64 hex>`; a registry port, when present, is 1-65535 with no leading zero). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
+- optionally a script `e2e:prepare`; when present it runs first (`pnpm --dir <unit> run e2e:prepare`) and builds what the tier needs
+  from other workspace packages.
+- the tier is `pnpm --dir <unit> run e2e`, as a NON-root user, on a workspace installed with `pnpm install --frozen-lockfile --ignore-scripts` at the root (the CI job runs that
+  install; `make e2e` does not, and expects an existing install).
+  The root sets no variable of its own (in particular none that stops a runner from downloading browsers: the image already has
+  them); the unit's scripts and config say what else they need.
+
+What CI does. `discover` writes two more outputs next to `matrix` (whose bytes do not change): `e2e`, `{"include":[{id,path,image,
+prepare}]}` for the units that have a tier, and `has_e2e`, `true` or `false`. The job `e2e` runs only when `has_e2e` is `true` (an
+empty matrix is an error on the platform, so with no tier the job is skipped, not run empty), one leg per unit,
+`fail-fast: false`, 15 minutes, in `container: image: ${{ matrix.image }}` with options `--user 1001 --ipc=host` (non-root uid,
+host IPC for the browser). It checks out without credentials, validates the unit path, installs pnpm at the root `packageManager`
+version with the image's npm under a prefix in `$RUNNER_TEMP` (writable by uid 1001; that prefix's `bin` goes on `GITHUB_PATH`; node
+is read from the image, not set up), installs the workspace frozen and without lifecycle scripts, then runs prepare when the matrix
+says so and the tier. Every matrix value reaches a script through `env:`, never interpolated in `run:`. `required` needs `e2e` and
+accepts `success`, or `skipped` ONLY when `HAS_E2E` is exactly `false`; a failure, a cancellation, a skip while it is `true` and an
+empty or unknown `HAS_E2E` are red. The selftest pins the job's shape and allows exactly these relaxations of its general rules:
+one job-level `if` (on `e2e`, that expression); a step-level `if` exists only in `units` (the language selector), in no other job; job `e2e` has an exact allow-list of job keys, of `strategy` keys and of step keys (`name`, `uses`, `with`, `run`, `env`), and no job has `services`, `defaults` or a `runs-on` other than the one runner label; the `HAS_E2E` env of `required`, and a `container:` block only with image
+`${{ matrix.image }}` and exactly those options.
+
+`make e2e` runs, through `monorepo-run.sh`, the tier of every unit that has one (prepare, then `e2e`; the first failing script stops the
+run and fails it). It is NOT part of `check-fast`, `verify` or `test`, and it starts no container and installs nothing (it expects the workspace already installed with `pnpm install`): it needs the unit's tooling and
+browsers where it runs, and when they are absent the unit's own tooling fails (the root adds nothing, and does not read
+`e2e/runner-image`: `settings-check` does). With no unit that has a tier it prints a notice and exits 0. A service or database is never
+asked for an `e2e` make target here.
+
+The job's `pnpm install --frozen-lockfile` needs a committed root lockfile, and the existing rule `lockfile-missing` demands
+one for any workspace with JS packages: a unit with a tier in a repository that never ran `make lock` is red at `settings-check`
+before the job could fail. The suite does not and cannot check the hosting platform's runner uid, nor what the platform mounts into a
+job container (the workspace, `$HOME`, `$RUNNER_TEMP`); `--user 1001` is a statement about the platform that only a run there proves.
+
+The job's shape is pinned by that suite: the timeout, the exact step list (names, order, the `env` values of each step, `uses` only on the
+checkout, no `GITHUB_ENV` write, one `GITHUB_PATH` append), so a change to the job is made in the workflow AND in the suite: in the `E2E_STEPS` table (step names, order and per-step `env`), the pinned
+timeout and the per-step env mapping in `static()`, and the checkout rule (in each of `discover`, `root`, `units` and `e2e`, step 0 is the SHA-pinned checkout, its `with` is exact, apart from `fetch-depth: 0` in `units`, and no other step may use a checkout; a new job is not covered until it is added to that list). The suite checks the shape of a pinned action reference (40 hex plus a version comment), not that the SHA is the commit of that version. The
+mutants quote workflow text as their anchors, so a reworded step needs its mutants' anchors updated ("the edit changed nothing" is the failure you will see). The CI suite
+reads the workflow with a plain YAML load, so a duplicate key is read last-wins there; what the hosting platform does with a duplicate key was not measured.
+
+NOT validated: the `e2e` job has NEVER run on the hosting platform. It is checked by the static suite
+(`scripts/tests/monorepo-root-ci-selftest.sh`, with mutants), by the steps' scripts run against fakes, and by actionlint where
+installed, and nothing else; the behaviour of the container options, of uid 1001 on the runner and of the image there is unmeasured.
 
 ## Adding a unit
 
@@ -162,8 +351,10 @@ a workspace with JS packages and no root `pnpm-lock.yaml` (`lockfile-missing`), 
 
 ## Not here
 
-A CI workflow, at the repository root, that calls each unit's workflow (a unit's own `.github/workflows/` under `services/<id>/` is not read by GitHub), a CI workflow that runs `pnpm install --frozen-lockfile` (the settings check itself runs in `make check-fast` and `make verify`), the
-root `production.yaml` v2 `units:` stanza (a later step generates it from `repo.yaml`), the tools a unit
+A root-level `pnpm install` (only the `ts` legs of the root workflow install, with `--frozen-lockfile --ignore-scripts`; the settings
+check runs in `make check-fast`, `make verify` and the workflow's `root` job), a secret-scan job, image build and SBOM jobs, a scheduled
+(nightly) run, the root
+`production.yaml` v2 `units:` stanza (a later step generates it from `repo.yaml`), the tools a unit
 uses (eslint, vitest config), Docker.
 
 Tested by `scripts/tests/monorepo-root-selftest.sh` (needs python3 with PyYAML). The default run is hermetic

@@ -1,5 +1,5 @@
 import { isSupportedLocale } from './locale.ts';
-import { MAX_INPUT_LENGTH, failWith, okText, readOptions } from './types.ts';
+import { MAX_INPUT_LENGTH, checkedLater, failWith, okText, oneOf, readOptions } from './types.ts';
 import type { FormatResult } from './types.ts';
 
 export type DateStyle = 'short' | 'medium' | 'long' | 'full';
@@ -27,6 +27,7 @@ export interface CalendarDateOptions {
 const INSTANT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?(Z|[+-][0-9]{2}:[0-9]{2})$/;
 const CALENDAR = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
 const STYLES: readonly string[] = ['short', 'medium', 'long', 'full'];
+const STYLES_OR_NONE: readonly string[] = [...STYLES, 'none'];
 
 /** A run of ASCII digits as an integer, without Number() or parseInt(). */
 function digits(s: string | undefined): number {
@@ -65,7 +66,7 @@ function formatter(key: string, locale: string, o: Intl.DateTimeFormatOptions): 
  * Invalid text is `bad-instant`; an unknown zone is `bad-time-zone`.
  */
 export function formatDate(isoInstant: string, opts: DateOptions): FormatResult {
-  const options = readOptions<DateOptions>(opts, ['locale', 'timeZone', 'dateStyle', 'timeStyle']);
+  const options = readOptions<DateOptions>(opts, { locale: checkedLater, timeZone: checkedLater, dateStyle: oneOf(STYLES_OR_NONE), timeStyle: oneOf(STYLES_OR_NONE) });
   if (options === undefined) return failWith('bad-options');
   const dateStyle = options.dateStyle ?? 'medium';
   const timeStyle = options.timeStyle ?? 'medium';
@@ -106,7 +107,7 @@ export function formatDate(isoInstant: string, opts: DateOptions): FormatResult 
  * shift with the machine's zone.
  */
 export function formatCalendarDate(ymd: string, opts: CalendarDateOptions): FormatResult {
-  const options = readOptions<CalendarDateOptions>(opts, ['locale', 'dateStyle']);
+  const options = readOptions<CalendarDateOptions>(opts, { locale: checkedLater, dateStyle: oneOf(STYLES) });
   if (options === undefined) return failWith('bad-options');
   const dateStyle = options.dateStyle ?? 'medium';
   if (!STYLES.includes(dateStyle)) return failWith('bad-options');

@@ -168,6 +168,8 @@ c="$(fresh tgt2)"; sed -i.b 's/^check-fast:/check-fasx:/' "$c/services/orders/Ma
 expect "a service without the check-fast target is RED" 1 "unit-target .*no check-fast" check "$c"
 c="$(fresh tgt3)"; jedit "$c/packages/tokens/package.json" 'del d["scripts"]["test"]'
 expect "a package without a test script is RED" 1 "packages/tokens/package.json:1: unit-target .*no .test" check "$c"
+c="$(fresh tgt4)"; jedit "$c/packages/tokens/package.json" 'del d["scripts"]["typecheck"]'
+expect "a package without a typecheck script (the type check, the check-fast target of a TS unit) is RED, naming the unit and the script" 1 "packages/tokens/package.json:1: unit-target unit tokens: package.json has no .typecheck. script \\(the type check" check "$c"
 
 # ---- repo.yaml schema: malformed files are refused
 V() { printf '%s' "$2" > "$tmp/v-$1.yaml"; bash -c '"$0" -B "$1" validate "$2"' "$py" "$D/scripts/monorepo_check.py" "$tmp/v-$1.yaml"; }
@@ -194,7 +196,7 @@ for u in a b c; do
   printf 'check-fast:\n\t@echo "%s check-fast" >> "$(LOG)"\nverify:\n\t@echo "%s verify" >> "$(LOG)"; %s\n' "$u" "$u" "$([[ $u == b ]] && echo 'exit 3' || echo true)" > "$F/services/$u/Makefile"
 done
 printf 'check-fast:\n\t@echo "db check-fast" >> "$(LOG)"\n' > "$F/db/Makefile"
-printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"test":"x","check-fast":"x"}}\n' > "$F/packages/p/package.json"
+printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"test":"vitest run","typecheck":"tsc -p tsconfig.json"}}\n' > "$F/packages/p/package.json"
 printf "lockfileVersion: '9.0'\n" > "$F/pnpm-lock.yaml"
 printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\n' > "$F/fakepnpm"; chmod +x "$F/fakepnpm"
 cat > "$F/repo.yaml" <<'E'
@@ -211,7 +213,7 @@ export LOG="$tmp/calls.log"; export PNPM="$F/fakepnpm"
 : > "$LOG"; expect "make check-fast: one line per unit, every unit that has it runs" 0 "check-fast svc-a: ok" make -s -C "$F" check-fast
 want=$'svc-a: ok\ncheck-fast svc-b: ok\ncheck-fast pkg-p: ok\ncheck-fast svc-c: ok\ncheck-fast db: ok'
 out="$(make -s -C "$F" check-fast 2>&1)"; [[ "$out" == *"$want"* && "$out" == *"over 5 unit(s)" ]] && pass "make check-fast prints one line per unit, in repo.yaml order" || fail "check-fast lines" "$out"
-[[ "$(tr '\n' ' ' < "$LOG")" == "a check-fast b check-fast pnpm --dir $F/packages/p run check-fast c check-fast db check-fast a check-fast b check-fast pnpm --dir $F/packages/p run check-fast c check-fast db check-fast " ]] \
+[[ "$(tr '\n' ' ' < "$LOG")" == "a check-fast b check-fast pnpm --dir $F/packages/p run typecheck c check-fast db check-fast a check-fast b check-fast pnpm --dir $F/packages/p run typecheck c check-fast db check-fast " ]] \
   && pass "units are called by their own mechanism (make -C / pnpm --dir) in order" || fail "call log" "$(tr '\n' ' ' < "$LOG")"
 : > "$LOG"; expect "make verify: the first failing unit fails the run" 2 "verify svc-b: FAIL \(2\)" make -s -C "$F" verify
 [[ "$(tr '\n' ' ' < "$LOG")" == "a verify b verify " ]] && pass "first failure stops: later units are not called" || fail "stop on first failure" "$(tr '\n' ' ' < "$LOG")"
@@ -223,7 +225,7 @@ expect "the settings-check target runs the check (the fake tree is valid)" 0 "^O
 B="$tmp/base"; cp -R "$alone" "$B"
 for p in a dist; do
   mkdir -p "$B/packages/$p"
-  printf '{"name":"%s","version":"1.0.0","private":true,"scripts":{"test":"true"},"dependencies":{"typescript":"catalog:"}}\n' "$p" > "$B/packages/$p/package.json"
+  printf '{"name":"%s","version":"1.0.0","private":true,"scripts":{"typecheck":"tsc -p tsconfig.json","test":"vitest run"},"dependencies":{"typescript":"catalog:"}}\n' "$p" > "$B/packages/$p/package.json"
 done
 sed -i.b 's|^units: \[\]|units:\n  - { id: pkg-a, kind: package, language: ts, path: packages/a }\n  - { id: pkg-dist, kind: package, language: ts, path: packages/dist }|' "$B/repo.yaml"; rm "$B/repo.yaml.b"
 minlock "$B"
@@ -374,6 +376,57 @@ repo_yaml() { # <dir> <id:path>...
     for u in "$@"; do printf '  - { id: %s, kind: service, language: go, path: %s }\n' "${u%%:*}" "${u#*:}"; done; } > "$d/repo.yaml"
 }
 logis() { [[ "$(tr '\n' ',' < "$LOG")" == "$1" ]]; }
+
+# ---- a TypeScript unit's type check: mandatory, run by check-fast and verify, not by test (vitest does not type-check)
+# `check-fast` for a TS unit is its `typecheck` script, `test` its `test` script, `verify` both in that order, once each
+# (monorepo_check.py TS_STEPS is the one table). A fake pnpm logs its calls and fails `run typecheck` when FAIL_TC is set.
+TP="$(cd "$tmp" && pwd -P)"
+tsroot() { # <dir>: a root with one package unit, pkg-p, whose scripts are typecheck and test
+  local d="$1"; mkfake "$d"; mkdir -p "$d/packages/p"
+  printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"typecheck":"tsc -p tsconfig.json","test":"vitest run"}}\n' > "$d/packages/p/package.json"
+  minlock "$d"
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-p, kind: package, language: ts, path: packages/p }\n' > "$d/repo.yaml"
+  printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\n[[ "$*" == *" run typecheck" && -n "${FAIL_TC:-}" ]] && exit 4\nexit 0\n' > "$d/fakepnpm"; chmod +x "$d/fakepnpm"
+}
+ts_missing() { jedit "$1/packages/p/package.json" 'del d["scripts"]["typecheck"]'; local out rc; out="$(check "$1" 2>&1)"; rc=$?
+  [[ $rc -eq 1 ]] && grep -Eq 'packages/p/package.json:1: unit-target unit pkg-p: package.json has no .typecheck. script' <<<"$out"; }
+ts_units() { local d="$1" t row
+  for t in check-fast:typecheck verify:typecheck,test test:test; do
+    row="$("$py" -B "$d/scripts/monorepo_check.py" units "$d" "${t%%:*}" 2>&1)"
+    [[ "$row" == "$(printf 'pkg-p\tpackage\tpackages/p\t1\t1\t%s' "${t#*:}")" ]] || return 1
+  done; }
+ts_run() { local d="$1" want="$3"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" "$2" >/dev/null 2>&1 || return 1; [[ "$(cat "$LOG")" == "$want" ]]; }
+ts_checkfast() { ts_run "$1" check-fast "pnpm --dir $1/packages/p run typecheck"; }
+ts_verify() { ts_run "$1" verify "pnpm --dir $1/packages/p run typecheck"$'\n'"pnpm --dir $1/packages/p run test"; }
+ts_test() { ts_run "$1" test "pnpm --dir $1/packages/p run test"; }
+ts_fail() { local d="$1" t out rc
+  for t in check-fast verify; do
+    : > "$LOG"; out="$(FAIL_TC=1 PNPM="$d/fakepnpm" make -s -C "$d" "$t" 2>&1)"; rc=$?
+    [[ $rc -ne 0 && "$out" == *"$t pkg-p: FAIL (4) in script typecheck"* && "$(cat "$LOG")" == "pnpm --dir $d/packages/p run typecheck" ]] || return 1
+  done; }
+tsn=0
+tsok() { local name="$1"; shift; tsn=$((tsn + 1)); local d="$TP/ts-$tsn"; tsroot "$d"; if "$@" "$d"; then pass "TS unit: $name"; else fail "TS unit: $name"; fi; }
+tsok "no typecheck script: the settings check is RED naming the unit and the script" ts_missing
+tsok "units check-fast / verify / test list pkg-p with the target present and mandatory (scripts typecheck / typecheck,test / test)" ts_units
+tsok "make check-fast runs pnpm run typecheck, once" ts_checkfast
+tsok "make verify runs the type check then the tests, once each" ts_verify
+tsok "make test runs the tests only (the type check is check-fast's)" ts_test
+tsok "a failing type check fails check-fast and verify, names the unit and the script, and verify does not go on to the tests" ts_fail
+tsi=0
+tsmut() { # <name> <file in the root> <old> <new> <check>: the check is GREEN on an unmutated copy placed the same way, RED after the edit
+  local name="$1" f="$2" old="$3" new="$4" chk="$5"; tsi=$((tsi + 1)); local c="$TP/tsm$tsi-ctl" m="$TP/tsm$tsi"
+  tsroot "$c"; tsroot "$m"
+  "$chk" "$c" >/dev/null 2>&1 || { fail "control for mutant: $name" "the unmutated copy fails the check"; return; }
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if "$chk" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+tsmut "the mandatory rule for the type check removed" scripts/monorepo_check.py '"app": ("check-fast", "test"), "package": ("check-fast", "test"),' '"app": ("test",), "package": ("test",),' ts_missing
+tsmut "the runner skips check-fast for a TS unit" scripts/monorepo-run.sh 'if [[ "$has" != "1" ]]; then echo "$target $id: skip (no $target)"; continue; fi' 'if [[ "$has" != "1" || ( "$kind" == package && "$target" == check-fast ) ]]; then echo "$target $id: skip (no $target)"; continue; fi' ts_checkfast
+tsmut "verify of a TS unit leaves the type check out" scripts/monorepo_check.py '"verify": ("typecheck", "test")' '"verify": ("test",)' ts_verify
+tsmut "the runner goes on after a failed script of a TS unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi' 'if false; then break; fi' ts_fail
 M1="$tmp/b3a"; mkfake "$M1"; svc_make "$M1/services/x" x "check-fast verify"; svc_make "$M1/services/y" y "check-fast"
 repo_yaml "$M1" svc-x:services/x svc-y:services/y
 : > "$LOG"; out="$(make -s -C "$M1" verify 2>&1)"; rc=$?
@@ -552,7 +605,8 @@ bsx() { # <red|green> <label> <unit Makefile text>: like bs_root / bs_red, with 
   bsxn=$((bsxn + 1)); d="$(mk2 "bsx-$bsxn" "$3")"; echo src > "$d/services/x/src.c"; echo in > "$d/services/x/gen.in"; echo in > "$d/services/x/Makefile.in"
   touch -t 200001010000 "$d/services/x/gen.in" "$d/services/x/Makefile.in"
   for n in first second third; do
-    : > "$LOG"; out="$(make -s -C "$d" verify 2>&1)"; rc=$?
+    # test hook: these shapes make the list pass and the control wait out their limit on GNU make 4.x (5 s each by default); 1 s is enough: a settled question answers in milliseconds
+    : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=1 make -s -C "$d" verify 2>&1)"; rc=$?
     if [[ "$1" == green && $rc -eq 0 && "$out" == *"verify svc-x: ok"* ]]; then pass "double-colon, $2: the root make verify is green on the $n run"
     elif [[ "$1" == red && $rc -ne 0 && ! -s "$LOG" && "$out" == *"svc-x: Makefile has no verify target"* ]]; then pass "double-colon, $2: the root make verify is RED on the $n run, no recipe ran"
     else fail "double-colon, $2: root make verify, $n run" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"; fi
@@ -602,12 +656,12 @@ QL="$tmp/questions.log"; : > "$QL"; MONOREPO_QUESTION_LOG="$QL" bash "$T5/script
 [[ -s "$QL" ]] && ! grep -qvE "__monorepo_(probe|control)_" "$QL" && pass "a catch-all unit is asked only about the random probe name and the control name (every logged question names one), never about verify" \
   || fail "probe first" "$(head -c 300 "$QL")"
 # a question that times out leaves nothing running: every question is its own process group, killed on timeout and afterwards.
-# MONOREPO_QUESTION_TIMEOUT=2 is the test hook (default 20 s). Markers: `sleep 3737.<pid>` / `sleep 3738.<pid>` / `MARK=storm<pid>`.
+# MONOREPO_QUESTION_TIMEOUT=1 is the test hook (default 20 s). Markers: `sleep 3737.<pid>` / `sleep 3738.<pid>` / `MARK=storm<pid>`.
 leftover() { pgrep -f -- "$1" > /dev/null 2>&1; }
 LKM="3737.$$"; BGM="3738.$$"
 TLK="$(mk2 leak "$CFR"'verify: build\nbuild:\n\t+$(MAKE) -f sub.mk t\n')"; printf 't:\n\t+sleep %s\n' "$LKM" > "$TLK/services/x/sub.mk"; : > "$TLK/services/x/build"
-SECONDS=0; : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=2 make -s -C "$TLK" verify 2>&1)"; rc=$?; el=$SECONDS
-if [[ $rc -ne 0 && "$out" == *"unit svc-x: timed out asking make about the verify target"* ]] && ! leftover "sleep $LKM" && ((el < 60)); then # bounded, not fast: catches a hang; 4 questions x 2 s by design, a loaded runner needs headroom
+SECONDS=0; : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=1 make -s -C "$TLK" verify 2>&1)"; rc=$?; el=$SECONDS
+if [[ $rc -ne 0 && "$out" == *"unit svc-x: timed out asking make about the verify target"* ]] && ! leftover "sleep $LKM" && ((el < 60)); then # bounded, not fast: catches a hang; 4 questions x 1 s by design, a loaded runner needs headroom
   pass "a question that times out (a sub-make of a + line sleeping) is judged missing and no process of that tree is left (${el}s)"
 else fail "timeout leaves processes" "rc=$rc el=$el left=$(pgrep -f -- "sleep $LKM" | tr '\n' ' ') $(head -c 300 <<<"$out")"; fi
 leftover "sleep $LKM" && pkill -f -- "sleep $LKM"
@@ -1130,9 +1184,12 @@ def five(label, text, want, extra=None):
         if os.path.exists(os.path.join(d, f)): os.utime(os.path.join(d, f), (946684800, 946684800))
     def judge(): m._rc_cache.clear(); return m.make_target_state(d, "verify")
     def real(): subprocess.run(["make", "-C", d, "verify"], capture_output=True)
+    # the double-colon shapes make every judgement wait out the probe limit on GNU make 4.x (5 s by default, 25 s per case): 1 s, as the cases below that need a timeout
+    m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0
     pts = [judge()]; real(); pts.append(judge()); pts.append(judge())
     if os.path.exists(os.path.join(d, "src.c")): os.utime(os.path.join(d, "src.c"), None)
     pts.append(judge()); real(); pts.append(judge())
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
     say(pts == [want] * 5, "-B look pinned, %s: judged %s at all five points" % (label, want), "points %s" % pts)
 SRC = {"src.c": "x"}
 five("`-include gen.mk` with a rule + .PHONY verify (no rule runs anything)", GEN + ".PHONY: verify\n", "idle")
@@ -1186,7 +1243,7 @@ d = os.path.join(UD, "never-converges-plain"); os.makedirs(d)
 open(os.path.join(d, "Makefile"), "w").write(".PHONY: verify\nMakefile:: Makefile.in\n\t@echo '# $$$$' >> Makefile; touch -t 203001010000 Makefile.in\nverify: build\nbuild: src.c\n\tcp src.c build\n")
 for f in ("src.c", "Makefile.in", "build"): open(os.path.join(d, f), "w").write("x")
 os.utime(os.path.join(d, "Makefile"), (946684800, 946684800)); os.utime(os.path.join(d, "Makefile.in"), (946684900, 946684900))
-m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0; fresh_state(); t0 = time.time(); st_np = m.make_target_state(d, "verify"); st_np2 = m.make_target_state(d, "check-fast"); el_np = time.time() - t0
+m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0; fresh_state(); t0 = time.time(); st_np = m.make_target_state(d, "verify"); st_np2 = m.make_target_state(d, "check-fast"); el_np = time.time() - t0
 why_np = m.unit_why(d); m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
 say(st_np == "error" and st_np2 == "error" and why_np == "timeout" and el_np < 30, "a makefile rule that never converges for plain make is error / timed out (not present, not catch-all), one timeout for two targets", "state %s %s why %s after %.1fs" % (st_np, st_np2, why_np, el_np))
 # THE DANGEROUS DIRECTION of the fallback control (one case, every make version): a unit that COMBINES a double-colon makefile rule whose prerequisite is newer
@@ -1200,7 +1257,7 @@ say(st_np == "error" and st_np2 == "error" and why_np == "timeout" and el_np < 3
 # CODE COMMENT, what this case does and does not catch: the second control (no `-o`) in monorepo_check.makefile_names is accepted only on exit status 0. Weaken it to
 # "any status that is not a timeout" (or remove the check) and GNU make 3.81, whose `-q` answers 1 for every target while a makefile cannot be remade, turns these
 # units into "present". On 4.3 and 4.4.1 the path never sees such a status, so those mutants stay GREEN there: CI (4.4.1) cannot catch them, only a run on 3.81 does.
-m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0; comb_state = {}
+m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0; comb_state = {}
 for tag, tail in (("phony", ".PHONY: verify FORCE\n"), ("semi", ".PHONY: verify FORCE\nverify: ;\n")):
     d = os.path.join(UD, "comb-" + tag); os.makedirs(d)
     open(os.path.join(d, "Makefile"), "w").write("Makefile:: Makefile.in\n\t@true\n-include version.mk\nversion.mk: FORCE\n\t@echo V=1 > version.mk\nFORCE:\n" + tail)
@@ -1217,7 +1274,7 @@ else:
 # the review's shapes: an included makefile that make REMAKES (a FORCE'd `-include version.mk`) or that is MISSING and whose rule does not create it. Before the
 # list-first order GNU make 3.81 answered `-q` 1 to every target for them: `.PHONY: verify` or `verify: ;` was judged present with nothing to run.
 mk_ver = subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]; is381 = "3.81" in mk_ver
-m.MAKE_TIMEOUT = 3.0; m.PROBE_TIMEOUT = 3.0
+m.MAKE_TIMEOUT = 2.0; m.PROBE_TIMEOUT = 2.0
 def shape(tag, inc, verify, extra=None):
     d = os.path.join(UD, "inc-" + tag); os.makedirs(d); open(os.path.join(d, "Makefile"), "w").write(inc + verify)
     for f, body in (extra or {}).items(): open(os.path.join(d, f), "w").write(body)
@@ -1314,8 +1371,10 @@ m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
 if "GNU Make 4" in mk_ver:
     FW = lproot("force", "-include version.mk\nversion.mk: FORCE\n\t@echo V=1 > version.mk\nFORCE:\n.PHONY: verify check-fast FORCE\nverify:\n\t@echo ok\ncheck-fast:\n\t@echo ok\n")
     n_ok, worst = 0, 0.0
+    m.PROBE_TIMEOUT = 2.0  # the list pass runs to this limit on every inspection (5 s by default); the complete list it wrote is used either way
     for i in range(3):
         t = time.time(); o = lpun(FW); d = time.time() - t; worst = max(worst, d); n_ok += o == []
+    m.PROBE_TIMEOUT = 5.0
     say(n_ok == 3 and worst <= 30, "make 4.x: a FORCE'd `-include version.mk` whose recipe writes it, with a real verify: present %d of 3 inspections (slowest %.1fs, limit 30 s)" % (n_ok, worst), "%d ok of 3, slowest %.1fs" % (n_ok, worst))
 # a GENERATED makefile (an include with a rule that writes it through a redirect, slower than a blink): the list pass waits for make, so on a fresh clone
 # the unit carrying the target is present, the generated file is complete and the user's own make still works; the generation ran under the list pass only
@@ -1375,6 +1434,142 @@ P
 while IFS= read -r l; do case "$l" in "ok   "*) pass "${l#ok   }";; "FAIL "*) fail "${l#FAIL }";; *) fail "matrix output" "$l";; esac; done < "$tmp/matrix.out"
 [[ -s "$tmp/matrix.out" ]] || fail "matrix produced no output"
 
+# ---- the manifest rules `ts-typecheck`, `ts-test` (a script that cannot fail is no gate) and `pkg-name` (one valid name each)
+# candidate fixtures: a root with TS package units whose `scripts` / `name` are written as RAW JSON, then checked.
+vr() { # <dir> <name> <typecheck json> <test json> [<pkg dir name>]: the package at packages/<dir name> (default p), appended to repo.yaml
+  local d="$1" pd="${5:-p}"; mkdir -p "$d/packages/$pd"
+  printf '{"name":%s,"version":"1.0.0","private":true,"scripts":{"typecheck":%s,"test":%s}}\n' "$2" "$3" "$4" > "$d/packages/$pd/package.json"
+  if [[ -f "$d/repo.yaml" ]]; then printf '  - { id: pkg-%s, kind: package, language: ts, path: packages/%s }\n' "$pd" "$pd" >> "$d/repo.yaml"
+  else printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-%s, kind: package, language: ts, path: packages/%s }\n' "$pd" "$pd" > "$d/repo.yaml"; fi
+  minlock "$d"
+}
+vri=0
+vnew() { vri=$((vri + 1)); VR="$TP/vr$vri"; mkfake "$VR"; }
+vcase() { # <label> <rule> <typecheck json> <test json>: RED naming the rule and the file, at the script's line
+  local out rc; vnew; vr "$VR" '"p"' "$3" "$4"; out="$(check "$VR" 2>&1)"; rc=$?
+  if [[ $rc -eq 1 ]] && grep -Eq "^packages/p/package.json:[0-9]+: $2 unit pkg-p: scripts\.${2#ts-} " <<<"$out" && [[ "$(grep -c ': ts-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
+}
+vgood() { local out rc; vnew; vr "$VR" "${VGN:-\"p\"}" "$2" "$3"; out="$(check "$VR" 2>&1)"; rc=$?; [[ $rc -eq 0 ]] && grep -q '^OK' <<<"$out" && pass "$1" || fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; }
+for v in '""' '"true"' '"exit 0"' '"echo skip"' 'null' '7' '"tsc -p tsconfig.json || true"' '"tsc -p ../other/tsconfig.json"' '"echo ok && tsc -p tsconfig.json"' '"tsc -p tsconfig.json; true"' '"tsc -p tsconfig.json | cat"' '"tsc -p $(echo x)"'; do
+  vcase "ts-typecheck: typecheck = $v is RED" ts-typecheck "$v" '"vitest run"'
+done
+for v in '"tsc -p tsconfig.json"' '"tsc --project tsconfig.json"' '"tsc --noEmit"' '"tsc -p tsconfig.json --noEmit"' '"tsc --noEmit -p tsconfig.json"' '"  tsc -p ./src/tsconfig.build.json  "'; do
+  vgood "ts-typecheck: typecheck = $v is accepted" "$v" '"vitest run"'
+done
+for v in '"tsc --project ./src/tsconfig.json --noEmit"' '"tsc --noEmit --project ./src/tsconfig.json"' '"tsc -b"' '"tsc --build"' '"tsc -b tsconfig.build.json"' '"tsc --build ./src/tsconfig.json"' '"tsc  -p   tsconfig.json"' '"tsc\t--noEmit"'; do
+  vgood "ts-typecheck: typecheck = $v is accepted (build form; project forms; runs of blanks are one)" "$v" '"vitest run"'
+done
+for v in '"tsc -b --noEmit"' '"tsc -b a b"' '"tsc --build ../x"' '"tsc --pretty"' '"tsc --incremental --noEmit"' '"npx tsc --noEmit"' '"pnpm exec tsc --noEmit"' '"tsc --noEmit\ntrue"'; do
+  vcase "ts-typecheck: typecheck = $v is RED" ts-typecheck "$v" '"vitest run"'
+done
+for v in '""' 'null' '7' '"true"' '"exit 0"' '":"' '"vitest run || true"'; do
+  vcase "ts-test: test = $v is RED" ts-test '"tsc -p tsconfig.json"' "$v"
+done
+for v in '"vitest run"' '"node --test"' '"jest"'; do vgood "ts-test: test = $v is accepted (the runner is not constrained)" '"tsc -p tsconfig.json"' "$v"; done
+# the failure-swallowing class: `||`, `;` and a newline outside quotes, and a no-op last `&&` step
+for v in '"vitest run || exit 0"' '"vitest run || :"' '"vitest run; true"' '"vitest run; exit 0"' '"vitest run; echo done"' '"vitest run || echo failed"' '"vitest run && true"' '"vitest run && :"' '"vitest run\ntrue"' '"vitest run;"'; do
+  vcase "ts-test: test = $v is RED (a later status replaces the runner's, or a no-op tail)" ts-test '"tsc -p tsconfig.json"' "$v"
+done
+for v in '"vitest run --coverage"' '"tsc -p tsconfig.json && vitest run"' '"node -e \"a;b\""' "\"node -e 'a||b'\"" '"vitest run --passWithNoTests"' '"echo \"no tests\""' '"node -e \"\""'; do
+  vgood "ts-test: test = $v is accepted (quotes hide the operators; weak is not refused)" '"tsc -p tsconfig.json"' "$v"
+done
+# pkg-name: duplicates (between two packages, and with the root), and invalid names
+ncase() { # <label> <name json> <egrep for the finding>
+  local out rc; vnew; vr "$VR" "$2" '"tsc -p tsconfig.json"' '"vitest run"'; out="$(check "$VR" 2>&1)"; rc=$?
+  if [[ $rc -eq 1 ]] && grep -Eq -- "$3" <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
+}
+vnew; vr "$VR" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' a; vr "$VR" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' b
+out="$(check "$VR" 2>&1)"; rc=$?
+if [[ $rc -eq 1 ]] && grep -Eq "^packages/a/package.json:1: pkg-name name '@acme/format' is also the name of packages/b/package.json" <<<"$out" \
+   && grep -Eq "^packages/b/package.json:1: pkg-name name '@acme/format' is also the name of packages/a/package.json" <<<"$out"; then pass "pkg-name: two packages of one name are RED, one finding per file naming the other"
+else fail "pkg-name: duplicate between packages" "exit $rc: $(head -c 300 <<<"$out")"; fi
+rootname="$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' "$VR/package.json")"
+ncase "pkg-name: a package named like the root package.json is RED, in both files" "\"$rootname\"" "^packages/p/package.json:1: pkg-name name '$rootname' is also the name of package.json"
+vnew; vr "$VR" "\"$rootname\"" '"tsc -p tsconfig.json"' '"vitest run"'; out="$(check "$VR" 2>&1)"
+grep -Eq "^package.json:[0-9]+: pkg-name name '$rootname' is also the name of packages/p/package.json" <<<"$out" && pass "pkg-name: the root manifest is named too, with the package's file" || fail "pkg-name: root side of the duplicate" "$(head -c 300 <<<"$out")"
+ncase "pkg-name: an upper-case name is RED" '"Acme"' "^packages/p/package.json:1: pkg-name .*'Acme' is not a valid npm package name"
+ncase "pkg-name: a name with a space is RED" '"my pkg"' "^packages/p/package.json:1: pkg-name .*'my pkg' is not a valid"
+ncase "pkg-name: an empty name is RED" '""' "^packages/p/package.json:1: pkg-name .*must be a non-empty string"
+ncase "pkg-name: a name with a leading underscore is RED" '"_p"' "pkg-name .*'_p' is not a valid"
+ncase "pkg-name: a name with a leading dot is RED" '".p"' "pkg-name .*'.p' is not a valid"
+ncase "pkg-name: a scope with upper case is RED" '"@Acme/p"' "pkg-name .*'@Acme/p' is not a valid"
+ncase "pkg-name: a name over 214 characters is RED" "\"$(printf 'a%.0s' $(seq 1 215))\"" "pkg-name .*longer than 214"
+ncase "pkg-name: a name that is not a string is RED" '7' "^packages/p/package.json:1: pkg-name .*must be a non-empty string"
+vnew; vr "$VR" '"p"' '"tsc -p tsconfig.json"' '"vitest run"'; "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["name"];json.dump(d,open(p,"w"),indent=2)' "$VR/packages/p/package.json"
+out="$(check "$VR" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^packages/p/package.json:1: pkg-name .*must be a non-empty string" <<<"$out" && pass "pkg-name: a manifest with no name is RED" || fail "pkg-name: missing name" "exit $rc: $(head -c 300 <<<"$out")"
+fx_nl() { # a manifest whose nested "name" (line 4) precedes the top-level invalid one (line 8)
+  mkfake "$1"; mkdir -p "$1/packages/p"; printf '{\n  "version": "1.0.0",\n  "x": {\n    "name": "nested"\n  },\n  "private": true,\n  "scripts": {"typecheck": "tsc -p tsconfig.json", "test": "vitest run"},\n  "name": "Bad Name"\n}\n' > "$1/packages/p/package.json"
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-p, kind: package, language: ts, path: packages/p }\n' > "$1/repo.yaml"; minlock "$1"
+}
+ncase "pkg-name: a name with a leading dash is RED" '"-p"' "pkg-name .*'-p' is not a valid"
+ncase "pkg-name: a name with a tilde is RED" '"p~q"' "pkg-name .*'p~q' is not a valid"
+ncase "pkg-name: a name with a leading tilde is RED" '"~p"' "pkg-name .*'~p' is not a valid"
+ncase "pkg-name: node_modules is RED (reserved)" '"node_modules"' "pkg-name .*'node_modules' is a name npm reserves"
+ncase "pkg-name: favicon.ico is RED (reserved)" '"favicon.ico"' "pkg-name .*'favicon.ico' is a name npm reserves"
+VGN='"@acme/p.q_r-t"' vgood "pkg-name: a scoped name with dot, underscore, dash is accepted (control)" '"tsc -p tsconfig.json"' '"vitest run"'
+# the finding points at the TOP-LEVEL "name", not at a nested key of that name written first
+vnew; fx_nl "$VR"
+out="$(check "$VR" 2>&1)"; grep -Eq "^packages/p/package.json:8: pkg-name .*'Bad Name'" <<<"$out" && pass "pkg-name: the finding is at the top-level name line (8), not the nested one (4)" || fail "pkg-name: top-level line" "$(head -c 300 <<<"$out")"
+# mutants: the rule removed -> the bad fixture passes; each has a control (the unmutated copy, placed the same way, must be RED)
+vmi=0
+vmut() { # <name> <old> <new> <fixture fn>: the fixture function prints a bad tree's check output for the copy in $1; control must contain "pkg-name|ts-" lines, mutant none
+  local name="$1" old="$2" new="$3" fx="$4" pat="$5"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
+  "$fx" "$c"; "$fx" "$m"
+  grep -Eq -- "$pat" <<<"$(check "$c" 2>&1)" || { fail "control for mutant: $name" "the unmutated copy does not report $pat"; return; }
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/scripts/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if grep -Eq -- "$pat" <<<"$(check "$m" 2>&1)"; then fail "mutant: $name" "the finding is still reported after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+fx_tc() { mkfake "$1"; vr "$1" '"p"' '"true"' '"vitest run"'; }
+fx_te() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"exit 0"'; }
+fx_dup() { mkfake "$1"; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' a; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' b; }
+fx_inv() { mkfake "$1"; vr "$1" '"Acme P"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+vmut "ts-typecheck removed" 'for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):' 'for sname, prob in (("test", test_problem),):' fx_tc "ts-typecheck"
+vmut "ts-typecheck accepts any non-empty string" 'if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    toks' 'if not isinstance(cmd, str) or not cmd.strip():
+        return "must be a non-empty string"
+    return None
+    toks' fx_tc "ts-typecheck"
+vmut "ts-test removed" 'for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):' 'for sname, prob in (("typecheck", typecheck_problem),):' fx_te "ts-test"
+fx_tt() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run || exit 0"'; }
+fx_tb() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run && true"'; }
+fx_tb2() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run; echo done"'; }
+fx_rs() { mkfake "$1"; vr "$1" '"node_modules"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+fx_tl() { mkfake "$1"; vr "$1" '"p~q"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+vmut "ts-test: the top-level operator rule removed" '    if ops:
+        return (' '    if False:
+        return (' fx_tt "ts-test"
+vmut "ts-test: the top-level operator rule removed (;)" '    if ops:
+        return (' '    if False:
+        return (' fx_tb2 "ts-test"
+vmut "ts-test: the no-op tail rule removed" '    if NOOP_RX.fullmatch(last):' '    if False:' fx_tb "ts-test"
+vmut "pkg-name: reserved names allowed" '    if name in NPM_RESERVED:' '    if False:' fx_rs "pkg-name .*reserves"
+vmut "pkg-name: tilde allowed" 'NPM_NAME_PART = r"[a-z0-9][a-z0-9._-]*"' 'NPM_NAME_PART = r"[a-z0-9][a-z0-9._~-]*"' fx_tl "pkg-name .*not a valid"
+fx_gb() { mkfake "$1"; vr "$1" '"p"' '"tsc -b"' '"vitest run"'; }
+# over-tightening mutants: a good form must turn RED when the grammar loses a branch (control: the unmutated copy is GREEN)
+vgmut() { # <name> <old> <new> <typecheck json>
+  local name="$1" old="$2" new="$3" tc="$4"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
+  mkfake "$c"; vr "$c" '"p"' "$tc" '"vitest run"'; mkfake "$m"; vr "$m" '"p"' "$tc" '"vitest run"'
+  check "$c" >/dev/null 2>&1 || { fail "control for mutant: $name" "the unmutated copy is RED"; return; }
+  "$py" -c 'import sys
+p,old,new=sys.argv[1:4]
+s=open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/scripts/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if check "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+vgmut "ts-typecheck: -b refused" 'elif r and r[0] in ("-b", "--build")' 'elif False and r[0] in ("-b", "--build")' '"tsc -b"'
+vgmut "ts-typecheck: --project refused" 'flag = ("-p", "--project")' 'flag = ("-p",)' '"tsc --project ./src/tsconfig.json --noEmit"'
+vgmut "ts-typecheck: --noEmit --project order refused" 'elif len(r) == 3 and r[0] == "--noEmit" and r[1] in flag' 'elif False and r[0] == "--noEmit" and r[1] in flag' '"tsc --noEmit --project ./src/tsconfig.json"'
+vgmut "ts-typecheck: blank runs not normalised" 're.sub(r"[ \t]+", " ", cmd)' 'cmd' '"tsc  --noEmit"'
+vmut "pkg-name line: nested key reported" '        ln = top_level_line(text, "name")' '        ln = line_of(text, "name", "name")' fx_nl ":8: pkg-name"
+vmut "pkg-name uniqueness removed" '            if len(holders) > 1:' '            if False:' fx_dup "pkg-name .*is also the name of"
+vmut "pkg-name validity removed" '        why = name_problem(data.get("name"))' '        why = None' fx_inv "pkg-name .*not a valid"
+vmut "pkg-name check not called" '    check_names(root, pkgs, f)
+' '' fx_dup "pkg-name"
+
 # ---- pnpm: the assembled root really installs (offline, zero third-party dependencies); live section, MONOREPO_LIVE=1
 have_pm="$(pnpm -v 2>/dev/null | tail -1)"
 want_pm="$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["packageManager"].split("@")[1])' "$alone/package.json")"
@@ -1421,6 +1616,159 @@ P
   elif [[ -f "$E2/pnpm-lock.yaml" ]]; then fail "B1 live: devEngines.runtime not in the lockfile" "$(head -c 300 "$E2/pnpm-lock.yaml")"
   else skip "B1 live install of a devEngines construct" "no lockfile written (network unreachable?): $(tr '\n' ' ' <<<"$lo" | head -c 160)"; fi
 fi
+
+# ---- the browser tier: rules `e2e-image` and `e2e-script`, the discovery outputs, and `make e2e` (never part of check-fast/verify/test)
+# A TS unit of kind app has a browser tier iff its package.json has an `e2e` script; it then needs e2e/runner-image, ONE line
+# `<registry>/<path>:<tag>@sha256:<64 hex>`. Fixtures: one unit `web` at apps/web (kind app unless told) with raw-JSON scripts.
+E2D="$(printf 'a%.0s' $(seq 64))"
+E2IMG="reg.example.com/team/runner:v1.2-noble@sha256:$E2D"
+e2eroot() { # <dir> <image file printf format, or -> <e2e script json, or -> <prepare script json, or -> [kind: app|package]
+  local d="$1" k="${5:-app}" sc='"typecheck":"tsc --noEmit","test":"vitest run"' pd="apps"; [[ "$k" == package ]] && pd="packages"
+  mkfake "$d"; mkdir -p "$d/$pd/web/e2e"
+  [[ "$3" != - ]] && sc="$sc,\"e2e\":$3"; [[ "$4" != - ]] && sc="$sc,\"e2e:prepare\":$4"
+  printf '{"name":"web","version":"1.0.0","private":true,"scripts":{%s}}\n' "$sc" > "$d/$pd/web/package.json"
+  if [[ "$2" != - ]]; then printf "$2" "$E2D" > "$d/$pd/web/e2e/runner-image"; fi
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: web, kind: %s, language: ts, path: %s/web }\n' "$k" "$pd" > "$d/repo.yaml"
+  minlock "$d"
+  printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\ncase "$*" in *"${FAIL_ON:-NEVERMATCH}"*) exit 4;; esac\nexit 0\n' > "$d/fakepnpm"; chmod +x "$d/fakepnpm"
+}
+E2GOOD='reg.example.com/team/runner:v1.2-noble@sha256:%s\n'
+e2n=0
+e2red() { # <label> <rule> <file:line prefix pattern> <image fmt|-> <e2e json|-> <prepare json|-> [kind]: RED naming the rule and the file, exactly one e2e finding
+  local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$4" "$5" "$6" "${7:-app}"; out="$(check "$d" 2>&1)"; rc=$?
+  if [[ $rc -eq 1 ]] && grep -Eq -- "^$3: $2 unit web: " <<<"$out" && [[ "$(grep -c ': e2e-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
+}
+e2ok() { local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$2" "$3" "$4" "${5:-app}"; out="$(check "$d" 2>&1)"; rc=$?
+  if [[ $rc -eq 0 ]] && grep -q '^OK' <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi; }
+IMGF='apps/web/e2e/runner-image:1'
+e2ok "e2e: an app with an e2e script and a pinned runner-image (trailing newline) is clean (control)" "$E2GOOD" '"run-tier"' -
+e2ok "e2e: the same image with no trailing newline is clean" 'reg.example.com/team/runner:v1.2-noble@sha256:%s' '"run-tier"' -
+e2ok "e2e: an e2e:prepare script beside e2e is clean" "$E2GOOD" '"run-tier"' '"pnpm -r build"'
+e2ok "e2e: a registry with a port and a nested path is clean" 'localhost:5000/a/b/runner:v1@sha256:%s\n' '"run-tier"' -
+e2ok "e2e: an app with no e2e script and no runner-image has no tier and is clean" - - -
+e2ok "e2e: chained real steps with && are clean" "$E2GOOD" '"run-tier && run-more"' '"a && b"'
+e2red "e2e-image: an e2e script with no runner-image file is RED" e2e-image "$IMGF" - '"run-tier"' -
+e2red "e2e-image: no digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -
+e2red "e2e-image: a digest without a tag is RED" e2e-image "$IMGF" 'reg.example.com/team/runner@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: the latest tag is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: two lines are RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\nreg.example.com/team/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: trailing whitespace is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s \n' '"run-tier"' -
+e2red "e2e-image: leading whitespace is RED" e2e-image "$IMGF" ' reg.example.com/team/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: a CRLF line end is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\r\n' '"run-tier"' -
+e2red "e2e-image: two newlines are RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\n\n' '"run-tier"' -
+e2red "e2e-image: a shell metacharacter after the digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s;id\n' '"run-tier"' -
+e2red "e2e-image: a command substitution in the path is RED" e2e-image "$IMGF" 'reg.example.com/team/$(id):v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: a short digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%.63s\n' '"run-tier"' -
+e2red "e2e-image: an upper-case digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' '"run-tier"' -
+e2red "e2e-image: an empty file is RED" e2e-image "$IMGF" '' '"run-tier"' -
+e2red "e2e-image: a runner-image without an e2e script is a dead declaration, RED" e2e-image "$IMGF" "$E2GOOD" - -
+e2red "e2e-image: a runner-image with only e2e:prepare (no e2e) is a dead declaration, RED" e2e-image "$IMGF" "$E2GOOD" - '"pnpm -r build"'
+e2red "e2e-image: an e2e script on a package (not an app) is RED" e2e-image 'packages/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' - package
+e2red "e2e-script: e2e with || is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier || true"' -
+e2red "e2e-script: e2e with ; is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier; true"' -
+e2red "e2e-script: e2e with a no-op tail is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier && true"' -
+e2red "e2e-script: an empty e2e is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '""' -
+e2red "e2e-script: e2e:prepare with || is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"pnpm -r build || true"'
+e2red "e2e-script: e2e:prepare with ; is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"build; true"'
+e2red "e2e-script: e2e:prepare with a no-op tail is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"build && :"'
+# a symlinked runner-image is refused
+e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2eroot "$d" "$E2GOOD" '"run-tier"' -; mv "$d/apps/web/e2e/runner-image" "$d/real-image"; ln -s ../../../real-image "$d/apps/web/e2e/runner-image"
+out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a symlinked runner-image is RED" || fail "e2e-image: symlinked runner-image" "exit $rc: $(head -c 300 <<<"$out")"
+# a linked `e2e` DIRECTORY (the file itself is a regular file inside it) is refused too; control: the same tree with a real directory is clean
+e2e_dirlink() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e" "$1/real-e2e"; ln -s ../../real-e2e "$1/apps/web/e2e"; }
+e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2e_dirlink "$d"
+out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a linked e2e directory is RED" || fail "e2e-image: linked e2e directory" "exit $rc: $(head -c 300 <<<"$out")"
+e2ok "e2e: a registry port at the top of the range (65535) is clean" 'localhost:65535/a/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: registry port 0 is RED" e2e-image "$IMGF" 'localhost:0/a/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: registry port 0099 (leading zeros) is RED" e2e-image "$IMGF" 'localhost:0099/a/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: registry port 99999 is RED" e2e-image "$IMGF" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -
+# mutants: each guarded branch removed, the bad fixture must stop being RED (control: the unmutated copy reports the finding)
+fx_e2e_nodig() { e2eroot "$1" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -; }
+fx_e2e_latest() { e2eroot "$1" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; }
+fx_e2e_meta() { e2eroot "$1" 'reg.example.com/team/runner:v1@sha256:%s;id\n' '"run-tier"' -; }
+fx_e2e_ws() { e2eroot "$1" 'reg.example.com/team/runner:v1@sha256:%s \n' '"run-tier"' -; }
+fx_e2e_missing() { e2eroot "$1" - '"run-tier"' -; }
+fx_e2e_dead() { e2eroot "$1" "$E2GOOD" - -; }
+fx_e2e_pkg() { e2eroot "$1" "$E2GOOD" '"run-tier"' - package; }
+fx_e2e_bad() { e2eroot "$1" "$E2GOOD" '"run-tier || true"' -; }
+fx_e2e_badprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build; true"'; }
+fx_e2e_dirlink() { e2e_dirlink "$1"; }
+fx_e2e_port0() { e2eroot "$1" 'localhost:0099/a/runner:v1@sha256:%s\n' '"run-tier"' -; }
+fx_e2e_port() { e2eroot "$1" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -; }
+fx_e2e_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e/runner-image" "$1/real-image"; ln -s ../../../real-image "$1/apps/web/e2e/runner-image"; }
+vmut "e2e rules not called at all" '            f.extend(e2e_findings(u, p, scr, ptext))' '            pass' fx_e2e_nodig "e2e-image"
+vmut "e2e-image: the shape allow-list removed (no digest accepted)" '    if not E2E_IMAGE_RX.fullmatch(body):' '    if False:' fx_e2e_nodig "e2e-image"
+vmut "e2e-image: the allow-list is not anchored at the end (match, not fullmatch)" 'E2E_IMAGE_RX.fullmatch(body)' 'E2E_IMAGE_RX.match(body)' fx_e2e_meta "e2e-image"
+vmut "e2e-image: surrounding whitespace is stripped instead of refused" '    body = text[:-1] if text.endswith("\n") else text
+    if not body:' '    body = text.strip()
+    if not body:' fx_e2e_ws "e2e-image"
+vmut "e2e-image: the latest tag is accepted" '== "latest":' '== "never":' fx_e2e_latest "e2e-image"
+vmut "e2e-image: a missing runner-image is accepted" 'return None, "is missing"' 'return "x", None' fx_e2e_missing "e2e-image"
+vmut "e2e-image: a symlinked runner-image is accepted (the one link check removed)" '        if os.path.islink(cur):
+            return None, "is not a regular file' '        if False:
+            return None, "is not a regular file' fx_e2e_link "e2e-image"
+vmut "e2e-image: a linked e2e directory is accepted" '        if os.path.islink(cur):
+            return None, "is not a regular file' '        if False:
+            return None, "is not a regular file' fx_e2e_dirlink "e2e-image"
+vmut "e2e-image: a registry port with a leading zero is accepted" '        if port != str(int(port)):' '        if False:' fx_e2e_port0 "e2e-image"
+vmut "e2e-image: a registry port above 65535 is accepted" '        if not 1 <= int(port) <= 65535:' '        if False:' fx_e2e_port "e2e-image"
+vmut "e2e-image: a dead declaration is accepted" '    elif declared:' '    elif False:' fx_e2e_dead "e2e-image"
+vmut "e2e-image: an e2e script on a package is accepted" '    if has and u["kind"] != "app":' '    if False:' fx_e2e_pkg "e2e-image"
+vmut "e2e-script: the e2e script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e:prepare",):' fx_e2e_bad "e2e-script"
+vmut "e2e-script: the e2e:prepare script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e",):' fx_e2e_badprep "e2e-script"
+# the discovery outputs on the same fixtures (the CI suite pins them with mutants; here: the real root's script, both shapes)
+e2out() { local d="$1"; : > "$tmp/e2gh"; "$py" -I -B "$d/scripts/monorepo-ci-matrix.py" "$d" "$tmp/e2gh" > "$tmp/e2so" 2>/dev/null; }
+e2eroot "$TP/e2m0" - - -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m0/scripts/"
+if e2out "$TP/e2m0" && [[ "$(cat "$tmp/e2gh")" == "matrix=$(cat "$tmp/e2so")"$'\ne2e={"include":[]}\nhas_e2e=false' ]] && grep -q '"targets":"typecheck test"}\]}$' "$tmp/e2so"; then
+  pass "e2e outputs: a monorepo with no tier -> has_e2e=false, an empty list, and the matrix line is exactly the stdout matrix"; else fail "e2e outputs: no tier" "$(head -c 300 "$tmp/e2gh")"; fi
+e2eroot "$TP/e2m1" "$E2GOOD" '"run-tier"' '"build"'; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m1/scripts/"
+if e2out "$TP/e2m1" && "$py" -I -B -c 'import json,sys
+l = open(sys.argv[1]).read().split("\n")
+assert json.loads(l[1][4:]) == {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[2], "prepare": True}]} and l[2] == "has_e2e=true", l' "$tmp/e2gh" "$E2IMG"; then
+  pass "e2e outputs: an app with a tier and e2e:prepare -> has_e2e=true and {id,path,image,prepare:true}"; else fail "e2e outputs: tier" "$(head -c 300 "$tmp/e2gh")"; fi
+e2eroot "$TP/e2m2" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m2/scripts/"
+e2out "$TP/e2m2" && fail "e2e outputs: a latest-tagged image reaches the matrix" || pass "e2e outputs: a latest-tagged runner-image stops discovery (exit 1) before the matrix"
+# `make e2e`: the tier of every unit that has one, prepare before e2e, never part of check-fast / verify / test
+e2e_make() { local d="$1" want="$2"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" e2e >/dev/null 2>&1 || return 1; [[ "$(cat "$LOG")" == "$want" ]]; }
+fx_e2m_prep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build"'; }
+fx_e2m_noprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; }
+ck_prep() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e:prepare"$'\n'"pnpm --dir $1/apps/web run e2e"; }
+ck_noprep() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e"; }
+ck_prepfail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON=e2e:prepare PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?
+  [[ $rc -ne 0 && "$out" == *"e2e web: FAIL (4) in script e2e:prepare"* && "$(cat "$LOG")" == "pnpm --dir $d/apps/web run e2e:prepare" ]]; }
+ck_e2efail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='run e2e' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?; [[ $rc -ne 0 && "$out" == *"e2e web: FAIL (4)"* ]]; }
+ck_notier() { local d="$1" out rc; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"no unit has a browser tier"* && ! -s "$LOG" ]]; }
+ck_notier_svc() { local d="$1"; svc_make "$d/services/x" x "check-fast verify e2e"
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: x, kind: service, language: go, path: services/x }\n' > "$d/repo.yaml"; ck_notier "$d"; }
+ck_notverify() { local d="$1"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" verify >/dev/null 2>&1 || return 1
+  [[ "$(cat "$LOG")" == "pnpm --dir $d/apps/web run typecheck"$'\n'"pnpm --dir $d/apps/web run test" ]]; }
+fx_e2m_none() { e2eroot "$1" - - -; }
+e2mi=0
+e2mok() { local name="$1" fx="$2" ck="$3"; e2mi=$((e2mi + 1)); local d="$TP/e2mk$e2mi"; "$fx" "$d"; if "$ck" "$d"; then pass "make e2e: $name"; else fail "make e2e: $name"; fi; }
+e2mmut() { # <name> <file> <old> <new> <fixture> <check>: control GREEN on an unmutated copy, RED after the edit
+  local name="$1" f="$2" old="$3" new="$4" fx="$5" ck="$6"; e2mi=$((e2mi + 1)); local c="$TP/e2mk$e2mi-ctl" m="$TP/e2mk$e2mi"
+  "$fx" "$c"; "$fx" "$m"
+  "$ck" "$c" >/dev/null 2>&1 || { fail "control for mutant: $name" "the unmutated copy fails the check"; return; }
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if "$ck" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+e2mok "a tier with e2e:prepare runs prepare, then e2e, from the unit by --dir" fx_e2m_prep ck_prep
+e2mok "a tier without e2e:prepare runs e2e only" fx_e2m_noprep ck_noprep
+e2mok "a failing prepare stops before e2e, exits non-zero and names the script" fx_e2m_prep ck_prepfail
+e2mok "a failing e2e fails the target" fx_e2m_noprep ck_e2efail
+e2mok "no unit has a tier: a notice, exit 0, nothing run" fx_e2m_none ck_notier
+e2mok "a service whose Makefile has an e2e target is NOT run by make e2e (the browser tier is an app's)" fx_e2m_none ck_notier_svc
+e2mok "make verify does not run the tier" fx_e2m_prep ck_notverify
+e2mmut "make e2e: prepare after e2e" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e,e2e:prepare" if prep' fx_e2m_prep ck_prep
+e2mmut "make e2e: prepare is not run" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e" if prep' fx_e2m_prep ck_prep
+e2mmut "make e2e: a failing prepare does not stop the unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi' 'if false; then break; fi' fx_e2m_prep ck_prepfail
+e2mmut "make e2e: no notice when no unit has a tier" scripts/monorepo-run.sh 'if [[ "$target" == e2e && $will -eq 0 ]]; then' 'if false; then' fx_e2m_none ck_notier
+e2mmut "make e2e: a service is asked for its make target e2e" scripts/monorepo_check.py '    if target == "e2e":' '    if False:' fx_e2m_none ck_notier_svc
+e2mmut "make verify also runs e2e (the tier is in the gate)" Makefile 'check-fast verify: settings-check' 'check-fast verify: settings-check e2e' fx_e2m_prep ck_notverify
 
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2

@@ -36,6 +36,12 @@
 # and cannot be reached by an acceptance run that uses the real implementation.
 # A tier-0 repo scaffolded from this template measured 20 of 30 changed lines
 # executed: 20 of 22 in delivered code, 0 of 8 in test-support files.
+#
+# WHERE IT RUNS: from the directory that holds go.mod (the script's parent), which
+# is the repository top in a single layout and the unit directory in a monorepo.
+# Both sides of the intersection are relative to that directory: `git diff
+# --relative` limits the diff to it and strips its prefix from every path, and the
+# profile's paths lose the module path from `go list -m` (the go.mod there).
 set -u
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 0
@@ -88,7 +94,10 @@ trap 'rm -f "${changed_lines_file}"' EXIT
 
 awk_prog='
   /^\+\+\+ / {
-    file = $2
+    # Everything after "+++ ", minus the trailing TAB git appends to a name
+    # containing a space ($2 would cut "my file.go" at the space).
+    file = substr($0, 5)
+    sub(/\t.*$/, "", file)
     sub(/^b\//, "", file)
     next
   }
@@ -106,11 +115,11 @@ awk_prog='
 '
 
 if (( ${#extra_excludes[@]} == 0 )); then
-  git diff --unified=0 "${base_ref}...HEAD" -- '*.go' 2>/dev/null | awk "${awk_prog}" > "${changed_lines_file}"
+  git diff --relative --unified=0 "${base_ref}...HEAD" -- '*.go' 2>/dev/null | awk "${awk_prog}" > "${changed_lines_file}"
 else
   # Exclusions set: a git failure here is a refusal, never a percentage.
   diff_err="$(mktemp)"
-  if ! diff_out="$(git diff --unified=0 "${base_ref}...HEAD" -- '*.go' "${extra_excludes[@]}" 2>"${diff_err}")"; then
+  if ! diff_out="$(git diff --relative --unified=0 "${base_ref}...HEAD" -- '*.go' "${extra_excludes[@]}" 2>"${diff_err}")"; then
     echo "changed-line coverage: refusing: git diff failed with CHANGED_LINE_EXTRA_EXCLUDES set: $(cat "${diff_err}")" >&2
     rm -f "${diff_err}"
     exit 2
@@ -136,7 +145,8 @@ result="$(awk -v module="${module_path}/" '
   FNR == NR {
     if ($0 ~ /^mode:/) { next }
     if (NF < 3) { next }
-    loc = $1
+    loc = $0
+    sub(/[ \t]+[0-9]+[ \t]+[0-9]+[ \t]*$/, "", loc)
     split(loc, locparts, ":")
     file = locparts[1]
     sub(module, "", file)
@@ -145,7 +155,7 @@ result="$(awk -v module="${module_path}/" '
     split(se[2], ec, ".")
     startLine = sc[1] + 0
     endLine = ec[1] + 0
-    count = $3 + 0
+    count = $NF + 0
     key = file SUBSEP startLine SUBSEP endLine
     if (!(key in seen)) {
       seen[key] = 1
@@ -158,8 +168,9 @@ result="$(awk -v module="${module_path}/" '
     next
   }
   {
-    changedFile[++m] = $1
-    changedLine[m] = $2 + 0
+    split($0, cf, "\t")
+    changedFile[++m] = cf[1]
+    changedLine[m] = cf[2] + 0
   }
   END {
     total = 0

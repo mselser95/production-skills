@@ -1,0 +1,39 @@
+{
+  "name": "@ds-scope/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The smallest real web application over the web-react and design-system packages: one account screen, typed results from the api-client, formatting from the format package, components from the ui package.",
+  "engines": { "node": ">=24 <27" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "e2e": "tsc -p e2e/tsconfig.json && playwright test",
+    "e2e:prepare": "pnpm --filter @ds-scope/theme run build"
+  },
+  "dependencies": {
+    "@ds-scope/api-client": "workspace:*",
+    "@ds-scope/format": "workspace:*",
+    "@ds-scope/theme": "workspace:*",
+    "@ds-scope/ui": "workspace:*",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "catalog:",
+    "@playwright/test": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "jsdom": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

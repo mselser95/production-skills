@@ -1,0 +1,10 @@
+{
+  "description": "GET /accounts/999999: an error response with a JSON problem body (never parsed as data)",
+  "request": { "method": "GET", "path": "/accounts/999999" },
+  "status": 404,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req-5e20ab9917cd"
+  },
+  "body": { "error": { "code": "account_not_found", "message": "No account with that id." } }
+}

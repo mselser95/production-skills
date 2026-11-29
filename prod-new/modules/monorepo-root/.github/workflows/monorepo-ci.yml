@@ -1,0 +1,272 @@
+# monorepo-ci.yml -- the ROOT workflow of a monorepo: it runs every unit of repo.yaml. In a
+# monorepo the Go and Rust unit workflows live under services/<id>/.github/, where GitHub never
+# reads them; this file, at the repository root, is what runs those units' gates.
+# Shape: discover (repo.yaml -> matrix, fails on an empty or broken inventory) + root (the root
+# gate: `make settings-check`, workspace and catalog rules) -> units (one leg per unit: toolchain,
+# then the unit's own make/pnpm targets, then the language's extra gates) -> required (the ONE
+# required check: green only when discover, root and units are ALL `success`; a skipped, cancelled
+# or failed needed job is red (e2e's skip is accepted only when discovery found no browser tier), so a leg that did not run cannot leave the pull request green).
+# e2e (a sixth stage, only when a unit has a browser tier): see the comment on the job below.
+# The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
+# `required` still fails, because `needs.units.result` is `failure` when any leg failed.
+# What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
+# check-fast and e2e), `make probe-selftests`, govulncheck and gosec, from the unit's directory with
+# the template's pinned tool versions; Python and Rust run `make verify`; TS runs its type check (the package script `typecheck`, tsc) and then its tests
+# (`test`), once each; the matrix lists those script names, so the run step below maps nothing.
+# Inside a Go unit's `make verify`, `acceptance-audit` measures the unit's changed lines per unit
+# (changed-line-coverage.sh diffs relative to the unit) ONLY when the unit has acceptance/*.yaml
+# specs; with none (as scaffolded) it prints "0 specs -- nothing to audit yet" and audits nothing.
+# Node: TS legs take the major from .nvmrc (a major, e.g. 26, not an exact release).
+# Every step declares in its own env: every variable its script reads (the selftest checks it).
+# NOT run, by name: Go `make kill-durability` (needs a docker daemon and the unit's image),
+# `make test-advisory` (advisory, continue-on-error in the template), the changed-line-coverage
+# scripts, `scripts/verify-standard.sh` with actionlint, attest-build, the secret scan (gitleaks),
+# the image build and SBOM, and every schedule-only item of nightly.yaml (this workflow has no
+# schedule: nothing runs them nightly in a monorepo). That list is pinned item by item, per workflow
+# file of each unit template, by scripts/tests/monorepo-root-ci-selftest.sh (PARITY): a gate the
+# template adds, or an exception that goes stale, is red there; the README explains each exception.
+# No path filter on purpose: a filter is how a unit gets skipped. Same file for every monorepo
+# (no unit is named here). No secrets, no pull_request_target, no continue-on-error anywhere.
+name: monorepo-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monorepo-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      e2e: ${{ steps.matrix.outputs.e2e }}
+      has_e2e: ${{ steps.matrix.outputs.has_e2e }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: units from repo.yaml
+        id: matrix
+        run: python3 -I -B scripts/monorepo-ci-matrix.py . "$GITHUB_OUTPUT"
+
+  root:
+    # The root gate: workspace and catalog rules (pnpm-workspace.yaml, package.json keys, lockfile,
+    # repo.yaml, unit targets). The same target `make check-fast` runs first; no pnpm, no network.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: root settings check
+        run: make settings-check
+
+  units:
+    needs: discover
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    name: unit ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: validate the unit path
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
+            exit 1
+          fi
+      - name: go setup (actions/setup-go as the Go template's workflows use it, cache keyed per unit)
+        if: matrix.language == 'go'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ${{ matrix.path }}/go.mod
+          cache: true
+          cache-dependency-path: ${{ matrix.path }}/go.sum
+      - name: go toolchain (golangci-lint, govulncheck and gosec, pinned as the Go template pins them)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "${UNIT_PATH:?}"
+          bash scripts/retry.sh go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+          bash scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          bash scripts/retry.sh go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: rust toolchain (the unit's rust-toolchain.toml)
+        if: matrix.language == 'rust'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "${UNIT_PATH:?}"
+          rustup toolchain install --profile minimal
+      - name: python toolchain (uv, hash-pinned by the unit)
+        if: matrix.language == 'python'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "${UNIT_PATH:?}"
+          python3 -m venv "$RUNNER_TEMP/uv-venv"
+          "$RUNNER_TEMP/uv-venv/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: -r ci/uv-requirements.txt
+          echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+      - name: ts node (the major .nvmrc pins, which monorepo_check keeps inside engines.node)
+        if: matrix.language == 'ts'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: ts toolchain (pnpm at the root packageManager version, frozen lockfile)
+        if: matrix.language == 'ts'
+        run: |
+          pm="$(python3 -I -B -c 'import json; print(json.load(open("package.json"))["packageManager"])')"
+          npm install --global "${pm%%+*}"
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: run the unit's targets
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+          LANGUAGE: ${{ matrix.language }}
+          TARGETS: ${{ matrix.targets }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+          : "${UNIT_PATH:?}"
+          base="${PR_BASE_SHA:-$EVENT_BEFORE}"
+          case "$base" in ""|0000000000000000000000000000000000000000) base="HEAD~1";; esac
+          if [ -z "$TARGETS" ]; then
+            if [ "$LANGUAGE" = sql ]; then
+              echo "::notice::$UNIT_PATH defines no check-fast, verify or test target (a database unit may define none)"
+              exit 0
+            fi
+            echo "::error::unit $UNIT_PATH has no target to run"; exit 1
+          fi
+          for t in $TARGETS; do
+            echo "::group::$UNIT_PATH: $t"
+            case "$LANGUAGE" in
+              go)
+                if [ "$t" = verify ]; then
+                  make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"
+                else
+                  make -C "$UNIT_PATH" "$t"
+                fi;;
+              rust|python|sql) make -C "$UNIT_PATH" "$t";;
+              ts) pnpm --dir "$UNIT_PATH" run "$t";;
+              *) echo "::error::unit $UNIT_PATH: language '$LANGUAGE' has no branch in this workflow"; exit 1;;
+            esac
+            echo "::endgroup::"
+          done
+
+      - name: go probe selftests (ci.yaml and pr.yaml run them; make verify does not)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: make -C "$UNIT_PATH" probe-selftests
+      - name: go govulncheck (as ci.yaml runs it)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "${UNIT_PATH:?}"
+          govulncheck ./...
+      - name: go gosec (as pr.yaml runs it)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          cd "${UNIT_PATH:?}"
+          gosec -exclude-generated ./...
+
+  e2e:
+    # The browser tier of the units that have one: a TS app with an `e2e` script (README, "Browser tiers"). Each leg runs IN the
+    # image the unit pins by digest in e2e/runner-image (the image has the node and the browsers; discovery validated the
+    # reference against one anchored allow-list before it reached the matrix, and it is only ever read as ${{ matrix.image }}
+    # in `container.image`). `--user 1001` is the CI's non-root uid (the owner of the mounted workspace and of $HOME and
+    # $RUNNER_TEMP), `--ipc=host` is what the browser needs for shared memory. The job does NOT set the variable that stops the
+    # runner from downloading browsers: the image already has them, and the unit's own scripts say what else they need.
+    # pnpm: the image ships node and npm and no setup-node runs inside it. As uid 1001 the global npm prefix of an image is
+    # usually root-owned and not writable, so pnpm is installed under a prefix in $RUNNER_TEMP (writable by that uid) and
+    # that prefix's bin goes on GITHUB_PATH for the later steps; the version is the root packageManager, read with node (an
+    # image may have no python3). The job runs only when discovery found a tier: an empty matrix is an error on the platform,
+    # so the job is SKIPPED then, and `required` accepts that skip only when has_e2e is exactly `false`.
+    # This job has never run on the hosting platform: the suite checks it statically and with actionlint only.
+    needs: discover
+    if: needs.discover.outputs.has_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.e2e) }}
+    name: e2e ${{ matrix.id }}
+    container:
+      image: ${{ matrix.image }}
+      options: --user 1001 --ipc=host
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: validate the unit path
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
+            exit 1
+          fi
+      - name: e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)
+        run: |
+          pm="$(node -p 'require("./package.json").packageManager')"
+          prefix="$RUNNER_TEMP/npm-global"
+          mkdir -p "$prefix"
+          npm install --global --prefix "$prefix" "${pm%%+*}"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - name: e2e install (frozen lockfile, no lifecycle script)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: run the browser tier (prepare when the unit declares it, then e2e)
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+          PREPARE: ${{ matrix.prepare }}
+        run: |
+          set -eu
+          : "${UNIT_PATH:?}"
+          if [ "$PREPARE" = true ]; then
+            pnpm --dir "$UNIT_PATH" run e2e:prepare
+          fi
+          pnpm --dir "$UNIT_PATH" run e2e
+
+  required:
+    # The one required check. Runs even when a needed job failed, was cancelled or was skipped;
+    # every job above is in `needs` and is checked here (the selftest asserts both).
+    if: always()
+    needs: [discover, root, units, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every job succeeded
+        env:
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          ROOT_RESULT: ${{ needs.root.result }}
+          UNITS_RESULT: ${{ needs.units.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          HAS_E2E: ${{ needs.discover.outputs.has_e2e }}
+        run: |
+          fail=0
+          [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover: $DISCOVER_RESULT"; fail=1; }
+          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
+          [ "$UNITS_RESULT" = success ] || { echo "::error::units: $UNITS_RESULT"; fail=1; }
+          # e2e: success, or skipped ONLY when discovery said there is no browser tier (has_e2e exactly false); a skip while it
+          # is true, an empty or unknown has_e2e, a failure and a cancellation are all red
+          [ "$E2E_RESULT" = success ] || { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; } || { echo "::error::e2e: $E2E_RESULT (has_e2e: $HAS_E2E)"; fail=1; }
+          exit "$fail"

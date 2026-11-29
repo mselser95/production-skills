@@ -1,6 +1,6 @@
 {
   "id": "design-system",
-  "requires": [],
+  "requires": ["monorepo-root"],
   "conflicts": [],
   "source": ".",
   "slots": {
@@ -28,6 +28,12 @@
       "kind": "package",
       "language": "ts",
       "path": "packages/theme"
+    },
+    {
+      "id": "ui",
+      "kind": "package",
+      "language": "ts",
+      "path": "packages/ui"
     }
   ]
 }

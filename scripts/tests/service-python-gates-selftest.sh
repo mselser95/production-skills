@@ -424,7 +424,7 @@ done
 check "the guard step is the same text, fed by inputs.working-directory, in all three jobs" "$same"
 guard_cases "$T/guard-check-fast.sh"
 if [[ "$g_a" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (a): assembled single layout (root is the unit) -> unit=true" "$r" "got $g_a"
-if [[ "$g_b" == "unit=false|::notice::"*monorepo*"does nothing"*"per unit"* ]]; then r=0; else r=1; fi; check "guard (b): assembled monorepo root, own trigger -> unit=false and the monorepo notice" "$r" "got $g_b"
+if [[ "$g_b" == "unit=false|::notice::"*monorepo*"does nothing"*"root workflow"*"gates itself"* ]]; then r=0; else r=1; fi; check "guard (b): assembled monorepo root, own trigger -> unit=false and the monorepo notice" "$r" "got $g_b"
 if [[ "$g_c" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (c): monorepo, working-directory input = a unit -> unit=true for that directory" "$r" "got $g_c"
 # the same cases through the nightly job's copy, so the three copies cannot drift apart silently
 guard_cases "$T/guard-nightly.sh"

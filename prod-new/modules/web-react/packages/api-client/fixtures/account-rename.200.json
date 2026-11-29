@@ -1,0 +1,16 @@
+{
+  "description": "PATCH /accounts/4821: the account was renamed, a 200 carrying the account as it is now (recorded for PATCH, not reused from the GET)",
+  "request": { "method": "PATCH", "path": "/accounts/4821" },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-request-id": "req-5c2d90a7e613",
+    "cache-control": "no-store"
+  },
+  "body": {
+    "id": 4821,
+    "displayName": "Main",
+    "balance": { "amount": "1234567.8900", "currency": "EUR" },
+    "updatedAt": "2026-11-24T11:30:00.250Z"
+  }
+}
