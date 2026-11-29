@@ -68,6 +68,6 @@ here would be a threshold nobody derived.
 | `token-report-selftest.sh` | 20 |
 | `web-api-client-selftest.sh` | 131 |
 | `web-app-selftest.sh` | 155 |
-| `web-e2e-selftest.sh` | 66 |
+| `web-e2e-selftest.sh` | 80 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **5483** |
+| **total** | **5497** |
