@@ -108,25 +108,52 @@ export function evaluate(results: RawResults, ctx: Context): string[] {
   return problems;
 }
 
-/** What an exception may name: the `settled` labels the flow specs pass, the viewport widths and the colour schemes of the configured projects. */
-export interface KnownCoordinates {
-  readonly labels: readonly string[];
-  readonly widths: readonly number[];
-  readonly schemes: readonly Scheme[];
+/** One configured project: the (width, scheme) pair its tests run under. */
+export interface KnownProject {
+  readonly name: string;
+  readonly width: number;
+  readonly scheme: Scheme;
 }
 
-/** The table's entries whose coordinates do not exist, as printable lines naming the entry and the valid values; an empty list means every entry can apply somewhere. */
+/** What an exception may name: the `settled` labels the flow specs pass, and the configured projects (an entry's widths and schemes are judged as (width, scheme) pairs). */
+export interface KnownCoordinates {
+  readonly labels: readonly string[];
+  readonly projects: readonly KnownProject[];
+}
+
+/**
+ * The table's entries that can never apply, as printable lines naming the entry and the valid values; an empty list means every entry applies in at least one state and
+ * at least one project. The pair rule: an entry must apply to at least one project (its width is in `widths` or none is given, its scheme is in `schemes` or none is
+ * given), and each width and each scheme it names must appear in at least one project it applies to (so `widths: [360, 768], schemes: ['dark']` is refused for the dead 768).
+ * An empty `states`, `widths` or `schemes` list is refused: `states` is required and names at least one state; leave `widths` or `schemes` out to apply under every one.
+ */
 export function validateExceptions(exceptions: readonly Exception[], known: KnownCoordinates): string[] {
   const problems: string[] = [];
+  const widths = [...new Set(known.projects.map((p) => p.width))];
+  const schemes = [...new Set(known.projects.map((p) => p.scheme))];
+  const pairs = known.projects.map((p) => `${p.width} px ${p.scheme} (${p.name})`).join(', ');
   exceptions.forEach((e, i) => {
     const who = `exception #${i} (${e.rule}, ${e.kind}, at ${e.selector})`;
-    const check = (what: string, given: readonly (string | number)[], valid: readonly (string | number)[]): void => {
-      if (given.length === 0) problems.push(`${who}: ${what} is an empty list, so the entry could never apply (leave ${what} out only where the entry applies everywhere; states are required)`);
-      for (const g of given) if (!valid.includes(g)) problems.push(`${who}: unknown ${what.replace(/s$/, '')} ${JSON.stringify(g)}; valid ${what}: ${valid.map((v) => JSON.stringify(v)).join(', ')}`);
+    const list = (what: string, given: readonly (string | number)[], valid: readonly (string | number)[]): boolean => {
+      if (given.length === 0) {
+        problems.push(`${who}: ${what} is an empty list, so the entry could never apply (${what === 'states' ? 'states is required: name at least one state' : `leave ${what} out to apply under every one`})`);
+        return false;
+      }
+      const unknown = given.filter((g) => !valid.includes(g));
+      for (const g of unknown) problems.push(`${who}: unknown ${what.replace(/s$/, '')} ${JSON.stringify(g)}; valid ${what}: ${valid.map((v) => JSON.stringify(v)).join(', ')}`);
+      return unknown.length === 0;
     };
-    check('states', e.states, known.labels);
-    if (e.widths !== undefined) check('widths', e.widths, known.widths);
-    if (e.schemes !== undefined) check('schemes', e.schemes, known.schemes);
+    const okStates = list('states', e.states, known.labels);
+    const okWidths = e.widths === undefined || list('widths', e.widths, widths);
+    const okSchemes = e.schemes === undefined || list('schemes', e.schemes, schemes);
+    if (!okStates || !okWidths || !okSchemes) return;
+    const applicable = known.projects.filter((p) => (e.widths === undefined || e.widths.includes(p.width)) && (e.schemes === undefined || e.schemes.includes(p.scheme)));
+    if (applicable.length === 0) {
+      problems.push(`${who}: no project runs this combination of widths and schemes, so the entry could never apply; the existing (width, scheme) pairs are ${pairs}`);
+      return;
+    }
+    for (const w of e.widths ?? []) if (!applicable.some((p) => p.width === w)) problems.push(`${who}: width ${w} is dead: no project runs it under the schemes the entry names; the existing (width, scheme) pairs are ${pairs}`);
+    for (const sc of e.schemes ?? []) if (!applicable.some((p) => p.scheme === sc)) problems.push(`${who}: scheme ${JSON.stringify(sc)} is dead: no project runs it at the widths the entry names; the existing (width, scheme) pairs are ${pairs}`);
   });
   return problems;
 }

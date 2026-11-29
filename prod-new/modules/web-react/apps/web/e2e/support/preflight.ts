@@ -5,12 +5,11 @@
 //   a spec imports the runner package directly (see guard-policy.ts), so plain `pnpm e2e` refuses it before a browser is started; and
 //   a spec (any spec) imports the accessibility scan library, which only support/a11y.ts may; and
 //   a flow spec calls `settled` with a label that is not a plain string literal (the set of states an exception may name would be unknowable), or
-//   an entry of the accessibility exception table names a state no flow spec passes to `settled`, a width no project has, or a scheme no project
-//   uses. That last one is a static fact: it is judged here, so a plain run, `--list`, a filter and a file argument all get it.
+//   an entry of the accessibility exception table names a state no flow spec passes to `settled`, a width no project has, a scheme no project
+//   uses, or a combination of widths and schemes no project runs (the pair rule, validateExceptions). That last one is a static fact: it is judged here, so a plain run, `--list`, a filter and a file argument all get it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { EXCEPTIONS, validateExceptions } from './a11y-policy.ts';
-import type { Scheme } from './a11y-policy.ts';
 import { API_PORT, APP_PORT, HOST, NOKEY_PORT, PROJECT_DEFS } from './constants.ts';
 import { E2E_DIR, findDirectRunnerImports, findDirectScanImports, findSettledLabels, RAW_RUNNER_SPECS } from './guard-policy.ts';
 
@@ -38,13 +37,14 @@ for (const file of specs(root)) {
   if (RAW_RUNNER_SPECS.includes(file.slice(root.length))) continue;
   const found = findSettledLabels(readFileSync(file, 'utf8'));
   for (const l of found.labels) labels.add(l);
+  for (const f of found.aliased) problems.push(`${file.slice(root.length)}:${f.line} imports settled under another name (${f.text}): import it under its own name, so every call can be checked`);
   for (const f of found.computed) problems.push(`${file.slice(root.length)}:${f.line} uses settled without a plain string literal label (${f.text}): write settled(page, 'label') so the states an accessibility exception may name can be listed`);
   for (const f of findDirectRunnerImports(readFileSync(file, 'utf8'))) {
     problems.push(`${file.slice(root.length)}:${f.line} imports the runner package directly (${f.text}): import test and expect from ./support/fixtures.ts`);
   }
 }
 
-const known = { labels: [...labels].sort(), widths: [...new Set(PROJECT_DEFS.map((d) => d.width))], schemes: [...new Set<Scheme>(PROJECT_DEFS.map((d) => d.scheme))] };
+const known = { labels: [...labels].sort(), projects: PROJECT_DEFS };
 problems.push(...validateExceptions(EXCEPTIONS, known));
 
 for (const p of problems) console.log(p);

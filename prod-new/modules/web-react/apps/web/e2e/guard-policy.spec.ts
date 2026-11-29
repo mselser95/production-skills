@@ -86,19 +86,28 @@ test.describe('guard policy self-test', () => {
 
   test('the labels a flow spec passes to settled are listed, and any other use of it is refused', { tag: '@support' }, () => {
     const src = `import { expect, settled, test } from './support/fixtures.ts';\n// settled(page, 'in-a-comment')\ntest('a', async ({ page }) => {\n  await settled(page, 'ready');\n  await settled(page, "offline"); // settled(page, 'x') is a comment\n  /* settled(page, 'y') */\n});`;
-    expect(findSettledLabels(src)).toEqual({ labels: ['ready', 'offline'], computed: [] });
+    expect(findSettledLabels(src)).toEqual({ labels: ['ready', 'offline'], computed: [], aliased: [] });
     const mention = `test('state changed after the last settled', async ({ page }) => {\n  await settled(page, 'ready');\n  const t = "settled(page, x)" + \`settled \${1}\`;\n});`;
-    expect(findSettledLabels(mention), 'a word inside a title or a string is not a use').toEqual({ labels: ['ready'], computed: [] });
+    expect(findSettledLabels(mention), 'a word inside a title or a string is not a use').toEqual({ labels: ['ready'], computed: [], aliased: [] });
     const refused = [`await settled(page, label);`, 'await settled(page, `ready`);', `await settled(page, 'a' + 'b');`, `await settled(page);`, `const s = settled;`, `await settled(page, ...args);`, `await settled(p.page, \`x\${i}\`);`];
     for (const bad of refused) expect(findSettledLabels(`import { settled } from './support/fixtures.ts';\n${bad}`).computed, bad).toHaveLength(1);
-    expect(findSettledLabels(`await settled(page, 'one');\nawait settled(page, label);\nawait settled(page, 'two');`)).toEqual({ labels: ['one', 'two'], computed: [{ line: 2, text: 'await settled(page, label);' }] });
+    // an aliased import is refused (calls through the alias would be neither collected nor checked); the plain and the type-only spellings are not
+    expect(findSettledLabels(`import { expect, settled as s, test } from './support/fixtures.ts';\nawait s(page, 'x');`).aliased).toEqual([{ line: 1, text: "import { expect, settled as s, test } from './support/fixtures.ts';" }]);
+    expect(findSettledLabels(`import { settled } from './support/fixtures.ts';`).aliased).toEqual([]);
+    // a string with a comment marker earlier on the line does not hide a later call; a comment marker after a call does not hide it either
+    expect(findSettledLabels(`const u = 'http://a // b'; await settled(page, 'late'); // trailing`).labels).toEqual(['late']);
+    expect(findSettledLabels("const q = \"it's // x\"; await settled(page, 'after');").labels).toEqual(['after']);
+    expect(findSettledLabels('const t = `a ${ await settled(page, \'in\') } b`;').labels).toEqual(['in']);
+    // a helper that wraps settled is reported once: `typeof settled` in a type is not a use
+    expect(findSettledLabels('const w = (f: typeof settled = settled) => f(page, label);').computed).toHaveLength(1);
+    expect(findSettledLabels(`await settled(page, 'one');\nawait settled(page, label);\nawait settled(page, 'two');`)).toEqual({ labels: ['one', 'two'], computed: [{ line: 2, text: 'await settled(page, label);' }], aliased: [] });
   });
 
   test('an exception must name a state, width and scheme that exist', { tag: '@support' }, () => {
-    const known = { labels: ['ready', 'offline'], widths: [360, 768], schemes: ['light', 'dark'] } as const;
+    const known = { labels: ['ready', 'offline'], projects: [{ name: 'narrow', width: 360, scheme: 'light' }, { name: 'medium', width: 768, scheme: 'light' }, { name: 'narrow-dark', width: 360, scheme: 'dark' }] } as const;
     const ex = (o: Partial<Exception> = {}): Exception => ({ rule: 'color-contrast', kind: 'violation', reason: 'test', states: ['ready'], selector: '.a', nodes: 1, ...o });
     expect(validateExceptions([], known)).toEqual([]);
-    expect(validateExceptions([ex(), ex({ states: ['ready', 'offline'], widths: [360, 768], schemes: ['dark'] })], known), 'known coordinates, and none of widths and schemes given: applies everywhere').toEqual([]);
+    expect(validateExceptions([ex(), ex({ states: ['ready', 'offline'], widths: [360, 768], schemes: ['light'] })], known), 'known coordinates, and none of widths and schemes given: applies everywhere').toEqual([]);
     const unknownState = validateExceptions([ex(), ex({ states: ['ready', 'raedy'] })], known);
     expect(unknownState).toHaveLength(1);
     expect(unknownState[0]).toContain('exception #1 (color-contrast, violation, at .a)');
@@ -112,7 +121,20 @@ test.describe('guard policy self-test', () => {
     expect(unknownScheme).toHaveLength(1);
     expect(unknownScheme[0]).toContain('unknown scheme "sepia"');
     expect(unknownScheme[0]).toContain('valid schemes: "light", "dark"');
-    expect(validateExceptions([ex({ states: [] })], known).join('\n'), 'an empty list could never apply').toContain('empty list');
+    expect(validateExceptions([ex({ states: [] })], known).join('\n'), 'an empty states list: states is required').toContain('states is required: name at least one state');
+    expect(validateExceptions([ex({ widths: [] })], known).join('\n'), 'an empty widths list: leave it out').toContain('leave widths out to apply under every one');
+    // the pair rule: widths and schemes are judged as (width, scheme) pairs of the configured projects
+    const pairs = (o: Partial<Exception>): string[] => validateExceptions([ex(o)], known);
+    expect(pairs({ widths: [768], schemes: ['dark'] }).join('\n'), 'no project is 768 and dark').toContain('no project runs this combination of widths and schemes');
+    expect(pairs({ widths: [768], schemes: ['dark'] }).join('\n'), 'the existing pairs are named').toContain('360 px dark (narrow-dark)');
+    const dead = pairs({ widths: [360, 768], schemes: ['dark'] });
+    expect(dead, 'the dead 768 is named, 360 is not').toHaveLength(1);
+    expect(dead[0]).toContain('width 768 is dead');
+    expect(pairs({ widths: [360], schemes: ['light', 'dark'] }), 'both schemes exist at 360').toEqual([]);
+    expect(pairs({ widths: [360, 768], schemes: ['light'] })).toEqual([]);
+    expect(pairs({ widths: [768, 360], schemes: ['light', 'dark'] }).join('\n'), '768 runs only under light, so the dark scheme is dead only if no applicable project has it').toEqual('');
+    expect(pairs({ widths: [768], schemes: ['light', 'dark'] }).join('\n'), 'dark is dead at 768').toContain('scheme "dark" is dead');
+    expect(pairs({ schemes: ['dark'] }), 'no widths: every width').toEqual([]);
     expect(validateExceptions([ex({ states: ['x'], widths: [1], schemes: ['sepia' as 'dark'] })], known), 'every unknown coordinate is reported').toHaveLength(3);
   });
 });
