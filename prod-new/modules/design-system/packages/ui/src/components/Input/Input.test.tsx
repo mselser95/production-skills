@@ -131,7 +131,7 @@ describe('Input hint and error', () => {
 
 describe('Input owned attributes', () => {
   it('a caller cannot change the type, fake an invalid state, or drop the wiring', () => {
-    const fromJavaScript = { type: 'password' };
+    const fromJavaScript: Record<string, string> = { type: 'password' };
     render(<Input label="Email" {...fromJavaScript} aria-invalid="true" hint="Hint" />);
     const input = screen.getByRole('textbox');
     expect(input.getAttribute('type')).toBe('text');
@@ -252,5 +252,39 @@ describe('Input controlled and uncontrolled', () => {
     const input = inputOf(screen.getByRole('textbox'));
     await user.type(input, 'abc');
     expect(input.value).toBe('fixed');
+  });
+});
+
+describe('Input type and role', () => {
+  const cases: readonly (readonly ['text' | 'email' | 'url' | 'tel' | 'search', string])[] = [
+    ['text', 'textbox'],
+    ['email', 'textbox'],
+    ['url', 'textbox'],
+    ['tel', 'textbox'],
+    ['search', 'searchbox'],
+  ];
+  for (const [type, role] of cases) {
+    it(`type ${type} is the native type and keeps the ${role} role, named by its label`, () => {
+      render(<Input label="Field" type={type} />);
+      const input = inputOf(screen.getByRole(role, { name: 'Field' }));
+      expect(input.getAttribute('type')).toBe(type);
+    });
+  }
+
+  it('no type is text; a type outside the list (through a cast) falls back to text, password included', () => {
+    const { rerender } = render(<Input label="Field" />);
+    expect(inputOf(screen.getByRole('textbox')).getAttribute('type')).toBe('text');
+    for (const stray of ['password', 'checkbox', 'submit', '']) {
+      const props: Record<string, string> = { type: stray };
+      rerender(<Input label="Field" {...props} />);
+      expect(inputOf(screen.getByRole('textbox')).getAttribute('type'), stray).toBe('text');
+    }
+  });
+
+  it('a role passed through a cast is dropped: the textbox role stays', () => {
+    const stray: Record<string, string> = { role: 'button' };
+    render(<Input label="Field" {...stray} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(inputOf(screen.getByRole('textbox')).getAttribute('role')).toBeNull();
   });
 });

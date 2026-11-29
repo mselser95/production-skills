@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, stripCss } from './css.ts';
+import { focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, physicalFindings, stripCss } from './css.ts';
 import { isInteractive } from './rules.ts';
 
 const components = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
@@ -32,6 +32,10 @@ describe('stylesheet contract', () => {
 
     it(`${name}: no focus outline is removed without a replacement`, () => {
       expect(outlineFindings(sheet)).toEqual([]);
+    });
+
+    it(`${name}: only logical properties (no left / right side, no physical corner, no text-align: left)`, () => {
+      expect(physicalFindings(sheet)).toEqual([]);
     });
 
     it(`${name}: every animation and transition is switched off under prefers-reduced-motion, for the same selector`, () => {
@@ -154,4 +158,29 @@ describe('outline: the EFFECTIVE outline per selector in cascade order, not the 
   ];
   for (const [n, src] of bad.entries()) it(`bad #${n + 1}: ${src}`, () => expect(outlineFindings(src).length).toBeGreaterThan(0));
   for (const [n, src] of good.entries()) it(`good #${n + 1}: ${src}`, () => expect(outlineFindings(src)).toEqual([]));
+});
+
+describe('the logical-properties rule refuses every physical form', () => {
+  const refused = [
+    'margin-left: 0', 'margin-right: 0', 'padding-left: 0', 'padding-right: 0', 'border-left: 0', 'border-right: 0',
+    'border-left-width: 0', 'border-right-style: none', 'border-left-color: red', 'inset-left: 0', 'inset-right: 0',
+    'scroll-margin-left: 0', 'scroll-padding-right: 0', 'border-top-left-radius: 0', 'border-top-right-radius: 0',
+    'border-bottom-left-radius: 0', 'border-bottom-right-radius: 0', 'left: 0', 'right: 0',
+    'text-align: left', 'text-align: right', 'float: left', 'float: right', 'clear: left', 'clear: right', 'text-align: LEFT !important', 'MARGIN-LEFT: 0',
+  ];
+  for (const decl of refused) {
+    it(`refuses ${decl}`, () => {
+      expect(physicalFindings(`.a { color: red; ${decl}; }`)).toHaveLength(1);
+    });
+  }
+
+  it('accepts the logical forms and the values that are not physical', () => {
+    const ok = 'margin-inline-start: 0; padding-inline: 0; border-inline-start-width: 0; inset-inline-end: 0; inset: 0; border-start-start-radius: 0; border-radius: 0; text-align: start; text-align: center; float: inline-start; clear: both; top: 0; bottom: 0; translate: 1px';
+    expect(physicalFindings(`.a { ${ok}; }`)).toEqual([]);
+  });
+
+  it('reads declarations, not text: a comment, a string and a selector are not findings, a nested or at-rule one is', () => {
+    expect(physicalFindings('.left { content: "margin-left: 0"; /* right: 0 */ }')).toEqual([]);
+    expect(physicalFindings('@media (min-width: 1px) { .a:dir(rtl) { margin-right: 0 } }')).toHaveLength(1);
+  });
 });

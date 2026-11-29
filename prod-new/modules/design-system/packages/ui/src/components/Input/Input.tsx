@@ -4,7 +4,13 @@ import { cx } from '../../internal/cx.ts';
 import { isPresent } from '../../internal/present.ts';
 import './Input.css';
 
-export interface InputProps extends Omit<ComponentPropsWithRef<'input'>, 'type' | 'children'> {
+/** The input types the component allows: all keep a text-entry role (`textbox`, or `searchbox` for `search`). No password field yet. */
+export const INPUT_TYPES = ['text', 'email', 'url', 'tel', 'search'] as const;
+export type InputType = (typeof INPUT_TYPES)[number];
+
+export interface InputProps extends Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 'children'> {
+  /** One of `INPUT_TYPES`; anything else (a cast) falls back to `text` at run time. */
+  type?: InputType;
   /** The visible label, tied to the field by `for`/`id`. Required: a placeholder is not a name. */
   label: ReactNode;
   /** Help text under the label, tied to the field with `aria-describedby`. */
@@ -19,12 +25,13 @@ export interface InputProps extends Omit<ComponentPropsWithRef<'input'>, 'type' 
 }
 
 /**
- * A native `<input type="text">` with a programmatically associated `<label>`, optional hint and error. Everything else a caller
+ * A native `<input>` (type text, email, url, tel or search) with a programmatically associated `<label>`, optional hint and error. Everything else a caller
  * passes (`className`, `autoComplete`, `readOnly`, `value` or `defaultValue`, handlers, `ref`) lands on the native input.
- * The component owns `type`, `aria-invalid` and `aria-describedby` (a caller's `aria-describedby` is kept and extended).
+ * The component owns `role` (dropped), `aria-invalid` and `aria-describedby`, and restricts `type` to `INPUT_TYPES` (a caller's `aria-describedby` is kept and extended).
  */
-export function Input({ label, hint, error, invalid = false, id, className, disabled, required, 'aria-describedby': describedBy, ref, ...rest }: InputProps) {
+export function Input({ label, hint, error, invalid = false, id, type, className, disabled, required, 'aria-describedby': describedBy, ref, ...rest }: InputProps) {
   const generated = useId();
+  const kind = INPUT_TYPES.find((t) => t === type) ?? 'text';
   const fieldId = id ?? generated;
   const hintId = `${fieldId}-hint`;
   const errorId = `${fieldId}-error`;
@@ -53,7 +60,8 @@ export function Input({ label, hint, error, invalid = false, id, className, disa
         className={cx('ds-input__control', className)}
         disabled={disabled}
         required={required}
-        type="text"
+        type={kind}
+        role={undefined}
         aria-invalid={invalid || hasError ? true : undefined}
         aria-describedby={describedby === '' ? undefined : describedby}
       />

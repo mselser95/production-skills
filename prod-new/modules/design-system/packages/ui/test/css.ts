@@ -459,3 +459,24 @@ export function focusRingOk(src: string): boolean {
 export function hasFocusVisibleRule(src: string): boolean {
   return parseCss(stripCss(src)).decls.some((d) => d.selector.includes(':focus-visible'));
 }
+
+/**
+ * Physical properties a stylesheet may not use, so a control mirrors in a right-to-left page: the left/right sides of the box
+ * model (`margin`, `padding`, `border` with its width, style and colour, `inset`, the scroll variants), the four physical corner
+ * radii, and bare `left` / `right`. The logical names (`margin-inline-start`, `border-start-start-radius`, `inset-inline-end`) are the
+ * way; `:dir()` flips what has no logical form (a `translate`). There are no exemptions: no shipped stylesheet needs one.
+ */
+const PHYSICAL_PROP = /^(?:(?:margin|padding|border|inset|scroll-margin|scroll-padding)-(?:left|right)(?:-(?:width|style|color))?|border-(?:top|bottom)-(?:left|right)-radius|left|right)$/;
+/** Declarations whose VALUE is a physical side: `text-align`, `float`, `clear` set to `left` or `right`. */
+const PHYSICAL_VALUE_PROPS: ReadonlySet<string> = new Set(['text-align', 'float', 'clear']);
+
+export function physicalFindings(src: string): string[] {
+  const out: string[] = [];
+  for (const d of parseCss(stripCss(src)).decls) {
+    const prop = d.prop.toLowerCase();
+    const value = d.value.toLowerCase().replace(/!important/g, '').trim();
+    if (PHYSICAL_PROP.test(prop)) out.push(`${d.line} ${d.selector}: ${d.prop} is a physical property: use the logical one`);
+    else if (PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right')) out.push(`${d.line} ${d.selector}: ${d.prop}: ${d.value} is physical: use start / end (or inline-start / inline-end)`);
+  }
+  return out;
+}

@@ -176,3 +176,14 @@ describe('Switch ref', () => {
     expect(callback).toHaveBeenCalledWith(screen.getByRole('switch', { name: 'Two' }));
   });
 });
+
+describe('Switch owns role and aria-checked and needs a name from its types', () => {
+  it('a caller aria-checked and role passed through a cast are not forwarded', () => {
+    const stray: Record<string, string> = { 'aria-checked': 'true', role: 'checkbox' };
+    render(<Switch {...stray}>Alerts</Switch>);
+    const control = screen.getByRole('switch', { name: 'Alerts' });
+    expect(control.getAttribute('aria-checked')).toBeNull();
+    expect(control.getAttribute('role')).toBe('switch');
+    expect(inputOf(control).checked).toBe(false);
+  });
+});

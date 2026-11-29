@@ -8,7 +8,7 @@
 # pnpm-workspace.yaml.
 # DS_UI_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3 and the registry) adds the live
 # section: copy the package and its theme/tokens siblings plus the root's workspace file to a scratch workspace,
-# `pnpm install --ignore-scripts`, typecheck + vitest, the README walk-through (the six numbered steps of "Adding a
+# `pnpm install --ignore-scripts`, typecheck + vitest, the README walk-through (the seven numbered steps of "Adding a
 # component" performed with the README's own Divider; the suite fails when the README's step list and the steps the walk
 # performs differ), then MUTATIONS of the package, each proven RED after its unmutated control ran GREEN the same way.
 # PKG_SRC=<dir> tests another copy of the package (mutation proofs of this script). Final line:
@@ -100,7 +100,7 @@ PY
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
 grep -q "environment: 'jsdom'" "$pkg/vitest.config.ts" && grep -q "setupFiles" "$pkg/vitest.config.ts" && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
-for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts; do
+for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts test/readme-duty.ts test/form-types.test.tsx src/internal/name.ts; do
   [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
 done
 
@@ -258,13 +258,13 @@ for name, ver in block:
     say(ver in text and name.split("/")[-1] in text, "README states %s %s" % (name, ver))
 for phrase in ("layout and overflow", "real focus ring", "`:focus-visible` heuristics", "pointer versus keyboard modality", "no React Server Components", "PEER dependencies", "`0` with any unit", "visually-hidden idiom", "Adding a component", "What is tested here, and what is not", "aria-busy", "aria-disabled", "When the contract has no token for what you need", "A structural keyword the table lacks", "A breakpoint: component CSS has none", "There is NO exception", "SVG_GEOMETRY_PROPS", "COLOUR_PROPS", "declareCallbacks", "Owned attributes are found, not declared", "data-ds-probe", "Still impossible, and why", "COMPOSITE_ROLES", "aria-activedescendant", "the text guard has NO", "A private variable is not a hiding place", "import { userEvent } from '@testing-library/user-event';"):
     say(phrase in text, "README says: " + phrase)
-labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
-say(len(labels) == 5, "README labels 5 blocks for the walk-through (4 files and the index line), each with its step")
+labels = re.findall(r"<!-- (file|append|insert): (\S+) step: (\d+) -->\n```\w*\n", text)
+say(len(labels) == 7, "README labels 7 blocks for the walk-through (4 files, the index line and the two README texts), each with its step")
 sec = re.search(r"## Adding a component\n(.*?)\n## ", text, re.S)
 steps = [int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)] if sec else []
-say(steps == [1, 2, 3, 4, 5, 6], "README has the numbered steps 1 to 6 in Adding a component")
-say(len(re.findall(r"\*Checked by:\s[^*]+\*", sec.group(1) if sec else "")) == 6, "every numbered step ends in how it is checked")
-say(sorted(int(l[2]) for l in labels) == [1, 2, 3, 4, 5], "the labelled blocks perform steps 1 to 5 (step 6 is the typecheck and test run)")
+say(steps == [1, 2, 3, 4, 5, 6, 7], "README has the numbered steps 1 to 7 in Adding a component")
+say(len(re.findall(r"\*Checked by:\s[^*]+\*", sec.group(1) if sec else "")) == 7, "every numbered step ends in how it is checked")
+say(sorted(int(l[2]) for l in labels) == [1, 2, 3, 4, 5, 6, 6], "the labelled blocks perform steps 1 to 6 (step 7 is the typecheck and test run)")
 sys.stdout.write("\n".join(out) + "\n")
 PY
 )" || { fail "README checker did not run"; py_out=""; }
@@ -297,35 +297,42 @@ else
 
     # the README walk-through: write the labelled blocks of a README into the package, then typecheck + the whole vitest run
     # (which runs the guards and the rendered checks over the new component). The steps the README numbers and the steps the
-    # walk performs (the blocks' `step:` labels, plus 6 for the typecheck and test run) must be the same set. Restores the package.
+    # walk performs (the blocks' `step:` labels, plus 7 for the typecheck and test run) must be the same set. Restores the package.
     walk() { # <readme> -> 0 when green
       local readme="$1" w rc2
-      cp "$pk/src/index.ts" "$tmp/index.bak"
-      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 5"; return 3; }
+      cp "$pk/src/index.ts" "$tmp/index.bak"; cp "$pk/README.md" "$tmp/readme.bak"
+      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 7"; return 3; }
 import os, re, sys
 text = open(sys.argv[1], encoding="utf-8").read(); root = sys.argv[2]
-blocks = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n(.*?)```", text, re.S)
-assert len(blocks) == 5, len(blocks)
+blocks = re.findall(r"<!-- (file|append|insert): (\S+) step: (\d+) -->\n```\w*\n(.*?)```", text, re.S)
+assert len(blocks) == 7, len(blocks)
 sec = re.search(r"## Adding a component\n(.*?)\n## ", text, re.S)
 readme_steps = {int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)} if sec else set()
-performed = {int(step) for _, _, step, _ in blocks} | {6}
+performed = {int(step) for _, _, step, _ in blocks} | {7}
 assert readme_steps == performed, (sorted(readme_steps), sorted(performed))
 for kind, path, _, body in blocks:
     target = os.path.join(root, path)
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    with open(target, "a" if kind == "append" else "w", encoding="utf-8") as fh: fh.write(body)
+    if kind == "insert":
+        # the public-surface text goes in front of the sentence that ends the paragraph
+        doc = open(target, encoding="utf-8").read(); assert doc.count("No default exports.") == 1
+        open(target, "w", encoding="utf-8").write(doc.replace("No default exports.", body.rstrip("\n") + " No default exports.", 1))
+    elif path == "README.md":
+        with open(target, "a", encoding="utf-8") as fh: fh.write("\n" + body)
+    else:
+        with open(target, "a" if kind == "append" else "w", encoding="utf-8") as fh: fh.write(body)
 PY
       w="$(pm tsc -p tsconfig.json)"; rc2=$?
       if [[ $rc2 -eq 0 ]]; then w="$(pm vitest run)"; rc2=$?; fi
-      rm -rf "$pk/src/components/Divider"; cp "$tmp/index.bak" "$pk/src/index.ts"
+      rm -rf "$pk/src/components/Divider"; cp "$tmp/index.bak" "$pk/src/index.ts"; cp "$tmp/readme.bak" "$pk/README.md"
       [[ -e "$pk/test/rows/Divider.rows.tsx" ]] && mv -f "$pk/test/rows/Divider.rows.tsx" "$tmp/gone.Divider.rows.tsx"
       walk_out="$w"
       return $rc2
     }
     if walk "$pk/README.md"; then
-      pass "live: README walk-through (the six numbered steps of Adding a component, with Divider, including its user-event import and its render rows) is green: typecheck, vitest, the guards and the rendered checks"; walk_ok=1
+      pass "live: README walk-through (the seven numbered steps of Adding a component, with Divider, including its user-event import, its render rows and its README text) is green: typecheck, vitest, the guards and the rendered checks"; walk_ok=1
     else walk_ok=0; fail "live: README walk-through" "$(grep -E 'FAIL|error|differ' <<<"${walk_out:-}" | head -n 3 | head -c 300)"; fi
-    [[ ! -e "$pk/src/components/Divider" && ! -e "$pk/test/rows/Divider.rows.tsx" ]] && cmp -s "$tmp/index.bak" "$pk/src/index.ts" && pass "live: the walk-through left the package as it was" || fail "live: the walk-through left files behind"
+    [[ ! -e "$pk/src/components/Divider" && ! -e "$pk/test/rows/Divider.rows.tsx" ]] && cmp -s "$tmp/index.bak" "$pk/src/index.ts" && cmp -s "$tmp/readme.bak" "$pk/README.md" && pass "live: the walk-through left the package as it was" || fail "live: the walk-through left files behind"
     readme_mutant() { # <name> <sed script> : the README with one edit must make the walk RED (control above was GREEN)
       local name="$1"
       sed "$2" "$pk/README.md" > "$tmp/README.mut"
@@ -339,7 +346,10 @@ PY
     readme_mutant "the test file block is no longer a block" 's#^<!-- file: src/components/Divider/Divider.test.tsx step: 3 -->#<!-- note: src/components/Divider/Divider.test.tsx -->#'
     readme_mutant "the render-rows block is no longer a block" 's#^<!-- file: test/rows/Divider.rows.tsx step: 4 -->#<!-- note: test/rows/Divider.rows.tsx -->#'
     readme_mutant "prose step 5 is no longer a numbered step" 's#^5\. Add the export#- Add the export#'
-    readme_mutant "prose step 6 is no longer a numbered step" 's#^6\. Run #- Run #'
+    readme_mutant "prose step 6 is no longer a numbered step" 's#^6\. Document it#- Document it#'
+    readme_mutant "prose step 7 is no longer a numbered step" 's#^7\. Run #- Run #'
+    readme_mutant "the README section block is no longer a block" 's#^<!-- append: README.md step: 6 -->#<!-- note: README.md -->#'
+    readme_mutant "the public-surface block is no longer a block" 's#^<!-- insert: README.md step: 6 -->#<!-- note: README.md -->#'
     readme_mutant "the worked test imports user-event by default (tsc TS2339)" "s#^import { userEvent } from '@testing-library/user-event';#import userEvent from '@testing-library/user-event';#"
 
     # patch <file> <old> <new> [<old> <new> ...]: every old must occur exactly once (or `@all:` for every occurrence)
@@ -623,15 +633,15 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
         {...rest}
       />"
     mutate "guard: a hard-coded colour in the Input stylesheet" $INC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-secondary);" "  color: #cc0000;"
-    mutate "Checkbox: built from a non-native element (a div with role=checkbox)" $CB "$CBT" "is a native" "<input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} type=\"checkbox\" />" "<div role=\"checkbox\" aria-checked=\"false\" tabIndex={0} className={cx('ds-checkbox__control', className)} />"
+    mutate "Checkbox: built from a non-native element (a div with role=checkbox)" $CB "$CBT" "is a native" "<input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} onChange={handleChange} type=\"checkbox\" role={undefined} />" "<div role=\"checkbox\" aria-checked=\"false\" tabIndex={0} className={cx('ds-checkbox__control', className)} />"
     mutate "Checkbox: indeterminate is set as an attribute only (no DOM property)" $CB "$CBT" "is the DOM property|follows the prop both ways|a user click clears" "if (own.current !== null) own.current.indeterminate = indeterminate;" "if (own.current !== null) own.current.toggleAttribute('indeterminate', indeterminate);"
     mutate "Checkbox: the caller's ref is no longer filled" $CB "$CBT" "forwards ref" "ref={merged}" "ref={own}"
-    mutate "Checkbox: the caller's props come after the component's own attributes" $CB "$R $CBT" "attributes the component owns" "<input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} type=\"checkbox\" />" "<input ref={merged} className={cx('ds-checkbox__control', className)} type=\"checkbox\" {...rest} />"
+    mutate "Checkbox: the caller's props come after the component's own attributes" $CB "$R $CBT" "attributes the component owns" "<input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} onChange={handleChange} type=\"checkbox\" role={undefined} />" "<input ref={merged} className={cx('ds-checkbox__control', className)} type=\"checkbox\" {...rest} />"
     mutate "guard: a hard-coded length in the Checkbox stylesheet" $CBC "$G" "no stylesheet has a finding" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: 18px;"
-    mutate "Switch: the switch role is removed" $SW "$SWT" "exposing the switch role" "type=\"checkbox\" role=\"switch\" />" "type=\"checkbox\" />"
-    mutate "Switch: the state no longer follows (checked is forced off)" $SW "$SWT" "toggles by click on the label|uncontrolled: starts from defaultChecked|controlled: follows the checked prop" "type=\"checkbox\" role=\"switch\" />" "type=\"checkbox\" role=\"switch\" checked={false} />"
-    mutate "Switch: rebuilt as a button whose aria-checked never follows the state" $SW "$SWT" "is a native checkbox input exposing" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" />" "<button type=\"button\" role=\"switch\" aria-checked=\"false\" className={cx('ds-switch__control', className)} />"
-    mutate "Switch: the caller's props come after the component's own role and type" $SW "$R $SWT" "attributes the component owns" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" />" "<input ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" {...rest} />"
+    mutate "Switch: the switch role is removed" $SW "$SWT" "exposing the switch role" "type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "type=\"checkbox\" />"
+    mutate "Switch: the state no longer follows (checked is forced off)" $SW "$SWT" "toggles by click on the label|uncontrolled: starts from defaultChecked|controlled: follows the checked prop" "type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "type=\"checkbox\" role=\"switch\" checked={false} />"
+    mutate "Switch: rebuilt as a button whose aria-checked never follows the state" $SW "$SWT" "is a native checkbox input exposing" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "<button type=\"button\" role=\"switch\" aria-checked=\"false\" className={cx('ds-switch__control', className)} />"
+    mutate "Switch: the caller's props come after the component's own role and type" $SW "$R $SWT" "attributes the component owns" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "<input ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" {...rest} />"
     mutate "guard: a hard-coded colour in the Switch stylesheet" $SWC "$G" "no stylesheet has a finding" "  background-color: var(--ds-color-surface-page);" "  background-color: #ffffff;"
     mutate "readme: a component with no README section (Switch)" README.md "$CR" "Switch: has its own section" "## Switch
 " "## Swatch
@@ -639,6 +649,59 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rendered: a row of the new component names a component the index does not export" test/rows/Switch.rows.tsx "$R" "names a component" "    component: 'Switch',
     state: 'off, with every callback a caller can pass'," "    component: 'Swtch',
     state: 'off, with every callback a caller can pass',"
+    # ---- review round 1: the mixed state without a render, owned role / aria-checked / type, the logical-property rule, the README duty
+    CC_=test/css.ts; RD=test/readme-duty.ts
+    mutate "Checkbox: the change handler no longer writes the mixed state back" $CB "$CBT" "controlled, with a handler that does nothing|controlled, with a parent that sets" "    if (controlled) element.indeterminate = indeterminate;" ""
+    mutate "Checkbox: the mixed state is written back BEFORE the caller's handler" $CB "$CBT" "the caller handler runs before" "    onChange?.(event);
+    if (controlled) element.indeterminate = indeterminate;" "    if (controlled) element.indeterminate = indeterminate;
+    onChange?.(event);"
+    mutate "Checkbox: an uncontrolled box also has the mixed state forced back after a click" $CB "$CBT" "uncontrolled: the click ends the mixed state" "if (controlled) element" "if (true) element"
+    mutate "Checkbox: a caller's role is forwarded" $CB "$CBT" "a role passed through a cast is dropped" " type=\"checkbox\" role={undefined} />" " type=\"checkbox\" />"
+    mutate "Switch: a caller's aria-checked is forwarded" $SW "$SWT" "are not forwarded" " aria-checked={undefined}" ""
+    mutate "Input: a caller's role is forwarded" $IN "$INT" "a role passed through a cast is dropped" "        role={undefined}
+" ""
+    mutate "Input: the type is always text again" $IN "$INT" "is the native type and keeps" "type={kind}" "type=\"text\""
+    mutate "Input: password joins the allowed types" $IN "$INT" "falls back to text" "'tel', 'search'] as const" "'tel', 'search', 'password'] as const"
+    mutate "Input: a type outside the list is passed on instead of falling back" $IN "$INT" "falls back to text" "INPUT_TYPES.find((t) => t === type) ?? 'text'" "type ?? 'text'"
+    mutate "css: a margin-left in the Checkbox stylesheet" $CBC "$CC" "Checkbox: only logical properties" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: var(--ds-space-inline-lg);
+  margin-left: var(--ds-space-inline-lg);"
+    mutate "css: a text-align: left in the Input stylesheet" $INC "$CC" "Input: only logical properties" "  text-align: start;" "  text-align: left;"
+    mutate "css rule: bare left and right are no longer refused" $CC_ "$CC" "refuses (left|right): 0" "|left|right)\$/;" ")\$/;"
+    mutate "css rule: text-align, float and clear values are no longer refused" $CC_ "$CC" "refuses (text-align|float|clear)" "PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right')" "false"
+    mutate "readme duty: the exemption no longer compares the source (identity check removed)" $RD "$CR" "the exemption is an identity check" "example.name === name && example.source === source" "example.name === name"
+    # the same rule end to end: a Divider directory added to the package. The README's own example is exempt, a Divider that differs by one
+    # character is red for its missing section, and each of the two guards (identity, fenced text not counted) is what makes it red
+    # (with a guard removed the section test no longer fails; the unit case of that guard in the same file is the one that does).
+    divider_run() { # <exact|differs> -> vitest of the README test with a Divider directory; the result is in dv_out
+      local d="$pk/src/components/Divider" mrc
+      mkdir -p "$d"
+      python3 -I -B - "$pk/README.md" "$d/Divider.tsx" "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"<!-- file: src/components/Divider/Divider.tsx step: 1 -->\n```\w*\n(.*?)```", text, re.S)
+body = m.group(1)
+if sys.argv[3] == "differs": body = body.replace("ds-divider", "ds-divide", 1)
+open(sys.argv[2], "w", encoding="utf-8").write(body)
+PY
+      dv_out="$(pm vitest run "$CR")"; mrc=$?
+      rm -rf "$d"
+      return $mrc
+    }
+    divider_case() { # <name> <file> <old> <new> : a differing Divider is RED unmutated and GREEN with the guard removed
+      local name="$1" file="$pk/$2" mrc
+      control_ok "$CR" || { fail "divider: $name: control (unmutated) is not green"; return; }
+      divider_run exact && pass "divider: control: the README's own Divider (unchanged) needs no section: GREEN" || fail "divider: control: the README's example was not exempt" "$(grep -E 'FAIL' <<<"$dv_out" | head -n 1 | head -c 200)"
+      divider_run differs; mrc=$?
+      if [[ $mrc -ne 0 ]] && grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out"; then pass "divider: a Divider that differs by one character and has no section is RED"; else fail "divider: a differing Divider with no section was not red" "$(grep -E 'FAIL|×' <<<"$dv_out" | head -n 1 | head -c 200)"; fi
+      cp "$file" "$tmp/orig.bak"
+      if ! patch "$file" "$3" "$4" || cmp -s "$file" "$tmp/orig.bak"; then fail "divider: $name: the patch did not apply"; cp "$tmp/orig.bak" "$file"; return; fi
+      divider_run differs
+      cp "$tmp/orig.bak" "$file"
+      # the file's other tests may be red (the unit case of the identity check is meant to be): only the section test is the question
+      grep -Eq 'Tests +[0-9]+' <<<"$dv_out" && ! grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out" && pass "divider: $name: with the guard removed the same differing Divider no longer fails its section test (so the guard is what turns it red)" || fail "divider: $name: still red with the guard removed (the guard is not what bites)"
+    }
+    divider_case "identity check removed" $RD "example.name === name && example.source === source" "example.name === name"
+    divider_case "fenced example text counted as documentation" test/components-readme.test.ts "const prose = readme.replace(/\`\`\`[\\s\\S]*?\`\`\`/g, '');" "const prose = readme;"
     mutate "idiom: the checkbox group loses its legend" test/fixtures/form-idioms.tsx "$FI" "exposed as a group named by its legend" "      <legend>{legend}</legend>
 " ""
     rows_gone() { # the rows file of a real component is moved away and back: the rendered suite must notice (control GREEN first)

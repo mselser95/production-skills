@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef } from 'react';
-import { Input } from '../../src/index.ts';
+import { INPUT_TYPES, Input } from '../../src/index.ts';
 import type { InputProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
@@ -29,5 +29,6 @@ export const rows: readonly Row[] = [
   { component: 'Input', state: 'disabled', render: () => <Input label="Name" disabled defaultValue="Ada" /> },
   { component: 'Input', state: 'read-only', render: () => <Input label="Name" readOnly defaultValue="Ada" /> },
   { component: 'Input', state: 'with a value, autocomplete and a caller id', render: () => <Input label="Email" id="email-field" autoComplete="email" defaultValue="ada@example.com" /> },
+  { component: 'Input', state: 'each allowed type', render: () => <div>{INPUT_TYPES.map((type) => <Input key={type} label={`Field ${type}`} type={type} />)}</div> },
   { component: 'Input', state: 'inside a form, next to plain text', render: () => <form><p>Account</p><Input label="Email" name="email" /></form> },
 ];
