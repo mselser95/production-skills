@@ -117,7 +117,8 @@ export const test = base.extend<{ api: Api; guard: void }, { browser: Browser }>
     // The first render: a navigation to one of the app's own origins resolves at the load event, and a test's first assertion then waits on the runner's default 5 s for the
     // app to mount, call the fake API and draw its answer. On a loaded machine the cold start (the first parse of the bundle, the first page of a fresh browser) alone can eat that.
     // So the guarded `goto` also waits, with its own generous bound (FIRST_RENDER_MS), until the app has put something into #root (every state does: the answer, the error view, the
-    // startup error, the loading text). It asserts nothing and changes no bound a test has; a page that never renders still fails, at the test's own assertion.
+    // startup error, the loading text). It checks nothing about WHAT was drawn and changes no bound a test has. A page that never renders fails HERE, when the bound runs out, not at the test's
+    // own assertion; and an app that takes up to that bound to draw anything now passes, so this tier no longer notices a slow first render (it never promised a render time).
     const goto = page.goto.bind(page);
     page.goto = async (url: string, options?: Parameters<Page['goto']>[1]) => {
       const response = await goto(url, options);
