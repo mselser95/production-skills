@@ -23,7 +23,7 @@ ds_mod="$here/prod-new/modules/design-system"
 web="$here/prod-new/modules/web-react/apps/web"
 gal="${PKG_SRC:-$ds_mod/apps/gallery}"
 web_fixtures_sha="2abc9df633cb9c5a0d8fd9b9815acc6949a4d7c0fed59b0a78a7dee0ac0511ae" # sha256 of apps/web/e2e/support/fixtures.ts: a deliberate edit of this line follows a port of the guard change
-pinned_known_failures=2   # entries of KNOWN_FAILURES in e2e/support/known-failures.ts: growing it is a deliberate edit of this line too
+pinned_known_failures=1   # entries of KNOWN_FAILURES in e2e/support/known-failures.ts: growing it is a deliberate edit of this line too
 pinned_exceptions=0       # entries of EXCEPTIONS in e2e/support/a11y-policy.ts (a byte copy of the web app's)
 runner_pin="1.65.1"
 orig_home="$HOME"
@@ -149,11 +149,13 @@ for f in specs:
     if re.search(r"from\s*['\"](@playwright/test|playwright|playwright-core)", s): probs.append(f + " imports the runner directly")
     if "./support/fixtures.ts" not in s: probs.append(f + " does not import the shared fixture")
     if "settled(" not in s: probs.append(f + " never calls settled")
-say(len(specs) >= 6 and not probs, "%d specs, none focused or skipped, each through the shared fixture and each calling settled%s" % (len(specs), "" if not probs else ": " + "; ".join(probs)))
+say(len(specs) >= 5 and not probs, "%d specs, none focused or skipped, each through the shared fixture and each calling settled%s" % (len(specs), "" if not probs else ": " + "; ".join(probs)))
 mapped = re.findall(r"'([a-z-]+\.spec\.ts)':", cst)
 say(set(mapped) <= set(specs) and "rows.spec.ts" not in mapped, "SPEC_PROJECTS names only real specs, and rows.spec.ts (every row, every project) is not restricted")
-want = {"rows.spec.ts", "focus.spec.ts", "rtl.spec.ts", "target-size.spec.ts", "media.spec.ts", "index.spec.ts"}
-say(want <= set(specs), "the specs exist: rows (every row, every project), focus ring, right-to-left, target size, media (forced colours, reduced motion) and index")
+want = {"rows.spec.ts", "focus.spec.ts", "rtl.spec.ts", "media.spec.ts", "index.spec.ts"}
+say(want <= set(specs), "the specs exist: rows (every row, every project: state check, containment, target size), focus ring, right-to-left, media (forced colours, reduced motion) and index")
+rs = strip_comments(read(gal, "e2e/rows.spec.ts"))
+say("judgeContainment(await held(page))" in rs and "judgeTargets(targets)" in rs and "clickTargets(page)" in rs and "'containment'" in rs and "'target-size'" in rs and ".filter(" not in rs and "includes(row.component" not in rs, "rows.spec.ts runs the containment and the target-size checks on EVERY row (what the row renders decides which has controls: no filter, no list of component names)")
 
 # 8. pinned list sizes
 kf = strip_comments(read(gal, "e2e/support/known-failures.ts"))
@@ -273,9 +275,9 @@ hmut "the global time bound is removed from the config" "keeps the guard reporte
 hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "reuseExistingServer: false" "reuseExistingServer: true"
 hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
   { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry' },"
-hmut "a known-failure entry loses its match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "match: SWITCH_RTL_PROBLEMS, projects: ['narrow'] },
-  { check: 'rtl', component: 'Switch', row: 'disabled-and-on'" "projects: ['narrow'] },
-  { check: 'rtl', component: 'Switch', row: 'disabled-and-on'"
+hmut "a known-failure entry loses its match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "reason: CARD_BUTTON, match: CARD_BUTTON_PROBLEMS }" "reason: CARD_BUTTON }"
+hmut "the rows spec filters the containment and target-size checks to a list of components" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "for (const row of readManifest()) {" "for (const row of readManifest().filter((r) => ['Button'].includes(r.component))) {"
+hmut "the rows spec no longer measures containment" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeContainment(await held(page))" "judgeContainment([])"
 hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "generateBundle(_options, bundle) {" "generateBundleOff(_options, bundle) {"
 hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
@@ -321,9 +323,9 @@ else
       expected_tests() { python3 -I -B - "$g/.e2e-out/manifest.json" <<'PY'
 import json, sys
 rows = json.load(open(sys.argv[1]))["rows"]
-n = len(rows); t = sum(1 for r in rows if r["component"] in ("Button", "Checkbox", "Switch"))
-# rows x 4 projects; focus ring x 2 (light, dark); rtl, forced colours x 1; target size (three components) x 1; reduced motion 1; index 2
-print(4 * n + 2 * n + n + n + t + 1 + 2, n)
+n = len(rows)
+# rows x 4 projects (state check, containment, target size); focus ring x 2 (light, dark); rtl, forced colours x 1; reduced motion 1; index 2
+print(4 * n + 2 * n + n + n + 1 + 2, n)
 PY
       }
       # the tier is run THE WAY THE ROOT'S CI JOB RUNS IT: from the workspace root, the unit's own prepare script, then its own e2e script
@@ -350,7 +352,7 @@ export const rows = [
 TSX
       }
       m_focus() { patch "$ws/packages/ui/src/components/Switch/Switch.css" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);' $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: none;'; }
-      m_rtl() { patch "$ws/packages/ui/src/components/Switch/Switch.css" "inset-inline-start: 0;" "left: 0;"; }
+      m_rtl() { patch1 "$ws/packages/ui/src/components/Switch/Switch.css" $'inset-block-start: 0;\n  inset-inline-start: 0;' $'inset-block-start: 0;\n  left: 0;'; }
       m_size() { patch "$ws/packages/tokens/src/json/primitives.json" '"6": { "$value": "1.5rem" }' '"6": { "$value": "1rem" }' && (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1); }
       m_overflow() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
 export const rows = [
@@ -367,7 +369,7 @@ export const rows = [
 TSX
       }
       sw_css="$ws/packages/ui/src/components/Switch/Switch.css"
-      m_hidden_second() { patch1 "$sw_css" $'.ds-switch__label {\n  min-inline-size: 0;' $'.ds-switch__label {\n  order: -1;\n  min-inline-size: 0;'; }
+      m_second_problem() { patch1 "$ws/packages/ui/test/rows/Card.rows.tsx" $'<button type="button" data-row-content="">Delete</button>' $'<button type="button" data-row-content="">Delete</button><button type="button" aria-label="More" style={{ display: "block", marginBlockStart: 60, inlineSize: 10, blockSize: 10, padding: 0 }} />'; }
       m_track_border() { patch1 "$sw_css" $'@media (forced-colors: active) {\n  .ds-switch__thumb {' $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
       ring_old=$'outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);\n  outline-offset: var(--ds-border-width-medium);'
       m_ring_oklch() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.35 0.15 260);'; }
@@ -383,6 +385,14 @@ TSX
       m_ring_rgb123() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
       m_track_clear() { patch1 "$sw_css" $'@media (forced-colors: active) {\n  .ds-switch__thumb {' $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
       m_leak() { patch1 "$ws/packages/ui/src/components/Switch/Switch.tsx" "import { cx } from '../../internal/cx.ts';" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
+      zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_tall_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20 }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
+      m_clipped_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20, overflowY: "hidden" }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
+      m_shadow_out() { zz_second '<div style={{ inlineSize: 120, blockSize: 30 }}><button type="button" style={{ inlineSize: 100, blockSize: 30, boxShadow: "0 0 0 20px black, 0 40px 0 black", outline: "10px solid red", outlineOffset: 10 }}>Hi</button></div>'; }
+      m_small_unlisted() { zz_second '<button type="button" aria-label="Close" style={{ inlineSize: 10, blockSize: 10, padding: 0 }} />'; }
+      ib_css="$ws/packages/ui/src/components/IconButton/IconButton.css"
+      m_icon_block() { patch1 "$ib_css" $'inline-size: 100%;\n  block-size: 100%;' $'inline-size: 100%;'; }
+      m_icon_button_shrunk() { patch1 "$ib_css" $'inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);' $'inline-size: 0.5rem;\n  block-size: 0.5rem;' && patch1 "$ib_css" $'.ds-button.ds-icon-button--md {\n  min-inline-size: var(--ds-control-height-md);' $'.ds-button.ds-icon-button--md {\n  min-inline-size: 1rem;\n  max-inline-size: 1rem;'; }
       stays_green() { # <name> <mutation function> <selection args...>: a mutation the tier must ACCEPT (the selection is green with it), after the same selection ran green without it
         local name="$1" mutation="$2" o rc; shift 2
         restore
@@ -410,18 +420,24 @@ TSX
         else fail "live mutant: $name" "rc=$rc, reason /$reason/ not found; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
         restore
       }
+      mutant "an icon that sticks out vertically (the package icon slot's svg loses its block size): containment" : m_icon_block "containment: svg lies outside [^ ]*ds-button__icon[^ ]* on the block axis" rows.spec.ts --project=narrow -g 'IconButton: default'
+      mutant "an icon button shrunk to 16 px wide (target size)" : m_icon_button_shrunk "the click target \(button\[type=button\]\) is 16\.00 x [0-9.]+ CSS px, below 24 x 24" rows.spec.ts --project=narrow -g 'IconButton: default'
+      mutant "a child taller than the box that holds it, in a component the tier has never heard of (containment)" zz_fine m_tall_child "containment: div lies outside div on the block axis: [0-9.]+\.\.[0-9.]+ against" rows.spec.ts --project=narrow -g 'Zz: '
+      mutant "a 10 x 10 native button in a component the tier has never heard of (target size from what renders, not from a list of names)" zz_fine m_small_unlisted "the click target \(button\[type=button\]\) is 10\.00 x 10\.00 CSS px, below 24 x 24" rows.spec.ts --project=narrow -g 'Zz: '
+      stays_green "a child taller than its holder where the holder clips the block axis is not painted outside: not judged" m_clipped_child rows.spec.ts --project=narrow -g 'Zz: '
+      stays_green "a focus ring, an outline and shadows that lie far outside a control are not part of its border box" m_shadow_out rows.spec.ts --project=narrow -g 'Zz: '
       mutant "the focus indicator removed from the Switch stylesheet" : m_focus 'no visible focus indicator appears' focus.spec.ts --project=narrow -g 'Switch: '
       mutant "a logical inset replaced by a physical one in the Switch stylesheet (right-to-left)" : m_rtl "does not lie over its track" rtl.spec.ts --project=narrow -g 'Switch: off'
-      mutant "the control size token shrunk (target size)" : m_size "the click target \(label\) is 16\.00 x 32\.00" target-size.spec.ts --project=narrow -g 'Checkbox: no-visible-label'
+      mutant "the control size token shrunk (target size)" : m_size "the click target \(label\) is 16\.00 x 32\.00" rows.spec.ts --project=narrow -g 'Checkbox: no-visible-label'
       mutant "a row made to overflow at the narrow width" zz_fine m_overflow "overflow: [0-9]+ finding" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "an accessibility violation injected into one row" zz_fine m_scan "image-alt" rows.spec.ts --project=narrow -g 'Zz: '
-      # a known failure excuses only what it names: a second, different problem in a row that has an entry (the label moved to the wrong side of the switch) fails BOTH rows that have one
-      want_red=2 mutant "a second, different problem added to the two switch rows that have a known failure (the label order)" : m_hidden_second "excuse only the problems they match" rtl.spec.ts --project=narrow -g 'Switch: (on|disabled-and-on) \(rtl\)'
+      # a known failure excuses only what it names: a second, different problem in the row that has an entry (a second, narrower native button next to the excused one) fails the row
+      want_red=1 mutant "a second, different problem added to the one row that has a known failure (a narrower native button)" : m_second_problem "excuse only the problems they match" rows.spec.ts --project=narrow -g 'Card: a-control-inside'
       mutant "the switch track's border removed in forced colours (the thumb's border no longer stands in for it)" : m_track_border "the element that draws the control's shape has no visible" media.spec.ts --project=narrow -g 'Switch: off.* forced colours'
       stays_green "a focus ring written as a box shadow in oklch()" m_ring_oklch focus.spec.ts --project=narrow -g 'Switch: '
       stays_green "a focus ring written as a box shadow in color-mix()" m_ring_mix focus.spec.ts --project=narrow -g 'Switch: '
       mutant "a near-white oklch() ring is read (red for its contrast), not dropped as no indicator" : m_ring_pale "focus indicator contrast 1\.0[0-9]:1 < 3:1" focus.spec.ts --project=narrow -g 'Switch: '
-      mutant "the native box of a checkbox with no visible label shrunk in its stylesheet (target size)" : m_checkbox_box "the click target \(label\) is 16\.00 x 32\.00" target-size.spec.ts --project=narrow -g 'Checkbox: no-visible-label'
+      mutant "the native box of a checkbox with no visible label shrunk in its stylesheet (target size)" : m_checkbox_box "the click target \(label\) is 16\.00 x 32\.00" rows.spec.ts --project=narrow -g 'Checkbox: no-visible-label'
       mutant "a field's label pinned to the physical left (right-to-left)" : m_input_label "the field's label centre is -[0-9.]+ px from the field centre" rtl.spec.ts --project=narrow -g 'Input: with-a-hint'
       mutant "a rows file imports test/support/form.ts" zz_fine m_refuse_form "Zz\.rows\.tsx imports '\.\./support/form\.ts'" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "a rows file imports test/support/a11y.ts" zz_fine m_refuse_a11y "Zz\.rows\.tsx imports '\.\./support/a11y\.ts'" rows.spec.ts --project=narrow -g 'Zz: '

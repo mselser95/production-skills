@@ -181,6 +181,90 @@ export function judgeRing(stop: FocusStop | null, minContrast = 3): RingVerdict 
   return top.c >= minContrast ? { problems: [], best } : { problems: [`${stop.desc}: focus indicator contrast ${top.c.toFixed(2)}:1 < ${minContrast}:1 (${best})`], best };
 }
 
+// ---- containment (every visible box lies inside the box that holds it, on both axes)
+
+export interface Held {
+  readonly child: string;
+  readonly parent: string;
+  readonly box: Box;
+  readonly within: Box;
+  /** The holder clips this axis (its overflow is not visible there): what lies beyond is not painted, so it is not judged. */
+  readonly clipX: boolean;
+  readonly clipY: boolean;
+}
+
+/**
+ * For every VISIBLE element of the row (rendered, not visibility hidden, not transparent itself or through an ancestor, not inside a graphic): its border box and the border box
+ * of the element that holds it, the nearest ancestor that is a box of its own (not `display: contents`, not an inline box, whose rectangle is a font's content area and not a
+ * container). The focus ring and a shadow are not part of a border box, so a decoration drawn that way is never reported. An element that is not drawn (a native control laid
+ * transparent over a drawn track) is skipped by what is measured (opacity, visibility, size), not by name. Absolutely positioned elements are held by the box they are placed
+ * against (their offset parent), and a fixed one by none. Animations and transitions are switched off while the probe measures: a turning spinner's bounding rectangle
+ * changes with its angle, and the layout is judged at rest.
+ */
+export async function held(page: Page): Promise<Held[]> {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  return page.evaluate((): Held[] => {
+    const main = document.querySelector('main') ?? document.body;
+    const describe = (el: Element): string => {
+      const id = el.id === '' ? '' : `#${el.id}`;
+      const cls = typeof el.className === 'string' && el.className !== '' ? `.${el.className.trim().split(/\s+/).join('.')}` : '';
+      return `${el.tagName.toLowerCase()}${id}${cls}`;
+    };
+    const box = (r: DOMRect): Box => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    const drawn = (e: Element): boolean => {
+      const r = e.getBoundingClientRect();
+      if (e.getClientRects().length === 0 || r.width <= 0 || r.height <= 0) return false;
+      const st = getComputedStyle(e);
+      if (st.display === 'none' || st.display === 'contents' || st.visibility !== 'visible') return false;
+      for (let a: Element | null = e; a !== null; a = a.parentElement) if (Number(getComputedStyle(a).opacity) <= 0) return false;
+      return true;
+    };
+    const holder = (e: Element): Element | null => {
+      const st = getComputedStyle(e);
+      if (st.position === 'fixed') return null;
+      if (st.position === 'absolute') {
+        const op = (e as HTMLElement).offsetParent;
+        return op !== null && main.contains(op) ? op : null;
+      }
+      for (let p = e.parentElement; p !== null && main.contains(p); p = p.parentElement) {
+        const d = getComputedStyle(p).display;
+        if (d !== 'contents' && d !== 'inline') return p;
+      }
+      return null;
+    };
+    // An animation moves a box (a spinner's bounding rectangle grows and shrinks as it turns): the layout is judged at rest, with animations and transitions off while this probe runs.
+    const rest = document.createElement('style');
+    rest.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+    document.head.append(rest);
+    const out: Held[] = [];
+    for (const el of Array.from(main.querySelectorAll('*'))) {
+      if (el.closest('svg') !== null && el.tagName.toLowerCase() !== 'svg') continue;
+      if (!drawn(el)) continue;
+      const h = holder(el);
+      if (h === null) continue;
+      const hs = getComputedStyle(h);
+      out.push({ child: describe(el), parent: describe(h), box: box(el.getBoundingClientRect()), within: box(h.getBoundingClientRect()), clipX: hs.overflowX !== 'visible', clipY: hs.overflowY !== 'visible' });
+    }
+    rest.remove();
+    return out;
+  });
+}
+
+/** A box may lie this far outside its holder (sub-pixel rounding). */
+export const CONTAIN_TOLERANCE = 1;
+
+export function judgeContainment(items: readonly Held[], tolerance = CONTAIN_TOLERANCE): string[] {
+  const out: string[] = [];
+  const axes = (h: Held): string[] => {
+    const a: string[] = [];
+    if (!h.clipX && (h.box.left < h.within.left - tolerance || h.box.right > h.within.right + tolerance)) a.push(`inline axis: ${h.box.left.toFixed(1)}..${h.box.right.toFixed(1)} against ${h.within.left.toFixed(1)}..${h.within.right.toFixed(1)}`);
+    if (!h.clipY && (h.box.top < h.within.top - tolerance || h.box.bottom > h.within.bottom + tolerance)) a.push(`block axis: ${h.box.top.toFixed(1)}..${h.box.bottom.toFixed(1)} against ${h.within.top.toFixed(1)}..${h.within.bottom.toFixed(1)}`);
+    return a;
+  };
+  for (const h of items) for (const a of axes(h)) out.push(`containment: ${h.child} lies outside ${h.parent} on the ${a}`);
+  return out;
+}
+
 // ---- target size (WCAG 2.5.8)
 
 export interface Target {

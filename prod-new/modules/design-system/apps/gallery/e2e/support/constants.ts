@@ -26,7 +26,6 @@ export type ProjectName = (typeof PROJECT_DEFS)[number]['name'];
 export const SPEC_PROJECTS: Readonly<Record<string, readonly ProjectName[]>> = {
   'focus.spec.ts': ['narrow', 'narrow-dark'],
   'rtl.spec.ts': ['narrow'],
-  'target-size.spec.ts': ['narrow'],
   'media.spec.ts': ['narrow'],
   'index.spec.ts': ['narrow'],
 };

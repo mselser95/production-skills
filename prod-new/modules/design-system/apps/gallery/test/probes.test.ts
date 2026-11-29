@@ -3,8 +3,8 @@ import { contrast } from '../e2e/support/contrast.ts';
 import { judge, patternFault } from '../e2e/support/judge.ts';
 import { KNOWN_FAILURES } from '../e2e/support/known-failures.ts';
 import type { KnownFailure } from '../e2e/support/known-failures.ts';
-import { judgeDirection, judgeRing, judgeTargets } from '../e2e/support/probes.ts';
-import type { Box, Geometry, Ring } from '../e2e/support/probes.ts';
+import { judgeContainment, judgeDirection, judgeRing, judgeTargets } from '../e2e/support/probes.ts';
+import type { Box, Geometry, Held, Ring } from '../e2e/support/probes.ts';
 
 const black = { r: 0, g: 0, b: 0, a: 1 };
 const white = { r: 255, g: 255, b: 255, a: 1 };
@@ -45,6 +45,30 @@ describe('the target-size verdict', () => {
     expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 24, height: 32 }])).toEqual([]);
     expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 16, height: 32 }])[0]).toMatch(/16\.00 x 32\.00/);
     expect(judgeTargets([])).toEqual([]);
+  });
+});
+
+const held = (over: Partial<Held> = {}): Held => ({ child: 'svg', parent: 'span.icon', box: { left: 10, right: 34, top: 10, bottom: 34 }, within: { left: 10, right: 34, top: 10, bottom: 34 }, clipX: false, clipY: false, ...over });
+
+describe('the containment verdict', () => {
+  it('passes a box inside its holder, and one that is a pixel out (rounding)', () => {
+    expect(judgeContainment([held(), held({ box: { left: 9.5, right: 34.5, top: 9.5, bottom: 34.5 } })])).toEqual([]);
+  });
+  it('refuses a box that leaves its holder on the block axis, naming both and the measured numbers', () => {
+    const out = judgeContainment([held({ box: { left: 10, right: 34, top: 10, bottom: 160 } })]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/svg lies outside span\.icon on the block axis: 10\.0\.\.160\.0 against 10\.0\.\.34\.0/);
+  });
+  it('refuses a box that leaves on the inline axis, on either side, and reports both axes when both are out', () => {
+    expect(judgeContainment([held({ box: { left: 0, right: 34, top: 10, bottom: 34 } })]).join()).toMatch(/inline axis/);
+    expect(judgeContainment([held({ box: { left: 10, right: 90, top: 10, bottom: 34 } })]).join()).toMatch(/inline axis/);
+    expect(judgeContainment([held({ box: { left: 0, right: 90, top: 0, bottom: 90 } })])).toHaveLength(2);
+  });
+  it('does not judge an axis the holder clips, and still judges the other one', () => {
+    const wide = { left: 10, right: 400, top: 10, bottom: 400 };
+    expect(judgeContainment([held({ box: wide, clipX: true, clipY: true })])).toEqual([]);
+    expect(judgeContainment([held({ box: wide, clipX: true })]).join()).toMatch(/block axis/);
+    expect(judgeContainment([held({ box: wide, clipX: true })]).join()).not.toMatch(/inline axis/);
   });
 });
 
