@@ -55,3 +55,22 @@ describe('README claims that can be checked by text', () => {
     expect(block.trim().split('\n').map((l) => l.trim())).toEqual(['"@vitejs/plugin-react": 6.3.0', 'vite: 8.3.8']);
   });
 });
+
+describe('the README says how to proceed when the guard refuses something legitimate', () => {
+  const section = readme.match(/## When the guard refuses something legitimate\n([\s\S]*?)\n## /)?.[1] ?? '';
+  it('has the section, with the numbered procedure 1 to 5 and every list and mechanism it names', () => {
+    expect(section.length).toBeGreaterThan(500);
+    expect([...section.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4, 5]);
+    for (const word of ['APP_GLOBALS', 'ALLOW', 'ALLOW_COUNT', 'URL_LITERALS', 'appPath', 'STALE', '<select>', '<ol>', 'NOT supported']) expect(section, word).toContain(word);
+  });
+  it('does not claim the approximation cannot invent a finding, and does not advise prose with a comma', () => {
+    expect(readme).not.toMatch(/cannot invent a finding/);
+    expect(readme).not.toMatch(/write prose with a comma/);
+    expect(readme).not.toMatch(/without an apostrophe/);
+    expect(readme).not.toMatch(/ARITHMETIC_ALLOWED/);
+  });
+  it('says what the key identifies: ONE hook instance, never a shared request', () => {
+    expect(readme).toContain('identifies the request of ONE hook instance');
+    expect(readme).not.toMatch(/same key are the same request/);
+  });
+});

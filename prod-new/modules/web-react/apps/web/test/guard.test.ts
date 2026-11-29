@@ -4,8 +4,12 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ALLOW_LIST_RULES, APP_GLOBALS, ENV_NAMES, IMPORTABLE, RULES, checkCss, checkSource, importsEntryOrWiring } from './support/rules.ts';
-import type { Rule } from './support/rules.ts';
+import { lex } from './support/lexer.ts';
+import { ADVICE, ALLOW, ALLOWED_AMBIENT, ALLOW_LIST_RULES, APP_GLOBALS, CLIENT_VALUES, ENV_NAMES, IMPORTABLE, MIN_WHY_LENGTH, REMOTE_MAKERS, REMOTE_OPENERS, RULES, URL_HELPERS, URL_LITERALS, applyAllow, checkCss, checkSource, importsEntryOrWiring } from './support/rules.ts';
+import type { AllowEntry, Finding, Rule } from './support/rules.ts';
+
+/** The number of entries on ALLOW in test/support/rules.ts. Pinned HERE, a second place: an entry added without bumping this (or this bumped without an entry) is RED. */
+const ALLOW_COUNT = 1;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rel = (p: string): string[] => (readdirSync(join(root, p), { recursive: true, encoding: 'utf8' }) as string[]).filter((f) => /\.\w+$/.test(f) && !f.includes('node_modules'));
@@ -25,16 +29,20 @@ const FIXTURES: readonly Fixture[] = [
   { rule: 'import-meta', file: 'config.ts', bad: ['go(import.meta.env.VITE_API_BASE_URL);', 'go(import.meta.env);'], good: [] },
   { rule: 'fetch-reference', bad: ['const r = await fetch(u);', 'const f = fetch;', "const f = g['fetch'];"], good: ['const fetcher = 1;'] },
   { rule: 'fetch-reference', file: 'wiring.ts', bad: ['const r = globalThis.fetch(u);', 'const c = { fetch: globalThis.fetch.bind(globalThis), g: globalThis.fetch.bind(globalThis) };', 'const r = await fetch(u);'], good: ['const c = { fetch: globalThis.fetch.bind(globalThis) };'] },
-  { rule: 'ambient-global', bad: ['const w = window.innerWidth;', 'const a = navigator.language;', 'history.pushState(1);', 'const t = document.title;', 'const e = process.env;', "const r = require('x');", 'const s = self;', 'top.location.href = u;', 'open(u);', 'new Image().src = u;', 'console.log(value);', 'setInterval(() => 1, 5);', 'const t = setTimeout(go, 5);', 'const id = crypto.randomUUID();'], good: ['const el = { title: 1 };\nconst t = el.title;', 'const history2 = [];', "declare module '*.css';", 'const c = new AbortController();\nconst u = undefined;', 'const f = (v: string) => v.length;', 'function g<T>(a: T[]) {\n  return a.length;\n}', 'const e = <p>Nothing.</p>;', 'const e = <p aria-live="polite">Nothing to show for this name.</p>;', 'type Row = Record<string, Readonly<Date>>;'] },
+  { rule: 'ambient-global', bad: ['const w = window.innerWidth;', 'const a = navigator.language;', 'history.pushState(1);', 'const t = document.title;', 'const e = process.env;', "const r = require('x');", 'const s = self;', 'top.location.href = u;', 'open(u);', 'new Image().src = u;', 'console.log(value);', 'setInterval(() => 1, 5);', 'const t = setTimeout(go, 5);', 'const id = crypto.randomUUID();'], good: ['const el = { title: 1 };\nconst t = el.title;', 'const history2 = [];', "declare module '*.css';", 'const c = new AbortController();\nconst u = undefined;', 'const f = (v: string) => v.length;', 'function g<T>(a: T[]) {\n  return a.length;\n}', 'const e = <p>Nothing.</p>;', 'const e = <p aria-live="polite">Nothing to show for this name.</p>;', 'type Row = Record<string, Readonly<Date>>;', 'export enum Color { Red, Green = \'g\' }', 'export enum Level { Low = 1, High = Low }', 'function f(b: number[]) {\n  outer: for (const a of b) {\n    if (a) break outer;\n  }\n}', 'export function X() { return <p>Hello, world. Done! Next step (optional) and more; then this?</p>; }', 'export function X() { return <h2>Account \u2013 details, re-try</h2>; }', 'export function X({ name, date }: { name: string; date: string }) { return <p>{name}, updated {date}</p>; }'] },
+  { rule: 'ambient-global', bad: ['export function X() { return <p>{window.name}, updated</p>; }', 'enum E { A }\nconst w = open(E.A);', 'const f = () => { outer: for (;;) { open(1); } };'], good: [] },
   { rule: 'ambient-global', file: 'main.tsx', bad: ['const w = window.name;'], good: ["const h = document.getElementById('root');"] },
   { rule: 'ambient-global', file: 'wiring.ts', bad: ['const t = document.title;'], good: ['const g = globalThis;'] },
   { rule: 'remote-open', bad: ["import { openRemote } from './openRemote.ts';", "import type { Remote } from './openRemote.ts';", "import { SLOT } from './remote.ts';", "import { makeRemote } from '../remote.ts';"], good: ["import type { Remote } from './remote.ts';", "import { useRemote } from '../useRemote.ts';"] },
   { rule: 'remote-open', file: 'DataView.tsx', bad: ["import { makeRemote } from './remote.ts';"], good: ["import { openRemote } from './openRemote.ts';"] },
   { rule: 'remote-open', file: 'useRemote.ts', bad: ["import { openRemote } from './openRemote.ts';"], good: ["import { makeRemote } from './remote.ts';"] },
-  { rule: 'arithmetic', bad: ['const a = +amount > 0;', 'const b = amount * 1;', 'const c = amount - 0;\nconst d = a / b;', 'n++;', 'total += amount;', 'const e = a + b;', 'const f = a + 1;', 'const g = a % 2;'], good: ["const t = 'x' + label;", 'const e = <p aria-live="polite" className="x">Done</p>;', 'const e = <br />;', 'const n = -1;'] },
-  { rule: 'arithmetic', file: 'useRemote.ts', bad: ['const a = r + 1;\nconst b = r + 1;'], good: ['const a = r + 1;'] },
+  { rule: 'remote-open', file: 'screens/x/DataView.tsx', bad: ["import { openRemote } from '../../openRemote.ts';"], good: [] },
+  { rule: 'remote-open', file: 'screens/useRemote.ts', bad: ["import { SLOT } from '../remote.ts';", "import { makeRemote } from '../remote.ts';"], good: ["import type { Remote } from '../remote.ts';"] },
+  { rule: 'remote-open', file: 'screens/openRemote.ts', bad: ["import { SLOT } from '../remote.ts';"], good: [] },
+  { rule: 'arithmetic', bad: ['const a = +amount > 0;', 'const b = amount * 1;', 'const c = amount - 0;\nconst d = a / b;', 'n++;', 'total += amount;', 'const e = a + b;', 'const f = a + 1;', 'const g = a % 2;', 'const e = <p>{a - b}</p>;', 'const e = <p>{a-b}</p>;', 'const e = <p>{a / b}</p>;', 'const e = <p>{index + 1}</p>;', 'const d = a-b;'], good: ["const t = 'x' + label;", 'const e = <p aria-live="polite" className="x">Done</p>;', 'const e = <br />;', 'const n = -1;', 'const e = <p>a - b</p>;', 'const e = <p>a - b, c + d (x * y) / z % 2 ++ -- += </p>;', 'const e = <p aria-label="a - b" data-x-y="1">go</p>;'] },
   { rule: 'blank-target', bad: ['const e = <a href="#x" target="_blank">go</a>;', 'const e = <a href="#x" target={t}>go</a>;', 'const e = <a href="#x" target="_blank" rel="author">go</a>;'], good: ['const e = <a href="#x" target="_blank" rel="noopener noreferrer">go</a>;', 'const e = <a href="#x" target="_self">go</a>;', 'const e = <a href="#x">go</a>;'] },
-  { rule: 'url-expression', bad: ['const e = <a href={url}>go</a>;', 'const e = <img src={u} />;', 'const e = <iframe src={`${base}/x`} />;', 'const e = <form action={a} />;', 'el.href = u;'], good: ['const e = <a href="#top">go</a>;', 'const e = <img src="logo.svg" />;', 'const e = <img src={"logo.svg"} />;'] },
+  { rule: 'url-expression', bad: ['const e = <a href={url}>go</a>;', 'const e = <img src={u} />;', 'const e = <iframe src={`${base}/x`} />;', 'const e = <form action={a} />;', 'el.href = u;'], good: ['const e = <a href="#top">go</a>;', 'const e = <img src="logo.svg" />;', 'const e = <img src={"logo.svg"} />;', "const e = <a href={appPath('/accounts/{id}', { id })}>go</a>;", "const e = <a href={appPath('/accounts')}>go</a>;"] },
+  { rule: 'url-expression', bad: ["const e = <a href={appPath('/x', p) + evil}>go</a>;", 'const e = <a href={appPath(t, {})}>go</a>;', "const e = <a href={appPath('/x').toString()}>go</a>;", 'const e = <a href={appPath}>go</a>;', "const e = <a href={appPath('x', {})}>go</a>;", 'const e = <a href={`/accounts/${id}`}>go</a>;', "const e = <img src={logo} />;"], good: [] },
   { rule: 'network-api', bad: ['const x = new XMLHttpRequest();', 'const s = new WebSocket(u);', 'const e = new EventSource(u);', 'n.sendBeacon(u, d);'], good: ['const socketCount = 1;'] },
   { rule: 'storage', bad: ["localStorage.setItem('a', 'b');", 'sessionStorage.clear();', 'const c = d.cookie;', 'const db = indexedDB;'], good: ['const stored = 1;'] },
   { rule: 'format-api', bad: ["const f = new Intl.NumberFormat('en');", 'const s = n.toLocaleString();', 'const s = n.toFixed(2);', 'const s = n.toPrecision(3);'], good: ['const s = formatMoney(a, c, o);'] },
@@ -43,13 +51,14 @@ const FIXTURES: readonly Fixture[] = [
   { rule: 'dangerous-html', bad: ['const e = <div dangerouslySetInnerHTML={{ __html: h }} />;', 'el.innerHTML = h;', 'el.insertAdjacentHTML(p, h);', 'const e = <iframe srcDoc={h} />;', 'const e = <iframe srcdoc={h} />;'], good: ['const e = <div>{text}</div>;'] },
   { rule: 'inline-style', bad: ["const e = <div style={{ margin: 0 }} />;", "el.style.margin = '0';", 'const o = { style: s };'], good: ["const e = <div className=\"web-region\" />;", 'const styled = 1;'] },
   { rule: 'raw-literal', bad: ["const c = '#ff0000';", "const w = '12px';", "const d = '200ms';", "const c = 'rgb(0, 0, 0)';", "const w = '100%';", 'const c = `#abc ${x}`;'], good: ["const s = 'web-region';", "const t = 'Loading the account.';", 'const w = `${n}px`;'] },
-  { rule: 'url-literal', bad: ["const u = 'https://api.example.test/v1';", 'const u = `https://${h}/v1`;', "const u = 'http://localhost:8080/x';", "const u = 'wss://x.test';"], good: ["const u = 'http://localhost';", "const u = 'http://127.0.0.1';"] },
+  { rule: 'url-literal', bad: ["const u = 'https://api.example.test/v1';", 'const u = `https://${h}/v1`;', "const u = 'http://localhost:8080/x';", "const u = 'wss://x.test';"], good: ["const u = 'http://localhost';", "const u = 'http://127.0.0.1';", "const u = 'http://localhost/health';", "const u = 'HTTP://LOCALHOST/x';"] },
+  { rule: 'url-literal', bad: ["const u = 'http://localhost.evil.test/x';", "const u = 'http://localhost@evil.test/x';", "const e = <a href=\"https://unlisted.example.net/help\">help</a>;"], good: [] },
   { rule: 'secret-env-name', bad: ['const k = env.VITE_API_KEY;', "const k = 'VITE_CLIENT_SECRET';", 'const t = API_TOKEN;', 'const p = API_PASSWORD;'], good: ['const k = env.VITE_API_BASE_URL;', 'const monkey = 1;', "const m = 'Press the key';"] },
   { rule: 'type-assertion', bad: ['const a = b as Foo;', 'const a = <Foo>b;'.replace('<Foo>b', 'c as unknown as Foo')], good: ["const a = ['x'] as const;"] },
   { rule: 'any', bad: ['const a: any = 1;', 'type T = Array<any>;'], good: ['const company = 1;'] },
   { rule: 'default-export', bad: ['export default function A() {}', 'export default 1;'], good: ['export function A() {}'] },
   { rule: 'ts-directive', bad: ['// @ts-ignore\nconst a = 1;', '/* @ts-nocheck */', '// @ts-expect-error\nconst a: string = 1;'], good: ['// a comment about types\nconst a = 1;'] },
-  { rule: 'unterminated-string', bad: ["const e = <p>Can't load</p>;"], good: ["const e = <p>Cannot load</p>;", "const s = 'it\\'s';"] },
+  { rule: 'unterminated-string', bad: ["const s = 'abc;", 'const s = "abc;\nconst t = 1;', "const e = <a title='abc>go</a>;"], good: ["const e = <p>Cannot load</p>;", "const e = <p>Can't load, won't, 'quoted'</p>;", "const s = 'it\\'s';"] },
 ];
 
 const rulesOf = (text: string, file = 'Screen.tsx'): Rule[] => [...new Set(checkSource(file, text).map((f) => f.rule))];
@@ -92,6 +101,143 @@ describe('every rule has a bad and a good fixture, and the fixtures bite', () =>
   });
 });
 
+const view = (src: string, file = 'Screen.tsx'): string => lex(src, file.endsWith('.tsx')).map((t) => (t.kind === 'jsxtext' ? `[${t.raw ?? ''}]` : t.kind === 'str' ? `"${t.raw ?? ''}"` : t.text)).join(' ');
+
+describe('the lexer tokenises JSX: children are one text token, never code', () => {
+  const TABLE: readonly (readonly [string, string, string])[] = [
+    ['prose with every punctuation mark', 'const e = <p>Hello, world. Done! Next step (optional) and more; then this?</p>;', 'const e = < p > [Hello, world. Done! Next step (optional) and more; then this?] < / p > ;'],
+    ['an expression between prose', 'const e = <p>{name}, updated {date}</p>;', 'const e = < p > { name } [, updated ] { date } < / p > ;'],
+    ['nested elements', 'const e = <ul><li>a, b</li><li>c (d)</li></ul>;', 'const e = < ul > < li > [a, b] < / li > < li > [c (d)] < / li > < / ul > ;'],
+    ['an attribute string containing >', 'const e = <a title="a > b" href="#x">go, now</a>;', 'const e = < a title = "a > b" href = "#x" > [go, now] < / a > ;'],
+    ['a > inside an expression', 'const e = <p>{a > b ? <b/> : null}</p>;', 'const e = < p > { a > b ? < b / > : null } < / p > ;'],
+    ['a generic arrow in a .tsx', 'const id = <T,>(x: T) => x;', 'const id = < T , > ( x : T ) => x ;'],
+    ['a generic with extends in a .tsx', 'const id = <T extends string>(x: T) => x;', 'const id = < T extends string > ( x : T ) => x ;'],
+    ['a comparison chain in a .tsx', 'const ok = a < b && c > d;', 'const ok = a < b && c > d ;'],
+    ['a comparison after a call in a .tsx', 'const ok = f(a) < g(b) ? 1 : 2;', 'const ok = f ( a ) < g ( b ) ? 1 : 2 ;'],
+    ['a generic type argument in a .tsx', 'const [s] = useState<string>(x);', 'const [ s ] = useState < string > ( x ) ;'],
+    ['fragments', 'const e = <><i>x, y</i>, z</>;', 'const e = < > < i > [x, y] < / i > [, z] < / > ;'],
+    ['an entity', 'const e = <p>fish &amp; chips; (ok)</p>;', 'const e = < p > [fish &amp; chips; (ok)] < / p > ;'],
+    ['a comment child', 'const e = <p>{/* note, here */}a, b</p>;', 'const e = < p > { } [a, b] < / p > ;'],
+    ['a self-closing child between texts', 'const e = <p>one, <br />two (2)</p>;', 'const e = < p > [one, ] < br / > [two (2)] < / p > ;'],
+    ['an apostrophe in text', "const e = <p>Can't, won't</p>;", 'const e = < p > [Can\'t, won\'t] < / p > ;'],
+    ['a short-circuit child', 'const e = <p>{ok && <b>Yes, done</b>}</p>;', 'const e = < p > { ok && < b > [Yes, done] < / b > } < / p > ;'],
+    ['an arrow returning an element', 'const e = xs.map((x) => <li key={x}>{x}, ok</li>);', 'const e = xs . map ( ( x ) => < li key = { x } > { x } [, ok] < / li > ) ;'],
+    ['a return statement', 'function F() { return <p>Hi, (x)</p>; }', 'function F ( ) { return < p > [Hi, (x)] < / p > ; }'],
+    ['a generic function TYPE after a colon', 'const f: <T>(x: T) => T = g;', 'const f : < T > ( x : T ) => T = g ;'],
+    ['a hyphenated attribute is one name', 'const e = <p aria-live="polite" data-x-y>t, u</p>;', 'const e = < p aria-live = "polite" data-x-y > [t, u] < / p > ;'],
+    ['a division in an expression is not a regex or a tag', 'const e = <p>{a / b}, x/y</p>;', 'const e = < p > { a / b } [, x/y] < / p > ;'],
+  ];
+  for (const [name, src, expected] of TABLE) it(name, () => expect(view(src)).toBe(expected));
+
+  it('a template literal, a string and a balanced brace inside an expression container do not end it', () => {
+    expect(view("const e = <p>{fn({ a: '}' }, `x ${'}'} y`)}, tail</p>;").endsWith('} [, tail] < / p > ;')).toBe(true);
+  });
+  it('in a .ts file there is no JSX: `<` is a comparison or a generic', () => {
+    expect(view('const f = <T>(y: T) => y; const g = (a: number) => a < 1;', 'x.ts')).toBe('const f = < T > ( y : T ) => y ; const g = ( a : number ) => a < 1 ;');
+    expect(lex('const e = <p>Hello, world</p>;', false).some((t) => t.kind === 'jsxtext')).toBe(false);
+  });
+  it('a JSX text token keeps the line of its first character, and the code after it the right line', () => {
+    const toks = lex('const e = <p>\n  a, b\n</p>;\nconst w = 1;');
+    expect(toks.find((t) => t.kind === 'jsxtext')?.line).toBe(1);
+    expect(toks.find((t) => t.text === 'w')?.line).toBe(4);
+    expect(checkSource('Screen.tsx', 'const e = <p>\n  a, b\n</p>;\nconst w = window.name;').filter((f) => f.rule === 'ambient-global').map((f) => f.line)).toEqual([4]);
+  });
+});
+
+describe('JSX text is not code for any rule; code in an expression and attribute text still are', () => {
+  it("the reviewer's four snippets raise no finding", () => {
+    for (const src of [
+      'export function X(){ return <p>Hello, world. Done! Next step (optional) and more; then this?</p>; }',
+      'export function X(){ return <h2>Account \u2013 details, re-try</h2>; }',
+      'export function X({ name, date }: { name: string; date: string }){ return <p>{name}, updated {date}</p>; }',
+      "export function X({ count }: { count: string }){ return <p>{count} item{count === '1' ? '' : 's'}, (all); done!</p>; }",
+    ]) expect(checkSource('Screen.tsx', src), src).toEqual([]);
+  });
+  it('arithmetic: `a - b` in JSX text is clean, `{a - b}` is a finding', () => {
+    expect(rulesOf('const e = <p>a - b</p>;')).toEqual([]);
+    expect(rulesOf('const e = <p>{a - b}</p>;')).toContain('arithmetic');
+  });
+  it('rules about text keep working in attributes and strings: a raw colour or size in a class string, a style attribute', () => {
+    expect(rulesOf('const e = <p className="x 12px">t</p>;')).toContain('raw-literal');
+    expect(rulesOf('const e = <p className="#fff">t</p>;')).toContain('raw-literal');
+    expect(rulesOf('const e = <p style={{ margin: 0 }}>t</p>;')).toContain('inline-style');
+    expect(rulesOf('const e = <p title="https://x.test/y">t</p>;')).toContain('url-literal');
+    expect(rulesOf('const e = <p>{fn(window.name)}</p>;')).toContain('ambient-global');
+  });
+  it('text that merely mentions a banned name or a literal is not code (a limit: JSX text is not scanned as a literal either)', () => {
+    expect(rulesOf('const e = <p>Number(x), fetch( and Intl, 12px, #fff, https://x.test</p>;')).toEqual([]);
+  });
+  it('a documented limit: a parameter that shadows a global hides a real use of it elsewhere in the file', () => {
+    expect(rulesOf('function f(window: number) { return window; }\nconst w = window.name;')).toEqual([]);
+  });
+});
+
+describe('the ALLOW mechanism: one list for every rule, counted, with a reason', () => {
+  const LINE = 'export const cap = (n: number): number => Math.min(n, 100);';
+  const entry: AllowEntry = { file: 'pager.ts', rule: 'float-coercion', text: LINE, why: 'a page size, never money' };
+  const found = (): Finding[] => checkSource('pager.ts', LINE);
+  it('without an entry the line is refused, and the message says what, why and both ways forward', () => {
+    const f = found();
+    expect(f.map((x) => x.rule)).toEqual(['float-coercion']);
+    expect(f[0]?.text).toContain('Math');
+    expect(f[0]?.text).toContain(ADVICE['float-coercion'].why);
+    expect(f[0]?.text).toContain('<select>');
+    expect(f[0]?.text).toContain('ALLOW');
+    expect(f[0]?.text).toContain('ALLOW_COUNT');
+    expect(applyAllow(f, []).remaining).toHaveLength(1);
+  });
+  it('with an entry (file, rule, exact line text, reason) the line is accepted and the entry is used', () => {
+    expect(applyAllow(found(), [entry])).toEqual({ remaining: [], stale: [], unreasoned: [] });
+  });
+  it('an entry that matches nothing is STALE (a changed line, another file, another rule)', () => {
+    for (const e of [{ ...entry, text: 'export const cap = (n: number): number => Math.min(n, 50);' }, { ...entry, file: 'other.ts' }, { ...entry, rule: 'arithmetic' as const }]) {
+      const r = applyAllow(found(), [e]);
+      expect(r.stale, JSON.stringify(e)).toEqual([e]);
+      expect(r.remaining).toHaveLength(1);
+    }
+  });
+  it('an entry without a reason (empty, blank or too short) is refused', () => {
+    for (const why of ['', '   ', 'ok']) expect(applyAllow(found(), [{ ...entry, why }]).unreasoned).toHaveLength(1);
+    expect(applyAllow(found(), [entry]).unreasoned).toEqual([]);
+  });
+  it('one entry covers ONE line: the same text on a second line needs its own entry', () => {
+    const two = checkSource('pager.ts', `${LINE}\n${LINE}`);
+    expect(applyAllow(two, [entry]).remaining).toHaveLength(1);
+    expect(applyAllow(two, [entry, entry])).toEqual({ remaining: [], stale: [], unreasoned: [] });
+  });
+  it('it works for any rule, and several findings of one rule on one line are covered by that one entry', () => {
+    const l = 'const a = b * c % d;';
+    const f = checkSource('x.ts', l);
+    expect(f.filter((x) => x.rule === 'arithmetic')).toHaveLength(2);
+    expect(applyAllow(f.filter((x) => x.rule === 'arithmetic'), [{ file: 'x.ts', rule: 'arithmetic', text: l, why: 'a modulo on a counter' }]).remaining).toEqual([]);
+  });
+  it('every rule has advice: why it exists and the way forward that changes the code', () => {
+    for (const r of RULES) if (r !== 'raw-css') { expect(ADVICE[r].why.length, r).toBeGreaterThan(10); expect(ADVICE[r].instead.length, r).toBeGreaterThan(5); }
+  });
+  it('a finding message from every rule fixture carries the ALLOW and ALLOW_COUNT way forward', () => {
+    for (const fx of FIXTURES) for (const bad of fx.bad) for (const f of checkSource(fx.file ?? 'Screen.tsx', bad)) if (f.rule === fx.rule) { expect(f.text).toContain('ALLOW_COUNT'); expect(f.text).toContain('Why the rule exists'); }
+  });
+});
+
+describe('the guard\'s lists are exactly these (an addition shows in two places)', () => {
+  it('APP_GLOBALS: six names, each with a reason', () => {
+    expect(Object.keys(APP_GLOBALS).sort()).toEqual(['AbortController', 'Error', 'JSON', 'Symbol', 'encodeURIComponent', 'undefined']);
+    expect(Object.keys(APP_GLOBALS)).toHaveLength(6);
+    for (const [name, why] of Object.entries(APP_GLOBALS)) expect(why.trim().length, name).toBeGreaterThanOrEqual(MIN_WHY_LENGTH);
+  });
+  it('URL_LITERALS (origins), URL_HELPERS, IMPORTABLE, ENV_NAMES, CLIENT_VALUES, REMOTE_MAKERS, REMOTE_OPENERS and the per-file ambient names', () => {
+    expect([...URL_LITERALS]).toEqual(['http://localhost', 'http://127.0.0.1']);
+    for (const o of URL_LITERALS) expect(o).toMatch(/^https?:\/\/[^/?#\s]+$/);
+    expect([...URL_HELPERS]).toEqual(['appPath']);
+    expect([...IMPORTABLE].sort()).toEqual(['@ds-scope/api-client', '@ds-scope/format', '@ds-scope/theme', '@ds-scope/theme/css', '@ds-scope/ui', 'react', 'react-dom', 'react-dom/client']);
+    expect([...ENV_NAMES]).toEqual(['VITE_API_BASE_URL']);
+    expect([...CLIENT_VALUES]).toEqual(['describeError', 'parseBase']);
+    expect([...REMOTE_MAKERS]).toEqual(['useRemote.ts', 'openRemote.ts']);
+    expect([...REMOTE_OPENERS]).toEqual(['DataView.tsx']);
+    expect(ALLOWED_AMBIENT).toEqual({ 'main.tsx': ['document'], 'wiring.ts': ['globalThis'] });
+  });
+});
+
 describe('the allow-lists', () => {
   it('the importable specifiers are exactly react, react-dom (and its client entry) and the four workspace packages', () => {
     expect([...IMPORTABLE].sort()).toEqual(['@ds-scope/api-client', '@ds-scope/format', '@ds-scope/theme', '@ds-scope/theme/css', '@ds-scope/ui', 'react', 'react-dom', 'react-dom/client']);
@@ -118,12 +264,26 @@ describe('src/ and the files around it', () => {
     const found: string[] = [];
     const files = rel('src');
     expect(files.filter((f) => /\.(ts|tsx)$/.test(f)).length).toBeGreaterThanOrEqual(10);
+    const raw: Finding[] = [];
     for (const f of files) {
       const text = readFileSync(join(root, 'src', f), 'utf8');
-      const hits = /\.tsx?$/.test(f) ? checkSource(f, text) : /\.css$/.test(f) ? checkCss(f, text) : [];
-      for (const h of hits) found.push(`${f}:${h.line} ${h.rule} ${h.text}`);
+      if (/\.tsx?$/.test(f)) raw.push(...checkSource(f, text));
+      else if (/\.css$/.test(f)) raw.push(...checkCss(f, text));
     }
+    const { remaining, stale, unreasoned } = applyAllow(raw, ALLOW);
+    for (const h of remaining) found.push(`${h.file}:${h.line} ${h.rule} ${h.text}`);
+    for (const e of stale) found.push(`STALE ALLOW entry (its line no longer produces the finding; delete it and lower ALLOW_COUNT): ${e.file} ${e.rule} ${e.text}`);
+    for (const e of unreasoned) found.push(`ALLOW entry without a reason: ${e.file} ${e.rule} ${e.text}`);
     expect(found).toEqual([]);
+  });
+
+  it('ALLOW has exactly ALLOW_COUNT entries (an entry without the bump, or the bump without an entry, is RED), each with a rule, a file in src/ and a reason', () => {
+    expect(ALLOW).toHaveLength(ALLOW_COUNT);
+    for (const e of ALLOW) {
+      expect(RULES, e.text).toContain(e.rule);
+      expect(existsSync(join(root, 'src', e.file)), e.file).toBe(true);
+      expect(e.why.trim().length, `${e.file}: ${e.text}`).toBeGreaterThanOrEqual(MIN_WHY_LENGTH);
+    }
   });
 
   it('src/ holds only production files: no test lives beside the code', () => {

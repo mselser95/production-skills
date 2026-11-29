@@ -236,7 +236,7 @@ for l in (m.group(1).splitlines() if m else []):
 say(block == {n: pins[n] for n in pending}, "README's catalog block is exactly the two pins this suite injects (%s)" % ", ".join("%s %s" % kv for kv in sorted(block.items())))
 for n in pending:
     if n in root_cat: say(root_cat[n] == pins[n], "the workspace file's %s line equals the pin %s" % (n, pins[n]))
-for phrase in ("## The layer rule: who may do what", "## The seam", "## Data loading", "Why no server-state library", "WHAT WOULD TRIGGER ONE", "## Accessibility", "## Configuration", "NO SECRET IS EVER IN THE BUNDLE", "## Adding a screen", "## What a DOM emulation cannot prove", "NOT VALIDATED here: a real browser", "## Not here yet", "Twenty-six rules", "SIX are ALLOW-LISTS", "a COPY of the api-client"):
+for phrase in ("## The layer rule: who may do what", "## The seam", "## Data loading", "Why no server-state library", "WHAT WOULD TRIGGER ONE", "## Accessibility", "## Configuration", "NO SECRET IS EVER IN THE BUNDLE", "## When the guard refuses something legitimate", "## Adding a screen", "## What a DOM emulation cannot prove", "NOT VALIDATED here: a real browser", "## Not here yet", "Twenty-six rules", "SIX are ALLOW-LISTS", "a COPY of the api-client"):
     say(phrase in text, "README says: " + phrase)
 labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
 say(len(labels) == 6, "README labels 6 blocks for the walk-through (Source, wiring, fake; the screen; its test; the App), each with its step")
@@ -539,10 +539,90 @@ export function App("
       "<h1>Account summary</h1>" '<h1>Account summary</h1><iframe title="t" srcDoc="x" />'
     mutate "the checker forgets srcDoc (camel case)" test/support/rules.ts "$G" "dangerous-html refuses in Screen.tsx: const e = <iframe srcDoc" \
       "insertAdjacentHTML srcdoc srcDoc dangerouslySetInnerHTML" "insertAdjacentHTML srcdoc dangerouslySetInnerHTML"
-    mutate "the counted arithmetic allowance grows silently" test/support/rules.ts "$G" "arithmetic refuses in useRemote.ts" \
-      "{ 'useRemote.ts': 1 }" "{ 'useRemote.ts': 2 }"
+    ALLOW_TAIL=$'];\nexport const MIN_WHY_LENGTH'
+    ALLOW_NEW=$'  { file: \'pager.ts\', rule: \'float-coercion\', text: \'export const cap = (n: number): number => Math.min(n, 100);\', why: \'a page size, never money\' },\n];\nexport const MIN_WHY_LENGTH'
+    mutate "an ALLOW entry added without bumping ALLOW_COUNT (a pinned count in a second place)" test/support/rules.ts "$G" "ALLOW has exactly ALLOW_COUNT" \
+      "$ALLOW_TAIL" "$ALLOW_NEW"
+    mutate "the stale-entry check of applyAllow removed" test/support/rules.ts "$G" "an entry that matches nothing is STALE" \
+      "stale: allow.filter((_, n) => !used.has(n))," "stale: [],"
+    mutate "the reason check of applyAllow removed" test/support/rules.ts "$G" "an entry without a reason" \
+      "unreasoned: allow.filter((e) => e.why.trim().length < MIN_WHY_LENGTH)" "unreasoned: []"
+    mutate "the matching of an ALLOW entry ignores the file" test/support/rules.ts "$G" "an entry that matches nothing is STALE" \
+      "e.file === f.file && e.rule === f.rule" "e.rule === f.rule"
+    mutate "the lexer reads JSX text as code again" test/support/lexer.ts "$G" "the lexer tokenises JSX|reviewer's four snippets|arithmetic: .a - b. in JSX text" \
+      "if (c === '<' && startsElement()) {" "if (c === '<' && startsElement() && c !== '<') {"
+    mutate "remote-open compares the basename again" test/support/rules.ts "$G" "remote-open refuses in screens/x/DataView.tsx" \
+      "!(REMOTE_OPENERS as readonly string[]).includes(file)" "!(REMOTE_OPENERS as readonly string[]).includes(file.split('/').pop() ?? file)"
+    mutate "APP_GLOBALS grows silently (a list pinned in a second place)" test/support/rules.ts "$G" "APP_GLOBALS: six names" \
+      "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path'," "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path',
+  setTimeout: 'a timer for something else',"
+    mutate "a URL helper call may be followed by more expression" test/support/rules.ts "$G" "url-expression refuses in Screen.tsx: const e = <a href=\{appPath" \
+      "helper = close === body.length - 1;" "helper = close >= 0;"
+    mutate "the finding for float-coercion no longer names the way forward" test/support/rules.ts "$G" "without an entry the line is refused" \
+      "for a page size use a \`<select>\` over fixed values, or a string compared against a fixed list: no number is needed" "for a page size, think again"
+    mutate "enum members are reported again" test/support/rules.ts "$G" "ambient-global accepts in Screen.tsx: export enum Color" \
+      "if (depth === 1 && u.kind === 'id' && (isP(toks[j - 1], '{') || isP(toks[j - 1], ','))) d.add(u.text);" "void u;"
+    mutate "appPath stops encoding a parameter" src/appPath.ts "test/appPath.test.ts" "keeps a slash inside its one segment" \
+      "return encodeURIComponent(value);" "return value;"
+    mutate "appPath accepts a dot segment as a value" src/appPath.ts "test/appPath.test.ts" "refuses a double dot as a parameter value" \
+      "value === '' || value === '.' || value === '..'" "value === ''"
     mutate "the entry-file matcher forgets main" test/support/rules.ts "$G" "the entry-or-wiring matcher" \
       "(?:wiring|main)" "(?:wiring)"
+    # ---- the README section "When the guard refuses something legitimate", PERFORMED on the live app: a refused line is a finding;
+    # with the documented change (an ALLOW entry plus the bumped count, an APP_GLOBALS entry plus its pin, an origin plus its pin)
+    # it is green; each half of a change alone is RED. The unmutated tree was green (control_ok), and a GREEN case shares the file
+    # of its RED case, so a RED never comes from the new file alone.
+    legit_n=0
+    legit() { # <name> <red|green> <failing-test regex> then triples <file> <old or -> <new>: "-" creates the file with <new>
+      local name="$1" want="$2" must="$3" out2 rc2 snap
+      shift 3
+      legit_n=$((legit_n + 1)); snap="$tmp/legit.$legit_n"; mkdir -p "$snap"
+      control_ok "$G" || { fail "legit $name: control (unmutated) is not green"; return; }
+      cp -R "$pk/src" "$snap/src"; cp "$pk/test/support/rules.ts" "$snap/rules.ts"; cp "$pk/test/guard.test.ts" "$snap/guard.test.ts"
+      if ! python3 -I -B - "$pk" "$@" <<'PY2'
+import os, sys
+root = sys.argv[1]; rest = sys.argv[2:]
+for f, old, new in zip(rest[0::3], rest[1::3], rest[2::3]):
+    p = os.path.join(root, f)
+    if old == "-":
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w", encoding="utf-8").write(new)
+        continue
+    t = open(p, encoding="utf-8").read()
+    if t.count(old) != 1: sys.exit(3)
+    open(p, "w", encoding="utf-8").write(t.replace(old, new))
+PY2
+      then fail "legit $name: the edit did not apply exactly as written"
+      else
+        out2="$(pm vitest run "$G")"; rc2=$?
+        if [[ "$want" == green ]]; then
+          [[ $rc2 -eq 0 ]] && pass "legit: $name is GREEN" || fail "legit $name: expected GREEN" "$(grep -E 'FAIL|×' <<<"$out2" | head -n 2 | head -c 240)"
+        elif [[ $rc2 -eq 0 ]]; then fail "legit $name: expected RED, was GREEN"
+        elif grep -Eq -- "(FAIL|×).*($must)" <<<"$out2"; then pass "legit: $name is RED in /$must/"
+        else fail "legit $name: RED, but not in /$must/" "$(grep -E 'FAIL|×' <<<"$out2" | head -n 2 | head -c 240)"; fi
+      fi
+      mv "$pk/src" "$snap/after-src"; cp -R "$snap/src" "$pk/src"; cp "$snap/rules.ts" "$pk/test/support/rules.ts"; cp "$snap/guard.test.ts" "$pk/test/guard.test.ts"
+    }
+    PAGER='export const cap = (n: number): number => Math.min(n, 100);
+'
+    TIMER='export const later = (go: () => void): void => { setTimeout(go, 5); };
+'
+    DOCS='export const Help = () => <a href="https://docs.example.org/help" rel="noopener">help</a>;
+'
+    legit "Math.min on a page size (no entry)" red "src/ holds no finding" src/pager.ts - "$PAGER"
+    legit "Math.min on a page size with its ALLOW entry and the bumped count" green "" src/pager.ts - "$PAGER" test/support/rules.ts "$ALLOW_TAIL" "$ALLOW_NEW" test/guard.test.ts "const ALLOW_COUNT = 1;" "const ALLOW_COUNT = 2;"
+    legit "the ALLOW entry without the bump" red "ALLOW has exactly ALLOW_COUNT" src/pager.ts - "$PAGER" test/support/rules.ts "$ALLOW_TAIL" "$ALLOW_NEW"
+    legit "the bump without an ALLOW entry" red "ALLOW has exactly ALLOW_COUNT" src/pager.ts - "$PAGER" test/guard.test.ts "const ALLOW_COUNT = 1;" "const ALLOW_COUNT = 2;"
+    legit "an ALLOW entry for a line that is not there (stale), with the bump" red "src/ holds no finding" test/support/rules.ts "$ALLOW_TAIL" "$ALLOW_NEW" test/guard.test.ts "const ALLOW_COUNT = 1;" "const ALLOW_COUNT = 2;"
+    legit "setTimeout in a file (not on APP_GLOBALS)" red "src/ holds no finding" src/timer.ts - "$TIMER"
+    legit "setTimeout with its APP_GLOBALS entry and the pin" green "" src/timer.ts - "$TIMER" \
+      test/support/rules.ts "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path'," "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path',
+  setTimeout: 'a timer in a file that needs one'," \
+      test/guard.test.ts "'encodeURIComponent', 'undefined']" "'encodeURIComponent', 'setTimeout', 'undefined']" test/guard.test.ts "expect(Object.keys(APP_GLOBALS)).toHaveLength(6);" "expect(Object.keys(APP_GLOBALS)).toHaveLength(7);"
+    legit "an external documentation link (origin not on URL_LITERALS)" red "src/ holds no finding" src/docsLink.tsx - "$DOCS"
+    legit "an external link with its origin on URL_LITERALS and the pin" green "" src/docsLink.tsx - "$DOCS" \
+      test/support/rules.ts "export const URL_LITERALS = ['http://localhost', 'http://127.0.0.1'] as const;" "export const URL_LITERALS = ['http://localhost', 'http://127.0.0.1', 'https://docs.example.org'] as const;" \
+      test/guard.test.ts "expect([...URL_LITERALS]).toEqual(['http://localhost', 'http://127.0.0.1']);" "expect([...URL_LITERALS]).toEqual(['http://localhost', 'http://127.0.0.1', 'https://docs.example.org']);"
     # ---- the production build: each mutated build config must make the output assertions RED (the unmutated build above was GREEN)
     build_mutant() { # <name> then one or more <file under the app> <old> <new> triples: the build assertions must go RED (the unmutated build was GREEN)
       local name="$1" n=0 f; shift
