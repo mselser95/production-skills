@@ -1,6 +1,6 @@
 {
   "id": "web-react",
-  "requires": [],
+  "requires": ["monorepo-root"],
   "conflicts": [],
   "source": ".",
   "slots": {

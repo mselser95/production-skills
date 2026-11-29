@@ -13,6 +13,8 @@ This module contributes PACKAGES, not a repository root. `module.json` places `p
 `packages/` (placement `root`); the root `package.json`, `pnpm-workspace.yaml` (with the version catalog),
 lockfile, `tsconfig.base.json` and `.gitignore` belong to the monorepo-root module. Every third-party dependency here is
 `catalog:` and the sibling is `workspace:*`; the versions live in monorepo-root's `pnpm-workspace.yaml`.
+The dependency is declared in `module.json` (`requires: ["monorepo-root"]`): without the root the assembler exits 1 with
+`module design-system requires module monorepo-root, which is not selected` and writes nothing.
 It is no longer a standalone workspace: assemble it with monorepo-root (`--layout monorepo --module monorepo-root
 --module design-system`), then in the assembled repo `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`,
 `pnpm -r build` (or the same per package). At the root, `make check-fast` runs each package's `typecheck`, `make test` its `test`,
