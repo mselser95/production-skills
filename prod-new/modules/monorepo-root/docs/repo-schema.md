@@ -40,5 +40,5 @@ A unit of kind `app` has a browser tier iff its `package.json` has an `e2e` scri
 `e2e-image`: the unit must have `e2e/runner-image`, one line `<registry>/<path>:<tag>@sha256:<64 hex>` (digest-pinned, tag not
 `latest`, no whitespace, nothing else; a trailing newline is allowed); a `runner-image` without an `e2e` script, and an `e2e`
 script on a `package`, are findings. `e2e-script`: `scripts.e2e` and `scripts["e2e:prepare"]` follow the `ts-test` grammar (no `||`,
-`;`, newline, no-op tail). `make e2e` runs `e2e:prepare` (when declared) then `e2e` for each such unit; the CI job `e2e` runs them in the
-pinned image. See the README, "Browser tiers".
+`;`, newline, no-op tail). `make e2e` runs `e2e:prepare` (when declared) then `e2e` for each such unit; only the CI job `e2e` runs them in the
+pinned image (`make e2e` starts no container). A link at any part of `e2e/runner-image`'s path, and a registry port outside 1-65535, are findings. See the README, "Browser tiers".

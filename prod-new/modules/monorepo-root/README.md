@@ -95,7 +95,7 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   `e2e/runner-image`: exactly one line, `<registry>/<path>:<tag>@sha256:<64 lower-case hex>` (one trailing newline allowed,
   nothing else: no second line, no whitespace, no CRLF, no shell metacharacter, a tag AND a digest, the tag is not `latest`;
   one anchored allow-list, the only door the reference passes before it reaches the CI matrix, where it is DATA). A missing,
-  unreadable, linked, oversized or malformed file is a finding at the file; a `runner-image` in a unit with NO `e2e` script is
+  unreadable, oversized or malformed file, and a link at ANY part of the path (the file, or its `e2e` directory), is a finding at the file; a `runner-image` in a unit with NO `e2e` script is
   a finding too (a dead declaration); an `e2e` script on a `package` is a finding (only an app has a browser tier).
   `e2e-script`: the `e2e` and `e2e:prepare` scripts (when present, on any TS unit) follow the `ts-test` grammar: no `||`, `;` or
   newline outside quotes, no no-op `&&` tail, not a no-op as a whole, a non-empty string.
@@ -287,7 +287,7 @@ A TypeScript unit of kind `app` HAS a browser tier iff its `package.json` has a 
 app of a repository implements and this root only runs:
 
 - `e2e/runner-image` in the unit directory: exactly one line, a container image reference pinned by digest
-  (`<registry>/<path>:<tag>@sha256:<64 hex>`). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
+  (`<registry>/<path>:<tag>@sha256:<64 hex>`; a registry port, when present, is 1-65535). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
 - optionally a script `e2e:prepare`; when present it runs first (`pnpm --dir <unit> run e2e:prepare`) and builds what the tier needs
   from other workspace packages.
 - the tier is `pnpm --dir <unit> run e2e`, after `pnpm install --frozen-lockfile --ignore-scripts` at the root, as a NON-root user.
@@ -304,7 +304,7 @@ is read from the image, not set up), installs the workspace frozen and without l
 says so and the tier. Every matrix value reaches a script through `env:`, never interpolated in `run:`. `required` needs `e2e` and
 accepts `success`, or `skipped` ONLY when `HAS_E2E` is exactly `false`; a failure, a cancellation, a skip while it is `true` and an
 empty or unknown `HAS_E2E` are red. The selftest pins the job's shape and allows exactly these relaxations of its general rules:
-one job-level `if` (on `e2e`, that expression), the `HAS_E2E` env of `required`, and a `container:` block only with image
+one job-level `if` (on `e2e`, that expression); a step-level `if` exists only in `units` (the language selector), in no other job; job `e2e` has an exact allow-list of job keys, of `strategy` keys and of step keys (`name`, `uses`, `with`, `run`, `env`), and no job has `services`, `defaults` or a `runs-on` other than the one runner label; the `HAS_E2E` env of `required`, and a `container:` block only with image
 `${{ matrix.image }}` and exactly those options.
 
 `make e2e` runs, through `monorepo-run.sh`, the tier of every unit that has one (prepare, then `e2e`; the first failing script stops the
@@ -312,6 +312,11 @@ run and fails it). It is NOT part of `check-fast`, `verify` or `test`, and it st
 browsers where it runs, and when they are absent the unit's own tooling fails (the root adds nothing, and does not read
 `e2e/runner-image`: `settings-check` does). With no unit that has a tier it prints a notice and exits 0. A service or database is never
 asked for an `e2e` make target here.
+
+The job's `pnpm install --frozen-lockfile` needs a committed root lockfile, and the existing rule `lockfile-missing` demands
+one for any workspace with JS packages: a unit with a tier in a repository that never ran `make lock` is red at `settings-check`
+before the job could fail. The suite does not and cannot check the hosting platform's runner uid, nor what the platform mounts into a
+job container (the workspace, `$HOME`, `$RUNNER_TEMP`); `--user 1001` is a statement about the platform that only a run there proves.
 
 NOT validated: the `e2e` job has NEVER run on the hosting platform. It is checked by the static suite
 (`scripts/tests/monorepo-root-ci-selftest.sh`, with mutants), by the steps' scripts run against fakes, and by actionlint where

@@ -781,6 +781,9 @@ def image_problem(text):
     if not E2E_IMAGE_RX.fullmatch(body):
         return ("%r is not exactly one image reference of the shape <registry>/<path>:<tag>@sha256:<64 hex> "
                 "(lower-case path, no whitespace, no second line, no shell metacharacter)" % body[:120])
+    host = body.split("/", 1)[0]
+    if ":" in host and not 1 <= int(host.rsplit(":", 1)[1]) <= 65535:
+        return "%r names a registry port outside 1-65535" % body[:120]
     if body.split("@", 1)[0].rsplit(":", 1)[1] == "latest":
         return "%r has the tag `latest`: pin a version tag as well as the digest" % body[:120]
     return None
@@ -789,13 +792,19 @@ def image_problem(text):
 def read_runner_image(pkgdir):
     """(image, None) or (None, why): the validated content of <pkgdir>/e2e/runner-image."""
     path = os.path.join(pkgdir, E2E_IMAGE_FILE)
+    # ONE check owns links: a link at ANY part from the unit directory to the file (the `e2e` directory or the file) is refused
+    cur = pkgdir
+    for part in E2E_IMAGE_FILE.split("/"):
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return None, "is not a regular file (`%s` is a link: a link at any part of the path is refused)" % part
     try:
         st = os.lstat(path)
     except FileNotFoundError:
         return None, "is missing"
     except OSError as e:
         return None, "is unreadable (%s)" % e.strerror
-    if not os.path.isfile(path) or os.path.islink(path):
+    if not os.path.isfile(path):
         return None, "is not a regular file (a link or a directory is refused)"
     if st.st_size > 1024:
         return None, "is larger than 1024 bytes"
