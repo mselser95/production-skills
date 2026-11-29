@@ -17,3 +17,11 @@ export const PROJECT_DEFS = [
   { name: 'wide', width: 1280, scheme: 'light' },
   { name: 'narrow-dark', width: 360, scheme: 'dark' },
 ] as const;
+
+/**
+ * The state labels of the tier, a CLOSED list in ONE place: `settled(page, label)` takes a `StateLabel`, so the type check of `pnpm e2e` refuses an unknown or misspelled
+ * label however `settled` is called, `settled` re-checks the membership at run time (a cast or a JS caller could pass anything), and an accessibility exception may name
+ * only these (validateExceptions). A new state: add its label here AND pass it to `settled` in a flow spec (a hermetic check wants every label quoted in some flow spec).
+ */
+export const STATES = ['ready', 'offline', 'recovered', 'not-found', 'server-unavailable', 'unexpected-data', 'loading', 'startup-error'] as const;
+export type StateLabel = (typeof STATES)[number];

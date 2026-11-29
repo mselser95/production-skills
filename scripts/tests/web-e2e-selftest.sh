@@ -207,14 +207,24 @@ fa = [m.start() for m in re.finditer(r"await assertAccessible\(", fx)]
 say(len(fa) == 2 and 0 < at("export async function settled") < fa[0] < at("const PINNED_APP_ORIGINS") < at("for (const p of context.pages())") < fa[1] < at("after the last settled") and "judgeStale: true" in fx[fa[0]:fa[0] + 120], "fixture: the scan runs in `settled` (judging stale entries) and in the teardown's final-state loop, and nowhere else")
 asp = body.get("a11y.spec.ts", "")
 say(all(("rule: '%s', id: '" % r) in asp for r in ("image-alt", "label", "color-contrast", "button-name", "duplicate-id-aria", "aria-hidden-focus", "target-size")) and all(r in asp for r in ("incomplete", "stale exception")) and "tag: '@support'" in asp, "scan: its self-test names a page for each of image-alt, label, color-contrast, button-name, duplicate-id-aria, aria-hidden-focus and target-size, the undecided case and the stale exception")
-say(all(k in text for k in ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "cannot detect all types of WCAG violations", "EXCEPTIONS", "FAILS as stale", "`incomplete`", "e2e/support/a11y-policy.ts", "What stays manual", "narrow-dark", "E2E_PREVIEW_ONLY", "(1.4.11)", "(2.4.7)", "(4.1.3;", "(1.4.10;", "(2.4.3)", "(2.4.11)", "checked when the config loads", "NOT catch", "(width, scheme) pair", "under its own name", "template literal", "pinned in that ONE place")), "README: names the scan's tag set, its `incomplete` handling, the library's own caveat that automated testing cannot detect all violations, what stays manual, and where and how to add an exception (and that a stale one fails)")
+say(all(k in text for k in ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "cannot detect all types of WCAG violations", "EXCEPTIONS", "FAILS as stale", "`incomplete`", "e2e/support/a11y-policy.ts", "What stays manual", "narrow-dark", "E2E_PREVIEW_ONLY", "(1.4.11)", "(2.4.7)", "(4.1.3;", "(1.4.10;", "(2.4.3)", "(2.4.11)", "checked when the config loads", "NOT catch", "(width, scheme) pair", "pinned in that ONE place", "TEXT search", "dead state")), "README: names the scan's tag set, its `incomplete` handling, the library's own caveat that automated testing cannot detect all violations, what stays manual, and where and how to add an exception (and that a stale one fails)")
 say("EXCEPTIONS" not in asp, "scan: the exception count is pinned in ONE place (this suite's pinned_exceptions); the scan's self-test does not pin it a second time")
 rep_t = all_ts.get("support/guard-reporter.ts", "")
 say(all(k not in code(rep_t) for k in ("EXCEPTIONS", "EXCEPTION_ANNOTATION", "config.grep", "this.whole", "readdirSync", "matched")) and all(("onMatch" not in code(t) and "EXCEPTION_ANNOTATION" not in code(t)) for t in all_ts.values()), "guard: the reporter makes no end-of-run judgement of the exception table, and no accepted element is recorded anywhere (nothing depends on which tests ran: the table's coordinates are checked when the config loads)")
 pre_t = code(all_ts.get("support/preflight.ts", ""))
-say("problems.push(...validateExceptions(EXCEPTIONS, known));" in pre_t and "findSettledLabels(" in pre_t and "for (const f of found.computed)" in pre_t and "projects: PROJECT_DEFS" in pre_t and "found.aliased" in pre_t, "preflight: the exception table's states, widths and schemes are validated when the config loads, against the labels the flow specs pass to settled and the configured projects as (width, scheme) pairs; a settled call with a computed label, and an aliased import of settled, are refused")
-say(apol.count("export function validateExceptions") == 1 and "list('states', e.states, known.labels)" in apol and "list('widths', e.widths, widths)" in apol and "list('schemes', e.schemes, schemes)" in apol, "scan: validateExceptions checks every state, width and scheme an entry names, and an empty list")
+say("problems.push(...validateExceptions(EXCEPTIONS, PROJECT_DEFS));" in pre_t and "findSettledLabels" not in pre_t and "PROJECT_DEFS" in pre_t, "preflight: the exception table's states, widths and schemes are validated when the config loads, against the declared STATES and the configured projects as (width, scheme) pairs")
+say(apol.count("export function validateExceptions") == 1 and "import { STATES } from './constants.ts';" in apol and "list('states', e.states, STATES)" in apol and "list('widths', e.widths, widths)" in apol and "list('schemes', e.schemes, schemes)" in apol, "scan: validateExceptions checks every state, width and scheme an entry names, and an empty list")
 say("applicable.length === 0" in apol and "applicable.some((p) => p.width === w)" in apol and "applicable.some((p) => p.scheme === sc)" in apol, "scan: validateExceptions applies the pair rule (an entry applies to at least one project; each named width and scheme appears in a project it applies to)")
+cons = read("e2e/support/constants.ts")
+sm = re.search(r"export const STATES = \[([^\]]*)\] as const;", cons)
+states = re.findall(r"'([^']+)'", sm.group(1)) if sm else None
+say(bool(states) and len(set(states)) == len(states) and "export type StateLabel = (typeof STATES)[number];" in cons, "states: the state labels are ONE closed `as const` list in constants.ts (distinct) and the StateLabel type is derived from it")
+say("export async function settled(page: Page, label: StateLabel)" in fx, "fixture: settled takes `label: StateLabel` (the type check of the e2e script refuses an unknown label wherever and however settled is called)")
+say("(STATES as readonly string[]).includes(label)" in fx and "valid states:" in fx, "fixture: settled also checks the label's membership in STATES at run time (a cast or a JS caller could pass anything) and names the valid states")
+flow_text = "\n".join(body[f] for f in flow_specs)
+dead = [l for l in (states or []) if ("'%s'" % l) not in flow_text and ('"%s"' % l) not in flow_text]
+say(states is not None and not dead, "states: every label of STATES appears as a quoted string in at least one flow spec (a TEXT search: it cannot tell a call to settled from any other quoted string)" + ("" if not dead else " (in no flow spec: %s)" % ", ".join(dead)))
+say(not any(("findSettledLabels" in t or "function lex" in t) for t in all_ts.values()), "scan: no source scanner of settled labels is left (the set of states is declared, not read from spec text)")
 say(len(re.findall(r"\bprojects:", cfg)) == 1 and bool(re.search(r"projects: PROJECT_DEFS\.map\(\(\{ name, width, scheme \}\) => \(\{.*?\}\)\),\s*webServer:", cfg, re.S)) and not re.search(r"\bname:", cfg) and cfg.count("viewport:") == 1, "config: `projects` is EXACTLY the list built from PROJECT_DEFS (no project literal beside the builder, so every project is inside the exception validation)")
 say(apol.count("export const EXCEPTIONS: readonly Exception[] = [") == 1, "scan: the exception table is opened exactly once (the selftest's own mutants anchor on that opening, which exists whether the table is empty or not)")
 junk = [r for r, d, f in os.walk(app + "/e2e") if any(x in (r + "/").split("/") for x in ("node_modules", "dist", "test-results"))]
@@ -355,14 +365,19 @@ hmut "the default web-server command made preview-only" playwright.config.ts "co
 hmut "the second default build changed" playwright.config.ts ": \`env -u VITE_API_BASE_URL vite build" ": \`vite build" "default web-server commands are unchanged"
 hmut "the preview-only refusal removed" playwright.config.ts "E2E_PREVIEW_ONLY is refused" "E2E_PREVIEW_ONLY is allowed" "E2E_PREVIEW_ONLY is refused unless it is 1"
 hmut "the preview-only switch allowed under CI" playwright.config.ts "process.env['CI'] !== undefined && process.env['CI'] !== ''" "false" "E2E_PREVIEW_ONLY is refused whenever CI is set"
-hmut "the validation of the exception table removed from the pre-flight" e2e/support/preflight.ts "problems.push(...validateExceptions(EXCEPTIONS, known));" "" "the exception table's states, widths and schemes are validated when the config loads"
-hmut "the settled-label refusal removed from the pre-flight" e2e/support/preflight.ts "for (const f of found.computed) problems.push(" "for (const f of []) problems.push(" "a settled call with a computed label, and an aliased"
+hmut "the validation of the exception table removed from the pre-flight" e2e/support/preflight.ts "problems.push(...validateExceptions(EXCEPTIONS, PROJECT_DEFS));" "" "the exception table's states, widths and schemes are validated when the config loads"
 hmut "widths no longer validated" e2e/support/a11y-policy.ts "list('widths', e.widths, widths)" "true" "validateExceptions checks every state, width and scheme"
 hmut "schemes no longer validated" e2e/support/a11y-policy.ts "list('schemes', e.schemes, schemes)" "true" "validateExceptions checks every state, width and scheme"
-hmut "states no longer validated" e2e/support/a11y-policy.ts "list('states', e.states, known.labels)" "true" "validateExceptions checks every state, width and scheme"
-hmut "the pair check removed (an entry no project can run passes)" e2e/support/a11y-policy.ts "if (applicable.length === 0) {" "if (applicable.length < 0) {" "validateExceptions applies the pair rule"
+hmut "states no longer validated" e2e/support/a11y-policy.ts "list('states', e.states, STATES)" "true" "validateExceptions checks every state, width and scheme"
+hmut "the no-project-runs-this-combination refusal removed (the entry is still refused, by the dead-width and dead-scheme checks, with another message)" e2e/support/a11y-policy.ts "if (applicable.length === 0) {" "if (applicable.length < 0) {" "validateExceptions applies the pair rule"
+hmut "the dead-scheme check removed" e2e/support/a11y-policy.ts "!applicable.some((p) => p.scheme === sc)" "false" "validateExceptions applies the pair rule"
+hmut "validateExceptions no longer reading the declared list of states" e2e/support/a11y-policy.ts "list('states', e.states, STATES)" "list('states', e.states, e.states)" "validateExceptions checks every state, width and scheme"
+hmut "the run-time membership check removed from settled" e2e/support/fixtures.ts "if (!(STATES as readonly string[]).includes(label)) throw new Error(" "if (false) throw new Error(" "also checks the label's membership in STATES at run time"
+hmut "the label parameter of settled widened to string" e2e/support/fixtures.ts "export async function settled(page: Page, label: StateLabel)" "export async function settled(page: Page, label: string)" "settled takes \`label: StateLabel\`"
+hmut "a state label declared and used by no flow spec (a dead state)" e2e/support/constants.ts "'startup-error'] as const;" "'startup-error', 'ghost-state'] as const;" "every label of STATES appears as a quoted string in at least one flow spec"
+hmut "a source scanner of settled labels brought back" e2e/support/guard-policy.ts "export function isExempt(" "export function findSettledLabels(source: string): string[] { return source.match(/settled/g) ?? []; }
+export function isExempt(" "no source scanner of settled labels is left"
 hmut "the dead-width check removed" e2e/support/a11y-policy.ts "!applicable.some((p) => p.width === w)" "false" "validateExceptions applies the pair rule"
-hmut "the aliased-import refusal removed from the pre-flight" e2e/support/preflight.ts "for (const f of found.aliased) problems.push(" "for (const f of []) problems.push(" "an aliased import of settled, are refused"
 hmut "a project written by hand beside the builder" playwright.config.ts "  })),
   webServer: [" "  })).concat([{ name: 'tablet', use: { viewport: { width: 1024, height: 800 } } }]),
   webServer: [" "projects\` is EXACTLY the list built from PROJECT_DEFS"
@@ -371,7 +386,6 @@ import { E2E_DIR, GUARD_ANNOTATION, isExempt } from './guard-policy.ts';
 void EXCEPTIONS;" "the reporter makes no end-of-run judgement of the exception table"
 hmut "the README without the static-validation rule" README.md "Every coordinate of an entry must exist, and that is checked when the config loads" "Every coordinate of an entry is checked at the end of a whole run" "where and how to add an exception"
 hmut "the README without the pair rule" README.md "(width, scheme) pair" "width and scheme" "where and how to add an exception"
-hmut "the README without the aliased-import refusal" README.md "under its own name" "under any name" "where and how to add an exception"
 hmut "the README without what is not caught" README.md "What this does NOT catch" "What this catches" "where and how to add an exception"
 hmut "the exception count pinned a second time in the scan self-test" e2e/a11y.spec.ts "  test('policy: no exception applies to a state with no label" "  test('pin', { tag: '@support' }, () => { void EXCEPTIONS.length; });
   test('policy: no exception applies to a state with no label" "pinned in ONE place"
@@ -621,7 +635,7 @@ TS
       # (the whole tier, a listing, a grep, one project with one spec file). The same entry goes GREEN once the validation is removed (so the validation is what refuses it).
       p_unreached() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
   { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1, widths: [999] },"; }
-      p_unreached_nocheck() { p_unreached && patch "$pk/e2e/support/preflight.ts" "problems.push(...validateExceptions(EXCEPTIONS, known));" ""; }
+      p_unreached_nocheck() { p_unreached && patch "$pk/e2e/support/preflight.ts" "problems.push(...validateExceptions(EXCEPTIONS, PROJECT_DEFS));" ""; }
       unk='exception #0 \(color-contrast, violation, at \.nothing\): unknown width 999; valid widths: 360, 768, 1280'
       mutant "an exception that names a width no project has (refused when the config loads: the whole run)" p_unreached "$unk" tier_fast
       mutant "the same entry, listing the tests (--list)" p_unreached "$unk" tier_fast --list
@@ -637,8 +651,41 @@ TS
       p_unreached_state() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
   { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['raedy'], selector: '.nothing', nodes: 1 },"; }
       mutant "an exception that names a state no flow reaches (named, with the valid states)" p_unreached_state 'exception #0 \(color-contrast, violation, at \.nothing\): unknown state "raedy"; valid states: .*"ready"' tier_fast --list
-      p_computed_label() { printf "import { settled, test } from './support/fixtures.ts';\nconst label = 'ready';\ntest('a spec with a computed label', { tag: '@flow:F1' }, async ({ page }) => {\n  await page.goto('/');\n  await settled(page, label);\n});\n" >"$pk/e2e/zz-mutant-label.spec.ts"; }
-      mutant "a spec calling settled with a label that is not a string literal (refused when the config loads)" p_computed_label 'zz-mutant-label\.spec\.ts:5 uses settled without a plain string literal label' tier_fast --list
+
+      # the declared list of states: the type check refuses an unknown label however settled is reached, and settled re-checks at run time
+      scratch_spec() { printf "import type { Page } from '@playwright/test';\nimport { settled, test } from './support/fixtures.ts';\n%s\n" "$1" >"$pk/e2e/zz-mutant-state.spec.ts"; }
+      p_state_plain() { scratch_spec "test('unknown label', async ({ page }) => { await settled(page, 'no-such-state'); });"; }
+      p_state_alias() { printf "import { settled as s, test } from './support/fixtures.ts';\ntest('unknown label, aliased', async ({ page }) => { await s(page, 'no-such-state'); });\n" >"$pk/e2e/zz-mutant-state.spec.ts"; }
+      p_state_wrap_string() { scratch_spec "const wrap = (p: Page, l: string) => settled(p, l);
+test('wrapper typed string', async ({ page }) => { await wrap(page, 'ready'); });"; }
+      p_state_wrap_label() { scratch_spec "import type { StateLabel } from './support/constants.ts';
+const wrap = (p: Page, l: StateLabel) => settled(p, l);
+test('wrapper typed StateLabel', async ({ page }) => { await wrap(page, 'ready'); });"; }
+      p_state_cast() { patch "$pk/e2e/account-summary.spec.ts" "await settled(page, 'startup-error');" "await settled(page, 'x' as never);"; }
+      p_state_widen() { patch "$pk/e2e/support/fixtures.ts" "export async function settled(page: Page, label: StateLabel)" "export async function settled(page: Page, label: string)" && p_state_plain; }
+      mutant "an unknown state label passed to settled (the type check names it)" p_state_plain 'TS2345.*no-such-state' e2e_script_fast --project=narrow --grep '@flow:F6'
+      mutant "an unknown state label passed through an aliased import of settled (the type check names it)" p_state_alias 'TS2345.*no-such-state' e2e_script_fast --project=narrow --grep '@flow:F6'
+      mutant "a wrapper of settled typed (label: string) (does not compile)" p_state_wrap_string "TS2345: Argument of type 'string' is not assignable" e2e_script_fast --project=narrow --grep '@flow:F6'
+      mutant "a label cast past the type check (settled fails the test at run time, naming the valid states)" p_state_cast 'settled: unknown state "x"; valid states: ready, ' tier_fast --project=narrow --grep '@flow:F6'
+      restore; p_state_wrap_label; o="$(tsc_e2e)"; rc=$?; restore
+      if [[ $rc -eq 0 ]]; then pass "live: a wrapper of settled typed (label: StateLabel) compiles"; else fail "live: a wrapper typed StateLabel does not compile" "$(head -c 240 <<<"$o")"; fi
+      restore; p_state_widen; o="$(tsc_e2e)"; rc=$?; restore
+      if [[ $rc -eq 0 ]]; then pass "live vacuity: with the label parameter widened to string the unknown-label spec compiles (so the StateLabel type is what refuses it)"; else fail "live vacuity: the unknown-label spec still fails to compile with a string parameter" "$(head -c 240 <<<"$o")"; fi
+      # a regular expression literal before a settled call is irrelevant by construction (no source scanner): the spec is listed and an exception for its state is accepted
+      p_regex_spec() {
+        cat >"$pk/e2e/zz-mutant-regex.spec.ts" <<'TS'
+import { expect, settled, test } from './support/fixtures.ts';
+test('regex literal before settled', { tag: '@flow:F1' }, async ({ page }) => {
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/accounts\/*$/);
+  await settled(page, 'ready');
+});
+TS
+        patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1 },"
+      }
+      restore; p_regex_spec; o="$(tier_fast --list)"; rc=$?; restore
+      if [[ $rc -eq 0 && "$o" == *zz-mutant-regex.spec.ts* ]]; then pass "live: a flow spec with a regular expression literal (/\\/accounts\\/*\$/) before a settled call is listed, and an exception for its state is accepted"; else fail "live: the regex-literal spec" "rc=$rc $(head -c 240 <<<"$o")"; fi
 
       # E2E_PREVIEW_ONLY under CI: refused (control above, RED); the same run with the refusal removed from the config is GREEN (so the clause is what refuses it)
       restore; patch "$pk/playwright.config.ts" "process.env['CI'] !== undefined && process.env['CI'] !== ''" "false" || fail "live vacuity: the CI refusal removal did not apply"
@@ -886,7 +933,7 @@ import { settled, test } from './support/fixtures.ts';
 test('a spec that takes SLOW_MS', { tag: '@zz' }, async ({ page }) => {
   await new Promise((r) => setTimeout(r, Number(process.env['SLOW_MS'])));
   await page.setContent('<!doctype html><html lang="en"><head><title>x</title></head><body><main><p>x</p></main></body></html>');
-  await settled(page, 'blank');
+  await settled(page, 'ready');
 });
 TS
       }
