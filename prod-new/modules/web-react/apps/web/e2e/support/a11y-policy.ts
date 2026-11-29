@@ -6,7 +6,7 @@
 //   rule      the rule id, exactly as the engine reports it
 //   kind      'violation' or 'incomplete'
 //   reason    why it is accepted today (a debt note, not a justification forever)
-//   states    the `settled(page, label)` labels it applies to (never "all states")
+//   states    the state labels (STATES in constants.ts, the labels `settled(page, label)` takes) it applies to (never "all states")
 //   selector  the engine's own target for the element, joined with ' >> ' for frames and shadow roots
 //   nodes     how many elements match: COUNTED, so a second element with the same problem is a new finding
 //   widths    optional: only at these viewport widths (px)
@@ -19,6 +19,8 @@
 // `settled`. The final-state check at teardown uses the page's last settled label for matching but never judges staleness.
 // There is no per-test opt-out and no rule-disabling anywhere else: the builder's exclusion and disabling methods are refused in every
 // file under e2e/ by the hermetic selftest, and a spec that imports the scan library itself is refused by preflight.ts.
+
+import { STATES } from './constants.ts';
 
 /** The WCAG success-criteria levels the scan covers: 2.0 A and AA, 2.1 A and AA, and 2.2 AA (the one 2.2 AA rule the engine ships, `target-size`). */
 export const WCAG_TAGS: readonly string[] = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -115,23 +117,17 @@ export interface KnownProject {
   readonly scheme: Scheme;
 }
 
-/** What an exception may name: the `settled` labels the flow specs pass, and the configured projects (an entry's widths and schemes are judged as (width, scheme) pairs). */
-export interface KnownCoordinates {
-  readonly labels: readonly string[];
-  readonly projects: readonly KnownProject[];
-}
-
 /**
  * The table's entries that can never apply, as printable lines naming the entry and the valid values; an empty list means every entry applies in at least one state and
  * at least one project. The pair rule: an entry must apply to at least one project (its width is in `widths` or none is given, its scheme is in `schemes` or none is
  * given), and each width and each scheme it names must appear in at least one project it applies to (so `widths: [360, 768], schemes: ['dark']` is refused for the dead 768).
  * An empty `states`, `widths` or `schemes` list is refused: `states` is required and names at least one state; leave `widths` or `schemes` out to apply under every one.
  */
-export function validateExceptions(exceptions: readonly Exception[], known: KnownCoordinates): string[] {
+export function validateExceptions(exceptions: readonly Exception[], projects: readonly KnownProject[]): string[] {
   const problems: string[] = [];
-  const widths = [...new Set(known.projects.map((p) => p.width))];
-  const schemes = [...new Set(known.projects.map((p) => p.scheme))];
-  const pairs = known.projects.map((p) => `${p.width} px ${p.scheme} (${p.name})`).join(', ');
+  const widths = [...new Set(projects.map((p) => p.width))];
+  const schemes = [...new Set(projects.map((p) => p.scheme))];
+  const pairs = projects.map((p) => `${p.width} px ${p.scheme} (${p.name})`).join(', ');
   exceptions.forEach((e, i) => {
     const who = `exception #${i} (${e.rule}, ${e.kind}, at ${e.selector})`;
     const list = (what: string, given: readonly (string | number)[], valid: readonly (string | number)[]): boolean => {
@@ -143,11 +139,11 @@ export function validateExceptions(exceptions: readonly Exception[], known: Know
       for (const g of unknown) problems.push(`${who}: unknown ${what.replace(/s$/, '')} ${JSON.stringify(g)}; valid ${what}: ${valid.map((v) => JSON.stringify(v)).join(', ')}`);
       return unknown.length === 0;
     };
-    const okStates = list('states', e.states, known.labels);
+    const okStates = list('states', e.states, STATES);
     const okWidths = e.widths === undefined || list('widths', e.widths, widths);
     const okSchemes = e.schemes === undefined || list('schemes', e.schemes, schemes);
     if (!okStates || !okWidths || !okSchemes) return;
-    const applicable = known.projects.filter((p) => (e.widths === undefined || e.widths.includes(p.width)) && (e.schemes === undefined || e.schemes.includes(p.scheme)));
+    const applicable = projects.filter((p) => (e.widths === undefined || e.widths.includes(p.width)) && (e.schemes === undefined || e.schemes.includes(p.scheme)));
     if (applicable.length === 0) {
       problems.push(`${who}: no project runs this combination of widths and schemes, so the entry could never apply; the existing (width, scheme) pairs are ${pairs}`);
       return;

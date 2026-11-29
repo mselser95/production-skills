@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test as base } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
-import { API_ORIGIN, APP_ORIGIN, NOKEY_ORIGIN } from './constants.ts';
+import { API_ORIGIN, APP_ORIGIN, NOKEY_ORIGIN, STATES } from './constants.ts';
+import type { StateLabel } from './constants.ts';
 import { assertAccessible } from './a11y.ts';
 import { GUARD_ANNOTATION } from './guard-policy.ts';
 import { assertNoOverflow } from './overflow.ts';
@@ -33,7 +34,8 @@ export interface Api {
 const settledLabels = new WeakMap<Page, string[]>();
 
 /** The state the page is in is final for a moment: run the overflow check and the accessibility scan on it and record that a state was checked. */
-export async function settled(page: Page, label: string): Promise<void> {
+export async function settled(page: Page, label: StateLabel): Promise<void> {
+  if (!(STATES as readonly string[]).includes(label)) throw new Error(`settled: unknown state ${JSON.stringify(label)}; valid states: ${STATES.join(', ')} (e2e/support/constants.ts)`);
   const labels = settledLabels.get(page) ?? [];
   labels.push(label);
   settledLabels.set(page, labels);
