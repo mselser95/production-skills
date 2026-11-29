@@ -2,7 +2,7 @@ import { relative } from 'node:path';
 import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 import { E2E_DIR, GUARD_ANNOTATION, isExempt } from './guard-policy.ts';
 
-// The run-time handshake: every test that ran must carry the annotation the guarded `page` fixture adds (fixtures.ts), unless it is an
+// The run-time handshake: every test that ran must carry the annotation the guarded `page` fixture adds just before it hands the page over (fixtures.ts), unless it is an
 // exempt support spec (guard-policy.ts). A test that used the runner's own `test` under any import spelling has no annotation, so the
 // run FAILS here, naming the file and line. A command line that replaces the reporters would drop this check: the config refuses that.
 export default class GuardReporter implements Reporter {
@@ -18,7 +18,7 @@ export default class GuardReporter implements Reporter {
   async onEnd(): Promise<{ status: FullResult['status'] } | undefined> {
     await Promise.resolve();
     if (this.bypassed.length === 0) return undefined;
-    console.error(`\nguard: ${this.bypassed.length} test(s) did not go through the guarded fixture (import test from ./support/fixtures.ts):\n${this.bypassed.slice(0, 10).join('\n')}`);
+    console.error(`\nguard: ${this.bypassed.length} test(s) did not go through the guarded fixture. A flow test must import test from ./support/fixtures.ts AND use the page that fixture gives it (a test.extend({ page }) of your own replaces it, and browser.newContext() opens a page it cannot see; open a second page with context.newPage()):\n${this.bypassed.slice(0, 10).join('\n')}`);
     return { status: 'failed' };
   }
 
