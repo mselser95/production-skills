@@ -320,9 +320,9 @@ the message into an existing callout after load, or changes its text, chooses th
   (`:lang(ar)`, `:lang(he)`, ...), which follows the page language and not the `dir` attribute, and the direction defect returns: a
   page that sets `dir="rtl"` with `lang="en"` mirrors wrongly. The first versions with the logical inset properties are Chrome and Edge 87,
   Firefox 63 and Safari 14.1; the other features the stylesheets use (`:is()`, logical corner radii, `:focus-visible`) raise the floor to
-  about Chrome and Edge 89, Firefox 78 and Safari 15.4. These versions are from the platform's compatibility data as known and were NOT
-  re-checked here: to verify against current compatibility data. A consumer sets its build's CSS target (a browserslist query, a
-  `build.cssTarget` or a Lightning CSS `targets`) to at least that floor and checks that the built stylesheet still contains
+  Chrome and Edge 89, Firefox 85 and Safari 15.4 (limited by logical corner radii in Chrome and Edge, and by `:focus-visible` in Firefox
+  and Safari). These versions were read from the platform's published compatibility data on 2026-11-29, desktop browsers only. A consumer
+  sets its build's CSS target (a browserslist query, the bundler's `build.cssTarget`, or the CSS compiler's `targets`) to at least that floor and checks that the built stylesheet still contains
   `inset-inline-start`, not `left` / `right` under `:lang()`.
 - Focus-ring targets: a `:focus-visible` rule counts as a component's ring only when its target names a class of that component's own
   stylesheet (`ds-<name>`, `ds-<name>__part`, `ds-<name>--modifier`; `ds-icon-button` for `IconButton`), or of the stylesheet it documents
