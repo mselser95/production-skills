@@ -203,8 +203,25 @@ for j, job in d["jobs"].items():
     elif "if" in job and j != "required":
         bad.append("job %s has a job-level if (%r): only `required` (always()) and `e2e` (has_e2e == 'true') may" % (j, job["if"]))
     for s in job.get("steps", []):
-        if "if" in s and not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"])):
-            bad.append("job %s: step %r has `if: %s` (a gate step may only carry matrix.language == '<lang>')" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
+        # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"]))):
+            bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
+# job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
+for j, job in d["jobs"].items():
+    for k in ("services", "defaults"):
+        if k in job:
+            bad.append("job %s has `%s:` (no job adds a sidecar or changes the shell/working-directory defaults)" % (j, k))
+    if job.get("runs-on") != "ubuntu-latest":
+        bad.append("job %s: runs-on is %r, want exactly ubuntu-latest" % (j, job.get("runs-on")))
+if e2ej is not None:
+    want_keys = {"needs", "if", "runs-on", "timeout-minutes", "strategy", "name", "container", "steps"}
+    if set(e2ej) != want_keys:
+        bad.append("job e2e: keys are %r, want exactly %r" % (sorted(e2ej), sorted(want_keys)))
+    if isinstance(e2ej.get("strategy"), dict) and set(e2ej["strategy"]) != {"fail-fast", "matrix"}:
+        bad.append("job e2e: strategy keys are %r, want exactly fail-fast and matrix" % (sorted(e2ej["strategy"]),))
+    for s in e2ej.get("steps", []):
+        if set(s) - {"name", "uses", "with", "run", "env"}:
+            bad.append("job e2e: step %r has keys %r, allowed only name, uses, with, run, env" % (s.get("name", s.get("run", "?")[:40]), sorted(set(s) - {"name", "uses", "with", "run", "env"})))
 # every variable a step's script reads is declared in ITS OWN env: (or the job's / the workflow's); the runner's own defaults are the pinned exception
 DEFAULTS = re.compile(r"GITHUB_\w*|RUNNER_\w*|HOME|PATH|CI")
 for j, job in d["jobs"].items():
@@ -916,7 +933,7 @@ fi
 [[ -d "$zero" ]] && is "discovery: a monorepo with zero units fails (never an empty matrix)" 1 disc "$R" "$zero"
 # the github-output form
 if [[ -d "$two" ]]; then : >"$tmp/gho"; "$py" -I -B "$R/$DISC" "$two" "$tmp/gho" >/dev/null 2>&1
-  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 3 ]] && [[ "$(head -n 1 "$tmp/gho")" =~ ^matrix=.\"include.:.* ]] && grep -q '^e2e={"include":\[\]}$' "$tmp/gho" && grep -qx 'has_e2e=false' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly three lines: matrix= first, then e2e= and has_e2e=" || fail "GITHUB_OUTPUT lines" "$(head -c 300 "$tmp/gho")"; fi
+  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 3 ]] && [[ "$(head -n 1 "$tmp/gho")" =~ ^matrix=\{\"include\":\[ ]] && grep -q '^e2e={"include":\[\]}$' "$tmp/gho" && grep -qx 'has_e2e=false' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly three lines: matrix= first, then e2e= and has_e2e=" || fail "GITHUB_OUTPUT lines" "$(head -c 300 "$tmp/gho")"; fi
 
 # ---- 3b. the checker's own decision for every kind (fixtures with real Makefiles / package.json scripts)
 uline() { echo "{ id: \"$1\", kind: \"$2\", language: \"$3\", path: \"$4\" }"; }
@@ -1333,6 +1350,58 @@ mut "e2e: a secret reaches the tier" "$WF" '          PREPARE: ${{ matrix.prepar
 mut "e2e: a step-level if on a tier step" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
 " "      - name: e2e install (frozen lockfile, no lifecycle script)
         if: always()
+" static
+mut "e2e: the language selector on the tier step" "$WF" "      - name: run the browser tier (prepare when the unit declares it, then e2e)
+" "      - name: run the browser tier (prepare when the unit declares it, then e2e)
+        if: matrix.language == 'ts'
+" static
+mut "e2e: the language selector on the install step" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
+" "      - name: e2e install (frozen lockfile, no lifecycle script)
+        if: matrix.language == 'ts'
+" static
+mut "e2e: the language selector on the pnpm (prepare-side) step" "$WF" "      - name: e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)
+" "      - name: e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)
+        if: matrix.language == 'ts'
+" static
+mut "root: the language selector on a root step" "$WF" "      - name: root settings check
+" "      - name: root settings check
+        if: matrix.language == 'ts'
+" static
+mut "e2e: a services block (a privileged sidecar)" "$WF" "    container:
+      image: \${{ matrix.image }}" "    services:
+      side:
+        image: x
+        options: --privileged
+    container:
+      image: \${{ matrix.image }}" static
+mut "e2e: a defaults block" "$WF" "    timeout-minutes: 15
+" "    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash -e {0}
+" static
+mut "e2e: runs-on is another runner label" "$WF" "    runs-on: ubuntu-latest
+    timeout-minutes: 15" "    runs-on: self-hosted
+    timeout-minutes: 15" static
+mut "e2e: a job-level key outside the allow-list (continue-on-error)" "$WF" "    timeout-minutes: 15
+" "    timeout-minutes: 15
+    continue-on-error: true
+" static
+mut "e2e: a strategy key outside the allow-list (max-parallel)" "$WF" "      fail-fast: false
+      matrix: \${{ fromJSON(needs.discover.outputs.e2e) }}" "      fail-fast: false
+      max-parallel: 1
+      matrix: \${{ fromJSON(needs.discover.outputs.e2e) }}" static
+mut "e2e: a step-level continue-on-error" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
+" "      - name: e2e install (frozen lockfile, no lifecycle script)
+        continue-on-error: true
+" static
+mut "e2e: a step-level timeout-minutes" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
+" "      - name: e2e install (frozen lockfile, no lifecycle script)
+        timeout-minutes: 1
+" static
+mut "e2e: a step-level shell" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
+" "      - name: e2e install (frozen lockfile, no lifecycle script)
+        shell: sh
 " static
 mut "e2e: checkout keeps credentials" "$WF" "          persist-credentials: false
       - name: validate the unit path" "          fetch-depth: 1

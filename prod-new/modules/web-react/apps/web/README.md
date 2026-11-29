@@ -554,9 +554,11 @@ What the unit declares to the monorepo root: the script `e2e`; the file `e2e/run
 pinned by tag and digest, shape `<registry>/<path>:<tag>@sha256:<64 hex>`); and the script `e2e:prepare`
 (`pnpm --filter @ds-scope/theme run build`, the one thing the tier needs from another workspace package: the generated stylesheet the
 app imports; the workspace filter carries the same scope slot as the dependencies, so the assembler fills it, and it needs no
-path to the theme package). The root's CI job and its `make e2e` target run the tier IN that image as uid 1001 with the host's IPC
-namespace, after `pnpm install --frozen-lockfile --ignore-scripts`: `pnpm --dir apps/web run e2e:prepare`, then
-`pnpm --dir apps/web run e2e`. This is true only together with the root module that carries the job and the target; both land
+path to the theme package). The root's CI job and its `make e2e` target run the same two scripts after
+`pnpm install --frozen-lockfile --ignore-scripts`: `pnpm --dir apps/web run e2e:prepare`, then `pnpm --dir apps/web run e2e`.
+ONLY the CI job runs them IN that image, as uid 1001 with the host's IPC namespace; `make e2e` starts no container and runs them
+wherever it is invoked, so the browsers must already be there (inside that image, or installed by the developer), and without
+them it fails with the runner's own message and an install hint. This is true only together with the root module that carries the job and the target; both land
 together. The CI job has never run on the hosting platform: it was measured in a container only. The install downloads no browser
 (the browsers come with the image), so nothing at install time needs a runner-specific variable.
 

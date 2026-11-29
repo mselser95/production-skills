@@ -1674,6 +1674,13 @@ e2red "e2e-script: e2e:prepare with a no-op tail is RED" e2e-script 'apps/web/pa
 # a symlinked runner-image is refused
 e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2eroot "$d" "$E2GOOD" '"run-tier"' -; mv "$d/apps/web/e2e/runner-image" "$d/real-image"; ln -s ../../../real-image "$d/apps/web/e2e/runner-image"
 out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a symlinked runner-image is RED" || fail "e2e-image: symlinked runner-image" "exit $rc: $(head -c 300 <<<"$out")"
+# a linked `e2e` DIRECTORY (the file itself is a regular file inside it) is refused too; control: the same tree with a real directory is clean
+e2e_dirlink() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e" "$1/real-e2e"; ln -s ../../real-e2e "$1/apps/web/e2e"; }
+e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2e_dirlink "$d"
+out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a linked e2e directory is RED" || fail "e2e-image: linked e2e directory" "exit $rc: $(head -c 300 <<<"$out")"
+e2ok "e2e: a registry port at the top of the range (65535) is clean" 'localhost:65535/a/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: registry port 0 is RED" e2e-image "$IMGF" 'localhost:0/a/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: registry port 99999 is RED" e2e-image "$IMGF" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -
 # mutants: each guarded branch removed, the bad fixture must stop being RED (control: the unmutated copy reports the finding)
 fx_e2e_nodig() { e2eroot "$1" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -; }
 fx_e2e_latest() { e2eroot "$1" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; }
@@ -1684,6 +1691,8 @@ fx_e2e_dead() { e2eroot "$1" "$E2GOOD" - -; }
 fx_e2e_pkg() { e2eroot "$1" "$E2GOOD" '"run-tier"' - package; }
 fx_e2e_bad() { e2eroot "$1" "$E2GOOD" '"run-tier || true"' -; }
 fx_e2e_badprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build; true"'; }
+fx_e2e_dirlink() { e2e_dirlink "$1"; }
+fx_e2e_port() { e2eroot "$1" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -; }
 fx_e2e_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e/runner-image" "$1/real-image"; ln -s ../../../real-image "$1/apps/web/e2e/runner-image"; }
 vmut "e2e rules not called at all" '            f.extend(e2e_findings(u, p, scr, ptext))' '            pass' fx_e2e_nodig "e2e-image"
 vmut "e2e-image: the shape allow-list removed (no digest accepted)" '    if not E2E_IMAGE_RX.fullmatch(body):' '    if False:' fx_e2e_nodig "e2e-image"
@@ -1693,7 +1702,13 @@ vmut "e2e-image: surrounding whitespace is stripped instead of refused" '    bod
     if not body:' fx_e2e_ws "e2e-image"
 vmut "e2e-image: the latest tag is accepted" '== "latest":' '== "never":' fx_e2e_latest "e2e-image"
 vmut "e2e-image: a missing runner-image is accepted" 'return None, "is missing"' 'return "x", None' fx_e2e_missing "e2e-image"
-vmut "e2e-image: a symlinked runner-image is accepted" 'or os.path.islink(path)' 'or False' fx_e2e_link "e2e-image"
+vmut "e2e-image: a symlinked runner-image is accepted (the one link check removed)" '        if os.path.islink(cur):
+            return None, "is not a regular file' '        if False:
+            return None, "is not a regular file' fx_e2e_link "e2e-image"
+vmut "e2e-image: a linked e2e directory is accepted" '        if os.path.islink(cur):
+            return None, "is not a regular file' '        if False:
+            return None, "is not a regular file' fx_e2e_dirlink "e2e-image"
+vmut "e2e-image: a registry port above 65535 is accepted" '    if ":" in host and not 1 <= int(host.rsplit(":", 1)[1]) <= 65535:' '    if False:' fx_e2e_port "e2e-image"
 vmut "e2e-image: a dead declaration is accepted" '    elif declared:' '    elif False:' fx_e2e_dead "e2e-image"
 vmut "e2e-image: an e2e script on a package is accepted" '    if has and u["kind"] != "app":' '    if False:' fx_e2e_pkg "e2e-image"
 vmut "e2e-script: the e2e script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e:prepare",):' fx_e2e_bad "e2e-script"
