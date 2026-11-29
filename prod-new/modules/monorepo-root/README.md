@@ -68,19 +68,37 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   `tracked-node-modules`: a file under `node_modules/` that git tracks is refused (`git ls-files`, asked only when the root has a
   `.git`; a tree that is not a git repository cannot tell a committed `node_modules/` from an install, so it gets no finding).
 - `ts-typecheck`: a TypeScript unit's `scripts.typecheck` (when present; a missing one is `unit-target`) must be a
-  non-empty string that is exactly one of `tsc --noEmit`, `tsc -p <path>`, `tsc --project <path>`,
-  `tsc -p <path> --noEmit`, `tsc --noEmit -p <path>` (also `--project`), after trimming, single-spaced, nothing
-  chained or piped (`&&`, `||`, `;`, `|`, backticks, `$(`: all refused, so `|| true` cannot hide a failure).
+  non-empty string that is exactly one of five families: `tsc --noEmit`; `tsc -p <path>` / `tsc --project <path>`;
+  `tsc -p <path> --noEmit`; `tsc --noEmit -p <path>` (also `--project` in both); `tsc -b [<path>]` /
+  `tsc --build [<path>]` (the build form, optionally followed by ONE project path, and nothing else: `tsc -b --noEmit`
+  is valid only in newer compilers and is refused). Runs of spaces and tabs count as one space and the ends are
+  trimmed (whitespace is not a finding); a newline is refused. Nothing is chained or piped (`&&`, `||`, `;`, `|`,
+  backticks, `$(`: all refused, so `|| true` cannot hide a failure).
   `<path>` is relative and inside the unit: characters `A-Za-z0-9_@.-` and `/`, no empty or `..` segment, no leading
   `-`, not absolute. `""`, `null`, a number, `true`, `exit 0`, `echo skip` are refused. The check does not read the
   unit's `tsconfig.json` (that `strict` and `noEmit` or an `outDir` are set is not checked).
-  `ts-test`: `scripts.test` must be a non-empty string and not obviously vacuous (`true`, `:`, `exit`, `exit 0`, or
-  anything ending in `|| true`); which runner it names is NOT constrained.
+  A flag the grammar does not have goes in `tsconfig.json`, not on the command line: `tsc --incremental --noEmit`
+  becomes `"incremental": true` under `compilerOptions`, and `tsc --pretty --noEmit` becomes `"pretty": true`.
+  `npx tsc` and `pnpm exec tsc` are refused because `pnpm run` already puts the workspace's compiler on `PATH`.
+  `ts-test`: `scripts.test` must be a non-empty string that cannot pass whatever the tests do. Grammar, outside quotes
+  (single or double; a backslash escapes the next character): the script is REFUSED when it contains `||`, `;` or a
+  newline (the status of a later command replaces the runner's: `a || b` and `a ; b` both exit with `b`'s), when its
+  last `&&` step is a no-op (`true`, `:`, `exit`, `exit 0`; so `vitest run && true`), or when the whole script is a
+  no-op. Refused: `vitest run || exit 0`, `vitest run || :`, `vitest run; true`, `vitest run; exit 0`,
+  `vitest run; echo done`, `vitest run || echo failed`, `vitest run && true`. Accepted: `vitest run`,
+  `vitest run --coverage`, `tsc -p tsconfig.json && vitest run` (a script of two real steps chains them with `&&`),
+  `node -e "a;b"` (the `;` is inside quotes). NOT caught, because the rule refuses failure-swallowing and empty
+  scripts, not weak ones: `vitest run --passWithNoTests`, `echo "no tests"`, `node -e ""`, a pipe into a command that
+  ignores the status, a trailing `&`. Which runner it names is NOT constrained.
 - `pkg-name`: every `package.json` (the workspace packages and the root) has a `name` that is a non-empty string of at
-  most 214 characters, lower case `a-z 0-9 - . _ ~` with no leading `.` or `_`, optionally `@scope/` first (the scope
-  follows the same character rules), and UNIQUE across the root and the workspace packages: a duplicate is one
+  most 214 characters, lower case `a-z 0-9 - . _`, whose first character (and the scope's) is `a-z` or `0-9`
+  (so no leading `.`, `_`, `-` or `~`), optionally `@scope/` first (the scope follows the same character rules). `~`
+  is refused anywhere (npm refuses it in new names; a workspace-private name has no use for it), and so are the two
+  names npm reserves, `node_modules` and `favicon.ico` (core-module names are not checked). The name must also be
+  UNIQUE across the root and the workspace packages: a duplicate is one
   finding per offending file, naming the other file (pnpm refuses or mis-resolves two workspace packages of one name
-  at install time, far from the cause).
+  at install time, far from the cause). A finding is reported at the line of the top-level `"name"` key (a nested key
+  of that name written first does not mislead it).
 - `repo.yaml` (`repo-yaml`, `unit-path`), `unit-unlisted` (a directory under `apps/`, `packages/`,
   `services/`, or `db/`, that is not in `repo.yaml`), `unit-target` (a unit lacks a mandatory target, or its
   Makefile answers for any target name).

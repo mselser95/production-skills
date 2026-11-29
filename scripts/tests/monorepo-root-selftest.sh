@@ -1456,10 +1456,23 @@ done
 for v in '"tsc -p tsconfig.json"' '"tsc --project tsconfig.json"' '"tsc --noEmit"' '"tsc -p tsconfig.json --noEmit"' '"tsc --noEmit -p tsconfig.json"' '"  tsc -p ./src/tsconfig.build.json  "'; do
   vgood "ts-typecheck: typecheck = $v is accepted" "$v" '"vitest run"'
 done
+for v in '"tsc --project ./src/tsconfig.json --noEmit"' '"tsc --noEmit --project ./src/tsconfig.json"' '"tsc -b"' '"tsc --build"' '"tsc -b tsconfig.build.json"' '"tsc --build ./src/tsconfig.json"' '"tsc  -p   tsconfig.json"' '"tsc\t--noEmit"'; do
+  vgood "ts-typecheck: typecheck = $v is accepted (build form; project forms; runs of blanks are one)" "$v" '"vitest run"'
+done
+for v in '"tsc -b --noEmit"' '"tsc -b a b"' '"tsc --build ../x"' '"tsc --pretty"' '"tsc --incremental --noEmit"' '"npx tsc --noEmit"' '"pnpm exec tsc --noEmit"' '"tsc --noEmit\ntrue"'; do
+  vcase "ts-typecheck: typecheck = $v is RED" ts-typecheck "$v" '"vitest run"'
+done
 for v in '""' 'null' '7' '"true"' '"exit 0"' '":"' '"vitest run || true"'; do
   vcase "ts-test: test = $v is RED" ts-test '"tsc -p tsconfig.json"' "$v"
 done
 for v in '"vitest run"' '"node --test"' '"jest"'; do vgood "ts-test: test = $v is accepted (the runner is not constrained)" '"tsc -p tsconfig.json"' "$v"; done
+# the failure-swallowing class: `||`, `;` and a newline outside quotes, and a no-op last `&&` step
+for v in '"vitest run || exit 0"' '"vitest run || :"' '"vitest run; true"' '"vitest run; exit 0"' '"vitest run; echo done"' '"vitest run || echo failed"' '"vitest run && true"' '"vitest run && :"' '"vitest run\ntrue"' '"vitest run;"'; do
+  vcase "ts-test: test = $v is RED (a later status replaces the runner's, or a no-op tail)" ts-test '"tsc -p tsconfig.json"' "$v"
+done
+for v in '"vitest run --coverage"' '"tsc -p tsconfig.json && vitest run"' '"node -e \"a;b\""' "\"node -e 'a||b'\"" '"vitest run --passWithNoTests"' '"echo \"no tests\""' '"node -e \"\""'; do
+  vgood "ts-test: test = $v is accepted (quotes hide the operators; weak is not refused)" '"tsc -p tsconfig.json"' "$v"
+done
 # pkg-name: duplicates (between two packages, and with the root), and invalid names
 ncase() { # <label> <name json> <egrep for the finding>
   local out rc; vnew; vr "$VR" "$2" '"tsc -p tsconfig.json"' '"vitest run"'; out="$(check "$VR" 2>&1)"; rc=$?
@@ -1484,7 +1497,19 @@ ncase "pkg-name: a name over 214 characters is RED" "\"$(printf 'a%.0s' $(seq 1 
 ncase "pkg-name: a name that is not a string is RED" '7' "^packages/p/package.json:1: pkg-name .*must be a non-empty string"
 vnew; vr "$VR" '"p"' '"tsc -p tsconfig.json"' '"vitest run"'; "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["name"];json.dump(d,open(p,"w"),indent=2)' "$VR/packages/p/package.json"
 out="$(check "$VR" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^packages/p/package.json:1: pkg-name .*must be a non-empty string" <<<"$out" && pass "pkg-name: a manifest with no name is RED" || fail "pkg-name: missing name" "exit $rc: $(head -c 300 <<<"$out")"
-VGN='"@acme/p.q_r~s-t"' vgood "pkg-name: a scoped name with dot, underscore, tilde, dash is accepted (control)" '"tsc -p tsconfig.json"' '"vitest run"'
+fx_nl() { # a manifest whose nested "name" (line 4) precedes the top-level invalid one (line 8)
+  mkfake "$1"; mkdir -p "$1/packages/p"; printf '{\n  "version": "1.0.0",\n  "x": {\n    "name": "nested"\n  },\n  "private": true,\n  "scripts": {"typecheck": "tsc -p tsconfig.json", "test": "vitest run"},\n  "name": "Bad Name"\n}\n' > "$1/packages/p/package.json"
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-p, kind: package, language: ts, path: packages/p }\n' > "$1/repo.yaml"; minlock "$1"
+}
+ncase "pkg-name: a name with a leading dash is RED" '"-p"' "pkg-name .*'-p' is not a valid"
+ncase "pkg-name: a name with a tilde is RED" '"p~q"' "pkg-name .*'p~q' is not a valid"
+ncase "pkg-name: a name with a leading tilde is RED" '"~p"' "pkg-name .*'~p' is not a valid"
+ncase "pkg-name: node_modules is RED (reserved)" '"node_modules"' "pkg-name .*'node_modules' is a name npm reserves"
+ncase "pkg-name: favicon.ico is RED (reserved)" '"favicon.ico"' "pkg-name .*'favicon.ico' is a name npm reserves"
+VGN='"@acme/p.q_r-t"' vgood "pkg-name: a scoped name with dot, underscore, dash is accepted (control)" '"tsc -p tsconfig.json"' '"vitest run"'
+# the finding points at the TOP-LEVEL "name", not at a nested key of that name written first
+vnew; fx_nl "$VR"
+out="$(check "$VR" 2>&1)"; grep -Eq "^packages/p/package.json:8: pkg-name .*'Bad Name'" <<<"$out" && pass "pkg-name: the finding is at the top-level name line (8), not the nested one (4)" || fail "pkg-name: top-level line" "$(head -c 300 <<<"$out")"
 # mutants: the rule removed -> the bad fixture passes; each has a control (the unmutated copy, placed the same way, must be RED)
 vmi=0
 vmut() { # <name> <old> <new> <fixture fn>: the fixture function prints a bad tree's check output for the copy in $1; control must contain "pkg-name|ts-" lines, mutant none
@@ -1509,6 +1534,37 @@ vmut "ts-typecheck accepts any non-empty string" 'if not isinstance(cmd, str) or
     return None
     toks' fx_tc "ts-typecheck"
 vmut "ts-test removed" 'for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):' 'for sname, prob in (("typecheck", typecheck_problem),):' fx_te "ts-test"
+fx_tt() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run || exit 0"'; }
+fx_tb() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run && true"'; }
+fx_tb2() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run; echo done"'; }
+fx_rs() { mkfake "$1"; vr "$1" '"node_modules"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+fx_tl() { mkfake "$1"; vr "$1" '"p~q"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+vmut "ts-test: the top-level operator rule removed" '    if ops:
+        return (' '    if False:
+        return (' fx_tt "ts-test"
+vmut "ts-test: the top-level operator rule removed (;)" '    if ops:
+        return (' '    if False:
+        return (' fx_tb2 "ts-test"
+vmut "ts-test: the no-op tail rule removed" '    if NOOP_RX.fullmatch(last):' '    if False:' fx_tb "ts-test"
+vmut "pkg-name: reserved names allowed" '    if name in NPM_RESERVED:' '    if False:' fx_rs "pkg-name .*reserves"
+vmut "pkg-name: tilde allowed" 'NPM_NAME_PART = r"[a-z0-9][a-z0-9._-]*"' 'NPM_NAME_PART = r"[a-z0-9][a-z0-9._~-]*"' fx_tl "pkg-name .*not a valid"
+fx_gb() { mkfake "$1"; vr "$1" '"p"' '"tsc -b"' '"vitest run"'; }
+# over-tightening mutants: a good form must turn RED when the grammar loses a branch (control: the unmutated copy is GREEN)
+vgmut() { # <name> <old> <new> <typecheck json>
+  local name="$1" old="$2" new="$3" tc="$4"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
+  mkfake "$c"; vr "$c" '"p"' "$tc" '"vitest run"'; mkfake "$m"; vr "$m" '"p"' "$tc" '"vitest run"'
+  check "$c" >/dev/null 2>&1 || { fail "control for mutant: $name" "the unmutated copy is RED"; return; }
+  "$py" -c 'import sys
+p,old,new=sys.argv[1:4]
+s=open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/scripts/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if check "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+vgmut "ts-typecheck: -b refused" 'elif r and r[0] in ("-b", "--build")' 'elif False and r[0] in ("-b", "--build")' '"tsc -b"'
+vgmut "ts-typecheck: --project refused" 'flag = ("-p", "--project")' 'flag = ("-p",)' '"tsc --project ./src/tsconfig.json --noEmit"'
+vgmut "ts-typecheck: --noEmit --project order refused" 'elif len(r) == 3 and r[0] == "--noEmit" and r[1] in flag' 'elif False and r[0] == "--noEmit" and r[1] in flag' '"tsc --noEmit --project ./src/tsconfig.json"'
+vgmut "ts-typecheck: blank runs not normalised" 're.sub(r"[ \t]+", " ", cmd)' 'cmd' '"tsc  --noEmit"'
+vmut "pkg-name line: nested key reported" '        ln = top_level_line(text, "name")' '        ln = line_of(text, "name", "name")' fx_nl ":8: pkg-name"
 vmut "pkg-name uniqueness removed" '            if len(holders) > 1:' '            if False:' fx_dup "pkg-name .*is also the name of"
 vmut "pkg-name validity removed" '        why = name_problem(data.get("name"))' '        why = None' fx_inv "pkg-name .*not a valid"
 vmut "pkg-name check not called" '    check_names(root, pkgs, f)

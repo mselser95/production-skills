@@ -207,6 +207,36 @@ def line_of(text, section, name):
     return 1
 
 
+def top_level_line(text, key):
+    """1-based line of the top-level `"key":` of a JSON object (nested keys of that name are skipped); 1 if absent."""
+    depth, line, i, n = 0, 1, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+        elif c in "{[":
+            depth += 1
+        elif c in "}]":
+            depth -= 1
+        elif c == '"':
+            j, start = i + 1, line
+            while j < n and text[j] != '"':
+                if text[j] == "\\":
+                    j += 1
+                if j < n and text[j] == "\n":
+                    line += 1
+                j += 1
+            tok = text[i + 1:j]
+            k = j + 1
+            while k < n and text[k] in " \t\r\n":
+                k += 1
+            if depth == 1 and tok == key and k < n and text[k] == ":":
+                return start
+            i = j
+        i += 1
+    return 1
+
+
 def workspace_dirs(root, globs, findings, wsfile, gl_lines):
     """Directories matched by the `dir/*` globs of pnpm-workspace.yaml that hold a package.json."""
     dirs = []
@@ -616,21 +646,26 @@ def path_problem(root, rel):
     return None
 
 
-NPM_NAME_PART = r"[a-z0-9][a-z0-9._~-]*"
+NPM_NAME_PART = r"[a-z0-9][a-z0-9._-]*"
 NPM_NAME_RX = re.compile(r"(?:@%s/)?%s" % (NPM_NAME_PART, NPM_NAME_PART), re.ASCII)
+NPM_RESERVED = ("node_modules", "favicon.ico")
 TS_PATH_CH = re.compile(r"[A-Za-z0-9_@.-]+", re.ASCII)
-VACUOUS_TEST_RX = re.compile(r"\s*(?:true|:|exit(?:\s+0)?)\s*;?\s*|.*\|\|\s*true\s*;?\s*", re.DOTALL)
+NOOP_RX = re.compile(r"(?:true|:|exit(?: 0)?)")
 
 
 def name_problem(name):
     """None, or why `name` is not a valid npm package name (scoped or not): a non-empty string of at most 214
-    characters, lower case, only a-z 0-9 - . _ ~ (and one `@scope/` prefix), no leading dot or underscore."""
+    characters, lower case, only a-z 0-9 - . _ (and one `@scope/` prefix), each part starting with a-z or 0-9,
+    and not one of the names npm reserves (`node_modules`, `favicon.ico`)."""
     if not isinstance(name, str) or not name:
         return "must be a non-empty string"
     if len(name) > 214:
         return "is longer than 214 characters"
     if not NPM_NAME_RX.fullmatch(name):
-        return "%r is not a valid npm package name (lower case a-z 0-9 - . _ ~ only, no leading . or _, optional @scope/ prefix)" % name
+        return ("%r is not a valid npm package name (lower case a-z 0-9 - . _ only, first character of the name "
+                "and of the scope a-z or 0-9, optional @scope/ prefix)" % name)
+    if name in NPM_RESERVED:
+        return "%r is a name npm reserves (%s)" % (name, ", ".join(NPM_RESERVED))
     return None
 
 
@@ -640,12 +675,13 @@ def _ts_path_ok(tok):
 
 
 def typecheck_problem(cmd):
-    """None, or why a TypeScript unit's `typecheck` script is not a real compiler call. Grammar (after trim, single
-    spaces): `tsc --noEmit` | `tsc -p|--project PATH` | `tsc -p|--project PATH --noEmit` | `tsc --noEmit -p|--project
-    PATH`; PATH is relative, inside the unit (no `..`, not absolute), made of A-Za-z0-9 _ @ . - and `/`."""
+    """None, or why a TypeScript unit's `typecheck` script is not a real compiler call. Grammar (runs of spaces and
+    tabs count as one space, ends trimmed; a newline is refused): `tsc --noEmit` | `tsc -p|--project PATH` | `tsc
+    -p|--project PATH --noEmit` | `tsc --noEmit -p|--project PATH` | `tsc -b|--build [PATH]`; PATH is relative,
+    inside the unit (no `..`, not absolute), made of A-Za-z0-9 _ @ . - and `/`."""
     if not isinstance(cmd, str) or not cmd.strip():
         return "must be a non-empty string"
-    toks = cmd.strip().split(" ")
+    toks = re.sub(r"[ \t]+", " ", cmd).strip(" \t").split(" ")
     ok = False
     if toks[0] == "tsc" and all(toks[1:]):
         r = toks[1:]
@@ -658,19 +694,67 @@ def typecheck_problem(cmd):
             ok = True
         elif len(r) == 3 and r[0] == "--noEmit" and r[1] in flag and _ts_path_ok(r[2]):
             ok = True
+        elif r and r[0] in ("-b", "--build") and (len(r) == 1 or (len(r) == 2 and _ts_path_ok(r[1]))):
+            ok = True
     if not ok:
         return ("%r is not one of `tsc --noEmit`, `tsc -p|--project <path>`, `tsc -p|--project <path> --noEmit`, "
-                "`tsc --noEmit -p|--project <path>` (<path> relative, inside the unit, no `..`; nothing chained)" % cmd)
+                "`tsc --noEmit -p|--project <path>`, `tsc -b|--build [<path>]` (<path> relative, inside the unit, no "
+                "`..`; runs of spaces and tabs count as one space; nothing chained; a flag outside this list goes "
+                "in tsconfig.json)" % cmd)
     return None
 
 
+def _top_level_split(cmd):
+    """(operators, segments) of `cmd` outside quotes: operators in order from `||` `;` newline `&&`; segments are the
+    pieces between `&&` only. A backslash escapes the next character; an unterminated quote runs to the end."""
+    ops, segs, cur, i, q = [], [], [], 0, None
+    while i < len(cmd):
+        c = cmd[i]
+        if q:
+            if c == q:
+                q = None
+            elif c == "\\" and q == '"':
+                cur.append(c)
+                i += 1
+                c = cmd[i] if i < len(cmd) else ""
+            cur.append(c)
+        elif c in "'\"":
+            q = c
+            cur.append(c)
+        elif c == "\\":
+            cur.append(c)
+            i += 1
+            cur.append(cmd[i] if i < len(cmd) else "")
+        elif cmd.startswith("||", i):
+            ops.append("||")
+            i += 1
+        elif c == ";" or c == "\n":
+            ops.append(";" if c == ";" else "newline")
+        elif cmd.startswith("&&", i):
+            segs.append("".join(cur))
+            cur = []
+            i += 1
+        else:
+            cur.append(c)
+        i += 1
+    segs.append("".join(cur))
+    return ops, segs
+
+
 def test_problem(cmd):
-    """None, or why a TypeScript unit's `test` script runs nothing: not a string, empty, or `true`, `:`, `exit [0]`,
-    anything ending in `|| true`. Which runner it names is not constrained."""
+    """None, or why a TypeScript unit's `test` script can pass whatever the tests do, or runs nothing. Refused: not a
+    string; empty; `||`, `;` or a newline outside quotes (each lets a later command's status replace the runner's);
+    a last `&&` step that is a no-op (`true`, `:`, `exit`, `exit 0`); a whole script that is a no-op. Which runner it
+    names, and whether it is a weak one, is not constrained."""
     if not isinstance(cmd, str) or not cmd.strip():
         return "must be a non-empty string"
-    if VACUOUS_TEST_RX.fullmatch(cmd):
-        return "%r runs no test (empty, `true`, `:`, `exit 0` or ends in `|| true`)" % cmd
+    ops, segs = _top_level_split(cmd)
+    if ops:
+        return ("%r uses `%s` outside quotes: a later command's status replaces the runner's, so the script can pass "
+                "whatever the tests do (chain real steps with `&&`)" % (cmd, ops[0]))
+    last = re.sub(r"[ \t]+", " ", segs[-1]).strip(" \t")
+    if NOOP_RX.fullmatch(last):
+        return "%r ends in a no-op (`true`, `:`, `exit`, `exit 0`) and runs no test" % cmd
     return None
 
 
@@ -681,7 +765,7 @@ def check_names(root, pkgs, f):
         if not isinstance(data, dict):
             continue
         pf = os.path.relpath(os.path.join(d, "package.json"), root)
-        ln = line_of(text, "name", "name")
+        ln = top_level_line(text, "name")
         why = name_problem(data.get("name"))
         if why:
             f.append((pf, ln if "name" in data else 1, "pkg-name", "package.json `name` %s" % why))
