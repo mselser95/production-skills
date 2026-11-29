@@ -13,8 +13,10 @@
 //   schemes   optional: only under these colour schemes ('light' or 'dark'); the flows run under both, so an entry for a problem that exists
 //             under one scheme only MUST say which, or it is judged stale (and fails) under the other
 // An exception that matches a different number of elements than `nodes` in a state it names FAILS (stale or too small: the table can
-// only shrink honestly). An entry that matched NOTHING in a whole run (a state, width or scheme the run never reached) fails at the end of
-// the run, in guard-reporter.ts. The final-state check at teardown uses the page's last settled label for matching but never judges staleness.
+// only shrink honestly). An entry whose coordinates do not exist (a state no flow reaches, a width or scheme no project has) is refused when
+// the config loads, by `validateExceptions` below, called from preflight.ts: it is a static fact, so no filter, `--list` or file argument
+// changes it. An entry for a REAL state that no test of a filtered run reaches is simply not judged in that run; a full run judges it at
+// `settled`. The final-state check at teardown uses the page's last settled label for matching but never judges staleness.
 // There is no per-test opt-out and no rule-disabling anywhere else: the builder's exclusion and disabling methods are refused in every
 // file under e2e/ by the hermetic selftest, and a spec that imports the scan library itself is refused by preflight.ts.
 
@@ -63,8 +65,6 @@ export interface Context {
   readonly exceptions: readonly Exception[];
   /** How many findings the message lists (the rest are counted); the self-test raises it. */
   readonly maxListed?: number;
-  /** Called once for every element an exception accepted (the fixture records it, for the end-of-run check of guard-reporter.ts). */
-  readonly onMatch?: (e: Exception) => void;
 }
 
 const MAX_LISTED = 8;
@@ -89,7 +89,6 @@ export function evaluate(results: RawResults, ctx: Context): string[] {
         const ex = scoped.find((e) => e.kind === kind && e.rule === rule.id && e.selector === sel);
         if (ex !== undefined) {
           used.set(ex, (used.get(ex) ?? 0) + 1);
-          ctx.onMatch?.(ex);
           continue;
         }
         findings.push(`  ${rule.id} (${rule.impact ?? 'no impact'}, ${kind}) at ${sel}\n    ${snippet(node.html)}`);
@@ -106,5 +105,28 @@ export function evaluate(results: RawResults, ctx: Context): string[] {
       if (got !== e.nodes) problems.push(`  stale exception: ${e.rule} (${e.kind}) at ${e.selector} says ${e.nodes} element(s) in this state and ${got} matched: update the table in e2e/support/a11y-policy.ts (${e.reason})`);
     }
   }
+  return problems;
+}
+
+/** What an exception may name: the `settled` labels the flow specs pass, the viewport widths and the colour schemes of the configured projects. */
+export interface KnownCoordinates {
+  readonly labels: readonly string[];
+  readonly widths: readonly number[];
+  readonly schemes: readonly Scheme[];
+}
+
+/** The table's entries whose coordinates do not exist, as printable lines naming the entry and the valid values; an empty list means every entry can apply somewhere. */
+export function validateExceptions(exceptions: readonly Exception[], known: KnownCoordinates): string[] {
+  const problems: string[] = [];
+  exceptions.forEach((e, i) => {
+    const who = `exception #${i} (${e.rule}, ${e.kind}, at ${e.selector})`;
+    const check = (what: string, given: readonly (string | number)[], valid: readonly (string | number)[]): void => {
+      if (given.length === 0) problems.push(`${who}: ${what} is an empty list, so the entry could never apply (leave ${what} out only where the entry applies everywhere; states are required)`);
+      for (const g of given) if (!valid.includes(g)) problems.push(`${who}: unknown ${what.replace(/s$/, '')} ${JSON.stringify(g)}; valid ${what}: ${valid.map((v) => JSON.stringify(v)).join(', ')}`);
+    };
+    check('states', e.states, known.labels);
+    if (e.widths !== undefined) check('widths', e.widths, known.widths);
+    if (e.schemes !== undefined) check('schemes', e.schemes, known.schemes);
+  });
   return problems;
 }

@@ -16,9 +16,6 @@ export const RAW_RUNNER_SPECS: readonly string[] = ['a11y.spec.ts', 'guard-polic
 /** The annotation the guarded `page` fixture adds to every test that uses it (the handshake the reporter checks). */
 export const GUARD_ANNOTATION = 'guarded-fixture';
 
-/** The annotation the shared fixture adds for every element a shipped exception accepted (its description is the entry's index in EXCEPTIONS): the reporter reads them to fail an entry that matched nothing in a whole run. */
-export const EXCEPTION_ANNOTATION = 'a11y-exception-matched';
-
 export interface Finding {
   readonly line: number;
   readonly text: string;
@@ -67,4 +64,29 @@ export function findDirectScanImports(source: string): Finding[] {
 /** A test may skip the handshake only when its file is in the pinned list, it is tagged `@support`, and it carries no flow tag. */
 export function isExempt(file: string, tags: readonly string[]): boolean {
   return RAW_RUNNER_SPECS.includes(file) && tags.includes('@support') && !tags.some((t) => t.startsWith('@flow:'));
+}
+
+/** The labels a flow spec passes to `settled(page, '<label>')`, and every use of `settled` as code whose label is not a plain string literal (so the set would be unknowable). A mention inside a string or a comment is not a use. */
+export function findSettledLabels(source: string): { labels: string[]; computed: Finding[] } {
+  const noComments = source
+    .replace(/\/\*[\s\S]*?\*\//g, blank)
+    .replace(/(^|\s)\/\/[^\n]*/g, blank)
+    .replace(/\bimport\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"`][^'"`]*['"`]/g, blank);
+  // The same text with the inside of every string blanked (same length, same line breaks): a word in a title is not a call.
+  const noStrings = noComments.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`/g, (m) => `${m.slice(0, 1)}${blank(m.slice(1, -1))}${m.slice(-1)}`);
+  const literalCall = /\bsettled\s*\(\s*[A-Za-z_$][\w$.]*\s*,\s*(['"])([^'"`\\\n]*)\1\s*[,)]/y;
+  const lines = source.split('\n');
+  const labels: string[] = [];
+  const computed: Finding[] = [];
+  for (const m of noStrings.matchAll(/\bsettled\b/g)) {
+    literalCall.lastIndex = m.index;
+    const lit = literalCall.exec(noComments);
+    if (lit?.[2] !== undefined) {
+      labels.push(lit[2]);
+      continue;
+    }
+    const line = noComments.slice(0, m.index).split('\n').length;
+    computed.push({ line, text: (lines[line - 1] ?? '').trim() });
+  }
+  return { labels, computed };
 }

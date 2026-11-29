@@ -511,7 +511,7 @@ How it works. The runner builds the app twice (`vite build`, once WITH `VITE_API
 WITHOUT it) and serves each build with the bundler's own `vite preview`, a static file server for checking a build locally: it is
 not for production use. (`E2E_PREVIEW_ONLY=1` is a speed switch for the selftest's own mutants that touch only `e2e/`: it serves the two
 outputs an earlier run built instead of building them again. It is refused unless both output directories already hold a build, and any value
-other than `1` is refused; nothing checks that the outputs are fresh, so a change under `src/` needs the default path, which is what every normal
+other than `1` is refused, and so is any use of it while `CI` is set (a CI run builds both outputs itself; the selftest runs under `CI` and unsets it for the one process that uses the switch); nothing checks that the outputs are fresh, so a change under `src/` needs the default path, which is what every normal
 run uses.) A fake API (`e2e/support/fake-api.ts`, plain `node:http`) replays the RECORDED fixtures of
 `@ds-scope/api-client`; no payload is written by hand. Each test gets its own session: it scripts the answers (`api.script(...)`:
 a recorded fixture, a schema-invalid body made from the good fixture, a dropped connection, a delay) and the page's request is
@@ -562,12 +562,13 @@ imports the scan library (`@axe-core/playwright`), and it runs the library's bui
 AA (`target-size`, the 24 by 24 px minimum). To keep the tier fast, a page with no child frame is scanned in the library's
 single-document mode (its default mode opens an extra page for every scan) and a page with frames keeps the default mode. Every checked state is
 really scanned: there is NO memo of results. A reused result needs a key for "the same state", and a key built from the page's source (HTML, focused
-element, rule count) missed seven kinds of change that a reviewer reproduced (a `:checked` or `:invalid` style, the colour scheme, `:hover`, a shadow
+element, rule count) missed six kinds of change that a reviewer reproduced (a `:checked` or `:invalid` style, the colour scheme, `:hover`, a shadow
 root's content, a frame's content, an in-place edit of a rule), so a key patched hole by hole was not kept. Measured on 2 CPUs in the runner image, three runs per
 variant (a second set of three for the first two), on a shared host that was loaded by other work (so the spread is wide), the runner's own figure for the whole tier (70
 tests then): no memo 15.0, 16.9, 17.5, 27.9, 28.3 and 39.9 s (the outer wall 16 to 42 s); the source-keyed memo 22.4, 22.6, 25.3, 27.3, 30.5 and 31.0 s;
 a memo keyed on a full-page screenshot hash plus the accessibility tree 24.3, 24.6 and 25.9 s. The memo saved nothing the noise did not hide, and the key
-computation costs about what a scan does, so the simplest variant stayed. The self-test (`e2e/a11y.spec.ts`, run in the narrow project only: nothing in it depends on the viewport) builds a page with one known problem for each of
+computation costs about what a scan does, so the simplest variant stayed. Wall of the tier with four projects and no memo (88 tests when it was measured; 96 now, the extra eight are pure-function self-tests), as a reviewer measured it on 2 CPUs
+in the runner image: 30.4 to 33.4 s on an idle host and 47 to 72 s while other work loaded the host. No time bound is claimed beyond the three-minute `globalTimeout`. The self-test (`e2e/a11y.spec.ts`, run in the narrow project only: nothing in it depends on the viewport) builds a page with one known problem for each of
 `image-alt`, `label`, `color-contrast`, `button-name`, `duplicate-id-aria`, `aria-hidden-focus` and `target-size`, and each is
 reported under its rule id, while a clean page and an unchanged policy table are not. The scan fails on every `violation` AND on
 every `incomplete` result (the engine could not decide, for example a text colour over a background image): an undecided result is
@@ -584,20 +585,27 @@ partly covered, since the overflow check fails a page wider than its viewport at
 the 400 percent zoom); a meaningful focus order (2.4.3); and that a focused element is not hidden behind other content (2.4.11).
 
 Exceptions. There is no per-test opt-out and no rule is disabled anywhere. The ONE place an exception can be written is the
-table `EXCEPTIONS` in `e2e/support/a11y-policy.ts`; an entry is `{ rule, kind, reason, states, selector, nodes, widths? }`: the rule
+table `EXCEPTIONS` in `e2e/support/a11y-policy.ts`; an entry is `{ rule, kind, reason, states, selector, nodes, widths?, schemes? }`: the rule
 id, `violation` or `incomplete`, why it is accepted today, the `settled` labels it applies to, the engine's own target of the
 element, and how many elements match (counted: a second element with the same problem is a new finding). To add one: run the tier,
 copy the rule id, state label and selector from the failure message, write the entry with a real reason (an entry for a problem that exists
 under one colour scheme only also names it with `schemes: ['dark']` or `['light']`, since the flows run under both), and raise `pinned_exceptions`
 in `scripts/tests/web-e2e-selftest.sh` in the same change, so growth is deliberate. That count is pinned in that ONE place, the hermetic selftest,
 which also requires a reason of 20 characters or more for each entry; the browser tier itself pins nothing, so after the two edits the tier is green
-(the selftest performs these steps on a scratch copy: it breaks the retry button's name, adds the entry exactly like this and runs the tier green,
-then restores the button and sees the tier go red with the stale message). An entry that matches a different number of
+and the whole hermetic selftest passes (the selftest performs these steps on a scratch copy: it removes the retry button's name, so that the scan reports a
+`button-name` finding in the F2 error state; with the entry added exactly like this, the F2 flow runs green; the whole tier is NOT green with the name
+removed, because flow F3 locates the button by that name; then it restores the name and sees F2 go red with the stale message, and it runs the whole hermetic
+selftest on the copy that holds the entry). An entry that matches a different number of
 elements than it says, in a state it names, FAILS as stale at that state's `settled` call: when the problem is fixed, the entry must
 be deleted, so the table can only shrink honestly (the final-state check uses the page's last settled label to apply entries but
-never judges staleness). An entry that matched NOTHING in a whole run (it names a state, width or scheme the run never reaches) fails at the end of the
-run, from the guard reporter, naming the entry; that check is made only for a whole run (every project runs every spec file it owns and the grep is the
-default one), since a run that names a file, one project or a grep reaches fewer states and cannot judge the table. The builder's `include`, `exclude`, `disableRules`, `withRules`, `withTags` and `disableFrame` calls are refused in every file of
+never judges staleness). Every coordinate of an entry must exist, and that is checked when the config loads (the pre-flight), so a plain run, `--list`, a
+`--grep` or a file argument all get it and nothing depends on what ran: each `states` label must be one the flow specs pass to `settled(page, '<label>')` (the
+pre-flight collects them by scanning the flow specs for the literal first-string argument, and refuses a `settled` call whose label is not a plain string literal,
+since the set would then be unknowable), each `widths` value a viewport width of a configured project, each `schemes` value a scheme of a configured project (the
+projects are listed in `e2e/support/constants.ts`); an entry with an unknown coordinate fails the run, naming the entry and the valid values, and an empty list
+could never apply and is refused too. An entry with no `widths` or no `schemes` applies at every width or under every scheme. What this does NOT catch: an
+entry for a real state, width and scheme whose tests a filter skips is simply not judged in that filtered run (a full run judges it at `settled`), and an entry that
+names real coordinates but no longer matches anything in them is stale only where a run reaches that state. The builder's `include`, `exclude`, `disableRules`, `withRules`, `withTags` and `disableFrame` calls are refused in every file of
 `e2e/`, and `options` and `setLegacyMode` outside `e2e/support/a11y.ts`, by the hermetic selftest, and a spec that imports the scan library itself is refused when the config loads.
 
 What the unit declares to the monorepo root: the script `e2e`; the file `e2e/runner-image` (one line, the runner's official image
