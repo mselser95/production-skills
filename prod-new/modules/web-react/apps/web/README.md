@@ -525,10 +525,14 @@ reporter of the config (`e2e/support/guard-reporter.ts`) fails the run for any e
 guarded `page` marks the test just before it hands the page over, so a test on the runner's own `test`, and a test that overrides
 `page` with its own `test.extend({ page })`, both have no mark and fail the run, whatever the imports looked like. A test that never
 names `page` still gets the guarded one (an automatic fixture asks for it) and then fails for having checked no state: a flow test
-drives the guarded page and calls `settled` on it. `browser.newContext()` and `browser.newPage()` are refused while a flow test
-runs, because they open pages outside the context the guard watches; open a second page with `context.newPage()`. NOT covered, as
-the guard is against mistakes and not against an adversary: a browser launched by hand (`playwright.chromium.launch()`), a context
-closed before teardown, and `test.fail()` or `test.fixme()` in a body (only the text scan of the hermetic selftest rejects them).
+drives the guarded page and calls `settled` on it. `newContext()` and `newPage()` called on the `browser` fixture are refused while
+a flow test runs, because they open pages outside the context the guard watches; open a second page with `context.newPage()`. A
+test that registers its own `page.route` for the API origin must end its handler with `route.fallback()`, not `route.continue()`:
+a page route runs before the guard's context route, and `continue()` skips the rewrite that sends the request to the test's own
+session, so the fake API answers 404. NOT covered, as the guard is against mistakes and not against an adversary: a browser
+launched by hand (`playwright.chromium.launch()`), a browser object reached another way than the fixture
+(`page.context().browser()`: a page it opens is not watched and nothing refuses it), a context closed before teardown, and
+`test.fail()` in a body (only the text scan of the hermetic selftest rejects it).
 The only exceptions are the specs named in ONE list, `RAW_RUNNER_SPECS` in `e2e/support/guard-policy.ts`
 (today `guard-policy.spec.ts` and `overflow.spec.ts`, which test the tier's own helpers); a listed spec must be tagged `@support`
 and carry no flow tag, and the list is pinned again in `guard-policy.spec.ts` and in the hermetic selftest. A command line that
@@ -539,7 +543,7 @@ label (absolute, at most 1 px, `overflow: hidden`, with `clip` or `clip-path`) i
 still reported. The three ports are fixed; the same pre-flight fails fast with "port N is in use" when one is taken (a listener
 that never answers would otherwise hang the start-up probe), and `globalTimeout` bounds the whole run to three minutes (the
 environment variable `E2E_GLOBAL_TIMEOUT_MS` may only shorten it; the live selftest measures it firing with the bound shortened to
-8 s and a deliberately slow spec, and does not exercise the three-minute default or the clamp that refuses a longer bound). The F1 money cases are a table of hand-written strings: the
+5 s and a deliberately slow spec, and does not exercise the three-minute default or the clamp that refuses a longer bound). The F1 money cases are a table of hand-written strings: the
 recorded single account (EUR, thousands), a zero (EUR), a negative amount (USD) and a zero-decimal currency (JPY); the last
 three are accounts found in the recorded create and list answers and served one each (`account-of`). Expected texts are written by hand in the spec,
 next to the fixture they belong to. The flow list is `e2e/flows.yaml`, and `e2e/support/flow-coverage.ts` fails when a flow has
