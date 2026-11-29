@@ -57,7 +57,7 @@ here would be a threshold nobody derived.
 | `integration-train-selftest.sh` | 655 |
 | `lint-parallel-selftest.sh` | 44 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 201 |
+| `monorepo-root-ci-selftest.sh` | 209 |
 | `monorepo-root-selftest.sh` | 663 |
 | `mutation-baseline-selftest.sh` | 31 |
 | `plan-dag-selftest.sh` | 347 |
@@ -68,6 +68,6 @@ here would be a threshold nobody derived.
 | `token-report-selftest.sh` | 20 |
 | `web-api-client-selftest.sh` | 131 |
 | `web-app-selftest.sh` | 165 |
-| `web-e2e-selftest.sh` | 142 |
+| `web-e2e-selftest.sh` | 157 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **5706** |
+| **total** | **5729** |
