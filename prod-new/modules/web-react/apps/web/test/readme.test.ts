@@ -63,6 +63,12 @@ describe('the README says how to proceed when the guard refuses something legiti
     expect([...section.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4, 5]);
     for (const word of ['APP_GLOBALS', 'ALLOW', 'ALLOW_COUNT', 'URL_LITERALS', 'appPath', 'STALE', '<select>', '<ol>', 'NOT supported']) expect(section, word).toContain(word);
   });
+  it('names the workaround for JSX text that looks like a statement, and where each `unterminated-jsx` finding sits', () => {
+    expect(section).toContain('TEXT THAT LOOKS LIKE CODE');
+    expect(section).toContain("{'type A = admin, owner or guest'}");
+    expect(readme).toContain('it sits ON the statement line and names the `<` line in its text');
+    expect(readme).toContain('for a closing tag that does not match');
+  });
   it('does not claim the approximation cannot invent a finding, and does not advise prose with a comma', () => {
     expect(readme).not.toMatch(/cannot invent a finding/);
     expect(readme).not.toMatch(/write prose with a comma/);

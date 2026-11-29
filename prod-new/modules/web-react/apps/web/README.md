@@ -157,8 +157,10 @@ side is a string: row numbers need none, an `<ol>` numbers its items; the reload
 ... given an expression, or assigned from code: a URL in markup is a string literal, or the whole expression is ONE call of a
 helper on `URL_HELPERS` with a string-literal path: `appPath`), `inline-style`, `raw-literal`, `url-literal`, `secret-env-name`,
 `raw-css`, `type-assertion` (`as` other than `as const`), `any`, `default-export`, `ts-directive`, `unterminated-string`, `unterminated-jsx` (the lexer
-could not read the file to its end: a `<` it took for a JSX element never closes, so what follows was NOT checked; the finding
-names the line of that `<`). Each has a bad and a good fixture. Every finding says what matched, why the rule exists and the two ways forward (change the code, or
+could not read the file to its end: a `<` it took for a JSX element never closes, so what follows was NOT checked. Three findings
+share the rule: at the end of the file, the finding sits on the line of that `<`; for a line of JSX text that has the shape of a
+statement it sits ON the statement line and names the `<` line in its text; for a closing tag that does not match (`<div>x</dv>`)
+it sits on the closing tag and names the line of the element it should close). Each has a bad and a good fixture. Every finding says what matched, why the rule exists and the two ways forward (change the code, or
 an `ALLOW` entry). The guard imports nothing from another package: its lexer is a COPY of the api-client's `test/lexer.ts`
 (`test/support/lexer.ts`), extended to tokenise JSX; the heuristic that tells a tag from a comparison or a generic (by the
 previous token, and no JSX at all inside a `type` or `interface` statement) and its known limits are written at its head. A
@@ -216,6 +218,11 @@ an entry is RED):
    import rule accepts only `.ts`, `.tsx` and `.css` from the app's own files, and `src={logo}` is an expression. Adding them
    means: a module declaration for the extension next to `css.d.ts`, the extension in the relative-import rule, a `url-expression`
    exception for a name imported from such a file, and a build assertion that the asset is emitted (not inlined) and referenced.
+4b. TEXT THAT LOOKS LIKE CODE. The finding `unterminated-jsx` on a line inside JSX text, saying "this line inside JSX text looks like
+    a statement", has two causes: an element opened at the named line really never closed (close it), or the line is ordinary copy
+    that has the shape of a statement on a continuation line (`type A = admin, owner or guest`, or `const x = 1` in a `<pre>`). The workaround is a string expression: `{'type A = admin, owner or guest'}`. Plain
+    prose that only STARTS with a keyword (`import contacts from a CSV file.`, `export your data`, `function keys (F1 to F12)`) is
+    not refused: the guard needs the shape of code (`import x from '…'`, `export const x =`, `function f(…) {`, `type X =`, `class X {`).
 5. Run `pnpm test`; the guard test names every remaining finding, every stale entry and every count that does not match.
 
 ## Adding a screen

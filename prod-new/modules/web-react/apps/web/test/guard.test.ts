@@ -400,3 +400,109 @@ describe('src/ and the files around it', () => {
     expect(readdirSync(root).filter((f) => f.startsWith('.env') && f !== '.env.example')).toEqual([]);
   });
 });
+
+describe('JSX text that reads like code, a generic arrow with a return type, and a closing tag that does not match', () => {
+  const para = (line: string): string => `export const E = (\n  <p>\n    first line of text\n    ${line}\n  </p>\n);\n`;
+  const jsxFindings = (src: string): Finding[] => checkSource('screens/X.tsx', src).filter((f) => f.rule === 'unterminated-jsx');
+  // Lines that start with a keyword word and are ordinary UI copy: clean. The first five are the review's non-firing lines (a mutant that reduced the pattern to the bare keywords went unseen without them).
+  const PROSE_CLEAN = [
+    'type your name below',
+    'class of service: gold',
+    'import fees may apply',
+    'const is a keyword',
+    'export your data',
+    'import contacts from a CSV file.',
+    'export default settings to a file',
+    'function keys (F1 to F12) work here',
+    'interface language extends to French',
+    'class Gold {perks}',
+    'let me know: we reply in a day',
+    'function of the page: shown first',
+    'type, then press enter',
+  ];
+  for (const line of PROSE_CLEAN) {
+    it(`prose on a continuation line of a multi-line <p> is clean: ${line}`, () => {
+      expect(jsxFindings(para(line))).toEqual([]);
+    });
+  }
+  // Prose that has code punctuation still fires: the message carries the workaround.
+  const PROSE_FIRES = ['type A = admin, owner or guest', 'const x = 1'];
+  for (const line of PROSE_FIRES) {
+    it(`a line that has the shape of code fires with its own message, on the statement line, with the workaround: ${line}`, () => {
+      const f = jsxFindings(para(line));
+      expect(f).toHaveLength(1);
+      expect(f[0]?.line).toBe(4);
+      expect(f[0]?.text).toContain('this line inside JSX text looks like a statement');
+      expect(f[0]?.text).toContain('an element opened at line 2 never closed');
+      expect(f[0]?.text).toContain("write it as a string expression `{'…'}`");
+      expect(f[0]?.text).not.toContain('was read as a JSX element that never closes and a statement starts');
+    });
+  }
+  it('the declared limit: a `<pre>` that holds `const x = 1` on a line of its own is reported (a false finding), and the string-expression workaround is clean', () => {
+    expect(jsxFindings('export const E = (\n  <pre>\n    const x = 1\n  </pre>\n);\n')).toHaveLength(1);
+    expect(jsxFindings("export const E = (\n  <pre>\n    {'const x = 1'}\n  </pre>\n);\n")).toEqual([]);
+  });
+  it('the string-expression workaround makes each firing example clean', () => {
+    expect(jsxFindings(para("{'import contacts from a CSV file.'}"))).toEqual([]);
+    expect(jsxFindings(para("{'type A = admin, owner or guest'}"))).toEqual([]);
+  });
+  // Real statements that an element opened by mistake swallowed still fire (and the lines after it are read as code again).
+  const REAL = [
+    "import x from 'y';", "import { a } from 'y';", "import { a,", "import type { A } from 'y';", "import * as a from 'y';", "import 'y';", "import a, { b } from 'y';",
+    'export const a = 1;', 'export const { a } = b;', 'export function f() {}', 'export default function A() {}', 'export default class A {}', 'export async function f() {}',
+    'export type A = string;', 'export interface A {}', 'export enum E { A }', 'export { a };', "export * from 'y';", 'export default { a: 1 };',
+    'function f(a) {', 'function f(', 'function f<T>(a: T): T {', 'async function f() {',
+    'const a = 1;', 'let a: T = 1;', 'var a = 1;', 'const { a } = b;', 'const [a] = b;',
+    'type A = string;', 'type A<T> = T;', 'interface A {', 'interface A extends B {', 'interface A<T> {',
+    'class A {', 'class A extends B {', 'class A implements B {',
+  ];
+  for (const line of REAL) {
+    it(`a swallowed statement still fires, and the code after it is checked: ${line}`, () => {
+      const found = checkSource('screens/X.tsx', `const e = <div>;\n${line}\n${PLANTED}\n`);
+      const f = found.find((x) => x.rule === 'unterminated-jsx');
+      expect(f?.line).toBe(2);
+      expect(f?.text).toContain('looks like a statement');
+      expect(f?.text).toContain('a `<` at line 1');
+      expect(found.map((x) => x.rule)).toEqual(expect.arrayContaining([...PLANTED_RULES]));
+    });
+  }
+  // A generic arrow function WITH a return type is not an element.
+  const RETURN_TYPES = [
+    'export const f = useCallback(<T>(x: T): T => x, []);',
+    'export const g = rows.map(<T>(r: T): JSX.Element => <li />);',
+    'export const h = <T,>(x: T): Promise<void> => go(x);',
+    'export const i = cond ? <U>(u: U): { a: U } => ({ a: u }) : null;',
+    'export const L = <ul>{rows.map(<T>(r: T): JSX.Element => <li />)}</ul>;',
+  ];
+  for (const line of RETURN_TYPES) {
+    it(`a generic arrow with a return type is read as code, and a violation after it is still reported: ${line}`, () => {
+      const found = checkSource('screens/X.tsx', `${line}\n${PLANTED}\n`);
+      expect(found.filter((f) => f.rule === 'unterminated-jsx')).toEqual([]);
+      expect(found.map((f) => f.rule)).toEqual(expect.arrayContaining([...PLANTED_RULES]));
+    });
+  }
+  it('control: an element whose text starts with a parenthesis and has a colon is still an element (the text is not code)', () => {
+    const found = checkSource('screens/X.tsx', 'export const e = <b>(note): see this, and that</b>;\n');
+    expect(found.filter((f) => f.rule === 'unterminated-jsx')).toEqual([]);
+    expect(rulesOf('export const e = <b>(note): see this</b>;\n')).not.toContain('ambient-global');
+  });
+  // A closing tag must match its opening tag.
+  it('a mismatched closing tag is a finding on the closing tag, naming both lines, and the code after it is still checked', () => {
+    const found = checkSource('screens/X.tsx', `export const e = (\n  <div>\n    hello\n  </dv>\n);\n${PLANTED}\n`);
+    const f = found.filter((x) => x.rule === 'unterminated-jsx');
+    expect(f).toHaveLength(1);
+    expect(f[0]?.line).toBe(4);
+    expect(f[0]?.text).toContain('closing tag `</dv>` at line 4 does not match `<div>` opened at line 2');
+    expect(found.map((x) => x.rule)).toEqual(expect.arrayContaining([...PLANTED_RULES]));
+  });
+  for (const bad of ['<Foo.Bar>x</Foo.Baz>', '<div></>', '<><b>x</b></div>', '<div><p>a</div></p>', '<ul>{xs.map((x) => <li>{x}</lj>)}</ul>']) {
+    it(`a mismatch is reported: ${bad}`, () => {
+      expect(jsxFindings(`export const e = ${bad};\n`).length).toBeGreaterThan(0);
+    });
+  }
+  for (const good of ['<div>hello</div>', '<><b>y</b></>', '<Foo.Bar x="1">x</Foo.Bar>', '<a-b>x</a-b>', '<ns:tag>x</ns:tag>', '<a\n  href="/x"\n>y</a>', '<div><p>a</p><br /><Foo x={1} /><></></div>', '<div  >x</div  >', '<ul>{xs.map((x) => <li key={x}>{x}</li>)}</ul>']) {
+    it(`matched tags, fragments and self-closing elements are clean: ${good.replace(/\n/g, ' ')}`, () => {
+      expect(jsxFindings(`export const e = ${good};\n`)).toEqual([]);
+    });
+  }
+});

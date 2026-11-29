@@ -562,6 +562,12 @@ export function App("
       "if (open !== undefined) out.push(" "if (open !== undefined && open.line < 0) out.push("
     mutate "a statement keyword in JSX text no longer closes the open elements (the rest of the file stays text)" test/support/lexer.ts "$G" "after a mis-opened element" \
       "if (STATEMENT_AT_LINE_START.test(src.slice(i, i + 120))) { statement = true; break; }" "if (STATEMENT_AT_LINE_START.test(src.slice(i, i + 120)) && i < 0) { statement = true; break; }"
+    mutate "the statement patterns are reduced to bare leading keywords (ordinary prose that starts with a keyword fires again)" test/support/lexer.ts "$G" "prose on a continuation line of a multi-line <p> is clean" \
+      "    ].join('|') +" "    ].slice(0, 0).concat(['(?:import|export|function|const|type|interface|class)\\\\b']).join('|') +"
+    mutate "the return-type extension of the generic-arrow rule is removed (a generic arrow with a return type is read as an element)" test/support/lexer.ts "$G" "a generic arrow with a return type is read as code" \
+      "    if (src[j] === ':') { // an optional return type" "    if (src[j] === ':' && j < 0) { // an optional return type"
+    mutate "the mismatched-closing-tag check is removed" test/support/lexer.ts "$G" "a mismatched closing tag is a finding|a mismatch is reported" \
+      "if (open.name !== top.name) out.push(" "if (open.name !== top.name && top.line < 0) out.push("
     mutate "a literal path of appPath starting with // is accepted again" test/support/rules.ts "$G" "url-expression refuses in Screen.tsx: const e = <a href=\{appPath\('//evil" \
       "&& !(body[2].raw ?? '').startsWith('//')" ""
     mutate "remote-open compares the basename again" test/support/rules.ts "$G" "remote-open refuses in screens/x/DataView.tsx" \
