@@ -268,7 +268,7 @@ The `ts` leg installs with `pnpm install --frozen-lockfile --ignore-scripts`. Wh
 them from running in CI.
 
 Security: every action pinned by commit SHA, `permissions: contents: read`, no `pull_request_target`, no secret, no
-`continue-on-error` anywhere, `persist-credentials: false` on every checkout, `concurrency` per ref, the unit path validated
+`continue-on-error` anywhere, `persist-credentials: false` on every checkout (the `units` checkout also sets `fetch-depth: 0`: the units job fetches full history, and its run step resolves a base commit from the pull request base or the push's previous head), `concurrency` per ref, the unit path validated
 again in the leg before use, no `${{ }}` in a `run:`.
 
 Design, in five lines. (A) The root workflow runs `make` per unit itself, with one toolchain step per language; (B) calling each unit's
@@ -321,7 +321,7 @@ job container (the workspace, `$HOME`, `$RUNNER_TEMP`); `--user 1001` is a state
 
 The job's shape is pinned by that suite: the timeout, the exact step list (names, order, the `env` values of each step, `uses` only on the
 checkout, no `GITHUB_ENV` write, one `GITHUB_PATH` append), so a change to the job is made in the workflow AND in the suite: in the `E2E_STEPS` table (step names, order and per-step `env`), the pinned
-timeout and the per-step env mapping in `static()`, and the checkout rule (step 0 is the SHA-pinned checkout and every checkout's `with` is exact). The
+timeout and the per-step env mapping in `static()`, and the checkout rule (in each of `discover`, `root`, `units` and `e2e`, step 0 is the SHA-pinned checkout, its `with` is exact, apart from `fetch-depth: 0` in `units`, and no other step may use a checkout; a new job is not covered until it is added to that list). The suite checks the shape of a pinned action reference (40 hex plus a version comment), not that the SHA is the commit of that version. The
 mutants quote workflow text as their anchors, so a reworded step needs its mutants' anchors updated ("the edit changed nothing" is the failure you will see). The CI suite
 reads the workflow with a plain YAML load, so a duplicate key is read last-wins there; what the hosting platform does with a duplicate key was not measured.
 
