@@ -1,0 +1,469 @@
+# @ds-scope/web
+
+The smallest real application that proves the web-react stack composes: ONE screen, an account summary, built from
+`@ds-scope/api-client` (typed results from the backend), `@ds-scope/format` (display text from decimal strings),
+`@ds-scope/ui` and `@ds-scope/theme` (components and tokens), and nothing else but React. It is a single-page app: a bundler
+builds `index.html` and `src/main.tsx`; there is no server-side rendering, no server component and no `use client` directive.
+
+The screen shows the account's display name and its balance, a `Refresh` button (the design system's `Button`), and one
+live region that goes from loading to the value or to an error text.
+
+## The layer rule: who may do what
+
+| Work | Who may do it | How it is enforced |
+|---|---|---|
+| Call `fetch`, read a response body | `@ds-scope/api-client` only. The app hands the client a REFERENCE to the browser `fetch`, once, in `src/wiring.ts` (`globalThis.fetch.bind(globalThis)`); it never calls it | rule `fetch-reference` (an allow-list: that one shape in that one file) |
+| Name an endpoint function (`getAccount`) | `src/wiring.ts` only. Everything else takes a `Source` (see the seam) and may take only `describeError` and `parseBase` as values from the client, plus any type | rule `endpoint-import` |
+| Turn a decimal string into text | `@ds-scope/format` only: no `Intl`, no `toFixed`, no `toLocaleString`, no `Number(`, `parseFloat`, `parseInt` or `Math` | rules `format-api`, `float-coercion` |
+| Style | tokens only: `var(--ds-...)` in a stylesheet, components from `@ds-scope/ui`; no `style` prop, no raw colour or length | rules `inline-style`, `raw-literal`, `raw-css` |
+| Render a remote result | `DataView` only. `useRemote` returns an OPAQUE `Remote` with no `value`, `status` or `error`; `DataView` opens it through `src/openRemote.ts`, and only `DataView.tsx` may import that file | the TYPE (`remote.value` does not compile: `test/opaque.test.tsx`, one `@ts-expect-error` per bypass) and rule `remote-open`; `DataView` has five mandatory render props (a missing one does not compile) |
+| Read the environment | `src/main.tsx` reads each variable BY NAME (`import.meta.env.VITE_API_BASE_URL`) into the object it passes to `readConfig` in `src/config.ts`; nothing else reads it | rules `import-meta` (only in `main.tsx`, only `import.meta.env.<NAME>` for a NAME on the pinned list `ENV_NAMES`, never the whole object), `secret-env-name`; `src/env.d.ts` declares exactly those names (a test compares) |
+
+The importable module specifiers are an allow-list (rule `import-specifier`): `react`, `react-dom`, `react-dom/client`,
+`@ds-scope/ui`, `@ds-scope/theme`, `@ds-scope/theme/css`, `@ds-scope/api-client`, `@ds-scope/format`, and the app's own
+files (relative, with their extension). `import(` is refused (`dynamic-import`).
+
+## The seam
+
+Everything a screen knows about the backend is `Source` in `src/source.ts`: an object whose methods take the arguments and an
+abort signal and return the client's typed result. A screen takes `source: Source` as a prop; there is no context and no global.
+Tests pass a FAKE `Source` from `test/support/fakes.ts` (held-open calls the test resolves, never a network). The default
+wiring to the real client, `createSource` in `src/wiring.ts`, is called from `src/main.tsx` and nowhere else, and no test
+imports `main.tsx` or `wiring.ts` (the guard test checks that). So the real path (`globalThis.fetch.bind`, the base URL, the
+timeout) is covered by `tsc` and by the production build, and is NOT executed by any test here.
+
+## Data loading
+
+```ts
+useRemote<T>(
+  key: string | readonly (string | number | boolean | null)[],
+  fetcher: (signal: AbortSignal) => Promise<ParseResult<T>>,
+): Remote<T>
+```
+
+`useRemote` in `src/useRemote.ts` is one small hook, not a library. It runs `fetcher` when the component mounts, when `key`
+changes and when `reload` is called. It does NOT re-run because `fetcher` is a new function on every render: the latest
+`fetcher` is kept in a ref and only the KEY decides, so an inline arrow is the normal, safe way to call it:
+`useRemote(['account', accountId], (signal) => source.getAccount(accountId, signal))`.
+
+HOW TO CHOOSE THE KEY: it names everything the request depends on, as primitives: a constant name first, then every argument
+the fetcher reads (`['account', accountId]`, `['accounts', pageSize]`). Two renders with the same key are the same request. A
+value the fetcher reads but the key leaves out is a STALE answer (the hook cannot see it; this is not caught by a tool, review it
+by hand). A key that changes too often (a timestamp, a fresh object) makes a request on every render; the type allows only
+strings, numbers, booleans and null.
+
+Each request gets its own `AbortController` whose signal goes to the client; unmount, a new key and a reload abort it, and a
+response from a request that is no longer current is dropped, whatever order the answers come in. The state is recorded WITH the
+request it answers (key and reload round), and a state recorded for another request reads as loading: after a key change or a
+reload the very next render is loading, never the old value. A fetcher that REJECTS (the client never does) or THROWS becomes
+the `bug` view instead of an unhandled rejection or a crashed tree.
+
+WHAT A SCREEN GETS: a `Remote<T>`, an opaque handle. Its PUBLIC surface is exactly two members: `isLoading` (a boolean, to
+disable or mark a button while a request is in flight) and `reload` (to ask again). The value and the error are inside, reachable
+only through `openRemote` (`src/openRemote.ts`), which only `DataView.tsx` may import (rule `remote-open`; `useRemote.ts` and
+`openRemote.ts` are the only files that may import a VALUE from `src/remote.ts`, where the handle is built). So "a screen renders a
+remote value only through `DataView`" is a compile-time fact: `remote.value`, `remote.status` and `remote.error` do not compile
+(`test/opaque.test.tsx`). The `error` render prop gets `{ view, retry }` and NOT the error object, so a screen cannot print
+`info.error` or `JSON.stringify` it either; `ErrorNotice` writes one text per view. What the type cannot stop: a `ready` callback
+that copies the value into a variable outside it. Review that by hand.
+
+A PAGED LIST IS NOT SUPPORTED BY THIS SLICE'S HOOK. `useRemote` holds ONE answer, and a screen cannot reach it outside `DataView`,
+so a list that accumulates pages (load more by cursor) has nowhere to keep the earlier pages: the type design breaks exactly
+there. Accumulating pages is trigger (c) below. The documented path is to adopt a server-state library, and that needs TWO edits
+in the same change: add the package to the workspace catalog (and to this app's manifest as `catalog:`), AND add its module
+specifier to `IMPORTABLE` in `test/support/rules.ts` (the guard's list of importable modules; the `allow-lists` test pins the
+list). A screen that shows a single page, with an empty state and an error state, is fine (the worked example below).
+
+Why no server-state library (a query cache) in this slice: there is one screen and one read, so there is nothing yet to share,
+deduplicate or invalidate; a cache adds a dependency, a provider and a second place where loading and error state live, and
+every one of those would need its own guard. WHAT WOULD TRIGGER ONE: any of (a) two screens that show the same resource at the
+same time and must agree, (b) a write (rename, delete) after which a read must be refreshed or rolled back, (c) a list that
+pages or polls, (d) a need to keep stale data on screen while it revalidates. At that point adopt one library through the
+catalog and the guard's list (both places, above), keep `Remote`'s public surface as the app's own hook over it, and keep every
+fetch inside the api-client.
+
+## `DataView`
+
+`DataView` (`src/DataView.tsx`) takes the `Remote` and FIVE required props: `isEmpty`, `loading`, `empty`, `error`, `ready`.
+Omitting any of them is a compile error (`test/DataView.test.tsx` holds one `@ts-expect-error` per prop; `tsc` is the test). It
+owns the live region and it is the only module that opens the handle, so a screen cannot render a remote value outside it.
+
+- `error` receives `{ view, retry }`. `view` is the client's `describeError` view (`offline`, `timeout`,
+  `server-unavailable`, `not-found`, `forbidden`, `sign-in`, `rejected`, `unexpected-data`, `bug`, `cancelled`) and `retry` exists
+  ONLY when the client says retrying can help (network failure, timeout, 408, 429, 5xx). `ErrorNotice` writes one text per view:
+  could not reach the server, the server said no, and the response was not understood read differently. The `unexpected-data`
+  text says the response was not understood and offers no retry. No text is read from the error or the response: a schema error
+  never shows a path, a code or a value, and the error object is not handed to a screen at all.
+- EMPTY: a screen decides what empty means. A single account is there or it is an error, so `AccountSummary` has NO empty state; it
+  still writes `isEmpty={() => false}` and an `empty` branch, because a screen must decide. A list screen says
+  `isEmpty={(page) => page.items.length === 0}` and its `empty` branch is reachable (the worked example).
+
+## Accessibility
+
+`App` renders the ONE `<main>` and the ONE `<h1>`; a screen renders a `<section>` labelled by its own `<h2>`. The live region is
+`aria-live="polite"` with `aria-busy` while loading and stays mounted across the transition (a remounted region announces
+nothing). `role="alert"` appears in an error text only. A retry moves focus to the live region first, because the button that was
+clicked leaves the page; `Refresh` stays in place and uses the button's `loading` state, so it keeps focus. `test/App.test.tsx`
+and `test/AccountSummary.test.tsx` assert these on the rendered tree.
+
+## Configuration
+
+The API base URL is `VITE_API_BASE_URL`, read at BUILD time by `src/config.ts` (`readConfig`), the only module that interprets
+it. A missing, empty, malformed, credentialed, query-carrying or non-https value (plain http only for `localhost` and
+`127.0.0.1`) gives a problem, and `src/main.tsx` then renders `StartupError`, a visible page, instead of the app. There is NO
+default URL anywhere in `src/` (rule `url-literal` refuses a URL literal other than the two local origins). `.env.example` shows
+the variable.
+
+NO SECRET IS EVER IN THE BUNDLE, in the sense that follows, and no further. WHAT IS GUARANTEED: `src/main.tsx` reads each build
+variable BY NAME (`readConfig({ VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL })`), so the bundler inlines only the names
+written there: a variable that merely exists in the build environment with the exposure prefix, and that no code names, is NOT in
+`dist/` (the live suite plants one and checks; passing the whole `import.meta.env` object would inline every one of them, and
+rule `import-meta` refuses that shape and the spread, iteration, destructuring and computed forms). A variable WITHOUT the prefix
+is never exposed (`vite.config.ts` sets no `envPrefix` and no `define`; the guard test refuses both); `process` is not an allowed
+global; `dist/` carries no `sourceMappingURL`. WHAT IS NOT: a variable the code DOES reference by name is in the bundle by
+design, whatever it holds. Never put a secret in one. The guard refuses a name that LOOKS like a secret (rule `secret-env-name`:
+an upper-case identifier or string in `src/` containing `KEY`, `SECRET`, `TOKEN` or `PASSWORD`), which is a recogniser of names:
+a secret named `VITE_API_CREDENTIAL` passes it. The pinned list of names the app may read is `ENV_NAMES` in
+`test/support/rules.ts` (one today); adding a name means adding it there, to `src/env.d.ts` (a test compares the two) and to
+`.env.example`. This slice sends no credentials: `credentials: 'omit'`, no header. Sign-in is a later task.
+
+## The guard (`test/guard.test.ts`, `test/support/rules.ts`)
+
+Twenty-six rules over the text of `src/` (the TypeScript is lexed so comments and strings are not code). Trust model: it guards
+against mistakes by people and generators, not against a deliberate adversary: an alias built from string pieces gets past any
+text recogniser. SIX are ALLOW-LISTS: `import-specifier`, `endpoint-import`, `import-meta`, `fetch-reference`, `ambient-global`,
+`remote-open`. `ambient-global` is a real allow-list: a FREE identifier used as a value (called, read with `.`, constructed,
+returned, spread, or standing alone after `=`, `(`, `,` and the like) must be on `APP_GLOBALS` in `test/support/rules.ts`, each
+entry with its reason (`undefined`, `AbortController`, `JSON`, `Symbol`, `Error`), or on the file's own list (`document` in
+`main.tsx`, `globalThis` in `wiring.ts`); anything else (`open(u)`, `top.location`, `console.log`, `setInterval`,
+`new Image()`) is a finding: "not on the app's list of globals: add it there with a reason, in the same change". The lexer is not
+a parser, so "free" is an approximation that over-declares: a name is DECLARED when anywhere in the file it is imported, follows
+`function` / `class` / `interface` / `type` / `enum`, sits between `const` / `let` / `var` and the next `=`, is inside a
+parameter list or is a lone arrow parameter. That can hide a misuse of a global that shares a declared name; it cannot invent a
+finding, and a test proves it finds nothing in `src/` and in every screen of this README. The rest are DENY-LISTS of named APIs
+and literal shapes: `dynamic-import`, `network-api` (`XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, ...), `storage`
+(`localStorage`, `sessionStorage`, cookies), `format-api`, `float-coercion` (`Number`, `parseFloat`, `parseInt`, `Math`),
+`arithmetic` (any `+x`, `x * 1`, `x - 0`, `x / y`, `%`, `++`, `+=` on a non-literal operand, and a binary `+` unless one side is
+a string; a COUNTED allow list, `ARITHMETIC_ALLOWED`, holds the one `r + 1` of the reload counter; a spaced hyphen in JSX text
+reads as a minus, so write prose with a comma), `dynamic-code` (`eval`, `Function`), `dangerous-html`
+(`dangerouslySetInnerHTML`, `innerHTML`, `srcdoc` and `srcDoc`, ...), `blank-target` (`target` other than `_self` without
+`rel="noopener"` in the same tag), `url-expression` (`src`, `href`, `action`, ... given an expression, or assigned from code:
+a URL in markup is a string literal, or comes from a helper on `URL_HELPERS`, which is empty), `inline-style`, `raw-literal`,
+`url-literal`, `secret-env-name`, `raw-css`, `type-assertion` (`as` other than `as const`), `any`, `default-export`,
+`ts-directive`, `unterminated-string`. Each has a bad and a good fixture. The guard imports nothing from another
+package: its lexer is a COPY of the api-client's `test/lexer.ts` (`test/support/lexer.ts`, with two changes for JSX written at its
+head). Known limit: JSX text is not code, and an apostrophe in it looks like a string start, so the guard reports
+`unterminated-string`; write the text without it. Also checked by the guard test: `index.html` (one module script, nothing
+inline, a `lang` attribute and a title), `vite.config.ts`, the manifest's dependency set, and that no test imports the entry
+file or the wiring (matched by the resolved module name, any quote style, with or without the extension).
+
+### What catches which silent mistake
+
+| Mistake | Caught by |
+|---|---|
+| a remote value rendered outside `DataView` (`{earlier.map(...)}`, `remote.value`) | the type: `Remote` has no `value`; `test/opaque.test.tsx` |
+| `info.error.<anything>` or `JSON.stringify(info.error)` in a screen | the type: `ErrorInfo` has no `error` |
+| every exposed build variable shipped in the bundle (`readConfig(import.meta.env)`) | rule `import-meta`; the live build check (an unreferenced exposed variable must be absent) |
+| an inline arrow fetcher looping forever; a stale value for a new key; a fetcher that throws | `useRemote`'s key and recorded state; `test/useRemote.test.tsx` |
+| `top.location.href = u`, `open(u)`, `new Image().src = u`, `console.log(value)`, `setInterval(...)` | rule `ambient-global` (allow-list) |
+| `+amount > 0`, `amount * 1` | rule `arithmetic` |
+| `<iframe srcDoc={...}>` | rule `dangerous-html` |
+| `target="_blank"` without `rel="noopener"`; a URL from an expression in `src` / `href` | rules `blank-target`, `url-expression` |
+| a test importing the wiring or the entry file | the guard test, by resolved module name |
+
+NOT CAUGHT, review by hand: rendering a raw decimal (`{account.balance.amount}`) or hand-formatting it
+(`` `${amount} ${currency}` ``): the client's money type is a plain string pair, and branding it would mean re-mapping every value
+in `src/wiring.ts` (the client is not changed from here); a list rendered without `key`; a `ready` callback that stores the value
+outside itself; a key that leaves out an argument the fetcher reads; a secret in a variable named without a secret-looking word.
+
+## Adding a screen
+
+The repository suite (`scripts/tests/web-app-selftest.sh`, live section) follows these five steps literally, with a second
+screen, `AccountList`, in a scratch copy, and requires the result to be green. The second screen reads an endpoint the first
+one does not (the api-client's list endpoint), so step 1 is performed too. The suite fails when the README's numbered steps and
+the steps the walk-through performs are not the same set. Replace `AccountList` by your name. Step 1 applies only when the
+screen reads something no `Source` method returns yet; skip it when it does not.
+
+1. A screen that reads something new: add the method to `Source` (`src/source.ts`), map it to the client's endpoint function in
+   `src/wiring.ts` (the one file that names an endpoint function), and add its fake to `fakeSource()` in
+   `test/support/fakes.ts` (a held-open call the test resolves). A test that builds a `Source` by hand spreads `fakeSource().source`
+   first, so a new method does not break it. *Checked by: `tsc` (`createSource` must return a complete
+   `Source`, and every test that builds one through `fakeSource` must still compile), rule `endpoint-import` over `src/`.*
+2. `src/screens/<Name>.tsx`: a named export; props `{ source: Source; ... }`; load with `useRemote(key, (signal) => ...)` where
+   the key names everything the request depends on (see Data loading); render ONLY through `DataView` with all five props
+   (`isEmpty` included, and an `empty` branch that is reachable when the screen can be empty); take the error text from
+   `ErrorNotice`; show money and dates only through `@ds-scope/format`; a `<section>` labelled by an `<h2>` with a unique id,
+   never a `<main>` or an `<h1>`; user-facing text without an apostrophe. A list shows ONE page: accumulating pages is not
+   supported (Data loading says what to do instead). *Checked by: `tsc` (a missing prop does not compile, and neither does
+   `remote.value`), `test/guard.test.ts` (every rule above, over the new file).*
+3. `test/<Name>.test.tsx`: line 1 is a provenance header; render the screen with `fakeSource()` from `test/support/fakes.ts`
+   and cover loading, ready, empty (when reachable) and at least one error; never import `src/wiring.ts` or `src/main.tsx`.
+   *Checked by: `vitest`; `test/guard.test.ts` refuses a test that imports the entry or the wiring.*
+4. Mount it: add `<Name source={source} />` inside the `<main>` of `src/App.tsx`. *Checked by: `test/App.test.tsx` (one main, one
+   h1, every live region polite and one per section, an alert only on an error).*
+5. Run `pnpm -F @ds-scope/web typecheck` and `pnpm -F @ds-scope/web test`. *Checked by: the walk-through runs both.*
+
+The worked example, one labelled block per file (the label names the step it performs). Each of the first three blocks is the
+shipped file plus the new lines (a test keeps them in step):
+
+<!-- file: src/source.ts step: 1 -->
+```ts
+import type { Account, PageOf, ParseResult } from '@ds-scope/api-client';
+/**
+ * THE SEAM. Everything a screen knows about the backend is this interface: screens take a `Source` as a prop, tests pass a
+ * fake, `src/wiring.ts` builds the real one over `@ds-scope/api-client`. A screen never imports an endpoint function.
+ * Each method takes the abort signal and returns the client's typed result; none of them rejects.
+ */
+export interface Source {
+  readonly getAccount: (id: number, signal: AbortSignal) => Promise<ParseResult<Account>>;
+  readonly listAccounts: (query: { readonly limit: number }, signal: AbortSignal) => Promise<ParseResult<PageOf<Account>>>;
+}
+```
+
+<!-- file: src/wiring.ts step: 1 -->
+```ts
+import { getAccount, listAccounts } from '@ds-scope/api-client';
+import type { ClientConfig } from '@ds-scope/api-client';
+import { REQUEST_TIMEOUT_MS } from './config.ts';
+import type { AppConfig } from './config.ts';
+import type { Source } from './source.ts';
+/**
+ * The default wiring: the ONE file that names an endpoint function and hands the browser's `fetch` to the client. The client
+ * takes `fetch` as an injected dependency; this file passes a REFERENCE (`globalThis.fetch.bind(globalThis)`), it never calls it.
+ * The guard allows that one member read here and nowhere else. Tests never import this file: they pass a fake `Source`.
+ * No credentials, no token, no cookie: this slice has no sign-in.
+ */
+export function createSource(config: AppConfig): Source {
+  const client: ClientConfig = {
+    baseUrl: config.apiBaseUrl,
+    fetch: globalThis.fetch.bind(globalThis),
+    credentials: 'omit',
+    headers: {},
+    timeoutMs: REQUEST_TIMEOUT_MS,
+  };
+  return {
+    getAccount: (id, signal) => getAccount(client, id, { signal }),
+    listAccounts: (query, signal) => listAccounts(client, query, { signal }),
+  };
+}
+```
+
+<!-- file: test/support/fakes.ts step: 1 -->
+```ts
+import type { Account, ApiError, PageOf, ParseResult } from '@ds-scope/api-client';
+import type { Source } from '../../src/source.ts';
+
+/** The shape of the api-client's account-get.200 fixture (a decimal STRING with trailing zeros, a currency code). */
+export const ACCOUNT: Account = {
+  id: 4821,
+  displayName: 'Operating account',
+  balance: { amount: '1234567.8900', currency: 'EUR' },
+  updatedAt: '2026-11-24T09:14:06.512Z',
+};
+
+/** PAGE: one page of the list endpoint, two accounts and no next cursor. */
+export const PAGE: PageOf<Account> = { items: [ACCOUNT, { ...ACCOUNT, id: 4822, displayName: 'Savings account' }], page: { limit: 20, total: 2, nextCursor: null } };
+
+const ENDPOINT = 'GET /accounts/{accountId}';
+export const NETWORK: ApiError = { kind: 'network', endpoint: ENDPOINT, reason: 'failed' };
+export const TIMEOUT: ApiError = { kind: 'network', endpoint: ENDPOINT, reason: 'timeout' };
+export const SCHEMA: ApiError = { kind: 'schema', endpoint: ENDPOINT, requestId: 'req-1', issues: [{ path: '$.balance.amount', code: 'format' }] };
+export const http = (status: number): ApiError => ({ kind: 'http', endpoint: ENDPOINT, requestId: 'req-1', status });
+
+export const ok = <T>(value: T): ParseResult<T> => ({ ok: true, value });
+export const fail = (error: ApiError): ParseResult<never> => ({ ok: false, error });
+
+/** One call of a fake endpoint, held open: the test decides when and how it ends. Nothing here touches a network. */
+export interface Pending<T> {
+  readonly id: number;
+  readonly signal: AbortSignal;
+  readonly resolve: (result: ParseResult<T>) => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+export function controllable<T>(): { readonly fetcher: (signal: AbortSignal) => Promise<ParseResult<T>>; readonly calls: Pending<T>[] } {
+  const calls: Pending<T>[] = [];
+  return {
+    calls,
+    fetcher: (signal) => new Promise((resolve, reject) => void calls.push({ id: 0, signal, resolve, reject })),
+  };
+}
+
+/** A fake `Source`: every `getAccount` call is recorded with its id and held open. */
+export function fakeSource(): {
+  readonly source: Source;
+  readonly calls: Pending<Account>[];
+  readonly listCalls: Pending<PageOf<Account>>[];
+} {
+  const calls: Pending<Account>[] = [];
+  const listCalls: Pending<PageOf<Account>>[] = [];
+  const source: Source = {
+    getAccount: (id, signal) => new Promise((resolve, reject) => void calls.push({ id, signal, resolve, reject })),
+    listAccounts: (query, signal) => new Promise((resolve, reject) => void listCalls.push({ id: query.limit, signal, resolve, reject })),
+  };
+  return {
+    source,
+    calls,
+    listCalls,
+  };
+}
+```
+
+<!-- file: src/screens/AccountList.tsx step: 2 -->
+```tsx
+import { formatMoney, orPlaceholder } from '@ds-scope/format';
+import { Button } from '@ds-scope/ui';
+import { DataView } from '../DataView.tsx';
+import { ErrorNotice } from '../ErrorNotice.tsx';
+import { LOCALE } from '../locale.ts';
+import type { Source } from '../source.ts';
+import { useRemote } from '../useRemote.ts';
+
+/** The first page only: this slice's hook holds one answer, so there is no load more (see Data loading). */
+const PAGE_SIZE = 20;
+
+export interface AccountListProps {
+  readonly source: Source;
+}
+
+export function AccountList({ source }: AccountListProps) {
+  const remote = useRemote(['accounts', PAGE_SIZE], (signal) => source.listAccounts({ limit: PAGE_SIZE }, signal));
+  return (
+    <section aria-labelledby="account-list-title">
+      <h2 id="account-list-title">Accounts</h2>
+      <Button variant="secondary" loading={remote.isLoading} onClick={remote.reload}>
+        Reload list
+      </Button>
+      <DataView
+        remote={remote}
+        isEmpty={(page) => page.items.length === 0}
+        loading={() => <p>Loading the accounts.</p>}
+        empty={() => <p>There are no accounts to show.</p>}
+        error={(info) => <ErrorNotice info={info} />}
+        ready={(page) => (
+          <ul>
+            {page.items.map((account) => (
+              <li key={account.id}>
+                <span>{account.displayName}</span> <span>{orPlaceholder(formatMoney(account.balance.amount, account.balance.currency, { locale: LOCALE }))}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      />
+    </section>
+  );
+}
+```
+
+<!-- file: test/AccountList.test.tsx step: 3 -->
+```tsx
+// provenance: candidate; ttl: 2027-06-30; subject: AccountList asks for one page, shows a row per account, says so when the page is empty, and shows an error text with a working retry
+import { act, render, screen } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { AccountList } from '../src/screens/AccountList.tsx';
+import { NETWORK, PAGE, fail, fakeSource, ok } from './support/fakes.ts';
+
+describe('AccountList', () => {
+  it('asks the source for one page of twenty, with an abort signal', () => {
+    const fake = fakeSource();
+    render(<AccountList source={fake.source} />);
+    expect(fake.listCalls).toHaveLength(1);
+    expect(fake.listCalls[0]?.id).toBe(20);
+    expect(fake.listCalls[0]?.signal.aborted).toBe(false);
+    expect(screen.getByText('Loading the accounts.')).toBeTruthy();
+  });
+
+  it('ready: one row per account', async () => {
+    const fake = fakeSource();
+    render(<AccountList source={fake.source} />);
+    await act(async () => fake.listCalls[0]?.resolve(ok(PAGE)));
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('Operating account')).toBeTruthy();
+    expect(screen.getByText('Savings account')).toBeTruthy();
+  });
+
+  it('empty: an empty page says so, with no rows', async () => {
+    const fake = fakeSource();
+    render(<AccountList source={fake.source} />);
+    await act(async () => fake.listCalls[0]?.resolve(ok({ ...PAGE, items: [] })));
+    expect(screen.getByText('There are no accounts to show.')).toBeTruthy();
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+  });
+
+  it('error: its own text and a retry that asks again', async () => {
+    const fake = fakeSource();
+    const user = userEvent.setup();
+    render(<AccountList source={fake.source} />);
+    await act(async () => fake.listCalls[0]?.resolve(fail(NETWORK)));
+    expect(screen.getByRole('alert').textContent).toContain('Cannot reach the server');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(fake.listCalls).toHaveLength(2);
+    await act(async () => fake.listCalls[1]?.resolve(ok(PAGE)));
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+});
+```
+
+<!-- file: src/App.tsx step: 4 -->
+```tsx
+import { AccountList } from './screens/AccountList.tsx';
+import { AccountSummary } from './screens/AccountSummary.tsx';
+import type { Source } from './source.ts';
+
+export interface AppProps {
+  readonly source: Source;
+  readonly accountId: number;
+}
+
+/** The page frame: the ONE `<main>` and the ONE `<h1>`. A screen renders a `<section>` with an `<h2>`, never either of these. */
+export function App({ source, accountId }: AppProps) {
+  return (
+    <main className="web-app">
+      <h1>Account summary</h1>
+      <AccountSummary source={source} accountId={accountId} />
+      <AccountList source={source} />
+    </main>
+  );
+}
+```
+
+## What a DOM emulation cannot prove
+
+The tests render in jsdom: a DOM emulation with no layout engine and no browser. It CANNOT prove: layout and overflow (a long display
+name in a narrow column), the real focus ring and `:focus-visible` behaviour (jsdom moves `document.activeElement`, which is what
+the retry test asserts, but draws nothing), colour contrast of the rendered page, what a screen reader says for the live region
+(the attributes are asserted, the announcement is not), that the production bundle starts in a browser, the real `fetch` path
+(`createSource` is not imported by any test), CORS, and the content security policy of a host. NOT VALIDATED here: a real browser.
+
+## Not here yet
+
+A router (the account id is a constant in `src/main.tsx`), a server-state library (trigger above), a lint tool, an end-to-end runner
+and visual tests, a CSS framework, internationalisation beyond the one locale constant in `src/locale.ts`, sign-in and any
+credential handling, error reporting, a content security policy header, a bundle-size budget, a service worker. Each is its
+own later task; none is a dependency of this app yet.
+
+## Decisions (checked against the package registry on 2026-11-29)
+
+| Question | Choice | Why |
+|---|---|---|
+| Bundler | `vite` 8.3.8 (published 2026-11-11) | the stack's bundler; 8.4.0 (2026-11-26) is newer than the workspace's `minimumReleaseAge` (7 days), so the newest release older than that is 8.3.8 |
+| React plugin | `@vitejs/plugin-react` 6.3.0 (published 2026-11-09) | needs `vite ^8`; its other peers (`oxc-transform-react`, `@rolldown/plugin-babel`, `babel-plugin-react-compiler`) are optional and not installed (no compiler in this slice) |
+| React, DOM tests | the catalog's `react` 19.3.1, `react-dom` 19.3.1, `vitest` 5.1.1, `jsdom` 31.0.1 and the three Testing Library packages | already in the workspace catalog; nothing new |
+| Tests and JSX | no plugin in `vitest.config.ts`; the tsconfig's `jsx: react-jsx` is enough | fewer moving parts in the test run |
+| Source maps | off (`build.sourcemap: false`) | a production bundle carries no map and no `sourceMappingURL` |
+
+Versions used to measure the app: Node 26.7.0, pnpm 10.34.3, TypeScript 7.0.2, `vite` 8.3.8, `react` 19.3.1, `vitest` 5.1.1.
+The two catalog lines this app needs and the workspace file does not carry yet (the suite compares this block with the
+workspace file and injects any missing line in its scratch copy only):
+
+<!-- catalog-block -->
+```
+  "@vitejs/plugin-react": 6.3.0
+  vite: 8.3.8
+```
+
+## Commands
+
+`pnpm -F @ds-scope/web dev` serves the app (needs `VITE_API_BASE_URL`), `build` makes `dist/` (build `@ds-scope/theme` first: its
+`build` script writes the stylesheet this app imports), `typecheck` runs `tsc -p tsconfig.json`, `test` runs `vitest run`.

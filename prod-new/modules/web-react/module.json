@@ -1,6 +1,6 @@
 {
   "id": "web-react",
-  "requires": ["monorepo-root"],
+  "requires": ["monorepo-root", "design-system"],
   "conflicts": [],
   "source": ".",
   "slots": {
@@ -11,7 +11,8 @@
   },
   "unit_kind": "package",
   "placement": {
-    "packages/**": "root"
+    "packages/**": "root",
+    "apps/**": "root"
   },
   "exclude": [
     "README.md"
@@ -28,6 +29,12 @@
       "kind": "package",
       "language": "ts",
       "path": "packages/api-client"
+    },
+    {
+      "id": "web",
+      "kind": "app",
+      "language": "ts",
+      "path": "apps/web"
     }
   ]
 }
