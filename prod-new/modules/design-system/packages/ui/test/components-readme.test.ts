@@ -1,6 +1,6 @@
 // provenance: candidate; ttl: 2027-06-30; subject: the README documents every component directory (a section and a mention in the public surface) and the three form controls state their API, states, accessibility notes and what is not checked, and the Switch decision
 // @vitest-environment node
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -10,15 +10,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readme = readFileSync(join(root, 'README.md'), 'utf8');
 const componentsDir = join(root, 'src', 'components');
 const dirs = readdirSync(componentsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-const sourceOf = (name: string): string => {
-  const file = join(componentsDir, name, `${name}.tsx`);
-  return existsSync(file) ? readFileSync(file, 'utf8') : '';
-};
+const filesOf = (name: string): Map<string, string> => new Map(readdirSync(join(componentsDir, name)).map((file) => [file, readFileSync(join(componentsDir, name, file), 'utf8')]));
 /**
- * The walk-through's scratch example (the `step: 1` block of "Adding a component") is exempt only while its source file is
- * byte-identical to that block (`isWorkedExample`): a real component that shares its name differs, so it needs its section.
+ * The walk-through's scratch example (the `step: 1` block of "Adding a component") is exempt only while its directory holds
+ * exactly the files of the walk-through, each byte-identical to its block (`isWorkedExample`): a real component that shares its name differs, so it needs its section.
  */
-const exempt = dirs.filter((name) => isWorkedExample(name, sourceOf(name), readme));
+const exempt = dirs.filter((name) => isWorkedExample(name, filesOf(name), readme));
 const components = dirs.filter((name) => !exempt.includes(name));
 /** The README without its fenced blocks: the worked example carries a `## Divider` section and a surface line as TEXT TO COPY, and those must not count as documentation of a real component. */
 const prose = readme.replace(/```[\s\S]*?```/g, '');
@@ -37,16 +34,20 @@ describe('the README has an entry for every component', () => {
     expect(exempt.every((name) => name === 'Divider')).toBe(true);
   });
 
-  it('the exemption is an identity check: the README example is exempt, a Divider that differs by one character is not', () => {
+  it('the exemption is an identity check on the whole directory: the README example is exempt, any difference, extra or missing file is not', () => {
     const example = workedExample(readme);
     expect(example).toBeDefined();
-    const source = example?.source ?? '';
-    expect(isWorkedExample('Divider', source, readme)).toBe(true);
-    expect(isWorkedExample('Divider', `${source} `, readme), 'a trailing space').toBe(false);
-    expect(isWorkedExample('Divider', source.replace('ds-divider', 'ds-divide'), readme), 'one character').toBe(false);
-    expect(isWorkedExample('Divider', '', readme), 'an empty file').toBe(false);
-    expect(isWorkedExample('Rule', source, readme), 'another name with the same source').toBe(false);
-    expect(isWorkedExample('Divider', source, 'no walk-through here'), 'a README with no step-1 block').toBe(false);
+    const files = new Map(example?.files ?? []);
+    expect(files.size, 'the example has a .tsx, a .css and a test file').toBe(3);
+    expect(isWorkedExample('Divider', files, readme)).toBe(true);
+    const tsx = files.get('Divider.tsx') ?? '';
+    expect(isWorkedExample('Divider', new Map(files).set('Divider.tsx', `${tsx} `), readme), 'a trailing space').toBe(false);
+    expect(isWorkedExample('Divider', new Map(files).set('Divider.tsx', tsx.replace('ds-divider', 'ds-divide')), readme), 'one character').toBe(false);
+    expect(isWorkedExample('Divider', new Map(files).set('extra.ts', 'export const x = 1;\n'), readme), 'an extra file').toBe(false);
+    expect(isWorkedExample('Divider', new Map([['Divider.tsx', tsx]]), readme), 'only the .tsx').toBe(false);
+    expect(isWorkedExample('Divider', new Map(), readme), 'an empty directory').toBe(false);
+    expect(isWorkedExample('Rule', files, readme), 'another name with the same files').toBe(false);
+    expect(isWorkedExample('Divider', files, 'no walk-through here'), 'a README with no step-1 block').toBe(false);
   });
 
   for (const name of components) {
@@ -96,6 +97,6 @@ describe('the form controls document the same things', () => {
   });
 
   it('says the README section is step 6, enforced here, and only the worked example, unchanged, is exempt', () => {
-    for (const phrase of ['`test/components-readme.test.ts`', 'byte-identical']) expect(readme).toContain(phrase);
+    for (const phrase of ['`test/components-readme.test.ts`', 'byte-identical', 'only a code fence']) expect(readme).toContain(phrase);
   });
 });

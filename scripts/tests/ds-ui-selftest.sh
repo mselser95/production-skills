@@ -298,10 +298,15 @@ else
     # the README walk-through: write the labelled blocks of a README into the package, then typecheck + the whole vitest run
     # (which runs the guards and the rendered checks over the new component). The steps the README numbers and the steps the
     # walk performs (the blocks' `step:` labels, plus 7 for the typecheck and test run) must be the same set. Restores the package.
+    walk_restore() { # whatever a walk wrote (also a walk that stopped half way) goes away again
+      rm -rf "$pk/src/components/Divider"; cp "$tmp/index.bak" "$pk/src/index.ts"; cp "$tmp/readme.bak" "$pk/README.md"
+      [[ -e "$pk/test/rows/Divider.rows.tsx" ]] && mv -f "$pk/test/rows/Divider.rows.tsx" "$tmp/gone.Divider.rows.tsx"
+      return 0
+    }
     walk() { # <readme> -> 0 when green
       local readme="$1" w rc2
       cp "$pk/src/index.ts" "$tmp/index.bak"; cp "$pk/README.md" "$tmp/readme.bak"
-      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 7"; return 3; }
+      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 7"; walk_restore; return 3; }
 import os, re, sys
 text = open(sys.argv[1], encoding="utf-8").read(); root = sys.argv[2]
 blocks = re.findall(r"<!-- (file|append|insert): (\S+) step: (\d+) -->\n```\w*\n(.*?)```", text, re.S)
@@ -316,7 +321,10 @@ for kind, path, _, body in blocks:
     if kind == "insert":
         # the public-surface text goes in front of the sentence that ends the paragraph
         doc = open(target, encoding="utf-8").read(); assert doc.count("No default exports.") == 1
-        open(target, "w", encoding="utf-8").write(doc.replace("No default exports.", body.rstrip("\n") + " No default exports.", 1))
+        sentence = body.rstrip("\n"); assert sentence.endswith("."), "the inserted text is not a sentence: " + sentence
+        doc = doc.replace("No default exports.", sentence + " No default exports.", 1)
+        assert re.search(r"`\. " + re.escape(sentence) + r" No default exports\.", doc), "the public-surface paragraph is malformed after the insert"
+        open(target, "w", encoding="utf-8").write(doc)
     elif path == "README.md":
         with open(target, "a", encoding="utf-8") as fh: fh.write("\n" + body)
     else:
@@ -324,8 +332,7 @@ for kind, path, _, body in blocks:
 PY
       w="$(pm tsc -p tsconfig.json)"; rc2=$?
       if [[ $rc2 -eq 0 ]]; then w="$(pm vitest run)"; rc2=$?; fi
-      rm -rf "$pk/src/components/Divider"; cp "$tmp/index.bak" "$pk/src/index.ts"; cp "$tmp/readme.bak" "$pk/README.md"
-      [[ -e "$pk/test/rows/Divider.rows.tsx" ]] && mv -f "$pk/test/rows/Divider.rows.tsx" "$tmp/gone.Divider.rows.tsx"
+      walk_restore
       walk_out="$w"
       return $rc2
     }
@@ -349,6 +356,7 @@ PY
     readme_mutant "prose step 6 is no longer a numbered step" 's#^6\. Document it#- Document it#'
     readme_mutant "prose step 7 is no longer a numbered step" 's#^7\. Run #- Run #'
     readme_mutant "the README section block is no longer a block" 's#^<!-- append: README.md step: 6 -->#<!-- note: README.md -->#'
+    readme_mutant "the public-surface text is no longer a sentence" 's#^Also `Divider` and its type `DividerProps`\.#`Divider`, `DividerProps`,#'
     readme_mutant "the public-surface block is no longer a block" 's#^<!-- insert: README.md step: 6 -->#<!-- note: README.md -->#'
     readme_mutant "the worked test imports user-event by default (tsc TS2339)" "s#^import { userEvent } from '@testing-library/user-event';#import userEvent from '@testing-library/user-event';#"
 
@@ -651,11 +659,17 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     state: 'off, with every callback a caller can pass',"
     # ---- review round 1: the mixed state without a render, owned role / aria-checked / type, the logical-property rule, the README duty
     CC_=test/css.ts; RD=test/readme-duty.ts
-    mutate "Checkbox: the change handler no longer writes the mixed state back" $CB "$CBT" "controlled, with a handler that does nothing|controlled, with a parent that sets" "    if (controlled) element.indeterminate = indeterminate;" ""
-    mutate "Checkbox: the mixed state is written back BEFORE the caller's handler" $CB "$CBT" "the caller handler runs before" "    onChange?.(event);
-    if (controlled) element.indeterminate = indeterminate;" "    if (controlled) element.indeterminate = indeterminate;
-    onChange?.(event);"
-    mutate "Checkbox: an uncontrolled box also has the mixed state forced back after a click" $CB "$CBT" "uncontrolled: the click ends the mixed state" "if (controlled) element" "if (true) element"
+    mutate "Checkbox: the change handler no longer writes the mixed state back" $CB "$CBT" "controlled, with a handler that does nothing|controlled, with a parent that sets" "      if (controlled && indeterminate) element.indeterminate = true;" ""
+    mutate "Checkbox: the mixed state is written back BEFORE the caller's handler" $CB "$CBT" "the caller handler runs before" "    try {
+      onChange?.(event);" "    element.indeterminate = indeterminate;
+    try {
+      onChange?.(event);"
+    mutate "Checkbox: an uncontrolled box also has the mixed state forced back after a click" $CB "$CBT" "uncontrolled: the click ends the mixed state" "if (controlled && indeterminate) element" "if (indeterminate) element"
+    mutate "Checkbox: the write-back also runs for a controlled box that is not mixed" $CB "$CBT" "does not overwrite a caller who sets" "if (controlled && indeterminate) element.indeterminate = true;" "if (controlled) element.indeterminate = indeterminate;"
+    mutate "Checkbox: a handler that throws skips the write-back" $CB "$CBT" "does not cost the controlled box" "    } finally {" "    } catch (error) {
+      throw error;
+    }
+    {"
     mutate "Checkbox: a caller's role is forwarded" $CB "$CBT" "a role passed through a cast is dropped" " type=\"checkbox\" role={undefined} />" " type=\"checkbox\" />"
     mutate "Switch: a caller's aria-checked is forwarded" $SW "$SWT" "are not forwarded" " aria-checked={undefined}" ""
     mutate "Input: a caller's role is forwarded" $IN "$INT" "a role passed through a cast is dropped" "        role={undefined}
@@ -667,41 +681,47 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
   margin-left: var(--ds-space-inline-lg);"
     mutate "css: a text-align: left in the Input stylesheet" $INC "$CC" "Input: only logical properties" "  text-align: start;" "  text-align: left;"
     mutate "css rule: bare left and right are no longer refused" $CC_ "$CC" "refuses (left|right): 0" "|left|right)\$/;" ")\$/;"
-    mutate "css rule: text-align, float and clear values are no longer refused" $CC_ "$CC" "refuses (text-align|float|clear)" "PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right')" "false"
-    mutate "readme duty: the exemption no longer compares the source (identity check removed)" $RD "$CR" "the exemption is an identity check" "example.name === name && example.source === source" "example.name === name"
+    mutate "css rule: text-align, float and clear values are no longer refused" $CC_ "$CC" "refuses (text-align|float|clear)" "PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right' || (prop === 'text-align' && VENDOR_SIDE.test(value)))" "false"
+    mutate "css rule: a four-value shorthand with a different right and left is no longer refused" $CC_ "$CC" "refuses the shorthand margin" "v.length === 4 && v[1] !== v[3]" "false"
+    mutate "css rule: an asymmetric border-radius is no longer refused" $CC_ "$CC" "refuses the shorthand border-radius" "if (asymmetric(h) || asymmetric(v))" "if (false)"
+    mutate "css rule: vendor-prefixed alignments are no longer refused" $CC_ "$CC" "refuses the shorthand text-align: -webkit-left" " || (prop === 'text-align' && VENDOR_SIDE.test(value))" ""
+    mutate "readme duty: the files' text is no longer compared" $RD "$CR" "the exemption is an identity check" "if (files.get(file) !== text) return false;" "if (false) return false;"
+    mutate "readme duty: an extra file in the directory is allowed" $RD "$CR" "the exemption is an identity check" " || example.files.size !== files.size" ""
     # the same rule end to end: a Divider directory added to the package. The README's own example is exempt, a Divider that differs by one
     # character is red for its missing section, and each of the two guards (identity, fenced text not counted) is what makes it red
     # (with a guard removed the section test no longer fails; the unit case of that guard in the same file is the one that does).
-    divider_run() { # <exact|differs> -> vitest of the README test with a Divider directory; the result is in dv_out
+    divider_run() { # <exact|differs|extra> -> vitest of the README test with a Divider directory; the result is in dv_out
       local d="$pk/src/components/Divider" mrc
       mkdir -p "$d"
-      python3 -I -B - "$pk/README.md" "$d/Divider.tsx" "$1" <<'PY'
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-m = re.search(r"<!-- file: src/components/Divider/Divider.tsx step: 1 -->\n```\w*\n(.*?)```", text, re.S)
-body = m.group(1)
-if sys.argv[3] == "differs": body = body.replace("ds-divider", "ds-divide", 1)
-open(sys.argv[2], "w", encoding="utf-8").write(body)
+      python3 -I -B - "$pk/README.md" "$d" "$1" <<'PY'
+import os, re, sys
+text = open(sys.argv[1], encoding="utf-8").read(); d = sys.argv[2]; variant = sys.argv[3]
+for m in re.finditer(r"<!-- file: src/components/Divider/(\S+) step: \d+ -->\n```\w*\n(.*?)```", text, re.S):
+    body = m.group(2)
+    if variant == "differs" and m.group(1) == "Divider.tsx": body = body.replace("ds-divider", "ds-divide", 1)
+    open(os.path.join(d, m.group(1)), "w", encoding="utf-8").write(body)
+if variant == "extra": open(os.path.join(d, "extra.ts"), "w", encoding="utf-8").write("export const extra = 1;\n")
 PY
       dv_out="$(pm vitest run "$CR")"; mrc=$?
       rm -rf "$d"
       return $mrc
     }
-    divider_case() { # <name> <file> <old> <new> : a differing Divider is RED unmutated and GREEN with the guard removed
-      local name="$1" file="$pk/$2" mrc
+    divider_case() { # <name> <differs|extra> <file> <old> <new> : that Divider is RED unmutated and its section test passes with the guard removed
+      local name="$1" variant="$2" file="$pk/$3" mrc
       control_ok "$CR" || { fail "divider: $name: control (unmutated) is not green"; return; }
-      divider_run exact && pass "divider: control: the README's own Divider (unchanged) needs no section: GREEN" || fail "divider: control: the README's example was not exempt" "$(grep -E 'FAIL' <<<"$dv_out" | head -n 1 | head -c 200)"
-      divider_run differs; mrc=$?
-      if [[ $mrc -ne 0 ]] && grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out"; then pass "divider: a Divider that differs by one character and has no section is RED"; else fail "divider: a differing Divider with no section was not red" "$(grep -E 'FAIL|×' <<<"$dv_out" | head -n 1 | head -c 200)"; fi
+      divider_run exact && pass "divider: control: the README's own Divider directory (unchanged, complete) needs no section: GREEN" || fail "divider: control: the README's example was not exempt" "$(grep -E 'FAIL' <<<"$dv_out" | head -n 1 | head -c 200)"
+      divider_run "$variant"; mrc=$?
+      if [[ $mrc -ne 0 ]] && grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out"; then pass "divider: a Divider directory with $variant and no section is RED"; else fail "divider: a Divider ($variant) with no section was not red" "$(grep -E 'FAIL|×' <<<"$dv_out" | head -n 1 | head -c 200)"; fi
       cp "$file" "$tmp/orig.bak"
-      if ! patch "$file" "$3" "$4" || cmp -s "$file" "$tmp/orig.bak"; then fail "divider: $name: the patch did not apply"; cp "$tmp/orig.bak" "$file"; return; fi
-      divider_run differs
+      if ! patch "$file" "$4" "$5" || cmp -s "$file" "$tmp/orig.bak"; then fail "divider: $name: the patch did not apply"; cp "$tmp/orig.bak" "$file"; return; fi
+      divider_run "$variant"
       cp "$tmp/orig.bak" "$file"
-      # the file's other tests may be red (the unit case of the identity check is meant to be): only the section test is the question
-      grep -Eq 'Tests +[0-9]+' <<<"$dv_out" && ! grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out" && pass "divider: $name: with the guard removed the same differing Divider no longer fails its section test (so the guard is what turns it red)" || fail "divider: $name: still red with the guard removed (the guard is not what bites)"
+      # the file's other tests may be red (the unit case of the guard is meant to be): only the section test is the question
+      grep -Eq 'Tests +[0-9]+' <<<"$dv_out" && ! grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out" && pass "divider: $name: with the guard removed the same Divider no longer fails its section test (so the guard is what turns it red)" || fail "divider: $name: still red with the guard removed (the guard is not what bites)"
     }
-    divider_case "identity check removed" $RD "example.name === name && example.source === source" "example.name === name"
-    divider_case "fenced example text counted as documentation" test/components-readme.test.ts "const prose = readme.replace(/\`\`\`[\\s\\S]*?\`\`\`/g, '');" "const prose = readme;"
+    divider_case "file text no longer compared" differs $RD "if (files.get(file) !== text) return false;" "if (false) return false;"
+    divider_case "an extra file allowed" extra $RD " || example.files.size !== files.size" ""
+    divider_case "fenced example text counted as documentation" differs test/components-readme.test.ts "const prose = readme.replace(/\`\`\`[\\s\\S]*?\`\`\`/g, '');" "const prose = readme;"
     mutate "idiom: the checkbox group loses its legend" test/fixtures/form-idioms.tsx "$FI" "exposed as a group named by its legend" "      <legend>{legend}</legend>
 " ""
     rows_gone() { # the rows file of a real component is moved away and back: the rendered suite must notice (control GREEN first)
@@ -753,6 +773,13 @@ PY
       out="$(pm tsc -p tsconfig.json)" && fail "mutant own callbacks (type-different on* prop is not own): typecheck stayed GREEN" || { pass "mutant own callbacks (type-different on* prop is not own): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
     fi
     cp "$tmp/rts.bak" "$pk/$RTS"
+    # the wrapper helper: with it reduced to plain Omit, the wrapper cases of test/form-types.test.tsx stop compiling
+    cp "$pk/src/internal/name.ts" "$tmp/name.bak"
+    if ! patch "$pk/src/internal/name.ts" "T extends unknown ? Omit<T, K> : never" "Omit<T, K>" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant DistributiveOmit: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant DistributiveOmit (plain Omit): typecheck stayed GREEN" || { pass "mutant DistributiveOmit (plain Omit): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/name.bak" "$pk/src/internal/name.ts"
     # a type error is RED for the typechecker, and the clean tree was GREEN above
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
