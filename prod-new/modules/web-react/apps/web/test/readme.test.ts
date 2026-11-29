@@ -15,8 +15,8 @@ const labels = (): { readonly path: string; readonly step: string; readonly body
 describe('README claims that can be checked by text', () => {
   it('names every guard rule in backticks, and says how many there are and how many are allow-lists', () => {
     expect(RULES.filter((r) => !readme.includes(`\`${r}\``))).toEqual([]);
-    expect(readme).toContain('Twenty-six rules');
-    expect(RULES).toHaveLength(26);
+    expect(readme).toContain('Twenty-seven rules');
+    expect(RULES).toHaveLength(27);
     expect(readme).toContain('SIX are ALLOW-LISTS');
     expect(ALLOW_LIST_RULES).toHaveLength(6);
   });

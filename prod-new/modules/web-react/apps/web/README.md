@@ -130,7 +130,7 @@ a secret named `VITE_API_CREDENTIAL` passes it. The pinned list of names the app
 
 ## The guard (`test/guard.test.ts`, `test/support/rules.ts`)
 
-Twenty-six rules over the text of `src/` (the TypeScript is lexed so comments, strings and JSX text are not code). Trust model: it
+Twenty-seven rules over the text of `src/` (the TypeScript is lexed so comments, strings and JSX text are not code). Trust model: it
 guards against mistakes by people and generators, not against a deliberate adversary: an alias built from string pieces gets past
 any text recogniser. SIX are ALLOW-LISTS: `import-specifier`, `endpoint-import`, `import-meta`, `fetch-reference`,
 `ambient-global`, `remote-open`. `remote-open` compares the FULL path relative to `src/` (`DataView.tsx` may import
@@ -156,15 +156,17 @@ side is a string: row numbers need none, an `<ol>` numbers its items; the reload
 `blank-target` (`target` other than `_self` without `rel="noopener"` in the same tag), `url-expression` (`src`, `href`, `action`,
 ... given an expression, or assigned from code: a URL in markup is a string literal, or the whole expression is ONE call of a
 helper on `URL_HELPERS` with a string-literal path: `appPath`), `inline-style`, `raw-literal`, `url-literal`, `secret-env-name`,
-`raw-css`, `type-assertion` (`as` other than `as const`), `any`, `default-export`, `ts-directive`, `unterminated-string`. Each
-has a bad and a good fixture. Every finding says what matched, why the rule exists and the two ways forward (change the code, or
+`raw-css`, `type-assertion` (`as` other than `as const`), `any`, `default-export`, `ts-directive`, `unterminated-string`, `unterminated-jsx` (the lexer
+could not read the file to its end: a `<` it took for a JSX element never closes, so what follows was NOT checked; the finding
+names the line of that `<`). Each has a bad and a good fixture. Every finding says what matched, why the rule exists and the two ways forward (change the code, or
 an `ALLOW` entry). The guard imports nothing from another package: its lexer is a COPY of the api-client's `test/lexer.ts`
 (`test/support/lexer.ts`), extended to tokenise JSX; the heuristic that tells a tag from a comparison or a generic (by the
-previous token) and its known limits are written at its head. In a `.ts` file there is no JSX. Also checked by the guard test:
+previous token, and no JSX at all inside a `type` or `interface` statement) and its known limits are written at its head. A
+wrong guess that leaves an element open is a finding (`unterminated-jsx`), never silence. In a `.ts` file there is no JSX. Also checked by the guard test:
 `index.html` (one module script, nothing inline, a `lang` attribute and a title), `vite.config.ts`, the manifest's dependency
 set, and that no test imports the entry file or the wiring (matched by the resolved module name, any quote style, with or
-without the extension). The guard's lists are PINNED by one test ("the guard's lists are exactly these"): `APP_GLOBALS` (size
-and sorted names), `URL_LITERALS`, `URL_HELPERS`, `IMPORTABLE`, `ENV_NAMES`, `CLIENT_VALUES`, `REMOTE_MAKERS`, `REMOTE_OPENERS`
+without the extension). The guard's lists are PINNED by one test ("the guard's lists are exactly these"): `APP_GLOBALS` (the
+sorted names, which fix the size), `URL_LITERALS`, `URL_HELPERS`, `IMPORTABLE`, `ENV_NAMES`, `CLIENT_VALUES`, `REMOTE_MAKERS`, `REMOTE_OPENERS`
 and the per-file names, so an addition shows in two places.
 
 ### What catches which silent mistake
@@ -198,11 +200,11 @@ an entry is RED):
    `Number.isInteger` never appear. Row numbers: an `<ol>`, not `index + 1`. Plural: `count === 1 ? '' : 's'` is a comparison.
 2. A FREE NAME the app really needs (`setTimeout`, `clearTimeout`, `URLSearchParams`, `String`, `Array`, `crypto`): add it to
    `APP_GLOBALS` in `test/support/rules.ts` WITH a reason (`name: 'why this file needs it'`), and add it to the sorted list in
-   the test "the guard's lists are exactly these" (the list is pinned, so the diff shows the addition twice). The entry must be
+   the test "the guard's lists are exactly these" (the one pin of that list, so the diff shows the addition twice). The entry must be
    used somewhere in `src/` (a test refuses an entry nobody uses).
 3. ONE LINE a rule refuses and the code cannot avoid (a `Math.min` on a value that is NOT money): add an entry to `ALLOW` in
    `test/support/rules.ts`: `{ file: 'screens/Pager.tsx', rule: 'float-coercion', text: '<the exact trimmed source line>', why: '<the
-   reason, at least twelve characters>' }`, and raise `ALLOW_COUNT` in `test/guard.test.ts` by one, in the same change. An entry
+   reason: at least twenty characters and three words, not a placeholder such as `todo`>' }`, and raise `ALLOW_COUNT` in `test/guard.test.ts` by one, in the same change. An entry
    covers ONE line of ONE file for ONE rule. Refused: an entry whose line no longer produces the finding (STALE: delete it and
    lower the count), an entry without a reason, an entry added without the bump, the bump without an entry. A line that two rules refuse needs one entry per rule.
 4. A LINK. In-app, with a value: `href={appPath('/accounts/{id}', { id })}` (`src/appPath.ts`: each parameter fills one `{name}`

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { lex } from './support/lexer.ts';
-import { ADVICE, ALLOW, ALLOWED_AMBIENT, ALLOW_LIST_RULES, APP_GLOBALS, CLIENT_VALUES, ENV_NAMES, IMPORTABLE, MIN_WHY_LENGTH, REMOTE_MAKERS, REMOTE_OPENERS, RULES, URL_HELPERS, URL_LITERALS, applyAllow, checkCss, checkSource, importsEntryOrWiring } from './support/rules.ts';
+import { ADVICE, ALLOW, ALLOWED_AMBIENT, ALLOW_LIST_RULES, APP_GLOBALS, CLIENT_VALUES, ENV_NAMES, IMPORTABLE, MIN_WHY_LENGTH, REMOTE_MAKERS, REMOTE_OPENERS, RULES, URL_HELPERS, URL_LITERALS, applyAllow, whyProblem, checkCss, checkSource, importsEntryOrWiring } from './support/rules.ts';
 import type { AllowEntry, Finding, Rule } from './support/rules.ts';
 
 /** The number of entries on ALLOW in test/support/rules.ts. Pinned HERE, a second place: an entry added without bumping this (or this bumped without an entry) is RED. */
@@ -58,6 +58,8 @@ const FIXTURES: readonly Fixture[] = [
   { rule: 'any', bad: ['const a: any = 1;', 'type T = Array<any>;'], good: ['const company = 1;'] },
   { rule: 'default-export', bad: ['export default function A() {}', 'export default 1;'], good: ['export function A() {}'] },
   { rule: 'ts-directive', bad: ['// @ts-ignore\nconst a = 1;', '/* @ts-nocheck */', '// @ts-expect-error\nconst a: string = 1;'], good: ['// a comment about types\nconst a = 1;'] },
+  { rule: 'unterminated-jsx', bad: ['const e = <div>;\nNumber(s);', 'export function A() { return <div>hello', 'const t = `abc ${x}'], good: ['const e = <div>ok</div>;', 'type P<T> = T extends string ? <U>(u: U) => U : never;\nexport const x = 1;'] },
+  { rule: 'url-expression', bad: ["const e = <a href={appPath('//evil.example/{id}', { id })}>go</a>;", "const e = <a href={appPath('/x?u=http://evil.example', {})}>go</a>;", "const e = <a href={appPath('/x\\\\evil', {})}>go</a>;"], good: ["const e = <a href={appPath('/x/{id}', { id })}>go</a>;"] },
   { rule: 'unterminated-string', bad: ["const s = 'abc;", 'const s = "abc;\nconst t = 1;', "const e = <a title='abc>go</a>;"], good: ["const e = <p>Cannot load</p>;", "const e = <p>Can't load, won't, 'quoted'</p>;", "const s = 'it\\'s';"] },
 ];
 
@@ -172,6 +174,64 @@ describe('JSX text is not code for any rule; code in an expression and attribute
   });
 });
 
+// Five violations after a construct the lexer once mis-read: each must still be reported.
+const PLANTED = "import { openRemote } from './openRemote.ts';\nimport { z } from 'zod';\nconst n = Number(s);\nconst r = fetch('/x');\nexport default function A() {}";
+const PLANTED_RULES: readonly Rule[] = ['remote-open', 'import-specifier', 'float-coercion', 'fetch-reference', 'default-export'];
+
+describe('a generic function type is not an element; a file the guard cannot read to the end is a finding, never silence', () => {
+  const TYPE_LINES = [
+    'type P<T> = T extends string ? <U>(u: U) => U : never;',
+    'type B = Record<string, <T>(x: T) => T>;',
+    'type C = string | (<T>(x: T) => T);',
+    'type D = {\n  readonly f: <T>(x: T) => T;\n}',
+    'interface I {\n  f(g: <T>(x: T) => T): void;\n}',
+    'const g = cond ? <U,>(u: U) => u : null;',
+    'const h = [<T>(x: T) => x];',
+    'type O = { <T>(x: T): T };',
+    'interface Callable {\n  <T>(x: T): T;\n}',
+  ];
+  for (const line of TYPE_LINES) {
+    it(`the five planted violations after \`${line.replace(/\s+/g, ' ').slice(0, 50)}\` are all reported`, () => {
+      const found = checkSource('screens/X.tsx', `${line}\n${PLANTED}\n`);
+      expect(found.map((f) => f.rule)).toEqual(expect.arrayContaining([...PLANTED_RULES]));
+      expect(found.filter((f) => f.rule === 'unterminated-jsx')).toEqual([]);
+    });
+  }
+  it('a type statement without a semicolon ends at the next statement: JSX after it is still JSX text', () => {
+    expect(view('type A = <T>(x: T) => T\nconst e = <p>hi, (there)</p>;')).toContain('[hi, (there)]');
+  });
+  it('after a mis-opened element, code that starts a statement is read again (the planted violations are reported) and the finding names both lines', () => {
+    const found = checkSource('screens/X.tsx', `const e = <div>;\n${PLANTED}\n`);
+    expect(found.map((f) => f.rule)).toEqual(expect.arrayContaining([...PLANTED_RULES, 'unterminated-jsx']));
+    const f = found.find((x) => x.rule === 'unterminated-jsx');
+    expect(f?.line).toBe(2);
+    expect(f?.text).toContain('`<` at line 1');
+  });
+  it('an unrecoverable construct (an element that never closes, no statement after it) is the finding `unterminated-jsx` on the line of the opening `<`', () => {
+    const found = checkSource('screens/X.tsx', 'const a = 1;\nconst e = <div>;\nNumber(s);\n');
+    const f = found.filter((x) => x.rule === 'unterminated-jsx');
+    expect(f).toHaveLength(1);
+    expect(f[0]?.line).toBe(2);
+    expect(f[0]?.text).toContain('a `<` at line 2 was read as a JSX element that never closes');
+    expect(f[0]?.text).toContain('everything after it was not checked');
+  });
+  it('a file that ends inside JSX is the finding, with the code before it still checked', () => {
+    const found = checkSource('screens/X.tsx', `${PLANTED}\nexport function B() {\n  return (\n    <section>\n      <p>unfinished\n`);
+    expect(found.map((f) => f.rule)).toEqual(expect.arrayContaining([...PLANTED_RULES, 'unterminated-jsx']));
+    expect(found.find((f) => f.rule === 'unterminated-jsx')?.line).toBe(8);
+  });
+  it('an unclosed tag or an unclosed template at the end of the file is a finding too, in a .ts file as well for the template', () => {
+    expect(rulesOf('const e = <div className="a"')).toContain('unterminated-jsx');
+    expect(rulesOf('const t = `abc ${x} def', 'x.ts')).toContain('unterminated-jsx');
+  });
+  it('a closed element, a fragment and nested containers end clean', () => {
+    expect(rulesOf('export const e = <><p>{a && <b>x</b>}</p></>;\n')).not.toContain('unterminated-jsx');
+  });
+  it('the declared limit: `const e = <b>(note)</b>` reads `<b>(` as a generic function type, so `note` is code (a false finding, never a hidden one)', () => {
+    expect(rulesOf('const e = <b>(note)</b>;')).toContain('ambient-global');
+  });
+});
+
 describe('the ALLOW mechanism: one list for every rule, counted, with a reason', () => {
   const LINE = 'export const cap = (n: number): number => Math.min(n, 100);';
   const entry: AllowEntry = { file: 'pager.ts', rule: 'float-coercion', text: LINE, why: 'a page size, never money' };
@@ -198,6 +258,12 @@ describe('the ALLOW mechanism: one list for every rule, counted, with a reason',
   });
   it('an entry without a reason (empty, blank or too short) is refused', () => {
     for (const why of ['', '   ', 'ok']) expect(applyAllow(found(), [{ ...entry, why }]).unreasoned).toHaveLength(1);
+    expect(whyProblem('a page size, never money')).toBeNull();
+  });
+  it('a reason of arbitrary characters, of fewer than three words, or of placeholders is refused', () => {
+    for (const why of ['xxxxxxxxxxxx', 'xxxxxxxxxxxxxxxxxxxxxxxxx', 'abcdefghij klmnopqrstuvwxyz', 'todo', 'FIXME', 'tbd', 'n/a', 'temporary', 'todo todo todo todo todo', '1234 5678 9012 3456 7890'])
+      expect(applyAllow(found(), [{ ...entry, why }]).unreasoned, why).toHaveLength(1);
+    expect(applyAllow(found(), [{ ...entry, why: 'a counter that is never shown' }]).unreasoned).toEqual([]);
     expect(applyAllow(found(), [entry]).unreasoned).toEqual([]);
   });
   it('one entry covers ONE line: the same text on a second line needs its own entry', () => {
@@ -220,9 +286,8 @@ describe('the ALLOW mechanism: one list for every rule, counted, with a reason',
 });
 
 describe('the guard\'s lists are exactly these (an addition shows in two places)', () => {
-  it('APP_GLOBALS: six names, each with a reason', () => {
+  it('APP_GLOBALS: exactly these names (the one pin of the list), each with a reason', () => {
     expect(Object.keys(APP_GLOBALS).sort()).toEqual(['AbortController', 'Error', 'JSON', 'Symbol', 'encodeURIComponent', 'undefined']);
-    expect(Object.keys(APP_GLOBALS)).toHaveLength(6);
     for (const [name, why] of Object.entries(APP_GLOBALS)) expect(why.trim().length, name).toBeGreaterThanOrEqual(MIN_WHY_LENGTH);
   });
   it('URL_LITERALS (origins), URL_HELPERS, IMPORTABLE, ENV_NAMES, CLIENT_VALUES, REMOTE_MAKERS, REMOTE_OPENERS and the per-file ambient names', () => {
@@ -282,7 +347,7 @@ describe('src/ and the files around it', () => {
     for (const e of ALLOW) {
       expect(RULES, e.text).toContain(e.rule);
       expect(existsSync(join(root, 'src', e.file)), e.file).toBe(true);
-      expect(e.why.trim().length, `${e.file}: ${e.text}`).toBeGreaterThanOrEqual(MIN_WHY_LENGTH);
+      expect(whyProblem(e.why), `${e.file}: ${e.text}`).toBeNull();
     }
   });
 

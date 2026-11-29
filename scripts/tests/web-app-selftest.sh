@@ -236,7 +236,7 @@ for l in (m.group(1).splitlines() if m else []):
 say(block == {n: pins[n] for n in pending}, "README's catalog block is exactly the two pins this suite injects (%s)" % ", ".join("%s %s" % kv for kv in sorted(block.items())))
 for n in pending:
     if n in root_cat: say(root_cat[n] == pins[n], "the workspace file's %s line equals the pin %s" % (n, pins[n]))
-for phrase in ("## The layer rule: who may do what", "## The seam", "## Data loading", "Why no server-state library", "WHAT WOULD TRIGGER ONE", "## Accessibility", "## Configuration", "NO SECRET IS EVER IN THE BUNDLE", "## When the guard refuses something legitimate", "## Adding a screen", "## What a DOM emulation cannot prove", "NOT VALIDATED here: a real browser", "## Not here yet", "Twenty-six rules", "SIX are ALLOW-LISTS", "a COPY of the api-client"):
+for phrase in ("## The layer rule: who may do what", "## The seam", "## Data loading", "Why no server-state library", "WHAT WOULD TRIGGER ONE", "## Accessibility", "## Configuration", "NO SECRET IS EVER IN THE BUNDLE", "## When the guard refuses something legitimate", "## Adding a screen", "## What a DOM emulation cannot prove", "NOT VALIDATED here: a real browser", "## Not here yet", "Twenty-seven rules", "SIX are ALLOW-LISTS", "a COPY of the api-client"):
     say(phrase in text, "README says: " + phrase)
 labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
 say(len(labels) == 6, "README labels 6 blocks for the walk-through (Source, wiring, fake; the screen; its test; the App), each with its step")
@@ -546,14 +546,27 @@ export function App("
     mutate "the stale-entry check of applyAllow removed" test/support/rules.ts "$G" "an entry that matches nothing is STALE" \
       "stale: allow.filter((_, n) => !used.has(n))," "stale: [],"
     mutate "the reason check of applyAllow removed" test/support/rules.ts "$G" "an entry without a reason" \
-      "unreasoned: allow.filter((e) => e.why.trim().length < MIN_WHY_LENGTH)" "unreasoned: []"
+      "unreasoned: allow.filter((e) => whyProblem(e.why) !== null)" "unreasoned: []"
+    mutate "the three-word rule of a reason removed (arbitrary characters pass)" test/support/rules.ts "$G" "arbitrary characters" \
+      "if (words.length < 3) return" "if (words.length < 0) return"
     mutate "the matching of an ALLOW entry ignores the file" test/support/rules.ts "$G" "an entry that matches nothing is STALE" \
       "e.file === f.file && e.rule === f.rule" "e.rule === f.rule"
     mutate "the lexer reads JSX text as code again" test/support/lexer.ts "$G" "the lexer tokenises JSX|reviewer's four snippets|arithmetic: .a - b. in JSX text" \
       "if (c === '<' && startsElement()) {" "if (c === '<' && startsElement() && c !== '<') {"
+    # the two failures of the lexer: a type read as JSX (code hidden as text) and a file the guard cannot read (silence)
+    mutate "OPPOSITE FAILURE: no JSX inside a type statement is no longer tracked (a call signature in a type is read as an element, the code after it is text)" test/support/lexer.ts "$G" "five planted violations after" \
+      "if (!jsx || typeStmt !== null || !prevAllowsJsx()) return false;" "if (!jsx || !prevAllowsJsx()) return false;"
+    mutate "OPPOSITE FAILURE: a generic arrow type after an opener is no longer told from an element" test/support/lexer.ts "$G" "five planted violations after" \
+      "if (c === '>' && followedByArrowParams(k + 1)) return false;" "if (c === '>' && followedByArrowParams(k + 1) && c !== '>') return false;"
+    mutate "FAIL CLOSED: the end of the file inside JSX emits no token (the mis-read is silent again)" test/support/lexer.ts "$G" "an unrecoverable construct|ends inside JSX" \
+      "if (open !== undefined) out.push(" "if (open !== undefined && open.line < 0) out.push("
+    mutate "a statement keyword in JSX text no longer closes the open elements (the rest of the file stays text)" test/support/lexer.ts "$G" "after a mis-opened element" \
+      "if (STATEMENT_AT_LINE_START.test(src.slice(i, i + 120))) { statement = true; break; }" "if (STATEMENT_AT_LINE_START.test(src.slice(i, i + 120)) && i < 0) { statement = true; break; }"
+    mutate "a literal path of appPath starting with // is accepted again" test/support/rules.ts "$G" "url-expression refuses in Screen.tsx: const e = <a href=\{appPath\('//evil" \
+      "&& !(body[2].raw ?? '').startsWith('//')" ""
     mutate "remote-open compares the basename again" test/support/rules.ts "$G" "remote-open refuses in screens/x/DataView.tsx" \
       "!(REMOTE_OPENERS as readonly string[]).includes(file)" "!(REMOTE_OPENERS as readonly string[]).includes(file.split('/').pop() ?? file)"
-    mutate "APP_GLOBALS grows silently (a list pinned in a second place)" test/support/rules.ts "$G" "APP_GLOBALS: six names" \
+    mutate "APP_GLOBALS grows silently (a list pinned in a second place)" test/support/rules.ts "$G" "APP_GLOBALS: exactly these names" \
       "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path'," "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path',
   setTimeout: 'a timer for something else',"
     mutate "a URL helper call may be followed by more expression" test/support/rules.ts "$G" "url-expression refuses in Screen.tsx: const e = <a href=\{appPath" \
@@ -618,7 +631,7 @@ PY2
     legit "setTimeout with its APP_GLOBALS entry and the pin" green "" src/timer.ts - "$TIMER" \
       test/support/rules.ts "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path'," "  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path',
   setTimeout: 'a timer in a file that needs one'," \
-      test/guard.test.ts "'encodeURIComponent', 'undefined']" "'encodeURIComponent', 'setTimeout', 'undefined']" test/guard.test.ts "expect(Object.keys(APP_GLOBALS)).toHaveLength(6);" "expect(Object.keys(APP_GLOBALS)).toHaveLength(7);"
+      test/guard.test.ts "'encodeURIComponent', 'undefined']" "'encodeURIComponent', 'setTimeout', 'undefined']"
     legit "an external documentation link (origin not on URL_LITERALS)" red "src/ holds no finding" src/docsLink.tsx - "$DOCS"
     legit "an external link with its origin on URL_LITERALS and the pin" green "" src/docsLink.tsx - "$DOCS" \
       test/support/rules.ts "export const URL_LITERALS = ['http://localhost', 'http://127.0.0.1'] as const;" "export const URL_LITERALS = ['http://localhost', 'http://127.0.0.1', 'https://docs.example.org'] as const;" \

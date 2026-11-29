@@ -161,7 +161,7 @@ the real guard.
 
 ## Declared gaps
 
-- There is no `module.json` for web-react yet, so this package is not registered as a module.
+- The web-react module's `module.json` registers this package as a unit; an assembled monorepo runs its type check and its tests.
 - The dev dependency `fast-check` needs a line in the root `pnpm-workspace.yaml` catalog (the monorepo-root module owns
   that file; the selftest injects the line in its scratch workspace only).
 - The app-wide rule (no ad-hoc formatting, `toFixed` or `toLocaleString` outside this package) is the web app's lint

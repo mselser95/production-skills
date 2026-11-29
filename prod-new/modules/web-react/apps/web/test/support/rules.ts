@@ -39,6 +39,7 @@ export const RULES = [
   'default-export',
   'ts-directive',
   'unterminated-string',
+  'unterminated-jsx',
 ] as const;
 export type Rule = (typeof RULES)[number];
 /** Rules that are an allow-list (the rest are deny-lists). The README states the same split; the guard test pins it. */
@@ -82,6 +83,7 @@ export const ADVICE: Readonly<Record<Rule, { readonly why: string; readonly inst
   'default-export': { why: 'a named export keeps one name for a thing across the code', instead: 'use a named export' },
   'ts-directive': { why: 'a directive comment hides a compiler error', instead: 'fix the type' },
   'unterminated-string': { why: 'a string that runs to the end of its line hides the rest of the line from every rule', instead: 'close the string' },
+  'unterminated-jsx': { why: 'a JSX element or template the guard reads as never closing hides everything after it from every rule', instead: 'close the element, or rewrite the construct the guard mis-reads (wrap statement-like text in a string; write a generic function type with a `type` alias)' },
 };
 
 /** What matched, why the rule exists (one clause), and the two ways forward: change the code, or one ALLOW entry plus the count. */
@@ -101,7 +103,19 @@ export interface AllowEntry {
 export const ALLOW: readonly AllowEntry[] = [
   { file: 'useRemote.ts', rule: 'arithmetic', text: 'const reload = useCallback(() => setRound((r) => r + 1), []);', why: 'the reload counter: it counts calls and is never shown, never money' },
 ];
-export const MIN_WHY_LENGTH = 12;
+export const MIN_WHY_LENGTH = 20;
+/** Whole reasons that say nothing. */
+const PLACEHOLDER_WHY = new Set(['todo', 'fixme', 'tbd', 'n/a', 'na', 'temporary', 'xxx', 'none', 'because', 'ok']);
+const wordsOf = (why: string): string[] => why.trim().split(/\s+/).filter((w) => /[A-Za-z]/.test(w));
+/** Why a reason is refused, or null: at least MIN_WHY_LENGTH characters, at least three words, and not only placeholders. */
+export function whyProblem(why: string): string | null {
+  const t = why.trim();
+  const words = wordsOf(t);
+  if (t.length < MIN_WHY_LENGTH) return `shorter than ${MIN_WHY_LENGTH} characters`;
+  if (words.length < 3) return 'fewer than three words';
+  if (words.every((w) => PLACEHOLDER_WHY.has(w.toLowerCase().replace(/[^a-z/]/g, '')))) return 'only placeholder words';
+  return null;
+}
 
 export interface AllowResult {
   readonly remaining: readonly Finding[];
@@ -126,7 +140,7 @@ export function applyAllow(findings: readonly Finding[], allow: readonly AllowEn
     }
     if (!covered) remaining.push(f);
   }
-  return { remaining, stale: allow.filter((_, n) => !used.has(n)), unreasoned: allow.filter((e) => e.why.trim().length < MIN_WHY_LENGTH) };
+  return { remaining, stale: allow.filter((_, n) => !used.has(n)), unreasoned: allow.filter((e) => whyProblem(e.why) !== null) };
 }
 
 /** The module specifiers the app may import, besides its own files (relative, with an extension: `.ts`, `.tsx`, `.css`). */
@@ -379,6 +393,8 @@ export function checkSource(file: string, text: string): Finding[] {
     const prev = toks[i - 1];
     const next = toks[i + 1];
     const member = isP(prev, '.') || isP(prev, '?.');
+    if (t.kind === 'punct' && t.text === 'UNTERMINATED_JSX') add('unterminated-jsx', t.line, `the guard could not read this file to the end: a ${t.raw === 'template' ? 'template literal opened' : '`<`'} at line ${t.line} was read as ${t.raw === 'template' ? 'a template that never closes' : 'a JSX element that never closes'}; everything after it was not checked`);
+    if (t.kind === 'punct' && t.text === 'JSX_STATEMENT') add('unterminated-jsx', t.line, `the guard could not read this file: a \`<\` at line ${t.raw ?? '?'} was read as a JSX element that never closes and a statement starts at line ${t.line}; the guard read on from here as code, but what was between them was not checked`);
     if (t.kind === 'punct' && t.text === 'UNTERMINATED') add('unterminated-string', t.line, 'a string runs to the end of its line (an apostrophe in JSX text?)');
     if (t.kind === 'str' || t.kind === 'tpl') {
       const raw = t.raw ?? '';
@@ -441,7 +457,7 @@ export function checkSource(file: string, text: string): Finding[] {
       const literal = body.length === 1 && body[0] !== undefined && (body[0].kind === 'str' || (body[0].kind === 'tpl' && body[0].opens !== true));
       const first = body[0];
       let helper = false;
-      if (first !== undefined && first.kind === 'id' && URL_HELPERS.includes(first.text) && isP(body[1], '(') && body[2]?.kind === 'str' && (body[2].raw ?? '').startsWith('/')) {
+      if (first !== undefined && first.kind === 'id' && URL_HELPERS.includes(first.text) && isP(body[1], '(') && body[2]?.kind === 'str' && (body[2].raw ?? '').startsWith('/') && !(body[2].raw ?? '').startsWith('//') && !(body[2].raw ?? '').includes('://') && !(body[2].raw ?? '').includes('\\')) {
         let pd = 0;
         let close = -1;
         for (let k = 1; k < body.length; k++) { if (isP(body[k], '(')) pd++; if (isP(body[k], ')')) { pd--; if (pd === 0) { close = k; break; } } }
