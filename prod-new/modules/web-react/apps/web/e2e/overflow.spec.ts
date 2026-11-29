@@ -1,4 +1,4 @@
-// provenance: candidate; ttl: 2027-06-30; subject: assertNoOverflow is not vacuous: a clean static page passes it, and a page with a 2000 px element, a clipped child or an unmarked scroller fails it, while a marked scroller passes
+// provenance: candidate; ttl: 2027-06-30; subject: assertNoOverflow is not vacuous: a clean static page passes it, a standard visually-hidden label passes it (the same 1 px box without a clip does not), and a page with a 2000 px element, a clipped child or an unmarked scroller fails it, while a marked scroller passes
 import { expect, test } from '@playwright/test';
 import { assertNoOverflow, findOverflow } from './support/overflow.ts';
 
@@ -29,5 +29,16 @@ test.describe('assertNoOverflow self-test', () => {
     await expect(assertNoOverflow(p)).rejects.toThrow(/clip/);
     await p.setContent(page(`<div data-scrollable style="width:100px;overflow:auto">${inner}</div>`));
     await assertNoOverflow(p);
+  });
+
+  const HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;white-space:nowrap;border:0';
+  test('a standard visually-hidden label is not reported, the same box without the clip is', { tag: '@support' }, async ({ page: p }) => {
+    const label = 'an accessible only label that is much wider than one pixel';
+    await p.setContent(page(`<main><button>Save<span style="${HIDDEN};clip:rect(0 0 0 0)">${label}</span></button></main>`));
+    await assertNoOverflow(p);
+    await p.setContent(page(`<main><button>Save<span style="${HIDDEN};clip-path:inset(50%)">${label}</span></button></main>`));
+    await assertNoOverflow(p);
+    await p.setContent(page(`<main><button>Save<span style="${HIDDEN}">${label}</span></button></main>`));
+    await expect(assertNoOverflow(p)).rejects.toThrow(/clip/);
   });
 });

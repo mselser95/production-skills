@@ -1,0 +1,35 @@
+// Run by the config when it loads (a child process: `node e2e/support/preflight.ts`), BEFORE any server starts. Two refusals, each one
+// line per problem, exit 1:
+//   a fixed port is not free (a listener that accepts connections but never speaks HTTP would otherwise make the runner wait out its
+//   timeout: the server start-up probe never gets an answer), and
+//   a spec imports the runner package directly (see guard-policy.ts), so plain `pnpm e2e` refuses it before a browser is started.
+import { readdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { API_PORT, APP_PORT, HOST, NOKEY_PORT } from './constants.ts';
+import { E2E_DIR, findDirectRunnerImports, RAW_RUNNER_SPECS } from './guard-policy.ts';
+
+function free(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.once('error', () => resolve(false));
+    s.listen(port, HOST, () => s.close(() => resolve(true)));
+  });
+}
+
+const problems: string[] = [];
+for (const port of [APP_PORT, API_PORT, NOKEY_PORT]) {
+  if (!(await free(port))) problems.push(`port ${port} is in use on ${HOST}: stop what holds it, the tier needs it free`);
+}
+
+const root = E2E_DIR;
+const specs = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name === 'node_modules' ? [] : e.isDirectory() ? specs(`${dir}${e.name}/`) : e.name.endsWith('.spec.ts') ? [`${dir}${e.name}`] : []));
+for (const file of specs(root)) {
+  if (RAW_RUNNER_SPECS.includes(file.slice(root.length))) continue;
+  for (const f of findDirectRunnerImports(readFileSync(file, 'utf8'))) {
+    problems.push(`${file.slice(root.length)}:${f.line} imports the runner package directly (${f.text}): import test and expect from ./support/fixtures.ts`);
+  }
+}
+
+for (const p of problems) console.log(p);
+process.exit(problems.length === 0 ? 0 : 1);

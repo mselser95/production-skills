@@ -1,27 +1,47 @@
 // provenance: candidate; ttl: 2027-06-30; subject: the account summary in a real browser, built for production: the good answer renders the exact formatted balance (F1), a network failure shows the error view and its retry recovers (F2), 404 and 5xx show their own text and only a 5xx offers a retry (F3), a body that breaks the schema shows the "not understood" text and none of the body (F4), loading is visible and announced by one live region (F5), and a build without its API address shows the startup error (F6)
+import type { Page } from '@playwright/test';
 import { API_ORIGIN, NOKEY_ORIGIN } from './support/constants.ts';
 import { expect, settled, test } from './support/fixtures.ts';
+import type { Step } from './support/protocol.ts';
 import { loadRecorded } from './support/recorded.ts';
 
-const region = (page: import('@playwright/test').Page) => page.locator('[aria-live="polite"]');
+const region = (page: Page) => page.locator('[aria-live="polite"]');
 
 // Expected texts are written BY HAND here, next to the fixture they belong to: the app's formatter is never called.
-// `amount` is asserted against the fixture file so a re-recorded fixture cannot silently make a row stale.
-const GOOD = [{ fixture: 'account-get.200', amount: '1234567.8900', currency: 'EUR', name: 'Operating account', balanceText: '€1,234,567.89' }];
+// `amount`, `currency` and `name` are asserted against the fixture file so a re-recorded fixture cannot silently make a row stale.
+// The api-client's recorded single-account answer holds one money case; the recorded list and create answers hold the others
+// (zero, a negative amount, a zero-decimal currency), served as one account each (`account-of`).
+interface Row {
+  readonly label: string;
+  readonly step: Step;
+  readonly fixture: string;
+  readonly item?: number;
+  readonly amount: string;
+  readonly currency: string;
+  readonly name: string;
+  readonly balanceText: string;
+}
+const GOOD: readonly Row[] = [
+  { label: 'account-get.200 (EUR, thousands)', step: { kind: 'fixture', fixture: 'account-get.200' }, fixture: 'account-get.200', amount: '1234567.8900', currency: 'EUR', name: 'Operating account', balanceText: '€1,234,567.89' },
+  { label: 'account-create.201 (EUR, zero)', step: { kind: 'account-of', fixture: 'account-create.201' }, fixture: 'account-create.201', amount: '0', currency: 'EUR', name: 'Savings account', balanceText: '€0.00' },
+  { label: 'accounts-list.200 item 1 (USD, negative)', step: { kind: 'account-of', fixture: 'accounts-list.200', item: 1 }, fixture: 'accounts-list.200', item: 1, amount: '-0.05', currency: 'USD', name: 'Reserve', balanceText: '-$0.05' },
+  { label: 'accounts-list-last.200 item 0 (JPY, zero decimals)', step: { kind: 'account-of', fixture: 'accounts-list-last.200', item: 0 }, fixture: 'accounts-list-last.200', item: 0, amount: '0', currency: 'JPY', name: 'Payroll – 東京', balanceText: '¥0' },
+];
 
-async function expectStructure(page: import('@playwright/test').Page): Promise<void> {
+async function expectStructure(page: Page): Promise<void> {
   await expect(page.getByRole('main')).toHaveCount(1);
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 }
 
 test.describe('F1 account summary', () => {
   for (const row of GOOD) {
-    test(`${row.fixture} renders the name and the exact balance`, { tag: '@flow:F1' }, async ({ page, api }) => {
-      const body = loadRecorded(row.fixture).body as { displayName: string; balance: { amount: string; currency: string } };
+    test(`${row.label} renders the name and the exact balance`, { tag: '@flow:F1' }, async ({ page, api }) => {
+      const rec = loadRecorded(row.fixture).body as { items?: unknown[] };
+      const body = (row.item === undefined ? rec : rec.items?.[row.item]) as { displayName: string; balance: { amount: string; currency: string } };
       expect(body.balance.amount).toBe(row.amount);
       expect(body.balance.currency).toBe(row.currency);
       expect(body.displayName).toBe(row.name);
-      await api.script({ kind: 'fixture', fixture: row.fixture });
+      await api.script(row.step);
       await page.goto('/');
       await expect(page.locator('dl.web-summary dd')).toHaveText([row.name, row.balanceText]);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Account summary');

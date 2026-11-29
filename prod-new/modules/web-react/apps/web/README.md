@@ -512,8 +512,22 @@ not for production use. A fake API (`e2e/support/fake-api.ts`, plain `node:http`
 a recorded fixture, a schema-invalid body made from the good fixture, a dropped connection, a delay) and the page's request is
 sent to `/t/<session>/accounts/4821`, so tests run in parallel without sharing state. Every spec imports `test` from
 `e2e/support/fixtures.ts`: its `page` fails the test when a console or page error was seen, when a request left the local origins,
-or when no state was checked with `settled(page, label)` (which runs `assertNoOverflow`). `assertNoOverflow` has its own
-self-test (`e2e/overflow.spec.ts`): a page with a 2000 px element must fail it. Expected texts are written by hand in the spec,
+or when no state was checked with `settled(page, label)` (which runs `assertNoOverflow`). Teardown runs the overflow check once
+more as the FINAL state, so a change made after the last `settled` is checked too. The shared fixture cannot be bypassed by a
+plain mistake: when the config loads, `e2e/support/preflight.ts` refuses any spec that imports the runner package directly (any
+quote style, `require(`, dynamic `import(`; `import type` is fine) and names the file and line; and a reporter of the config
+(`e2e/support/guard-reporter.ts`) fails the run for any executed test that did not go through the guarded fixture, whatever the
+import looked like. The only exceptions are the specs named in ONE list, `RAW_RUNNER_SPECS` in `e2e/support/guard-policy.ts`
+(today `guard-policy.spec.ts` and `overflow.spec.ts`, which test the tier's own helpers); a listed spec must be tagged `@support`
+and carry no flow tag, and the list is pinned again in `guard-policy.spec.ts` and in the hermetic selftest. A command line that
+replaces the reporters (`--reporter=...`) is refused unless it names the guard reporter or only lists tests. `assertNoOverflow`
+has its own self-test (`e2e/overflow.spec.ts`): a page with a 2000 px element must fail it, while the standard visually-hidden
+label (absolute, at most 1 px, `overflow: hidden`, with `clip` or `clip-path`) is skipped and the same box without the clip is
+still reported. The three ports are fixed; the same pre-flight fails fast with "port N is in use" when one is taken (a listener
+that never answers would otherwise hang the start-up probe), and `globalTimeout` bounds the whole run to three minutes (the
+environment variable `E2E_GLOBAL_TIMEOUT_MS` may only shorten it). The F1 money cases are a table of hand-written strings: the
+recorded single account (EUR, thousands), a zero (EUR), a negative amount (USD) and a zero-decimal currency (JPY); the last
+three are accounts found in the recorded create and list answers and served one each (`account-of`). Expected texts are written by hand in the spec,
 next to the fixture they belong to. The flow list is `e2e/flows.yaml`, and `e2e/support/flow-coverage.ts` fails when a flow has
 no test in some project or a test names no known flow. The runner is configured with `forbidOnly`, `retries: 0` and
 `failOnFlakyTests`: a flaky test is a failure.
@@ -560,15 +574,18 @@ Adding a flow:
 
 1. Add a block to `e2e/flows.yaml` with the next id, a title, the screen and the states. Checked by: `e2e/support/flow-coverage.ts`
    (an id with no test in some project fails).
-2. Write the test in a spec under `e2e/` with `{ tag: '@flow:<id>' }`, importing `test` and `expect` from `./support/fixtures.ts`.
+2. Add the row to the flows table above (the same id, in the same order). Checked by: the hermetic section of
+   `scripts/tests/web-e2e-selftest.sh` (every manifest id must have a row).
+3. Write the test in a spec under `e2e/` with `{ tag: '@flow:<id>' }`, importing `test` and `expect` from `./support/fixtures.ts`.
    Script the answer with `api.script(...)` using a recorded fixture, never a hand-written payload. Checked by: the same script
    (a tag naming an id that is not in the manifest fails) and the type check.
-3. Write every expected text by hand in the spec, and every money value as the exact formatted string. Checked by: the spec itself
+4. Write every expected text by hand in the spec, and every money value as the exact formatted string. Checked by: the spec itself
    (a wrong formatter makes it fail; the live section of `scripts/tests/web-e2e-selftest.sh` proves that with a broken formatter).
-4. Call `await settled(page, '<state>')` after each state the flow reaches. Checked by: the fixture (a test that never calls it
-   fails at teardown) and by the overflow self-test (a helper that never fails would fail it).
-5. Run the tier in the container as above. Checked by: `scripts/tests/web-e2e-selftest.sh` with `WEB_E2E_LIVE=1`, and its
-   hermetic section for the tags and the manifest.
+5. Call `await settled(page, '<state>')` after each state the flow reaches. Checked by: the fixture (a test that never calls it
+   fails at teardown, and the final state is checked once more there) and by the overflow self-test (a helper that never fails
+   would fail it).
+6. Run the tier in the container as above. Checked by: `scripts/tests/web-e2e-selftest.sh` with `WEB_E2E_LIVE=1`, and its
+   hermetic section for the tags and the manifest; its live section performs these six steps on a seventh flow of its own.
 
 Not here yet: an accessibility scan (it adds a dependency), other browser engines, visual comparison, adversarial data (very
 long names, huge amounts, right-to-left text), and wiring this tier into the monorepo's gates and CI (it needs the official image,

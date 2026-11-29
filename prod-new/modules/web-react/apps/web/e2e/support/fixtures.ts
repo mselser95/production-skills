@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test as base } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { API_ORIGIN, APP_ORIGIN } from './constants.ts';
+import { GUARD_ANNOTATION } from './guard-policy.ts';
 import { assertNoOverflow } from './overflow.ts';
 import type { ServedEntry, Step } from './protocol.ts';
 
@@ -9,6 +10,10 @@ import type { ServedEntry, Step } from './protocol.ts';
 // Teardown fails the test when (a) a console error or a page error was seen (except the browser's own "Failed to load resource" line,
 // at most once per failing answer the fake API really sent), (b) a request left the two local origins, (c) no state was
 // checked with `settled(page, label)` (each call runs assertNoOverflow), or the fake API was asked for a route the app should not use.
+// Teardown also runs assertNoOverflow ONCE MORE as the FINAL state, so a change made after the last `settled` is checked too; the
+// console, page-error and request lists are read at teardown, so they cover every event up to the end of the test.
+// `page` is an AUTO fixture that annotates the test (GUARD_ANNOTATION): guard-reporter.ts fails the run for a test that never had it
+// (one that used the runner's own `test`), and preflight.ts refuses such an import before the run starts.
 
 export interface Api {
   readonly id: string;
@@ -33,7 +38,7 @@ export async function settled(page: Page, label: string): Promise<void> {
 
 const RESOURCE_LINE = /^Failed to load resource: /;
 
-export const test = base.extend<{ appOrigin: string; api: Api }>({
+export const test = base.extend<{ appOrigin: string; api: Api; guard: void }>({
   appOrigin: [APP_ORIGIN, { option: true }],
   api: async ({}, use) => {
     const id = randomUUID();
@@ -68,6 +73,13 @@ export const test = base.extend<{ appOrigin: string; api: Api }>({
     await use(page);
     if (testInfo.status !== testInfo.expectedStatus) return;
 
+    if (!page.isClosed()) {
+      try {
+        await assertNoOverflow(page);
+      } catch (e) {
+        throw new Error(`final state at ${page.viewportSize()?.width ?? '?'} px (after the last settled): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      }
+    }
     const served = await api.served();
     const failures = served.filter((s) => s.status === null || s.status >= 400).length;
     const resource = consoleErrors.filter((t) => RESOURCE_LINE.test(t));
@@ -84,6 +96,14 @@ export const test = base.extend<{ appOrigin: string; api: Api }>({
     expect(served.filter((s) => s.kind === 'unexpected-route'), 'routes the fake API does not know').toEqual([]);
     expect(settledLabels.get(page) ?? [], 'states checked with settled(page, label)').not.toEqual([]);
   },
+  // AUTO: runs for every test of this `test`, so the guarded `page` exists even when the spec never names it, and the annotation is the handshake.
+  guard: [
+    async ({ page: _page }, use, testInfo) => {
+      testInfo.annotations.push({ type: GUARD_ANNOTATION, description: 'page' });
+      await use();
+    },
+    { auto: true },
+  ],
 });
 
 export { expect };

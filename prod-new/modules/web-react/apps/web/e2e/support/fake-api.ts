@@ -50,6 +50,13 @@ function parseSteps(text: string): Step[] {
     const delayMs = typeof s['delayMs'] === 'number' ? s['delayMs'] : undefined;
     if (s['kind'] === 'drop') return { kind: 'drop' };
     if (s['kind'] === 'schema-invalid') return delayMs === undefined ? { kind: 'schema-invalid' } : { kind: 'schema-invalid', delayMs };
+    if (s['kind'] === 'account-of' && typeof s['fixture'] === 'string') {
+      const item = typeof s['item'] === 'number' ? s['item'] : undefined;
+      const step: { kind: 'account-of'; fixture: string; item?: number; delayMs?: number } = { kind: 'account-of', fixture: s['fixture'] };
+      if (item !== undefined) step.item = item;
+      if (delayMs !== undefined) step.delayMs = delayMs;
+      return step;
+    }
     if (s['kind'] === 'fixture' && typeof s['fixture'] === 'string') {
       return delayMs === undefined ? { kind: 'fixture', fixture: s['fixture'] } : { kind: 'fixture', fixture: s['fixture'], delayMs };
     }
@@ -76,6 +83,14 @@ async function answer(req: IncomingMessage, res: ServerResponse, session: Sessio
     const good = loadRecorded('account-get.200');
     const body = structuredClone(good.body) as { balance: Record<string, unknown> };
     delete body.balance['currency'];
+    session.served.push({ path, kind: step.kind, status: 200 });
+    send(res, 200, { 'content-type': 'application/json; charset=utf-8' }, JSON.stringify(body));
+    return;
+  }
+  if (step.kind === 'account-of') {
+    const rec = loadRecorded(step.fixture);
+    const body = step.item === undefined ? rec.body : (rec.body as { items: unknown[] }).items[step.item];
+    if (typeof body !== 'object' || body === null) throw new Error(`no account in ${step.fixture}`);
     session.served.push({ path, kind: step.kind, status: 200 });
     send(res, 200, { 'content-type': 'application/json; charset=utf-8' }, JSON.stringify(body));
     return;
