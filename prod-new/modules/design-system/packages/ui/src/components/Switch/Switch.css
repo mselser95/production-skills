@@ -1,0 +1,109 @@
+/* Every value is a token (var(--ds-...)). The native input stays in the page, invisible and over the track, so it keeps focus,
+   Space and its state; the track and thumb are drawn beside it and are hidden from assistive technology. Logical properties only. */
+.ds-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-inline-sm);
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-block-size: var(--ds-control-height-sm);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-primary);
+  cursor: pointer;
+}
+
+.ds-switch__control {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: calc(var(--ds-space-inline-lg) * 2);
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.ds-switch__track {
+  --_size: var(--ds-space-inline-lg);
+  --_inset: calc(var(--ds-border-width-thin) + var(--ds-border-width-medium));
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: calc(var(--_size) * 2);
+  block-size: var(--_size);
+  padding: var(--ds-border-width-medium);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-strong);
+  border-radius: var(--ds-radius-full);
+  background-color: var(--ds-color-border-strong);
+  transition: background-color var(--ds-motion-duration-fast) var(--ds-motion-easing-standard);
+}
+
+.ds-switch__thumb {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: calc(var(--_size) - var(--_inset) * 2);
+  block-size: calc(var(--_size) - var(--_inset) * 2);
+  border-radius: var(--ds-radius-full);
+  background-color: var(--ds-color-surface-page);
+  translate: 0 0;
+  transition: translate var(--ds-motion-duration-fast) var(--ds-motion-easing-standard);
+}
+
+.ds-switch__label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.ds-switch__control:checked + .ds-switch__track {
+  border-color: var(--ds-color-action-primary-default);
+  background-color: var(--ds-color-action-primary-default);
+}
+
+.ds-switch__control:checked + .ds-switch__track .ds-switch__thumb {
+  translate: var(--_size) 0;
+  background-color: var(--ds-color-text-on-action);
+}
+
+.ds-switch__control:checked + .ds-switch__track .ds-switch__thumb:dir(rtl) {
+  translate: calc(var(--_size) * -1) 0;
+}
+
+.ds-switch__control:focus-visible + .ds-switch__track {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-switch--disabled {
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ds-switch__control:disabled + .ds-switch__track {
+  border-color: var(--ds-color-border-disabled);
+  background-color: var(--ds-color-surface-disabled);
+}
+
+.ds-switch__control:disabled + .ds-switch__track .ds-switch__thumb {
+  background-color: var(--ds-color-text-disabled);
+}
+
+/* Forced colours replace fills: the state stays readable from the thumb's position and a visible border on the thumb. */
+@media (forced-colors: active) {
+  .ds-switch__thumb {
+    border: var(--ds-border-width-medium) solid currentcolor;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-switch__track {
+    transition: none;
+  }
+
+  .ds-switch__thumb {
+    transition: none;
+  }
+}

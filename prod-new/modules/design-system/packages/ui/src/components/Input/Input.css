@@ -1,0 +1,101 @@
+/* Every value is a token (var(--ds-...)). Logical properties only, so the field mirrors in a right-to-left page. */
+.ds-input {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-stack-xs);
+  max-inline-size: 100%;
+  font-family: var(--ds-font-family-sans);
+  color: var(--ds-color-text-primary);
+}
+
+.ds-input__label {
+  font-size: var(--ds-font-size-sm);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-normal);
+}
+
+.ds-input__required {
+  margin-inline-start: var(--ds-space-inline-xs);
+  color: var(--ds-color-text-negative);
+}
+
+.ds-input__hint {
+  margin: 0;
+  font-size: var(--ds-font-size-sm);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-secondary);
+}
+
+.ds-input__control {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--ds-control-height-md);
+  padding-block: var(--ds-space-inset-xs);
+  padding-inline: var(--ds-space-inline-md);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-default);
+  border-radius: var(--ds-radius-md);
+  background-color: var(--ds-color-surface-page);
+  color: var(--ds-color-text-primary);
+  font-family: inherit;
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  text-align: start;
+  transition: border-color var(--ds-motion-duration-fast) var(--ds-motion-easing-standard);
+}
+
+.ds-input__control::placeholder {
+  color: var(--ds-color-text-muted);
+}
+
+.ds-input__control:hover {
+  border-color: var(--ds-color-border-strong);
+}
+
+.ds-input__control:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+/* Read-only stays focusable and submitted; the dashed border says it is not editable without relying on colour. */
+.ds-input__control[readonly] {
+  border-style: dashed;
+  background-color: var(--ds-color-surface-sunken);
+}
+
+.ds-input__control[aria-invalid='true'] {
+  border-color: var(--ds-color-feedback-negative-border);
+  box-shadow: inset 0 0 0 var(--ds-border-width-thin) var(--ds-color-feedback-negative-border);
+}
+
+.ds-input__control:disabled {
+  background-color: var(--ds-color-surface-disabled);
+  border-color: var(--ds-color-border-disabled);
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ds-input--disabled .ds-input__label,
+.ds-input--disabled .ds-input__hint {
+  color: var(--ds-color-text-disabled);
+}
+
+.ds-input__error {
+  margin: 0;
+  font-size: var(--ds-font-size-sm);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-negative);
+}
+
+/* Forced colours replace every colour and drop box shadows: an invalid field gets a thicker border instead of a colour. */
+@media (forced-colors: active) {
+  .ds-input__control[aria-invalid='true'] {
+    border-width: var(--ds-border-width-medium);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-input__control {
+    transition: none;
+  }
+}

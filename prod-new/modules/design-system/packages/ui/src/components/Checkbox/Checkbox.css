@@ -1,0 +1,40 @@
+/* Every value is a token (var(--ds-...)). The native checkbox is kept (it draws the check and the mixed state, and follows forced
+   colours); the box is sized from the spacing scale and the whole label is the target, so the target is never below 24 by 24. */
+.ds-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-inline-sm);
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-block-size: var(--ds-control-height-sm);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-primary);
+  cursor: pointer;
+}
+
+.ds-checkbox__control {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: var(--ds-space-inline-lg);
+  block-size: var(--ds-space-inline-lg);
+  margin: 0;
+  accent-color: var(--ds-color-action-primary-default);
+  cursor: inherit;
+}
+
+.ds-checkbox__control:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-checkbox__label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.ds-checkbox--disabled {
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}
