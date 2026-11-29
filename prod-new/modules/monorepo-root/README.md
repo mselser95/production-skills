@@ -14,7 +14,7 @@ Not placed in the assembled repo (`exclude`): this README.
 | `pnpm-workspace.yaml` | workspace globs `apps/*` and `packages/*`; the ONE `catalog:` (every version is written here); install policy (below) |
 | `.nvmrc` | `26`, inside `engines.node` |
 | `tsconfig.base.json` | the strict TypeScript base every TS unit extends; this module is its only owner |
-| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic |
+| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic; `make e2e` (not part of those three) runs the browser tier of the units that have one |
 | `repo.yaml`, `docs/repo-schema.md` | the unit inventory and its schema |
 | `scripts/monorepo-settings-check.sh`, `scripts/monorepo_check.py`, `scripts/monorepo-run.sh` | the settings gate, the one `repo.yaml` reader, the Makefile's runner |
 | `.gitignore`, `.editorconfig` | `.gitignore` merges by `union-lines` (`root_merge`), so a service that declares the same glob composes |
@@ -91,6 +91,14 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   scripts, not weak ones: `vitest run --passWithNoTests`, `echo "no tests"`, `node -e ""`, any pipe
   (`vitest run | tee log` exits with the last command's status), any single `&` (`vitest run & true`), a swallow
   hidden in quotes or a subshell (`sh -c "vitest run || true"`, `vitest run && (true)`). Which runner it names is NOT constrained.
+- `e2e-image`: a TypeScript unit of kind `app` whose `package.json` has an `e2e` script has a browser tier and MUST have
+  `e2e/runner-image`: exactly one line, `<registry>/<path>:<tag>@sha256:<64 lower-case hex>` (one trailing newline allowed,
+  nothing else: no second line, no whitespace, no CRLF, no shell metacharacter, a tag AND a digest, the tag is not `latest`;
+  one anchored allow-list, the only door the reference passes before it reaches the CI matrix, where it is DATA). A missing,
+  unreadable, linked, oversized or malformed file is a finding at the file; a `runner-image` in a unit with NO `e2e` script is
+  a finding too (a dead declaration); an `e2e` script on a `package` is a finding (only an app has a browser tier).
+  `e2e-script`: the `e2e` and `e2e:prepare` scripts (when present, on any TS unit) follow the `ts-test` grammar: no `||`, `;` or
+  newline outside quotes, no no-op `&&` tail, not a no-op as a whole, a non-empty string.
 - `pkg-name`: every `package.json` (the workspace packages and the root) has a `name` that is a non-empty string of at
   most 214 characters, lower case `a-z 0-9 - . _`, whose first character (and the scope's) is `a-z` or `0-9`
   (so no leading `.`, `_`, `-` or `~`), optionally `@scope/` first (the scope follows the same character rules). `~`
@@ -187,7 +195,8 @@ inventory, an unknown language, a duplicate id or path, a unit directory that is
 on a unit the checker cannot decide for: a Makefile that answers for any target name, one make cannot read or that times
 out, or a service without a mandatory target), `root` (`make settings-check`: the workspace and catalog rules of this
 README; needs python3 with PyYAML and make, no pnpm, no network), `units` (one leg per unit: the language's toolchain,
-then the unit's own targets, then the language's extra gates; a language with no branch FAILS the leg) and `required`
+then the unit's own targets, then the language's extra gates; a language with no branch FAILS the leg), `e2e` (only when a
+unit has a browser tier: see "Browser tiers") and `required`
 (`if: always()`; the one required check).
 
 What protects against a skipped unit. `required` needs EVERY other job and tests that each `needs.<job>.result` is
@@ -271,6 +280,42 @@ with one matrix and one aggregate. The cost: the Python toolchain step (hash-pin
 No path filter in this version, on purpose (the selftest refuses `paths` / `paths-ignore`): a filter is how a unit gets silently skipped; a later change can add a tested one.
 A monorepo with no unit yet has a red root workflow (discovery refuses zero units): add the first unit, or do not enable the check until then.
 Needs PyYAML on the runner's `python3` (the module already requires it). Tested by `scripts/tests/monorepo-root-ci-selftest.sh`; it has not run on GitHub.
+
+## Browser tiers
+
+A TypeScript unit of kind `app` HAS a browser tier iff its `package.json` has a script named `e2e`. The contract, which the web
+app of a repository implements and this root only runs:
+
+- `e2e/runner-image` in the unit directory: exactly one line, a container image reference pinned by digest
+  (`<registry>/<path>:<tag>@sha256:<64 hex>`). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
+- optionally a script `e2e:prepare`; when present it runs first (`pnpm --dir <unit> run e2e:prepare`) and builds what the tier needs
+  from other workspace packages.
+- the tier is `pnpm --dir <unit> run e2e`, after `pnpm install --frozen-lockfile --ignore-scripts` at the root, as a NON-root user.
+  The root sets no variable of its own (in particular none that stops a runner from downloading browsers: the image already has
+  them); the unit's scripts and config say what else they need.
+
+What CI does. `discover` writes two more outputs next to `matrix` (whose bytes do not change): `e2e`, `{"include":[{id,path,image,
+prepare}]}` for the units that have a tier, and `has_e2e`, `true` or `false`. The job `e2e` runs only when `has_e2e` is `true` (an
+empty matrix is an error on the platform, so with no tier the job is skipped, not run empty), one leg per unit,
+`fail-fast: false`, 15 minutes, in `container: image: ${{ matrix.image }}` with options `--user 1001 --ipc=host` (non-root uid,
+host IPC for the browser). It checks out without credentials, validates the unit path, installs pnpm at the root `packageManager`
+version with the image's npm under a prefix in `$RUNNER_TEMP` (writable by uid 1001; that prefix's `bin` goes on `GITHUB_PATH`; node
+is read from the image, not set up), installs the workspace frozen and without lifecycle scripts, then runs prepare when the matrix
+says so and the tier. Every matrix value reaches a script through `env:`, never interpolated in `run:`. `required` needs `e2e` and
+accepts `success`, or `skipped` ONLY when `HAS_E2E` is exactly `false`; a failure, a cancellation, a skip while it is `true` and an
+empty or unknown `HAS_E2E` are red. The selftest pins the job's shape and allows exactly these relaxations of its general rules:
+one job-level `if` (on `e2e`, that expression), the `HAS_E2E` env of `required`, and a `container:` block only with image
+`${{ matrix.image }}` and exactly those options.
+
+`make e2e` runs, through `monorepo-run.sh`, the tier of every unit that has one (prepare, then `e2e`; the first failing script stops the
+run and fails it). It is NOT part of `check-fast`, `verify` or `test`, and it starts no container: it needs the unit's tooling and
+browsers where it runs, and when they are absent the unit's own tooling fails (the root adds nothing, and does not read
+`e2e/runner-image`: `settings-check` does). With no unit that has a tier it prints a notice and exits 0. A service or database is never
+asked for an `e2e` make target here.
+
+NOT validated: the `e2e` job has NEVER run on the hosting platform. It is checked by the static suite
+(`scripts/tests/monorepo-root-ci-selftest.sh`, with mutants), by the steps' scripts run against fakes, and by actionlint where
+installed, and nothing else; the behaviour of the container options, of uid 1001 on the runner and of the image there is unmeasured.
 
 ## Adding a unit
 

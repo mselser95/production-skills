@@ -1617,6 +1617,141 @@ P
   else skip "B1 live install of a devEngines construct" "no lockfile written (network unreachable?): $(tr '\n' ' ' <<<"$lo" | head -c 160)"; fi
 fi
 
+# ---- the browser tier: rules `e2e-image` and `e2e-script`, the discovery outputs, and `make e2e` (never part of check-fast/verify/test)
+# A TS unit of kind app has a browser tier iff its package.json has an `e2e` script; it then needs e2e/runner-image, ONE line
+# `<registry>/<path>:<tag>@sha256:<64 hex>`. Fixtures: one unit `web` at apps/web (kind app unless told) with raw-JSON scripts.
+E2D="$(printf 'a%.0s' $(seq 64))"
+E2IMG="reg.example.com/team/runner:v1.2-noble@sha256:$E2D"
+e2eroot() { # <dir> <image file printf format, or -> <e2e script json, or -> <prepare script json, or -> [kind: app|package]
+  local d="$1" k="${5:-app}" sc='"typecheck":"tsc --noEmit","test":"vitest run"' pd="apps"; [[ "$k" == package ]] && pd="packages"
+  mkfake "$d"; mkdir -p "$d/$pd/web/e2e"
+  [[ "$3" != - ]] && sc="$sc,\"e2e\":$3"; [[ "$4" != - ]] && sc="$sc,\"e2e:prepare\":$4"
+  printf '{"name":"web","version":"1.0.0","private":true,"scripts":{%s}}\n' "$sc" > "$d/$pd/web/package.json"
+  if [[ "$2" != - ]]; then printf "$2" "$E2D" > "$d/$pd/web/e2e/runner-image"; fi
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: web, kind: %s, language: ts, path: %s/web }\n' "$k" "$pd" > "$d/repo.yaml"
+  minlock "$d"
+  printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\ncase "$*" in *"${FAIL_ON:-NEVERMATCH}"*) exit 4;; esac\nexit 0\n' > "$d/fakepnpm"; chmod +x "$d/fakepnpm"
+}
+E2GOOD='reg.example.com/team/runner:v1.2-noble@sha256:%s\n'
+e2n=0
+e2red() { # <label> <rule> <file:line prefix pattern> <image fmt|-> <e2e json|-> <prepare json|-> [kind]: RED naming the rule and the file, exactly one e2e finding
+  local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$4" "$5" "$6" "${7:-app}"; out="$(check "$d" 2>&1)"; rc=$?
+  if [[ $rc -eq 1 ]] && grep -Eq -- "^$3: $2 unit web: " <<<"$out" && [[ "$(grep -c ': e2e-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
+}
+e2ok() { local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$2" "$3" "$4" "${5:-app}"; out="$(check "$d" 2>&1)"; rc=$?
+  if [[ $rc -eq 0 ]] && grep -q '^OK' <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi; }
+IMGF='apps/web/e2e/runner-image:1'
+e2ok "e2e: an app with an e2e script and a pinned runner-image (trailing newline) is clean (control)" "$E2GOOD" '"run-tier"' -
+e2ok "e2e: the same image with no trailing newline is clean" 'reg.example.com/team/runner:v1.2-noble@sha256:%s' '"run-tier"' -
+e2ok "e2e: an e2e:prepare script beside e2e is clean" "$E2GOOD" '"run-tier"' '"pnpm -r build"'
+e2ok "e2e: a registry with a port and a nested path is clean" 'localhost:5000/a/b/runner:v1@sha256:%s\n' '"run-tier"' -
+e2ok "e2e: an app with no e2e script and no runner-image has no tier and is clean" - - -
+e2ok "e2e: chained real steps with && are clean" "$E2GOOD" '"run-tier && run-more"' '"a && b"'
+e2red "e2e-image: an e2e script with no runner-image file is RED" e2e-image "$IMGF" - '"run-tier"' -
+e2red "e2e-image: no digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -
+e2red "e2e-image: a digest without a tag is RED" e2e-image "$IMGF" 'reg.example.com/team/runner@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: the latest tag is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: two lines are RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\nreg.example.com/team/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: trailing whitespace is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s \n' '"run-tier"' -
+e2red "e2e-image: leading whitespace is RED" e2e-image "$IMGF" ' reg.example.com/team/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: a CRLF line end is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\r\n' '"run-tier"' -
+e2red "e2e-image: two newlines are RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\n\n' '"run-tier"' -
+e2red "e2e-image: a shell metacharacter after the digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s;id\n' '"run-tier"' -
+e2red "e2e-image: a command substitution in the path is RED" e2e-image "$IMGF" 'reg.example.com/team/$(id):v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: a short digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%.63s\n' '"run-tier"' -
+e2red "e2e-image: an upper-case digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' '"run-tier"' -
+e2red "e2e-image: an empty file is RED" e2e-image "$IMGF" '' '"run-tier"' -
+e2red "e2e-image: a runner-image without an e2e script is a dead declaration, RED" e2e-image "$IMGF" "$E2GOOD" - -
+e2red "e2e-image: a runner-image with only e2e:prepare (no e2e) is a dead declaration, RED" e2e-image "$IMGF" "$E2GOOD" - '"pnpm -r build"'
+e2red "e2e-image: an e2e script on a package (not an app) is RED" e2e-image 'packages/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' - package
+e2red "e2e-script: e2e with || is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier || true"' -
+e2red "e2e-script: e2e with ; is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier; true"' -
+e2red "e2e-script: e2e with a no-op tail is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier && true"' -
+e2red "e2e-script: an empty e2e is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '""' -
+e2red "e2e-script: e2e:prepare with || is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"pnpm -r build || true"'
+e2red "e2e-script: e2e:prepare with ; is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"build; true"'
+e2red "e2e-script: e2e:prepare with a no-op tail is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"build && :"'
+# a symlinked runner-image is refused
+e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2eroot "$d" "$E2GOOD" '"run-tier"' -; mv "$d/apps/web/e2e/runner-image" "$d/real-image"; ln -s ../../../real-image "$d/apps/web/e2e/runner-image"
+out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a symlinked runner-image is RED" || fail "e2e-image: symlinked runner-image" "exit $rc: $(head -c 300 <<<"$out")"
+# mutants: each guarded branch removed, the bad fixture must stop being RED (control: the unmutated copy reports the finding)
+fx_e2e_nodig() { e2eroot "$1" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -; }
+fx_e2e_latest() { e2eroot "$1" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; }
+fx_e2e_meta() { e2eroot "$1" 'reg.example.com/team/runner:v1@sha256:%s;id\n' '"run-tier"' -; }
+fx_e2e_ws() { e2eroot "$1" 'reg.example.com/team/runner:v1@sha256:%s \n' '"run-tier"' -; }
+fx_e2e_missing() { e2eroot "$1" - '"run-tier"' -; }
+fx_e2e_dead() { e2eroot "$1" "$E2GOOD" - -; }
+fx_e2e_pkg() { e2eroot "$1" "$E2GOOD" '"run-tier"' - package; }
+fx_e2e_bad() { e2eroot "$1" "$E2GOOD" '"run-tier || true"' -; }
+fx_e2e_badprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build; true"'; }
+fx_e2e_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e/runner-image" "$1/real-image"; ln -s ../../../real-image "$1/apps/web/e2e/runner-image"; }
+vmut "e2e rules not called at all" '            f.extend(e2e_findings(u, p, scr, ptext))' '            pass' fx_e2e_nodig "e2e-image"
+vmut "e2e-image: the shape allow-list removed (no digest accepted)" '    if not E2E_IMAGE_RX.fullmatch(body):' '    if False:' fx_e2e_nodig "e2e-image"
+vmut "e2e-image: the allow-list is not anchored at the end (match, not fullmatch)" 'E2E_IMAGE_RX.fullmatch(body)' 'E2E_IMAGE_RX.match(body)' fx_e2e_meta "e2e-image"
+vmut "e2e-image: surrounding whitespace is stripped instead of refused" '    body = text[:-1] if text.endswith("\n") else text
+    if not body:' '    body = text.strip()
+    if not body:' fx_e2e_ws "e2e-image"
+vmut "e2e-image: the latest tag is accepted" '== "latest":' '== "never":' fx_e2e_latest "e2e-image"
+vmut "e2e-image: a missing runner-image is accepted" 'return None, "is missing"' 'return "x", None' fx_e2e_missing "e2e-image"
+vmut "e2e-image: a symlinked runner-image is accepted" 'or os.path.islink(path)' 'or False' fx_e2e_link "e2e-image"
+vmut "e2e-image: a dead declaration is accepted" '    elif declared:' '    elif False:' fx_e2e_dead "e2e-image"
+vmut "e2e-image: an e2e script on a package is accepted" '    if has and u["kind"] != "app":' '    if False:' fx_e2e_pkg "e2e-image"
+vmut "e2e-script: the e2e script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e:prepare",):' fx_e2e_bad "e2e-script"
+vmut "e2e-script: the e2e:prepare script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e",):' fx_e2e_badprep "e2e-script"
+# the discovery outputs on the same fixtures (the CI suite pins them with mutants; here: the real root's script, both shapes)
+e2out() { local d="$1"; : > "$tmp/e2gh"; "$py" -I -B "$d/scripts/monorepo-ci-matrix.py" "$d" "$tmp/e2gh" > "$tmp/e2so" 2>/dev/null; }
+e2eroot "$TP/e2m0" - - -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m0/scripts/"
+if e2out "$TP/e2m0" && [[ "$(cat "$tmp/e2gh")" == "matrix=$(cat "$tmp/e2so")"$'\ne2e={"include":[]}\nhas_e2e=false' ]] && grep -q '"targets":"typecheck test"}\]}$' "$tmp/e2so"; then
+  pass "e2e outputs: a monorepo with no tier -> has_e2e=false, an empty list, and the matrix line is exactly the stdout matrix"; else fail "e2e outputs: no tier" "$(head -c 300 "$tmp/e2gh")"; fi
+e2eroot "$TP/e2m1" "$E2GOOD" '"run-tier"' '"build"'; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m1/scripts/"
+if e2out "$TP/e2m1" && "$py" -I -B -c 'import json,sys
+l = open(sys.argv[1]).read().split("\n")
+assert json.loads(l[1][4:]) == {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[2], "prepare": True}]} and l[2] == "has_e2e=true", l' "$tmp/e2gh" "$E2IMG"; then
+  pass "e2e outputs: an app with a tier and e2e:prepare -> has_e2e=true and {id,path,image,prepare:true}"; else fail "e2e outputs: tier" "$(head -c 300 "$tmp/e2gh")"; fi
+e2eroot "$TP/e2m2" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m2/scripts/"
+e2out "$TP/e2m2" && fail "e2e outputs: a latest-tagged image reaches the matrix" || pass "e2e outputs: a latest-tagged runner-image stops discovery (exit 1) before the matrix"
+# `make e2e`: the tier of every unit that has one, prepare before e2e, never part of check-fast / verify / test
+e2e_make() { local d="$1" want="$2"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" e2e >/dev/null 2>&1 || return 1; [[ "$(cat "$LOG")" == "$want" ]]; }
+fx_e2m_prep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build"'; }
+fx_e2m_noprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; }
+ck_prep() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e:prepare"$'\n'"pnpm --dir $1/apps/web run e2e"; }
+ck_noprep() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e"; }
+ck_prepfail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON=e2e:prepare PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?
+  [[ $rc -ne 0 && "$out" == *"e2e web: FAIL (4) in script e2e:prepare"* && "$(cat "$LOG")" == "pnpm --dir $d/apps/web run e2e:prepare" ]]; }
+ck_e2efail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='run e2e' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?; [[ $rc -ne 0 && "$out" == *"e2e web: FAIL (4)"* ]]; }
+ck_notier() { local d="$1" out rc; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"no unit has a browser tier"* && ! -s "$LOG" ]]; }
+ck_notier_svc() { local d="$1"; svc_make "$d/services/x" x "check-fast verify e2e"
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: x, kind: service, language: go, path: services/x }\n' > "$d/repo.yaml"; ck_notier "$d"; }
+ck_notverify() { local d="$1"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" verify >/dev/null 2>&1 || return 1
+  [[ "$(cat "$LOG")" == "pnpm --dir $d/apps/web run typecheck"$'\n'"pnpm --dir $d/apps/web run test" ]]; }
+fx_e2m_none() { e2eroot "$1" - - -; }
+e2mi=0
+e2mok() { local name="$1" fx="$2" ck="$3"; e2mi=$((e2mi + 1)); local d="$TP/e2mk$e2mi"; "$fx" "$d"; if "$ck" "$d"; then pass "make e2e: $name"; else fail "make e2e: $name"; fi; }
+e2mmut() { # <name> <file> <old> <new> <fixture> <check>: control GREEN on an unmutated copy, RED after the edit
+  local name="$1" f="$2" old="$3" new="$4" fx="$5" ck="$6"; e2mi=$((e2mi + 1)); local c="$TP/e2mk$e2mi-ctl" m="$TP/e2mk$e2mi"
+  "$fx" "$c"; "$fx" "$m"
+  "$ck" "$c" >/dev/null 2>&1 || { fail "control for mutant: $name" "the unmutated copy fails the check"; return; }
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if "$ck" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+e2mok "a tier with e2e:prepare runs prepare, then e2e, from the unit by --dir" fx_e2m_prep ck_prep
+e2mok "a tier without e2e:prepare runs e2e only" fx_e2m_noprep ck_noprep
+e2mok "a failing prepare stops before e2e, exits non-zero and names the script" fx_e2m_prep ck_prepfail
+e2mok "a failing e2e fails the target" fx_e2m_noprep ck_e2efail
+e2mok "no unit has a tier: a notice, exit 0, nothing run" fx_e2m_none ck_notier
+e2mok "a service whose Makefile has an e2e target is NOT run by make e2e (the browser tier is an app's)" fx_e2m_none ck_notier_svc
+e2mok "make verify does not run the tier" fx_e2m_prep ck_notverify
+e2mmut "make e2e: prepare after e2e" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e,e2e:prepare" if prep' fx_e2m_prep ck_prep
+e2mmut "make e2e: prepare is not run" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e" if prep' fx_e2m_prep ck_prep
+e2mmut "make e2e: a failing prepare does not stop the unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi' 'if false; then break; fi' fx_e2m_prep ck_prepfail
+e2mmut "make e2e: no notice when no unit has a tier" scripts/monorepo-run.sh 'if [[ "$target" == e2e && $will -eq 0 ]]; then' 'if false; then' fx_e2m_none ck_notier
+e2mmut "make e2e: a service is asked for its make target e2e" scripts/monorepo_check.py '    if target == "e2e":' '    if False:' fx_e2m_none ck_notier_svc
+e2mmut "make verify also runs e2e (the tier is in the gate)" Makefile 'check-fast verify: settings-check' 'check-fast verify: settings-check e2e' fx_e2m_prep ck_notverify
+
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
 [[ $bad -eq 0 ]]
