@@ -80,16 +80,17 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   A flag the grammar does not have goes in `tsconfig.json`, not on the command line: `tsc --incremental --noEmit`
   becomes `"incremental": true` under `compilerOptions`, and `tsc --pretty --noEmit` becomes `"pretty": true`.
   `npx tsc` and `pnpm exec tsc` are refused because `pnpm run` already puts the workspace's compiler on `PATH`.
-  `ts-test`: `scripts.test` must be a non-empty string that cannot pass whatever the tests do. Grammar, outside quotes
+  `ts-test`: `scripts.test` must be a non-empty string whose exit status is the runner's. Grammar, outside quotes
   (single or double; a backslash escapes the next character): the script is REFUSED when it contains `||`, `;` or a
-  newline (the status of a later command replaces the runner's: `a || b` and `a ; b` both exit with `b`'s), when its
-  last `&&` step is a no-op (`true`, `:`, `exit`, `exit 0`; so `vitest run && true`), or when the whole script is a
+  newline (the status of a later command can replace the runner's: `a ; b` exits with `b`'s, and so does `a || b` when `a` fails), when its
+  last `&&` step is a no-op (`true`, `:`, `exit`, `exit 0`: `vitest run && true` still fails when the tests fail, but the step adds nothing and is refused as noise), or when the whole script is a
   no-op. Refused: `vitest run || exit 0`, `vitest run || :`, `vitest run; true`, `vitest run; exit 0`,
   `vitest run; echo done`, `vitest run || echo failed`, `vitest run && true`. Accepted: `vitest run`,
   `vitest run --coverage`, `tsc -p tsconfig.json && vitest run` (a script of two real steps chains them with `&&`),
   `node -e "a;b"` (the `;` is inside quotes). NOT caught, because the rule refuses failure-swallowing and empty
-  scripts, not weak ones: `vitest run --passWithNoTests`, `echo "no tests"`, `node -e ""`, a pipe into a command that
-  ignores the status, a trailing `&`. Which runner it names is NOT constrained.
+  scripts, not weak ones: `vitest run --passWithNoTests`, `echo "no tests"`, `node -e ""`, any pipe
+  (`vitest run | tee log` exits with the last command's status), any single `&` (`vitest run & true`), a swallow
+  hidden in quotes or a subshell (`sh -c "vitest run || true"`, `vitest run && (true)`). Which runner it names is NOT constrained.
 - `pkg-name`: every `package.json` (the workspace packages and the root) has a `name` that is a non-empty string of at
   most 214 characters, lower case `a-z 0-9 - . _`, whose first character (and the scope's) is `a-z` or `0-9`
   (so no leading `.`, `_`, `-` or `~`), optionally `@scope/` first (the scope follows the same character rules). `~`
