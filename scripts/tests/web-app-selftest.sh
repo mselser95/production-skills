@@ -82,7 +82,9 @@ say(all(deps.get("@ds-scope/" + n) == "workspace:*" for n in ("api-client", "for
 say(len(dev) > 0 and all(v in ("catalog:", "workspace:*") for v in {**deps, **dev}.values()), "every dependency and devDependency is `catalog:` or `workspace:*` (no exact or range version in the manifest)")
 say({"vite", "@vitejs/plugin-react"} <= set(dev) and "optionalDependencies" not in d and "peerDependencies" not in d, "the bundler and its React plugin are devDependencies; no optional or peer dependencies")
 runner = "@playwright/test"
-say(not any(re.search(r"router|query|swr|redux|zustand|jotai|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver|testcafe|nightwatch|storybook|axios|lodash|moment|dayjs|date-fns", k) for k in {**deps, **dev} if k != runner), "no router, data library, CSS framework, linter, other e2e runner or utility library is installed")
+scan = "@axe-core/playwright"
+say(not any(re.search(r"router|query|swr|redux|zustand|jotai|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver|testcafe|nightwatch|storybook|axios|lodash|moment|dayjs|date-fns", k) for k in {**deps, **dev} if k not in (runner, scan)), "no router, data library, CSS framework, linter, other e2e runner or utility library is installed")
+say(sorted(k for k in {**deps, **dev} if re.search(r"axe|a11y|accessib|pa11y|lighthouse", k)) == [scan] and dev.get(scan) == "catalog:" and scan not in deps, "the one accessibility-scan package, " + scan + ", is a devDependency spelled `catalog:`; no other scan package is installed")
 say(dev.get(runner) == "catalog:" and runner not in deps, "the one browser test runner, " + runner + ", is a devDependency spelled `catalog:` and not a runtime dependency")
 cat = open(root + "/pnpm-workspace.yaml").read()
 m = re.search(r"^catalog:\n((?:  .*\n)+)", cat, re.M)
@@ -125,6 +127,11 @@ manifest_mutant "a second browser test package" 'd["devDependencies"]["puppeteer
 manifest_mutant "the runner moved to dependencies" 'd["dependencies"]["@playwright/test"] = d["devDependencies"].pop("@playwright/test")' "the one browser test runner"
 manifest_mutant "the runner as an exact version" 'd["devDependencies"]["@playwright/test"] = "1.65.1"' "the one browser test runner"
 manifest_mutant "the runner removed" 'del d["devDependencies"]["@playwright/test"]' "the one browser test runner"
+manifest_mutant "the scan package moved to dependencies" 'd["dependencies"]["@axe-core/playwright"] = d["devDependencies"].pop("@axe-core/playwright")' "the one accessibility-scan package"
+manifest_mutant "the scan package as a range" 'd["devDependencies"]["@axe-core/playwright"] = "^4.14.0"' "the one accessibility-scan package"
+manifest_mutant "the scan package removed" 'del d["devDependencies"]["@axe-core/playwright"]' "the one accessibility-scan package"
+manifest_mutant "a second scan package" 'd["devDependencies"]["axe-core"] = "catalog:"' "the one accessibility-scan package"
+manifest_mutant "a scan package for another runner" 'd["devDependencies"]["@axe-core/webdriverio"] = "catalog:"' "no router, data library"
 
 # ---- tsconfig: inherits the strict base; the app turns on JSX and the DOM lib and nothing else
 python3 -I -B - "$pkg/tsconfig.json" "$root_mod/tsconfig.base.json" <<'PY' && pass "tsconfig extends the base, sets only jsx=react-jsx and the DOM lib, and the base is strict" || fail "tsconfig strictness"
@@ -284,8 +291,9 @@ for word in ("router", "server-state library", "lint tool", "CSS framework"):
 say(bool(nl) and not re.search(r"end-to-end|e2e|browser test(s| runner)?\b(?! tier \(next section\) is here)", nl.group(1)), "Not here yet no longer lists the browser test tier (it is a section of its own)")
 bt = re.search(r"## Browser tests\n(.*?)\n## ", text, re.S)
 tail = bt.group(1)[bt.group(1).rfind("Not here yet:"):] if bt and "Not here yet:" in bt.group(1) else ""
-for word in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data", "a first run of the declared CI job"):
+for word in ("other browser engines", "visual comparison", "adversarial data", "a first run of the declared CI job"):
     say(word in re.sub(r"\s+", " ", tail), "Browser tests lists as not here yet: " + word)
+say("accessibility scan" not in re.sub(r"\s+", " ", tail), "Browser tests no longer lists as not here yet: the accessibility scan (it is a part of the tier now)")
 sys.stdout.write("\n".join(out) + "\n")
 PY
 readme_check() { python3 -I -B "$tmp/readme-check.py" "$1" "$root_mod/pnpm-workspace.yaml" "$pending_catalog" "$pending_plugin" "$pending_vite"; } # <README.md>
@@ -310,7 +318,7 @@ rc_out="$(readme_check "$tmp/rm/control.md")"
 if grep -q '^FAIL ' <<<"$rc_out"; then fail "README control: a copy of the README has failing lines"; else pass "README control: an unmutated copy of the README passes every rule"; fi
 readme_mutant "the end-to-end runner listed again under Not here yet" "a lint tool, visual tests," "a lint tool, an end-to-end runner and visual tests," "no longer lists the browser test tier"
 readme_mutant "the browser test tier listed again under Not here yet" "a service worker. The browser test tier" "a service worker, a browser test tier. The browser test tier" "no longer lists the browser test tier"
-readme_mutant "the accessibility scan dropped from the tier's own list" "Not here yet: an accessibility scan" "Not here yet: an" "accessibility scan"
+readme_mutant "the accessibility scan listed as not here yet again" "Not here yet: other browser engines" "Not here yet: an accessibility scan, other browser engines" "no longer lists as not here yet: the accessibility scan"
 readme_mutant "the first CI run dropped from the tier's own list" "and a first run of the declared CI job on the hosting platform" "and nothing else" "a first run of the declared CI job"
 if [[ -f "$here/_shared/probes/brand-strings.sh" && -f "$here/_shared/brand-denylist.example.txt" ]]; then
   bs="$(bash "$here/_shared/probes/brand-strings.sh" "$pkg" --denylist "$here/_shared/brand-denylist.example.txt" 2>&1)" && pass "brand-strings.sh finds nothing in the app (example denylist; the real list is the user's)" || fail "brand-strings.sh" "$(tail -n 2 <<<"$bs" | head -c 200)"

@@ -38,9 +38,12 @@ export default defineConfig({
   reporter: [['line'], ['json', { outputFile: '.e2e-report/results.json' }], ['./e2e/support/guard-reporter.ts']],
   outputDir: '.e2e-report/artifacts',
   use: { baseURL: APP_ORIGIN, trace: 'retain-on-failure' },
+  // The accessibility scan's own self-test builds its pages in the test: nothing in it depends on the viewport, so it runs in ONE project
+  // (narrow); the scan itself runs in all three through every flow (fixtures.ts).
   projects: Object.entries(widths).map(([name, width]) => ({
     name,
     use: { browserName: 'chromium' as const, viewport: { width, height: 800 } },
+    ...(name === 'narrow' ? {} : { testIgnore: '**/a11y.spec.ts' }),
   })),
   webServer: [
     {

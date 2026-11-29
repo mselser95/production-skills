@@ -388,9 +388,11 @@ describe('src/ and the files around it', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { dependencies: Record<string, string>; devDependencies: Record<string, string>; scripts: Record<string, string> };
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@ds-scope/api-client', '@ds-scope/format', '@ds-scope/theme', '@ds-scope/ui', 'react', 'react-dom']);
     for (const v of [...Object.values(pkg.dependencies), ...Object.values(pkg.devDependencies)]) expect(['catalog:', 'workspace:*']).toContain(v);
-    // the one browser test runner is allowed, as a devDependency; any other e2e runner, and every library class below, is not
-    expect(Object.keys(pkg.devDependencies).filter((d) => d !== '@playwright/test' && /router|query|swr|redux|zustand|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
-    expect(Object.keys(pkg.dependencies).filter((d) => /playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
+    // the one browser test runner and its one accessibility-scan integration are allowed, as devDependencies; any other e2e runner or
+    // scan package, and every library class below, is not (the scan package's name carries the runner's, so it is named here, once)
+    expect(Object.keys(pkg.devDependencies).filter((d) => d !== '@playwright/test' && d !== '@axe-core/playwright' && /router|query|swr|redux|zustand|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
+    expect(Object.keys(pkg.dependencies).filter((d) => /playwright|cypress|puppeteer|selenium|webdriver|axe/.test(d))).toEqual([]);
+    expect(Object.keys(pkg.devDependencies).filter((d) => /axe|a11y|accessib|pa11y|lighthouse/.test(d))).toEqual(['@axe-core/playwright']);
     expect(Object.keys(pkg.scripts).sort()).toEqual(['build', 'dev', 'e2e', 'e2e:prepare', 'test', 'typecheck']);
     expect(pkg.scripts['e2e:prepare']).toBe('pnpm --filter @ds-scope/theme run build');
     expect(pkg.scripts['e2e']).toBe('tsc -p e2e/tsconfig.json && playwright test');

@@ -11,7 +11,9 @@
 # `pnpm --dir apps/web run e2e:prepare` (the theme stylesheet) and `pnpm --dir apps/web run e2e` (type check + the whole tier);
 # it finds the browsers through the image's own path variable, the image's home cache, or the image's directory, as any uid. It also runs the flow-coverage check, performs the README's steps for adding a flow on a seventh
 # flow of its own, then MUTATES the app, the fake API, the specs and the guard layers, each proven RED for its stated reason after
-# the SAME command ran GREEN unmutated (the control).
+# the SAME command ran GREEN unmutated (the control). The accessibility scan is covered the same way: hermetic rules (where the scan
+# library may be imported, which builder calls are refused, the tag set, the pinned exception count, the version agreement) and live
+# mutants on the real app that must go RED with the rule id, then GREEN again once the scan call is removed (the scan is the owner).
 # PKG_SRC=<dir> tests another copy of the app. Final line: `<N> ok, <M> failed[, K skipped]`.
 # Exit: 0 all ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
@@ -22,6 +24,8 @@ ds_pkgs="$here/prod-new/modules/design-system/packages"
 wr_pkgs="$here/prod-new/modules/web-react/packages"
 pkg="${PKG_SRC:-$here/prod-new/modules/web-react/apps/web}"
 runner_pin="1.65.1"
+scan_pin="4.14.0"
+pinned_exceptions=0 # the number of entries of EXCEPTIONS in e2e/support/a11y-policy.ts: growing it is a deliberate edit of this line too
 image_tag="v1.65.1-noble"
 orig_home="$HOME"
 
@@ -50,7 +54,7 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
 checker="$tmp/check.py"
 cat >"$checker" <<'PY'
 import json, re, sys
-app, pin, tag, wsfile = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+app, pin, tag, wsfile, scan_pin, pinned_exceptions = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6])
 out = []
 def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
 def read(rel):
@@ -66,6 +70,7 @@ say(bool(re.search(r"fullyParallel: true,", cfg)) and bool(re.search(r"workers: 
 say(all(re.search(n + r": " + w + r"\b", cfg) for n, w in (("narrow", "360"), ("medium", "768"), ("wide", "1280"))) and cfg.count("browserName:") == 1 and "devices" not in cfg, "config: three viewport classes (360, 768, 1280) of ONE engine, plain viewport sizes, no device descriptors")
 n_cmd = len(re.findall(r"^\s*command:", cfg, re.M))
 say(n_cmd >= 3 and cfg.count("reuseExistingServer: false") == n_cmd and "reuseExistingServer: true" not in cfg, "config: every webServer (%d) says reuseExistingServer: false" % n_cmd)
+say(cfg.count("testIgnore: '**/a11y.spec.ts'") == 1 and "name === 'narrow' ? {} : { testIgnore" in cfg, "config: the scan's self-test (no viewport in it) runs in the narrow project only; the flows, and so the scan, run in all three")
 say("trace: 'retain-on-failure'" in cfg and ".e2e-report/results.json" in cfg and "vite build" in cfg and "vite preview" in cfg and "env -u VITE_API_BASE_URL" in cfg, "config: trace retained on failure, the json report in .e2e-report, the production build served by `vite preview`, a second build without the API variable")
 say(bool(re.search(r"^\s*globalTimeout,$", cfg, re.M)) and "e2e/support/preflight.ts" in cfg and "['./e2e/support/guard-reporter.ts']" in cfg and "spawnSync" in cfg, "config: a pre-flight (ports free, no direct runner import) runs when the config loads, a global timeout bounds the run, and the guard reporter is registered")
 gi = read(".gitignore").split()
@@ -120,7 +125,7 @@ say(len(direct(two)) == 1 and len(re.findall(r"from\s*['\"]@playwright/test['\"]
 pol = read("e2e/support/guard-policy.ts")
 lm = re.search(r"RAW_RUNNER_SPECS: readonly string\[\] = \[([^\]]*)\]", pol)
 raw_list = re.findall(r"'([^']+)'", lm.group(1)) if lm else None
-say(raw_list == ["guard-policy.spec.ts", "overflow.spec.ts"], "guard policy: the specs that may use the runner's own test are exactly guard-policy.spec.ts and overflow.spec.ts (pinned here, and again in guard-policy.spec.ts)")
+say(raw_list == ["a11y.spec.ts", "guard-policy.spec.ts", "overflow.spec.ts"], "guard policy: the specs that may use the runner's own test are exactly a11y.spec.ts, guard-policy.spec.ts and overflow.spec.ts (pinned here, and again in guard-policy.spec.ts)")
 say(raw_list is not None and all("@flow:" not in body.get(f, "@flow:") and "tag: '@support'" in body.get(f, "") for f in raw_list), "guard policy: a spec on that list exists, carries no flow tag and tags its tests @support")
 say(raw_list is not None and all(not direct(body[f]) for f in specs if f not in raw_list), "specs: no spec outside the list takes the runner package directly (any quote style, require, dynamic import, re-export; `import type` is fine)" + ("" if raw_list is None else (" (in %s)" % ", ".join(f for f in specs if f not in raw_list and direct(body[f])) if any(direct(body[f]) for f in specs if f not in raw_list) else "")))
 flow_specs = [f for f in specs if "@flow:" in body[f]]
@@ -152,19 +157,55 @@ rc_m = re.search(r"<!-- e2e-run-commands -->\n```\n(.*?)```", text, re.S)
 cmds = [l for l in rc_m.group(1).splitlines() if l.strip()] if rc_m else []
 say(len(cmds) >= 4 and cmds[0] == "pnpm e2e" and all(c == "pnpm e2e" or c.startswith("pnpm exec playwright test ") for c in cmds) and any("--list" in c for c in cmds) and any("--project=" in c for c in cmds) and any("--grep @flow:" in c for c in cmds) and any(re.search(r"e2e/[a-z-]+\.spec\.ts", c) for c in cmds) and any("--reporter=list,./e2e/support/guard-reporter.ts" in c for c in cmds), "README: the run commands (the whole tier, one spec, one project with one flow tag and an added reporter, the list) are a fenced block the live section runs literally (%d commands)" % len(cmds))
 tail = text[text.find("Not here yet:"):] if "Not here yet:" in text else ""
-say(all(k in tail for k in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data")) and "gates and CI" not in tail, "README: `Not here yet` lists the scan, other engines, visual comparison and adversarial data, and no longer lists the wiring (it is declared)")
+say(all(k in tail for k in ("other browser engines", "visual comparison", "adversarial data")) and "accessibility scan" not in tail and "gates and CI" not in tail, "README: `Not here yet` lists other engines, visual comparison and adversarial data, and no longer lists the scan or the wiring (both are here)")
 say(all(k in text for k in ("the script `e2e:prepare`", "the file `e2e/runner-image`", "the script `e2e`;")) and "never run on the hosting platform" in text, "README: names the three pieces the unit declares (`e2e`, `e2e:prepare`, `e2e/runner-image`) and says the CI job has never run on the hosting platform")
 say(all(k in text for k in ("does NOT prove", "other browser engine", "real assistive technology", "visual appearance")), "README: says what the tier does NOT prove")
 prose = re.sub(r"```.*?```", "", text + "\n" + manifest, flags=re.S)
 prose = re.sub(r"`[^`\n]*`", "", prose)
-hits = sorted(set(w.lower() for w in re.findall(r"\b(playwright|chromium|firefox|webkit|microsoft|docker|cypress|selenium|puppeteer|axe)\b", prose, re.I)))
+hits = sorted(set(w.lower() for w in re.findall(r"\b(playwright|chromium|firefox|webkit|microsoft|docker|cypress|selenium|puppeteer|axe|deque)\b", prose, re.I)))
 say(not hits, "no brand or vendor product name in the README section's prose or the manifest" + ("" if not hits else " (found: %s)" % ", ".join(hits)))
+# ---- the accessibility scan: where it is built, what it may call, which tags, how many exceptions, which version
+scan = "@axe-core/playwright"
+say(pj.get("devDependencies", {}).get(scan) == "catalog:" and scan not in pj.get("dependencies", {}), "package.json: the scan library is a devDependency spelled `catalog:`")
+wtext = open(wsfile).read() if os.path.exists(wsfile) else ""
+wss = re.search(r'^  "?@axe-core/playwright"?: (\S+)\s*$', wtext, re.M)
+sm = re.search(r"<!-- e2e-scan-catalog-line -->\n```\n([^`]*)```", readme)
+sprose = re.findall(r"`@axe-core/playwright` ([0-9][0-9.]*)\s+\(published", readme)
+svers = {"README catalog line": sm.group(1).split(":")[-1].strip() if sm else "?", "README prose": sprose[0] if sprose else "?", "workspace catalog line": wss.group(1) if wss else "?", "suite pin": scan_pin}
+say(len(set(svers.values())) == 1, "scan version agreement: the README catalog line, the README prose, the workspace catalog line and the suite name one exact version (%s)" % ", ".join("%s=%s" % kv for kv in sorted(svers.items())))
+def scan_direct(t): # the scan library taken in any spelling (an `import type` included)
+    return re.findall(r"(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+(?:type\s+)?)['\"`](?:@axe-core/[A-Za-z0-9._-]+|axe-core|axe-playwright)(?:/[^'\"`]*)?['\"`]", code(t))
+all_ts = {}
+for r, dd, ff in os.walk(app + "/e2e"):
+    for f in ff:
+        if f.endswith(".ts"): all_ts[os.path.relpath(r + "/" + f, app + "/e2e")] = open(r + "/" + f).read()
+who = sorted(f for f, t in all_ts.items() if scan_direct(t))
+say(who == ["support/a11y.ts"], "scan: the scan library is imported by support/a11y.ts and by no other file of e2e/" + ("" if who == ["support/a11y.ts"] else " (found in: %s)" % ", ".join(who)))
+BUILDER = r"\.(include|exclude|disableRules|withRules|withTags|disableFrame)\s*\("
+refused = sorted(f for f, t in all_ts.items() if re.search(BUILDER, code(t)) or (f != "support/a11y.ts" and re.search(r"\.(setLegacyMode|options)\s*\(", code(t))))
+say(not refused, "scan: no file of e2e/ calls the builder's include, exclude, disableRules, withRules, withTags or disableFrame, and only support/a11y.ts may call options or setLegacyMode (exceptions live in the policy table, applied after the scan)" + ("" if not refused else " (in: %s)" % ", ".join(refused)))
+a11y = all_ts.get("support/a11y.ts", "")
+OPT = "new AxeBuilder({ page }).options({ runOnly: { type: 'tag', values: [...WCAG_TAGS] }, resultTypes: ['violations', 'incomplete'] });"
+say(code(a11y).count(OPT) == 1 and code(a11y).count("new AxeBuilder(") == 1 and len(re.findall(r"\.options\(", code(a11y))) == 1 and len(re.findall(r"runOnly", "\n".join(code(t) for t in all_ts.values()))) == 1 and len(re.findall(r"setLegacyMode\(", a11y)) <= 1 and (not re.search(r"setLegacyMode\(", a11y) or "if (page.frames().length === 1) builder.setLegacyMode(true);" in a11y), "scan: the builder is made once, in support/a11y.ts, run only on exactly the policy's tag set and keeping the violations and incomplete results, and the single-document mode is used only for a page with no child frame")
+apol = all_ts.get("support/a11y-policy.ts", "")
+tm = re.search(r"WCAG_TAGS: readonly string\[\] = \[([^\]]*)\]", apol)
+say(tm is not None and re.findall(r"'([^']+)'", tm.group(1)) == ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"], "scan: the tag set is exactly wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa")
+em = re.search(r"EXCEPTIONS: readonly Exception\[\] = \[(.*?)\n?\];", apol, re.S)
+ex_n = len(re.findall(r"\brule: '", em.group(1))) if em else -1
+ex_reasons = len(re.findall(r"\breason: '[^']{20,}'", em.group(1))) if em else -1
+say(ex_n == pinned_exceptions and ex_reasons == ex_n, "scan: the exception table holds %d entr%s, the pinned count (%d), each with a reason of 20 characters or more" % (ex_n, "y" if ex_n == 1 else "ies", pinned_exceptions))
+say("['violation', results.violations], ['incomplete', results.incomplete]" in apol and "got !== e.nodes" in apol and "ctx.judgeStale" in apol and "e.selector === sel" in apol, "scan: the policy fails on violations AND incomplete results, matches by rule, kind, state, selector and exact count, and judges a stale entry")
+fa = [m.start() for m in re.finditer(r"await assertAccessible\(", fx)]
+say(len(fa) == 2 and 0 < at("export async function settled") < fa[0] < at("const PINNED_APP_ORIGINS") < at("for (const p of context.pages())") < fa[1] < at("after the last settled") and "judgeStale: true" in fx[fa[0]:fa[0] + 120], "fixture: the scan runs in `settled` (judging stale entries) and in the teardown's final-state loop, and nowhere else")
+asp = body.get("a11y.spec.ts", "")
+say(all(("rule: '%s', id: '" % r) in asp for r in ("image-alt", "label", "color-contrast", "button-name", "duplicate-id-aria", "aria-hidden-focus", "target-size")) and all(r in asp for r in ("incomplete", "stale exception")) and "tag: '@support'" in asp, "scan: its self-test names a page for each of image-alt, label, color-contrast, button-name, duplicate-id-aria, aria-hidden-focus and target-size, the undecided case and the stale exception")
+say(all(k in text for k in ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "cannot detect all types of WCAG violations", "EXCEPTIONS", "FAILS as stale", "`incomplete`", "e2e/support/a11y-policy.ts", "What stays manual")), "README: names the scan's tag set, its `incomplete` handling, the library's own caveat that automated testing cannot detect all violations, what stays manual, and where and how to add an exception (and that a stale one fails)")
 junk = [r for r, d, f in os.walk(app + "/e2e") if any(x in (r + "/").split("/") for x in ("node_modules", "dist", "test-results"))]
 say(not junk, "no generated directory inside e2e/")
 print("\n".join(out))
 PY
 
-check() { python3 -I -B "$checker" "$1" "$runner_pin" "$image_tag" "${2:-$root_mod/pnpm-workspace.yaml}"; }
+check() { python3 -I -B "$checker" "$1" "$runner_pin" "$image_tag" "${2:-$root_mod/pnpm-workspace.yaml}" "$scan_pin" "$pinned_exceptions"; }
 out="$(check "$pkg")"; report "$out"
 
 # ---- hermetic mutants: a copy that breaks one rule must FAIL that rule's line (the control copy must be all ok first)
@@ -195,6 +236,8 @@ hmut "forbidOnly tied to CI" playwright.config.ts "forbidOnly: true," "forbidOnl
 hmut "retries 1" playwright.config.ts "retries: 0," "retries: 1," "retries is 0"
 hmut "failOnFlakyTests removed" playwright.config.ts "failOnFlakyTests: true," "" "failOnFlakyTests"
 hmut "reused server" playwright.config.ts "reuseExistingServer: false," "reuseExistingServer: true," "reuseExistingServer"
+hmut "the scan self-test ignored in no project" playwright.config.ts "...(name === 'narrow' ? {} : { testIgnore: '**/a11y.spec.ts' })," "" "the scan's self-test (no viewport in it) runs in the narrow project only"
+hmut "a flow spec ignored in a project" playwright.config.ts "{ testIgnore: '**/a11y.spec.ts' }" "{ testIgnore: '**/account-summary.spec.ts' }" "the scan's self-test (no viewport in it) runs in the narrow project only"
 hmut "a viewport class dropped" playwright.config.ts "medium: 768" "medium: 1024" "three viewport classes"
 hmut "a second engine" playwright.config.ts "browserName: 'chromium' as const," "browserName: 'chromium' as const, extra: { browserName: 'x' }," "three viewport classes"
 hmut "a focused test" e2e/account-summary.spec.ts "test('a dropped" "test.only('a dropped" ".only"
@@ -215,7 +258,7 @@ hmut "a spec taking the runner with a dynamic import" e2e/account-summary.spec.t
 const raw = await import('@playwright/test');" "no spec outside the list takes the runner package directly"
 hmut "a spec taking only the type from the runner" e2e/account-summary.spec.ts "import type { Page } from '@playwright/test';" "import type { Page } from \"@playwright/test\";
 import { test as raw } from 'playwright-core';" "no spec outside the list takes the runner package directly"
-hmut "the exemption list widened" e2e/support/guard-policy.ts "['guard-policy.spec.ts', 'overflow.spec.ts']" "['guard-policy.spec.ts', 'overflow.spec.ts', 'account-summary.spec.ts']" "exactly guard-policy.spec.ts and overflow.spec.ts"
+hmut "the exemption list widened" e2e/support/guard-policy.ts "['a11y.spec.ts', 'guard-policy.spec.ts', 'overflow.spec.ts']" "['a11y.spec.ts', 'guard-policy.spec.ts', 'overflow.spec.ts', 'account-summary.spec.ts']" "exactly a11y.spec.ts, guard-policy.spec.ts and overflow.spec.ts"
 hmut "the guard reporter dropped from the config" playwright.config.ts "['./e2e/support/guard-reporter.ts']" "['dot']" "guard reporter is registered"
 hmut "the global timeout dropped" playwright.config.ts "  globalTimeout,
 " "" "a global timeout bounds the run"
@@ -246,7 +289,7 @@ hmut "e2e:prepare with a tail that hides a failure" package.json '"e2e:prepare":
 hmut "the README no longer names the prepare script" README.md 'the script `e2e:prepare`' 'the prepare script' "names the three pieces"
 hmut "the README no longer names the image file" README.md 'the file `e2e/runner-image`' 'the image file' "names the three pieces"
 hmut "the README claims the job already ran" README.md 'The CI job has never run on the hosting platform' 'The CI job runs on the hosting platform' "names the three pieces"
-hmut "the README lists the wiring as missing again" README.md "and a first run of the declared CI job on the hosting platform" "and wiring this tier into the monorepo's gates and CI" "no longer lists the wiring"
+hmut "the README lists the wiring as missing again" README.md "and a first run of the declared CI job on the hosting platform" "and wiring this tier into the monorepo's gates and CI" "no longer lists the scan or the wiring"
 hmut "the runner as a range" package.json '"@playwright/test": "catalog:"' '"@playwright/test": "^1.65.1"' "devDependency spelled"
 hmut "the e2e script with ||" package.json "tsc -p e2e/tsconfig.json && playwright test" "playwright test || true" "package.json: \`e2e\`"
 hmut "a brand name in the README prose" README.md "## Browser tests
@@ -255,6 +298,50 @@ hmut "a brand name in the README prose" README.md "## Browser tests
 
 The Playwright tier. " "no brand"
 hmut "a pin that drifted from the image tag" README.md "playwright:$image_tag" "playwright:v1.64.1-noble" "image tag"
+hmut "the README lists the scan as missing again" README.md "Not here yet: other browser engines" "Not here yet: an accessibility scan, other browser engines" "no longer lists the scan or the wiring"
+hmut "the scan dropped from settled" e2e/support/fixtures.ts "    await assertAccessible(page, label, { state: label, judgeStale: true, memo: true });
+" "" "the scan runs in \`settled\`"
+hmut "the scan dropped from the final-state loop" e2e/support/fixtures.ts "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, memo: true, skipBlank: true });
+" "" "the scan runs in \`settled\`"
+hmut "a third scan call in the fixture" e2e/support/fixtures.ts "    const served = await api.served();" "    await assertAccessible(page, 'extra', { state: undefined, judgeStale: false });
+    const served = await api.served();" "the scan runs in \`settled\`"
+hmut "a wcag tag dropped from the scan" e2e/support/a11y-policy.ts "'wcag21aa', 'wcag22aa'];" "'wcag21aa'];" "the tag set is exactly"
+hmut "a rule-set tag added to the scan" e2e/support/a11y-policy.ts "'wcag21aa', 'wcag22aa'];" "'wcag21aa', 'wcag22aa', 'best-practice'];" "the tag set is exactly"
+hmut "an exception added without the pinned count" e2e/support/a11y-policy.ts "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a long enough reason for the table', states: ['ready'], selector: '.a', nodes: 1 },
+];" "the exception table holds 1 entry"
+hmut "an exception without a reason" e2e/support/a11y-policy.ts "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'x', states: ['ready'], selector: '.a', nodes: 1 },
+];" "each with a reason"
+hmut "a spec importing the scan library" e2e/account-summary.spec.ts "import { expect, settled, test } from './support/fixtures.ts';" "import { expect, settled, test } from './support/fixtures.ts';
+import AxeBuilder from '@axe-core/playwright';" "imported by support/a11y.ts and by no other file"
+hmut "a support file importing the scan library by require" e2e/support/overflow.ts "import type { Page } from '@playwright/test';" "import type { Page } from '@playwright/test';
+const A = require('axe-core');" "imported by support/a11y.ts and by no other file"
+hmut "the scan library no longer imported where it is built" e2e/support/a11y.ts "import AxeBuilder from '@axe-core/playwright';" "import { AxeBuilder } from './fake.ts';" "imported by support/a11y.ts and by no other file"
+hmut "a rule disabled in the builder" e2e/support/a11y.ts "const r = await builder.analyze();" "const r = await builder.disableRules(['color-contrast']).analyze();" "no file of e2e/ calls the builder"
+hmut "the builder run on a narrower tag set" e2e/support/a11y.ts "values: [...WCAG_TAGS] }" "values: ['wcag2a'] }" "run only on exactly the policy's tag set"
+hmut "the builder dropping the incomplete results" e2e/support/a11y.ts "resultTypes: ['violations', 'incomplete'] }" "resultTypes: ['violations'] }" "run only on exactly the policy's tag set"
+hmut "a rule set switched on with withTags in the scan file" e2e/support/a11y.ts "const r = await builder.analyze();" "const r = await builder.withTags(['best-practice']).analyze();" "no file of e2e/ calls the builder"
+hmut "an element excluded in a spec" e2e/account-summary.spec.ts "const region = (page: Page) =>" "const skipIt = (b: { exclude(s: string): unknown }) => b.exclude('.web-error');
+const region = (page: Page) =>" "no file of e2e/ calls the builder"
+hmut "builder options set in the policy file" e2e/support/a11y-policy.ts "const MAX_LISTED = 8;" "const MAX_LISTED = 8;
+const off = (b: { options(o: unknown): unknown }) => b.options({ rules: { 'target-size': { enabled: false } } });" "no file of e2e/ calls the builder"
+hmut "the single-document mode used for every page, frames included" e2e/support/a11y.ts "if (page.frames().length === 1) builder.setLegacyMode(true);" "builder.setLegacyMode(true);" "the single-document mode is used only for a page with no child frame"
+hmut "the single-document mode set in a spec helper" e2e/support/overflow.ts "export async function assertNoOverflow" "const legacy = (b: { setLegacyMode(v: boolean): unknown }) => b.setLegacyMode(true);
+export async function assertNoOverflow" "only support/a11y.ts may call options or setLegacyMode"
+hmut "a second builder configuration in a spec helper" e2e/support/overflow.ts "export async function assertNoOverflow" "const other = (b: { options(o: unknown): unknown }) => b.options({ runOnly: { type: 'tag', values: ['wcag2a'] } });
+export async function assertNoOverflow" "only support/a11y.ts may call options"
+hmut "the incomplete results ignored by the policy" e2e/support/a11y-policy.ts "['incomplete', results.incomplete]" "['incomplete', [] as readonly RawRule[]]" "AND incomplete results"
+hmut "the stale check dropped from the policy" e2e/support/a11y-policy.ts "if (got !== e.nodes)" "if (got < 0)" "judges a stale entry"
+hmut "the exception count not exact" e2e/support/a11y-policy.ts "if (got !== e.nodes)" "if (got === 0)" "judges a stale entry"
+hmut "the scan self-test without the contrast case" e2e/a11y.spec.ts "rule: 'color-contrast', id: 'c-pale'" "rule: 'colour-contrast', id: 'c-pale'" "its self-test names a page for each"
+hmut "the scan version drifted in the workspace file" pnpm-workspace.yaml '"@axe-core/playwright": 4.14.0' '"@axe-core/playwright": 4.13.0' "scan version agreement"
+hmut "the scan version drifted in the README line" README.md '"@axe-core/playwright": 4.14.0' '"@axe-core/playwright": 4.13.0' "scan version agreement"
+hmut "the scan version drifted in the README prose" README.md '`@axe-core/playwright` 4.14.0' '`@axe-core/playwright` 4.13.0' "scan version agreement"
+hmut "the scan library as a range" package.json '"@axe-core/playwright": "catalog:"' '"@axe-core/playwright": "^4.14.0"' "the scan library is a devDependency spelled"
+hmut "the README without the library's own caveat" README.md "cannot detect all types of WCAG violations" "cannot detect some violations" "the library's own caveat"
+hmut "the README without the stale-exception rule" README.md "FAILS as stale at that state's" "is reported at that state's" "where and how to add an exception"
+hmut "a brand name in the scan paragraph" README.md "The accessibility scan. \`settled(page, label)\` runs it" "The accessibility scan, a Deque product. \`settled(page, label)\` runs it" "no brand"
 hmut "the fake API importing a dependency" e2e/support/fake-api.ts "import { createServer } from 'node:http';" "import { createServer } from 'node:http';
 import express from 'express';" "fake API"
 
@@ -302,7 +389,7 @@ else
       coverage() { (cd "$pk" && timeout 60 pnpm exec playwright test --list --reporter=json 2>/dev/null | node e2e/support/flow-coverage.ts e2e/flows.yaml 2>&1); }
       tsc_e2e() { (cd "$pk" && timeout 90 pnpm exec tsc -p e2e/tsconfig.json 2>&1); }
 
-      expected_tests=54 # 18 flow tests and 6 support tests in each of the three projects
+      expected_tests=70 # 10 flow tests and 9 support tests in each of the three projects, and the scan's 13 self-tests in the narrow project only
       t0=$SECONDS
       root_tier() { (cd "$ws" && timeout 60 pnpm --dir apps/web run e2e:prepare 2>&1 && timeout 250 pnpm --dir apps/web run e2e 2>&1); }
       out="$(root_tier)"; rc=$?
@@ -314,7 +401,7 @@ else
       [[ $rc -eq 0 ]] && pass "live: flow coverage is green ($(tail -n 1 <<<"$out"))" || fail "live: flow coverage" "$(head -c 240 <<<"$out")"
 
       # pristine copies of everything a mutant touches, restored after each mutant and compared with the app's own files at the end
-      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts apps/web/package.json packages/format/src
+      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts apps/web/package.json packages/format/src packages/theme/dist
       restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-* "$pk"/zz-mutant-*; tar -C "$ws" -xf "$tmp/pristine.tar"; }
       patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
         python3 -I -B - "$1" "$2" "$3" <<'PY'
@@ -411,7 +498,7 @@ TS
       p_no_final() { patch "$pk/e2e/support/fixtures.ts" "for (const p of context.pages()) {" "for (const p of [] as Page[]) {"; }
       p_no_reporter() { patch "$pk/playwright.config.ts" "['./e2e/support/guard-reporter.ts']" "['dot']"; }
       p_no_scan() { patch "$pk/playwright.config.ts" "if (process.env['TEST_WORKER_INDEX'] === undefined) {" "if (false as boolean) {"; }
-      p_widen() { patch "$pk/e2e/support/guard-policy.ts" "['guard-policy.spec.ts', 'overflow.spec.ts']" "['guard-policy.spec.ts', 'overflow.spec.ts', 'account-summary.spec.ts']"; }
+      p_widen() { patch "$pk/e2e/support/guard-policy.ts" "['a11y.spec.ts', 'guard-policy.spec.ts', 'overflow.spec.ts']" "['a11y.spec.ts', 'guard-policy.spec.ts', 'overflow.spec.ts', 'account-summary.spec.ts']"; }
       p_jpy_digits() { patch "$ws/packages/format/src/money.ts" "const digits = resolved.maximumFractionDigits;" "const digits = 2;"; }
       p_hidden_ignored() { patch "$pk/e2e/support/overflow.ts" "if (inHiddenLabel(el)) continue;" ""; }
       p_hidden_any() { patch "$pk/e2e/support/overflow.ts" "r.height <= 1 && st.overflowX === 'hidden' && st.overflowY === 'hidden' && clipped;" "r.height <= 1 && st.overflowX === 'hidden' && st.overflowY === 'hidden';"; }
@@ -435,6 +522,42 @@ TS
       mutant "the exemption list widened to a flow spec" p_widen 'exemption list is exactly' tier --project=narrow --grep '@support'
       mutant "the visually-hidden label reported again" p_hidden_ignored 'visually-hidden label' tier --project=narrow --grep '@support'
       mutant "any 1 px box treated as visually hidden (no clip needed)" p_hidden_any 'visually-hidden label' tier --project=narrow --grep '@support'
+      # the accessibility scan on the REAL app: a broken screen must go RED with the rule id, and GREEN once the scan call is removed
+      p_noname() { patch "$pk/src/ErrorNotice.tsx" "          Try again
+        </Button>" "          <span aria-hidden=\"true\">Try again</span>
+        </Button>"; }
+      p_contrast() { patch "$ws/packages/theme/dist/theme.css" "--ds-color-text-primary: #1b2028;" "--ds-color-text-primary: #c8ccd2;"; }
+      p_region() { patch "$pk/src/DataView.tsx" 'aria-live="polite" aria-busy' 'aria-live="loud" aria-busy'; }
+      mutant "the retry button loses its accessible name (scan: button-name)" p_noname 'button-name \((critical|serious|moderate|minor), violation\) at' tier --project=narrow --grep '@flow:F2'
+      mutant "the body text colour is almost the page colour (scan: color-contrast)" p_contrast 'color-contrast \((critical|serious|moderate|minor), violation\) at' tier --project=narrow --grep '@flow:F1'
+      mutant "the live region gets an invalid aria-live value (scan: aria-valid-attr-value)" p_region 'aria-valid-attr-value \((critical|serious|moderate|minor), violation\) at' tier --project=narrow --grep '@flow:F1'
+      # the scan message names the state, the viewport and the rule (read once, from the contrast mutant at the widest viewport)
+      p_contrast_wide() { p_contrast; }
+      mutant "the same contrast break, read at 1280 px: the message names the state and the width" p_contrast_wide 'state "ready" at 1280 px: accessibility: [0-9]+ finding' tier --project=wide --grep '@flow:F1'
+      # the policy table on the real app: an exception that matches nothing fails as stale at its own state; a real entry silences exactly its element
+      p_stale() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1 },
+];"; }
+      mutant "an exception that matches nothing in a state it names (stale)" p_stale 'stale exception: color-contrast \(violation\) at \.nothing says 1 element\(s\) in this state and 0 matched' tier --project=narrow --grep '@flow:F1'
+      p_scan_import() { printf "import AxeBuilder from '@axe-core/playwright';\nimport { test } from './support/fixtures.ts';\ntest('a spec building its own scan', { tag: '@flow:F1' }, async ({ page }) => {\n  void AxeBuilder;\n  await page.goto('/');\n});\n" >"$pk/e2e/zz-mutant-scan.spec.ts"; }
+      mutant "a spec importing the scan library (refused when the config loads)" p_scan_import 'zz-mutant-scan\.spec\.ts:1 imports the accessibility scan library directly' tier --project=narrow --grep '@flow:F1'
+      # vacuity: with the scan call removed from `settled` and from the final-state loop, the SAME broken screens go GREEN, so the scan is what catches them
+      p_noscan_settled() { patch "$pk/e2e/support/fixtures.ts" "    await assertAccessible(page, label, { state: label, judgeStale: true, memo: true });
+" ""; }
+      p_noscan_final() { patch "$pk/e2e/support/fixtures.ts" "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, memo: true, skipBlank: true });
+" ""; }
+      unscanned() { # <name> <screen patcher> <grep>
+        local name="$1" broke="$2" g="$3"
+        restore; "$broke" || { restore; fail "live vacuity $name: the screen mutation did not apply"; return; }
+        p_noscan_settled && p_noscan_final || { restore; fail "live vacuity $name: the scan removal did not apply"; return; }
+        local o rc; o="$(tier --project=narrow --grep "$g")"; rc=$?
+        restore
+        if [[ $rc -eq 0 ]]; then pass "live vacuity: $name goes GREEN once the scan call is removed from settled and from the final-state loop (so the scan is what catches it)"; else fail "live vacuity $name: still RED without the scan" "$(grep -E 'Error|error' <<<"$o" | head -n 2 | head -c 240)"; fi
+      }
+      unscanned "the nameless retry button" p_noname '@flow:F2'
+      unscanned "the low-contrast body text" p_contrast '@flow:F1'
+      unscanned "the invalid live-region value" p_region '@flow:F1'
+
       # vacuity: with the guard layer REMOVED the same bad spec goes GREEN, so the layer is what turns it red
       unguarded() { # <name> <bad-spec patcher> <guard remover patcher...>
         local name="$1" badspec="$2"; shift 2
@@ -501,7 +624,7 @@ test('second page: a 2000 px element at the end', { tag: '@zz' }, async ({ page,
 test('second page: opened and left clean', { tag: '@zz' }, async ({ page, context, api }) => {
   await open(page, api);
   const other = await context.newPage();
-  await other.setContent('<p>clean</p>');
+  await other.setContent('<!doctype html><html lang="en"><head><title>clean</title></head><body><main><p>clean</p></main></body></html>');
 });
 TS
         cat >"$pk/e2e/zz-mutant-browser.spec.ts" <<'TS'
@@ -522,7 +645,7 @@ import { settled, test } from './support/fixtures.ts';
 // a spec that points its project's baseURL at an origin the pinned constants do not name
 test.use({ baseURL: 'http://127.0.0.1:4999' });
 test('baseURL overridden to an unpinned origin', { tag: '@zz' }, async ({ page }) => {
-  await page.route('http://127.0.0.1:4999/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>x</title><p>x</p>' }));
+  await page.route('http://127.0.0.1:4999/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html lang="en"><head><title>x</title></head><body><main><p>x</p></main></body></html>' }));
   await page.goto('/');
   await settled(page, 'ready');
 });
@@ -625,6 +748,7 @@ TS
 import { settled, test } from './support/fixtures.ts';
 test('a spec that takes SLOW_MS', { tag: '@zz' }, async ({ page }) => {
   await new Promise((r) => setTimeout(r, Number(process.env['SLOW_MS'])));
+  await page.setContent('<!doctype html><html lang="en"><head><title>x</title></head><body><main><p>x</p></main></body></html>');
   await settled(page, 'blank');
 });
 TS
