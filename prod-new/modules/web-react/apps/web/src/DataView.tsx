@@ -1,12 +1,12 @@
 import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { describeError } from '@ds-scope/api-client';
-import type { ApiError, ErrorView } from '@ds-scope/api-client';
-import type { Remote } from './useRemote.ts';
+import type { ErrorView } from '@ds-scope/api-client';
+import { openRemote } from './openRemote.ts';
+import type { Remote } from './remote.ts';
 
-/** What the `error` render prop receives. `retry` exists ONLY when trying the same call again can help (network, timeout, 408, 429, 5xx). */
+/** What the `error` render prop receives: the view name and a retry, and NOT the error object (a screen may not touch it; `ErrorNotice` writes text per view). `retry` exists ONLY when trying the same call again can help (network, timeout, 408, 429, 5xx). */
 export interface ErrorInfo {
-  readonly error: ApiError;
   readonly view: ErrorView['view'];
   readonly retry: (() => void) | undefined;
 }
@@ -23,17 +23,18 @@ export interface DataViewProps<T> {
 }
 
 /**
- * The ONLY way the app renders a remote result. It owns the live region that announces loading to ready or error
+ * The ONLY way the app renders a remote result: the value sits inside the opaque `Remote` handle and this is the one file that opens it (`openRemote`). It owns the live region that announces loading to ready or error
  * (`aria-live="polite"`, `aria-busy` while loading) and the focus: a retry moves focus to the region first, because the
  * button that was clicked is about to leave the page.
  */
 export function DataView<T>({ remote, isEmpty, loading, empty, error, ready }: DataViewProps<T>) {
   const region = useRef<HTMLDivElement>(null);
+  const state = openRemote(remote);
   let content: ReactNode;
-  if (remote.status === 'loading') {
+  if (state.status === 'loading') {
     content = loading();
-  } else if (remote.status === 'error') {
-    const view = describeError(remote.error);
+  } else if (state.status === 'error') {
+    const view = describeError(state.error);
     const reload = remote.reload;
     const retry = view.retryable
       ? () => {
@@ -41,12 +42,12 @@ export function DataView<T>({ remote, isEmpty, loading, empty, error, ready }: D
           reload();
         }
       : undefined;
-    content = error({ error: remote.error, view: view.view, retry });
+    content = error({ view: view.view, retry });
   } else {
-    content = isEmpty(remote.value) ? empty() : ready(remote.value);
+    content = isEmpty(state.value) ? empty() : ready(state.value);
   }
   return (
-    <div ref={region} tabIndex={-1} aria-live="polite" aria-busy={remote.status === 'loading'} className="web-region">
+    <div ref={region} tabIndex={-1} aria-live="polite" aria-busy={state.status === 'loading'} className="web-region">
       {content}
     </div>
   );

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ALLOW_LIST_RULES, IMPORTABLE, RULES, checkCss, checkSource } from './support/rules.ts';
+import { ALLOW_LIST_RULES, APP_GLOBALS, ENV_NAMES, IMPORTABLE, RULES, checkCss, checkSource, importsEntryOrWiring } from './support/rules.ts';
 import type { Rule } from './support/rules.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,19 +21,26 @@ const FIXTURES: readonly Fixture[] = [
   { rule: 'dynamic-import', bad: ["const m = import('./x.ts');"], good: ["import type { A } from './a.ts';"] },
   { rule: 'endpoint-import', bad: ["import { getAccount } from '@ds-scope/api-client';", "import * as c from '@ds-scope/api-client';", "import { describeError, request } from '@ds-scope/api-client';"], good: ["import type { Account } from '@ds-scope/api-client';", "import { describeError, type ApiError } from '@ds-scope/api-client';", "import { parseBase } from '@ds-scope/api-client';"] },
   { rule: 'endpoint-import', file: 'wiring.ts', bad: [], good: ["import { getAccount } from '@ds-scope/api-client';"] },
-  { rule: 'import-meta', file: 'main.tsx', bad: ['const e = import.meta.env.VITE_API_BASE_URL;', 'const u = import.meta.url;'], good: ['go(import.meta.env);'] },
-  { rule: 'import-meta', file: 'config.ts', bad: ['go(import.meta.env);'], good: [] },
+  { rule: 'import-meta', file: 'main.tsx', bad: ['go(import.meta.env);', 'const u = import.meta.url;', 'go({ ...import.meta.env });', 'const k = Object.keys(import.meta.env);', 'const { VITE_API_BASE_URL } = import.meta.env;', "go(import.meta.env['VITE_API_BASE_URL']);", 'go(import.meta.env.VITE_OTHER);', 'const m = import.meta.env.MODE;'], good: ['go({ VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL });'] },
+  { rule: 'import-meta', file: 'config.ts', bad: ['go(import.meta.env.VITE_API_BASE_URL);', 'go(import.meta.env);'], good: [] },
   { rule: 'fetch-reference', bad: ['const r = await fetch(u);', 'const f = fetch;', "const f = g['fetch'];"], good: ['const fetcher = 1;'] },
   { rule: 'fetch-reference', file: 'wiring.ts', bad: ['const r = globalThis.fetch(u);', 'const c = { fetch: globalThis.fetch.bind(globalThis), g: globalThis.fetch.bind(globalThis) };', 'const r = await fetch(u);'], good: ['const c = { fetch: globalThis.fetch.bind(globalThis) };'] },
-  { rule: 'ambient-global', bad: ['const w = window.innerWidth;', 'const a = navigator.language;', 'history.pushState(1);', 'const t = document.title;', 'const e = process.env;', "const r = require('x');", 'const s = self;'], good: ['const t = el.title;', 'const history2 = [];', "declare module '*.css';"] },
+  { rule: 'ambient-global', bad: ['const w = window.innerWidth;', 'const a = navigator.language;', 'history.pushState(1);', 'const t = document.title;', 'const e = process.env;', "const r = require('x');", 'const s = self;', 'top.location.href = u;', 'open(u);', 'new Image().src = u;', 'console.log(value);', 'setInterval(() => 1, 5);', 'const t = setTimeout(go, 5);', 'const id = crypto.randomUUID();'], good: ['const el = { title: 1 };\nconst t = el.title;', 'const history2 = [];', "declare module '*.css';", 'const c = new AbortController();\nconst u = undefined;', 'const f = (v: string) => v.length;', 'function g<T>(a: T[]) {\n  return a.length;\n}', 'const e = <p>Nothing.</p>;', 'const e = <p aria-live="polite">Nothing to show for this name.</p>;', 'type Row = Record<string, Readonly<Date>>;'] },
   { rule: 'ambient-global', file: 'main.tsx', bad: ['const w = window.name;'], good: ["const h = document.getElementById('root');"] },
   { rule: 'ambient-global', file: 'wiring.ts', bad: ['const t = document.title;'], good: ['const g = globalThis;'] },
+  { rule: 'remote-open', bad: ["import { openRemote } from './openRemote.ts';", "import type { Remote } from './openRemote.ts';", "import { SLOT } from './remote.ts';", "import { makeRemote } from '../remote.ts';"], good: ["import type { Remote } from './remote.ts';", "import { useRemote } from '../useRemote.ts';"] },
+  { rule: 'remote-open', file: 'DataView.tsx', bad: ["import { makeRemote } from './remote.ts';"], good: ["import { openRemote } from './openRemote.ts';"] },
+  { rule: 'remote-open', file: 'useRemote.ts', bad: ["import { openRemote } from './openRemote.ts';"], good: ["import { makeRemote } from './remote.ts';"] },
+  { rule: 'arithmetic', bad: ['const a = +amount > 0;', 'const b = amount * 1;', 'const c = amount - 0;\nconst d = a / b;', 'n++;', 'total += amount;', 'const e = a + b;', 'const f = a + 1;', 'const g = a % 2;'], good: ["const t = 'x' + label;", 'const e = <p aria-live="polite" className="x">Done</p>;', 'const e = <br />;', 'const n = -1;'] },
+  { rule: 'arithmetic', file: 'useRemote.ts', bad: ['const a = r + 1;\nconst b = r + 1;'], good: ['const a = r + 1;'] },
+  { rule: 'blank-target', bad: ['const e = <a href="#x" target="_blank">go</a>;', 'const e = <a href="#x" target={t}>go</a>;', 'const e = <a href="#x" target="_blank" rel="author">go</a>;'], good: ['const e = <a href="#x" target="_blank" rel="noopener noreferrer">go</a>;', 'const e = <a href="#x" target="_self">go</a>;', 'const e = <a href="#x">go</a>;'] },
+  { rule: 'url-expression', bad: ['const e = <a href={url}>go</a>;', 'const e = <img src={u} />;', 'const e = <iframe src={`${base}/x`} />;', 'const e = <form action={a} />;', 'el.href = u;'], good: ['const e = <a href="#top">go</a>;', 'const e = <img src="logo.svg" />;', 'const e = <img src={"logo.svg"} />;'] },
   { rule: 'network-api', bad: ['const x = new XMLHttpRequest();', 'const s = new WebSocket(u);', 'const e = new EventSource(u);', 'n.sendBeacon(u, d);'], good: ['const socketCount = 1;'] },
   { rule: 'storage', bad: ["localStorage.setItem('a', 'b');", 'sessionStorage.clear();', 'const c = d.cookie;', 'const db = indexedDB;'], good: ['const stored = 1;'] },
   { rule: 'format-api', bad: ["const f = new Intl.NumberFormat('en');", 'const s = n.toLocaleString();', 'const s = n.toFixed(2);', 'const s = n.toPrecision(3);'], good: ['const s = formatMoney(a, c, o);'] },
   { rule: 'float-coercion', bad: ['const n = Number(balance);', 'const n = parseFloat(a);', 'const n = parseInt(a, 10);', 'const n = Math.round(a);'], good: ['const n = 1;'] },
   { rule: 'dynamic-code', bad: ["eval('1');", "const f = new Function('return 1');"], good: ['const evaluate = 1;'] },
-  { rule: 'dangerous-html', bad: ['const e = <div dangerouslySetInnerHTML={{ __html: h }} />;', 'el.innerHTML = h;', 'el.insertAdjacentHTML(p, h);'], good: ['const e = <div>{text}</div>;'] },
+  { rule: 'dangerous-html', bad: ['const e = <div dangerouslySetInnerHTML={{ __html: h }} />;', 'el.innerHTML = h;', 'el.insertAdjacentHTML(p, h);', 'const e = <iframe srcDoc={h} />;', 'const e = <iframe srcdoc={h} />;'], good: ['const e = <div>{text}</div>;'] },
   { rule: 'inline-style', bad: ["const e = <div style={{ margin: 0 }} />;", "el.style.margin = '0';", 'const o = { style: s };'], good: ["const e = <div className=\"web-region\" />;", 'const styled = 1;'] },
   { rule: 'raw-literal', bad: ["const c = '#ff0000';", "const w = '12px';", "const d = '200ms';", "const c = 'rgb(0, 0, 0)';", "const w = '100%';", 'const c = `#abc ${x}`;'], good: ["const s = 'web-region';", "const t = 'Loading the account.';", 'const w = `${n}px`;'] },
   { rule: 'url-literal', bad: ["const u = 'https://api.example.test/v1';", 'const u = `https://${h}/v1`;', "const u = 'http://localhost:8080/x';", "const u = 'wss://x.test';"], good: ["const u = 'http://localhost';", "const u = 'http://127.0.0.1';"] },
@@ -64,7 +71,9 @@ describe('every rule has a bad and a good fixture, and the fixtures bite', () =>
     }
     for (const good of fx.good) {
       it(`${fx.rule} accepts in ${where}: ${good.replace(/\n/g, ' ').slice(0, 70)}`, () => {
-        expect(checkSource(where, good)).toEqual([]);
+        // A one-line fixture for another rule uses free names (`el`, `h`, `a`); `ambient-global` is proven by its own fixtures
+        // above and by every file of src/ below, so it is set aside here, never for its own fixtures.
+        expect(checkSource(where, good).filter((f) => fx.rule === 'ambient-global' || f.rule !== 'ambient-global')).toEqual([]);
       });
     }
   }
@@ -87,9 +96,20 @@ describe('the allow-lists', () => {
   it('the importable specifiers are exactly react, react-dom (and its client entry) and the four workspace packages', () => {
     expect([...IMPORTABLE].sort()).toEqual(['@ds-scope/api-client', '@ds-scope/format', '@ds-scope/theme', '@ds-scope/theme/css', '@ds-scope/ui', 'react', 'react-dom', 'react-dom/client']);
   });
-  it('the allow-list rules are rules, and five of them are allow-lists', () => {
+  it('the allow-list rules are rules, and six of them are allow-lists', () => {
     expect(ALLOW_LIST_RULES.every((r) => RULES.includes(r))).toBe(true);
-    expect(ALLOW_LIST_RULES).toHaveLength(5);
+    expect(ALLOW_LIST_RULES).toHaveLength(6);
+  });
+  it('every global on the app list is really used somewhere in src/ (an entry nobody uses is a hole)', () => {
+    const all = rel('src').filter((f) => /\.tsx?$/.test(f)).map((f) => readFileSync(join(root, 'src', f), 'utf8')).join('\n');
+    expect(Object.keys(APP_GLOBALS).filter((g) => !new RegExp(`\\b${g}\\b`).test(all))).toEqual([]);
+  });
+  it('env.d.ts declares exactly the variables on ENV_NAMES, and main.tsx reads each by name', () => {
+    const dts = readFileSync(join(root, 'src', 'env.d.ts'), 'utf8').replace(/\/\/.*$/gm, '');
+    const declared = [...(dts.match(/interface ImportMetaEnv \{([^}]*)\}/)?.[1] ?? '').matchAll(/readonly (\w+)\??:/g)].map((m) => m[1]).sort();
+    expect(declared).toEqual([...ENV_NAMES].sort());
+    const main = readFileSync(join(root, 'src', 'main.tsx'), 'utf8');
+    for (const n of ENV_NAMES) expect(main).toContain(`import.meta.env.${n}`);
   });
 });
 
@@ -110,9 +130,14 @@ describe('src/ and the files around it', () => {
     expect(rel('src').filter((f) => /\.(test|spec)\./.test(f))).toEqual([]);
   });
 
-  it('a test never imports the entry file or the default wiring (the seam is a fake Source)', () => {
-    const bad = rel('test').filter((f) => /\.tsx?$/.test(f)).filter((f) => /from\s+'[^']*\/(wiring|main)\.tsx?'/.test(readFileSync(join(root, 'test', f), 'utf8')));
+  it('a test never imports the entry file or the default wiring (the seam is a fake Source), in any quote style, with or without the extension', () => {
+    const bad = rel('test').filter((f) => /\.tsx?$/.test(f)).filter((f) => f !== 'guard.test.ts').filter((f) => importsEntryOrWiring(readFileSync(join(root, 'test', f), 'utf8')));
     expect(bad).toEqual([]);
+  });
+
+  it('the entry-or-wiring matcher: bad and good fixtures', () => {
+    for (const bad of ['import x from "../src/wiring.ts";', "import x from '../src/wiring';", 'import { a } from `../src/main.tsx`;', "import '../src/main.tsx';", "const m = await import('../src/wiring.ts');", "import x from 'wiring';"]) expect(importsEntryOrWiring(bad), bad).toBe(true);
+    for (const good of ["import x from './wiringHelper.ts';", "import { a } from '../src/App.tsx';", "const s = 'see wiring.ts';"]) expect(importsEntryOrWiring(good), good).toBe(false);
   });
 
   it('index.html loads one module script and nothing inline: no inline script, no style, no event attribute, no URL', () => {
@@ -120,6 +145,12 @@ describe('src/ and the files around it', () => {
     expect([...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0])).toEqual(['<script type="module" src="/src/main.tsx">']);
     expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=|:\/\//);
     expect(html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/)?.[1]).toBe('');
+  });
+
+  it('index.html declares the page language and a title (a screen reader needs the first, a tab the second)', () => {
+    const html = readFileSync(join(root, 'index.html'), 'utf8');
+    expect(html).toMatch(/<html\s[^>]*\blang="[a-z]{2}(-[A-Za-z]{2,})?"/);
+    expect(html).toMatch(/<title>[^<]+<\/title>/);
   });
 
   it('vite.config.ts exposes no extra prefix, injects no constant, and builds no source map', () => {

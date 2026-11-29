@@ -4,10 +4,11 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError } from '@ds-scope/api-client';
 import { DataView } from '../src/DataView.tsx';
-import type { Remote, RemoteState } from '../src/useRemote.ts';
+import { makeRemote } from '../src/remote.ts';
+import type { Remote, RemoteState } from '../src/remote.ts';
 import { NETWORK, SCHEMA, TIMEOUT, http } from './support/fakes.ts';
 
-const remote = <T,>(state: RemoteState<T>, reload: () => void = () => undefined): Remote<T> => ({ ...state, reload });
+const remote = <T,>(state: RemoteState<T>, reload: () => void = () => undefined): Remote<T> => makeRemote(state, reload);
 
 function view(state: RemoteState<string[]>, reload?: () => void) {
   return (

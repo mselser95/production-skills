@@ -4,18 +4,21 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ALLOW_LIST_RULES, RULES } from './support/rules.ts';
+import { ALLOW_LIST_RULES, RULES, checkSource } from './support/rules.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readme = readFileSync(join(root, 'README.md'), 'utf8');
 
+const labels = (): { readonly path: string; readonly step: string; readonly body: string }[] =>
+  [...readme.matchAll(/<!-- file: (\S+) step: (\d+) -->\n```\w*\n([\s\S]*?)```/g)].map((m) => ({ path: m[1] ?? '', step: m[2] ?? '', body: m[3] ?? '' }));
+
 describe('README claims that can be checked by text', () => {
   it('names every guard rule in backticks, and says how many there are and how many are allow-lists', () => {
     expect(RULES.filter((r) => !readme.includes(`\`${r}\``))).toEqual([]);
-    expect(readme).toContain('Twenty-two rules');
-    expect(RULES).toHaveLength(22);
-    expect(readme).toContain('FIVE are ALLOW-LISTS');
-    expect(ALLOW_LIST_RULES).toHaveLength(5);
+    expect(readme).toContain('Twenty-six rules');
+    expect(RULES).toHaveLength(26);
+    expect(readme).toContain('SIX are ALLOW-LISTS');
+    expect(ALLOW_LIST_RULES).toHaveLength(6);
   });
 
   it('has the sections it promises', () => {
@@ -31,11 +34,20 @@ describe('README claims that can be checked by text', () => {
     for (const phrase of ['VITE_API_BASE_URL', 'NO SECRET IS EVER IN THE BUNDLE', 'There is NO\ndefault URL', 'StartupError']) expect(readme.replace(/\r/g, '')).toContain(phrase);
   });
 
-  it('the numbered steps are 1 to 4, each ends in how it is checked, and 1 to 3 are the labelled blocks; 4 is the typecheck and test run', () => {
+  it('the numbered steps are 1 to 5, each ends in how it is checked, and 1 to 4 are the labelled blocks; 5 is the typecheck and test run', () => {
     const steps = [...readme.matchAll(/^(\d+)\. [\s\S]*?\*Checked by:\s[^*]+\*/gm)].map((m) => Number(m[1]));
-    expect(steps).toEqual([1, 2, 3, 4]);
-    const labels = [...readme.matchAll(/<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''} ${m[3] ?? ''}`);
-    expect(labels).toEqual(['file src/screens/AccountName.tsx 1', 'file test/AccountName.test.tsx 2', 'file src/App.tsx 3']);
+    expect(steps).toEqual([1, 2, 3, 4, 5]);
+    expect(labels().map((b) => `${b.path} ${b.step}`)).toEqual(['src/source.ts 1', 'src/wiring.ts 1', 'test/support/fakes.ts 1', 'src/screens/AccountList.tsx 2', 'test/AccountList.test.tsx 3', 'src/App.tsx 4']);
+  });
+
+  it('the first three blocks are the shipped files plus the new lines: nothing shipped has drifted away from the worked example', () => {
+    const norm = (t: string): string[] => t.replace(/PageOf, /g, '').replace(/, listAccounts/g, '').split('\n').filter((l) => l.trim() !== '' && !/listAccounts|listCalls|PAGE\b|PageOf/.test(l));
+    for (const b of labels().filter((x) => x.step === '1')) expect(norm(b.body), b.path).toEqual(norm(readFileSync(join(root, b.path), 'utf8')));
+  });
+
+  it('every screen and the frame in the worked example pass the guard (nothing legitimate is refused), and the test block carries a provenance header', () => {
+    for (const b of labels().filter((x) => x.path.startsWith('src/'))) expect(checkSource(b.path.replace(/^src\//, ''), b.body), b.path).toEqual([]);
+    for (const b of labels().filter((x) => x.path.startsWith('test/') && x.path.endsWith('.test.tsx'))) expect(b.body.split('\n')[0]).toMatch(/^\/\/ provenance: candidate; ttl: \d{4}-\d{2}-\d{2}; subject: /);
   });
 
   it('the catalog block equals the lines the manifest needs and the workspace file lacks, and each pin is exact', () => {

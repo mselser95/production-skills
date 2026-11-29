@@ -18,5 +18,7 @@ export function createSource(config: AppConfig): Source {
     headers: {},
     timeoutMs: REQUEST_TIMEOUT_MS,
   };
-  return { getAccount: (id, signal) => getAccount(client, id, { signal }) };
+  return {
+    getAccount: (id, signal) => getAccount(client, id, { signal }),
+  };
 }

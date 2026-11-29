@@ -1,4 +1,3 @@
-import { useCallback } from 'react';
 import { formatMoney, orPlaceholder } from '@ds-scope/format';
 import { Button } from '@ds-scope/ui';
 import { DataView } from '../DataView.tsx';
@@ -18,12 +17,11 @@ export interface AccountSummaryProps {
  * an error, so this screen has no empty state; `isEmpty` says so and `empty` is still written out.
  */
 export function AccountSummary({ source, accountId }: AccountSummaryProps) {
-  const load = useCallback((signal: AbortSignal) => source.getAccount(accountId, signal), [source, accountId]);
-  const remote = useRemote(load);
+  const remote = useRemote(['account', accountId], (signal) => source.getAccount(accountId, signal));
   return (
     <section aria-labelledby="account-summary-title">
       <h2 id="account-summary-title">Account</h2>
-      <Button variant="secondary" loading={remote.status === 'loading'} onClick={remote.reload}>
+      <Button variant="secondary" loading={remote.isLoading} onClick={remote.reload}>
         Refresh
       </Button>
       <DataView

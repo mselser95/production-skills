@@ -13,5 +13,6 @@ const ACCOUNT_ID = 4821;
 
 const host = document.getElementById('root');
 if (host === null) throw new Error('index.html has no #root element');
-const config = readConfig(import.meta.env);
+// Each variable is read BY NAME: the bundler inlines only the names written here, never the whole environment.
+const config = readConfig({ VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL });
 createRoot(host).render(<StrictMode>{config.ok ? <App source={createSource(config.value)} accountId={ACCOUNT_ID} /> : <StartupError problem={config.problem} />}</StrictMode>);

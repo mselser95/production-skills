@@ -8,9 +8,9 @@
 # WEB_APP_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3 and the registry) adds the live section:
 # a scratch workspace made of the monorepo-root files, the four sibling packages (tokens, theme, ui, api-client, format) and the
 # app, `pnpm install --ignore-scripts`, typecheck + vitest, a production build (no source map reference, no marker secret from an
-# unprefixed environment variable, the exposed variable and the theme stylesheet present), the README walk-through (the four
-# numbered steps of "Adding a screen" performed with a second screen), then MUTATIONS of the app, each proven RED after its
-# unmutated control ran GREEN the same way.
+# unprefixed environment variable, no exposed-prefix variable that no code names, the declared variable and the theme
+# stylesheet present), the README walk-through (the five numbered steps of "Adding a screen" performed with a second screen
+# that reads the list endpoint), then MUTATIONS of the app, each proven RED after its unmutated control ran GREEN the same way.
 # PKG_SRC=<dir> tests another copy of the app (mutation proofs of this script). Final line: `<N> ok, <M> failed[, K skipped]`.
 # Exit: 0 all ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
@@ -109,7 +109,7 @@ extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.js
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the app" || fail "an extra tsconfig file in the app" "$extra_cfg"
 vcfg="$(cat "$pkg/vitest.config.ts" 2>/dev/null)"
 [[ "$vcfg" == *"environment: 'jsdom'"* && "$vcfg" == *"setupFiles"* ]] && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
-for f in package.json tsconfig.json vite.config.ts vitest.config.ts index.html .env.example .gitignore README.md src/main.tsx src/App.tsx src/config.ts src/wiring.ts src/source.ts src/useRemote.ts src/DataView.tsx src/ErrorNotice.tsx src/StartupError.tsx src/screens/AccountSummary.tsx src/app.css src/css.d.ts src/env.d.ts test/setup.ts test/support/lexer.ts test/support/rules.ts test/support/fakes.ts test/guard.test.ts test/readme.test.ts test/config.test.ts test/useRemote.test.tsx test/DataView.test.tsx test/AccountSummary.test.tsx test/App.test.tsx; do
+for f in package.json tsconfig.json vite.config.ts vitest.config.ts index.html .env.example .gitignore README.md src/main.tsx src/App.tsx src/config.ts src/wiring.ts src/source.ts src/useRemote.ts src/remote.ts src/openRemote.ts src/DataView.tsx src/ErrorNotice.tsx src/StartupError.tsx src/screens/AccountSummary.tsx src/app.css src/css.d.ts src/env.d.ts test/setup.ts test/support/lexer.ts test/support/rules.ts test/support/fakes.ts test/guard.test.ts test/readme.test.ts test/config.test.ts test/useRemote.test.tsx test/DataView.test.tsx test/opaque.test.tsx test/bugview.test.tsx test/useRemoteThrow.test.tsx test/AccountSummary.test.tsx test/App.test.tsx; do
   [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
 done
 
@@ -236,14 +236,16 @@ for l in (m.group(1).splitlines() if m else []):
 say(block == {n: pins[n] for n in pending}, "README's catalog block is exactly the two pins this suite injects (%s)" % ", ".join("%s %s" % kv for kv in sorted(block.items())))
 for n in pending:
     if n in root_cat: say(root_cat[n] == pins[n], "the workspace file's %s line equals the pin %s" % (n, pins[n]))
-for phrase in ("## The layer rule: who may do what", "## The seam", "## Data loading", "Why no server-state library", "WHAT WOULD TRIGGER ONE", "## Accessibility", "## Configuration", "NO SECRET IS EVER IN THE BUNDLE", "## Adding a screen", "## What a DOM emulation cannot prove", "NOT VALIDATED here: a real browser", "## Not here yet", "Twenty-two rules", "FIVE are ALLOW-LISTS", "a COPY of the api-client"):
+for phrase in ("## The layer rule: who may do what", "## The seam", "## Data loading", "Why no server-state library", "WHAT WOULD TRIGGER ONE", "## Accessibility", "## Configuration", "NO SECRET IS EVER IN THE BUNDLE", "## Adding a screen", "## What a DOM emulation cannot prove", "NOT VALIDATED here: a real browser", "## Not here yet", "Twenty-six rules", "SIX are ALLOW-LISTS", "a COPY of the api-client"):
     say(phrase in text, "README says: " + phrase)
 labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
-say(len(labels) == 3, "README labels 3 blocks for the walk-through (the screen, its test, the App), each with its step")
+say(len(labels) == 6, "README labels 6 blocks for the walk-through (Source, wiring, fake; the screen; its test; the App), each with its step")
 sec = re.search(r"## Adding a screen\n(.*?)\n## ", text, re.S)
 steps = [int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)] if sec else []
-say(steps == [1, 2, 3, 4], "README has the numbered steps 1 to 4 in Adding a screen")
-say(len(re.findall(r"\*Checked by:\s[^*]+\*", sec.group(1) if sec else "")) == 4, "every numbered step ends in how it is checked")
+say(steps == [1, 2, 3, 4, 5], "README has the numbered steps 1 to 5 in Adding a screen")
+say(len(re.findall(r"\*Checked by:\s[^*]+\*", sec.group(1) if sec else "")) == 5, "every numbered step ends in how it is checked")
+for phrase in ("A PAGED LIST IS NOT SUPPORTED", "IMPORTABLE", "HOW TO CHOOSE THE KEY", "NOT CAUGHT, review by hand", "WHAT IS GUARANTEED", "A screen that reads something new"):
+    say(phrase in text, "README says: " + phrase)
 nl = re.search(r"## Not here yet\n(.*?)\n## ", text, re.S)
 for word in ("router", "server-state library", "lint tool", "end-to-end runner", "CSS framework"):
     say(bool(nl) and word in nl.group(1), "Not here yet lists: " + word)
@@ -291,14 +293,17 @@ else
     # the production build: output assertions. The marker lives in an environment variable WITHOUT the exposure prefix; the
     # exposed variable and the theme stylesheet must be present (so the assertions are not vacuous).
     marker="zq-marker-secret-$$-$RANDOM"
+    unref="zq-marker-unreferenced-$$-$RANDOM"
     build_why=""
     build_check() { # <app dir> -> 0 when the build succeeds and every output assertion holds; build_why names the failure
       local d="$1" o found
       rm -rf "$d/dist"
-      o="$(cd "$d" && env WEB_APP_MARKER_SECRET="$marker" VITE_API_BASE_URL="https://api.example.test/v1" timeout 90 pnpm run build 2>&1)" || { build_why="the build failed: $(tail -n 2 <<<"$o" | head -c 160)"; return 1; }
+      o="$(cd "$d" && env WEB_APP_MARKER_SECRET="$marker" VITE_WEB_APP_UNREFERENCED="$unref" VITE_API_BASE_URL="https://api.example.test/v1" timeout 90 pnpm run build 2>&1)" || { build_why="the build failed: $(tail -n 2 <<<"$o" | head -c 160)"; return 1; }
       [[ -n "$(find "$d/dist/assets" -name '*.js' 2>/dev/null | head -n 1)" ]] || { build_why="no JavaScript in dist/assets"; return 1; }
       found="$(grep -rlF -- "$marker" "$d/dist" 2>/dev/null | head -n 1)"
       [[ -z "$found" ]] || { build_why="the marker secret is in the bundle ($found)"; return 1; }
+      found="$(grep -rlF -- "$unref" "$d/dist" 2>/dev/null | head -n 1)"
+      [[ -z "$found" ]] || { build_why="an exposed-prefix variable that no code names is in the bundle ($found): the whole environment is being inlined"; return 1; }
       found="$(grep -rl 'sourceMappingURL' "$d/dist" 2>/dev/null | head -n 1)"
       [[ -z "$found" ]] || { build_why="a sourceMappingURL reference is in the output ($found)"; return 1; }
       found="$(find "$d/dist" -name '*.map' | head -n 1)"
@@ -307,24 +312,28 @@ else
       [[ -n "$(grep -rlF -- '--ds-color-text-primary' "$d/dist" 2>/dev/null | head -n 1)" ]] || { build_why="the theme stylesheet is not in the output"; return 1; }
       return 0
     }
-    build_check "$pk" && pass "live: production build succeeds; the output has no source map reference, no marker secret from an unprefixed variable, the exposed variable and the theme stylesheet" || fail "live: production build" "$build_why"
+    build_check "$pk" && pass "live: production build with three planted variables: the unprefixed one is absent, the exposed one that no code names is absent, the declared one is present; no source map reference; the theme stylesheet is present" || fail "live: production build" "$build_why"
     rm -rf "$pk/dist"
 
     # the README walk-through: write the labelled blocks of a README into the app, then typecheck + the whole vitest run. The steps
     # the README numbers and the steps the walk performs (the blocks' `step:` labels, plus 4 for the typecheck and test run) must be
     # the same set. Restores the app.
-    walk() { # <readme> -> 0 when green
+    walk_n=0
+    walk() { # <readme> -> 0 when green. The app's src/ and test/ are saved first and put back after, by moving (never removing).
       local readme="$1" w rc2
-      cp "$pk/src/App.tsx" "$tmp/App.bak"
-      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 3"; return 3; }
+      walk_n=$((walk_n + 1))
+      mkdir -p "$tmp/walk.$walk_n"; cp -R "$pk/src" "$tmp/walk.$walk_n/src"; cp -R "$pk/test" "$tmp/walk.$walk_n/test"
+      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 6"; walk_restore; return 3; }
 import os, re, sys
 text = open(sys.argv[1], encoding="utf-8").read(); root = sys.argv[2]
 blocks = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n(.*?)```", text, re.S)
-assert len(blocks) == 3, len(blocks)
+assert len(blocks) == 6, len(blocks)
 sec = re.search(r"## Adding a screen\n(.*?)\n## ", text, re.S)
 readme_steps = {int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)} if sec else set()
-performed = {int(step) for _, _, step, _ in blocks} | {4}
+performed = {int(step) for _, _, step, _ in blocks} | {5}
 assert readme_steps == performed, (sorted(readme_steps), sorted(performed))
+# the second screen reads an endpoint the first does not: the walk must really add the list endpoint
+assert any("listAccounts" in body for _, path, _, body in blocks if path == "src/wiring.ts")
 for kind, path, _, body in blocks:
     target = os.path.join(root, path)
     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -332,16 +341,18 @@ for kind, path, _, body in blocks:
 PY
       w="$(pm tsc -p tsconfig.json)"; rc2=$?
       if [[ $rc2 -eq 0 ]]; then w="$(pm vitest run)"; rc2=$?; fi
-      [[ -e "$pk/src/screens/AccountName.tsx" ]] && mv -f "$pk/src/screens/AccountName.tsx" "$tmp/gone.AccountName.tsx"
-      [[ -e "$pk/test/AccountName.test.tsx" ]] && mv -f "$pk/test/AccountName.test.tsx" "$tmp/gone.AccountName.test.tsx"
-      cp "$tmp/App.bak" "$pk/src/App.tsx"
+      walk_restore
       walk_out="$w"
       return $rc2
     }
+    walk_restore() { # put the saved src/ and test/ back (the walked copies are moved into the scratch, not removed)
+      mv "$pk/src" "$tmp/walk.$walk_n/walked-src"; mv "$pk/test" "$tmp/walk.$walk_n/walked-test"
+      cp -R "$tmp/walk.$walk_n/src" "$pk/src"; cp -R "$tmp/walk.$walk_n/test" "$pk/test"
+    }
     if walk "$pk/README.md"; then
-      pass "live: README walk-through (the four numbered steps of Adding a screen, with AccountName mounted in App) is green: typecheck, vitest, the guard over the new screen, the page-structure tests with two screens"; walk_ok=1
+      pass "live: README walk-through (the five numbered steps of Adding a screen: a new Source method, its wiring and fake, then AccountList over the list endpoint, its test, mounted in App) is green: typecheck, vitest, the guard over the new screen, the page-structure tests with two screens"; walk_ok=1
     else walk_ok=0; fail "live: README walk-through" "$(grep -E 'FAIL|error|differ' <<<"${walk_out:-}" | head -n 3 | head -c 300)"; fi
-    [[ ! -e "$pk/src/screens/AccountName.tsx" && ! -e "$pk/test/AccountName.test.tsx" ]] && cmp -s "$tmp/App.bak" "$pk/src/App.tsx" && cmp -s "$pkg/src/App.tsx" "$pk/src/App.tsx" && pass "live: the walk-through left the app as it was" || fail "live: the walk-through left files behind"
+    [[ ! -e "$pk/src/screens/AccountList.tsx" && ! -e "$pk/test/AccountList.test.tsx" ]] && diff -rq "$pkg/src" "$pk/src" >/dev/null 2>&1 && diff -rq "$pkg/test" "$pk/test" >/dev/null 2>&1 && pass "live: the walk-through left the app as it was" || fail "live: the walk-through left files behind"
     readme_mutant() { # <name> <sed script> : the README with one edit must make the walk RED (control above was GREEN)
       local name="$1"
       sed "$2" "$pk/README.md" > "$tmp/README.mut"
@@ -352,9 +363,12 @@ PY
     }
     nred=0
     readme_mutant "a wrong import line in the screen block" 's#from '"'"'../DataView.tsx'"'"';#from '"'"'../DataVew.tsx'"'"';#'
-    readme_mutant "the App block is no longer a block" 's#^<!-- file: src/App.tsx step: 3 -->#<!-- note: src/App.tsx -->#'
-    readme_mutant "prose step 4 is no longer a numbered step" 's#^4\. Run #- Run #'
-    readme_mutant "the App block lost the import of the new screen" 's#^import { AccountName } from '"'"'./screens/AccountName.tsx'"'"';$##'
+    readme_mutant "the App block is no longer a block" 's#^<!-- file: src/App.tsx step: 4 -->#<!-- note: src/App.tsx -->#'
+    readme_mutant "prose step 5 is no longer a numbered step" 's#^5\. Run #- Run #'
+    readme_mutant "the App block lost the import of the new screen" 's#^import { AccountList } from '"'"'./screens/AccountList.tsx'"'"';$##'
+    readme_mutant "the wiring block lost the mapping of the new endpoint" 's#^    listAccounts: (query, signal) => listAccounts(client, query, { signal }),$##'
+    readme_mutant "the fakes block lost the fake of the new endpoint" 's#^    listAccounts: (query, signal) => new Promise.*$##'
+    readme_mutant "the step that adds the endpoint is no longer a numbered step" 's#^1\. A screen that reads something new#- A screen that reads something new#'
 
     # patch <file> <old> <new> [<old> <new> ...]: every old must occur exactly once
     patch() {
@@ -403,7 +417,7 @@ PY
       cp "$tmp/orig.bak" "$file"
       verdict "$name" "$mrc" "$m" "$must" "$mode"
     }
-    G=test/guard.test.ts; AS=test/AccountSummary.test.tsx; AT=test/App.test.tsx; UR=test/useRemote.test.tsx; DV=test/DataView.test.tsx; CF=test/config.test.ts
+    G=test/guard.test.ts; AS=test/AccountSummary.test.tsx; AT=test/App.test.tsx; UR=test/useRemote.test.tsx; DV=test/DataView.test.tsx; CF=test/config.test.ts; BV=test/bugview.test.tsx; TH=test/useRemoteThrow.test.tsx
     S=src/screens/AccountSummary.tsx
     # ---- the data boundary and formatting
     mutate "a fetch( call in the app" src/App.tsx "$G" "src/ holds no finding" \
@@ -427,8 +441,6 @@ export const lister = listAccounts;"
     mutate "a DataView use that omits the empty render prop" $S tsc "TS2741|TS2322" \
       "        empty={() => <p>There is no account to show.</p>}
 " ""
-    mutate "the error branch renders the raw error object" src/ErrorNotice.tsx "$AS $DV" "network failure|schema error" \
-      "      <p>{wording.detail}</p>" "      <p>{wording.detail}{JSON.stringify(info.error)}</p>"
     mutate "a retry is offered for every error (a schema error too)" src/DataView.tsx "$DV $AS" "a retry is offered|schema error" \
       "const retry = view.retryable" "const retry = true"
     mutate "focus is not moved to the live region on retry" src/DataView.tsx "$DV $AS" "moves focus|network failure" \
@@ -444,10 +456,8 @@ export const lister = listAccounts;"
     mutate "the abort removed from the hook" src/useRemote.ts "$UR" "aborts the request on unmount|aborts the previous request" \
       "      controller.abort();
 " ""
-    mutate "the stale-response check removed from the success path" src/useRemote.ts "$UR" "ignores a stale response" \
-      "      (result) => {
-        if (current) setState(" "      (result) => {
-        setState("
+    mutate "the stale-response check removed from the recording" src/useRemote.ts "$UR" "ignores a stale response" \
+      "      if (current) setRecorded({ stamp, state });" "      setRecorded({ stamp, state });"
     # ---- security
     mutate "dangerouslySetInnerHTML for the display name" $S "$G $AS" "src/ holds no finding|text, never markup" \
       "<dd>{account.displayName}</dd>" "<dd dangerouslySetInnerHTML={{ __html: account.displayName }} />"
@@ -462,18 +472,95 @@ export const zed = z;"
     mutate "a secret-looking environment name read in src/" src/config.ts "$G" "src/ holds no finding" \
       "  const raw = env.VITE_API_BASE_URL;" "  const raw = env.VITE_API_BASE_URL;
   const leak = env.VITE_API_KEY;"
+    # ---- blocker 1: every exposed variable ships in the bundle (the read-by-name shape)
+    mutate "the whole import.meta.env object passed to readConfig (the guard)" src/main.tsx "$G" "src/ holds no finding" \
+      "readConfig({ VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL })" "readConfig(import.meta.env)"
+    mutate "env.d.ts declares a variable that is not on the pinned list" src/env.d.ts "$G" "env.d.ts declares exactly" \
+      "  readonly VITE_API_BASE_URL?: string | undefined;" "  readonly VITE_API_BASE_URL?: string | undefined;
+  readonly VITE_OTHER?: string | undefined;"
+    mutate "the pinned list of variable names grows without env.d.ts" test/support/rules.ts "$G" "env.d.ts declares exactly" \
+      "export const ENV_NAMES = ['VITE_API_BASE_URL'] as const;" "export const ENV_NAMES = ['VITE_API_BASE_URL', 'VITE_OTHER'] as const;"
+    # ---- blocker 2: the opaque handle
+    mutate "a Remote that exposes its value again (the bypass compiles)" src/remote.ts tsc "TS2578" \
+      "  readonly reload: () => void;
+  readonly [SLOT]: RemoteState<T>;" "  readonly reload: () => void;
+  readonly value?: T | undefined;
+  readonly [SLOT]: RemoteState<T>;"
+    mutate "ErrorInfo that carries the error object again" src/DataView.tsx tsc "TS2578" \
+      "  readonly retry: (() => void) | undefined;" "  readonly retry: (() => void) | undefined;
+  readonly error?: unknown;"
+    mutate "a screen reading remote.value outside DataView" $S tsc "TS2339" \
+      "      <DataView" "      <p>{remote.value}</p>
+      <DataView"
+    mutate "a screen importing openRemote" $S "$G" "src/ holds no finding" \
+      "import { useRemote } from '../useRemote.ts';" "import { useRemote } from '../useRemote.ts';
+import { openRemote } from '../openRemote.ts';
+export const opener = openRemote;"
+    # ---- the hook: key, sync throw, stale value for a new key, rejection
+    mutate "the effect re-runs when the function identity changes (inline arrow loops)" src/useRemote.ts "$UR" "an inline arrow" \
+      "  }, [stamp]);" "  }, [stamp, fetcher]);"
+    mutate "a synchronous throw escapes the hook" src/useRemote.ts "$TH $BV" "THROWS synchronously|synchronous throw" \
+      "    } catch {
+      record({ status: 'error', error: UNEXPECTED });
+    }" "    } catch (e) {
+      throw e;
+    }"
+    mutate "the old value is shown for one render after the key changes" src/useRemote.ts "$UR" "no frame shows the old value|very next render" \
+      "recorded !== null && recorded.stamp === stamp ? recorded.state : LOADING" "recorded !== null ? recorded.state : LOADING"
+    mutate "a rejection no longer reaches the bug view" src/useRemote.ts "$UR $BV" "rejects into an error state|rejection reaches the bug view" \
+      "        () => record({ status: 'error', error: UNEXPECTED })," "        () => undefined,"
+    # ---- configuration and startup
+    mutate "index.html loses its lang attribute" index.html "$G" "index.html declares the page language" \
+      '<html lang="en">' '<html>'
+    mutate "plain http to a public host is accepted" src/config.ts "$CF" "as insecure" \
+      "if (!base.origin.startsWith('https:') && !local)" "if (false)"
+    mutate "a credentialed base URL is accepted" src/config.ts "$CF" "credentials in the URL" \
+      "const base = parseBase(raw);" "const base = parseBase(raw.replace(/\\/\\/[^@/]*@/, '//'));"
+    mutate "a config problem echoes the refused value" src/config.ts "$CF" "never echoes" \
+      "if (base === null) return { ok: false, problem: 'api-base-url-invalid' };" "if (base === null) return { ok: false, problem: 'api-base-url-invalid', value: raw };"
+    mutate "StartupError echoes a value it was handed" src/StartupError.tsx "$BV" "a value passed alongside is never rendered" \
+      "export function StartupError({ problem }: { readonly problem: ConfigProblem }) {" "export function StartupError({ problem, value }: { readonly problem: ConfigProblem; readonly value?: string }) {" \
+      '<p role="alert">{TEXT[problem]}</p>' '<p role="alert">{TEXT[problem]}{value}</p>'
+    # ---- the new guard rules, on the real src/ and on the checker itself
+    mutate "a call to open() (not on the app's list of globals)" src/App.tsx "$G" "src/ holds no finding" \
+      "export function App(" "export const popup = () => open('p');
+export function App("
+    mutate "console.log in the app" src/App.tsx "$G" "src/ holds no finding" \
+      "export function App(" "export const noisy = (v: string) => console.log(v);
+export function App("
+    mutate "unary plus on a value" src/App.tsx "$G" "src/ holds no finding" \
+      "export function App(" "export const coerce = (x: string) => +x > 0;
+export function App("
+    mutate "target=_blank without rel=noopener" src/App.tsx "$G" "src/ holds no finding" \
+      "<h1>Account summary</h1>" '<h1>Account summary</h1><a href="#top" target="_blank">top</a>'
+    mutate "an href from an expression" src/App.tsx "$G" "src/ holds no finding" \
+      "<h1>Account summary</h1>" '<h1>Account summary</h1><a href={source.toString()}>x</a>'
+    mutate "an iframe with srcDoc" src/App.tsx "$G" "src/ holds no finding" \
+      "<h1>Account summary</h1>" '<h1>Account summary</h1><iframe title="t" srcDoc="x" />'
+    mutate "the checker forgets srcDoc (camel case)" test/support/rules.ts "$G" "dangerous-html refuses in Screen.tsx: const e = <iframe srcDoc" \
+      "insertAdjacentHTML srcdoc srcDoc dangerouslySetInnerHTML" "insertAdjacentHTML srcdoc dangerouslySetInnerHTML"
+    mutate "the counted arithmetic allowance grows silently" test/support/rules.ts "$G" "arithmetic refuses in useRemote.ts" \
+      "{ 'useRemote.ts': 1 }" "{ 'useRemote.ts': 2 }"
+    mutate "the entry-file matcher forgets main" test/support/rules.ts "$G" "the entry-or-wiring matcher" \
+      "(?:wiring|main)" "(?:wiring)"
     # ---- the production build: each mutated build config must make the output assertions RED (the unmutated build above was GREEN)
-    build_mutant() { # <name> <old> <new> : vite.config.ts with one edit
-      local name="$1"
-      cp "$pk/vite.config.ts" "$tmp/vite.bak"
-      if ! patch "$pk/vite.config.ts" "$2" "$3" || cmp -s "$pk/vite.config.ts" "$tmp/vite.bak"; then fail "build mutant $name: the patch did not apply"; cp "$tmp/vite.bak" "$pk/vite.config.ts"; return; fi
+    build_mutant() { # <name> then one or more <file under the app> <old> <new> triples: the build assertions must go RED (the unmutated build was GREEN)
+      local name="$1" n=0 f; shift
+      local -a files=()
+      while [[ $# -ge 3 ]]; do
+        f="$pk/$1"; n=$((n + 1)); cp "$f" "$tmp/build.bak.$n"; files+=("$f")
+        if ! patch "$f" "$2" "$3" || cmp -s "$f" "$tmp/build.bak.$n"; then fail "build mutant $name: the patch did not apply"; for ((n = 1; n <= ${#files[@]}; n++)); do cp "$tmp/build.bak.$n" "${files[n-1]}"; done; return; fi
+        shift 3
+      done
       if build_check "$pk"; then fail "build mutant $name: the build assertions stayed GREEN"
       else pass "build mutant $name: control build GREEN, the mutated build is RED ($(head -c 90 <<<"$build_why"))"; nred=$((nred + 1)); fi
-      cp "$tmp/vite.bak" "$pk/vite.config.ts"; rm -rf "$pk/dist"
+      for ((n = 1; n <= ${#files[@]}; n++)); do cp "$tmp/build.bak.$n" "${files[n-1]}"; done
+      rm -rf "$pk/dist"
     }
-    build_mutant "source maps switched on" "build: { sourcemap: false }," "build: { sourcemap: true },"
-    build_mutant "the marker variable exposed through a second envPrefix (vite refuses the empty prefix itself)" "plugins: [react()]," "plugins: [react()],
-  envPrefix: ['VITE_', 'WEB_APP_'],"
+    build_mutant "source maps switched on" vite.config.ts "build: { sourcemap: false }," "build: { sourcemap: true },"
+    build_mutant "a second envPrefix AND the whole environment read: the unprefixed marker secret is inlined" vite.config.ts "plugins: [react()]," "plugins: [react()],
+  envPrefix: ['VITE_', 'WEB_APP_']," src/main.tsx "readConfig({ VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL })" "readConfig(import.meta.env)"
+    build_mutant "the whole import.meta.env object passed to readConfig: every exposed variable is inlined" src/main.tsx "readConfig({ VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL })" "readConfig(import.meta.env)"
     mutate "vite.config.ts with an extra envPrefix (the guard test config check)" vite.config.ts "$G" "vite.config.ts exposes no extra prefix" \
       "plugins: [react()]," "plugins: [react()],
   envPrefix: ['VITE_', 'WEB_APP_'],"

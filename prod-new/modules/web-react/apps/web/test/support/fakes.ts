@@ -35,10 +35,16 @@ export function controllable<T>(): { readonly fetcher: (signal: AbortSignal) => 
 }
 
 /** A fake `Source`: every `getAccount` call is recorded with its id and held open. */
-export function fakeSource(): { readonly source: Source; readonly calls: Pending<Account>[] } {
+export function fakeSource(): {
+  readonly source: Source;
+  readonly calls: Pending<Account>[];
+} {
   const calls: Pending<Account>[] = [];
   const source: Source = {
     getAccount: (id, signal) => new Promise((resolve, reject) => void calls.push({ id, signal, resolve, reject })),
   };
-  return { source, calls };
+  return {
+    source,
+    calls,
+  };
 }

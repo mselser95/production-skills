@@ -1,6 +1,6 @@
 import { parseBase } from '@ds-scope/api-client';
 
-/** The one validated place the app reads configuration. `src/main.tsx` passes `import.meta.env`; tests pass a plain object. */
+/** The one validated place the app reads configuration. `src/main.tsx` passes an object holding each variable read by name (`import.meta.env.VITE_API_BASE_URL`); tests pass a plain object. */
 export interface AppConfig {
   readonly apiBaseUrl: string;
 }
