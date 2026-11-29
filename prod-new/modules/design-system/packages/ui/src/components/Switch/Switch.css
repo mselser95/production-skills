@@ -1,5 +1,5 @@
 /* Every value is a token (var(--ds-...)). The native input stays in the page, invisible and over the track, so it keeps focus,
-   Space and its state; the track and thumb are drawn beside it and are hidden from assistive technology. Logical properties only. */
+   Space and its state; the track and thumb are drawn beside it and are hidden from assistive technology. Logical properties only: the thumb is offset from the inline start, so it follows the writing direction with no direction selector. */
 .ds-switch {
   position: relative;
   display: inline-flex;
@@ -49,8 +49,9 @@
   block-size: calc(var(--_size) - var(--_inset) * 2);
   border-radius: var(--ds-radius-full);
   background-color: var(--ds-color-surface-page);
-  translate: 0 0;
-  transition: translate var(--ds-motion-duration-fast) var(--ds-motion-easing-standard);
+  position: relative;
+  inset-inline-start: 0;
+  transition: inset-inline-start var(--ds-motion-duration-fast) var(--ds-motion-easing-standard);
 }
 
 .ds-switch__label {
@@ -64,12 +65,8 @@
 }
 
 .ds-switch__control:checked + .ds-switch__track .ds-switch__thumb {
-  translate: var(--_size) 0;
+  inset-inline-start: var(--_size);
   background-color: var(--ds-color-text-on-action);
-}
-
-.ds-switch__control:checked + .ds-switch__track .ds-switch__thumb:dir(rtl) {
-  translate: calc(var(--_size) * -1) 0;
 }
 
 .ds-switch__control:focus-visible + .ds-switch__track {

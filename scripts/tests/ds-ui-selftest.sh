@@ -500,7 +500,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rules: a stroke-* property is a colour property again (prefix match)" $CSS "$G" "raw-value #" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop);" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop) || prop.startsWith('stroke');"
     mutate "rules: SVG geometry joins nothing (stroke-width: 2 is a raw number)" $CSS "$G" "raw-number #" "(UNITLESS_OK.has(prop) || SVG_GEOMETRY_PROPS.has(prop))" "UNITLESS_OK.has(prop)"
     mutate "rules: rect() is accepted on every property" $CSS "$G" "raw-value #" "name === 'rect' && prop === 'clip'" "name === 'rect'"
-    mutate "rules: display and overlay leave the transition grammar" $CSS "$G" "raw-value #" "'filter', 'display', 'overlay']);" "'filter']);"
+    mutate "rules: display and overlay leave the transition grammar" $CSS "$G" "raw-value #" "'filter', 'display', 'overlay', 'inset-inline-start', 'inset-inline-end']);" "'filter', 'inset-inline-start', 'inset-inline-end']);"
     mutate "rules: a private variable is checked against no property that reads it" $RL "$G" "raw-number #" "    for (const p of uses.get(d.prop) ?? []) {
       if (p.startsWith('--_')) continue;" "    for (const p of [] as string[]) {
       if (p.startsWith('--_')) continue;"
@@ -652,6 +652,12 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "Switch: rebuilt as a button whose aria-checked never follows the state" $SW "$SWT" "is a native checkbox input exposing" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "<button type=\"button\" role=\"switch\" aria-checked=\"false\" className={cx('ds-switch__control', className)} />"
     mutate "Switch: the caller's props come after the component's own role and type" $SW "$R $SWT" "attributes the component owns" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "<input ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" {...rest} />"
     mutate "guard: a hard-coded colour in the Switch stylesheet" $SWC "$G" "no stylesheet has a finding" "  background-color: var(--ds-color-surface-page);" "  background-color: #ffffff;"
+    mutate "css: the old :dir(rtl) mirror rule is put back in the Switch stylesheet" $SWC "$CC" "Switch: no :dir\\(\\) selector" ".ds-switch__control:focus-visible + .ds-switch__track {" ".ds-switch__control:checked + .ds-switch__track .ds-switch__thumb:dir(rtl) {
+  inset-inline-start: calc(var(--_size) * -1);
+}
+
+.ds-switch__control:focus-visible + .ds-switch__track {"
+    mutate "css: the Switch thumb moves by an x-axis translate again" $SWC "$CC" "Switch: no :dir\\(\\) selector" "  inset-inline-start: var(--_size);" "  translate: var(--_size) 0;"
     mutate "readme: a component with no README section (Switch)" README.md "$CR" "Switch: has its own section" "## Switch
 " "## Swatch
 "

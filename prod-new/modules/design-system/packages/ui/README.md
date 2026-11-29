@@ -164,11 +164,15 @@ re-fetched.)
 - **Accessibility**: role `switch`, state from `checked` (`getByRole('switch', { checked })`), no `aria-checked` (a caller's is not forwarded, so it cannot disagree with `checked`); Space and a click
   on the label text toggle it; a disabled switch is not focusable and ignores the label click; the focus ring is drawn on the
   track from `--ds-color-border-focus` while focus is on the input.
-- **Layout**: logical properties only. The thumb moves by `translate`, which is physical, so a `:dir(rtl)` rule flips its
-  direction. Under `forced-colors: active` the fills are replaced by the system, so the thumb gets a visible border and the state
+- **Layout**: logical properties only. The thumb is `position: relative` and sits at `inset-inline-start: 0`; checked, at
+  `inset-inline-start: var(--_size)`, so it follows the inline direction by layout, with no direction selector and no x-axis
+  `translate` (a consumer's production build may lower `:dir(rtl)` to a `:lang()` list, which follows the page language, not the
+  `dir` attribute). The move still animates (`transition: inset-inline-start`, the `fast` motion tokens) and
+  `prefers-reduced-motion: reduce` turns the thumb's and the track's transitions off. Under `forced-colors: active` the fills are replaced by the system, so the thumb gets a visible border and the state
   stays readable from its position.
 - **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: not reported, as for `Checkbox`);
-  that the `:dir(rtl)` rule moves the thumb (layout is not computed in jsdom), contrast of the track and
+  that the thumb sits inside the track and mirrors in a right-to-left page (layout is not computed in jsdom; the gallery's rows
+  measure it in a real browser), contrast of the track and
   thumb against the page and against each other, forced-colours rendering, the real focus ring, reduced motion.
 
 ## IconButton
@@ -278,9 +282,15 @@ the message into an existing callout after load, or changes its text, chooses th
   values differ (`margin: 0 0 0 1rem`), and a `border-radius` whose top-left and top-right corners differ, or whose bottom-left
   and bottom-right corners differ, on either side of the `/` (`4px 0 0 4px`; also the two- and three-value forms that
   set them apart, `4px 0` and `4px 0 2px`, which round one diagonal only). For the box shorthands the one-, two- and three-value
-  forms are symmetric left to right by definition and pass, as does a four-value one with equal right and left. There is no exemption. `:dir()` is how to flip what
-  has no logical form (the Switch thumb's `translate`). Not refused: `top` / `bottom`, `width` / `height`, physical values
-  inside `transform` or `translate`.
+  forms are symmetric left to right by definition and pass, as does a four-value one with equal right and left. There is no exemption. Not refused: `top` / `bottom`, `width` / `height`.
+- Direction without a direction selector, enforced per stylesheet by `directionFindings` (`test/css.ts`, run from
+  `test/css-contract.test.ts`). Refused: a `:dir()` selector (a production build may lower it to a `:lang()` list, so the
+  mirror would follow the page language, not the `dir` attribute: use `inset-inline-start`, `margin-inline-start` or flex
+  layout); `translate` whose first (x) value is not a literal zero (`translate: 1px`, `translate: var(--x) 0`, `translate: 50% 0`);
+  in `transform`, `translateX(a)`, `translate(a, ...)` and `translate3d(a, ...)` with `a` not a literal zero, and `matrix()` /
+  `matrix3d()`. Not refused: `translate: none`, a literal-zero x with any y (`translate: 0 12px`, `translateY(2px)`), `rotate`,
+  `scale`, `skew` (Button's spinner turns with `rotate`). One pinned exemption list (`X_AXIS_EXEMPTIONS`, selector + declaration +
+  reason) exists and is empty: no shipped stylesheet needs an x-axis movement.
 - Forced colours: a stylesheet may use the query `(forced-colors: active)` and may not name a system colour (the grammar
   refuses them as named colours). So a state a fill carries must also be carried by a border or a position.
 - The size of a control's box comes from `space.inline.lg` (1.5rem) and its height from `controlHeight`; no token is named for a
