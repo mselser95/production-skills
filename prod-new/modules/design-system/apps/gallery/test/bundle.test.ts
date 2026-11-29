@@ -68,11 +68,20 @@ describe('the plugin refuses a rows file that takes a helper of the package test
   it('accepts the one stubbed value and the package public code', async () => {
     await expect(bundleWith("import { declareCallbacks } from '../support/rendered.ts';\nimport { pub } from '../../src/pub.ts';\nexport const c = declareCallbacks()(['a']) && pub;")).resolves.toBeUndefined();
   });
+  it('accepts the one stubbed value however the import is spelled', async () => {
+    await expect(bundleWith("import { declareCallbacks } from '../support/rendered.js';\nexport const c = declareCallbacks;")).resolves.toBeUndefined();
+    await expect(bundleWith("import { declareCallbacks } from '../support/rendered';\nexport const c = declareCallbacks;")).resolves.toBeUndefined();
+  });
   it.each([
     ['inputOf', "import { inputOf } from '../support/form.ts';\nexport const x = inputOf;", /Zed\.rows\.tsx.*'\.\.\/support\/form\.ts'/s],
     ['roleOf', "import { roleOf } from '../support/a11y.ts';\nexport const x = roleOf;", /Zed\.rows\.tsx.*'\.\.\/support\/a11y\.ts'/s],
     ['another value of rendered.ts', "import { makeSpy } from '../support/rendered.ts';\nexport const x = makeSpy;", /Zed\.rows\.tsx takes makeSpy from/],
     ['a namespace import of rendered.ts', "import * as r from '../support/rendered.ts';\nexport const x = r.makeSpy;", /Zed\.rows\.tsx takes a namespace import/],
+    ['a namespace import spelled with .js', "import * as r from '../support/rendered.js';\nexport const x = r.makeSpy;", /Zed\.rows\.tsx takes a namespace import \(\*\) from '\.\.\/support\/rendered\.js'/],
+    ['a namespace import spelled with no extension', "import * as r from '../support/rendered';\nexport const x = r.makeSpy;", /Zed\.rows\.tsx takes a namespace import \(\*\) from '\.\.\/support\/rendered'/],
+    ['a default import spelled with .js', "import r from '../support/rendered.js';\nexport const x = r;", /takes a default import/],
+    ['a dynamic import()', "export const x = import('../support/rendered.ts');", /Zed\.rows\.tsx takes the whole module with import\(\)/],
+    ['a dynamic import() spelled with .js, inside a function', "export const x = async () => (await import('../support/rendered.js')).makeSpy;", /takes the whole module with import\(\)/],
     ['a re-export of rendered.ts', "export { makeSpy } from '../support/rendered.ts';", /Zed\.rows\.tsx takes an export-from/],
     ['a sibling rows file', "import { rows as r } from './Other.rows.tsx';\nexport const x = r;", /Zed\.rows\.tsx/],
   ])('fails the build naming the rows file and the import: %s', async (_name, line, message) => {

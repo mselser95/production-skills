@@ -63,24 +63,39 @@ export function rowsSupportStub(): Plugin[] {
     },
   };
   // A second plugin, after the bundler's own transforms (a rows file is JavaScript by then, which `this.parse` reads): the one stubbed helper may be imported ONLY as
-  // `import { declareCallbacks } from ...`. A namespace import or a default import of it would take other members that are merely `undefined` at run time (the bundler
-  // warns, it does not fail), and an export-from would re-export them: those are refused here, from the syntax tree, not from the text.
+  // `import { declareCallbacks } from ...`. Every import or export declaration with a source, and every `import()` expression with a literal source, is resolved by the
+  // bundler (`this.resolve`, so `.ts`, `.js` and extensionless spellings are all the same file) and its RESOLVED id is compared with the stub's: the spelling is never read.
+  // A namespace import or a default import of the stub would take other members that are merely `undefined` at run time (the bundler warns, it does not fail), an
+  // export-from would re-export them, and `import()` would hand over the whole namespace: all refused. An `import()` whose source is not a literal cannot be resolved here
+  // and is not judged (the resolve step and the bundle check still apply to whatever it loads).
   const shape: Plugin = {
     name: 'ds-gallery-rows-support-shape',
     enforce: 'post',
     async transform(code, id) {
       if (!isRowsFile(id)) return null;
-      const ast = this.parse(code) as unknown as { body: readonly AstNode[] };
-      for (const node of ast.body) {
-        const source = node.source?.value;
-        if (typeof source !== 'string' || !/support[\\/]rendered\.ts$/.test(source)) continue;
+      const ast = this.parse(code) as unknown as AstNode;
+      const found: { node: AstNode; source: string }[] = [];
+      const walk = (n: unknown): void => {
+        if (Array.isArray(n)) return n.forEach(walk);
+        if (typeof n !== 'object' || n === null) return;
+        const node = n as AstNode;
+        const value = node.source?.value;
+        if ((node.type === 'ImportDeclaration' || node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration' || node.type === 'ImportExpression') && typeof value === 'string') found.push({ node, source: value });
+        for (const v of Object.values(node)) walk(v);
+      };
+      walk(ast);
+      for (const { node, source } of found) {
         const resolved = await this.resolve(source, id, { skipSelf: true });
-        if (resolved !== null && resolved.id !== STUB_ID) continue;
+        if (resolved?.id !== STUB_ID) continue;
         const only = node.type === 'ImportDeclaration' && (node.specifiers ?? []).every((sp) => sp.type === 'ImportSpecifier' && sp.imported?.name === 'declareCallbacks');
-        if (!only) {
-          const taken = node.type !== 'ImportDeclaration' ? 'an export-from' : (node.specifiers ?? []).map((sp) => (sp.type === 'ImportSpecifier' ? (sp.imported?.name ?? '?') : sp.type === 'ImportNamespaceSpecifier' ? 'a namespace import (*)' : 'a default import')).join(', ') || 'an export-from';
-          this.error(`gallery: ${id.slice(id.search(/[^\\/]+$/))} takes ${taken} from '${source}', and the rows support provides only the named value \`declareCallbacks\``);
-        }
+        if (only) continue;
+        const taken =
+          node.type === 'ImportExpression'
+            ? 'the whole module with import()'
+            : node.type !== 'ImportDeclaration'
+              ? 'an export-from'
+              : (node.specifiers ?? []).map((sp) => (sp.type === 'ImportSpecifier' ? (sp.imported?.name ?? '?') : sp.type === 'ImportNamespaceSpecifier' ? 'a namespace import (*)' : 'a default import')).join(', ');
+        this.error(`gallery: ${id.slice(id.search(/[^\\/]+$/))} takes ${taken} from '${source}', and the rows support provides only the named value \`declareCallbacks\``);
       }
       return null;
     },
@@ -90,6 +105,7 @@ export function rowsSupportStub(): Plugin[] {
 
 interface AstNode {
   readonly type: string;
+  readonly body?: readonly AstNode[];
   readonly source?: { readonly value?: unknown };
   readonly specifiers?: readonly { readonly type: string; readonly imported?: { readonly name?: string } }[];
 }

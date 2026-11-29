@@ -378,6 +378,10 @@ TSX
       m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_refuse_a11y() { printf "import { roleOf } from '../support/a11y.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(roleOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_ring_rgb123() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
+      m_track_clear() { patch1 "$sw_css" $'@media (forced-colors: active) {\n  .ds-switch__thumb {' $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
       m_leak() { patch1 "$ws/packages/ui/src/components/Switch/Switch.tsx" "import { cx } from '../../internal/cx.ts';" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
       stays_green() { # <name> <mutation function> <selection args...>: a mutation the tier must ACCEPT (the selection is green with it), after the same selection ran green without it
         local name="$1" mutation="$2" o rc; shift 2
@@ -423,6 +427,10 @@ TSX
       mutant "a rows file imports test/support/a11y.ts" zz_fine m_refuse_a11y "Zz\.rows\.tsx imports '\.\./support/a11y\.ts'" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "a rows file takes a namespace import of the rendered helper" zz_fine m_refuse_ns "Zz\.rows\.tsx takes a namespace import" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "a source file of the package leaks a test-tree helper into the bundle" : m_leak "the bundle contains 1 module" rows.spec.ts --project=narrow -g 'Switch: off.*\(ltr\)'
+      mutant "a rows file takes a namespace import of the rendered helper, spelled with .js" zz_fine m_refuse_js_ns "Zz\\.rows\\.tsx takes a namespace import \\(\\*\\) from '\\.\\./support/rendered\\.js'" rows.spec.ts --project=narrow -g 'Zz: '
+      mutant "the switch track's border colour set to a fully transparent hsl() in forced colours (clear by normalised alpha)" : m_track_clear "the element that draws the control's shape has no visible" media.spec.ts --project=narrow -g 'Switch: off.* forced colours'
+      stays_green "a button with the switch role and its own border, followed by a text span, is its own shape in forced colours" m_button_switch media.spec.ts --project=narrow -g 'Zz: '
+      stays_green "a focus ring in rgb(1, 2, 3), a colour a sentinel would collide with" m_ring_rgb123 focus.spec.ts --project=narrow -g 'Switch: '
       # a rows file added to the package appears in the gallery with no edit here: the control above ran its two rows
       zkey="zz_fine rows.spec.ts --project=narrow -g Zz: "
       [[ "${ctl_done[$zkey]:-}" == "2 passed"* ]] && pass "live: a rows file added to the package (two rows) was discovered and rendered with no edit in the gallery (${ctl_done[$zkey]})" || fail "live: the added rows file was not discovered" "${ctl_done[$zkey]:-none}"

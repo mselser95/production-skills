@@ -61,9 +61,10 @@ export async function focusStop(page: Page): Promise<FocusStop | null> {
     if (ctx === null) throw new Error('no 2d canvas to read colours with');
     const toRgba = (css: string): Rgba => {
       ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = '#010203';
+      // The platform's own test of a colour value, not a sentinel colour (any sentinel is also somebody's legitimate colour).
+      if (!CSS.supports('color', css)) throw new Error(`the browser does not understand the colour ${JSON.stringify(css)}`);
+      ctx.fillStyle = '#000000';
       ctx.fillStyle = css;
-      if (ctx.fillStyle === '#010203' && css.trim().toLowerCase() !== '#010203') throw new Error(`the browser does not understand the colour ${JSON.stringify(css)}`);
       ctx.fillRect(0, 0, 1, 1);
       const d = ctx.getImageData(0, 0, 1, 1).data;
       return { r: d[0] ?? 0, g: d[1] ?? 0, b: d[2] ?? 0, a: (d[3] ?? 0) / 255 };
@@ -304,15 +305,28 @@ export interface Boundary {
 
 /**
  * In the current media emulation: for every control, whether the element(s) that carry its SHAPE draw a visible boundary. Which element that is comes from the control's
- * role, not from a class name: a switch (role=switch) is drawn by the sibling that follows its native input (the track; the input itself is transparent and lies over it),
- * a checkbox or radio is the native input itself (its native look counts), and every other control (button, link, field, select, text area) is the element itself.
+ * rendering, not from a class name: a control that has a visible box is its own shape (a checkbox or radio: its native look counts; a button, link, field, select or text area;
+ * a button with the switch role), and a control with none (a switch's native input is transparent and lies over the drawn track) is drawn by the sibling that follows it, the track.
  * A boundary is a border on any side or an outline with a non-transparent colour. An element that is not rendered (no box, visibility hidden, opacity 0 on it or on an
  * ancestor) draws nothing, and its edge is ignored; a decoration inside the control (a switch's thumb) is not its shape and cannot stand in for it.
  */
 export async function boundaries(page: Page): Promise<Boundary[]> {
   return page.evaluate((): Boundary[] => {
     const root = document.querySelector('main') ?? document.body;
-    const clear = (v: string): boolean => v === 'transparent' || /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0\s*\)$/.test(v);
+    // A colour is clear when its alpha is 0 after the BROWSER has normalised it (any colour syntax), the same canvas read as the focus probe's.
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (ctx === null) throw new Error('no 2d canvas to read colours with');
+    const clear = (css: string): boolean => {
+      if (!CSS.supports('color', css)) throw new Error(`the browser does not understand the colour ${JSON.stringify(css)}`);
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = '#000000';
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 0) === 0;
+    };
     const name = (e: Element): string => {
       const type = e.getAttribute('type');
       const role = e.getAttribute('role');
@@ -335,7 +349,9 @@ export async function boundaries(page: Page): Promise<Boundary[]> {
       return null;
     };
     return [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea')].map((el) => {
-      const shape = el.getAttribute('role') === 'switch' && el.nextElementSibling !== null ? el.nextElementSibling : el;
+      // What is rendered decides: the control itself when it has a visible box (a button with the switch role, a native checkbox); only when it has none (a transparent
+      // native input laid over a drawn track) the sibling that follows it, which draws the track.
+      const shape = !rendered(el) && el.getAttribute('role') === 'switch' && el.nextElementSibling !== null ? el.nextElementSibling : el;
       if (rendered(shape)) {
         const e = edge(shape);
         if (e !== null) return { desc: name(el), boundary: `${name(shape)}: ${e}` };
