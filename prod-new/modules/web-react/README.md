@@ -40,9 +40,10 @@ Two framework-free TypeScript packages, assembled into a monorepo as `packages/<
 The app also has a browser test tier (the script `e2e`, with `e2e/` and `playwright.config.ts`, placed with the rest of `apps/web`).
 The unit DECLARES its tier with three pieces: the script `e2e`, the file `e2e/runner-image` (one line, the browser test runner's
 official container image, pinned by digest) and the script `e2e:prepare` (it builds the theme package the app imports). The
-monorepo root's CI job and its `make e2e` target run the tier from those pieces, after the workspace install:
-`pnpm --dir apps/web run e2e:prepare`, then `pnpm --dir apps/web run e2e`. ONLY the CI job runs them in that image, as a non-root
-user; `make e2e` starts no container and runs the same two scripts wherever it is invoked, so the browsers must already be there
+monorepo root's CI job and its `make e2e` target run the tier from those pieces: `pnpm --dir apps/web run e2e:prepare`, then
+`pnpm --dir apps/web run e2e`. ONLY the CI job installs the workspace first (`pnpm install --frozen-lockfile --ignore-scripts`) and runs
+the two scripts in that image, as a non-root user; `make e2e` installs nothing, expects an existing install, starts no container and
+runs the same two scripts wherever it is invoked, so the browsers must already be there
 (inside that image, or installed by the developer), and without them it fails with the runner's own message. This holds only together with the
 root module that carries the job and the target, and the two land together. That CI job has never run on the hosting platform
 (it was only measured in a container). The root targets `make check-fast`, `make test` and `make verify` still run the type check

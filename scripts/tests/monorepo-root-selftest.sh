@@ -1680,6 +1680,7 @@ e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2e_dirlink "$d"
 out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a linked e2e directory is RED" || fail "e2e-image: linked e2e directory" "exit $rc: $(head -c 300 <<<"$out")"
 e2ok "e2e: a registry port at the top of the range (65535) is clean" 'localhost:65535/a/runner:v1@sha256:%s\n' '"run-tier"' -
 e2red "e2e-image: registry port 0 is RED" e2e-image "$IMGF" 'localhost:0/a/runner:v1@sha256:%s\n' '"run-tier"' -
+e2red "e2e-image: registry port 0099 (leading zeros) is RED" e2e-image "$IMGF" 'localhost:0099/a/runner:v1@sha256:%s\n' '"run-tier"' -
 e2red "e2e-image: registry port 99999 is RED" e2e-image "$IMGF" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -
 # mutants: each guarded branch removed, the bad fixture must stop being RED (control: the unmutated copy reports the finding)
 fx_e2e_nodig() { e2eroot "$1" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -; }
@@ -1692,6 +1693,7 @@ fx_e2e_pkg() { e2eroot "$1" "$E2GOOD" '"run-tier"' - package; }
 fx_e2e_bad() { e2eroot "$1" "$E2GOOD" '"run-tier || true"' -; }
 fx_e2e_badprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build; true"'; }
 fx_e2e_dirlink() { e2e_dirlink "$1"; }
+fx_e2e_port0() { e2eroot "$1" 'localhost:0099/a/runner:v1@sha256:%s\n' '"run-tier"' -; }
 fx_e2e_port() { e2eroot "$1" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -; }
 fx_e2e_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e/runner-image" "$1/real-image"; ln -s ../../../real-image "$1/apps/web/e2e/runner-image"; }
 vmut "e2e rules not called at all" '            f.extend(e2e_findings(u, p, scr, ptext))' '            pass' fx_e2e_nodig "e2e-image"
@@ -1708,7 +1710,8 @@ vmut "e2e-image: a symlinked runner-image is accepted (the one link check remove
 vmut "e2e-image: a linked e2e directory is accepted" '        if os.path.islink(cur):
             return None, "is not a regular file' '        if False:
             return None, "is not a regular file' fx_e2e_dirlink "e2e-image"
-vmut "e2e-image: a registry port above 65535 is accepted" '    if ":" in host and not 1 <= int(host.rsplit(":", 1)[1]) <= 65535:' '    if False:' fx_e2e_port "e2e-image"
+vmut "e2e-image: a registry port with a leading zero is accepted" '        if port != str(int(port)):' '        if False:' fx_e2e_port0 "e2e-image"
+vmut "e2e-image: a registry port above 65535 is accepted" '        if not 1 <= int(port) <= 65535:' '        if False:' fx_e2e_port "e2e-image"
 vmut "e2e-image: a dead declaration is accepted" '    elif declared:' '    elif False:' fx_e2e_dead "e2e-image"
 vmut "e2e-image: an e2e script on a package is accepted" '    if has and u["kind"] != "app":' '    if False:' fx_e2e_pkg "e2e-image"
 vmut "e2e-script: the e2e script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e:prepare",):' fx_e2e_bad "e2e-script"

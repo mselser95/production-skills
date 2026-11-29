@@ -153,9 +153,29 @@ else:
 # a registry credential or a token for it): no workflow- or job-level env, and each step's env keys are within these two
 if d.get("env") or (e2ej or {}).get("env"):
     bad.append("e2e: a workflow- or job-level env: (the root adds nothing to the unit's environment)")
-for s in (e2ej or {}).get("steps", []):
-    if set(s.get("env") or {}) - {"UNIT_PATH", "PREPARE"}:
-        bad.append("e2e: step %r sets env %r, only UNIT_PATH and PREPARE are allowed" % (s.get("name", "?"), sorted(s["env"])))
+# the step LIST of job e2e is pinned: these names in this order (the checkout has none), each step's env EXACTLY this mapping (values
+# included: a literal path would run one unit's tier in every leg), `uses` only on the checkout (one action, SHA-pinned), no write
+# to GITHUB_ENV, and exactly one GITHUB_PATH append: the pinned prefix's bin
+E2E_STEPS = [(None, {}), ("validate the unit path", {"UNIT_PATH": "${{ matrix.path }}"}),
+             ("e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)", {}),
+             ("e2e install (frozen lockfile, no lifecycle script)", {}),
+             ("run the browser tier (prepare when the unit declares it, then e2e)", {"UNIT_PATH": "${{ matrix.path }}", "PREPARE": "${{ matrix.prepare }}"})]
+if e2ej is not None:
+    esteps = e2ej.get("steps") or []
+    if [s.get("name") for s in esteps] != [n for n, _ in E2E_STEPS]:
+        bad.append("e2e: the steps are %r, want exactly %r in this order" % ([s.get("name") for s in esteps], [n for n, _ in E2E_STEPS]))
+    else:
+        for s, (n, env) in zip(esteps, E2E_STEPS):
+            if (s.get("env") or {}) != env:
+                bad.append("e2e: step %r has env %r, want exactly %r" % (n, s.get("env"), env))
+    for i, s in enumerate(esteps):
+        if "uses" in s and (i != 0 or not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", str(s["uses"]))):
+            bad.append("e2e: step %r has `uses: %s` (only the first step, the SHA-pinned checkout, may)" % (s.get("name", i), s["uses"]))
+    eruns = "\n".join(str(s.get("run", "")) for s in esteps)
+    if "GITHUB_ENV" in eruns or "BASH_ENV" in eruns:
+        bad.append("e2e: a step writes GITHUB_ENV or names BASH_ENV (the job adds nothing to the environment of later steps)")
+    if eruns.count("GITHUB_PATH") != 1 or 'echo "$prefix/bin" >> "$GITHUB_PATH"' not in str(esteps[2].get("run", "") if len(esteps) > 2 else ""):
+        bad.append("e2e: GITHUB_PATH must be written exactly once, by the pnpm step, as echo \"$prefix/bin\" >> \"$GITHUB_PATH\"")
 # a container: block only as the pinned shape: the matrix image (data from discovery, never a literal) and exactly these options
 for j, job in d["jobs"].items():
     if "container" in job:
@@ -1017,7 +1037,10 @@ mut "discovery accepts an inventory with zero units" "$DISC" "    if not data[\"
 mut "discovery: directory check removed" "$DISC" 'if pp is None and not os.path.isdir(os.path.join(root, u["path"])):' "if False:" d_nodir
 mut "discovery: symlink / outside-root check removed" "$DISC" 'pp = mc.path_problem(root, u["path"])' "pp = None" d_link
 mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] ||' "" pathstep
-mut "one action unpinned (checkout back on a tag)" "$WF" "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2" "actions/checkout@v4 # v4.2.2" static
+CHK_REF="$(grep -o 'actions/checkout@[0-9a-f]\{40\}' "$modsrc/$WF" | head -n 1)"
+CHK_SHA="${CHK_REF#actions/checkout@}"
+CHK_USES="$(grep -o -m1 "actions/checkout@$CHK_SHA # [^ ]*" "$modsrc/$WF" | head -n 1)"
+mut "one action unpinned (checkout back on a tag; the pinned reference is read from the workflow)" "$WF" "$CHK_REF" "actions/checkout@v4" static
 mut "permissions widened to contents: write" "$WF" "permissions:
   contents: read
 
@@ -1402,6 +1425,62 @@ mut "e2e: a step-level timeout-minutes" "$WF" "      - name: e2e install (frozen
 mut "e2e: a step-level shell" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
 " "      - name: e2e install (frozen lockfile, no lifecycle script)
         shell: sh
+" static
+mut "e2e: UNIT_PATH is a literal in the validate step" "$WF" "      - name: validate the unit path
+        env:
+          UNIT_PATH: \${{ matrix.path }}
+        run: |
+          if ! [[ \"\$UNIT_PATH\" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)\$ ]] || [[ \"\$UNIT_PATH\" == *..* ]] || [ ! -d \"\$UNIT_PATH\" ]; then
+            echo \"::error::unit path '\$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db\"
+            exit 1
+          fi
+      - name: e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)
+" "      - name: validate the unit path
+        env:
+          UNIT_PATH: apps/web
+        run: |
+          if ! [[ \"\$UNIT_PATH\" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)\$ ]] || [[ \"\$UNIT_PATH\" == *..* ]] || [ ! -d \"\$UNIT_PATH\" ]; then
+            echo \"::error::unit path '\$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db\"
+            exit 1
+          fi
+      - name: e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)
+" static
+mut "e2e: UNIT_PATH is a literal in the tier step" "$WF" "          UNIT_PATH: \${{ matrix.path }}
+          PREPARE:" "          UNIT_PATH: apps/web
+          PREPARE:" static
+mut "e2e: PREPARE is a literal in the tier step" "$WF" "          PREPARE: \${{ matrix.prepare }}
+" "          PREPARE: \"false\"
+" static
+mut "e2e: an extra step first" "$WF" "      - uses: $CHK_USES
+        with:
+          persist-credentials: false
+      - name: validate the unit path" "      - name: extra
+        run: 'true'
+      - uses: $CHK_USES
+        with:
+          persist-credentials: false
+      - name: validate the unit path" static
+mut "e2e: an extra step in the middle" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
+" "      - name: extra
+        run: 'true'
+      - name: e2e install (frozen lockfile, no lifecycle script)
+" static
+mut "e2e: an extra step last" "$WF" "          pnpm --dir \"\$UNIT_PATH\" run e2e
+" "          pnpm --dir \"\$UNIT_PATH\" run e2e
+      - name: extra
+        run: 'true'
+" static
+mut "e2e: a second uses (an extra pinned action)" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
+" "      - name: e2e install (frozen lockfile, no lifecycle script)
+        uses: actions/checkout@$CHK_SHA
+" static
+mut "e2e: a GITHUB_ENV write" "$WF" "          npm install --global --prefix \"\$prefix\" \"\${pm%%+*}\"
+" "          npm install --global --prefix \"\$prefix\" \"\${pm%%+*}\"
+          echo BASH_ENV=/x >> \"\$GITHUB_ENV\"
+" static
+mut "e2e: a second GITHUB_PATH append" "$WF" "          echo \"\$prefix/bin\" >> \"\$GITHUB_PATH\"
+" "          echo \"\$prefix/bin\" >> \"\$GITHUB_PATH\"
+          echo /tmp >> \"\$GITHUB_PATH\"
 " static
 mut "e2e: checkout keeps credentials" "$WF" "          persist-credentials: false
       - name: validate the unit path" "          fetch-depth: 1
