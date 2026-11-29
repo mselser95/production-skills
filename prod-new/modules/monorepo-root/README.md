@@ -14,7 +14,7 @@ Not placed in the assembled repo (`exclude`): this README.
 | `pnpm-workspace.yaml` | workspace globs `apps/*` and `packages/*`; the ONE `catalog:` (every version is written here); install policy (below) |
 | `.nvmrc` | `26`, inside `engines.node` |
 | `tsconfig.base.json` | the strict TypeScript base every TS unit extends; this module is its only owner |
-| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic; `make e2e` (not part of those three) runs the browser tier of the units that have one |
+| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic; `make e2e` (not part of those three) runs the browser tier of the units that have one (no install, no container) |
 | `repo.yaml`, `docs/repo-schema.md` | the unit inventory and its schema |
 | `scripts/monorepo-settings-check.sh`, `scripts/monorepo_check.py`, `scripts/monorepo-run.sh` | the settings gate, the one `repo.yaml` reader, the Makefile's runner |
 | `.gitignore`, `.editorconfig` | `.gitignore` merges by `union-lines` (`root_merge`), so a service that declares the same glob composes |
@@ -287,10 +287,11 @@ A TypeScript unit of kind `app` HAS a browser tier iff its `package.json` has a 
 app of a repository implements and this root only runs:
 
 - `e2e/runner-image` in the unit directory: exactly one line, a container image reference pinned by digest
-  (`<registry>/<path>:<tag>@sha256:<64 hex>`; a registry port, when present, is 1-65535). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
+  (`<registry>/<path>:<tag>@sha256:<64 hex>`; a registry port, when present, is 1-65535 with no leading zero). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
 - optionally a script `e2e:prepare`; when present it runs first (`pnpm --dir <unit> run e2e:prepare`) and builds what the tier needs
   from other workspace packages.
-- the tier is `pnpm --dir <unit> run e2e`, after `pnpm install --frozen-lockfile --ignore-scripts` at the root, as a NON-root user.
+- the tier is `pnpm --dir <unit> run e2e`, as a NON-root user, on a workspace installed with `pnpm install --frozen-lockfile --ignore-scripts` at the root (the CI job runs that
+  install; `make e2e` does not, and expects an existing install).
   The root sets no variable of its own (in particular none that stops a runner from downloading browsers: the image already has
   them); the unit's scripts and config say what else they need.
 
@@ -308,7 +309,7 @@ one job-level `if` (on `e2e`, that expression); a step-level `if` exists only in
 `${{ matrix.image }}` and exactly those options.
 
 `make e2e` runs, through `monorepo-run.sh`, the tier of every unit that has one (prepare, then `e2e`; the first failing script stops the
-run and fails it). It is NOT part of `check-fast`, `verify` or `test`, and it starts no container: it needs the unit's tooling and
+run and fails it). It is NOT part of `check-fast`, `verify` or `test`, and it starts no container and installs nothing (it expects the workspace already installed with `pnpm install`): it needs the unit's tooling and
 browsers where it runs, and when they are absent the unit's own tooling fails (the root adds nothing, and does not read
 `e2e/runner-image`: `settings-check` does). With no unit that has a tier it prints a notice and exits 0. A service or database is never
 asked for an `e2e` make target here.
@@ -317,6 +318,10 @@ The job's `pnpm install --frozen-lockfile` needs a committed root lockfile, and 
 one for any workspace with JS packages: a unit with a tier in a repository that never ran `make lock` is red at `settings-check`
 before the job could fail. The suite does not and cannot check the hosting platform's runner uid, nor what the platform mounts into a
 job container (the workspace, `$HOME`, `$RUNNER_TEMP`); `--user 1001` is a statement about the platform that only a run there proves.
+
+The job's shape is pinned by that suite: the timeout, the exact step list (names, order, the `env` values of each step, `uses` only on the
+checkout, no `GITHUB_ENV` write, one `GITHUB_PATH` append), so a change to the job is made in the workflow AND in the suite. The CI suite
+reads the workflow with a plain YAML load, so a duplicate key is read last-wins there; what the hosting platform does with a duplicate key was not measured.
 
 NOT validated: the `e2e` job has NEVER run on the hosting platform. It is checked by the static suite
 (`scripts/tests/monorepo-root-ci-selftest.sh`, with mutants), by the steps' scripts run against fakes, and by actionlint where

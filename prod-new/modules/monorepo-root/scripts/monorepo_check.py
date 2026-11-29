@@ -782,8 +782,12 @@ def image_problem(text):
         return ("%r is not exactly one image reference of the shape <registry>/<path>:<tag>@sha256:<64 hex> "
                 "(lower-case path, no whitespace, no second line, no shell metacharacter)" % body[:120])
     host = body.split("/", 1)[0]
-    if ":" in host and not 1 <= int(host.rsplit(":", 1)[1]) <= 65535:
-        return "%r names a registry port outside 1-65535" % body[:120]
+    if ":" in host:
+        port = host.rsplit(":", 1)[1]
+        if port != str(int(port)):
+            return "%r names a registry port with a leading zero" % body[:120]
+        if not 1 <= int(port) <= 65535:
+            return "%r names a registry port outside 1-65535" % body[:120]
     if body.split("@", 1)[0].rsplit(":", 1)[1] == "latest":
         return "%r has the tag `latest`: pin a version tag as well as the digest" % body[:120]
     return None
