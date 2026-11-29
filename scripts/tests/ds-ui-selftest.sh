@@ -100,7 +100,7 @@ PY
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
 grep -q "environment: 'jsdom'" "$pkg/vitest.config.ts" && grep -q "setupFiles" "$pkg/vitest.config.ts" && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
-for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts test/readme-duty.ts test/form-types.test.tsx src/internal/name.ts src/components/IconButton/IconButton.tsx src/components/IconButton/IconButton.css src/components/IconButton/IconButton.test.tsx src/components/Badge/Badge.tsx src/components/Badge/Badge.css src/components/Badge/Badge.test.tsx src/components/Card/Card.tsx src/components/Card/Card.css src/components/Card/Card.test.tsx src/components/Callout/Callout.tsx src/components/Callout/Callout.css src/components/Callout/Callout.test.tsx test/rows/IconButton.rows.tsx test/rows/Badge.rows.tsx test/rows/Card.rows.tsx test/rows/Callout.rows.tsx test/icon-button-types.test.tsx test/batch2-css.test.ts test/batch2-readme.test.ts; do
+for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/interactive.test.tsx test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts test/readme-duty.ts test/form-types.test.tsx src/internal/name.ts src/components/IconButton/IconButton.tsx src/components/IconButton/IconButton.css src/components/IconButton/IconButton.test.tsx src/components/Badge/Badge.tsx src/components/Badge/Badge.css src/components/Badge/Badge.test.tsx src/components/Card/Card.tsx src/components/Card/Card.css src/components/Card/Card.test.tsx src/components/Callout/Callout.tsx src/components/Callout/Callout.css src/components/Callout/Callout.test.tsx test/rows/IconButton.rows.tsx test/rows/Badge.rows.tsx test/rows/Card.rows.tsx test/rows/Callout.rows.tsx test/icon-button-types.test.tsx test/batch2-css.test.ts test/batch2-readme.test.ts; do
   [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
 done
 
@@ -402,7 +402,7 @@ PY
       verdict "$name" "$mrc" "$m" "$must"
     }
     B=src/components/Button/Button.tsx; BC=src/components/Button/Button.css; BT=src/components/Button/Button.test.tsx
-    G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx
+    G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx; IT=test/interactive.test.tsx
     # ---- behaviour of Button
     mutate "<button> replaced by <div role=button>" $B "$BT" "renders a real" "    <button
       {...rest}" "    <div
@@ -460,9 +460,9 @@ export const total = BUTTON_SIZES.length as number;"
     mutate "guard: React.FC" $B "$G" "no TypeScript source has a finding" "import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';" "import type { ComponentPropsWithRef, FC, MouseEvent, ReactNode } from 'react';"
     mutate "guard: a use client directive" $B "$G" "no TypeScript source has a finding" "import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';" "'use client';
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
-    mutate "guard: the stylesheet loses its focus ring" $BC "$CC" "draws its focus ring" "  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);" "  outline: none;"
+    mutate "guard: the stylesheet loses its focus ring" $BC "$IT" "Button: an interactive component draws its focus ring" "  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);" "  outline: none;"
     mutate "guard: the spinner is no longer switched off under reduced motion" $BC "$CC" "switched off under prefers-reduced-motion" "@media (prefers-reduced-motion: reduce)" "@media (prefers-contrast: more)"
-    mutate "guard: a test that does not call expectAccessibleName" $BT "$G" "every component directory" "@all:expectAccessibleName(" "expectAccessibleNom("
+    mutate "guard: a test that does not call expectAccessibleName" $BT "$IT" "calls expectAccessibleName" "@all:expectAccessibleName(" "expectAccessibleNom("
     # ---- the allow-list value grammar: each of the reviewer's silent cases, one mutant of the SHIPPED sheet or source
     mutate "guard: a named colour outside any short list (lightgray)" $BC "$G" "no stylesheet has a finding" "  cursor: not-allowed;" "  cursor: not-allowed;
   outline-color: lightgray;"
@@ -495,7 +495,8 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rendered: a widget role needs no tabindex" $RR "$R" "bad: a role=button div with no tabindex" "role !== null && INTERACTIVE_ROLES.includes(role) && el.hasAttribute('tabindex') &&" "role !== null && INTERACTIVE_ROLES.includes(role) &&"
     mutate "rendered: the owned-attribute loop is dropped (nothing is re-rendered with the opposite)" $RR "$R" "owned attributes: a component that lets" "  for (const p of plans) {" "  for (const p of plans.slice(0, 0)) {"
     mutate "rendered: a callback in the rows file has no spy in any row" test/rows/Button.rows.tsx "$R" "lists the callbacks it passes a spy for" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown']" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown', 'onFocus']"
-    mutate "rules: any role makes a component interactive again" $RL "$G" "only a widget role is interactive" "return v === undefined || v.kind !== 'str' || INTERACTIVE_ROLES.includes(v.raw);" "return true;"
+    mutate "rendered interactivity: a tabindex of -1 counts as focusable" test/support/rendered.ts "$IT" "anything with a tabindex of 0 or more" "if (Number.isInteger(n)) return n >= 0;" "if (Number.isInteger(n)) return true;"
+    mutate "rendered interactivity: a disabled control counts as focusable" test/support/rendered.ts "$IT" "a disabled one is not" "  if (el.matches(':disabled')) return false;" ""
     mutate "rules: a stroke-* property is a colour property again (prefix match)" $CSS "$G" "raw-value #" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop);" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop) || prop.startsWith('stroke');"
     mutate "rules: SVG geometry joins nothing (stroke-width: 2 is a raw number)" $CSS "$G" "raw-number #" "(UNITLESS_OK.has(prop) || SVG_GEOMETRY_PROPS.has(prop))" "UNITLESS_OK.has(prop)"
     mutate "rules: rect() is accepted on every property" $CSS "$G" "raw-value #" "name === 'rect' && prop === 'clip'" "name === 'rect'"
@@ -660,7 +661,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     # ---- batch 2: IconButton, Badge, Card, Callout (behaviour, types, owned attributes, stylesheets, rows, README). Every old text is unique in its file.
     IB=src/components/IconButton/IconButton.tsx; IBT=src/components/IconButton/IconButton.test.tsx
     BD=src/components/Badge/Badge.tsx; BDC=src/components/Badge/Badge.css; BDT=src/components/Badge/Badge.test.tsx
-    CD=src/components/Card/Card.tsx; CDT=src/components/Card/Card.test.tsx
+    CD=src/components/Card/Card.tsx; CDT=src/components/Card/Card.test.tsx; CDH=test/card-hydration.test.tsx
     CO=src/components/Callout/Callout.tsx; COC=src/components/Callout/Callout.css; COT=src/components/Callout/Callout.test.tsx
     B2C=test/batch2-css.test.ts; B2R=test/batch2-readme.test.ts
     mutate "IconButton: the icon is exposed to assistive technology" $B "$IBT" "icon is decorative" "<span className=\"ds-button__icon\" aria-hidden=\"true\">
@@ -668,14 +669,23 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
           {leadingIcon}"
     mutate "IconButton: the size class is no longer written" $IB "$IBT" "adds ds-icon-button" "\`ds-icon-button--\${size}\`" "\`ds-icon-btn--\${size}\`"
     mutate "IconButton: the size is no longer passed to Button (the height stays md)" $IB "$IBT" "adds ds-icon-button" "<Button {...rest} size={size}" "<Button {...rest}"
-    mutate "Badge: the badge is made focusable" $BD "$BDT" "is not focusable|owns role, tabindex" "'tabIndex': undefined" "'tabIndex': 0"
+    mutate "Badge: the badge is made focusable" $BD "$BDT" "is not focusable|owns role, tabindex" "tabIndex: undefined" "tabIndex: 0"
+    # the same edit seen by the RENDERED interactivity rule: the badge now renders a focusable span, so it is interactive and both rules apply to it
+    mutate "Badge: the badge is made focusable (rendered rows: the focus-ring rule applies and is red)" $BD "$IT" "Badge: an interactive component draws its focus ring" "tabIndex: undefined" "tabIndex: 0"
+    mutate "Badge: the badge is made focusable (rendered rows: the accessible-name rule applies and is red)" $BD "$IT" "the test of every interactive component calls expectAccessibleName" "tabIndex: undefined" "tabIndex: 0"
     mutate "Badge: the badge becomes a live region" $BD "$BDT" "is not a live region|owns role, tabindex" "'aria-live': undefined" "'aria-live': 'polite'"
     mutate "Badge: a caller's role is forwarded (the owned role is dropped)" $BD "$BDT" "owns role, tabindex" "{ role: undefined, " "{ "
     mutate "Card: aria-labelledby points at nothing" $CD "$CDT" "named by its heading|aria-labelledby points at the heading" "aria-labelledby={headingId}" "aria-labelledby=\"nothing\""
-    mutate "Card: the heading level is hard-coded" $CD "$CDT" "writes the level the caller gives" "HEADINGS[headingLevel]" "HEADINGS[2]"
+    mutate "Card: the heading level is hard-coded" $CD "$CDT" "writes the level the caller gives" "HEADINGS[known]" "HEADINGS[2]"
+    mutate "Card: a heading with no level is dropped again (the old condition)" $CD "$CDT" "no level .* is not dropped" "  if (isPresent(heading)) {" "  if (isPresent(heading) && headingLevel !== undefined) {"
+    mutate "Card: an invalid level is not caught (a level outside 1 to 6 reads the table)" $CD "$CDT" "outside 1 to 6" "return known === undefined ? 'p' : HEADINGS[known];" "return Reflect.get(HEADINGS, String(level)) ?? 'div';"
+    mutate "Card: the heading id is not stable across a server render and hydration" $CD "$CDH" "ids of the server markup" "const headingId = useId();" "const headingId = \`h-\${Math.random()}\`;"
+    mutate "IconButton: a trailingIcon from a spread is rendered" $IB "$IBT" "slots at run time|leadingIcon and trailingIcon that arrive" "leadingIcon={children} trailingIcon={undefined} />" "leadingIcon={children} />"
     mutate "Card: a caller's aria-label wins over the heading" $CD "$CDT" "owns aria-labelledby, aria-label and role" "const OWNED = { role: undefined, 'aria-label': undefined } as const;" "const OWNED = { role: undefined } as const;"
     mutate "Callout: the default role is a live region" $CO "$COT" "has no role and is not a live region by default" "role = 'none'," "role = 'status',"
-    mutate "Callout: role alert is no longer written" $CO "$COT" "polite live region" "const live = role === 'none' ? {} : { role };" "const live = role === 'none' || role === 'alert' ? {} : { role };"
+    mutate "Callout: a role outside none, status and alert passes through" $CO "$COT" "outside none, status and alert" "const live = role === 'status' || role === 'alert' ? { role } : {};" "const live = role === 'none' ? {} : { role };"
+    mutate "Callout: a caller's aria-live is forwarded (the live-region attributes are not owned)" $CO "$COT" "live-region attributes are not forwarded" "{...rest} {...OWNED} ref={ref}" "{...rest} ref={ref}"
+    mutate "Callout: role alert is no longer written" $CO "$COT" "polite live region" "const live = role === 'status' || role === 'alert' ? { role } : {};" "const live = role === 'status' ? { role } : {};"
     mutate "css: a padding-left in the Callout stylesheet" $COC "$CC" "Callout: only logical properties" "  padding-inline: var(--ds-space-inset-md);" "  padding-left: var(--ds-space-inset-md);"
     mutate "guard: a hard-coded colour in the Badge stylesheet" $BDC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-primary);" "  color: #cc0000;"
     mutate "css: the danger Callout reads the wrong feedback group" $COC "$B2C" "Callout: danger reads" "  background-color: var(--ds-color-feedback-negative-bg);" "  background-color: var(--ds-color-feedback-positive-bg);"
@@ -685,10 +695,38 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
 " "## Calloutx
 "
     mutate "readme: the public-surface paragraph no longer names IconButtonProps" README.md "$CR" "IconButton: the public-surface paragraph names it" "\`IconButtonProps\`, \`NamedByAttribute\`" "\`NamedByAttribute\`"
-    mutate "readme: IconButton has no API table" README.md "$B2R" "IconButton: an API table" "| Prop | Type | Default | Notes |
+    mutate "readme: IconButton has no API table (the general four-part check over every directory)" README.md "$CR" "IconButton: an API table" "| Prop | Type | Default | Notes |
 |---|---|---|---|
 | \`children\` | \`ReactNode\` | required |" "| \`children\` | \`ReactNode\` | required |"
-    mutate "readme: the Callout section no longer says why a static callout has no role" README.md "$B2R" "Callout: says why a static callout" "announce a change" "announce an event"
+    mutate "readme: the Callout section no longer says why a static callout has no role" README.md "$B2R" "Callout: says why a static callout" "announce what is inserted" "announce what is added"
+    # ---- review round 2: the four README parts are checked over EVERY component directory, never from a list of names
+    mutate "readme: Button's section loses its 'Not checked here' part (the reference component is not exempt)" README.md "$CR" "Button: an API table" "- **Not checked here**: a name that is empty at run time (an icon-only \`Button\`" "- Not checked here: a name that is empty at run time (an icon-only \`Button\`"
+    mutate "readme: the four-part check is narrowed back to a list of names" $CR "$CR" "the check ran for every component directory" "const partsChecked = components;" "const partsChecked = ['Input', 'Checkbox', 'Switch'];"
+    ghost_case() { # <1 = the section has the four parts, 0 = it has none> : a scratch component directory (not the README's example) is added with everything else in place; exit status of the README test
+      local with="$1" m mrc
+      cp "$pk/src/index.ts" "$tmp/gh.index.bak"; cp "$pk/README.md" "$tmp/gh.readme.bak"
+      mkdir -p "$pk/src/components/Ghost"
+      printf "import './Ghost.css';\nexport function Ghost() { return <hr />; }\n" > "$pk/src/components/Ghost/Ghost.tsx"
+      : > "$pk/src/components/Ghost/Ghost.css"
+      printf "export { Ghost } from './components/Ghost/Ghost.tsx';\nexport type { GhostProps } from './components/Ghost/Ghost.tsx';\n" >> "$pk/src/index.ts"
+      python3 -I -B - "$pk/README.md" "$with" <<'PY'
+import sys
+p, with_parts = sys.argv[1], sys.argv[2] == "1"
+doc = open(p, encoding="utf-8").read()
+assert doc.count("No default exports.") == 1
+doc = doc.replace("No default exports.", "Also `Ghost` and `GhostProps`. No default exports.", 1)
+body = "\n## Ghost\n\nA scratch component.\n"
+if with_parts: body += "\n| Prop | Type | Default | Notes |\n|---|---|---|---|\n| `className` | `string` | none | x |\n\n- **States covered**: x.\n- **Accessibility**: x.\n- **Not checked here**: x.\n"
+open(p, "w", encoding="utf-8").write(doc + body)
+PY
+      m="$(pm vitest run "$CR")"; mrc=$?
+      rm -rf "$pk/src/components/Ghost"; cp "$tmp/gh.index.bak" "$pk/src/index.ts"; cp "$tmp/gh.readme.bak" "$pk/README.md"
+      ghost_out="$m"; return $mrc
+    }
+    if ghost_case 1; then pass "scratch component with a section of all four parts: control GREEN (index, public surface and section in place)"
+    else fail "scratch component control: the README test is red with all four parts present" "$(grep -E 'FAIL|×' <<<"${ghost_out:-}" | head -n 2 | head -c 240)"; fi
+    ghost_case 0; ghost_rc=$?
+    verdict "a scratch component directory added without the four parts" "$ghost_rc" "${ghost_out:-}" "Ghost: an API table"
     rows_away() { # <Name> : the rows file of a new component is moved away and back: the rendered suite must notice (control GREEN first)
       local n="$1" m mrc
       control_ok "$R" || { fail "mutant a new component ($n) whose rows file is gone: control (unmutated) is not green"; return; }

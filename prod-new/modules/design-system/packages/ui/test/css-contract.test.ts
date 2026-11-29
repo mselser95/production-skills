@@ -1,11 +1,10 @@
-// provenance: candidate; ttl: 2027-06-30; subject: stylesheet contract of every component, focus ring from the theme's focus token, no removed outline, every animation and transition switched off under reduced motion
+// provenance: candidate; ttl: 2027-06-30; subject: stylesheet contract of every component (the focus-ring recogniser is tried here; the rule that an interactive component has one is test/interactive.test.tsx), no removed outline, every animation and transition switched off under reduced motion
 // @vitest-environment node
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, physicalFindings, stripCss } from './css.ts';
-import { isInteractive } from './rules.ts';
 
 const components = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
 const names = readdirSync(components, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
@@ -22,13 +21,6 @@ describe('stylesheet contract', () => {
 
   for (const name of names) {
     const sheet = read(name, 'css');
-    const interactive = isInteractive(read(name, 'tsx'));
-
-    it(`${name}: an interactive component draws its focus ring from color.border.focus on :focus-visible`, () => {
-      if (!interactive) return;
-      expect(hasFocusVisibleRule(sheet), `${name}.css has no :focus-visible rule`).toBe(true);
-      expect(focusRingOk(sheet), `${name}.css: no :focus-visible rule sets a visible outline from var(--ds-color-border-focus)`).toBe(true);
-    });
 
     it(`${name}: no focus outline is removed without a replacement`, () => {
       expect(outlineFindings(sheet)).toEqual([]);

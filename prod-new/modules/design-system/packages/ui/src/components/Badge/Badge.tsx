@@ -12,9 +12,7 @@ export type BadgeProps = Omit<ComponentPropsWithRef<'span'>, 'role' | 'tabIndex'
 };
 
 /** What the component owns, written after the rest props so a caller's value cannot win. */
-// `tabIndex` is quoted on purpose: the source recogniser of test/rules.ts reads the bare word as "this component takes input",
-// and a badge clears it, it does not use it.
-const OWNED = { role: undefined, 'tabIndex': undefined, 'aria-live': undefined, 'aria-atomic': undefined, 'aria-relevant': undefined } as const;
+const OWNED = { role: undefined, tabIndex: undefined, 'aria-live': undefined, 'aria-atomic': undefined, 'aria-relevant': undefined } as const;
 
 /**
  * A small status label: a `<span>` whose text is the content. It is not a live region (a change is not announced), not focusable

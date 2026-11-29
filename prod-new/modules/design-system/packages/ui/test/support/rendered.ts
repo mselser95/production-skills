@@ -318,3 +318,61 @@ export async function renderedCheck(make: Row['render']): Promise<string[]> {
   found.push(...(await clickProbe(view.container, all, user)).findings);
   return found;
 }
+
+/**
+ * A keyboard user can reach the element: a native control that is not disabled (a `disabled` control is not in the tab order, even
+ * with a `tabindex`), or anything with a `tabindex` that is an integer of 0 or more. `-1` is focusable by script only, so it does not count.
+ */
+export function keyboardFocusable(el: Element): boolean {
+  if (el.matches(':disabled')) return false;
+  const tab = el.getAttribute('tabindex');
+  if (tab !== null && tab.trim() !== '') {
+    const n = Number(tab);
+    if (Number.isInteger(n)) return n >= 0;
+  }
+  return el.matches(NATIVE_INTERACTIVE_SELECTOR);
+}
+
+/** Renders every row and calls `visit` with each element a keyboard user can focus (not the ones a row marks `data-row-content`); stops early when `visit` returns true. */
+function eachFocusable(rows: readonly Row[], visit: (el: Element, row: Row) => boolean | void): void {
+  for (const row of rows) {
+    const view = render(row.render(spyBag().factory));
+    let stop = false;
+    for (const el of view.container.querySelectorAll('*')) {
+      if (el.closest('[data-row-content]') !== null || !keyboardFocusable(el)) continue;
+      if (visit(el, row) === true) {
+        stop = true;
+        break;
+      }
+    }
+    view.unmount();
+    if (stop) return;
+  }
+}
+
+/**
+ * Whether a component is interactive, decided from what it RENDERS and not from its source text: true when any of its rows renders
+ * an element a keyboard user can focus (`keyboardFocusable`). A source recogniser has holes in both directions (a quoted key, a
+ * wrapped component); the rendered tree has none of those. The focus-ring rule and the accessible-name rule hang on this.
+ * A row that puts a control of its OWN inside the component (a button as a card's child: the caller's content, not the component's)
+ * marks it `data-row-content`; that element and what is inside it are not counted. A forgotten mark fails safe: the component then
+ * reads as interactive and the focus-ring rule names it.
+ */
+export function rendersFocusable(rows: readonly Row[]): boolean {
+  let found = false;
+  eachFocusable(rows, () => (found = true));
+  return found;
+}
+
+/**
+ * The focusable elements the rows render that no focus-ring target matches (`targets` are compound selectors, see `focusRingTargets`
+ * in test/css.ts), as `<state>: <tag class>`. A component may draw its ring through the component it renders (an icon button is a
+ * Button), so the targets come from every stylesheet, and what has to hold is that EVERY focusable element it renders has one.
+ */
+export function focusableWithoutRing(rows: readonly Row[], targets: readonly string[]): string[] {
+  const out: string[] = [];
+  eachFocusable(rows, (el, row) => {
+    if (!targets.some((t) => el.matches(t))) out.push(`${row.state}: <${el.tagName.toLowerCase()} class="${el.getAttribute('class') ?? ''}">`);
+  });
+  return out;
+}

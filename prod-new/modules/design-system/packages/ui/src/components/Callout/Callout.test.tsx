@@ -121,3 +121,38 @@ describe('Callout root element, ref and attributes', () => {
     }
   });
 });
+
+describe('Callout owned attributes at run time (values the types refuse, passed through a loose object)', () => {
+  it('a role outside none, status and alert writes no role', () => {
+    for (const role of ['banner', 'dialog', 'ALERT', 'log', '']) {
+      const loose: Record<string, string> = { role };
+      const { container, unmount } = render(<Callout {...loose}>Hello</Callout>);
+      expect(container.firstElementChild?.hasAttribute('role'), `role="${role}"`).toBe(false);
+      unmount();
+    }
+  });
+
+  it('the live-region attributes are not forwarded: aria-live, aria-atomic and aria-relevant never reach the element, with or without a role', () => {
+    const loose: Record<string, string> = { 'aria-live': 'assertive', 'aria-atomic': 'true', 'aria-relevant': 'all' };
+    render(
+      <>
+        <Callout {...loose}>Static</Callout>
+        <Callout role="status" {...loose}>Polite</Callout>
+        <Callout role="alert" {...loose}>Assertive</Callout>
+      </>,
+    );
+    for (const text of ['Static', 'Polite', 'Assertive']) {
+      const root = screen.getByText(text).closest('.ds-callout');
+      for (const attribute of ['aria-live', 'aria-atomic', 'aria-relevant']) expect(root?.hasAttribute(attribute), `${text}: ${attribute}`).toBe(false);
+    }
+    expect(screen.getByRole('status').textContent).toBe('Polite');
+    expect(screen.getByRole('alert').textContent).toBe('Assertive');
+  });
+
+  it('a role passed in the loose object is the typed prop, not rest: only the allow-list reaches the element', () => {
+    const loose: Record<string, string> = { role: 'status' };
+    render(<Callout {...loose}>Hello</Callout>);
+    expect(screen.getByRole('status').textContent).toBe('Hello');
+    expect(CALLOUT_ROLES).toEqual(['none', 'status', 'alert']);
+  });
+});

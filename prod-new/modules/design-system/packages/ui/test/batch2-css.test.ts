@@ -1,6 +1,6 @@
-// provenance: candidate; ttl: 2027-06-30; subject: the IconButton, Badge and Callout stylesheets tie each size and tone class to the contract token of the same name, and every tone of Callout has its own border style as a cue that is not colour
+// provenance: candidate; ttl: 2027-06-30; subject: the IconButton sizes tie to the control heights, and EVERY stylesheet that has tone classes (found by scanning the component directories, not from a list) reads the feedback group of each tone and gives each tone a cue that is not colour alone
 // @vitest-environment node
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -10,11 +10,38 @@ import { CALLOUT_TONES } from '../src/components/Callout/Callout.tsx';
 import { parseCss, stripCss } from './css.ts';
 
 const components = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
-const decls = (name: string) => parseCss(stripCss(readFileSync(join(components, name, `${name}.css`), 'utf8'))).decls;
+const names = readdirSync(components, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+const raw = (name: string): string => readFileSync(join(components, name, `${name}.css`), 'utf8');
+const decls = (name: string) => parseCss(stripCss(raw(name))).decls;
 const value = (name: string, selector: string, prop: string): string | undefined => decls(name).find((d) => d.selector === selector && d.prop === prop)?.value;
 
 /** The feedback group each tone reads: success is positive, warning is caution, danger is negative. */
 const GROUP: Readonly<Record<string, string>> = { info: 'info', success: 'positive', warning: 'caution', danger: 'negative' };
+
+/** The tones a stylesheet draws: the `.ds-<component>--<tone>` selectors whose tone is a feedback tone. Read from the CSS. */
+function toneRules(name: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of decls(name)) {
+    const m = /^\.ds-[a-z-]+--(info|success|warning|danger)$/.exec(d.selector);
+    if (m?.[1] !== undefined) out.set(m[1], d.selector);
+  }
+  return out;
+}
+const tonesOf = (name: string): string[] => [...toneRules(name).keys()];
+
+/**
+ * The cue besides colour that tells the tones apart: `border` when EVERY tone sets its own `border-inline-start-style` and no two
+ * share one; `text` when the sheet says in a comment (`tone-cue: text`) that the words carry it (a badge has a thin border, where a
+ * style does not show); `none` otherwise, including a style that only some tones set or that two tones share.
+ */
+function toneCue(sheet: string, tones: readonly string[], styleOf: (tone: string) => string | undefined): 'border' | 'text' | 'none' {
+  const styles = tones.map(styleOf);
+  if (styles.every((s) => s !== undefined) && new Set(styles).size === tones.length) return 'border';
+  const declared = [...sheet.matchAll(/\/\*[\s\S]*?\*\//g)].some((m) => /\btone-cue:\s*text\b/.test(m[0]));
+  return declared && styles.every((s) => s === undefined) ? 'text' : 'none';
+}
+
+const toneSheets = names.filter((name) => tonesOf(name).length > 0);
 
 describe('IconButton sizes', () => {
   it('has a rule per Button size that sets the inline size from the control height of the same name', () => {
@@ -26,25 +53,42 @@ describe('IconButton sizes', () => {
   });
 });
 
-describe('tone classes read the feedback group of their tone', () => {
-  for (const [name, tones, selector] of [
-    ['Badge', BADGE_TONES.filter((t) => t !== 'neutral'), (t: string) => `.ds-badge--${t}`],
-    ['Callout', CALLOUT_TONES, (t: string) => `.ds-callout--${t}`],
-  ] as const) {
-    for (const tone of tones) {
+describe('every stylesheet with tone classes (found in the component directories)', () => {
+  it('there are stylesheets with tones, and the tone constants of the components agree with their stylesheets', () => {
+    expect(toneSheets.length).toBeGreaterThan(0);
+    expect(tonesOf('Badge').sort()).toEqual(BADGE_TONES.filter((t) => t !== 'neutral').sort());
+    expect(tonesOf('Callout').sort()).toEqual([...CALLOUT_TONES].sort());
+  });
+
+  for (const name of toneSheets) {
+    for (const tone of tonesOf(name)) {
       it(`${name}: ${tone} reads color.feedback.${GROUP[tone] ?? '?'} for its fill, border and text`, () => {
         const group = GROUP[tone];
         expect(group, `no feedback group for the tone ${tone}`).toBeDefined();
-        expect(value(name, selector(tone), 'background-color')).toBe(`var(--ds-color-feedback-${group ?? ''}-bg)`);
-        expect(value(name, selector(tone), 'border-color')).toBe(`var(--ds-color-feedback-${group ?? ''}-border)`);
-        expect(value(name, selector(tone), 'color')).toBe(`var(--ds-color-feedback-${group ?? ''}-text)`);
+        const selector = toneRules(name).get(tone) ?? '';
+        expect(value(name, selector, 'background-color')).toBe(`var(--ds-color-feedback-${group ?? ''}-bg)`);
+        expect(value(name, selector, 'border-color')).toBe(`var(--ds-color-feedback-${group ?? ''}-border)`);
+        expect(value(name, selector, 'color')).toBe(`var(--ds-color-feedback-${group ?? ''}-text)`);
       });
     }
-  }
-});
 
-describe('Callout: the tone is not colour alone', () => {
-  it('each tone draws its start edge in a border style of its own', () => {
+    it(`${name}: the tone is not colour alone: each tone draws a border style of its own, or the sheet declares that the text is the cue`, () => {
+      const cue = toneCue(raw(name), tonesOf(name), (tone) => value(name, toneRules(name).get(tone) ?? '', 'border-inline-start-style'));
+      expect(cue, `${name}.css: the tones differ by colour alone`).not.toBe('none');
+    });
+  }
+
+  it('toneCue tells the three cases apart', () => {
+    const style = (m: Record<string, string>) => (tone: string) => m[tone];
+    expect(toneCue('', ['info', 'danger'], style({ info: 'dotted', danger: 'double' }))).toBe('border');
+    expect(toneCue('', ['info', 'danger'], style({ info: 'solid', danger: 'solid' })), 'two tones share one style').toBe('none');
+    expect(toneCue('', ['info', 'danger'], style({ info: 'dotted' })), 'only some tones set one').toBe('none');
+    expect(toneCue('', ['info', 'danger'], style({})), 'no cue at all').toBe('none');
+    expect(toneCue('/* tone-cue: text. the words carry it */', ['info', 'danger'], style({}))).toBe('text');
+    expect(toneCue('/* tone-cue: text */', ['info', 'danger'], style({ info: 'dotted', danger: 'dotted' })), 'a declared text cue does not excuse a shared style').toBe('none');
+  });
+
+  it('Callout draws its start edge in four different border styles', () => {
     const styles = CALLOUT_TONES.map((tone) => value('Callout', `.ds-callout--${tone}`, 'border-inline-start-style'));
     expect(styles.every((s) => s !== undefined)).toBe(true);
     expect(new Set(styles).size).toBe(CALLOUT_TONES.length);

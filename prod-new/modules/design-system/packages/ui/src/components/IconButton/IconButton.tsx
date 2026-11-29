@@ -15,8 +15,9 @@ export type IconButtonProps = Omit<ButtonProps, 'children' | 'leadingIcon' | 'tr
  * A `Button` whose only content is an icon. It renders the Button component (so the native `<button type="button">`, the
  * `disabled` and `loading` states, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own, not a copy)
  * with the graphic in the decorative icon slot. The accessible name is `aria-label` or `aria-labelledby` and the types require
- * one: a nameless icon button does not compile. There is no toggle (pressed) state because Button has none.
+ * one: a nameless icon button does not compile. There is no toggle (pressed) state because Button has none. The two Button slots are
+ * not accepted by the types and are dropped at run time too (an object typed as `ButtonProps` can be spread in without an error).
  */
 export function IconButton({ size = 'md', className, children, ...rest }: IconButtonProps) {
-  return <Button {...rest} size={size} className={cx('ds-icon-button', `ds-icon-button--${size}`, className)} leadingIcon={children} />;
+  return <Button {...rest} size={size} className={cx('ds-icon-button', `ds-icon-button--${size}`, className)} leadingIcon={children} trailingIcon={undefined} />;
 }

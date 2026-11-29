@@ -1,4 +1,5 @@
-/* Tones map onto the contract's feedback groups: info -> info, success -> positive, warning -> caution, danger -> negative. */
+/* Tones map onto the contract's feedback groups: info -> info, success -> positive, warning -> caution, danger -> negative.
+   tone-cue: text. A badge has a thin border, where a border style does not show: the words of the badge are the cue that is not a colour. */
 .ds-badge {
   display: inline-flex;
   align-items: center;

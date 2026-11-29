@@ -167,3 +167,15 @@ describe('IconButton activation and states (the same as Button)', () => {
     expect(button.hasAttribute('aria-disabled')).toBe(false);
   });
 });
+
+describe('IconButton slots at run time', () => {
+  it('leadingIcon and trailingIcon that arrive through a spread (the types refuse them, a spread does not check) are dropped: the child is the only icon', () => {
+    const fromButton = { 'aria-label': 'Close', leadingIcon: <svg data-testid="lead" />, trailingIcon: <svg data-testid="trail" /> };
+    render(<IconButton {...fromButton}>{icon}</IconButton>);
+    const button = screen.getByRole('button', { name: 'Close' });
+    expect(screen.queryByTestId('lead')).toBeNull();
+    expect(screen.queryByTestId('trail')).toBeNull();
+    expect(button.querySelectorAll('.ds-button__icon')).toHaveLength(1);
+    expect(button.querySelector('.ds-button__icon')?.contains(screen.getByTestId('icon'))).toBe(true);
+  });
+});

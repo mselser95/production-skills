@@ -14,5 +14,5 @@ export const rows: readonly Row[] = [
   { component: 'Card', state: 'with a heading at level 2', render: () => <Card heading="Billing" headingLevel={2}><p>Plan details</p></Card> },
   { component: 'Card', state: 'with a heading at level 4', render: () => <Card heading="Usage" headingLevel={4}><p>Seats in use</p></Card> },
   { component: 'Card', state: 'without a heading (a plain div)', render: () => <Card><p>Just content</p></Card> },
-  { component: 'Card', state: 'a control inside, with a caller class', render: () => <Card className="extra" heading="Danger zone" headingLevel={3}><button type="button">Delete</button></Card> },
+  { component: 'Card', state: 'a control inside, with a caller class', render: () => <Card className="extra" heading="Danger zone" headingLevel={3}><button type="button" data-row-content="">Delete</button></Card> },
 ];

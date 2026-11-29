@@ -456,6 +456,39 @@ export function focusRingOk(src: string): boolean {
   const { decls } = parseCss(stripCss(src));
   return decls.some((d) => d.selector.includes(':focus-visible') && d.prop === 'outline' && d.value.includes('var(--ds-color-border-focus)') && !removesOutline(d));
 }
+/**
+ * The compound selectors a stylesheet draws a focus ring on: for each `:focus-visible` rule whose outline comes from the focus token
+ * (and is not a removal), the compound that carries the pseudo-class, with the pseudo-class taken off. `.a:focus-visible` gives `.a`;
+ * `.a:focus-visible + .b` gives `.a` (the ring is drawn on `.b`, the element that takes focus is `.a`).
+ */
+export function focusRingTargets(src: string): string[] {
+  const { decls } = parseCss(stripCss(src));
+  const out = new Set<string>();
+  for (const d of decls) {
+    if (!(d.selector.includes(':focus-visible') && d.prop === 'outline' && d.value.includes('var(--ds-color-border-focus)') && !removesOutline(d))) continue;
+    for (const part of splitTopLevel(d.selector, ',')) {
+      for (const compound of part.split(/\s*[+>~]\s*|\s+/)) {
+        if (compound.includes(':focus-visible')) out.add(compound.replaceAll(':focus-visible', '') || '*');
+      }
+    }
+  }
+  return [...out];
+}
+function splitTopLevel(text: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of text) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (ch === sep && depth === 0) {
+      out.push(current.trim());
+      current = '';
+    } else current += ch;
+  }
+  out.push(current.trim());
+  return out.filter((x) => x !== '');
+}
 export function hasFocusVisibleRule(src: string): boolean {
   return parseCss(stripCss(src)).decls.some((d) => d.selector.includes(':focus-visible'));
 }

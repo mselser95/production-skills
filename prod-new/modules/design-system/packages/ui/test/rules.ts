@@ -6,7 +6,6 @@
 // instead of silently hiding the rest of it (write `&apos;` or move the text into a string).
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { INTERACTIVE_ROLES } from './roles.ts';
 import { CSS_PROPS, keyframeNames, lineIndex, parseCss, preludeFindings, stripCss, valueFindings } from './css.ts';
 
 export interface Finding {
@@ -449,25 +448,6 @@ export function tsFindings(src: string, file: string, known: ReadonlySet<string>
 }
 
 // ---- component directories (the rule the next components live under)
-const INTERACTIVE_ELEMENTS = new Set(['button', 'a', 'input', 'select', 'textarea', 'summary', 'details', 'dialog', 'option']);
-const INTERACTIVE_PROPS = new Set(['onClick', 'onChange', 'onInput', 'onKeyDown', 'onKeyUp', 'onPointerDown', 'tabIndex', 'contentEditable']);
-
-/** A component is interactive when its JSX can hold focus or take input. A text recogniser, deliberately generous. */
-export function isInteractive(componentSource: string): boolean {
-  const { tokens: t } = lex(componentSource);
-  return t.some((tok, k) => {
-    if (tok.kind !== 'id') return false;
-    if (INTERACTIVE_PROPS.has(tok.text)) return true;
-    if (INTERACTIVE_ELEMENTS.has(tok.text) && t[k - 1]?.text === '<') return true;
-    if (tok.text === 'role' && t[k + 1]?.text === '=') {
-      // a widget role (shared with the rendered-tree check) is interactive; `status`, `tooltip`, `alert` are not; role={expr} is, to be safe
-      const v = t[k + 2]?.text === '{' ? t[k + 3] : t[k + 2];
-      return v === undefined || v.kind !== 'str' || INTERACTIVE_ROLES.includes(v.raw);
-    }
-    return false;
-  });
-}
-
 /** Exports of `src/index.ts` that come from a component file: `{ name, from }` pairs (type-only exports are skipped). */
 export function indexExports(indexSource: string): { name: string; from: string }[] {
   const { tokens: t } = lex(indexSource);
@@ -492,8 +472,12 @@ export function indexExports(indexSource: string): { name: string; from: string 
 
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
-/** Structure findings for `<srcDir>/components/*` and `<srcDir>/index.ts`. */
-export function structureFindings(srcDir: string): Finding[] {
+/**
+ * Structure findings for `<srcDir>/components/*` and `<srcDir>/index.ts`. `interactive` names the components that render something a
+ * keyboard user can focus (decided from the rendered rows, `rendersFocusable` in test/support/rendered.ts: this module reads text and
+ * renders nothing); the test of each must call `expectAccessibleName(`.
+ */
+export function structureFindings(srcDir: string, interactive: ReadonlySet<string> = new Set()): Finding[] {
   const out: Finding[] = [];
   const add = (rule: Rule, file: string, text: string): void => {
     out.push({ rule, file, line: 1, text });
@@ -515,7 +499,7 @@ export function structureFindings(srcDir: string): Finding[] {
       const source = readFileSync(join(dir, `${name}.tsx`), 'utf8');
       const imports = lex(source).tokens.filter((x) => x.kind === 'str').map((x) => x.raw);
       if (!imports.includes(`./${name}.css`) && !imports.includes(`./${name}.module.css`)) add('css-not-imported', join(dir, `${name}.tsx`), `${name}.tsx does not import its stylesheet`);
-      if (isInteractive(source) && has(`${name}.test.tsx`)) {
+      if (interactive.has(name) && has(`${name}.test.tsx`)) {
         const test = lex(readFileSync(join(dir, `${name}.test.tsx`), 'utf8')).tokens;
         const called = test.some((x, k) => x.kind === 'id' && x.text === 'expectAccessibleName' && test[k + 1]?.text === '(');
         if (!called) add('accessible-name-call', join(dir, `${name}.test.tsx`), `${name} is interactive and its test never calls expectAccessibleName(`);

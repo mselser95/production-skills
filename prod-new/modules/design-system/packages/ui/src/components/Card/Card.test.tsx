@@ -149,3 +149,40 @@ describe('Card root element, ref, class and attributes', () => {
     expect(document.querySelectorAll('[style]')).toHaveLength(0);
   });
 });
+
+describe('Card heading at run time (values the types refuse)', () => {
+  // `object` is spread as no known prop, so the call compiles: this is what a cast or an untyped caller does.
+  const loose = (props: object) => <Card {...props} />;
+
+  it('a level outside 1 to 6, or one that is not an integer, renders the heading as a <p>: the text stays and names the card, nothing throws', () => {
+    for (const level of [0, 7, 2.5, -1, Number.NaN, '2', null]) {
+      const { unmount } = render(loose({ heading: 'Billing', headingLevel: level }));
+      const card = screen.getByRole('article', { name: 'Billing' });
+      expect(screen.queryByRole('heading'), `level ${String(level)}`).toBeNull();
+      const heading = screen.getByText('Billing');
+      expect(heading.tagName).toBe('P');
+      expect(card.getAttribute('aria-labelledby')).toBe(heading.getAttribute('id'));
+      unmount();
+    }
+  });
+
+  it('a heading with no level (a cast) is not dropped either: a <p> that names the article', () => {
+    render(loose({ heading: 'Usage', children: <span>Seats</span> }));
+    const card = screen.getByRole('article', { name: 'Usage' });
+    expect(screen.getByText('Usage').tagName).toBe('P');
+    expect(card.contains(screen.getByText('Seats'))).toBe(true);
+    expect(screen.queryByRole('heading')).toBeNull();
+  });
+
+  it('a valid level is unchanged: h1 to h6', () => {
+    for (const level of CARD_HEADING_LEVELS) {
+      const { unmount } = render(
+        <Card heading="H" headingLevel={level}>
+          x
+        </Card>,
+      );
+      expect(screen.getByRole('heading', { name: 'H', level }).tagName).toBe(`H${String(level)}`);
+      unmount();
+    }
+  });
+});

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BADGE_TONES, Badge } from './Badge.tsx';
 
 describe('Badge element', () => {
-  it('renders a <span> holding its text, with no role', () => {
+  it('renders a <span> holding its text; the component writes no role (a span\'s implicit role is generic)', () => {
     const { container } = render(<Badge>Paid</Badge>);
     const badge = screen.getByText('Paid');
     expect(badge.tagName).toBe('SPAN');
