@@ -49,7 +49,7 @@ here would be a threshold nobody derived.
 | `probe-self-gate-selftest.sh` | 29 |
 | `assemble-multi-unit-selftest.sh` | 155 |
 | `assemble-parity-selftest.sh` | 242 |
-| `ds-ui-selftest.sh` | 116 |
+| `ds-ui-selftest.sh` | 147 |
 | `evidence-record-selftest.sh` | 85 |
 | `go-unit-root-selftest.sh` | 145 |
 | `install-hosts-mutations-selftest.sh` | 38 |
@@ -68,6 +68,6 @@ here would be a threshold nobody derived.
 | `token-report-selftest.sh` | 20 |
 | `web-api-client-selftest.sh` | 131 |
 | `web-app-selftest.sh` | 165 |
-| `web-e2e-selftest.sh` | 182 |
+| `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **5754** |
+| **total** | **5788** |
