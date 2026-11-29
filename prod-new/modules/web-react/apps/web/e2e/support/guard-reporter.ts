@@ -1,0 +1,28 @@
+import { relative } from 'node:path';
+import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
+import { E2E_DIR, GUARD_ANNOTATION, isExempt } from './guard-policy.ts';
+
+// The run-time handshake: every test that ran must carry the annotation the guarded `page` fixture adds (fixtures.ts), unless it is an
+// exempt support spec (guard-policy.ts). A test that used the runner's own `test` under any import spelling has no annotation, so the
+// run FAILS here, naming the file and line. A command line that replaces the reporters would drop this check: the config refuses that.
+export default class GuardReporter implements Reporter {
+  private readonly bypassed: string[] = [];
+
+  onTestEnd(test: TestCase, result: TestResult): void {
+    if (result.annotations.some((a) => a.type === GUARD_ANNOTATION)) return;
+    const file = relative(E2E_DIR, test.location.file);
+    if (isExempt(file, test.tags)) return;
+    this.bypassed.push(`  ${file}:${test.location.line} [${test.parent.project()?.name ?? '?'}] ${test.title}`);
+  }
+
+  async onEnd(): Promise<{ status: FullResult['status'] } | undefined> {
+    await Promise.resolve();
+    if (this.bypassed.length === 0) return undefined;
+    console.error(`\nguard: ${this.bypassed.length} test(s) did not go through the guarded fixture (import test from ./support/fixtures.ts):\n${this.bypassed.slice(0, 10).join('\n')}`);
+    return { status: 'failed' };
+  }
+
+  printsToStdio(): boolean {
+    return false;
+  }
+}

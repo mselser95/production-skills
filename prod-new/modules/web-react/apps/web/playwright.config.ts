@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { API_ORIGIN, APP_ORIGIN, APP_PORT, HOST, NOKEY_PORT } from './e2e/support/constants.ts';
 
@@ -7,6 +9,23 @@ import { API_ORIGIN, APP_ORIGIN, APP_PORT, HOST, NOKEY_PORT } from './e2e/suppor
 // build can never be the thing under test. The `NOKEY` build has no API address on purpose (flow F6).
 const widths = { narrow: 360, medium: 768, wide: 1280 } as const;
 
+// Before anything starts (the main process only; a test worker loads this file too): the fixed ports must be free and no spec may import
+// the runner package directly. A listener that accepts connections and never answers would otherwise hang the server start-up probe.
+// A command line that replaces the reporters would drop the guard reporter (the run-time check that every test used the guarded
+// fixture), so it is refused unless it only lists tests or names the guard reporter itself.
+if (process.env['TEST_WORKER_INDEX'] === undefined) {
+  const pre = spawnSync(process.execPath, [fileURLToPath(new URL('./e2e/support/preflight.ts', import.meta.url))], { encoding: 'utf8', timeout: 20_000 });
+  if (pre.status !== 0) throw new Error(`the browser test tier refused to start:\n${pre.stdout}${pre.stderr}`);
+  const argv = process.argv.slice(2);
+  if (argv.some((a) => a.startsWith('--reporter')) && !argv.includes('--list') && !argv.some((a) => a.includes('guard-reporter'))) {
+    throw new Error('the browser test tier refused to start: --reporter replaces the config reporters and so drops the guard reporter; add ./e2e/support/guard-reporter.ts to the list');
+  }
+}
+
+// The whole run is bounded: a hang can never exceed a few minutes. The environment may only SHORTEN the bound (the selftest does).
+const bound = Number(process.env['E2E_GLOBAL_TIMEOUT_MS']);
+const globalTimeout = Number.isFinite(bound) && bound > 0 ? Math.min(bound, 180_000) : 180_000;
+
 export default defineConfig({
   testDir: 'e2e',
   testMatch: '**/*.spec.ts',
@@ -15,7 +34,8 @@ export default defineConfig({
   failOnFlakyTests: true,
   fullyParallel: true,
   workers: 2,
-  reporter: [['line'], ['json', { outputFile: '.e2e-report/results.json' }]],
+  globalTimeout,
+  reporter: [['line'], ['json', { outputFile: '.e2e-report/results.json' }], ['./e2e/support/guard-reporter.ts']],
   outputDir: '.e2e-report/artifacts',
   use: { baseURL: APP_ORIGIN, trace: 'retain-on-failure' },
   projects: Object.entries(widths).map(([name, width]) => ({

@@ -7,9 +7,10 @@
 # WEB_E2E_LIVE=1 adds the live section. It EXPECTS to run inside the browser test runner's own official image (the one whose tag
 # matches the pinned version), as that image's non-root user, with node >=24 <27 and pnpm 10.34.3: it checks for the browsers and
 # SKIPs when they are absent, it never downloads one. It builds a scratch workspace (monorepo-root files, the five sibling
-# packages, the app), injects the runner's catalog line in scratch, `pnpm install --ignore-scripts`, builds the theme, runs
-# `pnpm e2e` (type check + the whole tier) and the flow-coverage check, then MUTATES the app, the fake API and the specs, each
-# proven RED for its stated reason after the SAME command ran GREEN unmutated (the control).
+# packages, the app), `pnpm install --ignore-scripts`, builds the theme, runs
+# `pnpm e2e` (type check + the whole tier) and the flow-coverage check, performs the README's steps for adding a flow on a seventh
+# flow of its own, then MUTATES the app, the fake API, the specs and the guard layers, each proven RED for its stated reason after
+# the SAME command ran GREEN unmutated (the control).
 # PKG_SRC=<dir> tests another copy of the app. Final line: `<N> ok, <M> failed[, K skipped]`.
 # Exit: 0 all ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
@@ -48,7 +49,7 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
 checker="$tmp/check.py"
 cat >"$checker" <<'PY'
 import json, re, sys
-app, pin, tag = sys.argv[1], sys.argv[2], sys.argv[3]
+app, pin, tag, wsfile = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 out = []
 def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
 def read(rel):
@@ -65,6 +66,7 @@ say(all(re.search(n + r": " + w + r"\b", cfg) for n, w in (("narrow", "360"), ("
 n_cmd = len(re.findall(r"^\s*command:", cfg, re.M))
 say(n_cmd >= 3 and cfg.count("reuseExistingServer: false") == n_cmd and "reuseExistingServer: true" not in cfg, "config: every webServer (%d) says reuseExistingServer: false" % n_cmd)
 say("trace: 'retain-on-failure'" in cfg and ".e2e-report/results.json" in cfg and "vite build" in cfg and "vite preview" in cfg and "env -u VITE_API_BASE_URL" in cfg, "config: trace retained on failure, the json report in .e2e-report, the production build served by `vite preview`, a second build without the API variable")
+say(bool(re.search(r"^\s*globalTimeout,$", cfg, re.M)) and "e2e/support/preflight.ts" in cfg and "['./e2e/support/guard-reporter.ts']" in cfg and "spawnSync" in cfg, "config: a pre-flight (ports free, no direct runner import) runs when the config loads, a global timeout bounds the run, and the guard reporter is registered")
 gi = read(".gitignore").split()
 say(all(x in gi for x in (".e2e-out/", ".e2e-report/", "test-results/")), ".gitignore lists the tier's build output and report directories")
 try: pj = json.loads(read("package.json"))
@@ -76,6 +78,14 @@ readme = read("README.md")
 m = re.search(r"<!-- e2e-catalog-line -->\n```\n([^`]*)```", readme)
 say(m is not None and m.group(1).strip() == '"@playwright/test": ' + pin, "README: the runner's catalog line is exactly the pinned version %s (exact, no range)" % pin)
 say(readme.count("mcr.microsoft.com/playwright:") == readme.count("mcr.microsoft.com/playwright:" + tag) >= 1 and ("@playwright/test` " + pin) in readme, "README: the container recipe names the image tag %s that matches the pin" % tag)
+wsm = re.search(r'^  "?@playwright/test"?: (\S+)\s*$', open(wsfile).read() if os.path.exists(wsfile) else "", re.M)
+rm_cat = m.group(1).split(":")[-1].strip() if m else "?"
+rm_txt = re.findall(r"@playwright/test` (\S+)", readme)
+rm_tags = set(re.findall(r"mcr\.microsoft\.com/playwright:(v[0-9][0-9.]*-[a-z]+)", readme))
+vers = {"README catalog line": rm_cat, "README prose": rm_txt[0] if rm_txt else "?", "workspace catalog line": wsm.group(1) if wsm else "?", "suite pin": pin}
+tagv = {v[1:].rsplit("-", 1)[0] for v in rm_tags}
+agree = len(set(vers.values())) == 1 and tagv == {pin} and rm_tags == {tag} and tag == "v" + pin + "-noble"
+say(agree, "runner version agreement: the README catalog line, the README prose, the image tag, the workspace catalog line and the suite all name one version (%s)" % ", ".join("%s=%s" % kv for kv in sorted(vers.items())) + ("" if agree else "; image tags %s" % sorted(rm_tags)))
 specs = sorted(f for f in os.listdir(app + "/e2e") if f.endswith(".spec.ts")) if os.path.isdir(app + "/e2e") else []
 manifest = read("e2e/flows.yaml")
 ids = re.findall(r"^  - id: (\S+)\s*$", manifest, re.M)
@@ -89,10 +99,21 @@ tagged = sum(len(re.findall(r"\{ tag: '@(?:flow:[A-Za-z0-9_-]+|support)' \}", b)
 say(calls > 0 and calls == tagged, "specs: every test() call carries a tag (%d calls, %d tagged)" % (calls, tagged))
 bad = [f for f, b in body.items() if re.search(r"\.(only|skip|fixme|fail|slow)\b|\btest\.describe\.(only|skip)\b", re.sub(r"//[^\n]*", "", b))]
 say(not bad, "specs: no .only / .skip / .fixme / .fail / .slow" + ("" if not bad else " (in %s)" % ", ".join(bad)))
+def code(t): return re.sub(r"^[ \t]*//[^\n]*", "", re.sub(r"^[ \t]*/\*.*?\*/", "", t, flags=re.M | re.S), flags=re.M)
+RUNNER = r"(?:@playwright/test|playwright|playwright-core)(?:/[^'\"`]*)?"
+def direct(t): # a direct take of the runner package in any spelling, `import type` excepted
+    t = re.sub(r"\bimport\s+type\b[^;]*?\bfrom\s*['\"`]" + RUNNER + r"['\"`]\s*;?", "", code(t))
+    return re.findall(r"(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+)['\"`]" + RUNNER + r"['\"`]", t)
+pol = read("e2e/support/guard-policy.ts")
+lm = re.search(r"RAW_RUNNER_SPECS: readonly string\[\] = \[([^\]]*)\]", pol)
+raw_list = re.findall(r"'([^']+)'", lm.group(1)) if lm else None
+say(raw_list == ["guard-policy.spec.ts", "overflow.spec.ts"], "guard policy: the specs that may use the runner's own test are exactly guard-policy.spec.ts and overflow.spec.ts (pinned here, and again in guard-policy.spec.ts)")
+say(raw_list is not None and all("@flow:" not in body.get(f, "@flow:") and "tag: '@support'" in body.get(f, "") for f in raw_list), "guard policy: a spec on that list exists, carries no flow tag and tags its tests @support")
+say(raw_list is not None and all(not direct(body[f]) for f in specs if f not in raw_list), "specs: no spec outside the list takes the runner package directly (any quote style, require, dynamic import, re-export; `import type` is fine)" + ("" if raw_list is None else (" (in %s)" % ", ".join(f for f in specs if f not in raw_list and direct(body[f])) if any(direct(body[f]) for f in specs if f not in raw_list) else "")))
 flow_specs = [f for f in specs if "@flow:" in body[f]]
-say(len(flow_specs) > 0 and all("from './support/fixtures.ts'" in body[f] and "from '@playwright/test'" not in body[f] for f in flow_specs), "specs: a flow spec imports test and expect from the shared fixture, never from the runner directly")
+say(len(flow_specs) > 0 and all(re.search(r"from\s*['\"]\./support/fixtures\.ts['\"]", body[f]) for f in flow_specs), "specs: a flow spec imports test and expect from the shared fixture")
 fx = read("e2e/support/fixtures.ts")
-say(all(k in fx for k in ("page: async", "'console'", "'pageerror'", "'request'", "requests that left the two local origins", "settled(page, label)", "assertNoOverflow")), "fixture: the guarded `page` collects console and page errors and requests, checks the origins, and requires a checked state")
+say(all(k in fx for k in ("page: async", "'console'", "'pageerror'", "'request'", "requests that left the two local origins", "settled(page, label)", "assertNoOverflow", "after the last settled", "GUARD_ANNOTATION", "auto: true")) and fx.index("after the last settled") < fx.index("states checked with settled"), "fixture: the guarded `page` collects console and page errors and requests, checks the origins, checks the FINAL state once more at teardown, requires a checked state and annotates the test (an auto fixture)")
 fk = read("e2e/support/fake-api.ts")
 imports = re.findall(r"^import [^\n]*? from '([^']+)'", fk, re.M)
 say(len(imports) >= 3 and all(i.startswith("node:") or i.startswith("./") for i in imports) and not re.search(r"JSON\.stringify\(\{", fk) and "loadRecorded" in fk, "fake API: node built-ins only, answers come from the recorded fixtures (no payload literal)")
@@ -119,18 +140,18 @@ say(not junk, "no generated directory inside e2e/")
 print("\n".join(out))
 PY
 
-check() { python3 -I -B "$checker" "$1" "$runner_pin" "$image_tag"; }
+check() { python3 -I -B "$checker" "$1" "$runner_pin" "$image_tag" "${2:-$root_mod/pnpm-workspace.yaml}"; }
 out="$(check "$pkg")"; report "$out"
 
 # ---- hermetic mutants: a copy that breaks one rule must FAIL that rule's line (the control copy must be all ok first)
 mk_copy() { # <name> -> dir
   local d="$tmp/hm/$1"; mkdir -p "$d"
-  cp "$pkg/playwright.config.ts" "$pkg/package.json" "$pkg/README.md" "$pkg/.gitignore" "$d/"
+  cp "$pkg/playwright.config.ts" "$pkg/package.json" "$pkg/README.md" "$pkg/.gitignore" "$root_mod/pnpm-workspace.yaml" "$d/"
   cp -R "$pkg/e2e" "$d/e2e"
   echo "$d"
 }
 control_dir="$(mk_copy control)"
-cout="$(check "$control_dir")"
+cout="$(check "$control_dir" "$control_dir/pnpm-workspace.yaml")"
 if grep -q '^FAIL ' <<<"$cout"; then fail "hermetic control: the unmutated copy has failing lines" "$(grep '^FAIL ' <<<"$cout" | head -n 2 | head -c 240)"; else pass "hermetic control: an unmutated copy of the tier passes every rule"; fi
 hmut() { # <name> <file> <old> <new> <expected FAIL substring>
   local d; d="$(mk_copy "$1")"
@@ -142,7 +163,7 @@ if old not in s: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PY
   then fail "hermetic mutant $1: the patch did not apply"; return; fi
-  local o fails; o="$(check "$d")"; fails="$(grep '^FAIL ' <<<"$o")"
+  local o fails; o="$(check "$d" "$d/pnpm-workspace.yaml")"; fails="$(grep '^FAIL ' <<<"$o")"
   if [[ "$fails" == *"$5"* ]]; then pass "hermetic mutant: $1 is caught"; else fail "hermetic mutant: $1 went unnoticed" "expected a FAIL naming: $5"; fi
 }
 hmut "forbidOnly false" playwright.config.ts "forbidOnly: true," "forbidOnly: false," "forbidOnly"
@@ -157,10 +178,28 @@ hmut "a skipped test" e2e/account-summary.spec.ts "test('404 says" "test.skip('4
 hmut "an untagged test" e2e/account-summary.spec.ts "{ tag: '@flow:F5' }, async" "async" "carries a tag"
 hmut "a tag naming an unknown flow" e2e/account-summary.spec.ts "@flow:F6" "@flow:F9" "unknown: F9"
 hmut "a flow with no spec" e2e/flows.yaml "states: [startup-error]" "states: [startup-error]
-  - id: F7
+  - id: F999-mutant
     title: nothing tests this
     screen: nowhere
-    states: [none]" "missing: F7"
+    states: [none]" "missing: F999-mutant"
+hmut "a flow missing from the README table" README.md "| F6 | a build" "| F6x | a build" "the flows table has every manifest id"
+hmut "a spec taking the runner with double quotes" e2e/account-summary.spec.ts "import { expect, settled, test } from './support/fixtures.ts';" "import { expect, settled, test } from './support/fixtures.ts';
+import { test as raw } from \"@playwright/test\";" "no spec outside the list takes the runner package directly"
+hmut "a spec taking the runner with require" e2e/account-summary.spec.ts "import { expect, settled, test } from './support/fixtures.ts';" "import { expect, settled, test } from './support/fixtures.ts';
+const raw = require('@playwright/test');" "no spec outside the list takes the runner package directly"
+hmut "a spec taking the runner with a dynamic import" e2e/account-summary.spec.ts "import { expect, settled, test } from './support/fixtures.ts';" "import { expect, settled, test } from './support/fixtures.ts';
+const raw = await import('@playwright/test');" "no spec outside the list takes the runner package directly"
+hmut "a spec taking only the type from the runner" e2e/account-summary.spec.ts "import type { Page } from '@playwright/test';" "import type { Page } from \"@playwright/test\";
+import { test as raw } from 'playwright-core';" "no spec outside the list takes the runner package directly"
+hmut "the exemption list widened" e2e/support/guard-policy.ts "['guard-policy.spec.ts', 'overflow.spec.ts']" "['guard-policy.spec.ts', 'overflow.spec.ts', 'account-summary.spec.ts']" "exactly guard-policy.spec.ts and overflow.spec.ts"
+hmut "the guard reporter dropped from the config" playwright.config.ts "['./e2e/support/guard-reporter.ts']" "['dot']" "guard reporter is registered"
+hmut "the global timeout dropped" playwright.config.ts "  globalTimeout,
+" "" "a global timeout bounds the run"
+hmut "the teardown final-state check dropped" e2e/support/fixtures.ts "after the last settled" "after the last step" "checks the FINAL state"
+hmut "the README catalog line drifted" README.md '"@playwright/test": 1.65.1' '"@playwright/test": 1.64.1' "runner version agreement"
+hmut "the image tag drifted from the version" README.md "playwright:$image_tag" "playwright:v1.64.1-noble" "runner version agreement"
+hmut "the workspace catalog line drifted" pnpm-workspace.yaml '"@playwright/test": 1.65.1' '"@playwright/test": 1.64.1' "runner version agreement"
+hmut "the README prose pin drifted" README.md '`@playwright/test` 1.65.1' '`@playwright/test` 1.64.1' "runner version agreement"
 hmut "the runner as a range" package.json '"@playwright/test": "catalog:"' '"@playwright/test": "^1.65.1"' "devDependency spelled"
 hmut "the e2e script with ||" package.json "tsc -p e2e/tsconfig.json && playwright test" "playwright test || true" "package.json: \`e2e\`"
 hmut "a brand name in the README prose" README.md "## Browser tests
@@ -189,7 +228,8 @@ else
     export PNPM_HOME="$tmp/pnpmhome" npm_config_cache="$tmp/cache" npm_config_store_dir="$tmp/store" CI=true
     live_start=$SECONDS
     cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$ws/"
-    # the runner's catalog line is injected in scratch only (the workspace file does not carry it yet); a line it carries is kept
+    # the workspace file carries the runner's catalog line (the hermetic section checks it agrees with the pin); a workspace file
+    # without it (an older copy of the monorepo root) gets the line injected in scratch only
     if grep -qE '^  "?@playwright/test"?:' "$root_mod/pnpm-workspace.yaml"; then cp "$root_mod/pnpm-workspace.yaml" "$ws/pnpm-workspace.yaml"
     else awk -v pin="$runner_pin" '{ print } /^catalog:$/ { printf "  \"@playwright/test\": %s\n", pin }' "$root_mod/pnpm-workspace.yaml" >"$ws/pnpm-workspace.yaml"; fi
     for p in tokens theme ui; do cp -R "$ds_pkgs/$p" "$ws/packages/$p"; done
@@ -203,23 +243,25 @@ else
       [[ "$installed" == "Version $runner_pin" ]] && pass "live: the installed runner is $runner_pin (the version the image tag $image_tag carries)" || fail "live: installed runner version" "$installed"
       out="$(cd "$ws/packages/theme" && timeout 60 pnpm exec node scripts/build.ts 2>&1)" && [[ -f "$ws/packages/theme/dist/theme.css" ]] && pass "live: the theme package builds its stylesheet (the app imports it)" || fail "live: theme build" "$(head -c 200 <<<"$out")"
 
-      tier() { (cd "$pk" && timeout 200 pnpm exec playwright test --reporter=list "$@" 2>&1); }
-      e2e_script() { (cd "$pk" && timeout 200 pnpm e2e --reporter=list "$@" 2>&1); }
+      gr="./e2e/support/guard-reporter.ts" # a command line that replaces the reporters must name the guard reporter (the config refuses otherwise)
+      tier() { (cd "$pk" && timeout 200 pnpm exec playwright test --reporter=list,"$gr" "$@" 2>&1); }
+      e2e_script() { (cd "$pk" && timeout 200 pnpm e2e --reporter=list,"$gr" "$@" 2>&1); }
       coverage() { (cd "$pk" && timeout 60 pnpm exec playwright test --list --reporter=json 2>/dev/null | node e2e/support/flow-coverage.ts e2e/flows.yaml 2>&1); }
       tsc_e2e() { (cd "$pk" && timeout 90 pnpm exec tsc -p e2e/tsconfig.json 2>&1); }
 
+      expected_tests=54 # 18 flow tests and 6 support tests in each of the three projects
       t0=$SECONDS
       out="$(cd "$pk" && timeout 280 pnpm e2e 2>&1)"; rc=$?
       tier_secs=$((SECONDS - t0))
       summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
-      if [[ $rc -eq 0 && "$summary" =~ ^33\ passed ]]; then pass "live: pnpm e2e (type check, then the tier) is green: $summary; ${tier_secs}s wall including both builds"
+      if [[ $rc -eq 0 && "$summary" =~ ^$expected_tests\ passed ]]; then pass "live: pnpm e2e (type check, then the tier) is green: $summary; ${tier_secs}s wall including both builds"
       else fail "live: pnpm e2e" "rc=$rc; $(grep -E 'failed|Error|error TS' <<<"$out" | head -n 3 | head -c 300)"; fi
       out="$(coverage)"; rc=$?
       [[ $rc -eq 0 ]] && pass "live: flow coverage is green ($(tail -n 1 <<<"$out"))" || fail "live: flow coverage" "$(head -c 240 <<<"$out")"
 
       # pristine copies of everything a mutant touches, restored after each mutant and compared with the app's own files at the end
-      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html packages/format/src
-      restore() { tar -C "$ws" -xf "$tmp/pristine.tar"; }
+      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts packages/format/src
+      restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-*; tar -C "$ws" -xf "$tmp/pristine.tar"; }
       patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
         python3 -I -B - "$1" "$2" "$3" <<'PY'
 import sys
@@ -254,8 +296,8 @@ PY
       }
       p_noretry() { patch "$pk/src/ErrorNotice.tsx" "info.retry === undefined ? null : (" "true ? null : ("; }
       p_validbody() { patch "$pk/e2e/support/fake-api.ts" "delete body.balance['currency'];" "void body;"; }
-      p_only() { patch "$pk/e2e/account-summary.spec.ts" 'test(`${row.fixture} renders' 'test.only(`${row.fixture} renders'; }
-      p_flow7() { printf '  - id: F7\n    title: nothing tests this\n    screen: nowhere\n    states: [none]\n' >>"$pk/e2e/flows.yaml"; }
+      p_only() { patch "$pk/e2e/account-summary.spec.ts" 'test(`${row.label} renders' 'test.only(`${row.label} renders'; }
+      p_flow_nospec() { printf '  - id: F999-mutant\n    title: nothing tests this\n    screen: nowhere\n    states: [none]\n' >>"$pk/e2e/flows.yaml"; }
       p_unknown_tag() { patch "$pk/e2e/account-summary.spec.ts" "tag: '@flow:F1'" "tag: '@flow:F9'"; }
       p_noop_overflow() { patch "$pk/e2e/support/overflow.ts" "return page.evaluate((): Finding[] => {" "if (Date.now() > 0) return [];
   return page.evaluate((): Finding[] => {"; }
@@ -266,21 +308,163 @@ const host = document.getElementById('root');"; }
       p_no_settled() { patch "$pk/e2e/account-summary.spec.ts" "    await settled(page, 'startup-error');
 " ""; }
 
+      p_late() { cat >"$pk/e2e/zz-mutant-late.spec.ts" <<'TS'
+import { expect, settled, test } from './support/fixtures.ts';
+test('state changed after the last settled', { tag: '@flow:F1' }, async ({ page, api }) => {
+  await api.script({ kind: 'fixture', fixture: 'account-get.200' });
+  await page.goto('/');
+  await expect(page.locator('dl.web-summary dd')).toHaveText(['Operating account', '€1,234,567.89']);
+  await settled(page, 'ready');
+  await page.evaluate(() => {
+    const d = document.createElement('div');
+    d.style.cssText = 'width:2000px;height:10px';
+    document.body.append(d);
+  });
+});
+TS
+      }
+      p_raw_dq() { cat >"$pk/e2e/zz-mutant-raw.spec.ts" <<'TS'
+import { test as raw } from "@playwright/test";
+raw('raw test, no guard', { tag: '@flow:F1' }, async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    console.error('boom');
+    const d = document.createElement('div');
+    d.style.cssText = 'width:2000px;height:10px';
+    document.body.append(d);
+  });
+});
+TS
+      }
+      p_raw_reexport() {
+        printf "export { test } from '@playwright/test';\n" >"$pk/e2e/support/zz-mutant-raw.ts"
+        cat >"$pk/e2e/zz-mutant-raw.spec.ts" <<'TS'
+import { test } from './support/zz-mutant-raw.ts';
+test('raw test through a re-export, no guard', { tag: '@flow:F1' }, async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    console.error('boom');
+    const d = document.createElement('div');
+    d.style.cssText = 'width:2000px;height:10px';
+    document.body.append(d);
+  });
+});
+TS
+      }
+      p_no_final() { patch "$pk/e2e/support/fixtures.ts" "if (!page.isClosed()) {" "if (false as boolean) {"; }
+      p_no_reporter() { patch "$pk/playwright.config.ts" "['./e2e/support/guard-reporter.ts']" "['dot']"; }
+      p_no_scan() { patch "$pk/playwright.config.ts" "if (process.env['TEST_WORKER_INDEX'] === undefined) {" "if (false as boolean) {"; }
+      p_widen() { patch "$pk/e2e/support/guard-policy.ts" "['guard-policy.spec.ts', 'overflow.spec.ts']" "['guard-policy.spec.ts', 'overflow.spec.ts', 'account-summary.spec.ts']"; }
+      p_jpy_digits() { patch "$ws/packages/format/src/money.ts" "const digits = resolved.maximumFractionDigits;" "const digits = 2;"; }
+      p_hidden_ignored() { patch "$pk/e2e/support/overflow.ts" "if (inHiddenLabel(el)) continue;" ""; }
+      p_hidden_any() { patch "$pk/e2e/support/overflow.ts" "r.height <= 1 && st.overflowX === 'hidden' && st.overflowY === 'hidden' && clipped;" "r.height <= 1 && st.overflowX === 'hidden' && st.overflowY === 'hidden';"; }
       mutant "the money formatter drops the currency symbol" p_money '1,234,567\.89' tier --project=narrow --grep '@flow:F1'
       mutant "a 2000 px element in the screen (overflow at 360 px)" p_wide 'state "ready" at 360 px: overflow' tier --project=narrow --grep '@flow:F1'
       mutant "the error branch renders the raw body" p_rawbody 'must not contain' tier --project=narrow --grep '@flow:F4'
       mutant "the retry control removed" p_noretry 'reachable with Tab' tier --project=narrow --grep '@flow:F2'
       mutant "the fake API answers the valid body instead of the invalid one" p_validbody "getByRole\('alert'\)" tier --project=narrow --grep '@flow:F4'
       mutant "a test.only added" p_only "forbidOnly" tier --project=wide --grep '@flow:F1'
-      mutant "a flow in the manifest with no spec" p_flow7 'flow F7 has no test' coverage
+      mutant "a flow in the manifest with no spec" p_flow_nospec 'flow F999-mutant has no test' coverage
       mutant "a spec tag naming an unknown flow" p_unknown_tag 'flow "F9" that is not in the manifest' coverage
       mutant "the overflow helper turned into a no-op" p_noop_overflow 'resolved instead of rejected' tier --project=narrow --grep '@support'
       mutant "a third-party request added to the app" p_third_party 'left the two local origins' tier --project=narrow --grep '@flow:F1'
       mutant "a type error in a spec (the e2e script type-checks first)" p_type_error 'error TS2322' e2e_script --project=narrow --grep '@flow:F6'
       mutant "a console error at startup" p_console_error 'console errors' tier --project=narrow --grep '@flow:F1'
       mutant "a spec that never checks a state" p_no_settled 'states checked with settled' tier --project=narrow --grep '@flow:F6'
+      mutant "the zero-decimal currency shown with two decimals" p_jpy_digits '¥0\.00' tier --project=narrow --grep '@flow:F1'
+      mutant "a state changed after the last settled (a 2000 px element)" p_late 'after the last settled' tier --project=narrow --grep '@flow:F1'
+      mutant "a spec taking the runner's own test, double-quoted import" p_raw_dq 'imports the runner package directly' tier --project=narrow --grep '@flow:F1'
+      mutant "a spec taking the runner's own test through a re-export" p_raw_reexport 'did not go through the guarded fixture' tier --project=narrow --grep '@flow:F1'
+      mutant "the exemption list widened to a flow spec" p_widen 'exemption list is exactly' tier --project=narrow --grep '@support'
+      mutant "the visually-hidden label reported again" p_hidden_ignored 'visually-hidden label' tier --project=narrow --grep '@support'
+      mutant "any 1 px box treated as visually hidden (no clip needed)" p_hidden_any 'visually-hidden label' tier --project=narrow --grep '@support'
+      # vacuity: with the guard layer REMOVED the same bad spec goes GREEN, so the layer is what turns it red
+      unguarded() { # <name> <bad-spec patcher> <guard remover patcher...>
+        local name="$1" badspec="$2"; shift 2
+        restore; "$badspec" || { restore; fail "live vacuity $name: the bad spec did not apply"; return; }
+        local r; for r in "$@"; do "$r" || { restore; fail "live vacuity $name: the guard removal did not apply"; return; }; done
+        local o rc; o="$(cd "$pk" && timeout 200 pnpm exec playwright test --project=narrow --grep '@flow:F1' 2>&1)"; rc=$? # no --reporter: the config's own reporters (the CLI list would bring the guard reporter back)
+        restore
+        if [[ $rc -eq 0 ]]; then pass "live vacuity: $name goes GREEN once the guard layer is removed (so the layer is what catches it)"; else fail "live vacuity $name: still RED without the guard" "$(grep -E 'Error|error|guard' <<<"$o" | head -n 2 | head -c 240)"; fi
+      }
+      unguarded "the state-changed-after-settled spec" p_late p_no_final
+      unguarded "the raw-test spec (double-quoted import)" p_raw_dq p_no_scan p_no_reporter
+      unguarded "the raw-test spec (re-export, invisible to the import scan)" p_raw_reexport p_no_reporter
+
+      # the run itself: a command line that drops the guard reporter is refused (before any server starts)
       restore
-      diffs="$(diff -rq "$pkg/e2e" "$pk/e2e" 2>&1; diff -rq "$pkg/src" "$pk/src" 2>&1; diff -q "$pkg/index.html" "$pk/index.html" 2>&1; diff -rq "$wr_pkgs/format/src" "$ws/packages/format/src" 2>&1)"
+      t1=$SECONDS
+      o="$(cd "$pk" && timeout 60 pnpm exec playwright test --reporter=list --project=narrow --grep '@flow:F6' 2>&1)"; rc=$?
+      if [[ $rc -ne 0 && "$o" == *"drops the guard reporter"* ]]; then pass "live: --reporter without the guard reporter is refused, in $((SECONDS - t1))s (the tier's own command with it ran green above)"; else fail "live: a command line replacing the reporters was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
+
+      # ports: a listener that accepts connections and never speaks must fail the run fast with the port named (control: another port held)
+      hold="$tmp/hold.cjs"
+      cat >"$hold" <<'JS'
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+const [port, cmd, ...args] = process.argv.slice(2);
+const socks = [];
+const srv = net.createServer((sock) => socks.push(sock));
+srv.listen(Number(port), '127.0.0.1', () => {
+  const c = spawn(cmd, args, { stdio: 'inherit' });
+  c.on('exit', (code) => { for (const sock of socks) sock.destroy(); srv.close(() => process.exit(code === null ? 1 : code)); });
+});
+JS
+      held() { node "$hold" "$@"; } # <port> <cmd...>: hold the port with a silent listener while cmd runs
+      o="$(held 4190 bash -c "cd '$pk' && timeout 200 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+      if [[ $rc -ne 0 ]]; then fail "live port control: the tier is not green with an unrelated port held" "$(grep -E 'Error|failed' <<<"$o" | head -n 2 | head -c 200)"
+      else
+        pass "live port control: the tier is green while an unrelated port is held by a silent listener"
+        for port in 4173 4174 4175; do
+          t1=$SECONDS
+          o="$(held "$port" bash -c "cd '$pk' && timeout 200 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+          if [[ $rc -ne 0 && "$o" == *"port $port is in use"* && $((SECONDS - t1)) -le 20 ]]; then pass "live mutant: port $port held by a silent listener fails the run in $((SECONDS - t1))s naming the port, after a green control"
+          else fail "live mutant: port $port held by a silent listener" "rc=$rc after $((SECONDS - t1))s: $(head -c 200 <<<"$o")"; fi
+        done
+        # the global timeout is what bounds a hang when the pre-flight is absent (the environment may only shorten the bound)
+        p_no_scan >/dev/null; t1=$SECONDS
+        o="$(E2E_GLOBAL_TIMEOUT_MS=15000 held 4174 bash -c "cd '$pk' && timeout 100 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+        restore
+        if [[ $rc -ne 0 && "$o" == *"Timed out waiting 15s"* && $((SECONDS - t1)) -le 60 ]]; then pass "live mutant: with the pre-flight removed, a silent listener on a port is cut by the global timeout after $((SECONDS - t1))s (bound set to 15s for the proof)"
+        else fail "live mutant: the global timeout did not bound a hang" "rc=$rc after $((SECONDS - t1))s: $(head -c 200 <<<"$o")"; fi
+      fi
+
+      # the README's steps for adding a flow, performed literally with a seventh flow of our own
+      walk_spec() { cat >"$pk/e2e/zz-mutant-walkthrough.spec.ts" <<'TS'
+import { expect, settled, test } from './support/fixtures.ts';
+
+test.describe('F7 a second look at the same account', () => {
+  test('the recorded account renders its name and its exact balance', { tag: '@flow:F7' }, async ({ page, api }) => {
+    await api.script({ kind: 'fixture', fixture: 'account-get.200' });
+    await page.goto('/');
+    await expect(page.locator('dl.web-summary dd')).toHaveText(['Operating account', '€1,234,567.89']);
+    await settled(page, 'ready');
+  });
+});
+TS
+      }
+      walk_manifest() { printf '  - id: F7\n    title: A second look at the same account\n    screen: account summary, route /\n    states: [ready]\n' >>"$pk/e2e/flows.yaml"; } # step 1
+      walk_row() { python3 -I -B - "$pk/README.md" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+anchor = [l for l in s.splitlines() if l.startswith("| F6 |")][0]
+open(p, "w").write(s.replace(anchor, anchor + "\n| F7 | a second look at the same account | ready |", 1)) # step 2
+PY
+      }
+      restore
+      walk_manifest; walk_row; walk_spec # steps 1, 2, 3 to 5
+      o="$(tier --grep '@flow:F7')"; rc=$?; sm="$(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')"
+      cov="$(coverage)"; crc=$?
+      chk="$(check "$pk" "$ws/pnpm-workspace.yaml")"
+      if [[ $rc -eq 0 && "$sm" =~ ^3\ passed && $crc -eq 0 && "$cov" == *"7 flows"* ]] && ! grep -q '^FAIL ' <<<"$chk"; then pass "live: adding a seventh flow by the README's steps (manifest block, table row, spec) is green: its 3 tests, flow coverage over 7 flows, and every hermetic rule on the scratch app"
+      else fail "live: the README's add-a-flow steps on a seventh flow" "tier rc=$rc '$sm'; coverage rc=$crc '$(tail -n 1 <<<"$cov")'; $(grep '^FAIL ' <<<"$chk" | head -n 2 | head -c 240)"; fi
+      restore
+      walk_manifest; walk_spec # the same walk without step 2: the hermetic table rule must say so
+      chk="$(check "$pk" "$ws/pnpm-workspace.yaml")"
+      if grep -q '^FAIL .*flows table' <<<"$chk"; then pass "live mutant: the add-a-flow walk without the README table row is caught by the table rule"; else fail "live mutant: a seventh flow without its README row went unnoticed"; fi
+      restore
+      diffs="$(diff -rq "$pkg/e2e" "$pk/e2e" 2>&1; diff -rq "$pkg/src" "$pk/src" 2>&1; diff -q "$pkg/index.html" "$pk/index.html" 2>&1; diff -q "$pkg/README.md" "$pk/README.md" 2>&1; diff -q "$pkg/playwright.config.ts" "$pk/playwright.config.ts" 2>&1; diff -rq "$wr_pkgs/format/src" "$ws/packages/format/src" 2>&1)"
       [[ -z "$diffs" ]] && pass "live: the scratch sources equal the app's own files after the mutants" || fail "live: the scratch sources differ after the mutants" "$(head -c 300 <<<"$diffs")"
     fi
     echo "live section wall time: $((SECONDS - live_start))s"

@@ -6,6 +6,9 @@ import type { Page } from '@playwright/test';
 //   box    a rendered element's box leaves the viewport (left < 0 or right > innerWidth)
 //   clip   an element holds content wider than itself (scrollWidth > clientWidth), which is clipped or an accidental scroller
 // An intentional scroller carries `data-scrollable`: it and its descendants are exempt from `box` and `clip`.
+// The standard visually-hidden label (the idiom the design system's CSS grammar allows for an accessible-only label) is skipped, with
+// its descendants: computed position absolute, a box of at most 1 px by 1 px, overflow hidden, and `clip` or `clip-path` set. The same
+// box without the clip (a real 1 px box hiding text by mistake) is still reported.
 // Fonts are awaited first: a late font changes widths.
 
 export interface Finding {
@@ -29,8 +32,19 @@ export async function findOverflow(page: Page): Promise<Finding[]> {
     if (root.scrollWidth > root.clientWidth + TOLERANCE) {
       found.push({ kind: 'page', where: 'html', detail: `scrollWidth ${root.scrollWidth} > clientWidth ${root.clientWidth} (viewport ${vw})` });
     }
+    const visuallyHidden = (el: Element): boolean => {
+      const st = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const clipped = (st.clip !== 'auto' && st.clip !== '') || (st.clipPath !== 'none' && st.clipPath !== '');
+      return st.position === 'absolute' && r.width <= 1 && r.height <= 1 && st.overflowX === 'hidden' && st.overflowY === 'hidden' && clipped;
+    };
+    const inHiddenLabel = (el: Element): boolean => {
+      for (let p: Element | null = el; p !== null && p !== document.body; p = p.parentElement) if (visuallyHidden(p)) return true;
+      return false;
+    };
     for (const el of Array.from(document.body.querySelectorAll('*'))) {
       if (el.closest('[data-scrollable]') !== null) continue;
+      if (inHiddenLabel(el)) continue;
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.display === 'contents' || style.visibility === 'hidden') continue;
       const rect = el.getBoundingClientRect();
