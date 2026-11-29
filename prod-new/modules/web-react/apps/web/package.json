@@ -10,7 +10,8 @@
     "build": "vite build",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
-    "e2e": "tsc -p e2e/tsconfig.json && playwright test"
+    "e2e": "tsc -p e2e/tsconfig.json && playwright test",
+    "e2e:prepare": "pnpm --filter @ds-scope/theme run build"
   },
   "dependencies": {
     "@ds-scope/api-client": "workspace:*",

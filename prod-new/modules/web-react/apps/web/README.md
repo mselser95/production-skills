@@ -550,17 +550,28 @@ next to the fixture they belong to. The flow list is `e2e/flows.yaml`, and `e2e/
 no test in some project or a test names no known flow. The runner is configured with `forbidOnly`, `retries: 0` and
 `failOnFlakyTests`: a flaky test is a failure.
 
+What the unit declares to the monorepo root: the script `e2e`; the file `e2e/runner-image` (one line, the runner's official image
+pinned by tag and digest, shape `<registry>/<path>:<tag>@sha256:<64 hex>`); and the script `e2e:prepare`
+(`pnpm --filter @ds-scope/theme run build`, the one thing the tier needs from another workspace package: the generated stylesheet the
+app imports; the workspace filter carries the same scope slot as the dependencies, so the assembler fills it, and it needs no
+path to the theme package). The root's CI job and its `make e2e` target run the tier IN that image as uid 1001 with the host's IPC
+namespace, after `pnpm install --frozen-lockfile --ignore-scripts`: `pnpm --dir apps/web run e2e:prepare`, then
+`pnpm --dir apps/web run e2e`. This is true only together with the root module that carries the job and the target; both land
+together. The CI job has never run on the hosting platform: it was measured in a container only. The install downloads no browser
+(the browsers come with the image), so nothing at install time needs a runner-specific variable.
+
 How to run it. The runner refuses a browser build that does not match its own version, so the tier runs inside the browser test
-runner's OWN official image, whose tag matches the pinned version (`@playwright/test` 1.65.1 and
-`mcr.microsoft.com/playwright:v1.65.1-noble`), as the image's non-root user; no browser is installed on the host. The image has
+runner's OWN official image, whose tag matches the pinned version (`@playwright/test` 1.65.1 and the image named in
+`e2e/runner-image`, tag and digest), as a non-root user; no browser is installed on the host. The image has
 node 26.x (inside `engines`); install pnpm at the workspace's pinned version first.
 
 ```
-docker run -d --init --name e2e-web --cpus 2 --memory 4g --ipc=host -v "$PWD":/src:ro mcr.microsoft.com/playwright:v1.65.1-noble sleep 7200
+docker run -d --init --name e2e-web --cpus 2 --memory 4g --ipc=host -v "$PWD":/src:ro mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 sleep 7200
 docker exec -u root e2e-web npm install -g pnpm@10.34.3
 # inside the container, as the image's non-root user: copy the monorepo (root files, the packages, the app) to a writable directory,
-# `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --ignore-scripts`, build the theme package (`node scripts/build.ts` in packages/theme),
-# then in apps/web: `pnpm e2e`   (type-checks e2e/ with `tsc -p e2e/tsconfig.json`, then runs the tier)
+# `pnpm install --frozen-lockfile --ignore-scripts` at its root (no browser is downloaded), then
+#   `pnpm --dir apps/web run e2e:prepare`   (builds the theme package)
+#   `pnpm --dir apps/web run e2e`           (type-checks e2e/ with `tsc -p e2e/tsconfig.json`, then runs the tier)
 docker stop e2e-web && docker container rm e2e-web
 ```
 
@@ -626,7 +637,7 @@ Adding a flow:
    hermetic section for the tags and the manifest; its live section performs these six steps on a seventh flow of its own.
 
 Not here yet: an accessibility scan (it adds a dependency), other browser engines, visual comparison, adversarial data (very
-long names, huge amounts, right-to-left text), and wiring this tier into the monorepo's gates and CI (it needs the official image,
+long names, huge amounts, right-to-left text), and a first run of the declared CI job on the hosting platform (it needs the official image,
 so it is its own job).
 
 ## Decisions (checked against the package registry on 2026-11-29)

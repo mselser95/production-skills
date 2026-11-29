@@ -115,8 +115,13 @@ for j in sorted(others):
     if '"$%s" = success' % var not in rrun:
         bad.append("required: its script does not test \"$%s\" = success" % var)
 for var, val in renv.items():
-    if var not in {j.upper() + "_RESULT" for j in others}:
+    if var == "HAS_E2E":
+        if val != "${{ needs.discover.outputs.has_e2e }}":
+            bad.append("required: env HAS_E2E is %r, want needs.discover.outputs.has_e2e" % (val,))
+    elif var not in {j.upper() + "_RESULT" for j in others}:
         bad.append("required: unexpected env %s: %r" % (var, val))
+if "HAS_E2E" not in renv:
+    bad.append("required: env HAS_E2E is missing (the e2e skip is judged against it)")
 units = d["jobs"]["units"]
 if units.get("needs") != "discover":
     bad.append("units does not need exactly discover")
@@ -125,8 +130,43 @@ if units.get("strategy", {}).get("matrix") != "${{ fromJSON(needs.discover.outpu
 if units.get("strategy", {}).get("fail-fast") is not False:
     bad.append("units strategy lacks fail-fast: false (one red unit would cancel the other legs' evidence)")
 disc = d["jobs"]["discover"]
-if disc.get("outputs") != {"matrix": "${{ steps.matrix.outputs.matrix }}"}:
-    bad.append("discover outputs are not exactly matrix <- steps.matrix.outputs.matrix: %r" % (disc.get("outputs"),))
+if disc.get("outputs") != {"matrix": "${{ steps.matrix.outputs.matrix }}", "e2e": "${{ steps.matrix.outputs.e2e }}",
+                           "has_e2e": "${{ steps.matrix.outputs.has_e2e }}"}:
+    bad.append("discover outputs are not exactly matrix, e2e, has_e2e <- steps.matrix.outputs.*: %r" % (disc.get("outputs"),))
+e2ej = d["jobs"].get("e2e")
+if e2ej is None:
+    bad.append("job e2e is missing")
+else:
+    if e2ej.get("needs") != "discover":
+        bad.append("e2e does not need exactly discover")
+    if e2ej.get("strategy", {}).get("matrix") != "${{ fromJSON(needs.discover.outputs.e2e) }}":
+        bad.append("e2e matrix is not exactly the discovery e2e output")
+    if e2ej.get("strategy", {}).get("fail-fast") is not False:
+        bad.append("e2e strategy lacks fail-fast: false")
+    if e2ej.get("timeout-minutes") != 15:
+        bad.append("e2e timeout-minutes is %r, want 15" % (e2ej.get("timeout-minutes"),))
+    if "container" not in e2ej:
+        bad.append("e2e has no container (the tier runs in the unit's pinned image)")
+    if e2ej.get("if") != "needs.discover.outputs.has_e2e == 'true'":
+        bad.append("e2e has no `if: needs.discover.outputs.has_e2e == 'true'` (an empty matrix is an error: the job must be skipped)")
+# the e2e job carries no environment of its own beyond the unit's path and prepare flag (the root never sets a browser variable,
+# a registry credential or a token for it): no workflow- or job-level env, and each step's env keys are within these two
+if d.get("env") or (e2ej or {}).get("env"):
+    bad.append("e2e: a workflow- or job-level env: (the root adds nothing to the unit's environment)")
+for s in (e2ej or {}).get("steps", []):
+    if set(s.get("env") or {}) - {"UNIT_PATH", "PREPARE"}:
+        bad.append("e2e: step %r sets env %r, only UNIT_PATH and PREPARE are allowed" % (s.get("name", "?"), sorted(s["env"])))
+# a container: block only as the pinned shape: the matrix image (data from discovery, never a literal) and exactly these options
+for j, job in d["jobs"].items():
+    if "container" in job:
+        c = job["container"]
+        if not isinstance(c, dict) or set(c) != {"image", "options"}:
+            bad.append("job %s: container keys are %r, want exactly image and options" % (j, sorted(c) if isinstance(c, dict) else c))
+        else:
+            if c["image"] != "${{ matrix.image }}":
+                bad.append("job %s: container image is %r, want exactly ${{ matrix.image }}" % (j, c["image"]))
+            if c["options"] != "--user 1001 --ipc=host":
+                bad.append("job %s: container options are %r, want exactly --user 1001 --ipc=host" % (j, c["options"]))
 if [s.get("run") for s in disc["steps"] if s.get("id") == "matrix"] != ['python3 -I -B scripts/monorepo-ci-matrix.py . "$GITHUB_OUTPUT"']:
     bad.append("discover step matrix does not run the discovery script on the repository root")
 rsteps = [s.get("run") for s in d["jobs"].get("root", {}).get("steps", []) if "run" in s]
@@ -157,8 +197,11 @@ for j, job in d["jobs"].items():
                     bad.append("job %s: `%s` lacks --frozen-lockfile or --ignore-scripts" % (j, ln.strip()))
 # conditions: a step-level `if` only as the exact per-language selector, a job-level `if` only on `required` (always())
 for j, job in d["jobs"].items():
-    if "if" in job and j != "required":
-        bad.append("job %s has a job-level if (%r): only `required` may, with always()" % (j, job["if"]))
+    if "if" in job and j == "e2e":
+        if job["if"] != "needs.discover.outputs.has_e2e == 'true'":
+            bad.append("job e2e: its if is %r, want exactly needs.discover.outputs.has_e2e == 'true'" % (job["if"],))
+    elif "if" in job and j != "required":
+        bad.append("job %s has a job-level if (%r): only `required` (always()) and `e2e` (has_e2e == 'true') may" % (j, job["if"]))
     for s in job.get("steps", []):
         if "if" in s and not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"])):
             bad.append("job %s: step %r has `if: %s` (a gate step may only carry matrix.language == '<lang>')" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
@@ -181,22 +224,28 @@ for b in bad:
 sys.exit(1 if bad else 0)
 E
 }
-# agg <module> <discover> <root> <units>: the aggregate step's own script on synthetic results
+# agg <module> <discover> <root> <units> <e2e> <has_e2e>: the aggregate step's own script on synthetic results
 agg() { local m="$1"
   step_run "$m" required "every job" >"$tmp/agg.sh" || return 99
-  DISCOVER_RESULT="$2" ROOT_RESULT="$3" UNITS_RESULT="$4" bash "$tmp/agg.sh" >/dev/null 2>&1; }
-# agg_ok <module>: success only for the all-success scenario, failure for every other result of any one job; 0 when exactly that
-agg_ok() { local m="$1" r
-  agg "$m" success success success || return 1
+  local dec; dec="$(step_env "$m" required "every job")" || return 99
+  scoped "$dec" DISCOVER_RESULT="$2" ROOT_RESULT="$3" UNITS_RESULT="$4" E2E_RESULT="$5" HAS_E2E="$6" -- bash "$tmp/agg.sh" >/dev/null 2>&1; }
+# agg_ok <module>: success only for the all-success scenario, failure for every other result of any one job; 0 when exactly that.
+# e2e is judged against has_e2e: success always passes; skipped passes ONLY with has_e2e exactly `false`; anything else is red.
+agg_ok() { local m="$1" r h
+  agg "$m" success success success success true || return 1
+  agg "$m" success success success success false || return 1
+  agg "$m" success success success skipped false || return 1
+  for h in true "" maybe False FALSE " false" "false "; do agg "$m" success success success skipped "$h" && return 1; done
+  for r in failure cancelled ""; do for h in true false ""; do agg "$m" success success success "$r" "$h" && return 1; done; done
   for r in failure cancelled skipped ""; do
-    agg "$m" "$r" success success && return 1
-    agg "$m" success "$r" success && return 1
-    agg "$m" success success "$r" && return 1
+    agg "$m" "$r" success success success false && return 1
+    agg "$m" success "$r" success success false && return 1
+    agg "$m" success success "$r" success false && return 1
   done
   return 0; }
 # pathstep <module>: the unit-path step accepts a unit directory and refuses the rest
-pathstep() { local m="$1" r="$tmp/ps"; step_run "$m" units "validate the unit path" >"$tmp/ps.sh" || return 99
-  local dec; dec="$(step_env "$m" units "validate the unit path")" || return 99
+pathstep() { local m="$1" job="${2:-units}" r="$tmp/ps"; step_run "$m" "$job" "validate the unit path" >"$tmp/ps.sh" || return 99
+  local dec; dec="$(step_env "$m" "$job" "validate the unit path")" || return 99
   rm -rf "$r"; mkdir -p "$r/services/ok" "$r/services/x" "$r/db" "$r/outside"
   ps() { (cd "$r" && scoped "$dec" UNIT_PATH="$1" -- bash "$tmp/ps.sh" >/dev/null 2>&1); }
   ps services/ok || return 1; ps db || return 1
@@ -269,6 +318,38 @@ tsstep() { local m="$1" f="$tmp/fkt"; step_run "$m" units "ts toolchain" >"$tmp/
   : >"$f/log"; (cd "$f/w" && scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" -- bash "$tmp/t.sh" >/dev/null 2>&1) || return 1
   grep -qx "pnpm install --frozen-lockfile --ignore-scripts" "$f/log" || return 1
   grep -qx "npm install --global pnpm@10.34.3" "$f/log" || return 1
+  return 0; }
+# e2epnpm <module>: the e2e job's pnpm step, run as the CI runs it (empty environment, the runner's own HOME / RUNNER_TEMP / GITHUB_PATH)
+# against a fake node and npm that log their arguments: the version is read from the root package.json with node, npm installs
+# pnpm@<that version> (the +sha suffix cut) under a prefix INSIDE RUNNER_TEMP (the one directory the non-root uid can write), and
+# that prefix's bin is appended to GITHUB_PATH. No python3 on PATH: the step must not need one.
+e2epnpm() { local m="$1" f="$tmp/fke" k; step_run "$m" e2e "e2e pnpm" >"$tmp/e1.sh" || return 99
+  rm -rf "$f"; mkdir -p "$f/w" "$f/bin" "$f/rt"; printf '{"packageManager":"pnpm@10.34.3+sha512.ab"}' >"$f/w/package.json"
+  printf '#!/bin/sh\necho "node $*" >>"$FK_LOG"\necho "pnpm@10.34.3+sha512.ab"\n' >"$f/bin/node"; printf '#!/bin/sh\necho "npm $*" >>"$FK_LOG"\n' >"$f/bin/npm"
+  ln -s "$(command -v mkdir)" "$f/bin/mkdir"; chmod +x "$f/bin/node" "$f/bin/npm"
+  : >"$f/log"; : >"$f/gp"
+  (cd "$f/w" && env -i HOME="$f/home" CI=true PATH="$f/bin" FK_LOG="$f/log" RUNNER_TEMP="$f/rt" GITHUB_PATH="$f/gp" "$bashbin" "$tmp/e1.sh" >/dev/null 2>&1) || return 1
+  grep -q "^node -p " "$f/log" || return 1
+  grep -qx "npm install --global --prefix $f/rt/npm-global pnpm@10.34.3" "$f/log" || return 1
+  [[ "$(cat "$f/gp")" == "$f/rt/npm-global/bin" ]] || return 1
+  [[ -d "$f/rt/npm-global" ]] || return 1
+  return 0; }
+# e2erun <module>: the tier step against a fake pnpm that logs its arguments: prepare (when PREPARE is exactly true) runs BEFORE e2e,
+# both from the unit directory by --dir; a failing prepare stops before e2e; a failing e2e fails the step; no `|| true`
+e2erun() { local m="$1" f="$tmp/fkr"; step_run "$m" e2e "run the browser tier" >"$tmp/r1.sh" || return 99
+  rm -rf "$f"; mkdir -p "$f"; printf '#!/bin/sh\necho "pnpm $*" >>"$FK_LOG"\ncase "$*" in *"$FK_FAIL"*) exit 1;; esac\nexit 0\n' >"$f/pnpm"; chmod +x "$f/pnpm"
+  local dec; dec="$(step_env "$m" e2e "run the browser tier")" || return 99
+  rr() { : >"$f/log"; scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" FK_FAIL="${2-NEVERMATCH}" UNIT_PATH="apps/web" PREPARE="$1" -- bash "$tmp/r1.sh" >/dev/null 2>&1; }
+  rr true || return 1
+  [[ "$(cat "$f/log")" == $'pnpm --dir apps/web run e2e:prepare\npnpm --dir apps/web run e2e' ]] || return 1
+  rr false || return 1
+  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e" ]] || return 1
+  rr "" || return 1
+  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e" ]] || return 1
+  rr true "e2e:prepare" && return 1
+  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e:prepare" ]] || return 1
+  rr false "run e2e" && return 1
+  rr true "run e2e" && return 1
   return 0; }
 # langtable <module>: every language of the inventory schema has a run-step branch and a toolchain step (sql needs none)
 langtable() { "$py" -I -B - "$1" <<'E'
@@ -782,13 +863,16 @@ if [[ -n "$al" ]]; then is "actionlint is clean on the root workflow" 0 "$al" "$
 
 # ---- 2. static rules, then the other checks on the real module
 is "static: permissions, triggers, pinned uses, no \${{ }} in run:, aggregate shape" 0 static "$R"
-is "aggregate: all success passes; a failed, cancelled, skipped or missing result of discover, root or units fails" 0 agg_ok "$R"
+is "aggregate: all success passes; a failed, cancelled, skipped or missing result of discover, root or units fails; e2e may be skipped only when has_e2e is exactly false" 0 agg_ok "$R"
 is "unit-path step: a unit directory passes; .., an absolute path, a missing directory, a space all fail" 0 pathstep "$R"
 is "run step: per-language branches, go verify base, empty targets, unknown language fails" 0 runstep "$R"
 is "language table: every schema language has a branch and a toolchain step" 0 langtable "$R"
 is "run step with a FAILING make / pnpm: every language's script exits non-zero and stops at the first failing target" 0 runfail "$R"
 is "go extra steps: probe-selftests and govulncheck run in the unit directory and fail when the tool fails" 0 extrago "$R"
 is "ts toolchain step: pnpm install is --frozen-lockfile --ignore-scripts, pnpm pinned from packageManager" 0 tsstep "$R"
+is "e2e job: the unit-path step accepts a unit directory and refuses the rest" 0 pathstep "$R" e2e
+is "e2e job: pnpm is installed at the packageManager version under a prefix in RUNNER_TEMP, whose bin goes on GITHUB_PATH (no python3 needed)" 0 e2epnpm "$R"
+is "e2e job: prepare (only when declared) runs before e2e, a failing prepare stops before e2e, a failing e2e fails the step" 0 e2erun "$R"
 # the unit workflows as the repository has them, and as scratch trees the mutants edit
 pn_base="$tmp/pn-source"; mkdir -p "$pn_base/template/.github/workflows" "$pn_base/modules/service-python/template/.github/workflows" "$pn_base/modules/service-rust"
 cp "$here/prod-new/template/.github/workflows/"*.y*ml "$pn_base/template/.github/workflows/"
@@ -832,7 +916,7 @@ fi
 [[ -d "$zero" ]] && is "discovery: a monorepo with zero units fails (never an empty matrix)" 1 disc "$R" "$zero"
 # the github-output form
 if [[ -d "$two" ]]; then : >"$tmp/gho"; "$py" -I -B "$R/$DISC" "$two" "$tmp/gho" >/dev/null 2>&1
-  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 1 ]] && grep -q '^matrix={"include":\[' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly one line, matrix=" || fail "GITHUB_OUTPUT lines" "$(head -c 200 "$tmp/gho")"; fi
+  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 3 ]] && [[ "$(head -n 1 "$tmp/gho")" =~ ^matrix=.\"include.:.* ]] && grep -q '^e2e={"include":\[\]}$' "$tmp/gho" && grep -qx 'has_e2e=false' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly three lines: matrix= first, then e2e= and has_e2e=" || fail "GITHUB_OUTPUT lines" "$(head -c 300 "$tmp/gho")"; fi
 
 # ---- 3b. the checker's own decision for every kind (fixtures with real Makefiles / package.json scripts)
 uline() { echo "{ id: \"$1\", kind: \"$2\", language: \"$3\", path: \"$4\" }"; }
@@ -1101,7 +1185,7 @@ mut "a job-level if on units" "$WF" "    needs: discover
     runs-on: ubuntu-latest" static
 
 # --- warnings and missing tests
-mut "required without root in needs" "$WF" "needs: [discover, root, units]" "needs: [discover, units]" static
+mut "required without root in needs" "$WF" "needs: [discover, root, units, e2e]" "needs: [discover, units, e2e]" static
 mut "required does not test the root result" "$WF" '          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
 ' "" static
 mut "required does not test the root result (behaviour: a failed root passes)" "$WF" '          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
@@ -1152,6 +1236,138 @@ mut "discovery: a ts package's matrix entries drop the type check (typecheck)" "
 mut "discovery: a ts package also asks verify (the type check and the tests would run twice)" "$DISC" '[t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS' 'list(ORDER) if u["kind"] in mc.TS_KINDS' d_optional
 mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
 mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python")' '("go", "rust", "python", "zig")' langtable
+
+# ---- 6. the browser tier: discovery's e2e and has_e2e outputs, the old matrix output unchanged, and the workflow's e2e rules
+DG="$(printf 'a%.0s' $(seq 64))"
+GOODIMG="reg.example.com/team/runner:v1.2-noble@sha256:$DG"
+# e2e_fx <name> <image file content as a printf format, or - for no file> <prepare 1|0> <e2e script 1|0>: one app `web`
+e2e_fx() { local r; r="$(mkinv "$1" '{ id: "web", kind: "app", language: "ts", path: "apps/web" }')"; mkdir -p "$r/apps/web/e2e"
+  local sc='"typecheck":"tsc --noEmit","test":"vitest run"'
+  [[ "$4" == 1 ]] && sc="$sc"',"e2e":"run-tier --headless"'
+  [[ "$3" == 1 ]] && sc="$sc"',"e2e:prepare":"pnpm -r build"'
+  printf '{"name":"web","scripts":{%s}}\n' "$sc" >"$r/apps/web/package.json"
+  if [[ "$2" != - ]]; then printf "$2" "$DG" >"$r/apps/web/e2e/runner-image"; fi
+  echo "$r"; }
+OLDMATRIX='{"include":[{"id":"web","path":"apps/web","kind":"app","language":"ts","targets":"typecheck test"}]}'
+# d_e2e_out <module> <root> <out-file>: run discovery with an output file
+d_e2e_out() { : >"$3"; "$py" -I -B "$1/$DISC" "$2" "$3" >"$tmp/d.out" 2>"$tmp/d.err"; }
+# d_e2e_none: no tier: stdout and the matrix= line are exactly the old output; e2e is the empty list, has_e2e=false
+d_e2e_none() { local r; r="$(e2e_fx e2enone - 0 0)"; d_e2e_out "$1" "$r" "$tmp/gh-none" || return 1
+  [[ "$(cat "$tmp/d.out")" == "$OLDMATRIX" ]] || return 1
+  [[ "$(cat "$tmp/gh-none")" == "matrix=$OLDMATRIX"$'\ne2e={"include":[]}\nhas_e2e=false' ]]; }
+# d_e2e_tier <with-prepare 1|0>: one tier: the matrix is STILL the old bytes; e2e lists {id,path,image,prepare}; has_e2e=true
+d_e2e_tier() { local r; [[ "$2" == 1 ]] && r="$(e2e_fx e2etier1 'reg.example.com/team/runner:v1.2-noble@sha256:%s\n' 1 1)" || r="$(e2e_fx e2etier0 'reg.example.com/team/runner:v1.2-noble@sha256:%s' 0 1)"
+  d_e2e_out "$1" "$r" "$tmp/gh-tier" || return 1
+  [[ "$(cat "$tmp/d.out")" == "$OLDMATRIX" ]] || return 1
+  "$py" -I -B -c 'import json,sys
+lines = open(sys.argv[1]).read().split("\n")
+assert lines[0] == "matrix=" + sys.argv[2] and lines[3] == "" and len(lines) == 4, lines
+e2e = json.loads(lines[1][len("e2e="):])
+want = {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[3], "prepare": sys.argv[4] == "1"}]}
+assert e2e == want and e2e["include"][0]["prepare"] is (sys.argv[4] == "1"), e2e
+assert lines[2] == "has_e2e=true", lines[2]' "$tmp/gh-tier" "$OLDMATRIX" "$GOODIMG" "$2"; }
+# d_e2e_badimg <image printf format or -> : discovery exits 1, stdout empty, the message names the unit and the file
+d_e2e_badimg() { local r; r="$(e2e_fx "e2ebad$RANDOM" "$1" 1 1)"; local out rc; out="$("$py" -I -B "$2/$DISC" "$r" "$tmp/gh-bad" 2>"$tmp/d.err")"; rc=$?
+  [[ $rc -eq 1 && -z "$out" ]] && grep -q 'unit web: path apps/web: e2e/runner-image' "$tmp/d.err"; }
+d_e2e_badimgs() { local c
+  for c in - 'reg.example.com/team/runner:v1.2@sha256:%.60s' 'reg.example.com/team/runner:v1.2' 'reg.example.com/team/runner:latest@sha256:%s' \
+           'reg.example.com/team/runner:v1@sha256:%s\nreg.example.com/team/runner:v1@sha256:%s\n' 'reg.example.com/team/runner:v1@sha256:%s \n' \
+           'reg.example.com/team/runner:v1@sha256:%s;id\n' 'reg.example.com/team/runner:v1@sha256:%s\r\n' 'reg.example.com/team/$(id):v1@sha256:%s\n' \
+           'reg.example.com/team/runner@sha256:%s\n' '\n' ''; do
+    d_e2e_badimg "$c" "$1" || { echo "accepted or wrong message: $c" >&2; return 1; }
+  done; }
+# one unit of a tier-less package kind: its e2e script does not make a matrix entry
+is "discovery: no browser tier -> the matrix output is byte-identical to before, e2e is {\"include\":[]}, has_e2e=false" 0 d_e2e_none "$R"
+is "discovery: a tier with e2e:prepare -> e2e lists {id,path,image,prepare:true}, has_e2e=true, matrix bytes unchanged" 0 d_e2e_tier "$R" 1
+is "discovery: a tier without e2e:prepare -> prepare:false, matrix bytes unchanged" 0 d_e2e_tier "$R" 0
+is "discovery refuses: a missing, unpinned, latest-tagged, two-line, padded, metacharacter, CRLF, tagless or empty runner-image (exit 1, nothing on stdout, names the unit)" 0 d_e2e_badimgs "$R"
+mut "discovery: has_e2e is always true" "$DISC" '"true" if e2e else "false"' '"true"' d_e2e_none
+mut "discovery: a matrix entry gains a key (the old output changed)" "$DISC" '"targets": " ".join(ts)})' '"targets": " ".join(ts), "e2e": 1})' d_e2e_none
+mut "discovery: the runner-image is read without the allow-list (any text reaches the matrix)" "$DISC" 'image, why = mc.read_runner_image(os.path.join(root, u["path"]))' 'image, why = open(os.path.join(root, u["path"], mc.E2E_IMAGE_FILE)).read().strip(), None' d_e2e_badimgs
+mut "discovery: prepare is always false" "$DISC" '"prepare": prep})' '"prepare": False})' d_e2e_tier 1
+mut "discovery: the e2e output is not written" "$DISC" '            f.write("e2e=%s\n"' '            pass  # f.write("e2e=%s\n"' d_e2e_tier 1
+# the workflow's e2e rules: one relaxation each, and what is still refused
+mut "e2e: another job-level if (on root)" "$WF" "  root:
+    # The root gate" "  root:
+    if: always()
+    # The root gate" static
+mut "e2e: a different job-level if expression" "$WF" "    if: needs.discover.outputs.has_e2e == 'true'" "    if: needs.discover.outputs.has_e2e != 'false'" static
+mut "e2e: no job-level if (an empty matrix would be an error)" "$WF" "    if: needs.discover.outputs.has_e2e == 'true'
+" "" static
+mut "e2e: a literal image in container" "$WF" '      image: ${{ matrix.image }}' '      image: reg.example.com/team/runner:v1@sha256:'"$DG" static
+mut "e2e: --privileged in the container options" "$WF" '      options: --user 1001 --ipc=host' '      options: --user 1001 --ipc=host --privileged' static
+mut "e2e: the container runs as root" "$WF" '      options: --user 1001 --ipc=host' '      options: --ipc=host' static
+mut "e2e: a volume mounted into the container" "$WF" '      options: --user 1001 --ipc=host' '      options: --user 1001 --ipc=host
+      volumes: ["/:/host"]' static
+mut "e2e: no container at all" "$WF" '    container:
+      image: ${{ matrix.image }}
+      options: --user 1001 --ipc=host
+' '' static
+mut "e2e: a container on the units job with a literal image" "$WF" "    name: unit \${{ matrix.id }}
+" "    name: unit \${{ matrix.id }}
+    container:
+      image: ubuntu:latest
+      options: --user 1001 --ipc=host
+" static
+mut "e2e: required does not need e2e" "$WF" "    needs: [discover, root, units, e2e]" "    needs: [discover, root, units]" static
+mut "e2e: required accepts skipped unconditionally" "$WF" '|| { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; }' '|| [ "$E2E_RESULT" = skipped ]' agg_ok
+mut "e2e: required accepts skipped when has_e2e is not exactly false (!= true)" "$WF" '[ "$HAS_E2E" = false ]' '[ "$HAS_E2E" != true ]' agg_ok
+mut "e2e: required never reads e2e (failure passes)" "$WF" '[ "$E2E_RESULT" = success ] ||' '[ "$E2E_RESULT" != cancelled ] ||' agg_ok
+mut "e2e: required HAS_E2E reads another expression" "$WF" 'HAS_E2E: ${{ needs.discover.outputs.has_e2e }}' "HAS_E2E: \${{ 'false' }}" static
+mut "e2e: required takes an extra env" "$WF" '          E2E_RESULT: ${{ needs.e2e.result }}' '          E2E_RESULT: ${{ needs.e2e.result }}
+          EXTRA: ${{ needs.e2e.outputs.x }}' static
+mut "e2e: matrix hard-coded" "$WF" 'matrix: ${{ fromJSON(needs.discover.outputs.e2e) }}' 'matrix: {"include":[{"id":"a","path":"apps/a","image":"x","prepare":false}]}' static
+mut "e2e: fail-fast on" "$WF" "      matrix: \${{ fromJSON(needs.discover.outputs.e2e) }}" "      fail-fast: true
+      matrix: \${{ fromJSON(needs.discover.outputs.e2e) }}" static
+mut "e2e: timeout-minutes 15 -> 60" "$WF" "    timeout-minutes: 15" "    timeout-minutes: 60" static
+mut "e2e: discover stops exporting has_e2e" "$WF" "      has_e2e: \${{ steps.matrix.outputs.has_e2e }}
+" "" static
+mut "e2e: a matrix value interpolated in run:" "$WF" 'if [ "$PREPARE" = true ]; then' 'if [ "${{ matrix.prepare }}" = true ]; then' static
+mut "e2e: a job-level env on the e2e job" "$WF" "    timeout-minutes: 15
+" "    timeout-minutes: 15
+    env:
+      EXTRA: x
+" static
+mut "e2e: a secret reaches the tier" "$WF" '          PREPARE: ${{ matrix.prepare }}' '          PREPARE: ${{ matrix.prepare }}
+          TOKEN: ${{ secrets.TOKEN }}' static
+mut "e2e: a step-level if on a tier step" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
+" "      - name: e2e install (frozen lockfile, no lifecycle script)
+        if: always()
+" static
+mut "e2e: checkout keeps credentials" "$WF" "          persist-credentials: false
+      - name: validate the unit path" "          fetch-depth: 1
+      - name: validate the unit path" static
+mut "e2e: pnpm install loses --ignore-scripts" "$WF" "        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: run the browser tier" "        run: pnpm install --frozen-lockfile
+      - name: run the browser tier" static
+mut "e2e: the unit-path step no longer checks the path" "$WF" '|| [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or db"
+            exit 1
+          fi
+      - name: e2e pnpm' '|| false; then
+            echo skip
+            exit 1
+          fi
+      - name: e2e pnpm' pathstep e2e
+mut "e2e: pnpm prefix outside RUNNER_TEMP" "$WF" 'prefix="$RUNNER_TEMP/npm-global"' 'prefix="/usr/local"' e2epnpm
+mut "e2e: the pnpm prefix bin is not put on GITHUB_PATH" "$WF" '          echo "$prefix/bin" >> "$GITHUB_PATH"' '          true' e2epnpm
+mut "e2e: pnpm version is a literal, not the packageManager" "$WF" '"${pm%%+*}"
+          echo "$prefix' '"pnpm@9.0.0"
+          echo "$prefix' e2epnpm
+mut "e2e: e2e runs before prepare" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e:prepare
+          fi
+          pnpm --dir "$UNIT_PATH" run e2e' '          fi
+          pnpm --dir "$UNIT_PATH" run e2e
+          if [ "$PREPARE" = true ]; then pnpm --dir "$UNIT_PATH" run e2e:prepare; fi' e2erun
+mut "e2e: a failing prepare does not stop the step" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e:prepare
+' '            pnpm --dir "$UNIT_PATH" run e2e:prepare || true
+' e2erun
+mut "e2e: a failing tier passes" "$WF" '          fi
+          pnpm --dir "$UNIT_PATH" run e2e
+' '          fi
+          pnpm --dir "$UNIT_PATH" run e2e || true
+' e2erun
+mut "e2e: prepare always runs (the flag is ignored)" "$WF" 'if [ "$PREPARE" = true ]; then' 'if true; then' e2erun
 
 echo
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"

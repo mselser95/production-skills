@@ -5,7 +5,8 @@
 # gate: `make settings-check`, workspace and catalog rules) -> units (one leg per unit: toolchain,
 # then the unit's own make/pnpm targets, then the language's extra gates) -> required (the ONE
 # required check: green only when discover, root and units are ALL `success`; a skipped, cancelled
-# or failed needed job is red, so a leg that did not run cannot leave the pull request green).
+# or failed needed job is red (e2e's skip is accepted only when discovery found no browser tier), so a leg that did not run cannot leave the pull request green).
+# e2e (a sixth stage, only when a unit has a browser tier): see the comment on the job below.
 # The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
 # `required` still fails, because `needs.units.result` is `failure` when any leg failed.
 # What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
@@ -46,6 +47,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      e2e: ${{ steps.matrix.outputs.e2e }}
+      has_e2e: ${{ steps.matrix.outputs.has_e2e }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -186,11 +189,68 @@ jobs:
           cd "${UNIT_PATH:?}"
           gosec -exclude-generated ./...
 
+  e2e:
+    # The browser tier of the units that have one: a TS app with an `e2e` script (README, "Browser tiers"). Each leg runs IN the
+    # image the unit pins by digest in e2e/runner-image (the image has the node and the browsers; discovery validated the
+    # reference against one anchored allow-list before it reached the matrix, and it is only ever read as ${{ matrix.image }}
+    # in `container.image`). `--user 1001` is the CI's non-root uid (the owner of the mounted workspace and of $HOME and
+    # $RUNNER_TEMP), `--ipc=host` is what the browser needs for shared memory. The job does NOT set the variable that stops the
+    # runner from downloading browsers: the image already has them, and the unit's own scripts say what else they need.
+    # pnpm: the image ships node and npm and no setup-node runs inside it. As uid 1001 the global npm prefix of an image is
+    # usually root-owned and not writable, so pnpm is installed under a prefix in $RUNNER_TEMP (writable by that uid) and
+    # that prefix's bin goes on GITHUB_PATH for the later steps; the version is the root packageManager, read with node (an
+    # image may have no python3). The job runs only when discovery found a tier: an empty matrix is an error on the platform,
+    # so the job is SKIPPED then, and `required` accepts that skip only when has_e2e is exactly `false`.
+    # This job has never run on the hosting platform: the suite checks it statically and with actionlint only.
+    needs: discover
+    if: needs.discover.outputs.has_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.discover.outputs.e2e) }}
+    name: e2e ${{ matrix.id }}
+    container:
+      image: ${{ matrix.image }}
+      options: --user 1001 --ipc=host
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: validate the unit path
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
+            exit 1
+          fi
+      - name: e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)
+        run: |
+          pm="$(node -p 'require("./package.json").packageManager')"
+          prefix="$RUNNER_TEMP/npm-global"
+          mkdir -p "$prefix"
+          npm install --global --prefix "$prefix" "${pm%%+*}"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - name: e2e install (frozen lockfile, no lifecycle script)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: run the browser tier (prepare when the unit declares it, then e2e)
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+          PREPARE: ${{ matrix.prepare }}
+        run: |
+          set -eu
+          : "${UNIT_PATH:?}"
+          if [ "$PREPARE" = true ]; then
+            pnpm --dir "$UNIT_PATH" run e2e:prepare
+          fi
+          pnpm --dir "$UNIT_PATH" run e2e
+
   required:
     # The one required check. Runs even when a needed job failed, was cancelled or was skipped;
     # every job above is in `needs` and is checked here (the selftest asserts both).
     if: always()
-    needs: [discover, root, units]
+    needs: [discover, root, units, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -199,9 +259,14 @@ jobs:
           DISCOVER_RESULT: ${{ needs.discover.result }}
           ROOT_RESULT: ${{ needs.root.result }}
           UNITS_RESULT: ${{ needs.units.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          HAS_E2E: ${{ needs.discover.outputs.has_e2e }}
         run: |
           fail=0
           [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover: $DISCOVER_RESULT"; fail=1; }
           [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
           [ "$UNITS_RESULT" = success ] || { echo "::error::units: $UNITS_RESULT"; fail=1; }
+          # e2e: success, or skipped ONLY when discovery said there is no browser tier (has_e2e exactly false); a skip while it
+          # is true, an empty or unknown has_e2e, a failure and a cancellation are all red
+          [ "$E2E_RESULT" = success ] || { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; } || { echo "::error::e2e: $E2E_RESULT (has_e2e: $HAS_E2E)"; fail=1; }
           exit "$fail"

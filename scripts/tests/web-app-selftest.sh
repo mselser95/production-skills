@@ -70,7 +70,8 @@ say(d.get("engines") == {"node": rootpkg["engines"]["node"]}, "engines match the
 life = {"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "preprepare", "postprepare"}
 scripts = d.get("scripts", {})
 say(not (set(scripts) & life), "no lifecycle script")
-say(set(scripts) == {"dev", "build", "test", "typecheck", "e2e"}, "scripts are exactly dev, build, test, typecheck, e2e")
+say(set(scripts) == {"dev", "build", "test", "typecheck", "e2e", "e2e:prepare"}, "scripts are exactly dev, build, test, typecheck, e2e, e2e:prepare")
+say(scripts.get("e2e:prepare") == "pnpm --filter @ds-scope/theme run build", "e2e:prepare is exactly `pnpm --filter @ds-scope/theme run build` (the stylesheet the tier needs, through the scope slot; no `||`, no `;`)")
 say(scripts.get("e2e") == "tsc -p e2e/tsconfig.json && playwright test", "e2e is exactly `tsc -p e2e/tsconfig.json && playwright test` (type check first, then the tier; no `||`, no `;`)")
 say(scripts.get("test") == "vitest run" and "||" not in scripts.get("test", "") and ";" not in scripts.get("test", ""), "test is one vitest invocation: no `||`, no `;` (the monorepo settings rule)")
 say(scripts.get("typecheck") == "tsc -p tsconfig.json", "typecheck is exactly `tsc -p tsconfig.json` (the monorepo settings rule's grammar)")
@@ -114,7 +115,9 @@ PY
 cp "$pkg/package.json" "$tmp/mm/control.json"
 mc_out="$(manifest_check "$tmp/mm/control.json")"
 if grep -q '^FAIL ' <<<"$mc_out"; then fail "manifest control: a copy of the manifest has failing lines"; else pass "manifest control: an unmutated copy of the manifest passes every rule"; fi
-manifest_mutant "a script outside the five" 'd["scripts"]["lint"] = "eslint ."' "scripts are exactly dev, build, test, typecheck, e2e"
+manifest_mutant "a script outside the six" 'd["scripts"]["lint"] = "eslint ."' "scripts are exactly dev, build, test, typecheck, e2e, e2e:prepare"
+manifest_mutant "e2e:prepare made a no-op" 'd["scripts"]["e2e:prepare"] = "true"' "e2e:prepare is exactly"
+manifest_mutant "e2e:prepare with ||" 'd["scripts"]["e2e:prepare"] = "pnpm --filter @ds-scope/theme run build || true"' "e2e:prepare is exactly"
 manifest_mutant "the e2e script with ||" 'd["scripts"]["e2e"] = "playwright test || true"' "e2e is exactly"
 manifest_mutant "the e2e script without the type check" 'd["scripts"]["e2e"] = "playwright test"' "e2e is exactly"
 manifest_mutant "a second e2e runner" 'd["devDependencies"]["cypress"] = "catalog:"' "no router, data library"
@@ -281,7 +284,7 @@ for word in ("router", "server-state library", "lint tool", "CSS framework"):
 say(bool(nl) and not re.search(r"end-to-end|e2e|browser test(s| runner)?\b(?! tier \(next section\) is here)", nl.group(1)), "Not here yet no longer lists the browser test tier (it is a section of its own)")
 bt = re.search(r"## Browser tests\n(.*?)\n## ", text, re.S)
 tail = bt.group(1)[bt.group(1).rfind("Not here yet:"):] if bt and "Not here yet:" in bt.group(1) else ""
-for word in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data", "monorepo's gates and CI"):
+for word in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data", "a first run of the declared CI job"):
     say(word in re.sub(r"\s+", " ", tail), "Browser tests lists as not here yet: " + word)
 sys.stdout.write("\n".join(out) + "\n")
 PY
@@ -308,7 +311,7 @@ if grep -q '^FAIL ' <<<"$rc_out"; then fail "README control: a copy of the READM
 readme_mutant "the end-to-end runner listed again under Not here yet" "a lint tool, visual tests," "a lint tool, an end-to-end runner and visual tests," "no longer lists the browser test tier"
 readme_mutant "the browser test tier listed again under Not here yet" "a service worker. The browser test tier" "a service worker, a browser test tier. The browser test tier" "no longer lists the browser test tier"
 readme_mutant "the accessibility scan dropped from the tier's own list" "Not here yet: an accessibility scan" "Not here yet: an" "accessibility scan"
-readme_mutant "the CI wiring dropped from the tier's own list" "and wiring this tier into the monorepo's gates and CI" "and nothing else" "monorepo's gates and CI"
+readme_mutant "the first CI run dropped from the tier's own list" "and a first run of the declared CI job on the hosting platform" "and nothing else" "a first run of the declared CI job"
 if [[ -f "$here/_shared/probes/brand-strings.sh" && -f "$here/_shared/brand-denylist.example.txt" ]]; then
   bs="$(bash "$here/_shared/probes/brand-strings.sh" "$pkg" --denylist "$here/_shared/brand-denylist.example.txt" 2>&1)" && pass "brand-strings.sh finds nothing in the app (example denylist; the real list is the user's)" || fail "brand-strings.sh" "$(tail -n 2 <<<"$bs" | head -c 200)"
 else skip "brand-strings.sh run" "probe or example denylist not found"; fi

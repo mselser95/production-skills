@@ -17,6 +17,12 @@ unit's own CI does not run it separately), and when `verify` is there and the la
 against the three Makefiles) only `verify` is emitted: the template's CI runs it once, not twice.
 `check-fast` must still exist (a missing one is a failure). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
 package.json script names behind check-fast and test (`typecheck test`; `verify` is those two, so it is not emitted); a database runs every one of ORDER the unit has.
+With a second argument it appends THREE lines: matrix=<json> (the line above, byte for byte what it was before the browser
+tier existed), e2e=<json> and has_e2e=true|false. e2e is {"include":[{"id","path","image","prepare"}]} for the units that
+have a browser tier (a TS app with an `e2e` script; monorepo_check.e2e_tier), `prepare` true when the unit declares
+`e2e:prepare`; its `image` is the content of the unit's e2e/runner-image, validated by monorepo_check.image_problem (the one
+anchored allow-list) before it is written: a missing, unpinned or malformed one is exit 1 naming the unit. has_e2e is `false`
+(and e2e {"include":[]}) when no unit has a tier: the workflow skips the e2e job on it, an empty matrix being an error there.
 """
 import os
 import shutil
@@ -89,7 +95,7 @@ def main(argv):
         print("monorepo-ci-matrix: make is not installed; cannot decide which targets the units have", file=sys.stderr)
         return 1
     mc.install_signal_handlers()
-    include, problems = [], 0
+    include, e2e, problems = [], [], 0
     for u in data["units"]:
         pp = mc.path_problem(root, u["path"])
         if pp is None and not os.path.isdir(os.path.join(root, u["path"])):
@@ -105,6 +111,14 @@ def main(argv):
         problems += len(errors)
         include.append({"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"],
                         "targets": " ".join(ts)})
+        tier, prep = mc.e2e_tier(root, u)
+        if tier:
+            image, why = mc.read_runner_image(os.path.join(root, u["path"]))
+            if why:
+                print("repo.yaml: unit %s: path %s: %s %s" % (u["id"], u["path"], mc.E2E_IMAGE_FILE, why), file=sys.stderr)
+                problems += 1
+            else:
+                e2e.append({"id": u["id"], "path": u["path"], "image": image, "prepare": prep})
     if problems:
         return 1
     matrix = mc.json.dumps({"include": include}, separators=(",", ":"))
@@ -112,6 +126,8 @@ def main(argv):
     if len(argv) == 3:
         with open(argv[2], "a", encoding="utf-8") as f:
             f.write("matrix=%s\n" % matrix)
+            f.write("e2e=%s\n" % mc.json.dumps({"include": e2e}, separators=(",", ":")))
+            f.write("has_e2e=%s\n" % ("true" if e2e else "false"))
     return 0
 
 

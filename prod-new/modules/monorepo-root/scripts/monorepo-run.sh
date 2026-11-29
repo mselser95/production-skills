@@ -43,6 +43,9 @@
 # A unit without an OPTIONAL target is `skip`; a unit without a MANDATORY one for its kind (monorepo_check.py MANDATORY) is
 # a FAIL before any unit TARGET is run. The unit list is read fully before anything runs, each unit gets stdin from /dev/null,
 # and the run asserts it ran as many units as it announced.
+# The target `e2e` (make e2e) is the browser tier and is NOT a make target: the unit is asked in monorepo_check.py (an app with an
+# `e2e` script has it; a service or database never does and is not asked), its scripts are `e2e:prepare` when declared and then
+# `e2e`, and no unit having it prints a notice and exits 0. The root starts no container and sets no browser variable.
 # PYTHON / PNPM override the interpreters (tests use fakes).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,6 +83,9 @@ for row in ${rows[@]+"${rows[@]}"}; do
 done
 [[ $missing -eq 0 ]] || { echo "monorepo-run: $target refused, $missing unit(s) lack a mandatory target; no unit target was run" >&2; exit 1; }
 echo "monorepo-run: $target will run in $will of $total unit(s)"
+if [[ "$target" == e2e && $will -eq 0 ]]; then
+  echo "monorepo-run: notice: no unit has a browser tier (an app whose package.json has an e2e script); nothing to run"
+fi
 ran=0
 for row in ${rows[@]+"${rows[@]}"}; do
   IFS=$'\t' read -r id kind path has _must steps <<<"$row"

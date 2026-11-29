@@ -7,8 +7,9 @@
 # WEB_E2E_LIVE=1 adds the live section. It EXPECTS to run inside the browser test runner's own official image (the one whose tag
 # matches the pinned version), as that image's non-root user, with node >=24 <27 and pnpm 10.34.3: it checks for the browsers and
 # SKIPs when they are absent, it never downloads one. It builds a scratch workspace (monorepo-root files, the five sibling
-# packages, the app), `pnpm install --ignore-scripts`, builds the theme, runs
-# `pnpm e2e` (type check + the whole tier) and the flow-coverage check, performs the README's steps for adding a flow on a seventh
+# packages, the app), `pnpm install --ignore-scripts`, then runs the tier the way the monorepo root's CI job does: from the workspace root,
+# `pnpm --dir apps/web run e2e:prepare` (the theme stylesheet) and `pnpm --dir apps/web run e2e` (type check + the whole tier);
+# it finds the browsers through the image's own path variable, the image's home cache, or the image's directory, as any uid. It also runs the flow-coverage check, performs the README's steps for adding a flow on a seventh
 # flow of its own, then MUTATES the app, the fake API, the specs and the guard layers, each proven RED for its stated reason after
 # the SAME command ran GREEN unmutated (the control).
 # PKG_SRC=<dir> tests another copy of the app. Final line: `<N> ok, <M> failed[, K skipped]`.
@@ -73,10 +74,17 @@ try: pj = json.loads(read("package.json"))
 except ValueError: pj = {}
 sc = pj.get("scripts", {})
 say(sc.get("e2e") == "tsc -p e2e/tsconfig.json && playwright test" and "playwright" not in sc.get("test", "") and sc.get("typecheck") == "tsc -p tsconfig.json", "package.json: `e2e` type-checks e2e/ then runs the tier (no `||`, no `;`); `test` and `typecheck` are untouched")
+say(sc.get("e2e:prepare") == "pnpm --filter @ds-scope/theme run build" and not any(x in sc.get(k, "") for k in ("e2e", "e2e:prepare") for x in ("||", ";")), "package.json: `e2e:prepare` builds the theme package through a workspace filter (the unit declares what its tier needs; no `||`, no `;`)")
+ri_raw = read("e2e/runner-image")
+ri_m = re.fullmatch(r"([a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+):([A-Za-z0-9._-]+)@sha256:([0-9a-f]{64})\n?", ri_raw)
+ref = ri_raw.strip()
+say(ri_m is not None, "e2e/runner-image: exactly one line, `<registry>/<path>:<tag>@sha256:<64 hex>` (the digest pins the image the CI job runs in)")
+say(ri_m is not None and ri_m.group(2) == tag, "e2e/runner-image: the tag is %s, the tag that matches the pinned runner version" % tag)
 say(pj.get("devDependencies", {}).get("@playwright/test") == "catalog:" and "@playwright/test" not in pj.get("dependencies", {}), "package.json: the runner is a devDependency spelled `catalog:`")
 readme = read("README.md")
 m = re.search(r"<!-- e2e-catalog-line -->\n```\n([^`]*)```", readme)
 say(m is not None and m.group(1).strip() == '"@playwright/test": ' + pin, "README: the runner's catalog line is exactly the pinned version %s (exact, no range)" % pin)
+say(ri_m is not None and readme.count("mcr.microsoft.com/playwright") == readme.count(ref) >= 1, "README: every mention of the runner image is the exact reference of e2e/runner-image (tag and digest)")
 say(readme.count("mcr.microsoft.com/playwright:") == readme.count("mcr.microsoft.com/playwright:" + tag) >= 1 and ("@playwright/test` " + pin) in readme, "README: the container recipe names the image tag %s that matches the pin" % tag)
 wsm = re.search(r'^  "?@playwright/test"?: (\S+)\s*$', open(wsfile).read() if os.path.exists(wsfile) else "", re.M)
 rm_cat = m.group(1).split(":")[-1].strip() if m else "?"
@@ -84,7 +92,9 @@ rm_txt = re.findall(r"@playwright/test` (\S+)", readme)
 rm_tags = set(re.findall(r"mcr\.microsoft\.com/playwright:(v[0-9][0-9.]*-[a-z]+)", readme))
 vers = {"README catalog line": rm_cat, "README prose": rm_txt[0] if rm_txt else "?", "workspace catalog line": wsm.group(1) if wsm else "?", "suite pin": pin}
 tagv = {v[1:].rsplit("-", 1)[0] for v in rm_tags}
-agree = len(set(vers.values())) == 1 and tagv == {pin} and rm_tags == {tag} and tag == "v" + pin + "-noble"
+ri_tag = ri_m.group(2) if ri_m else "?"
+vers["image file tag"] = ri_tag[1:].rsplit("-", 1)[0] if ri_tag.startswith("v") else "?"
+agree = len(set(vers.values())) == 1 and tagv == {pin} and rm_tags == {tag} and tag == "v" + pin + "-noble" and ri_tag == tag
 say(agree, "runner version agreement: the README catalog line, the README prose, the image tag, the workspace catalog line and the suite all name one version (%s)" % ", ".join("%s=%s" % kv for kv in sorted(vers.items())) + ("" if agree else "; image tags %s" % sorted(rm_tags)))
 specs = sorted(f for f in os.listdir(app + "/e2e") if f.endswith(".spec.ts")) if os.path.isdir(app + "/e2e") else []
 manifest = read("e2e/flows.yaml")
@@ -142,7 +152,8 @@ rc_m = re.search(r"<!-- e2e-run-commands -->\n```\n(.*?)```", text, re.S)
 cmds = [l for l in rc_m.group(1).splitlines() if l.strip()] if rc_m else []
 say(len(cmds) >= 4 and cmds[0] == "pnpm e2e" and all(c == "pnpm e2e" or c.startswith("pnpm exec playwright test ") for c in cmds) and any("--list" in c for c in cmds) and any("--project=" in c for c in cmds) and any("--grep @flow:" in c for c in cmds) and any(re.search(r"e2e/[a-z-]+\.spec\.ts", c) for c in cmds) and any("--reporter=list,./e2e/support/guard-reporter.ts" in c for c in cmds), "README: the run commands (the whole tier, one spec, one project with one flow tag and an added reporter, the list) are a fenced block the live section runs literally (%d commands)" % len(cmds))
 tail = text[text.find("Not here yet:"):] if "Not here yet:" in text else ""
-say(all(k in tail for k in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data", "gates and CI")), "README: `Not here yet` lists the scan, other engines, visual comparison, adversarial data and the wiring")
+say(all(k in tail for k in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data")) and "gates and CI" not in tail, "README: `Not here yet` lists the scan, other engines, visual comparison and adversarial data, and no longer lists the wiring (it is declared)")
+say(all(k in text for k in ("the script `e2e:prepare`", "the file `e2e/runner-image`", "the script `e2e`;")) and "never run on the hosting platform" in text, "README: names the three pieces the unit declares (`e2e`, `e2e:prepare`, `e2e/runner-image`) and says the CI job has never run on the hosting platform")
 say(all(k in text for k in ("does NOT prove", "other browser engine", "real assistive technology", "visual appearance")), "README: says what the tier does NOT prove")
 prose = re.sub(r"```.*?```", "", text + "\n" + manifest, flags=re.S)
 prose = re.sub(r"`[^`\n]*`", "", prose)
@@ -223,6 +234,19 @@ hmut "the README catalog line drifted" README.md '"@playwright/test": 1.65.1' '"
 hmut "the image tag drifted from the version" README.md "playwright:$image_tag" "playwright:v1.64.1-noble" "runner version agreement"
 hmut "the workspace catalog line drifted" pnpm-workspace.yaml '"@playwright/test": 1.65.1' '"@playwright/test": 1.64.1' "runner version agreement"
 hmut "the README prose pin drifted" README.md '`@playwright/test` 1.65.1' '`@playwright/test` 1.64.1' "runner version agreement"
+hmut "the image file tag drifted from the version" e2e/runner-image "playwright:v1.65.1-noble@" "playwright:v1.64.1-noble@" "runner version agreement"
+hmut "the image file without a digest" e2e/runner-image "@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579" "" "exactly one line"
+hmut "the image file with a short digest" e2e/runner-image "sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579" "sha256:1507cbfc" "exactly one line"
+hmut "the image file with a second line" e2e/runner-image "@sha256:1507" "
+mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507" "exactly one line"
+hmut "the README recipe names another digest than the file" README.md "sha256:1507cbfc550a" "sha256:1507cbfc550b" "every mention of the runner image is the exact reference"
+hmut "the README recipe names the tag without the digest" README.md "-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 sleep" "-noble sleep" "every mention of the runner image is the exact reference"
+hmut "e2e:prepare made a no-op" package.json '"e2e:prepare": "pnpm --filter @ds-scope/theme run build"' '"e2e:prepare": "true"' "e2e:prepare"
+hmut "e2e:prepare with a tail that hides a failure" package.json '"e2e:prepare": "pnpm --filter @ds-scope/theme run build"' '"e2e:prepare": "pnpm --filter @ds-scope/theme run build || true"' "e2e:prepare"
+hmut "the README no longer names the prepare script" README.md 'the script `e2e:prepare`' 'the prepare script' "names the three pieces"
+hmut "the README no longer names the image file" README.md 'the file `e2e/runner-image`' 'the image file' "names the three pieces"
+hmut "the README claims the job already ran" README.md 'The CI job has never run on the hosting platform' 'The CI job runs on the hosting platform' "names the three pieces"
+hmut "the README lists the wiring as missing again" README.md "and a first run of the declared CI job on the hosting platform" "and wiring this tier into the monorepo's gates and CI" "no longer lists the wiring"
 hmut "the runner as a range" package.json '"@playwright/test": "catalog:"' '"@playwright/test": "^1.65.1"' "devDependency spelled"
 hmut "the e2e script with ||" package.json "tsc -p e2e/tsconfig.json && playwright test" "playwright test || true" "package.json: \`e2e\`"
 hmut "a brand name in the README prose" README.md "## Browser tests
@@ -242,7 +266,12 @@ elif ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; the
 elif [[ "$(id -u)" == "0" ]]; then
   skip "live section" "running as root: the browser must run as a non-root user (the official image provides one)"
 else
-  browsers="${PLAYWRIGHT_BROWSERS_PATH:-$orig_home/.cache/ms-playwright}"
+  # the official image sets the browsers path for every user; a user without that variable (or without the image's home) falls back
+  # to the home cache, then to the image's own directory
+  browsers="${PLAYWRIGHT_BROWSERS_PATH:-}"
+  if [[ -z "$browsers" ]]; then
+    for browsers in "$orig_home/.cache/ms-playwright" /ms-playwright; do [[ -d "$browsers" ]] && break; done
+  fi
   if [[ -z "$(find "$browsers" -maxdepth 1 -name 'chromium*' 2>/dev/null | head -n 1)" ]]; then
     skip "live section" "no browser build under $browsers: run this inside the official image (tag $image_tag); the suite never downloads a browser"
   else
@@ -264,7 +293,8 @@ else
       pass "live: pnpm install --ignore-scripts into a scratch workspace (strict catalog, minimumReleaseAge, strict peers), the runner from the injected catalog line"
       installed="$(cd "$pk" && timeout 60 pnpm exec playwright --version 2>&1 | tail -n 1)"
       [[ "$installed" == "Version $runner_pin" ]] && pass "live: the installed runner is $runner_pin (the version the image tag $image_tag carries)" || fail "live: installed runner version" "$installed"
-      out="$(cd "$ws/packages/theme" && timeout 60 pnpm exec node scripts/build.ts 2>&1)" && [[ -f "$ws/packages/theme/dist/theme.css" ]] && pass "live: the theme package builds its stylesheet (the app imports it)" || fail "live: theme build" "$(head -c 200 <<<"$out")"
+      # the tier is run THE WAY THE ROOT'S CI JOB RUNS IT: from the workspace root, the unit's own prepare script, then its own e2e script
+      out="$(cd "$ws" && timeout 60 pnpm --dir apps/web run e2e:prepare 2>&1)" && [[ -f "$ws/packages/theme/dist/theme.css" ]] && pass "live: e2e:prepare (run from the workspace root) builds the theme stylesheet (the app imports it)" || fail "live: e2e:prepare" "$(head -c 200 <<<"$out")"
 
       gr="./e2e/support/guard-reporter.ts" # a command line that replaces the reporters must name the guard reporter (the config refuses otherwise)
       tier() { (cd "$pk" && timeout 200 pnpm exec playwright test --reporter=list,"$gr" "$@" 2>&1); }
@@ -274,16 +304,17 @@ else
 
       expected_tests=54 # 18 flow tests and 6 support tests in each of the three projects
       t0=$SECONDS
-      out="$(cd "$pk" && timeout 280 pnpm e2e 2>&1)"; rc=$?
+      root_tier() { (cd "$ws" && timeout 60 pnpm --dir apps/web run e2e:prepare 2>&1 && timeout 250 pnpm --dir apps/web run e2e 2>&1); }
+      out="$(root_tier)"; rc=$?
       tier_secs=$((SECONDS - t0))
       summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
-      if [[ $rc -eq 0 && "$summary" =~ ^$expected_tests\ passed ]]; then pass "live: pnpm e2e (type check, then the tier) is green: $summary; ${tier_secs}s wall including both builds"
+      if [[ $rc -eq 0 && "$summary" =~ ^$expected_tests\ passed ]]; then pass "live: pnpm --dir apps/web run e2e:prepare then run e2e (type check, then the tier), as the root runs them, is green: $summary; ${tier_secs}s wall including the stylesheet build and both app builds"
       else fail "live: pnpm e2e" "rc=$rc; $(grep -E 'failed|Error|error TS' <<<"$out" | head -n 3 | head -c 300)"; fi
       out="$(coverage)"; rc=$?
       [[ $rc -eq 0 ]] && pass "live: flow coverage is green ($(tail -n 1 <<<"$out"))" || fail "live: flow coverage" "$(head -c 240 <<<"$out")"
 
       # pristine copies of everything a mutant touches, restored after each mutant and compared with the app's own files at the end
-      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts packages/format/src
+      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts apps/web/package.json packages/format/src
       restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-* "$pk"/zz-mutant-*; tar -C "$ws" -xf "$tmp/pristine.tar"; }
       patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
         python3 -I -B - "$1" "$2" "$3" <<'PY'
@@ -294,7 +325,7 @@ if old not in s: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PY
       }
-      controls=" "
+      controls=" |root_tier|" # the root-style run above is the green control of the prepare mutant below
       mutant() { # <name> <patcher function> <reason regex> <command...>: control GREEN, then the mutant RED for the stated reason
         local name="$1" patcher="$2" reason="$3"; shift 3
         local key="$*" o rc
@@ -311,6 +342,9 @@ PY
         elif grep -Eq -- "$reason" <<<"$o"; then pass "live mutant: $name is RED for its stated reason (/$reason/), after a green control"
         else fail "live mutant $name: RED, but not for the stated reason /$reason/" "$(grep -E 'Error|error|✘' <<<"$o" | head -n 3 | head -c 300)"; fi
       }
+      p_noprepare() { patch "$pk/package.json" '"e2e:prepare": "pnpm --filter @ds-scope/theme run build"' '"e2e:prepare": "true"' && rm -rf "$ws/packages/theme/dist"; }
+      mutant "e2e:prepare made a no-op, with no stylesheet built (the tier needs the theme package)" p_noprepare 'failed to resolve import "@ds-scope/theme/css"' root_tier
+      (cd "$ws" && timeout 60 pnpm --dir apps/web run e2e:prepare >/dev/null 2>&1) # the mutant removed the stylesheet: build it again for the cases below
       p_money() { patch "$ws/packages/format/src/money.ts" "options.currencyDisplay ?? 'symbol'" "options.currencyDisplay ?? 'code'"; }
       p_wide() { patch "$pk/src/screens/AccountSummary.tsx" '<h2 id="account-summary-title">Account</h2>' '<h2 id="account-summary-title">Account</h2><div style={{ width: 2000, height: 4 }} />'; }
       p_rawbody() {

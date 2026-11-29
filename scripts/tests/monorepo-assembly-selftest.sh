@@ -609,7 +609,7 @@ mut_asm "mutation: a root file of the root module inside another unit's director
   --layout monorepo "${U7[@]}"
 
 # the lock target removed from the root Makefile: make lock has no rule (the control is the make -n lock case above)
-sed -i.b -e '/^lock:/,/^$/d' -e 's/ lock lock-check$/ lock-check/' "$M/monorepo-root/Makefile"; rm "$M/monorepo-root/Makefile.b"
+sed -i.b -e '/^lock:/,/^$/d' -e 's/ lock lock-check\( \|$\)/ lock-check\1/' "$M/monorepo-root/Makefile"; rm "$M/monorepo-root/Makefile.b"
 if A "$M" --dest "$tmp/mlock" --layout monorepo "${U7[@]}" >/dev/null 2>&1; then
   expect "mutation: the lock target removed from the root Makefile makes make lock fail" 2 "No rule to make target" make -n -C "$tmp/mlock" lock
 else fail "mutation: root Makefile without lock should assemble"; fi

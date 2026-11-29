@@ -761,6 +761,95 @@ def test_problem(cmd):
     return None
 
 
+# ---- the browser tier (README, "Browser tiers"): a TS unit of kind `app` has one iff its package.json has an `e2e`
+# script; it then MUST carry e2e/runner-image, ONE line naming the container image the CI job runs in, pinned by digest.
+# The reference is untrusted DATA wherever it goes (the CI matrix, `container.image`): this ONE anchored allow-list is
+# the only door. No whitespace, no shell metacharacter, a tag AND a digest, and the tag is not `latest`.
+E2E_IMAGE_FILE = "e2e/runner-image"
+E2E_IMAGE_RX = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?"      # registry host[:port]
+                          r"(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+"               # repository path, one segment or more
+                          r":[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"                # tag
+                          r"@sha256:[0-9a-f]{64}")                              # digest
+
+
+def image_problem(text):
+    """None, or why `text` (the whole content of an e2e/runner-image file) is not exactly one pinned image reference
+    (`<registry>/<path>:<tag>@sha256:<64 hex>`, one trailing newline allowed, nothing else)."""
+    body = text[:-1] if text.endswith("\n") else text
+    if not body:
+        return "is empty"
+    if not E2E_IMAGE_RX.fullmatch(body):
+        return ("%r is not exactly one image reference of the shape <registry>/<path>:<tag>@sha256:<64 hex> "
+                "(lower-case path, no whitespace, no second line, no shell metacharacter)" % body[:120])
+    if body.split("@", 1)[0].rsplit(":", 1)[1] == "latest":
+        return "%r has the tag `latest`: pin a version tag as well as the digest" % body[:120]
+    return None
+
+
+def read_runner_image(pkgdir):
+    """(image, None) or (None, why): the validated content of <pkgdir>/e2e/runner-image."""
+    path = os.path.join(pkgdir, E2E_IMAGE_FILE)
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, "is missing"
+    except OSError as e:
+        return None, "is unreadable (%s)" % e.strerror
+    if not os.path.isfile(path) or os.path.islink(path):
+        return None, "is not a regular file (a link or a directory is refused)"
+    if st.st_size > 1024:
+        return None, "is larger than 1024 bytes"
+    try:
+        with open(path, "rb") as fh:
+            text = fh.read().decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        return None, "is unreadable or not ASCII"
+    why = image_problem(text)
+    if why:
+        return None, why
+    return text[:-1] if text.endswith("\n") else text, None
+
+
+def ts_scripts(pkgdir):
+    data, _, err = read_json(os.path.join(pkgdir, "package.json"))
+    scr = data.get("scripts") if err is None and isinstance(data, dict) else None
+    return scr if isinstance(scr, dict) else {}
+
+
+def e2e_tier(root, unit):
+    """(has_tier, has_prepare) of a unit: only a TS unit of kind `app` with an `e2e` script has a browser tier."""
+    if unit["kind"] != "app":
+        return False, False
+    scr = ts_scripts(os.path.join(root, unit["path"]))
+    return "e2e" in scr, "e2e:prepare" in scr
+
+
+def e2e_findings(u, pkgdir, scr, ptext):
+    """The `e2e-image` and `e2e-script` findings of one TS (app or package) unit whose package.json parsed."""
+    pj = u["path"] + "/package.json"
+    out = []
+    scr = scr if isinstance(scr, dict) else {}
+    has = "e2e" in scr
+    declared = os.path.lexists(os.path.join(pkgdir, E2E_IMAGE_FILE))
+    if has and u["kind"] != "app":
+        out.append((pj, line_of(ptext, "scripts", "e2e"), "e2e-image",
+                    "unit %s: kind %s has an `e2e` script: only a TypeScript app has a browser tier" % (u["id"], u["kind"])))
+    elif has:
+        _, why = read_runner_image(pkgdir)
+        if why:
+            out.append((u["path"] + "/" + E2E_IMAGE_FILE, 1, "e2e-image",
+                        "unit %s: has an `e2e` script, so %s %s" % (u["id"], E2E_IMAGE_FILE, why)))
+    elif declared:
+        out.append((u["path"] + "/" + E2E_IMAGE_FILE, 1, "e2e-image",
+                    "unit %s: %s without an `e2e` script is a dead declaration: remove it or add the script"
+                    % (u["id"], E2E_IMAGE_FILE)))
+    for sname in ("e2e", "e2e:prepare"):
+        if sname in scr and test_problem(scr[sname]):
+            out.append((pj, line_of(ptext, "scripts", sname), "e2e-script",
+                        "unit %s: scripts.%s %s" % (u["id"], sname, test_problem(scr[sname]))))
+    return out
+
+
 def check_names(root, pkgs, f):
     """rule `pkg-name`: every manifest (root included) has a valid npm name, unique across the workspace."""
     owner = {}
@@ -1061,6 +1150,7 @@ def check(root):
                 if isinstance(scr, dict) and sname in scr and prob(scr[sname]):
                     f.append((u["path"] + "/package.json", line_of(ptext, "scripts", sname),
                               "ts-" + sname, "unit %s: scripts.%s %s" % (u["id"], sname, prob(scr[sname]))))
+            f.extend(e2e_findings(u, p, scr, ptext))
             continue
         mk = u["path"] + "/Makefile"
         if unit_catch_all(p):
@@ -1160,6 +1250,14 @@ def cmd_units(root, target):
             refused += 1
     if refused:
         return 2
+    if target == "e2e":
+        # the browser tier is not a make target: a unit has it iff it is an app with an `e2e` script (steps: its
+        # `e2e:prepare` when declared, then `e2e`); a service or database is never asked, and none is mandatory
+        for u in data["units"]:
+            tier, prep = e2e_tier(root, u)
+            print("%s\t%s\t%s\t%d\t0\t%s" % (u["id"], u["kind"], u["path"], 1 if tier else 0,
+                                             ("e2e:prepare,e2e" if prep else "e2e") if tier else "-"))
+        return 0
     if shutil.which("make") is None:
         print("monorepo-run: make is not installed; cannot decide which units have %s" % target, file=sys.stderr)
         return 2

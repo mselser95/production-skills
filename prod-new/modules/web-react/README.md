@@ -28,7 +28,7 @@ Two framework-free TypeScript packages, assembled into a monorepo as `packages/<
 - Each package's and the app's `typecheck` script (tsc) and its `test` script (vitest), the type check first: root `make check-fast`
   runs `typecheck`, `make test` runs `test`, `make verify` runs both, and the root CI ts leg runs both, once each
   (vitest does not type-check). The same holds for the design-system packages. A package or app without a `typecheck` script
-  is a finding of the root settings check. That is all: no production build and no browser run.
+  is a finding of the root settings check. That is all those targets run: no production build and no browser run (the browser tier is its own job, below).
 - The app's `typecheck` and `test` need NO other unit built first: its one import of the generated stylesheet
   (`@<SCOPE>/theme/css`, in `src/main.tsx`) is declared in `src/css.d.ts`, and no test imports `main.tsx`; the other
   workspace packages export their TypeScript sources. Only the app's `build` script (`vite build`, not a root gate target)
@@ -38,6 +38,11 @@ Two framework-free TypeScript packages, assembled into a monorepo as `packages/<
   part of an assembled tree.
 
 The app also has a browser test tier (the script `e2e`, with `e2e/` and `playwright.config.ts`, placed with the rest of `apps/web`).
-An assembled monorepo runs NOTHING of it today: the root targets and the CI matrix run the type check and the unit tests only.
-The tier needs the browser test runner's own container image and the theme package built first (see the app's README), and the
-app's `typecheck` does not cover `e2e/`: the `e2e` script type-checks it with its own `e2e/tsconfig.json` before it runs the tier.
+The unit DECLARES its tier with three pieces: the script `e2e`, the file `e2e/runner-image` (one line, the browser test runner's
+official container image, pinned by digest) and the script `e2e:prepare` (it builds the theme package the app imports). The
+monorepo root's CI job and its `make e2e` target run the tier from those pieces, in that image as a non-root user, after the
+workspace install: `pnpm --dir apps/web run e2e:prepare`, then `pnpm --dir apps/web run e2e`. This holds only together with the
+root module that carries the job and the target, and the two land together. That CI job has never run on the hosting platform
+(it was only measured in a container). The root targets `make check-fast`, `make test` and `make verify` still run the type check
+and the unit tests only, and the app's `typecheck` does not cover `e2e/`: the `e2e` script type-checks it with its own
+`e2e/tsconfig.json` before it runs the tier.

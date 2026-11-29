@@ -391,7 +391,8 @@ describe('src/ and the files around it', () => {
     // the one browser test runner is allowed, as a devDependency; any other e2e runner, and every library class below, is not
     expect(Object.keys(pkg.devDependencies).filter((d) => d !== '@playwright/test' && /router|query|swr|redux|zustand|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
     expect(Object.keys(pkg.dependencies).filter((d) => /playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
-    expect(Object.keys(pkg.scripts).sort()).toEqual(['build', 'dev', 'e2e', 'test', 'typecheck']);
+    expect(Object.keys(pkg.scripts).sort()).toEqual(['build', 'dev', 'e2e', 'e2e:prepare', 'test', 'typecheck']);
+    expect(pkg.scripts['e2e:prepare']).toBe('pnpm --filter @ds-scope/theme run build');
     expect(pkg.scripts['e2e']).toBe('tsc -p e2e/tsconfig.json && playwright test');
     expect(pkg.scripts['typecheck']).toBe('tsc -p tsconfig.json');
     expect(pkg.scripts['test']).toBe('vitest run');
