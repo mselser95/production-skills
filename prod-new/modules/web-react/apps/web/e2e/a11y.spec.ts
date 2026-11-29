@@ -1,8 +1,8 @@
-// provenance: candidate; ttl: 2027-06-30; subject: the accessibility scan is not vacuous: one page built here holds one known problem per rule and each is reported under the rule id the engine gives it, naming its element (no text alternative, no label, low contrast, no accessible name, a duplicate id used by a label, aria-hidden on a focusable element, a target under 24 px), a clean page is not reported, an undecidable contrast is a finding, the memo reuses a scan only for the same input, and the policy table matches by rule, state, selector and count, fails a stale exception and applies none to a state it does not name
+// provenance: candidate; ttl: 2027-06-30; subject: the accessibility scan is not vacuous: one page built here holds one known problem per rule and each is reported under the rule id the engine gives it, naming its element (no text alternative, no label, low contrast, no accessible name, a duplicate id used by a label, aria-hidden on a focusable element, a target under 24 px), a clean page is not reported, an undecidable contrast is a finding, and the policy table matches by rule, state, selector and count, fails a stale exception and applies none to a state it does not name
 import { expect, test } from '@playwright/test';
-import { evaluate, EXCEPTIONS, selectorOf, WCAG_TAGS } from './support/a11y-policy.ts';
+import { evaluate, selectorOf, WCAG_TAGS } from './support/a11y-policy.ts';
 import type { Exception, RawResults } from './support/a11y-policy.ts';
-import { findAccessibility, scanCount } from './support/a11y.ts';
+import { findAccessibility } from './support/a11y.ts';
 
 const html = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title></head><body style="margin:0"><main><h1>Title</h1>${body}</main></body></html>`;
 const scan = (p: import('@playwright/test').Page, body: string) => p.setContent(html(body)).then(() => findAccessibility(p, 'case', { state: undefined, judgeStale: false, exceptions: [], maxListed: 50 }));
@@ -63,21 +63,6 @@ test.describe('accessibility scan self-test', () => {
     expect((await findAccessibility(page, 'filled', opts)).join('\n'), 'a page with content is scanned although its address is about:blank').toContain('image-alt (');
   });
 
-  test('the memo reuses a scan only for the same input: a changed page is scanned again', { tag: '@support' }, async ({ page }) => {
-    const memo = { state: undefined, judgeStale: false, exceptions: [], memo: true } as const;
-    await page.setContent(html('<p>one</p>'));
-    const n0 = scanCount();
-    expect(await findAccessibility(page, 'm', memo)).toEqual([]);
-    expect(scanCount()).toBe(n0 + 1);
-    expect(await findAccessibility(page, 'm', memo)).toEqual([]);
-    expect(scanCount(), 'the same input is not scanned twice').toBe(n0 + 1);
-    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="40">'));
-    expect((await findAccessibility(page, 'm', memo)).join('\n')).toContain('image-alt (');
-    expect(scanCount(), 'a changed page is scanned again').toBe(n0 + 2);
-    expect((await findAccessibility(page, 'm', { ...memo, memo: false })).join('\n'), 'without the memo it always scans').toContain('image-alt (');
-    expect(scanCount()).toBe(n0 + 3);
-  });
-
   // The policy table, with made-up results: nothing here needs a browser's opinion.
   const node = (selector: string) => ({ target: [selector], html: `<p class="x">${selector}</p>` });
   const results = (violations: Array<[string, string[]]>, incomplete: Array<[string, string[]]> = []): RawResults => ({
@@ -121,6 +106,22 @@ test.describe('accessibility scan self-test', () => {
     expect(run(r, [ex({ widths: [360] })], { width: 1280 }).join('\n')).toContain('1 finding(s)');
   });
 
+  test('policy: an exception limited to a colour scheme applies under that scheme only, and every accepted element is reported', { tag: '@support' }, () => {
+    const r = results([['color-contrast', ['.a']]]);
+    const at = (scheme: 'light' | 'dark', exceptions: Exception[], onMatch?: (e: Exception) => void) =>
+      evaluate(r, { label: 'x', state: 'ready', width: 360, scheme, judgeStale: true, exceptions, ...(onMatch === undefined ? {} : { onMatch }) });
+    expect(at('dark', [ex({ schemes: ['dark'] })])).toEqual([]);
+    const out = at('light', [ex({ schemes: ['dark'] })]).join('\n'); // not in scope under light: not applied, and not judged stale either
+    expect(out).toContain('1 finding(s)');
+    expect(out).not.toContain('stale exception');
+    expect(at('light', []).join('\n')).toContain('1 finding(s)');
+    expect(at('dark', [ex({ schemes: ['light'] })]).join('\n'), 'a light-only entry does not apply under dark').toContain('1 finding(s)');
+    const seen: Exception[] = [];
+    const entry = ex();
+    expect(at('light', [entry], (e) => seen.push(e))).toEqual([]);
+    expect(seen, 'the matched entry is reported once per accepted element').toEqual([entry]);
+  });
+
   test('policy: no exception applies to a state with no label, and long lists are bounded', { tag: '@support' }, () => {
     const r = results([['color-contrast', ['.a']]]);
     expect(run(r, [ex()], { state: undefined, stale: false }).join('\n')).toContain('1 finding(s)');
@@ -129,13 +130,5 @@ test.describe('accessibility scan self-test', () => {
     expect(out[0]).toBe('30 finding(s)');
     expect(out.join('\n')).toContain('... and 22 more');
     expect(selectorOf({ target: [['#frame', '.in']], html: '' })).toBe('#frame >> .in');
-  });
-
-  test('policy: the shipped table is pinned: every entry carries a reason and the count is written down here', { tag: '@support' }, () => {
-    expect(EXCEPTIONS.length).toBe(0);
-    for (const e of EXCEPTIONS) {
-      expect(e.reason.length, `${e.rule}: a reason`).toBeGreaterThan(20);
-      expect(e.states.length, `${e.rule}: at least one state`).toBeGreaterThan(0);
-    }
   });
 });

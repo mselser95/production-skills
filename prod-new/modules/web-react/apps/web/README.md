@@ -495,7 +495,9 @@ what it still lacks is listed at its end. Each is its own later task; none is a 
 ## Browser tests
 
 `e2e/` is a second test tier that runs the PRODUCTION build in a real browser (one engine) at three viewport classes
-(narrow 360 px, medium 768 px, wide 1280 px). It is not part of `test`: the unit tests stay fast and browser-free.
+(narrow 360 px, medium 768 px, wide 1280 px) under the light colour scheme, plus a fourth project, `narrow-dark`, that runs the same
+flows at 360 px under `prefers-color-scheme: dark` (the theme ships a dark palette, which no width class would show; the overflow, console
+and scan guards run there too). It is not part of `test`: the unit tests stay fast and browser-free.
 
 What it proves that the DOM emulation above could not: the bundle starts in a browser; the real `fetch` path and CORS work across
 two origins (`createSource` is exercised); the error states appear for REAL failures (a dropped connection, real 404 and 502
@@ -507,7 +509,10 @@ the scan cannot decide (see below), or behaviour against the real service.
 
 How it works. The runner builds the app twice (`vite build`, once WITH `VITE_API_BASE_URL` pointing at the fake API and once
 WITHOUT it) and serves each build with the bundler's own `vite preview`, a static file server for checking a build locally: it is
-not for production use. A fake API (`e2e/support/fake-api.ts`, plain `node:http`) replays the RECORDED fixtures of
+not for production use. (`E2E_PREVIEW_ONLY=1` is a speed switch for the selftest's own mutants that touch only `e2e/`: it serves the two
+outputs an earlier run built instead of building them again. It is refused unless both output directories already hold a build, and any value
+other than `1` is refused; nothing checks that the outputs are fresh, so a change under `src/` needs the default path, which is what every normal
+run uses.) A fake API (`e2e/support/fake-api.ts`, plain `node:http`) replays the RECORDED fixtures of
 `@ds-scope/api-client`; no payload is written by hand. Each test gets its own session: it scripts the answers (`api.script(...)`:
 a recorded fixture, a schema-invalid body made from the good fixture, a dropped connection, a delay) and the page's request is
 sent to `/t/<session>/accounts/4821`, so tests run in parallel without sharing state. Every spec imports `test` from
@@ -555,10 +560,14 @@ still open (except a page that is still the empty blank page of a new tab: it ho
 imports the scan library (`@axe-core/playwright`), and it runs the library's builder on exactly the WCAG tag set `wcag2a`, `wcag2aa`,
 `wcag21a`, `wcag21aa`, `wcag22aa`: the engine's rules for WCAG 2.0 and 2.1 levels A and AA, plus the one rule it ships for WCAG 2.2
 AA (`target-size`, the 24 by 24 px minimum). To keep the tier fast, a page with no child frame is scanned in the library's
-single-document mode (its default mode opens an extra page for every scan), a page with frames keeps the default mode, and a state
-whose viewport width, focused element and document HTML equal one already scanned in the same worker is not scanned again (its raw
-results are reused and the policy is applied to them as usual; a change that leaves the HTML as it was, such as a rule inserted
-through the style sheet object model, is the one thing that key cannot see). The self-test (`e2e/a11y.spec.ts`, run in the narrow project only: nothing in it depends on the viewport) builds a page with one known problem for each of
+single-document mode (its default mode opens an extra page for every scan) and a page with frames keeps the default mode. Every checked state is
+really scanned: there is NO memo of results. A reused result needs a key for "the same state", and a key built from the page's source (HTML, focused
+element, rule count) missed seven kinds of change that a reviewer reproduced (a `:checked` or `:invalid` style, the colour scheme, `:hover`, a shadow
+root's content, a frame's content, an in-place edit of a rule), so a key patched hole by hole was not kept. Measured on 2 CPUs in the runner image, three runs per
+variant (a second set of three for the first two), on a shared host that was loaded by other work (so the spread is wide), the runner's own figure for the whole tier (70
+tests then): no memo 15.0, 16.9, 17.5, 27.9, 28.3 and 39.9 s (the outer wall 16 to 42 s); the source-keyed memo 22.4, 22.6, 25.3, 27.3, 30.5 and 31.0 s;
+a memo keyed on a full-page screenshot hash plus the accessibility tree 24.3, 24.6 and 25.9 s. The memo saved nothing the noise did not hide, and the key
+computation costs about what a scan does, so the simplest variant stayed. The self-test (`e2e/a11y.spec.ts`, run in the narrow project only: nothing in it depends on the viewport) builds a page with one known problem for each of
 `image-alt`, `label`, `color-contrast`, `button-name`, `duplicate-id-aria`, `aria-hidden-focus` and `target-size`, and each is
 reported under its rule id, while a clean page and an unchanged policy table are not. The scan fails on every `violation` AND on
 every `incomplete` result (the engine could not decide, for example a text colour over a background image): an undecided result is
@@ -567,17 +576,28 @@ and a snippet of its HTML (at most 160 characters). On this app the scan found n
 flows' states, so the exception table is empty. The library's own documentation says that automated testing cannot detect all types of WCAG violations: a clean scan is
 a floor, not a verdict. What stays manual: what a screen reader says and in which order, whether a text alternative or a label
 means the right thing, whether the focus order makes sense beyond the keys the flows press, zoom and reflow at 200 to 400 percent,
-motion, timing and cognitive load, and every success criterion that needs a person's judgement.
+motion, timing and cognitive load, and every success criterion that needs a person's judgement. Of the success criteria with no automated
+rule in the scan, these matter most for this app and are checked by a person (or not at all): non-text contrast of controls and focus
+indicators (1.4.11); that a keyboard focus indicator is visible (2.4.7); that status messages reach assistive technology without moving focus
+(4.1.3; the flows assert the live region's attributes, not what is announced); reflow at 320 CSS px without two-dimensional scrolling (1.4.10;
+partly covered, since the overflow check fails a page wider than its viewport at 360 px, which is a floor and not the 320 px criterion or
+the 400 percent zoom); a meaningful focus order (2.4.3); and that a focused element is not hidden behind other content (2.4.11).
 
 Exceptions. There is no per-test opt-out and no rule is disabled anywhere. The ONE place an exception can be written is the
 table `EXCEPTIONS` in `e2e/support/a11y-policy.ts`; an entry is `{ rule, kind, reason, states, selector, nodes, widths? }`: the rule
 id, `violation` or `incomplete`, why it is accepted today, the `settled` labels it applies to, the engine's own target of the
 element, and how many elements match (counted: a second element with the same problem is a new finding). To add one: run the tier,
-copy the rule id, state label and selector from the failure message, write the entry with a real reason, and raise the pinned count
-in `scripts/tests/web-e2e-selftest.sh` in the same change, so growth is deliberate. An entry that matches a different number of
+copy the rule id, state label and selector from the failure message, write the entry with a real reason (an entry for a problem that exists
+under one colour scheme only also names it with `schemes: ['dark']` or `['light']`, since the flows run under both), and raise `pinned_exceptions`
+in `scripts/tests/web-e2e-selftest.sh` in the same change, so growth is deliberate. That count is pinned in that ONE place, the hermetic selftest,
+which also requires a reason of 20 characters or more for each entry; the browser tier itself pins nothing, so after the two edits the tier is green
+(the selftest performs these steps on a scratch copy: it breaks the retry button's name, adds the entry exactly like this and runs the tier green,
+then restores the button and sees the tier go red with the stale message). An entry that matches a different number of
 elements than it says, in a state it names, FAILS as stale at that state's `settled` call: when the problem is fixed, the entry must
 be deleted, so the table can only shrink honestly (the final-state check uses the page's last settled label to apply entries but
-never judges staleness). The builder's `include`, `exclude`, `disableRules`, `withRules`, `withTags` and `disableFrame` calls are refused in every file of
+never judges staleness). An entry that matched NOTHING in a whole run (it names a state, width or scheme the run never reaches) fails at the end of the
+run, from the guard reporter, naming the entry; that check is made only for a whole run (every project runs every spec file it owns and the grep is the
+default one), since a run that names a file, one project or a grep reaches fewer states and cannot judge the table. The builder's `include`, `exclude`, `disableRules`, `withRules`, `withTags` and `disableFrame` calls are refused in every file of
 `e2e/`, and `options` and `setLegacyMode` outside `e2e/support/a11y.ts`, by the hermetic selftest, and a spec that imports the scan library itself is refused when the config loads.
 
 What the unit declares to the monorepo root: the script `e2e`; the file `e2e/runner-image` (one line, the runner's official image
@@ -630,7 +650,12 @@ is claimed about them), and sharding.
 The scan library is pinned exactly as well, as a catalog entry, and it is a devDependency of this app spelled `catalog:`: `@axe-core/playwright` 4.14.0
 (published 2026-10-15; licence MPL-2.0; its only dependency is the scan engine `axe-core` at `~4.14.0`, and its peer dependency is
 `playwright-core` at `>= 1.0.0`, which the runner's own 1.65.1 satisfies; it has no install script). It is not the newest release: 4.14.1
-(2026-11-24) is younger than the workspace's `minimumReleaseAge` (7 days) when it was chosen. Its line:
+(2026-11-24) is younger than the workspace's `minimumReleaseAge` (7 days) when it was chosen. The engine itself is NOT pinned exactly: the wrapper
+asks for `axe-core` at `~4.14.0`, so an install takes the newest patch the release-age rule allows (4.14.1, published 2026-11-16, at the time of writing; 4.14.0 was
+published 2026-10-05), and a patch release of the engine can change findings. The workspace refuses `overrides` (rule `supply-override` of the monorepo root), so no
+exact transitive pin exists in this template. In an assembled repository the committed lockfile fixes the engine's version (the root demands a lockfile, and CI installs
+with it frozen), so findings change with the engine only when the lockfile is regenerated: review that diff. Pinning it in the template itself needs a decision on the root
+(for example an `overrides` entry for this one package, with the root's checker widened to accept exactly it). Its line:
 
 <!-- e2e-scan-catalog-line -->
 ```

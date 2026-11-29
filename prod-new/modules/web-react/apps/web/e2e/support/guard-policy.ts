@@ -16,6 +16,9 @@ export const RAW_RUNNER_SPECS: readonly string[] = ['a11y.spec.ts', 'guard-polic
 /** The annotation the guarded `page` fixture adds to every test that uses it (the handshake the reporter checks). */
 export const GUARD_ANNOTATION = 'guarded-fixture';
 
+/** The annotation the shared fixture adds for every element a shipped exception accepted (its description is the entry's index in EXCEPTIONS): the reporter reads them to fail an entry that matched nothing in a whole run. */
+export const EXCEPTION_ANNOTATION = 'a11y-exception-matched';
+
 export interface Finding {
   readonly line: number;
   readonly text: string;

@@ -73,6 +73,11 @@ say(n_cmd >= 3 and cfg.count("reuseExistingServer: false") == n_cmd and "reuseEx
 say(cfg.count("testIgnore: '**/a11y.spec.ts'") == 1 and "name === 'narrow' ? {} : { testIgnore" in cfg, "config: the scan's self-test (no viewport in it) runs in the narrow project only; the flows, and so the scan, run in all three")
 say("trace: 'retain-on-failure'" in cfg and ".e2e-report/results.json" in cfg and "vite build" in cfg and "vite preview" in cfg and "env -u VITE_API_BASE_URL" in cfg, "config: trace retained on failure, the json report in .e2e-report, the production build served by `vite preview`, a second build without the API variable")
 say(bool(re.search(r"^\s*globalTimeout,$", cfg, re.M)) and "e2e/support/preflight.ts" in cfg and "['./e2e/support/guard-reporter.ts']" in cfg and "spawnSync" in cfg, "config: a pre-flight (ports free, no direct runner import) runs when the config loads, a global timeout bounds the run, and the guard reporter is registered")
+say("name: 'narrow-dark'" in cfg and "scheme: 'dark' as const" in cfg and "colorScheme: scheme" in cfg and "scheme: 'light' as const" in cfg and cfg.count("scheme: 'dark'") == 1, "config: ONE extra project, narrow-dark, runs the flows at the narrow width under the dark colour scheme (the width classes run under the light one)")
+pv_main = re.search(r"command: previewOnly \? `vite preview --outDir \.e2e-out/main [^`]*` : `vite build --outDir \.e2e-out/main --emptyOutDir && vite preview --outDir \.e2e-out/main --host \$\{HOST\} --port \$\{APP_PORT\} --strictPort`,", cfg)
+pv_nokey = re.search(r"command: previewOnly \? `vite preview --outDir \.e2e-out/nokey [^`]*` : `env -u VITE_API_BASE_URL vite build --outDir \.e2e-out/nokey --emptyOutDir && vite preview --outDir \.e2e-out/nokey --host \$\{HOST\} --port \$\{NOKEY_PORT\} --strictPort`,", cfg)
+say(bool(pv_main) and bool(pv_nokey) and "const previewOnly = process.env['E2E_PREVIEW_ONLY'] === '1';" in cfg, "config: the default web-server commands are unchanged (both production builds, then `vite preview`); only E2E_PREVIEW_ONLY=1 selects the preview-only form")
+say("process.env['E2E_PREVIEW_ONLY'] !== undefined" in cfg and "E2E_PREVIEW_ONLY is refused" in cfg and "e2e-out/${d}/index.html" in cfg and "['main', 'nokey']" in cfg, "config: E2E_PREVIEW_ONLY is refused unless it is 1 and both output directories hold a build")
 gi = read(".gitignore").split()
 say(all(x in gi for x in (".e2e-out/", ".e2e-report/", "test-results/")), ".gitignore lists the tier's build output and report directories")
 try: pj = json.loads(read("package.json"))
@@ -133,7 +138,8 @@ say(len(flow_specs) > 0 and all(re.search(r"from\s*['\"]\./support/fixtures\.ts[
 fx = read("e2e/support/fixtures.ts")
 say(all(k in fx for k in ("page: async", "'console'", "'weberror'", "'request'", "requests that left the two local origins", "settled(page, label)", "assertNoOverflow", "after the last settled", "GUARD_ANNOTATION", "auto: true")) and fx.index("after the last settled") < fx.index("states checked with settled"), "fixture: the guarded `page` collects console and page errors and requests, checks the origins, checks the FINAL state once more at teardown, requires a checked state and is backed by an auto fixture")
 def at(k): return fx.find(k)
-mark_ok = fx.count("annotations.push") == 1 and 0 < at("page: async") < at("annotations.push") < at("await use(page)") < at("guard: [")
+MARK = "annotations.push({ type: GUARD_ANNOTATION"
+mark_ok = fx.count(MARK) == 1 and 0 < at("page: async") < at(MARK) < at("await use(page)") < at("guard: [")
 say(mark_ok, "fixture: the handshake mark is set by the `page` fixture itself, just before it hands the page over (not by the auto `guard`, which only proves that `guard` ran)")
 say("option: true" not in fx and "appOrigin" not in fx and "PINNED_APP_ORIGINS" in fx and "baseURL" in fx and "NOKEY_ORIGIN" in fx, "fixture: the allowed origins come from the pinned constants (the project's baseURL must be one of them), not from an option a spec can set")
 say(all(k in fx for k in ("context.on('console'", "context.on('weberror'", "context.on('request'", "context.pages()", "context.route(")), "fixture: events are read at the CONTEXT (every page of it) and the final overflow check covers every page still open")
@@ -199,7 +205,11 @@ fa = [m.start() for m in re.finditer(r"await assertAccessible\(", fx)]
 say(len(fa) == 2 and 0 < at("export async function settled") < fa[0] < at("const PINNED_APP_ORIGINS") < at("for (const p of context.pages())") < fa[1] < at("after the last settled") and "judgeStale: true" in fx[fa[0]:fa[0] + 120], "fixture: the scan runs in `settled` (judging stale entries) and in the teardown's final-state loop, and nowhere else")
 asp = body.get("a11y.spec.ts", "")
 say(all(("rule: '%s', id: '" % r) in asp for r in ("image-alt", "label", "color-contrast", "button-name", "duplicate-id-aria", "aria-hidden-focus", "target-size")) and all(r in asp for r in ("incomplete", "stale exception")) and "tag: '@support'" in asp, "scan: its self-test names a page for each of image-alt, label, color-contrast, button-name, duplicate-id-aria, aria-hidden-focus and target-size, the undecided case and the stale exception")
-say(all(k in text for k in ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "cannot detect all types of WCAG violations", "EXCEPTIONS", "FAILS as stale", "`incomplete`", "e2e/support/a11y-policy.ts", "What stays manual")), "README: names the scan's tag set, its `incomplete` handling, the library's own caveat that automated testing cannot detect all violations, what stays manual, and where and how to add an exception (and that a stale one fails)")
+say(all(k in text for k in ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "cannot detect all types of WCAG violations", "EXCEPTIONS", "FAILS as stale", "`incomplete`", "e2e/support/a11y-policy.ts", "What stays manual", "narrow-dark", "E2E_PREVIEW_ONLY", "(1.4.11)", "(2.4.7)", "(4.1.3;", "(1.4.10;", "(2.4.3)", "(2.4.11)", "matched NOTHING in a whole run", "pinned in that ONE place")), "README: names the scan's tag set, its `incomplete` handling, the library's own caveat that automated testing cannot detect all violations, what stays manual, and where and how to add an exception (and that a stale one fails)")
+say("EXCEPTIONS" not in asp, "scan: the exception count is pinned in ONE place (this suite's pinned_exceptions); the scan's self-test does not pin it a second time")
+rep_t = all_ts.get("support/guard-reporter.ts", "")
+say(code(fx).count("onMatch: matched") == 2 and "EXCEPTION_ANNOTATION" in code(fx) and "EXCEPTIONS.indexOf(e)" in code(fx) and "EXCEPTION_ANNOTATION" in code(rep_t) and "EXCEPTIONS.filter((_, i) => !this.matched.has(String(i)))" in code(rep_t) and "this.whole ?" in code(rep_t) and "never.length > 0" in code(rep_t), "guard: every element a shipped exception accepted is recorded on its test (settled and final state), and the reporter fails an entry that matched nothing in a whole run")
+say("projects.length === config.projects.length" in code(rep_t) and "g.source === '.*'" in code(rep_t) and "config.grepInvert === null" in code(rep_t) and "p.title === 'narrow' || !f.endsWith('/a11y.spec.ts')" in code(rep_t), "guard: the end-of-run check is made only for a whole run (every project, every spec file it owns, the default grep)")
 junk = [r for r, d, f in os.walk(app + "/e2e") if any(x in (r + "/").split("/") for x in ("node_modules", "dist", "test-results"))]
 say(not junk, "no generated directory inside e2e/")
 print("\n".join(out))
@@ -299,9 +309,9 @@ hmut "a brand name in the README prose" README.md "## Browser tests
 The Playwright tier. " "no brand"
 hmut "a pin that drifted from the image tag" README.md "playwright:$image_tag" "playwright:v1.64.1-noble" "image tag"
 hmut "the README lists the scan as missing again" README.md "Not here yet: other browser engines" "Not here yet: an accessibility scan, other browser engines" "no longer lists the scan or the wiring"
-hmut "the scan dropped from settled" e2e/support/fixtures.ts "    await assertAccessible(page, label, { state: label, judgeStale: true, memo: true });
+hmut "the scan dropped from settled" e2e/support/fixtures.ts "    await assertAccessible(page, label, { state: label, judgeStale: true, onMatch: matched });
 " "" "the scan runs in \`settled\`"
-hmut "the scan dropped from the final-state loop" e2e/support/fixtures.ts "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, memo: true, skipBlank: true });
+hmut "the scan dropped from the final-state loop" e2e/support/fixtures.ts "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, skipBlank: true, onMatch: matched });
 " "" "the scan runs in \`settled\`"
 hmut "a third scan call in the fixture" e2e/support/fixtures.ts "    const served = await api.served();" "    await assertAccessible(page, 'extra', { state: undefined, judgeStale: false });
     const served = await api.served();" "the scan runs in \`settled\`"
@@ -334,6 +344,17 @@ export async function assertNoOverflow" "only support/a11y.ts may call options"
 hmut "the incomplete results ignored by the policy" e2e/support/a11y-policy.ts "['incomplete', results.incomplete]" "['incomplete', [] as readonly RawRule[]]" "AND incomplete results"
 hmut "the stale check dropped from the policy" e2e/support/a11y-policy.ts "if (got !== e.nodes)" "if (got < 0)" "judges a stale entry"
 hmut "the exception count not exact" e2e/support/a11y-policy.ts "if (got !== e.nodes)" "if (got === 0)" "judges a stale entry"
+hmut "the dark project removed" playwright.config.ts "    { name: 'narrow-dark', width: widths.narrow, scheme: 'dark' as const },
+" "" "narrow-dark, runs the flows"
+hmut "the default web-server command made preview-only" playwright.config.ts "command: previewOnly ? \`vite preview --outDir .e2e-out/main" "command: true ? \`vite preview --outDir .e2e-out/main" "default web-server commands are unchanged"
+hmut "the second default build changed" playwright.config.ts ": \`env -u VITE_API_BASE_URL vite build" ": \`vite build" "default web-server commands are unchanged"
+hmut "the preview-only refusal removed" playwright.config.ts "E2E_PREVIEW_ONLY is refused" "E2E_PREVIEW_ONLY is allowed" "E2E_PREVIEW_ONLY is refused unless it is 1"
+hmut "the end-of-run stale check switched off" e2e/support/guard-reporter.ts "const never = this.whole ? EXCEPTIONS.filter(" "const never = false ? EXCEPTIONS.filter(" "the reporter fails an entry that matched nothing in a whole run"
+hmut "the end-of-run check made for any run (a filtered one too)" e2e/support/guard-reporter.ts "config.grepInvert === null" "true" "only for a whole run"
+hmut "the accepted elements no longer recorded in the settled state" e2e/support/fixtures.ts "{ state: label, judgeStale: true, onMatch: matched }" "{ state: label, judgeStale: true }" "recorded on its test"
+hmut "the exception count pinned a second time in the scan self-test" e2e/a11y.spec.ts "  test('policy: no exception applies to a state with no label" "  test('pin', { tag: '@support' }, () => { void EXCEPTIONS.length; });
+  test('policy: no exception applies to a state with no label" "pinned in ONE place"
+hmut "the README loses the focus-not-obscured criterion" README.md "(2.4.11)" "(2.4.12)" "README: names the scan's tag set"
 hmut "the scan self-test without the contrast case" e2e/a11y.spec.ts "rule: 'color-contrast', id: 'c-pale'" "rule: 'colour-contrast', id: 'c-pale'" "its self-test names a page for each"
 hmut "the scan version drifted in the workspace file" pnpm-workspace.yaml '"@axe-core/playwright": 4.14.0' '"@axe-core/playwright": 4.13.0' "scan version agreement"
 hmut "the scan version drifted in the README line" README.md '"@axe-core/playwright": 4.14.0' '"@axe-core/playwright": 4.13.0' "scan version agreement"
@@ -387,9 +408,18 @@ else
       tier() { (cd "$pk" && timeout 200 pnpm exec playwright test --reporter=list,"$gr" "$@" 2>&1); }
       e2e_script() { (cd "$pk" && timeout 200 pnpm e2e --reporter=list,"$gr" "$@" 2>&1); }
       coverage() { (cd "$pk" && timeout 60 pnpm exec playwright test --list --reporter=json 2>/dev/null | node e2e/support/flow-coverage.ts e2e/flows.yaml 2>&1); }
+      # E2E_PREVIEW_ONLY=1 serves the two outputs the first run built (the config refuses it without them): for every mutant that touches only e2e/
+      tier_fast() { E2E_PREVIEW_ONLY=1 tier "$@"; }
+      e2e_script_fast() { E2E_PREVIEW_ONLY=1 e2e_script "$@"; }
       tsc_e2e() { (cd "$pk" && timeout 90 pnpm exec tsc -p e2e/tsconfig.json 2>&1); }
 
-      expected_tests=70 # 10 flow tests and 9 support tests in each of the three projects, and the scan's 13 self-tests in the narrow project only
+      # E2E_PREVIEW_ONLY (the speed switch of the mutants below) is refused while no output exists yet, and for any value but 1: this runs BEFORE the first build
+      o="$(cd "$pk" && E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      if [[ $rc -ne 0 && "$o" == *"E2E_PREVIEW_ONLY is refused: no built output in .e2e-out/main, .e2e-out/nokey"* ]]; then pass "live: E2E_PREVIEW_ONLY=1 is refused while no build output exists (the preview-only server never starts on nothing)"; else fail "live: E2E_PREVIEW_ONLY=1 with no output was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
+      o="$(cd "$pk" && E2E_PREVIEW_ONLY=true timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      if [[ $rc -ne 0 && "$o" == *"the only accepted value is 1"* ]]; then pass "live: any E2E_PREVIEW_ONLY value other than 1 is refused"; else fail "live: E2E_PREVIEW_ONLY=true was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
+
+      expected_tests=88 # 19 flow and support tests in each of the four projects (three widths and narrow-dark), and the scan's self-tests in the narrow project only
       t0=$SECONDS
       root_tier() { (cd "$ws" && timeout 60 pnpm --dir apps/web run e2e:prepare 2>&1 && timeout 250 pnpm --dir apps/web run e2e 2>&1); }
       out="$(root_tier)"; rc=$?
@@ -401,8 +431,8 @@ else
       [[ $rc -eq 0 ]] && pass "live: flow coverage is green ($(tail -n 1 <<<"$out"))" || fail "live: flow coverage" "$(head -c 240 <<<"$out")"
 
       # pristine copies of everything a mutant touches, restored after each mutant and compared with the app's own files at the end
-      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts apps/web/package.json packages/format/src packages/theme/dist
-      restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-* "$pk"/zz-mutant-*; tar -C "$ws" -xf "$tmp/pristine.tar"; }
+      tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts apps/web/package.json apps/web/.e2e-out packages/format/src packages/theme/dist
+      restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-* "$pk"/zz-mutant-*; rm -rf "$pk/.e2e-out"; tar -C "$ws" -xf "$tmp/pristine.tar"; }
       patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
         python3 -I -B - "$1" "$2" "$3" <<'PY'
 import sys
@@ -510,18 +540,18 @@ TS
       mutant "a test.only added" p_only "forbidOnly" tier --project=wide --grep '@flow:F1'
       mutant "a flow in the manifest with no spec" p_flow_nospec 'flow F999-mutant has no test' coverage
       mutant "a spec tag naming an unknown flow" p_unknown_tag 'flow "F9" that is not in the manifest' coverage
-      mutant "the overflow helper turned into a no-op" p_noop_overflow 'resolved instead of rejected' tier --project=narrow --grep '@support'
+      mutant "the overflow helper turned into a no-op" p_noop_overflow 'resolved instead of rejected' tier_fast --project=narrow --grep '@support'
       mutant "a third-party request added to the app" p_third_party 'left the two local origins' tier --project=narrow --grep '@flow:F1'
-      mutant "a type error in a spec (the e2e script type-checks first)" p_type_error 'error TS2322' e2e_script --project=narrow --grep '@flow:F6'
+      mutant "a type error in a spec (the e2e script type-checks first)" p_type_error 'error TS2322' e2e_script_fast --project=narrow --grep '@flow:F6'
       mutant "a console error at startup" p_console_error 'console errors' tier --project=narrow --grep '@flow:F1'
-      mutant "a spec that never checks a state" p_no_settled 'states checked with settled' tier --project=narrow --grep '@flow:F6'
+      mutant "a spec that never checks a state" p_no_settled 'states checked with settled' tier_fast --project=narrow --grep '@flow:F6'
       mutant "the zero-decimal currency shown with two decimals" p_jpy_digits '¥0\.00' tier --project=narrow --grep '@flow:F1'
-      mutant "a state changed after the last settled (a 2000 px element)" p_late 'after the last settled' tier --project=narrow --grep '@flow:F1'
-      mutant "a spec taking the runner's own test, double-quoted import" p_raw_dq 'imports the runner package directly' tier --project=narrow --grep '@flow:F1'
-      mutant "a spec taking the runner's own test through a re-export" p_raw_reexport 'did not go through the guarded fixture' tier --project=narrow --grep '@flow:F1'
-      mutant "the exemption list widened to a flow spec" p_widen 'exemption list is exactly' tier --project=narrow --grep '@support'
-      mutant "the visually-hidden label reported again" p_hidden_ignored 'visually-hidden label' tier --project=narrow --grep '@support'
-      mutant "any 1 px box treated as visually hidden (no clip needed)" p_hidden_any 'visually-hidden label' tier --project=narrow --grep '@support'
+      mutant "a state changed after the last settled (a 2000 px element)" p_late 'after the last settled' tier_fast --project=narrow --grep '@flow:F1'
+      mutant "a spec taking the runner's own test, double-quoted import" p_raw_dq 'imports the runner package directly' tier_fast --project=narrow --grep '@flow:F1'
+      mutant "a spec taking the runner's own test through a re-export" p_raw_reexport 'did not go through the guarded fixture' tier_fast --project=narrow --grep '@flow:F1'
+      mutant "the exemption list widened to a flow spec" p_widen 'exemption list is exactly' tier_fast --project=narrow --grep '@support'
+      mutant "the visually-hidden label reported again" p_hidden_ignored 'visually-hidden label' tier_fast --project=narrow --grep '@support'
+      mutant "any 1 px box treated as visually hidden (no clip needed)" p_hidden_any 'visually-hidden label' tier_fast --project=narrow --grep '@support'
       # the accessibility scan on the REAL app: a broken screen must go RED with the rule id, and GREEN once the scan call is removed
       p_noname() { patch "$pk/src/ErrorNotice.tsx" "          Try again
         </Button>" "          <span aria-hidden=\"true\">Try again</span>
@@ -538,13 +568,13 @@ TS
       p_stale() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
   { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1 },
 ];"; }
-      mutant "an exception that matches nothing in a state it names (stale)" p_stale 'stale exception: color-contrast \(violation\) at \.nothing says 1 element\(s\) in this state and 0 matched' tier --project=narrow --grep '@flow:F1'
+      mutant "an exception that matches nothing in a state it names (stale)" p_stale 'stale exception: color-contrast \(violation\) at \.nothing says 1 element\(s\) in this state and 0 matched' tier_fast --project=narrow --grep '@flow:F1'
       p_scan_import() { printf "import AxeBuilder from '@axe-core/playwright';\nimport { test } from './support/fixtures.ts';\ntest('a spec building its own scan', { tag: '@flow:F1' }, async ({ page }) => {\n  void AxeBuilder;\n  await page.goto('/');\n});\n" >"$pk/e2e/zz-mutant-scan.spec.ts"; }
-      mutant "a spec importing the scan library (refused when the config loads)" p_scan_import 'zz-mutant-scan\.spec\.ts:1 imports the accessibility scan library directly' tier --project=narrow --grep '@flow:F1'
+      mutant "a spec importing the scan library (refused when the config loads)" p_scan_import 'zz-mutant-scan\.spec\.ts:1 imports the accessibility scan library directly' tier_fast --project=narrow --grep '@flow:F1'
       # vacuity: with the scan call removed from `settled` and from the final-state loop, the SAME broken screens go GREEN, so the scan is what catches them
-      p_noscan_settled() { patch "$pk/e2e/support/fixtures.ts" "    await assertAccessible(page, label, { state: label, judgeStale: true, memo: true });
+      p_noscan_settled() { patch "$pk/e2e/support/fixtures.ts" "    await assertAccessible(page, label, { state: label, judgeStale: true, onMatch: matched });
 " ""; }
-      p_noscan_final() { patch "$pk/e2e/support/fixtures.ts" "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, memo: true, skipBlank: true });
+      p_noscan_final() { patch "$pk/e2e/support/fixtures.ts" "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, skipBlank: true, onMatch: matched });
 " ""; }
       unscanned() { # <name> <screen patcher> <grep>
         local name="$1" broke="$2" g="$3"
@@ -558,12 +588,62 @@ TS
       unscanned "the low-contrast body text" p_contrast '@flow:F1'
       unscanned "the invalid live-region value" p_region '@flow:F1'
 
+      # the dark scheme: ONE project runs the flows under it. A break that exists only in the dark palette is RED there (control green above) and GREEN in the light project
+      p_dark() { patch "$ws/packages/theme/dist/theme.css" "    --ds-color-text-primary: #f8f9fa;" "    --ds-color-text-primary: #2a313b;"; }
+      mutant "the dark palette's body text is almost the page colour (scan: color-contrast, in narrow-dark)" p_dark 'color-contrast \((critical|serious|moderate|minor), violation\) at' tier --project=narrow-dark --grep '@flow:F1'
+      restore; p_dark; o="$(tier --project=narrow --grep '@flow:F1')"; rc=$?; restore
+      if [[ $rc -eq 0 ]]; then pass "live vacuity: the same dark-palette break is GREEN in the light narrow project (so the dark project is what sees it)"; else fail "live vacuity: the dark-palette break is RED in the light project too" "$(grep -E 'Error|error' <<<"$o" | head -n 2 | head -c 240)"; fi
+
+      # an exception no run reaches (a width nothing uses) is judged at the END of a whole run, and only there
+      p_unreached() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1, widths: [999] },
+];"; }
+      mutant "an exception that names a width no project uses (never matched: judged at the end of the whole run)" p_unreached 'exception\(s\) matched no element in the whole run' tier_fast
+      restore; p_unreached; o="$(tier_fast --project=narrow --grep '@flow:F1')"; rc=$?; restore
+      if [[ $rc -eq 0 ]]; then pass "live: the same unreached entry is NOT judged by a filtered run (one project, one flow): only a whole run can tell it matched nothing"; else fail "live: a filtered run judged the unreached entry" "$(grep -E 'matched no element|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
+
+      # the README's steps for adding an exception, performed literally on a scratch copy (the button loses its name; the entry is copied from the failure message;
+      # the pinned count is raised; the tier is green; the button gets its name back; the tier is RED with the stale message)
+      add_entry() { python3 -I -B - "$pk/e2e/support/a11y-policy.ts" "$1" <<'PY'
+import re, sys
+p, msg = sys.argv[1:3]
+msg = msg.split("[cause]")[0] # the runner prints the error once more under its cause
+st = re.search(r'state "([^"]+)" at \d+ px', msg)
+fd = re.findall(r"^\s+(\S+) \(\w+, violation\) at (.+)$", msg, re.M)
+if not st or not fd: sys.exit(1)
+rule, sel = fd[0]
+nodes = sum(1 for f in fd if f == (rule, sel))
+entry = "  { rule: '%s', kind: 'violation', reason: 'accepted for the walk-through of the README steps', states: ['%s'], selector: '%s', nodes: %d },\n" % (rule, st.group(1), sel, nodes)
+s = open(p).read()
+m = re.search(r"export const EXCEPTIONS: readonly Exception\[\] = \[(.*?)\n?\];", s, re.S)
+have = m.group(1).strip("\n")
+open(p, "w").write(s[:m.start()] + "export const EXCEPTIONS: readonly Exception[] = [\n" + (have + "\n" if have else "") + entry + "];" + s[m.end():])
+PY
+      }
+      check_n() { python3 -I -B "$checker" "$1" "$runner_pin" "$image_tag" "$2" "$scan_pin" "$3"; }
+      p_name_back() { patch "$pk/src/ErrorNotice.tsx" '          <span aria-hidden="true">Try again</span>
+        </Button>' '          Try again
+        </Button>'; }
+      restore
+      if p_noname; then
+        o="$(tier --project=narrow --grep '@flow:F2')"; rc=$?; added=0
+        while [[ $rc -ne 0 && $added -lt 4 ]]; do add_entry "$o" || break; added=$((added + 1)); o="$(tier_fast --project=narrow --grep '@flow:F2')"; rc=$?; done
+        chk_n="$(check_n "$pk" "$ws/pnpm-workspace.yaml" "$added")"; chk_old="$(check "$pk" "$ws/pnpm-workspace.yaml")"
+        if [[ $added -ge 1 && $rc -eq 0 ]] && ! grep -q '^FAIL ' <<<"$chk_n" && grep -q "^FAIL scan: the exception table holds $added " <<<"$chk_old"; then
+          pass "live: the README's steps for adding an exception (copy rule, state and selector from the failure, write the entry, raise the pinned count) end GREEN: $added entr$([[ $added -eq 1 ]] && echo y || echo ies), the tier green, every hermetic rule green at the raised count and RED at the old one"
+        else fail "live: the README's add-an-exception steps do not end green" "entries=$added tier rc=$rc; $(grep '^FAIL ' <<<"$chk_n" | head -n 2 | head -c 200); $(grep -E 'finding|Error' <<<"$o" | head -n 2 | head -c 200)"; fi
+        p_name_back && o="$(tier --project=narrow --grep '@flow:F2')"; rc=$?
+        if [[ $rc -ne 0 && "$o" == *"stale exception: button-name (violation) at .web-error > button says 1 element(s) in this state and 0 matched"* ]]; then pass "live: with the button's name restored, the entry is stale and the tier is RED with the stale message (the table can only shrink honestly)"
+        else fail "live: the restored button did not turn the stale entry red" "rc=$rc $(grep -E 'stale|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
+      else fail "live: the add-an-exception walk: the button mutation did not apply"; fi
+      restore
+
       # vacuity: with the guard layer REMOVED the same bad spec goes GREEN, so the layer is what turns it red
       unguarded() { # <name> <bad-spec patcher> <guard remover patcher...>
         local name="$1" badspec="$2"; shift 2
         restore; "$badspec" || { restore; fail "live vacuity $name: the bad spec did not apply"; return; }
         local r; for r in "$@"; do "$r" || { restore; fail "live vacuity $name: the guard removal did not apply"; return; }; done
-        local o rc; o="$(cd "$pk" && timeout 200 pnpm exec playwright test --project=narrow --grep '@flow:F1' 2>&1)"; rc=$? # no --reporter: the config's own reporters (the CLI list would bring the guard reporter back)
+        local o rc; o="$(cd "$pk" && E2E_PREVIEW_ONLY=1 timeout 200 pnpm exec playwright test --project=narrow --grep '@flow:F1' 2>&1)"; rc=$? # no --reporter: the config's own reporters (the CLI list would bring the guard reporter back)
         restore
         if [[ $rc -eq 0 ]]; then pass "live vacuity: $name goes GREEN once the guard layer is removed (so the layer is what catches it)"; else fail "live vacuity $name: still RED without the guard" "$(grep -E 'Error|error|guard' <<<"$o" | head -n 2 | head -c 240)"; fi
       }
@@ -708,9 +788,9 @@ else:
     ]
 for m, ok in cases: say(ok, "live mutant: " + m if mode == "red" else "live vacuity: " + m)
 PY
-      batch_run() { tier --project=narrow --grep '@flow:F1|@zz|@zzs'; }
+      batch_run() { tier_fast --project=narrow --grep '@flow:F1|@zz|@zzs'; }
       restore
-      if [[ "$controls" == *"|tier --project=narrow --grep @flow:F1|"* ]]; then rc=0; else o="$(tier --project=narrow --grep '@flow:F1')"; rc=$?; fi # the control: the F1 command without the bad specs (already run green by the mutants above)
+      if [[ "$controls" == *"|tier_fast --project=narrow --grep @flow:F1|"* ]]; then rc=0; else o="$(tier_fast --project=narrow --grep '@flow:F1')"; rc=$?; fi # the control: the F1 command without the bad specs (already run green by the mutants above)
       if [[ $rc -eq 0 ]]; then
         p_batch; o="$(batch_run)"; rc=$?; printf '%s\n' "$o" >"$tmp/batch-red.txt"; restore
         if [[ $rc -eq 0 ]]; then fail "live mutants (round two): the batch of bad specs stayed GREEN"; else report "$(python3 -I -B "$tmp/batch.py" "$tmp/batch-red.txt" red)"; fi
@@ -733,9 +813,9 @@ TS
       }
       p_lazy_type() { patch "$pk/e2e/support/guard-policy.ts" '(?:\*\s+as\s+\w+|\w+|\{[^}]*\})' '[^;]*?'; }
       p_lazy_twoline() { p_twoline && p_lazy_type; }
-      mutant "a type import with no semicolon followed by a direct runner import (two lines)" p_twoline 'zz-mutant-twoline\.spec\.ts:2 imports the runner package directly' tier --project=narrow --grep '@flow:F1'
+      mutant "a type import with no semicolon followed by a direct runner import (two lines)" p_twoline 'zz-mutant-twoline\.spec\.ts:2 imports the runner package directly' tier_fast --project=narrow --grep '@flow:F1'
       # vacuity: with the previous lazy pattern the config-load scan lets the same input through, and only the reporter is left to catch it
-      mutant "the previous lazy type-only pattern lets the two-line input past the config-load scan (the reporter still names it)" p_lazy_twoline 'zz-mutant-twoline\.spec\.ts:[0-9]+ \[narrow\] raw test behind' tier --project=narrow --grep '@flow:F1'
+      mutant "the previous lazy type-only pattern lets the two-line input past the config-load scan (the reporter still names it)" p_lazy_twoline 'zz-mutant-twoline\.spec\.ts:[0-9]+ \[narrow\] raw test behind' tier_fast --project=narrow --grep '@flow:F1'
 
       # globalTimeout, measured: the bound shortened to 5 s (the environment may only shorten it), a spec that takes far longer
       p_gt_files() {
@@ -859,10 +939,10 @@ PY
       }
       restore
       walk_manifest; walk_row; walk_spec # steps 1, 2, 3 to 5
-      o="$(tier --grep '@flow:F7')"; rc=$?; sm="$(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')"
+      o="$(tier_fast --grep '@flow:F7')"; rc=$?; sm="$(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')"
       cov="$(coverage)"; crc=$?
       chk="$(check "$pk" "$ws/pnpm-workspace.yaml")"
-      if [[ $rc -eq 0 && "$sm" =~ ^3\ passed && $crc -eq 0 && "$cov" == *"7 flows"* ]] && ! grep -q '^FAIL ' <<<"$chk"; then pass "live: adding a seventh flow by the README's steps (manifest block, table row, spec) is green: its 3 tests, flow coverage over 7 flows, and every hermetic rule on the scratch app"
+      if [[ $rc -eq 0 && "$sm" =~ ^4\ passed && $crc -eq 0 && "$cov" == *"7 flows"* ]] && ! grep -q '^FAIL ' <<<"$chk"; then pass "live: adding a seventh flow by the README's steps (manifest block, table row, spec) is green: its 4 tests (one per project), flow coverage over 7 flows, and every hermetic rule on the scratch app"
       else fail "live: the README's add-a-flow steps on a seventh flow" "tier rc=$rc '$sm'; coverage rc=$crc '$(tail -n 1 <<<"$cov")'; $(grep '^FAIL ' <<<"$chk" | head -n 2 | head -c 240)"; fi
       restore
       walk_manifest; walk_spec # the same walk without step 2: the hermetic table rule must say so
