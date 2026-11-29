@@ -320,7 +320,9 @@ before the job could fail. The suite does not and cannot check the hosting platf
 job container (the workspace, `$HOME`, `$RUNNER_TEMP`); `--user 1001` is a statement about the platform that only a run there proves.
 
 The job's shape is pinned by that suite: the timeout, the exact step list (names, order, the `env` values of each step, `uses` only on the
-checkout, no `GITHUB_ENV` write, one `GITHUB_PATH` append), so a change to the job is made in the workflow AND in the suite. The CI suite
+checkout, no `GITHUB_ENV` write, one `GITHUB_PATH` append), so a change to the job is made in the workflow AND in the suite: in the `E2E_STEPS` table (step names, order and per-step `env`), the pinned
+timeout and the per-step env mapping in `static()`, and the checkout rule (step 0 is the SHA-pinned checkout and every checkout's `with` is exact). The
+mutants quote workflow text as their anchors, so a reworded step needs its mutants' anchors updated ("the edit changed nothing" is the failure you will see). The CI suite
 reads the workflow with a plain YAML load, so a duplicate key is read last-wins there; what the hosting platform does with a duplicate key was not measured.
 
 NOT validated: the `e2e` job has NEVER run on the hosting platform. It is checked by the static suite

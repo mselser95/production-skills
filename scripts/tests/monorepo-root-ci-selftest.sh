@@ -171,6 +171,11 @@ if e2ej is not None:
     for i, s in enumerate(esteps):
         if "uses" in s and (i != 0 or not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", str(s["uses"]))):
             bad.append("e2e: step %r has `uses: %s` (only the first step, the SHA-pinned checkout, may)" % (s.get("name", i), s["uses"]))
+    # step 0 must BE the checkout: a SHA-pinned actions/checkout, no run, nothing in `with` but persist-credentials: false
+    if esteps:
+        s0 = esteps[0]
+        if not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", str(s0.get("uses", ""))) or "run" in s0:
+            bad.append("e2e: step 0 is not the SHA-pinned actions/checkout (uses %r, run %r)" % (s0.get("uses"), s0.get("run")))
     eruns = "\n".join(str(s.get("run", "")) for s in esteps)
     if "GITHUB_ENV" in eruns or "BASH_ENV" in eruns:
         bad.append("e2e: a step writes GITHUB_ENV or names BASH_ENV (the job adds nothing to the environment of later steps)")
@@ -211,6 +216,12 @@ for j, job in d["jobs"].items():
     for s in job.get("steps", []):
         if str(s.get("uses", "")).startswith("actions/checkout@") and (s.get("with") or {}).get("persist-credentials") is not False:
             bad.append("job %s: checkout without persist-credentials: false" % j)
+        if str(s.get("uses", "")).startswith("actions/checkout@"):
+            # every checkout's `with` is EXACTLY this (a ref, repository, token or ssh-key key is a different checkout); `units` also
+            # fetches full history (its changed-path diff base)
+            want_with = {"persist-credentials": False, **({"fetch-depth": 0} if j == "units" else {})}
+            if (s.get("with") or {}) != want_with:
+                bad.append("job %s: checkout `with` is %r, want exactly %r" % (j, s.get("with"), want_with))
         if "pnpm install" in s.get("run", ""):
             for ln in s["run"].splitlines():
                 if "pnpm install" in ln and not ("--frozen-lockfile" in ln.split() and "--ignore-scripts" in ln.split()):
@@ -1482,6 +1493,30 @@ mut "e2e: a second GITHUB_PATH append" "$WF" "          echo \"\$prefix/bin\" >>
 " "          echo \"\$prefix/bin\" >> \"\$GITHUB_PATH\"
           echo /tmp >> \"\$GITHUB_PATH\"
 " static
+E2EC0="      - uses: $CHK_USES
+        with:
+          persist-credentials: false
+      - name: validate the unit path"
+mut "e2e: step 0 is a run step keeping the checkout's place (no checkout)" "$WF" "$E2EC0" "      - run: 'true'
+      - name: validate the unit path" static
+mut "e2e: checkout with ref: main" "$WF" "$E2EC0" "      - uses: $CHK_USES
+        with:
+          persist-credentials: false
+          ref: main
+      - name: validate the unit path" static
+mut "e2e: checkout with repository: other/repo" "$WF" "$E2EC0" "      - uses: $CHK_USES
+        with:
+          persist-credentials: false
+          repository: other/repo
+      - name: validate the unit path" static
+mut "discover: checkout with ref: main" "$WF" "          persist-credentials: false
+      - name: units from repo.yaml" "          persist-credentials: false
+          ref: main
+      - name: units from repo.yaml" static
+mut "root: checkout with token: x" "$WF" "          persist-credentials: false
+      - name: root settings check" "          persist-credentials: false
+          token: x
+      - name: root settings check" static
 mut "e2e: checkout keeps credentials" "$WF" "          persist-credentials: false
       - name: validate the unit path" "          fetch-depth: 1
       - name: validate the unit path" static
