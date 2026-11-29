@@ -160,6 +160,17 @@ describe('IconButton activation and states (the same as Button)', () => {
     expectAccessibleName(button, 'Save');
   });
 
+  it('while loading, the spinner replaces the icon (the box keeps its shape: no icon slot beside the spinner), and the icon is back when idle', () => {
+    const { rerender } = render(<IconButton aria-label="Save" loading>{icon}</IconButton>);
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(button.querySelector('.ds-button__spinner')).not.toBeNull();
+    expect(button.querySelector('.ds-button__icon')).toBeNull();
+    expect(screen.queryByTestId('icon')).toBeNull();
+    rerender(<IconButton aria-label="Save">{icon}</IconButton>);
+    expect(button.querySelector('.ds-button__spinner')).toBeNull();
+    expect(button.querySelector('.ds-button__icon')).not.toBeNull();
+  });
+
   it('carries no aria-busy and no aria-disabled when idle', () => {
     render(<IconButton aria-label="Save">{icon}</IconButton>);
     const button = screen.getByRole('button', { name: 'Save' });

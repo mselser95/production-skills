@@ -60,13 +60,8 @@ describe('IconButton sizes', () => {
     expect(value('IconButton', '.ds-button.ds-icon-button', 'padding-inline')).toBe('0');
   });
 
-  it('owns the icon box: a square from the space scale, and an svg fills it (an svg with no width and height would be 300 by 150)', () => {
-    const slot = '.ds-button.ds-icon-button .ds-button__icon';
-    for (const prop of ['inline-size', 'block-size']) {
-      expect(value('IconButton', slot, prop), prop).toBe('var(--ds-space-inline-lg)');
-      expect(value('IconButton', '.ds-button.ds-icon-button--sm .ds-button__icon', prop), `sm ${prop}`).toBe('var(--ds-space-inline-md)');
-      expect(value('IconButton', `${slot} > svg`, prop), `svg ${prop}`).toBe('100%');
-    }
+  it('inherits the icon box from Button (one owner): the icon button sheet sizes no icon slot of its own', () => {
+    expect(decls('IconButton').filter((d) => d.selector.includes('__icon'))).toEqual([]);
   });
 });
 
@@ -115,5 +110,21 @@ describe('every stylesheet with tone classes (found in the component directories
     const styles = CALLOUT_TONES.map((tone) => value('Callout', `.ds-callout--${tone}`, 'border-inline-start-style'));
     expect(styles.every((s) => s !== undefined)).toBe(true);
     expect(new Set(styles).size).toBe(CALLOUT_TONES.length);
+  });
+});
+
+describe('Button owns the box of its icon slots (leading and trailing), and an icon button inherits it', () => {
+  const slot = '.ds-button__icon';
+  it('is a square from the space scale, smaller on the smallest control (an unsized svg is 300 by 150, an image has its own pixels)', () => {
+    for (const prop of ['inline-size', 'block-size']) {
+      expect(value('Button', slot, prop), prop).toBe('var(--ds-space-inline-lg)');
+      expect(value('Button', '.ds-button--sm .ds-button__icon', prop), `sm ${prop}`).toBe('var(--ds-space-inline-md)');
+    }
+  });
+
+  it('an svg and an image fill the box and are contained in it', () => {
+    const fill = `${slot} > :is(svg, img)`;
+    for (const prop of ['inline-size', 'block-size']) expect(value('Button', fill, prop), prop).toBe('100%');
+    expect(value('Button', fill, 'object-fit')).toBe('contain');
   });
 });

@@ -21,3 +21,20 @@ export function expectAccessibleName(element: HTMLElement, expected?: string | R
   const named = queryAllByRole(element.ownerDocument.body, role, { name: expected ?? /\S/, hidden: true });
   expect(named, `the ${role} <${element.localName}> must have ${expected === undefined ? 'an accessible name' : `the accessible name ${String(expected)}`}`).toContain(element);
 }
+
+const squash = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * The rule for an icon button whose icon is TEXT (WCAG 2.5.3, Label in Name): the visible text of the icon slot must be contained in the
+ * accessible name, as the speech-input user says what they see. Returns the finding, or null. A glyph with no letter and no digit
+ * (`+`, `×`, `>`) is refused too: an automated scan cannot decide whether `+` is "Add", so a symbol is passed as a graphic (an svg or an
+ * image), never as text. Layout (the glyph fits the 24 px box) needs a browser and is not checked here.
+ */
+export function glyphNameFinding(button: HTMLElement): string | null {
+  const glyph = squash(button.querySelector('.ds-button__icon')?.textContent ?? '');
+  if (glyph === '') return null;
+  if (!/[\p{L}\p{N}]/u.test(glyph)) return `the icon "${glyph}" is a symbol passed as text: an automated scan cannot decide it, pass a graphic`;
+  const role = roleOf(button);
+  const named = queryAllByRole(button.ownerDocument.body, role, { name: (name) => squash(name).includes(glyph), hidden: true });
+  return named.includes(button) ? null : `the icon text "${glyph}" is not contained in the accessible name`;
+}

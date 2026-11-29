@@ -25,9 +25,28 @@
   overflow-wrap: anywhere;
 }
 
+/* The icon box is owned by the component (leading and trailing alike): the package ships no icon set, and a graphic a caller passes with
+   no width and height (an inline svg takes the replaced-element default of 300 by 150, an image its own pixels) would otherwise set the
+   size of the button. The slot is a square from the space scale (smaller on the smallest control, which cannot hold the larger one inside
+   its padding) and an svg or an image fills it. A text glyph must fit the box (24 px at md, 16 at sm). */
 .ds-button__icon {
   display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ds-space-inline-lg);
+  block-size: var(--ds-space-inline-lg);
+}
+
+.ds-button--sm .ds-button__icon {
+  inline-size: var(--ds-space-inline-md);
+  block-size: var(--ds-space-inline-md);
+}
+
+.ds-button__icon > :is(svg, img) {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
 }
 
 .ds-button--sm {
