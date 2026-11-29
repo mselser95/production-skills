@@ -47,7 +47,7 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
 }
 
 # ---- manifest: allow-list and catalog rules, read from the monorepo-root module's own definitions
-py_out="$(python3 -I -B - "$pkg/package.json" "$root_mod" "$pending_catalog" <<'PY'
+cat > "$tmp/manifest-check.py" <<'PY'
 import ast, json, re, sys
 pj, root, pending = sys.argv[1], sys.argv[2], sys.argv[3].split()
 out = []
@@ -70,7 +70,8 @@ say(d.get("engines") == {"node": rootpkg["engines"]["node"]}, "engines match the
 life = {"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "preprepare", "postprepare"}
 scripts = d.get("scripts", {})
 say(not (set(scripts) & life), "no lifecycle script")
-say(set(scripts) == {"dev", "build", "test", "typecheck"}, "scripts are exactly dev, build, test, typecheck")
+say(set(scripts) == {"dev", "build", "test", "typecheck", "e2e"}, "scripts are exactly dev, build, test, typecheck, e2e")
+say(scripts.get("e2e") == "tsc -p e2e/tsconfig.json && playwright test", "e2e is exactly `tsc -p e2e/tsconfig.json && playwright test` (type check first, then the tier; no `||`, no `;`)")
 say(scripts.get("test") == "vitest run" and "||" not in scripts.get("test", "") and ";" not in scripts.get("test", ""), "test is one vitest invocation: no `||`, no `;` (the monorepo settings rule)")
 say(scripts.get("typecheck") == "tsc -p tsconfig.json", "typecheck is exactly `tsc -p tsconfig.json` (the monorepo settings rule's grammar)")
 say(scripts.get("dev") == "vite" and scripts.get("build") == "vite build", "dev is `vite` and build is `vite build`")
@@ -79,7 +80,9 @@ say(sorted(deps) == ["@ds-scope/api-client", "@ds-scope/format", "@ds-scope/them
 say(all(deps.get("@ds-scope/" + n) == "workspace:*" for n in ("api-client", "format", "theme", "ui")), "the four workspace packages are `workspace:*`")
 say(len(dev) > 0 and all(v in ("catalog:", "workspace:*") for v in {**deps, **dev}.values()), "every dependency and devDependency is `catalog:` or `workspace:*` (no exact or range version in the manifest)")
 say({"vite", "@vitejs/plugin-react"} <= set(dev) and "optionalDependencies" not in d and "peerDependencies" not in d, "the bundler and its React plugin are devDependencies; no optional or peer dependencies")
-say(not any(re.search(r"router|query|swr|redux|zustand|jotai|tailwind|styled|emotion|eslint|playwright|cypress|storybook|axios|lodash|moment|dayjs|date-fns", k) for k in {**deps, **dev}), "no router, data library, CSS framework, linter, e2e runner or utility library is installed")
+runner = "@playwright/test"
+say(not any(re.search(r"router|query|swr|redux|zustand|jotai|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver|testcafe|nightwatch|storybook|axios|lodash|moment|dayjs|date-fns", k) for k in {**deps, **dev} if k != runner), "no router, data library, CSS framework, linter, other e2e runner or utility library is installed")
+say(dev.get(runner) == "catalog:" and runner not in deps, "the one browser test runner, " + runner + ", is a devDependency spelled `catalog:` and not a runtime dependency")
 cat = open(root + "/pnpm-workspace.yaml").read()
 m = re.search(r"^catalog:\n((?:  .*\n)+)", cat, re.M)
 names = {re.sub(r"[\"']", "", l.split(":")[0].strip()) for l in m.group(1).splitlines()} if m else set()
@@ -90,9 +93,35 @@ for n in sorted(set(deps) | set(dev)):
     else: say(False, "no catalog entry for " + n)
 sys.stdout.write("\n".join(out) + "\n")
 PY
-)" || { fail "manifest checker did not run" "$py_out"; py_out=""; }
+manifest_check() { python3 -I -B "$tmp/manifest-check.py" "$1" "$root_mod" "$pending_catalog"; } # <package.json>
+py_out="$(manifest_check "$pkg/package.json")" || { fail "manifest checker did not run" "$py_out"; py_out=""; }
 report "$py_out"
 [[ -n "$py_out" ]] || fail "manifest checker produced no output"
+# hermetic mutants of the manifest: a copy that breaks one rule must FAIL that rule's line; the control copy is checked first
+mkdir -p "$tmp/mm"
+manifest_mutant() { # <name> <python expression editing the dict d> <expected FAIL substring>
+  local f="$tmp/mm/$1.json" o
+  if ! python3 -I -B - "$pkg/package.json" "$f" "$2" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+exec(sys.argv[3])
+json.dump(d, open(sys.argv[2], "w"))
+PY
+  then fail "manifest mutant $1: the patch did not apply"; return; fi
+  o="$(manifest_check "$f" | grep '^FAIL ')"
+  if [[ "$o" == *"$3"* ]]; then pass "manifest mutant: $1 is caught"; else fail "manifest mutant: $1 went unnoticed" "expected a FAIL naming: $3"; fi
+}
+cp "$pkg/package.json" "$tmp/mm/control.json"
+mc_out="$(manifest_check "$tmp/mm/control.json")"
+if grep -q '^FAIL ' <<<"$mc_out"; then fail "manifest control: a copy of the manifest has failing lines"; else pass "manifest control: an unmutated copy of the manifest passes every rule"; fi
+manifest_mutant "a script outside the five" 'd["scripts"]["lint"] = "eslint ."' "scripts are exactly dev, build, test, typecheck, e2e"
+manifest_mutant "the e2e script with ||" 'd["scripts"]["e2e"] = "playwright test || true"' "e2e is exactly"
+manifest_mutant "the e2e script without the type check" 'd["scripts"]["e2e"] = "playwright test"' "e2e is exactly"
+manifest_mutant "a second e2e runner" 'd["devDependencies"]["cypress"] = "catalog:"' "no router, data library"
+manifest_mutant "a second browser test package" 'd["devDependencies"]["puppeteer"] = "catalog:"' "no router, data library"
+manifest_mutant "the runner moved to dependencies" 'd["dependencies"]["@playwright/test"] = d["devDependencies"].pop("@playwright/test")' "the one browser test runner"
+manifest_mutant "the runner as an exact version" 'd["devDependencies"]["@playwright/test"] = "1.65.1"' "the one browser test runner"
+manifest_mutant "the runner removed" 'del d["devDependencies"]["@playwright/test"]' "the one browser test runner"
 
 # ---- tsconfig: inherits the strict base; the app turns on JSX and the DOM lib and nothing else
 python3 -I -B - "$pkg/tsconfig.json" "$root_mod/tsconfig.base.json" <<'PY' && pass "tsconfig extends the base, sets only jsx=react-jsx and the DOM lib, and the base is strict" || fail "tsconfig strictness"
@@ -216,7 +245,7 @@ while IFS= read -r t; do
 done < <(find "$pkg/test" -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) | sort)
 
 # ---- README: sections, numbered steps, labelled blocks, catalog block, no brand names
-py_out="$(python3 -I -B - "$pkg/README.md" "$root_mod/pnpm-workspace.yaml" "$pending_catalog" "$pending_plugin" "$pending_vite" <<'PY'
+cat > "$tmp/readme-check.py" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 cat = open(sys.argv[2], encoding="utf-8").read()
@@ -247,12 +276,39 @@ say(len(re.findall(r"\*Checked by:\s[^*]+\*", sec.group(1) if sec else "")) == 5
 for phrase in ("A PAGED LIST IS NOT SUPPORTED", "IMPORTABLE", "HOW TO CHOOSE THE KEY", "NOT CAUGHT, review by hand", "WHAT IS GUARANTEED", "A screen that reads something new"):
     say(phrase in text, "README says: " + phrase)
 nl = re.search(r"## Not here yet\n(.*?)\n## ", text, re.S)
-for word in ("router", "server-state library", "lint tool", "end-to-end runner", "CSS framework"):
+for word in ("router", "server-state library", "lint tool", "CSS framework"):
     say(bool(nl) and word in nl.group(1), "Not here yet lists: " + word)
+say(bool(nl) and not re.search(r"end-to-end|e2e|browser test(s| runner)?\b(?! tier \(next section\) is here)", nl.group(1)), "Not here yet no longer lists the browser test tier (it is a section of its own)")
+bt = re.search(r"## Browser tests\n(.*?)\n## ", text, re.S)
+tail = bt.group(1)[bt.group(1).rfind("Not here yet:"):] if bt and "Not here yet:" in bt.group(1) else ""
+for word in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data", "monorepo's gates and CI"):
+    say(word in re.sub(r"\s+", " ", tail), "Browser tests lists as not here yet: " + word)
 sys.stdout.write("\n".join(out) + "\n")
 PY
-)" || { fail "README checker did not run"; py_out=""; }
+readme_check() { python3 -I -B "$tmp/readme-check.py" "$1" "$root_mod/pnpm-workspace.yaml" "$pending_catalog" "$pending_plugin" "$pending_vite"; } # <README.md>
+py_out="$(readme_check "$pkg/README.md")" || { fail "README checker did not run"; py_out=""; }
 report "$py_out"
+# hermetic mutants of the README: a copy that breaks one rule must FAIL that rule's line
+mkdir -p "$tmp/rm"
+readme_mutant() { # <name> <old> <new> <expected FAIL substring>
+  local f="$tmp/rm/$1.md" o
+  if ! python3 -I -B - "$pkg/README.md" "$f" "$2" "$3" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+if sys.argv[3] not in s: sys.exit(1)
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace(sys.argv[3], sys.argv[4], 1))
+PY
+  then fail "README mutant $1: the patch did not apply"; return; fi
+  o="$(readme_check "$f" | grep '^FAIL ')"
+  if [[ "$o" == *"$4"* ]]; then pass "README mutant: $1 is caught"; else fail "README mutant: $1 went unnoticed" "expected a FAIL naming: $4"; fi
+}
+cp "$pkg/README.md" "$tmp/rm/control.md"
+rc_out="$(readme_check "$tmp/rm/control.md")"
+if grep -q '^FAIL ' <<<"$rc_out"; then fail "README control: a copy of the README has failing lines"; else pass "README control: an unmutated copy of the README passes every rule"; fi
+readme_mutant "the end-to-end runner listed again under Not here yet" "a lint tool, visual tests," "a lint tool, an end-to-end runner and visual tests," "no longer lists the browser test tier"
+readme_mutant "the browser test tier listed again under Not here yet" "a service worker. The browser test tier" "a service worker, a browser test tier. The browser test tier" "no longer lists the browser test tier"
+readme_mutant "the accessibility scan dropped from the tier's own list" "Not here yet: an accessibility scan" "Not here yet: an" "accessibility scan"
+readme_mutant "the CI wiring dropped from the tier's own list" "and wiring this tier into the monorepo's gates and CI" "and nothing else" "monorepo's gates and CI"
 if [[ -f "$here/_shared/probes/brand-strings.sh" && -f "$here/_shared/brand-denylist.example.txt" ]]; then
   bs="$(bash "$here/_shared/probes/brand-strings.sh" "$pkg" --denylist "$here/_shared/brand-denylist.example.txt" 2>&1)" && pass "brand-strings.sh finds nothing in the app (example denylist; the real list is the user's)" || fail "brand-strings.sh" "$(tail -n 2 <<<"$bs" | head -c 200)"
 else skip "brand-strings.sh run" "probe or example denylist not found"; fi

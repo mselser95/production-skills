@@ -36,3 +36,8 @@ Two framework-free TypeScript packages, assembled into a monorepo as `packages/<
   `pnpm --filter @<SCOPE>/theme build` before `pnpm --filter @<SCOPE>/web build`.
 - The packages' own guard suites in this repository (`scripts/tests/web-*-selftest.sh`) are separate and are not
   part of an assembled tree.
+
+The app also has a browser test tier (the script `e2e`, with `e2e/` and `playwright.config.ts`, placed with the rest of `apps/web`).
+An assembled monorepo runs NOTHING of it today: the root targets and the CI matrix run the type check and the unit tests only.
+The tier needs the browser test runner's own container image and the theme package built first (see the app's README), and the
+app's `typecheck` does not cover `e2e/`: the `e2e` script type-checks it with its own `e2e/tsconfig.json` before it runs the tier.

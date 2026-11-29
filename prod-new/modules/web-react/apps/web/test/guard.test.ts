@@ -388,7 +388,11 @@ describe('src/ and the files around it', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { dependencies: Record<string, string>; devDependencies: Record<string, string>; scripts: Record<string, string> };
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['@ds-scope/api-client', '@ds-scope/format', '@ds-scope/theme', '@ds-scope/ui', 'react', 'react-dom']);
     for (const v of [...Object.values(pkg.dependencies), ...Object.values(pkg.devDependencies)]) expect(['catalog:', 'workspace:*']).toContain(v);
-    expect(Object.keys(pkg.devDependencies).filter((d) => /router|query|swr|redux|zustand|tailwind|styled|emotion|eslint|playwright|cypress/.test(d))).toEqual([]);
+    // the one browser test runner is allowed, as a devDependency; any other e2e runner, and every library class below, is not
+    expect(Object.keys(pkg.devDependencies).filter((d) => d !== '@playwright/test' && /router|query|swr|redux|zustand|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
+    expect(Object.keys(pkg.dependencies).filter((d) => /playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
+    expect(Object.keys(pkg.scripts).sort()).toEqual(['build', 'dev', 'e2e', 'test', 'typecheck']);
+    expect(pkg.scripts['e2e']).toBe('tsc -p e2e/tsconfig.json && playwright test');
     expect(pkg.scripts['typecheck']).toBe('tsc -p tsconfig.json');
     expect(pkg.scripts['test']).toBe('vitest run');
   });
