@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test as base } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { API_ORIGIN, APP_ORIGIN, NOKEY_ORIGIN } from './constants.ts';
+import { assertAccessible } from './a11y.ts';
 import { GUARD_ANNOTATION } from './guard-policy.ts';
 import { assertNoOverflow } from './overflow.ts';
 import type { ServedEntry, Step } from './protocol.ts';
@@ -10,8 +11,8 @@ import type { ServedEntry, Step } from './protocol.ts';
 // Teardown fails the test when (a) a console error or a page error was seen on ANY page of the test's browser context (except the
 // browser's own "Failed to load resource" line, at most once per failing answer the fake API really sent), (b) a request left the two
 // local origins (the app's own origin comes from the project's `baseURL`, which must be one of the pinned origins of constants.ts: it is
-// not an option a spec can widen), (c) no state was checked with `settled(page, label)` (each call runs assertNoOverflow), or the fake
-// API was asked for a route the app should not use, or (d) the test skipped itself. Teardown also runs assertNoOverflow ONCE MORE as the
+// not an option a spec can widen), (c) no state was checked with `settled(page, label)` (each call runs assertNoOverflow and the accessibility scan, a11y.ts), or the fake
+// API was asked for a route the app should not use, or (d) the test skipped itself. Teardown also runs assertNoOverflow and the scan ONCE MORE as the
 // FINAL state on every page of the context that is still open, so a change made after the last `settled`, or on a second page opened
 // with `context.newPage()`, is checked too; the event lists are read at teardown, so they cover every event up to the end of the test.
 // The handshake: THIS `page` fixture annotates the test (GUARD_ANNOTATION) just before it hands the page over, so the mark proves the
@@ -31,13 +32,14 @@ export interface Api {
 
 const settledLabels = new WeakMap<Page, string[]>();
 
-/** The state the page is in is final for a moment: run the overflow check on it and record that a state was checked. */
+/** The state the page is in is final for a moment: run the overflow check and the accessibility scan on it and record that a state was checked. */
 export async function settled(page: Page, label: string): Promise<void> {
   const labels = settledLabels.get(page) ?? [];
   labels.push(label);
   settledLabels.set(page, labels);
   try {
     await assertNoOverflow(page);
+    await assertAccessible(page, label, { state: label, judgeStale: true, memo: true });
   } catch (e) {
     throw new Error(`state "${label}" at ${page.viewportSize()?.width ?? '?'} px: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
   }
@@ -123,6 +125,7 @@ export const test = base.extend<{ api: Api; guard: void }, { browser: Browser }>
       if (p.isClosed()) continue;
       try {
         await assertNoOverflow(p);
+        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, memo: true, skipBlank: true });
       } catch (e) {
         throw new Error(`final state of ${p === page ? 'the page' : `a second page (${p.url()})`} at ${p.viewportSize()?.width ?? '?'} px (after the last settled): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
       }

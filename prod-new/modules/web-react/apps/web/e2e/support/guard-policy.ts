@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 export const E2E_DIR = fileURLToPath(new URL('../', import.meta.url));
 
 /** Paths (relative to e2e/) that may use the runner's own `test`. */
-export const RAW_RUNNER_SPECS: readonly string[] = ['guard-policy.spec.ts', 'overflow.spec.ts'];
+export const RAW_RUNNER_SPECS: readonly string[] = ['a11y.spec.ts', 'guard-policy.spec.ts', 'overflow.spec.ts'];
 
 /** The annotation the guarded `page` fixture adds to every test that uses it (the handshake the reporter checks). */
 export const GUARD_ANNOTATION = 'guarded-fixture';
@@ -38,6 +38,23 @@ export function findDirectRunnerImports(source: string): Finding[] {
   const lines = source.split('\n');
   const found: Finding[] = [];
   for (const m of stripped.matchAll(DIRECT)) {
+    const line = stripped.slice(0, m.index).split('\n').length;
+    found.push({ line, text: (lines[line - 1] ?? '').trim() });
+  }
+  return found;
+}
+
+// The accessibility scan library is taken in ONE file (a11y.ts), never by a spec: a spec that built its own scan could choose its own
+// rules or exclusions. Refused in every spelling and in every spec, the support specs included (no `import type` exception either).
+const SCAN = String.raw`(?:@axe-core\/[A-Za-z0-9._-]+|axe-core|axe-playwright)(?:\/[^'"\`]*)?`;
+const DIRECT_SCAN = new RegExp(String.raw`(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+(?:type\s+)?)['"\`]${SCAN}['"\`]`, 'g');
+
+/** Every place a file takes the scan library, in any spelling (`import type` and a side-effect import included). */
+export function findDirectScanImports(source: string): Finding[] {
+  const stripped = source.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, blank).replace(/^[ \t]*\/\/[^\n]*/gm, blank);
+  const lines = source.split('\n');
+  const found: Finding[] = [];
+  for (const m of stripped.matchAll(DIRECT_SCAN)) {
     const line = stripped.slice(0, m.index).split('\n').length;
     found.push({ line, text: (lines[line - 1] ?? '').trim() });
   }

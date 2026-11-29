@@ -499,11 +499,11 @@ what it still lacks is listed at its end. Each is its own later task; none is a 
 
 What it proves that the DOM emulation above could not: the bundle starts in a browser; the real `fetch` path and CORS work across
 two origins (`createSource` is exercised); the error states appear for REAL failures (a dropped connection, real 404 and 502
-answers), not for a fake source; the layout does not overflow sideways at the three widths in any state; a retry works with the
-keyboard; the page makes no request outside the two local origins; the browser logs no console error and no uncaught error.
+answers), not for a fake source; the layout does not overflow sideways at the three widths in any state; every state passes the
+accessibility scan described below, at the three widths; a retry works with the keyboard; the page makes no request outside the two local origins; the browser logs no console error and no uncaught error.
 What it does NOT prove: any other browser engine, real assistive technology (the live region's attributes and its persistence are
-asserted, what a screen reader says is not), visual appearance (colours, spacing, fonts are not compared), contrast, or
-behaviour against the real service.
+asserted, what a screen reader says is not), visual appearance (colours, spacing, fonts are not compared; only the contrast the scan can compute is checked), everything
+the scan cannot decide (see below), or behaviour against the real service.
 
 How it works. The runner builds the app twice (`vite build`, once WITH `VITE_API_BASE_URL` pointing at the fake API and once
 WITHOUT it) and serves each build with the bundler's own `vite preview`, a static file server for checking a build locally: it is
@@ -514,8 +514,8 @@ sent to `/t/<session>/accounts/4821`, so tests run in parallel without sharing s
 `e2e/support/fixtures.ts`: its `page` fails the test when a console or page error was seen on ANY page of the test's browser
 context, when a request left the local origins (the app's own origin is the project's `baseURL`, which must be one of the two
 pinned app origins of `e2e/support/constants.ts`: a spec cannot widen the list, a spec that points `baseURL` elsewhere is refused),
-or when no state was checked with `settled(page, label)` (which runs `assertNoOverflow`). Teardown runs the overflow check once
-more as the FINAL state on every page of the context that is still open, so a change made after the last `settled`, or on a second
+or when no state was checked with `settled(page, label)` (which runs `assertNoOverflow` and the accessibility scan). Teardown runs
+both once more as the FINAL state on every page of the context that is still open, so a change made after the last `settled`, or on a second
 page opened with `context.newPage()`, is checked too (the console, error and request events of a second page are watched like the
 first one's). A test that skips itself (`test.skip(...)` in its body) fails at teardown, naming the test: flow tests run or are
 deleted. The shared fixture cannot be bypassed by a plain mistake: when the config loads, `e2e/support/preflight.ts` refuses any
@@ -549,6 +549,36 @@ three are accounts found in the recorded create and list answers and served one 
 next to the fixture they belong to. The flow list is `e2e/flows.yaml`, and `e2e/support/flow-coverage.ts` fails when a flow has
 no test in some project or a test names no known flow. The runner is configured with `forbidOnly`, `retries: 0` and
 `failOnFlakyTests`: a flaky test is a failure.
+
+The accessibility scan. `settled(page, label)` runs it on the state, and the teardown runs it again on the final state of every page
+still open (except a page that is still the empty blank page of a new tab: it holds nothing of the app), so a test cannot forget it; it runs in every viewport project. It lives in `e2e/support/a11y.ts`, the only file that
+imports the scan library (`@axe-core/playwright`), and it runs the library's builder on exactly the WCAG tag set `wcag2a`, `wcag2aa`,
+`wcag21a`, `wcag21aa`, `wcag22aa`: the engine's rules for WCAG 2.0 and 2.1 levels A and AA, plus the one rule it ships for WCAG 2.2
+AA (`target-size`, the 24 by 24 px minimum). To keep the tier fast, a page with no child frame is scanned in the library's
+single-document mode (its default mode opens an extra page for every scan), a page with frames keeps the default mode, and a state
+whose viewport width, focused element and document HTML equal one already scanned in the same worker is not scanned again (its raw
+results are reused and the policy is applied to them as usual; a change that leaves the HTML as it was, such as a rule inserted
+through the style sheet object model, is the one thing that key cannot see). The self-test (`e2e/a11y.spec.ts`, run in the narrow project only: nothing in it depends on the viewport) builds a page with one known problem for each of
+`image-alt`, `label`, `color-contrast`, `button-name`, `duplicate-id-aria`, `aria-hidden-focus` and `target-size`, and each is
+reported under its rule id, while a clean page and an unchanged policy table are not. The scan fails on every `violation` AND on
+every `incomplete` result (the engine could not decide, for example a text colour over a background image): an undecided result is
+a finding until a person decides it. A finding names the state, the viewport width, the rule id, the impact, the element's selector
+and a snippet of its HTML (at most 160 characters). On this app the scan found nothing at any of the three widths in any of the six
+flows' states, so the exception table is empty. The library's own documentation says that automated testing cannot detect all types of WCAG violations: a clean scan is
+a floor, not a verdict. What stays manual: what a screen reader says and in which order, whether a text alternative or a label
+means the right thing, whether the focus order makes sense beyond the keys the flows press, zoom and reflow at 200 to 400 percent,
+motion, timing and cognitive load, and every success criterion that needs a person's judgement.
+
+Exceptions. There is no per-test opt-out and no rule is disabled anywhere. The ONE place an exception can be written is the
+table `EXCEPTIONS` in `e2e/support/a11y-policy.ts`; an entry is `{ rule, kind, reason, states, selector, nodes, widths? }`: the rule
+id, `violation` or `incomplete`, why it is accepted today, the `settled` labels it applies to, the engine's own target of the
+element, and how many elements match (counted: a second element with the same problem is a new finding). To add one: run the tier,
+copy the rule id, state label and selector from the failure message, write the entry with a real reason, and raise the pinned count
+in `scripts/tests/web-e2e-selftest.sh` in the same change, so growth is deliberate. An entry that matches a different number of
+elements than it says, in a state it names, FAILS as stale at that state's `settled` call: when the problem is fixed, the entry must
+be deleted, so the table can only shrink honestly (the final-state check uses the page's last settled label to apply entries but
+never judges staleness). The builder's `include`, `exclude`, `disableRules`, `withRules`, `withTags` and `disableFrame` calls are refused in every file of
+`e2e/`, and `options` and `setLegacyMode` outside `e2e/support/a11y.ts`, by the hermetic selftest, and a spec that imports the scan library itself is refused when the config loads.
 
 What the unit declares to the monorepo root: the script `e2e`; the file `e2e/runner-image` (one line, the runner's official image
 pinned by tag and digest, shape `<registry>/<path>:<tag>@sha256:<64 hex>`); and the script `e2e:prepare`
@@ -597,6 +627,16 @@ invoked directly skips the type check of `e2e/`; run `pnpm e2e` at the end. Not 
 mode, the debug mode, headed runs and the trace viewer (the container has no display and the selftest never starts them, so nothing
 is claimed about them), and sharding.
 
+The scan library is pinned exactly as well, as a catalog entry, and it is a devDependency of this app spelled `catalog:`: `@axe-core/playwright` 4.14.0
+(published 2026-10-15; licence MPL-2.0; its only dependency is the scan engine `axe-core` at `~4.14.0`, and its peer dependency is
+`playwright-core` at `>= 1.0.0`, which the runner's own 1.65.1 satisfies; it has no install script). It is not the newest release: 4.14.1
+(2026-11-24) is younger than the workspace's `minimumReleaseAge` (7 days) when it was chosen. Its line:
+
+<!-- e2e-scan-catalog-line -->
+```
+  "@axe-core/playwright": 4.14.0
+```
+
 The runner version is pinned exactly: 1.65.1 (published 2026-11-13, the newest release older than the workspace's
 `minimumReleaseAge` when it was chosen). The workspace's `pnpm-workspace.yaml` carries its catalog line; the selftest injects it in its
 scratch copy only when the workspace file lacks it:
@@ -632,13 +672,14 @@ Adding a flow:
    (a tag naming an id that is not in the manifest fails) and the type check.
 4. Write every expected text by hand in the spec, and every money value as the exact formatted string. Checked by: the spec itself
    (a wrong formatter makes it fail; the live section of `scripts/tests/web-e2e-selftest.sh` proves that with a broken formatter).
-5. Call `await settled(page, '<state>')` after each state the flow reaches. Checked by: the fixture (a test that never calls it
-   fails at teardown, and the final state is checked once more there) and by the overflow self-test (a helper that never fails
-   would fail it).
+5. Call `await settled(page, '<state>')` after each state the flow reaches (it runs the overflow check and the accessibility scan
+   on that state, so a new state with a problem fails here, with the rule id and the element). Checked by: the fixture (a test
+   that never calls it fails at teardown, and the final state is checked once more there) and by the overflow and scan
+   self-tests (a helper that never fails would fail them).
 6. Run the tier in the container as above. Checked by: `scripts/tests/web-e2e-selftest.sh` with `WEB_E2E_LIVE=1`, and its
    hermetic section for the tags and the manifest; its live section performs these six steps on a seventh flow of its own.
 
-Not here yet: an accessibility scan (it adds a dependency), other browser engines, visual comparison, adversarial data (very
+Not here yet: other browser engines, visual comparison, adversarial data (very
 long names, huge amounts, right-to-left text), and a first run of the declared CI job on the hosting platform (it needs the official image,
 so it is its own job).
 

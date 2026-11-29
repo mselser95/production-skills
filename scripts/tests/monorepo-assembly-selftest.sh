@@ -414,7 +414,7 @@ expect "db-postgres: db-pin-check.sh finds its default lock ($here/../db/image.l
 # ---- F4: every dependency is catalog:, and the catalog holds exact versions.
 # DECISION (a): "a catalog entry used by no package is an error" holds only for an assembly that contains EVERY module that owns
 # packages and apps (design-system and web-react: $D, $G, $S7), because the one root catalog is written for all of them. In a smaller
-# assembly (no web-react) the entries @playwright/test, fast-check, zod, vite and @vitejs/plugin-react are legitimately unused, and the settings check has no unused-catalog
+# assembly (no web-react) the entries @axe-core/playwright, @playwright/test, fast-check, zod, vite and @vitejs/plugin-react are legitimately unused, and the settings check has no unused-catalog
 # rule: that case is pinned below on $DN, so the difference between the two is explicit rather than a deleted check.
 "$py" - "$D" <<'E' && pass "design-system and web-react packages and the web app hold only catalog: / workspace:*; the catalog holds exact versions, covers every one, and every entry is used (assembly with every package-owning module)" || fail "catalog invariant"
 import sys, json, glob, re, yaml
@@ -436,7 +436,7 @@ for k in cat:
 for b in bad: print("  " + b)
 sys.exit(1 if bad or not names else 0)
 E
-"$py" - "$DN" <<'E' && pass "assembly WITHOUT web-react: the catalog entries used by no package are exactly @playwright/test, @vitejs/plugin-react, fast-check, vite and zod (accepted: the settings check has no unused-catalog rule; the invariant above needs web-react)" || fail "catalog in the assembly without web-react"
+"$py" - "$DN" <<'E' && pass "assembly WITHOUT web-react: the catalog entries used by no package are exactly @axe-core/playwright, @playwright/test, @vitejs/plugin-react, fast-check, vite and zod (accepted: the settings check has no unused-catalog rule; the invariant above needs web-react)" || fail "catalog in the assembly without web-react"
 import sys, json, glob, yaml
 root = sys.argv[1]
 cat = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))["catalog"]
@@ -447,7 +447,7 @@ for p in glob.glob(root + "/packages/*/package.json") + glob.glob(root + "/apps/
         names.update(k for k, v in d.get(f, {}).items() if v == "catalog:")
 unused = sorted(k for k in cat if k not in names)
 print("  unused:", unused)
-sys.exit(0 if unused == ["@playwright/test", "@vitejs/plugin-react", "fast-check", "vite", "zod"] else 1)
+sys.exit(0 if unused == ["@axe-core/playwright", "@playwright/test", "@vitejs/plugin-react", "fast-check", "vite", "zod"] else 1)
 E
 
 # ---- the lockfile is GENERATED (never shipped): `make lock` writes it, `make lock-check` (frozen, lockfile-only,
