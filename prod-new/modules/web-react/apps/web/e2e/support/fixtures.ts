@@ -33,6 +33,9 @@ export interface Api {
 
 const settledLabels = new WeakMap<Page, string[]>();
 
+/** The bound of the ONE wait the guarded `goto` adds (the app's first render after a cold start on a loaded machine); no other bound of a test changes. */
+const FIRST_RENDER_MS = 30_000;
+
 /** The state the page is in is final for a moment: run the overflow check and the accessibility scan on it and record that a state was checked. */
 export async function settled(page: Page, label: StateLabel): Promise<void> {
   if (!(STATES as readonly string[]).includes(label)) throw new Error(`settled: unknown state ${JSON.stringify(label)}; valid states: ${STATES.join(', ')} (e2e/support/constants.ts)`);
@@ -111,6 +114,16 @@ export const test = base.extend<{ api: Api; guard: void }, { browser: Browser }>
       const u = new URL(route.request().url());
       return route.continue({ url: `${API_ORIGIN}/t/${api.id}${u.pathname}${u.search}` });
     });
+    // The first render: a navigation to one of the app's own origins resolves at the load event, and a test's first assertion then waits on the runner's default 5 s for the
+    // app to mount, call the fake API and draw its answer. On a loaded machine the cold start (the first parse of the bundle, the first page of a fresh browser) alone can eat that.
+    // So the guarded `goto` also waits, with its own generous bound (FIRST_RENDER_MS), until the app has put something into #root (every state does: the answer, the error view, the
+    // startup error, the loading text). It asserts nothing and changes no bound a test has; a page that never renders still fails, at the test's own assertion.
+    const goto = page.goto.bind(page);
+    page.goto = async (url: string, options?: Parameters<Page['goto']>[1]) => {
+      const response = await goto(url, options);
+      if (PINNED_APP_ORIGINS.includes(new URL(page.url()).origin)) await page.locator('#root > *').first().waitFor({ state: 'attached', timeout: FIRST_RENDER_MS });
+      return response;
+    };
     testInfo.annotations.push({ type: GUARD_ANNOTATION, description: 'page' });
     browserGuardArmed = true;
     try {

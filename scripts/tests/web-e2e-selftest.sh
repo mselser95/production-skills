@@ -36,9 +36,19 @@ trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 
 ok=0; bad=0; skipped=0
-pass() { ok=$((ok + 1)); echo "ok   $1"; }
-fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
-skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+# E2E_SELFTEST_TIMING=1 prints, to stderr, the seconds each case took (the time since the previous case line, so a case's own setup, control and
+# run are all counted in it). Off by default; no process is forked for it (EPOCHREALTIME where bash has it, else whole seconds).
+timing="${E2E_SELFTEST_TIMING:-}"; t_last=0
+tick() { # <case name>
+  [[ -n "$timing" ]] || return 0
+  local n="${EPOCHREALTIME:-}"; if [[ -n "$n" ]]; then n="${n/[.,]/}"; else n=$((SECONDS * 1000000)); fi
+  if [[ "$t_last" -gt 0 ]]; then local d=$((n - t_last)); printf 'timing %4d.%02d s  %s\n' $((d / 1000000)) $((d % 1000000 / 10000)) "${1:0:110}" >&2; fi
+  t_last=$n
+}
+tick start
+pass() { ok=$((ok + 1)); echo "ok   $1"; tick "$1"; }
+fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; tick "FAIL $1"; }
+skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; tick "SKIP $1"; }
 report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
   local l
   while IFS= read -r l; do
@@ -147,6 +157,7 @@ say("option: true" not in fx and "appOrigin" not in fx and "PINNED_APP_ORIGINS" 
 say(all(k in fx for k in ("context.on('console'", "context.on('weberror'", "context.on('request'", "context.pages()", "context.route(")), "fixture: events are read at the CONTEXT (every page of it) and the final overflow check covers every page still open")
 say(all(k in fx for k in ("guardBrowser", "browserGuardArmed = true;", "scope: 'worker'", "newContext", "newPage")), "fixture: browser.newContext and browser.newPage are refused while a flow test runs")
 say("skips are not allowed in flow tests" in fx, "fixture: a test that skips itself fails at teardown with a message that says so")
+say(all(k in fx for k in ("FIRST_RENDER_MS = 30_000", "page.goto = async", "PINNED_APP_ORIGINS.includes(new URL(page.url()).origin)", "locator('#root > *').first().waitFor({ state: 'attached', timeout: FIRST_RENDER_MS })")) and at("page.goto = async") < at(MARK) and "expect(" not in fx[fx.index("page.goto = async"):fx.index(MARK)], "fixture: the guarded `goto` also waits, with its own generous bound (FIRST_RENDER_MS), for the app's first render in #root after a navigation to a pinned app origin, asserts nothing, and sits before the handshake mark")
 fk = read("e2e/support/fake-api.ts")
 imports = re.findall(r"^import [^\n]*? from '([^']+)'", fk, re.M)
 say(len(imports) >= 3 and all(i.startswith("node:") or i.startswith("./") for i in imports) and not re.search(r"JSON\.stringify\(\{", fk) and "loadRecorded" in fk, "fake API: node built-ins only, answers come from the recorded fixtures (no payload literal)")
@@ -296,6 +307,8 @@ hmut "an overridable app origin option" e2e/support/fixtures.ts "  api: async ({
   api: async ({}, use) => {" "allowed origins come from the pinned constants"
 hmut "page errors read from the page, not the context" e2e/support/fixtures.ts "context.on('weberror', (w)" "page.on('weberror', (w)" "events are read at the CONTEXT"
 hmut "the browser refusal disarmed" e2e/support/fixtures.ts "browserGuardArmed = true;" "browserGuardArmed = false;" "browser.newContext and browser.newPage are refused"
+hmut "the first-render wait's bound dropped" e2e/support/fixtures.ts "waitFor({ state: 'attached', timeout: FIRST_RENDER_MS })" "waitFor({ state: 'attached' })" "guarded \`goto\` also waits"
+hmut "the first-render wait turned into an assertion" e2e/support/fixtures.ts "await page.locator('#root > *').first().waitFor({ state: 'attached', timeout: FIRST_RENDER_MS });" "await expect(page.locator('#root > *').first()).toBeAttached();" "guarded \`goto\` also waits"
 hmut "the skip message dropped" e2e/support/fixtures.ts "skips are not allowed in flow tests" "skips are fine" "skips itself fails at teardown"
 hmut "a type import without a semicolon hiding the next line's runner import" e2e/account-summary.spec.ts "import type { Page } from '@playwright/test';" "import type { Page } from './support/protocol.ts'
 import { test as raw } from '@playwright/test'" "no spec outside the list takes the runner package directly"
@@ -440,21 +453,38 @@ else
       out="$(cd "$ws" && timeout 60 pnpm --dir apps/web run e2e:prepare 2>&1)" && [[ -f "$ws/packages/theme/dist/theme.css" ]] && pass "live: e2e:prepare (run from the workspace root) builds the theme stylesheet (the app imports it)" || fail "live: e2e:prepare" "$(head -c 200 <<<"$out")"
 
       gr="./e2e/support/guard-reporter.ts" # a command line that replaces the reporters must name the guard reporter (the config refuses otherwise)
-      tier() { (cd "$pk" && timeout 200 pnpm exec playwright test --reporter=list,"$gr" "$@" 2>&1); }
+      # the runner is called through the app's own .bin on PATH (what `pnpm exec` does, minus a package-manager start-up per call: the web servers' `vite` commands resolve there too)
+      pw_path="$pk/node_modules/.bin:$PATH"
+      tier() { (cd "$pk" && PATH="$pw_path" timeout 200 playwright test --reporter=list,"$gr" "$@" 2>&1); }
       e2e_script() { (cd "$pk" && timeout 200 pnpm e2e --reporter=list,"$gr" "$@" 2>&1); }
-      coverage() { (cd "$pk" && timeout 60 pnpm exec playwright test --list --reporter=json 2>/dev/null | node e2e/support/flow-coverage.ts e2e/flows.yaml 2>&1); }
+      coverage() { (cd "$pk" && PATH="$pw_path" timeout 60 playwright test --list --reporter=json 2>/dev/null | node e2e/support/flow-coverage.ts e2e/flows.yaml 2>&1); }
       # E2E_PREVIEW_ONLY=1 serves the two outputs the first run built (the config refuses it without them): for every mutant that touches only e2e/
       tier_fast() { CI='' E2E_PREVIEW_ONLY=1 tier "$@"; } # the config refuses the switch while CI is set: this suite runs under CI and empties it for the one process that uses the switch
       e2e_script_fast() { CI='' E2E_PREVIEW_ONLY=1 e2e_script "$@"; }
+      # a mutant that changes the APP (src/, index.html, the theme or the formatter, all bundled into the app) needs ONE output rebuilt, the one the selection visits (.e2e-out/main: the
+      # flows other than F6 never open the no-key output, and the e2e-only mutants never needed either): the same command the config runs (`vite build --outDir .e2e-out/main
+      # --emptyOutDir` with VITE_API_BASE_URL set to the fake API), then the tier on the preview-only path. It refuses a mutation that did not reach the built output (a stale
+      # output would make a GREEN-expected vacuity case pass for nothing).
+      api_origin="$(cd "$pk" && node -e "import('./e2e/support/constants.ts').then((m) => console.log(m.API_ORIGIN))" 2>/dev/null)"
+      rebuild_main() { [[ -n "$api_origin" ]] && (cd "$pk" && PATH="$pw_path" VITE_API_BASE_URL="$api_origin" timeout 80 vite build --outDir .e2e-out/main --emptyOutDir >"$tmp/build-main.log" 2>&1); }
+      build_main() {
+        rebuild_main || return 1
+        ! diff -rq "$tmp/pristine-main" "$pk/.e2e-out/main" >/dev/null 2>&1
+      }
+      # the narrowest selections that can go red (a mutant proven RED on ONE test, after the same selection ran green, is a proof; the whole tier ran green above): the F1 tests differ
+      # only in their recorded answer, so ONE of the four stands for the flow, and the JPY one is named where the zero-decimal currency is what the mutant breaks
+      f1a='account-get\.200 .*@flow:F1'
+      f1j='accounts-list-last\.200 .*@flow:F1'
+      tier_app() { build_main || { echo "tier_app: the mutated app did not build, or its output equals the unmutated one: $(tail -n 3 "$tmp/build-main.log" | head -c 300)"; return 97; }; tier_fast "$@"; }
       tsc_e2e() { (cd "$pk" && timeout 90 pnpm exec tsc -p e2e/tsconfig.json 2>&1); }
 
       # E2E_PREVIEW_ONLY (the speed switch of the mutants below) is refused while no output exists yet, and for any value but 1: this runs BEFORE the first build
-      o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=1 PATH="$pw_path" timeout 60 playwright test --list 2>&1)"; rc=$?
       if [[ $rc -ne 0 && "$o" == *"E2E_PREVIEW_ONLY is refused: no built output in .e2e-out/main, .e2e-out/nokey"* ]]; then pass "live: E2E_PREVIEW_ONLY=1 is refused while no build output exists (the preview-only server never starts on nothing)"; else fail "live: E2E_PREVIEW_ONLY=1 with no output was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
-      o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=true timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=true PATH="$pw_path" timeout 60 playwright test --list 2>&1)"; rc=$?
       if [[ $rc -ne 0 && "$o" == *"the only accepted value is 1"* ]]; then pass "live: any E2E_PREVIEW_ONLY value other than 1 is refused"; else fail "live: E2E_PREVIEW_ONLY=true was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
 
-      o="$(cd "$pk" && CI=true E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      o="$(cd "$pk" && CI=true E2E_PREVIEW_ONLY=1 PATH="$pw_path" timeout 60 playwright test --list 2>&1)"; rc=$?
       if [[ $rc -ne 0 && "$o" == *"E2E_PREVIEW_ONLY is not allowed when CI is set"* ]]; then pass "live: E2E_PREVIEW_ONLY=1 is refused while CI is set (before any other check of it)"; else fail "live: E2E_PREVIEW_ONLY=1 under CI was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
 
       expected_tests=96 # 21 flow and support tests in each of the four projects (three widths and narrow-dark), and the scan's self-tests in the narrow project only
@@ -469,6 +499,7 @@ else
       [[ $rc -eq 0 ]] && pass "live: flow coverage is green ($(tail -n 1 <<<"$out"))" || fail "live: flow coverage" "$(head -c 240 <<<"$out")"
 
       # pristine copies of everything a mutant touches, restored after each mutant and compared with the app's own files at the end
+      cp -R "$pk/.e2e-out/main" "$tmp/pristine-main"
       tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts apps/web/package.json apps/web/.e2e-out packages/format/src packages/theme/dist
       restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-* "$pk"/zz-mutant-*; rm -rf "$pk/.e2e-out"; tar -C "$ws" -xf "$tmp/pristine.tar"; }
       patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
@@ -483,10 +514,13 @@ PY
       controls=" |root_tier|" # the root-style run above is the green control of the prepare mutant below
       mutant() { # <name> <patcher function> <reason regex> <command...>: control GREEN, then the mutant RED for the stated reason
         local name="$1" patcher="$2" reason="$3"; shift 3
-        local key="$*" o rc
+        local ctl=("$@") o rc
+        [[ "$1" == tier_app ]] && ctl[0]=tier_fast # the control of an app mutant is the same selection on the unmutated outputs (restored below, equal to a fresh build)
+        local key="${ctl[*]}"
+        case "$1" in tier_fast|tier_app|e2e_script_fast) key="tier_fast";; esac # one control for the runs on the preview-only path: see `fast_control` below
         restore
         if [[ "$controls" != *"|$key|"* ]]; then
-          o="$("$@")"; rc=$?
+          o="$("${ctl[@]}")"; rc=$?
           if [[ $rc -ne 0 ]]; then fail "live mutant $name: its control (the same command, unmutated) is not green" "$(grep -E 'failed|Error|error TS' <<<"$o" | head -n 2 | head -c 240)"; return; fi
           controls="$controls|$key|"
         fi
@@ -570,44 +604,51 @@ TS
       p_jpy_digits() { patch "$ws/packages/format/src/money.ts" "const digits = resolved.maximumFractionDigits;" "const digits = 2;"; }
       p_hidden_ignored() { patch "$pk/e2e/support/overflow.ts" "if (inHiddenLabel(el)) continue;" ""; }
       p_hidden_any() { patch "$pk/e2e/support/overflow.ts" "r.height <= 1 && st.overflowX === 'hidden' && st.overflowY === 'hidden' && clipped;" "r.height <= 1 && st.overflowX === 'hidden' && st.overflowY === 'hidden';"; }
-      mutant "the money formatter drops the currency symbol" p_money '1,234,567\.89' tier --project=narrow --grep '@flow:F1'
-      mutant "a 2000 px element in the screen (overflow at 360 px)" p_wide 'state "ready" at 360 px: overflow' tier --project=narrow --grep '@flow:F1'
-      mutant "the error branch renders the raw body" p_rawbody 'must not contain' tier --project=narrow --grep '@flow:F4'
-      mutant "the retry control removed" p_noretry 'reachable with Tab' tier --project=narrow --grep '@flow:F2'
-      mutant "the fake API answers the valid body instead of the invalid one" p_validbody "getByRole\('alert'\)" tier --project=narrow --grep '@flow:F4'
-      mutant "a test.only added" p_only "forbidOnly" tier --project=wide --grep '@flow:F1'
+      # THE control of every mutant that runs the tier on the preview-only path (tier_fast, tier_app, e2e_script_fast): ONE real run of an unmutated selection on that path (the F1 test
+      # of the first recorded answer, narrow project), green. Every other selection those mutants use is a subset of the whole tier (a subset of the run above: the same unmutated
+      # sources, the same projects, the same fixtures, `retries: 0`), which ran green above through the type check and both builds; running each selection alone again before
+      # its mutant only repeated that. When this run is not green nothing is registered, and every mutant runs its own control and says so.
+      restore
+      o="$(tier_fast --project=narrow --grep "$f1a")"; rc=$?
+      if [[ $rc -eq 0 ]]; then controls="$controls|tier_fast|"; else fail "live control: the preview-only path is not green on an unmutated F1 test" "$(grep -E 'failed|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
+      mutant "the money formatter drops the currency symbol" p_money '1,234,567\.89' tier_app --project=narrow --grep "$f1a"
+      mutant "a 2000 px element in the screen (overflow at 360 px)" p_wide 'state "ready" at 360 px: overflow' tier_app --project=narrow --grep "$f1a"
+      mutant "the error branch renders the raw body" p_rawbody 'must not contain' tier_app --project=narrow --grep '@flow:F4'
+      mutant "the retry control removed" p_noretry 'reachable with Tab' tier_app --project=narrow --grep '@flow:F2'
+      mutant "the fake API answers the valid body instead of the invalid one" p_validbody "getByRole\('alert'\)" tier_fast --project=narrow --grep '@flow:F4'
+      mutant "a test.only added" p_only "forbidOnly" tier_fast --project=wide --grep "$f1a"
       mutant "a flow in the manifest with no spec" p_flow_nospec 'flow F999-mutant has no test' coverage
       mutant "a spec tag naming an unknown flow" p_unknown_tag 'flow "F9" that is not in the manifest' coverage
-      mutant "the overflow helper turned into a no-op" p_noop_overflow 'resolved instead of rejected' tier_fast --project=narrow --grep '@support'
-      mutant "a third-party request added to the app" p_third_party 'left the two local origins' tier --project=narrow --grep '@flow:F1'
+      mutant "the overflow helper turned into a no-op" p_noop_overflow 'resolved instead of rejected' tier_fast --project=narrow e2e/overflow.spec.ts --grep '2000 px element'
+      mutant "a third-party request added to the app" p_third_party 'left the two local origins' tier_app --project=narrow --grep "$f1a"
       mutant "a type error in a spec (the e2e script type-checks first)" p_type_error 'error TS2322' e2e_script_fast --project=narrow --grep '@flow:F6'
-      mutant "a console error at startup" p_console_error 'console errors' tier --project=narrow --grep '@flow:F1'
+      mutant "a console error at startup" p_console_error 'console errors' tier_app --project=narrow --grep "$f1a"
       mutant "a spec that never checks a state" p_no_settled 'states checked with settled' tier_fast --project=narrow --grep '@flow:F6'
-      mutant "the zero-decimal currency shown with two decimals" p_jpy_digits '¥0\.00' tier --project=narrow --grep '@flow:F1'
-      mutant "a state changed after the last settled (a 2000 px element)" p_late 'after the last settled' tier_fast --project=narrow --grep '@flow:F1'
-      mutant "a spec taking the runner's own test, double-quoted import" p_raw_dq 'imports the runner package directly' tier_fast --project=narrow --grep '@flow:F1'
-      mutant "a spec taking the runner's own test through a re-export" p_raw_reexport 'did not go through the guarded fixture' tier_fast --project=narrow --grep '@flow:F1'
-      mutant "the exemption list widened to a flow spec" p_widen 'exemption list is exactly' tier_fast --project=narrow --grep '@support'
-      mutant "the visually-hidden label reported again" p_hidden_ignored 'visually-hidden label' tier_fast --project=narrow --grep '@support'
-      mutant "any 1 px box treated as visually hidden (no clip needed)" p_hidden_any 'visually-hidden label' tier_fast --project=narrow --grep '@support'
+      mutant "the zero-decimal currency shown with two decimals" p_jpy_digits '¥0\.00' tier_app --project=narrow --grep "$f1j"
+      mutant "a state changed after the last settled (a 2000 px element)" p_late 'after the last settled' tier_fast --project=narrow --grep "state changed after the last settled|$f1a"
+      mutant "a spec taking the runner's own test, double-quoted import" p_raw_dq 'imports the runner package directly' tier_fast --project=narrow --grep "$f1a"
+      mutant "a spec taking the runner's own test through a re-export" p_raw_reexport 'did not go through the guarded fixture' tier_fast --project=narrow --grep "raw test through a re-export|$f1a"
+      mutant "the exemption list widened to a flow spec" p_widen 'exemption list is exactly' tier_fast --project=narrow e2e/guard-policy.spec.ts --grep 'exemption list is exactly'
+      mutant "the visually-hidden label reported again" p_hidden_ignored 'visually-hidden label' tier_fast --project=narrow e2e/overflow.spec.ts --grep 'visually-hidden'
+      mutant "any 1 px box treated as visually hidden (no clip needed)" p_hidden_any 'visually-hidden label' tier_fast --project=narrow e2e/overflow.spec.ts --grep 'visually-hidden'
       # the accessibility scan on the REAL app: a broken screen must go RED with the rule id, and GREEN once the scan call is removed
       p_noname() { patch "$pk/src/ErrorNotice.tsx" "          Try again
         </Button>" "          <span aria-hidden=\"true\">Try again</span>
         </Button>"; }
       p_contrast() { patch "$ws/packages/theme/dist/theme.css" "--ds-color-text-primary: #1b2028;" "--ds-color-text-primary: #c8ccd2;"; }
       p_region() { patch "$pk/src/DataView.tsx" 'aria-live="polite" aria-busy' 'aria-live="loud" aria-busy'; }
-      mutant "the retry button loses its accessible name (scan: button-name)" p_noname 'button-name \((critical|serious|moderate|minor), violation\) at' tier --project=narrow --grep '@flow:F2'
-      mutant "the body text colour is almost the page colour (scan: color-contrast)" p_contrast 'color-contrast \((critical|serious|moderate|minor), violation\) at' tier --project=narrow --grep '@flow:F1'
-      mutant "the live region gets an invalid aria-live value (scan: aria-valid-attr-value)" p_region 'aria-valid-attr-value \((critical|serious|moderate|minor), violation\) at' tier --project=narrow --grep '@flow:F1'
+      mutant "the retry button loses its accessible name (scan: button-name)" p_noname 'button-name \((critical|serious|moderate|minor), violation\) at' tier_app --project=narrow --grep '@flow:F2'
+      mutant "the body text colour is almost the page colour (scan: color-contrast)" p_contrast 'color-contrast \((critical|serious|moderate|minor), violation\) at' tier_app --project=narrow --grep "$f1a"
+      mutant "the live region gets an invalid aria-live value (scan: aria-valid-attr-value)" p_region 'aria-valid-attr-value \((critical|serious|moderate|minor), violation\) at' tier_app --project=narrow --grep "$f1a"
       # the scan message names the state, the viewport and the rule (read once, from the contrast mutant at the widest viewport)
       p_contrast_wide() { p_contrast; }
-      mutant "the same contrast break, read at 1280 px: the message names the state and the width" p_contrast_wide 'state "ready" at 1280 px: accessibility: [0-9]+ finding' tier --project=wide --grep '@flow:F1'
+      mutant "the same contrast break, read at 1280 px: the message names the state and the width" p_contrast_wide 'state "ready" at 1280 px: accessibility: [0-9]+ finding' tier_app --project=wide --grep "$f1a"
       # the policy table on the real app: an exception that matches nothing fails as stale at its own state; a real entry silences exactly its element
       p_stale() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
   { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1 },"; }
-      mutant "an exception that matches nothing in a state it names (stale)" p_stale 'stale exception: color-contrast \(violation\) at \.nothing says 1 element\(s\) in this state and 0 matched' tier_fast --project=narrow --grep '@flow:F1'
+      mutant "an exception that matches nothing in a state it names (stale)" p_stale 'stale exception: color-contrast \(violation\) at \.nothing says 1 element\(s\) in this state and 0 matched' tier_fast --project=narrow --grep "$f1a"
       p_scan_import() { printf "import AxeBuilder from '@axe-core/playwright';\nimport { test } from './support/fixtures.ts';\ntest('a spec building its own scan', { tag: '@flow:F1' }, async ({ page }) => {\n  void AxeBuilder;\n  await page.goto('/');\n});\n" >"$pk/e2e/zz-mutant-scan.spec.ts"; }
-      mutant "a spec importing the scan library (refused when the config loads)" p_scan_import 'zz-mutant-scan\.spec\.ts:1 imports the accessibility scan library directly' tier_fast --project=narrow --grep '@flow:F1'
+      mutant "a spec importing the scan library (refused when the config loads)" p_scan_import 'zz-mutant-scan\.spec\.ts:1 imports the accessibility scan library directly' tier_fast --project=narrow --grep "$f1a"
       # vacuity: with the scan call removed from `settled` and from the final-state loop, the SAME broken screens go GREEN, so the scan is what catches them
       p_noscan_settled() { patch "$pk/e2e/support/fixtures.ts" "    await assertAccessible(page, label, { state: label, judgeStale: true });
 " ""; }
@@ -617,18 +658,18 @@ TS
         local name="$1" broke="$2" g="$3"
         restore; "$broke" || { restore; fail "live vacuity $name: the screen mutation did not apply"; return; }
         p_noscan_settled && p_noscan_final || { restore; fail "live vacuity $name: the scan removal did not apply"; return; }
-        local o rc; o="$(tier --project=narrow --grep "$g")"; rc=$?
+        local o rc; o="$(tier_app --project=narrow --grep "$g")"; rc=$?
         restore
         if [[ $rc -eq 0 ]]; then pass "live vacuity: $name goes GREEN once the scan call is removed from settled and from the final-state loop (so the scan is what catches it)"; else fail "live vacuity $name: still RED without the scan" "$(grep -E 'Error|error' <<<"$o" | head -n 2 | head -c 240)"; fi
       }
       unscanned "the nameless retry button" p_noname '@flow:F2'
-      unscanned "the low-contrast body text" p_contrast '@flow:F1'
-      unscanned "the invalid live-region value" p_region '@flow:F1'
+      unscanned "the low-contrast body text" p_contrast "$f1a"
+      unscanned "the invalid live-region value" p_region "$f1a"
 
       # the dark scheme: ONE project runs the flows under it. A break that exists only in the dark palette is RED there (control green above) and GREEN in the light project
       p_dark() { patch "$ws/packages/theme/dist/theme.css" "    --ds-color-text-primary: #f8f9fa;" "    --ds-color-text-primary: #2a313b;"; }
-      mutant "the dark palette's body text is almost the page colour (scan: color-contrast, in narrow-dark)" p_dark 'color-contrast \((critical|serious|moderate|minor), violation\) at' tier --project=narrow-dark --grep '@flow:F1'
-      restore; p_dark; o="$(tier --project=narrow --grep '@flow:F1')"; rc=$?; restore
+      mutant "the dark palette's body text is almost the page colour (scan: color-contrast, in narrow-dark)" p_dark 'color-contrast \((critical|serious|moderate|minor), violation\) at' tier_app --project=narrow-dark --grep "$f1a"
+      restore; p_dark; o="$(tier_app --project=narrow --grep "$f1a")"; rc=$?; restore
       if [[ $rc -eq 0 ]]; then pass "live vacuity: the same dark-palette break is GREEN in the light narrow project (so the dark project is what sees it)"; else fail "live vacuity: the dark-palette break is RED in the light project too" "$(grep -E 'Error|error' <<<"$o" | head -n 2 | head -c 240)"; fi
 
       # an exception that names a coordinate that does not exist (here a width no project has) is a STATIC fact: refused when the config loads, whatever runs
@@ -639,9 +680,9 @@ TS
       unk='exception #0 \(color-contrast, violation, at \.nothing\): unknown width 999; valid widths: 360, 768, 1280'
       mutant "an exception that names a width no project has (refused when the config loads: the whole run)" p_unreached "$unk" tier_fast
       mutant "the same entry, listing the tests (--list)" p_unreached "$unk" tier_fast --list
-      mutant "the same entry, one grep (--grep)" p_unreached "$unk" tier_fast --project=narrow --grep '@flow:F1'
-      mutant "the same entry, one project and one spec file" p_unreached "$unk" tier_fast --project=narrow e2e/account-summary.spec.ts
-      restore; p_unreached_nocheck; o="$(tier_fast --project=narrow --grep '@flow:F1')"; rc=$?; restore
+      mutant "the same entry, one grep (--grep)" p_unreached "$unk" tier_fast --project=narrow --grep "$f1a"
+      mutant "the same entry, one project and one spec file" p_unreached "$unk" tier_fast --project=narrow e2e/account-summary.spec.ts --grep '@flow:F6'
+      restore; p_unreached_nocheck; o="$(tier_fast --project=narrow --grep "$f1a")"; rc=$?; restore
       if [[ $rc -eq 0 ]]; then pass "live vacuity: the same unknown-width entry goes GREEN once the validation is removed from the pre-flight (so the validation is what refuses it)"; else fail "live vacuity: the unknown-width entry is refused without the validation" "$(grep -E 'unknown|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
       p_dead_pair() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
   { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['offline'], selector: '.nothing', nodes: 1, widths: [768], schemes: ['dark'] },"; }
@@ -689,7 +730,7 @@ TS
 
       # E2E_PREVIEW_ONLY under CI: refused (control above, RED); the same run with the refusal removed from the config is GREEN (so the clause is what refuses it)
       restore; patch "$pk/playwright.config.ts" "process.env['CI'] !== undefined && process.env['CI'] !== ''" "false" || fail "live vacuity: the CI refusal removal did not apply"
-      o="$(cd "$pk" && CI=true E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?; restore
+      o="$(cd "$pk" && CI=true E2E_PREVIEW_ONLY=1 PATH="$pw_path" timeout 60 playwright test --list 2>&1)"; rc=$?; restore
       if [[ $rc -eq 0 ]]; then pass "live vacuity: E2E_PREVIEW_ONLY=1 under CI goes GREEN once the CI clause is removed from the config (so the clause is what refuses it)"; else fail "live vacuity: E2E_PREVIEW_ONLY=1 under CI is refused without the clause" "$(head -c 200 <<<"$o")"; fi
 
       # the README's steps for adding an exception, performed literally on a scratch copy (the retry button loses its name, so the scan reports a button-name finding in the F2
@@ -723,7 +764,7 @@ PY
         </Button>'; }
       restore
       if p_noname; then
-        o="$(tier --project=narrow --grep '@flow:F2')"; rc=$?; added=0
+        o="$(tier_app --project=narrow --grep '@flow:F2')"; rc=$?; added=0
         while [[ $rc -ne 0 && $added -lt 4 ]]; do add_entry "$o" || break; added=$((added + 1)); o="$(tier_fast --project=narrow --grep '@flow:F2')"; rc=$?; done
         chk_n="$(check_n "$pk" "$ws/pnpm-workspace.yaml" "$added")"; chk_old="$(check "$pk" "$ws/pnpm-workspace.yaml")"
         if [[ $added -ge 1 && $rc -eq 0 ]] && ! grep -q '^FAIL ' <<<"$chk_n" && grep -q "^FAIL scan: the exception table holds $added " <<<"$chk_old"; then
@@ -732,28 +773,28 @@ PY
         walked="$(walk_self "$added")"; wrc=$?; wfinal="$(tail -n 1 <<<"$walked")"
         if [[ $added -ge 1 && $wrc -eq 0 && "$wfinal" =~ ^[0-9]+\ ok,\ 0\ failed ]]; then pass "live: the whole hermetic selftest on the walked copy (entry added, pinned count raised to $added) ends: $wfinal"
         else fail "live: the whole hermetic selftest does not pass on the walked copy" "rc=$wrc final=$wfinal $(grep '^FAIL ' <<<"$walked" | head -n 2 | head -c 240)"; fi
-        o="$(tier_fast --project=narrow --grep-invert '@flow:F2|@flow:F3')"; rc=$?
+        o="$(tier_fast --project=narrow --grep "$f1a|@flow:F4|@flow:F6" --grep-invert '@flow:F2|@flow:F3')"; rc=$?
         if [[ $added -ge 1 && $rc -eq 0 ]]; then pass "live: with the entry in the table, a run that leaves its state out (--grep-invert of F2 and F3) is GREEN: nothing but what ran is judged"; else fail "live: a filtered run that leaves the entry's state out is not green" "rc=$rc $(grep -E 'matched|Error|failed' <<<"$o" | head -n 2 | head -c 240)"; fi
         o="$(tier_fast --list)"; rc=$?
         if [[ $added -ge 1 && $rc -eq 0 ]]; then pass "live: with the entry in the table, listing the tests (--list) is GREEN"; else fail "live: --list with the entry in the table is not green" "rc=$rc $(head -c 240 <<<"$o")"; fi
-        p_name_back && o="$(tier --project=narrow --grep '@flow:F2')"; rc=$?
+        p_name_back && rebuild_main && o="$(tier_fast --project=narrow --grep '@flow:F2')"; rc=$?
         if [[ $rc -ne 0 && "$o" == *"stale exception: button-name (violation) at .web-error > button says 1 element(s) in this state and 0 matched"* ]]; then pass "live: with the button's name restored, the entry is stale and the tier is RED with the stale message (the table can only shrink honestly)"
         else fail "live: the restored button did not turn the stale entry red" "rc=$rc $(grep -E 'stale|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
       else fail "live: the add-an-exception walk: the button mutation did not apply"; fi
       restore
 
       # vacuity: with the guard layer REMOVED the same bad spec goes GREEN, so the layer is what turns it red
-      unguarded() { # <name> <bad-spec patcher> <guard remover patcher...>
-        local name="$1" badspec="$2"; shift 2
+      unguarded() { # <name> <selection> <bad-spec patcher> <guard remover patcher...>
+        local name="$1" sel="$2" badspec="$3"; shift 3
         restore; "$badspec" || { restore; fail "live vacuity $name: the bad spec did not apply"; return; }
         local r; for r in "$@"; do "$r" || { restore; fail "live vacuity $name: the guard removal did not apply"; return; }; done
-        local o rc; o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=1 timeout 200 pnpm exec playwright test --project=narrow --grep '@flow:F1' 2>&1)"; rc=$? # no --reporter: the config's own reporters (the CLI list would bring the guard reporter back)
+        local o rc; o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=1 PATH="$pw_path" timeout 200 playwright test --project=narrow --grep "$sel" 2>&1)"; rc=$? # no --reporter: the config's own reporters (the CLI list would bring the guard reporter back)
         restore
         if [[ $rc -eq 0 ]]; then pass "live vacuity: $name goes GREEN once the guard layer is removed (so the layer is what catches it)"; else fail "live vacuity $name: still RED without the guard" "$(grep -E 'Error|error|guard' <<<"$o" | head -n 2 | head -c 240)"; fi
       }
-      unguarded "the state-changed-after-settled spec" p_late p_no_final
-      unguarded "the raw-test spec (double-quoted import)" p_raw_dq p_no_scan p_no_reporter
-      unguarded "the raw-test spec (re-export, invisible to the import scan)" p_raw_reexport p_no_reporter
+      unguarded "the state-changed-after-settled spec" "state changed after the last settled|$f1a" p_late p_no_final
+      unguarded "the raw-test spec (double-quoted import)" "raw test, no guard|$f1a" p_raw_dq p_no_scan p_no_reporter
+      unguarded "the raw-test spec (re-export, invisible to the import scan)" "raw test through a re-export|$f1a" p_raw_reexport p_no_reporter
 
       # ---- round two: the handshake sits in the guarded `page`, a second page is watched, the origins are pinned, a skip is named
       # One batch of bad specs, one run: each must fail for ITS OWN reason (read per failing test), then the same batch with every
@@ -892,9 +933,9 @@ else:
     ]
 for m, ok in cases: say(ok, "live mutant: " + m if mode == "red" else "live vacuity: " + m)
 PY
-      batch_run() { tier_fast --project=narrow --grep '@flow:F1|@zz|@zzs'; }
+      batch_run() { tier_fast --project=narrow --grep "$f1a|@zz|@zzs"; }
       restore
-      if [[ "$controls" == *"|tier_fast --project=narrow --grep @flow:F1|"* ]]; then rc=0; else o="$(tier_fast --project=narrow --grep '@flow:F1')"; rc=$?; fi # the control: the F1 command without the bad specs (already run green by the mutants above)
+      if [[ "$controls" == *"|tier_fast|"* ]]; then rc=0; else o="$(tier_fast --project=narrow --grep "$f1a")"; rc=$?; fi # the control: the F1 selection without the bad specs (already run green by the mutants above)
       if [[ $rc -eq 0 ]]; then
         p_batch; o="$(batch_run)"; rc=$?; printf '%s\n' "$o" >"$tmp/batch-red.txt"; restore
         if [[ $rc -eq 0 ]]; then fail "live mutants (round two): the batch of bad specs stayed GREEN"; else report "$(python3 -I -B "$tmp/batch.py" "$tmp/batch-red.txt" red)"; fi
@@ -917,9 +958,9 @@ TS
       }
       p_lazy_type() { patch "$pk/e2e/support/guard-policy.ts" '(?:\*\s+as\s+\w+|\w+|\{[^}]*\})' '[^;]*?'; }
       p_lazy_twoline() { p_twoline && p_lazy_type; }
-      mutant "a type import with no semicolon followed by a direct runner import (two lines)" p_twoline 'zz-mutant-twoline\.spec\.ts:2 imports the runner package directly' tier_fast --project=narrow --grep '@flow:F1'
+      mutant "a type import with no semicolon followed by a direct runner import (two lines)" p_twoline 'zz-mutant-twoline\.spec\.ts:2 imports the runner package directly' tier_fast --project=narrow --grep "raw test behind a type import|$f1a"
       # vacuity: with the previous lazy pattern the config-load scan lets the same input through, and only the reporter is left to catch it
-      mutant "the previous lazy type-only pattern lets the two-line input past the config-load scan (the reporter still names it)" p_lazy_twoline 'zz-mutant-twoline\.spec\.ts:[0-9]+ \[narrow\] raw test behind' tier_fast --project=narrow --grep '@flow:F1'
+      mutant "the previous lazy type-only pattern lets the two-line input past the config-load scan (the reporter still names it)" p_lazy_twoline 'zz-mutant-twoline\.spec\.ts:[0-9]+ \[narrow\] raw test behind' tier_fast --project=narrow --grep "raw test behind a type import|$f1a"
 
       # globalTimeout, measured: the bound shortened to 5 s (the environment may only shorten it), a spec that takes far longer
       p_gt_files() {
@@ -937,7 +978,7 @@ test('a spec that takes SLOW_MS', { tag: '@zz' }, async ({ page }) => {
 });
 TS
       }
-      gt_run() { (cd "$pk" && SLOW_MS="$1" E2E_GLOBAL_TIMEOUT_MS=5000 timeout 60 pnpm exec playwright test -c zz-mutant-gt.config.ts --reporter=list,"$gr" --project=narrow 2>&1); }
+      gt_run() { (cd "$pk" && SLOW_MS="$1" E2E_GLOBAL_TIMEOUT_MS=5000 PATH="$pw_path" timeout 60 playwright test -c zz-mutant-gt.config.ts --reporter=list,"$gr" --project=narrow 2>&1); }
       restore; p_gt_files
       o="$(gt_run 300)"; rc=$?
       if [[ $rc -ne 0 ]]; then fail "live global timeout control: the fast spec is not green under the 5 s bound" "$(grep -E 'Timed out|Error' <<<"$o" | head -n 2 | head -c 200)"
@@ -966,7 +1007,7 @@ PY
         [[ -n "$cmds" ]] || { echo "no run commands found"; return 1; }
         while IFS= read -r line; do
           [[ "$line" == "pnpm e2e" ]] && continue
-          o="$(cd "$pk" && timeout 120 bash -c "$line" 2>&1)"; rc=$?
+          o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=1 timeout 120 bash -c "$line" 2>&1)"; rc=$? # the outputs the green run built are served (no third and fourth build)
           if [[ $rc -ne 0 || ! "$o" =~ (passed|Total:) ]]; then echo "README command failed (rc=$rc): $line"; return 1; fi
         done <<<"$cmds"
         echo "every README run command ran"
@@ -983,7 +1024,7 @@ PY
       # the run itself: a command line that drops the guard reporter is refused (before any server starts)
       restore
       t1=$SECONDS
-      o="$(cd "$pk" && timeout 60 pnpm exec playwright test --reporter=list --project=narrow --grep '@flow:F6' 2>&1)"; rc=$?
+      o="$(cd "$pk" && PATH="$pw_path" timeout 60 playwright test --reporter=list --project=narrow --grep '@flow:F6' 2>&1)"; rc=$?
       if [[ $rc -ne 0 && "$o" == *"drops the guard reporter"* ]]; then pass "live: --reporter without the guard reporter is refused, in $((SECONDS - t1))s (the tier's own command with it ran green above)"; else fail "live: a command line replacing the reporters was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
 
       # ports: a listener that accepts connections and never speaks must fail the run fast with the port named (control: another port held)
@@ -1000,19 +1041,19 @@ srv.listen(Number(port), '127.0.0.1', () => {
 });
 JS
       held() { node "$hold" "$@"; } # <port> <cmd...>: hold the port with a silent listener while cmd runs
-      o="$(held 4190 bash -c "cd '$pk' && timeout 200 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+      o="$(held 4190 bash -c "cd '$pk' && PATH='$pw_path' CI='' E2E_PREVIEW_ONLY=1 timeout 200 playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
       if [[ $rc -ne 0 ]]; then fail "live port control: the tier is not green with an unrelated port held" "$(grep -E 'Error|failed' <<<"$o" | head -n 2 | head -c 200)"
       else
         pass "live port control: the tier is green while an unrelated port is held by a silent listener"
         for port in 4173 4174 4175; do
           t1=$SECONDS
-          o="$(held "$port" bash -c "cd '$pk' && timeout 200 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+          o="$(held "$port" bash -c "cd '$pk' && PATH='$pw_path' timeout 200 playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
           if [[ $rc -ne 0 && "$o" == *"port $port is in use"* && $((SECONDS - t1)) -le 20 ]]; then pass "live mutant: port $port held by a silent listener fails the run in $((SECONDS - t1))s naming the port, after a green control"
           else fail "live mutant: port $port held by a silent listener" "rc=$rc after $((SECONDS - t1))s: $(head -c 200 <<<"$o")"; fi
         done
         # the global timeout is what bounds a hang when the pre-flight is absent (the environment may only shorten the bound)
         p_no_scan >/dev/null; t1=$SECONDS
-        o="$(E2E_GLOBAL_TIMEOUT_MS=6000 held 4174 bash -c "cd '$pk' && timeout 100 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+        o="$(E2E_GLOBAL_TIMEOUT_MS=6000 held 4174 bash -c "cd '$pk' && PATH='$pw_path' CI='' E2E_PREVIEW_ONLY=1 timeout 100 playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
         restore
         if [[ $rc -ne 0 && "$o" == *"Timed out waiting 6s"* && $((SECONDS - t1)) -le 60 ]]; then pass "live mutant: with the pre-flight removed, a silent listener on a port is cut by the global timeout after $((SECONDS - t1))s (bound set to 6s for the proof)"
         else fail "live mutant: the global timeout did not bound a hang" "rc=$rc after $((SECONDS - t1))s: $(head -c 200 <<<"$o")"; fi
