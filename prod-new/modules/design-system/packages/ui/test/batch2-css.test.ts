@@ -29,6 +29,14 @@ function toneRules(name: string): Map<string, string> {
 }
 const tonesOf = (name: string): string[] => [...toneRules(name).keys()];
 
+/** The sheet says in a comment that the words carry the tone (`tone-cue: text`). */
+function declaresTextCue(sheet: string): boolean {
+  return [...sheet.matchAll(/\/\*[\s\S]*?\*\//g)].some((m) => /\btone-cue:\s*text\b/.test(m[0]));
+}
+
+/** The ONE pinned set of stylesheets that may exempt themselves from the tone rule with `tone-cue: text`: adding to it is a visible edit. */
+const TEXT_CUE_SHEETS: readonly string[] = ['Badge'];
+
 /**
  * The cue besides colour that tells the tones apart: `border` when EVERY tone sets its own `border-inline-start-style` and no two
  * share one; `text` when the sheet says in a comment (`tone-cue: text`) that the words carry it (a badge has a thin border, where a
@@ -37,7 +45,7 @@ const tonesOf = (name: string): string[] => [...toneRules(name).keys()];
 function toneCue(sheet: string, tones: readonly string[], styleOf: (tone: string) => string | undefined): 'border' | 'text' | 'none' {
   const styles = tones.map(styleOf);
   if (styles.every((s) => s !== undefined) && new Set(styles).size === tones.length) return 'border';
-  const declared = [...sheet.matchAll(/\/\*[\s\S]*?\*\//g)].some((m) => /\btone-cue:\s*text\b/.test(m[0]));
+  const declared = declaresTextCue(sheet);
   return declared && styles.every((s) => s === undefined) ? 'text' : 'none';
 }
 
@@ -50,6 +58,15 @@ describe('IconButton sizes', () => {
 
   it('has no horizontal padding: the box is as wide as it is tall', () => {
     expect(value('IconButton', '.ds-button.ds-icon-button', 'padding-inline')).toBe('0');
+  });
+
+  it('owns the icon box: a square from the space scale, and an svg fills it (an svg with no width and height would be 300 by 150)', () => {
+    const slot = '.ds-button.ds-icon-button .ds-button__icon';
+    for (const prop of ['inline-size', 'block-size']) {
+      expect(value('IconButton', slot, prop), prop).toBe('var(--ds-space-inline-lg)');
+      expect(value('IconButton', '.ds-button.ds-icon-button--sm .ds-button__icon', prop), `sm ${prop}`).toBe('var(--ds-space-inline-md)');
+      expect(value('IconButton', `${slot} > svg`, prop), `svg ${prop}`).toBe('100%');
+    }
   });
 });
 
@@ -77,6 +94,12 @@ describe('every stylesheet with tone classes (found in the component directories
       expect(cue, `${name}.css: the tones differ by colour alone`).not.toBe('none');
     });
   }
+
+  it('only the pinned stylesheets declare tone-cue: text (a new exemption from the tone rule is a visible edit of this list)', () => {
+    expect(names.filter((name) => declaresTextCue(raw(name)))).toEqual([...TEXT_CUE_SHEETS]);
+    expect(declaresTextCue('/* tone-cue: text */ .a {}')).toBe(true);
+    expect(declaresTextCue('.a { color: red; } /* a plain comment */')).toBe(false);
+  });
 
   it('toneCue tells the three cases apart', () => {
     const style = (m: Record<string, string>) => (tone: string) => m[tone];

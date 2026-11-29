@@ -43,7 +43,7 @@ export const rows: readonly Row[] = [
   { component: 'IconButton', state: 'destructive, extra large', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Delete" variant="destructive" size="xl" onClick={spy('onClick')}>{icon}</IconButton> },
   { component: 'IconButton', state: 'disabled', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Close" disabled onClick={spy('onClick')}>{icon}</IconButton> },
   { component: 'IconButton', state: 'loading', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Save" loading onClick={spy('onClick')}>{icon}</IconButton> },
-  { component: 'IconButton', state: 'a text glyph as the icon', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Add" onClick={spy('onClick')}>+</IconButton> },
+  { component: 'IconButton', state: 'a text glyph as the icon', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Go to next page" onClick={spy('onClick')}>Go</IconButton> },
   {
     component: 'IconButton',
     state: 'submit inside a form, next to plain text',

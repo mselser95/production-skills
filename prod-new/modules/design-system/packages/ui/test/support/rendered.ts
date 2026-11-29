@@ -1,8 +1,8 @@
 import { queryAllByRole, render } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import type { UserEvent } from '@testing-library/user-event';
-import { createElement } from 'react';
-import type { ReactElement } from 'react';
+import { Children, createElement, isValidElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { ACTIVE_DESCENDANT_CHILD_ROLES, COMPOSITE_ROLES, DIALOG_ROLES, HANDLER_PROPS, INTERACTIVE_ROLES, KEY_HANDLER_PROPS, NATIVE_INTERACTIVE_SELECTOR } from '../roles.ts';
 import { roleOf } from './a11y.ts';
 
@@ -319,27 +319,52 @@ export async function renderedCheck(make: Row['render']): Promise<string[]> {
   return found;
 }
 
+const MARKER = 'data-row-content';
 /**
- * A keyboard user can reach the element: a native control that is not disabled (a `disabled` control is not in the tab order, even
- * with a `tabindex`), or anything with a `tabindex` that is an integer of 0 or more. `-1` is focusable by script only, so it does not count.
+ * The ONE pinned set of container components: a row of one of these may put a control of the CALLER's own inside the component and
+ * mark it `data-row-content` (the exemption from the interactivity rules). A marker in a row of any other component is a finding
+ * (`rowMarkerFindings`), and a test pins this list, so a new exemption is a visible edit.
  */
-export function keyboardFocusable(el: Element): boolean {
-  if (el.matches(':disabled')) return false;
+export const CONTAINER_COMPONENTS: readonly string[] = ['Card'];
+
+/** A tabindex that is an integer, or null (absent, empty, `1.5`, `x`: the browser ignores those). */
+function tabindexOf(el: Element): number | null {
   const tab = el.getAttribute('tabindex');
-  if (tab !== null && tab.trim() !== '') {
-    const n = Number(tab);
-    if (Number.isInteger(n)) return n >= 0;
-  }
-  return el.matches(NATIVE_INTERACTIVE_SELECTOR);
+  if (tab === null || tab.trim() === '') return null;
+  const n = Number(tab);
+  return Number.isInteger(n) ? n : null;
 }
 
-/** Renders every row and calls `visit` with each element a keyboard user can focus (not the ones a row marks `data-row-content`); stops early when `visit` returns true. */
-function eachFocusable(rows: readonly Row[], visit: (el: Element, row: Row) => boolean | void): void {
+/** `contenteditable` takes the caret: present and not `false` (the empty string and `true` and `plaintext-only` all edit). */
+function isEditable(el: Element): boolean {
+  const v = el.getAttribute('contenteditable');
+  return v !== null && v.trim().toLowerCase() !== 'false';
+}
+
+/**
+ * An element that is a control by what it IS, enabled or not: a native interactive element, an editable region, or anything with a
+ * `tabindex` of 0 or more. An integer `tabindex` decides alone (`-1` is focusable by script only, so it does not count, native or not).
+ * The interactivity of a COMPONENT is read from this and not from `keyboardFocusable`: a disabled button is still a button.
+ */
+export function isControl(el: Element): boolean {
+  const n = tabindexOf(el);
+  if (n !== null) return n >= 0;
+  return el.matches(NATIVE_INTERACTIVE_SELECTOR) || isEditable(el);
+}
+
+/** A keyboard user can reach the element now: a control that is not `:disabled` (a disabled control is not in the tab order, even with a `tabindex`). Walks the focus ring. */
+export function keyboardFocusable(el: Element): boolean {
+  return !el.matches(':disabled') && isControl(el);
+}
+
+/** Renders every row and calls `visit` with each element the rule counts (not the ones a CONTAINER row marks `data-row-content`, nor what is inside them); stops early when `visit` returns true. */
+function eachElement(rows: readonly Row[], keep: (el: Element) => boolean, visit: (el: Element, row: Row) => boolean | void): void {
   for (const row of rows) {
     const view = render(row.render(spyBag().factory));
+    const container = CONTAINER_COMPONENTS.includes(row.component);
     let stop = false;
     for (const el of view.container.querySelectorAll('*')) {
-      if (el.closest('[data-row-content]') !== null || !keyboardFocusable(el)) continue;
+      if ((container && el.closest(`[${MARKER}]`) !== null) || !keep(el)) continue;
       if (visit(el, row) === true) {
         stop = true;
         break;
@@ -349,19 +374,67 @@ function eachFocusable(rows: readonly Row[], visit: (el: Element, row: Row) => b
     if (stop) return;
   }
 }
+const eachFocusable = (rows: readonly Row[], visit: (el: Element, row: Row) => boolean | void): void => eachElement(rows, keyboardFocusable, visit);
 
 /**
  * Whether a component is interactive, decided from what it RENDERS and not from its source text: true when any of its rows renders
- * an element a keyboard user can focus (`keyboardFocusable`). A source recogniser has holes in both directions (a quoted key, a
- * wrapped component); the rendered tree has none of those. The focus-ring rule and the accessible-name rule hang on this.
- * A row that puts a control of its OWN inside the component (a button as a card's child: the caller's content, not the component's)
- * marks it `data-row-content`; that element and what is inside it are not counted. A forgotten mark fails safe: the component then
- * reads as interactive and the focus-ring rule names it.
+ * a control (`isControl`), DISABLED OR NOT. A source recogniser has holes in both directions (a quoted key, a wrapped component); the
+ * rendered tree has none of those. The focus-ring rule and the accessible-name rule hang on this, so a rows file with only disabled
+ * rows must not drop out of them (`noEnabledRow` is the finding for that file).
+ * A row of a CONTAINER component (`CONTAINER_COMPONENTS`) that puts a control of its OWN inside the component (a button as a card's
+ * child: the caller's content, not the component's) marks it `data-row-content`; that element and what is inside it are not counted.
+ * A forgotten mark fails safe: the component then reads as interactive and the focus-ring rule names it.
  */
-export function rendersFocusable(rows: readonly Row[]): boolean {
+export function rendersInteractive(rows: readonly Row[]): boolean {
   let found = false;
-  eachFocusable(rows, () => (found = true));
+  eachElement(rows, isControl, () => (found = true));
   return found;
+}
+
+/** Findings when the rows render controls and none of them is enabled: the default state is missing, and only a disabled one is ever walked. */
+export function noEnabledRow(rows: readonly Row[]): string[] {
+  if (!rendersInteractive(rows)) return [];
+  let enabled = false;
+  eachFocusable(rows, () => (enabled = true));
+  return enabled ? [] : ['no enabled row: every control the rows render is disabled, so the default state is missing (add the plain row)'];
+}
+
+type Walk = { readonly type: unknown; readonly props: Record<string, unknown> };
+const isWalkable = (n: unknown): n is Walk => isValidElement(n);
+const nameOf = (type: unknown): string => (typeof type === 'function' ? type.name : typeof type === 'object' && type !== null && 'displayName' in type && typeof type.displayName === 'string' ? type.displayName : '?');
+
+/**
+ * Where the `data-row-content` marker may appear. It is honoured only on a HOST element the rows file passes as children of a
+ * component in `CONTAINER_COMPONENTS` (found by walking the elements the row returns, not the DOM), and that element may hold no
+ * component of its own: a marker passed as a PROP to a component lands on the component's own element and would hide it from the
+ * focus-ring and accessible-name rules, and a marked wrapper around a component would hide that one. Anything else is a finding,
+ * also a marker that reaches the DOM by another road (a different prop, a spread).
+ */
+export function rowMarkerFindings(rows: readonly Row[]): string[] {
+  const out: string[] = [];
+  for (const row of rows) {
+    const container = CONTAINER_COMPONENTS.includes(row.component);
+    let marked = 0;
+    const walk = (node: ReactNode, inRow: boolean, inMarked: boolean): void => {
+      for (const child of Children.toArray(node)) {
+        if (!isWalkable(child)) continue;
+        const has = MARKER in child.props;
+        const host = typeof child.type === 'string';
+        if (has && !host) out.push(`${row.state}: ${MARKER} is passed as a prop to <${nameOf(child.type)}>: it lands on the component's own element, where it would hide it`);
+        else if (has && !container) out.push(`${row.state}: ${MARKER} in a row of ${row.component}, which is not a container component (${CONTAINER_COMPONENTS.join(', ')})`);
+        else if (has && !inRow) out.push(`${row.state}: ${MARKER} on an element that is not inside ${row.component}'s children`);
+        else if (has) marked += 1;
+        if (!host && !has && inMarked) out.push(`${row.state}: a component (<${nameOf(child.type)}>) inside a ${MARKER} element would be hidden with it`);
+        walk(child.props['children'] as ReactNode, inRow || (!host && nameOf(child.type) === row.component), inMarked || has);
+      }
+    };
+    walk(row.render(spyBag().factory), false, false);
+    const view = render(row.render(spyBag().factory));
+    const inDom = view.container.querySelectorAll(`[${MARKER}]`).length;
+    view.unmount();
+    if (inDom !== marked) out.push(`${row.state}: ${String(inDom)} element(s) carry ${MARKER} in the DOM and ${String(marked)} are children the row passes: the rest arrived another way`);
+  }
+  return out;
 }
 
 /**

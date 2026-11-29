@@ -474,7 +474,7 @@ const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
 /**
  * Structure findings for `<srcDir>/components/*` and `<srcDir>/index.ts`. `interactive` names the components that render something a
- * keyboard user can focus (decided from the rendered rows, `rendersFocusable` in test/support/rendered.ts: this module reads text and
+ * keyboard user can focus (decided from the rendered rows, `rendersInteractive` in test/support/rendered.ts: this module reads text and
  * renders nothing); the test of each must call `expectAccessibleName(`.
  */
 export function structureFindings(srcDir: string, interactive: ReadonlySet<string> = new Set()): Finding[] {

@@ -179,7 +179,8 @@ re-fetched.)
 
 A `Button` whose only content is an icon. It renders the `Button` component with the graphic in Button's decorative icon slot, so the native
 `<button type="button">`, `disabled`, `loading`, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own and are not
-copied. The package ships no icon set: the caller passes an inline graphic as `children`.
+copied. The package ships no icon set: the caller passes an inline graphic as `children`. The component owns the icon box (a square
+from the space scale, smaller at `sm`) and an `svg` child fills it, so a graphic with no `width` and `height` does not size the button.
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|

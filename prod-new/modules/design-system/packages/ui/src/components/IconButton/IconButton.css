@@ -21,3 +21,23 @@
 .ds-button.ds-icon-button--xl {
   min-inline-size: var(--ds-control-height-xl);
 }
+
+/* The icon box is owned by the component: the package ships no icon set, and a graphic a caller passes with no width and height
+   (an inline svg takes the replaced-element default of 300 by 150) would otherwise set the size of the button. The slot is a square
+   from the space scale (smaller on the smallest control, which cannot hold the larger one inside its padding), and an svg fills it. */
+.ds-button.ds-icon-button .ds-button__icon {
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ds-space-inline-lg);
+  block-size: var(--ds-space-inline-lg);
+}
+
+.ds-button.ds-icon-button--sm .ds-button__icon {
+  inline-size: var(--ds-space-inline-md);
+  block-size: var(--ds-space-inline-md);
+}
+
+.ds-button.ds-icon-button .ds-button__icon > svg {
+  inline-size: 100%;
+  block-size: 100%;
+}

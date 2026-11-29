@@ -451,28 +451,63 @@ export function motionFindings(src: string): string[] {
   return out;
 }
 
-/** Declarations that carry the focus token in a `:focus-visible` rule with a visible (non-removing) outline. */
+const isRing = (d: Decl): boolean => d.selector.includes(':focus-visible') && d.prop === 'outline' && d.value.includes('var(--ds-color-border-focus)') && !removesOutline(d);
+
+/** A ring target that matches every element: nothing before the pseudo-class, `*`, or an `:is()` / `:where()` list with an empty or `*` item. */
+function isUniversal(target: string): boolean {
+  if (target === '' || target === '*') return true;
+  const list = /^:(?:is|where)\((.*)\)$/s.exec(target);
+  return list?.[1] !== undefined && splitTopLevel(list[1], ',').some((item) => isUniversal(item));
+}
+
+/** Declarations that carry the focus token in a `:focus-visible` rule with a visible (non-removing) outline, on a target that is not universal. */
 export function focusRingOk(src: string): boolean {
-  const { decls } = parseCss(stripCss(src));
-  return decls.some((d) => d.selector.includes(':focus-visible') && d.prop === 'outline' && d.value.includes('var(--ds-color-border-focus)') && !removesOutline(d));
+  return focusRingTargets(src).length > 0;
 }
 /**
  * The compound selectors a stylesheet draws a focus ring on: for each `:focus-visible` rule whose outline comes from the focus token
  * (and is not a removal), the compound that carries the pseudo-class, with the pseudo-class taken off. `.a:focus-visible` gives `.a`;
- * `.a:focus-visible + .b` gives `.a` (the ring is drawn on `.b`, the element that takes focus is `.a`).
+ * `.a:focus-visible + .b` gives `.a` (the ring is drawn on `.b`, the element that takes focus is `.a`); `:is(.a, .b):focus-visible`
+ * gives `:is(.a, .b)` (the list is one compound: the split on combinators does not look inside parentheses). A universal target (a
+ * bare `:focus-visible`, `*:focus-visible`) is NOT a target: it would make every component pass the rule; `universalFocusRings` names it.
  */
 export function focusRingTargets(src: string): string[] {
+  return ringTargets(src).filter((t) => !isUniversal(t));
+}
+/** The universal ring targets a stylesheet declares (refused in a component stylesheet), as the selector text of each rule. */
+export function universalFocusRings(src: string): string[] {
   const { decls } = parseCss(stripCss(src));
+  return decls.filter((d) => isRing(d) && ringTargetsOf(d.selector).some(isUniversal)).map((d) => d.selector);
+}
+const ringTargets = (src: string): string[] => {
   const out = new Set<string>();
-  for (const d of decls) {
-    if (!(d.selector.includes(':focus-visible') && d.prop === 'outline' && d.value.includes('var(--ds-color-border-focus)') && !removesOutline(d))) continue;
-    for (const part of splitTopLevel(d.selector, ',')) {
-      for (const compound of part.split(/\s*[+>~]\s*|\s+/)) {
-        if (compound.includes(':focus-visible')) out.add(compound.replaceAll(':focus-visible', '') || '*');
-      }
-    }
-  }
+  for (const d of parseCss(stripCss(src)).decls) if (isRing(d)) for (const t of ringTargetsOf(d.selector)) out.add(t);
   return [...out];
+};
+function ringTargetsOf(selector: string): string[] {
+  const out: string[] = [];
+  for (const part of splitTopLevel(selector, ',')) {
+    for (const compound of splitCompounds(part)) if (compound.includes(':focus-visible')) out.push(compound.replaceAll(':focus-visible', ''));
+  }
+  return out;
+}
+/** The compounds of one complex selector: split on whitespace and `+ > ~` outside parentheses and brackets. */
+function splitCompounds(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  const flush = (): void => {
+    if (current !== '') out.push(current);
+    current = '';
+  };
+  for (const ch of text.trim()) {
+    if (ch === '(' || ch === '[') depth += 1;
+    if (ch === ')' || ch === ']') depth -= 1;
+    if (depth === 0 && (/\s/.test(ch) || ch === '+' || ch === '>' || ch === '~')) flush();
+    else current += ch;
+  }
+  flush();
+  return out;
 }
 function splitTopLevel(text: string, sep: string): string[] {
   const out: string[] = [];
