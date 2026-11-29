@@ -67,6 +67,7 @@ here would be a threshold nobody derived.
 | `template-workflow-pins-selftest.sh` | 573 |
 | `token-report-selftest.sh` | 20 |
 | `web-api-client-selftest.sh` | 131 |
-| `web-app-selftest.sh` | 133 |
+| `web-app-selftest.sh` | 155 |
+| `web-e2e-selftest.sh` | 48 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **5395** |
+| **total** | **5465** |
