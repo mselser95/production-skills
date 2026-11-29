@@ -106,20 +106,15 @@ test.describe('accessibility scan self-test', () => {
     expect(run(r, [ex({ widths: [360] })], { width: 1280 }).join('\n')).toContain('1 finding(s)');
   });
 
-  test('policy: an exception limited to a colour scheme applies under that scheme only, and every accepted element is reported', { tag: '@support' }, () => {
+  test('policy: an exception limited to a colour scheme applies under that scheme only', { tag: '@support' }, () => {
     const r = results([['color-contrast', ['.a']]]);
-    const at = (scheme: 'light' | 'dark', exceptions: Exception[], onMatch?: (e: Exception) => void) =>
-      evaluate(r, { label: 'x', state: 'ready', width: 360, scheme, judgeStale: true, exceptions, ...(onMatch === undefined ? {} : { onMatch }) });
+    const at = (scheme: 'light' | 'dark', exceptions: Exception[]) => evaluate(r, { label: 'x', state: 'ready', width: 360, scheme, judgeStale: true, exceptions });
     expect(at('dark', [ex({ schemes: ['dark'] })])).toEqual([]);
     const out = at('light', [ex({ schemes: ['dark'] })]).join('\n'); // not in scope under light: not applied, and not judged stale either
     expect(out).toContain('1 finding(s)');
     expect(out).not.toContain('stale exception');
     expect(at('light', []).join('\n')).toContain('1 finding(s)');
     expect(at('dark', [ex({ schemes: ['light'] })]).join('\n'), 'a light-only entry does not apply under dark').toContain('1 finding(s)');
-    const seen: Exception[] = [];
-    const entry = ex();
-    expect(at('light', [entry], (e) => seen.push(e))).toEqual([]);
-    expect(seen, 'the matched entry is reported once per accepted element').toEqual([entry]);
   });
 
   test('policy: no exception applies to a state with no label, and long lists are bounded', { tag: '@support' }, () => {

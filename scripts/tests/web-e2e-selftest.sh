@@ -62,21 +62,23 @@ def read(rel):
     except OSError: return ""
 import os
 cfg = re.sub(r"//[^\n]*", "", read("playwright.config.ts"))
+cst = re.sub(r"//[^\n]*", "", read("e2e/support/constants.ts"))
 say("testDir: 'e2e'" in cfg and "testMatch: '**/*.spec.ts'" in cfg, "config: testDir is e2e and testMatch is the spec files")
 say(bool(re.search(r"forbidOnly: true,", cfg)), "config: forbidOnly is true, always (not tied to an environment variable)")
 say(bool(re.search(r"retries: 0,", cfg)), "config: retries is 0")
 say(bool(re.search(r"failOnFlakyTests: true,", cfg)), "config: failOnFlakyTests is true")
 say(bool(re.search(r"fullyParallel: true,", cfg)) and bool(re.search(r"workers: 2,", cfg)), "config: fullyParallel with a fixed 2 workers")
-say(all(re.search(n + r": " + w + r"\b", cfg) for n, w in (("narrow", "360"), ("medium", "768"), ("wide", "1280"))) and cfg.count("browserName:") == 1 and "devices" not in cfg, "config: three viewport classes (360, 768, 1280) of ONE engine, plain viewport sizes, no device descriptors")
+say(all(re.search(r"name: '" + n + r"', width: " + w + r"\b", cst) for n, w in (("narrow", "360"), ("medium", "768"), ("wide", "1280"))) and "PROJECT_DEFS.map(" in cfg and cfg.count("browserName:") == 1 and "devices" not in cfg, "config: three viewport classes (360, 768, 1280) of ONE engine, plain viewport sizes, no device descriptors")
 n_cmd = len(re.findall(r"^\s*command:", cfg, re.M))
 say(n_cmd >= 3 and cfg.count("reuseExistingServer: false") == n_cmd and "reuseExistingServer: true" not in cfg, "config: every webServer (%d) says reuseExistingServer: false" % n_cmd)
 say(cfg.count("testIgnore: '**/a11y.spec.ts'") == 1 and "name === 'narrow' ? {} : { testIgnore" in cfg, "config: the scan's self-test (no viewport in it) runs in the narrow project only; the flows, and so the scan, run in all three")
 say("trace: 'retain-on-failure'" in cfg and ".e2e-report/results.json" in cfg and "vite build" in cfg and "vite preview" in cfg and "env -u VITE_API_BASE_URL" in cfg, "config: trace retained on failure, the json report in .e2e-report, the production build served by `vite preview`, a second build without the API variable")
 say(bool(re.search(r"^\s*globalTimeout,$", cfg, re.M)) and "e2e/support/preflight.ts" in cfg and "['./e2e/support/guard-reporter.ts']" in cfg and "spawnSync" in cfg, "config: a pre-flight (ports free, no direct runner import) runs when the config loads, a global timeout bounds the run, and the guard reporter is registered")
-say("name: 'narrow-dark'" in cfg and "scheme: 'dark' as const" in cfg and "colorScheme: scheme" in cfg and "scheme: 'light' as const" in cfg and cfg.count("scheme: 'dark'") == 1, "config: ONE extra project, narrow-dark, runs the flows at the narrow width under the dark colour scheme (the width classes run under the light one)")
+say("name: 'narrow-dark', width: 360, scheme: 'dark'" in cst and cst.count("scheme: 'dark'") == 1 and cst.count("scheme: 'light'") == 3 and "colorScheme: scheme" in cfg and "PROJECT_DEFS.map(" in cfg, "config: ONE extra project, narrow-dark, runs the flows at the narrow width under the dark colour scheme (the width classes run under the light one)")
 pv_main = re.search(r"command: previewOnly \? `vite preview --outDir \.e2e-out/main [^`]*` : `vite build --outDir \.e2e-out/main --emptyOutDir && vite preview --outDir \.e2e-out/main --host \$\{HOST\} --port \$\{APP_PORT\} --strictPort`,", cfg)
 pv_nokey = re.search(r"command: previewOnly \? `vite preview --outDir \.e2e-out/nokey [^`]*` : `env -u VITE_API_BASE_URL vite build --outDir \.e2e-out/nokey --emptyOutDir && vite preview --outDir \.e2e-out/nokey --host \$\{HOST\} --port \$\{NOKEY_PORT\} --strictPort`,", cfg)
 say(bool(pv_main) and bool(pv_nokey) and "const previewOnly = process.env['E2E_PREVIEW_ONLY'] === '1';" in cfg, "config: the default web-server commands are unchanged (both production builds, then `vite preview`); only E2E_PREVIEW_ONLY=1 selects the preview-only form")
+say("process.env['CI'] !== undefined && process.env['CI'] !== ''" in cfg and "E2E_PREVIEW_ONLY is not allowed when CI is set" in cfg and 0 <= cfg.find("E2E_PREVIEW_ONLY is not allowed when CI is set") < (cfg.find("E2E_PREVIEW_ONLY is refused") if "E2E_PREVIEW_ONLY is refused" in cfg else 10**9), "config: E2E_PREVIEW_ONLY is refused whenever CI is set (a CI run never serves a build an earlier run left behind), before any other check of it")
 say("process.env['E2E_PREVIEW_ONLY'] !== undefined" in cfg and "E2E_PREVIEW_ONLY is refused" in cfg and "e2e-out/${d}/index.html" in cfg and "['main', 'nokey']" in cfg, "config: E2E_PREVIEW_ONLY is refused unless it is 1 and both output directories hold a build")
 gi = read(".gitignore").split()
 say(all(x in gi for x in (".e2e-out/", ".e2e-report/", "test-results/")), ".gitignore lists the tier's build output and report directories")
@@ -205,11 +207,14 @@ fa = [m.start() for m in re.finditer(r"await assertAccessible\(", fx)]
 say(len(fa) == 2 and 0 < at("export async function settled") < fa[0] < at("const PINNED_APP_ORIGINS") < at("for (const p of context.pages())") < fa[1] < at("after the last settled") and "judgeStale: true" in fx[fa[0]:fa[0] + 120], "fixture: the scan runs in `settled` (judging stale entries) and in the teardown's final-state loop, and nowhere else")
 asp = body.get("a11y.spec.ts", "")
 say(all(("rule: '%s', id: '" % r) in asp for r in ("image-alt", "label", "color-contrast", "button-name", "duplicate-id-aria", "aria-hidden-focus", "target-size")) and all(r in asp for r in ("incomplete", "stale exception")) and "tag: '@support'" in asp, "scan: its self-test names a page for each of image-alt, label, color-contrast, button-name, duplicate-id-aria, aria-hidden-focus and target-size, the undecided case and the stale exception")
-say(all(k in text for k in ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "cannot detect all types of WCAG violations", "EXCEPTIONS", "FAILS as stale", "`incomplete`", "e2e/support/a11y-policy.ts", "What stays manual", "narrow-dark", "E2E_PREVIEW_ONLY", "(1.4.11)", "(2.4.7)", "(4.1.3;", "(1.4.10;", "(2.4.3)", "(2.4.11)", "matched NOTHING in a whole run", "pinned in that ONE place")), "README: names the scan's tag set, its `incomplete` handling, the library's own caveat that automated testing cannot detect all violations, what stays manual, and where and how to add an exception (and that a stale one fails)")
+say(all(k in text for k in ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "cannot detect all types of WCAG violations", "EXCEPTIONS", "FAILS as stale", "`incomplete`", "e2e/support/a11y-policy.ts", "What stays manual", "narrow-dark", "E2E_PREVIEW_ONLY", "(1.4.11)", "(2.4.7)", "(4.1.3;", "(1.4.10;", "(2.4.3)", "(2.4.11)", "checked when the config loads", "NOT catch", "pinned in that ONE place")), "README: names the scan's tag set, its `incomplete` handling, the library's own caveat that automated testing cannot detect all violations, what stays manual, and where and how to add an exception (and that a stale one fails)")
 say("EXCEPTIONS" not in asp, "scan: the exception count is pinned in ONE place (this suite's pinned_exceptions); the scan's self-test does not pin it a second time")
 rep_t = all_ts.get("support/guard-reporter.ts", "")
-say(code(fx).count("onMatch: matched") == 2 and "EXCEPTION_ANNOTATION" in code(fx) and "EXCEPTIONS.indexOf(e)" in code(fx) and "EXCEPTION_ANNOTATION" in code(rep_t) and "EXCEPTIONS.filter((_, i) => !this.matched.has(String(i)))" in code(rep_t) and "this.whole ?" in code(rep_t) and "never.length > 0" in code(rep_t), "guard: every element a shipped exception accepted is recorded on its test (settled and final state), and the reporter fails an entry that matched nothing in a whole run")
-say("projects.length === config.projects.length" in code(rep_t) and "g.source === '.*'" in code(rep_t) and "config.grepInvert === null" in code(rep_t) and "p.title === 'narrow' || !f.endsWith('/a11y.spec.ts')" in code(rep_t), "guard: the end-of-run check is made only for a whole run (every project, every spec file it owns, the default grep)")
+say(all(k not in code(rep_t) for k in ("EXCEPTIONS", "EXCEPTION_ANNOTATION", "config.grep", "this.whole", "readdirSync", "matched")) and all(("onMatch" not in code(t) and "EXCEPTION_ANNOTATION" not in code(t)) for t in all_ts.values()), "guard: the reporter makes no end-of-run judgement of the exception table, and no accepted element is recorded anywhere (nothing depends on which tests ran: the table's coordinates are checked when the config loads)")
+pre_t = code(all_ts.get("support/preflight.ts", ""))
+say("problems.push(...validateExceptions(EXCEPTIONS, known));" in pre_t and "findSettledLabels(" in pre_t and "for (const f of found.computed)" in pre_t and "PROJECT_DEFS.map((d) => d.width)" in pre_t and "PROJECT_DEFS.map((d) => d.scheme)" in pre_t, "preflight: the exception table's states, widths and schemes are validated when the config loads, against the labels the flow specs pass to settled and the configured projects; a settled call with a computed label is refused")
+say(apol.count("export function validateExceptions") == 1 and "check('states', e.states, known.labels);" in apol and "if (e.widths !== undefined) check('widths', e.widths, known.widths);" in apol and "if (e.schemes !== undefined) check('schemes', e.schemes, known.schemes);" in apol, "scan: validateExceptions checks every state, width and scheme an entry names, and an empty list")
+say(apol.count("export const EXCEPTIONS: readonly Exception[] = [") == 1, "scan: the exception table is opened exactly once (the selftest's own mutants anchor on that opening, which exists whether the table is empty or not)")
 junk = [r for r, d, f in os.walk(app + "/e2e") if any(x in (r + "/").split("/") for x in ("node_modules", "dist", "test-results"))]
 say(not junk, "no generated directory inside e2e/")
 print("\n".join(out))
@@ -248,7 +253,7 @@ hmut "failOnFlakyTests removed" playwright.config.ts "failOnFlakyTests: true," "
 hmut "reused server" playwright.config.ts "reuseExistingServer: false," "reuseExistingServer: true," "reuseExistingServer"
 hmut "the scan self-test ignored in no project" playwright.config.ts "...(name === 'narrow' ? {} : { testIgnore: '**/a11y.spec.ts' })," "" "the scan's self-test (no viewport in it) runs in the narrow project only"
 hmut "a flow spec ignored in a project" playwright.config.ts "{ testIgnore: '**/a11y.spec.ts' }" "{ testIgnore: '**/account-summary.spec.ts' }" "the scan's self-test (no viewport in it) runs in the narrow project only"
-hmut "a viewport class dropped" playwright.config.ts "medium: 768" "medium: 1024" "three viewport classes"
+hmut "a viewport class dropped" e2e/support/constants.ts "name: 'medium', width: 768" "name: 'medium', width: 1024" "three viewport classes"
 hmut "a second engine" playwright.config.ts "browserName: 'chromium' as const," "browserName: 'chromium' as const, extra: { browserName: 'x' }," "three viewport classes"
 hmut "a focused test" e2e/account-summary.spec.ts "test('a dropped" "test.only('a dropped" ".only"
 hmut "a skipped test" e2e/account-summary.spec.ts "test('404 says" "test.skip('404 says" ".only"
@@ -309,20 +314,18 @@ hmut "a brand name in the README prose" README.md "## Browser tests
 The Playwright tier. " "no brand"
 hmut "a pin that drifted from the image tag" README.md "playwright:$image_tag" "playwright:v1.64.1-noble" "image tag"
 hmut "the README lists the scan as missing again" README.md "Not here yet: other browser engines" "Not here yet: an accessibility scan, other browser engines" "no longer lists the scan or the wiring"
-hmut "the scan dropped from settled" e2e/support/fixtures.ts "    await assertAccessible(page, label, { state: label, judgeStale: true, onMatch: matched });
+hmut "the scan dropped from settled" e2e/support/fixtures.ts "    await assertAccessible(page, label, { state: label, judgeStale: true });
 " "" "the scan runs in \`settled\`"
-hmut "the scan dropped from the final-state loop" e2e/support/fixtures.ts "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, skipBlank: true, onMatch: matched });
+hmut "the scan dropped from the final-state loop" e2e/support/fixtures.ts "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, skipBlank: true });
 " "" "the scan runs in \`settled\`"
 hmut "a third scan call in the fixture" e2e/support/fixtures.ts "    const served = await api.served();" "    await assertAccessible(page, 'extra', { state: undefined, judgeStale: false });
     const served = await api.served();" "the scan runs in \`settled\`"
 hmut "a wcag tag dropped from the scan" e2e/support/a11y-policy.ts "'wcag21aa', 'wcag22aa'];" "'wcag21aa'];" "the tag set is exactly"
 hmut "a rule-set tag added to the scan" e2e/support/a11y-policy.ts "'wcag21aa', 'wcag22aa'];" "'wcag21aa', 'wcag22aa', 'best-practice'];" "the tag set is exactly"
-hmut "an exception added without the pinned count" e2e/support/a11y-policy.ts "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
-  { rule: 'color-contrast', kind: 'violation', reason: 'a long enough reason for the table', states: ['ready'], selector: '.a', nodes: 1 },
-];" "the exception table holds 1 entry"
-hmut "an exception without a reason" e2e/support/a11y-policy.ts "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
-  { rule: 'color-contrast', kind: 'violation', reason: 'x', states: ['ready'], selector: '.a', nodes: 1 },
-];" "each with a reason"
+hmut "an exception added without the pinned count" e2e/support/a11y-policy.ts "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a long enough reason for the table', states: ['ready'], selector: '.a', nodes: 1 }," "the exception table holds"
+hmut "an exception without a reason" e2e/support/a11y-policy.ts "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'x', states: ['ready'], selector: '.a', nodes: 1 }," "each with a reason"
 hmut "a spec importing the scan library" e2e/account-summary.spec.ts "import { expect, settled, test } from './support/fixtures.ts';" "import { expect, settled, test } from './support/fixtures.ts';
 import AxeBuilder from '@axe-core/playwright';" "imported by support/a11y.ts and by no other file"
 hmut "a support file importing the scan library by require" e2e/support/overflow.ts "import type { Page } from '@playwright/test';" "import type { Page } from '@playwright/test';
@@ -344,14 +347,22 @@ export async function assertNoOverflow" "only support/a11y.ts may call options"
 hmut "the incomplete results ignored by the policy" e2e/support/a11y-policy.ts "['incomplete', results.incomplete]" "['incomplete', [] as readonly RawRule[]]" "AND incomplete results"
 hmut "the stale check dropped from the policy" e2e/support/a11y-policy.ts "if (got !== e.nodes)" "if (got < 0)" "judges a stale entry"
 hmut "the exception count not exact" e2e/support/a11y-policy.ts "if (got !== e.nodes)" "if (got === 0)" "judges a stale entry"
-hmut "the dark project removed" playwright.config.ts "    { name: 'narrow-dark', width: widths.narrow, scheme: 'dark' as const },
+hmut "the dark project removed" e2e/support/constants.ts "  { name: 'narrow-dark', width: 360, scheme: 'dark' },
 " "" "narrow-dark, runs the flows"
 hmut "the default web-server command made preview-only" playwright.config.ts "command: previewOnly ? \`vite preview --outDir .e2e-out/main" "command: true ? \`vite preview --outDir .e2e-out/main" "default web-server commands are unchanged"
 hmut "the second default build changed" playwright.config.ts ": \`env -u VITE_API_BASE_URL vite build" ": \`vite build" "default web-server commands are unchanged"
 hmut "the preview-only refusal removed" playwright.config.ts "E2E_PREVIEW_ONLY is refused" "E2E_PREVIEW_ONLY is allowed" "E2E_PREVIEW_ONLY is refused unless it is 1"
-hmut "the end-of-run stale check switched off" e2e/support/guard-reporter.ts "const never = this.whole ? EXCEPTIONS.filter(" "const never = false ? EXCEPTIONS.filter(" "the reporter fails an entry that matched nothing in a whole run"
-hmut "the end-of-run check made for any run (a filtered one too)" e2e/support/guard-reporter.ts "config.grepInvert === null" "true" "only for a whole run"
-hmut "the accepted elements no longer recorded in the settled state" e2e/support/fixtures.ts "{ state: label, judgeStale: true, onMatch: matched }" "{ state: label, judgeStale: true }" "recorded on its test"
+hmut "the preview-only switch allowed under CI" playwright.config.ts "process.env['CI'] !== undefined && process.env['CI'] !== ''" "false" "E2E_PREVIEW_ONLY is refused whenever CI is set"
+hmut "the validation of the exception table removed from the pre-flight" e2e/support/preflight.ts "problems.push(...validateExceptions(EXCEPTIONS, known));" "" "the exception table's states, widths and schemes are validated when the config loads"
+hmut "the settled-label refusal removed from the pre-flight" e2e/support/preflight.ts "for (const f of found.computed) problems.push(" "for (const f of []) problems.push(" "a settled call with a computed label is refused"
+hmut "widths no longer validated" e2e/support/a11y-policy.ts "if (e.widths !== undefined) check('widths', e.widths, known.widths);" "" "validateExceptions checks every state, width and scheme"
+hmut "schemes no longer validated" e2e/support/a11y-policy.ts "if (e.schemes !== undefined) check('schemes', e.schemes, known.schemes);" "" "validateExceptions checks every state, width and scheme"
+hmut "states no longer validated" e2e/support/a11y-policy.ts "check('states', e.states, known.labels);" "" "validateExceptions checks every state, width and scheme"
+hmut "the end-of-run judgement of the table brought back into the reporter" e2e/support/guard-reporter.ts "import { E2E_DIR, GUARD_ANNOTATION, isExempt } from './guard-policy.ts';" "import { EXCEPTIONS } from './a11y-policy.ts';
+import { E2E_DIR, GUARD_ANNOTATION, isExempt } from './guard-policy.ts';
+void EXCEPTIONS;" "the reporter makes no end-of-run judgement of the exception table"
+hmut "the README without the static-validation rule" README.md "Every coordinate of an entry must exist, and that is checked when the config loads" "Every coordinate of an entry is checked at the end of a whole run" "where and how to add an exception"
+hmut "the README without what is not caught" README.md "What this does NOT catch" "What this catches" "where and how to add an exception"
 hmut "the exception count pinned a second time in the scan self-test" e2e/a11y.spec.ts "  test('policy: no exception applies to a state with no label" "  test('pin', { tag: '@support' }, () => { void EXCEPTIONS.length; });
   test('policy: no exception applies to a state with no label" "pinned in ONE place"
 hmut "the README loses the focus-not-obscured criterion" README.md "(2.4.11)" "(2.4.12)" "README: names the scan's tag set"
@@ -409,17 +420,20 @@ else
       e2e_script() { (cd "$pk" && timeout 200 pnpm e2e --reporter=list,"$gr" "$@" 2>&1); }
       coverage() { (cd "$pk" && timeout 60 pnpm exec playwright test --list --reporter=json 2>/dev/null | node e2e/support/flow-coverage.ts e2e/flows.yaml 2>&1); }
       # E2E_PREVIEW_ONLY=1 serves the two outputs the first run built (the config refuses it without them): for every mutant that touches only e2e/
-      tier_fast() { E2E_PREVIEW_ONLY=1 tier "$@"; }
-      e2e_script_fast() { E2E_PREVIEW_ONLY=1 e2e_script "$@"; }
+      tier_fast() { CI='' E2E_PREVIEW_ONLY=1 tier "$@"; } # the config refuses the switch while CI is set: this suite runs under CI and empties it for the one process that uses the switch
+      e2e_script_fast() { CI='' E2E_PREVIEW_ONLY=1 e2e_script "$@"; }
       tsc_e2e() { (cd "$pk" && timeout 90 pnpm exec tsc -p e2e/tsconfig.json 2>&1); }
 
       # E2E_PREVIEW_ONLY (the speed switch of the mutants below) is refused while no output exists yet, and for any value but 1: this runs BEFORE the first build
-      o="$(cd "$pk" && E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
       if [[ $rc -ne 0 && "$o" == *"E2E_PREVIEW_ONLY is refused: no built output in .e2e-out/main, .e2e-out/nokey"* ]]; then pass "live: E2E_PREVIEW_ONLY=1 is refused while no build output exists (the preview-only server never starts on nothing)"; else fail "live: E2E_PREVIEW_ONLY=1 with no output was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
-      o="$(cd "$pk" && E2E_PREVIEW_ONLY=true timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=true timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
       if [[ $rc -ne 0 && "$o" == *"the only accepted value is 1"* ]]; then pass "live: any E2E_PREVIEW_ONLY value other than 1 is refused"; else fail "live: E2E_PREVIEW_ONLY=true was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
 
-      expected_tests=88 # 19 flow and support tests in each of the four projects (three widths and narrow-dark), and the scan's self-tests in the narrow project only
+      o="$(cd "$pk" && CI=true E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?
+      if [[ $rc -ne 0 && "$o" == *"E2E_PREVIEW_ONLY is not allowed when CI is set"* ]]; then pass "live: E2E_PREVIEW_ONLY=1 is refused while CI is set (before any other check of it)"; else fail "live: E2E_PREVIEW_ONLY=1 under CI was not refused" "rc=$rc $(head -c 200 <<<"$o")"; fi
+
+      expected_tests=96 # 21 flow and support tests in each of the four projects (three widths and narrow-dark), and the scan's self-tests in the narrow project only
       t0=$SECONDS
       root_tier() { (cd "$ws" && timeout 60 pnpm --dir apps/web run e2e:prepare 2>&1 && timeout 250 pnpm --dir apps/web run e2e 2>&1); }
       out="$(root_tier)"; rc=$?
@@ -565,16 +579,15 @@ TS
       p_contrast_wide() { p_contrast; }
       mutant "the same contrast break, read at 1280 px: the message names the state and the width" p_contrast_wide 'state "ready" at 1280 px: accessibility: [0-9]+ finding' tier --project=wide --grep '@flow:F1'
       # the policy table on the real app: an exception that matches nothing fails as stale at its own state; a real entry silences exactly its element
-      p_stale() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
-  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1 },
-];"; }
+      p_stale() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1 },"; }
       mutant "an exception that matches nothing in a state it names (stale)" p_stale 'stale exception: color-contrast \(violation\) at \.nothing says 1 element\(s\) in this state and 0 matched' tier_fast --project=narrow --grep '@flow:F1'
       p_scan_import() { printf "import AxeBuilder from '@axe-core/playwright';\nimport { test } from './support/fixtures.ts';\ntest('a spec building its own scan', { tag: '@flow:F1' }, async ({ page }) => {\n  void AxeBuilder;\n  await page.goto('/');\n});\n" >"$pk/e2e/zz-mutant-scan.spec.ts"; }
       mutant "a spec importing the scan library (refused when the config loads)" p_scan_import 'zz-mutant-scan\.spec\.ts:1 imports the accessibility scan library directly' tier_fast --project=narrow --grep '@flow:F1'
       # vacuity: with the scan call removed from `settled` and from the final-state loop, the SAME broken screens go GREEN, so the scan is what catches them
-      p_noscan_settled() { patch "$pk/e2e/support/fixtures.ts" "    await assertAccessible(page, label, { state: label, judgeStale: true, onMatch: matched });
+      p_noscan_settled() { patch "$pk/e2e/support/fixtures.ts" "    await assertAccessible(page, label, { state: label, judgeStale: true });
 " ""; }
-      p_noscan_final() { patch "$pk/e2e/support/fixtures.ts" "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, skipBlank: true, onMatch: matched });
+      p_noscan_final() { patch "$pk/e2e/support/fixtures.ts" "        await assertAccessible(p, 'final', { state: settledLabels.get(p)?.at(-1), judgeStale: false, skipBlank: true });
 " ""; }
       unscanned() { # <name> <screen patcher> <grep>
         local name="$1" broke="$2" g="$3"
@@ -594,16 +607,38 @@ TS
       restore; p_dark; o="$(tier --project=narrow --grep '@flow:F1')"; rc=$?; restore
       if [[ $rc -eq 0 ]]; then pass "live vacuity: the same dark-palette break is GREEN in the light narrow project (so the dark project is what sees it)"; else fail "live vacuity: the dark-palette break is RED in the light project too" "$(grep -E 'Error|error' <<<"$o" | head -n 2 | head -c 240)"; fi
 
-      # an exception no run reaches (a width nothing uses) is judged at the END of a whole run, and only there
-      p_unreached() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [];" "export const EXCEPTIONS: readonly Exception[] = [
-  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1, widths: [999] },
-];"; }
-      mutant "an exception that names a width no project uses (never matched: judged at the end of the whole run)" p_unreached 'exception\(s\) matched no element in the whole run' tier_fast
-      restore; p_unreached; o="$(tier_fast --project=narrow --grep '@flow:F1')"; rc=$?; restore
-      if [[ $rc -eq 0 ]]; then pass "live: the same unreached entry is NOT judged by a filtered run (one project, one flow): only a whole run can tell it matched nothing"; else fail "live: a filtered run judged the unreached entry" "$(grep -E 'matched no element|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
+      # an exception that names a coordinate that does not exist (here a width no project has) is a STATIC fact: refused when the config loads, whatever runs
+      # (the whole tier, a listing, a grep, one project with one spec file). The same entry goes GREEN once the validation is removed (so the validation is what refuses it).
+      p_unreached() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['ready'], selector: '.nothing', nodes: 1, widths: [999] },"; }
+      p_unreached_nocheck() { p_unreached && patch "$pk/e2e/support/preflight.ts" "problems.push(...validateExceptions(EXCEPTIONS, known));" ""; }
+      unk='exception #0 \(color-contrast, violation, at \.nothing\): unknown width 999; valid widths: 360, 768, 1280'
+      mutant "an exception that names a width no project has (refused when the config loads: the whole run)" p_unreached "$unk" tier_fast
+      mutant "the same entry, listing the tests (--list)" p_unreached "$unk" tier_fast --list
+      mutant "the same entry, one grep (--grep)" p_unreached "$unk" tier_fast --project=narrow --grep '@flow:F1'
+      mutant "the same entry, one project and one spec file" p_unreached "$unk" tier_fast --project=narrow e2e/account-summary.spec.ts
+      restore; p_unreached_nocheck; o="$(tier_fast --project=narrow --grep '@flow:F1')"; rc=$?; restore
+      if [[ $rc -eq 0 ]]; then pass "live vacuity: the same unknown-width entry goes GREEN once the validation is removed from the pre-flight (so the validation is what refuses it)"; else fail "live vacuity: the unknown-width entry is refused without the validation" "$(grep -E 'unknown|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
+      p_unreached_state() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
+  { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['raedy'], selector: '.nothing', nodes: 1 },"; }
+      mutant "an exception that names a state no flow reaches (named, with the valid states)" p_unreached_state 'exception #0 \(color-contrast, violation, at \.nothing\): unknown state "raedy"; valid states: .*"ready"' tier_fast --list
+      p_computed_label() { printf "import { settled, test } from './support/fixtures.ts';\nconst label = 'ready';\ntest('a spec with a computed label', { tag: '@flow:F1' }, async ({ page }) => {\n  await page.goto('/');\n  await settled(page, label);\n});\n" >"$pk/e2e/zz-mutant-label.spec.ts"; }
+      mutant "a spec calling settled with a label that is not a string literal (refused when the config loads)" p_computed_label 'zz-mutant-label\.spec\.ts:5 uses settled without a plain string literal label' tier_fast --list
 
-      # the README's steps for adding an exception, performed literally on a scratch copy (the button loses its name; the entry is copied from the failure message;
-      # the pinned count is raised; the tier is green; the button gets its name back; the tier is RED with the stale message)
+      # E2E_PREVIEW_ONLY under CI: refused (control above, RED); the same run with the refusal removed from the config is GREEN (so the clause is what refuses it)
+      restore; patch "$pk/playwright.config.ts" "process.env['CI'] !== undefined && process.env['CI'] !== ''" "false" || fail "live vacuity: the CI refusal removal did not apply"
+      o="$(cd "$pk" && CI=true E2E_PREVIEW_ONLY=1 timeout 60 pnpm exec playwright test --list 2>&1)"; rc=$?; restore
+      if [[ $rc -eq 0 ]]; then pass "live vacuity: E2E_PREVIEW_ONLY=1 under CI goes GREEN once the CI clause is removed from the config (so the clause is what refuses it)"; else fail "live vacuity: E2E_PREVIEW_ONLY=1 under CI is refused without the clause" "$(head -c 200 <<<"$o")"; fi
+
+      # the README's steps for adding an exception, performed literally on a scratch copy (the retry button loses its name, so the scan reports a button-name finding in the F2
+      # error state; the entry is copied from the failure message; the pinned count is raised; the F2 flow is green; the WHOLE hermetic selftest, on a copy of this suite whose
+      # pinned count is raised, passes on the copy that holds the entry; a run that leaves the entry's state out, and a listing, are green; the button gets its name back; F2 is RED
+      # with the stale message). Only F2 is run green: flow F3 locates the same button by the removed name, so the whole tier is NOT green in the walk.
+      walk_self() { # <entries>: this suite, whole (hermetic), with the pinned count raised to <entries>, against the scratch app that holds the entries
+        local d="$tmp/walkself-$1"; mkdir -p "$d/scripts/tests"; ln -s "$here/prod-new" "$d/prod-new"
+        sed "s/^pinned_exceptions=0 /pinned_exceptions=$1 /" "$here/scripts/tests/web-e2e-selftest.sh" >"$d/scripts/tests/web-e2e-selftest.sh"
+        (cd "$d" && env -u WEB_E2E_LIVE PKG_SRC="$pk" timeout 85 bash scripts/tests/web-e2e-selftest.sh 2>&1)
+      }
       add_entry() { python3 -I -B - "$pk/e2e/support/a11y-policy.ts" "$1" <<'PY'
 import re, sys
 p, msg = sys.argv[1:3]
@@ -632,6 +667,13 @@ PY
         if [[ $added -ge 1 && $rc -eq 0 ]] && ! grep -q '^FAIL ' <<<"$chk_n" && grep -q "^FAIL scan: the exception table holds $added " <<<"$chk_old"; then
           pass "live: the README's steps for adding an exception (copy rule, state and selector from the failure, write the entry, raise the pinned count) end GREEN: $added entr$([[ $added -eq 1 ]] && echo y || echo ies), the tier green, every hermetic rule green at the raised count and RED at the old one"
         else fail "live: the README's add-an-exception steps do not end green" "entries=$added tier rc=$rc; $(grep '^FAIL ' <<<"$chk_n" | head -n 2 | head -c 200); $(grep -E 'finding|Error' <<<"$o" | head -n 2 | head -c 200)"; fi
+        walked="$(walk_self "$added")"; wrc=$?; wfinal="$(tail -n 1 <<<"$walked")"
+        if [[ $added -ge 1 && $wrc -eq 0 && "$wfinal" =~ ^[0-9]+\ ok,\ 0\ failed ]]; then pass "live: the whole hermetic selftest on the walked copy (entry added, pinned count raised to $added) ends: $wfinal"
+        else fail "live: the whole hermetic selftest does not pass on the walked copy" "rc=$wrc final=$wfinal $(grep '^FAIL ' <<<"$walked" | head -n 2 | head -c 240)"; fi
+        o="$(tier_fast --project=narrow --grep-invert '@flow:F2|@flow:F3')"; rc=$?
+        if [[ $added -ge 1 && $rc -eq 0 ]]; then pass "live: with the entry in the table, a run that leaves its state out (--grep-invert of F2 and F3) is GREEN: nothing but what ran is judged"; else fail "live: a filtered run that leaves the entry's state out is not green" "rc=$rc $(grep -E 'matched|Error|failed' <<<"$o" | head -n 2 | head -c 240)"; fi
+        o="$(tier_fast --list)"; rc=$?
+        if [[ $added -ge 1 && $rc -eq 0 ]]; then pass "live: with the entry in the table, listing the tests (--list) is GREEN"; else fail "live: --list with the entry in the table is not green" "rc=$rc $(head -c 240 <<<"$o")"; fi
         p_name_back && o="$(tier --project=narrow --grep '@flow:F2')"; rc=$?
         if [[ $rc -ne 0 && "$o" == *"stale exception: button-name (violation) at .web-error > button says 1 element(s) in this state and 0 matched"* ]]; then pass "live: with the button's name restored, the entry is stale and the tier is RED with the stale message (the table can only shrink honestly)"
         else fail "live: the restored button did not turn the stale entry red" "rc=$rc $(grep -E 'stale|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
@@ -643,7 +685,7 @@ PY
         local name="$1" badspec="$2"; shift 2
         restore; "$badspec" || { restore; fail "live vacuity $name: the bad spec did not apply"; return; }
         local r; for r in "$@"; do "$r" || { restore; fail "live vacuity $name: the guard removal did not apply"; return; }; done
-        local o rc; o="$(cd "$pk" && E2E_PREVIEW_ONLY=1 timeout 200 pnpm exec playwright test --project=narrow --grep '@flow:F1' 2>&1)"; rc=$? # no --reporter: the config's own reporters (the CLI list would bring the guard reporter back)
+        local o rc; o="$(cd "$pk" && CI='' E2E_PREVIEW_ONLY=1 timeout 200 pnpm exec playwright test --project=narrow --grep '@flow:F1' 2>&1)"; rc=$? # no --reporter: the config's own reporters (the CLI list would bring the guard reporter back)
         restore
         if [[ $rc -eq 0 ]]; then pass "live vacuity: $name goes GREEN once the guard layer is removed (so the layer is what catches it)"; else fail "live vacuity $name: still RED without the guard" "$(grep -E 'Error|error|guard' <<<"$o" | head -n 2 | head -c 240)"; fi
       }

@@ -1,7 +1,9 @@
-// provenance: candidate; ttl: 2027-06-30; subject: the guard policy is pinned: exactly three support specs may use the runner's own test, they carry no flow tag, an import of the runner package is found in every spelling (quote style, require, dynamic import, side-effect, re-export) except a type-only import, and a test is exempt only inside the pinned list with the support tag and no flow tag
+// provenance: candidate; ttl: 2027-06-30; subject: the guard policy is pinned: exactly three support specs may use the runner's own test, they carry no flow tag, an import of the runner package is found in every spelling (quote style, require, dynamic import, side-effect, re-export) except a type-only import, and a test is exempt only inside the pinned list with the support tag and no flow tag, the labels a flow spec passes to settled are listed (a label that is not a plain string literal is refused), and an exception naming a state, width or scheme that does not exist is reported
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { E2E_DIR, findDirectRunnerImports, findDirectScanImports, isExempt, RAW_RUNNER_SPECS } from './support/guard-policy.ts';
+import { validateExceptions } from './support/a11y-policy.ts';
+import type { Exception } from './support/a11y-policy.ts';
+import { E2E_DIR, findDirectRunnerImports, findDirectScanImports, findSettledLabels, isExempt, RAW_RUNNER_SPECS } from './support/guard-policy.ts';
 
 // The flow tag is spelled in pieces: this file must not carry one itself (it is checked for exactly that below).
 const FLOW_PREFIX = ['@flow', ''].join(':');
@@ -80,5 +82,37 @@ test.describe('guard policy self-test', () => {
     const clean = [`import { assertAccessible } from './support/a11y.ts';`, `// import AxeBuilder from '${PW}';`, `const s = 'prose about ${CORE} and ${PW}';`];
     for (const src of clean) expect(findDirectScanImports(src), src).toEqual([]);
     expect(findDirectScanImports(`import { test } from './support/fixtures.ts';\nimport AxeBuilder from '${PW}';`)).toEqual([{ line: 2, text: `import AxeBuilder from '${PW}';` }]);
+  });
+
+  test('the labels a flow spec passes to settled are listed, and any other use of it is refused', { tag: '@support' }, () => {
+    const src = `import { expect, settled, test } from './support/fixtures.ts';\n// settled(page, 'in-a-comment')\ntest('a', async ({ page }) => {\n  await settled(page, 'ready');\n  await settled(page, "offline"); // settled(page, 'x') is a comment\n  /* settled(page, 'y') */\n});`;
+    expect(findSettledLabels(src)).toEqual({ labels: ['ready', 'offline'], computed: [] });
+    const mention = `test('state changed after the last settled', async ({ page }) => {\n  await settled(page, 'ready');\n  const t = "settled(page, x)" + \`settled \${1}\`;\n});`;
+    expect(findSettledLabels(mention), 'a word inside a title or a string is not a use').toEqual({ labels: ['ready'], computed: [] });
+    const refused = [`await settled(page, label);`, 'await settled(page, `ready`);', `await settled(page, 'a' + 'b');`, `await settled(page);`, `const s = settled;`, `await settled(page, ...args);`, `await settled(p.page, \`x\${i}\`);`];
+    for (const bad of refused) expect(findSettledLabels(`import { settled } from './support/fixtures.ts';\n${bad}`).computed, bad).toHaveLength(1);
+    expect(findSettledLabels(`await settled(page, 'one');\nawait settled(page, label);\nawait settled(page, 'two');`)).toEqual({ labels: ['one', 'two'], computed: [{ line: 2, text: 'await settled(page, label);' }] });
+  });
+
+  test('an exception must name a state, width and scheme that exist', { tag: '@support' }, () => {
+    const known = { labels: ['ready', 'offline'], widths: [360, 768], schemes: ['light', 'dark'] } as const;
+    const ex = (o: Partial<Exception> = {}): Exception => ({ rule: 'color-contrast', kind: 'violation', reason: 'test', states: ['ready'], selector: '.a', nodes: 1, ...o });
+    expect(validateExceptions([], known)).toEqual([]);
+    expect(validateExceptions([ex(), ex({ states: ['ready', 'offline'], widths: [360, 768], schemes: ['dark'] })], known), 'known coordinates, and none of widths and schemes given: applies everywhere').toEqual([]);
+    const unknownState = validateExceptions([ex(), ex({ states: ['ready', 'raedy'] })], known);
+    expect(unknownState).toHaveLength(1);
+    expect(unknownState[0]).toContain('exception #1 (color-contrast, violation, at .a)');
+    expect(unknownState[0]).toContain('unknown state "raedy"');
+    expect(unknownState[0], 'the valid values are named').toContain('"ready", "offline"');
+    const unknownWidth = validateExceptions([ex({ widths: [999] })], known);
+    expect(unknownWidth).toHaveLength(1);
+    expect(unknownWidth[0]).toContain('unknown width 999');
+    expect(unknownWidth[0]).toContain('valid widths: 360, 768');
+    const unknownScheme = validateExceptions([ex({ schemes: ['sepia' as 'dark'] })], known);
+    expect(unknownScheme).toHaveLength(1);
+    expect(unknownScheme[0]).toContain('unknown scheme "sepia"');
+    expect(unknownScheme[0]).toContain('valid schemes: "light", "dark"');
+    expect(validateExceptions([ex({ states: [] })], known).join('\n'), 'an empty list could never apply').toContain('empty list');
+    expect(validateExceptions([ex({ states: ['x'], widths: [1], schemes: ['sepia' as 'dark'] })], known), 'every unknown coordinate is reported').toHaveLength(3);
   });
 });

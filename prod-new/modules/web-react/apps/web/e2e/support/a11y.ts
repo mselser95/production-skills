@@ -30,8 +30,6 @@ export interface A11yOptions {
   readonly state: string | undefined;
   readonly judgeStale: boolean;
   readonly exceptions?: readonly Exception[];
-  /** Told about every element an exception accepted (the shared fixture records it for the end-of-run check). */
-  readonly onMatch?: (e: Exception) => void;
   /** Findings listed in full (default 8: the message stays short). */
   readonly maxListed?: number;
   /** Leave out a page that is still the blank page of a new tab (about:blank, nothing in its body): there is nothing of the app to scan. */
@@ -44,7 +42,7 @@ const isBlank = (page: Page): Promise<boolean> =>
 /** The problems of the page's current state (empty: none), under the shipped exceptions unless a table is passed (the self-test does). */
 export async function findAccessibility(page: Page, label: string, o: A11yOptions): Promise<string[]> {
   const scheme: Scheme = (await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)) ? 'dark' : 'light';
-  const ctx: Context = { label, state: o.state, width: page.viewportSize()?.width ?? 0, scheme, judgeStale: o.judgeStale, exceptions: o.exceptions ?? EXCEPTIONS, ...(o.maxListed === undefined ? {} : { maxListed: o.maxListed }), ...(o.onMatch === undefined ? {} : { onMatch: o.onMatch }) };
+  const ctx: Context = { label, state: o.state, width: page.viewportSize()?.width ?? 0, scheme, judgeStale: o.judgeStale, exceptions: o.exceptions ?? EXCEPTIONS, ...(o.maxListed === undefined ? {} : { maxListed: o.maxListed }) };
   if (o.skipBlank === true && (await isBlank(page))) return [];
   const raw = await scan(page);
   return evaluate(raw, ctx);
