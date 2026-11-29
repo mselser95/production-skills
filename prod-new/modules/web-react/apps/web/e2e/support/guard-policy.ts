@@ -66,27 +66,96 @@ export function isExempt(file: string, tags: readonly string[]): boolean {
   return RAW_RUNNER_SPECS.includes(file) && tags.includes('@support') && !tags.some((t) => t.startsWith('@flow:'));
 }
 
-/** The labels a flow spec passes to `settled(page, '<label>')`, and every use of `settled` as code whose label is not a plain string literal (so the set would be unknowable). A mention inside a string or a comment is not a use. */
-export function findSettledLabels(source: string): { labels: string[]; computed: Finding[] } {
-  const noComments = source
-    .replace(/\/\*[\s\S]*?\*\//g, blank)
-    .replace(/(^|\s)\/\/[^\n]*/g, blank)
-    .replace(/\bimport\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"`][^'"`]*['"`]/g, blank);
-  // The same text with the inside of every string blanked (same length, same line breaks): a word in a title is not a call.
-  const noStrings = noComments.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`/g, (m) => `${m.slice(0, 1)}${blank(m.slice(1, -1))}${m.slice(-1)}`);
-  const literalCall = /\bsettled\s*\(\s*[A-Za-z_$][\w$.]*\s*,\s*(['"])([^'"`\\\n]*)\1\s*[,)]/y;
+/** The source twice, same length and line breaks: `code` with the comments blanked, `bare` with the comments AND the inside of every string and template text blanked. A small scanner, not a regex: a quote inside a string or a comment marker inside a string does not confuse it. */
+function lex(src: string): { code: string; bare: string } {
+  const code: string[] = [];
+  const bare: string[] = [];
+  const mask = (c: string): string => (c === '\n' ? c : ' ');
+  const open: number[] = []; // brace depth at each open `${` of a template
+  let mode: 'code' | 'line' | 'block' | "'" | '"' | '`' = 'code';
+  let depth = 0;
+  for (let i = 0; i < src.length; i++) {
+    const c = src.charAt(i);
+    const n = src.charAt(i + 1);
+    const both = (x: string, y: string = x): void => {
+      code.push(x);
+      bare.push(y);
+    };
+    if (mode === 'line') {
+      if (c === '\n') mode = 'code';
+      both(mask(c));
+    } else if (mode === 'block') {
+      if (c === '*' && n === '/') {
+        both(' ');
+        both(' ');
+        i++;
+        mode = 'code';
+      } else both(mask(c));
+    } else if (mode === 'code') {
+      if (c === '/' && (n === '/' || n === '*')) {
+        mode = n === '/' ? 'line' : 'block';
+        both(' ');
+        both(' ');
+        i++;
+      } else if (c === "'" || c === '"' || c === '`') {
+        mode = c;
+        both(c);
+      } else if (c === '}' && open.length > 0 && open[open.length - 1] === depth - 1) {
+        open.pop();
+        depth--;
+        mode = '`';
+        both(c);
+      } else {
+        if (c === '{') depth++;
+        if (c === '}') depth--;
+        both(c);
+      }
+    } else if (c === '\\') {
+      both(c, ' ');
+      both(n, mask(n));
+      i++;
+    } else if (c === mode || (c === '\n' && mode !== '`')) {
+      mode = 'code';
+      both(c);
+    } else if (mode === '`' && c === '$' && n === '{') {
+      open.push(depth);
+      depth++;
+      mode = 'code';
+      both(c);
+      both(n);
+      i++;
+    } else both(c, mask(c));
+  }
+  return { code: code.join(''), bare: bare.join('') };
+}
+
+/**
+ * The labels a flow spec passes to `settled(page, '<label>')`, the uses of `settled` as code whose label is not a plain string literal (so the set would be unknowable; a
+ * template literal is one, and a line is reported once), and the imports of `settled` under another name (`settled as s`: calls through the alias would be neither collected
+ * nor checked). A mention inside a string, a comment or a type position (`typeof settled`) is not a use.
+ */
+export function findSettledLabels(source: string): { labels: string[]; computed: Finding[]; aliased: Finding[] } {
+  const { code, bare } = lex(source);
   const lines = source.split('\n');
+  const at = (index: number): Finding => {
+    const line = code.slice(0, index).split('\n').length;
+    return { line, text: (lines[line - 1] ?? '').trim() };
+  };
+  const aliased: Finding[] = [];
+  const hidden = bare.split('');
+  for (const m of code.matchAll(/\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"`][^'"`]*['"`]/g)) {
+    if (/\bsettled\s+as\b/.test(m[1] ?? '')) aliased.push(at(m.index));
+    for (let k = m.index; k < m.index + m[0].length; k++) if (hidden[k] !== '\n') hidden[k] = ' ';
+  }
+  const literalCall = /\bsettled\s*\(\s*[A-Za-z_$][\w$.]*\s*,\s*(['"])([^'"`\\\n]*)\1\s*[,)]/y;
   const labels: string[] = [];
   const computed: Finding[] = [];
-  for (const m of noStrings.matchAll(/\bsettled\b/g)) {
+  for (const m of hidden.join('').matchAll(/\bsettled\b/g)) {
+    if (/\btypeof\s*$/.test(code.slice(0, m.index))) continue;
     literalCall.lastIndex = m.index;
-    const lit = literalCall.exec(noComments);
-    if (lit?.[2] !== undefined) {
-      labels.push(lit[2]);
-      continue;
-    }
-    const line = noComments.slice(0, m.index).split('\n').length;
-    computed.push({ line, text: (lines[line - 1] ?? '').trim() });
+    const lit = literalCall.exec(code);
+    if (lit?.[2] !== undefined) labels.push(lit[2]);
+    else if (!computed.some((f) => f.line === at(m.index).line)) computed.push(at(m.index));
   }
-  return { labels, computed };
+  return { labels, computed, aliased };
 }
