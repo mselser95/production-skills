@@ -37,7 +37,9 @@ export const rows: readonly Row[] = [
     render: (spy) => <Button loading onClick={spy('onClick')}>Save</Button>,
   },
   { component: 'Button', state: 'icon only, named by aria-label', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <Button aria-label="Close" leadingIcon={<svg aria-hidden="true" focusable="false" />} onClick={spy('onClick')} /> },
+  { component: 'Button', state: 'icon only, loading', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <Button aria-label="Close" loading leadingIcon={<svg aria-hidden="true" focusable="false" />} onClick={spy('onClick')} /> },
   { component: 'Button', state: 'leading and trailing icons', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <Button leadingIcon="+" trailingIcon=">" onClick={spy('onClick')}>Add</Button> },
+  { component: 'Button', state: 'leading and trailing icons, loading', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <Button loading leadingIcon="+" trailingIcon=">" onClick={spy('onClick')}>Add</Button> },
   {
     component: 'Button',
     state: 'submit inside a form, next to plain text',

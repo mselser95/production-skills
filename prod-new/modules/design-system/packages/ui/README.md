@@ -50,9 +50,14 @@ the tokens carry no colours for one; a test fails if a variant appears without a
   place; a native `disabled` button drops out of the tab order. The handler therefore swallows the click and calls
   `preventDefault()` so a `type="submit"` button does not submit. (Cited from the practices as known; not re-fetched.)
 - `leadingIcon` / `trailingIcon` are decorative (`aria-hidden`); the accessible name comes from the children, or from
-  `aria-label` for an icon-only button. Each slot is a box the component owns (`.ds-button__icon`, from the space scale: 24 px at `md`
-  and above, 16 at `sm`) and an `svg` or an `img` child fills it (`object-fit: contain`), so a graphic with no `width` and `height` (an inline
-  `svg` is 300 by 150 by default) or a large image does not set the size of the button. A text glyph must fit the box.
+  `aria-label` for an icon-only button. The component owns the size of the REPLACED content, not of the slot: an `svg` or an `img` that is a direct
+  child of `.ds-button__icon` is a square from the space scale (24 px at `md` and above, 16 at `sm`, `object-fit: contain`), so a graphic with no
+  `width` and `height` (an inline `svg` is 300 by 150 by default) or a large image does not set the size of the button. The slot sizes itself to its
+  content, so a text glyph keeps its own width (a word is as wide as the word).
+- One rule for `loading`: the button does not change size when it starts loading. The spinner takes the place of the icon: the leading one, or,
+  with no label and no leading icon, the trailing one (an icon-only button). It is drawn over that slot, which keeps its size (the icon stays in it,
+  hidden). A button with no icon to take over (a label alone) gets the spinner beside the label and is wider while it loads: it has no slot to reuse,
+  and reserving room when idle would change every button's idle size. A caller who needs a fixed width gives the button one.
 - Focus ring: `.ds-button:focus-visible` draws an outline from `--ds-color-border-focus`.
 
 | Prop | Type | Default | Notes |
@@ -66,7 +71,7 @@ the tokens carry no colours for one; a test fails if a variant appears without a
 | `onClick`, `className`, `ref`, native `button` attributes | as on a `button` | none | `className` is joined after the `ds-button` classes; `ref` reaches the `<button>`; `onClick` is not called while `loading` |
 
 - **States covered**: default with every callback a caller can pass (`onClick`, `onMouseDown`, `onPointerDown`, `onKeyDown`), secondary and small,
-  destructive and extra large, disabled, loading, icon only named by `aria-label`, leading and trailing icons, `type="submit"` inside a
+  destructive and extra large, disabled, loading, icon only named by `aria-label`, icon only while loading, leading and trailing icons, leading and trailing icons while loading, `type="submit"` inside a
   form next to plain text (`test/rows/Button.rows.tsx`); and, in `Button.test.tsx`, a ref (object and callback), caller attributes, and the class contract.
 - **Accessibility**: a native `<button>`, so Enter and Space activate it (each fires `onClick` once) and the focus order is the browser's. The name
   comes from the children, or from `aria-label` for an icon-only button, and the spinner and the icons are `aria-hidden`, so the name is the
@@ -183,9 +188,11 @@ re-fetched.)
 A `Button` whose only content is an icon. It renders the `Button` component with the graphic in Button's decorative icon slot, so the native
 `<button type="button">`, `disabled`, `loading`, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own and are not
 copied. The package ships no icon set: the caller passes an inline graphic as `children`. The icon box is Button's own (`.ds-button__icon`:
-a square from the space scale, smaller at `sm`, and an `svg` or an `img` child fills it), which an icon button inherits and does not
-duplicate, so a graphic with no `width` and `height`, or a large image, does not size the button. While `loading`, the spinner REPLACES
-the icon (Button puts the spinner beside the icon, which would widen the box), so the button keeps its size when it starts loading.
+the slot sizes itself to its content; an `svg` or an `img` child is a square from the space scale, smaller at `sm`), which an icon button inherits
+and does not duplicate, so a graphic with no `width` and `height`, or a large image, does not size the button. The box is as wide as it is tall
+(the control height of the size, `min-inline-size`) for a graphic and for a text glyph that fits inside it; a longer glyph (a word wider than the
+box) widens the button past square instead of overflowing, and a button that wide changes size when `loading` replaces the glyph with the spinner.
+While `loading`, the spinner REPLACES the icon (the icon is not rendered), so a button whose icon fits keeps its size when it starts loading.
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
@@ -314,21 +321,36 @@ the message into an existing callout after load, or changes its text, chooses th
   only matches under an explicit `dir` attribute on an ancestor (a page that gets its direction from the document language or from a
   parent's computed direction alone does not match it). It is a last resort: logical properties come first, and a rule that needs a
   direction selector at all should be written as a logical property or flex layout instead.
-- Browser floor. Every logical property in this package, and the Switch's direction fix in particular (the thumb at
-  `inset-inline-start`), mirrors correctly only when the consumer's build targets browsers that support logical insets NATIVELY. With an
-  older target, the CSS tooling lowers `inset-inline-start` to `left` / `right` under a list of right-to-left languages
-  (`:lang(ar)`, `:lang(he)`, ...), which follows the page language and not the `dir` attribute, and the direction defect returns: a
-  page that sets `dir="rtl"` with `lang="en"` mirrors wrongly. The first versions with the logical inset properties are Chrome and Edge 87,
-  Firefox 63 and Safari 14.1; the other features the stylesheets use (`:is()`, logical corner radii, `:focus-visible`) raise the floor to
-  Chrome and Edge 89, Firefox 85 and Safari 15.4 (limited by logical corner radii in Chrome and Edge, and by `:focus-visible` in Firefox
-  and Safari). These versions were read from the platform's published compatibility data on 2026-11-29, desktop browsers only. A consumer
-  sets its build's CSS target (a browserslist query, the bundler's `build.cssTarget`, or the CSS compiler's `targets`) to at least that floor and checks that the built stylesheet still contains
-  `inset-inline-start`, not `left` / `right` under `:lang()`.
+- Browser floor, computed and not written from memory. `test/browser-floor.ts` holds ONE table: each CSS feature the stylesheets use, the first
+  stable desktop release with it (unprefixed) in Chrome, Edge, Firefox and Safari, a `role` and a `source` (`unverified`, or `verified: <date>`
+  once a row is checked against the published compatibility data). `required` means the component breaks or misrenders without the feature
+  (a dropped `:focus-visible` rule leaves no focus indicator; a dropped `:is()` rule leaves an unsized svg at 300 by 150); `enhancement` means
+  the control stays usable and legible and the row's note names the fallback (`accent-color`: the platform's default accent; `gap`: items touch;
+  `overflow-wrap: anywhere`: a long word overflows; `@media (forced-colors)`: it only matters in that mode). `test/browser-floor.test.ts` walks
+  EVERY stylesheet under `src/` and requires every property, custom property, value function (`calc()`, `var()`, `min()`, `color-mix()`, ...),
+  pseudo-class and pseudo-element, at-rule and media feature it finds to be in that table or in `UNIVERSAL`, the short list of features that
+  every browser had at or before the computed floor (the test checks that rule against the versions written there): an unlisted feature fails the
+  test naming the stylesheet and the feature, so a new CSS feature forces a decision about the floor. Not collected: the keywords of a property
+  (`overflow-wrap: anywhere` is a row because it is newer than its property and is matched as that exact pair; a new keyword of a known property is
+  not found), units, and selector parts other than pseudos, attribute selectors, combinators and `&`. The package imports no stylesheet from the
+  theme (the components name its tokens with `var()` and the consumer loads the theme), so there is no theme stylesheet to walk; the test checks
+  that no `.css` import leaves the package. The floor is the per-browser MAXIMUM over the `required` rows that a stylesheet uses, and a test compares
+  the sentence below with the computed one, word for word, so it cannot drift:
+
+  Computed browser floor: Chrome 88 (`:is()`), Edge 88 (`:is()`), Firefox 85 (`:focus-visible`), Safari 15.4 (`:focus-visible`).
+
+  Why it matters for direction: the Switch's thumb sits at `inset-inline-start`, which mirrors correctly only when the consumer's build targets
+  browsers that support logical insets NATIVELY. With an older target, the CSS tooling lowers `inset-inline-start` to `left` / `right` under a list of
+  right-to-left languages (`:lang(ar)`, `:lang(he)`, ...), which follows the page language and not the `dir` attribute, and the direction defect
+  returns: a page that sets `dir="rtl"` with `lang="en"` mirrors wrongly. A consumer sets its build's CSS target (a browserslist query, the
+  bundler's `build.cssTarget`, or the CSS compiler's `targets`) to at least the floor above and checks that the built stylesheet still contains
+  `inset-inline-start`, not `left` / `right` under `:lang()`. Desktop browsers only; rows marked `unverified` in the table have not been checked
+  against the compatibility data.
 - Focus-ring targets: a `:focus-visible` rule counts as a component's ring only when its target names a class of that component's own
   stylesheet (`ds-<name>`, `ds-<name>__part`, `ds-<name>--modifier`; `ds-icon-button` for `IconButton`), or of the stylesheet it documents
-  as its source (`RING_SOURCES` in `test/css.ts`: `IconButton` draws no ring and uses Button's). A target that can match another component's
+  as its source (`RING_SOURCES` in `test/css.ts`: `IconButton` draws no ring and uses Button's; `test/interactive.test.tsx` pins the exact value, so adding a source means editing BOTH files). A target that can match another component's
   elements (a negation such as `:not(.x)`, a bare attribute such as `[class]`, an element selector such as `button`, `*`, or an `:is()` list with
-  such an item) is reported like the universal one, by `foreignFocusRings` (`test/css.ts`, run from `test/interactive.test.tsx`).
+  such an item) is reported like the universal one, by `foreignFocusRings` (`test/css.ts`, run from `test/interactive.test.tsx`). A ring on a CHILD element of the component's own class (`.ds-menu a:focus-visible`) is reported too, because the target is its last compound (`a`): the way out is a class on that element, `.ds-menu__link:focus-visible`; the finding's message says so (`FOREIGN_RING_MESSAGE`).
 - Forced colours: a stylesheet may use the query `(forced-colors: active)` and may not name a system colour (the grammar
   refuses them as named colours). So a state a fill carries must also be carried by a border or a position.
 - The size of a control's box comes from `space.inline.lg` (1.5rem) and its height from `controlHeight`; no token is named for a
@@ -352,8 +374,10 @@ bites by breaking a block. Replace `Divider` by your name.
 2. `src/components/<Name>/<Name>.css` (or `<Name>.module.css`): every colour, space, radius, font size, weight, line height,
    z-index and motion value is a `var(--ds-...)` the theme contract offers (see the token rule below). An interactive
    component (one whose rows render a control, see step 4) draws `:focus-visible` from `--ds-color-border-focus`; every `animation` / `transition` has an off-switch for
-   the same selector under `@media (prefers-reduced-motion: reduce)`. *Checked by: `test/guard.test.ts`,
-   `test/css-contract.test.ts`, and `test/interactive.test.tsx` for the focus ring.*
+   the same selector under `@media (prefers-reduced-motion: reduce)`. Every CSS feature the stylesheet uses (property, value function, pseudo,
+   at-rule, media feature) is a row of `FLOOR_TABLE` or an item of `UNIVERSAL` in `test/browser-floor.ts` (see "Browser floor"): a new feature is
+   added there with its role, and the README's computed floor sentence is updated if it moves. *Checked by: `test/guard.test.ts`,
+   `test/css-contract.test.ts`, `test/browser-floor.test.ts`, and `test/interactive.test.tsx` for the focus ring.*
 3. `src/components/<Name>/<Name>.test.tsx`: line 1 is a provenance header; test with `@testing-library/react` and
    `@testing-library/user-event` only (no jsdom APIs). The import form that passes both vitest and `tsc` under `nodenext`
    is the NAMED export, `import { userEvent } from '@testing-library/user-event';` then `const user = userEvent.setup();`.
@@ -379,7 +403,7 @@ bites by breaking a block. Replace `Divider` by your name.
    finding `noEnabledRow` says "no enabled row" and the fix is to add the plain, enabled row. A row that puts a control of the CALLER's own
    inside the component (a button as a card's child) marks it `data-row-content` so it is not counted, but ONLY in a row of a CONTAINER
    component: the marker is honoured for the pinned set `CONTAINER_COMPONENTS` (today `['Card']`), `rowMarkerFindings` reports it anywhere else
-   (another component's row, a prop of a component, a wrapper around a component), and a test pins the list. To add a container component, a
+   (another component's row, a prop of a component, a wrapper around a component other than the pinned `CONTENT_COMPONENTS`, today `['Button']`: the package's own control a consumer puts inside a card, whose own rows run every rule on it, so the Card row's control meets the minimum target size), and a test pins both lists (`test/row-content.test.tsx`). To add a container component, a
    maintainer edits that one list, `CONTAINER_COMPONENTS` in `test/support/rendered.ts`, and the list pinned in `test/interactive.test.tsx`
    (the test named "the container components, the only ones ..."): a visible, reviewed edit. *Checked by:
    `test/rendered.test.tsx` and `test/interactive.test.tsx`.*

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
-import { classPrefixOf, focusRingOk, focusRingTargets, foreignFocusRings, ownFocusRingTargets, RING_SOURCES, universalFocusRings } from './css.ts';
+import { classPrefixOf, focusRingOk, focusRingTargets, FOREIGN_RING_MESSAGE, foreignFocusRings, ownFocusRingTargets, RING_SOURCES, universalFocusRings } from './css.ts';
 import { structureFindings } from './rules.ts';
 import { CONTAINER_COMPONENTS, focusableWithoutRing, isControl, isRowModule, keyboardFocusable, noEnabledRow, rendersInteractive, rowMarkerFindings } from './support/rendered.ts';
 import type { Row } from './support/rendered.ts';
@@ -54,7 +54,7 @@ describe('the components that are interactive, decided from their rendered rows'
       expect(noEnabledRow(rowsOf(name)), name).toEqual([]);
       expect(rowMarkerFindings(rowsOf(name)), name).toEqual([]);
       expect(universalFocusRings(sheet(name)), `${name}.css: a focus ring on every element`).toEqual([]);
-      expect(foreignFocusRings(sheet(name), prefixesOf(name)), `${name}.css: a focus ring on a selector that can match another component's elements`).toEqual([]);
+      expect(foreignFocusRings(sheet(name), prefixesOf(name)), `${name}.css: ${FOREIGN_RING_MESSAGE}`).toEqual([]);
     });
   }
 

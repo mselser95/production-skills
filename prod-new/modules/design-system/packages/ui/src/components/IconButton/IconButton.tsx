@@ -19,6 +19,6 @@ export type IconButtonProps = Omit<ButtonProps, 'children' | 'leadingIcon' | 'tr
  * not accepted by the types and are dropped at run time too (an object typed as `ButtonProps` can be spread in without an error).
  */
 export function IconButton({ size = 'md', loading = false, className, children, ...rest }: IconButtonProps) {
-  // While loading the spinner REPLACES the icon (Button puts the spinner beside the icon): the box stays as wide as it is tall, so the button does not change size.
+  // While loading the spinner REPLACES the icon (no slot is rendered, so the icon is not in the tree): the box stays as wide as it is tall (`min-inline-size`), so a graphic or a short text glyph never changes the size of the button.
   return <Button {...rest} size={size} loading={loading} className={cx('ds-icon-button', `ds-icon-button--${size}`, className)} leadingIcon={loading ? undefined : children} trailingIcon={undefined} />;
 }

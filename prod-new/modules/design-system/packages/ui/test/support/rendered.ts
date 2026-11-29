@@ -327,6 +327,14 @@ const MARKER = 'data-row-content';
  */
 export const CONTAINER_COMPONENTS: readonly string[] = ['Card'];
 
+/**
+ * The ONE pinned set of components a caller's marked content (`data-row-content`) may be built from: the package's own control a consumer would
+ * put inside a container, here Button. Such a component is exempt from the CONTAINER row's interactivity rules because its own rows file already
+ * runs every rule on it; any other component inside a marked element stays a finding (it would be hidden with no rows of its own). A test pins
+ * this list, so a new exemption is a visible edit.
+ */
+export const CONTENT_COMPONENTS: readonly string[] = ['Button'];
+
 /** A tabindex that is an integer, or null (absent, empty, `1.5`, `x`: the browser ignores those). */
 function tabindexOf(el: Element): number | null {
   const tab = el.getAttribute('tabindex');
@@ -407,7 +415,8 @@ const nameOf = (type: unknown): string => (typeof type === 'function' ? type.nam
  * Where the `data-row-content` marker may appear. It is honoured only on a HOST element the rows file passes as children of a
  * component in `CONTAINER_COMPONENTS` (found by walking the elements the row returns, not the DOM), and that element may hold no
  * component of its own: a marker passed as a PROP to a component lands on the component's own element and would hide it from the
- * focus-ring and accessible-name rules, and a marked wrapper around a component would hide that one. Anything else is a finding,
+ * focus-ring and accessible-name rules, and a marked wrapper around a component would hide that one (except a `CONTENT_COMPONENTS` one: its own
+ * rows run every rule on it). Anything else is a finding,
  * also a marker that reaches the DOM by another road (a different prop, a spread).
  */
 export function rowMarkerFindings(rows: readonly Row[]): string[] {
@@ -424,7 +433,7 @@ export function rowMarkerFindings(rows: readonly Row[]): string[] {
         else if (has && !container) out.push(`${row.state}: ${MARKER} in a row of ${row.component}, which is not a container component (${CONTAINER_COMPONENTS.join(', ')}); a container is added to CONTAINER_COMPONENTS in test/support/rendered.ts`);
         else if (has && !inRow) out.push(`${row.state}: ${MARKER} on an element that is not inside ${row.component}'s children`);
         else if (has) marked += 1;
-        if (!host && !has && inMarked) out.push(`${row.state}: a component (<${nameOf(child.type)}>) inside a ${MARKER} element would be hidden with it`);
+        if (!host && !has && inMarked && !CONTENT_COMPONENTS.includes(nameOf(child.type))) out.push(`${row.state}: a component (<${nameOf(child.type)}>) inside a ${MARKER} element would be hidden with it`);
         walk(child.props['children'] as ReactNode, inRow || (!host && nameOf(child.type) === row.component), inMarked || has);
       }
     };

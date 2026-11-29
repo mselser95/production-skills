@@ -515,6 +515,12 @@ function isOwnedTarget(target: string, prefixes: readonly string[]): boolean {
 export function ownFocusRingTargets(src: string, prefixes: readonly string[]): string[] {
   return focusRingTargets(src).filter((t) => isOwnedTarget(t, prefixes));
 }
+/**
+ * The message of a foreign-ring finding. A ring on a CHILD element of the component's own class (`.ds-menu a:focus-visible`) is reported
+ * too: the target is read from its last compound (`a`), which can match another component's elements. The way out is in the message.
+ */
+export const FOREIGN_RING_MESSAGE =
+  "a focus ring on a selector that can match another component's elements (a ring on a child element of the component's own class, such as `.ds-menu a:focus-visible`, is reported too: put a class on that element and target the class, `.ds-menu__link:focus-visible`)";
 /** The ring rules of a stylesheet whose target is not the component's own (universal ones included), as the selector text of each rule. */
 export function foreignFocusRings(src: string, prefixes: readonly string[]): string[] {
   const { decls } = parseCss(stripCss(src));
