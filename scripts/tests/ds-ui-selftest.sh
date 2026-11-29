@@ -100,7 +100,7 @@ PY
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
 grep -q "environment: 'jsdom'" "$pkg/vitest.config.ts" && grep -q "setupFiles" "$pkg/vitest.config.ts" && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
-for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts test/readme-duty.ts test/form-types.test.tsx src/internal/name.ts; do
+for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts test/readme-duty.ts test/form-types.test.tsx src/internal/name.ts src/components/IconButton/IconButton.tsx src/components/IconButton/IconButton.css src/components/IconButton/IconButton.test.tsx src/components/Badge/Badge.tsx src/components/Badge/Badge.css src/components/Badge/Badge.test.tsx src/components/Card/Card.tsx src/components/Card/Card.css src/components/Card/Card.test.tsx src/components/Callout/Callout.tsx src/components/Callout/Callout.css src/components/Callout/Callout.test.tsx test/rows/IconButton.rows.tsx test/rows/Badge.rows.tsx test/rows/Card.rows.tsx test/rows/Callout.rows.tsx test/icon-button-types.test.tsx test/batch2-css.test.ts test/batch2-readme.test.ts; do
   [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
 done
 
@@ -226,7 +226,7 @@ sys.stdout.write("\n".join(out) + ("\n" if out else ""))
 PY
 docs() { python3 -I -B "$tmp/docs.py" "$1"; }
 hits="$(docs "$pkg")"
-[[ -z "$hits" ]] && pass "every component directory (Button, Input, Checkbox, Switch ...) has test/rows/<Name>.rows.tsx and a '## <Name>' README section (text scan)" || fail "component rows or README sections" "$(head -c 300 <<<"$hits")"
+[[ -z "$hits" ]] && pass "every component directory (Button, Input, Checkbox, Switch, IconButton, Badge, Card, Callout ...) has test/rows/<Name>.rows.tsx and a '## <Name>' README section (text scan)" || fail "component rows or README sections" "$(head -c 300 <<<"$hits")"
 rm -rf "$tmp/pkg-mut"; mkdir -p "$tmp/pkg-mut/test"; cp -R "$pkg/src" "$tmp/pkg-mut/src"; cp -R "$pkg/test/rows" "$tmp/pkg-mut/test/rows"; cp "$pkg/README.md" "$tmp/pkg-mut/README.md"
 [[ -z "$(docs "$tmp/pkg-mut")" ]] && pass "docs control: the copy placed the same way is clean" || fail "docs control: the unmutated copy was flagged"
 rm -f "$tmp/pkg-mut/test/rows/Switch.rows.tsx"
@@ -657,6 +657,55 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rendered: a row of the new component names a component the index does not export" test/rows/Switch.rows.tsx "$R" "names a component" "    component: 'Switch',
     state: 'off, with every callback a caller can pass'," "    component: 'Swtch',
     state: 'off, with every callback a caller can pass',"
+    # ---- batch 2: IconButton, Badge, Card, Callout (behaviour, types, owned attributes, stylesheets, rows, README). Every old text is unique in its file.
+    IB=src/components/IconButton/IconButton.tsx; IBT=src/components/IconButton/IconButton.test.tsx
+    BD=src/components/Badge/Badge.tsx; BDC=src/components/Badge/Badge.css; BDT=src/components/Badge/Badge.test.tsx
+    CD=src/components/Card/Card.tsx; CDT=src/components/Card/Card.test.tsx
+    CO=src/components/Callout/Callout.tsx; COC=src/components/Callout/Callout.css; COT=src/components/Callout/Callout.test.tsx
+    B2C=test/batch2-css.test.ts; B2R=test/batch2-readme.test.ts
+    mutate "IconButton: the icon is exposed to assistive technology" $B "$IBT" "icon is decorative" "<span className=\"ds-button__icon\" aria-hidden=\"true\">
+          {leadingIcon}" "<span className=\"ds-button__icon\">
+          {leadingIcon}"
+    mutate "IconButton: the size class is no longer written" $IB "$IBT" "adds ds-icon-button" "\`ds-icon-button--\${size}\`" "\`ds-icon-btn--\${size}\`"
+    mutate "IconButton: the size is no longer passed to Button (the height stays md)" $IB "$IBT" "adds ds-icon-button" "<Button {...rest} size={size}" "<Button {...rest}"
+    mutate "Badge: the badge is made focusable" $BD "$BDT" "is not focusable|owns role, tabindex" "'tabIndex': undefined" "'tabIndex': 0"
+    mutate "Badge: the badge becomes a live region" $BD "$BDT" "is not a live region|owns role, tabindex" "'aria-live': undefined" "'aria-live': 'polite'"
+    mutate "Badge: a caller's role is forwarded (the owned role is dropped)" $BD "$BDT" "owns role, tabindex" "{ role: undefined, " "{ "
+    mutate "Card: aria-labelledby points at nothing" $CD "$CDT" "named by its heading|aria-labelledby points at the heading" "aria-labelledby={headingId}" "aria-labelledby=\"nothing\""
+    mutate "Card: the heading level is hard-coded" $CD "$CDT" "writes the level the caller gives" "HEADINGS[headingLevel]" "HEADINGS[2]"
+    mutate "Card: a caller's aria-label wins over the heading" $CD "$CDT" "owns aria-labelledby, aria-label and role" "const OWNED = { role: undefined, 'aria-label': undefined } as const;" "const OWNED = { role: undefined } as const;"
+    mutate "Callout: the default role is a live region" $CO "$COT" "has no role and is not a live region by default" "role = 'none'," "role = 'status',"
+    mutate "Callout: role alert is no longer written" $CO "$COT" "polite live region" "const live = role === 'none' ? {} : { role };" "const live = role === 'none' || role === 'alert' ? {} : { role };"
+    mutate "css: a padding-left in the Callout stylesheet" $COC "$CC" "Callout: only logical properties" "  padding-inline: var(--ds-space-inset-md);" "  padding-left: var(--ds-space-inset-md);"
+    mutate "guard: a hard-coded colour in the Badge stylesheet" $BDC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-primary);" "  color: #cc0000;"
+    mutate "css: the danger Callout reads the wrong feedback group" $COC "$B2C" "Callout: danger reads" "  background-color: var(--ds-color-feedback-negative-bg);" "  background-color: var(--ds-color-feedback-positive-bg);"
+    mutate "css: two Callout tones share one border style" $COC "$B2C" "border style of its own" "  border-inline-start-style: double;" "  border-inline-start-style: solid;"
+    mutate "rendered: IconButton's overridable table is no longer counted" test/rows/IconButton.rows.tsx "$R" "declared once per component" "export const overridable: Overridable = { IconButton: { type: 'a default of button, as on Button: a caller passes submit or reset' } };" "export const overridable: Overridable = { IconButton: { type: 'a default of button, as on Button: a caller passes submit or reset', 'aria-busy': 'free text' } };"
+    mutate "readme: a component with no README section (Callout)" README.md "$CR" "Callout: has its own section" "## Callout
+" "## Calloutx
+"
+    mutate "readme: the public-surface paragraph no longer names IconButtonProps" README.md "$CR" "IconButton: the public-surface paragraph names it" "\`IconButtonProps\`, \`NamedByAttribute\`" "\`NamedByAttribute\`"
+    mutate "readme: IconButton has no API table" README.md "$B2R" "IconButton: an API table" "| Prop | Type | Default | Notes |
+|---|---|---|---|
+| \`children\` | \`ReactNode\` | required |" "| \`children\` | \`ReactNode\` | required |"
+    mutate "readme: the Callout section no longer says why a static callout has no role" README.md "$B2R" "Callout: says why a static callout" "announce a change" "announce an event"
+    rows_away() { # <Name> : the rows file of a new component is moved away and back: the rendered suite must notice (control GREEN first)
+      local n="$1" m mrc
+      control_ok "$R" || { fail "mutant a new component ($n) whose rows file is gone: control (unmutated) is not green"; return; }
+      mv "$pk/test/rows/$n.rows.tsx" "$tmp/$n.rows.away"
+      m="$(pm vitest run "$R")"; mrc=$?
+      mv "$tmp/$n.rows.away" "$pk/test/rows/$n.rows.tsx"
+      verdict "a new component ($n) whose rows file is gone" "$mrc" "$m" "has at least one row"
+    }
+    rows_away IconButton
+    rows_away Callout
+    # the name requirement is a type: with the nameless form allowed, the @ts-expect-error cases of test/icon-button-types.test.tsx stop being errors
+    cp "$pk/src/internal/name.ts" "$tmp/name.bak"
+    if ! patch "$pk/src/internal/name.ts" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string };" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string } | Record<never, never>;" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant IconButton name requirement removed: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant IconButton name requirement removed (the nameless case compiles): typecheck stayed GREEN" || { pass "mutant IconButton name requirement removed (the nameless case compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/name.bak" "$pk/src/internal/name.ts"
     # ---- review round 1: the mixed state without a render, owned role / aria-checked / type, the logical-property rule, the README duty
     CC_=test/css.ts; RD=test/readme-duty.ts
     mutate "Checkbox: the change handler no longer writes the mixed state back" $CB "$CBT" "controlled, with a handler that does nothing|controlled, with a parent that sets" "      if (controlled && indeterminate) element.indeterminate = true;" ""

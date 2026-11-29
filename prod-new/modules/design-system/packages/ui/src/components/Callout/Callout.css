@@ -1,0 +1,54 @@
+/* Tones map onto the contract's feedback groups: info -> info, success -> positive, warning -> caution, danger -> negative.
+   Colour is not the only cue: the start edge has its own border style per tone (dotted, solid, dashed, double). */
+.ds-callout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-stack-xs);
+  box-sizing: border-box;
+  padding-block: var(--ds-space-inset-sm);
+  padding-inline: var(--ds-space-inset-md);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-default);
+  border-inline-start-width: var(--ds-border-width-thick);
+  border-radius: var(--ds-radius-md);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.ds-callout__title {
+  margin: 0;
+  font-weight: var(--ds-font-weight-semibold);
+}
+
+.ds-callout__body {
+  min-inline-size: 0;
+}
+
+.ds-callout--info {
+  background-color: var(--ds-color-feedback-info-bg);
+  border-color: var(--ds-color-feedback-info-border);
+  border-inline-start-style: dotted;
+  color: var(--ds-color-feedback-info-text);
+}
+
+.ds-callout--success {
+  background-color: var(--ds-color-feedback-positive-bg);
+  border-color: var(--ds-color-feedback-positive-border);
+  border-inline-start-style: solid;
+  color: var(--ds-color-feedback-positive-text);
+}
+
+.ds-callout--warning {
+  background-color: var(--ds-color-feedback-caution-bg);
+  border-color: var(--ds-color-feedback-caution-border);
+  border-inline-start-style: dashed;
+  color: var(--ds-color-feedback-caution-text);
+}
+
+.ds-callout--danger {
+  background-color: var(--ds-color-feedback-negative-bg);
+  border-color: var(--ds-color-feedback-negative-border);
+  border-inline-start-style: double;
+  color: var(--ds-color-feedback-negative-text);
+}

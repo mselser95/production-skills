@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -16,6 +16,7 @@ Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `C
 | Styling | one co-located `*.css` per component, `var(--ds-...)` only | the theme contract is a typed set of CSS custom properties (`contractShape`, `contract.color.text.primary === 'var(--ds-color-text-primary)'`); apps load `@ds-scope/tokens/css` and the theme CSS once |
 | Elements | `Button` renders a `<button>`, `type="button"` by default | native keyboard, focus and `disabled` semantics |
 | Form controls | `Input` renders `<input type="text">`, `Checkbox` `<input type="checkbox">`, `Switch` `<input type="checkbox" role="switch">`, each with a native `<label>` | native focus, keyboard, form submission and label click target; the state is the element's own (see `Switch` for why it is not a button) |
+| Content components | `IconButton` renders `Button` (not a copy of it), `Badge` a `<span>`, `Card` an `<article>` or a `<div>`, `Callout` a `<div>` | native elements first; the one decision a reader cannot see in the markup, the live-region role of `Callout`, is a prop with a default of none (see its section) |
 
 Versions of the tools used to measure the package: Node 26.7.0, pnpm 10.34.3, TypeScript 7.0.2, Vitest 5.1.1.
 The `catalog:` entries in this package's `package.json` resolve through the catalog lines below. They live in the monorepo root's
@@ -148,6 +149,97 @@ re-fetched.)
 - **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: not reported, as for `Checkbox`);
   that the `:dir(rtl)` rule moves the thumb (layout is not computed in jsdom), contrast of the track and
   thumb against the page and against each other, forced-colours rendering, the real focus ring, reduced motion.
+
+## IconButton
+
+A `Button` whose only content is an icon. It renders the `Button` component with the graphic in Button's decorative icon slot, so the native
+`<button type="button">`, `disabled`, `loading`, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own and are not
+copied. The package ships no icon set: the caller passes an inline graphic as `children`.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `children` | `ReactNode` | required | the icon, passed inline; decorative, wrapped in an `aria-hidden` element, never part of the name |
+| `aria-label` \| `aria-labelledby` | `string` \| `string` | one required | the accessible name. `IconButtonProps` is a UNION of the two (`NamedByAttribute`, exported): a nameless icon button does not compile, and a wrapper that removes keys uses `DistributiveOmit`, not `Omit` (tested in `test/icon-button-types.test.tsx`) |
+| `variant`, `size`, `loading`, `disabled`, `type`, handlers, `ref` | as on `Button` | as on `Button` | passed to `Button`; `type` is a default of `button` and a caller may pass `submit` or `reset` |
+| `leadingIcon`, `trailingIcon` | not props | none | the icon is the child; the two Button slots are refused by the types |
+
+- **States covered**: default, named by `aria-label`, named by `aria-labelledby`, each variant and size, disabled, loading, a text glyph as the
+  icon, submit inside a form, a ref (object and callback).
+- **Accessibility**: the name is an attribute, so it is required by the types and it is the whole name (a `title` is not one: that is a
+  compile error too). The icon is `aria-hidden`. The target is the Button size's control height in both directions: the stylesheet gives
+  the inline size from `controlHeight.<size>` and no horizontal padding, and the smallest, `sm`, is 2rem (`packages/tokens/src/json/dimensions.json`),
+  so the target is never below 24 by 24 CSS pixels (WCAG 2.2, 2.5.8). `disabled` leaves the tab order; `loading` keeps focus and says
+  `aria-busy` and `aria-disabled`, as on Button. There is no pressed or toggle variant, because Button has none (no pressed state exists to reuse).
+  The focus ring is Button's, drawn from `--ds-color-border-focus`.
+- **Not checked here**: a name that is empty at run time (`aria-label=""`: the types accept any string, nothing reports it); that the
+  graphic the caller passes is itself marked decorative where it is a bare image (the wrapper is hidden, so a graphic inside it is hidden too);
+  the real size of the target in a browser, contrast of the graphic against the button, the real focus ring.
+
+## Badge
+
+A small status label: a `<span>` whose text is the content. It is not a live region (a change of its text is not announced), not focusable and
+not interactive: it takes no handler in any row, and `role`, `tabIndex` and the live-region attributes (`aria-live`, `aria-atomic`,
+`aria-relevant`) are owned by the component and are not props (a value passed through a cast is dropped).
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `tone` | `'neutral' \| 'info' \| 'success' \| 'warning' \| 'danger'` (`BadgeTone`, listed in `BADGE_TONES`) | `neutral` | `neutral` is the surface and border colours; each other tone is one `color.feedback.<group>` of the theme contract (success is `positive`, warning is `caution`, danger is `negative`), for its fill, border and text |
+| `className`, `ref`, native `span` attributes | as on a `span` | none | `className` is joined after `ds-badge ds-badge--<tone>`; `ref` reaches the span |
+
+- **States covered**: neutral and each tone, beside plain text, with a caller class.
+- **Accessibility**: the tone must not be conveyed by colour alone (WCAG 2.2, 1.4.1): assistive technology reads the text and nothing else,
+  so the text has to say what the status is (`Overdue`, `Failed`), never `Status` and a red fill. No tone writes an attribute or a hidden string
+  (there would be nothing to translate it). A badge that must be announced when it changes belongs in a `Callout` with a live-region role, or in
+  a live region the page owns.
+- **Not checked here**: that the words of a badge mean something without its colour; contrast of each tone's text on its fill (the pairs are
+  the theme's `color.feedback` colours, whose contrast is the tokens package's concern); forced-colours rendering; long text wrapping.
+
+## Card
+
+A content container. Without a heading it is a plain `<div>` with no role. With a heading it is an `<article>` named by that heading:
+`aria-labelledby` points at the heading's own generated id (`useId`), and the heading is an `<h1>` to `<h6>` as the caller says.
+
+**Why `<article>` and not `<section>`.** A `<section>` with an accessible name is exposed as a `region` landmark, and a page of many cards
+would then offer many landmarks, which defeats the landmark list (the Authoring Practices ask for few). An `<article>` is a self-contained
+composition and is not a landmark, so many named cards stay quiet in the landmark list and still have a name. The cost: a card that is not a
+self-contained unit (a settings group, say) is still announced as an article. (Cited from the practices as known; not re-fetched, and how each
+screen reader lists articles was not measured.)
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `heading` | `ReactNode` | none | the visible heading and the card's name; an empty value counts as no heading and gives the plain `<div>` |
+| `headingLevel` | `1 \| 2 \| 3 \| 4 \| 5 \| 6` (`CardHeadingLevel`, listed in `CARD_HEADING_LEVELS`) | required with `heading` | the level depends on where the card sits in the page, so there is no default and none is hard-coded. `CardProps` is a union: the pair comes together or not at all, and a wrapper that removes keys uses `DistributiveOmit` |
+| `role`, `aria-label`, `aria-labelledby` | not props | `article` when headed, none otherwise | owned by the component: a value passed through a cast is dropped |
+| `children`, `className`, `ref`, native attributes | as on an element | none | `ref` is typed for the root, an `HTMLElement`, because the root differs; the rest props land on the root |
+
+- **States covered**: heading at a level, another level, no heading (plain `<div>`), a control inside, a caller class, a ref with and without a heading.
+- **Accessibility**: the article's name is its heading (`getByRole('article', { name })`), and the heading is found at the level given
+  (`getByRole('heading', { level })`); two cards point at their own headings; the card is not interactive and takes no handler (a handler on it is
+  a finding of the rendered-tree check: put the control inside).
+- **Not checked here**: that the level fits the page's outline (the component cannot see the page); that a screen reader lists or skips an
+  `article` the way the practices describe; layout and overflow in a narrow container; contrast of the text on the raised surface.
+
+## Callout
+
+An inline message. The decision is the role. A live-region role (`status`, `alert`) makes assistive technology announce a change; content that
+was already on the page when it loaded is not announced by it, so a static callout with a live-region role gains nothing and can be noisy or
+silent depending on the browser. So the default is no role: the message is read in page order like any text. A caller who inserts the callout
+after load, or changes its text, chooses the role.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `tone` | `'info' \| 'success' \| 'warning' \| 'danger'` (`CalloutTone`, listed in `CALLOUT_TONES`) | `info` | one `color.feedback.<group>` of the theme contract each (success is `positive`, warning is `caution`, danger is `negative`) for fill, border and text |
+| `role` | `'none' \| 'status' \| 'alert'` (`CalloutRole`, listed in `CALLOUT_ROLES`) | `none` | `none` writes no role. `status` is a polite live region: use it for a result the user did not ask to wait for (saved, copied). `alert` is an assertive one that interrupts: use it only for a failure or a warning the user must act on now. Both are for a callout that appears or changes after load, never for one that is there on first render. The role does not follow the tone: a `danger` callout is not an alert unless asked |
+| `title` | `ReactNode` | none | an optional bold first line; a `<p>`, not a heading, so it does not enter the outline. It replaces the native `title` attribute, which is not forwarded |
+| `className`, `ref`, native `div` attributes | as on a `div` | none | `className` is joined after `ds-callout ds-callout--<tone>`; `ref` reaches the root `div` |
+
+- **States covered**: default (info, no role), success with a title, warning as `status`, danger as `alert`, an explicit `none`.
+- **Accessibility**: the tone is not conveyed by colour alone (WCAG 2.2, 1.4.1): the title or the message has to say it (`Error`, `Warning`),
+  and the start edge is drawn in a border style of its own per tone (dotted, solid, dashed, double) as a second cue that is not a colour. The
+  styles are a secondary cue, not a name: the words are the first. No hidden text is added, so nothing needs translating.
+- **Not checked here**: whether each browser and screen reader announces a `status` or `alert` inserted after load (support varies and jsdom
+  has no announcements: the tests check the role, not the announcement); that the words name the tone; contrast of each tone's text on its
+  fill and of the border styles against the page; forced-colours rendering.
 
 ## Form-control rules the stylesheets follow
 

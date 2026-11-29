@@ -1,0 +1,42 @@
+/* Tones map onto the contract's feedback groups: info -> info, success -> positive, warning -> caution, danger -> negative. */
+.ds-badge {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  padding-block: var(--ds-space-inset-xs);
+  padding-inline: var(--ds-space-inline-sm);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-default);
+  border-radius: var(--ds-radius-full);
+  background-color: var(--ds-color-surface-sunken);
+  color: var(--ds-color-text-primary);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-xs);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-tight);
+  overflow-wrap: anywhere;
+}
+
+.ds-badge--info {
+  background-color: var(--ds-color-feedback-info-bg);
+  border-color: var(--ds-color-feedback-info-border);
+  color: var(--ds-color-feedback-info-text);
+}
+
+.ds-badge--success {
+  background-color: var(--ds-color-feedback-positive-bg);
+  border-color: var(--ds-color-feedback-positive-border);
+  color: var(--ds-color-feedback-positive-text);
+}
+
+.ds-badge--warning {
+  background-color: var(--ds-color-feedback-caution-bg);
+  border-color: var(--ds-color-feedback-caution-border);
+  color: var(--ds-color-feedback-caution-text);
+}
+
+.ds-badge--danger {
+  background-color: var(--ds-color-feedback-negative-bg);
+  border-color: var(--ds-color-feedback-negative-border);
+  color: var(--ds-color-feedback-negative-text);
+}

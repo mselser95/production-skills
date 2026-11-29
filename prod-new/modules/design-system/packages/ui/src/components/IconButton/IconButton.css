@@ -1,0 +1,23 @@
+/* A Button with no label: the box is as wide as it is tall (the Button size's control height), never below the smallest
+   control height, so the target is not under 24 by 24 CSS pixels (WCAG 2.2, 2.5.8). The doubled class wins over the
+   Button size rules whatever the order the two stylesheets load in. */
+.ds-button.ds-icon-button {
+  min-inline-size: var(--ds-control-height-md);
+  padding-inline: 0;
+}
+
+.ds-button.ds-icon-button--sm {
+  min-inline-size: var(--ds-control-height-sm);
+}
+
+.ds-button.ds-icon-button--md {
+  min-inline-size: var(--ds-control-height-md);
+}
+
+.ds-button.ds-icon-button--lg {
+  min-inline-size: var(--ds-control-height-lg);
+}
+
+.ds-button.ds-icon-button--xl {
+  min-inline-size: var(--ds-control-height-xl);
+}

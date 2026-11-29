@@ -1,0 +1,22 @@
+import type { ReactNode } from 'react';
+import { cx } from '../../internal/cx.ts';
+import type { NamedByAttribute } from '../../internal/name.ts';
+import { Button } from '../Button/Button.tsx';
+import type { ButtonProps } from '../Button/Button.tsx';
+import './IconButton.css';
+
+export type IconButtonProps = Omit<ButtonProps, 'children' | 'leadingIcon' | 'trailingIcon'> &
+  NamedByAttribute & {
+    /** The graphic, passed inline by the caller (the package ships no icon set). Decorative: hidden from assistive technology. */
+    children: ReactNode;
+  };
+
+/**
+ * A `Button` whose only content is an icon. It renders the Button component (so the native `<button type="button">`, the
+ * `disabled` and `loading` states, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own, not a copy)
+ * with the graphic in the decorative icon slot. The accessible name is `aria-label` or `aria-labelledby` and the types require
+ * one: a nameless icon button does not compile. There is no toggle (pressed) state because Button has none.
+ */
+export function IconButton({ size = 'md', className, children, ...rest }: IconButtonProps) {
+  return <Button {...rest} size={size} className={cx('ds-icon-button', `ds-icon-button--${size}`, className)} leadingIcon={children} />;
+}
