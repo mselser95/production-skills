@@ -19,7 +19,7 @@ for (const row of readManifest()) {
       return;
     }
     const problems = judgeDirection(ltr, rtl);
-    const known = judge('rtl', row.component, row.id, problems);
-    if (known !== undefined) test.info().annotations.push({ type: 'known-failure', description: `${known.reason}; measured: ${problems.join(' | ')}` });
+    const known = judge('rtl', row.component, row.id, problems, undefined, test.info().project.name);
+    for (const k of known) test.info().annotations.push({ type: 'known-failure', description: `${k.reason}; measured: ${problems.join(' | ')}` });
   });
 }

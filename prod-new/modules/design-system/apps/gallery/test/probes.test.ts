@@ -64,14 +64,39 @@ describe('the direction verdict', () => {
 });
 
 describe('the verdict of a known failure', () => {
-  const list: KnownFailure[] = [{ check: 'focus', component: 'A', row: 'x', reason: 'measured 2.1:1 where 3:1 is needed' }];
-  it('turns a counted failure into a pass, and a fixed one into a stale entry', () => {
-    expect(judge('focus', 'A', 'x', ['bad'], list)).toBe(list[0]);
+  const entry = (over: Partial<KnownFailure> = {}): KnownFailure => ({ check: 'focus', component: 'A', row: 'x', reason: 'measured 2.1:1 where 3:1 is needed', match: [/^bad one$/], ...over });
+  const list: KnownFailure[] = [entry()];
+  it('passes the problem an entry names, and returns the entry for the annotation', () => {
+    expect(judge('focus', 'A', 'x', ['bad one'], list)).toEqual([list[0]]);
+  });
+  it('fails a second, different problem in the same row, naming it, even though the row has an entry', () => {
+    expect(() => judge('focus', 'A', 'x', ['bad one', 'a different one'], list)).toThrow(/focus A\/x[^]*a different one/);
+    try {
+      judge('focus', 'A', 'x', ['bad one', 'a different one'], list);
+    } catch (e) {
+      expect(String(e)).not.toMatch(/bad one/);
+    }
+  });
+  it('fails a row whose only problem is not the one the entry names', () => {
+    expect(() => judge('focus', 'A', 'x', ['something else'], list)).toThrow(/something else/);
+  });
+  it('turns a fixed row, or one whose problem changed, into a stale entry', () => {
     expect(() => judge('focus', 'A', 'x', [], list)).toThrow(/stale known failure/);
   });
+  it('lets any pattern of any entry of the row excuse a problem, and every entry must match something', () => {
+    const two = [entry({ match: [/^one$/, /^two$/] }), entry({ match: [/^three$/] })];
+    expect(judge('focus', 'A', 'x', ['one', 'two', 'three'], two)).toHaveLength(2);
+    expect(() => judge('focus', 'A', 'x', ['one'], two)).toThrow(/stale known failure/);
+  });
+  it('applies an entry only in the projects it names', () => {
+    const narrow = [entry({ projects: ['narrow'] })];
+    expect(judge('focus', 'A', 'x', ['bad one'], narrow, 'narrow')).toHaveLength(1);
+    expect(() => judge('focus', 'A', 'x', ['bad one'], narrow, 'wide')).toThrow(/bad one/);
+    expect(judge('focus', 'A', 'x', [], narrow, 'wide')).toEqual([]);
+  });
   it('fails an unlisted problem and passes an unlisted pass', () => {
-    expect(() => judge('focus', 'A', 'y', ['bad'], list)).toThrow(/focus A\/y/);
-    expect(judge('focus', 'A', 'y', [], list)).toBeUndefined();
-    expect(() => judge('rtl', 'A', 'x', ['bad'], list)).toThrow();
+    expect(() => judge('focus', 'A', 'y', ['bad one'], list)).toThrow(/focus A\/y/);
+    expect(judge('focus', 'A', 'y', [], list)).toEqual([]);
+    expect(() => judge('rtl', 'A', 'x', ['bad one'], list)).toThrow();
   });
 });

@@ -61,11 +61,29 @@ export async function focusStop(page: Page): Promise<FocusStop | null> {
     if (ctx === null) throw new Error('no 2d canvas to read colours with');
     const toRgba = (css: string): Rgba => {
       ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = '#010203';
       ctx.fillStyle = css;
+      if (ctx.fillStyle === '#010203' && css.trim().toLowerCase() !== '#010203') throw new Error(`the browser does not understand the colour ${JSON.stringify(css)}`);
       ctx.fillRect(0, 0, 1, 1);
       const d = ctx.getImageData(0, 0, 1, 1).data;
       return { r: d[0] ?? 0, g: d[1] ?? 0, b: d[2] ?? 0, a: (d[3] ?? 0) / 255 };
+    };
+    // Split a comma list at its top level only (a colour function has commas inside its parentheses, at any depth).
+    const splitTop = (list: string): string[] => {
+      const parts: string[] = [];
+      let depth = 0;
+      let from = 0;
+      for (let i = 0; i < list.length; i++) {
+        const ch = list[i];
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        else if (ch === ',' && depth === 0) {
+          parts.push(list.slice(from, i));
+          from = i + 1;
+        }
+      }
+      parts.push(list.slice(from));
+      return parts;
     };
     const probe = document.createElement('div');
     probe.style.backgroundColor = 'Canvas';
@@ -119,16 +137,18 @@ export async function focusStop(page: Page): Promise<FocusStop | null> {
         rings.push({ kind: 'outline', where, width: ow, area: rect.width > 0 && rect.height > 0 ? area : 0, visible, changed, fg: toRgba(cs.outlineColor), bg });
       }
       if (cs.boxShadow !== 'none') {
-        for (const part of cs.boxShadow.split(/,(?![^(]*\))/)) {
-          if (part.includes('inset')) continue;
-          const m = /^\s*(rgba?\([^)]*\)|color\([^)]*\)|[a-z]+)\s+(.*)$/.exec(part);
-          if (m === null) continue;
-          const nums = (m[2] ?? '').match(/-?[\d.]+px/g)?.map(parseFloat) ?? [];
+        for (const part of splitTop(cs.boxShadow)) {
+          if (/(^|\s)inset(\s|$)/.test(part)) continue;
+          // The computed value is `<colour> <x> <y> <blur> <spread>` (or the lengths first): the lengths are px, whatever is left is the colour in ANY syntax the
+          // browser accepts, and the browser (the canvas in toRgba), not a parser here, turns it into red, green, blue and alpha.
+          const nums = (part.match(/-?[\d.]+px/g) ?? []).map(parseFloat);
+          const colour = part.replace(/-?[\d.]+px/g, ' ').trim();
+          if (colour === '') continue;
           const blur = nums[2] ?? 0;
           const spread = nums[3] ?? 0;
           const width = spread > 0 ? spread : blur > 0 ? blur / 2 : 0;
           if (width <= 0) continue;
-          rings.push({ kind: 'shadow', where, width, area: rect.width > 0 && rect.height > 0 ? (rect.width + 2 * width) * (rect.height + 2 * width) : 0, visible, changed, fg: toRgba(m[1] ?? '#000000'), bg });
+          rings.push({ kind: 'shadow', where, width, area: rect.width > 0 && rect.height > 0 ? (rect.width + 2 * width) * (rect.height + 2 * width) : 0, visible, changed, fg: toRgba(colour), bg });
         }
       }
     }
@@ -282,7 +302,13 @@ export interface Boundary {
   readonly boundary: string | null;
 }
 
-/** In the current media emulation: for every control, the first of its elements (itself, its visual sibling and that sibling's descendants) with a non-transparent border or outline, or the native look of a checkbox. */
+/**
+ * In the current media emulation: for every control, whether the element(s) that carry its SHAPE draw a visible boundary. Which element that is comes from the control's
+ * role, not from a class name: a switch (role=switch) is drawn by the sibling that follows its native input (the track; the input itself is transparent and lies over it),
+ * a checkbox or radio is the native input itself (its native look counts), and every other control (button, link, field, select, text area) is the element itself.
+ * A boundary is a border on any side or an outline with a non-transparent colour. An element that is not rendered (no box, visibility hidden, opacity 0 on it or on an
+ * ancestor) draws nothing, and its edge is ignored; a decoration inside the control (a switch's thumb) is not its shape and cannot stand in for it.
+ */
 export async function boundaries(page: Page): Promise<Boundary[]> {
   return page.evaluate((): Boundary[] => {
     const root = document.querySelector('main') ?? document.body;
@@ -291,6 +317,13 @@ export async function boundaries(page: Page): Promise<Boundary[]> {
       const type = e.getAttribute('type');
       const role = e.getAttribute('role');
       return `${e.tagName.toLowerCase()}${type === null ? '' : `[type=${type}]`}${role === null ? '' : `[role=${role}]`}`;
+    };
+    const rendered = (e: Element): boolean => {
+      const r = e.getBoundingClientRect();
+      if (e.getClientRects().length === 0 || r.width <= 0 || r.height <= 0) return false;
+      if (getComputedStyle(e).visibility !== 'visible') return false;
+      for (let a: Element | null = e; a !== null; a = a.parentElement) if (Number(getComputedStyle(a).opacity) <= 0) return false;
+      return true;
     };
     const edge = (e: Element): string | null => {
       const c = getComputedStyle(e);
@@ -302,21 +335,20 @@ export async function boundaries(page: Page): Promise<Boundary[]> {
       return null;
     };
     return [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea')].map((el) => {
-      const sib = el.nextElementSibling;
-      const group = [el, ...(sib === null ? [] : [sib, ...sib.querySelectorAll('*')])];
-      for (const g of group) {
-        const e = edge(g);
-        if (e !== null) return { desc: name(el), boundary: `${name(g)}: ${e}` };
+      const shape = el.getAttribute('role') === 'switch' && el.nextElementSibling !== null ? el.nextElementSibling : el;
+      if (rendered(shape)) {
+        const e = edge(shape);
+        if (e !== null) return { desc: name(el), boundary: `${name(shape)}: ${e}` };
+        const c = getComputedStyle(el);
+        if (shape === el && el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') && c.appearance !== 'none') return { desc: name(el), boundary: `native ${el.type} look (appearance ${c.appearance})` };
       }
-      const c = getComputedStyle(el);
-      if ((el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) && c.appearance !== 'none' && Number(c.opacity) > 0) return { desc: name(el), boundary: `native ${el.type} look (appearance ${c.appearance})` };
       return { desc: name(el), boundary: null };
     });
   });
 }
 
 export function judgeBoundaries(b: readonly Boundary[]): string[] {
-  return b.filter((x) => x.boundary === null).map((x) => `${x.desc}: no non-transparent border, no outline and no native look in forced-colours mode: the control's edge is not drawn`);
+  return b.filter((x) => x.boundary === null).map((x) => `${x.desc}: the element that draws the control's shape has no visible non-transparent border or outline (and no native look) in forced-colours mode: the control's edge is not drawn`);
 }
 
 // ---- reduced motion

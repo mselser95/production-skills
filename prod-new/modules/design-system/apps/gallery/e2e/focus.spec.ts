@@ -21,8 +21,8 @@ for (const row of readManifest()) {
       problems.push(...v.problems);
       best.push(v.best);
     }
-    const known = judge('focus', row.component, row.id, problems);
+    const known = judge('focus', row.component, row.id, problems, undefined, test.info().project.name);
     test.info().annotations.push({ type: 'focus-stops', description: `${stops}${best.length > 0 ? `: ${best.join(' | ')}` : ''}` });
-    if (known !== undefined) test.info().annotations.push({ type: 'known-failure', description: `${known.reason}; measured: ${problems.join(' | ')}` });
+    for (const k of known) test.info().annotations.push({ type: 'known-failure', description: `${k.reason}; measured: ${problems.join(' | ')}` });
   });
 }

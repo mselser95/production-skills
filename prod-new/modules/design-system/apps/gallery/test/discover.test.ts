@@ -37,7 +37,8 @@ describe('the known-failure list', () => {
       expect(CHECKS as readonly string[]).toContain(k.check);
       expect(rows.some((r) => r.component === k.component && r.id === k.row), `${k.check} ${k.component}/${k.row} is a row`).toBe(true);
       expect(k.reason.trim().length).toBeGreaterThan(10);
-      const key = `${k.check} ${k.component}/${k.row}`;
+      expect(k.match.length, `${k.check} ${k.component}/${k.row} names the problems it excuses`).toBeGreaterThan(0);
+      const key = `${k.check} ${k.component}/${k.row} ${(k.projects ?? []).join(',')}`;
       expect(seen.has(key), `${key} listed twice`).toBe(false);
       seen.add(key);
     }

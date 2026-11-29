@@ -158,17 +158,24 @@ say(want <= set(specs), "the specs exist: rows (every row, every project), focus
 # 8. pinned list sizes
 kf = strip_comments(read(gal, "e2e/support/known-failures.ts"))
 n_kf = len(re.findall(r"\{ check: '", kf))
+n_match = len(re.findall(r"\{ check: '[^\n]*\bmatch: ", kf))
+say(n_match == n_kf, "every known-failure entry names the problems it excuses (`match`): %d entries, %d `match` fields (an entry without one would excuse a whole row)" % (n_kf, n_match))
 say(n_kf == pinned_kf, "the known-failure list has the pinned %d entries (it has %d): adding one is a deliberate edit of this suite, and a fixed component deletes its entry" % (pinned_kf, n_kf))
 ap = strip_comments(read(gal, "e2e/support/a11y-policy.ts"))
 m = re.search(r"EXCEPTIONS: readonly Exception\[\] = \[(.*?)\];", ap, re.S)
 n_exc = len(re.findall(r"\brule:", m.group(1))) if m else -1
 say(n_exc == pinned_exc, "the accessibility exception table has the pinned %d entries (it has %d)" % (pinned_exc, n_exc))
 
+# 8b. the rows-support plugin: refuses test-tree imports at resolve time, checks the built bundle, stubs the one inert helper
+stub = strip_comments(read(gal, "rows-support-stub.ts"))
+say(stub.count("this.error(") >= 3 and "async resolveId" in stub and "async transform(" in stub and "generateBundle(" in stub and "declareCallbacks = () => (names) => names" in stub, "rows-support-stub.ts: the resolve step refuses a test-tree import (this.error), the stubbed helper is taken by a named import only, the bundle check fails a build holding test tooling, and the one inert helper is stubbed")
+say(os.path.isfile(os.path.join(gal, "test/bundle.test.ts")), "a unit test builds the gallery bundle and refuses a test runner, a testing library or a test-tree helper in it (test/bundle.test.ts)")
+
 # 9. README
 rd = read(os.path.dirname(modjson), "README.md")
 sec = re.search(r"^## Gallery \(`apps/gallery`\)\n(.*?)(?=^## |\Z)", rd, re.S | re.M)
 body = sec.group(1) if sec else ""
-needs = ["e2e:prepare", "run e2e", "Known failures", "Not proven", "known-failures.ts", "?c=<Component>&row=", "GALLERY_LIVE=1", "ds-gallery-selftest.sh"]
+needs = ["e2e:prepare", "run e2e", "Known failures", "Not proven", "known-failures.ts", "?c=<Component>&row=", "GALLERY_LIVE=1", "ds-gallery-selftest.sh", "design-system alone", "not judged"]
 miss = [n for n in needs if n not in body]
 say(sec is not None and not miss, "design-system README has its '## Gallery' section with what it is, how to run it, the known-failure list and what is not proven" + ("" if not miss else ": missing " + ", ".join(miss)))
 
@@ -221,6 +228,15 @@ if old not in s: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PY
 }
+patch1() { # <file> <old> <new>: like patch, and the anchor must occur EXACTLY once in the file it edits
+  python3 -I -B - "$1" "$2" "$3" <<'PY'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+if s.count(old) != 1: sys.exit(1)
+open(p, "w").write(s.replace(old, new, 1))
+PY
+}
 chk() { run_checker "$1/gal" "$1/web" "$1/rows" "$1/module.json" "$root_mod"; }
 d="$(place control)"; c="$(chk "$d")"
 if grep -q '^FAIL' <<<"$c"; then fail "mutation control: the unmutated placement is GREEN" "$(grep '^FAIL' <<<"$c" | head -n 2 | head -c 300)"; ctl_ok=0
@@ -257,6 +273,11 @@ hmut "the global time bound is removed from the config" "keeps the guard reporte
 hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "reuseExistingServer: false" "reuseExistingServer: true"
 hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
   { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry' },"
+hmut "a known-failure entry loses its match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "match: SWITCH_RTL_PROBLEMS, projects: ['narrow'] },
+  { check: 'rtl', component: 'Switch', row: 'disabled-and-on'" "projects: ['narrow'] },
+  { check: 'rtl', component: 'Switch', row: 'disabled-and-on'"
+hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "generateBundle(_options, bundle) {" "generateBundleOff(_options, bundle) {"
+hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
 
@@ -307,7 +328,7 @@ PY
       }
       # the tier is run THE WAY THE ROOT'S CI JOB RUNS IT: from the workspace root, the unit's own prepare script, then its own e2e script
       t0=$SECONDS
-      out="$(cd "$ws" && timeout 60 pnpm --dir apps/gallery run e2e:prepare 2>&1 && timeout 280 pnpm --dir apps/gallery run e2e 2>&1)"; rc=$?
+      out="$(cd "$ws" && timeout 60 pnpm --dir apps/gallery run e2e:prepare 2>&1 && timeout 420 pnpm --dir apps/gallery run e2e 2>&1)"; rc=$?
       tier_secs=$((SECONDS - t0))
       summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
       read -r want nrows < <(expected_tests)
@@ -345,6 +366,28 @@ export const rows = [
 ];
 TSX
       }
+      sw_css="$ws/packages/ui/src/components/Switch/Switch.css"
+      m_hidden_second() { patch1 "$sw_css" $'.ds-switch__label {\n  min-inline-size: 0;' $'.ds-switch__label {\n  order: -1;\n  min-inline-size: 0;'; }
+      m_track_border() { patch1 "$sw_css" $'@media (forced-colors: active) {\n  .ds-switch__thumb {' $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
+      ring_old=$'outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);\n  outline-offset: var(--ds-border-width-medium);'
+      m_ring_oklch() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.35 0.15 260);'; }
+      m_ring_mix() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px color-mix(in srgb, black 80%, white);'; }
+      m_ring_pale() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.99 0 0);'; }
+      m_checkbox_box() { patch1 "$ws/packages/ui/src/components/Checkbox/Checkbox.css" $'inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);' $'inline-size: 1rem;\n  block-size: 1rem;'; }
+      m_input_label() { patch1 "$ws/packages/ui/src/components/Input/Input.css" '.ds-input__label {' $'.ds-input__label {\n  text-align: left;'; }
+      m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_refuse_a11y() { printf "import { roleOf } from '../support/a11y.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(roleOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_leak() { patch1 "$ws/packages/ui/src/components/Switch/Switch.tsx" "import { cx } from '../../internal/cx.ts';" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
+      stays_green() { # <name> <mutation function> <selection args...>: a mutation the tier must ACCEPT (the selection is green with it), after the same selection ran green without it
+        local name="$1" mutation="$2" o rc; shift 2
+        restore
+        if ! $mutation; then fail "live mutant: $name" "the patch changed nothing or failed"; restore; return; fi
+        o="$(sel "$@")"; rc=$?
+        if [[ $rc -eq 0 ]] && grep -Eq '^ *[0-9]+ passed' <<<"$o" && ! grep -Eq '[0-9]+ (failed|skipped|flaky)' <<<"$o"; then pass "live mutant: $name: stays GREEN as it must ($(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//'))"
+        else fail "live mutant: $name must stay green" "rc=$rc; $(grep -E ' passed| failed|no visible|contrast' <<<"$o" | head -n 2 | head -c 240)"; fi
+        restore
+      }
       declare -A ctl_done=()
       mutant() { # <name> <setup for the control (or :)> <mutation function> <reason regex> <selection args...>
         local name="$1" setup="$2" mutation="$3" reason="$4"; shift 4
@@ -357,6 +400,8 @@ TSX
         restore; $setup
         if ! $mutation; then fail "live mutant: $name" "the patch changed nothing or failed"; restore; return; fi
         o="$(sel "$@")"; rc=$?
+        if [[ -n "${want_red:-}" ]] && ! grep -Eq "^ *${want_red} failed" <<<"$o"; then fail "live mutant: $name" "expected exactly ${want_red} failed tests; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; want_red=""; restore; return; fi
+        want_red=""
         if [[ $rc -ne 0 ]] && grep -Eq "$reason" <<<"$o"; then pass "live mutant: $name: RED for the stated reason ($(grep -Eom1 "$reason" <<<"$o" | cut -c1-90)); control GREEN (${ctl_done[$key]})"
         else fail "live mutant: $name" "rc=$rc, reason /$reason/ not found; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
         restore
@@ -366,6 +411,18 @@ TSX
       mutant "the control size token shrunk (target size)" : m_size "the click target \(label\) is 16\.00 x 32\.00" target-size.spec.ts --project=narrow -g 'Checkbox: no-visible-label'
       mutant "a row made to overflow at the narrow width" zz_fine m_overflow "overflow: [0-9]+ finding" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "an accessibility violation injected into one row" zz_fine m_scan "image-alt" rows.spec.ts --project=narrow -g 'Zz: '
+      # a known failure excuses only what it names: a second, different problem in a row that has an entry (the label moved to the wrong side of the switch) fails BOTH rows that have one
+      want_red=2 mutant "a second, different problem added to the two switch rows that have a known failure (the label order)" : m_hidden_second "excuse only the problems they match" rtl.spec.ts --project=narrow -g 'Switch: (on|disabled-and-on) \(rtl\)'
+      mutant "the switch track's border removed in forced colours (the thumb's border no longer stands in for it)" : m_track_border "the element that draws the control's shape has no visible" media.spec.ts --project=narrow -g 'Switch: off.* forced colours'
+      stays_green "a focus ring written as a box shadow in oklch()" m_ring_oklch focus.spec.ts --project=narrow -g 'Switch: '
+      stays_green "a focus ring written as a box shadow in color-mix()" m_ring_mix focus.spec.ts --project=narrow -g 'Switch: '
+      mutant "a near-white oklch() ring is read (red for its contrast), not dropped as no indicator" : m_ring_pale "focus indicator contrast 1\.0[0-9]:1 < 3:1" focus.spec.ts --project=narrow -g 'Switch: '
+      mutant "the native box of a checkbox with no visible label shrunk in its stylesheet (target size)" : m_checkbox_box "the click target \(label\) is 16\.00 x 32\.00" target-size.spec.ts --project=narrow -g 'Checkbox: no-visible-label'
+      mutant "a field's label pinned to the physical left (right-to-left)" : m_input_label "the field's label centre is -[0-9.]+ px from the field centre" rtl.spec.ts --project=narrow -g 'Input: with-a-hint'
+      mutant "a rows file imports test/support/form.ts" zz_fine m_refuse_form "Zz\.rows\.tsx imports '\.\./support/form\.ts'" rows.spec.ts --project=narrow -g 'Zz: '
+      mutant "a rows file imports test/support/a11y.ts" zz_fine m_refuse_a11y "Zz\.rows\.tsx imports '\.\./support/a11y\.ts'" rows.spec.ts --project=narrow -g 'Zz: '
+      mutant "a rows file takes a namespace import of the rendered helper" zz_fine m_refuse_ns "Zz\.rows\.tsx takes a namespace import" rows.spec.ts --project=narrow -g 'Zz: '
+      mutant "a source file of the package leaks a test-tree helper into the bundle" : m_leak "the bundle contains 1 module" rows.spec.ts --project=narrow -g 'Switch: off.*\(ltr\)'
       # a rows file added to the package appears in the gallery with no edit here: the control above ran its two rows
       zkey="zz_fine rows.spec.ts --project=narrow -g Zz: "
       [[ "${ctl_done[$zkey]:-}" == "2 passed"* ]] && pass "live: a rows file added to the package (two rows) was discovered and rendered with no edit in the gallery (${ctl_done[$zkey]})" || fail "live: the added rows file was not discovered" "${ctl_done[$zkey]:-none}"

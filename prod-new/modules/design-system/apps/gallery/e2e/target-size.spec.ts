@@ -14,8 +14,8 @@ for (const row of readManifest().filter((r) => COMPONENTS.includes(r.component))
     await settled(page, 'row');
     const targets = await clickTargets(page);
     const problems = judgeTargets(targets);
-    const known = judge('target-size', row.component, row.id, problems);
+    const known = judge('target-size', row.component, row.id, problems, undefined, test.info().project.name);
     test.info().annotations.push({ type: 'targets', description: targets.map((t) => `${t.desc} -> ${t.receiver} ${t.width.toFixed(1)}x${t.height.toFixed(1)}`).join('; ') });
-    if (known !== undefined) test.info().annotations.push({ type: 'known-failure', description: `${known.reason}; measured: ${problems.join(' | ')}` });
+    for (const k of known) test.info().annotations.push({ type: 'known-failure', description: `${k.reason}; measured: ${problems.join(' | ')}` });
   });
 }

@@ -16,9 +16,9 @@ for (const row of rows) {
     const found = await boundaries(page);
     await page.emulateMedia({ forcedColors: 'none' });
     const problems = judgeBoundaries(found);
-    const known = judge('forced-colors', row.component, row.id, problems);
+    const known = judge('forced-colors', row.component, row.id, problems, undefined, test.info().project.name);
     test.info().annotations.push({ type: 'boundaries', description: found.map((b) => `${b.desc}: ${b.boundary ?? 'NONE'}`).join('; ') });
-    if (known !== undefined) test.info().annotations.push({ type: 'known-failure', description: `${known.reason}; measured: ${problems.join(' | ')}` });
+    for (const k of known) test.info().annotations.push({ type: 'known-failure', description: `${k.reason}; measured: ${problems.join(' | ')}` });
   });
 }
 
@@ -36,7 +36,7 @@ test('reduced motion: every row that animates stops animating', async ({ page })
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const after = await motion(page);
     try {
-      judge('reduced-motion', row.component, row.id, after.map((a) => `still animates under reduce: ${a}`));
+      judge('reduced-motion', row.component, row.id, after.map((a) => `still animates under reduce: ${a}`), undefined, test.info().project.name);
     } catch (e) {
       failures.push(e instanceof Error ? e.message : String(e));
     }

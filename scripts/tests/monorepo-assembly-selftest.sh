@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # monorepo-assembly-selftest.sh -- the modules assemble TOGETHER into one monorepo with the monorepo-root
-# module, with the real manifests and no corrected copies: each manifest alone, the eleven-unit assembly
+# module, with the real manifests and no corrected copies: each manifest alone, the twelve-unit assembly
 # (root, design-system, web-react, go x2, rust, python, db-postgres) with its generated repo.yaml, per-unit file ownership,
 # the settings check, the unit list of check-fast, .gitignore anchoring, the db-postgres gate in the tree, the
 # catalog invariant, the GENERATED lockfile (`make lock` under two scopes, then the frozen check), single layout
 # unchanged (and "one service + database" in single layout, for go, rust and python), and one RED mutation per guarded thing, each with
 # a green control. No known gap is pinned: the design-system packages are declared units, so repo.yaml lists
-# them and the root settings check on the eleven-unit tree has no finding but lockfile-missing (GREEN once a lockfile exists).
+# them and the root settings check on the twelve-unit tree has no finding but lockfile-missing (GREEN once a lockfile exists).
 # Sequential, no Docker; the network is used by ONE section only (make lock needs the npm registry; that section prints a
 # SKIP, never an ok, when pnpm is absent or the registry unreachable). Needs python3 with PyYAML (PYTHON=<interpreter> to choose
 # one; first of python3, python3.14, python3.13, python3.12 that imports yaml). Final line:
@@ -43,7 +43,7 @@ expect() {
 }
 SL=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot PACKAGE=catalog --slot OWNER=demo-owner)
 SLG=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot OWNER=demo-owner) # no PACKAGE: no python module
-# The eleven-unit instance monorepo: root + design-system + web-react + go, rust, python + a SECOND instance of service-go + db-postgres.
+# The twelve-unit instance monorepo: root + design-system + web-react + go, rust, python + a SECOND instance of service-go + db-postgres.
 U7=(--module monorepo-root --module design-system --module web-react --unit service-go:catalog --unit service-rust:billing
     --unit "service-python:invoices,PACKAGE=invoices" --unit service-go:catalog-worker --module db-postgres
     --slot REPO=demo-repo --slot SCOPE=demo --slot OWNER=demo-owner)
@@ -675,7 +675,7 @@ if jedit "$M/web-react/module.json" 'del d["slots"]' && A "$M" --dest "$tmp/mwl"
 else fail "mutation: web-react without the SCOPE slot should still assemble"; fi
 reset_mod web-react
 
-# ---- web-react APP mutations (apps/web is the eleventh unit; each mutant has its green control first)
+# ---- web-react APP mutations (apps/web is the twelfth unit; each mutant has its green control first)
 # the web unit removed from the manifest: the app is on disk but not a listed unit
 jedit "$M/web-react/module.json" 'd["units"]=[u for u in d["units"] if u["id"]!="web"]' && A "$M" --dest "$tmp/mwa" --layout monorepo "${U7[@]}" >/dev/null 2>&1
 [[ -d "$tmp/mwa" ]] && expect "mutation: the web unit removed from web-react/module.json: the settings check on the assembled tree is RED (unit-unlisted apps/web; control: S7 is GREEN above)" 1 "unit-unlisted apps/web" check "$tmp/mwa" \
