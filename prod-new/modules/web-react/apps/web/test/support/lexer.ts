@@ -18,17 +18,17 @@
 //   (a) it is inside a `type X = ...;` statement (from the `type` keyword at statement start to the `;` at depth 0, or to a line that
 //       starts with a statement keyword when there is no `;`) or an `interface X { ... }` body: there is no JSX at all in either;
 //   (b) the name is followed by `,`, `=` (not `=>`) or `extends` (`<T,>(x) => x`, `<T = X>`, `<T extends U>`);
-//   (c) the name is followed by `>` and `(`, and the parenthesis group closes and `=>` follows (`? <U>(u: U) => U`, `, <T>(x: T) => T`);
+//   (c) the name is followed by `>` and `(`, and the parenthesis group closes and `=>` follows (`? <U>(u: U) => U`, `, <T>(x: T) => T`); an optional return type is read too: `<T>(x: T): T => x`, `<T>(r: T): JSX.Element => <li />`, the type ending at the `=>` at its own depth, and a `;` or `,` at depth 0 or a `</` inside it says it is text;
 //   (d) the name is followed by `>` and `(`, and the previous token is `:` or `=` (a generic function type: `const f: <T>(x: T) => T`).
 // FAIL CLOSED (a wrong guess that leaves an element open is reported as a finding; it never hides code silently): when the end of the
 // file is reached with a JSX element, a tag or a template literal still open, the lexer emits the punct token `UNTERMINATED_JSX` on the
 // line of the OUTERMOST opening `<` (or backtick), and the guard turns it into a finding (rule `unterminated-jsx`). Earlier, when JSX
-// text holds a line that STARTS with a statement keyword form (`import x from`, `export const`, `function f(`, `const x =`,
-// `type X =`, `interface X {`, `class X`), the lexer emits `JSX_STATEMENT` on that line (`raw` = the line of the outermost open `<`),
+// text holds a line (matched on that one line) with the SHAPE of a statement, not just its first word (`import x from '…'`, `import {`,
+// `export const x =`, `function f(…) {`, `const x =`, `type X =`, `interface X {`, `class X {`/`extends`), the lexer emits `JSX_STATEMENT` on that line (`raw` = the line of the outermost open `<`),
 // closes every open JSX frame and reads the rest as code: a mis-read cannot swallow the rest of the file.
 // KNOWN LIMITS: `const e = <b>(note)</b>` (and `x = <i>(a)</i>` right after `:`) still reads as a generic function type, so `note` is
 // code (a false finding: wrap the text in a string); JSX text with a line that starts like a statement (`const x = 1` in a `<pre>`)
-// is a false `JSX_STATEMENT` (put it in a string); a generic function type with no `=>` after its parameter list, in an expression
+// is a false `JSX_STATEMENT` (put it in a string, `{'…'}`; so is prose that has code punctuation, like `type A = admin`); a closing tag whose name differs from the open element's (`<div>x</div>` written `</dv>`) emits `JSX_MISMATCH`; a generic function type or arrow with no `=>` after its parameter list and optional return type, in an expression
 // position outside a `type` statement, can still be read as an element and is then reported by the fail-closed finding, never
 // silently; a type argument list on a JSX tag (`<Foo<T> />`), a `>` inside a tag that is not in a string or a container, and a
 // comparison written right after an opener with an identifier (`x = <y` meaning less-than) are not understood. It is a recogniser
@@ -54,11 +54,31 @@ const JSX_OPENER_PUNCT = new Set(['(', ',', '=', '?', ':', '&&', '||', '??', '=>
 type Frame =
   | { mode: 'code'; depth: number; container: boolean } // `container`: opened by a JSX `{` (its `}` is a token); else by a template `${`
   | { mode: 'tpl'; line: number } // `line`: where the frame was opened (the backtick or the `<`)
-  | { mode: 'child'; line: number } // the children of a JSX element
-  | { mode: 'tag'; closing: boolean; selfClosing: boolean; line: number }; // inside `<name attr=...>` or `</name>`
+  | { mode: 'child'; line: number; name: string } // the children of a JSX element; `name`: its tag name ('' for a fragment)
+  | { mode: 'tag'; closing: boolean; selfClosing: boolean; line: number; name: string; nameDone: boolean }; // inside `<name attr=...>` or `</name>`
 
-/** A line of JSX text that starts like a statement: the sign that an element was opened by mistake and never closed. */
-const STATEMENT_AT_LINE_START = /^(?:import\s+(?:\{|\*|type\s|[\w$]+\s+from|['"])|export\s+(?:default\b|const\b|let\b|function\b|class\b|type\b|interface\b|async\b|enum\b|\{|\*)|function\s+[\w$]+\s*[(<]|const\s+[\w$]+\s*[=:]|type\s+[\w$]+\s*[=<]|interface\s+[\w$]+\s*(?:\{|<|extends)|class\s+[\w$]+\s*(?:\{|<|extends|implements))/;
+/** A line of JSX text that has the SHAPE of a statement (not only its first word): the sign that an element was opened by mistake and never closed. The text it is given runs on past the line, so an end of line is `(?![^\n])`, never `$`. */
+const STATEMENT_AT_LINE_START = new RegExp(
+  '^(?:' +
+    [
+      "import[ \\t]*['\"]", // import 'x'
+      'import[ \\t]+(?:type[ \\t]+)?\\{', // import { a }, import type { A }
+      'import[ \\t]+\\*[ \\t]*as[ \\t]', // import * as a
+      "import[ \\t]+(?:type[ \\t]+)?[\\w$]+[ \\t]*(?:,[ \\t]*[{*][^\\n]*?)?\\bfrom[ \\t]*['\"]", // import a from 'x' (a quote must follow)
+      'export[ \\t]+(?:type[ \\t]+)?\\{', // export { a }
+      "export[ \\t]+\\*[ \\t]*(?:as[ \\t]+[\\w$]+[ \\t]+)?from[ \\t]*['\"]", // export * from 'x'
+      'export[ \\t]+default[ \\t]*[{(\\[]', // export default { ... }
+      'export[ \\t]+(?:default[ \\t]+)?(?:async[ \\t]+)?(?:const|let|var|function\\*?|class|type|interface|enum)[ \\t]+[\\w$]+[ \\t]*(?:=|\\(|\\{|<|:|extends\\b|implements\\b)', // export const a =, export function f(, export type A =
+      'export[ \\t]+(?:const|let|var)[ \\t]*[{\\[]', // export const { a } =
+      '(?:async[ \\t]+)?function\\*?[ \\t]+[\\w$]+[ \\t]*(?:<[^\\n]*?>[ \\t]*)?\\((?:[^)\\n]*(?![^\\n])|[^\\n]*\\)[ \\t]*(?::|\\{|(?![^\\n])))', // function f( ... ) { ; prose "function keys (F1) work" is not code
+      '(?:const|let|var)[ \\t]+[\\w$]+[ \\t]*(?:=(?!=)|:[ \\t])', // const a =, const a: T
+      '(?:const|let|var)[ \\t]*[{\\[]', // const { a } =
+      'type[ \\t]+[\\w$]+[ \\t]*(?:=|<[\\w$])', // type A =, type A<T>
+      'interface[ \\t]+[\\w$]+[ \\t]*(?:<[\\w$]|\\{(?:[ \\t]|(?![^\\n])|\\})|extends[ \\t]+[\\w$.]+[ \\t]*(?:<|\\{|,|(?![^\\n])))', // interface A {, interface A extends B {
+      'class[ \\t]+[\\w$]+[ \\t]*(?:<[\\w$]|\\{(?:[ \\t]|(?![^\\n])|\\})|(?:extends|implements)[ \\t]+[\\w$.]+[ \\t]*(?:<|\\{|,|(?![^\\n])))', // class A {, class A extends B {
+    ].join('|') +
+    ')',
+);
 /** After a newline in a type statement without `;`: the next statement starts here. */
 const NEXT_STATEMENT = /^(?:export|import|const|let|var|function|class|type|interface|enum|declare|async|abstract)\b/;
 const STATEMENT_START_PREV = new Set([';', '}', '{']);
@@ -100,6 +120,19 @@ export function lex(src: string, jsx = true): Token[] {
     if (depth !== 0) return false;
     j++;
     while (src[j] === ' ' || src[j] === '\t' || src[j] === '\n' || src[j] === '\r') j++;
+    if (src[j] === ':') { // an optional return type: `: T =>`, `: JSX.Element =>`, `: Promise<void> =>`; the type ends at the `=>` at its own depth
+      let d = 0;
+      for (let q = j + 1; q < src.length && q < j + 200; q++) {
+        const ch = src[q];
+        if (d === 0 && ch === '=' && src[q + 1] === '>') return true;
+        if (ch === '=' && src[q + 1] === '>') { q++; continue; }
+        if (ch === '(' || ch === '[' || ch === '{') d++;
+        else if (ch === '<') { if (src[q + 1] === '/') return false; d++; }
+        else if (ch === ')' || ch === ']' || ch === '}' || ch === '>') { d--; if (d < 0) return false; }
+        else if (d === 0 && (ch === ';' || ch === ',')) return false;
+      }
+      return false;
+    }
     return src.startsWith('=>', j);
   };
   // Is the `<` at i the start of a JSX element? (see the header)
@@ -166,13 +199,13 @@ export function lex(src: string, jsx = true): Token[] {
     if (src[i] === '{') { push('punct', '{'); i++; stack.push({ mode: 'code', depth: 0, container: true }); return; }
     push('punct', '<');
     i++;
-    stack.push({ mode: 'tag', closing: src[i] === '/', selfClosing: false, line });
+    stack.push({ mode: 'tag', closing: src[i] === '/', selfClosing: false, line, name: '', nameDone: false });
   };
   // One step inside a tag: a name, an attribute, `=`, a string, a container, `/`, `>`.
   const tagStep = (top: Extract<Frame, { mode: 'tag' }>): void => {
     const c = src[i] ?? '';
-    if (c === '\n') { line++; i++; return; }
-    if (c === ' ' || c === '\t' || c === '\r') { i++; return; }
+    if (c === '\n') { if (top.name !== '') top.nameDone = true; line++; i++; return; }
+    if (c === ' ' || c === '\t' || c === '\r') { if (top.name !== '') top.nameDone = true; i++; return; }
     if (src.startsWith('/*', i)) {
       i += 2;
       while (i < src.length && !src.startsWith('*/', i)) { if (src[i] === '\n') line++; i++; }
@@ -183,11 +216,16 @@ export function lex(src: string, jsx = true): Token[] {
       push('punct', '>');
       i++;
       stack.pop();
-      if (top.closing) { if (stack[stack.length - 1]?.mode === 'child') stack.pop(); }
-      else if (!top.selfClosing) stack.push({ mode: 'child', line: top.line });
+      if (top.closing) {
+        const open = stack[stack.length - 1];
+        if (open?.mode === 'child') {
+          if (open.name !== top.name) out.push({ kind: 'punct', text: 'JSX_MISMATCH', line: top.line, raw: JSON.stringify([top.name, open.name, open.line]) });
+          stack.pop();
+        }
+      } else if (!top.selfClosing) stack.push({ mode: 'child', line: top.line, name: top.name });
       return;
     }
-    if (c === '{') { push('punct', '{'); i++; stack.push({ mode: 'code', depth: 0, container: true }); return; }
+    if (c === '{') { top.nameDone = true; push('punct', '{'); i++; stack.push({ mode: 'code', depth: 0, container: true }); return; }
     if (c === '"' || c === "'") {
       const start = i;
       let j = i + 1;
@@ -202,10 +240,13 @@ export function lex(src: string, jsx = true): Token[] {
       let j = i + 1;
       while (j < src.length && (ID_PART.test(src[j] ?? '') || src[j] === '-' || (src[j] === ':' && ID_START.test(src[j + 1] ?? '')))) j++;
       push('id', src.slice(i, j));
+      if (!top.nameDone) top.name += src.slice(i, j);
       i = j;
       return;
     }
     if (c === '/') { if (src[i + 1] === '>') top.selfClosing = true; push('punct', '/'); i++; return; }
+    if (c === '.' && top.name !== '' && !top.nameDone) top.name += '.';
+    else if (top.name !== '') top.nameDone = true;
     push('punct', c);
     i++;
   };
@@ -248,7 +289,7 @@ export function lex(src: string, jsx = true): Token[] {
         else if (c === ';' && typeStmt.n <= 0 && !typeStmt.iface) typeStmt = null;
       }
     }
-    if (c === '<' && startsElement()) { push('punct', '<'); i++; stack.push({ mode: 'tag', closing: false, selfClosing: false, line }); continue; }
+    if (c === '<' && startsElement()) { push('punct', '<'); i++; stack.push({ mode: 'tag', closing: false, selfClosing: false, line, name: '', nameDone: false }); continue; }
     if (c === '/' && prevAllowsRegex()) {
       let j = i + 1;
       let inClass = false;

@@ -83,7 +83,7 @@ export const ADVICE: Readonly<Record<Rule, { readonly why: string; readonly inst
   'default-export': { why: 'a named export keeps one name for a thing across the code', instead: 'use a named export' },
   'ts-directive': { why: 'a directive comment hides a compiler error', instead: 'fix the type' },
   'unterminated-string': { why: 'a string that runs to the end of its line hides the rest of the line from every rule', instead: 'close the string' },
-  'unterminated-jsx': { why: 'a JSX element or template the guard reads as never closing hides everything after it from every rule', instead: 'close the element, or rewrite the construct the guard mis-reads (wrap statement-like text in a string; write a generic function type with a `type` alias)' },
+  'unterminated-jsx': { why: 'a JSX element or template the guard reads as never closing hides everything after it from every rule', instead: 'close the element, or rewrite the construct the guard mis-reads (wrap statement-like text in a string expression, `{\'…\'}`; write a generic function type with a `type` alias; make a closing tag match its opening tag)' },
 };
 
 /** What matched, why the rule exists (one clause), and the two ways forward: change the code, or one ALLOW entry plus the count. */
@@ -394,7 +394,11 @@ export function checkSource(file: string, text: string): Finding[] {
     const next = toks[i + 1];
     const member = isP(prev, '.') || isP(prev, '?.');
     if (t.kind === 'punct' && t.text === 'UNTERMINATED_JSX') add('unterminated-jsx', t.line, `the guard could not read this file to the end: a ${t.raw === 'template' ? 'template literal opened' : '`<`'} at line ${t.line} was read as ${t.raw === 'template' ? 'a template that never closes' : 'a JSX element that never closes'}; everything after it was not checked`);
-    if (t.kind === 'punct' && t.text === 'JSX_STATEMENT') add('unterminated-jsx', t.line, `the guard could not read this file: a \`<\` at line ${t.raw ?? '?'} was read as a JSX element that never closes and a statement starts at line ${t.line}; the guard read on from here as code, but what was between them was not checked`);
+    if (t.kind === 'punct' && t.text === 'JSX_STATEMENT') add('unterminated-jsx', t.line, `this line inside JSX text looks like a statement: either an element opened at line ${t.raw ?? '?'} never closed (a \`<\` at line ${t.raw ?? '?'} was read as an element; the guard resumed reading code here, and what was between them was not checked), or this is ordinary text: write it as a string expression \`{'…'}\``);
+    if (t.kind === 'punct' && t.text === 'JSX_MISMATCH') {
+      const [closeName, openName, openLine] = JSON.parse(t.raw ?? '[]') as [string, string, number];
+      add('unterminated-jsx', t.line, `closing tag \`</${closeName}>\` at line ${t.line} does not match \`<${openName}>\` opened at line ${openLine}`);
+    }
     if (t.kind === 'punct' && t.text === 'UNTERMINATED') add('unterminated-string', t.line, 'a string runs to the end of its line (an apostrophe in JSX text?)');
     if (t.kind === 'str' || t.kind === 'tpl') {
       const raw = t.raw ?? '';
