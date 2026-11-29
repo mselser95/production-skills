@@ -100,7 +100,7 @@ PY
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
 grep -q "environment: 'jsdom'" "$pkg/vitest.config.ts" && grep -q "setupFiles" "$pkg/vitest.config.ts" && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
-for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts; do
+for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts; do
   [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
 done
 
@@ -161,6 +161,10 @@ scan_mutant "a default export" components/Button/Button.tsx 'export default Butt
 scan_mutant "dangerouslySetInnerHTML" components/Button/Button.tsx 'export const x = { dangerouslySetInnerHTML: 1 };'
 scan_mutant "a use client directive" components/Button/Button.tsx "'use client';"
 scan_mutant "an any annotation" components/Button/Button.tsx 'export const y = (z: any) => z;'
+scan_mutant "a hex colour in the Input stylesheet" components/Input/Input.css '.x { color: #cc0000; }'
+scan_mutant "a 18px length in the Checkbox stylesheet" components/Checkbox/Checkbox.css '.x { inline-size: 18px; }'
+scan_mutant "a 150ms duration in the Switch stylesheet" components/Switch/Switch.css '.x { transition: translate 150ms; }'
+scan_mutant "an inline style in the Switch component" components/Switch/Switch.tsx 'export const z = <i style={{ margin: 0 }} />;'
 printf '.x { border: 1px solid transparent; margin: 0px; width: 50%%; flex: 1; transform: rotate(360deg); animation-delay: 0s; }\n' >> "$tmp/src-ctl/components/Button/Button.css"
 [[ -z "$(scan "$tmp/src-ctl")" ]] && pass "scan exemptions: 0, 0px, 1px, a percentage, a unitless number, an angle and 0s are not findings" || fail "scan exemptions: an exempt value was flagged"
 
@@ -204,6 +208,33 @@ printf "export { Ghost } from './components/Ghost/Ghost.tsx';\n" >> "$tmp/src-mu
 rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"
 python3 -I -B -c 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("expectAccessibleName(","expectAccessibleNom("))' "$tmp/src-mut/components/Button/Button.test.tsx"
 [[ -n "$(struct "$tmp/src-mut")" ]] && pass "structure mutant: an interactive component whose test never calls expectAccessibleName( is caught (text scan)" || fail "structure mutant: a missing accessible-name call went unnoticed"
+
+# ---- every component directory has its render rows and its README section (a text mirror of test/rendered.test.tsx and
+# test/components-readme.test.ts, which run in the live section and in `pnpm test`)
+cat > "$tmp/docs.py" <<'PY'
+import os, re, sys
+pkg = sys.argv[1]
+root = os.path.join(pkg, "src", "components")
+readme = open(os.path.join(pkg, "README.md"), encoding="utf-8").read()
+out = []
+dirs = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
+if not dirs: out.append("no component directory")
+for n in dirs:
+    if not os.path.isfile(os.path.join(pkg, "test", "rows", n + ".rows.tsx")): out.append("%s has no test/rows/%s.rows.tsx" % (n, n))
+    if not re.search(r"^## %s$" % re.escape(n), readme, re.M): out.append("README.md has no '## %s' section" % n)
+sys.stdout.write("\n".join(out) + ("\n" if out else ""))
+PY
+docs() { python3 -I -B "$tmp/docs.py" "$1"; }
+hits="$(docs "$pkg")"
+[[ -z "$hits" ]] && pass "every component directory (Button, Input, Checkbox, Switch ...) has test/rows/<Name>.rows.tsx and a '## <Name>' README section (text scan)" || fail "component rows or README sections" "$(head -c 300 <<<"$hits")"
+rm -rf "$tmp/pkg-mut"; mkdir -p "$tmp/pkg-mut/test"; cp -R "$pkg/src" "$tmp/pkg-mut/src"; cp -R "$pkg/test/rows" "$tmp/pkg-mut/test/rows"; cp "$pkg/README.md" "$tmp/pkg-mut/README.md"
+[[ -z "$(docs "$tmp/pkg-mut")" ]] && pass "docs control: the copy placed the same way is clean" || fail "docs control: the unmutated copy was flagged"
+rm -f "$tmp/pkg-mut/test/rows/Switch.rows.tsx"
+[[ -n "$(docs "$tmp/pkg-mut")" ]] && pass "docs mutant: a component whose rows file is missing is caught (text scan)" || fail "docs mutant: a missing rows file went unnoticed"
+cp "$pkg/test/rows/Switch.rows.tsx" "$tmp/pkg-mut/test/rows/Switch.rows.tsx"
+sed 's/^## Input$/## Inpot/' "$pkg/README.md" > "$tmp/pkg-mut/README.md"
+[[ -n "$(docs "$tmp/pkg-mut")" ]] && pass "docs mutant: a component with no README section is caught (text scan)" || fail "docs mutant: a missing README section went unnoticed"
+rm -rf "$tmp/pkg-mut"
 
 # ---- README claims that can be checked by text; the README's catalog block is the list this suite injects
 py_out="$(python3 -I -B - "$pkg/README.md" "$root_mod/pnpm-workspace.yaml" <<'PY'
@@ -576,6 +607,49 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "readme: the spread-order claim credits the text guard again" README.md "$IR" "does not credit the text guard" "the text guard has NO
    spread-order rule" "the text guard checks the
    spread order"
+    # ---- the form controls: Input, Checkbox, Switch (behaviour, owned attributes, stylesheets, README, rows). Every old text is unique in its file.
+    IN=src/components/Input/Input.tsx; INC=src/components/Input/Input.css; INT=src/components/Input/Input.test.tsx
+    CB=src/components/Checkbox/Checkbox.tsx; CBC=src/components/Checkbox/Checkbox.css; CBT=src/components/Checkbox/Checkbox.test.tsx
+    SW=src/components/Switch/Switch.tsx; SWC=src/components/Switch/Switch.css; SWT=src/components/Switch/Switch.test.tsx
+    CR=test/components-readme.test.ts; FI=test/form-idioms.test.tsx
+    mutate "Input: the label association is removed (no for/id)" $IN "$INT" "accessible name is its visible label|ties the label" "<label className=\"ds-input__label\" htmlFor={fieldId}>" "<label className=\"ds-input__label\">"
+    mutate "Input: aria-describedby drops the error when one is shown" $IN "$INT" "describes the field by its error|hint and error together|keeps the error wired" "hasError ? errorId : undefined" "undefined"
+    mutate "Input: aria-invalid is stuck on" $IN "$INT" "carries no aria-invalid" "aria-invalid={invalid || hasError ? true : undefined}" "aria-invalid={true}"
+    mutate "Input: the caller's props come after the component's own attributes" $IN "$R $INT" "attributes the component owns" "      <input
+        {...rest}
+        ref={ref}" "      <input
+        ref={ref}" "        aria-describedby={describedby === '' ? undefined : describedby}
+      />" "        aria-describedby={describedby === '' ? undefined : describedby}
+        {...rest}
+      />"
+    mutate "guard: a hard-coded colour in the Input stylesheet" $INC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-secondary);" "  color: #cc0000;"
+    mutate "Checkbox: built from a non-native element (a div with role=checkbox)" $CB "$CBT" "is a native" "<input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} type=\"checkbox\" />" "<div role=\"checkbox\" aria-checked=\"false\" tabIndex={0} className={cx('ds-checkbox__control', className)} />"
+    mutate "Checkbox: indeterminate is set as an attribute only (no DOM property)" $CB "$CBT" "is the DOM property|follows the prop both ways|a user click clears" "if (own.current !== null) own.current.indeterminate = indeterminate;" "if (own.current !== null) own.current.toggleAttribute('indeterminate', indeterminate);"
+    mutate "Checkbox: the caller's ref is no longer filled" $CB "$CBT" "forwards ref" "ref={merged}" "ref={own}"
+    mutate "Checkbox: the caller's props come after the component's own attributes" $CB "$R $CBT" "attributes the component owns" "<input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} type=\"checkbox\" />" "<input ref={merged} className={cx('ds-checkbox__control', className)} type=\"checkbox\" {...rest} />"
+    mutate "guard: a hard-coded length in the Checkbox stylesheet" $CBC "$G" "no stylesheet has a finding" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: 18px;"
+    mutate "Switch: the switch role is removed" $SW "$SWT" "exposing the switch role" "type=\"checkbox\" role=\"switch\" />" "type=\"checkbox\" />"
+    mutate "Switch: the state no longer follows (checked is forced off)" $SW "$SWT" "toggles by click on the label|uncontrolled: starts from defaultChecked|controlled: follows the checked prop" "type=\"checkbox\" role=\"switch\" />" "type=\"checkbox\" role=\"switch\" checked={false} />"
+    mutate "Switch: rebuilt as a button whose aria-checked never follows the state" $SW "$SWT" "is a native checkbox input exposing" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" />" "<button type=\"button\" role=\"switch\" aria-checked=\"false\" className={cx('ds-switch__control', className)} />"
+    mutate "Switch: the caller's props come after the component's own role and type" $SW "$R $SWT" "attributes the component owns" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" />" "<input ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" {...rest} />"
+    mutate "guard: a hard-coded colour in the Switch stylesheet" $SWC "$G" "no stylesheet has a finding" "  background-color: var(--ds-color-surface-page);" "  background-color: #ffffff;"
+    mutate "readme: a component with no README section (Switch)" README.md "$CR" "Switch: has its own section" "## Switch
+" "## Swatch
+"
+    mutate "rendered: a row of the new component names a component the index does not export" test/rows/Switch.rows.tsx "$R" "names a component" "    component: 'Switch',
+    state: 'off, with every callback a caller can pass'," "    component: 'Swtch',
+    state: 'off, with every callback a caller can pass',"
+    mutate "idiom: the checkbox group loses its legend" test/fixtures/form-idioms.tsx "$FI" "exposed as a group named by its legend" "      <legend>{legend}</legend>
+" ""
+    rows_gone() { # the rows file of a real component is moved away and back: the rendered suite must notice (control GREEN first)
+      local m mrc
+      control_ok "$R" || { fail "mutant a component whose rows file is gone: control (unmutated) is not green"; return; }
+      mv "$pk/test/rows/Switch.rows.tsx" "$tmp/Switch.rows.away"
+      m="$(pm vitest run "$R")"; mrc=$?
+      mv "$tmp/Switch.rows.away" "$pk/test/rows/Switch.rows.tsx"
+      verdict "a component whose rows file is gone" "$mrc" "$m" "has at least one row"
+    }
+    rows_gone
     # a component directory added by hand: files written, control GREEN first, removed afterwards
     ghost() { # <name> <files...> : a Ghost component exported from index.ts
       local name="$1" f d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" c m mrc; shift

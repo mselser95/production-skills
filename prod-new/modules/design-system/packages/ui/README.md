@@ -4,8 +4,8 @@ React components over the design-system theme contract (`@ds-scope/theme`). Nati
 theme custom properties, no CSS-in-JS runtime, no utility framework, no React Server Components (no `use client` /
 `use server` directive anywhere, no `react-server-dom-*`).
 
-Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES` and the types `ButtonProps`, `ButtonVariant`,
-`ButtonSize`. No default exports.
+Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `Switch` and the types
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `SwitchProps`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -15,6 +15,7 @@ Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES` and
 | DOM for tests | jsdom 31.0.1, with `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2, `@testing-library/user-event` 14.6.13 | no browser download; better fidelity for focus, keyboard and ARIA than the lighter DOM emulations; slower than they are, which does not matter at this size. Testing Library 16 declares React 18 and 19 and `@testing-library/dom` ^10 as peers |
 | Styling | one co-located `*.css` per component, `var(--ds-...)` only | the theme contract is a typed set of CSS custom properties (`contractShape`, `contract.color.text.primary === 'var(--ds-color-text-primary)'`); apps load `@ds-scope/tokens/css` and the theme CSS once |
 | Elements | `Button` renders a `<button>`, `type="button"` by default | native keyboard, focus and `disabled` semantics |
+| Form controls | `Input` renders `<input type="text">`, `Checkbox` `<input type="checkbox">`, `Switch` `<input type="checkbox" role="switch">`, each with a native `<label>` | native focus, keyboard, form submission and label click target; the state is the element's own (see `Switch` for why it is not a button) |
 
 Versions of the tools used to measure the package: Node 26.7.0, pnpm 10.34.3, TypeScript 7.0.2, Vitest 5.1.1.
 The `catalog:` entries in this package's `package.json` resolve through the catalog lines below. They live in the monorepo root's
@@ -50,6 +51,102 @@ the tokens carry no colours for one; a test fails if a variant appears without a
 - `leadingIcon` / `trailingIcon` are decorative (`aria-hidden`); the accessible name comes from the children, or from
   `aria-label` for an icon-only button.
 - Focus ring: `.ds-button:focus-visible` draws an outline from `--ds-color-border-focus`.
+
+## Input
+
+A single-line text field: a native `<input type="text">` with a programmatically associated `<label>` (`for` / `id`), an optional
+hint and an optional error message. Everything a caller passes other than the props below (`className`, `autoComplete`,
+`inputMode`, `name`, `placeholder`, `readOnly`, `value` or `defaultValue`, handlers, `ref`) lands on the native input; so does
+`className`, which means the wrapper has no caller hook: layout around the field belongs to the page.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `label` | `ReactNode` | required | the visible label and the accessible name; a `placeholder` is not a name |
+| `hint` | `ReactNode` | none | help text; the input points at it with `aria-describedby` |
+| `error` | `ReactNode` | none | message under the field; sets `aria-invalid="true"`, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
+| `invalid` | `boolean` | `false` | invalid with no message of its own (a group or form text carries it) |
+| `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
+| `id` | `string` | `useId()` | the hint and error ids derive from it; no id is written by hand |
+| `type` | not a prop | `text` | owned by the component: a caller's `type` never wins |
+
+- **States covered**: default, hint, error, invalid with no message, hint and error with a caller description, required,
+  disabled, read-only, autocomplete, controlled and uncontrolled.
+- **Accessibility**: the label is a real `<label for>` (clicking it focuses the field); `aria-describedby` lists the caller's own
+  reference first, then the hint, then the error; `aria-invalid` is present only while the field is invalid and is never
+  `"false"`; the error is announced when it appears (`role="alert"`) and focus does not move; `required` is the native attribute.
+  `disabled` leaves the tab order and the submission; `readOnly` stays focusable and is submitted, and the field is drawn with a
+  dashed border so the difference does not rest on colour. Own attributes (`type`, `aria-invalid`, `aria-describedby`) are
+  found by the owned-attribute test, which renders the component again with the caller passing the opposite.
+- **Not checked here**: contrast of the placeholder, the hint, the error and the border against the page; that the error ring and
+  the dashed border read well; that a screen reader announces an error present on first render (it is announced when it appears
+  later; support for the first case varies); the real focus ring.
+
+## Checkbox
+
+A native `<input type="checkbox">` inside its `<label>`: the label text is part of the click target and of the accessible
+name (or pass `aria-label` and no children). The browser draws the box, the check and the mixed state, and keeps them in forced
+colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`) and the whole label is at least
+`controlHeight.sm` tall, so the target is never below 24 by 24 CSS pixels (WCAG 2.2, 2.5.8).
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `children` | `ReactNode` | none | the visible label |
+| `indeterminate` | `boolean` | `false` | the mixed state, written to the DOM property after every render |
+| `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
+| `type` | not a prop | `checkbox` | owned by the component |
+
+- **States covered**: default, checked, indeterminate, disabled, required, named by `aria-label` only, a group in a
+  `fieldset` with a `legend` (the idiom below), controlled and uncontrolled.
+- **Accessibility**: `indeterminate` is a property, not an attribute, so a ref-merged effect sets it on the element after each
+  render (a click clears it natively; a controlled parent that still says `indeterminate` gets it back). `ref` reaches the native
+  input also while `indeterminate` is used (the component merges its own ref with the caller's, and lets go of both on unmount).
+  Space toggles it; Enter does not (native). The focus ring is drawn on the input from `--ds-color-border-focus`.
+- **Group idiom**: several checkboxes that answer one question go in a `fieldset` whose first child is a `legend`; a group
+  error is a `role="alert"` element that the `fieldset` points at with `aria-describedby`. A checkbox has no error slot of its own.
+  The fixture is `test/fixtures/form-idioms.tsx`, rendered by `test/form-idioms.test.tsx`.
+- **Not checked here**: contrast of the native box border (the browser draws it; only `accent-color` comes from a token), how
+  the mixed state is painted in each browser, the real focus ring, text wrapping in a narrow container.
+
+## Switch
+
+A native `<input type="checkbox" role="switch">` inside its `<label>`. The input stays in the page, invisible and laid over the
+drawn track, so it keeps focus, Space, form submission and its state; the track and thumb are `aria-hidden` decoration.
+
+**Why a native checkbox with `role="switch"` and not a `<button role="switch" aria-checked>`.** The Authoring Practices Switch
+pattern allows both. The native input wins here because: its `checked` already is the switch state for assistive technology
+(ARIA in HTML lists `switch` among the roles an `input type=checkbox` may take, and asks authors not to add `aria-checked` to a
+native checkbox, where it could disagree with `checked`); focus, Space, `disabled`, the label click target, form submission and
+controlled / uncontrolled use are the browser's, so no state machine is re-implemented in React; and Enter keeps its form meaning
+(implicit submission), where the button form would have to choose between that and toggling. The cost: Enter does not toggle the
+switch, which the pattern marks optional (Space is required), and `role="switch"` on a checkbox input is read as a switch by
+current assistive technology but is a role override that the markup alone does not prove. (Cited from the practices as known; not
+re-fetched.)
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `children` | `ReactNode` | none | the visible label |
+| `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
+| `type`, `role` | not props | `checkbox`, `switch` | owned by the component: a caller's value never wins |
+
+- **States covered**: off, on, disabled, disabled and on, named by `aria-label` only, controlled and uncontrolled.
+- **Accessibility**: role `switch`, state from `checked` (`getByRole('switch', { checked })`), no `aria-checked`; Space and a click
+  on the label text toggle it; a disabled switch is not focusable and ignores the label click; the focus ring is drawn on the
+  track from `--ds-color-border-focus` while focus is on the input.
+- **Layout**: logical properties only. The thumb moves by `translate`, which is physical, so a `:dir(rtl)` rule flips its
+  direction. Under `forced-colors: active` the fills are replaced by the system, so the thumb gets a visible border and the state
+  stays readable from its position.
+- **Not checked here**: that the `:dir(rtl)` rule moves the thumb (layout is not computed in jsdom), contrast of the track and
+  thumb against the page and against each other, forced-colours rendering, the real focus ring, reduced motion.
+
+## Form-control rules the stylesheets follow
+
+- Logical properties only (`inline-size`, `margin-inline-start`, `padding-inline`, `inset-inline-start`, `text-align: start`),
+  so a control mirrors in a right-to-left page. NOTHING enforces this today: the CSS grammar accepts `margin-left` and
+  `text-align: left` (both words are in `KEYWORDS` for other uses). Review it by hand.
+- Forced colours: a stylesheet may use the query `(forced-colors: active)` and may not name a system colour (the grammar
+  refuses them as named colours). So a state a fill carries must also be carried by a border or a position.
+- The size of a control's box comes from `space.inline.lg` (1.5rem) and its height from `controlHeight`; no token is named for a
+  checkbox box, which is why the spacing scale is used (the Button spinner does the same with `space.inline.md`).
 
 ## Adding a component
 
@@ -92,6 +189,11 @@ bites by breaking a block. Replace `Divider` by your name.
 5. Add the export to `src/index.ts`: the value and its props type, from `./components/<Name>/<Name>.tsx`. *Checked by:
    `test/guard.test.ts` (`component-not-exported`, `export-without-test`) and the row coverage of step 4.*
 6. Run `pnpm -F @ds-scope/ui typecheck` and `pnpm -F @ds-scope/ui test`. *Checked by: the walk-through runs both.*
+
+A seventh duty has no numbered step: the component gets its own `## <Name>` section in this README (API table, states covered,
+accessibility notes, what is not checked) and its name and props type in the public-surface paragraph at the top. It is enforced by
+`test/components-readme.test.ts`, which runs in `pnpm test`, but the walk-through below performs no README step, so that test
+exempts exactly one name, the one the worked example adds (read from the `step: 1` block), and the walk stays green.
 
 The worked example, one labelled block per file (the label names the step it performs):
 
