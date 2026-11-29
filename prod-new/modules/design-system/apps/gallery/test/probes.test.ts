@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import { contrast } from '../e2e/support/contrast.ts';
+import { judge, patternFault } from '../e2e/support/judge.ts';
+import { KNOWN_FAILURES } from '../e2e/support/known-failures.ts';
+import type { KnownFailure } from '../e2e/support/known-failures.ts';
+import { judgeDirection, judgeRing, judgeTargets } from '../e2e/support/probes.ts';
+import type { Box, Geometry, Ring } from '../e2e/support/probes.ts';
+
+const black = { r: 0, g: 0, b: 0, a: 1 };
+const white = { r: 255, g: 255, b: 255, a: 1 };
+
+describe('contrast', () => {
+  it('computes the WCAG ratio', () => {
+    expect(contrast(black, white)).toBeCloseTo(21, 5);
+    expect(contrast(white, white)).toBeCloseTo(1, 5);
+    expect(contrast({ r: 0x76, g: 0x76, b: 0x76, a: 1 }, white)).toBeCloseTo(4.54, 2);
+    expect(contrast({ r: 0, g: 0, b: 0, a: 0.5 }, white)).toBeCloseTo(contrast({ r: 128, g: 128, b: 128, a: 1 }, white), 1);
+  });
+});
+
+const ring = (over: Partial<Ring> = {}): Ring => ({ kind: 'outline', where: 'input (focused)', width: 2, area: 100, visible: true, changed: true, fg: black, bg: white, ...over });
+
+describe('the focus-ring verdict', () => {
+  it('passes a visible, changed, contrasting indicator', () => {
+    expect(judgeRing({ desc: 'button', inRow: true, rings: [ring()] }).problems).toEqual([]);
+  });
+  it.each([
+    ['no ring', [] as Ring[], /no visible focus indicator/],
+    ['a ring that was already there', [ring({ changed: false })], /no visible focus indicator/],
+    ['an invisible ring', [ring({ visible: false })], /no visible focus indicator/],
+    ['a ring with no area', [ring({ area: 0 })], /no visible focus indicator/],
+    ['a ring of no width', [ring({ width: 0 })], /no visible focus indicator/],
+    ['a weak ring', [ring({ fg: { r: 200, g: 200, b: 200, a: 1 } })], /contrast 1\.\d+:1 < 3:1/],
+  ])('refuses %s', (_n, rings, why) => {
+    expect(judgeRing({ desc: 'button', inRow: true, rings }).problems.join()).toMatch(why);
+  });
+  it('refuses focus that never landed or left the row', () => {
+    expect(judgeRing(null).problems).toHaveLength(1);
+    expect(judgeRing({ desc: 'a', inRow: false, rings: [ring()] }).problems).toHaveLength(1);
+  });
+});
+
+describe('the target-size verdict', () => {
+  it('measures the receiver against 24 x 24 and exempts a row with no enabled control', () => {
+    expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 24, height: 32 }])).toEqual([]);
+    expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 16, height: 32 }])[0]).toMatch(/16\.00 x 32\.00/);
+    expect(judgeTargets([])).toEqual([]);
+  });
+});
+
+const box = (left: number, right: number): Box => ({ left, right, top: 0, bottom: 24 });
+const sw = (checked: boolean, track: Box, thumb: Box, input: Box, labelText: Box | null): Geometry => ({ kind: 'switch', checked, input, track, thumb, labelText });
+
+describe('the direction verdict', () => {
+  const ltr = sw(true, box(0, 48), box(26, 46), box(0, 48), box(56, 120));
+  const rtl = sw(true, box(72, 120), box(74, 94), box(72, 120), box(0, 64));
+  it('passes a switch that mirrors', () => {
+    expect(judgeDirection(ltr, rtl)).toEqual([]);
+  });
+  it('refuses a thumb that does not move, a control off its track and a label on the wrong side', () => {
+    expect(judgeDirection(ltr, { ...rtl, thumb: box(96, 116) }).join()).toMatch(/thumb/);
+    expect(judgeDirection(ltr, { ...rtl, input: box(0, 48) }).join()).toMatch(/does not lie over its track/);
+    expect(judgeDirection(ltr, { ...rtl, labelText: box(80, 140) }).join()).toMatch(/label text/);
+  });
+});
+
+describe('the verdict of a known failure', () => {
+  const BAD = /^this is the bad problem text$/;
+  const entry = (over: Partial<KnownFailure> = {}): KnownFailure => ({ check: 'focus', component: 'A', row: 'x', reason: 'measured 2.1:1 where 3:1 is needed', match: [BAD], ...over });
+  const list: KnownFailure[] = [entry()];
+  const bad = 'this is the bad problem text';
+  it('passes the problem an entry names, and returns the entry for the annotation', () => {
+    expect(judge('focus', 'A', 'x', [bad], list)).toEqual([list[0]]);
+  });
+  it('fails a second, different problem in the same row, naming it, even though the row has an entry', () => {
+    expect(() => judge('focus', 'A', 'x', [bad, 'a different one'], list)).toThrow(/focus A\/x[^]*a different one/);
+    try {
+      judge('focus', 'A', 'x', [bad, 'a different one'], list);
+    } catch (e) {
+      expect(String(e)).not.toMatch(/bad problem/);
+    }
+  });
+  it('fails a row whose only problem is not the one the entry names', () => {
+    expect(() => judge('focus', 'A', 'x', ['something else'], list)).toThrow(/something else/);
+  });
+  it('turns a fixed row, or one whose problem changed, into a stale entry', () => {
+    expect(() => judge('focus', 'A', 'x', [], list)).toThrow(/stale known failure/);
+  });
+  it('judges staleness per pattern: a partial fix leaves a dead pattern that fails, naming it', () => {
+    const one = /^the first problem of the row$/;
+    const two = /^the second problem of the row$/;
+    const e = [entry({ match: [one, two] })];
+    expect(judge('focus', 'A', 'x', ['the first problem of the row', 'the second problem of the row'], e)).toHaveLength(1);
+    expect(() => judge('focus', 'A', 'x', ['the first problem of the row'], e)).toThrow(/stale known failure[^]*second problem of the row/);
+  });
+  it('lets any pattern of any entry of the row excuse a problem', () => {
+    const two = [entry({ match: [/^the first problem of the row$/] }), entry({ match: [/^the other problem of the row$/] })];
+    expect(judge('focus', 'A', 'x', ['the first problem of the row', 'the other problem of the row'], two)).toHaveLength(2);
+  });
+  it('applies an entry only in the projects it names', () => {
+    const narrow = [entry({ projects: ['narrow'] })];
+    expect(judge('focus', 'A', 'x', [bad], narrow, 'narrow')).toHaveLength(1);
+    expect(() => judge('focus', 'A', 'x', [bad], narrow, 'wide')).toThrow(/bad problem/);
+    expect(judge('focus', 'A', 'x', [], narrow, 'wide')).toEqual([]);
+  });
+  it('fails an unlisted problem and passes an unlisted pass', () => {
+    expect(() => judge('focus', 'A', 'y', [bad], list)).toThrow(/focus A\/y/);
+    expect(judge('focus', 'A', 'y', [], list)).toEqual([]);
+    expect(() => judge('rtl', 'A', 'x', [bad], list)).toThrow();
+  });
+  it('refuses a pattern with the g or y flag (its lastIndex would change the answer of a second test)', () => {
+    expect(() => judge('focus', 'A', 'x', [bad], [entry({ match: [/^this is the bad problem text$/g] })])).toThrow(/g flag/);
+    expect(() => judge('focus', 'A', 'x', [bad], [entry({ match: [/^this is the bad problem text$/y] })])).toThrow(/y flag/);
+  });
+  it.each([['/./', /./], ['/.*/', /.*/], ['/\\w+/', /\w+/], ['/^.*/', /^.*/], ['/^\\w+/', /^\w+/], ['an anchored but short pattern', /^bad one$/], ['a long but unanchored pattern', /this is the bad problem text/]])('refuses the broad pattern %s', (_n, rx) => {
+    expect(patternFault(rx)).not.toBeNull();
+    expect(() => judge('focus', 'A', 'x', [bad], [entry({ match: [rx] })])).toThrow(/pattern/);
+  });
+  it('accepts every pattern of the shipped list', () => {
+    for (const k of KNOWN_FAILURES) for (const rx of k.match) expect(patternFault(rx), String(rx)).toBeNull();
+  });
+});

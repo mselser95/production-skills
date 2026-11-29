@@ -1,0 +1,387 @@
+import type { Page } from '@playwright/test';
+import { contrast } from './contrast.ts';
+import type { Rgba } from './contrast.ts';
+
+// What the specs measure, in the page itself: rendered geometry (bounding rectangles) and computed style, never a class name or a source
+// file. Each probe is one `page.evaluate` that returns plain data; the verdict functions below are pure (the unit tests feed them numbers).
+// The row is the one `<main>` of the gallery page.
+
+export interface Box {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+// ---- focus ring (WCAG 2.4.7 focus visible, 1.4.11 non-text contrast)
+
+export interface Ring {
+  readonly kind: 'outline' | 'shadow';
+  readonly where: string;
+  readonly width: number;
+  readonly area: number;
+  readonly visible: boolean;
+  readonly changed: boolean;
+  readonly fg: Rgba;
+  readonly bg: Rgba;
+}
+export interface FocusStop {
+  readonly desc: string;
+  readonly inRow: boolean;
+  readonly rings: readonly Ring[];
+}
+
+/** How many keyboard stops the row has (enabled controls and tab-indexed elements), and the style of every element BEFORE any focus (kept in the page). */
+export async function focusPlan(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const root = document.querySelector('main') ?? document.body;
+    const sig = (e: Element): string => {
+      const c = getComputedStyle(e);
+      return [c.outlineStyle, c.outlineWidth, c.outlineColor, c.outlineOffset, c.boxShadow].join('|');
+    };
+    const base = new Map<Element, string>();
+    for (const e of [root, ...root.querySelectorAll('*')]) base.set(e, sig(e));
+    (window as unknown as { __ringBase: Map<Element, string> }).__ringBase = base;
+    const stops = [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]')].filter((e) => !e.matches(':disabled') && e.tabIndex >= 0 && e.getClientRects().length > 0);
+    return stops.length;
+  });
+}
+
+/** The focus indicators of the element that holds focus now: every element of its control (its label, or its parent) whose outline or box shadow differs from before focus. */
+export async function focusStop(page: Page): Promise<FocusStop | null> {
+  return page.evaluate((): FocusStop | null => {
+    const root = document.querySelector('main') ?? document.body;
+    const active = document.activeElement;
+    if (active === null || active === document.body) return null;
+    const base = (window as unknown as { __ringBase: Map<Element, string> }).__ringBase;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (ctx === null) throw new Error('no 2d canvas to read colours with');
+    const toRgba = (css: string): Rgba => {
+      ctx.clearRect(0, 0, 1, 1);
+      // The platform's own test of a colour value, not a sentinel colour (any sentinel is also somebody's legitimate colour).
+      if (!CSS.supports('color', css)) throw new Error(`the browser does not understand the colour ${JSON.stringify(css)}`);
+      ctx.fillStyle = '#000000';
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      const d = ctx.getImageData(0, 0, 1, 1).data;
+      return { r: d[0] ?? 0, g: d[1] ?? 0, b: d[2] ?? 0, a: (d[3] ?? 0) / 255 };
+    };
+    // Split a comma list at its top level only (a colour function has commas inside its parentheses, at any depth).
+    const splitTop = (list: string): string[] => {
+      const parts: string[] = [];
+      let depth = 0;
+      let from = 0;
+      for (let i = 0; i < list.length; i++) {
+        const ch = list[i];
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        else if (ch === ',' && depth === 0) {
+          parts.push(list.slice(from, i));
+          from = i + 1;
+        }
+      }
+      parts.push(list.slice(from));
+      return parts;
+    };
+    const probe = document.createElement('div');
+    probe.style.backgroundColor = 'Canvas';
+    document.body.append(probe);
+    const canvasColour = toRgba(getComputedStyle(probe).backgroundColor);
+    probe.remove();
+    const mix = (t: Rgba, u: Rgba): Rgba => ({ r: Math.round(t.r * t.a + u.r * (1 - t.a)), g: Math.round(t.g * t.a + u.g * (1 - t.a)), b: Math.round(t.b * t.a + u.b * (1 - t.a)), a: 1 });
+    // The surface an indicator lies on: the backgrounds of the ancestors of the element that draws it, painted over the page's canvas.
+    const surface = (from: Element | null): Rgba => {
+      const layers: Rgba[] = [];
+      let opaque: Rgba | null = null;
+      for (let e = from; e !== null; e = e.parentElement) {
+        const c = toRgba(getComputedStyle(e).backgroundColor);
+        if (c.a <= 0) continue;
+        if (c.a >= 1) {
+          opaque = c;
+          break;
+        }
+        layers.push(c);
+      }
+      let acc = opaque ?? canvasColour;
+      for (const l of layers.reverse()) acc = mix(l, acc);
+      return acc;
+    };
+    const sig = (e: Element): string => {
+      const c = getComputedStyle(e);
+      return [c.outlineStyle, c.outlineWidth, c.outlineColor, c.outlineOffset, c.boxShadow].join('|');
+    };
+    const name = (e: Element): string => {
+      const t = e.tagName.toLowerCase();
+      const type = e.getAttribute('type');
+      const role = e.getAttribute('role');
+      return `${t}${type === null ? '' : `[type=${type}]`}${role === null ? '' : `[role=${role}]`}`;
+    };
+    const scope = active.closest('label') ?? active.parentElement ?? active;
+    const cands = new Set<Element>([active, scope, ...scope.querySelectorAll('*')]);
+    const rings: Ring[] = [];
+    for (const c of cands) {
+      const cs = getComputedStyle(c);
+      const rect = c.getBoundingClientRect();
+      let opacity = 1;
+      for (let e: Element | null = c; e !== null; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+      const visible = cs.visibility === 'visible' && opacity > 0.05;
+      const changed = base.get(c) !== sig(c);
+      const bg = surface(c.parentElement);
+      const where = `${name(c)}${c === active ? ' (focused)' : ''}`;
+      const ow = parseFloat(cs.outlineWidth);
+      if (cs.outlineStyle !== 'none' && cs.outlineStyle !== 'hidden' && ow > 0) {
+        const grow = ow + parseFloat(cs.outlineOffset);
+        const area = Math.max(0, rect.width + 2 * grow) * Math.max(0, rect.height + 2 * grow);
+        rings.push({ kind: 'outline', where, width: ow, area: rect.width > 0 && rect.height > 0 ? area : 0, visible, changed, fg: toRgba(cs.outlineColor), bg });
+      }
+      if (cs.boxShadow !== 'none') {
+        for (const part of splitTop(cs.boxShadow)) {
+          if (/(^|\s)inset(\s|$)/.test(part)) continue;
+          // The computed value is `<colour> <x> <y> <blur> <spread>` (or the lengths first): the lengths are px, whatever is left is the colour in ANY syntax the
+          // browser accepts, and the browser (the canvas in toRgba), not a parser here, turns it into red, green, blue and alpha.
+          const nums = (part.match(/-?[\d.]+px/g) ?? []).map(parseFloat);
+          const colour = part.replace(/-?[\d.]+px/g, ' ').trim();
+          if (colour === '') continue;
+          const blur = nums[2] ?? 0;
+          const spread = nums[3] ?? 0;
+          const width = spread > 0 ? spread : blur > 0 ? blur / 2 : 0;
+          if (width <= 0) continue;
+          rings.push({ kind: 'shadow', where, width, area: rect.width > 0 && rect.height > 0 ? (rect.width + 2 * width) * (rect.height + 2 * width) : 0, visible, changed, fg: toRgba(colour), bg });
+        }
+      }
+    }
+    return { desc: name(active), inRow: root.contains(active), rings };
+  });
+}
+
+export interface RingVerdict {
+  readonly problems: string[];
+  /** The best indicator found, for the report. */
+  readonly best: string;
+}
+
+const fmt = (c: Rgba): string => `rgba(${c.r},${c.g},${c.b},${Math.round(c.a * 100) / 100})`;
+
+/** WCAG 2.4.7 + 1.4.11: a visible indicator that appears on focus, with area, whose colour has contrast >= 3:1 against the surface it lies on. */
+export function judgeRing(stop: FocusStop | null, minContrast = 3): RingVerdict {
+  if (stop === null) return { problems: ['keyboard focus did not land on any element'], best: '' };
+  if (!stop.inRow) return { problems: [`${stop.desc}: focus left the row`], best: '' };
+  const real = stop.rings.filter((r) => r.changed && r.visible && r.width > 0 && r.area > 0);
+  if (real.length === 0) {
+    const seen = stop.rings.map((r) => `${r.where} ${r.kind} ${r.width}px${r.changed ? '' : ' (unchanged by focus)'}${r.visible ? '' : ' (invisible)'}`);
+    return { problems: [`${stop.desc}: no visible focus indicator appears (outline or box-shadow with width > 0 and area, changed by focus); candidates: ${seen.join('; ') || 'none'}`], best: '' };
+  }
+  const scored = real.map((r) => ({ r, c: contrast(r.fg, r.bg) })).sort((a, b) => b.c - a.c);
+  const top = scored[0];
+  if (top === undefined) return { problems: [], best: '' };
+  const best = `${top.r.where} ${top.r.kind} ${top.r.width}px ${fmt(top.r.fg)} on ${fmt(top.r.bg)} = ${top.c.toFixed(2)}:1`;
+  return top.c >= minContrast ? { problems: [], best } : { problems: [`${stop.desc}: focus indicator contrast ${top.c.toFixed(2)}:1 < ${minContrast}:1 (${best})`], best };
+}
+
+// ---- target size (WCAG 2.5.8)
+
+export interface Target {
+  readonly desc: string;
+  readonly receiver: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** For every enabled control: the element that RECEIVES a click at the control's centre (its label when it sits inside one) and that element's rendered size. */
+export async function clickTargets(page: Page): Promise<Target[]> {
+  return page.evaluate((): Target[] => {
+    const root = document.querySelector('main') ?? document.body;
+    const name = (e: Element): string => {
+      const type = e.getAttribute('type');
+      const role = e.getAttribute('role');
+      return `${e.tagName.toLowerCase()}${type === null ? '' : `[type=${type}]`}${role === null ? '' : `[role=${role}]`}`;
+    };
+    return [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea')]
+      .filter((e) => !e.matches(':disabled'))
+      .map((el) => {
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const recv = hit === null ? el : (hit.closest('label') ?? hit.closest('button, a[href], input, select, textarea') ?? hit);
+        const rr = recv.getBoundingClientRect();
+        return { desc: name(el), receiver: name(recv), width: rr.width, height: rr.height };
+      });
+  });
+}
+
+export function judgeTargets(targets: readonly Target[], min = 24): string[] {
+  if (targets.length === 0) return []; // every control of the row is disabled: an inactive target is exempt from the size rule
+  return targets.filter((t) => t.width < min - 0.01 || t.height < min - 0.01).map((t) => `${t.desc}: the click target (${t.receiver}) is ${t.width.toFixed(2)} x ${t.height.toFixed(2)} CSS px, below ${min} x ${min}`);
+}
+
+// ---- direction
+
+export interface Geometry {
+  readonly kind: 'switch' | 'checkable' | 'field';
+  readonly checked: boolean;
+  readonly input: Box;
+  readonly track: Box | null;
+  readonly thumb: Box | null;
+  readonly labelText: Box | null;
+}
+
+/** The first control of the row, its visual track and thumb (a switch: the next sibling and its first child), and the union of the text boxes of its label. */
+export async function geometry(page: Page): Promise<Geometry | null> {
+  return page.evaluate((): Geometry | null => {
+    const root = document.querySelector('main') ?? document.body;
+    const input = root.querySelector<HTMLInputElement>('input:not([type="hidden"])');
+    if (input === null) return null;
+    const box = (r: DOMRect): Box => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    const isSwitch = input.getAttribute('role') === 'switch';
+    const sib = input.nextElementSibling;
+    const track = isSwitch && sib !== null ? sib : null;
+    const thumb = track?.firstElementChild ?? null;
+    const label = input.labels?.[0] ?? null;
+    let text: Box | null = null;
+    if (label !== null) {
+      const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+        if ((n.textContent ?? '').trim() === '') continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const b = box(range.getBoundingClientRect());
+        text = text === null ? b : { left: Math.min(text.left, b.left), right: Math.max(text.right, b.right), top: Math.min(text.top, b.top), bottom: Math.max(text.bottom, b.bottom) };
+      }
+    }
+    const kind = isSwitch ? 'switch' : input.type === 'checkbox' || input.type === 'radio' ? 'checkable' : 'field';
+    return { kind, checked: input.checked, input: box(input.getBoundingClientRect()), track: track === null ? null : box(track.getBoundingClientRect()), thumb: thumb === null ? null : box(thumb.getBoundingClientRect()), labelText: text };
+  });
+}
+
+const cx = (b: Box): number => (b.left + b.right) / 2;
+/** The share of `a`'s width that lies inside `b`'s horizontal extent (the native control is as tall as the label, the track is not: only the inline axis says which side it is on). */
+const overlap = (a: Box, b: Box): number => {
+  const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+  return a.right > a.left ? w / (a.right - a.left) : 0;
+};
+
+/** The same row measured under `dir=ltr` and `dir=rtl`: what must mirror. Rectangles only. */
+export function judgeDirection(ltr: Geometry, rtl: Geometry): string[] {
+  const out: string[] = [];
+  for (const [dir, g] of [['ltr', ltr], ['rtl', rtl]] as const) {
+    const sign = dir === 'ltr' ? 1 : -1;
+    if (g.kind === 'switch' && g.track !== null) {
+      if (overlap(g.input, g.track) < 0.9) out.push(`${dir}: the switch's native control does not lie over its track (overlap ${(overlap(g.input, g.track) * 100).toFixed(0)}%; input ${g.input.left.toFixed(1)}..${g.input.right.toFixed(1)}, track ${g.track.left.toFixed(1)}..${g.track.right.toFixed(1)})`);
+      if (g.thumb !== null) {
+        const dx = cx(g.thumb) - cx(g.track);
+        const want = (g.checked ? 1 : -1) * sign;
+        if (Math.abs(dx) < 1 || Math.sign(dx) !== want) out.push(`${dir}: the ${g.checked ? 'checked' : 'unchecked'} thumb sits ${dx.toFixed(1)} px from the track centre, expected toward the ${want > 0 ? 'right' : 'left'} edge`);
+        if (g.thumb.left < g.track.left - 1 || g.thumb.right > g.track.right + 1) out.push(`${dir}: the thumb leaves its track`);
+      }
+    }
+    if (g.labelText !== null) {
+      const box = g.track ?? g.input;
+      if (g.kind === 'field') {
+        const d = cx(g.labelText) - cx(g.input);
+        if (Math.sign(d) !== -sign) out.push(`${dir}: the field's label centre is ${d.toFixed(1)} px from the field centre, expected the ${sign > 0 ? 'left' : 'right'} (start) side`);
+      } else if (sign > 0 ? g.labelText.left < box.right - 1 : g.labelText.right > box.left + 1) {
+        out.push(`${dir}: the label text (${g.labelText.left.toFixed(1)}..${g.labelText.right.toFixed(1)}) is not on the ${sign > 0 ? 'right' : 'left'} (end) side of the control (${box.left.toFixed(1)}..${box.right.toFixed(1)})`);
+      }
+    }
+  }
+  if (ltr.kind === 'switch' && ltr.thumb !== null && ltr.track !== null && rtl.thumb !== null && rtl.track !== null && ltr.checked) {
+    const a = cx(ltr.thumb) - cx(ltr.track);
+    const b = cx(rtl.thumb) - cx(rtl.track);
+    if (Math.sign(a) === Math.sign(b)) out.push(`the checked thumb did not move to the opposite edge: ${a.toFixed(1)} px under ltr, ${b.toFixed(1)} px under rtl`);
+  }
+  return out;
+}
+
+// ---- forced colours
+
+export interface Boundary {
+  readonly desc: string;
+  /** What keeps the control's edge visible in forced-colours mode; null: nothing does. */
+  readonly boundary: string | null;
+}
+
+/**
+ * In the current media emulation: for every control, whether the element(s) that carry its SHAPE draw a visible boundary. Which element that is comes from the control's
+ * rendering, not from a class name: a control that has a visible box is its own shape (a checkbox or radio: its native look counts; a button, link, field, select or text area;
+ * a button with the switch role), and a control with none (a switch's native input is transparent and lies over the drawn track) is drawn by the sibling that follows it, the track.
+ * A boundary is a border on any side or an outline with a non-transparent colour. An element that is not rendered (no box, visibility hidden, opacity 0 on it or on an
+ * ancestor) draws nothing, and its edge is ignored; a decoration inside the control (a switch's thumb) is not its shape and cannot stand in for it.
+ */
+export async function boundaries(page: Page): Promise<Boundary[]> {
+  return page.evaluate((): Boundary[] => {
+    const root = document.querySelector('main') ?? document.body;
+    // A colour is clear when its alpha is 0 after the BROWSER has normalised it (any colour syntax), the same canvas read as the focus probe's.
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (ctx === null) throw new Error('no 2d canvas to read colours with');
+    const clear = (css: string): boolean => {
+      if (!CSS.supports('color', css)) throw new Error(`the browser does not understand the colour ${JSON.stringify(css)}`);
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = '#000000';
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 0) === 0;
+    };
+    const name = (e: Element): string => {
+      const type = e.getAttribute('type');
+      const role = e.getAttribute('role');
+      return `${e.tagName.toLowerCase()}${type === null ? '' : `[type=${type}]`}${role === null ? '' : `[role=${role}]`}`;
+    };
+    const rendered = (e: Element): boolean => {
+      const r = e.getBoundingClientRect();
+      if (e.getClientRects().length === 0 || r.width <= 0 || r.height <= 0) return false;
+      if (getComputedStyle(e).visibility !== 'visible') return false;
+      for (let a: Element | null = e; a !== null; a = a.parentElement) if (Number(getComputedStyle(a).opacity) <= 0) return false;
+      return true;
+    };
+    const edge = (e: Element): string | null => {
+      const c = getComputedStyle(e);
+      for (const s of ['top', 'right', 'bottom', 'left']) {
+        const style = c.getPropertyValue(`border-${s}-style`);
+        if (style !== 'none' && style !== 'hidden' && parseFloat(c.getPropertyValue(`border-${s}-width`)) > 0 && !clear(c.getPropertyValue(`border-${s}-color`))) return `border ${c.getPropertyValue(`border-${s}-width`)} ${style} ${c.getPropertyValue(`border-${s}-color`)}`;
+      }
+      if (c.outlineStyle !== 'none' && parseFloat(c.outlineWidth) > 0 && !clear(c.outlineColor)) return `outline ${c.outlineWidth} ${c.outlineStyle}`;
+      return null;
+    };
+    return [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea')].map((el) => {
+      // What is rendered decides: the control itself when it has a visible box (a button with the switch role, a native checkbox); only when it has none (a transparent
+      // native input laid over a drawn track) the sibling that follows it, which draws the track.
+      const shape = !rendered(el) && el.getAttribute('role') === 'switch' && el.nextElementSibling !== null ? el.nextElementSibling : el;
+      if (rendered(shape)) {
+        const e = edge(shape);
+        if (e !== null) return { desc: name(el), boundary: `${name(shape)}: ${e}` };
+        const c = getComputedStyle(el);
+        if (shape === el && el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') && c.appearance !== 'none') return { desc: name(el), boundary: `native ${el.type} look (appearance ${c.appearance})` };
+      }
+      return { desc: name(el), boundary: null };
+    });
+  });
+}
+
+export function judgeBoundaries(b: readonly Boundary[]): string[] {
+  return b.filter((x) => x.boundary === null).map((x) => `${x.desc}: the element that draws the control's shape has no visible non-transparent border or outline (and no native look) in forced-colours mode: the control's edge is not drawn`);
+}
+
+// ---- reduced motion
+
+/** In the current media emulation: every element of the row that has a transition (duration > 0 on a named property) or an animation (duration > 0). */
+export async function motion(page: Page): Promise<string[]> {
+  return page.evaluate((): string[] => {
+    const root = document.querySelector('main') ?? document.body;
+    const secs = (s: string): number => parseFloat(s) * (s.trim().endsWith('ms') ? 0.001 : 1);
+    const out: string[] = [];
+    for (const e of [root, ...root.querySelectorAll('*')]) {
+      const c = getComputedStyle(e);
+      const props = c.transitionProperty.split(',').map((s) => s.trim());
+      const durs = c.transitionDuration.split(',').map(secs);
+      if (props.some((p) => p !== 'none') && durs.some((d) => d > 0)) out.push(`${e.tagName.toLowerCase()} transition ${c.transitionDuration} on ${c.transitionProperty}`);
+      if (c.animationName !== 'none' && c.animationDuration.split(',').map(secs).some((d) => d > 0)) out.push(`${e.tagName.toLowerCase()} animation ${c.animationName} ${c.animationDuration}`);
+    }
+    return out;
+  });
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@ds-scope/gallery",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A gallery that renders every row of every component of the ui package on its own address, so a real layout engine can check what a DOM emulation cannot: geometry, computed style, focus, direction, media features.",
+  "engines": { "node": ">=24 <27" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "e2e": "tsc -p e2e/tsconfig.json && playwright test",
+    "e2e:prepare": "pnpm --filter @ds-scope/theme run build"
+  },
+  "dependencies": {
+    "@ds-scope/theme": "workspace:*",
+    "@ds-scope/ui": "workspace:*",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "catalog:",
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}
