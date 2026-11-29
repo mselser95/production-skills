@@ -1,0 +1,494 @@
+#!/usr/bin/env bash
+# web-app-selftest.sh -- the web-react `web` application (prod-new/modules/web-react/apps/web).
+# The default run is hermetic: static checks only, no network, no install, no node. It proves the manifest stays inside the
+# workspace rules (scripts obey the settings check, every dependency is `catalog:` or `workspace:*`, the dependency set is the
+# short list the app is allowed), the tsconfig inherits the strict base, `src/` holds none of the forbidden shapes (a COARSE text
+# scan, proven on mutated copies; the real guard is test/guard.test.ts of the live section), every test file has a provenance
+# header, the README has its sections and its numbered steps, and the README's catalog block names the pins.
+# WEB_APP_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3 and the registry) adds the live section:
+# a scratch workspace made of the monorepo-root files, the four sibling packages (tokens, theme, ui, api-client, format) and the
+# app, `pnpm install --ignore-scripts`, typecheck + vitest, a production build (no source map reference, no marker secret from an
+# unprefixed environment variable, the exposed variable and the theme stylesheet present), the README walk-through (the four
+# numbered steps of "Adding a screen" performed with a second screen), then MUTATIONS of the app, each proven RED after its
+# unmutated control ran GREEN the same way.
+# PKG_SRC=<dir> tests another copy of the app (mutation proofs of this script). Final line: `<N> ok, <M> failed[, K skipped]`.
+# Exit: 0 all ok - 1 a case failed - 2 cannot run.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root_mod="$here/prod-new/modules/monorepo-root"
+ds_pkgs="$here/prod-new/modules/design-system/packages"
+wr_pkgs="$here/prod-new/modules/web-react/packages"
+pkg="${PKG_SRC:-$here/prod-new/modules/web-react/apps/web}"
+# The catalog lines this app needs and monorepo-root does not carry yet (a follow-up edit owned by that module).
+pending_catalog="@vitejs/plugin-react vite"
+pending_plugin="6.3.0"
+pending_vite="8.3.8"
+
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
+[[ -f "$pkg/package.json" ]] || { echo "FAIL: no app at $pkg" >&2; exit 2; }
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/web-app.XXXXXX")" || exit 2
+trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
+
+ok=0; bad=0; skipped=0
+pass() { ok=$((ok + 1)); echo "ok   $1"; }
+fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
+skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
+  local l
+  while IFS= read -r l; do
+    case "$l" in
+      "ok   "*) pass "${l#ok   }";;
+      "FAIL "*) fail "${l#FAIL }";;
+      "SKIP "*) l="${l#SKIP }"; skip "${l%% -- *}" "${l#* -- }";;
+    esac
+  done <<<"$1"
+}
+
+# ---- manifest: allow-list and catalog rules, read from the monorepo-root module's own definitions
+py_out="$(python3 -I -B - "$pkg/package.json" "$root_mod" "$pending_catalog" <<'PY'
+import ast, json, re, sys
+pj, root, pending = sys.argv[1], sys.argv[2], sys.argv[3].split()
+out = []
+def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
+d = json.load(open(pj))
+src = open(root + "/scripts/monorepo_check.py").read()
+vals = {}
+for node in ast.parse(src).body:
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        vals[node.targets[0].id] = node.value
+dep_fields = ast.literal_eval(vals["DEP_FIELDS"])
+ws = vals["WORKSPACE_PKG_KEYS"].args[0]
+allowed = set(ast.literal_eval(ws.left)) | set(dep_fields)
+extra = sorted(set(d) - allowed)
+say(not extra, "package.json keys are inside the workspace allow-list" + ("" if not extra else ": refused " + ",".join(extra)))
+say(d.get("name") == "@ds-scope/web", "package name is @ds-scope/web (the scope slot literal)")
+say(d.get("private") is True and d.get("type") == "module", "private, ESM")
+rootpkg = json.load(open(root + "/package.json"))
+say(d.get("engines") == {"node": rootpkg["engines"]["node"]}, "engines match the root's node range")
+life = {"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "preprepare", "postprepare"}
+scripts = d.get("scripts", {})
+say(not (set(scripts) & life), "no lifecycle script")
+say(set(scripts) == {"dev", "build", "test", "typecheck"}, "scripts are exactly dev, build, test, typecheck")
+say(scripts.get("test") == "vitest run" and "||" not in scripts.get("test", "") and ";" not in scripts.get("test", ""), "test is one vitest invocation: no `||`, no `;` (the monorepo settings rule)")
+say(scripts.get("typecheck") == "tsc -p tsconfig.json", "typecheck is exactly `tsc -p tsconfig.json` (the monorepo settings rule's grammar)")
+say(scripts.get("dev") == "vite" and scripts.get("build") == "vite build", "dev is `vite` and build is `vite build`")
+deps, dev = d.get("dependencies", {}), d.get("devDependencies", {})
+say(sorted(deps) == ["@ds-scope/api-client", "@ds-scope/format", "@ds-scope/theme", "@ds-scope/ui", "react", "react-dom"], "the runtime dependencies are exactly react, react-dom and the four workspace packages")
+say(all(deps.get("@ds-scope/" + n) == "workspace:*" for n in ("api-client", "format", "theme", "ui")), "the four workspace packages are `workspace:*`")
+say(len(dev) > 0 and all(v in ("catalog:", "workspace:*") for v in {**deps, **dev}.values()), "every dependency and devDependency is `catalog:` or `workspace:*` (no exact or range version in the manifest)")
+say({"vite", "@vitejs/plugin-react"} <= set(dev) and "optionalDependencies" not in d and "peerDependencies" not in d, "the bundler and its React plugin are devDependencies; no optional or peer dependencies")
+say(not any(re.search(r"router|query|swr|redux|zustand|jotai|tailwind|styled|emotion|eslint|playwright|cypress|storybook|axios|lodash|moment|dayjs|date-fns", k) for k in {**deps, **dev}), "no router, data library, CSS framework, linter, e2e runner or utility library is installed")
+cat = open(root + "/pnpm-workspace.yaml").read()
+m = re.search(r"^catalog:\n((?:  .*\n)+)", cat, re.M)
+names = {re.sub(r"[\"']", "", l.split(":")[0].strip()) for l in m.group(1).splitlines()} if m else set()
+for n in sorted(set(deps) | set(dev)):
+    if {**deps, **dev}.get(n) == "workspace:*": continue
+    if n in names: say(True, "catalog entry exists for " + n)
+    elif n in pending: out.append("SKIP catalog entry for %s -- monorepo-root's pnpm-workspace.yaml has no `%s` line yet (a follow-up edit owned by that module)" % (n, n))
+    else: say(False, "no catalog entry for " + n)
+sys.stdout.write("\n".join(out) + "\n")
+PY
+)" || { fail "manifest checker did not run" "$py_out"; py_out=""; }
+report "$py_out"
+[[ -n "$py_out" ]] || fail "manifest checker produced no output"
+
+# ---- tsconfig: inherits the strict base; the app turns on JSX and the DOM lib and nothing else
+python3 -I -B - "$pkg/tsconfig.json" "$root_mod/tsconfig.base.json" <<'PY' && pass "tsconfig extends the base, sets only jsx=react-jsx and the DOM lib, and the base is strict" || fail "tsconfig strictness"
+import json, sys
+t = json.load(open(sys.argv[1])); b = json.load(open(sys.argv[2]))["compilerOptions"]
+assert t.get("extends") == "../../tsconfig.base.json", t.get("extends")
+assert t.get("compilerOptions") == {"jsx": "react-jsx", "lib": ["es2023", "dom", "dom.iterable"]}, t.get("compilerOptions")
+assert set(t.get("include", [])) == {"src", "test", "vite.config.ts", "vitest.config.ts"}, t.get("include")
+assert not b.get("allowJs") and not b.get("checkJs")
+for k in ("strict", "noUncheckedIndexedAccess", "exactOptionalPropertyTypes", "noImplicitOverride", "noFallthroughCasesInSwitch", "verbatimModuleSyntax", "isolatedModules", "noImplicitReturns", "erasableSyntaxOnly", "noUncheckedSideEffectImports"):
+    assert b.get(k) is True, k
+PY
+extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
+[[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the app" || fail "an extra tsconfig file in the app" "$extra_cfg"
+vcfg="$(cat "$pkg/vitest.config.ts" 2>/dev/null)"
+[[ "$vcfg" == *"environment: 'jsdom'"* && "$vcfg" == *"setupFiles"* ]] && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
+for f in package.json tsconfig.json vite.config.ts vitest.config.ts index.html .env.example .gitignore README.md src/main.tsx src/App.tsx src/config.ts src/wiring.ts src/source.ts src/useRemote.ts src/DataView.tsx src/ErrorNotice.tsx src/StartupError.tsx src/screens/AccountSummary.tsx src/app.css src/css.d.ts src/env.d.ts test/setup.ts test/support/lexer.ts test/support/rules.ts test/support/fakes.ts test/guard.test.ts test/readme.test.ts test/config.test.ts test/useRemote.test.tsx test/DataView.test.tsx test/AccountSummary.test.tsx test/App.test.tsx; do
+  [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
+done
+
+# ---- nothing generated is shipped or tracked
+junk="$(find "$pkg" \( -name node_modules -o -name dist -o -name coverage -o -name 'pnpm-lock.yaml' -o -name 'package-lock.json' -o -name 'yarn.lock' -o -name '*.tsbuildinfo' -o -name '*.map' \) -print 2>/dev/null | head -n 3)"
+[[ -z "$junk" ]] && pass "no node_modules / dist / coverage / lockfile / tsbuildinfo / source map in the app" || fail "generated files in the app" "$junk"
+if git -C "$here" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  tracked="$(git -C "$here" ls-files -- "$pkg" 2>/dev/null | grep -E '(^|/)(node_modules|dist|coverage)/|pnpm-lock\.yaml|package-lock\.json|yarn\.lock' | head -n 3)"
+  [[ -z "$tracked" ]] && pass "git tracks no generated file or lockfile under the app" || fail "tracked generated files" "$tracked"
+else skip "git tracked-file check" "not a git work tree"; fi
+envfiles="$(find "$pkg" -maxdepth 1 -name '.env*' ! -name '.env.example' -print | head -n 1)"
+[[ -z "$envfiles" ]] && pass "the only environment file in the app is .env.example" || fail "an environment file other than .env.example is in the app" "$envfiles"
+
+# ---- source text scan (a COARSE first line: the real guard is test/guard.test.ts, which runs in the live section and in `pnpm test`).
+# One python process per directory, never one per line. Comments are removed first; the ONE allowed fetch reference is removed
+# from wiring.ts and counted.
+cat > "$tmp/scan.py" <<'PY'
+import os, re, sys
+src = sys.argv[1]
+hits = []
+FORBIDDEN = [
+    (r"\bfetch\b", "fetch"), (r"\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|sendBeacon", "a network API"),
+    (r"\bIntl\b|toLocaleString|toLocaleDateString|toFixed|toPrecision|toExponential", "an Intl or number formatting call"),
+    (r"\bNumber\s*\(|parseFloat|parseInt|\bMath\b", "a float coercion"),
+    (r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", "an HTML sink"),
+    (r"\beval\s*\(|new\s+Function\b", "dynamic code"),
+    (r"localStorage|sessionStorage|document\.cookie|indexedDB", "browser storage"),
+    (r"\bstyle\s*=\s*\{|\.style\b", "an inline style"),
+    (r"\b[A-Z][A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD)[A-Z0-9_]*\b", "a secret-looking name"),
+    (r"\bprocess\.env\b|\brequire\s*\(|import\s*\(", "process.env, require or a dynamic import"),
+    (r"https?://(?!localhost|127\.0\.0\.1)", "a URL literal"),
+    (r"['\"]use (?:client|server)['\"]|export\s+default\b|:\s*any\b|\bas\s+any\b|@ts-(?:ignore|nocheck|expect-error)", "a directive, default export, any or ts directive"),
+]
+ALLOWED = ("react", "react-dom", "react-dom/client", "@ds-scope/ui", "@ds-scope/theme", "@ds-scope/theme/css", "@ds-scope/api-client", "@ds-scope/format")
+REF = "globalThis.fetch.bind(globalThis)"
+HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+FN = re.compile(r"\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color-mix)\(")
+LEN = re.compile(r"(?<![\w.#])(?<!\w-)(\d*\.?\d+)(px|rem|em|ex|ch|vh|vw|vmin|vmax|pt|pc|cm|mm|ms|s)\b")
+refs = 0
+for dp, _, files in os.walk(src):
+    for f in sorted(files):
+        p = os.path.join(dp, f)
+        rel = os.path.relpath(p, src)
+        text = open(p, encoding="utf-8").read()
+        if f.endswith(".css"):
+            body = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+            body = re.sub(r"--[\w-]+", "", body)
+            body = re.sub(r"\.[A-Za-z_-][\w-]*", "", body)
+            for rx, what in ((HEX, "colour"), (FN, "colour function")):
+                for m in rx.finditer(body): hits.append("%s: raw %s %s" % (rel, what, m.group(0)))
+            for m in LEN.finditer(body):
+                if float(m.group(1)) != 0: hits.append("%s: raw length or duration %s" % (rel, m.group(0)))
+        elif re.search(r"\.tsx?$", f):
+            body = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+            body = re.sub(r"(?m)^\s*//.*$", "", body)
+            body = re.sub(r"(?m)(?<![:'\"`])//[^'\"`\n]*$", "", body)
+            if rel == "wiring.ts":
+                refs += body.count(REF)
+                body = body.replace(REF, "")
+                body = body.replace("fetch:", "")
+            if rel.endswith(".d.ts"): continue
+            for rx, what in FORBIDDEN:
+                if re.search(rx, body): hits.append("%s: %s" % (rel, what))
+            for m in re.finditer(r"(?:from|import)\s+'([^']+)'", body):
+                s = m.group(1)
+                if s.startswith("./") or s.startswith("../"):
+                    if not re.search(r"\.(ts|tsx|css)$", s): hits.append("%s: relative import without extension %s" % (rel, s))
+                elif s not in ALLOWED: hits.append("%s: import of %s" % (rel, s))
+if refs != 1: hits.append("wiring.ts: %d globalThis.fetch.bind(globalThis) references, exactly one expected" % refs)
+sys.stdout.write("\n".join(sorted(hits)) + ("\n" if hits else ""))
+PY
+scan() { python3 -I -B "$tmp/scan.py" "$1"; }
+hits="$(scan "$pkg/src")"
+[[ -z "$hits" ]] && pass "src/ holds no fetch call, network API, Intl or number formatting, float coercion, HTML sink, eval, storage, inline style, secret-looking name, URL literal, raw colour or length, unlisted import (text scan)" || fail "src/ text scan" "$(head -c 300 <<<"$hits")"
+n_src="$(find "$pkg/src" -type f | wc -l | tr -d ' ')"
+[[ "$n_src" -ge 12 ]] && pass "src/ has $n_src files (the scan reads something)" || fail "src/ has only $n_src files"
+scan_mutant() { # <name> <relative file> <line appended>
+  rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"; printf '%s\n' "$3" >> "$tmp/src-mut/$2"
+  if [[ -z "$(scan "$tmp/src-mut")" ]]; then fail "scan mutant: $1 went unnoticed"; else pass "scan mutant: $1 is caught"; fi
+}
+cp -R "$pkg/src" "$tmp/src-ctl"
+[[ -z "$(scan "$tmp/src-ctl")" ]] && pass "scan control: the unmutated copy is clean" || fail "scan control: the unmutated copy was flagged"
+scan_mutant "a fetch call" App.tsx "export const a = () => fetch('/x');"
+scan_mutant "an Intl.NumberFormat" App.tsx "export const b = new Intl.NumberFormat('en-US');"
+scan_mutant "Number(balance)" App.tsx 'export const c = (x: string) => Number(x);'
+scan_mutant "toFixed" App.tsx 'export const d = (x: number) => x.toFixed(2);'
+scan_mutant "dangerouslySetInnerHTML" App.tsx 'export const e = { dangerouslySetInnerHTML: 1 };'
+scan_mutant "eval" App.tsx "export const f = () => eval('1');"
+scan_mutant "localStorage" App.tsx "export const g = () => localStorage.getItem('a');"
+scan_mutant "an inline style" App.tsx 'export const h = <p style={{ margin: 0 }} />;'
+scan_mutant "an import of an unlisted package" App.tsx "import { z } from 'zod';"
+scan_mutant "a secret-looking environment name" config.ts 'export const k = 1; export const API_TOKEN = 2;'
+scan_mutant "a default URL" config.ts "export const u = 'https://api.example.test';"
+scan_mutant "a hex colour in the stylesheet" app.css '.x { color: #ffffff; }'
+scan_mutant "a 12px length in the stylesheet" app.css '.x { padding: 12px; }'
+scan_mutant "a second fetch reference in wiring.ts" wiring.ts 'export const f2 = globalThis.fetch.bind(globalThis);'
+printf '.x { margin: 0; border-width: 0px; }\n' >> "$tmp/src-ctl/app.css"
+[[ -z "$(scan "$tmp/src-ctl")" ]] && pass "scan exemptions: a zero length is not a finding" || fail "scan exemptions: an exempt value was flagged"
+
+# ---- every test file has a provenance header on line 1
+while IFS= read -r t; do
+  first="$(head -n 1 "$t")"
+  [[ "$first" =~ ^//\ provenance:\ (candidate\;\ ttl:\ [0-9]{4}-[0-9]{2}-[0-9]{2}|derived\;\ clause:\ .+)\;\ subject:\  ]] && pass "${t#"$pkg"/} has a provenance header" || fail "${t#"$pkg"/} lacks a provenance header on line 1"
+done < <(find "$pkg/test" -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) | sort)
+
+# ---- README: sections, numbered steps, labelled blocks, catalog block, no brand names
+py_out="$(python3 -I -B - "$pkg/README.md" "$root_mod/pnpm-workspace.yaml" "$pending_catalog" "$pending_plugin" "$pending_vite" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+cat = open(sys.argv[2], encoding="utf-8").read()
+pending = sys.argv[3].split(); pins = {"@vitejs/plugin-react": sys.argv[4], "vite": sys.argv[5]}
+cm = re.search(r"^catalog:\n((?:  .*\n)+)", cat, re.M)
+root_cat = {}
+for l in (cm.group(1).splitlines() if cm else []):
+    mm = re.fullmatch(r'  "?([^":]+)"?: (\d+\.\d+\.\d+)', l)
+    if mm: root_cat[mm.group(1)] = mm.group(2)
+out = []
+def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
+m = re.search(r"<!-- catalog-block -->\n```\n([^`]*)```", text)
+block = {}
+for l in (m.group(1).splitlines() if m else []):
+    mm = re.fullmatch(r'  "?([^":]+)"?: (\d+\.\d+\.\d+)', l)
+    if mm: block[mm.group(1)] = mm.group(2)
+say(block == {n: pins[n] for n in pending}, "README's catalog block is exactly the two pins this suite injects (%s)" % ", ".join("%s %s" % kv for kv in sorted(block.items())))
+for n in pending:
+    if n in root_cat: say(root_cat[n] == pins[n], "the workspace file's %s line equals the pin %s" % (n, pins[n]))
+for phrase in ("## The layer rule: who may do what", "## The seam", "## Data loading", "Why no server-state library", "WHAT WOULD TRIGGER ONE", "## Accessibility", "## Configuration", "NO SECRET IS EVER IN THE BUNDLE", "## Adding a screen", "## What a DOM emulation cannot prove", "NOT VALIDATED here: a real browser", "## Not here yet", "Twenty-two rules", "FIVE are ALLOW-LISTS", "a COPY of the api-client"):
+    say(phrase in text, "README says: " + phrase)
+labels = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n", text)
+say(len(labels) == 3, "README labels 3 blocks for the walk-through (the screen, its test, the App), each with its step")
+sec = re.search(r"## Adding a screen\n(.*?)\n## ", text, re.S)
+steps = [int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)] if sec else []
+say(steps == [1, 2, 3, 4], "README has the numbered steps 1 to 4 in Adding a screen")
+say(len(re.findall(r"\*Checked by:\s[^*]+\*", sec.group(1) if sec else "")) == 4, "every numbered step ends in how it is checked")
+nl = re.search(r"## Not here yet\n(.*?)\n## ", text, re.S)
+for word in ("router", "server-state library", "lint tool", "end-to-end runner", "CSS framework"):
+    say(bool(nl) and word in nl.group(1), "Not here yet lists: " + word)
+sys.stdout.write("\n".join(out) + "\n")
+PY
+)" || { fail "README checker did not run"; py_out=""; }
+report "$py_out"
+if [[ -f "$here/_shared/probes/brand-strings.sh" && -f "$here/_shared/brand-denylist.example.txt" ]]; then
+  bs="$(bash "$here/_shared/probes/brand-strings.sh" "$pkg" --denylist "$here/_shared/brand-denylist.example.txt" 2>&1)" && pass "brand-strings.sh finds nothing in the app (example denylist; the real list is the user's)" || fail "brand-strings.sh" "$(tail -n 2 <<<"$bs" | head -c 200)"
+else skip "brand-strings.sh run" "probe or example denylist not found"; fi
+
+# ---- live: scratch workspace, install, typecheck, vitest, build, README walk-through, mutations
+if [[ -z "${WEB_APP_LIVE:-}" ]]; then
+  skip "live section (install, typecheck, vitest, build, README walk-through, mutations)" "WEB_APP_LIVE is not set; the default run is hermetic"
+elif ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
+  skip "live section" "node or pnpm not found"
+else
+  ws="$tmp/ws"; mkdir -p "$ws/packages" "$ws/apps" "$tmp/pnpmhome"
+  export PNPM_HOME="$tmp/pnpmhome" npm_config_cache="$tmp/cache" npm_config_store_dir="$tmp/store" CI=true
+  cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$ws/"
+  # inject, in scratch only, the catalog lines monorepo-root does not carry yet (a line it already carries is kept as is)
+  missing=""
+  for n in $pending_catalog; do
+    grep -qE "^  \"?${n}\"?:" "$root_mod/pnpm-workspace.yaml" && continue
+    case "$n" in
+      @vitejs/plugin-react) missing+="  \"@vitejs/plugin-react\": $pending_plugin"$'\n';;
+      vite) missing+="  vite: $pending_vite"$'\n';;
+    esac
+  done
+  INS="$missing" awk '{ print } /^catalog:$/ { printf "%s", ENVIRON["INS"] }' "$root_mod/pnpm-workspace.yaml" > "$ws/pnpm-workspace.yaml"
+  for p in tokens theme ui; do cp -R "$ds_pkgs/$p" "$ws/packages/$p"; done
+  for p in api-client format; do cp -R "$wr_pkgs/$p" "$ws/packages/$p"; done
+  cp -R "$pkg" "$ws/apps/web"; pk="$ws/apps/web"
+  ins="$(cd "$ws" && NODE_OPTIONS="--dns-result-order=ipv4first --no-network-family-autoselection" timeout 250 pnpm install --ignore-scripts 2>&1 | tail -n 3)"
+  if [[ ! -d "$pk/node_modules" ]]; then fail "live: pnpm install" "$(tr '\n' ' ' <<<"$ins" | head -c 240)"
+  else
+    pass "live: pnpm install --ignore-scripts into a scratch workspace (strict catalog, minimumReleaseAge, strict peers) with the app and its four sibling packages"
+    pm() { (cd "$pk" && timeout 90 pnpm exec "$@" 2>&1); }
+    out="$(cd "$ws/packages/theme" && timeout 60 pnpm exec node scripts/build.ts 2>&1)" && [[ -f "$ws/packages/theme/dist/theme.css" ]] && pass "live: the theme package builds its stylesheet (the app imports it)" || fail "live: theme build" "$(head -c 200 <<<"$out")"
+    out="$(pm tsc -p tsconfig.json)" && pass "live: typecheck (tsc -p tsconfig.json) is clean, including the @ts-expect-error lines that prove a missing render prop does not compile" || fail "live: typecheck" "$(head -c 300 <<<"$out")"
+    out="$(pm vitest run)"; rc=$?
+    summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
+    [[ $rc -eq 0 ]] && pass "live: vitest run is green ($summary_line)" || fail "live: vitest run" "$(grep -E 'FAIL|Error' <<<"$out" | head -n 3 | head -c 300)"
+
+    # the production build: output assertions. The marker lives in an environment variable WITHOUT the exposure prefix; the
+    # exposed variable and the theme stylesheet must be present (so the assertions are not vacuous).
+    marker="zq-marker-secret-$$-$RANDOM"
+    build_why=""
+    build_check() { # <app dir> -> 0 when the build succeeds and every output assertion holds; build_why names the failure
+      local d="$1" o found
+      rm -rf "$d/dist"
+      o="$(cd "$d" && env WEB_APP_MARKER_SECRET="$marker" VITE_API_BASE_URL="https://api.example.test/v1" timeout 90 pnpm run build 2>&1)" || { build_why="the build failed: $(tail -n 2 <<<"$o" | head -c 160)"; return 1; }
+      [[ -n "$(find "$d/dist/assets" -name '*.js' 2>/dev/null | head -n 1)" ]] || { build_why="no JavaScript in dist/assets"; return 1; }
+      found="$(grep -rlF -- "$marker" "$d/dist" 2>/dev/null | head -n 1)"
+      [[ -z "$found" ]] || { build_why="the marker secret is in the bundle ($found)"; return 1; }
+      found="$(grep -rl 'sourceMappingURL' "$d/dist" 2>/dev/null | head -n 1)"
+      [[ -z "$found" ]] || { build_why="a sourceMappingURL reference is in the output ($found)"; return 1; }
+      found="$(find "$d/dist" -name '*.map' | head -n 1)"
+      [[ -z "$found" ]] || { build_why="a source map file is in the output ($found)"; return 1; }
+      [[ -n "$(grep -rlF -- 'api.example.test/v1' "$d/dist" 2>/dev/null | head -n 1)" ]] || { build_why="the exposed VITE_ variable is not in the bundle (the build did not read it)"; return 1; }
+      [[ -n "$(grep -rlF -- '--ds-color-text-primary' "$d/dist" 2>/dev/null | head -n 1)" ]] || { build_why="the theme stylesheet is not in the output"; return 1; }
+      return 0
+    }
+    build_check "$pk" && pass "live: production build succeeds; the output has no source map reference, no marker secret from an unprefixed variable, the exposed variable and the theme stylesheet" || fail "live: production build" "$build_why"
+    rm -rf "$pk/dist"
+
+    # the README walk-through: write the labelled blocks of a README into the app, then typecheck + the whole vitest run. The steps
+    # the README numbers and the steps the walk performs (the blocks' `step:` labels, plus 4 for the typecheck and test run) must be
+    # the same set. Restores the app.
+    walk() { # <readme> -> 0 when green
+      local readme="$1" w rc2
+      cp "$pk/src/App.tsx" "$tmp/App.bak"
+      python3 -I -B - "$readme" "$pk" <<'PY' || { walk_out="the README's numbered steps and the steps the walk-through performs differ, or the blocks are not 3"; return 3; }
+import os, re, sys
+text = open(sys.argv[1], encoding="utf-8").read(); root = sys.argv[2]
+blocks = re.findall(r"<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n(.*?)```", text, re.S)
+assert len(blocks) == 3, len(blocks)
+sec = re.search(r"## Adding a screen\n(.*?)\n## ", text, re.S)
+readme_steps = {int(x) for x in re.findall(r"^(\d+)\. ", sec.group(1), re.M)} if sec else set()
+performed = {int(step) for _, _, step, _ in blocks} | {4}
+assert readme_steps == performed, (sorted(readme_steps), sorted(performed))
+for kind, path, _, body in blocks:
+    target = os.path.join(root, path)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "a" if kind == "append" else "w", encoding="utf-8") as fh: fh.write(body)
+PY
+      w="$(pm tsc -p tsconfig.json)"; rc2=$?
+      if [[ $rc2 -eq 0 ]]; then w="$(pm vitest run)"; rc2=$?; fi
+      [[ -e "$pk/src/screens/AccountName.tsx" ]] && mv -f "$pk/src/screens/AccountName.tsx" "$tmp/gone.AccountName.tsx"
+      [[ -e "$pk/test/AccountName.test.tsx" ]] && mv -f "$pk/test/AccountName.test.tsx" "$tmp/gone.AccountName.test.tsx"
+      cp "$tmp/App.bak" "$pk/src/App.tsx"
+      walk_out="$w"
+      return $rc2
+    }
+    if walk "$pk/README.md"; then
+      pass "live: README walk-through (the four numbered steps of Adding a screen, with AccountName mounted in App) is green: typecheck, vitest, the guard over the new screen, the page-structure tests with two screens"; walk_ok=1
+    else walk_ok=0; fail "live: README walk-through" "$(grep -E 'FAIL|error|differ' <<<"${walk_out:-}" | head -n 3 | head -c 300)"; fi
+    [[ ! -e "$pk/src/screens/AccountName.tsx" && ! -e "$pk/test/AccountName.test.tsx" ]] && cmp -s "$tmp/App.bak" "$pk/src/App.tsx" && cmp -s "$pkg/src/App.tsx" "$pk/src/App.tsx" && pass "live: the walk-through left the app as it was" || fail "live: the walk-through left files behind"
+    readme_mutant() { # <name> <sed script> : the README with one edit must make the walk RED (control above was GREEN)
+      local name="$1"
+      sed "$2" "$pk/README.md" > "$tmp/README.mut"
+      if cmp -s "$pk/README.md" "$tmp/README.mut"; then fail "README mutant $name: the patch did not change the README"
+      elif [[ $walk_ok -ne 1 ]]; then fail "README mutant $name: the control walk-through was not green"
+      elif walk "$tmp/README.mut" >/dev/null 2>&1; then fail "README mutant $name: still GREEN (the walk-through does not bite)"
+      else pass "README mutant $name: control walk-through GREEN, the mutated README is RED"; nred=$((nred + 1)); fi
+    }
+    nred=0
+    readme_mutant "a wrong import line in the screen block" 's#from '"'"'../DataView.tsx'"'"';#from '"'"'../DataVew.tsx'"'"';#'
+    readme_mutant "the App block is no longer a block" 's#^<!-- file: src/App.tsx step: 3 -->#<!-- note: src/App.tsx -->#'
+    readme_mutant "prose step 4 is no longer a numbered step" 's#^4\. Run #- Run #'
+    readme_mutant "the App block lost the import of the new screen" 's#^import { AccountName } from '"'"'./screens/AccountName.tsx'"'"';$##'
+
+    # patch <file> <old> <new> [<old> <new> ...]: every old must occur exactly once
+    patch() {
+      python3 -I -B - "$@" <<'PY'
+import sys
+p = sys.argv[1]; rest = sys.argv[2:]
+s = open(p, encoding="utf-8").read()
+for old, new in zip(rest[0::2], rest[1::2]):
+    if s.count(old) != 1: sys.exit(3)
+    s = s.replace(old, new)
+open(p, "w", encoding="utf-8").write(s)
+PY
+    }
+    control_ok() { # <mode>: the unmutated tree is GREEN for this mode (memoised); mode is `tsc` or a list of test files
+      local key c
+      key="$tmp/ctl.$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+      [[ -f "$key" ]] && return 0
+      if [[ "$1" == "tsc" ]]; then c="$(pm tsc -p tsconfig.json)" || { ctl_out="$c"; return 1; }
+      else
+        # shellcheck disable=SC2086
+        c="$(pm vitest run $1)" || { ctl_out="$c"; return 1; }
+      fi
+      : > "$key"
+    }
+    verdict() { # <name> <mrc> <output> <regex> <mode>
+      local name="$1" mrc="$2" m="$3" must="$4" mode="$5"
+      if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (nothing bites)"
+      elif [[ "$mode" == "tsc" ]]; then
+        if [[ "$m" =~ $must ]]; then pass "mutant $name: control GREEN, mutant RED in tsc ($must)"; nred=$((nred + 1))
+        else fail "mutant $name: tsc RED, but not with the expected error /$must/" "$(head -c 240 <<<"$m")"; fi
+      elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
+      else pass "mutant $name: control GREEN, mutant RED in /$must/"; nred=$((nred + 1)); fi
+    }
+    # mutate <name> <file under the app> <mode: tsc | test files> <failing-test regex | tsc error regex> <old> <new> [<old> <new> ...]
+    mutate() {
+      local name="$1" file="$pk/$2" mode="$3" must="$4" m mrc; shift 4
+      cp "$file" "$tmp/orig.bak"
+      control_ok "$mode" || { fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL|error' <<<"${ctl_out:-}" | head -n 2 | head -c 200)"; return; }
+      if ! patch "$file" "$@"; then fail "mutant $name: the patch did not apply exactly as written"; cp "$tmp/orig.bak" "$file"; return; fi
+      if cmp -s "$file" "$tmp/orig.bak"; then fail "mutant $name: the patch did not change the file"; return; fi
+      if [[ "$mode" == "tsc" ]]; then m="$(pm tsc -p tsconfig.json)"; mrc=$?
+      else
+        # shellcheck disable=SC2086
+        m="$(pm vitest run $mode)"; mrc=$?
+      fi
+      cp "$tmp/orig.bak" "$file"
+      verdict "$name" "$mrc" "$m" "$must" "$mode"
+    }
+    G=test/guard.test.ts; AS=test/AccountSummary.test.tsx; AT=test/App.test.tsx; UR=test/useRemote.test.tsx; DV=test/DataView.test.tsx; CF=test/config.test.ts
+    S=src/screens/AccountSummary.tsx
+    # ---- the data boundary and formatting
+    mutate "a fetch( call in the app" src/App.tsx "$G" "src/ holds no finding" \
+      "export function App(" "export const probe = () => fetch('/x');
+export function App("
+    mutate "an Intl.NumberFormat in the app" $S "$G" "src/ holds no finding" \
+      "export function AccountSummary(" "export const nf = new Intl.NumberFormat('en-US');
+export function AccountSummary("
+    mutate "Number(balance) shown instead of the formatted money" $S "$G $AS" "src/ holds no finding|ready: the name" \
+      "{orPlaceholder(formatMoney(account.balance.amount, account.balance.currency, { locale: LOCALE }))}" "{String(Number(account.balance.amount))}"
+    mutate "toFixed on the balance" $S "$G" "src/ holds no finding" \
+      "export function AccountSummary(" "export const tf = (x: number) => x.toFixed(2);
+export function AccountSummary("
+    mutate "the fetch reference of wiring.ts turned into a call" src/wiring.ts "$G" "src/ holds no finding" \
+      "    fetch: globalThis.fetch.bind(globalThis)," "    fetch: (url, init) => globalThis.fetch(url, init),"
+    mutate "an endpoint function imported outside wiring.ts" $S "$G" "src/ holds no finding" \
+      "import { formatMoney, orPlaceholder } from '@ds-scope/format';" "import { formatMoney, orPlaceholder } from '@ds-scope/format';
+import { listAccounts } from '@ds-scope/api-client';
+export const lister = listAccounts;"
+    # ---- DataView and the error texts
+    mutate "a DataView use that omits the empty render prop" $S tsc "TS2741|TS2322" \
+      "        empty={() => <p>There is no account to show.</p>}
+" ""
+    mutate "the error branch renders the raw error object" src/ErrorNotice.tsx "$AS $DV" "network failure|schema error" \
+      "      <p>{wording.detail}</p>" "      <p>{wording.detail}{JSON.stringify(info.error)}</p>"
+    mutate "a retry is offered for every error (a schema error too)" src/DataView.tsx "$DV $AS" "a retry is offered|schema error" \
+      "const retry = view.retryable" "const retry = true"
+    mutate "focus is not moved to the live region on retry" src/DataView.tsx "$DV $AS" "moves focus|network failure" \
+      "          region.current?.focus();
+" ""
+    mutate "the live region lost aria-live" src/DataView.tsx "$DV $AT" "loading renders only|structure|live region|page structure" \
+      ' aria-live="polite"' ""
+    mutate "the alert role removed from the error notice" src/ErrorNotice.tsx "$AT $AS" "error: the same structure|network failure|an alert exists" \
+      '<div role="alert" className="web-error">' '<div className="web-error">'
+    mutate "the h1 removed from the page" src/App.tsx "$AT" "loading: one main|h1" \
+      "<h1>Account summary</h1>" "<p>Account summary</p>"
+    # ---- the hook
+    mutate "the abort removed from the hook" src/useRemote.ts "$UR" "aborts the request on unmount|aborts the previous request" \
+      "      controller.abort();
+" ""
+    mutate "the stale-response check removed from the success path" src/useRemote.ts "$UR" "ignores a stale response" \
+      "      (result) => {
+        if (current) setState(" "      (result) => {
+        setState("
+    # ---- security
+    mutate "dangerouslySetInnerHTML for the display name" $S "$G $AS" "src/ holds no finding|text, never markup" \
+      "<dd>{account.displayName}</dd>" "<dd dangerouslySetInnerHTML={{ __html: account.displayName }} />"
+    mutate "an import of an unlisted package" src/App.tsx "$G" "src/ holds no finding" \
+      "import type { Source } from './source.ts';" "import type { Source } from './source.ts';
+import { z } from 'zod';
+export const zed = z;"
+    mutate "an inline style in the page frame" src/App.tsx "$G" "src/ holds no finding" \
+      '<main className="web-app">' '<main className="web-app" style={{ padding: 0 }}>'
+    mutate "the config falls back to a default URL when the variable is missing" src/config.ts "$CF $G" "problem is|src/ holds no finding" \
+      "return { ok: false, problem: 'api-base-url-missing' };" "return { ok: true, value: { apiBaseUrl: 'https://api.example.test' } };"
+    mutate "a secret-looking environment name read in src/" src/config.ts "$G" "src/ holds no finding" \
+      "  const raw = env.VITE_API_BASE_URL;" "  const raw = env.VITE_API_BASE_URL;
+  const leak = env.VITE_API_KEY;"
+    # ---- the production build: each mutated build config must make the output assertions RED (the unmutated build above was GREEN)
+    build_mutant() { # <name> <old> <new> : vite.config.ts with one edit
+      local name="$1"
+      cp "$pk/vite.config.ts" "$tmp/vite.bak"
+      if ! patch "$pk/vite.config.ts" "$2" "$3" || cmp -s "$pk/vite.config.ts" "$tmp/vite.bak"; then fail "build mutant $name: the patch did not apply"; cp "$tmp/vite.bak" "$pk/vite.config.ts"; return; fi
+      if build_check "$pk"; then fail "build mutant $name: the build assertions stayed GREEN"
+      else pass "build mutant $name: control build GREEN, the mutated build is RED ($(head -c 90 <<<"$build_why"))"; nred=$((nred + 1)); fi
+      cp "$tmp/vite.bak" "$pk/vite.config.ts"; rm -rf "$pk/dist"
+    }
+    build_mutant "source maps switched on" "build: { sourcemap: false }," "build: { sourcemap: true },"
+    build_mutant "the marker variable exposed through a second envPrefix (vite refuses the empty prefix itself)" "plugins: [react()]," "plugins: [react()],
+  envPrefix: ['VITE_', 'WEB_APP_'],"
+    mutate "vite.config.ts with an extra envPrefix (the guard test config check)" vite.config.ts "$G" "vite.config.ts exposes no extra prefix" \
+      "plugins: [react()]," "plugins: [react()],
+  envPrefix: ['VITE_', 'WEB_APP_'],"
+    # a type error is RED for the typechecker, and the clean tree was GREEN above
+    printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
+    out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    mv -f "$pk/src/zz-type-error.ts" "$tmp/gone.zz-type-error.ts"
+    # the final tree is the control tree: everything is green again, and the app files equal the originals
+    out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"
+    diffs="$(diff -rq "$pkg/src" "$pk/src" 2>&1 | head -n 2)"
+    [[ -z "$diffs" ]] && pass "live: src/ in the scratch workspace equals the app's src/ after the mutants" || fail "live: src/ differs after the mutants" "$diffs"
+    echo "mutants: $nred RED with green controls"
+  fi
+fi
+
+summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
+[[ $((ok + bad)) -gt 0 ]] || exit 2
+[[ $bad -eq 0 ]]

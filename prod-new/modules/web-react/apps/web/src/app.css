@@ -1,0 +1,45 @@
+/* Every value is a theme token (var(--ds-...)). The guard in test/guard.test.ts refuses a raw colour, length or duration. */
+body {
+  margin: 0;
+  background: var(--ds-color-surface-page);
+  color: var(--ds-color-text-primary);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+}
+
+.web-app {
+  box-sizing: border-box;
+  padding: var(--ds-space-inset-lg);
+}
+
+.web-region {
+  margin-block-start: var(--ds-space-stack-md);
+}
+
+.web-region:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+}
+
+.web-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--ds-space-stack-sm) var(--ds-space-inline-lg);
+  margin: 0;
+}
+
+.web-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.web-error {
+  padding: var(--ds-space-inset-md);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-default);
+  border-radius: var(--ds-radius-md);
+  color: var(--ds-color-text-negative);
+}
+
+.web-error__title {
+  margin: 0;
+  font-weight: var(--ds-font-weight-medium);
+}
