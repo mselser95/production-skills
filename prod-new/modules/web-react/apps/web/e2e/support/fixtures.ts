@@ -1,19 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test as base } from '@playwright/test';
-import type { Page } from '@playwright/test';
-import { API_ORIGIN, APP_ORIGIN } from './constants.ts';
+import type { Browser, Page } from '@playwright/test';
+import { API_ORIGIN, APP_ORIGIN, NOKEY_ORIGIN } from './constants.ts';
 import { GUARD_ANNOTATION } from './guard-policy.ts';
 import { assertNoOverflow } from './overflow.ts';
 import type { ServedEntry, Step } from './protocol.ts';
 
 // The ONE shared fixture of the flow specs: every spec imports `test` from here, and the `page` it receives is already guarded.
-// Teardown fails the test when (a) a console error or a page error was seen (except the browser's own "Failed to load resource" line,
-// at most once per failing answer the fake API really sent), (b) a request left the two local origins, (c) no state was
-// checked with `settled(page, label)` (each call runs assertNoOverflow), or the fake API was asked for a route the app should not use.
-// Teardown also runs assertNoOverflow ONCE MORE as the FINAL state, so a change made after the last `settled` is checked too; the
-// console, page-error and request lists are read at teardown, so they cover every event up to the end of the test.
-// `page` is an AUTO fixture that annotates the test (GUARD_ANNOTATION): guard-reporter.ts fails the run for a test that never had it
-// (one that used the runner's own `test`), and preflight.ts refuses such an import before the run starts.
+// Teardown fails the test when (a) a console error or a page error was seen on ANY page of the test's browser context (except the
+// browser's own "Failed to load resource" line, at most once per failing answer the fake API really sent), (b) a request left the two
+// local origins (the app's own origin comes from the project's `baseURL`, which must be one of the pinned origins of constants.ts: it is
+// not an option a spec can widen), (c) no state was checked with `settled(page, label)` (each call runs assertNoOverflow), or the fake
+// API was asked for a route the app should not use, or (d) the test skipped itself. Teardown also runs assertNoOverflow ONCE MORE as the
+// FINAL state on every page of the context that is still open, so a change made after the last `settled`, or on a second page opened
+// with `context.newPage()`, is checked too; the event lists are read at teardown, so they cover every event up to the end of the test.
+// The handshake: THIS `page` fixture annotates the test (GUARD_ANNOTATION) just before it hands the page over, so the mark proves the
+// guarded page itself ran (a spec that overrides `page` with its own `test.extend` never gets it). `guard` is an AUTO fixture that only
+// requests `page`: a test that never names `page` still gets the guarded one, and then fails for having checked no state.
+// guard-reporter.ts fails the run for a test without the mark, and preflight.ts refuses a direct runner import before the run starts.
+// `browser.newContext()` / `browser.newPage()` would open a page OUTSIDE the context the guard watches, so the `browser` fixture refuses
+// both while a test runs. NOT covered (a deliberate adversary, not a mistake): `playwright.chromium.launch()`, or a context made and
+// closed before teardown through any other route.
 
 export interface Api {
   readonly id: string;
@@ -36,10 +43,27 @@ export async function settled(page: Page, label: string): Promise<void> {
   }
 }
 
+const PINNED_APP_ORIGINS: readonly string[] = [APP_ORIGIN, NOKEY_ORIGIN];
+
+let browserGuardArmed = false;
+
+function guardBrowser(browser: Browser): Browser {
+  return new Proxy(browser, {
+    get(target, prop) {
+      if (browserGuardArmed && (prop === 'newContext' || prop === 'newPage')) {
+        return () => {
+          throw new Error(`browser.${String(prop)}() opens a page outside the context the guard watches: open a second page with context.newPage() instead`);
+        };
+      }
+      const v = Reflect.get(target, prop, target) as unknown;
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
+
 const RESOURCE_LINE = /^Failed to load resource: /;
 
-export const test = base.extend<{ appOrigin: string; api: Api; guard: void }>({
-  appOrigin: [APP_ORIGIN, { option: true }],
+export const test = base.extend<{ api: Api; guard: void }, { browser: Browser }>({
   api: async ({}, use) => {
     const id = randomUUID();
     const api: Api = {
@@ -56,28 +80,51 @@ export const test = base.extend<{ appOrigin: string; api: Api; guard: void }>({
     await api.script({ kind: 'drop' });
     await use(api);
   },
-  page: async ({ page, api, appOrigin }, use, testInfo) => {
+  // A worker fixture: the runner's own `browser`, but `newContext` / `newPage` are refused while a guarded test runs (the context the
+  // runner made for the test exists before the test starts; the guarded page fixture arms the refusal after that).
+  browser: [
+    async ({ browser }, use) => {
+      await use(guardBrowser(browser));
+    },
+    { scope: 'worker' },
+  ],
+  page: async ({ page, context, api, baseURL }, use, testInfo) => {
+    const app = new URL(baseURL ?? 'http://invalid.invalid').origin;
+    if (!PINNED_APP_ORIGINS.includes(app)) {
+      throw new Error(`baseURL ${baseURL ?? '(none)'} is not one of the pinned local app origins (${PINNED_APP_ORIGINS.join(', ')}): the origins a flow test may reach come from constants.ts only`);
+    }
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     const urls: string[] = [];
-    page.on('console', (m) => {
+    // Context-level events: they reach every page of the context, including one opened later with `context.newPage()` or by a popup.
+    context.on('console', (m) => {
       if (m.type() === 'error') consoleErrors.push(m.text());
     });
-    page.on('pageerror', (e) => pageErrors.push(e.message));
-    page.on('request', (r) => urls.push(r.url()));
+    context.on('weberror', (w) => pageErrors.push(w.error().message));
+    context.on('request', (r) => urls.push(r.url()));
     // Same request, same network: only the PATH gains this test's session prefix so the fake API can tell tests apart.
-    await page.route(`${API_ORIGIN}/**`, (route) => {
+    await context.route(`${API_ORIGIN}/**`, (route) => {
       const u = new URL(route.request().url());
       return route.continue({ url: `${API_ORIGIN}/t/${api.id}${u.pathname}${u.search}` });
     });
-    await use(page);
+    testInfo.annotations.push({ type: GUARD_ANNOTATION, description: 'page' });
+    browserGuardArmed = true;
+    try {
+      await use(page);
+    } finally {
+      browserGuardArmed = false;
+    }
+    if (testInfo.status === 'skipped' || testInfo.expectedStatus === 'skipped') {
+      throw new Error(`skips are not allowed in flow tests: "${testInfo.title}" skipped itself (test.skip / test.fixme in its body); a flow test runs or it is deleted`);
+    }
     if (testInfo.status !== testInfo.expectedStatus) return;
 
-    if (!page.isClosed()) {
+    for (const p of context.pages()) {
+      if (p.isClosed()) continue;
       try {
-        await assertNoOverflow(page);
+        await assertNoOverflow(p);
       } catch (e) {
-        throw new Error(`final state at ${page.viewportSize()?.width ?? '?'} px (after the last settled): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+        throw new Error(`final state of ${p === page ? 'the page' : `a second page (${p.url()})`} at ${p.viewportSize()?.width ?? '?'} px (after the last settled): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
       }
     }
     const served = await api.served();
@@ -86,7 +133,7 @@ export const test = base.extend<{ appOrigin: string; api: Api; guard: void }>({
     const other = consoleErrors.filter((t) => !RESOURCE_LINE.test(t));
     expect(other, 'console errors').toEqual([]);
     expect(pageErrors, 'uncaught page errors').toEqual([]);
-    const allowed = new Set([appOrigin, API_ORIGIN]);
+    const allowed = new Set([app, API_ORIGIN]);
     const foreign = urls.filter((u) => {
       const p = new URL(u);
       return !['data:', 'blob:', 'about:'].includes(p.protocol) && !allowed.has(p.origin);
@@ -94,12 +141,11 @@ export const test = base.extend<{ appOrigin: string; api: Api; guard: void }>({
     expect(foreign, 'requests that left the two local origins').toEqual([]);
     expect(resource.length, `"Failed to load resource" lines (${failures} failing answers were sent)`).toBeLessThanOrEqual(failures);
     expect(served.filter((s) => s.kind === 'unexpected-route'), 'routes the fake API does not know').toEqual([]);
-    expect(settledLabels.get(page) ?? [], 'states checked with settled(page, label)').not.toEqual([]);
+    expect(settledLabels.get(page) ?? [], 'states checked with settled(page, label): a flow test must drive the guarded page and call settled on each state it reaches').not.toEqual([]);
   },
-  // AUTO: runs for every test of this `test`, so the guarded `page` exists even when the spec never names it, and the annotation is the handshake.
+  // AUTO: runs for every test of this `test` and only requests `page`, so the guarded `page` exists even when the spec never names it.
   guard: [
-    async ({ page: _page }, use, testInfo) => {
-      testInfo.annotations.push({ type: GUARD_ANNOTATION, description: 'page' });
+    async ({ page: _page }, use) => {
       await use();
     },
     { auto: true },

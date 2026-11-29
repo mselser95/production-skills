@@ -504,21 +504,35 @@ not for production use. A fake API (`e2e/support/fake-api.ts`, plain `node:http`
 `@ds-scope/api-client`; no payload is written by hand. Each test gets its own session: it scripts the answers (`api.script(...)`:
 a recorded fixture, a schema-invalid body made from the good fixture, a dropped connection, a delay) and the page's request is
 sent to `/t/<session>/accounts/4821`, so tests run in parallel without sharing state. Every spec imports `test` from
-`e2e/support/fixtures.ts`: its `page` fails the test when a console or page error was seen, when a request left the local origins,
+`e2e/support/fixtures.ts`: its `page` fails the test when a console or page error was seen on ANY page of the test's browser
+context, when a request left the local origins (the app's own origin is the project's `baseURL`, which must be one of the two
+pinned app origins of `e2e/support/constants.ts`: a spec cannot widen the list, a spec that points `baseURL` elsewhere is refused),
 or when no state was checked with `settled(page, label)` (which runs `assertNoOverflow`). Teardown runs the overflow check once
-more as the FINAL state, so a change made after the last `settled` is checked too. The shared fixture cannot be bypassed by a
-plain mistake: when the config loads, `e2e/support/preflight.ts` refuses any spec that imports the runner package directly (any
-quote style, `require(`, dynamic `import(`; `import type` is fine) and names the file and line; and a reporter of the config
-(`e2e/support/guard-reporter.ts`) fails the run for any executed test that did not go through the guarded fixture, whatever the
-import looked like. The only exceptions are the specs named in ONE list, `RAW_RUNNER_SPECS` in `e2e/support/guard-policy.ts`
+more as the FINAL state on every page of the context that is still open, so a change made after the last `settled`, or on a second
+page opened with `context.newPage()`, is checked too (the console, error and request events of a second page are watched like the
+first one's). A test that skips itself (`test.skip(...)` in its body) fails at teardown, naming the test: flow tests run or are
+deleted. The shared fixture cannot be bypassed by a plain mistake: when the config loads, `e2e/support/preflight.ts` refuses any
+spec that imports the runner package directly (any quote style, `require(`, dynamic `import(`; `import type` is fine; the scan reads
+one statement at a time, so a type import without a semicolon cannot hide the next line) and names the file and line; and a
+reporter of the config (`e2e/support/guard-reporter.ts`) fails the run for any executed test whose guarded `page` did not run. The
+guarded `page` marks the test just before it hands the page over, so a test on the runner's own `test`, and a test that overrides
+`page` with its own `test.extend({ page })`, both have no mark and fail the run, whatever the imports looked like. A test that never
+names `page` still gets the guarded one (an automatic fixture asks for it) and then fails for having checked no state: a flow test
+drives the guarded page and calls `settled` on it. `browser.newContext()` and `browser.newPage()` are refused while a flow test
+runs, because they open pages outside the context the guard watches; open a second page with `context.newPage()`. NOT covered, as
+the guard is against mistakes and not against an adversary: a browser launched by hand (`playwright.chromium.launch()`), a context
+closed before teardown, and `test.fail()` or `test.fixme()` in a body (only the text scan of the hermetic selftest rejects them).
+The only exceptions are the specs named in ONE list, `RAW_RUNNER_SPECS` in `e2e/support/guard-policy.ts`
 (today `guard-policy.spec.ts` and `overflow.spec.ts`, which test the tier's own helpers); a listed spec must be tagged `@support`
 and carry no flow tag, and the list is pinned again in `guard-policy.spec.ts` and in the hermetic selftest. A command line that
-replaces the reporters (`--reporter=...`) is refused unless it names the guard reporter or only lists tests. `assertNoOverflow`
+replaces the reporters (`--reporter=...`) is refused unless it names the guard reporter or only lists tests: to add a reporter, keep
+the guard one in the list (the third command of the run list below). `assertNoOverflow`
 has its own self-test (`e2e/overflow.spec.ts`): a page with a 2000 px element must fail it, while the standard visually-hidden
 label (absolute, at most 1 px, `overflow: hidden`, with `clip` or `clip-path`) is skipped and the same box without the clip is
 still reported. The three ports are fixed; the same pre-flight fails fast with "port N is in use" when one is taken (a listener
 that never answers would otherwise hang the start-up probe), and `globalTimeout` bounds the whole run to three minutes (the
-environment variable `E2E_GLOBAL_TIMEOUT_MS` may only shorten it). The F1 money cases are a table of hand-written strings: the
+environment variable `E2E_GLOBAL_TIMEOUT_MS` may only shorten it; the live selftest measures it firing with the bound shortened to
+8 s and a deliberately slow spec, and does not exercise the three-minute default or the clamp that refuses a longer bound). The F1 money cases are a table of hand-written strings: the
 recorded single account (EUR, thousands), a zero (EUR), a negative amount (USD) and a zero-decimal currency (JPY); the last
 three are accounts found in the recorded create and list answers and served one each (`account-of`). Expected texts are written by hand in the spec,
 next to the fixture they belong to. The flow list is `e2e/flows.yaml`, and `e2e/support/flow-coverage.ts` fails when a flow has
@@ -538,6 +552,26 @@ docker exec -u root e2e-web npm install -g pnpm@10.34.3
 # then in apps/web: `pnpm e2e`   (type-checks e2e/ with `tsc -p e2e/tsconfig.json`, then runs the tier)
 docker stop e2e-web && docker container rm e2e-web
 ```
+
+Running part of the tier (in `apps/web`, inside the container, after the install and the theme build above). Each line below is run
+literally by the live selftest, from a scratch copy:
+
+<!-- e2e-run-commands -->
+```
+pnpm e2e
+pnpm exec playwright test e2e/overflow.spec.ts
+pnpm exec playwright test --project=narrow --grep @flow:F6 --reporter=list,./e2e/support/guard-reporter.ts
+pnpm exec playwright test --list
+```
+
+In order: the whole tier after the type check (what to run before finishing); one spec file (`e2e/overflow.spec.ts` here; any
+`e2e/<name>.spec.ts` works the same way); one viewport project (`--project=narrow`, `medium` or `wide`) together with one flow by its
+tag (`--grep @flow:F6`, or `--grep @support` for the helpers' self-tests) and an extra reporter beside the guard one (the config's
+own reporters are replaced by `--reporter`, so the list must name `./e2e/support/guard-reporter.ts`; `--reporter=list` alone is
+refused before any server starts); and the list of the tests that would run, which starts no server and no browser. The runner
+invoked directly skips the type check of `e2e/`; run `pnpm e2e` at the end. Not supported or not verified here: the interactive UI
+mode, the debug mode, headed runs and the trace viewer (the container has no display and the selftest never starts them, so nothing
+is claimed about them), and sharding.
 
 The runner version is pinned exactly: 1.65.1 (published 2026-11-13, the newest release older than the workspace's
 `minimumReleaseAge` when it was chosen). The workspace's `pnpm-workspace.yaml` carries its catalog line; the selftest injects it in its

@@ -134,7 +134,7 @@ test.describe('F5 loading and the live region', () => {
 });
 
 test.describe('F6 startup error', () => {
-  test.use({ baseURL: NOKEY_ORIGIN, appOrigin: NOKEY_ORIGIN });
+  test.use({ baseURL: NOKEY_ORIGIN });
   test('a build without its API address shows the startup error and calls nothing', { tag: '@flow:F6' }, async ({ page, api }) => {
     const apiRequests: string[] = [];
     page.on('request', (r) => {

@@ -102,8 +102,11 @@ say(not bad, "specs: no .only / .skip / .fixme / .fail / .slow" + ("" if not bad
 def code(t): return re.sub(r"^[ \t]*//[^\n]*", "", re.sub(r"^[ \t]*/\*.*?\*/", "", t, flags=re.M | re.S), flags=re.M)
 RUNNER = r"(?:@playwright/test|playwright|playwright-core)(?:/[^'\"`]*)?"
 def direct(t): # a direct take of the runner package in any spelling, `import type` excepted
-    t = re.sub(r"\bimport\s+type\b[^;]*?\bfrom\s*['\"`]" + RUNNER + r"['\"`]\s*;?", "", code(t))
+    t = re.sub(r"\bimport\s+type\s+(?:\*\s+as\s+\w+|\w+|\{[^}]*\})\s*from\s*['\"`]" + RUNNER + r"['\"`]\s*;?", "", code(t))
     return re.findall(r"(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+)['\"`]" + RUNNER + r"['\"`]", t)
+two = "import type { Step } from './support/protocol.ts'\nimport { test } from '@playwright/test'"
+lazy = re.sub(r"\bimport\s+type\b[^;]*?\bfrom\s*['\"`]" + RUNNER + r"['\"`]\s*;?", "", two)
+say(len(direct(two)) == 1 and len(re.findall(r"from\s*['\"]@playwright/test['\"]", lazy)) == 0, "scanner: a type import with no semicolon followed by a direct runner import on the next line is found (the previous lazy pattern swallowed it)")
 pol = read("e2e/support/guard-policy.ts")
 lm = re.search(r"RAW_RUNNER_SPECS: readonly string\[\] = \[([^\]]*)\]", pol)
 raw_list = re.findall(r"'([^']+)'", lm.group(1)) if lm else None
@@ -113,7 +116,14 @@ say(raw_list is not None and all(not direct(body[f]) for f in specs if f not in 
 flow_specs = [f for f in specs if "@flow:" in body[f]]
 say(len(flow_specs) > 0 and all(re.search(r"from\s*['\"]\./support/fixtures\.ts['\"]", body[f]) for f in flow_specs), "specs: a flow spec imports test and expect from the shared fixture")
 fx = read("e2e/support/fixtures.ts")
-say(all(k in fx for k in ("page: async", "'console'", "'pageerror'", "'request'", "requests that left the two local origins", "settled(page, label)", "assertNoOverflow", "after the last settled", "GUARD_ANNOTATION", "auto: true")) and fx.index("after the last settled") < fx.index("states checked with settled"), "fixture: the guarded `page` collects console and page errors and requests, checks the origins, checks the FINAL state once more at teardown, requires a checked state and annotates the test (an auto fixture)")
+say(all(k in fx for k in ("page: async", "'console'", "'weberror'", "'request'", "requests that left the two local origins", "settled(page, label)", "assertNoOverflow", "after the last settled", "GUARD_ANNOTATION", "auto: true")) and fx.index("after the last settled") < fx.index("states checked with settled"), "fixture: the guarded `page` collects console and page errors and requests, checks the origins, checks the FINAL state once more at teardown, requires a checked state and is backed by an auto fixture")
+def at(k): return fx.find(k)
+mark_ok = fx.count("annotations.push") == 1 and 0 < at("page: async") < at("annotations.push") < at("await use(page)") < at("guard: [")
+say(mark_ok, "fixture: the handshake mark is set by the `page` fixture itself, just before it hands the page over (not by the auto `guard`, which only proves that `guard` ran)")
+say("option: true" not in fx and "appOrigin" not in fx and "PINNED_APP_ORIGINS" in fx and "baseURL" in fx and "NOKEY_ORIGIN" in fx, "fixture: the allowed origins come from the pinned constants (the project's baseURL must be one of them), not from an option a spec can set")
+say(all(k in fx for k in ("context.on('console'", "context.on('weberror'", "context.on('request'", "context.pages()", "context.route(")), "fixture: events are read at the CONTEXT (every page of it) and the final overflow check covers every page still open")
+say(all(k in fx for k in ("guardBrowser", "browserGuardArmed = true;", "scope: 'worker'", "newContext", "newPage")), "fixture: browser.newContext and browser.newPage are refused while a flow test runs")
+say("skips are not allowed in flow tests" in fx, "fixture: a test that skips itself fails at teardown with a message that says so")
 fk = read("e2e/support/fake-api.ts")
 imports = re.findall(r"^import [^\n]*? from '([^']+)'", fk, re.M)
 say(len(imports) >= 3 and all(i.startswith("node:") or i.startswith("./") for i in imports) and not re.search(r"JSON\.stringify\(\{", fk) and "loadRecorded" in fk, "fake API: node built-ins only, answers come from the recorded fixtures (no payload literal)")
@@ -128,6 +138,9 @@ steps = re.search(r"Adding a flow:\n\n(.*?)\n\nNot here yet", text, re.S)
 st = re.findall(r"^\d+\. .*?(?=^\d+\. |\Z)", steps.group(1) + "\n", re.M | re.S) if steps else []
 say(len(st) >= 5 and all("Checked by:" in s for s in st), "README: the steps for adding a flow are numbered and each says `Checked by:` (%d steps)" % len(st))
 say(all(("| %s |" % i) in text for i in ids), "README: the flows table has every manifest id")
+rc_m = re.search(r"<!-- e2e-run-commands -->\n```\n(.*?)```", text, re.S)
+cmds = [l for l in rc_m.group(1).splitlines() if l.strip()] if rc_m else []
+say(len(cmds) >= 4 and cmds[0] == "pnpm e2e" and all(c == "pnpm e2e" or c.startswith("pnpm exec playwright test ") for c in cmds) and any("--list" in c for c in cmds) and any("--project=" in c for c in cmds) and any("--grep @flow:" in c for c in cmds) and any(re.search(r"e2e/[a-z-]+\.spec\.ts", c) for c in cmds) and any("--reporter=list,./e2e/support/guard-reporter.ts" in c for c in cmds), "README: the run commands (the whole tier, one spec, one project with one flow tag and an added reporter, the list) are a fenced block the live section runs literally (%d commands)" % len(cmds))
 tail = text[text.find("Not here yet:"):] if "Not here yet:" in text else ""
 say(all(k in tail for k in ("accessibility scan", "other browser engines", "visual comparison", "adversarial data", "gates and CI")), "README: `Not here yet` lists the scan, other engines, visual comparison, adversarial data and the wiring")
 say(all(k in text for k in ("does NOT prove", "other browser engine", "real assistive technology", "visual appearance")), "README: says what the tier does NOT prove")
@@ -196,6 +209,16 @@ hmut "the guard reporter dropped from the config" playwright.config.ts "['./e2e/
 hmut "the global timeout dropped" playwright.config.ts "  globalTimeout,
 " "" "a global timeout bounds the run"
 hmut "the teardown final-state check dropped" e2e/support/fixtures.ts "after the last settled" "after the last step" "checks the FINAL state"
+hmut "the handshake mark taken out of the page fixture" e2e/support/fixtures.ts "    testInfo.annotations.push({ type: GUARD_ANNOTATION, description: 'page' });
+    browserGuardArmed = true;" "    browserGuardArmed = true;" "handshake mark is set by the"
+hmut "an overridable app origin option" e2e/support/fixtures.ts "  api: async ({}, use) => {" "  appOrigin: [APP_ORIGIN, { option: true }],
+  api: async ({}, use) => {" "allowed origins come from the pinned constants"
+hmut "page errors read from the page, not the context" e2e/support/fixtures.ts "context.on('weberror', (w)" "page.on('weberror', (w)" "events are read at the CONTEXT"
+hmut "the browser refusal disarmed" e2e/support/fixtures.ts "browserGuardArmed = true;" "browserGuardArmed = false;" "browser.newContext and browser.newPage are refused"
+hmut "the skip message dropped" e2e/support/fixtures.ts "skips are not allowed in flow tests" "skips are fine" "skips itself fails at teardown"
+hmut "a type import without a semicolon hiding the next line's runner import" e2e/account-summary.spec.ts "import type { Page } from '@playwright/test';" "import type { Page } from './support/protocol.ts'
+import { test as raw } from '@playwright/test'" "no spec outside the list takes the runner package directly"
+hmut "the run list dropped from the README" README.md "<!-- e2e-run-commands -->" "" "README: the run commands"
 hmut "the README catalog line drifted" README.md '"@playwright/test": 1.65.1' '"@playwright/test": 1.64.1' "runner version agreement"
 hmut "the image tag drifted from the version" README.md "playwright:$image_tag" "playwright:v1.64.1-noble" "runner version agreement"
 hmut "the workspace catalog line drifted" pnpm-workspace.yaml '"@playwright/test": 1.65.1' '"@playwright/test": 1.64.1' "runner version agreement"
@@ -261,7 +284,7 @@ else
 
       # pristine copies of everything a mutant touches, restored after each mutant and compared with the app's own files at the end
       tar -C "$ws" -cf "$tmp/pristine.tar" apps/web/e2e apps/web/src apps/web/index.html apps/web/README.md apps/web/playwright.config.ts packages/format/src
-      restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-*; tar -C "$ws" -xf "$tmp/pristine.tar"; }
+      restore() { rm -f "$pk"/e2e/zz-mutant-* "$pk"/e2e/support/zz-mutant-* "$pk"/zz-mutant-*; tar -C "$ws" -xf "$tmp/pristine.tar"; }
       patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
         python3 -I -B - "$1" "$2" "$3" <<'PY'
 import sys
@@ -351,7 +374,7 @@ test('raw test through a re-export, no guard', { tag: '@flow:F1' }, async ({ pag
 });
 TS
       }
-      p_no_final() { patch "$pk/e2e/support/fixtures.ts" "if (!page.isClosed()) {" "if (false as boolean) {"; }
+      p_no_final() { patch "$pk/e2e/support/fixtures.ts" "for (const p of context.pages()) {" "for (const p of [] as Page[]) {"; }
       p_no_reporter() { patch "$pk/playwright.config.ts" "['./e2e/support/guard-reporter.ts']" "['dot']"; }
       p_no_scan() { patch "$pk/playwright.config.ts" "if (process.env['TEST_WORKER_INDEX'] === undefined) {" "if (false as boolean) {"; }
       p_widen() { patch "$pk/e2e/support/guard-policy.ts" "['guard-policy.spec.ts', 'overflow.spec.ts']" "['guard-policy.spec.ts', 'overflow.spec.ts', 'account-summary.spec.ts']"; }
@@ -391,6 +414,230 @@ TS
       unguarded "the raw-test spec (double-quoted import)" p_raw_dq p_no_scan p_no_reporter
       unguarded "the raw-test spec (re-export, invisible to the import scan)" p_raw_reexport p_no_reporter
 
+      # ---- round two: the handshake sits in the guarded `page`, a second page is watched, the origins are pinned, a skip is named
+      # One batch of bad specs, one run: each must fail for ITS OWN reason (read per failing test), then the same batch with every
+      # one of those guards switched off must go GREEN (vacuity), except the two tests that fail by design in both runs.
+      p_batch() {
+        cat >"$pk/e2e/zz-mutant-override.spec.ts" <<'TS'
+import { settled, test as guarded } from './support/fixtures.ts';
+// a spec that overrides `page` on top of the guarded test: the guarded page never runs
+const test = guarded.extend({
+  page: async ({ context }, use) => {
+    await use(await context.newPage());
+  },
+});
+test('override page: an error and a 2000 px element go unnoticed', { tag: '@zz' }, async ({ page, api }) => {
+  await api.script({ kind: 'fixture', fixture: 'account-get.200' });
+  await page.goto('/');
+  await settled(page, 'ready');
+  await page.evaluate(() => {
+    console.error('boom');
+    const d = document.createElement('div');
+    d.style.cssText = 'width:2000px;height:10px';
+    document.body.append(d);
+  });
+});
+TS
+        cat >"$pk/e2e/zz-mutant-second.spec.ts" <<'TS'
+import type { Page } from '@playwright/test';
+import { expect, settled, test } from './support/fixtures.ts';
+import type { Api } from './support/fixtures.ts';
+const open = async (page: Page, api: Api): Promise<void> => {
+  await api.script({ kind: 'fixture', fixture: 'account-get.200' });
+  await page.goto('/');
+  await expect(page.locator('dl.web-summary dd')).toHaveText(['Operating account', '€1,234,567.89']);
+  await settled(page, 'ready');
+};
+test('second page: a console error', { tag: '@zz' }, async ({ page, context, api }) => {
+  await open(page, api);
+  const other = await context.newPage();
+  await other.evaluate(() => console.error('second-page-boom'));
+});
+test('second page: a request to a foreign origin', { tag: '@zz' }, async ({ page, context, api }) => {
+  await open(page, api);
+  await context.route('http://127.0.0.1:4998/**', (r) => r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, body: 'ok' }));
+  const other = await context.newPage();
+  await other.evaluate(() => fetch('http://127.0.0.1:4998/x').then((r) => r.text()));
+});
+test('second page: a 2000 px element at the end', { tag: '@zz' }, async ({ page, context, api }) => {
+  await open(page, api);
+  const other = await context.newPage();
+  await other.setContent('<div style="width:2000px;height:10px"></div>');
+});
+test('second page: opened and left clean', { tag: '@zz' }, async ({ page, context, api }) => {
+  await open(page, api);
+  const other = await context.newPage();
+  await other.setContent('<p>clean</p>');
+});
+TS
+        cat >"$pk/e2e/zz-mutant-browser.spec.ts" <<'TS'
+import { expect, settled, test } from './support/fixtures.ts';
+for (const via of ['newPage', 'newContext'] as const) {
+  test(`browser.${via} inside a flow test`, { tag: '@zz' }, async ({ page, browser, api }) => {
+    await api.script({ kind: 'fixture', fixture: 'account-get.200' });
+    await page.goto('/');
+    await expect(page.locator('dl.web-summary dd')).toHaveText(['Operating account', '€1,234,567.89']);
+    await settled(page, 'ready');
+    if (via === 'newPage') await (await browser.newPage()).close();
+    else await (await browser.newContext()).close();
+  });
+}
+TS
+        cat >"$pk/e2e/zz-mutant-origin.spec.ts" <<'TS'
+import { settled, test } from './support/fixtures.ts';
+// a spec that points its project's baseURL at an origin the pinned constants do not name
+test.use({ baseURL: 'http://127.0.0.1:4999' });
+test('baseURL overridden to an unpinned origin', { tag: '@zz' }, async ({ page }) => {
+  await page.route('http://127.0.0.1:4999/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>x</title><p>x</p>' }));
+  await page.goto('/');
+  await settled(page, 'ready');
+});
+TS
+        cat >"$pk/e2e/zz-mutant-skip.spec.ts" <<'TS'
+import { test } from './support/fixtures.ts';
+test('skip inside the body', { tag: '@zzs' }, async ({ page }) => {
+  test.skip(page.viewportSize() !== null, 'a conditional skip');
+});
+test('request only, never the page', { tag: '@zzs' }, async ({ request }) => {
+  void request;
+});
+TS
+      }
+      p_vac_all() { # every round-two guard switched off, each by one small edit of fixtures.ts
+        local f="$pk/e2e/support/fixtures.ts"
+        patch "$f" "    testInfo.annotations.push({ type: GUARD_ANNOTATION, description: 'page' });
+    browserGuardArmed = true;" "    browserGuardArmed = false;" &&
+        patch "$f" "async ({ page: _page }, use) => {
+      await use();" "async ({ page: _page }, use, testInfo) => {
+      testInfo.annotations.push({ type: GUARD_ANNOTATION, description: 'page' });
+      await use();" &&
+        patch "$f" "context.on('console', (m) =>" "page.on('console', (m) =>" &&
+        patch "$f" "context.on('weberror', (w) => pageErrors.push(w.error().message));" "page.on('pageerror', (e) => pageErrors.push(e.message));" &&
+        patch "$f" "context.on('request', (r) =>" "page.on('request', (r) =>" &&
+        patch "$f" "for (const p of context.pages()) {" "for (const p of [page]) {" &&
+        patch "$f" "if (!PINNED_APP_ORIGINS.includes(app)) {" "if (false as boolean) {" &&
+        patch "$f" "if (testInfo.status === 'skipped' || testInfo.expectedStatus === 'skipped') {" "if (false as boolean) {"
+      }
+      cat >"$tmp/batch.py" <<'PY'
+import re, sys
+out = open(sys.argv[1]).read()
+mode = sys.argv[2]
+head = re.split(r"^\s+\d+ (?:failed|flaky|passed|skipped|did not run)", out, maxsplit=1, flags=re.M)[0]
+parts = re.split(r"^\s+\d+\) \[", head, flags=re.M)[1:]
+blocks = {re.sub(r"\s+@\w+\s*$", "", re.sub(r"\s*─+\s*$", "", p.split("\n", 1)[0]).split(" › ", 2)[-1]): p for p in parts}
+def say(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
+def block(title, rx):
+    k = [t for t in blocks if t.startswith(title)]
+    return bool(k) and re.search(rx, blocks[k[0]]) is not None
+reporter = re.search(r"did not go through the guarded fixture", out) is not None
+def listed(rx): return re.search(r"^\s+zz-mutant-" + rx, out, re.M) is not None
+if mode == "red":
+    cases = [
+        ("a spec that overrides `page` is caught by the reporter, naming it", reporter and listed(r"override\.spec\.ts:[0-9]+ \[narrow\] override page")),
+        ("a console error on a SECOND page fails the test", block("second page: a console error", r"second-page-boom")),
+        ("a request to a foreign origin from a SECOND page fails the test", block("second page: a request to a foreign origin", r"127\.0\.0\.1:4998")),
+        ("a 2000 px element on a SECOND page at the end fails the test", block("second page: a 2000 px element", r"final state of a second page")),
+        ("browser.newPage() inside a flow test is refused", block("browser.newPage inside", r"browser\.newPage\(\) opens a page outside the context")),
+        ("browser.newContext() inside a flow test is refused", block("browser.newContext inside", r"browser\.newContext\(\) opens a page outside the context")),
+        ("a baseURL that is not a pinned origin is refused", block("baseURL overridden", r"is not one of the pinned local app origins")),
+        ("a conditional test.skip in a body fails and says that skips are not allowed", block("skip inside the body", r"skips are not allowed in flow tests: \"skip inside the body\"")),
+        ("a test that never names `page` still gets the guarded one and fails for checking no state", block("request only", r"states checked with settled")),
+        ("a second page left clean passes, and nothing else fails (no false positive)", "second page: opened and left clean" not in blocks and len(blocks) == 8),
+    ]
+else:
+    cases = [
+        ("with the guards off, every spec of the batch except the two designed failures is GREEN", sorted(blocks) == ["request only, never the page", "skip inside the body"] and not reporter),
+        ("with the skip check off the skip is reported with the old, misleading message (so the new message is what names it)", block("skip inside the body", r"states checked with settled") and not block("skip inside the body", r"skips are not allowed")),
+    ]
+for m, ok in cases: say(ok, "live mutant: " + m if mode == "red" else "live vacuity: " + m)
+PY
+      batch_run() { tier --project=narrow --grep '@flow:F1|@zz|@zzs'; }
+      restore
+      if [[ "$controls" == *"|tier --project=narrow --grep @flow:F1|"* ]]; then rc=0; else o="$(tier --project=narrow --grep '@flow:F1')"; rc=$?; fi # the control: the F1 command without the bad specs (already run green by the mutants above)
+      if [[ $rc -eq 0 ]]; then
+        p_batch; o="$(batch_run)"; rc=$?; printf '%s\n' "$o" >"$tmp/batch-red.txt"; restore
+        if [[ $rc -eq 0 ]]; then fail "live mutants (round two): the batch of bad specs stayed GREEN"; else report "$(python3 -I -B "$tmp/batch.py" "$tmp/batch-red.txt" red)"; fi
+        p_batch; p_vac_all || fail "live vacuity (round two): a guard removal did not apply"
+        o="$(batch_run)"; printf '%s\n' "$o" >"$tmp/batch-vac.txt"; restore
+        report "$(python3 -I -B "$tmp/batch.py" "$tmp/batch-vac.txt" vac)"
+      else fail "live control (round two): the F1 flow tests are not green unmutated" "$(grep -E 'failed|Error' <<<"$o" | head -n 2 | head -c 240)"; fi
+
+      # the two-line type import: the exact input of the review, refused at config load, naming file and line (control: the same F1 command ran green above)
+      p_twoline() { cat >"$pk/e2e/zz-mutant-twoline.spec.ts" <<'TS'
+import type { Step } from './support/protocol.ts'
+import { test as raw } from '@playwright/test'
+raw('raw test behind a type import with no semicolon', { tag: '@flow:F1' }, async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    console.error('boom');
+  });
+});
+TS
+      }
+      p_lazy_type() { patch "$pk/e2e/support/guard-policy.ts" '(?:\*\s+as\s+\w+|\w+|\{[^}]*\})' '[^;]*?'; }
+      p_lazy_twoline() { p_twoline && p_lazy_type; }
+      mutant "a type import with no semicolon followed by a direct runner import (two lines)" p_twoline 'zz-mutant-twoline\.spec\.ts:2 imports the runner package directly' tier --project=narrow --grep '@flow:F1'
+      # vacuity: with the previous lazy pattern the config-load scan lets the same input through, and only the reporter is left to catch it
+      mutant "the previous lazy type-only pattern lets the two-line input past the config-load scan (the reporter still names it)" p_lazy_twoline 'zz-mutant-twoline\.spec\.ts:[0-9]+ \[narrow\] raw test behind' tier --project=narrow --grep '@flow:F1'
+
+      # globalTimeout, measured: the bound shortened to 5 s (the environment may only shorten it), a spec that takes far longer
+      p_gt_files() {
+        cat >"$pk/zz-mutant-gt.config.ts" <<'TS'
+import base from './playwright.config.ts';
+// the app's own config with only the fake API as a server and only the slow spec
+export default { ...base, testMatch: '**/zz-mutant-slow.spec.ts', webServer: [(base.webServer as unknown as Array<Record<string, unknown>>)[0]] };
+TS
+        cat >"$pk/e2e/zz-mutant-slow.spec.ts" <<'TS'
+import { settled, test } from './support/fixtures.ts';
+test('a spec that takes SLOW_MS', { tag: '@zz' }, async ({ page }) => {
+  await new Promise((r) => setTimeout(r, Number(process.env['SLOW_MS'])));
+  await settled(page, 'blank');
+});
+TS
+      }
+      gt_run() { (cd "$pk" && SLOW_MS="$1" E2E_GLOBAL_TIMEOUT_MS=5000 timeout 60 pnpm exec playwright test -c zz-mutant-gt.config.ts --reporter=list,"$gr" --project=narrow 2>&1); }
+      restore; p_gt_files
+      o="$(gt_run 300)"; rc=$?
+      if [[ $rc -ne 0 ]]; then fail "live global timeout control: the fast spec is not green under the 5 s bound" "$(grep -E 'Timed out|Error' <<<"$o" | head -n 2 | head -c 200)"
+      else
+        pass "live global timeout control: a 0.3 s spec is green under the bound shortened to 5 s"
+        t1=$SECONDS; o="$(gt_run 60000)"; rc=$?; el=$((SECONDS - t1))
+        if [[ $rc -ne 0 && "$o" == *"Timed out waiting 5s for the test suite to run"* && $el -le 20 ]]; then pass "live mutant: a 60 s spec is cut by globalTimeout after ${el}s (bound shortened to 5 s; the test's own timeout is 30 s)"
+        else fail "live mutant: globalTimeout did not cut a slow spec" "rc=$rc after ${el}s: $(head -c 200 <<<"$o")"; fi
+        patch "$pk/playwright.config.ts" "  globalTimeout,
+" "" >/dev/null
+        o="$(gt_run 7000)"; rc=$?
+        if [[ $rc -eq 0 ]]; then pass "live vacuity: a 7 s spec under the same 5 s bound is green once globalTimeout is removed from the config (so the config line is what cuts it)"
+        else fail "live vacuity: the slow spec is still cut without globalTimeout" "$(grep -E 'Timed out|Error' <<<"$o" | head -n 2 | head -c 200)"; fi
+      fi
+      restore
+
+      # the README's run commands, performed literally (the first is the whole tier, run above); a command that does not run is caught
+      readme_cmds() { # prints the first failing command and returns 1
+        local cmds line o rc
+        cmds="$(python3 -I -B - "$pk/README.md" <<'PY'
+import re, sys
+m = re.search(r"<!-- e2e-run-commands -->\n```\n(.*?)```", open(sys.argv[1]).read(), re.S)
+print("\n".join(l for l in m.group(1).splitlines() if l.strip()) if m else "")
+PY
+)"
+        [[ -n "$cmds" ]] || { echo "no run commands found"; return 1; }
+        while IFS= read -r line; do
+          [[ "$line" == "pnpm e2e" ]] && continue
+          o="$(cd "$pk" && timeout 120 bash -c "$line" 2>&1)"; rc=$?
+          if [[ $rc -ne 0 || ! "$o" =~ (passed|Total:) ]]; then echo "README command failed (rc=$rc): $line"; return 1; fi
+        done <<<"$cmds"
+        echo "every README run command ran"
+      }
+      restore
+      t1=$SECONDS; o="$(readme_cmds)"; rc=$?
+      if [[ $rc -eq 0 ]]; then
+        pass "live: every command of the README's run list ran literally and passed ($((SECONDS - t1))s; \`pnpm e2e\` itself ran above)"
+        controls="$controls|readme_cmds|"
+        p_readme_bad() { patch "$pk/README.md" "pnpm exec playwright test e2e/overflow.spec.ts" "pnpm exec playwright test e2e/overflow.spec.ts --no-such-flag"; }
+        mutant "a README run command that does not run (an unknown flag)" p_readme_bad 'README command failed' readme_cmds
+      else fail "live: a README run command did not run" "$(head -c 240 <<<"$o")"; fi
+
       # the run itself: a command line that drops the guard reporter is refused (before any server starts)
       restore
       t1=$SECONDS
@@ -423,9 +670,9 @@ JS
         done
         # the global timeout is what bounds a hang when the pre-flight is absent (the environment may only shorten the bound)
         p_no_scan >/dev/null; t1=$SECONDS
-        o="$(E2E_GLOBAL_TIMEOUT_MS=15000 held 4174 bash -c "cd '$pk' && timeout 100 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+        o="$(E2E_GLOBAL_TIMEOUT_MS=6000 held 4174 bash -c "cd '$pk' && timeout 100 pnpm exec playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
         restore
-        if [[ $rc -ne 0 && "$o" == *"Timed out waiting 15s"* && $((SECONDS - t1)) -le 60 ]]; then pass "live mutant: with the pre-flight removed, a silent listener on a port is cut by the global timeout after $((SECONDS - t1))s (bound set to 15s for the proof)"
+        if [[ $rc -ne 0 && "$o" == *"Timed out waiting 6s"* && $((SECONDS - t1)) -le 60 ]]; then pass "live mutant: with the pre-flight removed, a silent listener on a port is cut by the global timeout after $((SECONDS - t1))s (bound set to 6s for the proof)"
         else fail "live mutant: the global timeout did not bound a hang" "rc=$rc after $((SECONDS - t1))s: $(head -c 200 <<<"$o")"; fi
       fi
 

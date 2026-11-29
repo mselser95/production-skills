@@ -52,6 +52,10 @@ test.describe('guard policy self-test', () => {
       `const s = 'a mention of @playwright/test in prose';`,
     ];
     for (const src of clean) expect(findDirectRunnerImports(src), src).toEqual([]);
+    // No semicolons: an `import type` of something else must not swallow the next line's direct import (a lazy pattern did).
+    const twoLine = `import type { Step } from './support/protocol.ts'\nimport { test } from '@playwright/test'`;
+    expect(findDirectRunnerImports(twoLine)).toEqual([{ line: 2, text: "import { test } from '@playwright/test'" }]);
+    expect(findDirectRunnerImports(`import type { Step } from './support/protocol.ts'\nimport type { Page } from '@playwright/test'\nimport type * as T from "@playwright/test"\nimport type Def from '@playwright/test'`)).toEqual([]);
     const second = findDirectRunnerImports(`import type { Page } from '@playwright/test';\n\nimport { test } from "@playwright/test";`);
     expect(second).toEqual([{ line: 3, text: 'import { test } from "@playwright/test";' }]);
   });

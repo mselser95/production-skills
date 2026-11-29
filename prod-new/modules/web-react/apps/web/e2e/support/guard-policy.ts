@@ -22,7 +22,9 @@ export interface Finding {
 }
 
 const RUNNER = String.raw`(?:@playwright\/test|playwright|playwright-core)(?:\/[^'"\`]*)?`;
-const TYPE_ONLY = new RegExp(String.raw`\bimport\s+type\b[^;]*?\bfrom\s*['"\`]${RUNNER}['"\`]\s*;?`, 'g');
+// One `import type` STATEMENT by its grammar (a namespace, a default name or a braced list, which may span lines), never a lazy
+// "anything up to a from": that would let an `import type` line with no semicolon swallow the next line's runner import.
+const TYPE_ONLY = new RegExp(String.raw`\bimport\s+type\s+(?:\*\s+as\s+\w+|\w+|\{[^}]*\})\s*from\s*['"\`]${RUNNER}['"\`]\s*;?`, 'g');
 const DIRECT = new RegExp(String.raw`(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+)['"\`]${RUNNER}['"\`]`, 'g');
 
 const blank = (m: string): string => m.replace(/[^\n]/g, ' ');
