@@ -6,7 +6,7 @@
   "slots": {
     "SCOPE": {
       "literal": "ds-scope",
-      "description": "npm scope WITHOUT the leading @, for package names (@ds-scope/format, @ds-scope/api-client). The literal is a valid package name on purpose. Assembly replaces every occurrence of the literal in file contents and paths."
+      "description": "npm scope WITHOUT the leading @, for package names (@ds-scope/format, @ds-scope/api-client, @ds-scope/web). The literal is a valid package name on purpose. Assembly replaces every occurrence of the literal in file contents and paths."
     }
   },
   "unit_kind": "package",
