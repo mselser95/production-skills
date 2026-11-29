@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { API_ORIGIN, APP_ORIGIN, APP_PORT, HOST, NOKEY_PORT } from './e2e/support/constants.ts';
@@ -22,6 +23,15 @@ if (process.env['TEST_WORKER_INDEX'] === undefined) {
   }
 }
 
+// `E2E_PREVIEW_ONLY=1` (a speed switch for the selftest's mutants that only touch e2e/): serve the two outputs an EARLIER run built, without
+// building them again. It is refused unless both output directories exist, and any other value is refused. Nothing checks that the outputs
+// are fresh: a change under src/ needs the default path. The variable is unset in every normal run, which builds both outputs as before.
+const previewOnly = process.env['E2E_PREVIEW_ONLY'] === '1';
+if (process.env['TEST_WORKER_INDEX'] === undefined && process.env['E2E_PREVIEW_ONLY'] !== undefined) {
+  const missing = previewOnly ? ['main', 'nokey'].filter((d) => !existsSync(fileURLToPath(new URL(`./.e2e-out/${d}/index.html`, import.meta.url)))) : ['(value must be 1)'];
+  if (missing.length > 0) throw new Error(`E2E_PREVIEW_ONLY is refused: ${previewOnly ? `no built output in .e2e-out/${missing.join(', .e2e-out/')}: run the tier once without it` : 'the only accepted value is 1'}`);
+}
+
 // The whole run is bounded: a hang can never exceed a few minutes. The environment may only SHORTEN the bound (the selftest does).
 const bound = Number(process.env['E2E_GLOBAL_TIMEOUT_MS']);
 const globalTimeout = Number.isFinite(bound) && bound > 0 ? Math.min(bound, 180_000) : 180_000;
@@ -38,11 +48,16 @@ export default defineConfig({
   reporter: [['line'], ['json', { outputFile: '.e2e-report/results.json' }], ['./e2e/support/guard-reporter.ts']],
   outputDir: '.e2e-report/artifacts',
   use: { baseURL: APP_ORIGIN, trace: 'retain-on-failure' },
-  // The accessibility scan's own self-test builds its pages in the test: nothing in it depends on the viewport, so it runs in ONE project
-  // (narrow); the scan itself runs in all three through every flow (fixtures.ts).
-  projects: Object.entries(widths).map(([name, width]) => ({
+  // The accessibility scan's own self-test builds its pages in the test: nothing in it depends on the viewport or the scheme, so it runs in
+  // ONE project (narrow); the scan itself runs in every project through every flow (fixtures.ts). The three width classes run under the
+  // light scheme; ONE more project, `narrow-dark`, runs the same flows at the narrow width under `prefers-color-scheme: dark`, because the
+  // theme ships a dark palette that no width class would ever show. The overflow and console guards run there too.
+  projects: [
+    ...Object.entries(widths).map(([name, width]) => ({ name, width, scheme: 'light' as const })),
+    { name: 'narrow-dark', width: widths.narrow, scheme: 'dark' as const },
+  ].map(({ name, width, scheme }) => ({
     name,
-    use: { browserName: 'chromium' as const, viewport: { width, height: 800 } },
+    use: { browserName: 'chromium' as const, viewport: { width, height: 800 }, colorScheme: scheme },
     ...(name === 'narrow' ? {} : { testIgnore: '**/a11y.spec.ts' }),
   })),
   webServer: [
@@ -53,14 +68,14 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: `vite build --outDir .e2e-out/main --emptyOutDir && vite preview --outDir .e2e-out/main --host ${HOST} --port ${APP_PORT} --strictPort`,
+      command: previewOnly ? `vite preview --outDir .e2e-out/main --host ${HOST} --port ${APP_PORT} --strictPort` : `vite build --outDir .e2e-out/main --emptyOutDir && vite preview --outDir .e2e-out/main --host ${HOST} --port ${APP_PORT} --strictPort`,
       url: APP_ORIGIN,
       env: { VITE_API_BASE_URL: API_ORIGIN },
       reuseExistingServer: false,
       timeout: 120_000,
     },
     {
-      command: `env -u VITE_API_BASE_URL vite build --outDir .e2e-out/nokey --emptyOutDir && vite preview --outDir .e2e-out/nokey --host ${HOST} --port ${NOKEY_PORT} --strictPort`,
+      command: previewOnly ? `vite preview --outDir .e2e-out/nokey --host ${HOST} --port ${NOKEY_PORT} --strictPort` : `env -u VITE_API_BASE_URL vite build --outDir .e2e-out/nokey --emptyOutDir && vite preview --outDir .e2e-out/nokey --host ${HOST} --port ${NOKEY_PORT} --strictPort`,
       url: `http://${HOST}:${NOKEY_PORT}`,
       reuseExistingServer: false,
       timeout: 120_000,

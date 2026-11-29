@@ -391,7 +391,7 @@ describe('src/ and the files around it', () => {
     // the one browser test runner and its one accessibility-scan integration are allowed, as devDependencies; any other e2e runner or
     // scan package, and every library class below, is not (the scan package's name carries the runner's, so it is named here, once)
     expect(Object.keys(pkg.devDependencies).filter((d) => d !== '@playwright/test' && d !== '@axe-core/playwright' && /router|query|swr|redux|zustand|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
-    expect(Object.keys(pkg.dependencies).filter((d) => /playwright|cypress|puppeteer|selenium|webdriver|axe/.test(d))).toEqual([]);
+    expect(Object.keys(pkg.dependencies).filter((d) => /playwright|cypress|puppeteer|selenium|webdriver|axe|a11y|accessib|pa11y|lighthouse/.test(d))).toEqual([]);
     expect(Object.keys(pkg.devDependencies).filter((d) => /axe|a11y|accessib|pa11y|lighthouse/.test(d))).toEqual(['@axe-core/playwright']);
     expect(Object.keys(pkg.scripts).sort()).toEqual(['build', 'dev', 'e2e', 'e2e:prepare', 'test', 'typecheck']);
     expect(pkg.scripts['e2e:prepare']).toBe('pnpm --filter @ds-scope/theme run build');
