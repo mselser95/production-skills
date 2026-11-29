@@ -470,13 +470,56 @@ const PHYSICAL_PROP = /^(?:(?:margin|padding|border|inset|scroll-margin|scroll-p
 /** Declarations whose VALUE is a physical side: `text-align`, `float`, `clear` set to `left` or `right`. */
 const PHYSICAL_VALUE_PROPS: ReadonlySet<string> = new Set(['text-align', 'float', 'clear']);
 
+/** The space-separated top-level values of a declaration value (a `calc(1px + 2px)` or `var(--a, b)` is one value). */
+function topLevelValues(value: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of value) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (/\s/.test(ch) && depth === 0) {
+      if (current !== '') out.push(current);
+      current = '';
+    } else current += ch;
+  }
+  if (current !== '') out.push(current);
+  return out;
+}
+/** Box shorthands whose four values are top, right, bottom, left: a different right and left is a physical side. */
+const FOUR_SIDE_SHORTHANDS: ReadonlySet<string> = new Set(['margin', 'padding', 'inset', 'scroll-margin', 'scroll-padding', 'border-width', 'border-style', 'border-color']);
+/** `border-radius` lists, per axis, as the corners top-left, top-right, bottom-right, bottom-left. */
+function radiusCorners(list: string): [string, string, string, string] | undefined {
+  const v = topLevelValues(list);
+  const [a, b, c, d] = v;
+  if (a === undefined || v.length > 4) return undefined;
+  if (v.length === 1) return [a, a, a, a];
+  if (b === undefined) return undefined;
+  if (v.length === 2) return [a, b, a, b];
+  if (c === undefined) return undefined;
+  if (v.length === 3) return [a, b, c, b];
+  return d === undefined ? undefined : [a, b, c, d];
+}
+const VENDOR_SIDE = /^-(?:webkit|moz|ms|o)-(?:left|right)$/;
+
 export function physicalFindings(src: string): string[] {
   const out: string[] = [];
   for (const d of parseCss(stripCss(src)).decls) {
     const prop = d.prop.toLowerCase();
     const value = d.value.toLowerCase().replace(/!important/g, '').trim();
-    if (PHYSICAL_PROP.test(prop)) out.push(`${d.line} ${d.selector}: ${d.prop} is a physical property: use the logical one`);
-    else if (PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right')) out.push(`${d.line} ${d.selector}: ${d.prop}: ${d.value} is physical: use start / end (or inline-start / inline-end)`);
+    const at = `${d.line} ${d.selector}: ${d.prop}`;
+    if (PHYSICAL_PROP.test(prop)) out.push(`${at} is a physical property: use the logical one`);
+    else if (PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right' || (prop === 'text-align' && VENDOR_SIDE.test(value)))) out.push(`${at}: ${d.value} is physical: use start / end (or inline-start / inline-end)`);
+    else if (FOUR_SIDE_SHORTHANDS.has(prop)) {
+      const v = topLevelValues(value);
+      if (v.length === 4 && v[1] !== v[3]) out.push(`${at}: ${d.value} gives the right and the left side different values: use the logical longhands`);
+    } else if (prop === 'border-radius') {
+      const [horizontal = '', vertical = horizontal] = value.split('/');
+      const h = radiusCorners(horizontal);
+      const v = radiusCorners(vertical);
+      const asymmetric = (c: [string, string, string, string] | undefined): boolean => c !== undefined && (c[0] !== c[1] || c[3] !== c[2]);
+      if (asymmetric(h) || asymmetric(v)) out.push(`${at}: ${d.value} rounds the left and right corners differently: use border-start-start-radius and its three siblings`);
+    }
   }
   return out;
 }

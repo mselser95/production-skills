@@ -174,6 +174,26 @@ describe('the logical-properties rule refuses every physical form', () => {
     });
   }
 
+  const refusedShorthands = [
+    'margin: 0 0 0 1rem', 'padding: 0 1rem 0 0', 'inset: 0 auto 0 0', 'border-width: 0 1px 0 0', 'border-style: none none none solid', 'border-color: red red red blue',
+    'scroll-margin: 0 1px 0 0', 'margin: 0 calc(1px + 2px) 0 0', 'border-radius: 4px 0 0 4px', 'border-radius: 4px 0 4px 0', 'border-radius: 4px 0', 'border-radius: 4px 0 2px', 'border-radius: 0 4px 4px 0', 'border-radius: 4px / 2px 0 0 2px',
+    'text-align: -webkit-left', 'text-align: -moz-right', 'padding: 0 1rem 0 0 !important',
+  ];
+  for (const decl of refusedShorthands) {
+    it(`refuses the shorthand ${decl}`, () => {
+      expect(physicalFindings(`.a { ${decl}; }`)).toHaveLength(1);
+    });
+  }
+
+  it('accepts the shorthands that are symmetric left to right', () => {
+    const ok = [
+      'margin: 0', 'margin: 0 1rem', 'margin: 0 1rem 2rem', 'margin: 1px 2px 3px 2px', 'padding: var(--a) var(--b) var(--a) var(--b)', 'inset: 0 auto', 'inset: 0 auto 0 auto',
+      'border-width: 1px 0 1px 0', 'border-radius: 4px', 'border-radius: 4px 4px 2px 2px / 1px 1px 3px 3px',
+      'border-radius: 4px 4px 3px 3px', 'border-radius: 50% / 10%', 'margin: 0 calc(1px + 2px) 0 calc(1px + 2px)',
+    ];
+    for (const decl of ok) expect(physicalFindings(`.a { ${decl}; }`), decl).toEqual([]);
+  });
+
   it('accepts the logical forms and the values that are not physical', () => {
     const ok = 'margin-inline-start: 0; padding-inline: 0; border-inline-start-width: 0; inset-inline-end: 0; inset: 0; border-start-start-radius: 0; border-radius: 0; text-align: start; text-align: center; float: inline-start; clear: both; top: 0; bottom: 0; translate: 1px';
     expect(physicalFindings(`.a { ${ok}; }`)).toEqual([]);

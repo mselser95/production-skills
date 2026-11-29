@@ -4,7 +4,7 @@ React components over the design-system theme contract (`@ds-scope/theme`). Nati
 theme custom properties, no CSS-in-JS runtime, no utility framework, no React Server Components (no `use client` /
 `use server` directive anywhere, no `react-server-dom-*`).
 
-Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types
+Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
 `ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
@@ -91,7 +91,7 @@ colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`)
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name: the visible label, or one of the two attributes (a union in `CheckboxProps`) |
+| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name: the visible label, or one of the two attributes. `CheckboxProps` is a UNION of the three: a wrapper that removes keys uses `DistributiveOmit` (exported), because plain `Omit` on a union drops the name requirement and the wrapper then fails to compile when it spreads its props back (tested in `test/form-types.test.tsx`) |
 | `indeterminate` | `boolean` | `false` | the mixed state, written to the DOM property before paint when it changes, and, for a controlled box, again after every change event |
 | `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
 | `type`, `role` | not props | `checkbox`, none | owned by the component: neither is in `CheckboxProps`, and a `role` passed through a cast is dropped (a checkbox cannot be turned into a switch) |
@@ -102,7 +102,9 @@ colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`)
   `checked` but not `indeterminate`, and a render may never happen (a handler that does nothing, a parent that sets the same
   state again), so the component writes the property in two places: a layout effect when the prop changes (before paint, so the
   first paint is never non-mixed; React 19 does not warn about a layout effect in a server render, which is tested) and, for a
-  CONTROLLED box (`checked` given), after the caller's `onChange` has run, from the change handler itself: the parent owns the
+  CONTROLLED box (`checked` given), after the caller's `onChange` has run (also when it throws), from the change handler itself, and only while the prop is `true` (a caller
+  that sets the property in its own handler is not overwritten, and a parent that flips the prop to `false` in its handler gets
+  `false` from the layout effect): the parent owns the
   state, so a controlled box that still says `indeterminate` stays mixed after any click, whether or not a render follows. An
   UNCONTROLLED box (`defaultChecked` or neither): the user's click ends the mixed state and it stays ended until the
   `indeterminate` prop changes (nothing owns the state but the user). `ref` reaches the native
@@ -111,7 +113,8 @@ colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`)
 - **Group idiom**: several checkboxes that answer one question go in a `fieldset` whose first child is a `legend`; a group
   error is a `role="alert"` element that the `fieldset` points at with `aria-describedby`. A checkbox has no error slot of its own.
   The fixture is `test/fixtures/form-idioms.tsx`, rendered by `test/form-idioms.test.tsx`.
-- **Not checked here**: contrast of the native box border (the browser draws it; only `accent-color` comes from a token), how
+- **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: the types accept a `ReactNode`, and
+  the package has no development-time warning convention, so nothing reports it); contrast of the native box border (the browser draws it; only `accent-color` comes from a token), how
   the mixed state is painted in each browser, the real focus ring, text wrapping in a narrow container.
 
 ## Switch
@@ -131,7 +134,7 @@ re-fetched.)
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name (a union in `SwitchProps`: the nameless form does not compile) |
+| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name. `SwitchProps` is a UNION like `CheckboxProps`: the nameless form does not compile, and a wrapper that removes keys uses `DistributiveOmit`, not `Omit` |
 | `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
 | `type`, `role`, `aria-checked` | not props | `checkbox`, `switch`, none | owned by the component: not in `SwitchProps`, and a value passed through a cast is not forwarded |
 
@@ -142,7 +145,8 @@ re-fetched.)
 - **Layout**: logical properties only. The thumb moves by `translate`, which is physical, so a `:dir(rtl)` rule flips its
   direction. Under `forced-colors: active` the fills are replaced by the system, so the thumb gets a visible border and the state
   stays readable from its position.
-- **Not checked here**: that the `:dir(rtl)` rule moves the thumb (layout is not computed in jsdom), contrast of the track and
+- **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: not reported, as for `Checkbox`);
+  that the `:dir(rtl)` rule moves the thumb (layout is not computed in jsdom), contrast of the track and
   thumb against the page and against each other, forced-colours rendering, the real focus ring, reduced motion.
 
 ## Form-control rules the stylesheets follow
@@ -152,7 +156,13 @@ re-fetched.)
   `test/css-contract.test.ts`), which refuses: `margin-`, `padding-`, `border-` (with `-width`, `-style`, `-color`), `inset-`,
   `scroll-margin-` and `scroll-padding-` with `left` or `right`; the four physical corner radii (`border-top-left-radius` and
   the rest: use `border-start-start-radius` and its three siblings); bare `left` and `right`; and `text-align`, `float` or `clear`
-  set to `left` or `right` (for example `margin-left` and `text-align: left`). There is no exemption. `:dir()` is how to flip what
+  set to `left` or `right` (for example `margin-left` and `text-align: left`), and `text-align` set to a vendor-prefixed
+  `-webkit-left` / `-moz-right` and the like. Shorthands are read too: a four-value `margin`, `padding`, `inset`,
+  `scroll-margin`, `scroll-padding`, `border-width`, `border-style` or `border-color` whose second (right) and fourth (left)
+  values differ (`margin: 0 0 0 1rem`), and a `border-radius` whose top-left and top-right corners differ, or whose bottom-left
+  and bottom-right corners differ, on either side of the `/` (`4px 0 0 4px`; also the two- and three-value forms that
+  set them apart, `4px 0` and `4px 0 2px`, which round one diagonal only). For the box shorthands the one-, two- and three-value
+  forms are symmetric left to right by definition and pass, as does a four-value one with equal right and left. There is no exemption. `:dir()` is how to flip what
   has no logical form (the Switch thumb's `translate`). Not refused: `top` / `bottom`, `width` / `height`, physical values
   inside `transform` or `translate`.
 - Forced colours: a stylesheet may use the query `(forced-colors: active)` and may not name a system colour (the grammar
@@ -202,8 +212,10 @@ bites by breaking a block. Replace `Divider` by your name.
    `test/guard.test.ts` (`component-not-exported`, `export-without-test`) and the row coverage of step 4.*
 6. Document it in this README: a `## <Name>` section (API table, states covered, accessibility notes, what is not checked) and
    its name and props type in the public-surface paragraph at the top. *Checked by: `test/components-readme.test.ts`. The only
-   exemption is the walk-through's own scratch example while `src/components/<Name>/<Name>.tsx` is byte-identical to the
-   `step: 1` block below; a real component with the same name differs, so it needs its section.*
+   exemption is the walk-through's own scratch example while its directory holds exactly the files the blocks below create
+   for it (`.tsx`, `.css`, `.test.tsx`: no extra file, none missing), each byte-identical to its block; a real component with the same name differs, so it needs its section.*
+   The section needs text of its own: a section whose body is only a code fence counts as undocumented (the README is read with
+   its fenced blocks removed).
 7. Run `pnpm -F @ds-scope/ui typecheck` and `pnpm -F @ds-scope/ui test`. *Checked by: the walk-through runs both.*
 
 The worked example, one labelled block per file (the label names the step it performs):
@@ -283,7 +295,7 @@ export type { DividerProps } from './components/Divider/Divider.tsx';
 
 <!-- insert: README.md step: 6 -->
 ```md
-`Divider`, `DividerProps`, 
+Also `Divider` and its type `DividerProps`.
 ```
 
 <!-- append: README.md step: 6 -->

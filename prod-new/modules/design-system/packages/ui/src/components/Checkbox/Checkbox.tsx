@@ -11,7 +11,7 @@ export type CheckboxProps = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role'
     children?: ReactNode;
     /**
      * The mixed state. It is a PROPERTY of the DOM element (there is no attribute for it), written before paint when the prop
-     * changes. CONTROLLED (`checked` given): the parent owns the state, so it is written again after every change event, because a
+     * changes. CONTROLLED (`checked` given) and still mixed: the parent owns the state, so it is written again after every change event, even when the caller's handler throws, because a
      * click clears it natively and a render that never happens (a handler that does nothing, a parent that sets the same state)
      * would not bring it back. UNCONTROLLED: the user's click ends the mixed state and it stays ended until the prop changes.
      */
@@ -32,8 +32,13 @@ export function Checkbox({ indeterminate = false, className, children, onChange,
   }, [indeterminate]);
   const handleChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const element = event.currentTarget;
-    onChange?.(event);
-    if (controlled) element.indeterminate = indeterminate;
+    try {
+      onChange?.(event);
+    } finally {
+      // only a box the prop says is mixed is written back: a caller who sets the property in its own handler is not overwritten,
+      // and a flip to false inside the handler is applied by the layout effect when the prop changes
+      if (controlled && indeterminate) element.indeterminate = true;
+    }
   };
   return (
     <label className={cx('ds-checkbox', rest.disabled === true && 'ds-checkbox--disabled')}>

@@ -3,7 +3,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Checkbox, Input, Switch } from '../src/index.ts';
-import type { SwitchProps } from '../src/index.ts';
+import type { CheckboxProps, DistributiveOmit, SwitchProps } from '../src/index.ts';
 
 describe('what the form-control types refuse', () => {
   it('Checkbox: a role is refused, and so is a checkbox with no children, aria-label or aria-labelledby', () => {
@@ -51,5 +51,33 @@ describe('what the form-control types refuse', () => {
     render(<Input label="Three" type="checkbox" />);
     render(<Input label="Four" type="email" />);
     expect(screen.getAllByRole('textbox')).toHaveLength(4);
+  });
+
+  it('wrappers: DistributiveOmit keeps the union, so a wrapper that removes a key compiles; plain Omit is the documented form that does not', () => {
+    type NoClassCheckbox = DistributiveOmit<CheckboxProps, 'className'>;
+    function WrappedCheckbox(props: NoClassCheckbox) {
+      return <Checkbox {...props} className="x" />;
+    }
+    type NoClassSwitch = DistributiveOmit<SwitchProps, 'className'>;
+    function WrappedSwitch(props: NoClassSwitch) {
+      return <Switch {...props} className="x" />;
+    }
+    type PlainOmit = Omit<CheckboxProps, 'className'>;
+    function PlainWrapper(props: PlainOmit) {
+      // @ts-expect-error plain Omit on the union drops the name requirement: the spread fits no member
+      return <Checkbox {...props} className="x" />;
+    }
+    render(
+      <>
+        <WrappedCheckbox>One</WrappedCheckbox>
+        <WrappedCheckbox aria-label="Two" />
+        <WrappedSwitch>Three</WrappedSwitch>
+        <PlainWrapper>Four</PlainWrapper>
+      </>,
+    );
+    // @ts-expect-error the wrapper still demands a name
+    render(<WrappedCheckbox />);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4);
+    expect(screen.getAllByRole('switch')).toHaveLength(1);
   });
 });

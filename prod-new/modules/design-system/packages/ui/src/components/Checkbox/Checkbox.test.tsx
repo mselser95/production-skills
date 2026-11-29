@@ -298,3 +298,63 @@ describe('Checkbox owns role and needs a name from its types', () => {
     expect(screen.queryByRole('switch')).toBeNull();
   });
 });
+
+describe('Checkbox write-back edge cases', () => {
+  it('a caller onChange that throws does not cost the controlled box its mixed state', async () => {
+    const user = userEvent.setup();
+    const quiet = (event: ErrorEvent): void => event.preventDefault();
+    window.addEventListener('error', quiet);
+    try {
+      render(
+        <Checkbox
+          indeterminate
+          checked={false}
+          onChange={() => {
+            throw new Error('handler failed');
+          }}
+        >
+          All
+        </Checkbox>,
+      );
+      const box = inputOf(screen.getByRole('checkbox'));
+      await user.click(box);
+      expect(box.indeterminate).toBe(true);
+    } finally {
+      window.removeEventListener('error', quiet);
+    }
+  });
+
+  it('a controlled box with no indeterminate prop does not overwrite a caller who sets the property in its own handler', async () => {
+    const user = userEvent.setup();
+    render(
+      <Checkbox
+        checked={false}
+        onChange={(e) => {
+          e.currentTarget.indeterminate = true;
+        }}
+      >
+        All
+      </Checkbox>,
+    );
+    const box = inputOf(screen.getByRole('checkbox'));
+    await user.click(box);
+    expect(box.indeterminate).toBe(true);
+  });
+
+  it('a parent that flips the prop from true to false inside the handler ends with a plain box', async () => {
+    const user = userEvent.setup();
+    function Parent() {
+      const [mixed, setMixed] = useState(true);
+      return (
+        <Checkbox indeterminate={mixed} checked={false} onChange={() => setMixed(false)}>
+          All
+        </Checkbox>
+      );
+    }
+    render(<Parent />);
+    const box = inputOf(screen.getByRole('checkbox'));
+    expect(box.indeterminate).toBe(true);
+    await user.click(box);
+    expect(box.indeterminate).toBe(false);
+  });
+});

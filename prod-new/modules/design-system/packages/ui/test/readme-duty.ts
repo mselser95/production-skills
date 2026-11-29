@@ -1,16 +1,23 @@
 // The one exemption from "every component has a README section": the README's own walk-through example, and only while the
-// component's source file IS that example, byte for byte. A real component that happens to share the name differs, so it is not exempt.
+// component's DIRECTORY holds exactly the files the walk-through creates for it, each byte for byte as its README block. A real
+// component that shares the name differs, and so does one with an extra file next to the example, so neither is exempt.
 
-const STEP_ONE = /<!-- file: src\/components\/(\w+)\/\1\.tsx step: 1 -->\n```tsx\n([\s\S]*?)```/;
+const STEP_ONE = /<!-- file: src\/components\/(\w+)\/\1\.tsx step: 1 -->\n```tsx\n/;
+const BLOCK = /<!-- file: src\/components\/(\w+)\/([^\s/]+) step: \d+ -->\n```\w*\n([\s\S]*?)```/g;
 
-/** The name and the exact source of the component the README's walk-through adds in step 1, or undefined when there is none. */
-export function workedExample(readme: string): { name: string; source: string } | undefined {
-  const m = STEP_ONE.exec(readme);
-  return m?.[1] === undefined || m[2] === undefined ? undefined : { name: m[1], source: m[2] };
+/** The name of the step-1 component and, per file of its directory, the exact text of its README block; undefined when there is none. */
+export function workedExample(readme: string): { name: string; files: ReadonlyMap<string, string> } | undefined {
+  const name = STEP_ONE.exec(readme)?.[1];
+  if (name === undefined) return undefined;
+  const files = new Map<string, string>();
+  for (const m of readme.matchAll(BLOCK)) if (m[1] === name && m[2] !== undefined) files.set(m[2], m[3] ?? '');
+  return { name, files };
 }
 
-/** True when the component directory `name` holds the README's step-1 example unchanged: the only component that needs no section. */
-export function isWorkedExample(name: string, source: string, readme: string): boolean {
+/** True when the component directory `name`, read as file name to text, is the README's example unchanged and complete: nothing missing, nothing extra. */
+export function isWorkedExample(name: string, files: ReadonlyMap<string, string>, readme: string): boolean {
   const example = workedExample(readme);
-  return example !== undefined && example.name === name && example.source === source;
+  if (example === undefined || example.name !== name || example.files.size !== files.size) return false;
+  for (const [file, text] of example.files) if (files.get(file) !== text) return false;
+  return true;
 }
