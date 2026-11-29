@@ -14,7 +14,7 @@ live region that goes from loading to the value or to an error text.
 |---|---|---|
 | Call `fetch`, read a response body | `@ds-scope/api-client` only. The app hands the client a REFERENCE to the browser `fetch`, once, in `src/wiring.ts` (`globalThis.fetch.bind(globalThis)`); it never calls it | rule `fetch-reference` (an allow-list: that one shape in that one file) |
 | Name an endpoint function (`getAccount`) | `src/wiring.ts` only. Everything else takes a `Source` (see the seam) and may take only `describeError` and `parseBase` as values from the client, plus any type | rule `endpoint-import` |
-| Turn a decimal string into text | `@ds-scope/format` only: no `Intl`, no `toFixed`, no `toLocaleString`, no `Number(`, `parseFloat`, `parseInt` or `Math` | rules `format-api`, `float-coercion` |
+| Turn a decimal string into text | `@ds-scope/format` only: no `Intl`, no `toFixed`, no `toLocaleString`, no `Number(`, `parseFloat`, `parseInt` or `Math` (a page size needs none of them: see "When the guard refuses something legitimate") | rules `format-api`, `float-coercion` |
 | Style | tokens only: `var(--ds-...)` in a stylesheet, components from `@ds-scope/ui`; no `style` prop, no raw colour or length | rules `inline-style`, `raw-literal`, `raw-css` |
 | Render a remote result | `DataView` only. `useRemote` returns an OPAQUE `Remote` with no `value`, `status` or `error`; `DataView` opens it through `src/openRemote.ts`, and only `DataView.tsx` may import that file | the TYPE (`remote.value` does not compile: `test/opaque.test.tsx`, one `@ts-expect-error` per bypass) and rule `remote-open`; `DataView` has five mandatory render props (a missing one does not compile) |
 | Read the environment | `src/main.tsx` reads each variable BY NAME (`import.meta.env.VITE_API_BASE_URL`) into the object it passes to `readConfig` in `src/config.ts`; nothing else reads it | rules `import-meta` (only in `main.tsx`, only `import.meta.env.<NAME>` for a NAME on the pinned list `ENV_NAMES`, never the whole object), `secret-env-name`; `src/env.d.ts` declares exactly those names (a test compares) |
@@ -47,7 +47,8 @@ changes and when `reload` is called. It does NOT re-run because `fetcher` is a n
 `useRemote(['account', accountId], (signal) => source.getAccount(accountId, signal))`.
 
 HOW TO CHOOSE THE KEY: it names everything the request depends on, as primitives: a constant name first, then every argument
-the fetcher reads (`['account', accountId]`, `['accounts', pageSize]`). Two renders with the same key are the same request. A
+the fetcher reads (`['account', accountId]`, `['accounts', pageSize]`). The key identifies the request of ONE hook instance: it decides when THAT
+hook runs its fetcher again. Two hooks that use the same key make two requests (nothing is shared or deduplicated between them). A
 value the fetcher reads but the key leaves out is a STALE answer (the hook cannot see it; this is not caught by a tool, review it
 by hand). A key that changes too often (a timestamp, a fresh object) makes a request on every render; the type allows only
 strings, numbers, booleans and null.
@@ -129,33 +130,42 @@ a secret named `VITE_API_CREDENTIAL` passes it. The pinned list of names the app
 
 ## The guard (`test/guard.test.ts`, `test/support/rules.ts`)
 
-Twenty-six rules over the text of `src/` (the TypeScript is lexed so comments and strings are not code). Trust model: it guards
-against mistakes by people and generators, not against a deliberate adversary: an alias built from string pieces gets past any
-text recogniser. SIX are ALLOW-LISTS: `import-specifier`, `endpoint-import`, `import-meta`, `fetch-reference`, `ambient-global`,
-`remote-open`. `ambient-global` is a real allow-list: a FREE identifier used as a value (called, read with `.`, constructed,
-returned, spread, or standing alone after `=`, `(`, `,` and the like) must be on `APP_GLOBALS` in `test/support/rules.ts`, each
-entry with its reason (`undefined`, `AbortController`, `JSON`, `Symbol`, `Error`), or on the file's own list (`document` in
-`main.tsx`, `globalThis` in `wiring.ts`); anything else (`open(u)`, `top.location`, `console.log`, `setInterval`,
-`new Image()`) is a finding: "not on the app's list of globals: add it there with a reason, in the same change". The lexer is not
-a parser, so "free" is an approximation that over-declares: a name is DECLARED when anywhere in the file it is imported, follows
-`function` / `class` / `interface` / `type` / `enum`, sits between `const` / `let` / `var` and the next `=`, is inside a
-parameter list or is a lone arrow parameter. That can hide a misuse of a global that shares a declared name; it cannot invent a
-finding, and a test proves it finds nothing in `src/` and in every screen of this README. The rest are DENY-LISTS of named APIs
-and literal shapes: `dynamic-import`, `network-api` (`XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, ...), `storage`
-(`localStorage`, `sessionStorage`, cookies), `format-api`, `float-coercion` (`Number`, `parseFloat`, `parseInt`, `Math`),
-`arithmetic` (any `+x`, `x * 1`, `x - 0`, `x / y`, `%`, `++`, `+=` on a non-literal operand, and a binary `+` unless one side is
-a string; a COUNTED allow list, `ARITHMETIC_ALLOWED`, holds the one `r + 1` of the reload counter; a spaced hyphen in JSX text
-reads as a minus, so write prose with a comma), `dynamic-code` (`eval`, `Function`), `dangerous-html`
-(`dangerouslySetInnerHTML`, `innerHTML`, `srcdoc` and `srcDoc`, ...), `blank-target` (`target` other than `_self` without
-`rel="noopener"` in the same tag), `url-expression` (`src`, `href`, `action`, ... given an expression, or assigned from code:
-a URL in markup is a string literal, or comes from a helper on `URL_HELPERS`, which is empty), `inline-style`, `raw-literal`,
-`url-literal`, `secret-env-name`, `raw-css`, `type-assertion` (`as` other than `as const`), `any`, `default-export`,
-`ts-directive`, `unterminated-string`. Each has a bad and a good fixture. The guard imports nothing from another
-package: its lexer is a COPY of the api-client's `test/lexer.ts` (`test/support/lexer.ts`, with two changes for JSX written at its
-head). Known limit: JSX text is not code, and an apostrophe in it looks like a string start, so the guard reports
-`unterminated-string`; write the text without it. Also checked by the guard test: `index.html` (one module script, nothing
-inline, a `lang` attribute and a title), `vite.config.ts`, the manifest's dependency set, and that no test imports the entry
-file or the wiring (matched by the resolved module name, any quote style, with or without the extension).
+Twenty-six rules over the text of `src/` (the TypeScript is lexed so comments, strings and JSX text are not code). Trust model: it
+guards against mistakes by people and generators, not against a deliberate adversary: an alias built from string pieces gets past
+any text recogniser. SIX are ALLOW-LISTS: `import-specifier`, `endpoint-import`, `import-meta`, `fetch-reference`,
+`ambient-global`, `remote-open`. `remote-open` compares the FULL path relative to `src/` (`DataView.tsx` may import
+`openRemote.ts`; a copy at `screens/x/DataView.tsx` may not). `ambient-global` is an allow-list of names: a FREE identifier used as
+a value (called, read with `.`, constructed, returned, spread, or standing alone after `=`, `(`, `,` and the like) must be on
+`APP_GLOBALS` in `test/support/rules.ts`, each entry with its reason, or on the file's own list (`document` in `main.tsx`,
+`globalThis` in `wiring.ts`); anything else (`open(u)`, `top.location`, `console.log`, `setInterval`, `setTimeout`, `new Image()`)
+is a finding. WHAT THE APPROXIMATION IS: the lexer is not a parser, so "free" is a recogniser over tokens, not scope analysis. A
+name is DECLARED when anywhere in the file it is imported, follows `function` / `class` / `interface` / `type` / `enum`, is a
+member of an `enum` body, sits between `const` / `let` / `var` and the next `=`, is inside a parameter list or is a lone arrow
+parameter; a label before `:` at the start of a statement is a declaration too. Its REAL LIMITS: it over-declares, so a
+parameter or variable that shadows a global (`window`, `open`, `history`, `name`) hides a real use of that global ELSEWHERE in the
+same file (do not shadow a global); it can still report a name in a type or declaration position it does not recognise (change
+that line, or give it an `ALLOW` entry); and it judges a name by its position, so a use in an unusual position is not seen. JSX
+text is not code: the lexer makes everything between an element's tags, up to the next `<` or `{`, ONE text token, so prose with
+commas, parentheses, `!`, `?`, `;`, dashes, entities and apostrophes raises nothing, and a spaced hyphen in prose is not a minus.
+The rest are DENY-LISTS of named APIs and literal shapes: `dynamic-import`, `network-api` (`XMLHttpRequest`, `WebSocket`,
+`EventSource`, `sendBeacon`, ...), `storage` (`localStorage`, `sessionStorage`, cookies), `format-api`, `float-coercion`
+(`Number`, `parseFloat`, `parseInt`, `Math`: strict by default, because a text rule cannot tell money from a page size),
+`arithmetic` (any `+x`, `x * 1`, `x - 0`, `x / y`, `%`, `++`, `+=`, `a-b` on a non-literal operand, and a binary `+` unless one
+side is a string: row numbers need none, an `<ol>` numbers its items; the reload counter's `r + 1` is an `ALLOW` entry),
+`dynamic-code` (`eval`, `Function`), `dangerous-html` (`dangerouslySetInnerHTML`, `innerHTML`, `srcdoc` and `srcDoc`, ...),
+`blank-target` (`target` other than `_self` without `rel="noopener"` in the same tag), `url-expression` (`src`, `href`, `action`,
+... given an expression, or assigned from code: a URL in markup is a string literal, or the whole expression is ONE call of a
+helper on `URL_HELPERS` with a string-literal path: `appPath`), `inline-style`, `raw-literal`, `url-literal`, `secret-env-name`,
+`raw-css`, `type-assertion` (`as` other than `as const`), `any`, `default-export`, `ts-directive`, `unterminated-string`. Each
+has a bad and a good fixture. Every finding says what matched, why the rule exists and the two ways forward (change the code, or
+an `ALLOW` entry). The guard imports nothing from another package: its lexer is a COPY of the api-client's `test/lexer.ts`
+(`test/support/lexer.ts`), extended to tokenise JSX; the heuristic that tells a tag from a comparison or a generic (by the
+previous token) and its known limits are written at its head. In a `.ts` file there is no JSX. Also checked by the guard test:
+`index.html` (one module script, nothing inline, a `lang` attribute and a title), `vite.config.ts`, the manifest's dependency
+set, and that no test imports the entry file or the wiring (matched by the resolved module name, any quote style, with or
+without the extension). The guard's lists are PINNED by one test ("the guard's lists are exactly these"): `APP_GLOBALS` (size
+and sorted names), `URL_LITERALS`, `URL_HELPERS`, `IMPORTABLE`, `ENV_NAMES`, `CLIENT_VALUES`, `REMOTE_MAKERS`, `REMOTE_OPENERS`
+and the per-file names, so an addition shows in two places.
 
 ### What catches which silent mistake
 
@@ -176,6 +186,36 @@ NOT CAUGHT, review by hand: rendering a raw decimal (`{account.balance.amount}`)
 in `src/wiring.ts` (the client is not changed from here); a list rendered without `key`; a `ready` callback that stores the value
 outside itself; a key that leaves out an argument the fetcher reads; a secret in a variable named without a secret-looking word.
 
+## When the guard refuses something legitimate
+
+The guard is strict by default, so an ordinary need can be refused. The message names what matched, why the rule exists, and the
+two ways forward. The procedure is the same for every rule, and the live suite performs it (a line using `Math.min` on a page
+size is a finding; with its `ALLOW` entry and the count bumped it is green; an entry without the bump is RED; the bump without
+an entry is RED):
+
+1. CHANGE THE CODE first. A page size needs no number: a `<select>` over the fixed strings `'10'`, `'25'`, `'50'`, and a check
+   that the chosen string is one of them (`PAGE_SIZES.some((size) => size === value)`), so `Math.min`, `parseInt(size, 10)` and
+   `Number.isInteger` never appear. Row numbers: an `<ol>`, not `index + 1`. Plural: `count === 1 ? '' : 's'` is a comparison.
+2. A FREE NAME the app really needs (`setTimeout`, `clearTimeout`, `URLSearchParams`, `String`, `Array`, `crypto`): add it to
+   `APP_GLOBALS` in `test/support/rules.ts` WITH a reason (`name: 'why this file needs it'`), and add it to the sorted list in
+   the test "the guard's lists are exactly these" (the list is pinned, so the diff shows the addition twice). The entry must be
+   used somewhere in `src/` (a test refuses an entry nobody uses).
+3. ONE LINE a rule refuses and the code cannot avoid (a `Math.min` on a value that is NOT money): add an entry to `ALLOW` in
+   `test/support/rules.ts`: `{ file: 'screens/Pager.tsx', rule: 'float-coercion', text: '<the exact trimmed source line>', why: '<the
+   reason, at least twelve characters>' }`, and raise `ALLOW_COUNT` in `test/guard.test.ts` by one, in the same change. An entry
+   covers ONE line of ONE file for ONE rule. Refused: an entry whose line no longer produces the finding (STALE: delete it and
+   lower the count), an entry without a reason, an entry added without the bump, the bump without an entry. A line that two rules refuse needs one entry per rule.
+4. A LINK. In-app, with a value: `href={appPath('/accounts/{id}', { id })}` (`src/appPath.ts`: each parameter fills one `{name}`
+   as one path segment, encoded; a value that would leave the segment, that is empty, `.` or `..` throws, and so does a template
+   that is not one absolute path). The call must be the WHOLE expression and its path a string literal; an in-app link with no
+   value is a plain literal (`href="/accounts"`). External: add the ORIGIN (`https://docs.example.org`, no path) to
+   `URL_LITERALS`, with the pin updated in the same test; any path under a listed origin is then accepted. STATIC ASSETS
+   (`import logo from './logo.svg'`, `src={logo}`) are NOT supported in this slice: no asset import is on `IMPORTABLE`, the
+   import rule accepts only `.ts`, `.tsx` and `.css` from the app's own files, and `src={logo}` is an expression. Adding them
+   means: a module declaration for the extension next to `css.d.ts`, the extension in the relative-import rule, a `url-expression`
+   exception for a name imported from such a file, and a build assertion that the asset is emitted (not inlined) and referenced.
+5. Run `pnpm test`; the guard test names every remaining finding, every stale entry and every count that does not match.
+
 ## Adding a screen
 
 The repository suite (`scripts/tests/web-app-selftest.sh`, live section) follows these five steps literally, with a second
@@ -193,7 +233,7 @@ screen reads something no `Source` method returns yet; skip it when it does not.
    the key names everything the request depends on (see Data loading); render ONLY through `DataView` with all five props
    (`isEmpty` included, and an `empty` branch that is reachable when the screen can be empty); take the error text from
    `ErrorNotice`; show money and dates only through `@ds-scope/format`; a `<section>` labelled by an `<h2>` with a unique id,
-   never a `<main>` or an `<h1>`; user-facing text without an apostrophe. A list shows ONE page: accumulating pages is not
+   never a `<main>` or an `<h1>`; user-facing text. A list shows ONE page: accumulating pages is not
    supported (Data loading says what to do instead). *Checked by: `tsc` (a missing prop does not compile, and neither does
    `remote.value`), `test/guard.test.ts` (every rule above, over the new file).*
 3. `test/<Name>.test.tsx`: line 1 is a provenance header; render the screen with `fakeSource()` from `test/support/fakes.ts`

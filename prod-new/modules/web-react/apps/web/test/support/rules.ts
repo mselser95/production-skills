@@ -7,6 +7,8 @@
 //   DENY-LISTS   the named APIs (network-api, storage, format-api, float-coercion, dynamic-code, dangerous-html, inline-style)
 //                and the literal shapes (raw-literal, url-literal, secret-env-name, raw-css, arithmetic, blank-target,
 //                url-expression): a recogniser of text.
+// EXCEPTIONS: ONE mechanism for every rule, the ALLOW list below (file, rule, the exact source line, a reason), with its count
+// pinned in test/guard.test.ts. Every finding names what matched, why the rule exists and the two ways forward (ADVICE).
 import { lex } from './lexer.ts';
 import type { Token } from './lexer.ts';
 
@@ -46,7 +48,85 @@ export interface Finding {
   readonly rule: Rule;
   readonly file: string;
   readonly line: number;
+  /** The message: what matched, why the rule exists, the two ways forward. */
   readonly text: string;
+  /** The trimmed source line the finding is on: what an ALLOW entry's `text` must equal. */
+  readonly lineText: string;
+}
+
+/** Per rule: why it exists (one clause) and the way forward that changes the CODE. The other way is always an ALLOW entry. */
+export const ADVICE: Readonly<Record<Rule, { readonly why: string; readonly instead: string }>> = {
+  'import-specifier': { why: 'the app may touch only the modules on IMPORTABLE', instead: 'use one of them, or add the specifier to IMPORTABLE with its reason (the list is pinned)' },
+  'dynamic-import': { why: 'every module must be known at build time', instead: 'write a static import' },
+  'endpoint-import': { why: 'endpoint functions are named in wiring.ts only, so a screen cannot bypass the Source seam', instead: 'take a method of the Source instead' },
+  'import-meta': { why: 'a whole `import.meta.env` would put every exposed variable in the bundle', instead: 'read `import.meta.env.<NAME>` in main.tsx for a NAME on ENV_NAMES' },
+  'fetch-reference': { why: 'only the api-client talks to the network, through the one reference in wiring.ts', instead: 'go through a Source method' },
+  'ambient-global': { why: 'a free global is how a page reaches the network, storage, the location or the console', instead: 'use a value you were given; for a name the app really needs add it to APP_GLOBALS with its reason (the list is pinned)' },
+  'remote-open': { why: 'a Remote is opened in DataView.tsx and constructed in useRemote.ts, nowhere else', instead: 'render through DataView; import only the types from remote.ts' },
+  'network-api': { why: 'only the api-client talks to the network', instead: 'go through a Source method' },
+  storage: { why: 'the page keeps no data of its own (a stored value is a second source of truth)', instead: 'keep the state in React, or read it from the Source' },
+  'format-api': { why: 'display text of a decimal is made by @ds-scope/format, one place', instead: 'call a @ds-scope/format function' },
+  'float-coercion': { why: 'money must never become a float, and a rule on text cannot tell money from a page size', instead: 'keep the value a string; for a page size use a `<select>` over fixed values, or a string compared against a fixed list: no number is needed' },
+  'dynamic-code': { why: 'code built from text is how injected text runs', instead: 'write the code' },
+  'dangerous-html': { why: 'markup built from a string is how injected text runs', instead: 'render the text as a React child' },
+  'inline-style': { why: 'style comes from tokens and components, not from a value in markup', instead: 'use a class from the stylesheet or a component of @ds-scope/ui' },
+  'raw-literal': { why: 'a colour, size or duration is a design token, not a literal', instead: 'use `var(--ds-...)` in the stylesheet or a component prop' },
+  'url-literal': { why: 'a URL is a deployment fact, so only the origins on URL_LITERALS may be written in code', instead: 'use a relative in-app path through `appPath`, or add the ORIGIN to URL_LITERALS (the list is pinned)' },
+  'secret-env-name': { why: 'a secret-looking name in the page suggests a secret in the bundle', instead: 'rename it, and keep no secret in the browser' },
+  'raw-css': { why: 'a colour, length or duration is a design token, not a literal', instead: 'use a `var(--ds-...)` token' },
+  arithmetic: { why: 'arithmetic on a value that may be money coerces it to a float', instead: 'avoid it: `<ol>` numbers rows, a comparison needs none; text goes through @ds-scope/format' },
+  'blank-target': { why: 'a page opened with target other than _self can reach window.opener', instead: 'add `rel="noopener"` in the same tag, or drop the target' },
+  'url-expression': { why: 'a URL in an attribute must be reviewable as a literal or come from the one helper', instead: 'write a string literal, or `appPath(\'/x/{id}\', { id })` for an in-app link' },
+  'type-assertion': { why: 'an assertion silences the compiler about a value the code has not checked', instead: 'narrow with a check, or parse the value' },
+  any: { why: '`any` switches the compiler off for what flows through it', instead: 'write the type, or `unknown` and narrow' },
+  'default-export': { why: 'a named export keeps one name for a thing across the code', instead: 'use a named export' },
+  'ts-directive': { why: 'a directive comment hides a compiler error', instead: 'fix the type' },
+  'unterminated-string': { why: 'a string that runs to the end of its line hides the rest of the line from every rule', instead: 'close the string' },
+};
+
+/** What matched, why the rule exists (one clause), and the two ways forward: change the code, or one ALLOW entry plus the count. */
+const message = (rule: Rule, what: string): string => `${what}. Why the rule exists: ${ADVICE[rule].why}. Two ways forward: change the code (${ADVICE[rule].instead}), or add an ALLOW entry { file, rule, text, why } in test/support/rules.ts and bump ALLOW_COUNT in test/guard.test.ts`;
+
+/** One exception: this file, this rule, this exact (trimmed) source line, and why it is right. One entry covers ONE line. */
+export interface AllowEntry {
+  readonly file: string;
+  readonly rule: Rule;
+  readonly text: string;
+  readonly why: string;
+}
+/**
+ * The counted exceptions (paths relative to src/). An entry whose line no longer produces its finding is STALE; an entry without a
+ * reason is refused; the number of entries is pinned as ALLOW_COUNT in test/guard.test.ts, so every addition shows in two places.
+ */
+export const ALLOW: readonly AllowEntry[] = [
+  { file: 'useRemote.ts', rule: 'arithmetic', text: 'const reload = useCallback(() => setRound((r) => r + 1), []);', why: 'the reload counter: it counts calls and is never shown, never money' },
+];
+export const MIN_WHY_LENGTH = 12;
+
+export interface AllowResult {
+  readonly remaining: readonly Finding[];
+  /** Entries that matched nothing. */
+  readonly stale: readonly AllowEntry[];
+  /** Entries whose reason is empty or too short to be one. */
+  readonly unreasoned: readonly AllowEntry[];
+}
+/** Drops the findings an entry covers (file, rule and exact line text; one entry per line). */
+export function applyAllow(findings: readonly Finding[], allow: readonly AllowEntry[]): AllowResult {
+  const used = new Set<number>();
+  const decided = new Map<string, boolean>();
+  const remaining: Finding[] = [];
+  for (const f of findings) {
+    const key = `${f.file}\u0000${f.rule}\u0000${f.line}`;
+    let covered = decided.get(key);
+    if (covered === undefined) {
+      const at = allow.findIndex((e, n) => !used.has(n) && e.file === f.file && e.rule === f.rule && e.text === f.lineText);
+      covered = at >= 0;
+      if (at >= 0) used.add(at);
+      decided.set(key, covered);
+    }
+    if (!covered) remaining.push(f);
+  }
+  return { remaining, stale: allow.filter((_, n) => !used.has(n)), unreasoned: allow.filter((e) => e.why.trim().length < MIN_WHY_LENGTH) };
 }
 
 /** The module specifiers the app may import, besides its own files (relative, with an extension: `.ts`, `.tsx`, `.css`). */
@@ -60,19 +140,19 @@ export const APP_GLOBALS: Readonly<Record<string, string>> = {
   JSON: 'the request key is serialised in useRemote (a string, never shown)',
   Symbol: 'the private key of a Remote handle (remote.ts)',
   Error: 'main.tsx throws it when index.html has no root element',
+  encodeURIComponent: 'appPath.ts encodes each parameter of an in-app path',
 };
+const APP_GLOBAL_NAMES: ReadonlySet<string> = new Set(Object.keys(APP_GLOBALS));
 /** Globals a file may use ON TOP of APP_GLOBALS, per file. */
 export const ALLOWED_AMBIENT: Readonly<Record<string, readonly string[]>> = { 'main.tsx': ['document'], 'wiring.ts': ['globalThis'] };
 /** The build variables the app reads, by name, in main.tsx (`import.meta.env.<NAME>`). `src/env.d.ts` declares exactly these (a test compares). */
 export const ENV_NAMES = ['VITE_API_BASE_URL'] as const;
-/** Arithmetic operators allowed, as a count per file. The app does no arithmetic on remote data, so the list is one counter step. */
-export const ARITHMETIC_ALLOWED: Readonly<Record<string, number>> = { 'useRemote.ts': 1 };
-/** Helpers that may produce a URL for `src` / `href`. None exists: a URL in an attribute is a string literal. Add one here, with its reason, in the same change. */
-export const URL_HELPERS: readonly string[] = [];
+/** Helpers that may produce a URL for `src` / `href`, called with a string literal path as the whole expression. Add one here, with its reason, in the same change. */
+export const URL_HELPERS: readonly string[] = ['appPath'];
 /** Files that may import from `remote.ts` as a VALUE (the constructor in useRemote.ts, the key in openRemote.ts), and the one file that may import `openRemote.ts` at all. */
 export const REMOTE_MAKERS = ['useRemote.ts', 'openRemote.ts'] as const;
 export const REMOTE_OPENERS = ['DataView.tsx'] as const;
-/** The origins a string may name: the local ones the config accepts over plain http. No other URL literal exists in src. */
+/** The ORIGINS (scheme://host[:port], no path) a URL literal may name: the local ones config.ts lists, plus any external site the app links to (add it here with a reason in the same change). */
 export const URL_LITERALS = ['http://localhost', 'http://127.0.0.1'] as const;
 
 // A Map, not an object: `constructor` and `toString` are names on every object, and a lookup of them must find nothing.
@@ -127,12 +207,17 @@ function importedValues(toks: readonly Token[], i: number): { readonly spec: str
 
 // ---- scope approximation for `ambient-global` (the lexer is not a parser) ----
 // A name counts as DECLARED when, anywhere in the file, it is: in an import statement; after `function`, `class`, `interface`,
-// `type`, `enum` or `namespace`; between `const` / `let` / `var` and the next `=`; inside a parameter list (a `(...)` followed by
-// `=>`, or a function's own list, or a `catch`); or the single parameter of an arrow (`x =>`). That OVER-declares (a type in a
-// parameter annotation counts), so it can hide a misuse of a global that shares a declared name, never invent a finding.
+// `type`, `enum` or `namespace`; a member of an `enum` body; between `const` / `let` / `var` and the next `=`; inside a parameter
+// list (a `(...)` followed by `=>`, or a function's own list, or a `catch`); or the single parameter of an arrow (`x =>`).
 // A VALUE USE is a free name that is called, read with `.` `?.` `[`, tagged, constructed (`new`), returned, spread, or stands
-// alone right after `=`, `(`, `,`, `{`, `[`, `?`, `&&`, `||`, `??`, `!`, `=>`, `;` or at the start of the file. Names inside a
-// `type` / `interface` statement, JSX text and attribute names are not value uses.
+// alone right after `=`, `(`, `,`, `{`, `[`, `?`, `&&`, `||`, `??`, `!`, `=>`, `;` or at the start of the file. Not value uses:
+// names inside a `type` / `interface` statement, JSX text (the lexer makes it one token), attribute names, object keys, and a
+// label before `:` at the start of a statement (`outer: for`).
+// WHAT THIS IS NOT: scope analysis. It is a recogniser over tokens, and it errs in both directions:
+//   - it OVER-declares: a name declared ANYWHERE in the file is declared everywhere, so a parameter called `name`, `open` or
+//     `history` hides a real use of that global elsewhere in the same file (a documented limit: do not shadow a global);
+//   - it can still REPORT a name in a position it does not recognise as a type or a declaration (a line the ALLOW list covers);
+//   - a name is judged by position, so a use the position rules miss (a bare operand: `a + window`) is not seen.
 const KEYWORDS = new Set('abstract as asserts async await break case catch class const continue debugger declare default delete do else enum export extends false finally for from function get if implements import in infer instanceof interface is keyof let namespace new null of private protected public readonly return satisfies set static super switch this throw true try type typeof var void while with yield string number boolean unknown never object symbol bigint'.split(' '));
 const VALUE_KW_PREV = new Set(['new', 'return', 'typeof', 'await', 'void', 'delete', 'throw', 'yield', 'in', 'of', 'case', 'else']);
 const VALUE_PREV = new Set(['=', '(', ',', '{', '[', '?', '??', '||', '&&', '!', '=>', ';', '...']);
@@ -154,6 +239,17 @@ function declaredNames(toks: readonly Token[]): Set<string> {
     const next = toks[i + 1];
     if (t.kind === 'id' && next !== undefined && next.kind === 'punct' && next.text === '=>') d.add(t.text);
     if (t.kind === 'id' && prev !== undefined && prev.kind === 'id' && ['function', 'class', 'interface', 'type', 'enum', 'namespace'].includes(prev.text)) d.add(t.text);
+    if (t.kind === 'id' && t.text === 'enum' && !isP(prev, '.')) { // the members of an enum body are declarations
+      let depth = 0;
+      let started = false;
+      for (let j = i + 1; j < toks.length; j++) {
+        const u = toks[j];
+        if (u === undefined) break;
+        if (isP(u, '{')) { depth++; started = true; continue; }
+        if (isP(u, '}')) { depth--; if (started && depth === 0) break; continue; }
+        if (depth === 1 && u.kind === 'id' && (isP(toks[j - 1], '{') || isP(toks[j - 1], ','))) d.add(u.text);
+      }
+    }
     if (t.kind === 'id' && ['const', 'let', 'var'].includes(t.text) && !isP(prev, '.')) {
       let depth = 0;
       for (let j = i + 1; j < toks.length; j++) {
@@ -237,6 +333,7 @@ function isFreeValueUse(toks: readonly Token[], i: number, declared: ReadonlySet
   const callish = n !== undefined && ((n.kind === 'punct' && ['(', '.', '?.', '['].includes(n.text)) || n.kind === 'tpl');
   if (!callish && n !== undefined && n.kind === 'punct' && n.text === '<') return false; // a generic type reference
   if (n !== undefined && n.kind === 'punct' && (n.text === ':' || n.text === '?') && p !== undefined && p.kind === 'punct' && (p.text === '{' || p.text === ',')) return false; // an object key or a member of a type
+  if (n !== undefined && n.kind === 'punct' && n.text === ':' && (p === undefined || isP(p, ';') || isP(p, '}'))) return false; // a label (`outer: for`)
   if (p !== undefined && p.kind === 'id') return true; // new / return / typeof / ...
   if (p === undefined) return true;
   if (p.kind === 'tpl') return p.opens === true;
@@ -266,16 +363,15 @@ export function importsEntryOrWiring(text: string): boolean {
 
 export function checkSource(file: string, text: string): Finding[] {
   const out: Finding[] = [];
-  const add = (rule: Rule, line: number, what: string): void => void out.push({ rule, file, line, text: what });
-  const toks = lex(text);
+  const lines = text.split('\n');
+  const add = (rule: Rule, line: number, what: string): void => {
+    out.push({ rule, file, line, lineText: (lines[line - 1] ?? '').trim(), text: message(rule, what) });
+  };
+  const toks = lex(text, file.endsWith('.tsx'));
   const allowed = ALLOWED_AMBIENT[file] ?? [];
   const declared = declaredNames(toks);
   const typeMask = typeStatementMask(toks);
-  const base = file.split('/').pop() ?? file;
-  const lines = text.split('\n');
-  let arith = 0;
-  const arithAllowed = ARITHMETIC_ALLOWED[file] ?? 0;
-  const addArith = (line: number, what: string): void => { arith++; if (arith > arithAllowed) add('arithmetic', line, `${what}: arithmetic on a non-literal value (coercion to a float); use @ds-scope/format, or add a counted entry to ARITHMETIC_ALLOWED with the reason`); };
+  const addArith = (line: number, what: string): void => add('arithmetic', line, `${what}: arithmetic on a non-literal value`);
   let fetchRefs = 0;
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
@@ -288,7 +384,7 @@ export function checkSource(file: string, text: string): Finding[] {
       const raw = t.raw ?? '';
       if (COLOUR.test(raw)) add('raw-literal', t.line, `a colour literal in a string: ${raw.slice(0, 40)}`);
       else if (SIZE.test(raw)) add('raw-literal', t.line, `a size or duration literal in a string: ${raw.slice(0, 40)}`);
-      for (const u of raw.match(SCHEME_URL) ?? []) if (!(URL_LITERALS as readonly string[]).includes(u)) add('url-literal', t.line, `a URL literal: ${u.slice(0, 40)}`);
+      for (const u of raw.match(SCHEME_URL) ?? []) if (!(URL_LITERALS as readonly string[]).includes((/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#\s]*/.exec(u)?.[0] ?? u).toLowerCase())) add('url-literal', t.line, `a URL literal: ${u.slice(0, 40)}`);
       for (const w of raw.match(/\b[A-Z][A-Z0-9_]{2,}\b/g) ?? []) if (SECRET_PART.test(w)) add('secret-env-name', t.line, `a secret-looking name in a string: ${w}`);
       const named = BY_NAME.get(raw);
       if (t.kind === 'str' && named !== undefined) add(named, t.line, `the name ${raw} written as a string`);
@@ -296,8 +392,8 @@ export function checkSource(file: string, text: string): Finding[] {
       if (t.kind === 'str' && (isId(prev, 'from') || isId(prev, 'import'))) {
         if (!isRelative(raw) && !(IMPORTABLE as readonly string[]).includes(raw)) add('import-specifier', t.line, `import of ${raw}`);
         const leaf = raw.split('/').pop()?.replace(/\.tsx?$/, '');
-        if (leaf === 'openRemote' && !(REMOTE_OPENERS as readonly string[]).includes(base)) add('remote-open', t.line, 'only DataView.tsx may import openRemote: the value of a Remote is opened there and nowhere else');
-        if (leaf === 'remote' && isRelative(raw) && !statementIsTypeOnly(toks, i) && !(REMOTE_MAKERS as readonly string[]).includes(base)) add('remote-open', t.line, 'a value import from remote.ts (the constructor, the key) outside useRemote.ts; types are free');
+        if (leaf === 'openRemote' && !(REMOTE_OPENERS as readonly string[]).includes(file)) add('remote-open', t.line, `${file} imports openRemote: only src/DataView.tsx (this exact path) may, the value of a Remote is opened there and nowhere else`);
+        if (leaf === 'remote' && isRelative(raw) && !statementIsTypeOnly(toks, i) && !(REMOTE_MAKERS as readonly string[]).includes(file)) add('remote-open', t.line, `${file} takes a value from remote.ts (the constructor, the key): only src/useRemote.ts and src/openRemote.ts (these exact paths) may; types are free`);
       }
       continue;
     }
@@ -328,8 +424,8 @@ export function checkSource(file: string, text: string): Finding[] {
     if (t.text === 'as' && !isId(next, 'const')) add('type-assertion', t.line, 'a type assertion (as)');
     if (t.text === 'style' && (member || isP(next, '=') || isP(next, ':'))) add('inline-style', t.line, 'a style attribute or property');
     const rule = BY_NAME.get(t.text);
-    if (rule !== undefined) add(rule, t.line, t.text);
-    if (isFreeValueUse(toks, i, declared, typeMask) && !(t.text in APP_GLOBALS) && !allowed.includes(t.text)) add('ambient-global', t.line, `${t.text} is not on the app's list of globals: add it to APP_GLOBALS with a reason, in the same change`);
+    if (rule !== undefined) add(rule, t.line, `${t.text} (a name the ${rule} rule refuses)`);
+    else if (isFreeValueUse(toks, i, declared, typeMask) && !APP_GLOBAL_NAMES.has(t.text) && !allowed.includes(t.text)) add('ambient-global', t.line, `${t.text} is not on the app's list of globals (APP_GLOBALS)`);
     // a URL property or attribute takes a literal (or an allow-listed helper), never an expression
     if (URL_ATTRS.has(t.text) && !member && isP(next, '=') && isP(toks[i + 2], '{')) {
       let depth = 0;
@@ -344,10 +440,16 @@ export function checkSource(file: string, text: string): Finding[] {
       }
       const literal = body.length === 1 && body[0] !== undefined && (body[0].kind === 'str' || (body[0].kind === 'tpl' && body[0].opens !== true));
       const first = body[0];
-      const helper = first !== undefined && first.kind === 'id' && URL_HELPERS.includes(first.text) && isP(body[1], '(');
-      if (!literal && !helper) add('url-expression', t.line, `${t.text}={expression}: a URL in an attribute is a string literal or comes from a helper on URL_HELPERS`);
+      let helper = false;
+      if (first !== undefined && first.kind === 'id' && URL_HELPERS.includes(first.text) && isP(body[1], '(') && body[2]?.kind === 'str' && (body[2].raw ?? '').startsWith('/')) {
+        let pd = 0;
+        let close = -1;
+        for (let k = 1; k < body.length; k++) { if (isP(body[k], '(')) pd++; if (isP(body[k], ')')) { pd--; if (pd === 0) { close = k; break; } } }
+        helper = close === body.length - 1; // the call is the WHOLE expression, with a literal path
+      }
+      if (!literal && !helper) add('url-expression', t.line, `${t.text}={expression}: an expression in a URL attribute`);
     }
-    if (URL_ATTRS.has(t.text) && member && isP(next, '=')) add('url-expression', t.line, `assigning ${t.text} from code: a URL is a string literal in the markup`);
+    if (URL_ATTRS.has(t.text) && member && isP(next, '=')) add('url-expression', t.line, `assigning ${t.text} from code`);
     if (t.text === 'target' && !member && isP(next, '=')) {
       const v = toks[i + 2];
       const safe = v !== undefined && v.kind === 'str' && ['_self', '_parent', '_top'].includes(v.raw ?? '');
@@ -377,7 +479,6 @@ export function checkSource(file: string, text: string): Finding[] {
       const operandBefore = prev !== undefined && (prev.kind === 'id' || prev.kind === 'num' || prev.kind === 'str' || prev.kind === 'tpl' || (prev.kind === 'punct' && OPERAND_END.has(prev.text))) && !(prev.kind === 'id' && VALUE_KW_PREV.has(prev.text)) && !(prev.kind === 'tpl' && prev.opens === true);
       if (!operandBefore) { if (next !== undefined && next.kind === 'num') continue; addArith(t.line, `unary ${tx}`); continue; }
       if (tx === '+' && ((prev !== undefined && (prev.kind === 'str' || prev.kind === 'tpl')) || (next !== undefined && (next.kind === 'str' || next.kind === 'tpl')))) continue; // string concatenation
-      if (tx === '-' && prev !== undefined && prev.kind === 'id' && !/\s-\s/.test(lines[t.line - 1] ?? '')) continue; // aria-live, data-x: a hyphen with no spaces is a name
       addArith(t.line, `binary ${tx}`);
     }
   }
@@ -392,9 +493,10 @@ export function checkCss(file: string, css: string): Finding[] {
   const out: Finding[] = [];
   const body = stripComments(css).replace(/--[\w-]+/g, '').replace(/\.[A-Za-z_-][\w-]*/g, '');
   const lines = body.split('\n');
+  const orig = css.split('\n');
   lines.forEach((ln, n) => {
-    for (const m of ln.matchAll(/#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color-mix)\(/g)) out.push({ rule: 'raw-css', file, line: n + 1, text: `a raw colour ${m[0]}` });
-    for (const m of ln.matchAll(/(?<![\w.#-])(\d*\.?\d+)(px|rem|em|ex|ch|vh|vw|vmin|vmax|pt|pc|cm|mm|in|ms|s)\b/g)) if (Number.parseFloat(m[1] ?? '0') !== 0) out.push({ rule: 'raw-css', file, line: n + 1, text: `a raw length or duration ${m[0]}` });
+    for (const m of ln.matchAll(/#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color-mix)\(/g)) out.push({ rule: 'raw-css', file, line: n + 1, lineText: (orig[n] ?? '').trim(), text: message('raw-css', `a raw colour ${m[0]}`) });
+    for (const m of ln.matchAll(/(?<![\w.#-])(\d*\.?\d+)(px|rem|em|ex|ch|vh|vw|vmin|vmax|pt|pc|cm|mm|in|ms|s)\b/g)) if (Number.parseFloat(m[1] ?? '0') !== 0) out.push({ rule: 'raw-css', file, line: n + 1, lineText: (orig[n] ?? '').trim(), text: message('raw-css', `a raw length or duration ${m[0]}`) });
   });
   return out;
 }
