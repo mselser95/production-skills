@@ -1,37 +1,61 @@
 // provenance: candidate; ttl: 2027-06-30; subject: the README documents every component directory (a section and a mention in the public surface) and the three form controls state their API, states, accessibility notes and what is not checked, and the Switch decision
 // @vitest-environment node
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { isWorkedExample, workedExample } from './readme-duty.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readme = readFileSync(join(root, 'README.md'), 'utf8');
+const componentsDir = join(root, 'src', 'components');
+const dirs = readdirSync(componentsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+const sourceOf = (name: string): string => {
+  const file = join(componentsDir, name, `${name}.tsx`);
+  return existsSync(file) ? readFileSync(file, 'utf8') : '';
+};
 /**
- * The component the README's own walk-through adds in a scratch copy (the `step: 1` block of "Adding a component"). The six numbered
- * steps have no "document it" step and the walk writes no README text, so this one name, read from the README itself, is the only
- * component allowed to have no section: with it exempt the walk stays green, and without it the walk would fail on its own example.
+ * The walk-through's scratch example (the `step: 1` block of "Adding a component") is exempt only while its source file is
+ * byte-identical to that block (`isWorkedExample`): a real component that shares its name differs, so it needs its section.
  */
-const workedExample = [...readme.matchAll(/<!-- file: src\/components\/(\w+)\/\1\.tsx step: 1 -->/g)].map((m) => m[1] ?? '');
-const components = readdirSync(join(root, 'src', 'components'), { withFileTypes: true }).filter((d) => d.isDirectory() && !workedExample.includes(d.name)).map((d) => d.name).sort();
+const exempt = dirs.filter((name) => isWorkedExample(name, sourceOf(name), readme));
+const components = dirs.filter((name) => !exempt.includes(name));
+/** The README without its fenced blocks: the worked example carries a `## Divider` section and a surface line as TEXT TO COPY, and those must not count as documentation of a real component. */
+const prose = readme.replace(/```[\s\S]*?```/g, '');
 const indexSource = readFileSync(join(root, 'src', 'index.ts'), 'utf8');
 
 /** The text of the README section `## <name>` up to the next `## ` heading, or '' when there is none. */
 function section(name: string): string {
-  const m = new RegExp(`^## ${name}\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm').exec(readme);
+  const m = new RegExp(`^## ${name}\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm').exec(prose);
   return m?.[1] ?? '';
 }
 
 describe('the README has an entry for every component', () => {
   it('there are components to document, and the only exemption is the one the README itself works through', () => {
     expect(components).toEqual(expect.arrayContaining(['Button', 'Checkbox', 'Input', 'Switch']));
-    expect(workedExample).toEqual(['Divider']);
+    expect(workedExample(readme)?.name).toBe('Divider');
+    expect(exempt.every((name) => name === 'Divider')).toBe(true);
+  });
+
+  it('the exemption is an identity check: the README example is exempt, a Divider that differs by one character is not', () => {
+    const example = workedExample(readme);
+    expect(example).toBeDefined();
+    const source = example?.source ?? '';
+    expect(isWorkedExample('Divider', source, readme)).toBe(true);
+    expect(isWorkedExample('Divider', `${source} `, readme), 'a trailing space').toBe(false);
+    expect(isWorkedExample('Divider', source.replace('ds-divider', 'ds-divide'), readme), 'one character').toBe(false);
+    expect(isWorkedExample('Divider', '', readme), 'an empty file').toBe(false);
+    expect(isWorkedExample('Rule', source, readme), 'another name with the same source').toBe(false);
+    expect(isWorkedExample('Divider', source, 'no walk-through here'), 'a README with no step-1 block').toBe(false);
   });
 
   for (const name of components) {
-    it(`${name}: has its own section, and the public-surface paragraph names it and its props type`, () => {
+    it(`${name}: has its own section`, () => {
       expect(section(name).trim(), `README.md has no "## ${name}" section`).not.toBe('');
-      const surface = /Public surface[\s\S]*?No default exports\./.exec(readme)?.[0] ?? '';
+    });
+
+    it(`${name}: the public-surface paragraph names it and its props type`, () => {
+      const surface = /Public surface[\s\S]*?No default exports\./.exec(prose)?.[0] ?? '';
       expect(surface, `the public-surface paragraph does not name ${name}`).toContain(`\`${name}\``);
       expect(surface, `the public-surface paragraph does not name ${name}Props`).toContain(`\`${name}Props\``);
     });
@@ -66,11 +90,12 @@ describe('the form controls document the same things', () => {
     for (const phrase of ['`<label for>`', '`aria-invalid`', 'never\n  `"false"`', 'focus does not move', '`aria-describedby`']) expect(text, `Input: missing ${phrase}`).toContain(phrase);
   });
 
-  it('says plainly that logical properties are not enforced by the grammar', () => {
-    expect(readme).toContain('NOTHING enforces this today');
+  it('says logical properties are enforced by the stylesheet check, and what it refuses', () => {
+    expect(readme).not.toContain('NOTHING enforces');
+    for (const phrase of ['`physicalFindings`', '`margin-left`', '`text-align: left`', '`border-top-left-radius`', '`:dir()`']) expect(readme).toContain(phrase);
   });
 
-  it('says the README section is a duty with no numbered step, enforced here and exempt for the worked example only', () => {
-    for (const phrase of ['A seventh duty has no numbered step', '`test/components-readme.test.ts`', 'exempts exactly one name']) expect(readme).toContain(phrase);
+  it('says the README section is step 6, enforced here, and only the worked example, unchanged, is exempt', () => {
+    for (const phrase of ['`test/components-readme.test.ts`', 'byte-identical']) expect(readme).toContain(phrase);
   });
 });

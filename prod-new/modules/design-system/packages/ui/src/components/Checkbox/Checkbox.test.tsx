@@ -2,6 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createRef, useState } from 'react';
+import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { inputOf } from '../../../test/support/form.ts';
@@ -211,5 +212,89 @@ describe('Checkbox ref', () => {
     expect(objectRef.current).toBeNull();
     expect(plain).toHaveBeenLastCalledWith(null);
     expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Checkbox mixed state when a click causes no render', () => {
+  it('controlled, with a handler that does nothing: the mixed state survives the click', async () => {
+    const user = userEvent.setup();
+    render(
+      <Checkbox indeterminate checked={false} onChange={() => undefined}>
+        All
+      </Checkbox>,
+    );
+    const box = inputOf(screen.getByRole('checkbox'));
+    expect(box.indeterminate).toBe(true);
+    await user.click(box);
+    expect(box.indeterminate).toBe(true);
+    expect(box.checked).toBe(false);
+  });
+
+  it('controlled, with a parent that sets the same state again (no re-render): the mixed state survives', async () => {
+    const user = userEvent.setup();
+    function Parent() {
+      const [checked, setChecked] = useState(false);
+      return (
+        <Checkbox indeterminate checked={checked} onChange={() => setChecked(false)}>
+          All
+        </Checkbox>
+      );
+    }
+    render(<Parent />);
+    const box = inputOf(screen.getByRole('checkbox'));
+    await user.click(box);
+    await user.click(box);
+    expect(box.indeterminate).toBe(true);
+  });
+
+  it('controlled: the caller handler runs before the mixed state is written back, and still receives the event', async () => {
+    const user = userEvent.setup();
+    const seen: boolean[] = [];
+    render(
+      <Checkbox indeterminate checked={false} onChange={(e) => seen.push(e.currentTarget.indeterminate)}>
+        All
+      </Checkbox>,
+    );
+    await user.click(inputOf(screen.getByRole('checkbox')));
+    expect(seen).toEqual([false]);
+  });
+
+  it('uncontrolled: the click ends the mixed state and it stays ended until the prop changes', async () => {
+    const user = userEvent.setup();
+    const view = render(<Checkbox indeterminate>All</Checkbox>);
+    const box = inputOf(screen.getByRole('checkbox'));
+    expect(box.indeterminate).toBe(true);
+    await user.click(box);
+    expect(box.indeterminate).toBe(false);
+    view.rerender(<Checkbox indeterminate>All</Checkbox>);
+    expect(box.indeterminate).toBe(false);
+    view.rerender(<Checkbox>All</Checkbox>);
+    view.rerender(<Checkbox indeterminate>All</Checkbox>);
+    expect(box.indeterminate).toBe(true);
+  });
+
+  it('is set before paint: a server render prints no warning, and the client has it right after the first render', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const html = renderToString(<Checkbox indeterminate>All</Checkbox>);
+      expect(html).toContain('type="checkbox"');
+      expect(errors).not.toHaveBeenCalled();
+      expect(warnings).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+      warnings.mockRestore();
+    }
+    render(<Checkbox indeterminate>All</Checkbox>);
+    expect(inputOf(screen.getByRole('checkbox')).indeterminate).toBe(true);
+  });
+});
+
+describe('Checkbox owns role and needs a name from its types', () => {
+  it('a role passed through a cast is dropped: the checkbox role stays', () => {
+    const stray: Record<string, string> = { role: 'switch' };
+    render(<Checkbox {...stray}>Accept</Checkbox>);
+    expect(screen.getByRole('checkbox', { name: 'Accept' }).getAttribute('role')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });

@@ -34,21 +34,23 @@ describe('README claims that can be checked by text', () => {
   });
 
   it('labels each file of the worked example and the index line to append, each with the step it performs', () => {
-    const labels = [...readme.matchAll(/<!-- (file|append): (\S+) step: (\d+) -->\n```\w*\n/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''} ${m[3] ?? ''}`);
+    const labels = [...readme.matchAll(/<!-- (file|append|insert): (\S+) step: (\d+) -->\n```\w*\n/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''} ${m[3] ?? ''}`);
     expect(labels).toEqual([
       'file src/components/Divider/Divider.tsx 1',
       'file src/components/Divider/Divider.css 2',
       'file src/components/Divider/Divider.test.tsx 3',
       'file test/rows/Divider.rows.tsx 4',
       'append src/index.ts 5',
+      'insert README.md 6',
+      'append README.md 6',
     ]);
   });
 
-  it('the numbered steps are 1 to 6, each ends in how it is checked, and 1 to 5 are the labelled blocks; 6 is the typecheck and test run', () => {
+  it('the numbered steps are 1 to 7, each ends in how it is checked, and 1 to 6 are the labelled blocks (6 is the README text); 7 is the typecheck and test run', () => {
     const steps = [...readme.matchAll(/^(\d+)\. [\s\S]*?\*Checked by:\s[^*]+\*/gm)].map((m) => Number(m[1]));
-    expect(steps).toEqual([1, 2, 3, 4, 5, 6]);
-    const blocks = [...readme.matchAll(/<!-- (?:file|append): \S+ step: (\d+) -->/g)].map((m) => Number(m[1]));
-    expect(blocks).toEqual([1, 2, 3, 4, 5]);
+    expect(steps).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    const blocks = [...readme.matchAll(/<!-- (?:file|append|insert): \S+ step: (\d+) -->/g)].map((m) => Number(m[1]));
+    expect(blocks).toEqual([1, 2, 3, 4, 5, 6, 6]);
   });
 
   it('says React is a peer dependency and no server components are used', () => {

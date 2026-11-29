@@ -4,8 +4,8 @@ React components over the design-system theme contract (`@ds-scope/theme`). Nati
 theme custom properties, no CSS-in-JS runtime, no utility framework, no React Server Components (no `use client` /
 `use server` directive anywhere, no `react-server-dom-*`).
 
-Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `Switch` and the types
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `SwitchProps`. No default exports.
+Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -54,7 +54,7 @@ the tokens carry no colours for one; a test fails if a variant appears without a
 
 ## Input
 
-A single-line text field: a native `<input type="text">` with a programmatically associated `<label>` (`for` / `id`), an optional
+A single-line text field: a native `<input>` (type `text`, `email`, `url`, `tel` or `search`) with a programmatically associated `<label>` (`for` / `id`), an optional
 hint and an optional error message. Everything a caller passes other than the props below (`className`, `autoComplete`,
 `inputMode`, `name`, `placeholder`, `readOnly`, `value` or `defaultValue`, handlers, `ref`) lands on the native input; so does
 `className`, which means the wrapper has no caller hook: layout around the field belongs to the page.
@@ -67,10 +67,11 @@ hint and an optional error message. Everything a caller passes other than the pr
 | `invalid` | `boolean` | `false` | invalid with no message of its own (a group or form text carries it) |
 | `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
 | `id` | `string` | `useId()` | the hint and error ids derive from it; no id is written by hand |
-| `type` | not a prop | `text` | owned by the component: a caller's `type` never wins |
+| `type` | `'text' \| 'email' \| 'url' \| 'tel' \| 'search'` (`InputType`, listed in `INPUT_TYPES`) | `text` | anything else is a type error and falls back to `text` at run time; `email`, `url` and `tel` keep the `textbox` role, `search` is a `searchbox`; no password field yet (it has no `textbox` role and would need its own contract) |
+| `role` | not a prop | none | owned by the component: it is not in `InputProps` and a `role` passed through a cast is dropped, so the textbox role cannot be replaced |
 
 - **States covered**: default, hint, error, invalid with no message, hint and error with a caller description, required,
-  disabled, read-only, autocomplete, controlled and uncontrolled.
+  disabled, read-only, autocomplete, each allowed type, controlled and uncontrolled.
 - **Accessibility**: the label is a real `<label for>` (clicking it focuses the field); `aria-describedby` lists the caller's own
   reference first, then the hint, then the error; `aria-invalid` is present only while the field is invalid and is never
   `"false"`; the error is announced when it appears (`role="alert"`) and focus does not move; `required` is the native attribute.
@@ -84,21 +85,27 @@ hint and an optional error message. Everything a caller passes other than the pr
 ## Checkbox
 
 A native `<input type="checkbox">` inside its `<label>`: the label text is part of the click target and of the accessible
-name (or pass `aria-label` and no children). The browser draws the box, the check and the mixed state, and keeps them in forced
+name; with no children the types require `aria-label` or `aria-labelledby`, so a nameless checkbox does not compile. The browser draws the box, the check and the mixed state, and keeps them in forced
 colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`) and the whole label is at least
 `controlHeight.sm` tall, so the target is never below 24 by 24 CSS pixels (WCAG 2.2, 2.5.8).
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `children` | `ReactNode` | none | the visible label |
-| `indeterminate` | `boolean` | `false` | the mixed state, written to the DOM property after every render |
+| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name: the visible label, or one of the two attributes (a union in `CheckboxProps`) |
+| `indeterminate` | `boolean` | `false` | the mixed state, written to the DOM property before paint when it changes, and, for a controlled box, again after every change event |
 | `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
-| `type` | not a prop | `checkbox` | owned by the component |
+| `type`, `role` | not props | `checkbox`, none | owned by the component: neither is in `CheckboxProps`, and a `role` passed through a cast is dropped (a checkbox cannot be turned into a switch) |
 
 - **States covered**: default, checked, indeterminate, disabled, required, named by `aria-label` only, a group in a
   `fieldset` with a `legend` (the idiom below), controlled and uncontrolled.
-- **Accessibility**: `indeterminate` is a property, not an attribute, so a ref-merged effect sets it on the element after each
-  render (a click clears it natively; a controlled parent that still says `indeterminate` gets it back). `ref` reaches the native
+- **Accessibility**: `indeterminate` is a property, not an attribute. A click clears it natively and the framework restores
+  `checked` but not `indeterminate`, and a render may never happen (a handler that does nothing, a parent that sets the same
+  state again), so the component writes the property in two places: a layout effect when the prop changes (before paint, so the
+  first paint is never non-mixed; React 19 does not warn about a layout effect in a server render, which is tested) and, for a
+  CONTROLLED box (`checked` given), after the caller's `onChange` has run, from the change handler itself: the parent owns the
+  state, so a controlled box that still says `indeterminate` stays mixed after any click, whether or not a render follows. An
+  UNCONTROLLED box (`defaultChecked` or neither): the user's click ends the mixed state and it stays ended until the
+  `indeterminate` prop changes (nothing owns the state but the user). `ref` reaches the native
   input also while `indeterminate` is used (the component merges its own ref with the caller's, and lets go of both on unmount).
   Space toggles it; Enter does not (native). The focus ring is drawn on the input from `--ds-color-border-focus`.
 - **Group idiom**: several checkboxes that answer one question go in a `fieldset` whose first child is a `legend`; a group
@@ -124,12 +131,12 @@ re-fetched.)
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `children` | `ReactNode` | none | the visible label |
+| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name (a union in `SwitchProps`: the nameless form does not compile) |
 | `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
-| `type`, `role` | not props | `checkbox`, `switch` | owned by the component: a caller's value never wins |
+| `type`, `role`, `aria-checked` | not props | `checkbox`, `switch`, none | owned by the component: not in `SwitchProps`, and a value passed through a cast is not forwarded |
 
 - **States covered**: off, on, disabled, disabled and on, named by `aria-label` only, controlled and uncontrolled.
-- **Accessibility**: role `switch`, state from `checked` (`getByRole('switch', { checked })`), no `aria-checked`; Space and a click
+- **Accessibility**: role `switch`, state from `checked` (`getByRole('switch', { checked })`), no `aria-checked` (a caller's is not forwarded, so it cannot disagree with `checked`); Space and a click
   on the label text toggle it; a disabled switch is not focusable and ignores the label click; the focus ring is drawn on the
   track from `--ds-color-border-focus` while focus is on the input.
 - **Layout**: logical properties only. The thumb moves by `translate`, which is physical, so a `:dir(rtl)` rule flips its
@@ -141,8 +148,13 @@ re-fetched.)
 ## Form-control rules the stylesheets follow
 
 - Logical properties only (`inline-size`, `margin-inline-start`, `padding-inline`, `inset-inline-start`, `text-align: start`),
-  so a control mirrors in a right-to-left page. NOTHING enforces this today: the CSS grammar accepts `margin-left` and
-  `text-align: left` (both words are in `KEYWORDS` for other uses). Review it by hand.
+  so a control mirrors in a right-to-left page. Enforced per stylesheet by `physicalFindings` (`test/css.ts`, run from
+  `test/css-contract.test.ts`), which refuses: `margin-`, `padding-`, `border-` (with `-width`, `-style`, `-color`), `inset-`,
+  `scroll-margin-` and `scroll-padding-` with `left` or `right`; the four physical corner radii (`border-top-left-radius` and
+  the rest: use `border-start-start-radius` and its three siblings); bare `left` and `right`; and `text-align`, `float` or `clear`
+  set to `left` or `right` (for example `margin-left` and `text-align: left`). There is no exemption. `:dir()` is how to flip what
+  has no logical form (the Switch thumb's `translate`). Not refused: `top` / `bottom`, `width` / `height`, physical values
+  inside `transform` or `translate`.
 - Forced colours: a stylesheet may use the query `(forced-colors: active)` and may not name a system colour (the grammar
   refuses them as named colours). So a state a fill carries must also be carried by a border or a position.
 - The size of a control's box comes from `space.inline.lg` (1.5rem) and its height from `controlHeight`; no token is named for a
@@ -150,7 +162,7 @@ re-fetched.)
 
 ## Adding a component
 
-The repository suite (`scripts/tests/ds-ui-selftest.sh`, live section) follows these six steps literally, with the `Divider`
+The repository suite (`scripts/tests/ds-ui-selftest.sh`, live section) follows these seven steps literally, with the `Divider`
 below, in a scratch copy, and requires the result to be green. Every step is tagged with how it is checked, the suite
 fails when the README's numbered steps and the steps the walk-through performs are not the same set, and it proves the walk
 bites by breaking a block. Replace `Divider` by your name.
@@ -188,12 +200,11 @@ bites by breaking a block. Replace `Divider` by your name.
    overrides. A component exported from the index with no row is red. *Checked by: `test/rendered.test.tsx`.*
 5. Add the export to `src/index.ts`: the value and its props type, from `./components/<Name>/<Name>.tsx`. *Checked by:
    `test/guard.test.ts` (`component-not-exported`, `export-without-test`) and the row coverage of step 4.*
-6. Run `pnpm -F @ds-scope/ui typecheck` and `pnpm -F @ds-scope/ui test`. *Checked by: the walk-through runs both.*
-
-A seventh duty has no numbered step: the component gets its own `## <Name>` section in this README (API table, states covered,
-accessibility notes, what is not checked) and its name and props type in the public-surface paragraph at the top. It is enforced by
-`test/components-readme.test.ts`, which runs in `pnpm test`, but the walk-through below performs no README step, so that test
-exempts exactly one name, the one the worked example adds (read from the `step: 1` block), and the walk stays green.
+6. Document it in this README: a `## <Name>` section (API table, states covered, accessibility notes, what is not checked) and
+   its name and props type in the public-surface paragraph at the top. *Checked by: `test/components-readme.test.ts`. The only
+   exemption is the walk-through's own scratch example while `src/components/<Name>/<Name>.tsx` is byte-identical to the
+   `step: 1` block below; a real component with the same name differs, so it needs its section.*
+7. Run `pnpm -F @ds-scope/ui typecheck` and `pnpm -F @ds-scope/ui test`. *Checked by: the walk-through runs both.*
 
 The worked example, one labelled block per file (the label names the step it performs):
 
@@ -268,6 +279,26 @@ export const rows: readonly Row[] = [
 ```ts
 export { Divider } from './components/Divider/Divider.tsx';
 export type { DividerProps } from './components/Divider/Divider.tsx';
+```
+
+<!-- insert: README.md step: 6 -->
+```md
+`Divider`, `DividerProps`, 
+```
+
+<!-- append: README.md step: 6 -->
+```md
+## Divider
+
+A native `<hr>`: a thematic break with the `separator` role, drawn as a thin rule from the theme's subtle border colour.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `className` | `string` | none | joined after `ds-divider` |
+
+- **States covered**: default, with a caller class.
+- **Accessibility**: the native `<hr>` is announced as a separator; it takes no focus and no handler.
+- **Not checked here**: contrast of the rule against the page.
 ```
 
 ## The token rule: an allow-list per declaration
@@ -437,6 +468,11 @@ only if it is in the rows file's `overridable` table for the component (Button's
 `test/rendered.test.tsx`). Dropping a lock, or spreading rest AFTER the component's own attributes, turns this red without
 anyone having declared it. Fixtures: `test/composite.test.tsx` (a Dialog with the spread on its inner panel, a Checkbox with
 its input in a label wrapper: the caller's props after the component's own attributes are red, before them are green).
+
+**Type-level refusals** (a prop the component owns, a nameless Checkbox or Switch, an `Input` type outside the list) are
+`@ts-expect-error` lines in `test/form-types.test.tsx`: `tsc` fails when one stops being an error. They sit outside `src/` because
+the `ts-directive` guard rule refuses the directive there. JSX does not check a hyphenated attribute name, so the `aria-checked`
+refusal is shown on the props type, not on an element.
 
 ## Overlays and composite widgets: the idioms the checks accept
 

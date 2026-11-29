@@ -1,31 +1,43 @@
-import { useEffect, useRef } from 'react';
-import type { ComponentPropsWithRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { ChangeEvent, ComponentPropsWithRef, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
 import { useMergedRef } from '../../internal/mergeRefs.ts';
+import type { Named } from '../../internal/name.ts';
 import { isPresent } from '../../internal/present.ts';
 import './Checkbox.css';
 
-export interface CheckboxProps extends Omit<ComponentPropsWithRef<'input'>, 'type'> {
-  /**
-   * The mixed state. It is a PROPERTY of the DOM element (there is no attribute for it), so it is written to the element after every
-   * render: a click clears it natively, and a controlled parent that still says `indeterminate` gets it back.
-   */
-  indeterminate?: boolean;
-}
+export type CheckboxProps = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 'children'> &
+  Named & {
+    children?: ReactNode;
+    /**
+     * The mixed state. It is a PROPERTY of the DOM element (there is no attribute for it), written before paint when the prop
+     * changes. CONTROLLED (`checked` given): the parent owns the state, so it is written again after every change event, because a
+     * click clears it natively and a render that never happens (a handler that does nothing, a parent that sets the same state)
+     * would not bring it back. UNCONTROLLED: the user's click ends the mixed state and it stays ended until the prop changes.
+     */
+    indeterminate?: boolean;
+  };
 
 /**
- * A native `<input type="checkbox">` inside its `<label>`: the label text is part of the click target and the accessible name
- * (or pass `aria-label` and no children). Everything else a caller passes lands on the native input. The component owns `type`.
+ * A native `<input type="checkbox">` inside its `<label>`: the label text is part of the click target and the accessible name,
+ * or pass `aria-label` / `aria-labelledby` (the types require one of the three). Everything else a caller passes lands on the
+ * native input. The component owns `type` and `role` (a caller's `role` is dropped).
  */
-export function Checkbox({ indeterminate = false, className, children, ref, ...rest }: CheckboxProps) {
+export function Checkbox({ indeterminate = false, className, children, onChange, ref, ...rest }: CheckboxProps) {
   const own = useRef<HTMLInputElement | null>(null);
   const merged = useMergedRef(own, ref);
-  useEffect(() => {
+  const controlled = rest.checked !== undefined;
+  useLayoutEffect(() => {
     if (own.current !== null) own.current.indeterminate = indeterminate;
-  });
+  }, [indeterminate]);
+  const handleChange = (event: ChangeEvent<HTMLInputElement>): void => {
+    const element = event.currentTarget;
+    onChange?.(event);
+    if (controlled) element.indeterminate = indeterminate;
+  };
   return (
     <label className={cx('ds-checkbox', rest.disabled === true && 'ds-checkbox--disabled')}>
-      <input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} type="checkbox" />
+      <input {...rest} ref={merged} className={cx('ds-checkbox__control', className)} onChange={handleChange} type="checkbox" role={undefined} />
       {isPresent(children) ? <span className="ds-checkbox__label">{children}</span> : null}
     </label>
   );
