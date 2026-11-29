@@ -1,0 +1,27 @@
+.ds-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-stack-sm);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--ds-space-inset-lg);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-subtle);
+  border-radius: var(--ds-radius-lg);
+  background-color: var(--ds-color-surface-raised);
+  color: var(--ds-color-text-primary);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.ds-card__heading {
+  margin: 0;
+  font-size: var(--ds-font-size-lg);
+  font-weight: var(--ds-font-weight-semibold);
+  line-height: var(--ds-line-height-tight);
+}
+
+.ds-card__body {
+  min-inline-size: 0;
+}

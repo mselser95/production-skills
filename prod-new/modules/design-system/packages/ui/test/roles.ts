@@ -1,5 +1,5 @@
-// One definition of "interactive", shared by the source guard (test/rules.ts: does this component need a focus ring and an
-// accessible-name test?) and the rendered-tree check (test/support/rendered.ts: may this element carry a handler?).
+// One definition of "interactive" for the rendered-tree checks (test/support/rendered.ts: may this element carry a handler? does this
+// component render something a keyboard user can focus, so it needs a focus ring and an accessible-name test?).
 
 /** ARIA widget roles: an element with one of these is a control and must be focusable. `status`, `tooltip`, `alert`, `dialog`
  * and the landmark roles are NOT here: they announce or label, they do not take input. */

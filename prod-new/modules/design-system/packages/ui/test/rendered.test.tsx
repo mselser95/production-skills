@@ -12,7 +12,7 @@ import { clickProbe, declareCallbacks, handlerFindings, hasReactKeys, isRowModul
 import type { AnyComponent, Row, RowModule, SpyFactory } from './support/rendered.ts';
 
 /** How many attributes each component may let a caller override: a new one is a review decision, not a free-text edit of a row. */
-const OVERRIDABLE_COUNT: Readonly<Record<string, number>> = { Button: 1 };
+const OVERRIDABLE_COUNT: Readonly<Record<string, number>> = { Button: 1, IconButton: 1 };
 
 const rowsDir = join(dirname(fileURLToPath(import.meta.url)), 'rows');
 const rowFiles = readdirSync(rowsDir).filter((f) => f.endsWith('.rows.tsx')).sort();

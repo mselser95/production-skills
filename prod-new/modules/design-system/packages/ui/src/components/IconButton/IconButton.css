@@ -1,0 +1,43 @@
+/* A Button with no label: the box is as wide as it is tall (the Button size's control height), never below the smallest
+   control height, so the target is not under 24 by 24 CSS pixels (WCAG 2.2, 2.5.8). The doubled class wins over the
+   Button size rules whatever the order the two stylesheets load in. */
+.ds-button.ds-icon-button {
+  min-inline-size: var(--ds-control-height-md);
+  padding-inline: 0;
+}
+
+.ds-button.ds-icon-button--sm {
+  min-inline-size: var(--ds-control-height-sm);
+}
+
+.ds-button.ds-icon-button--md {
+  min-inline-size: var(--ds-control-height-md);
+}
+
+.ds-button.ds-icon-button--lg {
+  min-inline-size: var(--ds-control-height-lg);
+}
+
+.ds-button.ds-icon-button--xl {
+  min-inline-size: var(--ds-control-height-xl);
+}
+
+/* The icon box is owned by the component: the package ships no icon set, and a graphic a caller passes with no width and height
+   (an inline svg takes the replaced-element default of 300 by 150) would otherwise set the size of the button. The slot is a square
+   from the space scale (smaller on the smallest control, which cannot hold the larger one inside its padding), and an svg fills it. */
+.ds-button.ds-icon-button .ds-button__icon {
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ds-space-inline-lg);
+  block-size: var(--ds-space-inline-lg);
+}
+
+.ds-button.ds-icon-button--sm .ds-button__icon {
+  inline-size: var(--ds-space-inline-md);
+  block-size: var(--ds-space-inline-md);
+}
+
+.ds-button.ds-icon-button .ds-button__icon > svg {
+  inline-size: 100%;
+  block-size: 100%;
+}

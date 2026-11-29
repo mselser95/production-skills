@@ -1,11 +1,10 @@
-// provenance: candidate; ttl: 2027-06-30; subject: stylesheet contract of every component, focus ring from the theme's focus token, no removed outline, every animation and transition switched off under reduced motion
+// provenance: candidate; ttl: 2027-06-30; subject: stylesheet contract of every component (the focus-ring recogniser is tried here; the rule that an interactive component has one is test/interactive.test.tsx), no removed outline, every animation and transition switched off under reduced motion
 // @vitest-environment node
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, physicalFindings, stripCss } from './css.ts';
-import { isInteractive } from './rules.ts';
+import { directionFindings, focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, physicalFindings, stripCss, X_AXIS_EXEMPTIONS } from './css.ts';
 
 const components = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
 const names = readdirSync(components, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
@@ -22,13 +21,6 @@ describe('stylesheet contract', () => {
 
   for (const name of names) {
     const sheet = read(name, 'css');
-    const interactive = isInteractive(read(name, 'tsx'));
-
-    it(`${name}: an interactive component draws its focus ring from color.border.focus on :focus-visible`, () => {
-      if (!interactive) return;
-      expect(hasFocusVisibleRule(sheet), `${name}.css has no :focus-visible rule`).toBe(true);
-      expect(focusRingOk(sheet), `${name}.css: no :focus-visible rule sets a visible outline from var(--ds-color-border-focus)`).toBe(true);
-    });
 
     it(`${name}: no focus outline is removed without a replacement`, () => {
       expect(outlineFindings(sheet)).toEqual([]);
@@ -36,6 +28,10 @@ describe('stylesheet contract', () => {
 
     it(`${name}: only logical properties (no left / right side, no physical corner, no text-align: left)`, () => {
       expect(physicalFindings(sheet)).toEqual([]);
+    });
+
+    it(`${name}: no :dir() selector and no x-axis translate (the thumb of a Switch follows the inline direction by layout)`, () => {
+      expect(directionFindings(sheet)).toEqual([]);
     });
 
     it(`${name}: every animation and transition is switched off under prefers-reduced-motion, for the same selector`, () => {
@@ -202,5 +198,53 @@ describe('the logical-properties rule refuses every physical form', () => {
   it('reads declarations, not text: a comment, a string and a selector are not findings, a nested or at-rule one is', () => {
     expect(physicalFindings('.left { content: "margin-left: 0"; /* right: 0 */ }')).toEqual([]);
     expect(physicalFindings('@media (min-width: 1px) { .a:dir(rtl) { margin-right: 0 } }')).toHaveLength(1);
+  });
+});
+
+describe('the direction rule refuses :dir() and an x-axis movement', () => {
+  const refused = [
+    '.a:dir(rtl) { color: red }', '.a:DIR(ltr) { color: red }', '@media (min-width: 1px) { .a:dir(rtl) { color: red } }',
+    '.a { translate: 1px }', '.a { translate: 1px 0 }', '.a { translate: var(--x) 0 }', '.a { translate: 50% 0 }', '.a { translate: calc(0px) 0 }', '.a { translate: -1px 4px 0 !important }',
+    '.a { transform: translateX(1px) }', '.a { transform: translatex(0) translateX(2px) }', '.a { transform: translate(1px) }', '.a { transform: translate(1px, 0) }', '.a { transform: translate3d(1px, 0, 0) }',
+    '.a { transform: rotate(1deg) translate(calc(var(--s) * -1), 0) }', '.a { transform: matrix(1, 0, 0, 1, 0, 0) }', '.a { transform: matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1) }',
+    '@keyframes k { to { transform: translateX(100%) } }',
+  ];
+  for (const css of refused) {
+    it(`refuses ${css}`, () => {
+      expect(directionFindings(css)).toHaveLength(1);
+    });
+  }
+
+  it('says why a :dir() selector is refused and what to use', () => {
+    const [finding = ''] = directionFindings('.a:dir(rtl) { color: red }');
+    expect(finding).toContain(':lang()');
+    expect(finding).toContain('inset-inline-start');
+  });
+
+  const accepted = [
+    '.a { translate: 0 12px }', '.a { translate: 0 0 }', '.a { translate: 0px var(--y) }', '.a { translate: none }', '.a { translate: 0% 50% }',
+    '.a { transform: translateY(2px) }', '.a { transform: translate(0, 2px) }', '.a { transform: translate(0px) }', '.a { transform: translate3d(0, 1px, 2px) }',
+    '.a { transform: rotate(360deg) }', '.a { transform: scale(2) skew(1deg) }', '.a { transform: none }',
+    '.a { inset-inline-start: var(--x) }', '.a { margin-inline-start: auto }', '.dir { content: ":dir(rtl)"; /* translate: 1px */ }', '.a:lang(ar) { color: red }',
+  ];
+  for (const css of accepted) {
+    it(`accepts ${css}`, () => {
+      expect(directionFindings(css), css).toEqual([]);
+    });
+  }
+
+  it('the one exemption list is empty today, and an entry exempts exactly its selector and declaration', () => {
+    expect(X_AXIS_EXEMPTIONS).toEqual([]);
+    const css = '.a { translate: 1px 0 } .b { translate: 1px 0 }';
+    const entry = { selector: '.a', declaration: 'translate: 1px 0', reason: 'a test' };
+    expect(directionFindings(css)).toHaveLength(2);
+    expect(directionFindings(css, [entry])).toHaveLength(1);
+    expect(directionFindings('.a { translate: 2px 0 }', [entry])).toHaveLength(1);
+  });
+
+  it('the Switch thumb is placed from the inline start', () => {
+    const sheet = read('Switch', 'css');
+    expect(sheet).toContain('inset-inline-start');
+    expect(sheet).not.toMatch(/translate|:dir\(/);
   });
 });

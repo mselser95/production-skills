@@ -11,3 +11,9 @@ import type { ReactNode } from 'react';
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export type Named = { children: ReactNode } | { 'aria-label': string } | { 'aria-labelledby': string };
+
+/**
+ * The accessible name of a control whose only content is a graphic (an icon button): `aria-label` or `aria-labelledby`, never
+ * children, so the nameless form does not compile. A union like `Named`: use `DistributiveOmit`, not `Omit`, in a wrapper.
+ */
+export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string };

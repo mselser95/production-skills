@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -16,6 +16,7 @@ Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `C
 | Styling | one co-located `*.css` per component, `var(--ds-...)` only | the theme contract is a typed set of CSS custom properties (`contractShape`, `contract.color.text.primary === 'var(--ds-color-text-primary)'`); apps load `@ds-scope/tokens/css` and the theme CSS once |
 | Elements | `Button` renders a `<button>`, `type="button"` by default | native keyboard, focus and `disabled` semantics |
 | Form controls | `Input` renders `<input type="text">`, `Checkbox` `<input type="checkbox">`, `Switch` `<input type="checkbox" role="switch">`, each with a native `<label>` | native focus, keyboard, form submission and label click target; the state is the element's own (see `Switch` for why it is not a button) |
+| Content components | `IconButton` renders `Button` (not a copy of it), `Badge` a `<span>`, `Card` an `<article>` or a `<div>`, `Callout` a `<div>` | native elements first; the one decision a reader cannot see in the markup, the live-region role of `Callout`, is a prop with a default of none (see its section) |
 
 Versions of the tools used to measure the package: Node 26.7.0, pnpm 10.34.3, TypeScript 7.0.2, Vitest 5.1.1.
 The `catalog:` entries in this package's `package.json` resolve through the catalog lines below. They live in the monorepo root's
@@ -51,6 +52,27 @@ the tokens carry no colours for one; a test fails if a variant appears without a
 - `leadingIcon` / `trailingIcon` are decorative (`aria-hidden`); the accessible name comes from the children, or from
   `aria-label` for an icon-only button.
 - Focus ring: `.ds-button:focus-visible` draws an outline from `--ds-color-border-focus`.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `variant` | `'primary' \| 'secondary' \| 'destructive'` (`ButtonVariant`, listed in `BUTTON_VARIANTS`) | `primary` | one `color.action.<name>` group of the theme contract each; there is no `ghost` |
+| `size` | `'sm' \| 'md' \| 'lg' \| 'xl'` (`ButtonSize`, listed in `BUTTON_SIZES`) | `md` | one `controlHeight.<name>` each |
+| `loading` | `boolean` | `false` | busy: sets `aria-busy` and `aria-disabled` (both are the component's while loading), keeps the button focusable, swallows `onClick` and prevents the form submit |
+| `leadingIcon`, `trailingIcon` | `ReactNode` | none | decorative: wrapped in an `aria-hidden` element, before and after the label; never part of the name |
+| `type` | `'button' \| 'submit' \| 'reset'` | `button` | a default, not a lock: a caller passes `submit` or `reset` (the one attribute `test/rows/Button.rows.tsx` declares overridable) |
+| `children` | `ReactNode` | none | the label, wrapped in `ds-button__label`, and the accessible name; with none, the name must come from `aria-label` or `aria-labelledby` (the types do not require it: use `IconButton`, which does) |
+| `onClick`, `className`, `ref`, native `button` attributes | as on a `button` | none | `className` is joined after the `ds-button` classes; `ref` reaches the `<button>`; `onClick` is not called while `loading` |
+
+- **States covered**: default with every callback a caller can pass (`onClick`, `onMouseDown`, `onPointerDown`, `onKeyDown`), secondary and small,
+  destructive and extra large, disabled, loading, icon only named by `aria-label`, leading and trailing icons, `type="submit"` inside a
+  form next to plain text (`test/rows/Button.rows.tsx`); and, in `Button.test.tsx`, a ref (object and callback), caller attributes, and the class contract.
+- **Accessibility**: a native `<button>`, so Enter and Space activate it (each fires `onClick` once) and the focus order is the browser's. The name
+  comes from the children, or from `aria-label` for an icon-only button, and the spinner and the icons are `aria-hidden`, so the name is the
+  same while loading. `disabled` is the native attribute: not focusable, no click, no submit. `loading` is not `disabled`: the button stays in the tab
+  order (`aria-disabled`, `aria-busy`), so a keyboard user does not lose their place, and it neither fires `onClick` nor submits a form. The focus ring is drawn from `--ds-color-border-focus`.
+- **Not checked here**: a name that is empty at run time (an icon-only `Button` with no `aria-label` compiles: only `IconButton` requires the name);
+  how each screen reader announces `aria-busy` (jsdom announces nothing; the tests check the attribute); contrast of each variant's text on its fill; forced-colours rendering; the spinner's
+  animation and the real focus ring (the stylesheet text is checked, not the pixels); target size in a browser.
 
 ## Input
 
@@ -142,12 +164,111 @@ re-fetched.)
 - **Accessibility**: role `switch`, state from `checked` (`getByRole('switch', { checked })`), no `aria-checked` (a caller's is not forwarded, so it cannot disagree with `checked`); Space and a click
   on the label text toggle it; a disabled switch is not focusable and ignores the label click; the focus ring is drawn on the
   track from `--ds-color-border-focus` while focus is on the input.
-- **Layout**: logical properties only. The thumb moves by `translate`, which is physical, so a `:dir(rtl)` rule flips its
-  direction. Under `forced-colors: active` the fills are replaced by the system, so the thumb gets a visible border and the state
+- **Layout**: logical properties only. The thumb is `position: relative` and sits at `inset-inline-start: 0`; checked, at
+  `inset-inline-start: var(--_size)`, so it follows the inline direction by layout, with no direction selector and no x-axis
+  `translate` (a consumer's production build may lower `:dir(rtl)` to a `:lang()` list, which follows the page language, not the
+  `dir` attribute). The move still animates (`transition: inset-inline-start`, the `fast` motion tokens) and
+  `prefers-reduced-motion: reduce` turns the thumb's and the track's transitions off. Under `forced-colors: active` the fills are replaced by the system, so the thumb gets a visible border and the state
   stays readable from its position.
 - **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: not reported, as for `Checkbox`);
-  that the `:dir(rtl)` rule moves the thumb (layout is not computed in jsdom), contrast of the track and
+  that the thumb sits inside the track and mirrors in a right-to-left page (layout is not computed in jsdom; the gallery's rows
+  measure it in a real browser), contrast of the track and
   thumb against the page and against each other, forced-colours rendering, the real focus ring, reduced motion.
+
+## IconButton
+
+A `Button` whose only content is an icon. It renders the `Button` component with the graphic in Button's decorative icon slot, so the native
+`<button type="button">`, `disabled`, `loading`, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own and are not
+copied. The package ships no icon set: the caller passes an inline graphic as `children`. The component owns the icon box (a square
+from the space scale, smaller at `sm`) and an `svg` child fills it, so a graphic with no `width` and `height` does not size the button.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `children` | `ReactNode` | required | the icon, passed inline; decorative, wrapped in an `aria-hidden` element, never part of the name |
+| `aria-label` \| `aria-labelledby` | `string` \| `string` | one required | the accessible name. `IconButtonProps` is a UNION of the two (`NamedByAttribute`, exported): a nameless icon button does not compile, and a wrapper that removes keys uses `DistributiveOmit`, not `Omit` (tested in `test/icon-button-types.test.tsx`) |
+| `variant`, `size`, `loading`, `disabled`, `type`, handlers, `ref` | as on `Button` | as on `Button` | passed to `Button`; `type` is a default of `button` and a caller may pass `submit` or `reset` |
+| `leadingIcon`, `trailingIcon` | not props | none | the icon is the child; the two Button slots are refused by the types, and dropped at run time when an object typed as `ButtonProps` is spread in |
+
+- **States covered**: default, named by `aria-label`, named by `aria-labelledby`, each variant and size, disabled, loading, a text glyph as the
+  icon, submit inside a form, a ref (object and callback).
+- **Accessibility**: the name is an attribute, so it is required by the types and it is the whole name (a `title` is not one: that is a
+  compile error too). The icon is `aria-hidden`. The target is the Button size's control height in both directions: the stylesheet gives
+  the inline size from `controlHeight.<size>` and no horizontal padding, and the smallest, `sm`, is 2rem (`packages/tokens/src/json/dimensions.json`),
+  so the target is never below 24 by 24 CSS pixels (WCAG 2.2, 2.5.8). `disabled` leaves the tab order; `loading` keeps focus and says
+  `aria-busy` and `aria-disabled`, as on Button. There is no pressed or toggle variant, because Button has none (no pressed state exists to reuse).
+  The focus ring is Button's, drawn from `--ds-color-border-focus`.
+- **Not checked here**: a name that is empty at run time (`aria-label=""`: the types accept any string, nothing reports it); that the
+  graphic the caller passes is itself marked decorative where it is a bare image (the wrapper is hidden, so a graphic inside it is hidden too);
+  the real size of the target in a browser, contrast of the graphic against the button, the real focus ring.
+
+## Badge
+
+A small status label: a `<span>` whose text is the content; the component writes no role (a span's implicit role is `generic`). It is not a live region (a change of its text is not announced), not focusable and
+not interactive: it takes no handler in any row, and `role`, `tabIndex` and the live-region attributes (`aria-live`, `aria-atomic`,
+`aria-relevant`) are owned by the component and are not props (a value passed through a cast is dropped).
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `tone` | `'neutral' \| 'info' \| 'success' \| 'warning' \| 'danger'` (`BadgeTone`, listed in `BADGE_TONES`) | `neutral` | `neutral` is the surface and border colours; each other tone is one `color.feedback.<group>` of the theme contract (success is `positive`, warning is `caution`, danger is `negative`), for its fill, border and text |
+| `className`, `ref`, native `span` attributes | as on a `span` | none | `className` is joined after `ds-badge ds-badge--<tone>`; `ref` reaches the span |
+
+- **States covered**: neutral and each tone, beside plain text, with a caller class.
+- **Accessibility**: the tone must not be conveyed by colour alone (WCAG 2.2, 1.4.1): assistive technology reads the text and nothing else,
+  so the text has to say what the status is (`Overdue`, `Failed`), never `Status` and a red fill. No tone writes an attribute or a hidden string
+  (there would be nothing to translate it). A badge that must be announced when it changes belongs in a `Callout` with a live-region role, or in
+  a live region the page owns.
+- **Not checked here**: that the words of a badge mean something without its colour; contrast of each tone's text on its fill (the pairs are
+  the theme's `color.feedback` colours, whose contrast is the tokens package's concern); forced-colours rendering; long text wrapping.
+
+## Card
+
+A content container. Without a heading it is a plain `<div>` and the component writes no role (its implicit role is `generic`). With a heading it is an `<article>` named by that heading:
+`aria-labelledby` points at the heading's own generated id (`useId`), and the heading is an `<h1>` to `<h6>` as the caller says.
+
+**Why `<article>` and not `<section>`.** A `<section>` with an accessible name is exposed as a `region`, which is a landmark role (the
+standard's landmark roles are `banner`, `complementary`, `contentinfo`, `form`, `main`, `navigation`, `region` and `search`). The
+authoring practices say that when a page has more than one `region` landmark each one should have a unique label, so many named cards
+written as sections would each add a landmark to the page. An `<article>` is a self-contained composition and `article` is not a
+landmark role, so many named cards add no landmark and each still has a name. The cost: a card that is not a self-contained unit (a
+settings group, say) is still announced as an article. How each screen reader lists articles was not measured.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `heading` | `ReactNode` | none | the visible heading and the card's name; an empty value counts as no heading and gives the plain `<div>` |
+| `headingLevel` | `1 \| 2 \| 3 \| 4 \| 5 \| 6` (`CardHeadingLevel`, listed in `CARD_HEADING_LEVELS`) | required with `heading` | the level depends on where the card sits in the page, so there is no default and none is hard-coded. `CardProps` is a union: the pair comes together or not at all, and a wrapper that removes keys uses `DistributiveOmit`. At run time (a cast gets past the types) a level outside 1 to 6, or a heading with no level, renders the heading as a `<p>`: the package falls back instead of throwing (as `Input` falls back to `text`), the text is never dropped, it still names the card, and no wrong level enters the outline |
+| `role`, `aria-label`, `aria-labelledby` | not props | `article` when headed, none otherwise | owned by the component: a value passed through a cast is dropped |
+| `children`, `className`, `ref`, native attributes | as on an element | none | `ref` is typed for the root, an `HTMLElement`, because the root differs; the rest props land on the root |
+
+- **States covered**: heading at a level, another level, no heading (plain `<div>`), a control inside, a caller class, a ref with and without a heading.
+- **Accessibility**: the article's name is its heading (`getByRole('article', { name })`), and the heading is found at the level given
+  (`getByRole('heading', { level })`); two cards point at their own headings; the card is not interactive and takes no handler (a handler on it is
+  a finding of the rendered-tree check: put the control inside).
+- **Not checked here**: that the level fits the page's outline (the component cannot see the page); that a screen reader lists or skips an
+  `article` the way the practices describe; layout and overflow in a narrow container; contrast of the text on the raised surface.
+
+## Callout
+
+An inline message. The decision is the role. A live-region role (`status`, `alert`) makes assistive technology announce what is inserted
+into it: the techniques for status and alert messages require the container with the role to be in the page BEFORE the message is
+inserted. Content that was already in the container when the page loaded is not reliably announced, so a static callout with a
+live-region role gains nothing. So the default is no role: the message is read in page order like any text. A caller who inserts
+the message into an existing callout after load, or changes its text, chooses the role.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `tone` | `'info' \| 'success' \| 'warning' \| 'danger'` (`CalloutTone`, listed in `CALLOUT_TONES`) | `info` | one `color.feedback.<group>` of the theme contract each (success is `positive`, warning is `caution`, danger is `negative`) for fill, border and text |
+| `role` | `'none' \| 'status' \| 'alert'` (`CalloutRole`, listed in `CALLOUT_ROLES`) | `none` | `none` writes no role. `status` is a polite live region: use it for a result the user did not ask to wait for (saved, copied). `alert` is an assertive one that interrupts: use it only for a failure or a warning the user must act on now. Both are for a callout whose message is inserted or changed after load, never for one that is there on first render. The role does not follow the tone: a `danger` callout is not an alert unless asked. At run time a role outside the three (a cast) writes no role |
+| `aria-live`, `aria-atomic`, `aria-relevant` | not props | none | owned by the component: the role decides how a change is announced, and a value passed through a cast is dropped |
+| `title` | `ReactNode` | none | an optional bold first line; a `<p>`, not a heading, so it does not enter the outline. It replaces the native `title` attribute, which is not forwarded |
+| `className`, `ref`, native `div` attributes | as on a `div` | none | `className` is joined after `ds-callout ds-callout--<tone>`; `ref` reaches the root `div` |
+
+- **States covered**: default (info, no role), success with a title, warning as `status`, danger as `alert`, an explicit `none`.
+- **Accessibility**: the tone is not conveyed by colour alone (WCAG 2.2, 1.4.1): the title or the message has to say it (`Error`, `Warning`),
+  and the start edge is drawn in a border style of its own per tone (dotted, solid, dashed, double) as a second cue that is not a colour. The
+  styles are a secondary cue, not a name: the words are the first. No hidden text is added, so nothing needs translating.
+- **Not checked here**: whether each browser and screen reader announces a `status` or `alert` inserted after load (support varies and jsdom
+  has no announcements: the tests check the role, not the announcement); that the words name the tone; contrast of each tone's text on its
+  fill and of the border styles against the page; forced-colours rendering.
 
 ## Form-control rules the stylesheets follow
 
@@ -162,9 +283,15 @@ re-fetched.)
   values differ (`margin: 0 0 0 1rem`), and a `border-radius` whose top-left and top-right corners differ, or whose bottom-left
   and bottom-right corners differ, on either side of the `/` (`4px 0 0 4px`; also the two- and three-value forms that
   set them apart, `4px 0` and `4px 0 2px`, which round one diagonal only). For the box shorthands the one-, two- and three-value
-  forms are symmetric left to right by definition and pass, as does a four-value one with equal right and left. There is no exemption. `:dir()` is how to flip what
-  has no logical form (the Switch thumb's `translate`). Not refused: `top` / `bottom`, `width` / `height`, physical values
-  inside `transform` or `translate`.
+  forms are symmetric left to right by definition and pass, as does a four-value one with equal right and left. There is no exemption. Not refused: `top` / `bottom`, `width` / `height`.
+- Direction without a direction selector, enforced per stylesheet by `directionFindings` (`test/css.ts`, run from
+  `test/css-contract.test.ts`). Refused: a `:dir()` selector (a production build may lower it to a `:lang()` list, so the
+  mirror would follow the page language, not the `dir` attribute: use `inset-inline-start`, `margin-inline-start` or flex
+  layout); `translate` whose first (x) value is not a literal zero (`translate: 1px`, `translate: var(--x) 0`, `translate: 50% 0`);
+  in `transform`, `translateX(a)`, `translate(a, ...)` and `translate3d(a, ...)` with `a` not a literal zero, and `matrix()` /
+  `matrix3d()`. Not refused: `translate: none`, a literal-zero x with any y (`translate: 0 12px`, `translateY(2px)`), `rotate`,
+  `scale`, `skew` (Button's spinner turns with `rotate`). One pinned exemption list (`X_AXIS_EXEMPTIONS`, selector + declaration +
+  reason) exists and is empty: no shipped stylesheet needs an x-axis movement.
 - Forced colours: a stylesheet may use the query `(forced-colors: active)` and may not name a system colour (the grammar
   refuses them as named colours). So a state a fill carries must also be carried by a border or a position.
 - The size of a control's box comes from `space.inline.lg` (1.5rem) and its height from `controlHeight`; no token is named for a
@@ -187,14 +314,14 @@ bites by breaking a block. Replace `Divider` by your name.
    `test/rendered.test.tsx` (the owned-attribute test of step 4) for the spread order.*
 2. `src/components/<Name>/<Name>.css` (or `<Name>.module.css`): every colour, space, radius, font size, weight, line height,
    z-index and motion value is a `var(--ds-...)` the theme contract offers (see the token rule below). An interactive
-   component draws `:focus-visible` from `--ds-color-border-focus`; every `animation` / `transition` has an off-switch for
+   component (one whose rows render an element a keyboard user can focus, see step 4) draws `:focus-visible` from `--ds-color-border-focus`; every `animation` / `transition` has an off-switch for
    the same selector under `@media (prefers-reduced-motion: reduce)`. *Checked by: `test/guard.test.ts`,
-   `test/css-contract.test.ts`.*
+   `test/css-contract.test.ts`, and `test/interactive.test.tsx` for the focus ring.*
 3. `src/components/<Name>/<Name>.test.tsx`: line 1 is a provenance header; test with `@testing-library/react` and
    `@testing-library/user-event` only (no jsdom APIs). The import form that passes both vitest and `tsc` under `nodenext`
    is the NAMED export, `import { userEvent } from '@testing-library/user-event';` then `const user = userEvent.setup();`.
    The default import (`import userEvent from ...`) is refused by `tsc` with TS2339. An interactive component's test calls
-   `expectAccessibleName` from `test/support/a11y.ts`. *Checked by: `test/guard.test.ts`, `tsc`, `vitest`.*
+   `expectAccessibleName` from `test/support/a11y.ts`. *Checked by: `test/guard.test.ts`, `tsc`, `vitest`, and `test/interactive.test.tsx` for the `expectAccessibleName` call.*
 4. `test/rows/<Name>.rows.tsx`: export `rows`, one `Row` (`test/support/rendered.ts`) per interesting state of the
    component (default, each variant, disabled, loading, icon-only ...), and `callbacks`, made with
    `declareCallbacks<Props, NativeProps>()([...])`: every callback prop a row passes a spy for (an `on*` prop the component
@@ -207,12 +334,17 @@ bites by breaking a block. Replace `Divider` by your name.
    `test/rendered.test.tsx` renders every row and fails on a positive `tabindex`, an autofocus, an `<img>` with no `alt`, an
    interactive element with an empty accessible name, a click, mouse, pointer, key or touch handler on any element under
    `document.body` that is not a button, link, form control or focusable widget role, and an owned attribute that a caller prop
-   overrides. A component exported from the index with no row is red. *Checked by: `test/rendered.test.tsx`.*
+   overrides. A component exported from the index with no row is red. A component is INTERACTIVE when any of its rows renders an element a
+   keyboard user can focus (a native control that is not disabled, or anything with a `tabindex` of 0 or more): it is decided from the rendered
+   rows, never from the source text, and it is what puts the focus-ring rule and the `expectAccessibleName` rule on a component. A row that
+   puts a control of its own inside the component (a button as a card's child) marks it `data-row-content` so it is not counted. *Checked by:
+   `test/rendered.test.tsx` and `test/interactive.test.tsx`.*
 5. Add the export to `src/index.ts`: the value and its props type, from `./components/<Name>/<Name>.tsx`. *Checked by:
    `test/guard.test.ts` (`component-not-exported`, `export-without-test`) and the row coverage of step 4.*
-6. Document it in this README: a `## <Name>` section (API table, states covered, accessibility notes, what is not checked) and
-   its name and props type in the public-surface paragraph at the top. *Checked by: `test/components-readme.test.ts`. The only
-   exemption is the walk-through's own scratch example while its directory holds exactly the files the blocks below create
+6. Document it in this README: a `## <Name>` section with all four parts (an API table, `**States covered**`, `**Accessibility**`
+   and `**Not checked here**`) and its name and props type in the public-surface paragraph at the top. *Checked by:
+   `test/components-readme.test.ts`, which runs the four-part check over EVERY component directory (read from `src/components`, no list of
+   names). The only exemption is the walk-through's own scratch example while its directory holds exactly the files the blocks below create
    for it (`.tsx`, `.css`, `.test.tsx`: no extra file, none missing), each byte-identical to its block; a real component with the same name differs, so it needs its section.*
    The section needs text of its own: a section whose body is only a code fence counts as undocumented (the README is read with
    its fenced blocks removed).
@@ -447,7 +579,7 @@ They follow the first case: token, snapshot, contract, then the variable.
 
 Tested here, in jsdom (a DOM emulation, no browser): the element type and attributes, ARIA attributes, accessible name,
 click and keyboard activation (Enter, Space) through `user-event`, focus order (`tab`), `disabled` and loading behaviour,
-form submission, the class-name contract, the stylesheet text (focus-visible rule, token use), and, for every exported
+form submission, the class-name contract, the stylesheet text (focus-visible rule on a component whose rendered rows are focusable, token use), and, for every exported
 component in every row state, the rendered tree: no positive `tabindex`, no autofocus, an `alt` on every image, a name on
 every control, and, read from React's own props on EVERY element under `document.body` (portals and labels included), no
 handler (every event base of the `EVENT_BASES` table of `test/roles.ts` times its `Capture` form: click, double and aux click,

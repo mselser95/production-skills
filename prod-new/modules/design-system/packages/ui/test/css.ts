@@ -192,7 +192,7 @@ export const CSS_PROPS: ReadonlySet<string> = new Set([
 ]);
 
 /** Property names a `transition` / `transition-property` may name. */
-const TRANSITION_PROPS = new Set(['all', 'opacity', 'transform', 'color', 'background', 'background-color', 'border-color', 'border', 'box-shadow', 'outline-color', 'outline-offset', 'fill', 'stroke', 'visibility', 'inline-size', 'block-size', 'width', 'height', 'translate', 'rotate', 'scale', 'filter', 'display', 'overlay']);
+const TRANSITION_PROPS = new Set(['all', 'opacity', 'transform', 'color', 'background', 'background-color', 'border-color', 'border', 'box-shadow', 'outline-color', 'outline-offset', 'fill', 'stroke', 'visibility', 'inline-size', 'block-size', 'width', 'height', 'translate', 'rotate', 'scale', 'filter', 'display', 'overlay', 'inset-inline-start', 'inset-inline-end']);
 
 /** Words a media query may use. A NUMBER in a query is always a finding (a breakpoint is a token or nothing). */
 const QUERY_WORDS = new Set(['and', 'or', 'not', 'only', 'all', 'screen', 'print', 'prefers-reduced-motion', 'prefers-color-scheme', 'prefers-contrast', 'prefers-reduced-transparency', 'forced-colors', 'hover', 'any-hover', 'pointer', 'any-pointer', 'orientation', 'reduce', 'no-preference', 'dark', 'light', 'more', 'less', 'custom', 'active', 'none', 'fine', 'coarse', 'landscape', 'portrait']);
@@ -451,10 +451,78 @@ export function motionFindings(src: string): string[] {
   return out;
 }
 
-/** Declarations that carry the focus token in a `:focus-visible` rule with a visible (non-removing) outline. */
+const isRing = (d: Decl): boolean => d.selector.includes(':focus-visible') && d.prop === 'outline' && d.value.includes('var(--ds-color-border-focus)') && !removesOutline(d);
+
+/** A ring target that matches every element: nothing before the pseudo-class, `*`, or an `:is()` / `:where()` list with an empty or `*` item. */
+function isUniversal(target: string): boolean {
+  if (target === '' || target === '*') return true;
+  const list = /^:(?:is|where)\((.*)\)$/s.exec(target);
+  return list?.[1] !== undefined && splitTopLevel(list[1], ',').some((item) => isUniversal(item));
+}
+
+/** Declarations that carry the focus token in a `:focus-visible` rule with a visible (non-removing) outline, on a target that is not universal. */
 export function focusRingOk(src: string): boolean {
+  return focusRingTargets(src).length > 0;
+}
+/**
+ * The compound selectors a stylesheet draws a focus ring on: for each `:focus-visible` rule whose outline comes from the focus token
+ * (and is not a removal), the compound that carries the pseudo-class, with the pseudo-class taken off. `.a:focus-visible` gives `.a`;
+ * `.a:focus-visible + .b` gives `.a` (the ring is drawn on `.b`, the element that takes focus is `.a`); `:is(.a, .b):focus-visible`
+ * gives `:is(.a, .b)` (the list is one compound: the split on combinators does not look inside parentheses). A universal target (a
+ * bare `:focus-visible`, `*:focus-visible`) is NOT a target: it would make every component pass the rule; `universalFocusRings` names it.
+ */
+export function focusRingTargets(src: string): string[] {
+  return ringTargets(src).filter((t) => !isUniversal(t));
+}
+/** The universal ring targets a stylesheet declares (refused in a component stylesheet), as the selector text of each rule. */
+export function universalFocusRings(src: string): string[] {
   const { decls } = parseCss(stripCss(src));
-  return decls.some((d) => d.selector.includes(':focus-visible') && d.prop === 'outline' && d.value.includes('var(--ds-color-border-focus)') && !removesOutline(d));
+  return decls.filter((d) => isRing(d) && ringTargetsOf(d.selector).some(isUniversal)).map((d) => d.selector);
+}
+const ringTargets = (src: string): string[] => {
+  const out = new Set<string>();
+  for (const d of parseCss(stripCss(src)).decls) if (isRing(d)) for (const t of ringTargetsOf(d.selector)) out.add(t);
+  return [...out];
+};
+function ringTargetsOf(selector: string): string[] {
+  const out: string[] = [];
+  for (const part of splitTopLevel(selector, ',')) {
+    for (const compound of splitCompounds(part)) if (compound.includes(':focus-visible')) out.push(compound.replaceAll(':focus-visible', ''));
+  }
+  return out;
+}
+/** The compounds of one complex selector: split on whitespace and `+ > ~` outside parentheses and brackets. */
+function splitCompounds(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  const flush = (): void => {
+    if (current !== '') out.push(current);
+    current = '';
+  };
+  for (const ch of text.trim()) {
+    if (ch === '(' || ch === '[') depth += 1;
+    if (ch === ')' || ch === ']') depth -= 1;
+    if (depth === 0 && (/\s/.test(ch) || ch === '+' || ch === '>' || ch === '~')) flush();
+    else current += ch;
+  }
+  flush();
+  return out;
+}
+function splitTopLevel(text: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of text) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (ch === sep && depth === 0) {
+      out.push(current.trim());
+      current = '';
+    } else current += ch;
+  }
+  out.push(current.trim());
+  return out.filter((x) => x !== '');
 }
 export function hasFocusVisibleRule(src: string): boolean {
   return parseCss(stripCss(src)).decls.some((d) => d.selector.includes(':focus-visible'));
@@ -464,7 +532,7 @@ export function hasFocusVisibleRule(src: string): boolean {
  * Physical properties a stylesheet may not use, so a control mirrors in a right-to-left page: the left/right sides of the box
  * model (`margin`, `padding`, `border` with its width, style and colour, `inset`, the scroll variants), the four physical corner
  * radii, and bare `left` / `right`. The logical names (`margin-inline-start`, `border-start-start-radius`, `inset-inline-end`) are the
- * way; `:dir()` flips what has no logical form (a `translate`). There are no exemptions: no shipped stylesheet needs one.
+ * way. There are no exemptions: no shipped stylesheet needs one. The x axis of a movement and `:dir()` are `directionFindings`' job.
  */
 const PHYSICAL_PROP = /^(?:(?:margin|padding|border|inset|scroll-margin|scroll-padding)-(?:left|right)(?:-(?:width|style|color))?|border-(?:top|bottom)-(?:left|right)-radius|left|right)$/;
 /** Declarations whose VALUE is a physical side: `text-align`, `float`, `clear` set to `left` or `right`. */
@@ -519,6 +587,80 @@ export function physicalFindings(src: string): string[] {
       const v = radiusCorners(vertical);
       const asymmetric = (c: [string, string, string, string] | undefined): boolean => c !== undefined && (c[0] !== c[1] || c[3] !== c[2]);
       if (asymmetric(h) || asymmetric(v)) out.push(`${at}: ${d.value} rounds the left and right corners differently: use border-start-start-radius and its three siblings`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Direction without a direction selector. `:dir()` is refused: a consumer's production build may lower it to a `:lang()` list, so the
+ * mirror would then follow the page language instead of the `dir` attribute. A movement on the x axis is physical (it does not
+ * mirror), which is why a selector was ever needed; position with layout that is logical by construction instead (`inset-inline-start`,
+ * `margin-inline-start`, `justify-content: flex-end`).
+ *
+ * Refused: `translate` whose first (x) value is not a literal zero (`translate: 1px`, `translate: var(--x) 0`, `translate: 50% 0`);
+ * in `transform`: `translateX(a)`, `translate(a[, b])` and `translate3d(a, b, c)` with `a` not a literal zero, and `matrix(...)` /
+ * `matrix3d(...)` (their x offset cannot be read without evaluating them). Accepted: `none`, a literal-zero x with any y
+ * (`translate: 0 12px`, `transform: translateY(2px)`, `translate(0, 2px)`), `rotate`, `scale`, `skew`.
+ */
+export interface DirectionExemption {
+  /** The declaration's selector, as written. */
+  readonly selector: string;
+  /** The declaration, as `prop: value` in lower case with single spaces. */
+  readonly declaration: string;
+  /** Why this movement is the same in both directions. */
+  readonly reason: string;
+}
+/** The ONE list of x-axis movements allowed. Empty: no shipped stylesheet needs one. */
+export const X_AXIS_EXEMPTIONS: readonly DirectionExemption[] = [];
+
+const LITERAL_ZERO = /^[+-]?(?:0+\.?0*|\.0+)(?:[a-z%]+)?$/;
+const TRANSLATING_FUNCTIONS: ReadonlySet<string> = new Set(['translatex', 'translate', 'translate3d', 'matrix', 'matrix3d']);
+
+/** Each `name(args)` of a transform list, with its top-level comma-separated arguments (nested calls stay whole). */
+function transformCalls(value: string): Array<{ name: string; args: string[] }> {
+  const out: Array<{ name: string; args: string[] }> = [];
+  const re = /([a-z0-9]+)\(/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(value)) !== null) {
+    let depth = 1;
+    let i = re.lastIndex;
+    const args: string[] = [];
+    let current = '';
+    while (i < value.length && depth > 0) {
+      const ch = value.charAt(i);
+      if (ch === '(') depth += 1;
+      if (ch === ')') depth -= 1;
+      if (depth === 0) break;
+      if (ch === ',' && depth === 1) {
+        args.push(current.trim());
+        current = '';
+      } else current += ch;
+      i += 1;
+    }
+    args.push(current.trim());
+    out.push({ name: (m[1] ?? '').toLowerCase(), args });
+    re.lastIndex = i + 1;
+  }
+  return out;
+}
+
+export function directionFindings(src: string, exemptions: readonly DirectionExemption[] = X_AXIS_EXEMPTIONS): string[] {
+  const out: string[] = [];
+  for (const d of parseCss(stripCss(src)).decls) {
+    const prop = d.prop.toLowerCase();
+    const value = d.value.toLowerCase().replace(/!important/g, '').replace(/\s+/g, ' ').trim();
+    const at = `${d.line} ${d.selector}: ${d.prop}`;
+    if (/:dir\(/i.test(d.selector)) out.push(`${at}: a :dir() selector is refused: a production build may lower it to a :lang() list, which follows the page language, not the dir attribute. Use a logical property (inset-inline-start, margin-inline-start) or flex layout`);
+    let bad = false;
+    if (prop === 'translate') {
+      const x = topLevelValues(value)[0];
+      bad = x !== undefined && x !== 'none' && !LITERAL_ZERO.test(x);
+    } else if (prop === 'transform') {
+      bad = transformCalls(value).some((c) => TRANSLATING_FUNCTIONS.has(c.name) && (c.name.startsWith('matrix') || !LITERAL_ZERO.test(c.args[0] ?? '')));
+    }
+    if (bad && !exemptions.some((e) => e.selector === d.selector && e.declaration === `${prop}: ${value}`)) {
+      out.push(`${at}: ${d.value} moves on the x axis, which does not mirror in a right-to-left page and may not be fixed with :dir(): use inset-inline-start, margin-inline-start or flex layout (a vertical-only movement, translate: 0 <y>, is fine)`);
     }
   }
   return out;
