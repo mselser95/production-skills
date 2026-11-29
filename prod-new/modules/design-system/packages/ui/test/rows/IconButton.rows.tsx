@@ -11,6 +11,7 @@ export const callbacks = declareCallbacks<IconButtonProps, ComponentPropsWithRef
 export const overridable: Overridable = { IconButton: { type: 'a default of button, as on Button: a caller passes submit or reset' } };
 const TYPE_IS_A_DEFAULT = ['type'];
 
+const IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='gray'/%3E%3C/svg%3E";
 const icon = <svg aria-hidden="true" focusable="false" />;
 
 export const rows: readonly Row[] = [
@@ -44,6 +45,12 @@ export const rows: readonly Row[] = [
   { component: 'IconButton', state: 'disabled', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Close" disabled onClick={spy('onClick')}>{icon}</IconButton> },
   { component: 'IconButton', state: 'loading', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Save" loading onClick={spy('onClick')}>{icon}</IconButton> },
   { component: 'IconButton', state: 'a text glyph as the icon', overridable: TYPE_IS_A_DEFAULT, render: (spy) => <IconButton aria-label="Go to next page" onClick={spy('onClick')}>Go</IconButton> },
+  {
+    component: 'IconButton',
+    state: 'an image as the icon (a data URL: no network), larger than the icon box',
+    overridable: TYPE_IS_A_DEFAULT,
+    render: (spy) => <IconButton aria-label="Profile" onClick={spy('onClick')}><img alt="" width="100" height="100" src={IMAGE} /></IconButton>,
+  },
   {
     component: 'IconButton',
     state: 'submit inside a form, next to plain text',

@@ -50,7 +50,9 @@ the tokens carry no colours for one; a test fails if a variant appears without a
   place; a native `disabled` button drops out of the tab order. The handler therefore swallows the click and calls
   `preventDefault()` so a `type="submit"` button does not submit. (Cited from the practices as known; not re-fetched.)
 - `leadingIcon` / `trailingIcon` are decorative (`aria-hidden`); the accessible name comes from the children, or from
-  `aria-label` for an icon-only button.
+  `aria-label` for an icon-only button. Each slot is a box the component owns (`.ds-button__icon`, from the space scale: 24 px at `md`
+  and above, 16 at `sm`) and an `svg` or an `img` child fills it (`object-fit: contain`), so a graphic with no `width` and `height` (an inline
+  `svg` is 300 by 150 by default) or a large image does not set the size of the button. A text glyph must fit the box.
 - Focus ring: `.ds-button:focus-visible` draws an outline from `--ds-color-border-focus`.
 
 | Prop | Type | Default | Notes |
@@ -171,35 +173,47 @@ re-fetched.)
   `prefers-reduced-motion: reduce` turns the thumb's and the track's transitions off. Under `forced-colors: active` the fills are replaced by the system, so the thumb gets a visible border and the state
   stays readable from its position.
 - **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: not reported, as for `Checkbox`);
-  that the thumb sits inside the track and mirrors in a right-to-left page (layout is not computed in jsdom; the gallery's rows
-  measure it in a real browser), contrast of the track and
+  that the thumb sits inside the track and mirrors in a right-to-left page (layout is not computed in jsdom; this package does not
+  measure it: the design-system module's gallery app, `apps/gallery`, renders every row in a real browser and does, and is not part of this
+  package), the browser floor the direction fix needs (see "Browser floor" below), contrast of the track and
   thumb against the page and against each other, forced-colours rendering, the real focus ring, reduced motion.
 
 ## IconButton
 
 A `Button` whose only content is an icon. It renders the `Button` component with the graphic in Button's decorative icon slot, so the native
 `<button type="button">`, `disabled`, `loading`, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own and are not
-copied. The package ships no icon set: the caller passes an inline graphic as `children`. The component owns the icon box (a square
-from the space scale, smaller at `sm`) and an `svg` child fills it, so a graphic with no `width` and `height` does not size the button.
+copied. The package ships no icon set: the caller passes an inline graphic as `children`. The icon box is Button's own (`.ds-button__icon`:
+a square from the space scale, smaller at `sm`, and an `svg` or an `img` child fills it), which an icon button inherits and does not
+duplicate, so a graphic with no `width` and `height`, or a large image, does not size the button. While `loading`, the spinner REPLACES
+the icon (Button puts the spinner beside the icon, which would widen the box), so the button keeps its size when it starts loading.
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `children` | `ReactNode` | required | the icon, passed inline; decorative, wrapped in an `aria-hidden` element, never part of the name |
+| `children` | `ReactNode` | required | the icon, passed inline; wrapped in an `aria-hidden` element, so it is never read as the name: the name is the attribute below. A graphic (`svg`, `img`) is the normal case; text is allowed under the rule in Accessibility |
 | `aria-label` \| `aria-labelledby` | `string` \| `string` | one required | the accessible name. `IconButtonProps` is a UNION of the two (`NamedByAttribute`, exported): a nameless icon button does not compile, and a wrapper that removes keys uses `DistributiveOmit`, not `Omit` (tested in `test/icon-button-types.test.tsx`) |
 | `variant`, `size`, `loading`, `disabled`, `type`, handlers, `ref` | as on `Button` | as on `Button` | passed to `Button`; `type` is a default of `button` and a caller may pass `submit` or `reset` |
 | `leadingIcon`, `trailingIcon` | not props | none | the icon is the child; the two Button slots are refused by the types, and dropped at run time when an object typed as `ButtonProps` is spread in |
 
-- **States covered**: default, named by `aria-label`, named by `aria-labelledby`, each variant and size, disabled, loading, a text glyph as the
-  icon, submit inside a form, a ref (object and callback).
+- **States covered**: default, named by `aria-label`, named by `aria-labelledby`, each variant and size, disabled, loading (spinner in place of
+  the icon), a text glyph as the icon whose name contains it (`Go` named `Go to next page`), an image larger than the box, submit inside a form,
+  a ref (object and callback).
 - **Accessibility**: the name is an attribute, so it is required by the types and it is the whole name (a `title` is not one: that is a
   compile error too). The icon is `aria-hidden`. The target is the Button size's control height in both directions: the stylesheet gives
   the inline size from `controlHeight.<size>` and no horizontal padding, and the smallest, `sm`, is 2rem (`packages/tokens/src/json/dimensions.json`),
-  so the target is never below 24 by 24 CSS pixels (WCAG 2.2, 2.5.8). `disabled` leaves the tab order; `loading` keeps focus and says
-  `aria-busy` and `aria-disabled`, as on Button. There is no pressed or toggle variant, because Button has none (no pressed state exists to reuse).
+  so the target is never below 24 by 24 CSS pixels (WCAG 2.2, 2.5.8); the box keeps that size while `loading` (the spinner takes the icon's place).
+  `disabled` leaves the tab order; `loading` keeps focus and says `aria-busy` and `aria-disabled`, as on Button.
+  **Label in Name (WCAG 2.5.3).** `aria-hidden` removes the icon from the name; it does not stop the glyph being SEEN, and a person who
+  speaks what they see needs the name to contain it. So (1) a text glyph is visible text and the name must contain it (`Go` needs a name
+  such as `Go to next page`; `Go` named `Next page` is a `label-content-name-mismatch` violation in a browser scan); (2) a symbol (`+`, `×`, `>`)
+  is undecidable for an automated scan, which cannot know that `+` means "Add" (it reports the check as incomplete, for `+` named `Add` and
+  named `+ Add` alike): do not pass a symbol as text, pass a graphic (an `svg` or an `img`); (3) the glyph must fit the icon box, 24 px at
+  `md` and above and 16 at `sm`: `Go` fits, `Next` overflows it. (1) and (2) are tested without a layout engine by `glyphNameFinding`
+  (`test/support/a11y.ts`, run over every IconButton row by `test/icon-glyph-name.test.tsx`: the text of the icon slot is contained in the
+  accessible name, case and spacing aside, and a text with no letter or digit is refused); (3) needs a browser and is the gallery's job. There is no pressed or toggle variant, because Button has none (no pressed state exists to reuse).
   The focus ring is Button's, drawn from `--ds-color-border-focus`.
 - **Not checked here**: a name that is empty at run time (`aria-label=""`: the types accept any string, nothing reports it); that the
   graphic the caller passes is itself marked decorative where it is a bare image (the wrapper is hidden, so a graphic inside it is hidden too);
-  the real size of the target in a browser, contrast of the graphic against the button, the real focus ring.
+  the real size of the target in a browser (and that a text glyph fits its box), contrast of the graphic against the button, the real focus ring.
 
 ## Badge
 
@@ -291,7 +305,30 @@ the message into an existing callout after load, or changes its text, chooses th
   in `transform`, `translateX(a)`, `translate(a, ...)` and `translate3d(a, ...)` with `a` not a literal zero, and `matrix()` /
   `matrix3d()`. Not refused: `translate: none`, a literal-zero x with any y (`translate: 0 12px`, `translateY(2px)`), `rotate`,
   `scale`, `skew` (Button's spinner turns with `rotate`). One pinned exemption list (`X_AXIS_EXEMPTIONS`, selector + declaration +
-  reason) exists and is empty: no shipped stylesheet needs an x-axis movement.
+  reason) exists and is empty: no shipped stylesheet needs an x-axis movement. A custom property whose VALUE holds an x-axis translate
+  function (`--m: translateX(4px)`, then `transform: var(--m)`) is refused where it is DECLARED, by the same rule; a `transform` or `translate`
+  that is only a `var(...)` is not followed, so the variable's own declaration is where it is caught (a variable declared outside this
+  package's stylesheets is not seen). Also not refused: a physical x offset in `box-shadow` (`box-shadow: 4px 0 ...`), which this scan
+  does not read.
+- Direction selectors: an attribute selector on direction (`[dir="rtl"] .x`) is allowed by the scan. It is not lowered by a build, but it
+  only matches under an explicit `dir` attribute on an ancestor (a page that gets its direction from the document language or from a
+  parent's computed direction alone does not match it). It is a last resort: logical properties come first, and a rule that needs a
+  direction selector at all should be written as a logical property or flex layout instead.
+- Browser floor. Every logical property in this package, and the Switch's direction fix in particular (the thumb at
+  `inset-inline-start`), mirrors correctly only when the consumer's build targets browsers that support logical insets NATIVELY. With an
+  older target, the CSS tooling lowers `inset-inline-start` to `left` / `right` under a list of right-to-left languages
+  (`:lang(ar)`, `:lang(he)`, ...), which follows the page language and not the `dir` attribute, and the direction defect returns: a
+  page that sets `dir="rtl"` with `lang="en"` mirrors wrongly. The first versions with the logical inset properties are Chrome and Edge 87,
+  Firefox 63 and Safari 14.1; the other features the stylesheets use (`:is()`, logical corner radii, `:focus-visible`) raise the floor to
+  about Chrome and Edge 89, Firefox 78 and Safari 15.4. These versions are from the platform's compatibility data as known and were NOT
+  re-checked here: to verify against current compatibility data. A consumer sets its build's CSS target (a browserslist query, a
+  `build.cssTarget` or a Lightning CSS `targets`) to at least that floor and checks that the built stylesheet still contains
+  `inset-inline-start`, not `left` / `right` under `:lang()`.
+- Focus-ring targets: a `:focus-visible` rule counts as a component's ring only when its target names a class of that component's own
+  stylesheet (`ds-<name>`, `ds-<name>__part`, `ds-<name>--modifier`; `ds-icon-button` for `IconButton`), or of the stylesheet it documents
+  as its source (`RING_SOURCES` in `test/css.ts`: `IconButton` draws no ring and uses Button's). A target that can match another component's
+  elements (a negation such as `:not(.x)`, a bare attribute such as `[class]`, an element selector such as `button`, `*`, or an `:is()` list with
+  such an item) is reported like the universal one, by `foreignFocusRings` (`test/css.ts`, run from `test/interactive.test.tsx`).
 - Forced colours: a stylesheet may use the query `(forced-colors: active)` and may not name a system colour (the grammar
   refuses them as named colours). So a state a fill carries must also be carried by a border or a position.
 - The size of a control's box comes from `space.inline.lg` (1.5rem) and its height from `controlHeight`; no token is named for a
@@ -314,7 +351,7 @@ bites by breaking a block. Replace `Divider` by your name.
    `test/rendered.test.tsx` (the owned-attribute test of step 4) for the spread order.*
 2. `src/components/<Name>/<Name>.css` (or `<Name>.module.css`): every colour, space, radius, font size, weight, line height,
    z-index and motion value is a `var(--ds-...)` the theme contract offers (see the token rule below). An interactive
-   component (one whose rows render an element a keyboard user can focus, see step 4) draws `:focus-visible` from `--ds-color-border-focus`; every `animation` / `transition` has an off-switch for
+   component (one whose rows render a control, see step 4) draws `:focus-visible` from `--ds-color-border-focus`; every `animation` / `transition` has an off-switch for
    the same selector under `@media (prefers-reduced-motion: reduce)`. *Checked by: `test/guard.test.ts`,
    `test/css-contract.test.ts`, and `test/interactive.test.tsx` for the focus ring.*
 3. `src/components/<Name>/<Name>.test.tsx`: line 1 is a provenance header; test with `@testing-library/react` and
@@ -334,10 +371,17 @@ bites by breaking a block. Replace `Divider` by your name.
    `test/rendered.test.tsx` renders every row and fails on a positive `tabindex`, an autofocus, an `<img>` with no `alt`, an
    interactive element with an empty accessible name, a click, mouse, pointer, key or touch handler on any element under
    `document.body` that is not a button, link, form control or focusable widget role, and an owned attribute that a caller prop
-   overrides. A component exported from the index with no row is red. A component is INTERACTIVE when any of its rows renders an element a
-   keyboard user can focus (a native control that is not disabled, or anything with a `tabindex` of 0 or more): it is decided from the rendered
-   rows, never from the source text, and it is what puts the focus-ring rule and the `expectAccessibleName` rule on a component. A row that
-   puts a control of its own inside the component (a button as a card's child) marks it `data-row-content` so it is not counted. *Checked by:
+   overrides. A component exported from the index with no row is red. A component is INTERACTIVE when any of its rows renders a CONTROL (`rendersInteractive`
+   in `test/support/rendered.ts`): a native interactive element, an editable region (`contenteditable`), or anything with a `tabindex` of 0 or
+   more, DISABLED OR NOT (a disabled button is still a button; `tabindex="-1"` does not count). It is decided from the rendered rows, never
+   from the source text, and it is what puts the focus-ring rule and the `expectAccessibleName` rule on a component. Because the focus-ring
+   rule walks only the controls a keyboard user can reach, an interactive component whose rows are ALL disabled has nothing walked: the
+   finding `noEnabledRow` says "no enabled row" and the fix is to add the plain, enabled row. A row that puts a control of the CALLER's own
+   inside the component (a button as a card's child) marks it `data-row-content` so it is not counted, but ONLY in a row of a CONTAINER
+   component: the marker is honoured for the pinned set `CONTAINER_COMPONENTS` (today `['Card']`), `rowMarkerFindings` reports it anywhere else
+   (another component's row, a prop of a component, a wrapper around a component), and a test pins the list. To add a container component, a
+   maintainer edits that one list, `CONTAINER_COMPONENTS` in `test/support/rendered.ts`, and the list pinned in `test/interactive.test.tsx`
+   (the test named "the container components, the only ones ..."): a visible, reviewed edit. *Checked by:
    `test/rendered.test.tsx` and `test/interactive.test.tsx`.*
 5. Add the export to `src/index.ts`: the value and its props type, from `./components/<Name>/<Name>.tsx`. *Checked by:
    `test/guard.test.ts` (`component-not-exported`, `export-without-test`) and the row coverage of step 4.*

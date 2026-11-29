@@ -421,7 +421,7 @@ export function rowMarkerFindings(rows: readonly Row[]): string[] {
         const has = MARKER in child.props;
         const host = typeof child.type === 'string';
         if (has && !host) out.push(`${row.state}: ${MARKER} is passed as a prop to <${nameOf(child.type)}>: it lands on the component's own element, where it would hide it`);
-        else if (has && !container) out.push(`${row.state}: ${MARKER} in a row of ${row.component}, which is not a container component (${CONTAINER_COMPONENTS.join(', ')})`);
+        else if (has && !container) out.push(`${row.state}: ${MARKER} in a row of ${row.component}, which is not a container component (${CONTAINER_COMPONENTS.join(', ')}); a container is added to CONTAINER_COMPONENTS in test/support/rendered.ts`);
         else if (has && !inRow) out.push(`${row.state}: ${MARKER} on an element that is not inside ${row.component}'s children`);
         else if (has) marked += 1;
         if (!host && !has && inMarked) out.push(`${row.state}: a component (<${nameOf(child.type)}>) inside a ${MARKER} element would be hidden with it`);

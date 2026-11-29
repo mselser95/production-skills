@@ -248,3 +248,22 @@ describe('the direction rule refuses :dir() and an x-axis movement', () => {
     expect(sheet).not.toMatch(/translate|:dir\(/);
   });
 });
+
+describe('the direction rule follows an x-axis movement hidden in a custom property', () => {
+  const refused = [
+    ':root { --m: translateX(4px) } .a { transform: var(--m) }',
+    '.a { --m: translate(var(--x), 0); transform: var(--m) }',
+    '.a { --m: matrix(1, 0, 0, 1, 4, 0) }',
+    '.a { --m: rotate(1deg) translate3d(2px, 0, 0) }',
+  ];
+  for (const css of refused) {
+    it(`refuses ${css}`, () => {
+      expect(directionFindings(css), css).toHaveLength(1);
+    });
+  }
+  for (const css of ['.a { --m: translateY(4px); transform: var(--m) }', '.a { --m: translateX(0) }', '.a { --gap: 4px; margin-inline-start: var(--gap) }', '.a { transform: var(--m) }']) {
+    it(`accepts ${css}`, () => {
+      expect(directionFindings(css), css).toEqual([]);
+    });
+  }
+});

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
-import { focusRingOk, focusRingTargets, universalFocusRings } from './css.ts';
+import { classPrefixOf, focusRingOk, focusRingTargets, foreignFocusRings, ownFocusRingTargets, RING_SOURCES, universalFocusRings } from './css.ts';
 import { structureFindings } from './rules.ts';
 import { CONTAINER_COMPONENTS, focusableWithoutRing, isControl, isRowModule, keyboardFocusable, noEnabledRow, rendersInteractive, rowMarkerFindings } from './support/rendered.ts';
 import type { Row } from './support/rendered.ts';
@@ -25,8 +25,11 @@ const rowsOf = (name: string): Row[] => ROWS.filter((r) => r.component === name)
 
 /** Derived from the component DIRECTORIES and what their rows render: there is no list of names. */
 const interactive = new Set(names.filter((name) => rendersInteractive(rowsOf(name))));
-/** Where a focus ring is drawn, from EVERY stylesheet: a component may draw its ring through the component it renders (an icon button is a Button). */
-const ringTargets = names.flatMap((name) => focusRingTargets(sheet(name)));
+/** The class prefixes whose ring targets count for a component: its own stylesheet's, and the one it documents as its source (an icon button is a Button, `RING_SOURCES`). */
+const prefixesOf = (name: string): string[] => [name, ...(RING_SOURCES[name] ?? [])].map(classPrefixOf);
+/** Where a focus ring is drawn for a component: the targets of its own stylesheet and of its documented source, each naming a class of the sheet it is in. */
+const ringTargetsFor = (name: string): string[] => [name, ...(RING_SOURCES[name] ?? [])].flatMap((from) => ownFocusRingTargets(sheet(from), [classPrefixOf(from)]));
+const ringTargets = names.flatMap((name) => ringTargetsFor(name));
 
 describe('the components that are interactive, decided from their rendered rows', () => {
   it('every component directory has rows to decide from (an empty list would read as "not interactive")', () => {
@@ -42,7 +45,7 @@ describe('the components that are interactive, decided from their rendered rows'
   for (const name of names) {
     it(`${name}: an interactive component draws its focus ring from color.border.focus on :focus-visible`, () => {
       if (!interactive.has(name)) return;
-      expect(focusableWithoutRing(rowsOf(name), ringTargets), `${name}: a focusable element it renders has no :focus-visible rule that sets a visible outline from var(--ds-color-border-focus)`).toEqual([]);
+      expect(focusableWithoutRing(rowsOf(name), ringTargetsFor(name)), `${name}: a focusable element it renders has no :focus-visible rule that sets a visible outline from var(--ds-color-border-focus)`).toEqual([]);
     });
   }
 
@@ -51,6 +54,7 @@ describe('the components that are interactive, decided from their rendered rows'
       expect(noEnabledRow(rowsOf(name)), name).toEqual([]);
       expect(rowMarkerFindings(rowsOf(name)), name).toEqual([]);
       expect(universalFocusRings(sheet(name)), `${name}.css: a focus ring on every element`).toEqual([]);
+      expect(foreignFocusRings(sheet(name), prefixesOf(name)), `${name}.css: a focus ring on a selector that can match another component's elements`).toEqual([]);
     });
   }
 
@@ -118,6 +122,7 @@ describe('what counts as focusable by keyboard', () => {
     const at = (component: string, render: Row['render']): Row => ({ component, state: 'probe', render });
     expect(rowMarkerFindings([at('Ghost', () => <Ghost data-row-content="" />)]).join('\n'), 'on a component as a prop').toContain('passed as a prop to <Ghost>');
     expect(rowMarkerFindings([at('Ghost', () => <div><button type="button" data-row-content="">x</button></div>)]).join('\n'), 'a non-container row').toContain('not a container component');
+    expect(rowMarkerFindings([at('Ghost', () => <div><button type="button" data-row-content="">x</button></div>)]).join('\n'), 'the message names the file where a container is added').toContain('CONTAINER_COMPONENTS in test/support/rendered.ts');
     expect(rowMarkerFindings([at('Card', () => <Card><button type="button" data-row-content="">x</button></Card>)]), 'the sanctioned use').toEqual([]);
     expect(rowMarkerFindings([at('Card', () => <Card><div data-row-content=""><Ghost /></div></Card>)]).join('\n'), 'a component inside the marked element').toContain('inside a data-row-content element');
     expect(rowMarkerFindings([at('Card', () => <Card><Ghost data-row-content="" /></Card>)]).join('\n'), 'a component as the child').toContain('passed as a prop to <Ghost>');
@@ -164,6 +169,25 @@ describe('what counts as focusable by keyboard', () => {
     expect(focusRingTargets(`:is(.a, .b):focus-visible + .c { ${ring} }`)).toEqual([':is(.a, .b)']);
     expect(focusableWithoutRing([row(() => <button type="button" className="b">x</button>)], focusRingTargets(`:is(.a, .b):focus-visible { ${ring} }`))).toEqual([]);
     expect(focusableWithoutRing([row(() => <button type="button" className="z">x</button>)], focusRingTargets(`:is(.a, .b):focus-visible { ${ring} }`))).toHaveLength(1);
+  });
+
+  it('a ring target must name a class of the component\'s own stylesheet: a negation, a bare attribute or an element selector is a ring for whatever it matches', () => {
+    const ring = 'outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);';
+    const own = ['ds-card'];
+    for (const sel of [':not(.x):focus-visible', '[class]:focus-visible', 'button:focus-visible', ':not(.ds-card):focus-visible', '[data-x]:focus-visible', ':is(.ds-card, button):focus-visible', '.ds-cardboard:focus-visible', '.other:focus-visible']) {
+      expect(ownFocusRingTargets(`${sel} { ${ring} }`, own), sel).toEqual([]);
+      expect(foreignFocusRings(`${sel} { ${ring} }`, own), sel).toEqual([sel]);
+    }
+    for (const sel of ['.ds-card:focus-visible', '.ds-card__x:focus-visible', '.ds-card--big:focus-visible', 'button.ds-card:focus-visible', '.ds-card:not(.x):focus-visible', ':is(.ds-card, .ds-card__y):focus-visible']) {
+      expect(foreignFocusRings(`${sel} { ${ring} }`, own), sel).toEqual([]);
+      expect(ownFocusRingTargets(`${sel} { ${ring} }`, own), sel).toHaveLength(1);
+    }
+    expect(foreignFocusRings(`:focus-visible { ${ring} }`, own), 'universal').toEqual([':focus-visible']);
+    expect(classPrefixOf('IconButton')).toBe('ds-icon-button');
+    expect(RING_SOURCES).toEqual({ IconButton: ['Button'] });
+    expect(prefixesOf('IconButton')).toEqual(['ds-icon-button', 'ds-button']);
+    expect(ringTargetsFor('IconButton'), 'the ring of an icon button is the one Button\'s sheet draws').toContain('.ds-button');
+    expect(ringTargetsFor('Badge')).toEqual([]);
   });
 
   it('a ring target is the compound that takes focus, with the pseudo-class off, also when the ring is drawn on a sibling', () => {

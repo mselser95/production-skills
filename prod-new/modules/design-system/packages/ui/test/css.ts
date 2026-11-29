@@ -474,6 +474,53 @@ export function focusRingOk(src: string): boolean {
 export function focusRingTargets(src: string): string[] {
   return ringTargets(src).filter((t) => !isUniversal(t));
 }
+/**
+ * The components whose stylesheet DOCUMENTS another component's as the source of its ring (an icon button is a Button and draws no
+ * ring of its own). One pinned list: a new entry is a visible edit.
+ */
+export const RING_SOURCES: Readonly<Record<string, readonly string[]>> = { IconButton: ['Button'] };
+
+/** The class prefix a component's own stylesheet uses: `Button` is `ds-button`, `IconButton` is `ds-icon-button`. */
+export const classPrefixOf = (component: string): string => `ds-${component.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()}`;
+
+/** `:not(...)` groups taken out, so a class that only appears inside a negation does not count as the component's own. */
+function withoutNegations(compound: string): string {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < compound.length; i += 1) {
+    if (depth === 0 && compound.startsWith(':not(', i)) {
+      depth = 1;
+      i += ':not('.length - 1;
+    } else if (depth > 0) {
+      if (compound[i] === '(') depth += 1;
+      if (compound[i] === ')') depth -= 1;
+    } else out += compound[i];
+  }
+  return out;
+}
+
+/** A ring target is the component's own when it names one of its classes (outside a negation); an `:is()` list needs every item to. */
+function isOwnedTarget(target: string, prefixes: readonly string[]): boolean {
+  const list = /^:(?:is|where)\((.*)\)$/s.exec(target);
+  if (list?.[1] !== undefined) return splitTopLevel(list[1], ',').every((item) => isOwnedTarget(item, prefixes));
+  const bare = withoutNegations(target);
+  return prefixes.some((prefix) => new RegExp(`\\.${prefix}(?![a-z0-9-])|\\.${prefix}(?:__|--)[a-z0-9-]+`).test(bare));
+}
+
+/**
+ * The ring targets of a stylesheet that belong to the component (they name one of its classes, `prefixes`): the only ones that count
+ * for it. A target that can match an element of ANOTHER component (a negation `:not(.x)`, a bare attribute `[class]`, an element
+ * selector `button`, `*`) is a ring for everything it matches, so it is not a target; `foreignFocusRings` names it.
+ */
+export function ownFocusRingTargets(src: string, prefixes: readonly string[]): string[] {
+  return focusRingTargets(src).filter((t) => isOwnedTarget(t, prefixes));
+}
+/** The ring rules of a stylesheet whose target is not the component's own (universal ones included), as the selector text of each rule. */
+export function foreignFocusRings(src: string, prefixes: readonly string[]): string[] {
+  const { decls } = parseCss(stripCss(src));
+  return decls.filter((d) => isRing(d) && ringTargetsOf(d.selector).some((t) => isUniversal(t) || !isOwnedTarget(t, prefixes))).map((d) => d.selector);
+}
+
 /** The universal ring targets a stylesheet declares (refused in a component stylesheet), as the selector text of each rule. */
 export function universalFocusRings(src: string): string[] {
   const { decls } = parseCss(stripCss(src));
@@ -656,7 +703,9 @@ export function directionFindings(src: string, exemptions: readonly DirectionExe
     if (prop === 'translate') {
       const x = topLevelValues(value)[0];
       bad = x !== undefined && x !== 'none' && !LITERAL_ZERO.test(x);
-    } else if (prop === 'transform') {
+    } else if (prop === 'transform' || prop.startsWith('--')) {
+      // A custom property is refused when its VALUE holds an x-axis translate function: `--m: translateX(4px); transform: var(--m)` is the
+      // same movement, and a value that is only a var(...) is not followed (the variable's own declaration is where it is refused).
       bad = transformCalls(value).some((c) => TRANSLATING_FUNCTIONS.has(c.name) && (c.name.startsWith('matrix') || !LITERAL_ZERO.test(c.args[0] ?? '')));
     }
     if (bad && !exemptions.some((e) => e.selector === d.selector && e.declaration === `${prop}: ${value}`)) {
