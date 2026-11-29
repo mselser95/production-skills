@@ -480,10 +480,92 @@ the retry test asserts, but draws nothing), colour contrast of the rendered page
 
 ## Not here yet
 
-A router (the account id is a constant in `src/main.tsx`), a server-state library (trigger above), a lint tool, an end-to-end runner
-and visual tests, a CSS framework, internationalisation beyond the one locale constant in `src/locale.ts`, sign-in and any
-credential handling, error reporting, a content security policy header, a bundle-size budget, a service worker. Each is its
-own later task; none is a dependency of this app yet.
+A router (the account id is a constant in `src/main.tsx`), a server-state library (trigger above), a lint tool, visual tests, a
+CSS framework, internationalisation beyond the one locale constant in `src/locale.ts`, sign-in and any credential handling, error
+reporting, a content security policy header, a bundle-size budget, a service worker. The browser test tier (next section) is here;
+what it still lacks is listed at its end. Each is its own later task; none is a dependency of this app yet.
+
+## Browser tests
+
+`e2e/` is a second test tier that runs the PRODUCTION build in a real browser (one engine) at three viewport classes
+(narrow 360 px, medium 768 px, wide 1280 px). It is not part of `test`: the unit tests stay fast and browser-free.
+
+What it proves that the DOM emulation above could not: the bundle starts in a browser; the real `fetch` path and CORS work across
+two origins (`createSource` is exercised); the error states appear for REAL failures (a dropped connection, real 404 and 502
+answers), not for a fake source; the layout does not overflow sideways at the three widths in any state; a retry works with the
+keyboard; the page makes no request outside the two local origins; the browser logs no console error and no uncaught error.
+What it does NOT prove: any other browser engine, real assistive technology (the live region's attributes and its persistence are
+asserted, what a screen reader says is not), visual appearance (colours, spacing, fonts are not compared), contrast, or
+behaviour against the real service.
+
+How it works. The runner builds the app twice (`vite build`, once WITH `VITE_API_BASE_URL` pointing at the fake API and once
+WITHOUT it) and serves each build with the bundler's own `vite preview`, a static file server for checking a build locally: it is
+not for production use. A fake API (`e2e/support/fake-api.ts`, plain `node:http`) replays the RECORDED fixtures of
+`@ds-scope/api-client`; no payload is written by hand. Each test gets its own session: it scripts the answers (`api.script(...)`:
+a recorded fixture, a schema-invalid body made from the good fixture, a dropped connection, a delay) and the page's request is
+sent to `/t/<session>/accounts/4821`, so tests run in parallel without sharing state. Every spec imports `test` from
+`e2e/support/fixtures.ts`: its `page` fails the test when a console or page error was seen, when a request left the local origins,
+or when no state was checked with `settled(page, label)` (which runs `assertNoOverflow`). `assertNoOverflow` has its own
+self-test (`e2e/overflow.spec.ts`): a page with a 2000 px element must fail it. Expected texts are written by hand in the spec,
+next to the fixture they belong to. The flow list is `e2e/flows.yaml`, and `e2e/support/flow-coverage.ts` fails when a flow has
+no test in some project or a test names no known flow. The runner is configured with `forbidOnly`, `retries: 0` and
+`failOnFlakyTests`: a flaky test is a failure.
+
+How to run it. The runner refuses a browser build that does not match its own version, so the tier runs inside the browser test
+runner's OWN official image, whose tag matches the pinned version (`@playwright/test` 1.65.1 and
+`mcr.microsoft.com/playwright:v1.65.1-noble`), as the image's non-root user; no browser is installed on the host. The image has
+node 26.x (inside `engines`); install pnpm at the workspace's pinned version first.
+
+```
+docker run -d --init --name e2e-web --cpus 2 --memory 4g --ipc=host -v "$PWD":/src:ro mcr.microsoft.com/playwright:v1.65.1-noble sleep 7200
+docker exec -u root e2e-web npm install -g pnpm@10.34.3
+# inside the container, as the image's non-root user: copy the monorepo (root files, the packages, the app) to a writable directory,
+# `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --ignore-scripts`, build the theme package (`node scripts/build.ts` in packages/theme),
+# then in apps/web: `pnpm e2e`   (type-checks e2e/ with `tsc -p e2e/tsconfig.json`, then runs the tier)
+docker stop e2e-web && docker container rm e2e-web
+```
+
+The runner version is pinned exactly: 1.65.1 (published 2026-11-13, the newest release older than the workspace's
+`minimumReleaseAge` when it was chosen). The workspace's `pnpm-workspace.yaml` carries its catalog line; the selftest injects it in its
+scratch copy only when the workspace file lacks it:
+
+<!-- e2e-catalog-line -->
+```
+  "@playwright/test": 1.65.1
+```
+
+`scripts/tests/web-e2e-selftest.sh` does all of that in scratch directories when `WEB_E2E_LIVE=1` and the browsers are present.
+The `e2e` script type-checks `e2e/` with its own `e2e/tsconfig.json` first (the app's `tsconfig.json` is left as it is, and the
+runner itself does not type-check), so a type error in a spec fails `pnpm e2e`.
+
+Flows:
+
+| Id | Flow | States |
+|---|---|---|
+| F1 | the account summary renders the name and the exact formatted balance | ready |
+| F2 | a network failure shows the error view; Tab then Enter on the retry control shows the account once the server recovers | offline, recovered |
+| F3 | 404 and 5xx show their own texts; the retry control exists only for the 5xx | not-found, server-unavailable |
+| F4 | a schema-invalid body shows the not-understood text and nothing from the body | unexpected-data |
+| F5 | loading is visible and one live region announces the result | loading, ready |
+| F6 | a build without its API address shows the startup error | startup-error |
+
+Adding a flow:
+
+1. Add a block to `e2e/flows.yaml` with the next id, a title, the screen and the states. Checked by: `e2e/support/flow-coverage.ts`
+   (an id with no test in some project fails).
+2. Write the test in a spec under `e2e/` with `{ tag: '@flow:<id>' }`, importing `test` and `expect` from `./support/fixtures.ts`.
+   Script the answer with `api.script(...)` using a recorded fixture, never a hand-written payload. Checked by: the same script
+   (a tag naming an id that is not in the manifest fails) and the type check.
+3. Write every expected text by hand in the spec, and every money value as the exact formatted string. Checked by: the spec itself
+   (a wrong formatter makes it fail; the live section of `scripts/tests/web-e2e-selftest.sh` proves that with a broken formatter).
+4. Call `await settled(page, '<state>')` after each state the flow reaches. Checked by: the fixture (a test that never calls it
+   fails at teardown) and by the overflow self-test (a helper that never fails would fail it).
+5. Run the tier in the container as above. Checked by: `scripts/tests/web-e2e-selftest.sh` with `WEB_E2E_LIVE=1`, and its
+   hermetic section for the tags and the manifest.
+
+Not here yet: an accessibility scan (it adds a dependency), other browser engines, visual comparison, adversarial data (very
+long names, huge amounts, right-to-left text), and wiring this tier into the monorepo's gates and CI (it needs the official image,
+so it is its own job).
 
 ## Decisions (checked against the package registry on 2026-11-29)
 
