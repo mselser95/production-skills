@@ -374,7 +374,7 @@ hmut "the dead-scheme check removed" e2e/support/a11y-policy.ts "!applicable.som
 hmut "validateExceptions no longer reading the declared list of states" e2e/support/a11y-policy.ts "list('states', e.states, STATES)" "list('states', e.states, e.states)" "validateExceptions checks every state, width and scheme"
 hmut "the run-time membership check removed from settled" e2e/support/fixtures.ts "if (!(STATES as readonly string[]).includes(label)) throw new Error(" "if (false) throw new Error(" "also checks the label's membership in STATES at run time"
 hmut "the label parameter of settled widened to string" e2e/support/fixtures.ts "export async function settled(page: Page, label: StateLabel)" "export async function settled(page: Page, label: string)" "settled takes \`label: StateLabel\`"
-hmut "a state label declared and used by no flow spec (a dead state)" e2e/support/constants.ts "'startup-error'] as const;" "'startup-error', 'ghost-state'] as const;" "every label of STATES appears as a quoted string in at least one flow spec"
+hmut "a state label declared and used by no flow spec (a dead state)" e2e/support/constants.ts "export const STATES = [" "export const STATES = ['ghost-state', " "every label of STATES appears as a quoted string in at least one flow spec"
 hmut "a source scanner of settled labels brought back" e2e/support/guard-policy.ts "export function isExempt(" "export function findSettledLabels(source: string): string[] { return source.match(/settled/g) ?? []; }
 export function isExempt(" "no source scanner of settled labels is left"
 hmut "the dead-width check removed" e2e/support/a11y-policy.ts "!applicable.some((p) => p.width === w)" "false" "validateExceptions applies the pair rule"
@@ -650,7 +650,7 @@ TS
       mutant "the same 768 px dark entry, listing the tests (--list)" p_dead_pair "$pair" tier_fast --list
       p_unreached_state() { patch "$pk/e2e/support/a11y-policy.ts" "export const EXCEPTIONS: readonly Exception[] = [" "export const EXCEPTIONS: readonly Exception[] = [
   { rule: 'color-contrast', kind: 'violation', reason: 'a reason long enough for the table', states: ['raedy'], selector: '.nothing', nodes: 1 },"; }
-      mutant "an exception that names a state no flow reaches (named, with the valid states)" p_unreached_state 'exception #0 \(color-contrast, violation, at \.nothing\): unknown state "raedy"; valid states: .*"ready"' tier_fast --list
+      mutant "an exception that names a state outside the declared list (named, with the valid states)" p_unreached_state 'exception #0 \(color-contrast, violation, at \.nothing\): unknown state "raedy"; valid states: .*"ready"' tier_fast --list
 
       # the declared list of states: the type check refuses an unknown label however settled is reached, and settled re-checks at run time
       scratch_spec() { printf "import type { Page } from '@playwright/test';\nimport { settled, test } from './support/fixtures.ts';\n%s\n" "$1" >"$pk/e2e/zz-mutant-state.spec.ts"; }
