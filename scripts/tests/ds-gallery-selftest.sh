@@ -1,0 +1,380 @@
+#!/usr/bin/env bash
+# ds-gallery-selftest.sh -- the design-system GALLERY (prod-new/modules/design-system/apps/gallery): an app that renders every row of every
+# component of the ui package on its own address, and its browser tier (the web app's runner, image and shared support files).
+# The default run is hermetic: text checks only, no network, no node, no browser. It proves: the six shared support files and the runner image are
+# byte-identical to the web app's (drift is impossible), the web fixture's hash is pinned (so a change to its guard turns this suite red until it is
+# ported), rows are DISCOVERED by a glob that covers every rows file of the package (a rows file the gallery would not render fails), the manifest
+# declares the app unit with `apps/**` placement and only catalog/workspace dependencies, the ports do not collide with the web app's, the runner
+# configuration keeps its flake policy, no spec is focused or skipped, the known-failure list has its pinned size, the README has its section and
+# no code comment or README prose names a product. Each rule is proven on a mutated copy (a copy that breaks it must FAIL; the unmutated copy,
+# placed the same way, is GREEN first).
+# GALLERY_LIVE=1 adds the live section. It EXPECTS to run inside the browser runner's own official image (the tag of e2e/runner-image), as a
+# non-root user, with node >=24 <27 and pnpm 10.34.3; it SKIPs when the browsers are absent and never downloads one. It builds a scratch workspace
+# of the design-system ALONE (monorepo-root files, tokens, theme, ui, the gallery: no web-react), `pnpm install --ignore-scripts`, runs the type
+# check and the unit tests, then the tier the way the monorepo root's CI job runs it (`e2e:prepare`, then `e2e`), compares the passed count with a
+# count computed independently from the manifest, and MUTATES the scratch copy of the package and theme: each mutant is proven RED for its stated
+# reason after the SAME selection ran GREEN unmutated (the control).
+# PKG_SRC=<dir> tests another copy of the gallery. Final line: `<N> ok, <M> failed[, K skipped]`. Exit: 0 all ok - 1 a case failed - 2 cannot run.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root_mod="$here/prod-new/modules/monorepo-root"
+ds_mod="$here/prod-new/modules/design-system"
+web="$here/prod-new/modules/web-react/apps/web"
+gal="${PKG_SRC:-$ds_mod/apps/gallery}"
+web_fixtures_sha="2abc9df633cb9c5a0d8fd9b9815acc6949a4d7c0fed59b0a78a7dee0ac0511ae" # sha256 of apps/web/e2e/support/fixtures.ts: a deliberate edit of this line follows a port of the guard change
+pinned_known_failures=2   # entries of KNOWN_FAILURES in e2e/support/known-failures.ts: growing it is a deliberate edit of this line too
+pinned_exceptions=0       # entries of EXCEPTIONS in e2e/support/a11y-policy.ts (a byte copy of the web app's)
+runner_pin="1.65.1"
+orig_home="$HOME"
+
+command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
+[[ -f "$gal/package.json" ]] || { echo "FAIL: no gallery at $gal" >&2; exit 2; }
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-gallery.XXXXXX")" || exit 2
+trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
+
+ok=0; bad=0; skipped=0
+pass() { ok=$((ok + 1)); echo "ok   $1"; }
+fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
+skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
+  local l
+  while IFS= read -r l; do
+    case "$l" in
+      "ok   "*) pass "${l#ok   }";;
+      "FAIL "*) fail "${l#FAIL }";;
+      "SKIP "*) l="${l#SKIP }"; skip "${l%% -- *}" "${l#* -- }";;
+    esac
+  done <<<"$1"
+}
+
+# ---- hermetic rules, written once as a python checker that reads ONE placement of the gallery, the web app, the ui rows directory and the manifest
+checker="$tmp/check.py"
+cat >"$checker" <<'PY'
+import fnmatch, hashlib, json, os, re, sys
+gal, web, rows_dir, modjson, root_ws, pin, pinned_kf, pinned_exc = sys.argv[1:9]
+pinned_kf, pinned_exc = int(pinned_kf), int(pinned_exc)
+out = []
+def say(ok, msg): out.append(("ok   " if ok else "FAIL ") + msg)
+def read(base, rel):
+    try: return open(os.path.join(base, rel), encoding="utf-8").read()
+    except OSError: return ""
+def raw(base, rel):
+    try: return open(os.path.join(base, rel), "rb").read()
+    except OSError: return None
+LINE_C = re.compile(r"(?m)(^|\s)//[^\n]*")
+BLOCK_C = re.compile(r"(?ms)^\s*/\*.*?\*/")   # a block comment starts a line: a glob such as '**/*.x' inside a string is not one
+def strip_comments(s): return BLOCK_C.sub("", LINE_C.sub(lambda m: m.group(1), s))
+
+# 1. drift: the shared support files and the runner image are byte copies of the web app's
+SHARED = ["a11y.ts", "a11y-policy.ts", "overflow.ts", "guard-policy.ts", "guard-reporter.ts", "preflight.ts"]
+for f in SHARED:
+    a, b = raw(gal, "e2e/support/" + f), raw(web, "e2e/support/" + f)
+    say(a is not None and a == b, "support file %s is byte-identical to the web app's (a difference means the copies drifted: port the change to BOTH until the shared package exists)" % f)
+a, b = raw(gal, "e2e/runner-image"), raw(web, "e2e/runner-image")
+say(a is not None and a == b, "e2e/runner-image is byte-identical to the web app's (one image for the whole workspace)")
+img = (a or b"").decode("utf-8", "replace")
+RX = r"[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}"
+say(re.fullmatch(RX + r"\n?", img) is not None and img.count("\n") <= 1, "e2e/runner-image is ONE line, an image reference pinned by tag and digest")
+
+# 2. the fixture: its guard part cannot be byte-identical (the web file also carries the fake-API fixture), so the WEB file's hash is pinned
+wf = raw(web, "e2e/support/fixtures.ts")
+got = hashlib.sha256(wf).hexdigest() if wf is not None else "(missing)"
+say(got == pin, "the web app's e2e/support/fixtures.ts hash is the pinned one%s" % ("" if got == pin else " (now %s): the web fixture's guard changed: port the change to apps/gallery/e2e/support/fixtures.ts, THEN update web_fixtures_sha in this suite" % got[:12]))
+gf = read(gal, "e2e/support/fixtures.ts")
+need = ["GUARD_ANNOTATION", "guardBrowser", "browserGuardArmed", "weberror", "assertNoOverflow", "assertAccessible", "judgeStale: true", "judgeStale: false, skipBlank: true", "waitFor({ state: 'attached'", "skips are not allowed", "not.toEqual([])", "{ auto: true }", "foreign"]
+miss = [n for n in need if n not in gf]
+say(not miss, "the gallery fixture keeps the web fixture's guard (annotation handshake, browser guard, console/page-error/request guards, final-state check, auto fixture)" + ("" if not miss else ": missing " + ", ".join(miss)))
+
+# 3. the unit's manifest
+try: pj = json.loads(read(gal, "package.json"))
+except ValueError: pj = {}
+sc = pj.get("scripts", {})
+say(pj.get("name") == "@ds-scope/gallery" and pj.get("private") is True and pj.get("type") == "module", "package.json: @ds-scope/gallery, private, ESM")
+say(sc.get("typecheck") == "tsc -p tsconfig.json" and sc.get("test") == "vitest run" and sc.get("e2e") == "tsc -p e2e/tsconfig.json && playwright test" and sc.get("e2e:prepare") == "pnpm --filter @ds-scope/theme run build", "package.json scripts: typecheck, test (a real unit test run), e2e (type check then the runner) and e2e:prepare (the theme stylesheet), exactly as the root's browser-tier contract wants them")
+cat = {}
+for l in read(root_ws, "pnpm-workspace.yaml").splitlines():
+    m = re.match(r'^  "?([^":]+)"?: *(\S+)\s*$', l)
+    if m: cat[m.group(1)] = m.group(2)
+deps = {}
+for f in ("dependencies", "devDependencies", "peerDependencies"): deps.update(pj.get(f, {}))
+bad = [k + "=" + v for k, v in deps.items() if v not in ("catalog:", "workspace:*")]
+nocat = [k for k, v in deps.items() if v == "catalog:" and k not in cat]
+say(deps and not bad and not nocat, "every dependency is catalog: (each in the root catalog) or workspace:*" + ("" if not (bad or nocat) else ": " + ", ".join(bad + nocat)))
+say(set(deps) >= {"@playwright/test", "@axe-core/playwright", "vite", "vitest", "react", "react-dom", "@ds-scope/ui", "@ds-scope/theme"}, "the dependencies the tier needs are declared (runner, scanner, bundler, unit test runner, react, the ui and theme packages)")
+try: mj = json.load(open(modjson))
+except (OSError, ValueError): mj = {}
+units = {u.get("id"): u for u in mj.get("units", [])}
+g = units.get("gallery", {})
+say(g.get("kind") == "app" and g.get("language") == "ts" and g.get("path") == "apps/gallery", "design-system/module.json declares the unit gallery: kind app, language ts, path apps/gallery")
+say(mj.get("placement", {}).get("apps/**") == "root" and mj.get("placement", {}).get("packages/**") == "root", "design-system/module.json places apps/** and packages/** at the repository root")
+
+# 4. rows are discovered, never listed: the glob covers every rows file of the package
+disc = read(gal, "src/discover.ts")
+globs = re.findall(r"import\.meta\.glob(?:<[^>]*>)?\(\s*'([^']+)'", disc)
+say(globs == ["../../../packages/ui/test/rows/*.rows.tsx"], "src/discover.ts takes rows with ONE glob of packages/ui/test/rows/*.rows.tsx" + ("" if globs == ["../../../packages/ui/test/rows/*.rows.tsx"] else " (found %r)" % globs))
+say(not re.search(r"from\s+'[^']*\.rows(\.tsx)?'", disc + read(gal, "src/main.tsx")), "no rows file is imported by name (a component added to the package appears with no edit here)")
+files = sorted(os.listdir(rows_dir)) if os.path.isdir(rows_dir) else []
+patt = (globs[0].rsplit("/", 1)[1] if globs else "*.rows.tsx")
+rowsfiles = [f for f in files if ".rows." in f or f.endswith("rows.tsx") or f.endswith("rows.ts")]
+unmatched = [f for f in rowsfiles if not fnmatch.fnmatchcase(f, patt)]
+say(len(rowsfiles) >= 4 and not unmatched, "every rows file of the package (%d found) is matched by the glob%s" % (len(rowsfiles), "" if not unmatched else ": the gallery would NOT render " + ", ".join(unmatched)))
+mp = read(gal, "e2e/index.spec.ts")
+say("readdirSync(ROWS_DIR)" in mp and "contributes no row" in mp, "the index spec compares the package's rows files with the manifest (a rows file that contributes no row fails the tier)")
+
+# 5. ports and projects
+def consts(base):
+    s = strip_comments(read(base, "e2e/support/constants.ts"))
+    return {k: int(v) for k, v in re.findall(r"export const (APP_PORT|API_PORT|NOKEY_PORT) = (\d+);", s)}
+gp, wp = consts(gal), consts(web)
+say(len(gp) == 3 and len(wp) == 3 and not (set(gp.values()) & set(wp.values())), "the gallery's three ports %s do not collide with the web app's %s" % (sorted(gp.values()), sorted(wp.values())))
+cst = strip_comments(read(gal, "e2e/support/constants.ts"))
+projs = re.findall(r"\{ name: '([a-z-]+)', width: (\d+), scheme: '(light|dark)' \}", cst)
+say(projs == [("narrow", "360", "light"), ("medium", "768", "light"), ("wide", "1280", "light"), ("narrow-dark", "360", "dark")], "four projects: narrow 360, medium 768, wide 1280 (light) and narrow-dark 360 (dark)")
+
+# 6. the runner configuration keeps its policy
+cfg = strip_comments(read(gal, "playwright.config.ts"))
+say("forbidOnly: true" in cfg and "retries: 0" in cfg and "failOnFlakyTests: true" in cfg, "playwright.config.ts: forbidOnly, retries 0, failOnFlakyTests")
+say(cfg.count("reuseExistingServer: false") == 1 and "reuseExistingServer: true" not in cfg, "playwright.config.ts: the one server is never reused (a stale build is never the thing under test)")
+say("guard-reporter.ts" in cfg and "preflight.ts" in cfg and "scripts/manifest.ts" in cfg and re.search(r"^\s*globalTimeout,", cfg, re.M) is not None, "playwright.config.ts: runs the shared pre-flight, writes the row manifest, keeps the guard reporter and a global time bound")
+say("PROJECT_DEFS.map" in cfg and "SPEC_PROJECTS" in cfg, "playwright.config.ts: projects come from constants.ts (the pre-flight reads the same list)")
+
+# 7. specs: none focused or skipped, all through the shared fixture, every SPEC_PROJECTS entry is a real spec and every spec runs somewhere
+specs = sorted(f for f in os.listdir(os.path.join(gal, "e2e")) if f.endswith(".spec.ts")) if os.path.isdir(os.path.join(gal, "e2e")) else []
+probs = []
+for f in specs:
+    s = strip_comments(read(gal, "e2e/" + f))
+    if re.search(r"\.(only|skip|fixme|fail)\s*\(|\.describe\.(only|skip)|test\.slow", s): probs.append(f + " is focused, skipped or marked")
+    if re.search(r"from\s*['\"](@playwright/test|playwright|playwright-core)", s): probs.append(f + " imports the runner directly")
+    if "./support/fixtures.ts" not in s: probs.append(f + " does not import the shared fixture")
+    if "settled(" not in s: probs.append(f + " never calls settled")
+say(len(specs) >= 6 and not probs, "%d specs, none focused or skipped, each through the shared fixture and each calling settled%s" % (len(specs), "" if not probs else ": " + "; ".join(probs)))
+mapped = re.findall(r"'([a-z-]+\.spec\.ts)':", cst)
+say(set(mapped) <= set(specs) and "rows.spec.ts" not in mapped, "SPEC_PROJECTS names only real specs, and rows.spec.ts (every row, every project) is not restricted")
+want = {"rows.spec.ts", "focus.spec.ts", "rtl.spec.ts", "target-size.spec.ts", "media.spec.ts", "index.spec.ts"}
+say(want <= set(specs), "the specs exist: rows (every row, every project), focus ring, right-to-left, target size, media (forced colours, reduced motion) and index")
+
+# 8. pinned list sizes
+kf = strip_comments(read(gal, "e2e/support/known-failures.ts"))
+n_kf = len(re.findall(r"\{ check: '", kf))
+say(n_kf == pinned_kf, "the known-failure list has the pinned %d entries (it has %d): adding one is a deliberate edit of this suite, and a fixed component deletes its entry" % (pinned_kf, n_kf))
+ap = strip_comments(read(gal, "e2e/support/a11y-policy.ts"))
+m = re.search(r"EXCEPTIONS: readonly Exception\[\] = \[(.*?)\];", ap, re.S)
+n_exc = len(re.findall(r"\brule:", m.group(1))) if m else -1
+say(n_exc == pinned_exc, "the accessibility exception table has the pinned %d entries (it has %d)" % (pinned_exc, n_exc))
+
+# 9. README
+rd = read(os.path.dirname(modjson), "README.md")
+sec = re.search(r"^## Gallery \(`apps/gallery`\)\n(.*?)(?=^## |\Z)", rd, re.S | re.M)
+body = sec.group(1) if sec else ""
+needs = ["e2e:prepare", "run e2e", "Known failures", "Not proven", "known-failures.ts", "?c=<Component>&row=", "GALLERY_LIVE=1", "ds-gallery-selftest.sh"]
+miss = [n for n in needs if n not in body]
+say(sec is not None and not miss, "design-system README has its '## Gallery' section with what it is, how to run it, the known-failure list and what is not proven" + ("" if not miss else ": missing " + ", ".join(miss)))
+
+# 10. no product name in code comments or README prose
+BRAND = re.compile(r"\b(playwright|axe|axe-core|chromium|chrome|vite|vitest|react|storybook|firefox|webkit|safari|jest|cypress|lighthouse)\b", re.I)
+hits = []
+copied = {"e2e/support/" + f for f in SHARED}
+for dp, dn, fn in os.walk(gal):
+    dn[:] = [d for d in dn if d not in ("node_modules", ".e2e-out", ".e2e-report", "dist", "test-results")]
+    for f in fn:
+        rel = os.path.relpath(os.path.join(dp, f), gal)
+        if rel in copied or not f.endswith((".ts", ".tsx", ".css", ".html")): continue
+        s = read(gal, rel)
+        comments = [m.group(0) for m in BLOCK_C.finditer(s)] + [m.group(0) for m in LINE_C.finditer(s)] + re.findall(r"<!--.*?-->", s, re.S)
+        for c in comments:
+            mm = BRAND.search(c)
+            if mm: hits.append("%s: %r" % (rel, mm.group(0)))
+prose = re.sub(r"```.*?```", "", body, flags=re.S)
+prose = re.sub(r"`[^`]*`", "", prose)
+mm = BRAND.search(prose)
+if mm: hits.append("README gallery section: %r" % mm.group(0))
+say(not hits, "no product name in a code comment of the gallery (the byte copies excepted) or in the README section's prose" + ("" if not hits else ": " + "; ".join(hits[:4])))
+print("\n".join(out))
+PY
+
+ui_rows="$ds_mod/packages/ui/test/rows"
+run_checker() { # <gallery> <web> <rows dir> <module.json> <root dir>
+  python3 -I -B "$checker" "$1" "$2" "$3" "$4" "$5" "$web_fixtures_sha" "$pinned_known_failures" "$pinned_exceptions" 2>&1
+}
+out="$(run_checker "$gal" "$web" "$ui_rows" "$ds_mod/module.json" "$root_mod")"
+report "$out"
+[[ -n "$out" ]] || fail "the hermetic checker printed nothing"
+
+# ---- unit-test and typecheck files exist and the gallery has no committed build output
+if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
+[[ -n "$(find "$gal/test" -name '*.test.ts' 2>/dev/null | head -n 1)" ]] && pass "the unit test script runs real test files (test/*.test.ts)" || fail "no unit test files"
+
+# ---- mutations of the hermetic rules: each on a scratch placement, the unmutated placement of the same function GREEN first
+place() { # <name>: gallery, web, rows dir and module.json copied side by side under $tmp/m/<name>
+  local d="$tmp/m/$1"; mkdir -p "$d/web/e2e/support" "$d/rows"
+  cp -R "$gal" "$d/gal"; cp -R "$web/e2e/." "$d/web/e2e/"; cp "$ui_rows"/* "$d/rows/"; cp "$ds_mod/module.json" "$ds_mod/README.md" "$d/"
+  echo "$d"
+}
+patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
+  python3 -I -B - "$1" "$2" "$3" <<'PY'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+if old not in s: sys.exit(1)
+open(p, "w").write(s.replace(old, new, 1))
+PY
+}
+chk() { run_checker "$1/gal" "$1/web" "$1/rows" "$1/module.json" "$root_mod"; }
+d="$(place control)"; c="$(chk "$d")"
+if grep -q '^FAIL' <<<"$c"; then fail "mutation control: the unmutated placement is GREEN" "$(grep '^FAIL' <<<"$c" | head -n 2 | head -c 300)"; ctl_ok=0
+else pass "mutation control: the unmutated scratch placement is GREEN (every mutant below is placed the same way)"; ctl_ok=1; fi
+hmut() { # <name> <expected FAIL regex> <patch file relative to the placement> <old> <new>
+  local name="$1" re="$2" f="$3" old="$4" new="$5" d c
+  [[ "$ctl_ok" == 1 ]] || { skip "mutation: $name" "its control is not green"; return; }
+  d="$(place "$name")"
+  if ! patch "$d/$f" "$old" "$new"; then fail "mutation: $name" "the patch changed nothing (anchor absent in $f)"; return; fi
+  c="$(chk "$d")"
+  if grep -E "^FAIL .*($re)" <<<"$c" >/dev/null; then pass "mutation: $name: the checker is RED ($(grep -E "^FAIL .*($re)" <<<"$c" | head -n 1 | cut -c1-110))"
+  else fail "mutation: $name: the checker was not RED for the stated reason" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+}
+hmut "one byte changed in a copied support file (a11y.ts)" "support file a11y.ts is byte-identical" "gal/e2e/support/a11y.ts" "analyze()" "analyze() "
+hmut "one byte changed in the shared pre-flight copy (preflight.ts)" "support file preflight.ts is byte-identical" "gal/e2e/support/preflight.ts" "process.exit(" "process.exit( "
+hmut "one byte changed in the web app's overflow.ts (the gallery copy is now behind)" "support file overflow.ts is byte-identical" "web/e2e/support/overflow.ts" "TOLERANCE = 1" "TOLERANCE = 2"
+hmut "the runner image differs from the web app's" "runner-image is byte-identical" "gal/e2e/runner-image" "sha256:1507" "sha256:1508"
+hmut "the web fixture's guard changed (its hash moves)" "web app's e2e/support/fixtures.ts hash is the pinned one" "web/e2e/support/fixtures.ts" "FIRST_RENDER_MS = 30_000" "FIRST_RENDER_MS = 31_000"
+hmut "the gallery fixture loses the page-error guard" "gallery fixture keeps the web fixture's guard" "gal/e2e/support/fixtures.ts" "weberror" "web_err"
+hmut "the rows glob is narrowed to one component" "src/discover.ts takes rows with ONE glob" "gal/src/discover.ts" "rows/*.rows.tsx'" "rows/Button.rows.tsx'"
+if [[ "$ctl_ok" == 1 ]]; then
+  d="$(place unmatched-rows)"; cp "$d/rows/Switch.rows.tsx" "$d/rows/Zed.rows.ts"; c="$(chk "$d")"
+  if grep -E "^FAIL .*would NOT render Zed.rows.ts" <<<"$c" >/dev/null; then pass "mutation: a rows file the glob does not match appears in the package: the checker is RED (would NOT render Zed.rows.ts)"
+  else fail "mutation: an unmatched rows file was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+fi
+hmut "a rows file is imported by name" "no rows file is imported by name" "gal/src/main.tsx" "import { discover }" "import { rows as r0 } from '../../../packages/ui/test/rows/Button.rows'; import { discover }"
+hmut "a dependency pinned outside the catalog" "every dependency is catalog:" "gal/package.json" '"react": "catalog:"' '"react": "19.3.1"'
+hmut "the apps placement removed from the module manifest" "places apps/\*\* and packages/\*\*" "module.json" '"apps/**": "root"' '"apps/x": "root"'
+hmut "the gallery unit removed from the module manifest" "declares the unit gallery" "module.json" '"id": "gallery"' '"id": "galleryx"'
+hmut "a gallery port equal to the web app's" "do not collide with the web app's" "gal/e2e/support/constants.ts" "APP_PORT = 4183" "APP_PORT = 4173"
+hmut "a spec skips a test" "none focused or skipped" "gal/e2e/index.spec.ts" "test('an address that names no row" "test.skip('an address that names no row"
+hmut "a spec imports the runner directly" "none focused or skipped" "gal/e2e/focus.spec.ts" "import { settled, test } from './support/fixtures.ts';" "import { settled } from './support/fixtures.ts'; import { test } from '@playwright/test';"
+hmut "the global time bound is removed from the config" "keeps the guard reporter and a global time bound" "gal/playwright.config.ts" "  globalTimeout," ""
+hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "reuseExistingServer: false" "reuseExistingServer: true"
+hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry' },"
+hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
+hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
+
+# ---- live section
+if [[ -z "${GALLERY_LIVE:-}" ]]; then
+  skip "live section (install, type check, unit tests, the tier, mutants)" "GALLERY_LIVE is not set; the default run is hermetic"
+elif ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
+  skip "live section" "node or pnpm not found"
+elif [[ "$(id -u)" == "0" ]]; then
+  skip "live section" "running as root: the browser must run as a non-root user (the official image provides one)"
+else
+  browsers="${PLAYWRIGHT_BROWSERS_PATH:-}"
+  if [[ -z "$browsers" ]]; then
+    for browsers in "$orig_home/.cache/ms-playwright" /ms-playwright; do [[ -d "$browsers" ]] && break; done
+  fi
+  if [[ -z "$(find "$browsers" -maxdepth 1 -name 'chromium*' 2>/dev/null | head -n 1)" ]]; then
+    skip "live section" "no browser build under $browsers: run this inside the official image; the suite never downloads a browser"
+  else
+    export PLAYWRIGHT_BROWSERS_PATH="$browsers" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+    ws="$tmp/ws"; mkdir -p "$ws/packages" "$ws/apps" "$tmp/pnpmhome"
+    export PNPM_HOME="$tmp/pnpmhome" npm_config_cache="$tmp/cache" npm_config_store_dir="$tmp/store" CI=true
+    live_start=$SECONDS
+    cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$root_mod/pnpm-workspace.yaml" "$ws/"
+    for p in tokens theme ui; do cp -R "$ds_mod/packages/$p" "$ws/packages/$p"; done
+    cp -R "$gal" "$ws/apps/gallery"; g="$ws/apps/gallery"
+    ins="$(cd "$ws" && NODE_OPTIONS="--dns-result-order=ipv4first --no-network-family-autoselection" timeout 250 pnpm install --ignore-scripts 2>&1 | tail -n 3)"
+    if [[ ! -d "$g/node_modules" ]]; then fail "live: pnpm install" "$(tr '\n' ' ' <<<"$ins" | head -c 240)"
+    else
+      pass "live: pnpm install --ignore-scripts into a scratch workspace of the design-system alone (strict catalog, strict peers, no web-react)"
+      installed="$(cd "$g" && timeout 60 pnpm exec playwright --version 2>&1 | tail -n 1)"
+      [[ "$installed" == "Version $runner_pin" ]] && pass "live: the installed runner is $runner_pin (the image's version)" || fail "live: installed runner version" "$installed"
+      o="$(cd "$ws" && timeout 120 pnpm --dir apps/gallery run typecheck 2>&1 | tail -n 5)"
+      [[ -z "$(grep -E 'error TS' <<<"$o")" ]] && pass "live: the gallery type check is clean" || fail "live: gallery typecheck" "$(grep -E 'error TS' <<<"$o" | head -n 2 | head -c 240)"
+      o="$(cd "$ws" && NO_COLOR=1 timeout 120 pnpm --dir apps/gallery run test 2>&1)"; rc=$?
+      o="$(sed 's/\x1b\[[0-9;]*m//g' <<<"$o")" # the runner may colour its summary whatever the environment says
+      if [[ $rc -eq 0 && "$o" =~ Tests[^0-9]*([0-9]+)\ passed ]]; then pass "live: the gallery unit tests pass (${BASH_REMATCH[1]} tests: routes, discovery, verdicts, the known-failure list)"; else fail "live: gallery unit tests" "rc=$rc $(tail -n 5 <<<"$o" | head -c 240)"; fi
+
+      gr="./e2e/support/guard-reporter.ts"
+      pw_path="$g/node_modules/.bin:$PATH"
+      sel() { (cd "$g" && PATH="$pw_path" timeout 150 playwright test --reporter=list,"$gr" "$@" 2>&1); }
+      expected_tests() { python3 -I -B - "$g/.e2e-out/manifest.json" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1]))["rows"]
+n = len(rows); t = sum(1 for r in rows if r["component"] in ("Button", "Checkbox", "Switch"))
+# rows x 4 projects; focus ring x 2 (light, dark); rtl, forced colours x 1; target size (three components) x 1; reduced motion 1; index 2
+print(4 * n + 2 * n + n + n + t + 1 + 2, n)
+PY
+      }
+      # the tier is run THE WAY THE ROOT'S CI JOB RUNS IT: from the workspace root, the unit's own prepare script, then its own e2e script
+      t0=$SECONDS
+      out="$(cd "$ws" && timeout 60 pnpm --dir apps/gallery run e2e:prepare 2>&1 && timeout 280 pnpm --dir apps/gallery run e2e 2>&1)"; rc=$?
+      tier_secs=$((SECONDS - t0))
+      summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
+      read -r want nrows < <(expected_tests)
+      if [[ $rc -eq 0 && "$summary" =~ ^$want\ passed && -z "$(grep -E '[0-9]+ (failed|skipped|flaky|did not run)' <<<"$out")" ]]; then
+        pass "live: e2e:prepare then e2e (type check, then the tier), as the root runs them, is green: $summary = the count computed from the manifest ($nrows rows); ${tier_secs}s wall on this machine including the stylesheet and app builds"
+      else fail "live: pnpm e2e" "rc=$rc want $want passed; $(grep -E ' passed| failed|skipped|flaky|Error|error TS' <<<"$out" | head -n 3 | head -c 300)"; fi
+      kf="$(grep -c "known-failure" "$g/.e2e-report/results.json" 2>/dev/null || true)"
+      [[ "${kf:-0}" -ge 1 || "$pinned_known_failures" -eq 0 ]] && pass "live: the known failures are annotated in the run's report ($pinned_known_failures pinned entries)" || fail "live: no known-failure annotation in the report although $pinned_known_failures entries are pinned"
+      list="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1 | tail -n 1)"
+      pass "live: the tier lists its tests ($list)"
+
+      tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist
+      restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }
+      zz_fine() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+export const rows = [
+  { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
+  { component: 'Zz', state: 'also fine', render: () => <p>Also fine</p> },
+];
+TSX
+      }
+      m_focus() { patch "$ws/packages/ui/src/components/Switch/Switch.css" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);' $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: none;'; }
+      m_rtl() { patch "$ws/packages/ui/src/components/Switch/Switch.css" "inset-inline-start: 0;" "left: 0;"; }
+      m_size() { patch "$ws/packages/tokens/src/json/primitives.json" '"6": { "$value": "1.5rem" }' '"6": { "$value": "1rem" }' && (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1); }
+      m_overflow() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+export const rows = [
+  { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
+  { component: 'Zz', state: 'also fine', render: () => <p style={{ inlineSize: 700 }}>This row is wider than a narrow screen</p> },
+];
+TSX
+      }
+      m_scan() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+export const rows = [
+  { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
+  { component: 'Zz', state: 'also fine', render: () => <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" /> },
+];
+TSX
+      }
+      declare -A ctl_done=()
+      mutant() { # <name> <setup for the control (or :)> <mutation function> <reason regex> <selection args...>
+        local name="$1" setup="$2" mutation="$3" reason="$4"; shift 4
+        local key="$setup $*" o rc
+        if [[ -z "${ctl_done[$key]:-}" ]]; then
+          restore; $setup; o="$(sel "$@")"; rc=$?
+          if [[ $rc -ne 0 ]]; then fail "live mutant control: $name: the unmutated selection is GREEN" "$(grep -E 'passed|failed|Error' <<<"$o" | head -n 3 | head -c 300)"; restore; return; fi
+          ctl_done[$key]="$(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')"
+        fi
+        restore; $setup
+        if ! $mutation; then fail "live mutant: $name" "the patch changed nothing or failed"; restore; return; fi
+        o="$(sel "$@")"; rc=$?
+        if [[ $rc -ne 0 ]] && grep -Eq "$reason" <<<"$o"; then pass "live mutant: $name: RED for the stated reason ($(grep -Eom1 "$reason" <<<"$o" | cut -c1-90)); control GREEN (${ctl_done[$key]})"
+        else fail "live mutant: $name" "rc=$rc, reason /$reason/ not found; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
+        restore
+      }
+      mutant "the focus indicator removed from the Switch stylesheet" : m_focus 'no visible focus indicator appears' focus.spec.ts --project=narrow -g 'Switch: '
+      mutant "a logical inset replaced by a physical one in the Switch stylesheet (right-to-left)" : m_rtl "does not lie over its track" rtl.spec.ts --project=narrow -g 'Switch: off'
+      mutant "the control size token shrunk (target size)" : m_size "the click target \(label\) is 16\.00 x 32\.00" target-size.spec.ts --project=narrow -g 'Checkbox: no-visible-label'
+      mutant "a row made to overflow at the narrow width" zz_fine m_overflow "overflow: [0-9]+ finding" rows.spec.ts --project=narrow -g 'Zz: '
+      mutant "an accessibility violation injected into one row" zz_fine m_scan "image-alt" rows.spec.ts --project=narrow -g 'Zz: '
+      # a rows file added to the package appears in the gallery with no edit here: the control above ran its two rows
+      zkey="zz_fine rows.spec.ts --project=narrow -g Zz: "
+      [[ "${ctl_done[$zkey]:-}" == "2 passed"* ]] && pass "live: a rows file added to the package (two rows) was discovered and rendered with no edit in the gallery (${ctl_done[$zkey]})" || fail "live: the added rows file was not discovered" "${ctl_done[$zkey]:-none}"
+      restore
+      if diff -rq "$ws/packages/ui/src" "$ds_mod/packages/ui/src" >/dev/null && diff -rq "$ws/packages/tokens/src" "$ds_mod/packages/tokens/src" >/dev/null && diff -rq "$ws/packages/ui/test/rows" "$ui_rows" >/dev/null; then pass "live: after the mutants the scratch packages equal the repository's (nothing leaked)"; else fail "live: a mutant left a change in the scratch packages"; fi
+      pass "live section wall: $((SECONDS - live_start))s"
+    fi
+  fi
+fi
+
+echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"
+[[ $bad -eq 0 ]]
