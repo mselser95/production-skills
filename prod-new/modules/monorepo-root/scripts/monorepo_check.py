@@ -742,7 +742,8 @@ def _top_level_split(cmd):
 
 
 def test_problem(cmd):
-    """None, or why a TypeScript unit's `test` script can pass whatever the tests do, or runs nothing. Refused: not a
+    """None, or why a TypeScript unit's `test` script is refused: its status can be replaced by a later command, it
+    ends in a step that adds nothing, or it runs nothing. Refused: not a
     string; empty; `||`, `;` or a newline outside quotes (each lets a later command's status replace the runner's);
     a last `&&` step that is a no-op (`true`, `:`, `exit`, `exit 0`); a whole script that is a no-op. Which runner it
     names, and whether it is a weak one, is not constrained."""
@@ -754,7 +755,9 @@ def test_problem(cmd):
                 "whatever the tests do (chain real steps with `&&`)" % (cmd, ops[0]))
     last = re.sub(r"[ \t]+", " ", segs[-1]).strip(" \t")
     if NOOP_RX.fullmatch(last):
-        return "%r ends in a no-op (`true`, `:`, `exit`, `exit 0`) and runs no test" % cmd
+        if len(segs) == 1:
+            return "%r is a no-op (`true`, `:`, `exit`, `exit 0`): it runs no test" % cmd
+        return "%r ends in a no-op `&&` step (`true`, `:`, `exit`, `exit 0`) that adds nothing: remove it" % cmd
     return None
 
 
