@@ -435,8 +435,8 @@ PY
 "
     mutate "class names renamed (class contract)" $B "$BT" "class contract" "\`ds-button--\${variant}\`" "\`ds-btn--\${variant}\`"
     mutate "a variant the tokens cannot express (ghost)" $B "$BT" "one variant per color.action" "['primary', 'secondary', 'destructive']" "['primary', 'secondary', 'destructive', 'ghost']"
-    mutate "icons exposed to assistive technology" $B "$BT" "icons are decorative" "<span className=\"ds-button__icon\" aria-hidden=\"true\">
-          {leadingIcon}" "<span className=\"ds-button__icon\">
+    mutate "icons exposed to assistive technology" $B "$BT" "icons are decorative" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')} aria-hidden=\"true\">
+          {leadingIcon}" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')}>
           {leadingIcon}"
     # ---- the shared test helper bites
     mutate "expectAccessibleName no longer checks anything" test/support/a11y.ts "test/support/a11y.test.tsx" "fails an icon-only|fails an empty" ".toContain(element)" ".toBeDefined()"
@@ -510,19 +510,60 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "css: the :is() list is split on the whitespace inside its parentheses" $CSSX "$IT" "a universal focus-visible rule is refused" "    if (ch === '(' || ch === '[') depth += 1;" "    if (ch === '[') depth += 1;"
     mutate "css: a universal focus ring is not reported" $CSSX "$IT" "a universal focus-visible rule is refused" "isRing(d) && ringTargetsOf(d.selector).some(isUniversal)" "isRing(d) && false"
     mutate "tone rule: a stylesheet exempts itself with a tone-cue: text comment" src/components/Callout/Callout.css test/batch2-css.test.ts "only the pinned stylesheets declare tone-cue" "/* Tones map onto the contract's feedback groups" "/* tone-cue: text. Tones map onto the contract's feedback groups"
-    mutate "Button: the svg no longer fills the owned icon box (an unsized svg is 300 by 150 again)" $BC test/batch2-css.test.ts "an svg and an image fill the box" ".ds-button__icon > :is(svg, img) {
-  inline-size: 100%;" ".ds-button__icon > :is(svg, img) {
+    mutate "Button: the svg is no longer sized (an unsized svg is 300 by 150 again)" $BC test/batch2-css.test.ts "an svg or an image that is a child of the slot" ".ds-button__icon > :is(svg, img) {
+  flex: none;
+  inline-size: var(--ds-space-inline-lg);" ".ds-button__icon > :is(svg, img) {
+  flex: none;
   inline-size: auto;"
-    mutate "Button: an image is no longer constrained by the icon box (only an svg fills it)" $BC test/batch2-css.test.ts "an svg and an image fill the box" ".ds-button__icon > :is(svg, img) {" ".ds-button__icon > svg {"
-    mutate "Button: the icon slot has no size of its own again" $BC test/batch2-css.test.ts "is a square from the space scale" "  justify-content: center;
-  inline-size: var(--ds-space-inline-lg);" "  justify-content: center;"
+    mutate "Button: an image is no longer sized (only an svg is)" $BC test/batch2-css.test.ts "an svg or an image that is a child of the slot" "
+.ds-button__icon > :is(svg, img) {" "
+.ds-button__icon > svg {"
+    mutate "Button: the icon slot is sized again (a text glyph is boxed)" $BC test/batch2-css.test.ts "the slot sizes itself to its content" ".ds-button__icon {
+  display: inline-flex;
+  flex: none;" ".ds-button__icon {
+  display: inline-flex;
+  inline-size: var(--ds-space-inline-lg);
+  flex: none;"
+    mutate "Button: the busy slot no longer hides its icon (it shows through the spinner)" $BC test/batch2-css.test.ts "the spinner is drawn over the slot" ".ds-button__icon--busy {
+  position: relative;
+  visibility: hidden;" ".ds-button__icon--busy {
+  position: relative;
+  visibility: visible;"
+    mutate "Button: the spinner in a busy slot is in flow again (the slot widens)" $BC test/batch2-css.test.ts "the spinner is drawn over the slot" ".ds-button__icon--busy > .ds-button__spinner {
+  position: absolute;" ".ds-button__icon--busy > .ds-button__spinner {
+  position: static;"
+    mutate "Button: loading puts the spinner beside the leading icon again (the button widens)" $B "$BT" "icon only: the spinner is drawn over|a leading icon with a label" "  const overLeading = loading && has(leadingIcon);" "  const overLeading = false;"
+    mutate "Button: an icon-only button with only a trailing icon gets the spinner beside it" $B "$BT" "no label and only a trailing icon" "  const overTrailing = loading && !has(children) && !has(leadingIcon) && has(trailingIcon);" "  const overTrailing = false;"
+    mutate "Button: the busy class is no longer written" $B "$BT" "icon only: the spinner is drawn over" "cx('ds-button__icon', overLeading && 'ds-button__icon--busy')} aria-hidden=\"true\">
+          {leadingIcon}" "cx('ds-button__icon')} aria-hidden=\"true\">
+          {leadingIcon}"
     mutate "IconButton: the icon stays beside the spinner while loading (the box widens)" src/components/IconButton/IconButton.tsx src/components/IconButton/IconButton.test.tsx "the spinner replaces the icon" "leadingIcon={loading ? undefined : children}" "leadingIcon={children}"
     IGT=test/icon-glyph-name.test.tsx; A11Y=test/support/a11y.ts
-    mutate "glyph: a text icon is no longer compared with the name" $A11Y "$IGT" "a text glyph the name does not contain" "name: (name) => squash(name).includes(glyph)" "name: () => true"
+    mutate "glyph: a text icon is no longer compared with the name" $A11Y "$IGT" "a text glyph the name does not contain" "name: (name) => hasWords(wordsOf(name), glyphWords)" "name: () => true"
     mutate "glyph: a symbol as text is no longer refused" $A11Y "$IGT" "a symbol as text is a finding" "  if (!/[\\p{L}\\p{N}]/u.test(glyph)) return" "  if (false) return"
+    GVW=test/glyph-visible-words.test.tsx
+    mutate "glyph: the name is compared by substring again (Go is in Category)" $A11Y "$GVW" "a name that merely contains the letters" "name: (name) => hasWords(wordsOf(name), glyphWords)" "name: (name) => squash(name).includes(glyph)"
+    mutate "glyph: a graphic's title and description count as visible text" $A11Y "$GVW" "the title and description of a graphic are not visible text" "const NOT_TEXT = new Set(['svg', 'title', 'desc', 'script', 'style', 'template']);" "const NOT_TEXT = new Set(['script', 'style', 'template']);"
+    mutate "glyph: hidden text counts as visible text" $A11Y "$GVW" "hidden text is not visible text" "  return style?.display === 'none' || style?.visibility === 'hidden';" "  return false;"
+    mutate "glyph: the partial-word phrase match loses its order" $A11Y "$GVW" "a phrase must appear in order" "needle.every((w, k) => hay[i + k] === w)" "needle.every((w) => hay.includes(w))"
+    RCT=test/row-content.test.tsx
+    mutate "rows: a marked wrapper may hold any component (the content list is not read)" $RR "$RCT" "a pinned content component inside a marked element" " && !CONTENT_COMPONENTS.includes(nameOf(child.type))" ""
+    mutate "rows: the content components gain a Ghost" $RR "$RCT" "the content components are pinned" "CONTENT_COMPONENTS: readonly string[] = ['Button'];" "CONTENT_COMPONENTS: readonly string[] = ['Button', 'Ghost'];"
+    mutate "rows: the Card row's caller control is a bare native button again (54 by 21 in a browser)" test/rows/Card.rows.tsx "$RCT" "caller control is the package's own Button" "<Button variant=\"destructive\" className=\"extra\">Delete</Button>" "<button type=\"button\" className=\"extra\">Delete</button>"
+    mutate "ring: the foreign-ring message no longer says the way out" $CSSX "$RCT" "a ring on a child of the component's own class is reported" "put a class on that element and target the class" "see the README"
     mutate "ring: a target that names no class of the component still counts (negation, attribute, element)" $CSSX "$IT" "a ring target must name a class" "  return focusRingTargets(src).filter((t) => isOwnedTarget(t, prefixes));" "  return focusRingTargets(src);"
     mutate "ring: a class inside :not() counts as the component's own" $CSSX "$IT" "a ring target must name a class" "  const bare = withoutNegations(target);" "  const bare = target;"
     mutate "ring: the foreign rings of a sheet are never reported" $CSSX "$IT" "no ring on another component|a ring target must name a class" "  return decls.filter((d) => isRing(d) && ringTargetsOf(d.selector).some((t) => isUniversal(t) || !isOwnedTarget(t, prefixes))).map((d) => d.selector);" "  return decls.filter((d) => false && isRing(d)).map((d) => d.selector);"
+    BF=test/browser-floor.test.ts; BFT=test/browser-floor.ts
+    mutate "floor: a CSS feature is added to a stylesheet and not to the table" $BC "$BF" "every property, value function" "  cursor: pointer;
+  transition: background-color" "  cursor: pointer;
+  container-type: inline-size;
+  transition: background-color"
+    mutate "floor: a README number is changed" README.md "$BF" "the README contains the computed sentence" "Computed browser floor: Chrome 88" "Computed browser floor: Chrome 87"
+    mutate "floor: a required row is downgraded to an enhancement (the computed floor moves)" $BFT "$BF" "the README contains the computed sentence|an enhancement row never moves" "row(':is()', 88, 88, 78, 14, 'required'" "row(':is()', 88, 88, 78, 14, 'enhancement'"
+    mutate "floor: an enhancement row is promoted to required (the computed floor moves)" $BFT "$BF" "the README contains the computed sentence" "row('accent-color', 93, 93, 92, 26.2, 'enhancement'" "row('accent-color', 93, 93, 92, 26.2, 'required'"
+    mutate "floor: a universal feature is newer than the floor" $BFT "$BF" "the universal rule holds" "u('calc()', 26, 16, 7)" "u('calc()', 126, 16, 7)"
+    mutate "floor: the collector no longer reads media features" $BFT "$BF" "the collector reads|every table row is used" "if (at === 'media') for" "if (false) for"
     mutate "direction: a translate hidden in a custom property passes" $CSSX "$CC" "custom property" "    } else if (prop === 'transform' || prop.startsWith('--')) {" "    } else if (prop === 'transform') {"
     mutate "rendered: the container-marker finding no longer names the file" $RN "$IT" "the marker is refused where" "; a container is added to CONTAINER_COMPONENTS in test/support/rendered.ts" ""
     mutate "rules: a stroke-* property is a colour property again (prefix match)" $CSS "$G" "raw-value #" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop);" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop) || prop.startsWith('stroke');"
@@ -698,8 +739,8 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     CD=src/components/Card/Card.tsx; CDT=src/components/Card/Card.test.tsx; CDH=test/card-hydration.test.tsx
     CO=src/components/Callout/Callout.tsx; COC=src/components/Callout/Callout.css; COT=src/components/Callout/Callout.test.tsx
     B2C=test/batch2-css.test.ts; B2R=test/batch2-readme.test.ts
-    mutate "IconButton: the icon is exposed to assistive technology" $B "$IBT" "icon is decorative" "<span className=\"ds-button__icon\" aria-hidden=\"true\">
-          {leadingIcon}" "<span className=\"ds-button__icon\">
+    mutate "IconButton: the icon is exposed to assistive technology" $B "$IBT" "icon is decorative" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')} aria-hidden=\"true\">
+          {leadingIcon}" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')}>
           {leadingIcon}"
     mutate "IconButton: the size class is no longer written" $IB "$IBT" "adds ds-icon-button" "\`ds-icon-button--\${size}\`" "\`ds-icon-btn--\${size}\`"
     mutate "IconButton: the size is no longer passed to Button (the height stays md)" $IB "$IBT" "adds ds-icon-button" "<Button {...rest} size={size}" "<Button {...rest}"

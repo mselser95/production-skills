@@ -113,18 +113,27 @@ describe('every stylesheet with tone classes (found in the component directories
   });
 });
 
-describe('Button owns the box of its icon slots (leading and trailing), and an icon button inherits it', () => {
+describe('Button owns the size of the REPLACED content of its icon slots, not of the slots, and an icon button inherits it', () => {
   const slot = '.ds-button__icon';
-  it('is a square from the space scale, smaller on the smallest control (an unsized svg is 300 by 150, an image has its own pixels)', () => {
-    for (const prop of ['inline-size', 'block-size']) {
-      expect(value('Button', slot, prop), prop).toBe('var(--ds-space-inline-lg)');
-      expect(value('Button', '.ds-button--sm .ds-button__icon', prop), `sm ${prop}`).toBe('var(--ds-space-inline-md)');
+  const fill = `${slot} > :is(svg, img)`;
+  it('the slot sizes itself to its content: it sets no width or height, so a text glyph keeps its own width', () => {
+    for (const prop of ['inline-size', 'block-size', 'min-inline-size', 'min-block-size', 'width', 'height']) {
+      expect(value('Button', slot, prop), prop).toBeUndefined();
+      expect(value('Button', '.ds-button--sm .ds-button__icon', prop), `sm ${prop}`).toBeUndefined();
     }
   });
 
-  it('an svg and an image fill the box and are contained in it', () => {
-    const fill = `${slot} > :is(svg, img)`;
-    for (const prop of ['inline-size', 'block-size']) expect(value('Button', fill, prop), prop).toBe('100%');
+  it('an svg or an image that is a child of the slot is a square from the space scale, smaller on the smallest control, and is contained in it (an unsized svg is 300 by 150, an image has its own pixels)', () => {
+    for (const prop of ['inline-size', 'block-size']) {
+      expect(value('Button', fill, prop), prop).toBe('var(--ds-space-inline-lg)');
+      expect(value('Button', `.ds-button--sm ${fill}`, prop), `sm ${prop}`).toBe('var(--ds-space-inline-md)');
+    }
     expect(value('Button', fill, 'object-fit')).toBe('contain');
+  });
+
+  it('while loading the spinner is drawn over the slot it replaces, which keeps its size: the slot is hidden, the spinner shown and out of flow', () => {
+    expect(value('Button', '.ds-button__icon--busy', 'visibility')).toBe('hidden');
+    expect(value('Button', '.ds-button__icon--busy > .ds-button__spinner', 'visibility')).toBe('visible');
+    expect(value('Button', '.ds-button__icon--busy > .ds-button__spinner', 'position')).toBe('absolute');
   });
 });
