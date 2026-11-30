@@ -3,8 +3,8 @@ import { contrast } from '../e2e/support/contrast.ts';
 import { judge, patternFault } from '../e2e/support/judge.ts';
 import { KNOWN_FAILURES } from '../e2e/support/known-failures.ts';
 import type { KnownFailure } from '../e2e/support/known-failures.ts';
-import { judgeBoundaries, judgeContainment, judgeDirection, judgeRing, judgeTargets, planStops, underlineVisible } from '../e2e/support/probes.ts';
-import type { Box, Boundary, Geometry, Held, PlanControl, Ring } from '../e2e/support/probes.ts';
+import { INLINE_FLOOR, judgeBoundaries, judgeContainment, judgeDirection, judgeRing, judgeTargets, planStops, underlineVisible } from '../e2e/support/probes.ts';
+import type { Box, Boundary, Geometry, Held, InlineFacts, PlanControl, Ring } from '../e2e/support/probes.ts';
 
 const black = { r: 0, g: 0, b: 0, a: 1 };
 const white = { r: 255, g: 255, b: 255, a: 1 };
@@ -45,6 +45,41 @@ describe('the target-size verdict', () => {
     expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 24, height: 32 }])).toEqual([]);
     expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 16, height: 32 }])[0]).toMatch(/16\.00 x 32\.00/);
     expect(judgeTargets([])).toEqual([]);
+  });
+});
+
+// WCAG 2.2 SC 2.5.8 Target Size (Minimum), exception "Inline": the target is in a sentence or its size is otherwise constrained by the line-height of non-target text.
+describe('the target-size verdict, inline exception', () => {
+  const facts = (over: Partial<InlineFacts> = {}): InlineFacts => ({ anchor: true, display: 'inline', sentence: true, drawsText: true, lineHeight: 18, ...over });
+  const small = (desc: string, inline: InlineFacts, width = 90, height = 18) => ({ desc, receiver: desc, width, height, inline });
+  it('exempts a small link that is inline, draws text and sits in a sentence', () => {
+    expect(judgeTargets([small('a', facts())])).toEqual([]);
+    expect(judgeTargets([small('a', facts({ lineHeight: INLINE_FLOOR }))])).toEqual([]);
+  });
+  it('does not exempt the same link when it is inline-block, naming why', () => {
+    const out = judgeTargets([small('a', facts({ display: 'inline-block' }))]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/90\.00 x 18\.00 CSS px, below 24 x 24: .*display is inline; this one is inline-block/);
+  });
+  it('does not exempt a link alone in its block, or in a list of links', () => {
+    const out = judgeTargets([small('a', facts({ sentence: false }))]);
+    expect(out[0]).toMatch(/exempt only inside a sentence; this one is alone in its block/);
+    expect(judgeTargets([small('a', facts({ sentence: false })), small('a', facts({ sentence: false })), small('a', facts({ sentence: false }))])).toHaveLength(3);
+  });
+  it('does not exempt an icon-only link in a sentence', () => {
+    expect(judgeTargets([small('a', facts({ drawsText: false }), 16, 16)])[0]).toMatch(/this one has no text/);
+  });
+  it('does not exempt a button in a sentence', () => {
+    expect(judgeTargets([small('button[type=button]', facts({ anchor: false }))])[0]).toMatch(/only a link with an href is exempt/);
+  });
+  it('judges an exempt link on the floor: a collapsed line box fails', () => {
+    const out = judgeTargets([small('a', facts({ lineHeight: 4 }), 90, 4)]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/exempt from 24 x 24, but its line box is 4\.00 CSS px tall, below the 12 px floor/);
+  });
+  it('keeps judging a big link and a control that carries no facts (the plain rule)', () => {
+    expect(judgeTargets([small('a', facts({ sentence: false }), 90, 32)])).toEqual([]);
+    expect(judgeTargets([{ desc: 'button', receiver: 'button', width: 10, height: 10 }])[0]).toMatch(/10\.00 x 10\.00 CSS px, below 24 x 24$/);
   });
 });
 
