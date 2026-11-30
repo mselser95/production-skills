@@ -127,6 +127,40 @@ describe('the floor is computed, and the README states the computed numbers', ()
     expect(floorClaimFindings(`${sentence}\n${sentence}\n`, sentence).join('\n')).toContain('occurs 2 times');
     expect(floorClaimFindings('nothing here', sentence).join('\n')).toContain('occurs 0 times');
     expect(floorClaimFindings(`${sentence}\nChrome, Edge, Firefox and Safari are the browsers.\n`, sentence)).toEqual([]);
+    const claim = (text: string): string => floorClaimFindings(`${sentence}\n\n${text}\n`, sentence).join('\n');
+    // the finding names the line of the browser and both matches
+    expect(claim('| Feature | Note |\n| ------- | ---- |\n| Chrome              | 88      |')).toContain('README.md:5: the paragraph names `Chrome` and holds `88`');
+    expect(claim('Requires version 88 of Chrome')).toContain('names `Chrome` and holds `88`');
+    expect(claim('Chromium 88+')).toContain('names `Chromium` and holds `88`');
+    expect(claim('Chrome, from release 88 on')).toContain('names `Chrome` and holds `88`');
+    expect(claim('Firefox none')).toContain('names `Firefox` and holds `none`');
+    expect(claim('- WebKit has it\n  since 15.4')).toContain('names `WebKit` and holds `15.4`');
+    expect(claim('Gecko and Blink, 2 of them')).toContain('holds `2`');
+    expect(claim('Chrome (Edge)\nships it')).toBe('');
+    // a list item is its own block: a number in the NEXT item is not this item's claim
+    expect(claim('- Chrome is a browser\n- 88 rows')).toBe('');
+    // a vendor prefix is not a browser name, and the lowercase word `edge` is the ordinary one; capitalised `Edge` is the browser
+    expect(claim('`text-align: -webkit-left` and `-moz-right`, 3 values')).toBe('');
+    expect(claim('the start edge is dashed, 2 of 4 tones')).toBe('');
+    expect(claim('Edge 2 ships it')).toContain('names `Edge` and holds `2`');
+    // numbers that are not versions: a date, a WCAG criterion, a px/rem/em/% quantity (and digits inside an identifier)
+    expect(claim('Chrome data verified 2026-11-29')).toBe('');
+    expect(claim('Safari and WCAG 2.2, 1.4.1 hold')).toBe('');
+    expect(claim('Firefox draws 4px, 0.5rem and 100% wide')).toBe('');
+    expect(claim('Firefox draws the focus ring 2 px outside.')).toBe('');
+    // ANY other digit counts, an identifier's too (reword the paragraph); and capitalised `Edge` at a sentence start is the browser
+    expect(claim('Firefox draws it in `ds-space-2`')).toContain('names `Firefox` and holds `2`');
+    expect(claim('Firefox sets h1')).toContain('holds `1`');
+    expect(claim('Edge cases: a label of 0 renders.')).toContain('README.md:3: the paragraph names `Edge` and holds `0`, a version claim outside the computed floor sentence: the floor is stated once (reword the paragraph if the digit is not a version: `Edge` at the start of a sentence, or an identifier with a digit, cannot be told from a browser)');
+    // a version is any digit: a letter or a dash beside it does not hide it
+    expect(claim('Requires Chrome v88 or later.')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    expect(claim('Requires Chrome M88 or later.')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    expect(claim('Tested on Chrome 88-120.')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    // a top-level list item owns its nested items, with or without a blank line between them
+    expect(claim('- Chrome\n  - 88 or later\n- Safari\n  - 15.4 or later')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    expect(claim('- Safari\n\n  - 15.4 or later')).toContain('README.md:3: the paragraph names `Safari` and holds `15.4`');
+    expect(claim('- Chrome is a browser\n\n  - ok\n- 88 rows')).toBe('');
+    expect(claim('Chrome and 4px and 15.4')).toContain('holds `15.4`');
   });
 
   it('the README names no logical corner radius (no stylesheet uses one) and says where the table is', () => {
@@ -204,6 +238,36 @@ describe('what the collector cannot classify is refused, not guessed', () => {
       expect(out, css).toHaveLength(1);
       expect(out[0]).toContain('the at-rule is refused');
       expect(out[0]).toContain(css.split(' ')[0] ?? '');
+    }
+  });
+});
+
+describe('at-rules and enclosures the collector refuses, one case each', () => {
+  const body = '{ .a { color: var(--ds-color-text-primary); } }';
+  it.each([
+    ['@layer', `@layer base ${body}`],
+    ['@container', `@container (min-width: 10em) ${body}`],
+    ['@supports', `@supports (display: grid) ${body}`],
+    ['@import', '@import "x.css";'],
+    ['@font-face', '@font-face { font-family: x; src: local(x); }'],
+    ['@property', "@property --x { syntax: '<length>'; inherits: false; initial-value: 0px; }"],
+    ['@scope', `@scope (.b) ${body}`],
+    ['@starting-style', `@starting-style ${body}`],
+    ['@namespace', '@namespace svg url(http://www.w3.org/2000/svg);'],
+    ['@page', '@page { margin: 0; }'],
+  ])('%s is refused as an at-rule, quoting it', (name, css) => {
+    const out = refusedSyntax('A.css', css);
+    expect(out, name).toHaveLength(1);
+    expect(out[0]).toContain('the at-rule is refused');
+    expect(out[0]).toContain(name);
+  });
+
+  it('an @media inside an @media (or inside any at-rule) is refused: the stylesheets are flat', () => {
+    const inner = '@media (prefers-reduced-motion: reduce) { .a { animation: none; } }';
+    for (const css of [`@media (min-width: 9999em) { ${inner} }`, `@media (forced-colors: active) { ${inner} }`]) {
+      const out = refusedSyntax('A.css', css);
+      expect(out, css).toHaveLength(1);
+      expect(out[0]).toContain('an at-rule inside an at-rule is refused');
     }
   });
 });

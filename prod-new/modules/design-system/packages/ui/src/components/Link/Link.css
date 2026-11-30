@@ -1,0 +1,102 @@
+/* Every value is a token (var(--ds-...)). The guard in test/guard.test.ts refuses a raw colour, length or duration.
+   Every rule that styles the link is on `:any-link`: an anchor with no `href` (a refused `javascript:` URL) is a placeholder, not a link, and is drawn as plain text.
+   `:visited` is not styled. The theme contract has a link colour and a hover colour and no visited colour, so a visited link looks like an unvisited one
+   (the colour rule below covers both). */
+.ds-link:any-link {
+  color: var(--ds-color-text-link);
+  text-decoration: underline;
+  text-decoration-thickness: var(--ds-border-width-thin);
+  overflow-wrap: anywhere;
+  border-radius: var(--ds-radius-sm);
+}
+
+.ds-link:any-link:hover {
+  color: var(--ds-color-text-link-hover);
+  text-decoration-thickness: var(--ds-border-width-medium);
+}
+
+/* A link outside running text: no underline at rest outside forced colours (it is not inside a sentence, so colour alone is allowed), the underline on hover and on
+   keyboard focus, and at rest in forced colours (see below). */
+.ds-link--standalone:any-link {
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: var(--ds-space-inline-lg);
+  padding-block: var(--ds-space-inset-sm);
+  padding-inline: var(--ds-space-inline-xs);
+  text-align: center;
+  text-decoration: none;
+}
+
+.ds-link--standalone:any-link:hover,
+.ds-link--standalone:any-link:focus-visible {
+  text-decoration: underline;
+}
+
+/* Forced colours leave only the system link colour to tell a standalone link from the text around it: it is underlined at rest there, as an inline link is. */
+@media (forced-colors: active) {
+  .ds-link--standalone:any-link {
+    text-decoration: underline;
+  }
+}
+
+/* A link with no text of its own (an icon-only link, named by aria-label) is not exempt from the target size minimum (the "Inline" exception is for a link
+   in a sentence), so it is 24 by 24 by itself in both variants: a flex box with a minimum size, border included (border-box), whatever the line around it. It
+   has no shape beyond the icon the caller passes: a border in a transparent colour is invisible in normal mode and repainted in a system colour in forced
+   colours, which gives the control an edge. Text links do not get it: it would box each line of a wrapped inline link. */
+.ds-link--icon-only:any-link {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ds-space-inline-lg);
+  min-block-size: var(--ds-space-inline-lg);
+  vertical-align: middle;
+  border: var(--ds-border-width-thin) solid transparent;
+}
+
+/* The standalone box keeps its own padding, less the border the icon-only modifier adds, so the two together stay as large as a standalone link. */
+.ds-link--standalone.ds-link--icon-only:any-link {
+  padding-block: calc(var(--ds-space-inset-sm) - var(--ds-border-width-thin));
+  padding-inline: calc(var(--ds-space-inline-xs) - var(--ds-border-width-thin));
+}
+
+.ds-link:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+/* The icon is a decorative box before or after the text. It is an atomic inline, so the underline of the link is not drawn through it. */
+.ds-link__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+.ds-link__icon--leading {
+  margin-inline-end: var(--ds-space-inline-sm);
+}
+
+.ds-link__icon--trailing {
+  margin-inline-start: var(--ds-space-inline-sm);
+}
+
+.ds-link__icon > :is(svg, img) {
+  flex: none;
+  inline-size: var(--ds-space-inline-md);
+  block-size: var(--ds-space-inline-md);
+  object-fit: contain;
+}
+
+/* The words that warn of a new window: part of the accessible name, not drawn (the visually hidden idiom). */
+.ds-link__cue {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

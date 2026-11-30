@@ -1,7 +1,7 @@
 // provenance: candidate; ttl: 2027-06-30; subject: Input is a native text input with an associated label, hint and error wired by aria-describedby, aria-invalid only while invalid, and both controlled and uncontrolled use; pinning: true
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createRef, useState } from 'react';
+import { StrictMode, createRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { descriptionOf, inputOf } from '../../../test/support/form.ts';
@@ -286,5 +286,87 @@ describe('Input type and role', () => {
     render(<Input label="Field" {...stray} />);
     expect(screen.queryByRole('button')).toBeNull();
     expect(inputOf(screen.getByRole('textbox')).getAttribute('role')).toBeNull();
+  });
+});
+
+describe('Input id the caller leaves unusable', () => {
+  // An empty id is not "the caller's id": the label's for would point nowhere and the hint id would be "-hint" on every such field.
+  // An id with ASCII whitespace is refused the same way: in aria-describedby it would be read as two ids.
+  it.each([[''], ['a b'], [' '], ['a\tb']])('id=%j is replaced by a generated id: named, described, unique across two instances', (bad) => {
+    const { container } = render(
+      <>
+        <Input label="One" id={bad} hint="Hint one" error="Error one" />
+        <Input label="Two" id={bad} hint="Hint two" />
+      </>,
+    );
+    const one = screen.getByRole('textbox', { name: 'One' });
+    const two = screen.getByRole('textbox', { name: 'Two' });
+    expect(one.id).not.toBe('');
+    expect(one.id).not.toBe(two.id);
+    expect(/\s/.test(one.id + two.id)).toBe(false);
+    expect(container.querySelector(`label[for="${one.id}"]`)?.textContent).toBe('One');
+    expect(descriptionOf(one)).toEqual(['Hint one', 'Error one']);
+    expect(descriptionOf(two)).toEqual(['Hint two']);
+    const ids = [...container.querySelectorAll('[id]')].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => id !== '' && !id.startsWith('-'))).toBe(true);
+  });
+
+  it('reports once in development, naming the component and the rejected id, when it replaces a caller id', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { rerender } = render(<Input label="One" id="a b" />);
+      expect(error).toHaveBeenCalledTimes(1);
+      const message = String(error.mock.calls[0]?.[0]);
+      expect(message).toContain('Input');
+      expect(message).toContain('"a b"');
+      rerender(<Input label="One" id="a b" />);
+      expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('textbox', { name: 'One' }).id).not.toBe('a b');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('reports once under StrictMode too, and for an empty id', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { rerender } = render(<StrictMode><Input label="One" id="" /></StrictMode>);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(String(error.mock.calls[0]?.[0])).toContain('""');
+      rerender(<StrictMode><Input label="One" id="" /></StrictMode>);
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('reports nothing for a valid or an absent caller id, and nothing in production', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      render(<StrictMode><><Input label="One" id="mine" /><Input label="One" /></></StrictMode>);
+      expect(error).not.toHaveBeenCalled();
+      vi.stubEnv('NODE_ENV', 'production');
+      render(<Input label="One" id="a b" />);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      error.mockRestore();
+    }
+  });
+
+  it('a usable caller id (non-empty, no whitespace) is kept for the control, the hint and the error', () => {
+    const { container } = render(<Input label="One" id="mine" hint="H" error="E" />);
+    expect(screen.getByRole('textbox', { name: 'One' }).id).toBe('mine');
+    expect(container.querySelector('#mine-hint')?.textContent).toBe('H');
+    expect(container.querySelector('#mine-error')?.textContent).toBe('E');
+  });
+
+  it('the hint has no role: only the error is a live region', () => {
+    const { container } = render(<Input label="One" hint="H" />);
+    expect(container.querySelector('.ds-input__hint')?.hasAttribute('role')).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('log')).toBeNull();
   });
 });

@@ -80,4 +80,26 @@ describe('what the form-control types refuse', () => {
     expect(screen.getAllByRole('checkbox')).toHaveLength(4);
     expect(screen.getAllByRole('switch')).toHaveLength(1);
   });
+
+  it('Checkbox and Switch: an optional title, null, a boolean and an empty aria-label are not names', () => {
+    const maybeTitle = ((): string | undefined => 'Row')();
+    // @ts-expect-error an optional title is not a name
+    render(<Checkbox>{maybeTitle}</Checkbox>);
+    // @ts-expect-error null is not content
+    render(<Checkbox>{null}</Checkbox>);
+    // @ts-expect-error an empty label is not a name
+    render(<Checkbox aria-label="" />);
+    // @ts-expect-error an empty labelledby is not a name
+    render(<Checkbox aria-labelledby="" />);
+    // @ts-expect-error an optional title is not a name
+    render(<Switch>{maybeTitle}</Switch>);
+    // @ts-expect-error a boolean draws nothing
+    render(<Switch>{false}</Switch>);
+    // @ts-expect-error an empty label is not a name
+    render(<Switch aria-label="" />);
+    // @ts-expect-error an empty labelledby is not a name
+    render(<Switch aria-labelledby="" />);
+    render(<Checkbox>{maybeTitle ?? 'Row'}</Checkbox>);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(5);
+  });
 });

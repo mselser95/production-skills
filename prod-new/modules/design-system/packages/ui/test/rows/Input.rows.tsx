@@ -31,4 +31,14 @@ export const rows: readonly Row[] = [
   { component: 'Input', state: 'with a value, autocomplete and a caller id', render: () => <Input label="Email" id="email-field" autoComplete="email" defaultValue="ada@example.com" /> },
   { component: 'Input', state: 'each allowed type', render: () => <div>{INPUT_TYPES.map((type) => <Input key={type} label={`Field ${type}`} type={type} />)}</div> },
   { component: 'Input', state: 'inside a form, next to plain text', render: () => <form><p>Account</p><Input label="Email" name="email" /></form> },
+  {
+    component: 'Input',
+    state: 'a long value as a flex item of a narrow row (the wrapper is the item)',
+    render: () => (
+      <div style={{ display: 'flex', gap: '1rem', inlineSize: '16rem' }}>
+        <Input label="Unbrokenlabelofanaccountholderthatcannotwrap" hint="Ahintwithoneunbrokenwordthatcannotwrapeither" data-scrollable defaultValue={'x'.repeat(120)} />
+        <span>Next to it</span>
+      </div>
+    ),
+  },
 ];

@@ -1,6 +1,6 @@
-import { useId } from 'react';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
+import { useFieldId } from '../../internal/fieldId.ts';
 import { isPresent } from '../../internal/present.ts';
 import './Input.css';
 
@@ -30,9 +30,8 @@ export interface InputProps extends Omit<ComponentPropsWithRef<'input'>, 'type' 
  * The component owns `role` (dropped), `aria-invalid` and `aria-describedby`, and restricts `type` to `INPUT_TYPES` (a caller's `aria-describedby` is kept and extended).
  */
 export function Input({ label, hint, error, invalid = false, id, type, className, disabled, required, 'aria-describedby': describedBy, ref, ...rest }: InputProps) {
-  const generated = useId();
   const kind = INPUT_TYPES.find((t) => t === type) ?? 'text';
-  const fieldId = id ?? generated;
+  const fieldId = useFieldId(id, 'Input');
   const hintId = `${fieldId}-hint`;
   const errorId = `${fieldId}-error`;
   const hasHint = isPresent(hint);

@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { APP_ORIGIN, APP_PORT, HOST, PROJECT_DEFS, SPEC_PROJECTS } from './e2e/support/constants.ts';
+import { KNOWN_FAILURES, KNOWN_FAILURES_PINNED } from './e2e/support/known-failures.ts';
+import { validateKnownFailures } from './e2e/support/known-failures-check.ts';
 import { MANIFEST_PATH } from './e2e/support/manifest.ts';
 
 // The gallery's browser test tier: ONE engine in three viewport classes plus a dark-scheme narrow one, over the PRODUCTION build of the
@@ -15,6 +17,9 @@ import { MANIFEST_PATH } from './e2e/support/manifest.ts';
 if (process.env['TEST_WORKER_INDEX'] === undefined) {
   const pre = spawnSync(process.execPath, [fileURLToPath(new URL('./e2e/support/preflight.ts', import.meta.url))], { encoding: 'utf8', timeout: 20_000 });
   if (pre.status !== 0) throw new Error(`the browser test tier refused to start:\n${pre.stdout}${pre.stderr}`);
+  // The known-failure list is judged as a VALUE (its size against the pin, each entry's check, reason and patterns), never from its source text.
+  const kf = validateKnownFailures(KNOWN_FAILURES, KNOWN_FAILURES_PINNED);
+  if (kf.length > 0) throw new Error(`the browser test tier refused to start:\n${kf.join('\n')}`);
   const man = spawnSync(process.execPath, [fileURLToPath(new URL('./scripts/manifest.ts', import.meta.url)), MANIFEST_PATH], { encoding: 'utf8', timeout: 60_000 });
   if (man.status !== 0) throw new Error(`the row manifest could not be written:\n${man.stdout}${man.stderr}`);
   const argv = process.argv.slice(2);

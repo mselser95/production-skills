@@ -56,6 +56,7 @@ export const FLOOR_TABLE: readonly FloorRow[] = [
   row('accent-color', 93, 93, 92, 26.2, 'enhancement', 'verified: 2026-11-29', "the checkbox is drawn in the platform's default accent colour (Safari 15.4 to 26.1 support it partially: no minimum contrast)"),
   row('gap', 84, 84, 63, 14.1, 'enhancement', 'verified: 2026-11-29', 'flex items (icon and label, control and label) touch: spacing is lost, nothing overlaps'),
   row('overflow-wrap: anywhere', 80, 80, 65, 15.4, 'enhancement', 'verified: 2026-11-29', 'the declaration is dropped: an unbroken long word overflows its box instead of wrapping'),
+  row('text-decoration-thickness', 89, 89, 70, 12.1, 'enhancement', 'verified: 2026-11-30', 'the declaration is dropped: the underline of a link keeps the browser\'s own thickness (it is still drawn, so the link is still told from the text without colour), and hover does not thicken it'),
   row('@media (forced-colors)', 89, 79, 89, 16, 'enhancement', 'verified: 2026-11-29', 'the rule only matters in forced-colours mode (the Switch thumb border); without the query that mode is not detected. Safari parses the query from 16 but `active` never matches there'),
 ];
 
@@ -93,8 +94,11 @@ export const UNIVERSAL: readonly UniversalRow[] = [
   u('max-inline-size', 57, 41, 12.1), u('min-block-size', 57, 41, 12.1), u('min-inline-size', 57, 41, 12.1), u('object-fit', 32, 36, 10),
   u('opacity', 1, 1, 1), u('outline', 1, 1.5, 1.2), u('outline-offset', 4, 15, 5), u('overflow-wrap', 23, 49, 7), u('padding', 1, 1, 1),
   u('position', 1, 1, 1), u('text-align', 1, 1, 1), u('transform', 36, 16, 9), u('transition', 26, 16, 9), u('visibility', 1, 1, 1),
+  u('resize', 1, 4, 3),
+  u('margin-inline-end', 69, 41, 12.1), u('text-decoration', 1, 1, 1), u('overflow', 1, 1, 1), u('clip', 1, 1, 1), u('white-space', 1, 1, 1), u('vertical-align', 1, 1, 1),
+  u('flex-wrap', 29, 28, 9), u('align-self', 29, 20, 9),
   // values, pseudos, at-rules, syntax
-  u('calc()', 26, 16, 7), u('var()', 49, 31, 9.1), u('rotate()', 36, 16, 9), u('custom property', 49, 31, 9.1),
+  u('rect()', 1, 1, 1), u(':any-link', 65, 50, 9), u('calc()', 26, 16, 7), u('var()', 49, 31, 9.1), u('rotate()', 36, 16, 9), u('custom property', 49, 31, 9.1),
   u(':hover', 1, 1, 1), u(':active', 1, 1, 1), u(':checked', 1, 1, 3.1), u(':disabled', 1, 1, 3.1), u('::placeholder', 57, 51, 10.1),
   u('@keyframes', 43, 16, 9), u('@media', 21, 3.5, 4), u('@media (prefers-reduced-motion)', 74, 63, 10.1),
   u('attribute selector', 1, 1, 3), u('selector combinators', 1, 1, 1),
@@ -137,6 +141,7 @@ export function refusedSyntax(sheet: string, css: string): string[] {
   for (const n of parsed.nested) out.push(`${sheet}:${n.line} ${n.parent}: \`${n.text.slice(0, MAX_PRELUDE)}\` is inside a style rule: nested rules are refused: the package's stylesheets are flat (nesting is newer than the browser floor)`);
   for (const p of parsed.preludes) {
     const at = /^@([a-z-]+)/i.exec(p.text)?.[1]?.toLowerCase();
+    if (p.atRules.length > 0 && at !== undefined) out.push(`${sheet}:${p.line} \`${p.text.slice(0, MAX_PRELUDE)}\`: an at-rule inside an at-rule is refused: the package's stylesheets are flat (an enclosing condition would narrow the inner one)`);
     if (at === 'keyframes') continue;
     if (at !== 'media') {
       out.push(`${sheet}:${p.line} \`${p.text.slice(0, MAX_PRELUDE)}\`: the at-rule is refused: only @media (a listed grammar) and @keyframes are read, a condition of any other at-rule is not`);
@@ -182,21 +187,61 @@ export function floorSentence(floor: Record<Browser, Floor>): string {
   return `Computed browser floor: ${parts.join(', ')}.`;
 }
 
-/** A browser name followed, within a few characters, by a number or `none`: a claim about a version (`Chrome 88`, `Safari/Edge 15.4`, `Firefox none`). */
-const VERSION_CLAIM = /\b(?:chrome|edge|firefox|safari)\b[^.]{0,12}?(?:\d|\bnone\b)/gi;
+/**
+ * A browser or engine name as a word. A vendor prefix (`-webkit-left`, `-moz-right`, `-ms-x`) is not a name (the `-` before it). `Edge` counts only
+ * capitalised or in capitals: the lowercase word is the ordinary one (`the start edge`).
+ */
+const BROWSER_NAME = /(?<![\w-])(?:chrome|chromium|edge|firefox|safari|webkit|gecko|blink)\b/gi;
+
+/** Shapes that are numbers and not versions: a date, a WCAG criterion, a px/rem/em/% quantity (a space before the unit is allowed). Blanked before a digit is looked for. */
+const NOT_A_VERSION = /\b\d{4}-\d{2}-\d{2}\b|\bWCAG\s+\d+(?:\.\d+)*(?:,\s*\d+(?:\.\d+)+)*|(?<![\w.])\d+(?:\.\d+)?\s?(?:px|rem|em|%)(?![\w])/g;
+
+/** A version claim is ANY digit (reported as the whole run it starts, `88`, `15.4`) or the word `none`: no word-boundary or range grammar to maintain. */
+const VERSION_WORD = /[0-9]+(?:\.[0-9]+)*|\bnone\b/gi;
 
 /**
- * Exactly ONE place in a README states a browser floor: the computed sentence occurs exactly once, and no other text names a browser
- * next to a number (a second, contradicting floor). Messages carry the line.
+ * A paragraph is a block of consecutive non-blank lines; a table (consecutive `|` lines) is one block because it has no blank line. A TOP-LEVEL
+ * list item (a line starting `- `, `* ` or `1. ` at column 0) opens a block and owns everything indented under it, nested items included, even
+ * across a blank line, until the next top-level item or unindented text after a blank line. An indented item with no top-level owner opens its
+ * own block. Returns each block with the 1-based line of its first line; a block keeps its line breaks so a name's line can be computed.
+ */
+function paragraphs(text: string): { line: number; text: string }[] {
+  const out: { line: number; text: string }[] = [];
+  let cur: { line: number; text: string } | null = null;
+  let owner: { line: number; text: string } | null = null;
+  let blanks = 0;
+  text.split('\n').forEach((l, i) => {
+    if (l.trim() === '') { cur = null; blanks += 1; return; }
+    const item = /^\s*(?:[-*]|\d+\.)\s/.exec(l);
+    const body = item === null ? l : ' '.repeat(item[0].length) + l.slice(item[0].length);
+    const indented = /^\s/.test(l);
+    if (owner !== null && indented) { owner.text += `${'\n'.repeat(blanks + 1)}${body}`; cur = owner; }
+    else if (cur === null || item !== null) {
+      cur = { line: i + 1, text: body }; out.push(cur);
+      owner = item !== null && !indented ? cur : null;
+    } else cur.text += `\n${body}`;
+    blanks = 0;
+  });
+  return out;
+}
+
+/**
+ * Exactly ONE place in a README states a browser floor: the computed sentence occurs exactly once, and outside it no paragraph holds BOTH a
+ * browser or engine name AND a version claim (any digit, or `none`), wherever they sit in the paragraph (a table cell, number first, a wrapped line).
+ * Messages carry the line of the name and both matches.
  */
 export function floorClaimFindings(readme: string, sentence: string): string[] {
   const out: string[] = [];
   const count = readme.split(sentence).length - 1;
   if (count !== 1) out.push(`the computed floor sentence occurs ${count} times, expected exactly once`);
   const rest = readme.replaceAll(sentence, (m) => ' '.repeat(m.length));
-  for (const m of rest.matchAll(VERSION_CLAIM)) {
-    const line = rest.slice(0, m.index).split('\n').length;
-    out.push(`README.md:${line}: \`${m[0].replace(/\s+/g, ' ')}\` states a browser version outside the computed floor sentence: the floor is stated once`);
+  for (const p of paragraphs(rest)) {
+    const name = [...p.text.matchAll(BROWSER_NAME)].find((m) => m[0] !== 'edge');
+    if (name === undefined) continue;
+    const claim = p.text.replace(NOT_A_VERSION, (m) => ' '.repeat(m.length)).match(VERSION_WORD);
+    if (claim === null) continue;
+    const line = p.line + p.text.slice(0, name.index).split('\n').length - 1;
+    out.push(`README.md:${line}: the paragraph names \`${name[0]}\` and holds \`${claim[0]}\`, a version claim outside the computed floor sentence: the floor is stated once (reword the paragraph if the digit is not a version: \`Edge\` at the start of a sentence, or an identifier with a digit, cannot be told from a browser)`);
   }
   return out;
 }

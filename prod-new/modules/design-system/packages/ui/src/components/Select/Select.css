@@ -1,0 +1,96 @@
+/* The native control and its native indicator are kept: no appearance rule, no drawn chevron. Every value is a token (var(--ds-...)). Logical properties only, so the field mirrors in a right-to-left page. */
+.ds-select {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-stack-xs);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  font-family: var(--ds-font-family-sans);
+  color: var(--ds-color-text-primary);
+}
+
+.ds-select__label {
+  font-size: var(--ds-font-size-sm);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.ds-select__required {
+  margin-inline-start: var(--ds-space-inline-xs);
+  color: var(--ds-color-text-negative);
+}
+
+.ds-select__hint {
+  margin: 0;
+  font-size: var(--ds-font-size-sm);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ds-select__control {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--ds-control-height-md);
+  padding-block: var(--ds-space-inset-xs);
+  padding-inline: var(--ds-space-inline-md);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-default);
+  border-radius: var(--ds-radius-md);
+  background-color: var(--ds-color-surface-page);
+  color: var(--ds-color-text-primary);
+  font-family: inherit;
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  text-align: start;
+  transition: border-color var(--ds-motion-duration-fast) var(--ds-motion-easing-standard);
+}
+
+.ds-select__control:hover {
+  border-color: var(--ds-color-border-strong);
+}
+
+.ds-select__control:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-select__control[aria-invalid='true'] {
+  border-color: var(--ds-color-feedback-negative-border);
+  box-shadow: inset 0 0 0 var(--ds-border-width-thin) var(--ds-color-feedback-negative-border);
+}
+
+.ds-select__control:disabled {
+  background-color: var(--ds-color-surface-disabled);
+  border-color: var(--ds-color-border-disabled);
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ds-select--disabled .ds-select__label,
+.ds-select--disabled .ds-select__hint {
+  color: var(--ds-color-text-disabled);
+}
+
+.ds-select__error {
+  margin: 0;
+  font-size: var(--ds-font-size-sm);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-negative);
+  overflow-wrap: anywhere;
+}
+
+/* Forced colours replace every colour and drop box shadows: an invalid field gets a thicker border instead of a colour. */
+@media (forced-colors: active) {
+  .ds-select__control[aria-invalid='true'] {
+    border-width: var(--ds-border-width-medium);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-select__control {
+    transition: none;
+  }
+}

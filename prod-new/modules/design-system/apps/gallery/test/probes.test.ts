@@ -3,8 +3,8 @@ import { contrast } from '../e2e/support/contrast.ts';
 import { judge, patternFault } from '../e2e/support/judge.ts';
 import { KNOWN_FAILURES } from '../e2e/support/known-failures.ts';
 import type { KnownFailure } from '../e2e/support/known-failures.ts';
-import { judgeContainment, judgeDirection, judgeRing, judgeTargets } from '../e2e/support/probes.ts';
-import type { Box, Geometry, Held, Ring } from '../e2e/support/probes.ts';
+import { INLINE_FLOOR, judgeBoundaries, judgeContainment, judgeDirection, judgeRing, judgeTargets, planStops, underlineVisible } from '../e2e/support/probes.ts';
+import type { Box, Boundary, Geometry, Held, InlineFacts, PlanControl, Ring } from '../e2e/support/probes.ts';
 
 const black = { r: 0, g: 0, b: 0, a: 1 };
 const white = { r: 255, g: 255, b: 255, a: 1 };
@@ -45,6 +45,41 @@ describe('the target-size verdict', () => {
     expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 24, height: 32 }])).toEqual([]);
     expect(judgeTargets([{ desc: 'input', receiver: 'label', width: 16, height: 32 }])[0]).toMatch(/16\.00 x 32\.00/);
     expect(judgeTargets([])).toEqual([]);
+  });
+});
+
+// WCAG 2.2 SC 2.5.8 Target Size (Minimum), exception "Inline": the target is in a sentence or its size is otherwise constrained by the line-height of non-target text.
+describe('the target-size verdict, inline exception', () => {
+  const facts = (over: Partial<InlineFacts> = {}): InlineFacts => ({ anchor: true, display: 'inline', sentence: true, drawsText: true, lineHeight: 18, ...over });
+  const small = (desc: string, inline: InlineFacts, width = 90, height = 18) => ({ desc, receiver: desc, width, height, inline });
+  it('exempts a small link that is inline, draws text and sits in a sentence', () => {
+    expect(judgeTargets([small('a', facts())])).toEqual([]);
+    expect(judgeTargets([small('a', facts({ lineHeight: INLINE_FLOOR }))])).toEqual([]);
+  });
+  it('does not exempt the same link when it is inline-block, naming why', () => {
+    const out = judgeTargets([small('a', facts({ display: 'inline-block' }))]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/90\.00 x 18\.00 CSS px, below 24 x 24: .*display is inline; this one is inline-block/);
+  });
+  it('does not exempt a link alone in its block, or in a list of links', () => {
+    const out = judgeTargets([small('a', facts({ sentence: false }))]);
+    expect(out[0]).toMatch(/exempt only inside a sentence; this one is alone in its block/);
+    expect(judgeTargets([small('a', facts({ sentence: false })), small('a', facts({ sentence: false })), small('a', facts({ sentence: false }))])).toHaveLength(3);
+  });
+  it('does not exempt an icon-only link in a sentence', () => {
+    expect(judgeTargets([small('a', facts({ drawsText: false }), 16, 16)])[0]).toMatch(/this one has no text/);
+  });
+  it('does not exempt a button in a sentence', () => {
+    expect(judgeTargets([small('button[type=button]', facts({ anchor: false }))])[0]).toMatch(/only a link with an href is exempt/);
+  });
+  it('judges an exempt link on the floor: a collapsed line box fails', () => {
+    const out = judgeTargets([small('a', facts({ lineHeight: 4 }), 90, 4)]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/exempt from 24 x 24, but its line box is 4\.00 CSS px tall, below the 12 px floor/);
+  });
+  it('keeps judging a big link and a control that carries no facts (the plain rule)', () => {
+    expect(judgeTargets([small('a', facts({ sentence: false }), 90, 32)])).toEqual([]);
+    expect(judgeTargets([{ desc: 'button', receiver: 'button', width: 10, height: 10 }])[0]).toMatch(/10\.00 x 10\.00 CSS px, below 24 x 24$/);
   });
 });
 
@@ -142,5 +177,74 @@ describe('the verdict of a known failure', () => {
   });
   it('accepts every pattern of the shipped list', () => {
     for (const k of KNOWN_FAILURES) for (const rx of k.match) expect(patternFault(rx), String(rx)).toBeNull();
+  });
+});
+
+// The keyboard plan: a pure function over what the page reports about each control, in document order.
+const ctl = (over: Partial<PlanControl> = {}): PlanControl => ({ radio: false, name: '', owner: null, checked: false, enabled: true, ...over });
+const rad = (name: string, over: Partial<PlanControl> = {}): PlanControl => ctl({ radio: true, name, ...over });
+
+describe('the focus plan (a radio group is one Tab stop)', () => {
+  it('counts every enabled control once when there are no radios, and none that is disabled', () => {
+    const stops = planStops([ctl(), ctl({ enabled: false }), ctl()]);
+    expect(stops).toEqual([{ members: [0], walk: [] }, { members: [2], walk: [] }]);
+  });
+  it('makes one stop of one group of three, walked from the first when none is checked', () => {
+    expect(planStops([rad('g'), rad('g'), rad('g')])).toEqual([{ members: [0, 1, 2], walk: [0, 1, 2] }]);
+  });
+  it('makes two stops of two groups', () => {
+    expect(planStops([rad('a'), rad('a'), rad('b'), rad('b')])).toEqual([{ members: [0, 1], walk: [0, 1] }, { members: [2, 3], walk: [2, 3] }]);
+  });
+  it('leaves a disabled radio out of the group and of the walk', () => {
+    expect(planStops([rad('g'), rad('g', { enabled: false }), rad('g')])).toEqual([{ members: [0, 2], walk: [0, 2] }]);
+  });
+  it('starts the walk at the checked radio (Tab lands there) and still visits every enabled radio once, wrapping round', () => {
+    const stops = planStops([rad('g'), rad('g', { checked: true }), rad('g'), rad('g')]);
+    expect(stops).toEqual([{ members: [0, 1, 2, 3], walk: [1, 2, 3, 0] }]);
+    expect([...(stops[0]?.walk ?? [])].sort()).toEqual([0, 1, 2, 3]);
+  });
+  it('does not land on a disabled checked radio, and takes the first enabled one', () => {
+    expect(planStops([rad('g', { checked: true, enabled: false }), rad('g'), rad('g')])).toEqual([{ members: [1, 2], walk: [1, 2] }]);
+  });
+  it('makes two groups of the same name in two different forms', () => {
+    expect(planStops([rad('g', { owner: 0 }), rad('g', { owner: 0 }), rad('g', { owner: 1 }), rad('g', { owner: 1 })])).toEqual([{ members: [0, 1], walk: [0, 1] }, { members: [2, 3], walk: [2, 3] }]);
+  });
+  it('joins radios of the same name that have no form, and keeps one in a form apart', () => {
+    expect(planStops([rad('g'), rad('g', { owner: 0 }), rad('g')]).map((s) => s.members)).toEqual([[0, 2], [1]]);
+  });
+  it('makes a radio with no name its own group, one stop each', () => {
+    expect(planStops([rad(''), rad('')])).toEqual([{ members: [0], walk: [0] }, { members: [1], walk: [1] }]);
+  });
+  it('puts the stop of a group at the place of the radio Tab lands on, among the other controls', () => {
+    const stops = planStops([rad('g'), ctl(), rad('g', { checked: true })]);
+    expect(stops.map((s) => s.members)).toEqual([[1], [0, 2]]);
+    expect(stops[1]?.walk).toEqual([2, 0]);
+  });
+});
+
+// Forced colours: a text link is shaped by its underline.
+describe('the forced-colours verdict for a text link', () => {
+  const under = (over: Partial<{ line: string; clear: boolean; thickness: string }> = {}) => ({ line: 'underline', clear: false, thickness: '1px', ...over });
+  const link = (over: Partial<Boundary> = {}): Boundary => ({ desc: 'a', boundary: null, ...over });
+  it('accepts a visible underline, whatever else the line list holds, and the default thickness', () => {
+    expect(underlineVisible(under())).toBe(true);
+    expect(underlineVisible(under({ line: 'underline overline', thickness: 'auto' }))).toBe(true);
+    expect(judgeBoundaries([link({ textLink: under() })])).toEqual([]);
+  });
+  it.each([
+    ['no line', under({ line: 'none' })],
+    ['an overline only', under({ line: 'overline' })],
+    ['a transparent colour', under({ clear: true })],
+    ['a zero thickness', under({ thickness: '0px' })],
+  ])('refuses %s', (_why, u) => {
+    expect(underlineVisible(u)).toBe(false);
+    expect(judgeBoundaries([link({ textLink: u })]).join()).toMatch(/a: a text link needs a visible underline, or a border or outline, in forced-colours mode/);
+  });
+  it('accepts a border or outline with no underline', () => {
+    expect(judgeBoundaries([link({ boundary: 'a: border 1px solid rgb(0, 0, 0)' })])).toEqual([]);
+  });
+  it('refuses a link with neither, and a control that is not a text link, with the old reason', () => {
+    expect(judgeBoundaries([link({ textLink: under({ line: 'none' }) })])).toHaveLength(1);
+    expect(judgeBoundaries([link()]).join()).toMatch(/the element that draws the control's shape has no visible non-transparent border or outline/);
   });
 });

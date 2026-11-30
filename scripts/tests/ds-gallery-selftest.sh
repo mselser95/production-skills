@@ -27,6 +27,7 @@ pinned_known_failures=0   # entries of KNOWN_FAILURES in e2e/support/known-failu
 pinned_exceptions=0       # entries of EXCEPTIONS in e2e/support/a11y-policy.ts (a byte copy of the web app's)
 runner_pin="1.65.1"
 orig_home="$HOME"
+orig_tmpdir="${TMPDIR:-/tmp}"   # the tier's full output is saved here (the scratch directory is removed on exit)
 
 # ---- EXTERNAL ANCHORS: the ONE place that lists every piece of text this suite edits in a file OUTSIDE the gallery (the live mutants patch the
 # component package's stylesheets and sources and the token file). A change to that package that moves one of these texts strands its mutant:
@@ -41,6 +42,8 @@ F_CB_CSS="packages/ui/src/components/Checkbox/Checkbox.css"
 F_IN_CSS="packages/ui/src/components/Input/Input.css"
 F_BTN_CSS="packages/ui/src/components/Button/Button.css"
 F_IB_CSS="packages/ui/src/components/IconButton/IconButton.css"
+F_LINK_CSS="packages/ui/src/components/Link/Link.css"
+F_RG_CSS="packages/ui/src/components/RadioGroup/RadioGroup.css"
 F_TOKENS="packages/tokens/src/json/primitives.json"
 anchor A_SW_FOCUS "$F_SW_CSS" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);'
 anchor A_SW_INSET "$F_SW_CSS" $'inset-block-start: 0;\n  inset-inline-start: 0;'
@@ -52,6 +55,9 @@ anchor A_IN_LABEL "$F_IN_CSS" '.ds-input__label {'
 anchor A_ICON_BOX "$F_BTN_CSS" $'.ds-button__icon {\n  display: inline-flex;\n  flex: none;'
 anchor A_ICON_SLOT "$F_BTN_CSS" $'.ds-button__icon > :is(svg, img) {\n  flex: none;\n  inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);'
 anchor A_IB_MD "$F_IB_CSS" $'.ds-button.ds-icon-button--md {\n  min-inline-size: var(--ds-control-height-md);'
+anchor A_LINK_RULE "$F_LINK_CSS" $'.ds-link:any-link {\n  color: var(--ds-color-text-link);'
+anchor A_LINK_STANDALONE "$F_LINK_CSS" $'padding-block: var(--ds-space-inset-sm);\n  padding-inline: var(--ds-space-inline-xs);'
+anchor A_RG_RING "$F_RG_CSS" $'.ds-radio-group__control:focus-visible {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);'
 anchor A_TOKEN_SIZE "$F_TOKENS" '"6": { "$value": "1.5rem" }'
 
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
@@ -79,6 +85,129 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
 checker="$tmp/check.py"
 cat >"$checker" <<'PY'
 import fnmatch, hashlib, json, os, re, sys
+RX_AFTER = "[({,:=!&|?;"   # a `/` after one of these opens a regular expression literal, after anything else it is a division
+def lit_end(s, i, prev):
+    """The end of the string or regular-expression literal that starts at s[i] (None: none starts there). An escape skips one character; a regex's character class may hold a `/`."""
+    c = s[i]
+    if c in "'\"`":
+        j = i + 1
+        while j < len(s) and s[j] != c: j += 2 if s[j] == "\\" else 1
+        return j + 1
+    if c == "/" and prev in RX_AFTER and s[i + 1:i + 2] not in ("/", "*"):
+        j, cls = i + 1, False
+        while j < len(s) and (cls or s[j] != "/"):
+            if s[j] == "\\": j += 1
+            elif s[j] == "[": cls = True
+            elif s[j] == "]": cls = False
+            j += 1
+        return j + 1
+    return None
+def blank_comments(s):
+    """The text with every `//` and `/* */` comment replaced by spaces (newlines kept), strings and regex literals skipped whole so a `//` inside one is not a comment."""
+    out, i, n, prev = [], 0, len(s), ";"
+    while i < n:
+        c = s[i]
+        if c == "/" and s[i + 1:i + 2] == "/":
+            j = s.find("\n", i); j = n if j < 0 else j
+            out.append(" " * (j - i)); i = j; continue
+        if c == "/" and s[i + 1:i + 2] == "*":
+            j = s.find("*/", i + 2); j = n if j < 0 else j + 2
+            out.append(re.sub(r"[^\n]", " ", s[i:j])); i = j; continue
+        j = lit_end(s, i, prev)
+        if j is not None:
+            out.append(s[i:j]); i, prev = j, c; continue
+        out.append(c)
+        if not c.isspace(): prev = c
+        i += 1
+    return "".join(out)
+def lex(s, i):
+    """Tokens (kind, text, position) of comment-free text from s[i]: id (a word or number), lit (a string or a regex literal), p (one other character)."""
+    toks, n, prev = [], len(s), ";"
+    while i < n:
+        c = s[i]
+        if c.isspace(): i += 1; continue
+        j = lit_end(s, i, prev)
+        if j is not None: toks.append(("lit", s[i:j], i)); i, prev = j, c; continue
+        m = re.compile(r"[A-Za-z0-9_$]+").match(s, i)
+        if m: toks.append(("id", m.group(0), i)); i, prev = m.end(), "a"; continue
+        toks.append(("p", c, i)); prev = c; i += 1
+    return toks
+def declaration(src, name):
+    """(tokens after `export const <name>`, initializer index, error): the declaration is looked for OUTSIDE comments, at the start of a line; (None, 0, None): there is none."""
+    text = blank_comments(src)
+    m = re.search(r"(?m)^export\s+const\s+" + re.escape(name) + r"\b", text)
+    if not m: return None, 0, None
+    toks, k, depth = lex(text, m.end()), 0, 0
+    while k < len(toks):   # the type annotation, up to the `=` outside any bracket (a `;` inside braces of the annotation is fine, one outside means no initializer)
+        kind, t, pos = toks[k]
+        if kind == "p" and t in "([{": depth += 1
+        elif kind == "p" and t in ")]}": depth -= 1
+        elif kind == "p" and t == ";" and depth == 0: return toks, 0, "no initializer before `;`"
+        elif kind == "p" and t == "=" and depth == 0:
+            if k + 1 < len(toks) and toks[k + 1][1] in ("=", ">") and toks[k + 1][2] == pos + 1: k += 2; continue
+            break
+        k += 1
+    if k + 1 >= len(toks) or toks[k + 1][1] != "[": return toks, 0, "the initializer is not an array literal: `%s`" % text[toks[min(k + 1, len(toks) - 1)][2]:][:40].split("\n")[0] if toks else "empty"
+    return toks, k + 2, None
+def snippet(toks, k):   # the first few tokens of what the scan met and could not count
+    return " ".join(x[1] for x in toks[k:k + 6])
+MUTATORS = r"(?:push|unshift|splice|pop|shift|sort|reverse|fill|copyWithin)"
+def tail_ok(src, name, toks, k, count):
+    """(count, error) once the list's closing `]` is found at toks[k]: what follows it up to the `;` may only be `as <type>` or `satisfies <type>` (no call, no `||`, no `.concat(`: the
+    list would hold more than the literal shows), and nothing else in the file may change the list (a `<name>.push(` or `<name>[i] =` or `<name> =` elsewhere) -- both fail closed."""
+    j = k + 1
+    if j < len(toks) and not (toks[j][0] == "p" and toks[j][1] == ";"):
+        if not (toks[j][0] == "id" and toks[j][1] in ("as", "satisfies")): return None, "after the closing ] of the list: " + snippet(toks, j)
+        while j < len(toks) and not (toks[j][0] == "p" and toks[j][1] == ";"):
+            if toks[j][0] == "p" and toks[j][1] in "()": return None, "after the closing ] of the list: " + snippet(toks, j)
+            j += 1
+    if j >= len(toks): return None, "the declaration is not closed by `;`"
+    text = blank_comments(src)
+    for m in re.finditer(r"\b" + re.escape(name) + r"\s*(?:\.\s*" + MUTATORS + r"\s*\(|\.\s*length\s*=(?!=)|\[[^\]\n]*\]\s*=(?!=)|=(?![=>]))", text):
+        if re.search(r"\bconst\s+$", text[:m.start()]): continue
+        return None, "a later write to the list: " + text[m.start():m.start() + 30].split("\n")[0]
+    return count, None
+def entries(src, name):
+    """(count, error) of the top-level object literals of `export const <name>...= [ ... ]`, whatever their layout; (None, None): no such declaration. The text is read ONCE and
+    only to WARN EARLY: the run-time pin (the browser tier's config, validateKnownFailures) is the proof, so anything this scan cannot count FAILS CLOSED. Comments are blanked
+    first (a commented-out entry, or a header comment naming the array, is nothing); strings and regex literals are skipped whole. At depth 1 of the array only `{...}`
+    object literals separated by commas are accepted: a call, a spread, an identifier or a parenthesised expression is an error naming what was found."""
+    toks, k, err = declaration(src, name)
+    if toks is None: return None, None
+    if err is not None: return None, err
+    count, n, want_elem = 0, len(toks), True
+    while k < n:
+        kind, t, pos = toks[k]
+        if kind == "p" and t == "]": return tail_ok(src, name, toks, k, count)
+        if want_elem:
+            if not (kind == "p" and t == "{"):
+                return None, snippet(toks, k)
+            depth = 0
+            while k < n:
+                kind, t, pos = toks[k]
+                if kind == "p" and t in "([{": depth += 1
+                elif kind == "p" and t in ")]}":
+                    depth -= 1
+                    if depth == 0: break
+                k += 1
+            count, want_elem, k = count + 1, False, k + 1
+        else:
+            if not (kind == "p" and t == ","):
+                return None, snippet(toks, k)
+            want_elem, k = True, k + 1
+    return None, "the array is not closed"
+def pin_of(src, name):
+    """The integer after `export const <name> =` (None: no declaration; the string `bad`: it is not a plain integer literal)."""
+    text = blank_comments(src)
+    m = re.search(r"(?m)^export\s+const\s+" + re.escape(name) + r"\s*=\s*(\S[^;\n]*?)\s*;?\s*$", text)
+    if not m: return None
+    return int(m.group(1)) if re.fullmatch(r"[0-9]+", m.group(1)) else "bad"
+CANNOT = "cannot count the %s from its text (found `%s` at depth 1): the run-time pin is the proof: write entries as object literals or update this scanner"
+if len(sys.argv) == 4 and sys.argv[1] == "--entries":   # --entries <name> <file>: print the number of entries (-1: no such array, "ERR <what was found>": cannot count)
+    f, e = entries(open(sys.argv[3], encoding="utf-8").read(), sys.argv[2])
+    print("ERR " + e if e is not None else -1 if f is None else f); sys.exit(0)
+if len(sys.argv) == 4 and sys.argv[1] == "--pin":   # --pin <name> <file>
+    print(pin_of(open(sys.argv[3], encoding="utf-8").read(), sys.argv[2])); sys.exit(0)
 gal, web, rows_dir, modjson, root_ws, pin, pinned_kf, pinned_exc = sys.argv[1:9]
 pinned_kf, pinned_exc = int(pinned_kf), int(pinned_exc)
 out = []
@@ -184,15 +313,18 @@ rs = strip_comments(read(gal, "e2e/rows.spec.ts"))
 say("judgeContainment(await held(page))" in rs and "judgeTargets(targets)" in rs and "clickTargets(page)" in rs and "'containment'" in rs and "'target-size'" in rs and ".filter(" not in rs and "includes(row.component" not in rs, "rows.spec.ts runs the containment and the target-size checks on EVERY row (what the row renders decides which has controls: no filter, no list of component names)")
 
 # 8. pinned list sizes
-kf = strip_comments(read(gal, "e2e/support/known-failures.ts"))
-n_kf = len(re.findall(r"\{ check: '", kf))
-n_match = len(re.findall(r"\{ check: '[^\n]*\bmatch: ", kf))
-say(n_match == n_kf, "every known-failure entry names the problems it excuses (`match`): %d entries, %d `match` fields (an entry without one would excuse a whole row)" % (n_kf, n_match))
-say(n_kf == pinned_kf, "the known-failure list has the pinned %d entries (it has %d): adding one is a deliberate edit of this suite, and a fixed component deletes its entry" % (pinned_kf, n_kf))
-ap = strip_comments(read(gal, "e2e/support/a11y-policy.ts"))
-m = re.search(r"EXCEPTIONS: readonly Exception\[\] = \[(.*?)\];", ap, re.S)
-n_exc = len(re.findall(r"\brule:", m.group(1))) if m else -1
-say(n_exc == pinned_exc, "the accessibility exception table has the pinned %d entries (it has %d)" % (pinned_exc, n_exc))
+kf_src, kf_name = read(gal, "e2e/support/known-failures.ts"), "KNOWN_FAILURES"
+n_kf, kf_err = entries(kf_src, kf_name)
+pin_kf = pin_of(kf_src, "KNOWN_FAILURES_PINNED")
+if n_kf is None:
+    say(False, ("the known-failure list: " + CANNOT % ("known-failure list", kf_err)) if kf_err is not None else "known-failures.ts has no `export const KNOWN_FAILURES` declaration outside comments")
+elif pin_kf is None or pin_kf == "bad":
+    say(False, "cannot read KNOWN_FAILURES_PINNED from known-failures.ts as a plain integer literal (`export const KNOWN_FAILURES_PINNED = <digits>;`): the run-time pin is the proof, and the pin must be readable here too")
+else:
+    say(n_kf == pin_kf == pinned_kf, "the known-failure list has the pinned %d entries (it has %d; KNOWN_FAILURES_PINNED says %d): adding one is a deliberate edit of the list, of that pin and of this suite, and a fixed component deletes its entry. An early warning only: the browser tier's config proves it on the value at run time" % (pinned_kf, n_kf, pin_kf))
+n_exc, exc_err = entries(read(gal, "e2e/support/a11y-policy.ts"), "EXCEPTIONS")
+if n_exc is None: say(False, ("the accessibility exception table: " + CANNOT % ("exception table", exc_err)) if exc_err is not None else "a11y-policy.ts has no `export const EXCEPTIONS` declaration outside comments")
+else: say(n_exc == pinned_exc, "the accessibility exception table has the pinned %d entries (it has %d)" % (pinned_exc, n_exc))
 
 # 8b. the rows-support plugin: refuses test-tree imports at resolve time, checks the built bundle, stubs the one inert helper
 stub = strip_comments(read(gal, "rows-support-stub.ts"))
@@ -206,6 +338,11 @@ body = sec.group(1) if sec else ""
 needs = ["e2e:prepare", "run e2e", "Known failures", "Not proven", "known-failures.ts", "?c=<Component>&row=", "GALLERY_LIVE=1", "ds-gallery-selftest.sh", "design-system alone", "not judged"]
 miss = [n for n in needs if n not in body]
 say(sec is not None and not miss, "design-system README has its '## Gallery' section with what it is, how to run it, the known-failure list and what is not proven" + ("" if not miss else ": missing " + ", ".join(miss)))
+pr_src = read(gal, "e2e/support/probes.ts")
+ni = re.search(r"export function notInline.*?\n}\n", pr_src, re.S)
+ni = ni.group(0) if ni else ""
+inline_ok = all(x in ni for x in ["!f.anchor", "f.display !== 'inline'", "!f.drawsText", "!f.sentence"]) and "SC 2.5.8" in pr_src and "INLINE_FLOOR" in pr_src and not re.search(r"classList|className|class=", pr_src[pr_src.find("export async function clickTargets"):pr_src.find("export function judgeTargets")]) and "SC 2.5.8" in body and "Inline: the target is in a sentence" in body
+say(inline_ok, "the inline exception of the target-size check (WCAG 2.2 SC 2.5.8, cited in probes.ts and the README) tests the four conditions (an anchor with an href, display inline, drawn text of its own, drawn text of non-target around it) from the rendered page, with a floor, and reads no class name")
 
 # 10. no product name in code comments or README prose
 BRAND = re.compile(r"\b(playwright|axe|axe-core|chromium|chrome|vite|vitest|react|storybook|firefox|webkit|safari|jest|cypress|lighthouse)\b", re.I)
@@ -273,16 +410,6 @@ if grep -q '^ok' <<<"$c"; then
   ANCHOR_TEXTS=("${saved_texts[@]}")
 fi
 
-# ---- unit-test and typecheck files exist and the gallery has no committed build output
-if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
-[[ -n "$(find "$gal/test" -name '*.test.ts' 2>/dev/null | head -n 1)" ]] && pass "the unit test script runs real test files (test/*.test.ts)" || fail "no unit test files"
-
-# ---- mutations of the hermetic rules: each on a scratch placement, the unmutated placement of the same function GREEN first
-place() { # <name>: gallery, web, rows dir and module.json copied side by side under $tmp/m/<name>
-  local d="$tmp/m/$1"; mkdir -p "$d/web/e2e/support" "$d/rows"
-  cp -R "$gal" "$d/gal"; cp -R "$web/e2e/." "$d/web/e2e/"; cp "$ui_rows"/* "$d/rows/"; cp "$ds_mod/module.json" "$ds_mod/README.md" "$d/"
-  echo "$d"
-}
 patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
   python3 -I -B - "$1" "$2" "$3" <<'PY'
 import sys
@@ -292,14 +419,307 @@ if old not in s: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PY
 }
-patch1() { # <file> <old> <new>: like patch, and the anchor must occur EXACTLY once in the file it edits
-  python3 -I -B - "$1" "$2" "$3" <<'PY'
-import sys
+patch1() { # <file> <old> <new>: like patch, the anchor occurs EXACTLY once in the file it edits; in the live section (WS set) the file must lie inside the scratch workspace, a file outside the gallery needs a (file, anchor) pair DECLARED in the EXTERNAL ANCHORS block, and the file changed is appended to the mutant's write log
+  WS="${ws:-}" WLOG="${wlog:-}" ANCHORS="${tmp}/anchors.bin" python3 -I -B - "$1" "$2" "$3" <<'PY'
+import os, sys
 p, old, new = sys.argv[1:4]
+ws, wlog, tab = os.environ["WS"], os.environ["WLOG"], os.environ["ANCHORS"]
+rel = None
+if ws:
+    rel = os.path.relpath(os.path.realpath(p), os.path.realpath(ws))
+    if rel.startswith(".."):
+        print("patch1 refused: %s lies outside the scratch workspace" % p, file=sys.stderr); sys.exit(1)
+    if rel != "apps/gallery" and not rel.startswith("apps/gallery/"):
+        parts = open(tab, "rb").read().decode("utf-8").split("\0")
+        if (rel, old) not in set(zip(parts[0::2], parts[1::2])):
+            print("patch1 refused: (%s, %r) is not a declared pair of the EXTERNAL ANCHORS block: declare the anchor there and use it" % (rel, old[:40]), file=sys.stderr); sys.exit(1)
 s = open(p).read()
-if s.count(old) != 1: sys.exit(1)
+if s.count(old) != 1:
+    print("patch1 refused: the anchor occurs %d times in %s, not once" % (s.count(old), p), file=sys.stderr); sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
+if wlog:
+    with open(wlog, "a") as f: f.write(rel + "\n")
 PY
+}
+gpatch() { # <file> <old> <new>: the gallery-local mutant helper (live section): the file must lie under "$g/" (the scratch copy of the gallery), the anchor occurs exactly once
+  [[ "$1" == "$g"/* && "$1" != *..* ]] && patch1 "$@"
+}
+
+tier_failed_titles() { # <tier output>: the titles of the failed tests, one per line, from the reporter's closing list (the lines under "N failed"), without the rule that pads them
+  awk '/^  [0-9]+ failed$/ { on = 1; next } /^  [0-9]+ [a-z]/ { on = 0 } on && /^    \[/ { sub(/^    /, ""); sub(/ [─-]+$/, ""); print }' <<<"$1"
+}
+# What a RED tier says about itself. A tier that FINISHED prints the reporter's closing summary ("N passed", "N failed", ...) and reports every test the manifest expects; one that
+# did not (a config the loader refused, a web server that never started, the global timeout, a crash) has no summary, or says "N did not run", or reports fewer tests than the
+# manifest expects, and listing "0 failing tests" for it hides that. `tier_summary` sets t_passed t_failed t_skipped t_flaky t_dnr (counts from the closing lines, 0 when absent) and
+# t_seen (1 when any closing count line was found); `tier_first_error` is the first line that reads as an error.
+tier_summary() { # <tier output>
+  t_passed=0; t_failed=0; t_skipped=0; t_flaky=0; t_dnr=0; t_seen=0
+  local l n
+  while IFS= read -r l; do
+    if [[ "$l" =~ ^\ *([0-9]+)\ (passed|failed|skipped|flaky|did\ not\ run)(\ \(|$) ]]; then
+      n="${BASH_REMATCH[1]}"; t_seen=1
+      case "${BASH_REMATCH[2]}" in passed) t_passed=$n;; failed) t_failed=$n;; skipped) t_skipped=$n;; flaky) t_flaky=$n;; *) t_dnr=$n;; esac
+    fi
+  done <<<"$1"
+}
+tier_first_error() { # <tier output>: the line that says why the tier is red: a run-level line (timeout, web server, load failure) first, else the first line that reads as an error; empty when none
+  local l pass
+  for pass in 1 2; do
+    while IFS= read -r l; do
+      if [[ $pass -eq 1 && ( "$l" =~ Timed\ out\ waiting || "$l" =~ Process\ from\ config\.webServer || "$l" =~ Cannot\ find\ module || "$l" =~ ERR_[A-Z_]+ || "$l" =~ ELIFECYCLE ) ]] \
+        || [[ $pass -eq 2 && ( "$l" =~ ^\ *(Error|[A-Za-z]*Error):\  || "$l" =~ error\ TS[0-9]+ || "$l" =~ [0-9]+\ did\ not\ run ) ]]; then
+        l="${l#"${l%%[![:space:]]*}"}"; printf '%s' "${l:0:200}"; return 0
+      fi
+    done <<<"$1"
+  done
+}
+tier_finished() { # <tier output> <expected test count>: 0 only when the reporter closed with its summary, nothing "did not run", and as many tests were reported as the manifest expects
+  tier_summary "$1"
+  [[ $t_seen -eq 1 && $t_dnr -eq 0 && $((t_passed + t_failed + t_skipped + t_flaky)) -ge $2 ]]
+}
+tier_failure_text() { # <tier output> <rc> <expected count> <saved log path> <titles listed>: the one FAIL line for a tier that was not green
+  local out="$1" rc="$2" want="$3" log="$4" titles="$5" err ran reason extra
+  err="$(tier_first_error "$out")"
+  if tier_finished "$out" "$want"; then
+    printf '%s' "rc=$rc want $want passed; $(grep -E ' passed| failed|skipped|flaky' <<<"$out" | head -n 3 | tr '\n' ' ' | head -c 300); $t_failed test(s) failed${titles:+ ($titles listed below)}${err:+; first error: $err}; full output saved to $log"
+  else
+    ran=$((t_passed + t_failed + t_flaky))
+    if [[ $t_seen -eq 0 ]]; then ran="$(grep -Ec '^ +(✓|✘) +[0-9]+ ' <<<"$out" || true)"; fi
+    if [[ -z "${out//[[:space:]]/}" ]]; then reason="no output at all (the tier died before printing anything)"
+    elif [[ -n "$err" ]]; then reason="$err"
+    elif [[ $t_dnr -gt 0 ]]; then reason="$t_dnr did not run"
+    elif [[ $t_seen -eq 1 ]]; then reason="the closing summary reports only $((t_passed + t_failed + t_skipped + t_flaky)) tests"
+    else reason="no closing summary (last line: $(grep -v '^[[:space:]]*$' <<<"$out" | tail -n 1 | head -c 120))"; fi
+    extra=""; [[ $t_dnr -gt 0 ]] && extra="; $t_dnr did not run"; [[ $t_failed -gt 0 ]] && extra="$extra; $t_failed failed so far"
+    printf '%s' "the tier did not finish: $reason; ran $ran of $want expected tests (rc=$rc$extra); full output saved to $log"
+  fi
+}
+# the listing of failed tests is proven on a fixture shaped like the reporter's closing summary: the failed block only (not the skipped one), the padding rule removed; and a
+# copy that no longer stops at the next block (it would list the skipped test too) is told apart from the real one
+fx=$'\n  2 failed\n    [narrow] › e2e/a.spec.ts:1:1 › A: x ──────\n    [wide] › e2e/b.spec.ts:2:2 › B: y focus ring ───\n  1 skipped\n    [narrow] › e2e/c.spec.ts:3:3 › C: z ──\n  7 passed (3s)\n'
+want_titles=$'[narrow] › e2e/a.spec.ts:1:1 › A: x\n[wide] › e2e/b.spec.ts:2:2 › B: y focus ring'
+[[ "$(tier_failed_titles "$fx")" == "$want_titles" ]] && pass "the tier's failing test titles are listed from the reporter's summary (the failed block only, padding removed)" || fail "tier_failed_titles on a fixture" "$(tier_failed_titles "$fx" | head -c 200)"
+mut_fn="$(declare -f tier_failed_titles | sed 's/ { on = 0 }//')"
+[[ "$mut_fn" != "$(declare -f tier_failed_titles)" ]] && [[ "$(eval "$mut_fn"; tier_failed_titles "$fx")" != "$want_titles" ]] && pass "a title lister that does not stop at the next block lists the skipped test too: RED against the fixture (control above GREEN)" || fail "the title lister's mutant was not told apart from the real one"
+
+# the failure text of a tier that was not green, on fixtures shaped like what Playwright prints: a normal failing summary; a config the loader refused (no summary); the global timeout
+# (a summary with "N did not run"); a summary that reports fewer tests than the manifest expects; a crash with no output at all
+fx_fail=$'  Error: expect(locator).toBeVisible() failed\n  2 failed\n    [narrow] › e2e/a.spec.ts:1:1 › A: x ──────\n    [wide] › e2e/b.spec.ts:2:2 › B: y ──\n  1 skipped\n    [narrow] › e2e/c.spec.ts:3:3 › C: z ──\n  70 passed (3s)\n'
+fx_cfg=$'Error: Cannot find module \'@fixture/missing\'\nRequire stack:\n- /w/playwright.config.ts\n'
+fx_timeout=$'  Error: expect(locator).toBeVisible() failed\n  ✓  1 [narrow] › e2e/a.spec.ts:1:1 › A: x (12ms)\n  ✓  2 [narrow] › e2e/a.spec.ts:2:1 › A: y (12ms)\nError: Timed out waiting 360s for the tier to run\n  3 failed\n    [narrow] › e2e/a.spec.ts:1:1 › A: x ──\n  2 skipped\n  5 did not run\n  40 passed (6.0m)\n'
+fx_short=$'  10 passed (1s)\n'
+tfx() { tier_failure_text "$1" "$2" "$3" "/log/tier.log" "$4"; }
+tfx_check() { # <name> <text> <must match> <must not match>
+  if [[ "$2" =~ $3 ]] && ! [[ "$2" =~ $4 ]]; then pass "the tier's failure text: $1: $(head -c 150 <<<"$2")"; else fail "the tier's failure text: $1" "$(head -c 300 <<<"$2")"; fi
+}
+tfx_check "a normal failing summary says N tests failed, with the first error and the titles count" "$(tfx "$fx_fail" 1 73 2)" "2 test\(s\) failed \(2 listed below\); first error: Error: expect\(locator\)\.toBeVisible\(\) failed; full output saved to /log/tier\.log" "did not finish"
+tfx_check "a config refusal with no summary is a tier that did not finish, with the error line and 0 of N run" "$(tfx "$fx_cfg" 1 73 "")" "^the tier did not finish: Error: Cannot find module '@fixture/missing'; ran 0 of 73 expected tests \(rc=1\); full output saved to /log/tier\.log" "0 failing|test\(s\) failed"
+tfx_check "a global timeout with N did not run names the timeout, the tests that ran and the ones that did not" "$(tfx "$fx_timeout" 1 45 3)" "^the tier did not finish: Error: Timed out waiting 360s for the tier to run; ran 43 of 45 expected tests \(rc=1; 5 did not run; 3 failed so far\)" "^rc=1 want"
+tfx_check "a summary that reports fewer tests than the manifest expects did not finish" "$(tfx "$fx_short" 0 73 "")" "^the tier did not finish: the closing summary reports only 10 tests; ran 10 of 73 expected tests" "test\(s\) failed"
+tfx_check "a crash with no output says so" "$(tfx "" 137 73 "")" "^the tier did not finish: no output at all \(the tier died before printing anything\); ran 0 of 73 expected tests \(rc=137\)" "0 failing"
+# each clause of the finished test is pinned by a mutant: with it dropped, a fixture is called finished (its text no longer starts with "the tier did not finish")
+tfx_mut() { # <name> <sed expression over tier_finished and tier_failure_text> <fixture> <rc> <want>
+  local m1 m2 txt
+  m1="$(declare -f tier_finished | sed "$2")"; m2="$(declare -f tier_failure_text)"
+  [[ "$m1" != "$(declare -f tier_finished)" ]] || { fail "the failure-text mutant '$1' did not change the function"; return; }
+  txt="$( eval "$m1"; eval "$m2"; tfx "$3" "$4" "$5" "" )"
+  if [[ "$txt" != "the tier did not finish"* ]]; then pass "the failure-text mutant '$1' is RED: the fixture is called finished ($(head -c 70 <<<"$txt")...)"; else fail "the failure-text mutant '$1' was not told apart"; fi
+}
+tfx_mut "the count clause dropped" 's/ \&\& \$((t_passed + t_failed + t_skipped + t_flaky)) -ge \$2//' "$fx_short" 0 73
+tfx_mut "the did-not-run clause dropped" 's/ \&\& \$t_dnr -eq 0//' "$fx_timeout" 1 45
+tfx_mut "the summary-seen clause dropped, with an empty manifest count" 's/\$t_seen -eq 1 \&\& //; s/-ge \$2/-ge 0/' "$fx_cfg" 1 73
+
+# ---- the text check (an EARLY WARNING only; it cannot prove that nothing else writes): every anchor the block declares is used by some live mutant, so a dead
+# entry (a mutant deleted, its anchor left behind) rots no more. Only the text after the live-section marker is read as mutants. What text cannot say honestly
+# is "this suite writes nowhere else": a ban list over shell text never closes (a helper defined before the marker, `sed -E -i`, `install`, `git checkout`, a
+# redirect through a variable all write). The PROOF is the run-time comparison in the live section: every live mutant is applied through `mutant` /
+# `stays_green`, and the files that differ from the pristine copy afterwards must EQUAL the files the helpers logged (patch1, gpatch, wrows, and theme_rebuild for
+# what the theme's build wrote); patch1 itself refuses a file outside the gallery whose (file, anchor) pair the block does not declare. The harness is itself
+# proven: refusals and accepted controls in the live section, and a hermetic fixture that runs the real functions.
+use_script="$tmp/anchoruse.py"
+cat >"$use_script" <<'PYU'
+import re, sys
+MARK = "\n# ---- live" + " section\n"
+src = open(sys.argv[1], encoding="utf-8").read()
+if src.count(MARK) != 1:
+    print("FAIL the live-section marker occurs %d times, not once: the anchor-use check cannot tell the mutants from the rest" % src.count(MARK)); sys.exit(0)
+head, tail = src.split(MARK)
+table = re.findall(r'^anchor (A_[A-Z0-9_]+) "\$(F_[A-Z0-9_]+)" ', head, re.M)
+used = set(re.findall(r'\$\{?(A_[A-Z0-9_]+)', "\n".join(l for l in tail.splitlines() if not l.lstrip().startswith("#"))))
+out = ["FAIL anchor %s is declared in the block and used by no live mutant (a dead entry rots: delete it)" % a for a, f in table if a not in used]
+if not table: out.append("FAIL the anchor-use check found no table (it would pass nothing)")
+print("\n".join(out) if out else "ok   every one of the %d declared anchors is used by a live mutant (early warning; the live write check is the proof that nothing else writes)" % len(table))
+PYU
+check_use() { python3 -I -B "$use_script" "$1" 2>&1; }
+self="${BASH_SOURCE[0]}"
+c="$(check_use "$self")"
+report "$c"
+if grep -q '^ok' <<<"$c"; then
+  usepatch() { # <copy> head|tail <old> <new>: tail: the text occurs exactly once after the marker; head: the first occurrence before it
+    python3 -I -B - "$@" <<'PY'
+import sys
+p, part, old, new = sys.argv[1:5]
+M = "\n# ---- live" + " section\n"
+h, t = open(p).read().split(M)
+if part == "head":
+    if old not in h: sys.exit(1)
+    h = h.replace(old, new, 1)
+else:
+    if t.count(old) != 1: sys.exit(1)
+    t = t.replace(old, new, 1)
+open(p, "w").write(h + M + t)
+PY
+  }
+  umut() { # <name> <reason regex> <head|tail> <old> <new>
+    local name="$1" re="$2" part="$3" old="$4" new="$5" cp="$tmp/suite-copy-$RANDOM.sh"
+    cp "$self" "$cp"
+    if ! usepatch "$cp" "$part" "$old" "$new"; then fail "mutation: $name" "the patch changed nothing"; return; fi
+    c="$(check_use "$cp")"
+    if grep -E "^FAIL .*($re)" <<<"$c" >/dev/null; then pass "mutation: $name: the anchor-use check is RED ($(grep -E "^FAIL .*($re)" <<<"$c" | head -n 1 | cut -c1-100)); control GREEN above"
+    else fail "mutation: $name: the anchor-use check was not RED for the stated reason" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+  }
+  umut "an anchor is declared in the block and no mutant uses it" "anchor A_DEAD is declared in the block and used by no live mutant" head 'anchor A_TOKEN_SIZE ' 'anchor A_DEAD "$F_IN_CSS" "dead"
+anchor A_TOKEN_SIZE '
+fi
+
+# ---- the structural entry counter: an entry is an object literal at the top level of the array, whatever its layout
+mkdir -p "$tmp/ent"
+ent() { printf '%s\n' "$2" >"$tmp/ent/$1.ts"; }
+entc() { python3 -I -B "$checker" --entries "${3:-KNOWN_FAILURES}" "$tmp/ent/$1.ts" 2>&1; }
+D='export const KNOWN_FAILURES: readonly KnownFailure[] = ['
+ent one "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];"
+ent multi "$D
+  {
+    check: 'focus',
+    component: 'X',
+    row: 'y',
+    reason: 'r',
+    match: [/^x/],
+  },
+];"
+ent two "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+  {
+    check: 'rtl', component: 'Z',
+    row: 'w', reason: 'q', match: [/^z/],
+  },
+];"
+ent commented "$D
+  // { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+  /* { check: 'rtl' }, */
+];"
+ent braces "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'a { and ] and } in a string, and \"quoted\" \\' too', match: [/\\{x\\]/, /[}\\]]/] },
+];"
+ent none "export const KNOWN_FAILURES: readonly KnownFailure[] = [];"
+ent call "$D
+  kf({ check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] }),
+];"
+ent spread "$D
+  ...made,
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];"
+ent header "/*
+export const KNOWN_FAILURES: readonly KnownFailure[] = [];
+*/
+// KNOWN_FAILURES = []
+$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+  { check: 'rtl', component: 'Z', row: 'w', reason: 'q', match: [/^z/] },
+];"
+ent annot "export const KNOWN_FAILURES: readonly { a: 1; b: 2 }[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];"
+ent noinit "export const KNOWN_FAILURES: readonly KnownFailure[];"
+ent t_concat "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+].concat(more);"
+ent t_filter "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+].filter(live);"
+ent t_or "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+] || other;"
+ent t_const "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+] as const;"
+ent t_satisfies "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+] satisfies readonly KnownFailure[];"
+ent t_push "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+KNOWN_FAILURES.push(extra);"
+ent t_index "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+KNOWN_FAILURES[0] = extra;"
+ent t_reassign "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+KNOWN_FAILURES = [];"
+ent t_read "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+export const n = KNOWN_FAILURES.map(f => f.row).length;
+if (KNOWN_FAILURES.length == 1) {}"
+ent t_nosemi "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+]"
+entcase() { # <fixture> <want> <what>: want is a count, or ERR (cannot count: fails closed)
+  local got; got="$(entc "$1")"
+  if [[ "$got" == "$2" || ( "$2" == ERR && "$got" == "ERR "* ) ]]; then pass "entry counter: $3 -> $2"; else fail "entry counter: $3" "want $2, got $got"; fi
+}
+entcase one 1 "a one-line entry"
+entcase multi 1 "a multi-line entry (the formatter's layout)"
+entcase two 2 "two entries in mixed layouts"
+entcase commented 0 "a commented-out entry (line and block comments)"
+entcase braces 1 "a pattern string and a regex holding { } ] are counted once"
+entcase none 0 "the empty list"
+entcase header 2 "a header comment naming the array (a block comment holding a whole declaration, a line comment) is not the list"
+entcase annot 1 "a type annotation containing ; before the = (inside braces) is counted right"
+entcase call ERR "an entry written as a call FAILS CLOSED (the scanner cannot count it)"
+entcase spread ERR "a spread FAILS CLOSED"
+entcase noinit ERR "a declaration with no initializer FAILS CLOSED"
+entcase t_concat ERR "a list closed by ].concat( FAILS CLOSED (it holds more than the literal shows)"
+entcase t_filter ERR "a list closed by ].filter( FAILS CLOSED"
+entcase t_or ERR "a list closed by ] || other FAILS CLOSED"
+entcase t_const 1 "a list closed by ] as const is counted"
+entcase t_satisfies 1 "a list closed by ] satisfies <type> is counted"
+entcase t_push ERR "a later KNOWN_FAILURES.push( anywhere in the file FAILS CLOSED"
+entcase t_index ERR "a later KNOWN_FAILURES[0] = ... FAILS CLOSED"
+entcase t_reassign ERR "a later reassignment of the name FAILS CLOSED"
+entcase t_read 1 "reading the list (.map, .length ==) later in the file is not a write"
+entcase t_nosemi ERR "a declaration the scanner cannot see closed by ; FAILS CLOSED"
+[[ "$(entc call)" == "ERR kf ( { check : 'focus'"* ]] && pass "entry counter: the fail-closed finding names what it found at depth 1 ($(entc call | cut -c1-48))" || fail "entry counter: the finding does not name the call" "$(entc call)"
+pin() { printf '%s\n' "$2" >"$tmp/ent/$1.ts"; python3 -I -B "$checker" --pin KNOWN_FAILURES_PINNED "$tmp/ent/$1.ts" 2>&1; }
+[[ "$(pin p1 'export const KNOWN_FAILURES_PINNED = 3;')" == 3 && "$(pin p2 'export const KNOWN_FAILURES_PINNED = 1 + 2;')" == bad && "$(pin p3 '// export const KNOWN_FAILURES_PINNED = 5;')" == None && "$(pin p4 'export const KNOWN_FAILURES_PINNED = 0x2;')" == bad ]] && pass "pin reader: a plain integer is read, an expression or a hex literal is refused (fails closed), a commented-out pin is none" || fail "pin reader" "$(pin p1 'export const KNOWN_FAILURES_PINNED = 3;') $(pin p2 'export const KNOWN_FAILURES_PINNED = 1 + 2;')"
+# the mutants of the scanner, each on a copy: the control (the unmutated scanner on the same fixture) is GREEN first
+cmut() { # <name> <fixture> <want unmutated> <want mutated> <old> <new> [<old2> <new2>]
+  local cm="$tmp/check-mut-$RANDOM.py" a b; cp "$checker" "$cm"
+  a="$(python3 -I -B "$checker" --entries KNOWN_FAILURES "$tmp/ent/$2.ts" 2>&1)"
+  if [[ "$a" == "$3"* ]] && patch "$cm" "$5" "$6" && { [[ -z "${7:-}" ]] || patch "$cm" "$7" "$8"; }; then
+    b="$(python3 -I -B "$cm" --entries KNOWN_FAILURES "$tmp/ent/$2.ts" 2>&1)"
+    if [[ "$b" != "$3"* && "$b" == "$4"* ]]; then pass "mutation: $1: RED on the $2 fixture (counts '$b', not '$3'); the unmutated scanner gives '${a:0:20}'"
+    else fail "mutation: $1 was not RED on the $2 fixture" "mutated: $b"; fi
+  else fail "mutation: $1" "control not green or the patch changed nothing ($a)"; fi
+}
+cmut "the fail-closed branches removed (a call is skipped, the object inside it is counted)" call ERR 1 '                return None, snippet(toks, k)' '                k += 1; continue' '                return None, snippet(toks, k)' '                k += 1; continue'
+cmut "comment blanking removed (the declaration inside a header comment is taken for the list)" header 2 0 '    text = blank_comments(src)' '    text = src'
+cmut "the closing-tail check removed (a list closed by .concat( is counted as its literal)" t_concat ERR 1 '        if kind == "p" and t == "]": return tail_ok(src, name, toks, k, count)' '        if kind == "p" and t == "]": return count, None'
+cmut "the closing-tail check removed (a later .push( on the list goes unseen)" t_push ERR 1 '        if kind == "p" and t == "]": return tail_ok(src, name, toks, k, count)' '        if kind == "p" and t == "]": return count, None'
+
+# ---- unit-test and typecheck files exist and the gallery has no committed build output
+if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
+[[ -n "$(find "$gal/test" -name '*.test.ts' 2>/dev/null | head -n 1)" ]] && pass "the unit test script runs real test files (test/*.test.ts)" || fail "no unit test files"
+
+# ---- mutations of the hermetic rules: each on a scratch placement, the unmutated placement of the same function GREEN first
+place() { # <name>: gallery, web, rows dir and module.json copied side by side under $tmp/m/<name>
+  local d="$tmp/m/$1"; mkdir -p "$d/web/e2e/support" "$d/rows"
+  cp -R "$gal" "$d/gal"; cp -R "$web/e2e/." "$d/web/e2e/"; cp "$ui_rows"/* "$d/rows/"; cp "$ds_mod/module.json" "$ds_mod/README.md" "$d/"
+  echo "$d"
 }
 chk() { run_checker "$1/gal" "$1/web" "$1/rows" "$1/module.json" "$root_mod"; }
 d="$(place control)"; c="$(chk "$d")"
@@ -315,6 +735,8 @@ hmut() { # <name> <expected FAIL regex> <patch file relative to the placement> <
   else fail "mutation: $name: the checker was not RED for the stated reason" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
 }
 hmut "one byte changed in a copied support file (a11y.ts)" "support file a11y.ts is byte-identical" "gal/e2e/support/a11y.ts" "analyze()" "analyze() "
+hmut "the display condition of the inline exception dropped from the target-size verdict" "the inline exception of the target-size check" "gal/e2e/support/probes.ts" "if (f.display !== 'inline') return" "if (false) return"
+hmut "the sentence condition of the inline exception dropped from the target-size verdict" "the inline exception of the target-size check" "gal/e2e/support/probes.ts" "if (!f.sentence) return" "if (false) return"
 hmut "one byte changed in the shared pre-flight copy (preflight.ts)" "support file preflight.ts is byte-identical" "gal/e2e/support/preflight.ts" "process.exit(" "process.exit( "
 hmut "one byte changed in the web app's overflow.ts (the gallery copy is now behind)" "support file overflow.ts is byte-identical" "web/e2e/support/overflow.ts" "TOLERANCE = 1" "TOLERANCE = 2"
 hmut "the runner image differs from the web app's" "runner-image is byte-identical" "gal/e2e/runner-image" "sha256:1507" "sha256:1508"
@@ -338,13 +760,176 @@ hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "r
 hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
   { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
 ];"
-hmut "a known-failure entry with no match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "KNOWN_FAILURES: readonly KnownFailure[] = [];" "KNOWN_FAILURES: readonly KnownFailure[] = [{ check: 'focus', component: 'X', row: 'y', reason: 'no match field' }];"
+hmut "the known-failure list gets an entry written as a call (the reviewer's reproducer: two entries, one uncounted)" "cannot count the known-failure list from its text \\(found .kf \\(" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
+  kf({ check: 'rtl', component: 'Z', row: 'w', reason: 'q', match: [/^z/] }),
+];"
+hmut "the known-failure pin is raised with no entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES_PINNED = 0;" "export const KNOWN_FAILURES_PINNED = 1;"
+hmut "the known-failure pin is written as an expression" "cannot read KNOWN_FAILURES_PINNED" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES_PINNED = 0;" "export const KNOWN_FAILURES_PINNED = 0 + 0;"
+hmut "a header comment names the array and the real list has an entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "/*
+export const KNOWN_FAILURES: readonly KnownFailure[] = [];
+*/
+export const KNOWN_FAILURES: readonly KnownFailure[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
+];"
 hmut "the rows spec filters the containment and target-size checks to a list of components" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "for (const row of readManifest()) {" "for (const row of readManifest().filter((r) => ['Button'].includes(r.component))) {"
 hmut "the rows spec no longer measures containment" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeContainment(await held(page))" "judgeContainment([])"
+hmut "the rows spec no longer judges the click targets" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeTargets(targets)" "judgeTargets([])"
 hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "generateBundle(_options, bundle) {" "generateBundleOff(_options, bundle) {"
 hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
+
+# ---- THE WRITE CHECK (the proof that nothing but the helpers writes), written once so the hermetic section proves it and the live section uses it
+# patch1/gpatch/wrows/theme_rebuild append the workspace-relative path they change to $wlog; after a mutant's setup and mutation, and before its test runs, the files
+# whose content differs from the baseline taken right after `restore` MUST EQUAL the logged set. The comparison covers every file of the workspace EXCEPT, by reason:
+#   node_modules (every depth)    installed packages: the tier consumes them, but nothing in a mutant's reach edits them (a known limit: an edit there is not seen)
+#   apps/gallery/.e2e-out         OUTPUT only: the config rewrites manifest.json when it loads and `vite build --outDir .e2e-out/gallery --emptyOutDir` rebuilds the app
+#                                 from source before every server start (playwright.config.ts), so nothing a mutant leaves there is read
+#   apps/gallery/.e2e-report      OUTPUT only: the json report and the artifacts the run writes (playwright.config.ts: reporter outputFile and outputDir); read only by this suite afterwards
+# Everything else is compared, notably packages/theme/dist: it is an INPUT (apps/gallery/src/main.tsx imports the theme's `./css` export, which package.json maps to
+# ./dist/theme.css, and every run bundles it). A raw write there is refused; the one sanctioned way to change it is theme_rebuild, which logs what the build changed.
+# No other `dist`, coverage directory, test-results directory or *.tsbuildinfo is excluded: the tier creates none of them (tsc runs with noEmit), so they are compared by default.
+snap_script="$tmp/snap.py"; snap_base="$tmp/base.snap"; wlog="$tmp/write.log"
+cat >"$snap_script" <<'PYS'
+import hashlib, os, sys
+mode, ws, base = sys.argv[1:4]
+SKIP_NAMES = {"node_modules"}
+SKIP_PATHS = {"apps/gallery/.e2e-out", "apps/gallery/.e2e-report"}
+def snap():
+    d = {}
+    for root, dirs, files in os.walk(ws):
+        dirs[:] = [x for x in dirs if not (x in SKIP_NAMES or os.path.relpath(os.path.join(root, x), ws) in SKIP_PATHS)]
+        for f in files:
+            fp = os.path.join(root, f)
+            try: d[os.path.relpath(fp, ws)] = hashlib.sha256(open(fp, "rb").read()).hexdigest()
+            except OSError: d[os.path.relpath(fp, ws)] = "unreadable"
+    return d
+out = []
+if mode == "save":
+    open(base, "w").write("".join("%s\t%s\n" % kv for kv in sorted(snap().items())))
+elif mode == "tree":   # tree <prefix>: "path<TAB>hash" for every file under the prefix
+    out = ["%s\t%s" % kv for kv in sorted(snap().items()) if kv[0].startswith(sys.argv[4] + "/")]
+else:
+    old = dict(l.rstrip("\n").split("\t") for l in open(base))
+    new = snap()
+    changed = sorted(f for f in set(old) | set(new) if old.get(f) != new.get(f))
+    if mode == "changed": out = changed
+    else:   # unlogged <log>: changed and not in the log
+        logged = set(l.strip() for l in open(sys.argv[4]))
+        out = [f for f in changed if f not in logged]
+print("SNAPSHOT-OK")   # first line, printed only when everything above ran: a crash or an empty output is never read as "nothing changed"
+for l in out: print(l)
+PYS
+wcheck() { # <mode> <args>: the script's answer without its first line; FAILS when the script crashed or did not say SNAPSHOT-OK first (fail closed)
+  local o rc=0
+  o="$(python3 -I -B "$snap_script" "$@" 2>/dev/null)" || rc=$?
+  [[ $rc -eq 0 && "${o%%$'\n'*}" == "SNAPSHOT-OK" ]] || return 1
+  [[ "$o" == *$'\n'* ]] && printf '%s\n' "${o#*$'\n'}"
+  return 0
+}
+wsnap() { wcheck save "$ws" "$snap_base" >/dev/null; }
+apply_mutant() { # <setup> <mutation>: restore, baseline, setup, mutation, then the write check; 0 = the test may run; else 1 with the reason in $apply_err
+  local setup="$1" mutation="$2" f
+  restore
+  wsnap || { apply_err="the write check could not take its snapshot"; return 1; }
+  : >"$wlog"
+  apply_err="$($setup 2>&1)" || { apply_err="the setup failed: $apply_err"; return 1; }
+  apply_err="$($mutation 2>&1)" || { apply_err="the patch changed nothing or failed: $(head -c 240 <<<"$apply_err")"; return 1; }
+  f="$(wcheck unlogged "$ws" "$snap_base" "$wlog")" || { apply_err="the write check could not take its snapshot"; return 1; }
+  f="$(head -n 1 <<<"$f")"
+  [[ -z "$f" ]] || { apply_err="mutant changed $f outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"; return 1; }
+  return 0
+}
+restored_clean() { # after restore: nothing differs from the baseline taken before the mutant; fails closed when the snapshot cannot be taken
+  local c
+  c="$(wcheck changed "$ws" "$snap_base")" || return 1
+  [[ -z "$c" ]]
+}
+theme_rebuild() { # the ONE sanctioned write under packages/theme/dist: run the theme's build, then log every file under it that the build changed (so the comparison stays exact)
+  local pre post
+  pre="$(wcheck tree "$ws" "$snap_base" packages/theme/dist)" || return 1
+  (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1) || return 1
+  post="$(wcheck tree "$ws" "$snap_base" packages/theme/dist)" || return 1
+  [[ -n "$post" ]] || return 1
+  comm -3 <(sort <<<"$pre") <(sort <<<"$post") | sed 's/^\t//' | cut -f1 | sort -u >>"$wlog"
+}
+
+# the write check, proved on a small tree with the real functions (a fake pnpm stands in for the theme's build)
+wfx() { # a fresh fixture workspace in $ws, with the write log and the baseline fresh
+  ws="$(mktemp -d "$tmp/wfx.XXXXXX")"
+  mkdir -p "$ws/packages/theme/dist" "$ws/packages/ui/src" "$ws/packages/new/dist" "$ws/apps/gallery/dist" "$ws/apps/gallery/.e2e-out" "$ws/apps/gallery/.e2e-report" "$ws/node_modules/x" "$ws/packages/ui/node_modules/y"
+  echo ".a{inline-size:2.5rem}" >"$ws/packages/theme/dist/theme.css"; echo "a" >"$ws/packages/ui/src/a.css"; echo "n" >"$ws/packages/new/dist/q.css"
+  echo "g" >"$ws/apps/gallery/dist/g.js"; echo "o" >"$ws/apps/gallery/.e2e-out/m.json"; echo "r" >"$ws/apps/gallery/.e2e-report/r.json"; echo "m" >"$ws/node_modules/x/i.js"; echo "m" >"$ws/packages/ui/node_modules/y/i.js"
+  : >"$wlog"
+}
+mkdir -p "$tmp/fakebin"
+cat >"$tmp/fakebin/pnpm" <<'SH'
+#!/bin/sh
+# stands in for the theme's build: rewrites theme.css and adds a file (FAKE_BUILD=extra: adds the file only)
+[ "${FAKE_BUILD:-}" = extra ] || echo ".a{inline-size:1rem}" >packages/theme/dist/theme.css
+echo "m" >packages/theme/dist/theme.css.map
+SH
+chmod +x "$tmp/fakebin/pnpm"
+restore() { :; }
+f_ok() { echo "b" >>"$ws/packages/ui/src/a.css" && echo "packages/ui/src/a.css" >>"$wlog"; }
+f_rawdist() { echo ".a{inline-size:1rem}" >"$ws/packages/theme/dist/theme.css"; }
+f_rawnew() { echo "x" >>"$ws/packages/new/dist/q.css"; }
+f_rawgal() { echo "x" >>"$ws/apps/gallery/dist/g.js"; }
+f_excluded() { echo "x" >>"$ws/node_modules/x/i.js"; echo "x" >>"$ws/packages/ui/node_modules/y/i.js"; echo "x" >>"$ws/apps/gallery/.e2e-out/m.json"; echo "x" >>"$ws/apps/gallery/.e2e-report/r.json"; }
+f_rebuild() { PATH="$tmp/fakebin:$PATH" theme_rebuild; }
+f_rawthenrebuild() { f_rawdist && FAKE_BUILD=extra PATH="$tmp/fakebin:$PATH" theme_rebuild; }
+wf_expect() { # <name> <mutation> <accepted|refused> <message regex>: the verdict of apply_mutant on a fresh fixture
+  local name="$1" want="$3" rc=0
+  wfx; apply_mutant : "$2" || rc=$?
+  if [[ "$want" == accepted && $rc -eq 0 ]] || { [[ "$want" == refused && $rc -ne 0 ]] && grep -Eq "$4" <<<"$apply_err"; }; then pass "write check (fixture): $name: $want"
+  else fail "write check (fixture): $name was not $want" "rc=$rc; $(head -c 200 <<<"$apply_err" | tr '\n' ' ')"; fi
+}
+wf_all() { # the scenario set; prints one verdict token per line, so a mutant of the check can be compared with the real one
+  local m rc
+  for m in f_ok f_rawdist f_rawnew f_rawgal f_excluded f_rebuild f_rawthenrebuild; do wfx; rc=0; apply_mutant : "$m" || rc=$?; echo "$m $rc"; done
+}
+WF_OK='\.'
+wf_expect "a declared change" f_ok accepted "$WF_OK"
+wf_expect "a raw write under packages/theme/dist (the file the tier reads)" f_rawdist refused "changed packages/theme/dist/theme.css outside the patch helpers"
+wf_expect "a raw write under a NEW package's dist (path-anchored exclusions)" f_rawnew refused "changed packages/new/dist/q.css outside the patch helpers"
+wf_expect "a raw write under the gallery's own dist (not the tier's output directory)" f_rawgal refused "changed apps/gallery/dist/g.js outside the patch helpers"
+wf_expect "writes under node_modules, .e2e-out and .e2e-report (output only or out of reach)" f_excluded accepted "$WF_OK"
+wf_expect "the sanctioned theme rebuild (rewrites theme.css, adds a file)" f_rebuild accepted "$WF_OK"
+wf_expect "a raw write under packages/theme/dist followed by a rebuild that does not touch that file" f_rawthenrebuild refused "changed packages/theme/dist/theme.css outside the patch helpers"
+wfx; f_rebuild; grep -qx "packages/theme/dist/theme.css" "$wlog" && grep -qx "packages/theme/dist/theme.css.map" "$wlog" && pass "write check (fixture): theme_rebuild logs the changed and the added file under packages/theme/dist" || fail "write check (fixture): theme_rebuild's log" "$(tr '\n' ' ' <"$wlog")"
+# a snapshot script that crashes, one that prints nothing, one that answers without the sentinel: the mutant is refused and the restored tree is not called clean
+sv_snap="$snap_script"
+for kind in "raise SystemExit('boom')" "pass" "print('x')"; do
+  snap_script="$tmp/badsnap.py"; echo "$kind" >"$snap_script"
+  wfx; rc=0; apply_mutant : f_ok || rc=$?; rc2=0; restored_clean || rc2=$?
+  if [[ $rc -ne 0 && $rc2 -ne 0 && "$apply_err" == "the write check could not take its snapshot" ]]; then pass "write check (fixture): a snapshot script that does \`$kind\` refuses the mutant and the restored tree is not clean ($apply_err)"
+  else fail "write check (fixture): a snapshot script that does \`$kind\` was accepted" "rc=$rc rc2=$rc2 $apply_err"; fi
+done
+snap_script="$sv_snap"
+wfx; apply_mutant : f_ok; restored_clean && fail "write check (fixture): restored_clean calls a changed tree clean" || pass "write check (fixture): restored_clean sees the declared change still on the tree"
+# mutants of the check itself; the control (the unmutated check gives the expected verdicts) comes first
+wf_want="$(wf_all)"
+wmut() { # <name> <snap | funcs> <sed expression>: the mutated check must give DIFFERENT verdicts from the real one (on the scenarios or on a bad snapshot script)
+  local name="$1" what="$2" sedx="$3" got
+  sed -n '/^wcheck() {/,/^theme_rebuild() {/p' "$0" | sed '$d' >"$tmp/orig.sh"
+  got="$(
+    if [[ "$what" == snap ]]; then sed -E "$sedx" "$snap_script" >"$tmp/mut.py"; cmp -s "$snap_script" "$tmp/mut.py" && { echo "NOCHANGE"; exit 0; }; snap_script="$tmp/mut.py"
+    else sed -E "$sedx" "$tmp/orig.sh" >"$tmp/mut.sh"; cmp -s "$tmp/orig.sh" "$tmp/mut.sh" && { echo "NOCHANGE"; exit 0; }; . "$tmp/mut.sh"; fi
+    wf_all
+    for kind in "raise SystemExit('boom')" "pass" "print('x')"; do
+      sv="$snap_script"; snap_script="$tmp/badsnap.py"; echo "$kind" >"$snap_script"; wfx; rc=0; apply_mutant : f_ok || rc=$?; echo "bad $rc"; snap_script="$sv"
+    done)"
+  if [[ "$got" == NOCHANGE ]]; then fail "write check mutant: $name: the sed changed nothing"
+  elif [[ "$got" != "$wf_want"$'\nbad 1\nbad 1\nbad 1' ]]; then pass "write check mutant: $name: RED (differs from the real verdicts: $(diff <(echo "$wf_want"$'\nbad 1\nbad 1\nbad 1') <(echo "$got") | grep '^>' | tr '\n' ' ' | head -c 90))"
+  else fail "write check mutant: $name: the check still gave the real verdicts" "$(tr '\n' ' ' <<<"$got" | head -c 200)"; fi
+}
+if [[ "$wf_want" == *"f_rawdist 1"* && "$wf_want" == *"f_rawnew 1"* && "$wf_want" == *"f_ok 0"* && "$wf_want" == *"f_rebuild 0"* ]]; then
+  wmut "the exclusion is widened back to any directory named dist" snap 's/SKIP_NAMES = \{"node_modules"\}/SKIP_NAMES = {"node_modules", "dist"}/'
+  wmut "the sentinel is not required (a silent snapshot is accepted)" funcs 's/== "SNAPSHOT-OK"/!= "ZZ"/'
+  wmut "the fail-closed branch of apply_mutant is removed" funcs 's/ \|\| \{ apply_err="the write check could not take its snapshot"; return 1; \}/ || true/'
+else fail "write check mutants: the control (the real check's verdicts) is not as expected" "$(tr '\n' ' ' <<<"$wf_want")"; fi
+unset ws; unset -f restore
 
 # ---- live section
 if [[ -z "${GALLERY_LIVE:-}" ]]; then
@@ -399,15 +984,23 @@ PY
       read -r want nrows < <(expected_tests)
       if [[ $rc -eq 0 && "$summary" =~ ^$want\ passed && -z "$(grep -E '[0-9]+ (failed|skipped|flaky|did not run)' <<<"$out")" ]]; then
         pass "live: e2e:prepare then e2e (type check, then the tier), as the root runs them, is green: $summary = the count computed from the manifest ($nrows rows); ${tier_secs}s wall on this machine including the stylesheet and app builds"
-      else fail "live: pnpm e2e" "rc=$rc want $want passed; $(grep -E ' passed| failed|skipped|flaky|Error|error TS' <<<"$out" | head -n 3 | head -c 300)"; fi
+      else
+        # The FULL output is saved (a failing tier used to show only its first error, which hid 35 of 36 failures), and the failing test titles are listed, one per line.
+        tier_log="$orig_tmpdir/ds-gallery-tier-$$.log"; printf '%s\n' "$out" >"$tier_log"
+        titles="$(tier_failed_titles "$out")"; nfail=0; [[ -n "$titles" ]] && nfail="$(wc -l <<<"$titles" | tr -d ' ')"
+        fail "live: pnpm e2e" "$(tier_failure_text "$out" "$rc" "$want" "$tier_log" "$([[ $nfail -gt 0 ]] && echo "$nfail")")"
+        if [[ $nfail -gt 0 ]]; then head -n 60 <<<"$titles" | sed 's/^/       failing: /'; [[ $nfail -gt 60 ]] && echo "       … and $((nfail - 60)) more"; fi
+      fi
       kf="$(grep -c "known-failure" "$g/.e2e-report/results.json" 2>/dev/null || true)"
       [[ "${kf:-0}" -ge 1 || "$pinned_known_failures" -eq 0 ]] && pass "live: the known failures are annotated in the run's report ($pinned_known_failures pinned entries)" || fail "live: no known-failure annotation in the report although $pinned_known_failures entries are pinned"
       list="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1 | tail -n 1)"
       pass "live: the tier lists its tests ($list)"
 
-      tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist
+      tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist apps/gallery/e2e/support
       restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }
-      zz_fine() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+      zzrows="$ws/packages/ui/test/rows/Zz.rows.tsx"
+      wrows() { cat >"$zzrows" && echo "packages/ui/test/rows/Zz.rows.tsx" >>"$wlog"; }   # the one sanctioned whole-file write: the scratch rows file of the `Zz` component, from stdin
+      zz_fine() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
   { component: 'Zz', state: 'also fine', render: () => <p>Also fine</p> },
@@ -416,52 +1009,81 @@ TSX
       }
       m_focus() { patch1 "$ws/$F_SW_CSS" "$A_SW_FOCUS" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: none;'; }
       m_rtl() { patch1 "$ws/$F_SW_CSS" "$A_SW_INSET" $'inset-block-start: 0;\n  left: 0;'; }
-      m_size() { patch1 "$ws/$F_TOKENS" "$A_TOKEN_SIZE" '"6": { "$value": "1rem" }' && (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1); }
-      m_overflow() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+      m_size() { patch1 "$ws/$F_TOKENS" "$A_TOKEN_SIZE" '"6": { "$value": "1rem" }' && theme_rebuild; }   # the theme rebuild is the one sanctioned write under packages/theme/dist (it logs what the build changed)
+      m_overflow() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
   { component: 'Zz', state: 'also fine', render: () => <p style={{ inlineSize: 700 }}>This row is wider than a narrow screen</p> },
 ];
 TSX
       }
-      m_scan() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+      m_scan() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
   { component: 'Zz', state: 'also fine', render: () => <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" /> },
 ];
 TSX
       }
-      sw_css="$ws/$F_SW_CSS"
-      m_track_border() { patch1 "$sw_css" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
-      ring_old="$A_SW_RING"
-      m_ring_oklch() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.35 0.15 260);'; }
-      m_ring_mix() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px color-mix(in srgb, black 80%, white);'; }
-      m_ring_pale() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.99 0 0);'; }
+      m_track_border() { patch1 "$ws/$F_SW_CSS" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
+      m_ring_oklch() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.35 0.15 260);'; }
+      m_ring_mix() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px color-mix(in srgb, black 80%, white);'; }
+      m_ring_pale() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.99 0 0);'; }
       m_checkbox_box() { patch1 "$ws/$F_CB_CSS" "$A_CB_BOX" $'inline-size: 1rem;\n  block-size: 1rem;'; }
       m_input_label() { patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL" $'.ds-input__label {\n  text-align: left;'; }
-      m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_refuse_a11y() { printf "import { roleOf } from '../support/a11y.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(roleOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_ring_rgb123() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
-      m_track_clear() { patch1 "$sw_css" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
+      m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" | wrows; }
+      m_refuse_a11y() { printf "import { roleOf } from '../support/a11y.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(roleOf)}</p> }];\n" | wrows; }
+      m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" | wrows; }
+      m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" | wrows; }
+      m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" | wrows; }
+      m_ring_rgb123() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
+      # the keyboard plan and the text link's shape (probes.ts and the Link and RadioGroup stylesheets)
+      m_radio_arrow() { patch1 "$ws/$F_RG_CSS" "$A_RG_RING" $'label:not(:first-of-type) > .ds-radio-group__control:focus-visible {\n  outline: none;\n}\n\n'"$A_RG_RING"; }   # the ring is gone from every radio but the first: only a radio reached by ArrowDown is wrong
+      m_plan_inputs() { gpatch "$g/e2e/support/probes.ts" "const radio = e instanceof HTMLInputElement && e.type === 'radio';" "const radio = false;"; }   # a plan that counts every input as a stop
+      # the inline exception of the target-size check (WCAG 2.2 SC 2.5.8, "Inline"): a component mutant (the standalone link's padding gone: a 18 px tall inline-block link must be RED) and the mutants of the RULE
+      m_link_pad() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_STANDALONE" $'padding-block: 0;\n  padding-inline: var(--ds-space-inline-xs);'; }
+      P_PROBES="$g/e2e/support/probes.ts"
+      m_any_anchor() { gpatch "$P_PROBES" "  if (f === undefined) return null;" $'  if (f === undefined) return null;\n  if (f.anchor) return null;'; }
+      m_no_sentence() { gpatch "$P_PROBES" "  if (!f.sentence) return 'an inline link is exempt only inside a sentence; this one is alone in its block';" "  "; }
+      m_own_text() { gpatch "$P_PROBES" "t.parentElement.closest(controls) === null && drawnText(t)" "drawnText(t)"; }
+      m_hidden_text() { gpatch "$P_PROBES" "return r.width > 1 && r.height > 1;" "return true;"; }
+      m_no_text_rule() { gpatch "$P_PROBES" "  if (!f.drawsText) return 'an inline link is exempt only when it draws text; this one has no text';" "  "; }
+      m_no_floor() { gpatch "$P_PROBES" "export const INLINE_FLOOR = 12;" "export const INLINE_FLOOR = 0;"; }
+      z_alone() { zz_second '<p><a href="#a">Alone</a></p>'; }
+      z_hidden() { zz_second '<p><a href="#a">Alone</a><span style={{ position: "absolute", inlineSize: 1, blockSize: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>words nobody sees</span></p>'; }
+      z_icon() { zz_second '<p>Read <a href="#a" aria-label="Home" style={{ display: "inline" }}><svg aria-hidden="true" width="16" height="16" /></a> here</p>'; }
+      z_collapsed() { zz_second '<p>Read <a href="#a" style={{ fontSize: 4 }}>x</a> here</p>'; }
+      m_link_nounder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration: none !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
+      m_link_clearunder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration-color: transparent !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
+      m_link_zerounder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration-thickness: 0 !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
+      m_track_clear() { patch1 "$ws/$F_SW_CSS" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
       m_leak() { patch1 "$ws/$F_SW_TSX" "$A_SW_IMPORT" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
-      zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" | wrows; }
       m_tall_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20 }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
       m_clipped_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20, overflowY: "hidden" }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
       m_shadow_out() { zz_second '<div style={{ inlineSize: 120, blockSize: 30 }}><button type="button" style={{ inlineSize: 100, blockSize: 30, boxShadow: "0 0 0 20px black, 0 40px 0 black", outline: "10px solid red", outlineOffset: 10 }}>Hi</button></div>'; }
       m_small_unlisted() { zz_second '<button type="button" aria-label="Close" style={{ inlineSize: 10, blockSize: 10, padding: 0 }} />'; }
       m_icon_block() { patch1 "$ws/$F_BTN_CSS" "$A_ICON_BOX" $'.ds-button__icon {\n  display: inline-flex;\n  flex: none;\n  block-size: 1rem;'; }
       m_icon_button_shrunk() { patch1 "$ws/$F_BTN_CSS" "$A_ICON_SLOT" $'.ds-button__icon > :is(svg, img) {\n  flex: none;\n  inline-size: 0.5rem;\n  block-size: 0.5rem;' && patch1 "$ws/$F_IB_CSS" "$A_IB_MD" $'.ds-button.ds-icon-button--md {\n  min-inline-size: 1rem;\n  max-inline-size: 1rem;'; }
+      m_kf_entry() { gpatch "$g/e2e/support/known-failures.ts" 'KNOWN_FAILURES: readonly KnownFailure[] = [];' "KNOWN_FAILURES: readonly KnownFailure[] = [{ check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^a made-up pattern text/] }];"; }
+      m_kf_pin() { gpatch "$g/e2e/support/known-failures.ts" 'export const KNOWN_FAILURES_PINNED = 0;' 'export const KNOWN_FAILURES_PINNED = 1;'; }
       stays_green() { # <name> <mutation function> <selection args...>: a mutation the tier must ACCEPT (the selection is green with it), after the same selection ran green without it
         local name="$1" mutation="$2" o rc; shift 2
-        restore
-        if ! $mutation; then fail "live mutant: $name" "the patch changed nothing or failed"; restore; return; fi
+        if ! apply_mutant : "$mutation"; then fail "live mutant: $name" "$apply_err"; restore; return; fi
         o="$(sel "$@")"; rc=$?
         if [[ $rc -eq 0 ]] && grep -Eq '^ *[0-9]+ passed' <<<"$o" && ! grep -Eq '[0-9]+ (failed|skipped|flaky)' <<<"$o"; then pass "live mutant: $name: stays GREEN as it must ($(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//'))"
         else fail "live mutant: $name must stay green" "rc=$rc; $(grep -E ' passed| failed|no visible|contrast' <<<"$o" | head -n 2 | head -c 240)"; fi
-        restore
+        restore; restored_clean || fail "live mutant: $name: after restore the workspace differs from the baseline taken before the mutant"
+      }
+      loosened() { # <name> <setup> <mutation of the RULE> <reason regex> <selection args...>: the control (rule intact) is RED for the stated reason; with the rule loosened the same selection is GREEN, so the loosening is a loophole the control row catches
+        local name="$1" setup="$2" mutation="$3" reason="$4" o rc; shift 4
+        restore; $setup; o="$(sel "$@")"; rc=$?
+        if [[ $rc -eq 0 ]] || ! grep -Eq "$reason" <<<"$o"; then fail "live rule mutant control: $name: the unmutated rule must be RED for the stated reason" "rc=$rc; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; restore; return; fi
+        local ctl_line; ctl_line="$(grep -Eom1 "$reason" <<<"$o" | cut -c1-90)"
+        if ! apply_mutant "$setup" "$mutation"; then fail "live rule mutant: $name" "$apply_err"; restore; return; fi
+        o="$(sel "$@")"; rc=$?
+        if [[ $rc -eq 0 ]] && grep -Eq '^ *[0-9]+ passed' <<<"$o" && ! grep -Eq '[0-9]+ (failed|skipped|flaky)' <<<"$o"; then pass "live rule mutant: $name: control RED for the stated reason ($ctl_line); with the rule loosened the same selection is GREEN ($(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')): the loophole is caught only by this rule"
+        else fail "live rule mutant: $name: the loosened rule still failed the row" "rc=$rc; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
+        restore; restored_clean || fail "live rule mutant: $name: after restore the workspace differs from the baseline taken before the mutant"
       }
       declare -A ctl_done=()
       mutant() { # <name> <setup for the control (or :)> <mutation function> <reason regex> <selection args...>
@@ -472,15 +1094,16 @@ TSX
           if [[ $rc -ne 0 ]]; then fail "live mutant control: $name: the unmutated selection is GREEN" "$(grep -E 'passed|failed|Error' <<<"$o" | head -n 3 | head -c 300)"; restore; return; fi
           ctl_done[$key]="$(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')"
         fi
-        restore; $setup
-        if ! $mutation; then fail "live mutant: $name" "the patch changed nothing or failed"; restore; return; fi
+        if ! apply_mutant "$setup" "$mutation"; then fail "live mutant: $name" "$apply_err"; restore; return; fi
         o="$(sel "$@")"; rc=$?
         if [[ -n "${want_red:-}" ]] && ! grep -Eq "^ *${want_red} failed" <<<"$o"; then fail "live mutant: $name" "expected exactly ${want_red} failed tests; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; want_red=""; restore; return; fi
         want_red=""
         if [[ $rc -ne 0 ]] && grep -Eq "$reason" <<<"$o"; then pass "live mutant: $name: RED for the stated reason ($(grep -Eom1 "$reason" <<<"$o" | cut -c1-90)); control GREEN (${ctl_done[$key]})"
         else fail "live mutant: $name" "rc=$rc, reason /$reason/ not found; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
-        restore
+        restore; restored_clean || fail "live mutant: $name: after restore the workspace differs from the baseline taken before the mutant"
       }
+      mutant "an entry added to the known-failure list without touching its pin: the tier refuses to start" : m_kf_entry "the known-failure list has 1 entries and the pin says 0: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
+      mutant "the known-failure pin raised with no entry: the tier refuses to start" : m_kf_pin "the known-failure list has 0 entries and the pin says 1: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "an icon that sticks out vertically (the package icon slot is shorter than the svg it holds): containment" : m_icon_block "containment: svg lies outside [^ ]*ds-button__icon[^ ]* on the block axis" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "an icon button shrunk to 16 px wide (target size)" : m_icon_button_shrunk "the click target \(button\[type=button\]\) is 16\.00 x [0-9.]+ CSS px, below 24 x 24" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "a child taller than the box that holds it, in a component the tier has never heard of (containment)" zz_fine m_tall_child "containment: div lies outside div on the block axis: [0-9.]+\.\.[0-9.]+ against" rows.spec.ts --project=narrow -g 'Zz: '
@@ -505,13 +1128,101 @@ TSX
       mutant "a source file of the package leaks a test-tree helper into the bundle" : m_leak "the bundle contains 1 module" rows.spec.ts --project=narrow -g 'Switch: off.*\(ltr\)'
       mutant "a rows file takes a namespace import of the rendered helper, spelled with .js" zz_fine m_refuse_js_ns "Zz\\.rows\\.tsx takes a namespace import \\(\\*\\) from '\\.\\./support/rendered\\.js'" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "the switch track's border colour set to a fully transparent hsl() in forced colours (clear by normalised alpha)" : m_track_clear "the element that draws the control's shape has no visible" media.spec.ts --project=narrow -g 'Switch: off.* forced colours'
+      mutant "the focus ring removed from every radio but the first (the group is one Tab stop: the radios after the first are reached by the arrow key and judged)" : m_radio_arrow "radio [0-9]+ of [0-9]+ reached by ArrowDown: input\[type=radio\]: no visible focus indicator appears" focus.spec.ts --project=narrow -g 'RadioGroup: unselected'
+      mutant "a focus plan that counts every input as a Tab stop (the second Tab leaves the page)" : m_plan_inputs "keyboard focus did not land on any element" focus.spec.ts --project=narrow -g 'RadioGroup: one-selected'
+      mutant "the underline removed from the inline link in forced colours (a text link has no box: its underline is its shape)" : m_link_nounder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line none" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
+      mutant "the underline of the inline link made fully transparent in forced colours" : m_link_clearunder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line underline, transparent colour" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
+      mutant "the underline of the inline link given a thickness of 0 in forced colours" : m_link_zerounder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line underline, opaque colour, thickness 0px" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
+      mutant "the standalone link's padding removed (a link sized by itself, 18 px tall: the inline exception does not cover an inline-block link)" : m_link_pad "the click target \(a\) is [0-9.]+ x [0-9.]+ CSS px, below 24 x 24: an inline link is exempt only when its display is inline; this one is inline-block" rows.spec.ts --project=narrow -g 'Link: standalone-no-underline'
+      loosened "any anchor exempt (the padded-off standalone link would pass)" m_link_pad m_any_anchor "this one is inline-block" rows.spec.ts --project=narrow -g 'Link: standalone-no-underline'
+      loosened "the sentence condition dropped (a link alone in its block would pass)" z_alone m_no_sentence "this one is alone in its block" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "the link's own words counted as the sentence around it" z_alone m_own_text "this one is alone in its block" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "visually hidden words counted as a sentence" z_hidden m_hidden_text "this one is alone in its block" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "the drawn-text condition dropped (an icon-only link in a sentence would pass)" z_icon m_no_text_rule "this one has no text" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "the floor dropped (a collapsed inline link would pass)" z_collapsed m_no_floor "below the 12 px floor: a collapsed link" rows.spec.ts --project=narrow -g 'Zz: '
+      # the focus walk's base for a radio (a group that paints its SELECTED state from its own state: a class set on change) and the forced-colours text link whose words are not in its flow
+      z_radio_first() { wrows <<'TSX'
+import { useState } from 'react';
+const CSS = `
+.zc { display: flex; gap: 8px; margin: 8px; }
+.zc label { display: block; padding: 8px 12px; border: 1px solid #888; border-radius: 6px; }
+.zc input:focus-visible { outline: none; }
+.zc .card--sel { box-shadow: 0 0 0 2px #0033aa; }
+.zc.first label:first-of-type input:focus-visible { outline: 3px solid #0033aa; outline-offset: 2px; }
+.zc.all input:focus-visible { outline: 3px solid #0033aa; outline-offset: 2px; }
+`;
+const Group = ({ mode }: { mode: 'first' | 'all' }) => {
+  const [sel, setSel] = useState('a');
+  return (
+    <div className={`zc ${mode}`} role="radiogroup" aria-label="Plan">
+      <style>{CSS}</style>
+      {['a', 'b', 'c'].map((v) => (
+        <label key={v} className={sel === v ? 'card card--sel' : 'card'}>
+          <input type="radio" name="g" value={v} checked={sel === v} onChange={() => setSel(v)} />
+          Option {v}
+        </label>
+      ))}
+    </div>
+  );
+};
+export const rows = [
+  { component: 'Zz', state: 'ring on the first radio only', render: () => <Group mode="first" /> },
+  { component: 'Zz', state: 'ring on every radio', render: () => <Group mode="all" /> },
+];
+TSX
+      }
+      z_link_boxed() { zz_second '<p>See <a href="#x"><span style={{ display: "inline-block" }}>boxed label</span></a> now</p>'; }
+      z_link_plain() { zz_second '<p>See <a href="#x"><span>plain label</span></a> now</p>'; }
+      z_link_away() { zz_second '<p><a href="#x" style={{ display: "inline-block", blockSize: 24 }}><span style={{ position: "relative", insetBlockStart: 120, whiteSpace: "nowrap" }}>Away label</span></a></p>'; }
+      m_radio_base_page() { gpatch "$P_PROBES" "sel.el === active ? sel.map : w.__ringBase;" "false ? sel.map : w.__ringBase;"; }   # a radio compared with the page before any focus: its selected-state style reads as a ring
+      m_no_flow() { gpatch "$P_PROBES" $'    if (ATOMIC_INLINE.has(s.display)) return `an ${s.display} ${s.tag}`;\n' ""; }
+      m_no_meet() { gpatch "$P_PROBES" "if (![...range.getClientRects()].some((tr) => own.some((ar) => overlaps(tr, ar)))) continue;" ""; }
+      loosened "the base of a radio taken from the page before any focus (a radio with no ring of its own passes on the style its selected state gains)" z_radio_first m_radio_base_page "radio 2 of 3 reached by ArrowDown: input\[type=radio\]: no visible focus indicator" focus.spec.ts --project=narrow -g 'Zz: ring-on-the-first-radio-only'
+      restore; z_radio_first; o="$(sel focus.spec.ts --project=narrow -g 'Zz: ring-on-every-radio')"; rc=$?
+      if [[ $rc -eq 0 ]] && grep -Eq '^ *1 passed' <<<"$o"; then pass "live: a radio group that paints its selected state from its own state AND has a real :focus-visible ring on every radio is GREEN (the control of the radio base proof)"; else fail "live: the radio control row (ring on every radio)" "rc=$rc; $(grep -E ' passed| failed|Error' <<<"$o" | head -n 2 | head -c 200)"; fi
+      restore
+      loosened "the flow condition of the underline dropped (a link whose words sit in an inline-block span would pass)" z_link_boxed m_no_flow "inside an inline-block span: an underline on the anchor does not reach it" media.spec.ts --project=narrow -g 'Zz: '
+      loosened "the text-meets-the-link condition dropped (a label placed away from the link would count as drawn text)" z_link_away m_no_meet "has no visible non-transparent border or outline" media.spec.ts --project=narrow -g 'Zz: '
+      restore; z_link_plain; o="$(sel media.spec.ts --project=narrow -g 'Zz: ')"; rc=$?
+      if [[ $rc -eq 0 ]] && grep -Eq '^ *2 passed' <<<"$o"; then pass "live: a link whose words sit in a plain inline span is GREEN in forced colours (the control of the flow proof)"; else fail "live: the plain inline span link row" "rc=$rc; $(grep -E ' passed| failed|Error' <<<"$o" | head -n 2 | head -c 200)"; fi
+      restore
       stays_green "a button with the switch role and its own border, followed by a text span, is its own shape in forced colours" m_button_switch media.spec.ts --project=narrow -g 'Zz: '
       stays_green "a focus ring in rgb(1, 2, 3), a colour a sentinel would collide with" m_ring_rgb123 focus.spec.ts --project=narrow -g 'Switch: '
+      # the harness's own mutants: the write check must REFUSE each of these (a refused mutant never reaches its test, so no browser runs); the controls (declared
+      # changes through patch1, gpatch and the rows-file helper) must pass the same check
+      h_raw() { sed -E -i 's/ds-input__label/ds-input__lbl/' "$ws/$F_IN_CSS"; }
+      cpatch() { python3 -I -B -c 'import sys; p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace(sys.argv[2], sys.argv[3], 1))' "$@"; }
+      h_helper() { cpatch "$ws/$F_SW_CSS" 'inset-block-start: 0;' 'inset-block-start: 1px;'; }
+      h_undeclared() { patch1 "$ws/$F_IN_CSS" '.ds-input__required {' $'.ds-input__required {\n  color: red;'; }
+      wproof() { # <name> <setup> <mutation> <refusal regex>
+        local rc=0; apply_mutant "$2" "$3" || rc=$?
+        if [[ $rc -ne 0 ]] && grep -Eq "$4" <<<"$apply_err"; then pass "live write check: $1: REFUSED ($(head -c 150 <<<"$apply_err" | tr '\n' ' '))"
+        else fail "live write check: $1 was not refused as stated" "rc=$rc; $(head -c 200 <<<"$apply_err" | tr '\n' ' ')"; fi
+      }
+      wcontrol() { # <name> <setup> <mutation>
+        if apply_mutant "$2" "$3"; then pass "live write check control: $1 is accepted"; else fail "live write check control: $1 was refused" "$apply_err"; fi
+      }
+      wcontrol "a declared patch1 change (outside the gallery, its own anchor)" : m_input_label
+      wcontrol "a gpatch change inside the gallery" : m_kf_pin
+      wcontrol "the scratch rows file through its helper, after a setup that also writes it" zz_fine m_overflow
+      wproof "a change made with a raw sed -E -i" : h_raw "changed packages/ui/src/components/Input/Input.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
+      wproof "a change through a helper defined elsewhere" : h_helper "changed packages/ui/src/components/Switch/Switch.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
+      wproof "patch1 on an outside file with an undeclared literal anchor" : h_undeclared "patch1 refused: \(packages/ui/src/components/Input/Input.css, .*not a declared pair of the EXTERNAL ANCHORS block"
+      # the theme's dist is an INPUT of the tier: a raw write there is refused, the sanctioned rebuild (m_size's) is accepted, a snapshot that cannot be taken refuses
+      h_rawdist() { printf '.x{}\n' >>"$ws/packages/theme/dist/theme.css"; }
+      wcontrol "the sanctioned theme rebuild after its declared patch (m_size)" : m_size
+      wproof "a raw write under packages/theme/dist" : h_rawdist "changed packages/theme/dist/theme.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
+      sv_snap="$snap_script"
+      for kind in "raise SystemExit('boom')" "pass"; do
+        snap_script="$tmp/crash.py"; echo "$kind" >"$snap_script"
+        wproof "a snapshot script that does \`$kind\`" : : "^the write check could not take its snapshot$"
+      done
+      snap_script="$sv_snap"
       # a rows file added to the package appears in the gallery with no edit here: the control above ran its two rows
       zkey="zz_fine rows.spec.ts --project=narrow -g Zz: "
       [[ "${ctl_done[$zkey]:-}" == "2 passed"* ]] && pass "live: a rows file added to the package (two rows) was discovered and rendered with no edit in the gallery (${ctl_done[$zkey]})" || fail "live: the added rows file was not discovered" "${ctl_done[$zkey]:-none}"
       restore
-      if diff -rq "$ws/packages/ui/src" "$ds_mod/packages/ui/src" >/dev/null && diff -rq "$ws/packages/tokens/src" "$ds_mod/packages/tokens/src" >/dev/null && diff -rq "$ws/packages/ui/test/rows" "$ui_rows" >/dev/null; then pass "live: after the mutants the scratch packages equal the repository's (nothing leaked)"; else fail "live: a mutant left a change in the scratch packages"; fi
+      if diff -rq "$ws/packages/ui/src" "$ds_mod/packages/ui/src" >/dev/null && diff -rq "$ws/packages/tokens/src" "$ds_mod/packages/tokens/src" >/dev/null && diff -rq "$ws/packages/ui/test/rows" "$ui_rows" >/dev/null && diff -rq "$ws/apps/gallery/e2e/support" "$gal/e2e/support" >/dev/null; then pass "live: after the mutants the scratch packages and the gallery's support files equal the repository's (nothing leaked)"; else fail "live: a mutant left a change in the scratch packages"; fi
       pass "live section wall: $((SECONDS - live_start))s"
     fi
   fi
