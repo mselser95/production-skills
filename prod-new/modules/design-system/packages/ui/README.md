@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -111,6 +111,49 @@ hint and an optional error message. Everything a caller passes other than the pr
 - **Not checked here**: contrast of the placeholder, the hint, the error and the border against the page; that the error ring and
   the dashed border read well; that a screen reader announces an error present on first render (it is announced when it appears
   later; support for the first case varies); the real focus ring.
+
+## Textarea
+
+A multi-line text field: a native `<textarea>` with a programmatically associated `<label>` (`for` / `id`), an optional hint and an
+optional error message. It is Input's sibling and behaves the same wherever the two overlap. Everything a caller passes other than the
+props below (`className`, `rows`, `autoComplete`, `name`, `placeholder`, `maxLength`, `readOnly`, `value` or `defaultValue`, handlers,
+`ref`) lands on the native element; so does `className`, so the wrapper has no caller hook.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `label` | `ReactNode` | required | the visible label and the accessible name; a `placeholder` is not a name |
+| `hint` | `ReactNode` | none | help text; the field points at it with `aria-describedby` |
+| `error` | `ReactNode` | none | message under the field; sets `aria-invalid="true"`, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
+| `invalid` | `boolean` | `false` | invalid with no message of its own (a group or form text carries it) |
+| `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
+| `id` | `string` | `useId()` | the hint and error ids derive from it |
+| `rows` | `number` | `TEXTAREA_DEFAULT_ROWS` (3) | visible lines; the HTML standard's own default is 2 (the `rows` attribute), three shows at once that the field takes more than one line |
+| `role` | not a prop | none | owned by the component: not in `TextareaProps`, and a `role` passed through a cast is dropped, so the textbox role cannot be replaced |
+
+- **States covered**: default, hint, error, invalid with no message, hint and error with a caller description, required, disabled,
+  read-only, a value with autocomplete and a caller id, several rows, long content that scrolls, a long unbroken word, a long label and
+  hint, inside a form, controlled and uncontrolled. "Resized by the user" is not a state a row can render, so no row covers it.
+- **Accessibility**: a native `<textarea>` has the `textbox` role (HTML-AAM) and an implicit `aria-multiline="true"`, so no role is
+  written (WAI-ARIA, first rule of ARIA use: use the native element). The label is a real `<label for>` (clicking it focuses the
+  field; WCAG 2.2 1.3.1 and 3.3.2); `aria-describedby` lists the caller's own reference first, then the hint, then the error;
+  `aria-invalid` is present only while the field is invalid and is never `"false"`; the error is announced when it appears
+  (`role="alert"`) and focus does not move (3.3.1); `required` is the native attribute. `disabled` leaves the tab order and the
+  submission; `readOnly` stays focusable and is submitted, and is drawn with a dashed border so the difference does not rest on colour
+  (1.4.1). Enter inserts a line break and does not submit the form (the HTML standard's textarea element: the value is multi-line).
+  Resizing is allowed on the block axis only (`resize: vertical`): a horizontal drag would break the inline layout and the reflow
+  rule (1.4.10); the physical keyword is used because the logical `resize: block` is, per the published compatibility data as
+  recalled and not re-checked here, first stable in a much later release of one of the four browsers than the computed floor below, so listing it as a required
+  feature would raise that floor (the keyword is not a table row: the table collects properties, and `resize` is in `UNIVERSAL`,
+  `unverified`, like its neighbours); in a vertical writing mode the keyword names the wrong axis, which is the price of the floor. The control has
+  a `min-block-size` of the single-line control (`--ds-control-height-md`), and no fixed block size and no `overflow` declaration: the
+  text box grows from `rows` and scrolls, so increased text spacing (1.4.12) and zoom do not clip it. Own attributes (`aria-invalid`,
+  `aria-describedby`, `role`) are found by the owned-attribute test, which renders the component again with the caller passing the opposite.
+- **Not here**: a character counter (a visible `maxLength` count would need a polite live region that pre-exists in the DOM and
+  updates at thresholds, not per keystroke; until that is built and measured, `maxLength` passes through natively and nothing is
+  counted); auto-grow (it needs layout measurement the tests of this package cannot prove); a size variant.
+- **Not checked here**: contrast of the placeholder, the hint, the error and the border against the page; that the error ring and the
+  dashed border read well; that a screen reader announces an error present on first render; the real focus ring; the real resize
+  handle and that long content scrolls (a layout engine is not here: the gallery's browser checks look at the rows).
 
 ## Checkbox
 

@@ -880,6 +880,43 @@ PY
     mutate "css: a margin-left in the Checkbox stylesheet" $CBC "$CC" "Checkbox: only logical properties" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: var(--ds-space-inline-lg);
   margin-left: var(--ds-space-inline-lg);"
     mutate "css: a text-align: left in the Input stylesheet" $INC "$CC" "Input: only logical properties" "  text-align: start;" "  text-align: left;"
+    # ---- Textarea (Input's multi-line sibling): behaviour shared with Input, then what is its own (rows, block-axis resize, no clipping, no counter)
+    TA=src/components/Textarea/Textarea.tsx; TAC=src/components/Textarea/Textarea.css; TAT=src/components/Textarea/Textarea.test.tsx; TCT=test/textarea-css.test.ts; BF=test/browser-floor.ts; BFT=test/browser-floor.test.ts
+    mutate "Textarea: the label association is removed (no for/id)" $TA "$TAT" "accessible name is its visible label|ties the label" "<label className=\"ds-textarea__label\" htmlFor={fieldId}>" "<label className=\"ds-textarea__label\">"
+    mutate "Textarea: aria-describedby drops the error when one is shown" $TA "$TAT" "describes the field by its error|hint and error together|keeps the error wired" "hasError ? errorId : undefined" "undefined"
+    mutate "Textarea: aria-invalid is stuck on" $TA "$TAT" "carries no aria-invalid" "aria-invalid={invalid || hasError ? true : undefined}" "aria-invalid={true}"
+    mutate "Textarea: the caller's props come after the component's own attributes" $TA "$R $TAT" "attributes the component owns" "      <textarea
+        {...rest}
+        ref={ref}" "      <textarea
+        ref={ref}" "        aria-describedby={describedby === '' ? undefined : describedby}
+      />" "        aria-describedby={describedby === '' ? undefined : describedby}
+        {...rest}
+      />"
+    mutate "Textarea: a caller's role is forwarded" $TA "$TAT" "a role passed through a cast is dropped" "        role={undefined}
+" ""
+    mutate "Textarea: built from an input instead of a native textarea" $TA "$TAT" "native <textarea>" "      <textarea
+        {...rest}" "      <input
+        {...rest}"
+    mutate "Textarea: the default number of rows is gone" $TA "$TAT" "shows TEXTAREA_DEFAULT_ROWS" "rows = TEXTAREA_DEFAULT_ROWS," "rows,"
+    mutate "Textarea: the default number of rows is two" $TA "$TAT" "shows TEXTAREA_DEFAULT_ROWS" "TEXTAREA_DEFAULT_ROWS = 3;" "TEXTAREA_DEFAULT_ROWS = 2;"
+    mutate "Textarea: a caller's rows are not passed on" $TA "$TAT" "shows TEXTAREA_DEFAULT_ROWS" "        rows={rows}
+" ""
+    mutate "Textarea: a live region appears next to the field (a half-built counter)" $TA "$TAT" "has no character counter" "      {hasError ? (
+        <p id={errorId}" "      <span aria-live=\"polite\" />
+      {hasError ? (
+        <p id={errorId}"
+    mutate "guard: a hard-coded colour in the Textarea stylesheet" $TAC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-secondary);" "  color: #cc0000;"
+    mutate "css: a text-align: left in the Textarea stylesheet" $TAC "$CC" "Textarea: only logical properties" "  text-align: start;" "  text-align: left;"
+    mutate "css: the Textarea resizes on both axes" $TAC "$TCT" "resizes on the block axis only" "  resize: vertical;" "  resize: both;"
+    mutate "css: the Textarea box is cut off by an overflow rule" $TAC "$TCT" "declares no fixed or maximum block size" "  resize: vertical;" "  resize: vertical;
+  overflow: hidden;"
+    mutate "css: the Textarea gets a fixed block size" $TAC "$TCT" "declares no fixed or maximum block size" "  min-block-size: var(--ds-control-height-md);" "  min-block-size: var(--ds-control-height-md);
+  block-size: var(--ds-control-height-md);"
+    mutate "css: the Textarea loses its minimum block size" $TAC "$TCT" "never collapses below" "  min-block-size: var(--ds-control-height-md);
+" ""
+    mutate "css: the Textarea drifts from Input (the hint colour differs)" $TAC "$TCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
+    mutate "browser floor: the resize property is no longer a listed feature" $BF "$BFT" "every property, value function" "  u('resize', 1, 4, 3),
+" ""
     mutate "css rule: bare left and right are no longer refused" $CC_ "$CC" "refuses (left|right): 0" "|left|right)\$/;" ")\$/;"
     mutate "css rule: text-align, float and clear values are no longer refused" $CC_ "$CC" "refuses (text-align|float|clear)" "PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right' || (prop === 'text-align' && VENDOR_SIDE.test(value)))" "false"
     mutate "css rule: a four-value shorthand with a different right and left is no longer refused" $CC_ "$CC" "refuses the shorthand margin" "v.length === 4 && v[1] !== v[3]" "false"

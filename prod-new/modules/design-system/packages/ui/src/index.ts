@@ -16,3 +16,5 @@ export { CARD_HEADING_LEVELS, Card } from './components/Card/Card.tsx';
 export type { CardHeadingLevel, CardProps } from './components/Card/Card.tsx';
 export { CALLOUT_ROLES, CALLOUT_TONES, Callout } from './components/Callout/Callout.tsx';
 export type { CalloutProps, CalloutRole, CalloutTone } from './components/Callout/Callout.tsx';
+export { TEXTAREA_DEFAULT_ROWS, Textarea } from './components/Textarea/Textarea.tsx';
+export type { TextareaProps } from './components/Textarea/Textarea.tsx';
