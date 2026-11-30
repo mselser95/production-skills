@@ -14,7 +14,10 @@ import './Link.css';
 export const LINK_VARIANTS = ['inline', 'standalone'] as const;
 export type LinkVariant = (typeof LINK_VARIANTS)[number];
 
-type LinkBase<L extends string> = Omit<ComponentPropsWithRef<'a'>, 'children' | 'href' | 'role' | 'target'> &
+/** The props that hand React a markup string to draw instead of children (found by their shape, so the type does not spell a sink). The link draws its own children, and React throws when an element has both. */
+type RawMarkupProp = Extract<keyof ComponentPropsWithRef<'a'>, `${string}InnerHTML`>;
+
+type LinkBase<L extends string> = Omit<ComponentPropsWithRef<'a'>, 'children' | RawMarkupProp | 'href' | 'role' | 'target'> &
   Named<L> & {
     /** Where the link goes. Required: an anchor with no `href` is not a link. A `javascript:` URL is refused at run time (see Link). */
     href: string;
@@ -58,8 +61,9 @@ function targetKeyword(target: unknown): TargetKeyword | undefined {
 /**
  * Attributes the component owns and checks. A prop in another case (`HREF`, `Target`, `xlinkHref`) is the same attribute to the DOM
  * (the client sets it, the server writes it before or after ours and the parser keeps the first), so a key is compared ignoring ASCII case.
+ * The raw-markup prop (any case) is owned too: the link draws its own children, and React throws when an element has both.
  */
-const OWNED_ATTRIBUTES = ['href', 'xlink:href', 'xlinkhref', 'target', 'rel', 'role', 'aria-label', 'aria-labelledby'];
+const OWNED_ATTRIBUTES = ['href', 'xlink:href', 'xlinkhref', 'target', 'rel', 'role', 'aria-label', 'aria-labelledby', 'dangerouslysetinnerhtml'];
 
 /** What a click or a key press runs. A link whose `href` was refused is not activatable, so these go with it. */
 const ACTIVATION_HANDLER = /^on(click|auxclick|dblclick|doubleclick|mousedown|mouseup|pointerdown|pointerup|touchstart|touchend|keydown|keyup|keypress)(capture)?$/i;

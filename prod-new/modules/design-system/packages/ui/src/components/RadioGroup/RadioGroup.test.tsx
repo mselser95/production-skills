@@ -1,7 +1,7 @@
 // provenance: candidate; ttl: 2027-06-30; subject: RadioGroup is a fieldset named by its legend holding native radios that share one name, with the group's required, hint, error, disabled, controlled and uncontrolled state, and no key handler or tabindex of its own; pinning: true
 import { act, render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createRef, useState } from 'react';
+import { StrictMode, createRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { descriptionOf, inputOf } from '../../../test/support/form.ts';
@@ -640,6 +640,118 @@ describe('RadioGroup and a native form reset', () => {
     expect(checked()).toEqual([true, false, false, true]);
   });
 
+  // The platform's default checkedness (`defaultChecked`) is what a native reset restores. React writes it only when a radio MOUNTS, so each
+  // uncontrolled option keeps it equal to the group's default in a layout effect: these tests read the DOM and `FormData` the way a form does.
+  const defaults = () => radios().map((r) => r.defaultChecked);
+  const trio = (props: Partial<Parameters<typeof RadioGroup>[0]> = {}) => (
+    <RadioGroup legend="Plan" name="plan" {...props}>
+      <Radio value="free">Free</Radio>
+      <Radio value="pro">Pro</Radio>
+      <Radio value="team">Team</Radio>
+    </RadioGroup>
+  );
+
+  it('a default that arrives after mount: the user picks Free, then Pro, a reset returns to the new default', async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(<form>{pair({ name: 'plan' })}</form>);
+    rerender(<form>{pair({ name: 'plan', defaultValue: 'pro' })}</form>);
+    const form = formOf(container);
+    await user.click(screen.getByLabelText('Free'));
+    await user.click(screen.getByLabelText('Pro'));
+    await user.click(screen.getByLabelText('Free'));
+    await reset(form);
+    expect(submitted(form, 'plan')).toBe('pro');
+    expect(checked()).toEqual([false, true]);
+  });
+
+  function Remounting() {
+    const [shown, setShown] = useState(true);
+    return (
+      <form>
+        <button type="button" onClick={() => setShown((v) => !v)}>
+          toggle pro
+        </button>
+        <RadioGroup legend="Plan" name="plan" defaultValue="free">
+          <Radio value="free">Free</Radio>
+          {shown ? <Radio value="pro">Pro</Radio> : null}
+        </RadioGroup>
+      </form>
+    );
+  }
+
+  it('an option that was unmounted and mounted again after the user chose: a reset still returns to defaultValue', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<Remounting />);
+    const form = formOf(container);
+    await user.click(screen.getByLabelText('Pro'));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    await user.click(screen.getByLabelText('Free'));
+    await reset(form);
+    expect(submitted(form, 'plan')).toBe('free');
+    expect(checked()).toEqual([true, false]);
+  });
+
+  it('defaultValue changing after mount, then a reset: the NEW default (the effect depends on defaultValue)', async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(<form>{pair({ name: 'plan', defaultValue: 'free' })}</form>);
+    const form = formOf(container);
+    rerender(<form>{pair({ name: 'plan', defaultValue: 'pro' })}</form>);
+    expect(defaults()).toEqual([false, true]);
+    await user.click(screen.getByLabelText('Free'));
+    await reset(form);
+    expect(submitted(form, 'plan')).toBe('pro');
+    expect(checked()).toEqual([false, true]);
+  });
+
+  it('the native reset is already right at once: a SYNCHRONOUS FormData read right after form.reset() is the default, no timer wait', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<form>{pair({ name: 'plan', defaultValue: 'free' })}</form>);
+    const form = formOf(container);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(submitted(form, 'plan')).toBe('pro');
+    act(() => form.reset());
+    expect(submitted(form, 'plan')).toBe('free');
+    expect(checked()).toEqual([true, false]);
+    await settle();
+    expect(submitted(form, 'plan')).toBe('free');
+  });
+
+  it('the group state follows the reset: a later re-render keeps the default instead of putting the old choice back', async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(<form>{pair({ name: 'plan', defaultValue: 'free' })}</form>);
+    const form = formOf(container);
+    await user.click(screen.getByLabelText('Pro'));
+    await reset(form);
+    rerender(<form>{pair({ name: 'plan', defaultValue: 'free', hint: 'a re-render' })}</form>);
+    expect(checked()).toEqual([true, false]);
+    expect(submitted(form, 'plan')).toBe('free');
+  });
+
+  it('setting the default checkedness never changes the current selection: pick Pro while the default is Free, change the default to Team, Pro stays selected', async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(<form>{trio({ defaultValue: 'free' })}</form>);
+    const form = formOf(container);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(defaults()).toEqual([true, false, false]);
+    rerender(<form>{trio({ defaultValue: 'team' })}</form>);
+    expect(defaults()).toEqual([false, false, true]);
+    expect(checked()).toEqual([false, true, false]);
+    expect(submitted(form, 'plan')).toBe('pro');
+    await reset(form);
+    expect(checked()).toEqual([false, false, true]);
+  });
+
+  it('a controlled group leaves the options default checkedness alone (not the defaultValue) and a reset still does nothing', async () => {
+    const { container } = render(<form>{trio({ value: 'pro', defaultValue: 'team', onChange: () => undefined })}</form>);
+    const form = formOf(container);
+    expect(defaults()[2], 'the ignored defaultValue is not written to the option').toBe(false);
+    expect(checked()).toEqual([false, true, false]);
+    await reset(form);
+    expect(defaults()[2]).toBe(false);
+    expect(checked()).toEqual([false, true, false]);
+  });
+
   it('a group outside any form adds no listener and the caller ref still receives the fieldset', () => {
     const add = vi.spyOn(EventTarget.prototype, 'addEventListener');
     const ref = createRef<HTMLFieldSetElement>();
@@ -673,6 +785,15 @@ describe('Radio with no usable name at run time', () => {
     expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
   });
 
+  it('reports once under StrictMode too: its simulated unmount and remount of the effects does not report a second time', () => {
+    const error = spy();
+    const { rerender } = render(<StrictMode><RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup></StrictMode>);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain('Radio');
+    rerender(<StrictMode><RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup></StrictMode>);
+    expect(error, 'a re-render under StrictMode does not report again').toHaveBeenCalledTimes(1);
+  });
+
   it('an empty or blank aria-label or aria-labelledby is no name', () => {
     const error = spy();
     render(<><RadioGroup legend="Plan"><Radio value="a" aria-label={emptyText} /><Radio value="b" aria-labelledby={blank} /></RadioGroup></>);
@@ -689,6 +810,61 @@ describe('Radio with no usable name at run time', () => {
     vi.stubEnv('NODE_ENV', 'production');
     const error = spy();
     expect(() => render(<RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup>)).not.toThrow();
+    expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe('RadioGroup switching between controlled and uncontrolled', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const spy = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const group = ({ value, defaultValue }: { value?: string | undefined; defaultValue?: string | undefined }) =>
+    pair({ onChange: () => undefined, ...(value === undefined ? {} : { value }), ...(defaultValue === undefined ? {} : { defaultValue }) });
+  const states = () => radios().map((r) => r.checked);
+
+  it('controlled to uncontrolled: reports once, and the group keeps the LAST controlled value as its selection (not an older one)', () => {
+    const error = spy();
+    const { rerender } = render(group({ defaultValue: 'free', value: 'free' }));
+    rerender(group({ defaultValue: 'free', value: 'pro' }));
+    rerender(group({ defaultValue: undefined, value: undefined }));
+    expect(states()).toEqual([false, true]);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0]?.[0]);
+    expect(message).toContain('RadioGroup changed from controlled to uncontrolled');
+    rerender(group({ value: undefined }));
+    expect(error, 'a re-render of the same state does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('uncontrolled to controlled: reports once, naming the direction', () => {
+    const error = spy();
+    const { rerender } = render(group({ defaultValue: 'free' }));
+    rerender(group({ value: 'pro' }));
+    expect(states()).toEqual([false, true]);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain('RadioGroup changed from uncontrolled to controlled');
+  });
+
+  it('reports once per direction under StrictMode, and nothing for a group that never switches', () => {
+    const error = spy();
+    const { rerender } = render(<StrictMode>{group({ value: 'pro' })}</StrictMode>);
+    rerender(<StrictMode>{group({ value: 'free' })}</StrictMode>);
+    expect(error).not.toHaveBeenCalled();
+    rerender(<StrictMode>{group({ value: undefined })}</StrictMode>);
+    expect(error).toHaveBeenCalledTimes(1);
+    rerender(<StrictMode>{group({ value: 'pro' })}</StrictMode>);
+    expect(error).toHaveBeenCalledTimes(2);
+    rerender(<StrictMode>{group({ value: undefined })}</StrictMode>);
+    rerender(<StrictMode>{group({ value: 'pro' })}</StrictMode>);
+    expect(error, 'each direction is reported once per instance').toHaveBeenCalledTimes(2);
+  });
+
+  it('is silent in production and never throws', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const error = spy();
+    const { rerender } = render(group({ value: 'pro' }));
+    expect(() => rerender(group({ value: undefined }))).not.toThrow();
     expect(error).not.toHaveBeenCalled();
   });
 });

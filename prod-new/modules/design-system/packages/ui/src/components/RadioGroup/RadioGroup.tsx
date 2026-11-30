@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ComponentPropsWithRef, ReactElement, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
+import { isProduction } from '../../internal/devReport.ts';
 import { useUnnamedReport } from '../../internal/name.ts';
 import type { Named } from '../../internal/name.ts';
 import { isPresent } from '../../internal/present.ts';
@@ -12,13 +13,14 @@ export type RadioGroupOrientation = (typeof RADIO_GROUP_ORIENTATIONS)[number];
 
 /**
  * What a group tells its options: the shared `name`, the selection it owns (`value` when controlled, `selected` when not: the group's own
- * state, seeded from `defaultValue` and moved by every change, so an option that unmounts and mounts again cannot take the choice back; a form reset puts it back to `defaultValue`),
+ * state, seeded from `defaultValue` and moved by every change, so an option that unmounts and mounts again cannot take the choice back; a form reset puts it back to `defaultValue`; `defaultValue` also rides in the context so each option can keep its platform default checkedness equal to it),
  * `required` and the change handler.
  */
 interface GroupState {
   readonly name: string;
   readonly value: string | undefined;
   readonly selected: string | undefined;
+  readonly defaultValue: string | undefined;
   readonly required: boolean;
   readonly form: string | undefined;
   readonly onChange: ((event: ChangeEvent<HTMLInputElement>) => void) | undefined;
@@ -79,10 +81,32 @@ export function RadioGroup({ legend, children, name, value, defaultValue, onChan
   const groupName = name !== undefined && name !== '' ? name : generated;
   const [selected, setSelected] = useState<string | undefined>(defaultValue);
   const controlled = value !== undefined;
-  // A native form reset puts every radio back to its DEFAULT checkedness (the `checked` attribute), which React's `checked` leaves
-  // nothing to return to. So the uncontrolled group follows the reset itself. The form owner is the fieldset's `.form` (the platform's
-  // rule, `form=` included; the group hands the same `form` to its options so they share it). `reset` fires BEFORE the controls are reset
-  // and can be cancelled by any later listener, so the decision waits one task: a cancelled reset leaves the selection alone.
+  // While controlled the group's own state FOLLOWS the controlled value (React's "adjust state while rendering" pattern, no effect and no extra
+  // paint), so a group that becomes uncontrolled keeps the LAST controlled value as its selection, never a stale older one.
+  if (controlled && selected !== value) setSelected(value);
+  // Switching between controlled and uncontrolled mid-life is reported once per direction in development (same convention as `useUnnamedReport`:
+  // `console.error`, never throws, silent in production, one per instance under StrictMode too because the refs outlive its simulated remount).
+  const wasControlled = useRef(controlled);
+  const switchReported = useRef({ toUncontrolled: false, toControlled: false });
+  useEffect(() => {
+    if (wasControlled.current === controlled) return;
+    const direction = controlled ? 'toControlled' : 'toUncontrolled';
+    wasControlled.current = controlled;
+    if (switchReported.current[direction] || isProduction()) return;
+    switchReported.current[direction] = true;
+    console.error(
+      controlled
+        ? 'RadioGroup changed from uncontrolled to controlled: `value` was undefined and is now set. Decide between `value` and `defaultValue` for the life of the group.'
+        : 'RadioGroup changed from controlled to uncontrolled: `value` was set and is now undefined. The group keeps its last controlled value as its selection. Use `value=""` for "nothing selected" instead of undefined.',
+    );
+  }, [controlled]);
+  // A native form reset puts every radio back to its DEFAULT checkedness. Each uncontrolled `Radio` keeps that default equal to the group's
+  // `defaultValue` (see `Radio`), so the NATIVE reset is already right, synchronously: a `FormData` read right after `form.reset()` is correct.
+  // This listener only brings the group's React STATE back in line with what the DOM now shows (state := defaultValue). The form owner is
+  // the fieldset's `.form` (the platform's rule, `form=` included; the group hands the same `form` to its options so they share it).
+  // `reset` fires BEFORE the controls are reset and can be cancelled by any later listener, so the state decision waits one task: a cancelled
+  // reset leaves the selection alone. NOT TESTABLE here: replacing that timer by a microtask stays green in this test DOM (it runs no
+  // microtasks between the listeners of a script-dispatched event), so nothing pins "one task, not a microtask"; the reasoning above is the only guard.
   useEffect(() => {
     const owner = fieldsetRef.current?.form;
     if (controlled || !owner) return undefined;
@@ -109,7 +133,7 @@ export function RadioGroup({ legend, children, name, value, defaultValue, onChan
     if (value === undefined) setSelected(event.target.value);
     onChange?.(event);
   };
-  const state: GroupState = { name: groupName, value, selected, required, form, onChange: handleChange };
+  const state: GroupState = { name: groupName, value, selected, defaultValue, required, form, onChange: handleChange };
   return (
     <fieldset
       {...rest}
@@ -161,13 +185,28 @@ export function Radio<L extends string = string>(props: RadioProps<L>): ReactEle
 export function Radio({ className, children, onChange, value, ref, ...rest }: RadioProps): ReactElement {
   useUnnamedReport('Radio', { children, 'aria-label': rest['aria-label'], 'aria-labelledby': rest['aria-labelledby'] });
   const group = useContext(GroupContext);
+  const labelRef = useRef<HTMLLabelElement | null>(null);
+  const groupDefault = group?.defaultValue;
+  const inGroup = group !== null;
+  const groupControlled = group?.value !== undefined;
+  // Keep the platform's DEFAULT checkedness of this radio equal to the group's default, so a native form reset (which restores it) is right at
+  // once, however and whenever this option mounted: React writes `defaultChecked` only when the radio mounts, so a default that arrives later, or
+  // an option mounted after the user chose, would otherwise reset to a stale default. Setting the `defaultChecked` PROPERTY sets the `checked`
+  // content attribute and changes the CURRENT checkedness only while the radio's dirty-checkedness flag is false; React's `checked` assignment
+  // (every option of a group gets a `checked` prop) sets that flag, so the current selection is untouched (tested). A controlled group is left
+  // alone: a reset does nothing there and the caller's `value` is the only truth. A layout effect, so it lands before paint and before any event.
+  useLayoutEffect(() => {
+    if (!inGroup || groupControlled) return;
+    const input = labelRef.current?.querySelector('input');
+    if (input) input.defaultChecked = groupDefault === value;
+  }, [inGroup, groupControlled, groupDefault, value]);
   const handleChange = (event: ChangeEvent<HTMLInputElement>): void => {
     onChange?.(event);
     group?.onChange?.(event);
   };
   const selection = group === null ? {} : group.value !== undefined ? { checked: group.value === value } : { checked: group.selected === value };
   return (
-    <label className={cx('ds-radio-group__option', rest.disabled === true && 'ds-radio-group__option--disabled')}>
+    <label ref={labelRef} className={cx('ds-radio-group__option', rest.disabled === true && 'ds-radio-group__option--disabled')}>
       <input
         {...rest}
         ref={ref}

@@ -9,7 +9,7 @@ export { Switch } from './components/Switch/Switch.tsx';
 export type { SwitchProps } from './components/Switch/Switch.tsx';
 export { IconButton } from './components/IconButton/IconButton.tsx';
 export type { IconButtonProps } from './components/IconButton/IconButton.tsx';
-export type { NamedByAttribute } from './internal/name.ts';
+export type { NameContent, NamedByAttribute } from './internal/name.ts';
 export { BADGE_TONES, Badge } from './components/Badge/Badge.tsx';
 export type { BadgeProps, BadgeTone } from './components/Badge/Badge.tsx';
 export { CARD_HEADING_LEVELS, Card } from './components/Card/Card.tsx';

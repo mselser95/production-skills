@@ -1,7 +1,7 @@
 // provenance: candidate; ttl: 2027-06-30; subject: Select is a native single-select with an associated label, hint and error wired by aria-describedby, aria-invalid only while invalid, an owned role, multiple and size, a placeholder option that makes required validation fire, and both controlled and uncontrolled use; pinning: true
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createRef, useState } from 'react';
+import { StrictMode, createRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { descriptionOf } from '../../../test/support/form.ts';
@@ -386,6 +386,49 @@ describe('Select id the caller leaves unusable', () => {
     const ids = [...container.querySelectorAll('[id]')].map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.every((id) => id !== '' && !id.startsWith('-'))).toBe(true);
+  });
+
+  it('reports once in development, naming the component and the rejected id, when it replaces a caller id', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { rerender } = render(<Select label="One" id="a b">{fruit}</Select>);
+      expect(error).toHaveBeenCalledTimes(1);
+      const message = String(error.mock.calls[0]?.[0]);
+      expect(message).toContain('Select');
+      expect(message).toContain('"a b"');
+      rerender(<Select label="One" id="a b">{fruit}</Select>);
+      expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('combobox', { name: 'One' }).id).not.toBe('a b');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('reports once under StrictMode too, and for an empty id', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { rerender } = render(<StrictMode><Select label="One" id="">{fruit}</Select></StrictMode>);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(String(error.mock.calls[0]?.[0])).toContain('""');
+      rerender(<StrictMode><Select label="One" id="">{fruit}</Select></StrictMode>);
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('reports nothing for a valid or an absent caller id, and nothing in production', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      render(<StrictMode><><Select label="One" id="mine">{fruit}</Select><Select label="One">{fruit}</Select></></StrictMode>);
+      expect(error).not.toHaveBeenCalled();
+      vi.stubEnv('NODE_ENV', 'production');
+      render(<Select label="One" id="a b">{fruit}</Select>);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      error.mockRestore();
+    }
   });
 
   it('a usable caller id (non-empty, no whitespace) is kept for the control, the hint and the error', () => {

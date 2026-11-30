@@ -36,7 +36,7 @@ export const rows: readonly Row[] = [
     state: 'a long value as a flex item of a narrow row (the wrapper is the item)',
     render: () => (
       <div style={{ display: 'flex', gap: '1rem', inlineSize: '16rem' }}>
-        <Input label="Email" defaultValue={'x'.repeat(120)} />
+        <Input label="Unbrokenlabelofanaccountholderthatcannotwrap" hint="Ahintwithoneunbrokenwordthatcannotwrapeither" data-scrollable defaultValue={'x'.repeat(120)} />
         <span>Next to it</span>
       </div>
     ),

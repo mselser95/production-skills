@@ -1,7 +1,7 @@
 // provenance: candidate; ttl: 2027-06-30; subject: Switch is a native checkbox with role switch inside its label, whose state is the input's checked, toggled by click on the label and by Space, with forwarded refs and controlled and uncontrolled use; pinning: true
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createRef, useState } from 'react';
+import { StrictMode, createRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { inputOf } from '../../../test/support/form.ts';
@@ -208,6 +208,15 @@ describe('Switch with no usable name at run time', () => {
     expect(container.querySelector('input')).not.toBeNull();
     rerender(<Switch>{emptyText}</Switch>);
     expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('reports once under StrictMode too: its simulated unmount and remount of the effects does not report a second time', () => {
+    const error = spy();
+    const { rerender } = render(<StrictMode><Switch>{emptyText}</Switch></StrictMode>);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain('Switch');
+    rerender(<StrictMode><Switch>{emptyText}</Switch></StrictMode>);
+    expect(error, 'a re-render under StrictMode does not report again').toHaveBeenCalledTimes(1);
   });
 
   it('an empty or blank aria-label or aria-labelledby is no name', () => {
