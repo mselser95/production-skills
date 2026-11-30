@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createRef, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { inputOf } from '../../../test/support/form.ts';
 import { Switch } from './Switch.tsx';
@@ -185,5 +185,47 @@ describe('Switch owns role and aria-checked and needs a name from its types', ()
     expect(control.getAttribute('aria-checked')).toBeNull();
     expect(control.getAttribute('role')).toBe('switch');
     expect(inputOf(control).checked).toBe(false);
+  });
+});
+
+describe('Switch with no usable name at run time', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const spy = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const emptyText: string = '';
+  const blank: string = '  ';
+
+  it('reports once with console.error naming the component, and renders what it was given', () => {
+    const error = spy();
+    const { container, rerender } = render(<Switch>{emptyText}</Switch>);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0]?.[0]);
+    expect(message).toContain('Switch');
+    expect(message).toMatch(/no accessible name/);
+    expect(message).toMatch(/aria-label/);
+    expect(container.querySelector('input')).not.toBeNull();
+    rerender(<Switch>{emptyText}</Switch>);
+    expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('an empty or blank aria-label or aria-labelledby is no name', () => {
+    const error = spy();
+    render(<><Switch aria-label={emptyText} /><Switch aria-labelledby={blank} /></>);
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('a named control reports nothing', () => {
+    const error = spy();
+    render(<><Switch>Alerts</Switch><Switch aria-label="Row" /><Switch aria-labelledby="x" /><Switch aria-label={emptyText}>Text</Switch></>);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('is silent in production and never throws', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const error = spy();
+    expect(() => render(<Switch>{emptyText}</Switch>)).not.toThrow();
+    expect(error).not.toHaveBeenCalled();
   });
 });

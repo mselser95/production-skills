@@ -7,9 +7,6 @@
   text-decoration: underline;
   text-decoration-thickness: var(--ds-border-width-thin);
   overflow-wrap: anywhere;
-  /* The box of an inline link grows by this much above and below the text without changing the height of its line: the click target is the
-     box, and the target size check measures it. The text around it needs a line height of at least the relaxed one to hold the extra. */
-  padding-block: var(--ds-space-inset-xs);
   border-radius: var(--ds-radius-sm);
 }
 
@@ -43,20 +40,25 @@
   }
 }
 
-/* A link with no text of its own (an icon-only link, named by aria-label) has no shape beyond the icon the caller passes. A border in a transparent colour is
-   invisible in normal mode and repainted in a system colour in forced colours, which gives the control an edge. The border is paid for inside the same rule, so
-   the box and the target keep their size: the block padding shrinks by the border width, and an inline box takes a negative inline margin of the same width
-   (a standalone box is border-box, so it shrinks its inline padding instead). Text links do not get it: it would box each line of a wrapped inline link. */
+/* A link with no text of its own (an icon-only link, named by aria-label) is not exempt from the target size minimum (the "Inline" exception is for a link
+   in a sentence), so it is 24 by 24 by itself in both variants: a flex box with a minimum size, border included (border-box), whatever the line around it. It
+   has no shape beyond the icon the caller passes: a border in a transparent colour is invisible in normal mode and repainted in a system colour in forced
+   colours, which gives the control an edge. Text links do not get it: it would box each line of a wrapped inline link. */
 .ds-link--icon-only:any-link {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ds-space-inline-lg);
+  min-block-size: var(--ds-space-inline-lg);
+  vertical-align: middle;
   border: var(--ds-border-width-thin) solid transparent;
-  padding-block: calc(var(--ds-space-inset-xs) - var(--ds-border-width-thin));
-  margin-inline: calc(-1 * var(--ds-border-width-thin));
 }
 
+/* The standalone box keeps its own padding, less the border the icon-only modifier adds, so the two together stay as large as a standalone link. */
 .ds-link--standalone.ds-link--icon-only:any-link {
   padding-block: calc(var(--ds-space-inset-sm) - var(--ds-border-width-thin));
   padding-inline: calc(var(--ds-space-inline-xs) - var(--ds-border-width-thin));
-  margin-inline: 0;
 }
 
 .ds-link:focus-visible {

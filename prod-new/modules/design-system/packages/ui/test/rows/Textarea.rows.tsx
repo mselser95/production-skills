@@ -34,4 +34,14 @@ export const rows: readonly Row[] = [
   { component: 'Textarea', state: 'a long unbroken word', render: () => <Textarea label="Notes" defaultValue={'x'.repeat(200)} /> },
   { component: 'Textarea', state: 'a long label and hint', render: () => <Textarea label="A label long enough that it has to wrap onto a second line in a narrow column" hint="A hint long enough that it also has to wrap onto a second line in a narrow column" /> },
   { component: 'Textarea', state: 'inside a form, next to plain text', render: () => <form><p>Account</p><Textarea label="Email" name="email" /></form> },
+  {
+    component: 'Textarea',
+    state: 'a long unbroken word as a flex item of a narrow row (the wrapper is the item)',
+    render: () => (
+      <div style={{ display: 'flex', gap: '1rem', inlineSize: '16rem' }}>
+        <Textarea label="Notes" defaultValue={'x'.repeat(200)} />
+        <span>Next to it</span>
+      </div>
+    ),
+  },
 ];

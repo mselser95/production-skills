@@ -1,8 +1,8 @@
 // provenance: candidate; ttl: 2027-06-30; subject: RadioGroup is a fieldset named by its legend holding native radios that share one name, with the group's required, hint, error, disabled, controlled and uncontrolled state, and no key handler or tabindex of its own; pinning: true
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createRef, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { descriptionOf, inputOf } from '../../../test/support/form.ts';
 import { reactProps } from '../../../test/support/rendered.ts';
@@ -395,5 +395,300 @@ describe('RadioGroup controlled and uncontrolled', () => {
   it('an option on its own still renders a native radio with its value (no group, no selection state)', () => {
     render(<Radio value="solo">Solo</Radio>);
     expect(inputOf(screen.getByRole('radio', { name: 'Solo' })).value).toBe('solo');
+  });
+});
+
+describe('RadioGroup uncontrolled selection survives a remount of an option', () => {
+  function Toggling() {
+    const [shown, setShown] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setShown((v) => !v)}>
+          toggle pro
+        </button>
+        <RadioGroup legend="Plan" defaultValue="pro">
+          <Radio value="free">Free</Radio>
+          {shown ? <Radio value="pro">Pro</Radio> : null}
+        </RadioGroup>
+      </>
+    );
+  }
+
+  it('the user picks Free, the Pro option is removed and added again: Free stays selected and Pro does not take the choice back', async () => {
+    const user = userEvent.setup();
+    render(<Toggling />);
+    expect(radios().map((r) => r.checked)).toEqual([false, true]);
+    await user.click(screen.getByLabelText('Free'));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    expect(radios().map((r) => [r.value, r.checked])).toEqual([['free', true], ['pro', false]]);
+  });
+
+  it('an option that was never touched and is remounted still shows the default', async () => {
+    const user = userEvent.setup();
+    render(<Toggling />);
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    expect(radios().map((r) => [r.value, r.checked])).toEqual([['free', false], ['pro', true]]);
+  });
+});
+
+describe('RadioGroup empty name, hint role and the option attributes the group owns', () => {
+  it('an empty name is no name: the options share a generated one and two groups still never merge', () => {
+    render(
+      <>
+        {pair({ name: '' })}
+        {pair({ name: '', legend: 'Other' })}
+      </>,
+    );
+    const names = radios().map((r) => r.name);
+    expect(names.every((n) => n !== '')).toBe(true);
+    expect(names[0]).toBe(names[1]);
+    expect(names[2]).toBe(names[3]);
+    expect(names[0]).not.toBe(names[2]);
+  });
+
+  it('the hint has no role: only the error is a live region', () => {
+    const { container } = render(pair({ hint: 'Later' }));
+    expect(container.querySelector('.ds-radio-group__hint')?.hasAttribute('role')).toBe(false);
+    for (const role of ['alert', 'status', 'log']) expect(screen.queryByRole(role)).toBeNull();
+  });
+
+  it('aria-invalid and aria-required passed to an option (a cast) are dropped: they belong to the group', () => {
+    const fromJavaScript: Record<string, unknown> = { 'aria-invalid': 'true', 'aria-required': 'true' };
+    render(
+      <RadioGroup legend="Plan">
+        <Radio value="free" {...fromJavaScript}>
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    const radio = radios()[0];
+    expect(radio?.hasAttribute('aria-invalid')).toBe(false);
+    expect(radio?.hasAttribute('aria-required')).toBe(false);
+  });
+
+  it("an option's own onChange runs first, then the group's", async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    render(
+      <RadioGroup legend="Plan" onChange={() => order.push('group')}>
+        <Radio value="free" onChange={() => order.push('option')}>
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    await user.click(screen.getByLabelText('Free'));
+    expect(order).toEqual(['option', 'group']);
+  });
+});
+
+describe('RadioGroup and a native form reset', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  const reset = async (form: HTMLFormElement) => {
+    act(() => form.reset());
+    await settle();
+  };
+  const formOf = (container: HTMLElement): HTMLFormElement => {
+    const form = container.querySelector('form');
+    if (!form) throw new Error('no form');
+    return form;
+  };
+  const checked = () => radios().map((r) => r.checked);
+  const submitted = (form: HTMLFormElement, name: string) => new FormData(form).get(name);
+  // React itself listens for `reset` on its root: only the listeners put on a FORM count here.
+  const resetListeners = (spy: { mock: { calls: unknown[][]; contexts: unknown[] } }) => spy.mock.calls.filter((call, i) => call[0] === 'reset' && spy.mock.contexts[i] instanceof HTMLFormElement).length;
+
+  it('uncontrolled: a reset returns the group to defaultValue, the DOM and the submitted value agree', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<form>{pair({ defaultValue: 'free', name: 'plan' })}</form>);
+    const form = formOf(container);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(checked()).toEqual([false, true]);
+    expect(submitted(form, 'plan')).toBe('pro');
+    await reset(form);
+    expect(checked()).toEqual([true, false]);
+    expect(submitted(form, 'plan')).toBe('free');
+    await user.click(screen.getByLabelText('Pro'));
+    expect(checked()).toEqual([false, true]);
+  });
+
+  it('uncontrolled with no default: a reset leaves nothing selected', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<form>{pair({ name: 'plan' })}</form>);
+    const form = formOf(container);
+    await user.click(screen.getByLabelText('Pro'));
+    await reset(form);
+    expect(checked()).toEqual([false, false]);
+    expect(submitted(form, 'plan')).toBeNull();
+  });
+
+  it('a cancelled reset keeps the selection', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<form>{pair({ defaultValue: 'free', name: 'plan' })}</form>);
+    const form = formOf(container);
+    form.addEventListener('reset', (event) => event.preventDefault());
+    await user.click(screen.getByLabelText('Pro'));
+    await reset(form);
+    expect(checked()).toEqual([false, true]);
+    expect(submitted(form, 'plan')).toBe('pro');
+  });
+
+  it('a reset cancelled by a listener that runs after the group (React onReset) keeps the selection too', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<form onReset={(event) => event.preventDefault()}>{pair({ defaultValue: 'free' })}</form>);
+    await user.click(screen.getByLabelText('Pro'));
+    await reset(formOf(container));
+    expect(checked()).toEqual([false, true]);
+  });
+
+  it('controlled: a reset changes nothing, calls no onChange and registers no reset listener', async () => {
+    const onChange = vi.fn();
+    const add = vi.spyOn(EventTarget.prototype, 'addEventListener');
+    const { container } = render(<form>{pair({ value: 'pro', onChange, name: 'plan' })}</form>);
+    expect(resetListeners(add)).toBe(0);
+    await reset(formOf(container));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(checked()).toEqual([false, true]);
+  });
+
+  it('uncontrolled: exactly one reset listener is added to the form owner, and removed again on unmount', () => {
+    const add = vi.spyOn(EventTarget.prototype, 'addEventListener');
+    const remove = vi.spyOn(EventTarget.prototype, 'removeEventListener');
+    const { container, unmount } = render(<form>{pair({ defaultValue: 'free' })}</form>);
+    const form = formOf(container);
+    expect(resetListeners(add)).toBe(1);
+        expect(resetListeners(remove)).toBe(0);
+    unmount();
+    expect(resetListeners(remove)).toBe(1);
+    const onForm = (spy: typeof add) => spy.mock.calls.find((call, i) => call[0] === 'reset' && spy.mock.contexts[i] === form)?.[1];
+    expect(onForm(remove)).toBe(onForm(add));
+  });
+
+  it('a reset after unmount, and one pending when it unmounts, update nothing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const holder = document.createElement('form');
+    document.body.append(holder);
+    const { unmount } = render(pair({ defaultValue: 'free' }), { container: holder.appendChild(document.createElement('div')) });
+    act(() => holder.reset());
+    unmount();
+    await settle();
+    act(() => holder.reset());
+    await settle();
+    expect(error).not.toHaveBeenCalled();
+    holder.remove();
+  });
+
+  it('a group associated with a form elsewhere by form= follows that form, and its options share the owner', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <form id="plans" />
+        <div>{pair({ defaultValue: 'free', name: 'plan', form: 'plans' })}</div>
+      </>,
+    );
+    const form = document.getElementById('plans');
+    if (!(form instanceof HTMLFormElement)) throw new Error('no form');
+    expect(radios().map((r) => r.form)).toEqual([form, form]);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(submitted(form, 'plan')).toBe('pro');
+    await reset(form);
+    expect(checked()).toEqual([true, false]);
+    expect(submitted(form, 'plan')).toBe('free');
+  });
+
+  it('a group moved to another form by a changing form prop follows the new owner only', async () => {
+    const user = userEvent.setup();
+    const view = (form: string) => (
+      <>
+        <form id="a" />
+        <form id="b" />
+        {pair({ defaultValue: 'free', form })}
+      </>
+    );
+    const { rerender } = render(view('a'));
+    const [a, b] = ['a', 'b'].map((id) => document.getElementById(id));
+    if (!(a instanceof HTMLFormElement) || !(b instanceof HTMLFormElement)) throw new Error('no forms');
+    rerender(view('b'));
+    await user.click(screen.getByLabelText('Pro'));
+    await reset(a);
+    expect(checked()).toEqual([false, true]);
+    await reset(b);
+    expect(checked()).toEqual([true, false]);
+  });
+
+  it('two groups in one form both reset', async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <form>
+        {pair({ defaultValue: 'free', name: 'one', legend: 'One' })}
+        {pair({ defaultValue: 'pro', name: 'two', legend: 'Two' })}
+      </form>,
+    );
+    const form = formOf(container);
+    const [a, b] = [screen.getByRole('radiogroup', { name: 'One' }), screen.getByRole('radiogroup', { name: 'Two' })];
+    await user.click(a.querySelectorAll('input')[1] ?? a);
+    await user.click(b.querySelectorAll('input')[0] ?? b);
+    expect(submitted(form, 'one')).toBe('pro');
+    expect(submitted(form, 'two')).toBe('free');
+    await reset(form);
+    expect(submitted(form, 'one')).toBe('free');
+    expect(submitted(form, 'two')).toBe('pro');
+    expect(checked()).toEqual([true, false, false, true]);
+  });
+
+  it('a group outside any form adds no listener and the caller ref still receives the fieldset', () => {
+    const add = vi.spyOn(EventTarget.prototype, 'addEventListener');
+    const ref = createRef<HTMLFieldSetElement>();
+    const { unmount } = render(pair({ defaultValue: 'free', ref }));
+    expect(resetListeners(add)).toBe(0);
+    expect(ref.current?.tagName).toBe('FIELDSET');
+    unmount();
+    expect(ref.current).toBeNull();
+  });
+});
+
+describe('Radio with no usable name at run time', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const spy = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const emptyText: string = '';
+  const blank: string = '  ';
+
+  it('reports once with console.error naming the component, and renders what it was given', () => {
+    const error = spy();
+    const { container, rerender } = render(<RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup>);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0]?.[0]);
+    expect(message).toContain('Radio');
+    expect(message).toMatch(/no accessible name/);
+    expect(message).toMatch(/aria-label/);
+    expect(container.querySelector('input')).not.toBeNull();
+    rerender(<RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup>);
+    expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('an empty or blank aria-label or aria-labelledby is no name', () => {
+    const error = spy();
+    render(<><RadioGroup legend="Plan"><Radio value="a" aria-label={emptyText} /><Radio value="b" aria-labelledby={blank} /></RadioGroup></>);
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('a named control reports nothing', () => {
+    const error = spy();
+    render(<><RadioGroup legend="Plan"><Radio value="a">A</Radio><Radio value="b" aria-label="B" /><Radio value="c" aria-labelledby="x" /><Radio value="d" aria-label={emptyText}>D</Radio></RadioGroup></>);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('is silent in production and never throws', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const error = spy();
+    expect(() => render(<RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup>)).not.toThrow();
+    expect(error).not.toHaveBeenCalled();
   });
 });

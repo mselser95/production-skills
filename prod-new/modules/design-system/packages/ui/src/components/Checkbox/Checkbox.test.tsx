@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createRef, useState } from 'react';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { inputOf } from '../../../test/support/form.ts';
 import { Checkbox } from './Checkbox.tsx';
@@ -356,5 +356,47 @@ describe('Checkbox write-back edge cases', () => {
     expect(box.indeterminate).toBe(true);
     await user.click(box);
     expect(box.indeterminate).toBe(false);
+  });
+});
+
+describe('Checkbox with no usable name at run time', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const spy = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const emptyText: string = '';
+  const blank: string = '  ';
+
+  it('reports once with console.error naming the component, and renders what it was given', () => {
+    const error = spy();
+    const { container, rerender } = render(<Checkbox>{emptyText}</Checkbox>);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0]?.[0]);
+    expect(message).toContain('Checkbox');
+    expect(message).toMatch(/no accessible name/);
+    expect(message).toMatch(/aria-label/);
+    expect(container.querySelector('input')).not.toBeNull();
+    rerender(<Checkbox>{emptyText}</Checkbox>);
+    expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('an empty or blank aria-label or aria-labelledby is no name', () => {
+    const error = spy();
+    render(<><Checkbox aria-label={emptyText} /><Checkbox aria-labelledby={blank} /></>);
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('a named control reports nothing', () => {
+    const error = spy();
+    render(<><Checkbox>Accept</Checkbox><Checkbox aria-label="Row" /><Checkbox aria-labelledby="x" /><Checkbox aria-label={emptyText}>Text</Checkbox></>);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('is silent in production and never throws', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const error = spy();
+    expect(() => render(<Checkbox>{emptyText}</Checkbox>)).not.toThrow();
+    expect(error).not.toHaveBeenCalled();
   });
 });

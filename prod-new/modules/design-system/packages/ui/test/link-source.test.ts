@@ -21,6 +21,6 @@ describe('Link source', () => {
   });
 
   it('writes the _blank target only when the words are there', () => {
-    expect(code).toContain("target={opensNew ? '_blank' : target === '_blank' ? undefined : target}");
+    expect(code).toContain("target={opensNew ? '_blank' : keyword === '_blank' ? undefined : keyword}");
   });
 });

@@ -1,6 +1,6 @@
-import { useId } from 'react';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
+import { useFieldId } from '../../internal/fieldId.ts';
 import { isPresent } from '../../internal/present.ts';
 import './Select.css';
 
@@ -38,8 +38,7 @@ export interface SelectProps extends Omit<ComponentPropsWithRef<'select'>, 'role
  * `aria-invalid` and `aria-describedby` (a caller's `aria-describedby` is kept and extended). It never changes context on its own: `onChange` is the caller's.
  */
 export function Select({ label, hint, error, invalid = false, placeholder, id, className, disabled, required, value, defaultValue, children, 'aria-describedby': describedBy, ref, ...rest }: SelectProps) {
-  const generated = useId();
-  const fieldId = id ?? generated;
+  const fieldId = useFieldId(id);
   const hintId = `${fieldId}-hint`;
   const errorId = `${fieldId}-error`;
   const hasHint = isPresent(hint);

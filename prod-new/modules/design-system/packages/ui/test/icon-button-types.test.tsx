@@ -53,4 +53,16 @@ describe('what the IconButton types refuse', () => {
     render(<Wrapped>{icon}</Wrapped>);
     expect(screen.getAllByRole('button')).toHaveLength(3);
   });
+
+  it('an empty or optional label is not a name: aria-label="", aria-labelledby="" and a string | undefined do not compile', () => {
+    const maybeLabel = ((): string | undefined => 'Close')();
+    // @ts-expect-error an empty label is not a name
+    render(<IconButton aria-label="">{icon}</IconButton>);
+    // @ts-expect-error an empty labelledby is not a name
+    render(<IconButton aria-labelledby="">{icon}</IconButton>);
+    // @ts-expect-error an optional label must be handled first
+    render(<IconButton aria-label={maybeLabel}>{icon}</IconButton>);
+    render(<IconButton aria-label={maybeLabel ?? 'Close'}>{icon}</IconButton>);
+    expect(screen.getAllByRole('button')).toHaveLength(4);
+  });
 });

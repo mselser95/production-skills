@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createRef } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { BUTTON_SIZES } from '../Button/Button.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -188,5 +188,48 @@ describe('IconButton slots at run time', () => {
     expect(screen.queryByTestId('trail')).toBeNull();
     expect(button.querySelectorAll('.ds-button__icon')).toHaveLength(1);
     expect(button.querySelector('.ds-button__icon')?.contains(screen.getByTestId('icon'))).toBe(true);
+  });
+});
+
+describe('IconButton with no usable name at run time', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const spy = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const emptyText: string = '';
+  const blank: string = '  ';
+
+  it('reports once with console.error naming the component, and renders what it was given', () => {
+    const error = spy();
+    const { container, rerender } = render(<IconButton aria-label={emptyText}>{icon}</IconButton>);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0]?.[0]);
+    expect(message).toContain('IconButton');
+    expect(message).toMatch(/no accessible name/);
+    expect(message).toMatch(/aria-label/);
+    expect(message, 'an icon is not a name: the message offers the attributes only').not.toMatch(/no content/);
+    expect(container.querySelector('button')).not.toBeNull();
+    rerender(<IconButton aria-label={emptyText}>{icon}</IconButton>);
+    expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('an empty or blank aria-label or aria-labelledby is no name', () => {
+    const error = spy();
+    render(<><IconButton aria-label={emptyText}>{icon}</IconButton><IconButton aria-labelledby={blank}>{icon}</IconButton></>);
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('a named control reports nothing', () => {
+    const error = spy();
+    render(<><IconButton aria-label="Close">{icon}</IconButton><IconButton aria-labelledby="x">{icon}</IconButton></>);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('is silent in production and never throws', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const error = spy();
+    expect(() => render(<IconButton aria-label={emptyText}>{icon}</IconButton>)).not.toThrow();
+    expect(error).not.toHaveBeenCalled();
   });
 });

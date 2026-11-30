@@ -288,3 +288,42 @@ describe('Input type and role', () => {
     expect(inputOf(screen.getByRole('textbox')).getAttribute('role')).toBeNull();
   });
 });
+
+describe('Input id the caller leaves unusable', () => {
+  // An empty id is not "the caller's id": the label's for would point nowhere and the hint id would be "-hint" on every such field.
+  // An id with ASCII whitespace is refused the same way: in aria-describedby it would be read as two ids.
+  it.each([[''], ['a b'], [' '], ['a\tb']])('id=%j is replaced by a generated id: named, described, unique across two instances', (bad) => {
+    const { container } = render(
+      <>
+        <Input label="One" id={bad} hint="Hint one" error="Error one" />
+        <Input label="Two" id={bad} hint="Hint two" />
+      </>,
+    );
+    const one = screen.getByRole('textbox', { name: 'One' });
+    const two = screen.getByRole('textbox', { name: 'Two' });
+    expect(one.id).not.toBe('');
+    expect(one.id).not.toBe(two.id);
+    expect(/\s/.test(one.id + two.id)).toBe(false);
+    expect(container.querySelector(`label[for="${one.id}"]`)?.textContent).toBe('One');
+    expect(descriptionOf(one)).toEqual(['Hint one', 'Error one']);
+    expect(descriptionOf(two)).toEqual(['Hint two']);
+    const ids = [...container.querySelectorAll('[id]')].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => id !== '' && !id.startsWith('-'))).toBe(true);
+  });
+
+  it('a usable caller id (non-empty, no whitespace) is kept for the control, the hint and the error', () => {
+    const { container } = render(<Input label="One" id="mine" hint="H" error="E" />);
+    expect(screen.getByRole('textbox', { name: 'One' }).id).toBe('mine');
+    expect(container.querySelector('#mine-hint')?.textContent).toBe('H');
+    expect(container.querySelector('#mine-error')?.textContent).toBe('E');
+  });
+
+  it('the hint has no role: only the error is a live region', () => {
+    const { container } = render(<Input label="One" hint="H" />);
+    expect(container.querySelector('.ds-input__hint')?.hasAttribute('role')).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('log')).toBeNull();
+  });
+});
