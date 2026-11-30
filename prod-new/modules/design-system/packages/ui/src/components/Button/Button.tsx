@@ -1,5 +1,6 @@
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
+import { isPresent } from '../../internal/present.ts';
 import './Button.css';
 
 /** Variants the theme contract can express: one per `color.action.<name>` group. */
@@ -49,6 +50,15 @@ export function Button({
     }
     onClick?.(event);
   };
+  // React renders nothing for null, undefined, a boolean or the empty string: none of them is a label or an icon (isPresent).
+  const has = isPresent;
+  const spinner = <span className="ds-button__spinner" aria-hidden="true" />;
+  // One rule: the button does not change size when it starts loading. The spinner takes the place of the icon: the leading one, or, with
+  // no label and no leading icon, the trailing one. It is drawn over the slot, which keeps its size (see .ds-button__icon--busy). Only a
+  // button with no icon to take over (a label alone) gets the spinner beside the label, and it is wider while it loads.
+  const overLeading = loading && has(leadingIcon);
+  const overTrailing = loading && !has(children) && !has(leadingIcon) && has(trailingIcon);
+  const beside = loading && !overLeading && !overTrailing;
   return (
     <button
       {...rest}
@@ -59,16 +69,18 @@ export function Button({
       aria-disabled={loading ? true : rest['aria-disabled']}
       onClick={handleClick}
     >
-      {loading ? <span className="ds-button__spinner" aria-hidden="true" /> : null}
-      {leadingIcon !== undefined && leadingIcon !== null ? (
-        <span className="ds-button__icon" aria-hidden="true">
+      {beside ? spinner : null}
+      {has(leadingIcon) ? (
+        <span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')} aria-hidden="true">
           {leadingIcon}
+          {overLeading ? spinner : null}
         </span>
       ) : null}
-      {children !== undefined && children !== null ? <span className="ds-button__label">{children}</span> : null}
-      {trailingIcon !== undefined && trailingIcon !== null ? (
-        <span className="ds-button__icon" aria-hidden="true">
+      {has(children) ? <span className="ds-button__label">{children}</span> : null}
+      {has(trailingIcon) ? (
+        <span className={cx('ds-button__icon', overTrailing && 'ds-button__icon--busy')} aria-hidden="true">
           {trailingIcon}
+          {overTrailing ? spinner : null}
         </span>
       ) : null}
     </button>

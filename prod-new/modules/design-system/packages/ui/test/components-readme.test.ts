@@ -1,4 +1,4 @@
-// provenance: candidate; ttl: 2027-06-30; subject: the README documents every component directory (a section and a mention in the public surface) and the three form controls state their API, states, accessibility notes and what is not checked, and the Switch decision
+// provenance: candidate; ttl: 2027-06-30; subject: the README documents every component directory (a section with an API table, states covered, accessibility notes and what is not checked, and a mention in the public surface), and the component-specific decisions of the form controls
 // @vitest-environment node
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -67,14 +67,36 @@ describe('the README has an entry for every component', () => {
   }
 });
 
-describe('the form controls document the same things', () => {
-  for (const name of ['Input', 'Checkbox', 'Switch']) {
+/** The four parts every component section has (README step 6). One list of PARTS, one check, run over the component directories. */
+const PARTS: readonly string[] = ['| Prop | Type | Default | Notes |', '**States covered**', '**Accessibility**', '**Not checked here**'];
+const missingParts = (text: string): string[] => PARTS.filter((part) => !text.includes(part));
+
+/** The components whose section is checked for the four parts: every directory but the worked example. Not a list of names. */
+const partsChecked = components;
+const checked: string[] = [];
+
+describe('every component section has an API table, the states covered, accessibility notes and what is not checked', () => {
+  for (const name of partsChecked) {
+    checked.push(name);
     it(`${name}: an API table, the states covered, accessibility notes and what is not checked`, () => {
-      const text = section(name);
-      expect(text, `${name}: no API table`).toContain('| Prop | Type | Default | Notes |');
-      for (const phrase of ['**States covered**', '**Accessibility**', '**Not checked here**']) expect(text, `${name}: missing ${phrase}`).toContain(phrase);
+      expect(missingParts(section(name)), `${name}: README section lacks`).toEqual([]);
     });
   }
+
+  it('the check ran for every component directory except the worked example, read from the directory again (a narrowed list is red)', () => {
+    const again = readdirSync(componentsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).filter((name) => !isWorkedExample(name, filesOf(name), readme)).sort();
+    expect(again.length).toBeGreaterThan(0);
+    expect([...checked].sort()).toEqual(again);
+  });
+
+  it('missingParts names each part a section lacks', () => {
+    expect(missingParts('')).toEqual(PARTS);
+    expect(missingParts('| Prop | Type | Default | Notes |\n- **States covered**: x\n- **Accessibility**: x')).toEqual(['**Not checked here**']);
+    expect(missingParts(`${PARTS.join('\n')}\n`)).toEqual([]);
+  });
+});
+
+describe('the form controls document the decisions that are theirs', () => {
 
   it('Switch: states which element it is, and why, and what that costs', () => {
     const text = section('Switch');

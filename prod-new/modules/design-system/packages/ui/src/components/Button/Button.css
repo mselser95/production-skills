@@ -3,6 +3,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  --_spinner-size: var(--ds-space-inline-md);
   gap: var(--ds-space-inline-sm);
   box-sizing: border-box;
   max-inline-size: 100%;
@@ -25,9 +26,44 @@
   overflow-wrap: anywhere;
 }
 
+/* The icon slot sizes itself to its content, so a text glyph keeps its own width above a minimum: the size of the spinner that may
+   replace it (one property on the button, --_spinner-size, read by both), always and not only while loading, so the spinner
+   never sticks out of the slot and the button does not change size when it starts loading. What the component owns is the size of the REPLACED
+   content: the package ships no icon set, and a graphic a caller passes with no width and height (an inline svg takes the
+   replaced-element default of 300 by 150, an image its own pixels) would otherwise set the size of the button. An svg or an image
+   child is a square from the space scale (smaller on the smallest control, which cannot hold the larger one inside its padding). */
 .ds-button__icon {
   display: inline-flex;
   flex: none;
+  min-inline-size: var(--_spinner-size);
+  min-block-size: var(--_spinner-size);
+  align-items: center;
+  justify-content: center;
+}
+
+.ds-button__icon > :is(svg, img) {
+  flex: none;
+  inline-size: var(--ds-space-inline-lg);
+  block-size: var(--ds-space-inline-lg);
+  object-fit: contain;
+}
+
+.ds-button--sm .ds-button__icon > :is(svg, img) {
+  inline-size: var(--ds-space-inline-md);
+  block-size: var(--ds-space-inline-md);
+}
+
+/* While loading, the spinner is drawn OVER the icon slot it replaces: the icon stays in the slot, hidden (visibility is inherited, the
+   spinner turns it back on), so the slot keeps its size and the button does not change size when it starts loading. The spinner has no
+   offsets: an absolutely positioned child of a flex container sits where a lone flex item would, which is the centre of the slot. */
+.ds-button__icon--busy {
+  position: relative;
+  visibility: hidden;
+}
+
+.ds-button__icon--busy > .ds-button__spinner {
+  position: absolute;
+  visibility: visible;
 }
 
 .ds-button--sm {
@@ -107,8 +143,8 @@
 .ds-button__spinner {
   box-sizing: border-box;
   flex: none;
-  inline-size: var(--ds-space-inline-md);
-  block-size: var(--ds-space-inline-md);
+  inline-size: var(--_spinner-size);
+  block-size: var(--_spinner-size);
   border: var(--ds-border-width-medium) solid currentcolor;
   border-inline-end-color: transparent;
   border-radius: var(--ds-radius-full);

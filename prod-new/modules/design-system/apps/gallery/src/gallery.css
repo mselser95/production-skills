@@ -1,0 +1,21 @@
+/* Every value is a theme token (var(--ds-...)). The page paints the theme's own surface, so a component is checked on the background it ships with. */
+body {
+  margin: 0;
+  background: var(--ds-color-surface-page);
+  color: var(--ds-color-text-primary);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+}
+
+main {
+  box-sizing: border-box;
+  padding: var(--ds-space-inset-lg);
+}
+
+.gallery-index a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ds-control-height-sm);
+  min-inline-size: var(--ds-control-height-sm);
+  color: var(--ds-color-text-primary);
+}

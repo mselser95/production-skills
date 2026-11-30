@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HAIRLINE_PROPS, KEYWORDS, UNITLESS_OK, valueFindings } from './css.ts';
-import { RULES, cssFindings, indexExports, isInteractive, lex, structureFindings, tsFindings, walk } from './rules.ts';
+import { RULES, cssFindings, indexExports, lex, structureFindings, tsFindings, walk } from './rules.ts';
 import type { Finding, Rule } from './rules.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -239,23 +239,7 @@ describe('the value grammar is an allow-list', () => {
   });
 });
 
-describe('component interactivity detection', () => {
-  it('a button, an input, an onClick prop or a role is interactive; a plain hr is not', () => {
-    expect(isInteractive('export function A() { return <button type="button" />; }')).toBe(true);
-    expect(isInteractive('export function A() { return <input />; }')).toBe(true);
-    expect(isInteractive('export function A() { return <div onClick={f} />; }')).toBe(true);
-    expect(isInteractive('export function A() { return <div role="switch" />; }')).toBe(true);
-    expect(isInteractive('export function A() { return <hr className="x" />; }')).toBe(false);
-  });
-
-  it('only a widget role is interactive: a status, a tooltip or an alert is not; an expression role is, to be safe', () => {
-    expect(isInteractive('export function A() { return <span role="status">x</span>; }')).toBe(false);
-    expect(isInteractive('export function A() { return <div role="tooltip">x</div>; }')).toBe(false);
-    expect(isInteractive('export function A() { return <div role={"alert"}>x</div>; }')).toBe(false);
-    expect(isInteractive('export function A() { return <div role="button">x</div>; }')).toBe(true);
-    expect(isInteractive('export function A() { return <div role={r}>x</div>; }')).toBe(true);
-  });
-
+describe('index exports', () => {
   it('indexExports lists value exports and skips type exports', () => {
     expect(indexExports("export { A, B } from './components/A/A.tsx';\nexport type { P } from './components/A/A.tsx';")).toEqual([
       { name: 'A', from: './components/A/A.tsx' },
@@ -323,9 +307,12 @@ describe('component directory rules, tried on copies of src/', () => {
     exportGhost(dir);
     writeFileSync(join(dir, 'components', 'Ghost', 'Ghost.tsx'), "import './Ghost.css';\nexport function Ghost() { return <button type=\"button\">x</button>; }\n");
     writeFileSync(join(dir, 'components', 'Ghost', 'Ghost.test.tsx'), "import { expect } from 'vitest';\nexpect(1).toBe(1);\n");
-    expect(rulesOf(structureFindings(dir))).toEqual(['accessible-name-call']);
-    writeFileSync(join(dir, 'components', 'Ghost', 'Ghost.test.tsx'), "import { expectAccessibleName } from '../../../test/support/a11y.ts';\nexpectAccessibleName(document.body);\n");
+    // the component is interactive because its ROWS render a focusable element (test/interactive.test.tsx), not because of its source
+    const focusable = new Set(['Ghost']);
     expect(structureFindings(dir)).toEqual([]);
+    expect(rulesOf(structureFindings(dir, focusable))).toEqual(['accessible-name-call']);
+    writeFileSync(join(dir, 'components', 'Ghost', 'Ghost.test.tsx'), "import { expectAccessibleName } from '../../../test/support/a11y.ts';\nexpectAccessibleName(document.body);\n");
+    expect(structureFindings(dir, focusable)).toEqual([]);
     expect(existsSync(join(dir, 'components', 'Ghost', 'Ghost.test.tsx'))).toBe(true);
     done();
   });

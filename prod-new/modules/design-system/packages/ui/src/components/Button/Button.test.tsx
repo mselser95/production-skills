@@ -249,3 +249,78 @@ describe('Button accessible name and icons', () => {
     expect(button.children[2]?.querySelector('[data-probe="trail"]')).not.toBeNull();
   });
 });
+
+describe('Button loading does not change its size: the spinner takes the place of an icon', () => {
+  const classesOf = (button: HTMLElement): (string | null)[] => [...button.children].map((c) => c.getAttribute('class'));
+
+  it('icon only: the spinner is drawn over the icon slot, which keeps the icon; idle has no spinner', () => {
+    const { rerender } = render(<Button aria-label="Close" loading leadingIcon={<i data-testid="icon" />} />);
+    const button = screen.getByRole('button', { name: 'Close' });
+    expect(classesOf(button)).toEqual(['ds-button__icon ds-button__icon--busy']);
+    expect(button.querySelectorAll('.ds-button__spinner')).toHaveLength(1);
+    expect(button.querySelector('.ds-button__icon > .ds-button__spinner')).not.toBeNull();
+    expect(button.querySelector('.ds-button__icon')?.contains(screen.getByTestId('icon'))).toBe(true);
+    rerender(<Button aria-label="Close" leadingIcon={<i data-testid="icon" />} />);
+    expect(classesOf(button)).toEqual(['ds-button__icon']);
+    expect(button.querySelector('.ds-button__spinner')).toBeNull();
+  });
+
+  it('a leading icon with a label: the spinner replaces the leading icon (no spinner beside it); the trailing icon is untouched', () => {
+    render(<Button loading leadingIcon="+" trailingIcon=">">Add</Button>);
+    const button = screen.getByRole('button', { name: 'Add' });
+    expect(classesOf(button)).toEqual(['ds-button__icon ds-button__icon--busy', 'ds-button__label', 'ds-button__icon']);
+    expect(button.querySelectorAll('.ds-button__spinner')).toHaveLength(1);
+    expect(button.children[0]?.querySelector('.ds-button__spinner')).not.toBeNull();
+    expect(button.children[2]?.querySelector('.ds-button__spinner')).toBeNull();
+  });
+
+  it('no label and only a trailing icon: the spinner takes the trailing slot', () => {
+    render(<Button aria-label="Next" loading trailingIcon={<i />} />);
+    const button = screen.getByRole('button', { name: 'Next' });
+    expect(classesOf(button)).toEqual(['ds-button__icon ds-button__icon--busy']);
+    expect(button.querySelectorAll('.ds-button__spinner')).toHaveLength(1);
+  });
+
+  it('a label alone has no icon to take over: the spinner is beside the label, before it, and the slot classes are absent', () => {
+    render(<Button loading>Save</Button>);
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(classesOf(button)).toEqual(['ds-button__spinner', 'ds-button__label']);
+  });
+
+  it.each([
+    ['false', false],
+    ['true', true],
+    ['the empty string', ''],
+    ['null', null],
+    ['undefined', undefined],
+  ])('children that React renders as nothing (%s) are no label: the spinner takes the trailing icon and no label is written', (_name, children) => {
+    render(
+      <Button aria-label="Next" loading trailingIcon={<i />}>
+        {children}
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Next' });
+    expect(classesOf(button)).toEqual(['ds-button__icon ds-button__icon--busy']);
+    expect(button.querySelectorAll('.ds-button__spinner')).toHaveLength(1);
+    expect(button.querySelector('.ds-button__label')).toBeNull();
+  });
+
+  it.each([
+    ['false', false],
+    ['true', true],
+    ['the empty string', ''],
+  ])('an icon that React renders as nothing (%s) is no icon: no slot is written and the spinner goes beside the label', (_name, icon) => {
+    render(
+      <Button loading leadingIcon={icon} trailingIcon={icon}>
+        Save
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(classesOf(button)).toEqual(['ds-button__spinner', 'ds-button__label']);
+  });
+
+  it('the spinner is hidden from assistive technology wherever it is', () => {
+    render(<Button loading leadingIcon="+">Add</Button>);
+    expect(screen.getByRole('button', { name: 'Add' }).querySelector('.ds-button__spinner')?.closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+});

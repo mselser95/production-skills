@@ -100,7 +100,7 @@ PY
 extra_cfg="$(find "$pkg" -maxdepth 1 -iname 'tsconfig*.json' ! -name tsconfig.json -print | head -n 1)"
 [[ -z "$extra_cfg" ]] && pass "no tsconfig*.json besides tsconfig.json in the package" || fail "an extra tsconfig file in the package" "$extra_cfg"
 grep -q "environment: 'jsdom'" "$pkg/vitest.config.ts" && grep -q "setupFiles" "$pkg/vitest.config.ts" && pass "vitest.config.ts selects the jsdom environment and a setup file" || fail "vitest.config.ts: jsdom environment or setupFiles not found"
-for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts test/readme-duty.ts test/form-types.test.tsx src/internal/name.ts; do
+for f in package.json tsconfig.json vitest.config.ts README.md src/index.ts src/css.d.ts src/internal/cx.ts src/components/Button/Button.tsx src/components/Button/Button.css src/components/Button/Button.test.tsx test/rules.ts test/css.ts test/roles.ts test/guard.test.ts test/css-contract.test.ts test/interactive.test.tsx test/readme.test.ts test/rendered.test.tsx test/rows/Button.rows.tsx test/setup.ts test/support/a11y.ts test/support/a11y.test.tsx test/support/rendered.ts src/internal/mergeRefs.ts src/internal/present.ts src/components/Input/Input.tsx src/components/Input/Input.css src/components/Input/Input.test.tsx src/components/Checkbox/Checkbox.tsx src/components/Checkbox/Checkbox.css src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.tsx src/components/Switch/Switch.css src/components/Switch/Switch.test.tsx test/rows/Input.rows.tsx test/rows/Checkbox.rows.tsx test/rows/Switch.rows.tsx test/support/form.ts test/fixtures/form-idioms.tsx test/form-idioms.test.tsx test/components-readme.test.ts test/readme-duty.ts test/form-types.test.tsx src/internal/name.ts src/components/IconButton/IconButton.tsx src/components/IconButton/IconButton.css src/components/IconButton/IconButton.test.tsx src/components/Badge/Badge.tsx src/components/Badge/Badge.css src/components/Badge/Badge.test.tsx src/components/Card/Card.tsx src/components/Card/Card.css src/components/Card/Card.test.tsx src/components/Callout/Callout.tsx src/components/Callout/Callout.css src/components/Callout/Callout.test.tsx test/rows/IconButton.rows.tsx test/rows/Badge.rows.tsx test/rows/Card.rows.tsx test/rows/Callout.rows.tsx test/icon-button-types.test.tsx test/batch2-css.test.ts test/batch2-readme.test.ts; do
   [[ -f "$pkg/$f" ]] && pass "required file $f exists" || fail "required file $f is missing"
 done
 
@@ -226,7 +226,7 @@ sys.stdout.write("\n".join(out) + ("\n" if out else ""))
 PY
 docs() { python3 -I -B "$tmp/docs.py" "$1"; }
 hits="$(docs "$pkg")"
-[[ -z "$hits" ]] && pass "every component directory (Button, Input, Checkbox, Switch ...) has test/rows/<Name>.rows.tsx and a '## <Name>' README section (text scan)" || fail "component rows or README sections" "$(head -c 300 <<<"$hits")"
+[[ -z "$hits" ]] && pass "every component directory (Button, Input, Checkbox, Switch, IconButton, Badge, Card, Callout ...) has test/rows/<Name>.rows.tsx and a '## <Name>' README section (text scan)" || fail "component rows or README sections" "$(head -c 300 <<<"$hits")"
 rm -rf "$tmp/pkg-mut"; mkdir -p "$tmp/pkg-mut/test"; cp -R "$pkg/src" "$tmp/pkg-mut/src"; cp -R "$pkg/test/rows" "$tmp/pkg-mut/test/rows"; cp "$pkg/README.md" "$tmp/pkg-mut/README.md"
 [[ -z "$(docs "$tmp/pkg-mut")" ]] && pass "docs control: the copy placed the same way is clean" || fail "docs control: the unmutated copy was flagged"
 rm -f "$tmp/pkg-mut/test/rows/Switch.rows.tsx"
@@ -402,7 +402,7 @@ PY
       verdict "$name" "$mrc" "$m" "$must"
     }
     B=src/components/Button/Button.tsx; BC=src/components/Button/Button.css; BT=src/components/Button/Button.test.tsx
-    G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx
+    G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx; IT=test/interactive.test.tsx
     # ---- behaviour of Button
     mutate "<button> replaced by <div role=button>" $B "$BT" "renders a real" "    <button
       {...rest}" "    <div
@@ -435,8 +435,8 @@ PY
 "
     mutate "class names renamed (class contract)" $B "$BT" "class contract" "\`ds-button--\${variant}\`" "\`ds-btn--\${variant}\`"
     mutate "a variant the tokens cannot express (ghost)" $B "$BT" "one variant per color.action" "['primary', 'secondary', 'destructive']" "['primary', 'secondary', 'destructive', 'ghost']"
-    mutate "icons exposed to assistive technology" $B "$BT" "icons are decorative" "<span className=\"ds-button__icon\" aria-hidden=\"true\">
-          {leadingIcon}" "<span className=\"ds-button__icon\">
+    mutate "icons exposed to assistive technology" $B "$BT" "icons are decorative" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')} aria-hidden=\"true\">
+          {leadingIcon}" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')}>
           {leadingIcon}"
     # ---- the shared test helper bites
     mutate "expectAccessibleName no longer checks anything" test/support/a11y.ts "test/support/a11y.test.tsx" "fails an icon-only|fails an empty" ".toContain(element)" ".toBeDefined()"
@@ -460,9 +460,9 @@ export const total = BUTTON_SIZES.length as number;"
     mutate "guard: React.FC" $B "$G" "no TypeScript source has a finding" "import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';" "import type { ComponentPropsWithRef, FC, MouseEvent, ReactNode } from 'react';"
     mutate "guard: a use client directive" $B "$G" "no TypeScript source has a finding" "import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';" "'use client';
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
-    mutate "guard: the stylesheet loses its focus ring" $BC "$CC" "draws its focus ring" "  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);" "  outline: none;"
+    mutate "guard: the stylesheet loses its focus ring" $BC "$IT" "Button: an interactive component draws its focus ring" "  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);" "  outline: none;"
     mutate "guard: the spinner is no longer switched off under reduced motion" $BC "$CC" "switched off under prefers-reduced-motion" "@media (prefers-reduced-motion: reduce)" "@media (prefers-contrast: more)"
-    mutate "guard: a test that does not call expectAccessibleName" $BT "$G" "every component directory" "@all:expectAccessibleName(" "expectAccessibleNom("
+    mutate "guard: a test that does not call expectAccessibleName" $BT "$IT" "calls expectAccessibleName" "@all:expectAccessibleName(" "expectAccessibleNom("
     # ---- the allow-list value grammar: each of the reviewer's silent cases, one mutant of the SHIPPED sheet or source
     mutate "guard: a named colour outside any short list (lightgray)" $BC "$G" "no stylesheet has a finding" "  cursor: not-allowed;" "  cursor: not-allowed;
   outline-color: lightgray;"
@@ -495,11 +495,104 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "rendered: a widget role needs no tabindex" $RR "$R" "bad: a role=button div with no tabindex" "role !== null && INTERACTIVE_ROLES.includes(role) && el.hasAttribute('tabindex') &&" "role !== null && INTERACTIVE_ROLES.includes(role) &&"
     mutate "rendered: the owned-attribute loop is dropped (nothing is re-rendered with the opposite)" $RR "$R" "owned attributes: a component that lets" "  for (const p of plans) {" "  for (const p of plans.slice(0, 0)) {"
     mutate "rendered: a callback in the rows file has no spy in any row" test/rows/Button.rows.tsx "$R" "lists the callbacks it passes a spy for" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown']" "['onClick', 'onMouseDown', 'onPointerDown', 'onKeyDown', 'onFocus']"
-    mutate "rules: any role makes a component interactive again" $RL "$G" "only a widget role is interactive" "return v === undefined || v.kind !== 'str' || INTERACTIVE_ROLES.includes(v.raw);" "return true;"
+    RN=test/support/rendered.ts; CSSX=test/css.ts
+    mutate "rendered interactivity: a tabindex of -1 counts as focusable" $RN "$IT" "anything with a tabindex of 0 or more" "  if (n !== null) return n >= 0;" "  if (n !== null) return true;"
+    mutate "rendered interactivity: a disabled control counts as focusable (the focus ring walks it)" $RN "$IT" "keyboardFocusable reads the element" "  return !el.matches(':disabled') && isControl(el);" "  return isControl(el);"
+    mutate "rendered interactivity: a disabled control no longer counts as interactive (a rows file of only disabled rows escapes)" $RN "$IT" "ONLY disabled rows|Ghost" "  eachElement(rows, isControl, () => (found = true));" "  eachElement(rows, keyboardFocusable, () => (found = true));"
+    mutate "rendered interactivity: a rows file of only disabled controls is no finding" $RN "$IT" "ONLY disabled rows" "  return enabled ? [] : ['no enabled row" "  return true ? [] : ['no enabled row"
+    mutate "rendered interactivity: contenteditable is not a control" $RN "$IT" "an editable region is|keyboardFocusable reads the element" "  return v !== null && v.trim().toLowerCase() !== 'false';" "  return false;"
+    mutate "rendered interactivity: the row-content marker is honoured in a row of any component" $RN "$IT" "one control row among others" "    const container = CONTAINER_COMPONENTS.includes(row.component);
+    let stop = false;" "    const container = true;
+    let stop = false;"
+    mutate "rendered interactivity: a marker passed as a prop to a component is not a finding" $RN "$IT" "the marker is refused where" "        if (has && !host) out.push(" "        if (has && !host && false) out.push("
+    mutate "rendered interactivity: the container set gains a component" $RN "$IT" "container components, the only ones" "export const CONTAINER_COMPONENTS: readonly string[] = ['Card'];" "export const CONTAINER_COMPONENTS: readonly string[] = ['Card', 'Button'];"
+    mutate "css: a universal :focus-visible target counts as a ring target" $CSSX "$IT" "a universal focus-visible rule is refused" "  return ringTargets(src).filter((t) => !isUniversal(t));" "  return ringTargets(src);"
+    mutate "css: the :is() list is split on the whitespace inside its parentheses" $CSSX "$IT" "a universal focus-visible rule is refused" "    if (ch === '(' || ch === '[') depth += 1;" "    if (ch === '[') depth += 1;"
+    mutate "css: a universal focus ring is not reported" $CSSX "$IT" "a universal focus-visible rule is refused" "isRing(d) && ringTargetsOf(d.selector).some(isUniversal)" "isRing(d) && false"
+    mutate "tone rule: a stylesheet exempts itself with a tone-cue: text comment" src/components/Callout/Callout.css test/batch2-css.test.ts "only the pinned stylesheets declare tone-cue" "/* Tones map onto the contract's feedback groups" "/* tone-cue: text. Tones map onto the contract's feedback groups"
+    mutate "Button: the svg is no longer sized (an unsized svg is 300 by 150 again)" $BC test/batch2-css.test.ts "an svg or an image that is a child of the slot" ".ds-button__icon > :is(svg, img) {
+  flex: none;
+  inline-size: var(--ds-space-inline-lg);" ".ds-button__icon > :is(svg, img) {
+  flex: none;
+  inline-size: auto;"
+    mutate "Button: an image is no longer sized (only an svg is)" $BC test/batch2-css.test.ts "an svg or an image that is a child of the slot" "
+.ds-button__icon > :is(svg, img) {" "
+.ds-button__icon > svg {"
+    mutate "Button: the icon slot is given a fixed size again (a text glyph is boxed)" $BC test/batch2-css.test.ts "the slot sizes itself to its content above" ".ds-button__icon {
+  display: inline-flex;
+  flex: none;" ".ds-button__icon {
+  display: inline-flex;
+  inline-size: var(--ds-space-inline-lg);
+  flex: none;"
+    mutate "Button: the icon slot has no minimum inline size (a text glyph is narrower than the spinner)" $BC test/batch2-css.test.ts "the slot is never smaller than the spinner" "  min-inline-size: var(--_spinner-size);" "  min-inline-size: auto;"
+    mutate "Button: the spinner is sized from another token than the slot's minimum" $BC test/batch2-css.test.ts "the slot is never smaller than the spinner" "  inline-size: var(--_spinner-size);" "  inline-size: var(--ds-space-inline-lg);"
+    mutate "Button: the busy slot no longer hides its icon (it shows through the spinner)" $BC test/batch2-css.test.ts "the spinner is drawn over the slot" ".ds-button__icon--busy {
+  position: relative;
+  visibility: hidden;" ".ds-button__icon--busy {
+  position: relative;
+  visibility: visible;"
+    mutate "Button: the spinner in a busy slot is in flow again (the slot widens)" $BC test/batch2-css.test.ts "the spinner is drawn over the slot" ".ds-button__icon--busy > .ds-button__spinner {
+  position: absolute;" ".ds-button__icon--busy > .ds-button__spinner {
+  position: static;"
+    mutate "Button: loading puts the spinner beside the leading icon again (the button widens)" $B "$BT" "icon only: the spinner is drawn over|a leading icon with a label" "  const overLeading = loading && has(leadingIcon);" "  const overLeading = false;"
+    mutate "Button: an icon-only button with only a trailing icon gets the spinner beside it" $B "$BT" "no label and only a trailing icon" "  const overTrailing = loading && !has(children) && !has(leadingIcon) && has(trailingIcon);" "  const overTrailing = false;"
+    mutate "Button: the busy class is no longer written" $B "$BT" "icon only: the spinner is drawn over" "cx('ds-button__icon', overLeading && 'ds-button__icon--busy')} aria-hidden=\"true\">
+          {leadingIcon}" "cx('ds-button__icon')} aria-hidden=\"true\">
+          {leadingIcon}"
+    mutate "IconButton: the icon stays beside the spinner while loading (the box widens)" src/components/IconButton/IconButton.tsx src/components/IconButton/IconButton.test.tsx "the spinner replaces the icon" "leadingIcon={loading ? undefined : children}" "leadingIcon={children}"
+    IGT=test/icon-glyph-name.test.tsx; A11Y=test/support/a11y.ts
+    mutate "glyph: a text icon is no longer compared with the name" $A11Y "$IGT" "a text glyph the name does not contain" "name: (name) => hasWords(wordsOf(name), glyphWords)" "name: () => true"
+    mutate "glyph: a symbol as text is no longer refused" $A11Y "$IGT" "a symbol as text is a finding" "  if (!/[\\p{L}\\p{N}]/u.test(glyph)) return" "  if (false) return"
+    GVW=test/glyph-visible-words.test.tsx
+    mutate "glyph: the name is compared by substring again (Go is in Category)" $A11Y "$GVW" "a name that merely contains the letters" "name: (name) => hasWords(wordsOf(name), glyphWords)" "name: (name) => squash(name).includes(glyph)"
+    mutate "glyph: a graphic's title and description count as visible text" $A11Y "$GVW" "the title and description of a graphic are not visible text" "const NOT_TEXT = new Set(['svg', 'title', 'desc', 'script', 'style', 'template']);" "const NOT_TEXT = new Set(['script', 'style', 'template']);"
+    mutate "glyph: hidden text counts as visible text" $A11Y "$GVW" "hidden text is not visible text" "  return style?.display === 'none' || style?.visibility === 'hidden';" "  return false;"
+    mutate "glyph: the partial-word phrase match loses its order" $A11Y "$GVW" "a phrase must appear in order" "needle.every((w, k) => hay[i + k] === w)" "needle.every((w) => hay.includes(w))"
+    RCT=test/row-content.test.tsx
+    mutate "rows: a marked wrapper may hold any component (the content list is not read)" $RR "$RCT" "a pinned content component inside a marked element" " && !CONTENT_COMPONENTS.includes(nameOf(child.type))" ""
+    mutate "rows: the content components gain a Ghost" $RR "$RCT" "the content components are pinned" "CONTENT_COMPONENTS: readonly string[] = ['Button'];" "CONTENT_COMPONENTS: readonly string[] = ['Button', 'Ghost'];"
+    mutate "rows: the Card row's caller control is a bare native button again (54 by 21 in a browser)" test/rows/Card.rows.tsx "$RCT" "caller control is the package's own Button" "<Button variant=\"destructive\" className=\"extra\">Delete</Button>" "<button type=\"button\" className=\"extra\">Delete</button>"
+    mutate "ring: the foreign-ring message no longer says the way out" $CSSX "$RCT" "a ring on a child of the component's own class is reported" "put a class on that element and target the class" "see the README"
+    mutate "ring: a target that names no class of the component still counts (negation, attribute, element)" $CSSX "$IT" "a ring target must name a class" "  return focusRingTargets(src).filter((t) => isOwnedTarget(t, prefixes));" "  return focusRingTargets(src);"
+    mutate "ring: a class inside :not() counts as the component's own" $CSSX "$IT" "a ring target must name a class" "  const bare = withoutNegations(target);" "  const bare = target;"
+    mutate "ring: the foreign rings of a sheet are never reported" $CSSX "$IT" "no ring on another component|a ring target must name a class" "  return decls.filter((d) => isRing(d) && ringTargetsOf(d.selector).some((t) => isUniversal(t) || !isOwnedTarget(t, prefixes))).map((d) => d.selector);" "  return decls.filter((d) => false && isRing(d)).map((d) => d.selector);"
+    BF=test/browser-floor.test.ts; BFT=test/browser-floor.ts
+    mutate "floor: a CSS feature is added to a stylesheet and not to the table" $BC "$BF" "every property, value function" "  cursor: pointer;
+  transition: background-color" "  cursor: pointer;
+  container-type: inline-size;
+  transition: background-color"
+    mutate "floor: a README number is changed" README.md "$BF" "the README contains the computed sentence" "Computed browser floor: Chrome 88" "Computed browser floor: Chrome 87"
+    mutate "floor: a required row is downgraded to an enhancement (the computed floor moves)" $BFT "$BF" "the README contains the computed sentence|an enhancement row never moves" "row(':is()', 88, 88, 78, 14, 'required'" "row(':is()', 88, 88, 78, 14, 'enhancement'"
+    mutate "floor: an enhancement row is promoted to required (the computed floor moves)" $BFT "$BF" "the README contains the computed sentence" "row('accent-color', 93, 93, 92, 26.2, 'enhancement'" "row('accent-color', 93, 93, 92, 26.2, 'required'"
+    mutate "floor: a universal feature is newer than the floor" $BFT "$BF" "the universal rule holds" "u('calc()', 26, 16, 7)" "u('calc()', 126, 16, 7)"
+    mutate "floor: the collector no longer reads media features" $BFT "$BF" "the collector reads|every table row is used" "if (at === 'media') for" "if (false) for"
+    # ---- refusal of what the collector cannot classify (nesting, media grammar, other at-rules), the floor claim, the spinner size source, Button's has()
+    mutate "floor: a style rule inside a style rule is no longer recorded as nesting" $CSSX "$BF" "a style rule inside a style rule is refused" "if (stack.some((s) => !s.at)) nested.push({ kind:" "if (stack.some((s) => !s.at) && text.startsWith('@')) nested.push({ kind:"
+    mutate "floor: an at-rule inside a style rule is no longer recorded as nesting" $CSSX "$BF" "an at-rule inside a style rule is refused" "if (stack.some((s) => !s.at)) nested.push({ kind:" "if (stack.some((s) => !s.at) && !text.startsWith('@')) nested.push({ kind:"
+    mutate "floor: a rule inside a top-level at-rule is taken for nesting (control: that is not nesting)" $CSSX "$BF" "NOT nesting|today's stylesheets use no nesting" "stack.some((s) => !s.at)" "stack.length > 0"
+    mutate "floor: the refused syntax is no longer part of the scan" $BFT "$BF" "is refused, naming the sheet|an at-rule inside a style rule is refused|nesting with an & is refused" "const refused = refusedSyntax(sheet, css);" "const refused: string[] = [];"
+    mutate "floor: an & in a selector is no longer collected (the refused row cannot be used)" $BFT "$BF" "nesting with an & is refused" "if (selector.includes('&')) out.add('nesting (&)');" "if (false) out.add('nesting (&)');"
+    mutate "floor: a media query with \`or\` is accepted" $CSSX "$BF" "with or is refused" "F(?: and F)*)\$" "F(?: (?:and|or) F)*)\$"
+    mutate "floor: a media feature that is not (name) or (name: value) is accepted (a range)" $CSSX "$BF" "a range is refused|a range with >= is refused|a function in a value is refused" "if (f === null) bad ??=" "if (f === null && false) bad ??="
+    mutate "floor: an at-rule other than @media and @keyframes (@supports) is read as a media query" $BFT "$BF" "an at-rule other than @media" "if (at !== 'media') {" "if (at !== 'media' && at !== 'supports') {"
+    mutate "motion: a reduced-motion query the floor refuses is accepted as the off-switch" $CSSX "$CC" "is not an off-switch" "const f = p.ok ? p.features : [];" "const f = p.ok ? p.features : [{ name: 'prefers-reduced-motion', value: 'reduce' }];"
+    mutate "motion: a conjunction with another feature is accepted as the off-switch" $CSSX "$CC" "is not an off-switch" "f.length === 1 &&" "f.length >= 1 &&"
+    mutate "floor: a second, contradicting floor sentence is appended to the README" README.md "$BF" "the README states a floor exactly once" "  Computed browser floor: Chrome 88" "  The floor is Chrome 60 and Safari 12.
+
+  Computed browser floor: Chrome 88"
+    mutate "floor: a second copy of the computed sentence is no longer a finding" $BFT "$BF" "a second, contradicting floor sentence" "if (count !== 1)" "if (count < 1)"
+    mutate "floor: a version claim is only seen when the number follows the name directly" $BFT "$BF" "a second, contradicting floor sentence" "{0,12}?" "{0,0}?"
+    mutate "Button: a boolean or empty-string child counts as a label again" $B "$BT" "renders as nothing" "  const has = isPresent;" "  const has = (node: ReactNode): boolean => node !== undefined && node !== null;"
+    mutate "spinner: only the exact selector `.ds-button__spinner` is read (a compound selector sizes the spinner)" $CSSX test/batch2-css.test.ts "a compound selector in" "hasClass(x, 'ds-button__spinner')" "d.selector === '.ds-button__spinner'"
+    mutate "spinner: only Button.css is read" $CSSX test/batch2-css.test.ts "a compound selector in IconButton.css" "for (const sheet of sheets) {" "for (const sheet of sheets.filter((x) => x.name === 'Button.css')) {"
+    mutate "spinner: --_spinner-size may be declared on any selector" $CSSX test/batch2-css.test.ts "declared only on" "&& d.selector === '.ds-button'" ""
+    mutate "spinner: the slot minimum is no longer read" $CSSX test/batch2-css.test.ts "slot minimum that is not" "hasClass(x, 'ds-button__icon')" "false"
+    mutate "direction: a translate hidden in a custom property passes" $CSSX "$CC" "custom property" "    } else if (prop === 'transform' || prop.startsWith('--')) {" "    } else if (prop === 'transform') {"
+    mutate "rendered: the container-marker finding no longer names the file" $RN "$IT" "the marker is refused where" "; a container is added to CONTAINER_COMPONENTS in test/support/rendered.ts" ""
     mutate "rules: a stroke-* property is a colour property again (prefix match)" $CSS "$G" "raw-value #" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop);" "return COLOUR_PROPS.has(prop) || BORDER_COLOUR.test(prop) || prop.startsWith('stroke');"
     mutate "rules: SVG geometry joins nothing (stroke-width: 2 is a raw number)" $CSS "$G" "raw-number #" "(UNITLESS_OK.has(prop) || SVG_GEOMETRY_PROPS.has(prop))" "UNITLESS_OK.has(prop)"
     mutate "rules: rect() is accepted on every property" $CSS "$G" "raw-value #" "name === 'rect' && prop === 'clip'" "name === 'rect'"
-    mutate "rules: display and overlay leave the transition grammar" $CSS "$G" "raw-value #" "'filter', 'display', 'overlay']);" "'filter']);"
+    mutate "rules: display and overlay leave the transition grammar" $CSS "$G" "raw-value #" "'filter', 'display', 'overlay', 'inset-inline-start', 'inset-inline-end']);" "'filter', 'inset-inline-start', 'inset-inline-end']);"
     mutate "rules: a private variable is checked against no property that reads it" $RL "$G" "raw-number #" "    for (const p of uses.get(d.prop) ?? []) {
       if (p.startsWith('--_')) continue;" "    for (const p of [] as string[]) {
       if (p.startsWith('--_')) continue;"
@@ -651,12 +744,104 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "Switch: rebuilt as a button whose aria-checked never follows the state" $SW "$SWT" "is a native checkbox input exposing" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "<button type=\"button\" role=\"switch\" aria-checked=\"false\" className={cx('ds-switch__control', className)} />"
     mutate "Switch: the caller's props come after the component's own role and type" $SW "$R $SWT" "attributes the component owns" "<input {...rest} ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" aria-checked={undefined} />" "<input ref={ref} className={cx('ds-switch__control', className)} type=\"checkbox\" role=\"switch\" {...rest} />"
     mutate "guard: a hard-coded colour in the Switch stylesheet" $SWC "$G" "no stylesheet has a finding" "  background-color: var(--ds-color-surface-page);" "  background-color: #ffffff;"
+    mutate "css: the old :dir(rtl) mirror rule is put back in the Switch stylesheet" $SWC "$CC" "Switch: no :dir\\(\\) selector" ".ds-switch__control:focus-visible + .ds-switch__track {" ".ds-switch__control:checked + .ds-switch__track .ds-switch__thumb:dir(rtl) {
+  inset-inline-start: calc(var(--_size) * -1);
+}
+
+.ds-switch__control:focus-visible + .ds-switch__track {"
+    mutate "css: the Switch thumb moves by an x-axis translate again" $SWC "$CC" "Switch: no :dir\\(\\) selector" "  inset-inline-start: var(--_size);" "  translate: var(--_size) 0;"
     mutate "readme: a component with no README section (Switch)" README.md "$CR" "Switch: has its own section" "## Switch
 " "## Swatch
 "
     mutate "rendered: a row of the new component names a component the index does not export" test/rows/Switch.rows.tsx "$R" "names a component" "    component: 'Switch',
     state: 'off, with every callback a caller can pass'," "    component: 'Swtch',
     state: 'off, with every callback a caller can pass',"
+    # ---- batch 2: IconButton, Badge, Card, Callout (behaviour, types, owned attributes, stylesheets, rows, README). Every old text is unique in its file.
+    IB=src/components/IconButton/IconButton.tsx; IBT=src/components/IconButton/IconButton.test.tsx
+    BD=src/components/Badge/Badge.tsx; BDC=src/components/Badge/Badge.css; BDT=src/components/Badge/Badge.test.tsx
+    CD=src/components/Card/Card.tsx; CDT=src/components/Card/Card.test.tsx; CDH=test/card-hydration.test.tsx
+    CO=src/components/Callout/Callout.tsx; COC=src/components/Callout/Callout.css; COT=src/components/Callout/Callout.test.tsx
+    B2C=test/batch2-css.test.ts; B2R=test/batch2-readme.test.ts
+    mutate "IconButton: the icon is exposed to assistive technology" $B "$IBT" "icon is decorative" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')} aria-hidden=\"true\">
+          {leadingIcon}" "<span className={cx('ds-button__icon', overLeading && 'ds-button__icon--busy')}>
+          {leadingIcon}"
+    mutate "IconButton: the size class is no longer written" $IB "$IBT" "adds ds-icon-button" "\`ds-icon-button--\${size}\`" "\`ds-icon-btn--\${size}\`"
+    mutate "IconButton: the size is no longer passed to Button (the height stays md)" $IB "$IBT" "adds ds-icon-button" "<Button {...rest} size={size}" "<Button {...rest}"
+    mutate "Badge: the badge is made focusable" $BD "$BDT" "is not focusable|owns role, tabindex" "tabIndex: undefined" "tabIndex: 0"
+    # the same edit seen by the RENDERED interactivity rule: the badge now renders a focusable span, so it is interactive and both rules apply to it
+    mutate "Badge: the badge is made focusable (rendered rows: the focus-ring rule applies and is red)" $BD "$IT" "Badge: an interactive component draws its focus ring" "tabIndex: undefined" "tabIndex: 0"
+    mutate "Badge: the badge is made focusable (rendered rows: the accessible-name rule applies and is red)" $BD "$IT" "the test of every interactive component calls expectAccessibleName" "tabIndex: undefined" "tabIndex: 0"
+    mutate "Badge: the badge becomes a live region" $BD "$BDT" "is not a live region|owns role, tabindex" "'aria-live': undefined" "'aria-live': 'polite'"
+    mutate "Badge: a caller's role is forwarded (the owned role is dropped)" $BD "$BDT" "owns role, tabindex" "{ role: undefined, " "{ "
+    mutate "Card: aria-labelledby points at nothing" $CD "$CDT" "named by its heading|aria-labelledby points at the heading" "aria-labelledby={headingId}" "aria-labelledby=\"nothing\""
+    mutate "Card: the heading level is hard-coded" $CD "$CDT" "writes the level the caller gives" "HEADINGS[known]" "HEADINGS[2]"
+    mutate "Card: a heading with no level is dropped again (the old condition)" $CD "$CDT" "no level .* is not dropped" "  if (isPresent(heading)) {" "  if (isPresent(heading) && headingLevel !== undefined) {"
+    mutate "Card: an invalid level is not caught (a level outside 1 to 6 reads the table)" $CD "$CDT" "outside 1 to 6" "return known === undefined ? 'p' : HEADINGS[known];" "return Reflect.get(HEADINGS, String(level)) ?? 'div';"
+    mutate "Card: the heading id is not stable across a server render and hydration" $CD "$CDH" "ids of the server markup" "const headingId = useId();" "const headingId = \`h-\${Math.random()}\`;"
+    mutate "IconButton: a trailingIcon from a spread is rendered" $IB "$IBT" "slots at run time|leadingIcon and trailingIcon that arrive" "trailingIcon={undefined} />" "/>"
+    mutate "Card: a caller's aria-label wins over the heading" $CD "$CDT" "owns aria-labelledby, aria-label and role" "const OWNED = { role: undefined, 'aria-label': undefined } as const;" "const OWNED = { role: undefined } as const;"
+    mutate "Callout: the default role is a live region" $CO "$COT" "has no role and is not a live region by default" "role = 'none'," "role = 'status',"
+    mutate "Callout: a role outside none, status and alert passes through" $CO "$COT" "outside none, status and alert" "const live = role === 'status' || role === 'alert' ? { role } : {};" "const live = role === 'none' ? {} : { role };"
+    mutate "Callout: a caller's aria-live is forwarded (the live-region attributes are not owned)" $CO "$COT" "live-region attributes are not forwarded" "{...rest} {...OWNED} ref={ref}" "{...rest} ref={ref}"
+    mutate "Callout: role alert is no longer written" $CO "$COT" "polite live region" "const live = role === 'status' || role === 'alert' ? { role } : {};" "const live = role === 'status' ? { role } : {};"
+    mutate "css: a padding-left in the Callout stylesheet" $COC "$CC" "Callout: only logical properties" "  padding-inline: var(--ds-space-inset-md);" "  padding-left: var(--ds-space-inset-md);"
+    mutate "guard: a hard-coded colour in the Badge stylesheet" $BDC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-primary);" "  color: #cc0000;"
+    mutate "css: the danger Callout reads the wrong feedback group" $COC "$B2C" "Callout: danger reads" "  background-color: var(--ds-color-feedback-negative-bg);" "  background-color: var(--ds-color-feedback-positive-bg);"
+    mutate "css: two Callout tones share one border style" $COC "$B2C" "border style of its own" "  border-inline-start-style: double;" "  border-inline-start-style: solid;"
+    mutate "rendered: IconButton's overridable table is no longer counted" test/rows/IconButton.rows.tsx "$R" "declared once per component" "export const overridable: Overridable = { IconButton: { type: 'a default of button, as on Button: a caller passes submit or reset' } };" "export const overridable: Overridable = { IconButton: { type: 'a default of button, as on Button: a caller passes submit or reset', 'aria-busy': 'free text' } };"
+    mutate "readme: a component with no README section (Callout)" README.md "$CR" "Callout: has its own section" "## Callout
+" "## Calloutx
+"
+    mutate "readme: the public-surface paragraph no longer names IconButtonProps" README.md "$CR" "IconButton: the public-surface paragraph names it" "\`IconButtonProps\`, \`NamedByAttribute\`" "\`NamedByAttribute\`"
+    mutate "readme: IconButton has no API table (the general four-part check over every directory)" README.md "$CR" "IconButton: an API table" "| Prop | Type | Default | Notes |
+|---|---|---|---|
+| \`children\` | \`ReactNode\` | required |" "| \`children\` | \`ReactNode\` | required |"
+    mutate "readme: the Callout section no longer says why a static callout has no role" README.md "$B2R" "Callout: says why a static callout" "announce what is inserted" "announce what is added"
+    # ---- review round 2: the four README parts are checked over EVERY component directory, never from a list of names
+    mutate "readme: Button's section loses its 'Not checked here' part (the reference component is not exempt)" README.md "$CR" "Button: an API table" "- **Not checked here**: a name that is empty at run time (an icon-only \`Button\`" "- Not checked here: a name that is empty at run time (an icon-only \`Button\`"
+    mutate "readme: the four-part check is narrowed back to a list of names" $CR "$CR" "the check ran for every component directory" "const partsChecked = components;" "const partsChecked = ['Input', 'Checkbox', 'Switch'];"
+    ghost_case() { # <1 = the section has the four parts, 0 = it has none> : a scratch component directory (not the README's example) is added with everything else in place; exit status of the README test
+      local with="$1" m mrc
+      cp "$pk/src/index.ts" "$tmp/gh.index.bak"; cp "$pk/README.md" "$tmp/gh.readme.bak"
+      mkdir -p "$pk/src/components/Ghost"
+      printf "import './Ghost.css';\nexport function Ghost() { return <hr />; }\n" > "$pk/src/components/Ghost/Ghost.tsx"
+      : > "$pk/src/components/Ghost/Ghost.css"
+      printf "export { Ghost } from './components/Ghost/Ghost.tsx';\nexport type { GhostProps } from './components/Ghost/Ghost.tsx';\n" >> "$pk/src/index.ts"
+      python3 -I -B - "$pk/README.md" "$with" <<'PY'
+import sys
+p, with_parts = sys.argv[1], sys.argv[2] == "1"
+doc = open(p, encoding="utf-8").read()
+assert doc.count("No default exports.") == 1
+doc = doc.replace("No default exports.", "Also `Ghost` and `GhostProps`. No default exports.", 1)
+body = "\n## Ghost\n\nA scratch component.\n"
+if with_parts: body += "\n| Prop | Type | Default | Notes |\n|---|---|---|---|\n| `className` | `string` | none | x |\n\n- **States covered**: x.\n- **Accessibility**: x.\n- **Not checked here**: x.\n"
+open(p, "w", encoding="utf-8").write(doc + body)
+PY
+      m="$(pm vitest run "$CR")"; mrc=$?
+      rm -rf "$pk/src/components/Ghost"; cp "$tmp/gh.index.bak" "$pk/src/index.ts"; cp "$tmp/gh.readme.bak" "$pk/README.md"
+      ghost_out="$m"; return $mrc
+    }
+    if ghost_case 1; then pass "scratch component with a section of all four parts: control GREEN (index, public surface and section in place)"
+    else fail "scratch component control: the README test is red with all four parts present" "$(grep -E 'FAIL|×' <<<"${ghost_out:-}" | head -n 2 | head -c 240)"; fi
+    ghost_case 0; ghost_rc=$?
+    verdict "a scratch component directory added without the four parts" "$ghost_rc" "${ghost_out:-}" "Ghost: an API table"
+    rows_away() { # <Name> : the rows file of a new component is moved away and back: the rendered suite must notice (control GREEN first)
+      local n="$1" m mrc
+      control_ok "$R" || { fail "mutant a new component ($n) whose rows file is gone: control (unmutated) is not green"; return; }
+      mv "$pk/test/rows/$n.rows.tsx" "$tmp/$n.rows.away"
+      m="$(pm vitest run "$R")"; mrc=$?
+      mv "$tmp/$n.rows.away" "$pk/test/rows/$n.rows.tsx"
+      verdict "a new component ($n) whose rows file is gone" "$mrc" "$m" "has at least one row"
+    }
+    rows_away IconButton
+    rows_away Callout
+    # the name requirement is a type: with the nameless form allowed, the @ts-expect-error cases of test/icon-button-types.test.tsx stop being errors
+    cp "$pk/src/internal/name.ts" "$tmp/name.bak"
+    if ! patch "$pk/src/internal/name.ts" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string };" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string } | Record<never, never>;" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant IconButton name requirement removed: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant IconButton name requirement removed (the nameless case compiles): typecheck stayed GREEN" || { pass "mutant IconButton name requirement removed (the nameless case compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/name.bak" "$pk/src/internal/name.ts"
     # ---- review round 1: the mixed state without a render, owned role / aria-checked / type, the logical-property rule, the README duty
     CC_=test/css.ts; RD=test/readme-duty.ts
     mutate "Checkbox: the change handler no longer writes the mixed state back" $CB "$CBT" "controlled, with a handler that does nothing|controlled, with a parent that sets" "      if (controlled && indeterminate) element.indeterminate = true;" ""

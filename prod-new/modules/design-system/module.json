@@ -11,7 +11,8 @@
   },
   "unit_kind": "package",
   "placement": {
-    "packages/**": "root"
+    "packages/**": "root",
+    "apps/**": "root"
   },
   "exclude": [
     "README.md"
@@ -34,6 +35,12 @@
       "kind": "package",
       "language": "ts",
       "path": "packages/ui"
+    },
+    {
+      "id": "gallery",
+      "kind": "app",
+      "language": "ts",
+      "path": "apps/gallery"
     }
   ]
 }
