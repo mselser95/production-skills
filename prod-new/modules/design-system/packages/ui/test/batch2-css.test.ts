@@ -180,6 +180,21 @@ describe('the spinner and its slot have ONE size source, across every component 
     expect(spinnerSizeFindings(real({ name: 'IconButton.css', extra: '.ds-button__icon--busy { min-inline-size: var(--ds-space-inline-lg); }' }))).toEqual([]);
   });
 
+  it('a spinner or slot rule whose subject is a selector function or a compound is read too (:is, :where, a compound with a class or an attribute)', () => {
+    for (const extra of [
+      ':is(.ds-button__spinner) { inline-size: var(--ds-space-inline-lg); }',
+      ':where(.ds-button__spinner, .x) { width: var(--ds-space-inline-lg); }',
+      '.ds-button__spinner.x { block-size: var(--ds-space-inline-lg); }',
+      'span.ds-button__spinner[data-x] { height: var(--ds-space-inline-lg); }',
+      '.x > .ds-button__spinner:first-child { min-width: var(--ds-space-inline-lg); }',
+    ]) {
+      expect(spinnerSizeFindings(real({ name: 'Button.css', extra })), extra).toHaveLength(1);
+    }
+    for (const extra of ['.ds-button__spinner-x { inline-size: var(--ds-space-inline-lg); }', '.x-ds-button__spinner { inline-size: var(--ds-space-inline-lg); }']) {
+      expect(spinnerSizeFindings(real({ name: 'Button.css', extra })), extra).toEqual([]);
+    }
+  });
+
   it('subjectsOf reads the last compound of every selector in a list', () => {
     expect(subjectsOf('.a .b > .c:hover, .d')).toEqual(['.c:hover', '.d']);
   });

@@ -283,3 +283,20 @@ describe('motion: the off-switch is read through the same parsed media query the
     expect(motionFindings(sheet(query))).toEqual([]);
   });
 });
+
+describe('motion: the off-switch counts only when it reaches a reduced-motion user on screen', () => {
+  const base = '.a { animation: x var(--ds-motion-duration-slow); }';
+  it.each([
+    ['a print-only media type', `${base} @media print and (prefers-reduced-motion: reduce) { .a { animation: none; } }`],
+    ['an @media inside an unrelated @media', `${base} @media (min-width: 9999em) { @media (prefers-reduced-motion: reduce) { .a { animation: none; } } }`],
+    ['an @media inside @supports', `${base} @supports (display: grid) { @media (prefers-reduced-motion: reduce) { .a { animation: none; } } }`],
+  ])('%s is not an off-switch', (_name, css) => {
+    expect(motionFindings(css).length).toBeGreaterThan(0);
+  });
+  it.each(['@media all and (prefers-reduced-motion: reduce)', '@media (prefers-reduced-motion: reduce)'])('%s is the off-switch', (query) => {
+    expect(motionFindings(`${base} ${query} { .a { animation: none; } }`)).toEqual([]);
+  });
+  it('a declaration in a print-only reduce block does not stand in for the switch either', () => {
+    expect(motionFindings('@media print and (prefers-reduced-motion: reduce) { .a { animation: x 1s; } }').length).toBeGreaterThan(0);
+  });
+});

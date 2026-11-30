@@ -325,7 +325,7 @@ the message into an existing callout after load, or changes its text, chooses th
 - Browser floor, computed and not written from memory. `test/browser-floor.ts` holds ONE table: each CSS feature the stylesheets use, the first
   stable desktop release with it (unprefixed) in Chrome, Edge, Firefox and Safari, a `role` and a `source` (`unverified`, or `verified: <date>`
   once a row is checked against the published compatibility data). `required` means the component breaks or misrenders without the feature
-  (a dropped `:focus-visible` rule leaves no focus indicator; a dropped `:is()` rule leaves an unsized svg at 300 by 150); `enhancement` means
+  (a dropped `:focus-visible` rule leaves no focus indicator; a dropped `:is()` rule leaves an svg at the browser's default replaced-element size); `enhancement` means
   the control stays usable and legible and the row's note names the fallback (`accent-color`: the platform's default accent; `gap`: items touch;
   `overflow-wrap: anywhere`: a long word overflows; `@media (forced-colors)`: it only matters in that mode). `test/browser-floor.test.ts` walks
   EVERY stylesheet under `src/` and requires every property, custom property, value function (`calc()`, `var()`, `min()`, `color-mix()`, ...),

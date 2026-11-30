@@ -504,8 +504,9 @@ const offFor = (family: 'animation' | 'transition', d: Decl): boolean => {
   if (d.prop === `${family}-duration`) return zeroTime(v);
   return false;
 };
-/** Read through parseMedia, so a prelude the browser floor refuses is never an off-switch: the prelude is exactly the reduce feature (a conjunction would narrow it). */
-const REDUCE = { test: (a: string): boolean => { const p = parseMedia(a); const f = p.ok ? p.features : []; return f.length === 1 && f[0]?.name === 'prefers-reduced-motion' && f[0].value === 'reduce'; } };
+/** Read through parseMedia, so a prelude the browser floor refuses is never an off-switch: the prelude is exactly the reduce feature (a conjunction would narrow it), with no media type or `all` or `screen` (`print` would leave a screen user animated). */
+const REDUCE_TYPES: ReadonlySet<string | null> = new Set([null, 'all', 'screen']);
+const REDUCE = { test: (a: string): boolean => { const p = parseMedia(a); const f = p.ok ? p.features : []; return REDUCE_TYPES.has(p.ok ? p.type : null) && f.length === 1 && f[0]?.name === 'prefers-reduced-motion' && f[0].value === 'reduce'; } };
 const NO_PREFERENCE = { test: (a: string): boolean => { const p = parseMedia(a); return p.ok && p.features.some((f) => f.name === 'prefers-reduced-motion' && f.value === 'no-preference'); } };
 
 /**
@@ -520,7 +521,7 @@ export function motionFindings(src: string): string[] {
     const family = d.prop.startsWith('animation') ? 'animation' : d.prop.startsWith('transition') ? 'transition' : null;
     if (family === null) continue;
     if (d.atRules.some((a) => REDUCE.test(a) || NO_PREFERENCE.test(a) || a.startsWith('@keyframes'))) continue;
-    const off = decls.some((o) => o.selector === d.selector && o.atRules.some((a) => REDUCE.test(a)) && offFor(family, o));
+    const off = decls.some((o) => o.selector === d.selector && o.atRules.length === 1 && REDUCE.test(o.atRules[0] ?? '') && offFor(family, o));
     if (!off) out.push(`${d.line} ${d.selector}: ${d.prop} has no ${family} off-switch under prefers-reduced-motion for the same selector`);
   }
   return out;
