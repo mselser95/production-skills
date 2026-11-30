@@ -999,6 +999,87 @@ PY
     mutate "css: the Textarea drifts from Input (the hint colour differs)" $TAC "$TCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
     mutate "browser floor: the resize property is no longer a listed feature" $BF "$BFT" "every property, value function" "  u('resize', 1, 4, 3),
 " ""
+    # ---- Select (a native single-select, Input's sibling): behaviour shared with Input, then what is its own (owned role / multiple / size, placeholder idiom, kept native indicator, no key handling)
+    SE=src/components/Select/Select.tsx; SEC=src/components/Select/Select.css; SET=src/components/Select/Select.test.tsx; SCT=test/select-css.test.ts; SST=test/select-source.test.ts; SRT=test/select-readme.test.ts
+    mutate "Select: the label association is removed (no for/id)" $SE "$SET" "accessible name is its visible label|ties the label" "<label className=\"ds-select__label\" htmlFor={fieldId}>" "<label className=\"ds-select__label\">"
+    mutate "Select: aria-describedby drops the error when one is shown" $SE "$SET" "describes the select by its error|hint and error together|keeps the error wired" "hasError ? errorId : undefined" "undefined"
+    mutate "Select: aria-describedby drops the hint when one is shown" $SE "$SET" "describes the select by its hint|hint and error together" "hasHint ? hintId : undefined" "undefined"
+    mutate "Select: aria-invalid is stuck on" $SE "$SET" "carries no aria-invalid" "aria-invalid={invalid || hasError ? true : undefined}" "aria-invalid={true}"
+    mutate "Select: the caller's props come after the component's own attributes" $SE "$R $SET" "attributes the component owns" "      <select
+        {...rest}
+        ref={ref}" "      <select
+        ref={ref}" "        aria-describedby={describedby === '' ? undefined : describedby}
+      >" "        aria-describedby={describedby === '' ? undefined : describedby}
+        {...rest}
+      >"
+    mutate "Select: a caller's role is forwarded" $SE "$SET" "a role passed through a cast is dropped" "        role={undefined}
+" ""
+    mutate "Select: a role of listbox is written" $SE "$SET $SST" "a role passed through a cast is dropped|writes no role other than" "        role={undefined}" "        role=\"listbox\""
+    mutate "Select: a caller's multiple is forwarded (a list box)" $SE "$SET" "multiple and size passed through a cast are dropped" "        multiple={undefined}
+" ""
+    mutate "Select: a caller's size is forwarded (a list box)" $SE "$SET" "multiple and size passed through a cast are dropped" "        size={undefined}
+" ""
+    mutate "Select: built from a div instead of a native select" $SE "$SET" "native single select with the combobox role" "      <select
+        {...rest}" "      <div
+        {...rest}" "      </select>" "      </div>"
+    mutate "Select: the required attribute is not passed on" $SE "$SET" "marks a required select natively|fails the browser constraint validation" "        required={required}
+" ""
+    mutate "Select: the placeholder option is not disabled" $SE "$SET $SST" "renders the conventional first option|renders a native select and" "<option value=\"\" disabled>" "<option value=\"\">"
+    mutate "Select: the placeholder option has a non-empty value (required validation cannot fire)" $SE "$SET" "renders the conventional first option|fails the browser constraint validation" "<option value=\"\" disabled>" "<option value=\"none\" disabled>"
+    mutate "Select: the placeholder is not the default selection" $SE "$SET" "renders the conventional first option" "(defaultValue ?? (hasPlaceholder ? '' : undefined))" "defaultValue"
+    mutate "Select: a defaultValue no longer wins over the placeholder" $SE "$SET" "a defaultValue wins over the placeholder" "(defaultValue ?? (hasPlaceholder ? '' : undefined))" "(hasPlaceholder ? '' : undefined)"
+    mutate "Select: an empty placeholder string renders an option" $SE "$SET" "an empty placeholder string is no placeholder" "typeof placeholder === 'string' && placeholder !== ''" "typeof placeholder === 'string'"
+    mutate "Select: a key handler is added" $SE "$SST" "writes no role other than" "        role={undefined}
+" "        role={undefined}
+        onKeyDown={() => undefined}
+"
+    mutate "Select: a change submits the form by itself (a change of context)" $SE "$SET" "never changes context by itself" "        role={undefined}
+" "        role={undefined}
+        onChange={(event) => {
+          event.currentTarget.form?.requestSubmit();
+        }}
+"
+    mutate "guard: a hard-coded colour in the Select stylesheet" $SEC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-secondary);" "  color: #cc0000;"
+    mutate "css: a text-align: left in the Select stylesheet" $SEC "$CC" "Select: only logical properties" "  text-align: start;" "  text-align: left;"
+    mutate "css: the Select draws its own appearance (the native indicator is dropped)" $SEC "$SCT" "keeps the native control" "  text-align: start;" "  text-align: start;
+  appearance: none;"
+    mutate "css: the Select draws a chevron as a background image" $SEC "$SCT" "keeps the native control" "  text-align: start;" "  text-align: start;
+  background-image: var(--ds-chevron);"
+    mutate "css: the Select gets a fixed block size" $SEC "$SCT" "declares no fixed or maximum block size" "  min-block-size: var(--ds-control-height-md);" "  min-block-size: var(--ds-control-height-md);
+  block-size: var(--ds-control-height-md);"
+    mutate "css: the Select truncates with its own text-overflow rule" $SEC "$SCT" "declares no fixed or maximum block size" "  text-align: start;" "  text-align: start;
+  text-overflow: ellipsis;"
+    mutate "css: the Select loses its minimum block size" $SEC "$SCT" "never collapses below" "  min-block-size: var(--ds-control-height-md);
+" ""
+    mutate "css: the Select may no longer shrink below its longest option" $SEC "$SCT" "may shrink below its longest option" "  min-inline-size: 0;
+" ""
+    mutate "css: the Select drifts from Input (the hint colour differs)" $SEC "$SCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
+    mutate "readme: a component with no README section (Select)" README.md "$CR" "Select: has its own section" "## Select
+" "## Selectx
+"
+    mutate "readme: the public-surface paragraph no longer names SelectProps" README.md "$CR" "Select: the public-surface paragraph names it" "Also \`Select\` and its type \`SelectProps\`. " ""
+    mutate "readme: Select no longer says it is native only" README.md "$SRT" "says it is native only and why" "No custom listbox, no \`role\` override, no key handling" "A custom listbox, a \`role\` override, key handling"
+    mutate "readme: Select no longer says the native indicator is kept" README.md "$SRT" "says the native indicator is kept" "the native indicator is kept" "the native indicator is drawn"
+    mutate "readme: Select no longer says the placeholder is not hidden" README.md "$SRT" "says what the placeholder option is" "The option is not \`hidden\`" "The option is \`hidden\`"
+    mutate "readme: Select no longer carries the on-input warning" README.md "$SRT" "warns that a change must not change context" "(3.2.2 On Input)" "(3.2.2)"
+    mutate "readme: Select no longer says why there is no read-only state" README.md "$SRT" "says there is no read-only state" "no \`readonly\` attribute" "a \`readonly\` attribute"
+    rows_away Select
+    # the types: a select that allows multiple, size, an array value, a role or no label stops refusing it, and the typechecker turns RED (the clean tree was GREEN above)
+    flush_jobs
+    ts_mutant() { # <name> <old> <new> : one edit of Select.tsx must turn the typecheck RED
+      cp "$pk/$SE" "$tmp/se.bak"
+      if ! patch "$pk/$SE" "$2" "$3" || cmp -s "$pk/$SE" "$tmp/se.bak"; then fail "mutant Select $1: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant Select $1: typecheck stayed GREEN" || { pass "mutant Select $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/se.bak" "$pk/$SE"
+    }
+    ts_mutant "multiple allowed (a list box compiles)" "'role' | 'multiple' | 'size'" "'role' | 'size'"
+    ts_mutant "size allowed (a list box compiles)" "'multiple' | 'size' | 'value'" "'multiple' | 'value'"
+    ts_mutant "array value allowed" "  value?: string | number;" "  value?: string | number | readonly string[];"
+    ts_mutant "array defaultValue allowed" "  defaultValue?: string | number;" "  defaultValue?: string | number | readonly string[];"
+    ts_mutant "role allowed" "Omit<ComponentPropsWithRef<'select'>, 'role' |" "Omit<ComponentPropsWithRef<'select'>,"
+    ts_mutant "label optional (a select with no name compiles)" "  label: ReactNode;" "  label?: ReactNode;"
     # ---- RadioGroup (a fieldset with a legend over native radios that share a name): the group's name, the shared name, required, the error on the
     # group, disabled, controlled and uncontrolled, no key handling of its own; its stylesheet starts with Checkbox's and keeps the native radio.
     RG=src/components/RadioGroup/RadioGroup.tsx; RGC=src/components/RadioGroup/RadioGroup.css; RGT=src/components/RadioGroup/RadioGroup.test.tsx; RCT=test/radio-group-css.test.ts

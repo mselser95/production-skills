@@ -20,3 +20,5 @@ export { TEXTAREA_DEFAULT_ROWS, Textarea } from './components/Textarea/Textarea.
 export type { TextareaProps } from './components/Textarea/Textarea.tsx';
 export { RADIO_GROUP_ORIENTATIONS, Radio, RadioGroup } from './components/RadioGroup/RadioGroup.tsx';
 export type { RadioGroupOrientation, RadioGroupProps, RadioProps } from './components/RadioGroup/RadioGroup.tsx';
+export { Select } from './components/Select/Select.tsx';
+export type { SelectProps } from './components/Select/Select.tsx';
