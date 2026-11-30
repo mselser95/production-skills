@@ -25,6 +25,10 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-ui.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 
+# DS_UI_SUBSET=<ERE> keeps only the queued mutants whose first argument (their name) matches. It exists to iterate on THIS harness, so it is
+# refused unless DS_UI_HARNESS_DEV=1 is also set; it never changes the default run (unset: every case runs).
+if [[ -n "${DS_UI_SUBSET:-}" && "${DS_UI_HARNESS_DEV:-}" != 1 ]]; then echo "FAIL: DS_UI_SUBSET is for developing this harness and needs DS_UI_HARNESS_DEV=1" >&2; exit 2; fi
+
 ok=0; bad=0; skipped=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
@@ -284,13 +288,24 @@ elif ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; the
 else
   ws="$tmp/ws"; mkdir -p "$ws/packages" "$tmp/pnpmhome"
   export PNPM_HOME="$tmp/pnpmhome" npm_config_cache="$tmp/cache" npm_config_store_dir="$tmp/store" CI=true
+  # node's on-disk compile cache (keyed by file content, so never stale): every vitest start loads the same few MB of vite / jsdom / react
+  export NODE_COMPILE_CACHE="$tmp/node-compile-cache"
   cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$root_mod/pnpm-workspace.yaml" "$ws/"
   cp -R "$ds_pkgs/tokens" "$ws/packages/tokens"; cp -R "$ds_pkgs/theme" "$ws/packages/theme"; cp -R "$pkg" "$ws/packages/ui"; pk="$ws/packages/ui"
   ins="$(cd "$ws" && NODE_OPTIONS="--dns-result-order=ipv4first --no-network-family-autoselection" timeout 200 pnpm install --ignore-scripts 2>&1 | tail -n 3)"
   if [[ ! -d "$pk/node_modules" ]]; then fail "live: pnpm install" "$(tr '\n' ' ' <<<"$ins" | head -c 240)"
   else
     pass "live: pnpm install --ignore-scripts into a scratch workspace (strict catalog, minimumReleaseAge, strict peers)"
-    pm() { (cd "$pk" && timeout 90 pnpm exec "$@" 2>&1); }
+    # pm <tool> <args>: vitest and tsc start as `node <entry>` -- the pnpm wrapper costs a second node start (~0.25 s of CPU) per call and adds
+    # nothing (measured: same output, same exit status); any other tool still goes through `pnpm exec`.
+    pm() {
+      local e=""
+      case "$1" in vitest) e="node_modules/vitest/vitest.mjs";; tsc) e="node_modules/typescript/bin/tsc";; esac
+      # a serial case that reaches the real package while mutants are still queued would print out of order: loud, not silent
+      [[ -z "${in_lane:-}" && ${#queue[@]} -gt 0 ]] && : > "$tmp/barrier-missing"
+      (cd "$pk" && if [[ -n "$e" && -f "$e" ]]; then shift; timeout 90 node "$e" "$@" 2>&1; else timeout 90 pnpm exec "$@" 2>&1; fi)
+    }
+    queue=(); in_lane=""
     out="$(pm tsc -p tsconfig.json)" && pass "live: typecheck (tsc -p tsconfig.json) is clean" || fail "live: typecheck" "$(head -c 300 <<<"$out")"
     out="$(pm vitest run)"; rc=$?
     summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
@@ -391,7 +406,7 @@ PY
       else pass "mutant $name: control GREEN, mutant RED in /$must/"; nred=$((nred + 1)); fi
     }
     # mutate <name> <file under the package> <test files> <failing-test regex> <old> <new> [<old> <new> ...]
-    mutate() {
+    mutate_now() {
       local name="$1" file="$pk/$2" tests="$3" must="$4" m mrc; shift 4
       cp "$file" "$tmp/orig.bak"
       control_ok "$tests" || { fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"${ctl_out:-}" | head -n 2 | head -c 200)"; return; }
@@ -402,6 +417,67 @@ PY
       cp "$tmp/orig.bak" "$file"
       verdict "$name" "$mrc" "$m" "$must"
     }
+    # ---- lanes: the queued mutants run in N lanes, each lane with its OWN copy of the package (copied once, not per mutant)
+    # A queued mutant is `<function> <args>`; the function runs in a subshell whose `pk` and `tmp` are the lane's, so every case written against
+    # "$pk" / "$tmp" (backups, the per-test-set control memo) is lane-private. node_modules/.pnpm, tokens and theme are shared and only read: a
+    # mutant never edits them (a signature of both is checked around every flush). Results are replayed in queue order whatever the lane timing.
+    lane_count() { # the CPUs this process may use (cgroup quota when there is one), capped at 2
+      local c q p
+      c="$(nproc 2>/dev/null || echo 1)"
+      if read -r q p 2>/dev/null </sys/fs/cgroup/cpu.max && [[ "$q" =~ ^[0-9]+$ && "$p" =~ ^[0-9]+$ && "$p" -gt 0 ]]; then q=$(((q + p - 1) / p)); [[ $q -lt $c ]] && c=$q; fi
+      [[ $c -gt 2 ]] && c=2; [[ $c -lt 1 ]] && c=1
+      echo "$c"
+    }
+    lane_n="$(lane_count)"; flushes=0
+    queue_job() { # <function> <args...>
+      if [[ -n "${DS_UI_SUBSET:-}" && -z "${probe_lanes:-}" && ! "${2:-}" =~ $DS_UI_SUBSET ]]; then return 0; fi
+      queue+=("$(printf '%q ' "$@")")
+    }
+    shared_sig() { (cd "$ws/packages" && find tokens theme -type f -not -path '*/node_modules/*' -exec cksum {} + | sort | cksum); }
+    lane_ensure() { # <lane>: the lane's workspace exists (a pristine copy of the package, shared node_modules / tokens / theme)
+      local l="$tmp/lane$1"
+      [[ -d "$tmp/pristine-ui" ]] || cp -a "$pk" "$tmp/pristine-ui"
+      [[ -d "$l/packages/ui" ]] && return 0
+      mkdir -p "$l/packages" "$tmp/lanetmp$1"
+      cp "$ws/package.json" "$ws/tsconfig.base.json" "$ws/pnpm-workspace.yaml" "$l/"
+      ln -s "$ws/node_modules" "$l/node_modules"; ln -s "$ws/packages/tokens" "$l/packages/tokens"; ln -s "$ws/packages/theme" "$l/packages/theme"
+      cp -a "$tmp/pristine-ui" "$l/packages/ui"
+    }
+    lane_run() { # <lane> <lanes> <results dir>: queue entries l, l+lanes, ... in order; a dirty tree after one is reported, then restored
+      local l="$1" lanes="$2" res="$3" i d lpk="$tmp/lane$1/packages/ui" ltmp="$tmp/lanetmp$1"
+      for ((i = l; i < ${#queue[@]}; i += lanes)); do
+        (in_lane=$l; pk="$lpk"; tmp="$ltmp"; ok=0; bad=0; skipped=0; nred=0
+         eval "${queue[i]}"; echo "@counts $ok $bad $skipped $nred") >"$res/$i" 2>&1
+        d="$(diff -rq -x node_modules "$tmp/pristine-ui" "$lpk" 2>&1 | head -n 3 | sed "s#$tmp/##g" | tr '\n' ';')"
+        if [[ -n "$d" ]]; then
+          echo "FAIL harness: lane $l left its copy of the package dirty after queued case $((i + 1)) ($(head -c 60 <<<"${queue[i]}")): $d" >>"$res/$i"; echo "@counts 0 1 0 0" >>"$res/$i"
+          rm -rf "$lpk"; cp -a "$tmp/pristine-ui" "$lpk"
+        fi
+      done
+    }
+    flush_jobs() { # [capture]: run the queue; print the results in queue order (or, with `capture`, leave them in $cap and count nothing)
+      local n=${#queue[@]} lanes="${probe_lanes:-$lane_n}" l i line c1 c2 c3 c4 res sig
+      [[ $n -gt 0 ]] || return 0
+      [[ $lanes -gt $n ]] && lanes=$n
+      flushes=$((flushes + 1)); res="$tmp/res.$flushes"; mkdir -p "$res"; cap=""; sig="$(shared_sig)"
+      for ((l = 0; l < lanes; l++)); do lane_ensure "$l"; done
+      for ((l = 0; l < lanes; l++)); do lane_run "$l" "$lanes" "$res" & done
+      wait
+      for ((i = 0; i < n; i++)); do
+        while IFS= read -r line; do
+          if [[ "$line" == "@counts "* ]]; then
+            read -r _ c1 c2 c3 c4 <<<"$line"
+            [[ "${1:-}" == capture ]] || { ok=$((ok + c1)); bad=$((bad + c2)); skipped=$((skipped + c3)); nred=$((nred + c4)); }
+          elif [[ "${1:-}" == capture ]]; then cap+="$line"$'\n'
+          else echo "$line"; fi
+        done <"$res/$i"
+      done
+      if [[ "$(shared_sig)" != "$sig" ]]; then
+        if [[ "${1:-}" == capture ]]; then cap+="FAIL harness: a queued case wrote into the shared tokens/theme packages"$'\n'; else fail "harness: a queued case wrote into the shared tokens/theme packages"; fi
+      fi
+      queue=()
+    }
+    mutate() { queue_job mutate_now "$@"; }
     B=src/components/Button/Button.tsx; BC=src/components/Button/Button.css; BT=src/components/Button/Button.test.tsx
     G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx; IT=test/interactive.test.tsx
     # ---- behaviour of Button
@@ -588,7 +664,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "floor: a nested list item opens its own block (a browser and its version part)" $BFT "$BF" "a second, contradicting floor sentence" 'if (owner !== null && indented) {' 'if (false) {'
     mutate "floor: a vendor prefix (-webkit-, -moz-) counts as a browser name" $BFT "$BF" "a second, contradicting floor sentence" '(?<![\w-])(?:chrome' '(?<![\w])(?:chrome'
     mutate "Button: a boolean or empty-string child counts as a label again" $B "$BT" "renders as nothing" "  const has = isPresent;" "  const has = (node: ReactNode): boolean => node !== undefined && node !== null;"
-    mutate "spinner: only the exact selector `.ds-button__spinner` is read (a compound selector sizes the spinner)" $CSSX test/batch2-css.test.ts "a compound selector in" "hasClass(x, 'ds-button__spinner')" "d.selector === '.ds-button__spinner'"
+    mutate "spinner: only the exact selector .ds-button__spinner is read (a compound selector sizes the spinner)" $CSSX test/batch2-css.test.ts "a compound selector in" "hasClass(x, 'ds-button__spinner')" "d.selector === '.ds-button__spinner'"
     mutate "spinner: only Button.css is read" $CSSX test/batch2-css.test.ts "a compound selector in IconButton.css" "for (const sheet of sheets) {" "for (const sheet of sheets.filter((x) => x.name === 'Button.css')) {"
     mutate "spinner: --_spinner-size may be declared on any selector" $CSSX test/batch2-css.test.ts "declared only on" "&& d.selector === '.ds-button'" ""
     mutate "spinner: the slot minimum is no longer read" $CSSX test/batch2-css.test.ts "slot minimum that is not" "hasClass(x, 'ds-button__icon')" "false"
@@ -633,6 +709,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
       cp "$tmp/k.css.bak" "$css"; cp "$tmp/k.kw.bak" "$kw"
       verdict "keyword walk: a colour name added to KEYWORDS" "$mrc" "$m" "no CSS named colour"
     }
+    flush_jobs
     keyword_walk
     # ---- README: "add the token first" with a new controlHeight step, performed on the scratch workspace (tokens, theme, ui)
     token_example() {
@@ -669,6 +746,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
       [[ $mrc -eq 0 ]] && pass "token example: the ui guard now accepts var(--ds-control-height-2xl)" || fail "token example: the ui guard still refuses the new variable" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 200)"
       rm -f "$probe"; cp "$tmp/t.dim.bak" "$dim"; cp "$tmp/t.snap.bak" "$snap"; cp "$tmp/t.con.bak" "$con"
     }
+    flush_jobs
     token_example
 
     # ---- the stylesheet contract, over parsed declarations
@@ -837,11 +915,12 @@ PY
       rm -rf "$pk/src/components/Ghost"; cp "$tmp/gh.index.bak" "$pk/src/index.ts"; cp "$tmp/gh.readme.bak" "$pk/README.md"
       ghost_out="$m"; return $mrc
     }
+    flush_jobs
     if ghost_case 1; then pass "scratch component with a section of all four parts: control GREEN (index, public surface and section in place)"
     else fail "scratch component control: the README test is red with all four parts present" "$(grep -E 'FAIL|×' <<<"${ghost_out:-}" | head -n 2 | head -c 240)"; fi
     ghost_case 0; ghost_rc=$?
     verdict "a scratch component directory added without the four parts" "$ghost_rc" "${ghost_out:-}" "Ghost: an API table"
-    rows_away() { # <Name> : the rows file of a new component is moved away and back: the rendered suite must notice (control GREEN first)
+    rows_away_now() { # <Name> : the rows file of a new component is moved away and back: the rendered suite must notice (control GREEN first)
       local n="$1" m mrc
       control_ok "$R" || { fail "mutant a new component ($n) whose rows file is gone: control (unmutated) is not green"; return; }
       mv "$pk/test/rows/$n.rows.tsx" "$tmp/$n.rows.away"
@@ -849,8 +928,10 @@ PY
       mv "$tmp/$n.rows.away" "$pk/test/rows/$n.rows.tsx"
       verdict "a new component ($n) whose rows file is gone" "$mrc" "$m" "has at least one row"
     }
+    rows_away() { queue_job rows_away_now "$@"; }
     rows_away IconButton
     rows_away Callout
+    flush_jobs
     # the name requirement is a type: with the nameless form allowed, the @ts-expect-error cases of test/icon-button-types.test.tsx stop being errors
     cp "$pk/src/internal/name.ts" "$tmp/name.bak"
     if ! patch "$pk/src/internal/name.ts" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string };" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string } | Record<never, never>;" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant IconButton name requirement removed: the patch did not apply"
@@ -997,6 +1078,7 @@ PY
 " ""
     rows_away RadioGroup
     # the types: with the legend optional, the nameless group of test/radio-group-types.test.tsx compiles and the typechecker turns RED
+    flush_jobs
     cp "$pk/$RG" "$tmp/rg.bak"
     if ! patch "$pk/$RG" "  legend: ReactNode;" "  legend?: ReactNode;" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant RadioGroup legend optional: the patch did not apply"
     else
@@ -1041,7 +1123,7 @@ PY
       rm -rf "$d"
       return $mrc
     }
-    divider_case() { # <name> <differs|extra> <file> <old> <new> : that Divider is RED unmutated and its section test passes with the guard removed
+    divider_case_now() { # <name> <differs|extra> <file> <old> <new> : that Divider is RED unmutated and its section test passes with the guard removed
       local name="$1" variant="$2" file="$pk/$3" mrc
       control_ok "$CR" || { fail "divider: $name: control (unmutated) is not green"; return; }
       divider_run exact && pass "divider: control: the README's own Divider directory (unchanged, complete) needs no section: GREEN" || fail "divider: control: the README's example was not exempt" "$(grep -E 'FAIL' <<<"$dv_out" | head -n 1 | head -c 200)"
@@ -1054,12 +1136,13 @@ PY
       # the file's other tests may be red (the unit case of the guard is meant to be): only the section test is the question
       grep -Eq 'Tests +[0-9]+' <<<"$dv_out" && ! grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out" && pass "divider: $name: with the guard removed the same Divider no longer fails its section test (so the guard is what turns it red)" || fail "divider: $name: still red with the guard removed (the guard is not what bites)"
     }
+    divider_case() { queue_job divider_case_now "$@"; }
     divider_case "file text no longer compared" differs $RD "if (files.get(file) !== text) return false;" "if (false) return false;"
     divider_case "an extra file allowed" extra $RD " || example.files.size !== files.size" ""
     divider_case "fenced example text counted as documentation" differs test/components-readme.test.ts "const prose = readme.replace(/\`\`\`[\\s\\S]*?\`\`\`/g, '');" "const prose = readme;"
     mutate "idiom: the checkbox group loses its legend" test/fixtures/form-idioms.tsx "$FI" "exposed as a group named by its legend" "      <legend>{legend}</legend>
 " ""
-    rows_gone() { # the rows file of a real component is moved away and back: the rendered suite must notice (control GREEN first)
+    rows_gone_now() { # the rows file of a real component is moved away and back: the rendered suite must notice (control GREEN first)
       local m mrc
       control_ok "$R" || { fail "mutant a component whose rows file is gone: control (unmutated) is not green"; return; }
       mv "$pk/test/rows/Switch.rows.tsx" "$tmp/Switch.rows.away"
@@ -1067,9 +1150,10 @@ PY
       mv "$tmp/Switch.rows.away" "$pk/test/rows/Switch.rows.tsx"
       verdict "a component whose rows file is gone" "$mrc" "$m" "has at least one row"
     }
+    rows_gone() { queue_job rows_gone_now; }
     rows_gone
     # a component directory added by hand: files written, control GREEN first, removed afterwards
-    ghost() { # <name> <files...> : a Ghost component exported from index.ts
+    ghost_now() { # <name> <files...> : a Ghost component exported from index.ts
       local name="$1" f d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" c m mrc; shift
       control_ok "$G" || { fail "mutant $name: control (unmutated) is not green"; return; }
       cp "$pk/src/index.ts" "$idx_bak"; mkdir -p "$d"
@@ -1085,7 +1169,7 @@ PY
       rm -rf "$pk/src/components/Ghost"; cp "$idx_bak" "$pk/src/index.ts"
       verdict "$name" "$mrc" "$m" "every component directory"
     }
-    ghost_rows() { # a complete Ghost (tsx, css, test) exported from index.ts, with NO render row: the rendered test must go red
+    ghost_rows_now() { # a complete Ghost (tsx, css, test) exported from index.ts, with NO render row: the rendered test must go red
       local d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" m mrc
       control_ok "$R" || { fail "mutant a component with no render row: control (unmutated) is not green"; return; }
       cp "$pk/src/index.ts" "$idx_bak"; mkdir -p "$d"
@@ -1097,11 +1181,14 @@ PY
       rm -rf "$pk/src/components/Ghost"; cp "$idx_bak" "$pk/src/index.ts"
       verdict "a component exported with no render row" "$mrc" "$m" "has at least one row"
     }
+    ghost_rows() { queue_job ghost_rows_now; }
+    ghost() { queue_job ghost_now "$@"; }
     ghost_rows
     ghost "a component exported without a test file" tsx css
     ghost "a component without a stylesheet" tsx test
     # own callbacks: an on* prop whose type differs from the native prop is no longer the component's own, so a Tabs onChange(index)
     # may be left off the list: nothing fails at run time, the typechecker is what turns RED (the clean tree was GREEN above)
+    flush_jobs
     cp "$pk/$RTS" "$tmp/rts.bak"
     if ! patch "$pk/$RTS" "([Differs<P[K], Native[K]>] extends [never] ? never : K)" "never" || cmp -s "$pk/$RTS" "$tmp/rts.bak"; then fail "mutant own callbacks: the patch did not apply"
     else
@@ -1119,6 +1206,35 @@ PY
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
     rm -f "$pk/src/zz-type-error.ts"
+    flush_jobs
+    [[ ! -e "$tmp/barrier-missing" ]] && pass "live: lanes: no serial case reached the package while mutants were still queued (the printed order is the written order)" || fail "live: lanes: a serial case ran while mutants were queued (a flush_jobs barrier is missing)"
+    # ---- the lane engine itself, each case run through the SAME engine on two lanes (forced, whatever the CPU count) and judged on the captured lines
+    probe_leak() { printf 'left behind\n' > "$pk/src/zz-probe-leak.txt"; pass "probe leak"; }
+    probe_same_file() { # <marker>: write a marker into Button.tsx, give the other lane time to write its own, read it back, restore
+      local f="$pk/$B" mine="$1" seen
+      cp "$f" "$tmp/probe.bak"; printf '// lane marker %s\n' "$mine" >> "$f"
+      sleep 1
+      seen="$(grep -c 'lane marker' "$f")"
+      grep -q "lane marker $mine\$" "$f" && [[ "$seen" -eq 1 ]] && pass "probe same file $mine: only my change" || fail "probe same file $mine: saw $seen marker lines"
+      cp "$tmp/probe.bak" "$f"
+    }
+    probe_lanes=2; queue=()
+    queue_job mutate_now "probe: a patch that does not apply" "$B" "$BT" "never" "THIS TEXT IS NOT IN THE FILE" "x"
+    flush_jobs capture
+    grep -Fq "FAIL mutant probe: a patch that does not apply: the patch did not apply exactly as written" <<<"$cap" && ! grep -q '^ok ' <<<"$cap" \
+      && pass "live: lanes: a mutant whose patch does not apply is reported as before (FAIL mutant ...: the patch did not apply exactly as written)" \
+      || fail "live: lanes: a patch that does not apply was not reported as before" "$(head -c 200 <<<"$cap")"
+    queue_job probe_leak; queue_job probe_leak
+    flush_jobs capture
+    { grep -Eq "^FAIL harness: lane 0 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap" && grep -Eq "^FAIL harness: lane 1 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap"; } \
+      && pass "live: lanes: a lane whose copy is left dirty fails the suite, naming the lane and the file (lane 0 and lane 1 both checked)" \
+      || fail "live: lanes: a dirty lane was not reported with its lane and file" "$(head -c 240 <<<"$cap")"
+    queue_job probe_same_file A; queue_job probe_same_file B
+    flush_jobs capture
+    { grep -Fq "ok   probe same file A: only my change" <<<"$cap" && grep -Fq "ok   probe same file B: only my change" <<<"$cap" && ! grep -q '^FAIL' <<<"$cap"; } \
+      && pass "live: lanes: two mutants on the same file in different lanes do not see each other's change (each lane's copy is its own)" \
+      || fail "live: lanes: two lanes saw each other's change on one file" "$(head -c 240 <<<"$cap")"
+    probe_lanes=""
     # the final tree is the control tree: everything is green again
     out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"
     echo "mutants: $nred RED with green controls"
