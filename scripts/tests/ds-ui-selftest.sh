@@ -55,7 +55,8 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
 # (never from the case's printed output). A case that dies first (unbound variable, SIGKILL, out of memory), a lane that dies, a missing, empty,
 # doubled or malformed result: each is a FAIL harness line naming the case or the lane, counted. The end of the script is a flush barrier and
 # (queued cases) == (results replayed) is asserted. Results are replayed in queue order whatever the lane timing.
-queue=(); queue_names=(); queued_total=0; replayed_total=0; flushes=0; cap=""; cap_ok=0; cap_bad=0; cap_skipped=0; cap_nred=0
+queue=(); queue_names=(); queue_groups=(); queued_total=0; replayed_total=0; flushes=0; cap=""; cap_ok=0; cap_bad=0; cap_skipped=0; cap_nred=0
+cache_on=0; cache_dir=""; cache_base=""; cache_hits=0; cache_ran=0; harness_bad=0; cache_controls_ok=1; cache_note=""; todo=()
 lane_count() { # the CPUs this process may use (cgroup v2 cpu.max, or v1 cfs quota / period, when there is a quota), capped at 2
   local c q p f root="${LANE_CGROUP_ROOT:-/sys/fs/cgroup}"
   c="${LANE_NPROC:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
@@ -72,6 +73,7 @@ lane_count() { # the CPUs this process may use (cgroup v2 cpu.max, or v1 cfs quo
 queue_job() { # <function> <name> <args...>: the name (second word) is what a subset selects on and what a harness failure names
   if [[ -n "${DS_UI_SUBSET:-}" && -z "${probe_lanes:-}" && ! "${2:-}" =~ $DS_UI_SUBSET ]]; then return 0; fi
   queue+=("$(printf '%q ' "$@")"); queue_names+=("${2:-$1}"); queued_total=$((queued_total + 1))
+  if [[ "$1" == mutate_now ]]; then queue_groups+=("tests:${4:-}"); else queue_groups+=("case:${2:-$1}:$queued_total"); fi
 }
 shared_sig() { (cd "$ws/packages" && find tokens theme -type f -not -path '*/node_modules/*' -exec cksum {} + | sort | cksum); }
 nm_sig() { # <package dir>: the names and checksums of what the package's OWN node_modules holds, two levels deep, symlinks (the shared store) not followed
@@ -88,10 +90,10 @@ lane_ensure() { # <lane>: the lane's workspace exists (a pristine copy of the pa
   ln -s "$ws/node_modules" "$l/node_modules"; ln -s "$ws/packages/tokens" "$l/packages/tokens"; ln -s "$ws/packages/theme" "$l/packages/theme"
   cp -a "$tmp/pristine-ui" "$l/packages/ui"
 }
-lane_run() { # <lane> <lanes> <results dir>: queue entries l, l+lanes, ... in order; a dirty tree after one is reported, then restored
-  local l="$1" lanes="$2" res="$3" i d s base nm0 lpk="$tmp/lane$1/packages/ui" ltmp="$tmp/lanetmp$1"
+lane_run() { # <lane> <results dir> <queue indices...>: those queue entries, in the order given; a dirty tree after one is reported, then restored
+  local l="$1" res="$2" i d s base nm0 lpk="$tmp/lane$1/packages/ui" ltmp="$tmp/lanetmp$1"; shift 2
   read -r base <"$res/shared.sig"; nm0="$(nm_sig "$tmp/pristine-ui")"
-  for ((i = l; i < ${#queue[@]}; i += lanes)); do
+  for i in "$@"; do
     (in_lane=$l; pk="$lpk"; tmp="$ltmp"; ok=0; bad=0; skipped=0; nred=0
      eval "${queue[i]}"
      printf 'COUNTS %s %s %s %s\n' "$ok" "$bad" "$skipped" "$nred" >"$res/$i.cnt.part" && mv "$res/$i.cnt.part" "$res/$i.cnt") >"$res/$i.out" 2>&1
@@ -109,7 +111,7 @@ lane_run() { # <lane> <lanes> <results dir>: queue entries l, l+lanes, ... in or
   return 0
 }
 _hfail() { # <mode> <message>: a harness failure, printed (or, in capture mode, captured) and counted
-  if [[ "$1" == capture ]]; then cap+="FAIL $2"$'\n'; cap_bad=$((cap_bad + 1)); else fail "$2"; fi
+  if [[ "$1" == capture ]]; then cap+="FAIL $2"$'\n'; cap_bad=$((cap_bad + 1)); else harness_bad=$((harness_bad + 1)); fail "$2"; fi
 }
 read_counts() { # <file>: sets c1..c4 from the file's ONE `COUNTS a b c d` line. 0 ok - 1 missing or empty - 2 not exactly one well-formed line
   local all="" re=$'^COUNTS ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)\n$'
@@ -120,15 +122,26 @@ read_counts() { # <file>: sets c1..c4 from the file's ONE `COUNTS a b c d` line.
   c1=$((10#${BASH_REMATCH[1]})); c2=$((10#${BASH_REMATCH[2]})); c3=$((10#${BASH_REMATCH[3]})); c4=$((10#${BASH_REMATCH[4]}))
 }
 flush_jobs() { # [capture]: run the queue; print the results in queue order (or, with `capture`, leave the lines in $cap and the counts in $cap_ok/bad/skipped/nred)
-  local mode="${1:-}" n=${#queue[@]} lanes="${probe_lanes:-$lane_n}" l i rc cr line nm res c1 c2 c3 c4 pids=()
+  local mode="${1:-}" n=${#queue[@]} lanes="${probe_lanes:-$lane_n}" l i rc cr line nm res c1 c2 c3 c4 pids=() ckeys=() use_cache=0 lane_fail=0 nmiss
   [[ $n -gt 0 ]] || return 0
-  [[ $lanes -gt $n ]] && lanes=$n
   flushes=$((flushes + 1)); res="$tmp/res.$flushes"; mkdir -p "$res"; cap=""; cap_ok=0; cap_bad=0; cap_skipped=0; cap_nred=0; shared_sig >"$res/shared.sig"
+  # the content cache is read only by a real flush of the real queue (never a capture-mode probe), and only for the cases it can prove
+  [[ $cache_on -eq 1 && "$mode" != capture && -z "${probe_lanes:-}" ]] && use_cache=1
+  todo=()
+  if [[ $use_cache -eq 1 ]]; then
+    cache_lookup "$res" || { use_cache=0; cache_note="cache: lookup failed, every case ran"; }
+    if [[ $use_cache -eq 1 ]]; then while IFS= read -r line; do ckeys+=("$line"); done <"$res/keys"; fi
+  fi
+  for ((i = 0; i < n; i++)); do [[ -e "$res/$i.hit" ]] || todo+=("$i"); done
+  nmiss=${#todo[@]}
+  [[ $lanes -gt $nmiss ]] && lanes=$nmiss
+  assign_lanes "$lanes"
   for ((l = 0; l < lanes; l++)); do lane_ensure "$l"; done
-  for ((l = 0; l < lanes; l++)); do lane_run "$l" "$lanes" "$res" & pids[l]=$!; done
+  # shellcheck disable=SC2086
+  for ((l = 0; l < lanes; l++)); do lane_run "$l" "$res" ${lane_list[l]} & pids[l]=$!; done
   for ((l = 0; l < lanes; l++)); do
     wait "${pids[l]}"; rc=$?
-    [[ $rc -eq 0 ]] || _hfail "$mode" "harness: lane $l exited with status $rc before it finished its queue"
+    [[ $rc -eq 0 ]] || { lane_fail=1; _hfail "$mode" "harness: lane $l exited with status $rc before it finished its queue"; }
   done
   for ((i = 0; i < n; i++)); do
     nm="${queue_names[i]}"
@@ -146,13 +159,175 @@ flush_jobs() { # [capture]: run the queue; print the results in queue order (or,
       1) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced no result: it died before finishing";;
       *) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced a malformed result";;
     esac
+    if [[ $use_cache -eq 1 ]]; then
+      if [[ -e "$res/$i.hit" ]]; then cache_hits=$((cache_hits + 1))
+      else
+        cache_ran=$((cache_ran + 1))
+        # a verdict is a candidate for the cache only when it is final and as expected: counted, no failure, no skip, no harness report on it or its lane
+        [[ $cr -eq 0 && $c2 -eq 0 && $c3 -eq 0 && $lane_fail -eq 0 && ! -f "$res/$i.dirty" ]] && printf '%s\t%s\t%s\n' "${ckeys[i]}" "$res" "$i" >>"$tmp/cache.pending"
+      fi
+    fi
   done
-  queue=(); queue_names=()
+  queue=(); queue_names=(); queue_groups=()
+}
+assign_lanes() { # <lanes>: sets lane_list[l] = the queue indices of $todo that lane l runs, in queue order. Cases that share a test set (the key of the control memo) go to ONE lane,
+  # so that control runs once, not once per lane; the groups are placed largest first on the lane with the least load (equal loads: the lowest lane), so cases that
+  # have a group of their own are placed round-robin. Which lane runs a case never changes what the case prints: results are replayed in queue order.
+  local lanes="$1" k g l best n=${#todo[@]} grp found
+  local gname=() gcount=() gkey=() gdone=() glane=() load=()
+  lane_list=(); for ((l = 0; l < lanes; l++)); do lane_list[l]=""; load[l]=0; done
+  for ((k = 0; k < n; k++)); do
+    grp="${queue_groups[${todo[k]}]}"; found=-1
+    for ((g = 0; g < ${#gname[@]}; g++)); do [[ "${gname[g]}" == "$grp" ]] && { found=$g; break; }; done
+    if [[ $found -lt 0 ]]; then found=${#gname[@]}; gname+=("$grp"); gcount+=(0); gdone+=(0); fi
+    gcount[found]=$((gcount[found] + 1)); gkey[k]=$found
+  done
+  for ((k = 0; k < ${#gname[@]}; k++)); do
+    best=-1
+    for ((g = 0; g < ${#gname[@]}; g++)); do [[ ${gdone[g]} -eq 0 && ( $best -lt 0 || ${gcount[g]} -gt ${gcount[best]} ) ]] && best=$g; done
+    gdone[best]=1; l=0
+    for ((g = 1; g < lanes; g++)); do [[ ${load[g]} -lt ${load[l]} ]] && l=$g; done
+    glane[best]=$l; load[l]=$((load[l] + gcount[best] + 5))
+  done
+  for ((k = 0; k < n; k++)); do l=${glane[${gkey[k]}]}; lane_list[l]+="${todo[k]} "; done
+}
+# ---- the content cache. A queued case's verdict is a pure function of (a) its definition (the queue entry: function, name, file, test files, expected-RED
+# pattern, every old / new text), (b) the CONTENT of everything its command can read, and (c) the harness text that runs it and the toolchain. The key is a
+# digest of ALL of them, built conservatively: the WHOLE workspace tree (package, tokens, theme, the root's manifests and any lockfile; only node_modules is
+# left out, because it is the install and is keyed by what it holds: the store listing, the store's own lockfile, every link target), the WHOLE text of this
+# script, the node / pnpm / OS / python identity, and a few environment variables the tools read. Not a list of "relevant" files: a too-narrow key is a false green.
+# Off unless DS_UI_CACHE_DIR names a directory; never read or written by a subset run or a harness-development run; entries are written only at the END of
+# a run, and only for verdicts that were final and as expected (all `ok`, bad 0, skipped 0, the lane clean), one file per key, atomically.
+cache_py_emit() { # the python helper, one process per call, never one per case
+  cat >"$tmp/cache.py" <<'PY'
+import hashlib, os, re, sys
+VERSION = b"ds-ui-cache-1"
+def sha(b): return hashlib.sha256(b).hexdigest()
+def T(path, mode): return open(path, mode, encoding="utf-8", errors="surrogateescape", newline="")
+def enc(t): return t.encode("utf-8", "surrogateescape")
+def tree_digest(root):
+    h = hashlib.sha256()
+    for dp, dns, fns in os.walk(root, followlinks=False):
+        dns[:] = sorted(d for d in dns if d != "node_modules")
+        rel = os.path.relpath(dp, root)
+        h.update(repr(("D", rel)).encode())
+        for n in sorted(fns + [d for d in dns if os.path.islink(os.path.join(dp, d))]):
+            p = os.path.join(dp, n)
+            if os.path.islink(p): h.update(repr(("L", os.path.join(rel, n), os.readlink(p))).encode())
+            else: h.update(repr(("F", os.path.join(rel, n), os.stat(p).st_mode & 0o111, sha(open(p, "rb").read()))).encode())
+    return h.hexdigest()
+def links(d, depth=2):
+    out = []
+    if not os.path.isdir(d): return ["absent"]
+    for n in sorted(os.listdir(d)):
+        p = os.path.join(d, n)
+        out.append((n, os.readlink(p) if os.path.islink(p) else ""))
+        if depth > 1 and n.startswith("@") and os.path.isdir(p) and not os.path.islink(p): out.append((n, links(p, 1)))
+    return out
+def install_id(ws):
+    h = hashlib.sha256()
+    pn = os.path.join(ws, "node_modules", ".pnpm")
+    h.update(repr(sorted(os.listdir(pn)) if os.path.isdir(pn) else None).encode())
+    lk = os.path.join(pn, "lock.yaml")
+    h.update(sha(open(lk, "rb").read()).encode() if os.path.isfile(lk) else b"nolock")
+    h.update(repr(links(os.path.join(ws, "node_modules"))).encode())
+    pk = os.path.join(ws, "packages")
+    for n in (sorted(os.listdir(pk)) if os.path.isdir(pk) else []):
+        h.update(repr((n, links(os.path.join(pk, n, "node_modules")))).encode())
+    return h.hexdigest()
+def parse_counts(s):
+    m = re.fullmatch(r"COUNTS (\d+) (\d+) (\d+) (\d+)\n", s)
+    return tuple(int(x) for x in m.groups()) if m else None
+def final_green(lines, c):  # a verdict that may be remembered: all ok, nothing failed or skipped, one ok line per counted ok
+    return c is not None and c[1] == 0 and c[2] == 0 and len(lines) == c[0] and c[3] <= c[0] and all(l.startswith("ok   ") and "\r" not in l for l in lines)
+def read_entry(path, key):
+    try: data = T(path, "r").read()
+    except Exception: return None
+    i = data.rfind("sum ")
+    if i < 1 or not data.endswith("\n") or data[i - 1] != "\n": return None
+    body, tail = data[:i], data[i:]
+    if tail != "sum " + sha(enc(body)) + "\n": return None
+    ls = body.split("\n")[:-1]
+    if len(ls) < 4 or ls[0] != VERSION.decode() or ls[1] != "key " + key or not ls[2].startswith("counts ") or not re.fullmatch(r"lines \d+", ls[3]): return None
+    c = parse_counts("COUNTS " + ls[2][7:] + "\n")
+    lines = ls[4:]
+    if int(ls[3][6:]) != len(lines) or not final_green(lines, c): return None
+    return c, lines
+def main():
+    cmd = sys.argv[1]
+    if cmd == "base":
+        ws, script, envfile = sys.argv[2:5]
+        h = hashlib.sha256(VERSION)
+        for part in (sha(open(script, "rb").read()), sha(open(envfile, "rb").read()), tree_digest(ws), install_id(ws)): h.update(b"\0" + part.encode())
+        print(h.hexdigest())
+    elif cmd == "lookup":
+        cdir, res, base, entries = sys.argv[2:6]
+        ents = open(entries, "rb").read().split(b"\0")[:-1]
+        keys = []
+        for i, e in enumerate(ents):
+            key = sha(base.encode() + b"\0" + e); keys.append(key)
+            r = read_entry(os.path.join(cdir, key + ".entry"), key)
+            if r is None: continue
+            c, lines = r
+            T(os.path.join(res, "%d.out" % i), "w").write("".join(l + " [cached]\n" for l in lines))
+            T(os.path.join(res, "%d.cnt" % i), "w").write("COUNTS %d %d %d %d\n" % c)
+            T(os.path.join(res, "%d.hit" % i), "w").close()
+        T(os.path.join(res, "keys"), "w").write("".join(k + "\n" for k in keys))
+    elif cmd == "store":
+        cdir, pending = sys.argv[2:4]
+        os.makedirs(cdir, exist_ok=True)
+        n = 0
+        for row in T(pending, "r").read().splitlines():
+            key, res, i = row.split("\t")
+            try:
+                c = parse_counts(T(os.path.join(res, i + ".cnt"), "r").read())
+                lines = T(os.path.join(res, i + ".out"), "r").read().split("\n")[:-1]
+            except Exception: continue
+            if not final_green(lines, c): continue
+            body = "".join(l + "\n" for l in [VERSION.decode(), "key " + key, "counts %d %d %d %d" % c, "lines %d" % len(lines)] + lines)
+            tmpf = os.path.join(cdir, ".tmp.%d.%s" % (os.getpid(), key))
+            with T(tmpf, "w") as fh:
+                fh.write(body + "sum " + sha(enc(body)) + "\n"); fh.flush(); os.fsync(fh.fileno())
+            os.replace(tmpf, os.path.join(cdir, key + ".entry")); n += 1
+        print(n)
+main()
+PY
+}
+cache_env_id() { # the toolchain, as one text: node (version, arch, V8, ABI), pnpm, OS, python, and the variables the tools read
+  printf 'node %s\n' "$(node -p 'process.version + " " + process.arch + " " + process.platform + " " + process.versions.v8 + " " + process.versions.modules' 2>&1)"
+  printf 'pnpm %s\n' "$(pnpm -v 2>&1)"
+  printf 'uname %s\n' "$(uname -srm 2>&1)"
+  printf 'python %s\n' "$(python3 -V 2>&1)"
+  if [[ -r /etc/os-release ]]; then printf 'os-release\n'; cat /etc/os-release; fi
+  printf 'env NODE_OPTIONS=%s NODE_ENV=%s TZ=%s LANG=%s LC_ALL=%s\n' "${NODE_OPTIONS:-}" "${NODE_ENV:-}" "${TZ:-}" "${LANG:-}" "${LC_ALL:-}"
+}
+cache_init() { # <workspace> <script file> <toolchain text>: switches the cache on (only when DS_UI_CACHE_DIR is set, and never for a subset or a harness-development run)
+  cache_on=0
+  [[ -n "${DS_UI_CACHE_DIR:-}" ]] || return 0
+  if [[ -n "${DS_UI_SUBSET:-}" || "${DS_UI_HARNESS_DEV:-}" == 1 ]]; then cache_note="cache: off (a subset or harness-development run neither reads nor writes it)"; return 0; fi
+  cache_dir="$DS_UI_CACHE_DIR"; cache_py_emit; printf '%s\n' "$3" >"$tmp/cache.env"
+  cache_base="$(python3 -I -B "$tmp/cache.py" base "$1" "$2" "$tmp/cache.env" 2>/dev/null)" && [[ "$cache_base" =~ ^[0-9a-f]{64}$ ]] || { cache_note="cache: off (the key could not be computed)"; return 0; }
+  : >"$tmp/cache.pending"; cache_on=1
+}
+cache_lookup() { # <results dir>: for every queued entry, the key; a valid entry becomes the case's own result files plus a .hit marker
+  local r="$1" e
+  for e in "${queue[@]}"; do printf '%s\0' "$e"; done >"$r/entries"
+  python3 -I -B "$tmp/cache.py" lookup "$cache_dir" "$r" "$cache_base" "$r/entries" 2>/dev/null && [[ -f "$r/keys" ]]
+}
+cache_finish() { # the end of the run: the summary line, and the entries of the verdicts that were final (only when the whole run had no harness failure)
+  [[ $cache_on -eq 1 ]] || { [[ -n "$cache_note" ]] && echo "$cache_note"; return 0; }
+  echo "cache: $cache_hits replayed from cache, $cache_ran ran"
+  [[ -n "$cache_note" ]] && echo "$cache_note"
+  if [[ $harness_bad -eq 0 && $cache_controls_ok -eq 1 && -s "$tmp/cache.pending" ]]; then
+    python3 -I -B "$tmp/cache.py" store "$cache_dir" "$tmp/cache.pending" >/dev/null 2>&1 || echo "cache: the entries could not be written to $cache_dir (the run's result is unaffected)"
+  fi
+  return 0
 }
 engine_finish() { # the END of the script is a flush barrier and a count check: nothing queued may be dropped or lost
-  if [[ ${#queue[@]} -gt 0 ]]; then fail "harness: ${#queue[@]} queued case(s) were still waiting at the end of the script (no flush_jobs after the last queue_job); running them now"; flush_jobs; fi
-  [[ $queued_total -eq $replayed_total ]] || fail "harness: $queued_total case(s) were queued but $replayed_total result(s) were replayed"
-  [[ -n "${tmp:-}" && -e "$tmp/barrier-missing" ]] && fail "harness: a serial case reached the package while mutants were queued (a flush_jobs barrier is missing)"
+  if [[ ${#queue[@]} -gt 0 ]]; then harness_bad=$((harness_bad + 1)); fail "harness: ${#queue[@]} queued case(s) were still waiting at the end of the script (no flush_jobs after the last queue_job); running them now"; flush_jobs; fi
+  [[ $queued_total -eq $replayed_total ]] || { harness_bad=$((harness_bad + 1)); fail "harness: $queued_total case(s) were queued but $replayed_total result(s) were replayed"; }
+  [[ -n "${tmp:-}" && -e "$tmp/barrier-missing" ]] && { harness_bad=$((harness_bad + 1)); fail "harness: a serial case reached the package while mutants were queued (a flush_jobs barrier is missing)"; }
+  cache_finish
   return 0
 }
 finish_summary() { # the final line and the exit status. A subset run is never a full pass: its own line, and status 3 even when green
@@ -430,10 +605,14 @@ else
       (cd "$pk" && if [[ -n "$e" && -f "$e" ]]; then shift; timeout 90 node "$e" "$@" 2>&1; else timeout 90 pnpm exec "$@" 2>&1; fi)
     }
     in_lane=""
-    out="$(pm tsc -p tsconfig.json)" && pass "live: typecheck (tsc -p tsconfig.json) is clean" || fail "live: typecheck" "$(head -c 300 <<<"$out")"
+    # the content cache (off unless DS_UI_CACHE_DIR is set): keyed on the workspace exactly as it is now, before any case has touched it
+    cache_init "$ws" "${BASH_SOURCE[0]}" "$(cache_env_id)"
+    tsc_clean=0
+    out="$(pm tsc -p tsconfig.json)" && { tsc_clean=1; pass "live: typecheck (tsc -p tsconfig.json) is clean"; } || fail "live: typecheck" "$(head -c 300 <<<"$out")"
     out="$(pm vitest run)"; rc=$?
     summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
-    [[ $rc -eq 0 ]] && pass "live: vitest run is green ($summary_line)" || fail "live: vitest run" "$(grep -E 'FAIL|Error' <<<"$out" | head -n 3 | head -c 300)"
+    [[ $rc -eq 0 ]] && pass "live: vitest run is green ($summary_line)" || { cache_controls_ok=0; fail "live: vitest run" "$(grep -E 'FAIL|Error' <<<"$out" | head -n 3 | head -c 300)"; }
+    [[ $tsc_clean -eq 1 ]] || cache_controls_ok=0
 
     # the README walk-through: write the labelled blocks of a README into the package, then typecheck + the whole vitest run
     # (which runs the guards and the rendered checks over the new component). The steps the README numbers and the steps the
@@ -478,7 +657,7 @@ PY
     }
     if walk "$pk/README.md"; then
       pass "live: README walk-through (the seven numbered steps of Adding a component, with Divider, including its user-event import, its render rows and its README text) is green: typecheck, vitest, the guards and the rendered checks"; walk_ok=1
-    else walk_ok=0; fail "live: README walk-through" "$(grep -E 'FAIL|error|differ' <<<"${walk_out:-}" | head -n 3 | head -c 300)"; fi
+    else walk_ok=0; cache_controls_ok=0; fail "live: README walk-through" "$(grep -E 'FAIL|error|differ' <<<"${walk_out:-}" | head -n 3 | head -c 300)"; fi
     [[ ! -e "$pk/src/components/Divider" && ! -e "$pk/test/rows/Divider.rows.tsx" ]] && cmp -s "$tmp/index.bak" "$pk/src/index.ts" && cmp -s "$tmp/readme.bak" "$pk/README.md" && pass "live: the walk-through left the package as it was" || fail "live: the walk-through left files behind"
     readme_mutant() { # <name> <sed script> : the README with one edit must make the walk RED (control above was GREEN)
       local name="$1"
@@ -544,6 +723,24 @@ PY
     # ---- lanes: the engine (lane_count, queue_job, flush_jobs, engine_finish ...) is defined near the top of this script; lane_n is read here
     lane_n="$(lane_count)"
     mutate() { queue_job mutate_now "$@"; }
+    tsc_mutant_now() { # <name> <file under the package> <old> <new> : one edit must turn the typecheck RED (the clean tree's typecheck was GREEN above)
+      local name="$1" file="$pk/$2" out
+      [[ "${tsc_clean:-0}" -eq 1 ]] || { fail "mutant $name: control (the clean typecheck) is not green"; return; }
+      cp "$file" "$tmp/tsc.bak"
+      if ! patch "$file" "$3" "$4" || cmp -s "$file" "$tmp/tsc.bak"; then fail "mutant $name: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant $name: typecheck stayed GREEN" || { pass "mutant $name: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/tsc.bak" "$file"
+    }
+    tsc_newfile_now() { # <name> : a file with a type error is added to src/; the typecheck must turn RED
+      local name="$1" out
+      [[ "${tsc_clean:-0}" -eq 1 ]] || { fail "mutant $name: control (the clean typecheck) is not green"; return; }
+      printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant $name: typecheck stayed GREEN" || { pass "mutant $name: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      rm -f "$pk/src/zz-type-error.ts"
+    }
+    tsc_mutant() { queue_job tsc_mutant_now "$@"; }
     B=src/components/Button/Button.tsx; BC=src/components/Button/Button.css; BT=src/components/Button/Button.test.tsx
     G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx; IT=test/interactive.test.tsx
     # ---- behaviour of Button
@@ -999,21 +1196,11 @@ PY
     rows_away Callout
     flush_jobs
     # the name requirement is a type: with the nameless form allowed, the @ts-expect-error cases of test/icon-button-types.test.tsx stop being errors
-    cp "$pk/src/internal/name.ts" "$tmp/name.bak"
-    if ! patch "$pk/src/internal/name.ts" "export type NamedByAttribute<L extends string = string> = { 'aria-label': NonEmptyLabel<L> } | { 'aria-labelledby': NonEmptyLabel<L> };" "export type NamedByAttribute<L extends string = string> = { 'aria-label': NonEmptyLabel<L> } | { 'aria-labelledby': NonEmptyLabel<L> } | Record<never, never>;" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant IconButton name requirement removed: the patch did not apply"
-    else
-      out="$(pm tsc -p tsconfig.json)" && fail "mutant IconButton name requirement removed (the nameless case compiles): typecheck stayed GREEN" || { pass "mutant IconButton name requirement removed (the nameless case compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-    fi
-    cp "$tmp/name.bak" "$pk/src/internal/name.ts"
+    tsc_mutant "IconButton name requirement removed (the nameless case compiles)" src/internal/name.ts "export type NamedByAttribute<L extends string = string> = { 'aria-label': NonEmptyLabel<L> } | { 'aria-labelledby': NonEmptyLabel<L> };" "export type NamedByAttribute<L extends string = string> = { 'aria-label': NonEmptyLabel<L> } | { 'aria-labelledby': NonEmptyLabel<L> } | Record<never, never>;"
     # the shared Named typing (an independent review of Link): the type tests of Link, IconButton, Checkbox, Switch and Radio go RED when the children branch admits
     # null / undefined / booleans, when the empty label literal is admitted, or when the nameless form is admitted
     nm_ts_mutant() { # <name> <old> <new> : one edit of name.ts must turn the typecheck RED
-      cp "$pk/src/internal/name.ts" "$tmp/name.bak"
-      if ! patch "$pk/src/internal/name.ts" "$2" "$3" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant Named $1: the patch did not apply"
-      else
-        out="$(pm tsc -p tsconfig.json)" && fail "mutant Named $1: typecheck stayed GREEN" || { pass "mutant Named $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-      fi
-      cp "$tmp/name.bak" "$pk/src/internal/name.ts"
+      tsc_mutant "Named $1" src/internal/name.ts "$2" "$3"
     }
     nm_ts_mutant "children admit null, undefined and booleans (a Link with an optional title compiles)" "export type NameContent = Exclude<ReactNode, null | undefined | boolean>;" "export type NameContent = ReactNode;"
     nm_ts_mutant "the empty label literal is admitted (aria-label empty string compiles)" "export type NonEmptyLabel<L extends string> = L extends '' ? never : L;" "export type NonEmptyLabel<L extends string> = L;"
@@ -1196,12 +1383,7 @@ PY
     # the types: a select that allows multiple, size, an array value, a role or no label stops refusing it, and the typechecker turns RED (the clean tree was GREEN above)
     flush_jobs
     ts_mutant() { # <name> <old> <new> : one edit of Select.tsx must turn the typecheck RED
-      cp "$pk/$SE" "$tmp/se.bak"
-      if ! patch "$pk/$SE" "$2" "$3" || cmp -s "$pk/$SE" "$tmp/se.bak"; then fail "mutant Select $1: the patch did not apply"
-      else
-        out="$(pm tsc -p tsconfig.json)" && fail "mutant Select $1: typecheck stayed GREEN" || { pass "mutant Select $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-      fi
-      cp "$tmp/se.bak" "$pk/$SE"
+      tsc_mutant "Select $1" "$SE" "$2" "$3"
     }
     ts_mutant "multiple allowed (a list box compiles)" "'role' | 'multiple' | 'size'" "'role' | 'size'"
     ts_mutant "size allowed (a list box compiles)" "'multiple' | 'size' | 'value'" "'multiple' | 'value'"
@@ -1385,23 +1567,13 @@ PY
     # the types: a link with no href, a role, a new window without its words, the words without a new window, a named browsing context or no name stops being refused, and the typechecker turns RED
     flush_jobs
     lk_ts_mutant() { # <name> <old> <new> : one edit of Link.tsx must turn the typecheck RED
-      cp "$pk/$LK" "$tmp/lk.bak"
-      if ! patch "$pk/$LK" "$2" "$3" || cmp -s "$pk/$LK" "$tmp/lk.bak"; then fail "mutant Link $1: the patch did not apply"
-      else
-        out="$(pm tsc -p tsconfig.json)" && fail "mutant Link $1: typecheck stayed GREEN" || { pass "mutant Link $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-      fi
-      cp "$tmp/lk.bak" "$pk/$LK"
+      tsc_mutant "Link $1" "$LK" "$2" "$3"
     }
     lk_ts_mutant "href optional (a link with no address compiles)" "    href: string;" "    href?: string;"
     lk_ts_mutant "role allowed" "'children' | RawMarkupProp | 'href' | 'role' | 'target'>" "'children' | RawMarkupProp | 'href' | 'target'>"
     lk_ts_mutant "raw markup prop allowed (the link accepts a caller's markup string)" "'children' | RawMarkupProp | 'href' | 'role' | 'target'>" "'children' | 'href' | 'role' | 'target'>"
     ix_ts_mutant() { # <name> <old> <new> : one edit of src/index.ts must turn the typecheck RED
-      cp "$pk/src/index.ts" "$tmp/ix.bak"
-      if ! patch "$pk/src/index.ts" "$2" "$3" || cmp -s "$pk/src/index.ts" "$tmp/ix.bak"; then fail "mutant index $1: the patch did not apply"
-      else
-        out="$(pm tsc -p tsconfig.json)" && fail "mutant index $1: typecheck stayed GREEN" || { pass "mutant index $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-      fi
-      cp "$tmp/ix.bak" "$pk/src/index.ts"
+      tsc_mutant "index $1" src/index.ts "$2" "$3"
     }
     ix_ts_mutant "Named: NameContent is not exported (a wrapper cannot name the type the README shows)" "export type { NameContent, NamedByAttribute } from" "export type { NamedByAttribute } from"
     lk_ts_mutant "_blank allowed without its words" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top' | '_blank'; newWindowLabel?: undefined };"
@@ -1562,28 +1734,13 @@ PY
     rows_away RadioGroup
     # the types: with the legend optional, the nameless group of test/radio-group-types.test.tsx compiles and the typechecker turns RED
     flush_jobs
-    cp "$pk/$RG" "$tmp/rg.bak"
-    if ! patch "$pk/$RG" "  legend: ReactNode;" "  legend?: ReactNode;" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant RadioGroup legend optional: the patch did not apply"
-    else
-      out="$(pm tsc -p tsconfig.json)" && fail "mutant RadioGroup legend optional (a group with no legend compiles): typecheck stayed GREEN" || { pass "mutant RadioGroup legend optional (a group with no legend compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-    fi
-    cp "$tmp/rg.bak" "$pk/$RG"
-    cp "$pk/$RG" "$tmp/rg.bak"
-    if ! patch "$pk/$RG" "  value: string;
+    tsc_mutant "RadioGroup legend optional (a group with no legend compiles)" "$RG" "  legend: ReactNode;" "  legend?: ReactNode;"
+    tsc_mutant "Radio value optional (an option with no value compiles)" "$RG" "  value: string;
     children?: ReactNode;" "  value?: string;
-    children?: ReactNode;" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant Radio value optional: the patch did not apply"
-    else
-      out="$(pm tsc -p tsconfig.json)" && fail "mutant Radio value optional (an option with no value compiles): typecheck stayed GREEN" || { pass "mutant Radio value optional (an option with no value compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-    fi
-    cp "$tmp/rg.bak" "$pk/$RG"
+    children?: ReactNode;"
     for dropped in "aria-invalid" "aria-required"; do
-      cp "$pk/$RG" "$tmp/rg.bak"
       if [[ "$dropped" == aria-invalid ]]; then old=" | 'aria-invalid' | 'aria-required'>"; new=" | 'aria-required'>"; else old=" | 'aria-required'>"; new=">"; fi
-      if ! patch "$pk/$RG" "$old" "$new" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant RadioGroup option allows $dropped: the patch did not apply"
-      else
-        out="$(pm tsc -p tsconfig.json)" && fail "mutant RadioGroup option allows $dropped (the group's attribute compiles on an option): typecheck stayed GREEN" || { pass "mutant RadioGroup option allows $dropped (the group's attribute compiles on an option): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-      fi
-      cp "$tmp/rg.bak" "$pk/$RG"
+      tsc_mutant "RadioGroup option allows $dropped (the group's attribute compiles on an option)" "$RG" "$old" "$new"
     done
     RRT=test/radio-group-readme.test.ts
     mutate "readme: RadioGroup no longer says aria-invalid sits on the group only" README.md "$RRT" "says required is native on the options" "\`aria-invalid\` is written on the GROUP only" "\`aria-invalid\` is written on every option"
@@ -1681,23 +1838,11 @@ PY
     # own callbacks: an on* prop whose type differs from the native prop is no longer the component's own, so a Tabs onChange(index)
     # may be left off the list: nothing fails at run time, the typechecker is what turns RED (the clean tree was GREEN above)
     flush_jobs
-    cp "$pk/$RTS" "$tmp/rts.bak"
-    if ! patch "$pk/$RTS" "([Differs<P[K], Native[K]>] extends [never] ? never : K)" "never" || cmp -s "$pk/$RTS" "$tmp/rts.bak"; then fail "mutant own callbacks: the patch did not apply"
-    else
-      out="$(pm tsc -p tsconfig.json)" && fail "mutant own callbacks (type-different on* prop is not own): typecheck stayed GREEN" || { pass "mutant own callbacks (type-different on* prop is not own): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-    fi
-    cp "$tmp/rts.bak" "$pk/$RTS"
+    tsc_mutant "own callbacks (type-different on* prop is not own)" "$RTS" "([Differs<P[K], Native[K]>] extends [never] ? never : K)" "never"
     # the wrapper helper: with it reduced to plain Omit, the wrapper cases of test/form-types.test.tsx stop compiling
-    cp "$pk/src/internal/name.ts" "$tmp/name.bak"
-    if ! patch "$pk/src/internal/name.ts" "T extends unknown ? Omit<T, K> : never" "Omit<T, K>" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant DistributiveOmit: the patch did not apply"
-    else
-      out="$(pm tsc -p tsconfig.json)" && fail "mutant DistributiveOmit (plain Omit): typecheck stayed GREEN" || { pass "mutant DistributiveOmit (plain Omit): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-    fi
-    cp "$tmp/name.bak" "$pk/src/internal/name.ts"
+    tsc_mutant "DistributiveOmit (plain Omit)" src/internal/name.ts "T extends unknown ? Omit<T, K> : never" "Omit<T, K>"
     # a type error is RED for the typechecker, and the clean tree was GREEN above
-    printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
-    out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-    rm -f "$pk/src/zz-type-error.ts"
+    queue_job tsc_newfile_now "type error in src"
     flush_jobs
     [[ ! -e "$tmp/barrier-missing" ]] && pass "live: lanes: no serial case reached the package while mutants were still queued (the printed order is the written order)" || fail "live: lanes: a serial case ran while mutants were queued (a flush_jobs barrier is missing)"
     # ---- the lane engine itself, each case run through the SAME engine on two lanes (forced, whatever the CPU count) and judged on the captured lines
@@ -1731,7 +1876,7 @@ PY
       || fail "live: lanes: two lanes saw each other's change on one file" "$(head -c 240 <<<"$cap")"
     probe_lanes=""
     # the final tree is the control tree: everything is green again
-    out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"
+    out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || { cache_controls_ok=0; fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"; }
     echo "mutants: $nred RED with green controls"
   fi
 fi
@@ -1761,6 +1906,7 @@ engine_proof() { # <label> <scenario> <judge function> <from> <to>: control GREE
   proof_run "$eng_file" "$scen"
   "$judge" || { fail "harness proof: $label: control (the real engine) does not satisfy the proof" "$(head -c 300 <<<"$pr_out" | tr '\n' '|')"; return; }
   eng_mutate "$eng_file" "$mut" "$4" "$5" || { fail "harness proof: $label: the guard text to remove was not found exactly once in the engine"; return; }
+  if [[ -n "${7:-}" ]]; then cp "$mut" "$mut.1"; eng_mutate "$mut.1" "$mut" "$6" "$7" || { fail "harness proof: $label: the second guard text to remove was not found exactly once in the engine"; return; }; fi
   proof_run "$mut" "$scen"
   if "$judge"; then fail "harness proof: $label: still green with the guard removed (the proof does not bite)"
   else pass "harness proof: $label (control GREEN, RED with the guard removed)"; fi
@@ -1821,7 +1967,7 @@ r() { c1=-; c2=-; c3=-; c4=-; read_counts "$pdir/$1"; local rc=$?; if [[ $rc -eq
 echo "RD g1=$(r g1) g2=$(r g2) g3=$(r g3) g4=$(r g4) g5=$(r g5) gone=$(r gone)"'
 engine_proof "a case that prints FAIL and then dies (unbound variable) is counted as a failure of that case" "$S_DIED" j_died '1) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced no result: it died before finishing";;' '1) :;;'
 engine_proof "a case killed with SIGKILL is counted as a failure of that case" "$S_KILL" j_died '1) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced no result: it died before finishing";;' '1) :;;'
-engine_proof "a lane killed mid-queue fails the suite, naming the lane and every lost case" "$S_LANE" j_lane '[[ $rc -eq 0 ]] || _hfail "$mode" "harness: lane $l exited with status $rc before it finished its queue"' ':'
+engine_proof "a lane killed mid-queue fails the suite, naming the lane and every lost case" "$S_LANE" j_lane '[[ $rc -eq 0 ]] || { lane_fail=1; _hfail "$mode" "harness: lane $l exited with status $rc before it finished its queue"; }' ':'
 engine_proof "a stray COUNTS / @counts line in a case's output does not change the totals (the counts come from a file the case does not write)" "$S_STRAY" j_stray 'read_counts "$res/$i.cnt"' 'read_counts "$res/$i.out"'
 engine_proof "a case queued after the last flush is run by the end-of-script barrier and reported" "$S_LATE" j_late '; flush_jobs; fi' '; fi'
 engine_proof "queued cases != replayed results fails loudly with both numbers" "$S_COUNT" j_count '[[ $queued_total -eq $replayed_total ]]' 'true'
@@ -1832,6 +1978,78 @@ engine_proof "a write into the shared tokens/theme is caught after the case that
 engine_proof "two lanes that both hold a change on the same file at the same moment (file barrier, no sleep) do not see each other's" "$S_SAME" j_same 'lpk="$tmp/lane$1/packages/ui"' 'lpk="$tmp/lane0/packages/ui"'
 engine_proof "lane_count honours a cgroup v1 quota (cpu and cpu,cpuacct), -1 as none, and still the v2 cpu.max" "$S_LANES" j_lanes 'for f in "$root/cpu" "$root/cpu,cpuacct"; do' 'for f in; do'
 engine_proof "a result file is exactly one well-formed counts line (missing, empty, doubled, trailing blank, short: refused)" "$S_READ" j_read ']+)\n$'"'" ']+)\n'"'"
+# ---- the content cache's proofs (same method: a scenario run on the real engine must satisfy its judge, and the SAME scenario on the engine with ONE guard removed must not).
+# Each scenario makes several FRESH runs (a subshell, its own scratch) against one cache directory, on a scratch workspace that has a source, a test, tokens, theme and root manifests.
+CP='mkdir -p "$pk/test"; printf "t\n" >"$pk/test/y.test.txt"; printf "h\n" >"$d/harness.txt"; cdir="$d/cache"; export DS_UI_CACHE_DIR="$cdir"; TC=tc1
+runc() { local n="$1" tc="$2" cases="$3"
+  ( tmp="$d/t$n"; mkdir -p "$tmp"; ok=0; bad=0; skipped=0; nred=0; [[ -n "${CC0:-}" ]] && cache_controls_ok=0
+    cache_init "$ws" "$d/harness.txt" "$tc"; eval "$cases"; flush_jobs; engine_finish; finish_summary; echo "RC=$?" ); }
+C3="queue_job good A; queue_job good B; queue_job good C"
+C2="queue_job good A; queue_job good B"
+k=1; lane_n=1'
+S_CREPLAY="$CP"$'\nrunc 1 "$TC" "$C2"; runc 2 "$TC" "$C2"'
+S_CSRC="$CP"$'\nrunc 1 "$TC" "$C2"; printf "y\\n" >"$pk/src/x.txt"; runc 2 "$TC" "$C2"'
+S_CTEST="$CP"$'\nrunc 1 "$TC" "$C2"; printf "u\\n" >"$pk/test/y.test.txt"; runc 2 "$TC" "$C2"'
+S_CCONF="$CP"$'\nrunc 1 "$TC" "$C2"\nfor f in "$ws/packages/tokens/t.css" "$ws/packages/theme/h.css" "$ws/package.json" "$ws/tsconfig.base.json" "$ws/pnpm-workspace.yaml"; do printf "z\\n" >>"$f"; k=$((k + 1)); runc $k "$TC" "$C2"; done\nprintf "lock\\n" >"$ws/pnpm-lock.yaml"; k=$((k + 1)); runc $k "$TC" "$C2"'
+S_CINST="$CP"$'\nprintf "lock1\\n" >"$ws/node_modules/.pnpm/lock.yaml"; runc 1 "$TC" "$C2"\nmkdir "$ws/node_modules/.pnpm/zz@1.0.0"; runc 2 "$TC" "$C2"\nprintf "lock2\\n" >"$ws/node_modules/.pnpm/lock.yaml"; runc 3 "$TC" "$C2"\nrm "$pk/node_modules/dep"; ln -s ../../../node_modules/.pnpm/zz@1.0.0 "$pk/node_modules/dep"; runc 4 "$TC" "$C2"'
+S_CHARN="$CP"$'\nrunc 1 "$TC" "$C2"; printf "h2\\n" >"$d/harness.txt"; runc 2 "$TC" "$C2"'
+S_CTOOL="$CP"$'\nrunc 1 "$TC" "$C2"; runc 2 tc2 "$C2"'
+S_CSTUB="$CP"$'\nmkdir -p "$d/b1" "$d/b2" "$d/b3"\nstub() { printf "#!/bin/sh\\necho %s\\n" "$2" >"$1"; chmod +x "$1"; }\nstub "$d/b1/node" v1; stub "$d/b1/pnpm" p1; stub "$d/b2/node" v2; stub "$d/b2/pnpm" p1; stub "$d/b3/node" v1; stub "$d/b3/pnpm" p2\ne1="$(PATH="$d/b1:$PATH" cache_env_id)"; e2="$(PATH="$d/b2:$PATH" cache_env_id)"; e3="$(PATH="$d/b3:$PATH" cache_env_id)"\nrunc 1 "$e1" "$C2"; runc 2 "$e1" "$C2"; runc 3 "$e2" "$C2"; runc 4 "$e3" "$C2"'
+S_CDEF="$CP"$'\nrunc 1 "$TC" "queue_job good A f t RE old new1; queue_job good B f t RE old new"; runc 2 "$TC" "queue_job good A f t RE old new2; queue_job good B f t RE old new"'
+S_CPAT="$CP"$'\nrunc 1 "$TC" "queue_job good A f t RE old new; queue_job good B f t RE old new"; runc 2 "$TC" "queue_job good A f t RE2 old new; queue_job good B f t RE old new"'
+S_CSWAP="$CP"$'\nrunc 1 "$TC" "$C2"; set -- "$cdir"/*.entry; mv "$1" "$d/swap"; mv "$2" "$1"; mv "$d/swap" "$2"; runc 2 "$TC" "$C2"'
+S_CEDIT="$CP"$'\nrunc 1 "$TC" "$C2"; for f in "$cdir"/*.entry; do sed "s/ok   case A/ok   case Z/" "$f" >"$f.new"; mv "$f.new" "$f"; done; runc 2 "$TC" "$C2"'
+S_CTRUNC="$CP"$'\nrunc 1 "$TC" "$C3"; set -- "$cdir"/*.entry; : >"$1"; head -c 40 "$2" >"$d/cut"; mv "$d/cut" "$2"; sed "\\$d" "$3" >"$d/cut"; mv "$d/cut" "$3"; runc 2 "$TC" "$C3"'
+S_CFAIL="$CP"$'\nbad1() { fail "case $1 fails"; }\nCF="queue_job good A; queue_job bad1 F"\nrunc 1 "$TC" "$CF"; runc 2 "$TC" "$CF"'
+S_CKILL="$CP"$'\n( tmp="$d/t1"; mkdir -p "$tmp"; ok=0; bad=0; skipped=0; nred=0; cache_init "$ws" "$d/harness.txt" "$TC"; eval "$C2"; flush_jobs; kill -9 "$BASHPID" ); echo "KILLED"\nrunc 2 "$TC" "$C2"'
+S_CHBAD="$CP"$'\nlane_n=2\nlane_killer() { local me="$BASHPID" lp; lp="$(ps -o ppid= -p "$me" | tr -d " ")"; kill -9 "$lp"; kill -9 "$me"; }\nrunc 1 "$TC" "queue_job lane_killer K0; queue_job good B; queue_job good C; queue_job good D"; runc 2 "$TC" "queue_job good B; queue_job good C; queue_job good D"'
+S_CDIRTY="$CP"$'\nleak() { printf "x\\n" >"$pk/src/zz-leak.txt"; pass "leak"; }\nrunc 1 "$TC" "queue_job leak L0; queue_job good B; queue_job good C"; rm -f "$pk/src/zz-leak.txt"; runc 2 "$TC" "queue_job good B; queue_job good C"'
+S_CCTL="$CP"$'\nCC0=1 runc 1 "$TC" "$C2"; runc 2 "$TC" "$C2"'
+S_CUNSET="$CP"$'\nunset DS_UI_CACHE_DIR; export HOME="$d"; runc 1 "$TC" "$C2"; runc 2 "$TC" "$C2"\necho "ENTRIES=$(find "$d" -name "*.entry" | wc -l | tr -d " ")"; [[ -e "$cdir" ]] && echo "DIR=1" || echo "DIR=0"'
+S_CSUB="$CP"$'\nrunc 1 "$TC" "queue_job good keep1; queue_job good drop1"\no2="$( export DS_UI_SUBSET="^keep" DS_UI_HARNESS_DEV=1; runc 2 "$TC" "queue_job good keep1; queue_job good drop1" )"; echo "$o2"\necho "SUBSET_HITS=$(grep -c cached <<<"$o2")"\no3="$( export DS_UI_HARNESS_DEV=1; runc 3 "$TC" "queue_job good keep1; queue_job good drop1" )"; echo "$o3"\necho "DEV_HITS=$(grep -c cached <<<"$o3")"\no4="$( export DS_UI_CACHE_DIR="$d/cache2" DS_UI_SUBSET="^keep" DS_UI_HARNESS_DEV=1; runc 4 "$TC" "queue_job good keep1; queue_job good drop1" )"; echo "$o4"\n[[ -e "$d/cache2" ]] && echo "SUBSET_WROTE=1" || echo "SUBSET_WROTE=0"'
+cnt() { grep -cxF -- "$1" <<<"$pr_out"; }
+j_c_replay() { hasx 'cache: 0 replayed from cache, 2 ran' && hasx 'cache: 2 replayed from cache, 0 ran' && hasx 'ok   case A [cached]' && hasx 'ok   case B [cached]' && [[ "$(cnt '2 ok, 0 failed')" -eq 2 && "$(cnt 'RC=0')" -eq 2 ]]; }
+j_c_rerun2() { [[ "$(cnt 'cache: 0 replayed from cache, 2 ran')" -eq 2 && "$(cnt '2 ok, 0 failed')" -eq 2 ]] && ! has '[cached]'; }
+j_c_rerun7() { [[ "$(cnt 'cache: 0 replayed from cache, 2 ran')" -eq 7 && "$(cnt '2 ok, 0 failed')" -eq 7 ]] && ! has '[cached]'; }
+j_c_rerun4() { [[ "$(cnt 'cache: 0 replayed from cache, 2 ran')" -eq 4 && "$(cnt '2 ok, 0 failed')" -eq 4 ]] && ! has '[cached]'; }
+j_c_tool() { [[ "$(cnt 'cache: 0 replayed from cache, 2 ran')" -eq 3 && "$(cnt 'cache: 2 replayed from cache, 0 ran')" -eq 1 && "$(cnt '2 ok, 0 failed')" -eq 4 ]]; }
+j_c_def() { hasx 'cache: 0 replayed from cache, 2 ran' && hasx 'cache: 1 replayed from cache, 1 ran' && hasx 'ok   case A' && hasx 'ok   case B [cached]' && ! has 'case A [cached]'; }
+j_c_miss2() { [[ "$(cnt 'cache: 0 replayed from cache, 2 ran')" -eq 2 && "$(cnt '2 ok, 0 failed')" -eq 2 ]] && ! has '[cached]'; }
+j_c_edit() { hasx 'cache: 1 replayed from cache, 1 ran' && hasx 'ok   case A' && hasx 'ok   case B [cached]' && ! has 'case Z'; }
+j_c_trunc() { [[ "$(cnt 'cache: 0 replayed from cache, 3 ran')" -eq 2 && "$(cnt '3 ok, 0 failed')" -eq 2 ]] && ! has '[cached]' && ! has 'forged'; }
+j_c_fail() { [[ "$(cnt 'FAIL case F fails')" -eq 2 && "$(cnt '1 ok, 1 failed')" -eq 2 && "$(cnt 'RC=1')" -eq 2 ]] && ! has 'F fails [cached]'; }
+j_c_kill() { hasx 'KILLED' && [[ "$(cnt 'cache: 0 replayed from cache, 2 ran')" -eq 1 && "$(cnt '2 ok, 0 failed')" -eq 1 ]] && ! has '[cached]'; }
+j_c_dirty() { hasx 'cache: 0 replayed from cache, 2 ran' && hasx '2 ok, 0 failed' && ! has '[cached]'; }
+j_c_hbad() { hasx 'cache: 0 replayed from cache, 3 ran' && hasx '3 ok, 0 failed' && ! has '[cached]'; }
+j_c_unset() { hasx 'ENTRIES=0' && hasx 'DIR=0' && ! has 'cache:' && ! has '[cached]' && [[ "$(cnt '2 ok, 0 failed')" -eq 2 ]]; }
+j_c_subset() { hasx 'SUBSET_HITS=0' && hasx 'DEV_HITS=0' && hasx 'SUBSET_WROTE=0' && has 'cache: off' && [[ "$(cnt 'SUBSET RUN (^keep): 1 ok, 0 failed — not a full run')" -eq 2 && "$(cnt '2 ok, 0 failed')" -eq 2 ]]; }
+
+engine_proof "a second run on identical content replays every cacheable case, runs none, and ends with the same counts as the first" "$S_CREPLAY" j_c_replay '[[ -e "$res/$i.hit" ]] || todo+=("$i"); done' 'todo+=("$i"); done'
+engine_proof "one byte changed in a source file: no case is replayed (the tree is in the key)" "$S_CSRC" j_c_rerun2 'dns[:] = sorted(d for d in dns if d != "node_modules")' 'dns[:] = sorted(d for d in dns if d not in ("node_modules", "src"))'
+engine_proof "one byte changed in a test file: no case is replayed" "$S_CTEST" j_c_rerun2 'dns[:] = sorted(d for d in dns if d != "node_modules")' 'dns[:] = sorted(d for d in dns if d not in ("node_modules", "test"))'
+engine_proof "one byte changed in the tokens, the theme, a root manifest or the workspace file, or a lockfile added: no case is replayed (the CONTENT is in the key, not the names)" "$S_CCONF" j_c_rerun7 'sha(open(p, "rb").read())' '""'
+engine_proof "a changed store listing in the install: no case is replayed" "$S_CINST" j_c_rerun4 'h.update(repr(sorted(os.listdir(pn)) if os.path.isdir(pn) else None).encode())' 'h.update(b"")'
+engine_proof "a changed store lockfile in the install: no case is replayed" "$S_CINST" j_c_rerun4 'h.update(sha(open(lk, "rb").read()).encode() if os.path.isfile(lk) else b"nolock")' 'h.update(b"")'
+engine_proof "a changed link target in a package's own node_modules: no case is replayed" "$S_CINST" j_c_rerun4 'h.update(repr((n, links(os.path.join(pk, n, "node_modules")))).encode())' 'pass'
+engine_proof "a changed harness text: no case is replayed (the whole script is in the key)" "$S_CHARN" j_c_rerun2 'sha(open(script, "rb").read()), ' '"", '
+engine_proof "a changed toolchain text (node, pnpm, OS ...): no case is replayed" "$S_CTOOL" j_c_rerun2 'sha(open(envfile, "rb").read()), ' '"", '
+engine_proof "a different pnpm version (as cache_env_id reads it) is a different key, an equal one is the same key" "$S_CSTUB" j_c_tool "printf 'pnpm %s\n' \"\$(pnpm -v 2>&1)\"" "printf 'pnpm\n'"
+engine_proof "a different node version (as cache_env_id reads it) is a different key" "$S_CSTUB" j_c_tool "printf 'node %s\n' \"\$(node -p" "printf 'node %s\n' \"\$(true"
+engine_proof "a changed replacement text re-runs that mutant only (the rest of the definition is the same)" "$S_CDEF" j_c_def 'key = sha(base.encode() + b"\0" + e); keys.append(key)' 'key = sha(base.encode()); keys.append(key)'
+engine_proof "a changed expected-RED pattern re-runs that mutant only" "$S_CPAT" j_c_def 'key = sha(base.encode() + b"\0" + e); keys.append(key)' 'key = sha(base.encode()); keys.append(key)'
+engine_proof "an entry moved under another key's name is a miss, never a pass" "$S_CSWAP" j_c_miss2 ' or ls[1] != "key " + key' ''
+engine_proof "an entry edited to say something else (its checksum no longer holds) is a miss" "$S_CEDIT" j_c_edit '    if tail != "sum " + sha(enc(body)) + "\n": return None' '    pass'
+engine_proof "an empty, a truncated and a headless entry are misses, not passes" "$S_CTRUNC" j_c_trunc '            if r is None: continue' '            if r is None: r = ((1, 0, 0, 0), ["ok   forged"])'
+engine_proof "a failing case is never cached: it fails the second run too (both guards removed: the shape check and the counted-failure check)" "$S_CFAIL" j_c_fail '    return c is not None and c[1] == 0 and c[2] == 0 and len(lines) == c[0] and c[3] <= c[0] and all(l.startswith("ok   ") and "\r" not in l for l in lines)' '    return c is not None' '[[ $cr -eq 0 && $c2 -eq 0 && $c3 -eq 0 && $lane_fail -eq 0 && ! -f "$res/$i.dirty" ]] &&' '[[ $cr -eq 0 && $lane_fail -eq 0 ]] &&'
+engine_proof "a run killed before its end leaves no entry that a later run trusts (entries are written at the end only)" "$S_CKILL" j_c_kill $'  queue=(); queue_names=(); queue_groups=()\n}\nassign_lanes() {' $'  queue=(); queue_names=(); queue_groups=()\n  [[ $use_cache -eq 1 ]] && python3 -I -B "$tmp/cache.py" store "$cache_dir" "$tmp/cache.pending" >/dev/null 2>&1\n}\nassign_lanes() {'
+engine_proof "a run with a harness failure (a lane's copy left dirty by one case) writes nothing, not even the verdicts of the clean cases" "$S_CDIRTY" j_c_dirty '[[ $harness_bad -eq 0 && $cache_controls_ok -eq 1 && -s "$tmp/cache.pending" ]]' '[[ $cache_controls_ok -eq 1 && -s "$tmp/cache.pending" ]]'
+engine_proof "a run in which a lane died writes nothing (both guards removed: the lane flag and the harness-failure count)" "$S_CHBAD" j_c_hbad '[[ $harness_bad -eq 0 && $cache_controls_ok -eq 1 && -s "$tmp/cache.pending" ]]' '[[ $cache_controls_ok -eq 1 && -s "$tmp/cache.pending" ]]' '[[ $cr -eq 0 && $c2 -eq 0 && $c3 -eq 0 && $lane_fail -eq 0 && ! -f "$res/$i.dirty" ]] &&' '[[ $cr -eq 0 && $c2 -eq 0 && $c3 -eq 0 && ! -f "$res/$i.dirty" ]] &&'
+engine_proof "a run whose controls were not green writes nothing" "$S_CCTL" j_c_rerun2 '[[ $harness_bad -eq 0 && $cache_controls_ok -eq 1 && -s "$tmp/cache.pending" ]]' '[[ $harness_bad -eq 0 && -s "$tmp/cache.pending" ]]'
+engine_proof "with DS_UI_CACHE_DIR unset nothing is written anywhere (no entry, no directory, no cache line)" "$S_CUNSET" j_c_unset '  [[ -n "${DS_UI_CACHE_DIR:-}" ]] || return 0' '  DS_UI_CACHE_DIR="${DS_UI_CACHE_DIR:-$HOME/.ds-ui-cache}"'
+engine_proof "a subset run and a harness-development run neither read nor write the cache" "$S_CSUB" j_c_subset 'if [[ -n "${DS_UI_SUBSET:-}" || "${DS_UI_HARNESS_DEV:-}" == 1 ]]; then cache_note=' 'if false; then cache_note='
+S_CGROUP="$CP"$'\nlane_n=2\nmutate_now() { pass "m $1 lane $in_lane"; }\nqueue_job mutate_now X1 f tX; queue_job mutate_now X2 f tX; queue_job mutate_now Y1 f tY; queue_job mutate_now X3 f tX; queue_job mutate_now Y2 f tY; queue_job mutate_now Y3 f tY; queue_job mutate_now X4 f tX; flush_jobs'
+j_group() { local x y; x="$(grep -o '^ok   m X[0-9] lane [0-9]' <<<"$pr_out" | awk '{print $5}' | sort -u | tr '\n' ',')"; y="$(grep -o '^ok   m Y[0-9] lane [0-9]' <<<"$pr_out" | awk '{print $5}' | sort -u | tr '\n' ',')"; [[ "$x" =~ ^[01],$ && "$y" =~ ^[01],$ && "$x" != "$y" ]] && hasx '7 ok, 0 failed'; }
+engine_proof "cases that share a test set run in one lane (so that set's control runs once), and different sets use different lanes" "$S_CGROUP" j_group 'grp="${queue_groups[${todo[k]}]}"; found=-1' 'grp="u${todo[k]}"; found=-1'
 # every queue_job call names its case (a subset selects on the name, a harness failure quotes it)
 nameless_calls() { grep -cE 'queue_job +[A-Za-z_][A-Za-z0-9_]*( *[;}]| *$)' "$1"; }
 printf '    ghost_rows() { queue_%s ghost_rows_now; }\n' job >"$tmp/nameless.txt"
