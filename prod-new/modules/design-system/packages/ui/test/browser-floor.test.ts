@@ -104,7 +104,8 @@ describe('the floor is computed, and the README states the computed numbers', ()
   });
 
   it('a required feature no stable release has gives no floor for that browser (and says so)', () => {
-    const table = FLOOR_TABLE.map((r) => (r.feature === '@media (forced-colors)' ? { ...r, role: 'required' as const } : r));
+    // the null is made here: no shipped row has one (the forced-colours query gained a Safari version when the table was checked against the published data)
+    const table = FLOOR_TABLE.map((r) => (r.feature === '@media (forced-colors)' ? { ...r, role: 'required' as const, safari: null } : r));
     const out = computeFloor(table, used);
     expect(out.safari.version).toBeNull();
     expect(floorSentence(out)).toContain('Safari none (`@media (forced-colors)`)');

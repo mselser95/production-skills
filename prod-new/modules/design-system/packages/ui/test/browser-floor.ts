@@ -44,16 +44,16 @@ const row = (feature: string, chrome: number | null, edge: number | null, firefo
 /** Every row is used by a shipped stylesheet (the test fails on a row nothing uses). */
 export const FLOOR_TABLE: readonly FloorRow[] = [
   row('inset-inline-start', 87, 87, 63, 14.1, 'required', 'verified: 2026-11-29', 'the Switch thumb is not offset from the inline start: the checked state is not shown'),
-  row('inset-block-start', 87, 87, 63, 14.1, 'required', 'unverified', 'the Switch input is not placed over the track (same release as inset-inline-start)'),
+  row('inset-block-start', 87, 87, 63, 14.1, 'required', 'verified: 2026-11-29', 'the Switch input is not placed over the track (same release as inset-inline-start)'),
   row('margin-inline-start', 69, 69, 41, 12.1, 'required', 'verified: 2026-11-29', 'a control loses its inline-start spacing'),
-  row('padding-block', 87, 87, 66, 14.1, 'required', 'unverified', 'a control loses its block padding'),
-  row('padding-inline', 87, 87, 66, 14.1, 'required', 'unverified', 'a control loses its inline padding'),
+  row('padding-block', 87, 87, 66, 14.1, 'required', 'verified: 2026-11-29', 'a control loses its block padding'),
+  row('padding-inline', 87, 87, 66, 14.1, 'required', 'verified: 2026-11-29', 'a control loses its inline padding'),
   row(':focus-visible', 86, 86, 85, 15.4, 'required', 'verified: 2026-11-29', 'the whole rule is dropped: a keyboard user sees no focus indicator'),
   row(':is()', 88, 88, 78, 14, 'required', 'verified: 2026-11-29', 'the whole rule is dropped: an unsized svg or image in an icon slot is 300 by 150 and sets the size of the button'),
-  row('accent-color', 93, 93, 92, 15.4, 'enhancement', 'unverified', "the checkbox is drawn in the platform's default accent colour"),
-  row('gap', 84, 84, 63, 14.1, 'enhancement', 'unverified', 'flex items (icon and label, control and label) touch: spacing is lost, nothing overlaps'),
-  row('overflow-wrap: anywhere', 80, 80, 65, 15.4, 'enhancement', 'unverified', 'the declaration is dropped: an unbroken long word overflows its box instead of wrapping'),
-  row('@media (forced-colors)', 89, 79, 89, null, 'enhancement', 'unverified', 'the rule only matters in forced-colours mode (the Switch thumb border); without the query that mode is not detected, and Safari has no such mode'),
+  row('accent-color', 93, 93, 92, 26.2, 'enhancement', 'verified: 2026-11-29', "the checkbox is drawn in the platform's default accent colour (Safari 15.4 to 26.1 support it partially: no minimum contrast)"),
+  row('gap', 84, 84, 63, 14.1, 'enhancement', 'verified: 2026-11-29', 'flex items (icon and label, control and label) touch: spacing is lost, nothing overlaps'),
+  row('overflow-wrap: anywhere', 80, 80, 65, 15.4, 'enhancement', 'verified: 2026-11-29', 'the declaration is dropped: an unbroken long word overflows its box instead of wrapping'),
+  row('@media (forced-colors)', 89, 79, 89, 16, 'enhancement', 'verified: 2026-11-29', 'the rule only matters in forced-colours mode (the Switch thumb border); without the query that mode is not detected. Safari parses the query from 16 but `active` never matches there'),
 ];
 
 /** Features this package REFUSES by rule (test/css.ts: `:dir()` follows the language, an x-axis `translate` does not mirror), kept with their versions so they are not re-entered by guess. The test checks no stylesheet uses them. */
