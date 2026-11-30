@@ -79,6 +79,46 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
 checker="$tmp/check.py"
 cat >"$checker" <<'PY'
 import fnmatch, hashlib, json, os, re, sys
+def entries(src, name):
+    """The top-level object literals of `export const <name>...= [ ... ]`, whatever their layout (None: no such array). One scan, no regex over lines:
+    brackets are tracked as a stack; a quoted string ('', "", ``) is skipped whole (an escape skips one character), so a brace or bracket inside a
+    string never counts; a `//` or `/* */` comment is skipped whole (a commented-out entry is not one); a `/.../` regular expression literal (a `/` after
+    an operator or opener, never a division) is skipped whole, its character classes included. An entry is a `{` met with the array itself as the
+    only open bracket; it ends at its own closing `}`. A string-like thing this scan does not know (a template with `${}` nesting backticks) is not handled."""
+    m = re.search(r"\b" + re.escape(name) + r"\b[^=;]*=\s*\[", src)
+    if not m: return None
+    i, n, depth, start, found, prev = m.end(), len(src), 1, 0, [], "["
+    while i < n and depth > 0:
+        c = src[i]
+        if c in "'\"`":
+            i += 1
+            while i < n and src[i] != c: i += 2 if src[i] == "\\" else 1
+            prev = c
+        elif c == "/" and src[i + 1:i + 2] == "/":
+            while i < n and src[i] != "\n": i += 1
+        elif c == "/" and src[i + 1:i + 2] == "*":
+            j = src.find("*/", i + 2); i = n if j < 0 else j + 1
+        elif c == "/" and prev in "[({,:=!&|?;":
+            i += 1; cls = False
+            while i < n and (cls or src[i] != "/"):
+                if src[i] == "\\": i += 1
+                elif src[i] == "[": cls = True
+                elif src[i] == "]": cls = False
+                i += 1
+            prev = "/"
+        else:
+            if c in "([{":
+                if c == "{" and depth == 1: start = i
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if c == "}" and depth == 1: found.append(src[start:i + 1])
+            if not c.isspace(): prev = c
+        i += 1
+    return found
+if len(sys.argv) == 4 and sys.argv[1] == "--entries":   # --entries <name> <file>: print the number of entries (-1: no such array)
+    f = entries(open(sys.argv[3], encoding="utf-8").read(), sys.argv[2])
+    print(-1 if f is None else len(f)); sys.exit(0)
 gal, web, rows_dir, modjson, root_ws, pin, pinned_kf, pinned_exc = sys.argv[1:9]
 pinned_kf, pinned_exc = int(pinned_kf), int(pinned_exc)
 out = []
@@ -184,14 +224,13 @@ rs = strip_comments(read(gal, "e2e/rows.spec.ts"))
 say("judgeContainment(await held(page))" in rs and "judgeTargets(targets)" in rs and "clickTargets(page)" in rs and "'containment'" in rs and "'target-size'" in rs and ".filter(" not in rs and "includes(row.component" not in rs, "rows.spec.ts runs the containment and the target-size checks on EVERY row (what the row renders decides which has controls: no filter, no list of component names)")
 
 # 8. pinned list sizes
-kf = strip_comments(read(gal, "e2e/support/known-failures.ts"))
-n_kf = len(re.findall(r"\{ check: '", kf))
-n_match = len(re.findall(r"\{ check: '[^\n]*\bmatch: ", kf))
+kfe = entries(read(gal, "e2e/support/known-failures.ts"), "KNOWN_FAILURES")
+n_kf = -1 if kfe is None else len(kfe)
+n_match = -1 if kfe is None else sum(1 for e in kfe if re.search(r"\bmatch\s*:", e))
 say(n_match == n_kf, "every known-failure entry names the problems it excuses (`match`): %d entries, %d `match` fields (an entry without one would excuse a whole row)" % (n_kf, n_match))
 say(n_kf == pinned_kf, "the known-failure list has the pinned %d entries (it has %d): adding one is a deliberate edit of this suite, and a fixed component deletes its entry" % (pinned_kf, n_kf))
-ap = strip_comments(read(gal, "e2e/support/a11y-policy.ts"))
-m = re.search(r"EXCEPTIONS: readonly Exception\[\] = \[(.*?)\];", ap, re.S)
-n_exc = len(re.findall(r"\brule:", m.group(1))) if m else -1
+exe = entries(read(gal, "e2e/support/a11y-policy.ts"), "EXCEPTIONS")
+n_exc = -1 if exe is None else len(exe)
 say(n_exc == pinned_exc, "the accessibility exception table has the pinned %d entries (it has %d)" % (pinned_exc, n_exc))
 
 # 8b. the rows-support plugin: refuses test-tree imports at resolve time, checks the built bundle, stubs the one inert helper
@@ -273,16 +312,6 @@ if grep -q '^ok' <<<"$c"; then
   ANCHOR_TEXTS=("${saved_texts[@]}")
 fi
 
-# ---- unit-test and typecheck files exist and the gallery has no committed build output
-if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
-[[ -n "$(find "$gal/test" -name '*.test.ts' 2>/dev/null | head -n 1)" ]] && pass "the unit test script runs real test files (test/*.test.ts)" || fail "no unit test files"
-
-# ---- mutations of the hermetic rules: each on a scratch placement, the unmutated placement of the same function GREEN first
-place() { # <name>: gallery, web, rows dir and module.json copied side by side under $tmp/m/<name>
-  local d="$tmp/m/$1"; mkdir -p "$d/web/e2e/support" "$d/rows"
-  cp -R "$gal" "$d/gal"; cp -R "$web/e2e/." "$d/web/e2e/"; cp "$ui_rows"/* "$d/rows/"; cp "$ds_mod/module.json" "$ds_mod/README.md" "$d/"
-  echo "$d"
-}
 patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
   python3 -I -B - "$1" "$2" "$3" <<'PY'
 import sys
@@ -300,6 +329,139 @@ s = open(p).read()
 if s.count(old) != 1: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PY
+}
+
+# ---- the live mutants use the anchor block and nothing else (read from this suite's own source): every call of the live patch helper takes its file
+# from an F_* variable and its anchor from the A_* variable the block declares FOR THAT FILE (the `anchor <A_> "$F_" <text>` lines are the table of
+# triples: name -> file -> anchor), and every entry of the table is used by some mutant (a dead entry rots). Only the text after the live-section
+# marker is read as mutants; a literal anchor, an alias variable, or an anchor aimed at another file's F_ fails here, not minutes into a live run.
+use_script="$tmp/anchoruse.py"
+cat >"$use_script" <<'PYU'
+import re, sys
+MARK = "\n# ---- live" + " section\n"
+src = open(sys.argv[1], encoding="utf-8").read()
+out = []
+if src.count(MARK) != 1:
+    print("FAIL the live-section marker occurs %d times, not once: the anchor-use check cannot tell the mutants from the rest" % src.count(MARK)); sys.exit(0)
+head, tail = src.split(MARK)
+table = re.findall(r'^anchor (A_[A-Z0-9_]+) "\$(F_[A-Z0-9_]+)" ', head, re.M)
+files = dict(re.findall(r'^(F_[A-Z0-9_]+)="([^"]*)"', head, re.M))
+pair = dict(table)
+calls = [l for l in tail.splitlines() if not l.lstrip().startswith("#") for _ in [0] if re.search(r"(?<![\w-])patch" "1 ", l)]
+used = set()
+STRICT = re.compile(r'(?<![\w-])patch' r'1 "\$ws/\$(F_[A-Z0-9_]+)" "\$(A_[A-Z0-9_]+)"(?= )')
+for l in calls:
+    ms = STRICT.findall(l)
+    n = len(re.findall(r"(?<![\w-])patch" "1 ", l))
+    if len(ms) != n:
+        out.append("FAIL a live mutant patches a file outside the gallery without taking BOTH arguments from the anchor block (write `<helper> \"$ws/$F_X\" \"$A_X\" <new text>`; no literal path, no literal anchor, no alias variable): %s" % l.strip()[:90]); continue
+    for f, a in ms:
+        used.add(a)
+        if a not in pair: out.append("FAIL a live mutant uses %s, which the anchor block does not declare: %s" % (a, l.strip()[:90]))
+        elif pair[a] != f: out.append("FAIL a live mutant pairs %s with %s but the block declares it for %s: %s" % (a, f, pair[a], l.strip()[:90]))
+for a, f in table:
+    if a not in used: out.append("FAIL anchor %s is declared in the block and used by no live mutant (a dead entry rots: delete it)" % a)
+for f in files:
+    if f not in dict((v, k) for k, v in table): out.append("FAIL file variable %s is declared in the block and no anchor is declared for it" % f)
+if len(table) < 1 or not calls: out.append("FAIL the anchor-use check found no table or no live mutant call (it would pass nothing)")
+print("\n".join(out) if out else "ok   the live mutants use only the anchor block: %d calls, each with its file's own anchor; all %d declared anchors used" % (len(calls), len(table)))
+PYU
+check_use() { python3 -I -B "$use_script" "$1" 2>&1; }
+self="${BASH_SOURCE[0]}"
+c="$(check_use "$self")"
+report "$c"
+if grep -q '^ok' <<<"$c"; then
+  usepatch() { # <copy> head|tail <old> <new>: tail: the text occurs exactly once after the marker; head: the first occurrence before it
+    python3 -I -B - "$@" <<'PY'
+import sys
+p, part, old, new = sys.argv[1:5]
+M = "\n# ---- live" + " section\n"
+h, t = open(p).read().split(M)
+if part == "head":
+    if old not in h: sys.exit(1)
+    h = h.replace(old, new, 1)
+else:
+    if t.count(old) != 1: sys.exit(1)
+    t = t.replace(old, new, 1)
+open(p, "w").write(h + M + t)
+PY
+  }
+  umut() { # <name> <reason regex> <head|tail> <old> <new>
+    local name="$1" re="$2" part="$3" old="$4" new="$5" cp="$tmp/suite-copy-$RANDOM.sh"
+    cp "$self" "$cp"
+    if ! usepatch "$cp" "$part" "$old" "$new"; then fail "mutation: $name" "the patch changed nothing"; return; fi
+    c="$(check_use "$cp")"
+    if grep -E "^FAIL .*($re)" <<<"$c" >/dev/null; then pass "mutation: $name: the anchor-use check is RED ($(grep -E "^FAIL .*($re)" <<<"$c" | head -n 1 | cut -c1-100)); control GREEN above"
+    else fail "mutation: $name: the anchor-use check was not RED for the stated reason" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+  }
+  umut "a live mutant takes a literal anchor" "without taking BOTH arguments" tail 'patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL"' 'patch1 "$ws/$F_IN_CSS" ".ds-input__label {"'
+  umut "a live mutant aims an anchor at another file's F_ variable" "pairs A_IN_LABEL with F_CB_CSS" tail 'patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL"' 'patch1 "$ws/$F_CB_CSS" "$A_IN_LABEL"'
+  umut "a live mutant goes through an alias variable" "without taking BOTH arguments" tail 'patch1 "$ws/$F_CB_CSS" "$A_CB_BOX"' 'patch1 "$cb_css" "$A_CB_BOX"'
+  umut "an anchor is declared in the block and no mutant uses it" "anchor A_DEAD is declared in the block and used by no live mutant" head 'anchor A_TOKEN_SIZE ' 'anchor A_DEAD "$F_IN_CSS" "dead"
+anchor A_TOKEN_SIZE '
+fi
+
+# ---- the structural entry counter: an entry is an object literal at the top level of the array, whatever its layout
+mkdir -p "$tmp/ent"
+ent() { printf '%s\n' "$2" >"$tmp/ent/$1.ts"; }
+entc() { python3 -I -B "$checker" --entries "${3:-KNOWN_FAILURES}" "$tmp/ent/$1.ts" 2>&1; }
+D='export const KNOWN_FAILURES: readonly KnownFailure[] = ['
+ent one "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];"
+ent multi "$D
+  {
+    check: 'focus',
+    component: 'X',
+    row: 'y',
+    reason: 'r',
+    match: [/^x/],
+  },
+];"
+ent two "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+  {
+    check: 'rtl', component: 'Z',
+    row: 'w', reason: 'q', match: [/^z/],
+  },
+];"
+ent commented "$D
+  // { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+  /* { check: 'rtl' }, */
+];"
+ent braces "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'a { and ] and } in a string, and \"quoted\" \\' too', match: [/\\{x\\]/, /[}\\]]/] },
+];"
+ent none "export const KNOWN_FAILURES: readonly KnownFailure[] = [];"
+entcase() { # <fixture> <want> <what>
+  local got; got="$(entc "$1")"
+  if [[ "$got" == "$2" ]]; then pass "entry counter: $3 -> $2"; else fail "entry counter: $3" "want $2, got $got"; fi
+}
+entcase one 1 "a one-line entry"
+entcase multi 1 "a multi-line entry (the formatter's layout)"
+entcase two 2 "two entries in mixed layouts"
+entcase commented 0 "a commented-out entry (line and block comments)"
+entcase braces 1 "a pattern string and a regex holding { } ] are counted once"
+entcase none 0 "the empty list"
+# the mutant: the counter reverted to the line pattern; the multi-line entry is then missed (the one-line entry still counts: the control)
+cm="$tmp/check-line-pattern.py"; cp "$checker" "$cm"
+if [[ "$(entc multi)" == 1 ]] && patch "$cm" '    return found
+' "    return re.findall(r\"\\{ check: '\", src)
+"; then
+  ml="$(python3 -I -B "$cm" --entries KNOWN_FAILURES "$tmp/ent/multi.ts")"; ol="$(python3 -I -B "$cm" --entries KNOWN_FAILURES "$tmp/ent/one.ts" 2>&1)"
+  if [[ "$ml" == "0" && "$ol" == "1" ]]; then pass "mutation: the entry counter reverted to the line pattern: RED on the multi-line entry (counts 0, not 1); the one-line control still counts 1"
+  else fail "mutation: the line-pattern counter was not RED on the multi-line case" "multi=$ml one=$ol"; fi
+else fail "mutation: the line-pattern counter" "control not green or the patch changed nothing"; fi
+
+# ---- unit-test and typecheck files exist and the gallery has no committed build output
+if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
+[[ -n "$(find "$gal/test" -name '*.test.ts' 2>/dev/null | head -n 1)" ]] && pass "the unit test script runs real test files (test/*.test.ts)" || fail "no unit test files"
+
+# ---- mutations of the hermetic rules: each on a scratch placement, the unmutated placement of the same function GREEN first
+place() { # <name>: gallery, web, rows dir and module.json copied side by side under $tmp/m/<name>
+  local d="$tmp/m/$1"; mkdir -p "$d/web/e2e/support" "$d/rows"
+  cp -R "$gal" "$d/gal"; cp -R "$web/e2e/." "$d/web/e2e/"; cp "$ui_rows"/* "$d/rows/"; cp "$ds_mod/module.json" "$ds_mod/README.md" "$d/"
+  echo "$d"
 }
 chk() { run_checker "$1/gal" "$1/web" "$1/rows" "$1/module.json" "$root_mod"; }
 d="$(place control)"; c="$(chk "$d")"
@@ -341,6 +503,7 @@ hmut "the known-failure list grows by one entry" "known-failure list has the pin
 hmut "a known-failure entry with no match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "KNOWN_FAILURES: readonly KnownFailure[] = [];" "KNOWN_FAILURES: readonly KnownFailure[] = [{ check: 'focus', component: 'X', row: 'y', reason: 'no match field' }];"
 hmut "the rows spec filters the containment and target-size checks to a list of components" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "for (const row of readManifest()) {" "for (const row of readManifest().filter((r) => ['Button'].includes(r.component))) {"
 hmut "the rows spec no longer measures containment" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeContainment(await held(page))" "judgeContainment([])"
+hmut "the rows spec no longer judges the click targets" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeTargets(targets)" "judgeTargets([])"
 hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "generateBundle(_options, bundle) {" "generateBundleOff(_options, bundle) {"
 hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
@@ -431,12 +594,10 @@ export const rows = [
 ];
 TSX
       }
-      sw_css="$ws/$F_SW_CSS"
-      m_track_border() { patch1 "$sw_css" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
-      ring_old="$A_SW_RING"
-      m_ring_oklch() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.35 0.15 260);'; }
-      m_ring_mix() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px color-mix(in srgb, black 80%, white);'; }
-      m_ring_pale() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.99 0 0);'; }
+      m_track_border() { patch1 "$ws/$F_SW_CSS" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
+      m_ring_oklch() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.35 0.15 260);'; }
+      m_ring_mix() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px color-mix(in srgb, black 80%, white);'; }
+      m_ring_pale() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.99 0 0);'; }
       m_checkbox_box() { patch1 "$ws/$F_CB_CSS" "$A_CB_BOX" $'inline-size: 1rem;\n  block-size: 1rem;'; }
       m_input_label() { patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL" $'.ds-input__label {\n  text-align: left;'; }
       m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
@@ -444,8 +605,8 @@ TSX
       m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_ring_rgb123() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
-      m_track_clear() { patch1 "$sw_css" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
+      m_ring_rgb123() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
+      m_track_clear() { patch1 "$ws/$F_SW_CSS" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
       m_leak() { patch1 "$ws/$F_SW_TSX" "$A_SW_IMPORT" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
       zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_tall_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20 }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
