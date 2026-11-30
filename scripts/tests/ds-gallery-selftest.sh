@@ -27,6 +27,7 @@ pinned_known_failures=0   # entries of KNOWN_FAILURES in e2e/support/known-failu
 pinned_exceptions=0       # entries of EXCEPTIONS in e2e/support/a11y-policy.ts (a byte copy of the web app's)
 runner_pin="1.65.1"
 orig_home="$HOME"
+orig_tmpdir="${TMPDIR:-/tmp}"   # the tier's full output is saved here (the scratch directory is removed on exit)
 
 # ---- EXTERNAL ANCHORS: the ONE place that lists every piece of text this suite edits in a file OUTSIDE the gallery (the live mutants patch the
 # component package's stylesheets and sources and the token file). A change to that package that moves one of these texts strands its mutant:
@@ -41,6 +42,8 @@ F_CB_CSS="packages/ui/src/components/Checkbox/Checkbox.css"
 F_IN_CSS="packages/ui/src/components/Input/Input.css"
 F_BTN_CSS="packages/ui/src/components/Button/Button.css"
 F_IB_CSS="packages/ui/src/components/IconButton/IconButton.css"
+F_LINK_CSS="packages/ui/src/components/Link/Link.css"
+F_RG_CSS="packages/ui/src/components/RadioGroup/RadioGroup.css"
 F_TOKENS="packages/tokens/src/json/primitives.json"
 anchor A_SW_FOCUS "$F_SW_CSS" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);'
 anchor A_SW_INSET "$F_SW_CSS" $'inset-block-start: 0;\n  inset-inline-start: 0;'
@@ -52,6 +55,8 @@ anchor A_IN_LABEL "$F_IN_CSS" '.ds-input__label {'
 anchor A_ICON_BOX "$F_BTN_CSS" $'.ds-button__icon {\n  display: inline-flex;\n  flex: none;'
 anchor A_ICON_SLOT "$F_BTN_CSS" $'.ds-button__icon > :is(svg, img) {\n  flex: none;\n  inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);'
 anchor A_IB_MD "$F_IB_CSS" $'.ds-button.ds-icon-button--md {\n  min-inline-size: var(--ds-control-height-md);'
+anchor A_LINK_RULE "$F_LINK_CSS" $'.ds-link:any-link {\n  color: var(--ds-color-text-link);'
+anchor A_RG_RING "$F_RG_CSS" $'.ds-radio-group__control:focus-visible {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);'
 anchor A_TOKEN_SIZE "$F_TOKENS" '"6": { "$value": "1.5rem" }'
 
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
@@ -433,6 +438,17 @@ PY
 gpatch() { # <file> <old> <new>: the gallery-local mutant helper (live section): the file must lie under "$g/" (the scratch copy of the gallery), the anchor occurs exactly once
   [[ "$1" == "$g"/* && "$1" != *..* ]] && patch1 "$@"
 }
+
+tier_failed_titles() { # <tier output>: the titles of the failed tests, one per line, from the reporter's closing list (the lines under "N failed"), without the rule that pads them
+  awk '/^  [0-9]+ failed$/ { on = 1; next } /^  [0-9]+ [a-z]/ { on = 0 } on && /^    \[/ { sub(/^    /, ""); sub(/ [─-]+$/, ""); print }' <<<"$1"
+}
+# the listing of failed tests is proven on a fixture shaped like the reporter's closing summary: the failed block only (not the skipped one), the padding rule removed; and a
+# copy that no longer stops at the next block (it would list the skipped test too) is told apart from the real one
+fx=$'\n  2 failed\n    [narrow] › e2e/a.spec.ts:1:1 › A: x ──────\n    [wide] › e2e/b.spec.ts:2:2 › B: y focus ring ───\n  1 skipped\n    [narrow] › e2e/c.spec.ts:3:3 › C: z ──\n  7 passed (3s)\n'
+want_titles=$'[narrow] › e2e/a.spec.ts:1:1 › A: x\n[wide] › e2e/b.spec.ts:2:2 › B: y focus ring'
+[[ "$(tier_failed_titles "$fx")" == "$want_titles" ]] && pass "the tier's failing test titles are listed from the reporter's summary (the failed block only, padding removed)" || fail "tier_failed_titles on a fixture" "$(tier_failed_titles "$fx" | head -c 200)"
+mut_fn="$(declare -f tier_failed_titles | sed 's/ { on = 0 }//')"
+[[ "$mut_fn" != "$(declare -f tier_failed_titles)" ]] && [[ "$(eval "$mut_fn"; tier_failed_titles "$fx")" != "$want_titles" ]] && pass "a title lister that does not stop at the next block lists the skipped test too: RED against the fixture (control above GREEN)" || fail "the title lister's mutant was not told apart from the real one"
 
 # ---- the text check (an EARLY WARNING only; it cannot prove that nothing else writes): every anchor the block declares is used by some live mutant, so a dead
 # entry (a mutant deleted, its anchor left behind) rots no more. Only the text after the live-section marker is read as mutants. What text cannot say honestly
@@ -887,7 +903,13 @@ PY
       read -r want nrows < <(expected_tests)
       if [[ $rc -eq 0 && "$summary" =~ ^$want\ passed && -z "$(grep -E '[0-9]+ (failed|skipped|flaky|did not run)' <<<"$out")" ]]; then
         pass "live: e2e:prepare then e2e (type check, then the tier), as the root runs them, is green: $summary = the count computed from the manifest ($nrows rows); ${tier_secs}s wall on this machine including the stylesheet and app builds"
-      else fail "live: pnpm e2e" "rc=$rc want $want passed; $(grep -E ' passed| failed|skipped|flaky|Error|error TS' <<<"$out" | head -n 3 | head -c 300)"; fi
+      else
+        # The FULL output is saved (a failing tier used to show only its first error, which hid 35 of 36 failures), and the failing test titles are listed, one per line.
+        tier_log="$orig_tmpdir/ds-gallery-tier-$$.log"; printf '%s\n' "$out" >"$tier_log"
+        titles="$(tier_failed_titles "$out")"; nfail=0; [[ -n "$titles" ]] && nfail="$(wc -l <<<"$titles" | tr -d ' ')"
+        fail "live: pnpm e2e" "rc=$rc want $want passed; $(grep -E ' passed| failed|skipped|flaky|error TS' <<<"$out" | head -n 3 | tr '\n' ' ' | head -c 300); $nfail failing test(s), full output saved to $tier_log"
+        if [[ $nfail -gt 0 ]]; then head -n 60 <<<"$titles" | sed 's/^/       failing: /'; [[ $nfail -gt 60 ]] && echo "       … and $((nfail - 60)) more"; fi
+      fi
       kf="$(grep -c "known-failure" "$g/.e2e-report/results.json" 2>/dev/null || true)"
       [[ "${kf:-0}" -ge 1 || "$pinned_known_failures" -eq 0 ]] && pass "live: the known failures are annotated in the run's report ($pinned_known_failures pinned entries)" || fail "live: no known-failure annotation in the report although $pinned_known_failures entries are pinned"
       list="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1 | tail -n 1)"
@@ -933,6 +955,12 @@ TSX
       m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" | wrows; }
       m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" | wrows; }
       m_ring_rgb123() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
+      # the keyboard plan and the text link's shape (probes.ts and the Link and RadioGroup stylesheets)
+      m_radio_arrow() { patch1 "$ws/$F_RG_CSS" "$A_RG_RING" $'label:not(:first-of-type) > .ds-radio-group__control:focus-visible {\n  outline: none;\n}\n\n'"$A_RG_RING"; }   # the ring is gone from every radio but the first: only a radio reached by ArrowDown is wrong
+      m_plan_inputs() { gpatch "$g/e2e/support/probes.ts" "const radio = e instanceof HTMLInputElement && e.type === 'radio';" "const radio = false;"; }   # a plan that counts every input as a stop
+      m_link_nounder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration: none !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
+      m_link_clearunder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration-color: transparent !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
+      m_link_zerounder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration-thickness: 0 !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
       m_track_clear() { patch1 "$ws/$F_SW_CSS" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
       m_leak() { patch1 "$ws/$F_SW_TSX" "$A_SW_IMPORT" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
       zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" | wrows; }
@@ -995,6 +1023,11 @@ TSX
       mutant "a source file of the package leaks a test-tree helper into the bundle" : m_leak "the bundle contains 1 module" rows.spec.ts --project=narrow -g 'Switch: off.*\(ltr\)'
       mutant "a rows file takes a namespace import of the rendered helper, spelled with .js" zz_fine m_refuse_js_ns "Zz\\.rows\\.tsx takes a namespace import \\(\\*\\) from '\\.\\./support/rendered\\.js'" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "the switch track's border colour set to a fully transparent hsl() in forced colours (clear by normalised alpha)" : m_track_clear "the element that draws the control's shape has no visible" media.spec.ts --project=narrow -g 'Switch: off.* forced colours'
+      mutant "the focus ring removed from every radio but the first (the group is one Tab stop: the radios after the first are reached by the arrow key and judged)" : m_radio_arrow "radio [0-9]+ of [0-9]+ reached by ArrowDown: input\[type=radio\]: no visible focus indicator appears" focus.spec.ts --project=narrow -g 'RadioGroup: unselected'
+      mutant "a focus plan that counts every input as a Tab stop (the second Tab leaves the page)" : m_plan_inputs "keyboard focus did not land on any element" focus.spec.ts --project=narrow -g 'RadioGroup: one-selected'
+      mutant "the underline removed from the inline link in forced colours (a text link has no box: its underline is its shape)" : m_link_nounder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line none" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
+      mutant "the underline of the inline link made fully transparent in forced colours" : m_link_clearunder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line underline, transparent colour" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
+      mutant "the underline of the inline link given a thickness of 0 in forced colours" : m_link_zerounder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line underline, opaque colour, thickness 0px" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
       stays_green "a button with the switch role and its own border, followed by a text span, is its own shape in forced colours" m_button_switch media.spec.ts --project=narrow -g 'Zz: '
       stays_green "a focus ring in rgb(1, 2, 3), a colour a sentinel would collide with" m_ring_rgb123 focus.spec.ts --project=narrow -g 'Switch: '
       # the harness's own mutants: the write check must REFUSE each of these (a refused mutant never reaches its test, so no browser runs); the controls (declared

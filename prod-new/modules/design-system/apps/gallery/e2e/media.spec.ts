@@ -5,7 +5,7 @@ import { openRow } from './support/open.ts';
 import { boundaries, judgeBoundaries, motion } from './support/probes.ts';
 
 // FORCED COLOURS: with the runner's `forced-colors: active` emulation, every control keeps a visible edge (a non-transparent border or outline, or the
-// native look of a checkbox). The state check runs BEFORE the emulation (the scan's colour rules are not about forced mode) and the emulation is
+// native look of a checkbox; a link whose content is text is drawn by its words, so a visible underline at rest counts too). The state check runs BEFORE the emulation (the scan's colour rules are not about forced mode) and the emulation is
 // switched off again before the test ends, so the final state check at teardown sees the normal page.
 const rows = readManifest();
 for (const row of rows) {
