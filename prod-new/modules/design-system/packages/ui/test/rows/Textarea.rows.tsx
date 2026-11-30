@@ -39,7 +39,7 @@ export const rows: readonly Row[] = [
     state: 'a long unbroken word as a flex item of a narrow row (the wrapper is the item)',
     render: () => (
       <div style={{ display: 'flex', gap: '1rem', inlineSize: '16rem' }}>
-        <Textarea label="Notes" defaultValue={'x'.repeat(200)} />
+        <Textarea label="Unbrokenlabelofanaccountholderthatcannotwrap" hint="Ahintwithoneunbrokenwordthatcannotwrapeither" defaultValue={'x'.repeat(200)} />
         <span>Next to it</span>
       </div>
     ),

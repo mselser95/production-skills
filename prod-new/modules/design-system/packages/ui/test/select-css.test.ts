@@ -47,7 +47,7 @@ describe('Select stylesheet', () => {
     const placeholder = /\.ds-input__control::placeholder \{[^}]*\} ?/;
     const readonly = /\.ds-input__control\[readonly\] \{[^}]*\} ?/;
     const input = norm(raw('Input')).replace(placeholder, '').replace(readonly, '');
-    const sheet = norm(raw('Select')).replace(/ds-select/g, 'ds-input').replace(' min-inline-size: 0;', '');
+    const sheet = norm(raw('Select')).replace(/ds-select/g, 'ds-input').replace(' box-sizing: border-box; inline-size: 100%; min-inline-size: 0;', ' box-sizing: border-box; inline-size: 100%;');
     expect(input).not.toBe(norm(raw('Input')));
     expect(sheet).toBe(input);
   });

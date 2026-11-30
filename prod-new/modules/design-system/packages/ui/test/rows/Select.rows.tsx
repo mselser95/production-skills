@@ -78,7 +78,7 @@ export const rows: readonly Row[] = [
     state: 'a long option label as a flex item of a narrow row (the wrapper is the item)',
     render: () => (
       <div style={{ display: 'flex', gap: '1rem', inlineSize: '16rem' }}>
-        <Select label="Plan" defaultValue="long">
+        <Select label="Unbrokenlabelofanaccountholderthatcannotwrap" hint="Ahintwithoneunbrokenwordthatcannotwrapeither" defaultValue="long">
           <option value="long">An option label long enough that the closed control has to cut it short, and the field must not push the row wider than its container</option>
         </Select>
         <span>Next to it</span>

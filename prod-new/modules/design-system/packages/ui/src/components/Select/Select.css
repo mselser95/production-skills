@@ -4,6 +4,7 @@
   flex-direction: column;
   gap: var(--ds-space-stack-xs);
   max-inline-size: 100%;
+  min-inline-size: 0;
   font-family: var(--ds-font-family-sans);
   color: var(--ds-color-text-primary);
 }
@@ -12,6 +13,7 @@
   font-size: var(--ds-font-size-sm);
   font-weight: var(--ds-font-weight-medium);
   line-height: var(--ds-line-height-normal);
+  overflow-wrap: anywhere;
 }
 
 .ds-select__required {
@@ -24,6 +26,7 @@
   font-size: var(--ds-font-size-sm);
   line-height: var(--ds-line-height-normal);
   color: var(--ds-color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .ds-select__control {
@@ -75,6 +78,7 @@
   font-size: var(--ds-font-size-sm);
   line-height: var(--ds-line-height-normal);
   color: var(--ds-color-text-negative);
+  overflow-wrap: anywhere;
 }
 
 /* Forced colours replace every colour and drop box shadows: an invalid field gets a thicker border instead of a colour. */

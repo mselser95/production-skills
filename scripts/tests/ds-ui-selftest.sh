@@ -1052,6 +1052,27 @@ PY
     mutate "css: a margin-left in the Checkbox stylesheet" $CBC "$CC" "Checkbox: only logical properties" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: var(--ds-space-inline-lg);
   margin-left: var(--ds-space-inline-lg);"
     mutate "css: a text-align: left in the Input stylesheet" $INC "$CC" "Input: only logical properties" "  text-align: start;" "  text-align: left;"
+    TXT=test/text-control-css.test.ts
+    mutate "css: the Input wrapper may no longer shrink in a flex row" $INC "$TXT" "Input stylesheet in a caller's flex row.*the wrapper" "  max-inline-size: 100%;
+  min-inline-size: 0;
+" "  max-inline-size: 100%;
+"
+    mutate "css: the Input error text no longer wraps an unbroken word" $INC "$TXT" "Input stylesheet in a caller's flex row.*the __error" "  color: var(--ds-color-text-negative);
+  overflow-wrap: anywhere;
+" "  color: var(--ds-color-text-negative);
+"
+    mutate "css: the Input label text no longer wraps an unbroken word" $INC "$TXT" "Input stylesheet in a caller's flex row.*the __label" "  line-height: var(--ds-line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.ds-input__required" "  line-height: var(--ds-line-height-normal);
+}
+
+.ds-input__required"
+    mutate "css: the Input hint text no longer wraps an unbroken word" $INC "$TXT" "Input stylesheet in a caller's flex row.*the __hint" "  color: var(--ds-color-text-secondary);
+  overflow-wrap: anywhere;
+" "  color: var(--ds-color-text-secondary);
+"
     # ---- Textarea (Input's multi-line sibling): behaviour shared with Input, then what is its own (rows, block-axis resize, no clipping, no counter)
     TA=src/components/Textarea/Textarea.tsx; TAC=src/components/Textarea/Textarea.css; TAT=src/components/Textarea/Textarea.test.tsx; TCT=test/textarea-css.test.ts; BF=test/browser-floor.ts; BFT=test/browser-floor.test.ts
     mutate "Textarea: the label association is removed (no for/id)" $TA "$TAT" "accessible name is its visible label|ties the label" "<label className=\"ds-textarea__label\" htmlFor={fieldId}>" "<label className=\"ds-textarea__label\">"
@@ -1087,6 +1108,14 @@ PY
     mutate "css: the Textarea loses its minimum block size" $TAC "$TCT" "never collapses below" "  min-block-size: var(--ds-control-height-md);
 " ""
     mutate "css: the Textarea drifts from Input (the hint colour differs)" $TAC "$TCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
+    mutate "css: the Textarea wrapper may no longer shrink in a flex row" $TAC "$TXT" "Textarea stylesheet in a caller's flex row.*the wrapper" "  max-inline-size: 100%;
+  min-inline-size: 0;
+" "  max-inline-size: 100%;
+"
+    mutate "css: the Textarea error text no longer wraps an unbroken word" $TAC "$TXT" "Textarea stylesheet in a caller's flex row.*the __error" "  color: var(--ds-color-text-negative);
+  overflow-wrap: anywhere;
+" "  color: var(--ds-color-text-negative);
+"
     mutate "browser floor: the resize property is no longer a listed feature" $BF "$BFT" "every property, value function" "  u('resize', 1, 4, 3),
 " ""
     # ---- Select (a native single-select, Input's sibling): behaviour shared with Input, then what is its own (owned role / multiple / size, placeholder idiom, kept native indicator, no key handling)
@@ -1141,9 +1170,19 @@ PY
   text-overflow: ellipsis;"
     mutate "css: the Select loses its minimum block size" $SEC "$SCT" "never collapses below" "  min-block-size: var(--ds-control-height-md);
 " ""
-    mutate "css: the Select may no longer shrink below its longest option" $SEC "$SCT" "may shrink below its longest option" "  min-inline-size: 0;
-" ""
+    mutate "css: the Select may no longer shrink below its longest option" $SEC "$SCT" "may shrink below its longest option" "  inline-size: 100%;
+  min-inline-size: 0;
+" "  inline-size: 100%;
+"
     mutate "css: the Select drifts from Input (the hint colour differs)" $SEC "$SCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
+    mutate "css: the Select wrapper may no longer shrink in a flex row" $SEC "$TXT" "Select stylesheet in a caller's flex row.*the wrapper" "  max-inline-size: 100%;
+  min-inline-size: 0;
+" "  max-inline-size: 100%;
+"
+    mutate "css: the Select error text no longer wraps an unbroken word" $SEC "$TXT" "Select stylesheet in a caller's flex row.*the __error" "  color: var(--ds-color-text-negative);
+  overflow-wrap: anywhere;
+" "  color: var(--ds-color-text-negative);
+"
     mutate "readme: a component with no README section (Select)" README.md "$CR" "Select: has its own section" "## Select
 " "## Selectx
 "
