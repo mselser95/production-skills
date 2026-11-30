@@ -145,6 +145,22 @@ def declaration(src, name):
     return toks, k + 2, None
 def snippet(toks, k):   # the first few tokens of what the scan met and could not count
     return " ".join(x[1] for x in toks[k:k + 6])
+MUTATORS = r"(?:push|unshift|splice|pop|shift|sort|reverse|fill|copyWithin)"
+def tail_ok(src, name, toks, k, count):
+    """(count, error) once the list's closing `]` is found at toks[k]: what follows it up to the `;` may only be `as <type>` or `satisfies <type>` (no call, no `||`, no `.concat(`: the
+    list would hold more than the literal shows), and nothing else in the file may change the list (a `<name>.push(` or `<name>[i] =` or `<name> =` elsewhere) -- both fail closed."""
+    j = k + 1
+    if j < len(toks) and not (toks[j][0] == "p" and toks[j][1] == ";"):
+        if not (toks[j][0] == "id" and toks[j][1] in ("as", "satisfies")): return None, "after the closing ] of the list: " + snippet(toks, j)
+        while j < len(toks) and not (toks[j][0] == "p" and toks[j][1] == ";"):
+            if toks[j][0] == "p" and toks[j][1] in "()": return None, "after the closing ] of the list: " + snippet(toks, j)
+            j += 1
+    if j >= len(toks): return None, "the declaration is not closed by `;`"
+    text = blank_comments(src)
+    for m in re.finditer(r"\b" + re.escape(name) + r"\s*(?:\.\s*" + MUTATORS + r"\s*\(|\.\s*length\s*=(?!=)|\[[^\]\n]*\]\s*=(?!=)|=(?![=>]))", text):
+        if re.search(r"\bconst\s+$", text[:m.start()]): continue
+        return None, "a later write to the list: " + text[m.start():m.start() + 30].split("\n")[0]
+    return count, None
 def entries(src, name):
     """(count, error) of the top-level object literals of `export const <name>...= [ ... ]`, whatever their layout; (None, None): no such declaration. The text is read ONCE and
     only to WARN EARLY: the run-time pin (the browser tier's config, validateKnownFailures) is the proof, so anything this scan cannot count FAILS CLOSED. Comments are blanked
@@ -156,7 +172,7 @@ def entries(src, name):
     count, n, want_elem = 0, len(toks), True
     while k < n:
         kind, t, pos = toks[k]
-        if kind == "p" and t == "]": return count, None
+        if kind == "p" and t == "]": return tail_ok(src, name, toks, k, count)
         if want_elem:
             if not (kind == "p" and t == "{"):
                 return None, snippet(toks, k)
@@ -392,88 +408,51 @@ if old not in s: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PY
 }
-patch1() { # <file> <old> <new>: like patch, and the anchor must occur EXACTLY once in the file it edits
-  python3 -I -B - "$1" "$2" "$3" <<'PY'
-import sys
+patch1() { # <file> <old> <new>: like patch, the anchor occurs EXACTLY once in the file it edits; in the live section (WS set) the file must lie inside the scratch workspace, a file outside the gallery needs a (file, anchor) pair DECLARED in the EXTERNAL ANCHORS block, and the file changed is appended to the mutant's write log
+  WS="${ws:-}" WLOG="${wlog:-}" ANCHORS="${tmp}/anchors.bin" python3 -I -B - "$1" "$2" "$3" <<'PY'
+import os, sys
 p, old, new = sys.argv[1:4]
+ws, wlog, tab = os.environ["WS"], os.environ["WLOG"], os.environ["ANCHORS"]
+rel = None
+if ws:
+    rel = os.path.relpath(os.path.realpath(p), os.path.realpath(ws))
+    if rel.startswith(".."):
+        print("patch1 refused: %s lies outside the scratch workspace" % p, file=sys.stderr); sys.exit(1)
+    if rel != "apps/gallery" and not rel.startswith("apps/gallery/"):
+        parts = open(tab, "rb").read().decode("utf-8").split("\0")
+        if (rel, old) not in set(zip(parts[0::2], parts[1::2])):
+            print("patch1 refused: (%s, %r) is not a declared pair of the EXTERNAL ANCHORS block: declare the anchor there and use it" % (rel, old[:40]), file=sys.stderr); sys.exit(1)
 s = open(p).read()
-if s.count(old) != 1: sys.exit(1)
+if s.count(old) != 1:
+    print("patch1 refused: the anchor occurs %d times in %s, not once" % (s.count(old), p), file=sys.stderr); sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
+if wlog:
+    with open(wlog, "a") as f: f.write(rel + "\n")
 PY
 }
 gpatch() { # <file> <old> <new>: the gallery-local mutant helper (live section): the file must lie under "$g/" (the scratch copy of the gallery), the anchor occurs exactly once
   [[ "$1" == "$g"/* && "$1" != *..* ]] && patch1 "$@"
 }
 
-# ---- the live mutants use the anchor block and nothing else (read from this suite's own source): every call of the live patch helper takes its file
-# from an F_* variable and its anchor from the A_* variable the block declares FOR THAT FILE (the `anchor <A_> "$F_" <text>` lines are the table of
-# triples: name -> file -> anchor), and every entry of the table is used by some mutant (a dead entry rots). Only the text after the live-section
-# marker is read as mutants; a literal anchor, an alias variable, or an anchor aimed at another file's F_ fails here, not minutes into a live run.
-# The block is also the ONLY way a mutant may reach a file of the scratch workspace: after the marker, `patch1` (strict, over the block) and `gpatch` (gallery files
-# only, a literal path under "$g/") are the writers; any other line that writes into the workspace or the source trees (a redirect, sed -i, perl -i, python, cp, mv,
-# tee, rm, tar -x, the non-strict `patch`) is refused unless it is one of the lines of ALLOW below, each with its reason; no A_/F_ variable is assigned after the marker;
-# and a file variable is judged by its PATH: one that names a file inside the gallery is refused (a gallery file is edited by gpatch, never through the table).
+# ---- the text check (an EARLY WARNING only; it cannot prove that nothing else writes): every anchor the block declares is used by some live mutant, so a dead
+# entry (a mutant deleted, its anchor left behind) rots no more. Only the text after the live-section marker is read as mutants. What text cannot say honestly
+# is "this suite writes nowhere else": a ban list over shell text never closes (a helper defined before the marker, `sed -E -i`, `install`, `git checkout`, a
+# redirect through a variable all write). The PROOF is the run-time comparison in the live section: every live mutant is applied through `mutant` /
+# `stays_green`, and the files that differ from the pristine copy afterwards must EQUAL the files patch1/gpatch/wrows logged; patch1 itself refuses a file outside
+# the gallery whose (file, anchor) pair the block does not declare. Three mutants of that harness are proven refused in the live section.
 use_script="$tmp/anchoruse.py"
 cat >"$use_script" <<'PYU'
-import posixpath, re, sys
+import re, sys
 MARK = "\n# ---- live" + " section\n"
 src = open(sys.argv[1], encoding="utf-8").read()
-out = []
 if src.count(MARK) != 1:
     print("FAIL the live-section marker occurs %d times, not once: the anchor-use check cannot tell the mutants from the rest" % src.count(MARK)); sys.exit(0)
 head, tail = src.split(MARK)
 table = re.findall(r'^anchor (A_[A-Z0-9_]+) "\$(F_[A-Z0-9_]+)" ', head, re.M)
-files = dict(re.findall(r'^(F_[A-Z0-9_]+)="([^"]*)"', head, re.M))
-pair = dict(table)
-tlines = [l for l in tail.splitlines() if not l.lstrip().startswith("#")]
-calls = [l for l in tlines if re.search(r"(?<![\w-])patch" "1 ", l)]
-used = set()
-STRICT = re.compile(r'(?<![\w-])patch' r'1 "\$ws/\$(F_[A-Z0-9_]+)" "\$(A_[A-Z0-9_]+)"(?= )')
-for l in calls:
-    ms = STRICT.findall(l)
-    n = len(re.findall(r"(?<![\w-])patch" "1 ", l))
-    if len(ms) != n:
-        out.append("FAIL a live mutant patches a file outside the gallery without taking BOTH arguments from the anchor block (write `<helper> \"$ws/$F_X\" \"$A_X\" <new text>`; no literal path, no literal anchor, no alias variable): %s" % l.strip()[:90]); continue
-    for f, a in ms:
-        used.add(a)
-        if a not in pair: out.append("FAIL a live mutant uses %s, which the anchor block does not declare: %s" % (a, l.strip()[:90]))
-        elif pair[a] != f: out.append("FAIL a live mutant pairs %s with %s but the block declares it for %s: %s" % (a, f, pair[a], l.strip()[:90]))
-for a, f in table:
-    if a not in used: out.append("FAIL anchor %s is declared in the block and used by no live mutant (a dead entry rots: delete it)" % a)
-for f in files:
-    if f not in dict((v, k) for k, v in table): out.append("FAIL file variable %s is declared in the block and no anchor is declared for it" % f)
-for f, v in files.items():   # decided from the PATH, whatever the variable is called
-    n = posixpath.normpath(v)
-    if v.startswith("/") or n.startswith("..") or "$" in v or n == "apps/gallery" or n.startswith("apps/gallery/"):
-        out.append("FAIL file variable %s names %s, a file inside the gallery (or not a plain path under the design-system): the anchor block lists files OUTSIDE the gallery; a gallery file is edited by gpatch" % (f, v))
-# the lines of the live section that may touch the workspace or a source tree by a way other than the helpers, each with its reason
-ALLOW = {
-    'cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$root_mod/pnpm-workspace.yaml" "$ws/"': "setup: the monorepo-root files into the scratch workspace",
-    'for p in tokens theme ui; do cp -R "$ds_mod/packages/$p" "$ws/packages/$p"; done': "setup: the three packages into the scratch workspace",
-    'cp -R "$gal" "$ws/apps/gallery"; g="$ws/apps/gallery"': "setup: the gallery under test into the scratch workspace",
-    'restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }': "the one undo of every mutant: the pristine copy back, the scratch rows file removed",
-    "expected_tests() { python3 -I -B - \"$g/.e2e-out/manifest.json\" <<'PY'": "reads the manifest and prints a count; writes nothing",
-}
-ALLOW_TARGETS = {"$ws/packages/ui/test/rows/Zz.rows.tsx": "the scratch rows file of the `Zz` component: created whole by a mutant, never a file the package ships"}
-TREE = r'\$\{?(?:ws|g|gal|ds_mod|root_mod|here|web|ui_rows)\b'
-REDIR = re.compile(r'(?:&>>?|(?<![<>&])>>?)\s*("?)(' + TREE + r'\}?[^\s"\';<>|&)]*)\1')
-CMD = re.compile(r'(?<![\w./$-])(cp|mv|tee|rm|touch|truncate|rsync|chmod|sed\s+-[A-Za-z]*i|perl\s+-[A-Za-z]*i|awk\s+-i|python3?|git\s+apply|patch(?!1)|tar\b[^|;&\n]*\s-[A-Za-z]*x)(?![\w-])')
-ASSIGN = re.compile(r'(?<![\w$])(?:A|F)_[A-Z0-9_]+\+?=(?!=)|printf\s+-v\s+(?:A|F)_|\bread\b[^\n;]*\b(?:A|F)_[A-Z0-9_]+|\b(?:unset|declare|typeset|local|export|readonly)\b[^\n;]*\b(?:A|F)_[A-Z0-9_]+|^\s*anchor\s|\beval\b')
-GP = re.compile(r'(?<![\w-])gpatch\b')
-GP_OK = re.compile(r'(?<![\w-])gpatch "\$g/(?!\.\.)(?:(?!\.\.)[A-Za-z0-9_./-])+" ')
-for l in tlines:
-    t = l.strip()
-    if ASSIGN.search(t): out.append("FAIL a live mutant assigns an A_/F_ variable (or calls anchor, eval) after the live-section marker, so the anchor block no longer says what the mutants edit: %s" % t[:90])
-    if re.match(r'(?:patch1|gpatch|patch|anchor)\(\)', t): out.append("FAIL the live section redefines a patch helper: %s" % t[:90])
-    if GP.search(t) and len(GP.findall(t)) != len(GP_OK.findall(t)):
-        out.append("FAIL a live mutant calls gpatch with a path that is not a literal \"$g/<file>\" without `..`: %s" % t[:90])
-    bad = [x for x in REDIR.finditer(t) if x.group(2) not in ALLOW_TARGETS]
-    cmd = CMD.search(t) if re.search(TREE, t) else None
-    if bad or (cmd and t not in ALLOW):
-        what = ("redirect to %s" % bad[0].group(2)) if bad else cmd.group(1)
-        out.append("FAIL a live mutant writes into the scratch workspace by a way other than patch1 or gpatch (%s): use them, or add the line to ALLOW with its reason: %s" % (what, t[:90]))
-if len(table) < 1 or not calls: out.append("FAIL the anchor-use check found no table or no live mutant call (it would pass nothing)")
-print("\n".join(out) if out else "ok   the live mutants use only the anchor block and gpatch: %d patch1 calls, each with its file's own anchor; all %d declared anchors used; no other write into the workspace beyond the %d allowed lines and %d scratch file; no A_/F_ assignment after the marker; no F_ inside the gallery" % (len(calls), len(table), len(ALLOW), len(ALLOW_TARGETS)))
+used = set(re.findall(r'\$\{?(A_[A-Z0-9_]+)', "\n".join(l for l in tail.splitlines() if not l.lstrip().startswith("#"))))
+out = ["FAIL anchor %s is declared in the block and used by no live mutant (a dead entry rots: delete it)" % a for a, f in table if a not in used]
+if not table: out.append("FAIL the anchor-use check found no table (it would pass nothing)")
+print("\n".join(out) if out else "ok   every one of the %d declared anchors is used by a live mutant (early warning; the live write check is the proof that nothing else writes)" % len(table))
 PYU
 check_use() { python3 -I -B "$use_script" "$1" 2>&1; }
 self="${BASH_SOURCE[0]}"
@@ -503,30 +482,6 @@ PY
     if grep -E "^FAIL .*($re)" <<<"$c" >/dev/null; then pass "mutation: $name: the anchor-use check is RED ($(grep -E "^FAIL .*($re)" <<<"$c" | head -n 1 | cut -c1-100)); control GREEN above"
     else fail "mutation: $name: the anchor-use check was not RED for the stated reason" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
   }
-  umut "a live mutant takes a literal anchor" "without taking BOTH arguments" tail 'patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL"' 'patch1 "$ws/$F_IN_CSS" ".ds-input__label {"'
-  umut "a live mutant aims an anchor at another file's F_ variable" "pairs A_IN_LABEL with F_CB_CSS" tail 'patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL"' 'patch1 "$ws/$F_CB_CSS" "$A_IN_LABEL"'
-  umut "a live mutant goes through an alias variable" "without taking BOTH arguments" tail 'patch1 "$ws/$F_CB_CSS" "$A_CB_BOX"' 'patch1 "$cb_css" "$A_CB_BOX"'
-  pwl='      pw_path="$g/node_modules/.bin:$PATH"'   # the one line of the live section these mutants are put in front of
-  wmut() { umut "$1" "writes into the scratch workspace" tail "$pwl" "$2"$'\n'"$pwl"; }   # <name> <the offending line>
-  wmut "a live mutant edits a file of the workspace with sed -i" 'sed -i "s/a/b/" "$ws/packages/ui/src/components/Input/Input.css"'
-  wmut "a live mutant edits a file of the workspace with perl -pi" 'perl -pi -e "s/a/b/" "$ws/packages/ui/src/components/Input/Input.css"'
-  wmut "a live mutant edits a file of the workspace with python3" "python3 -c \"open('\$ws/packages/ui/src/components/Input/Input.css','w').write('')\""
-  wmut "a live mutant rewrites a file of the workspace with a here-document redirect" 'cat >"$ws/packages/ui/src/components/Input/Input.css" <<EOT'
-  wmut "a live mutant appends to a file of the workspace" 'echo x >>"$ws/packages/ui/src/components/Input/Input.css"'
-  wmut "a live mutant redirects into a rows file other than the scratch one" 'printf x >"$ws/packages/ui/test/rows/Other.rows.tsx"'
-  wmut "a live mutant overwrites a file of the workspace with cp" 'cp "$tmp/x" "$ws/packages/ui/src/components/Input/Input.css"'
-  wmut "a live mutant overwrites a file of the workspace with mv" 'mv "$tmp/x" "$ws/packages/ui/src/components/Input/Input.css"'
-  wmut "a live mutant overwrites a file of the workspace with tee" 'echo x | tee "$ws/packages/ui/src/components/Input/Input.css"'
-  wmut "a live mutant edits the workspace with the non-strict patch helper" 'patch "$ws/$F_IN_CSS" "x" "y"'
-  wmut "a live mutant edits the SOURCE tree of the gallery" 'sed -i "s/a/b/" "$gal/src/routes.ts"'
-  umut "an allowed setup line is widened to copy somewhere else" "writes into the scratch workspace" tail 'cp -R "$gal" "$ws/apps/gallery"; g=' 'cp -R "$gal" "$ws/packages/ui/src"; g='
-  umut "a live mutant reassigns an anchor variable after the marker" "assigns an A_/F_ variable" tail "$pwl" "A_IN_LABEL='x'"$'\n'"$pwl"
-  umut "a live mutant reassigns a file variable after the marker" "assigns an A_/F_ variable" tail "$pwl" "F_IN_CSS='apps/gallery/src/routes.ts'"$'\n'"$pwl"
-  umut "a live mutant declares an anchor after the marker" "assigns an A_/F_ variable" tail "$pwl" 'anchor A_LATE "$F_IN_CSS" "x"'$'\n'"$pwl"
-  umut "a file variable of the block points inside the gallery" "names apps/gallery/src/routes.ts, a file inside the gallery" head 'F_IN_CSS="packages/ui/src/components/Input/Input.css"' 'F_IN_CSS="apps/gallery/src/routes.ts"'
-  umut "a gallery mutant reaches out of the gallery with .." "not a literal \"\\\$g/<file>\" without" tail "$pwl" 'gpatch "$g/../packages/ui/src/x.css" "a" "b"'$'\n'"$pwl"
-  umut "a gallery mutant takes its path from a variable" "not a literal \"\\\$g/<file>\" without" tail "$pwl" 'gpatch "$kf_file" "a" "b"'$'\n'"$pwl"
-  umut "the live section redefines a patch helper" "redefines a patch helper" tail "$pwl" 'patch1() { true; }'$'\n'"$pwl"
   umut "an anchor is declared in the block and no mutant uses it" "anchor A_DEAD is declared in the block and used by no live mutant" head 'anchor A_TOKEN_SIZE ' 'anchor A_DEAD "$F_IN_CSS" "dead"
 anchor A_TOKEN_SIZE '
 fi
@@ -582,6 +537,41 @@ ent annot "export const KNOWN_FAILURES: readonly { a: 1; b: 2 }[] = [
   { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
 ];"
 ent noinit "export const KNOWN_FAILURES: readonly KnownFailure[];"
+ent t_concat "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+].concat(more);"
+ent t_filter "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+].filter(live);"
+ent t_or "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+] || other;"
+ent t_const "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+] as const;"
+ent t_satisfies "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+] satisfies readonly KnownFailure[];"
+ent t_push "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+KNOWN_FAILURES.push(extra);"
+ent t_index "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+KNOWN_FAILURES[0] = extra;"
+ent t_reassign "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+KNOWN_FAILURES = [];"
+ent t_read "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];
+export const n = KNOWN_FAILURES.map(f => f.row).length;
+if (KNOWN_FAILURES.length == 1) {}"
+ent t_nosemi "$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+]"
 entcase() { # <fixture> <want> <what>: want is a count, or ERR (cannot count: fails closed)
   local got; got="$(entc "$1")"
   if [[ "$got" == "$2" || ( "$2" == ERR && "$got" == "ERR "* ) ]]; then pass "entry counter: $3 -> $2"; else fail "entry counter: $3" "want $2, got $got"; fi
@@ -597,6 +587,16 @@ entcase annot 1 "a type annotation containing ; before the = (inside braces) is 
 entcase call ERR "an entry written as a call FAILS CLOSED (the scanner cannot count it)"
 entcase spread ERR "a spread FAILS CLOSED"
 entcase noinit ERR "a declaration with no initializer FAILS CLOSED"
+entcase t_concat ERR "a list closed by ].concat( FAILS CLOSED (it holds more than the literal shows)"
+entcase t_filter ERR "a list closed by ].filter( FAILS CLOSED"
+entcase t_or ERR "a list closed by ] || other FAILS CLOSED"
+entcase t_const 1 "a list closed by ] as const is counted"
+entcase t_satisfies 1 "a list closed by ] satisfies <type> is counted"
+entcase t_push ERR "a later KNOWN_FAILURES.push( anywhere in the file FAILS CLOSED"
+entcase t_index ERR "a later KNOWN_FAILURES[0] = ... FAILS CLOSED"
+entcase t_reassign ERR "a later reassignment of the name FAILS CLOSED"
+entcase t_read 1 "reading the list (.map, .length ==) later in the file is not a write"
+entcase t_nosemi ERR "a declaration the scanner cannot see closed by ; FAILS CLOSED"
 [[ "$(entc call)" == "ERR kf ( { check : 'focus'"* ]] && pass "entry counter: the fail-closed finding names what it found at depth 1 ($(entc call | cut -c1-48))" || fail "entry counter: the finding does not name the call" "$(entc call)"
 pin() { printf '%s\n' "$2" >"$tmp/ent/$1.ts"; python3 -I -B "$checker" --pin KNOWN_FAILURES_PINNED "$tmp/ent/$1.ts" 2>&1; }
 [[ "$(pin p1 'export const KNOWN_FAILURES_PINNED = 3;')" == 3 && "$(pin p2 'export const KNOWN_FAILURES_PINNED = 1 + 2;')" == bad && "$(pin p3 '// export const KNOWN_FAILURES_PINNED = 5;')" == None && "$(pin p4 'export const KNOWN_FAILURES_PINNED = 0x2;')" == bad ]] && pass "pin reader: a plain integer is read, an expression or a hex literal is refused (fails closed), a commented-out pin is none" || fail "pin reader" "$(pin p1 'export const KNOWN_FAILURES_PINNED = 3;') $(pin p2 'export const KNOWN_FAILURES_PINNED = 1 + 2;')"
@@ -612,6 +612,8 @@ cmut() { # <name> <fixture> <want unmutated> <want mutated> <old> <new> [<old2> 
 }
 cmut "the fail-closed branches removed (a call is skipped, the object inside it is counted)" call ERR 1 '                return None, snippet(toks, k)' '                k += 1; continue' '                return None, snippet(toks, k)' '                k += 1; continue'
 cmut "comment blanking removed (the declaration inside a header comment is taken for the list)" header 2 0 '    text = blank_comments(src)' '    text = src'
+cmut "the closing-tail check removed (a list closed by .concat( is counted as its literal)" t_concat ERR 1 '        if kind == "p" and t == "]": return tail_ok(src, name, toks, k, count)' '        if kind == "p" and t == "]": return count, None'
+cmut "the closing-tail check removed (a later .push( on the list goes unseen)" t_push ERR 1 '        if kind == "p" and t == "]": return tail_ok(src, name, toks, k, count)' '        if kind == "p" and t == "]": return count, None'
 
 # ---- unit-test and typecheck files exist and the gallery has no committed build output
 if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
@@ -741,7 +743,49 @@ PY
 
       tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist apps/gallery/e2e/support
       restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }
-      zz_fine() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+      # THE WRITE CHECK (the proof that nothing but the helpers writes): patch1/gpatch/wrows append the workspace-relative path they change to $wlog; after a
+      # mutant's setup and mutation, and before its test runs, the files whose content differs from the baseline taken right after `restore` MUST EQUAL the logged set.
+      # Excluded from the comparison (build output and artefacts, never source): node_modules (installed packages), dist (the theme's build output, which m_size
+      # rebuilds), .e2e-out, .e2e-report, test-results, playwright-report (the tier's builds and reports), coverage, *.tsbuildinfo (compiler caches).
+      wlog="$tmp/write.log"; snap_script="$tmp/snap.py"; snap_base="$tmp/base.snap"
+      cat >"$snap_script" <<'PYS'
+import hashlib, os, sys
+mode, ws, base = sys.argv[1:4]
+SKIP = {"node_modules", "dist", ".e2e-out", ".e2e-report", "test-results", "playwright-report", "coverage"}
+def snap():
+    d = {}
+    for root, dirs, files in os.walk(ws):
+        dirs[:] = [x for x in dirs if x not in SKIP]
+        for f in files:
+            if f.endswith(".tsbuildinfo"): continue
+            fp = os.path.join(root, f)
+            try: d[os.path.relpath(fp, ws)] = hashlib.sha256(open(fp, "rb").read()).hexdigest()
+            except OSError: d[os.path.relpath(fp, ws)] = "unreadable"
+    return d
+if mode == "save":
+    open(base, "w").write("".join("%s\t%s\n" % kv for kv in sorted(snap().items()))); sys.exit(0)
+old = dict(l.rstrip("\n").split("\t") for l in open(base))
+new = snap()
+changed = sorted(f for f in set(old) | set(new) if old.get(f) != new.get(f))
+if mode == "changed": print("\n".join(changed))
+else:   # unlogged <log>: changed and not in the log
+    logged = set(l.strip() for l in open(sys.argv[4]))
+    print("\n".join(f for f in changed if f not in logged))
+PYS
+      wsnap() { python3 -I -B "$snap_script" save "$ws" "$snap_base"; }
+      zzrows="$ws/packages/ui/test/rows/Zz.rows.tsx"
+      wrows() { cat >"$zzrows" && echo "packages/ui/test/rows/Zz.rows.tsx" >>"$wlog"; }   # the one sanctioned whole-file write: the scratch rows file of the `Zz` component, from stdin
+      apply_mutant() { # <setup> <mutation>: restore, baseline, setup, mutation, then the write check; 0 = the test may run; else 1 with the reason in $apply_err
+        local setup="$1" mutation="$2" f
+        restore; wsnap; : >"$wlog"
+        apply_err="$($setup 2>&1)" || { apply_err="the setup failed: $apply_err"; return 1; }
+        apply_err="$($mutation 2>&1)" || { apply_err="the patch changed nothing or failed: $(head -c 240 <<<"$apply_err")"; return 1; }
+        f="$(python3 -I -B "$snap_script" unlogged "$ws" "$snap_base" "$wlog" | head -n 1)"
+        [[ -z "$f" ]] || { apply_err="mutant changed $f outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"; return 1; }
+        return 0
+      }
+      restored_clean() { [[ -z "$(python3 -I -B "$snap_script" changed "$ws" "$snap_base")" ]]; }   # after restore: nothing differs from the baseline taken before the mutant
+      zz_fine() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
   { component: 'Zz', state: 'also fine', render: () => <p>Also fine</p> },
@@ -751,14 +795,14 @@ TSX
       m_focus() { patch1 "$ws/$F_SW_CSS" "$A_SW_FOCUS" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: none;'; }
       m_rtl() { patch1 "$ws/$F_SW_CSS" "$A_SW_INSET" $'inset-block-start: 0;\n  left: 0;'; }
       m_size() { patch1 "$ws/$F_TOKENS" "$A_TOKEN_SIZE" '"6": { "$value": "1rem" }' && (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1); }
-      m_overflow() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+      m_overflow() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
   { component: 'Zz', state: 'also fine', render: () => <p style={{ inlineSize: 700 }}>This row is wider than a narrow screen</p> },
 ];
 TSX
       }
-      m_scan() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
+      m_scan() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
   { component: 'Zz', state: 'also fine', render: () => <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" /> },
@@ -771,15 +815,15 @@ TSX
       m_ring_pale() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.99 0 0);'; }
       m_checkbox_box() { patch1 "$ws/$F_CB_CSS" "$A_CB_BOX" $'inline-size: 1rem;\n  block-size: 1rem;'; }
       m_input_label() { patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL" $'.ds-input__label {\n  text-align: left;'; }
-      m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_refuse_a11y() { printf "import { roleOf } from '../support/a11y.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(roleOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
-      m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" | wrows; }
+      m_refuse_a11y() { printf "import { roleOf } from '../support/a11y.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(roleOf)}</p> }];\n" | wrows; }
+      m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" | wrows; }
+      m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" | wrows; }
+      m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" | wrows; }
       m_ring_rgb123() { patch1 "$ws/$F_SW_CSS" "$A_SW_RING" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
       m_track_clear() { patch1 "$ws/$F_SW_CSS" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
       m_leak() { patch1 "$ws/$F_SW_TSX" "$A_SW_IMPORT" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
-      zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
+      zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" | wrows; }
       m_tall_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20 }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
       m_clipped_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20, overflowY: "hidden" }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
       m_shadow_out() { zz_second '<div style={{ inlineSize: 120, blockSize: 30 }}><button type="button" style={{ inlineSize: 100, blockSize: 30, boxShadow: "0 0 0 20px black, 0 40px 0 black", outline: "10px solid red", outlineOffset: 10 }}>Hi</button></div>'; }
@@ -790,12 +834,11 @@ TSX
       m_kf_pin() { gpatch "$g/e2e/support/known-failures.ts" 'export const KNOWN_FAILURES_PINNED = 0;' 'export const KNOWN_FAILURES_PINNED = 1;'; }
       stays_green() { # <name> <mutation function> <selection args...>: a mutation the tier must ACCEPT (the selection is green with it), after the same selection ran green without it
         local name="$1" mutation="$2" o rc; shift 2
-        restore
-        if ! $mutation; then fail "live mutant: $name" "the patch changed nothing or failed"; restore; return; fi
+        if ! apply_mutant : "$mutation"; then fail "live mutant: $name" "$apply_err"; restore; return; fi
         o="$(sel "$@")"; rc=$?
         if [[ $rc -eq 0 ]] && grep -Eq '^ *[0-9]+ passed' <<<"$o" && ! grep -Eq '[0-9]+ (failed|skipped|flaky)' <<<"$o"; then pass "live mutant: $name: stays GREEN as it must ($(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//'))"
         else fail "live mutant: $name must stay green" "rc=$rc; $(grep -E ' passed| failed|no visible|contrast' <<<"$o" | head -n 2 | head -c 240)"; fi
-        restore
+        restore; restored_clean || fail "live mutant: $name: after restore the workspace differs from the baseline taken before the mutant"
       }
       declare -A ctl_done=()
       mutant() { # <name> <setup for the control (or :)> <mutation function> <reason regex> <selection args...>
@@ -806,14 +849,13 @@ TSX
           if [[ $rc -ne 0 ]]; then fail "live mutant control: $name: the unmutated selection is GREEN" "$(grep -E 'passed|failed|Error' <<<"$o" | head -n 3 | head -c 300)"; restore; return; fi
           ctl_done[$key]="$(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')"
         fi
-        restore; $setup
-        if ! $mutation; then fail "live mutant: $name" "the patch changed nothing or failed"; restore; return; fi
+        if ! apply_mutant "$setup" "$mutation"; then fail "live mutant: $name" "$apply_err"; restore; return; fi
         o="$(sel "$@")"; rc=$?
         if [[ -n "${want_red:-}" ]] && ! grep -Eq "^ *${want_red} failed" <<<"$o"; then fail "live mutant: $name" "expected exactly ${want_red} failed tests; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; want_red=""; restore; return; fi
         want_red=""
         if [[ $rc -ne 0 ]] && grep -Eq "$reason" <<<"$o"; then pass "live mutant: $name: RED for the stated reason ($(grep -Eom1 "$reason" <<<"$o" | cut -c1-90)); control GREEN (${ctl_done[$key]})"
         else fail "live mutant: $name" "rc=$rc, reason /$reason/ not found; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
-        restore
+        restore; restored_clean || fail "live mutant: $name: after restore the workspace differs from the baseline taken before the mutant"
       }
       mutant "an entry added to the known-failure list without touching its pin: the tier refuses to start" : m_kf_entry "the known-failure list has 1 entries and the pin says 0: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "the known-failure pin raised with no entry: the tier refuses to start" : m_kf_pin "the known-failure list has 0 entries and the pin says 1: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
@@ -843,6 +885,26 @@ TSX
       mutant "the switch track's border colour set to a fully transparent hsl() in forced colours (clear by normalised alpha)" : m_track_clear "the element that draws the control's shape has no visible" media.spec.ts --project=narrow -g 'Switch: off.* forced colours'
       stays_green "a button with the switch role and its own border, followed by a text span, is its own shape in forced colours" m_button_switch media.spec.ts --project=narrow -g 'Zz: '
       stays_green "a focus ring in rgb(1, 2, 3), a colour a sentinel would collide with" m_ring_rgb123 focus.spec.ts --project=narrow -g 'Switch: '
+      # the harness's own mutants: the write check must REFUSE each of these (a refused mutant never reaches its test, so no browser runs); the controls (declared
+      # changes through patch1, gpatch and the rows-file helper) must pass the same check
+      h_raw() { sed -E -i 's/ds-input__label/ds-input__lbl/' "$ws/$F_IN_CSS"; }
+      cpatch() { python3 -I -B -c 'import sys; p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace(sys.argv[2], sys.argv[3], 1))' "$@"; }
+      h_helper() { cpatch "$ws/$F_SW_CSS" 'inset-block-start: 0;' 'inset-block-start: 1px;'; }
+      h_undeclared() { patch1 "$ws/$F_IN_CSS" '.ds-input__required {' $'.ds-input__required {\n  color: red;'; }
+      wproof() { # <name> <setup> <mutation> <refusal regex>
+        local rc=0; apply_mutant "$2" "$3" || rc=$?
+        if [[ $rc -ne 0 ]] && grep -Eq "$4" <<<"$apply_err"; then pass "live write check: $1: REFUSED ($(head -c 150 <<<"$apply_err" | tr '\n' ' '))"
+        else fail "live write check: $1 was not refused as stated" "rc=$rc; $(head -c 200 <<<"$apply_err" | tr '\n' ' ')"; fi
+      }
+      wcontrol() { # <name> <setup> <mutation>
+        if apply_mutant "$2" "$3"; then pass "live write check control: $1 is accepted"; else fail "live write check control: $1 was refused" "$apply_err"; fi
+      }
+      wcontrol "a declared patch1 change (outside the gallery, its own anchor)" : m_input_label
+      wcontrol "a gpatch change inside the gallery" : m_kf_pin
+      wcontrol "the scratch rows file through its helper, after a setup that also writes it" zz_fine m_overflow
+      wproof "a change made with a raw sed -E -i" : h_raw "changed packages/ui/src/components/Input/Input.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
+      wproof "a change through a helper defined elsewhere" : h_helper "changed packages/ui/src/components/Switch/Switch.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
+      wproof "patch1 on an outside file with an undeclared literal anchor" : h_undeclared "patch1 refused: \(packages/ui/src/components/Input/Input.css, .*not a declared pair of the EXTERNAL ANCHORS block"
       # a rows file added to the package appears in the gallery with no edit here: the control above ran its two rows
       zkey="zz_fine rows.spec.ts --project=narrow -g Zz: "
       [[ "${ctl_done[$zkey]:-}" == "2 passed"* ]] && pass "live: a rows file added to the package (two rows) was discovered and rendered with no edit in the gallery (${ctl_done[$zkey]})" || fail "live: the added rows file was not discovered" "${ctl_done[$zkey]:-none}"
