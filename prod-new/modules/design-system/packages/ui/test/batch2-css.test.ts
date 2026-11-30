@@ -116,11 +116,18 @@ describe('every stylesheet with tone classes (found in the component directories
 describe('Button owns the size of the REPLACED content of its icon slots, not of the slots, and an icon button inherits it', () => {
   const slot = '.ds-button__icon';
   const fill = `${slot} > :is(svg, img)`;
-  it('the slot sizes itself to its content: it sets no width or height, so a text glyph keeps its own width', () => {
-    for (const prop of ['inline-size', 'block-size', 'min-inline-size', 'min-block-size', 'width', 'height']) {
+  it('the slot sizes itself to its content above the spinner\'s minimum: it sets no width or height, so a text glyph keeps its own width', () => {
+    for (const prop of ['inline-size', 'block-size', 'width', 'height']) {
       expect(value('Button', slot, prop), prop).toBeUndefined();
       expect(value('Button', '.ds-button--sm .ds-button__icon', prop), `sm ${prop}`).toBeUndefined();
     }
+  });
+
+  it('the slot is never smaller than the spinner that may replace it: its two minimums and the spinner\'s two sizes read ONE property of the button, which is a space token', () => {
+    const prop = '--_spinner-size';
+    expect(value('Button', '.ds-button', prop)).toBe('var(--ds-space-inline-md)');
+    for (const p of ['inline-size', 'block-size']) expect(value('Button', '.ds-button__spinner', p), `spinner ${p}`).toBe(`var(${prop})`);
+    for (const p of ['min-inline-size', 'min-block-size']) expect(value('Button', slot, p), `slot ${p}`).toBe(`var(${prop})`);
   });
 
   it('an svg or an image that is a child of the slot is a square from the space scale, smaller on the smallest control, and is contained in it (an unsized svg is 300 by 150, an image has its own pixels)', () => {

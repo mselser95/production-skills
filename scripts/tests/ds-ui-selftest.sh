@@ -518,12 +518,14 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "Button: an image is no longer sized (only an svg is)" $BC test/batch2-css.test.ts "an svg or an image that is a child of the slot" "
 .ds-button__icon > :is(svg, img) {" "
 .ds-button__icon > svg {"
-    mutate "Button: the icon slot is sized again (a text glyph is boxed)" $BC test/batch2-css.test.ts "the slot sizes itself to its content" ".ds-button__icon {
+    mutate "Button: the icon slot is given a fixed size again (a text glyph is boxed)" $BC test/batch2-css.test.ts "the slot sizes itself to its content above" ".ds-button__icon {
   display: inline-flex;
   flex: none;" ".ds-button__icon {
   display: inline-flex;
   inline-size: var(--ds-space-inline-lg);
   flex: none;"
+    mutate "Button: the icon slot has no minimum inline size (a text glyph is narrower than the spinner)" $BC test/batch2-css.test.ts "the slot is never smaller than the spinner" "  min-inline-size: var(--_spinner-size);" "  min-inline-size: auto;"
+    mutate "Button: the spinner is sized from another token than the slot's minimum" $BC test/batch2-css.test.ts "the slot is never smaller than the spinner" "  inline-size: var(--_spinner-size);" "  inline-size: var(--ds-space-inline-lg);"
     mutate "Button: the busy slot no longer hides its icon (it shows through the spinner)" $BC test/batch2-css.test.ts "the spinner is drawn over the slot" ".ds-button__icon--busy {
   position: relative;
   visibility: hidden;" ".ds-button__icon--busy {
