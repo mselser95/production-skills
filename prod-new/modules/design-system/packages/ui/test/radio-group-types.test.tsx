@@ -84,4 +84,22 @@ describe('what the radio-group types refuse', () => {
     );
     expect(screen.getAllByRole('radio')).toHaveLength(2);
   });
+
+  it('an option: an optional title, null and an empty aria-label are not names', () => {
+    const maybeTitle = ((): string | undefined => 'A')();
+    render(
+      <RadioGroup legend="Plan">
+        {/* @ts-expect-error an optional title is not a name */}
+        <Radio value="a">{maybeTitle}</Radio>
+        {/* @ts-expect-error null is not content */}
+        <Radio value="b">{null}</Radio>
+        {/* @ts-expect-error an empty label is not a name */}
+        <Radio value="c" aria-label="" />
+        {/* @ts-expect-error an empty labelledby is not a name */}
+        <Radio value="d" aria-labelledby="" />
+        <Radio value="e">{maybeTitle ?? 'E'}</Radio>
+      </RadioGroup>,
+    );
+    expect(screen.getAllByRole('radio')).toHaveLength(5);
+  });
 });

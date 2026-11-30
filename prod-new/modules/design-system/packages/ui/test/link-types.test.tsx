@@ -67,4 +67,26 @@ describe('what the Link types refuse', () => {
     render(<Wrapped href="https://example.com" target="_blank">Four</Wrapped>);
     expect(screen.getAllByRole('link')).toHaveLength(4);
   });
+
+  it('a content-system title cannot make a nameless link: undefined, null, a boolean and an empty aria-label do not compile', () => {
+    const maybeTitle = ((): string | undefined => 'Docs')();
+    // @ts-expect-error an optional title is not a name: the absent case must be handled first
+    render(<Link href="#a" leadingIcon={icon}>{maybeTitle}</Link>);
+    // @ts-expect-error null is not content
+    render(<Link href="#b" leadingIcon={icon}>{null}</Link>);
+    // @ts-expect-error undefined is not content
+    render(<Link href="#c" leadingIcon={icon}>{undefined}</Link>);
+    // @ts-expect-error a boolean draws nothing
+    render(<Link href="#d" leadingIcon={icon}>{false}</Link>);
+    // @ts-expect-error an empty label is not a name
+    render(<Link href="#e" leadingIcon={icon} aria-label="" />);
+    // @ts-expect-error an empty labelledby is not a name
+    render(<Link href="#f" leadingIcon={icon} aria-labelledby="" />);
+    render(<Link href="#g">{maybeTitle ?? 'Docs'}</Link>);
+    render(<Link href="#h" leadingIcon={icon} aria-label="Home" />);
+    // a general string cannot be proven non-empty by the type: it compiles, and the run time reports it (see Link.test.tsx)
+    const anyString: string = '';
+    render(<Link href="#i" leadingIcon={icon} aria-label={anyString} />);
+    expect(screen.getAllByRole('link')).toHaveLength(9);
+  });
 });

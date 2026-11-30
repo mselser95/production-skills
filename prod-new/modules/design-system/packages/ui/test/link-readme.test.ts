@@ -38,8 +38,26 @@ describe('README: Link', () => {
     for (const phrase of ['never a default', 'noopener noreferrer', 'merged into the caller', 'G201', '3.2.5', '`newWindowLabel`', 'SAME window']) expect(text, `missing ${phrase}`).toContain(phrase);
   });
 
-  it('says what the target-size claim is, and that the gallery check has no inline exception', () => {
-    for (const phrase of ['2.5.8', 'inline exception', 'EVERY enabled `a[href]`', 'relaxed line height']) expect(text, `missing ${phrase}`).toContain(phrase);
+  it('says what the target-size claim is: an inline link relies on the Inline exception of 2.5.8, and what a caller must not do', () => {
+    for (const phrase of ['2.5.8', '"Inline"', 'NO box of its own', 'What a caller must not do', 'alone in a block', 'EVERY enabled `a[href]`', 'not exempt']) expect(text, `missing ${phrase}`).toContain(phrase);
+    expect(text, 'the removed block padding and its relaxed line height are no longer claimed').not.toContain('relaxed line height');
+  });
+
+  it('says what the Name rule refuses and what it cannot: the type, the run-time report, no throw', () => {
+    for (const phrase of ['WRITTEN with no content and no name', 'cannot refuse a `string` that turns out empty at run time', 'ONCE per mounted instance', '`console.error`', 'never throws']) expect(text, `missing ${phrase}`).toContain(phrase);
+    expect(text, 'the false claim is gone').not.toContain('with neither children nor a name does not compile');
+  });
+
+  it('says the owned attributes are dropped in every spelling, and a target is read as a keyword', () => {
+    for (const phrase of ['Owned attributes, in every spelling', '`HREF`', '`xlinkHref`', 'NORMALISED keyword', 'treated as absent']) expect(text, `missing ${phrase}`).toContain(phrase);
+  });
+
+  it('says a refused link drops its handlers and tabIndex', () => {
+    for (const phrase of ['drops the `tabIndex` and every click, pointer and key-press handler']) expect(text, `missing ${phrase}`).toContain(phrase);
+  });
+
+  it('says standalone is never used inside a sentence, with the technique names, and why no check is shipped', () => {
+    for (const phrase of ['Never use `standalone` inside a sentence', 'F73', 'G183', 'colour alone', 'left out']) expect(text, `missing ${phrase}`).toContain(phrase);
   });
 
   it('says what is not here: a router, a disabled link, a button-like link', () => {

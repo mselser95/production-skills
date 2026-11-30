@@ -57,9 +57,10 @@ describe('Link stylesheet', () => {
     expect(value('.ds-link--standalone:any-link', 'display')).toBe('inline-block');
   });
 
-  it('an inline link has block padding, which grows its box (its click target) and not its line', () => {
-    expect(value('.ds-link:any-link', 'padding-block')).toBe('var(--ds-space-inset-xs)');
-    expect(value('.ds-link:any-link', 'display')).toBeUndefined();
+  it('an inline link has no block padding, no display and no size of its own: its box is its text, inside its line, and it relies on the Inline exception of the target size criterion', () => {
+    for (const prop of ['padding-block', 'padding', 'padding-top', 'padding-bottom', 'display', 'min-block-size', 'min-inline-size', 'block-size', 'inline-size', 'line-height']) {
+      expect(value('.ds-link:any-link', prop), prop).toBeUndefined();
+    }
   });
 
   it('the icon is an atomic inline so the underline is not drawn through it, and sits at the inline start or end', () => {
@@ -87,10 +88,17 @@ describe('Link stylesheet', () => {
     expect(inner).not.toMatch(/\bnone\b/);
   });
 
-  it('an icon-only link has a transparent border of the token width, which the block padding or margin pays for; no other variant has a border', () => {
+  it('an icon-only link is not exempt from the minimum: a 24 by 24 flex box of its own, border included, in both variants', () => {
+    expect(value('.ds-link--icon-only:any-link', 'display')).toBe('inline-flex');
+    expect(value('.ds-link--icon-only:any-link', 'box-sizing')).toBe('border-box');
+    expect(value('.ds-link--icon-only:any-link', 'min-inline-size')).toBe('var(--ds-space-inline-lg)');
+    expect(value('.ds-link--icon-only:any-link', 'min-block-size')).toBe('var(--ds-space-inline-lg)');
+    expect(value('.ds-link--standalone.ds-link--icon-only:any-link', 'display'), 'the standalone modifier does not undo it').toBeUndefined();
+  });
+
+  it('an icon-only link has a transparent border of the token width, paid for inside the box (border-box), and the standalone one pays with its padding; no other variant has a border', () => {
     expect(value('.ds-link--icon-only:any-link', 'border')).toBe('var(--ds-border-width-thin) solid transparent');
-    expect(value('.ds-link--icon-only:any-link', 'padding-block')).toBe('calc(var(--ds-space-inset-xs) - var(--ds-border-width-thin))');
-    expect(value('.ds-link--icon-only:any-link', 'margin-inline')).toBe('calc(-1 * var(--ds-border-width-thin))');
+    expect(value('.ds-link--icon-only:any-link', 'margin-inline')).toBeUndefined();
     expect(value('.ds-link--standalone.ds-link--icon-only:any-link', 'padding-block')).toBe('calc(var(--ds-space-inset-sm) - var(--ds-border-width-thin))');
     expect(value('.ds-link--standalone.ds-link--icon-only:any-link', 'padding-inline')).toBe('calc(var(--ds-space-inline-xs) - var(--ds-border-width-thin))');
     expect(decls.filter((d) => /^border(-(?!radius)|$)/.test(d.prop)).map((d) => d.selector)).toEqual(['.ds-link--icon-only:any-link']);

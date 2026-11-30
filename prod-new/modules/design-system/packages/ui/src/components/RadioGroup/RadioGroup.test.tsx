@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createRef, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { descriptionOf, inputOf } from '../../../test/support/form.ts';
 import { reactProps } from '../../../test/support/rendered.ts';
@@ -480,5 +480,47 @@ describe('RadioGroup empty name, hint role and the option attributes the group o
     );
     await user.click(screen.getByLabelText('Free'));
     expect(order).toEqual(['option', 'group']);
+  });
+});
+
+describe('Radio with no usable name at run time', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const spy = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const emptyText: string = '';
+  const blank: string = '  ';
+
+  it('reports once with console.error naming the component, and renders what it was given', () => {
+    const error = spy();
+    const { container, rerender } = render(<RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup>);
+    expect(error).toHaveBeenCalledTimes(1);
+    const message = String(error.mock.calls[0]?.[0]);
+    expect(message).toContain('Radio');
+    expect(message).toMatch(/no accessible name/);
+    expect(message).toMatch(/aria-label/);
+    expect(container.querySelector('input')).not.toBeNull();
+    rerender(<RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup>);
+    expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('an empty or blank aria-label or aria-labelledby is no name', () => {
+    const error = spy();
+    render(<><RadioGroup legend="Plan"><Radio value="a" aria-label={emptyText} /><Radio value="b" aria-labelledby={blank} /></RadioGroup></>);
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('a named control reports nothing', () => {
+    const error = spy();
+    render(<><RadioGroup legend="Plan"><Radio value="a">A</Radio><Radio value="b" aria-label="B" /><Radio value="c" aria-labelledby="x" /><Radio value="d" aria-label={emptyText}>D</Radio></RadioGroup></>);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('is silent in production and never throws', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const error = spy();
+    expect(() => render(<RadioGroup legend="Plan"><Radio value="a">{emptyText}</Radio></RadioGroup>)).not.toThrow();
+    expect(error).not.toHaveBeenCalled();
   });
 });

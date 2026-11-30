@@ -10,10 +10,9 @@ export const callbacks = declareCallbacks<LinkProps, ComponentPropsWithRef<'a'>>
 // A caller may override none of the attributes the component owns (the role is dropped, the new-window words are part of the name).
 export const overridable: Overridable = {};
 
-// The box of an inline link is 4 px taller than its text above and below (that is what makes it a 24 px target), so the text around it needs
-// the relaxed line height of the theme for the extra to stay inside its paragraph. The gallery's target-size check has no exception for a link
-// inside a sentence, so every row below meets the size by itself.
-const ROOMY = { lineHeight: 'var(--ds-line-height-relaxed)' };
+// An inline link has no box of its own beyond its text: it relies on the "Inline" exception of the target size criterion (WCAG 2.2 SC 2.5.8),
+// so every row below puts it inside a sentence. A standalone link and an icon-only link (in either variant) are not exempt and are 24 by 24 by
+// themselves. No row sets a line height: the text around a link keeps the theme's.
 const ICON = <svg aria-hidden="true" focusable="false" width="16" height="16" />;
 const LONG = 'https://example.com/an/address/that/has/no/space/in/it/and/keeps/going/until/the/container/ends';
 
@@ -22,7 +21,7 @@ export const rows: readonly Row[] = [
     component: 'Link',
     state: 'inline in a paragraph, underlined, with a click callback',
     render: (spy) => (
-      <p style={ROOMY}>
+      <p>
         By continuing you accept the <Link href="#terms" onClick={spy('onClick')}>terms of service</Link> and the privacy notice.
       </p>
     ),
@@ -43,13 +42,22 @@ export const rows: readonly Row[] = [
     component: 'Link',
     state: 'opens a new window, with its words and a rel of the caller',
     render: () => (
-      <p style={ROOMY}>
+      <p>
         Read the <Link href="https://example.com/guide" target="_blank" rel="author" newWindowLabel="(opens in a new window)">full guide</Link> before you start.
       </p>
     ),
   },
   { component: 'Link', state: 'standalone, leading and trailing icons', render: () => <Link href="#export" variant="standalone" leadingIcon={ICON} trailingIcon={ICON}>Export report</Link> },
   { component: 'Link', state: 'icon only, named by aria-label', render: () => <Link href="#home" variant="standalone" aria-label="Home" leadingIcon={ICON} /> },
+  {
+    component: 'Link',
+    state: 'icon only, inline in a sentence, 24 by 24 by itself',
+    render: () => (
+      <p>
+        Back to the <Link href="#home" aria-label="Home" leadingIcon={ICON} /> page.
+      </p>
+    ),
+  },
   {
     component: 'Link',
     state: 'icon only, opens a new window, named by aria-label',
@@ -59,8 +67,8 @@ export const rows: readonly Row[] = [
     component: 'Link',
     state: 'a long unbroken label, inline, in a narrow container',
     render: () => (
-      <div style={{ ...ROOMY, inlineSize: '10rem' }}>
-        <Link href="#long">{LONG}</Link>
+      <div style={{ inlineSize: '10rem' }}>
+        See <Link href="#long">{LONG}</Link>
       </div>
     ),
   },
@@ -77,7 +85,7 @@ export const rows: readonly Row[] = [
     component: 'Link',
     state: 'right-to-left text with a leading icon and a new window',
     render: () => (
-      <p dir="rtl" style={ROOMY}>
+      <p dir="rtl">
         اقرأ <Link href="https://example.com/ar" target="_blank" newWindowLabel="(يفتح في نافذة جديدة)" leadingIcon={ICON}>الدليل الكامل</Link> قبل أن تبدأ.
       </p>
     ),
@@ -86,7 +94,7 @@ export const rows: readonly Row[] = [
     component: 'Link',
     state: 'a javascript: URL is refused: plain text, no link',
     render: () => (
-      <p style={ROOMY}>
+      <p>
         Nothing to click: <Link href="javascript:void(0)">this address</Link>.
       </p>
     ),

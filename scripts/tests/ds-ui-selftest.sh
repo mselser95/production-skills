@@ -1000,11 +1000,35 @@ PY
     flush_jobs
     # the name requirement is a type: with the nameless form allowed, the @ts-expect-error cases of test/icon-button-types.test.tsx stop being errors
     cp "$pk/src/internal/name.ts" "$tmp/name.bak"
-    if ! patch "$pk/src/internal/name.ts" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string };" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string } | Record<never, never>;" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant IconButton name requirement removed: the patch did not apply"
+    if ! patch "$pk/src/internal/name.ts" "export type NamedByAttribute<L extends string = string> = { 'aria-label': NonEmptyLabel<L> } | { 'aria-labelledby': NonEmptyLabel<L> };" "export type NamedByAttribute<L extends string = string> = { 'aria-label': NonEmptyLabel<L> } | { 'aria-labelledby': NonEmptyLabel<L> } | Record<never, never>;" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant IconButton name requirement removed: the patch did not apply"
     else
       out="$(pm tsc -p tsconfig.json)" && fail "mutant IconButton name requirement removed (the nameless case compiles): typecheck stayed GREEN" || { pass "mutant IconButton name requirement removed (the nameless case compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
     fi
     cp "$tmp/name.bak" "$pk/src/internal/name.ts"
+    # the shared Named typing (an independent review of Link): the type tests of Link, IconButton, Checkbox, Switch and Radio go RED when the children branch admits
+    # null / undefined / booleans, when the empty label literal is admitted, or when the nameless form is admitted
+    nm_ts_mutant() { # <name> <old> <new> : one edit of name.ts must turn the typecheck RED
+      cp "$pk/src/internal/name.ts" "$tmp/name.bak"
+      if ! patch "$pk/src/internal/name.ts" "$2" "$3" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant Named $1: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant Named $1: typecheck stayed GREEN" || { pass "mutant Named $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/name.bak" "$pk/src/internal/name.ts"
+    }
+    nm_ts_mutant "children admit null, undefined and booleans (a Link with an optional title compiles)" "export type NameContent = Exclude<ReactNode, null | undefined | boolean>;" "export type NameContent = ReactNode;"
+    nm_ts_mutant "the empty label literal is admitted (aria-label empty string compiles)" "export type NonEmptyLabel<L extends string> = L extends '' ? never : L;" "export type NonEmptyLabel<L extends string> = L;"
+    nm_ts_mutant "the nameless form is admitted (Named with a bare member)" "export type Named<L extends string = string> = { children: NameContent } |" "export type Named<L extends string = string> = Record<never, never> | { children: NameContent } |"
+    # the run time half (finding 1b): the report of a control with no usable name, one edit of name.ts at a time, seen by the tests of every component that uses it
+    NMT="src/components/Link/Link.test.tsx src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.test.tsx src/components/IconButton/IconButton.test.tsx src/components/RadioGroup/RadioGroup.test.tsx"
+    mutate "Named: a control with no name is never reported" src/internal/name.ts "$NMT" "reports once with console.error naming" "    if (named || isProduction()) return;" "    return;"
+    mutate "Named: the report is also written in production" src/internal/name.ts "$NMT" "is silent in production" "    if (named || isProduction()) return;" "    if (named) return;"
+    mutate "Named: a named control is reported too" src/internal/name.ts "$NMT" "a named (control|link) reports nothing" "    if (named || isProduction()) return;" "    if (isProduction()) return;"
+    mutate "Named: a blank aria-label counts as a name" src/internal/name.ts "$NMT" "empty or blank aria-label" "typeof text === 'string' && text.trim() !== ''" "typeof text === 'string' && text !== ''"
+    mutate "Named: a blank text child counts as a name" src/internal/name.ts "$NMT" "empty or blank aria-label" "  if (typeof node === 'string') return node.trim() !== '';" "  if (typeof node === 'string') return node !== '';"
+    mutate "Named: the report is written again after every render" src/internal/name.ts "$NMT" "reports once with console.error naming" "  }, [component, named, byAttributeOnly]);" "  });"
+    mutate "Named: the report does not name the component" src/internal/name.ts "$NMT" "reports once with console.error naming" "      \`\${component}: the control has no accessible name." "      \`The control has no accessible name."
+    mutate "Named: the report of an icon button offers content as a name" src/internal/name.ts "$IBT" "reports once with console.error naming" "\${byAttributeOnly ? 'no non-blank aria-label or aria-labelledby' : 'no content and no non-blank aria-label or aria-labelledby'}" "no content and no non-blank aria-label or aria-labelledby"
+    mutate "Named: the report throws" src/internal/name.ts "$NMT" "reports once with console.error naming" "    console.error(" "    throw new Error("
     # ---- review round 1: the mixed state without a render, owned role / aria-checked / type, the logical-property rule, the README duty
     CC_=test/css.ts; RD=test/readme-duty.ts
     mutate "Checkbox: the change handler no longer writes the mixed state back" $CB "$CBT" "controlled, with a handler that does nothing|controlled, with a parent that sets" "      if (controlled && indeterminate) element.indeterminate = true;" ""
@@ -1149,9 +1173,9 @@ PY
     # ---- Link (a styled native anchor): the element, the refusal of a javascript: URL, rel and the new-window words, the underline rule, what the types refuse, the README decisions
     LK=src/components/Link/Link.tsx; LKC=src/components/Link/Link.css; LKT=src/components/Link/Link.test.tsx; LCT=test/link-css.test.ts; LST=test/link-source.test.ts; LRT=test/link-readme.test.ts; LBF=test/browser-floor.ts; LBFT=test/browser-floor.test.ts
     mutate "Link: built from a div with a role instead of a native anchor" $LK "$LKT" "renders a real" "    <a
-      {...rest}" "    <div
+      {...callerProps(rest, safeHref === undefined)}" "    <div
       role=\"link\"
-      {...rest}" "    </a>" "    </div>"
+      {...callerProps(rest, safeHref === undefined)}" "    </a>" "    </div>"
     mutate "Link: the href is not written" $LK "$LKT" "renders a real" "      href={safeHref}
 " ""
     mutate "Link: a javascript: URL is written as the href" $LK "$LKT" "writes no href for" "typeof href === 'string' && !isScriptUrl(href) ? href : undefined" "typeof href === 'string' ? href : undefined"
@@ -1159,13 +1183,38 @@ PY
     mutate "Link: the scheme is compared case sensitively" $LK "$LKT" "writes no href for" "/^javascript:/i" "/^javascript:/"
     mutate "Link: leading controls and spaces are not stripped before the scheme is read" $LK "$LKT" "writes no href for" "[\\u0000-\\u0020]+" "[\\u0020]+"
     mutate "Link: tabs and newlines inside the scheme are not removed" $LK "$LKT" "writes no href for" "[\\t\\n\\r]" "[\\r]"
+    mutate "Link: a carriage return inside the scheme is not removed" $LK "$LKT" "writes no href for" "[\\t\\n\\r]" "[\\t\\n]"
+    mutate "Link: a spelling of href in another case reaches the DOM (the case of owned attributes is compared as written)" $LK "$LKT" "prop through a spread cannot reach" "    const lower = key.toLowerCase();" "    const lower = key;"
+    mutate "Link: the xlink spellings of href are not owned" $LK "$LKT" "prop through a spread cannot reach" "['href', 'xlink:href', 'xlinkhref', 'target'," "['href', 'target',"
+    mutate "Link: a target in another case is not owned" $LK "$LKT" "TARGET, REL and ROLE through a spread" "'xlinkhref', 'target', 'rel'," "'xlinkhref', 'rel',"
+    mutate "Link: a rel in another case is not owned" $LK "$LKT" "TARGET, REL and ROLE through a spread" "'target', 'rel', 'role'," "'target', 'role',"
+    mutate "Link: a role in another case is not owned" $LK "$LKT" "TARGET, REL and ROLE through a spread" "'rel', 'role', 'aria-label'," "'rel', 'aria-label',"
+    mutate "Link: an aria-label in another case is not owned" $LK "$LKT" "aria-label and aria-labelledby in another case" "'role', 'aria-label', 'aria-labelledby']" "'role']"
+    mutate "Link: a refused link keeps its tabIndex" $LK "$LKT" "drops tabIndex and every" "lower === 'tabindex' || ACTIVATION_HANDLER.test(key)" "ACTIVATION_HANDLER.test(key)"
+    mutate "Link: a refused link keeps its handlers" $LK "$LKT" "drops tabIndex and every" "lower === 'tabindex' || ACTIVATION_HANDLER.test(key)" "lower === 'tabindex'"
+    mutate "Link: the handlers and tabIndex are never dropped" $LK "$LKT" "drops tabIndex and every|writes no href for" "callerProps(rest, safeHref === undefined)}
+      ref={ref}" "callerProps(rest, false)}
+      ref={ref}"
+    mutate "Link: a refused link keeps its double click handler" $LK "$LKT" "drops tabIndex and every" "|dblclick|doubleclick|" "|dblclick|"
+    mutate "Link: a refused link keeps its key handlers" $LK "$LKT" "drops tabIndex and every" "|keydown|keyup|keypress)" ")"
+    mutate "Link: a refused link keeps its capture-phase handlers" $LK "$LKT" "drops tabIndex and every" "(capture)?\$/i" "\$/i"
+    mutate "Link: a link with an accepted href loses its handlers" $LK "$LKT" "control: the same handlers all run" "(refused && (lower === 'tabindex'" "(!refused && (lower === 'tabindex'"
+    mutate "Link: the target is compared without lowercasing" $LK "$LKT" "is _blank: the words|is written as" ".replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32))" ""
+    mutate "Link: the target is not trimmed" $LK "$LKT" "is _blank: the words" "target.replace(/^[\\t\\n\\f\\r ]+|[\\t\\n\\f\\r ]+\$/g, '')" "target"
+    mutate "Link: a named browsing context is kept as the target" $LK "$LKT" "names no keyword" "return TARGET_KEYWORDS.find((keyword) => keyword === text);" "return TARGET_KEYWORDS.find((keyword) => keyword === text) ?? text;"
+    mutate "Link: the target keyword is written as the caller spelled it" $LK "$LKT" "is written as" "target={opensNew ? '_blank' : keyword === '_blank' ? undefined : keyword}" "target={opensNew ? '_blank' : keyword === '_blank' ? undefined : target}"
+    mutate "Link: a target that is not a string is read as a keyword" $LK "$LKT" "a target that is not a string is absent too" "  if (typeof target !== 'string') return undefined;
+" "  if (typeof target !== 'string') return 'x';
+"
+    mutate "Link: the words lose the space that separates them from the text" $LK "$LKT" "target _blank adds rel noopener noreferrer and the words" "{\` \${cue}\`}" "{cue}"
+    mutate "Link: the words lose the space that separates them from an aria-label" $LK "$LKT" "puts the words into aria-label" "\`\${label} \${cue}\`" "\`\${label}\${cue}\`"
     mutate "Link: the caller's rel is replaced, not merged" $LK "$LKT" "merges the rel" "(rel ?? '')" "''"
     mutate "Link: noreferrer is not added" $LK "$LKT" "adds rel noopener noreferrer|merges the rel" "['noopener', 'noreferrer']" "['noopener']"
     mutate "Link: noopener is not added" $LK "$LKT" "adds rel noopener noreferrer|merges the rel" "['noopener', 'noreferrer']" "['noreferrer']"
     mutate "Link: a token the caller already has is added again" $LK "$LKT" "no duplicate token" "if (!tokens.some((token) => token.toLowerCase() === required))" "if (true)"
     mutate "Link: the rel is rewritten for a link that opens in the same window" $LK "$LKT" "no target and no rel by default|leaves the rel" "rel={opensNew ? mergeRel(rel) : rel}" "rel={mergeRel(rel)}"
     mutate "Link: the rel is never merged" $LK "$LKT" "adds rel noopener noreferrer" "rel={opensNew ? mergeRel(rel) : rel}" "rel={rel}"
-    mutate "Link: a _blank target is written without its words" $LK "$LKT $LST" "no usable words|writes the _blank target" "target={opensNew ? '_blank' : target === '_blank' ? undefined : target}" "target={target}"
+    mutate "Link: a _blank target is written without its words" $LK "$LKT $LST" "no usable words|writes the _blank target" "target={opensNew ? '_blank' : keyword === '_blank' ? undefined : keyword}" "target={target}"
     mutate "Link: the words of a blank label count as words" $LK "$LKT" "no usable words" "newWindowLabel.trim() !== ''" "newWindowLabel !== ''"
     mutate "Link: the new-window words are not rendered" $LK "$LKT" "adds rel noopener noreferrer and the words" "      {opensNew ? (" "      {false ? ("
     mutate "Link: the words are not added to an aria-label" $LK "$LKT" "puts the words into aria-label" "opensNew && label !== undefined" "false"
@@ -1174,13 +1223,6 @@ PY
     mutate "Link: a caller's role is forwarded" $LK "$LKT $LST" "writes no role" "      role={undefined}
 " ""
     mutate "Link: a role of link is written" $LK "$LKT $LST" "writes no role" "      role={undefined}" "      role=\"link\""
-    mutate "Link: the caller's props come after the component's own attributes" $LK "$LKT" "writes no role" "    <a
-      {...rest}
-      ref={ref}" "    <a
-      ref={ref}" "      role={undefined}
-    >" "      role={undefined}
-      {...rest}
-    >"
     mutate "Link: the default variant is standalone" $LK "$LKT" "inline by default" "variant = 'inline'" "variant = 'standalone'"
     mutate "Link: a third variant" $LK "$LKT" "one modifier per variant" "['inline', 'standalone'] as const" "['inline', 'standalone', 'plain'] as const"
     mutate "Link: the leading icon is not hidden from assistive technology" $LK "$LKT" "icons are decorative" "<span className=\"ds-link__icon ds-link__icon--leading\" aria-hidden=\"true\">" "<span className=\"ds-link__icon ds-link__icon--leading\">"
@@ -1216,10 +1258,18 @@ PY
     mutate "css: a long unbroken label no longer wraps" $LKC "$LCT" "wraps a long unbroken label" "  overflow-wrap: anywhere;
 " ""
     mutate "css: the standalone link loses its block padding" $LKC "$LCT" "24 pixel target" "  padding-block: var(--ds-space-inset-sm);" "  padding-block: var(--ds-space-inset-xs);"
-    mutate "css: the standalone link loses its minimum inline size" $LKC "$LCT" "24 pixel target" "  min-inline-size: var(--ds-space-inline-lg);
-" ""
-    mutate "css: the inline link loses its block padding" $LKC "$LCT" "inline link has block padding" "  padding-block: var(--ds-space-inset-xs);
-  border-radius: var(--ds-radius-sm);" "  border-radius: var(--ds-radius-sm);"
+    mutate "css: the standalone link loses its minimum inline size" $LKC "$LCT" "24 pixel target" "  max-inline-size: 100%;
+  min-inline-size: var(--ds-space-inline-lg);
+" "  max-inline-size: 100%;
+"
+    mutate "css: the Link inline variant gains its block padding again" $LKC "$LCT" "inline link has no block padding" "  overflow-wrap: anywhere;
+  border-radius: var(--ds-radius-sm);" "  overflow-wrap: anywhere;
+  padding-block: var(--ds-space-inset-xs);
+  border-radius: var(--ds-radius-sm);"
+    mutate "css: the Link inline variant becomes inline-block" $LKC "$LCT" "inline link has no block padding" "  overflow-wrap: anywhere;
+  border-radius: var(--ds-radius-sm);" "  overflow-wrap: anywhere;
+  display: inline-block;
+  border-radius: var(--ds-radius-sm);"
     mutate "css: the icon is no longer an atomic inline" $LKC "$LCT" "atomic inline" "  display: inline-flex;
   flex: none;
   align-items: center;" "  display: flex;
@@ -1244,6 +1294,15 @@ PY
     mutate "readme: Link no longer says what the size check measures" README.md "$LRT" "target-size claim" "EVERY enabled \`a[href]\`" "SOME enabled \`a[href]\`"
     mutate "readme: Link no longer says what is not here (a router)" README.md "$LRT" "what is not here" "(1) A router." "(1) Routing."
     mutate "readme: Link no longer says aria-disabled still navigates" README.md "$LRT" "what is not here" "\`aria-disabled\` on an anchor" "\`aria-current\` on an anchor"
+    mutate "readme: Link no longer says what the type cannot refuse" README.md "$LRT" "says what the Name rule refuses" "cannot refuse a \`string\` that turns out empty at run time" "refuses a \`string\` that turns out empty at run time"
+    mutate "readme: Link no longer says the empty name is reported once" README.md "$LRT" "says what the Name rule refuses" "ONCE per mounted instance" "on every render"
+    mutate "readme: Link says again that a nameless link never compiles" README.md "$LRT" "says what the Name rule refuses" "@all:refuses a control WRITTEN with no content and no name" "with neither children nor a name does not compile"
+    mutate "readme: Link no longer says owned attributes are dropped in every spelling" README.md "$LRT" "says the owned attributes are dropped" "**Owned attributes, in every spelling.**" "**Owned attributes.**"
+    mutate "readme: Link no longer says the target keyword is normalised" README.md "$LRT" "says the owned attributes are dropped" "NORMALISED keyword" "caller's keyword"
+    mutate "readme: Link says again that a refused link keeps its handlers" README.md "$LRT" "says a refused link drops its handlers" "drops the \`tabIndex\` and every click, pointer and key-press handler" "keeps the \`tabIndex\` and every click, pointer and key-press handler"
+    mutate "readme: Link no longer says standalone is not for a sentence" README.md "$LRT" "says standalone is never used inside a sentence" "**Never use \`standalone\` inside a sentence.**" "**Use \`standalone\` anywhere.**"
+    mutate "readme: Link no longer names the Inline exception of the target size criterion" README.md "$LRT" "an inline link relies on the Inline exception" "has an exception, \"Inline\":" "has an exception, \"Block\":"
+    mutate "readme: Link no longer says what a caller must not do with the inline variant" README.md "$LRT" "an inline link relies on the Inline exception" "What a caller must not do" "What a caller may do"
     mutate "css: Link forced-colours rule no longer underlines the standalone variant" $LKC "$LCT" "in forced colours a standalone link is underlined" "  .ds-link--standalone:any-link {
     text-decoration: underline;" "  .ds-link--standalone:any-link {
     text-decoration: none;"
@@ -1252,7 +1311,26 @@ PY
     text-decoration: underline;"
     mutate "css: Link icon-only border is drawn in a visible colour" $LKC "$LCT" "icon-only link has a transparent border" "  border: var(--ds-border-width-thin) solid transparent;" "  border: var(--ds-border-width-thin) solid currentcolor;"
     mutate "css: Link icon-only border does not use the width token" $LKC "$LCT $G" "icon-only link has a transparent border|no stylesheet has a finding" "  border: var(--ds-border-width-thin) solid transparent;" "  border: 1px solid transparent;"
-    mutate "css: Link icon-only block padding does not pay for the border" $LKC "$LCT" "icon-only link has a transparent border" "  padding-block: calc(var(--ds-space-inset-xs) - var(--ds-border-width-thin));" "  padding-block: var(--ds-space-inset-xs);"
+    mutate "css: Link icon-only box loses its minimum block size" $LKC "$LCT" "icon-only link is not exempt" "  min-block-size: var(--ds-space-inline-lg);
+" ""
+    mutate "css: Link icon-only box loses its minimum inline size" $LKC "$LCT" "icon-only link is not exempt" "  justify-content: center;
+  min-inline-size: var(--ds-space-inline-lg);
+" "  justify-content: center;
+"
+    mutate "css: Link icon-only box is no longer border-box" $LKC "$LCT" "icon-only link is not exempt" "  box-sizing: border-box;
+  align-items: center;" "  align-items: center;"
+    mutate "css: Link icon-only box is no longer a flex box" $LKC "$LCT" "icon-only link is not exempt" ".ds-link--icon-only:any-link {
+  display: inline-flex;" ".ds-link--icon-only:any-link {
+  display: inline;"
+    mutate "css: Link standalone icon-only rule undoes the display of the icon-only box" $LKC "$LCT" "icon-only link is not exempt" ".ds-link--standalone.ds-link--icon-only:any-link {
+  padding-block:" ".ds-link--standalone.ds-link--icon-only:any-link {
+  display: inline-block;
+  padding-block:"
+    mutate "css: Link icon-only box gets a negative margin again" $LKC "$LCT" "icon-only link has a transparent border" "  vertical-align: middle;
+  border:" "  vertical-align: middle;
+  margin-inline: calc(-1 * var(--ds-border-width-thin));
+  border:"
+    mutate "css: Link standalone icon-only box does not pay for the border with its padding" $LKC "$LCT" "icon-only link has a transparent border" "  padding-inline: calc(var(--ds-space-inline-xs) - var(--ds-border-width-thin));" "  padding-inline: var(--ds-space-inline-xs);"
     mutate "css: Link inline variant gets a border" $LKC "$LCT" "icon-only link has a transparent border" "  border-radius: var(--ds-radius-sm);
 }
 
@@ -1280,7 +1358,7 @@ PY
     lk_ts_mutant "the words optional with _blank" "type NewWindow = { target: '_blank'; newWindowLabel: string };" "type NewWindow = { target: '_blank'; newWindowLabel?: string };"
     lk_ts_mutant "the words allowed without a new window" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: string };"
     lk_ts_mutant "a named browsing context allowed" "type SameWindow = { target?: '_self' | '_parent' | '_top';" "type SameWindow = { target?: string;"
-    lk_ts_mutant "name optional (an unnamed icon-only link compiles)" "  Named & {" "  (Named | Record<never, never>) & {"
+    lk_ts_mutant "name optional (an unnamed icon-only link compiles)" "  Named<L> & {" "  (Named<L> | Record<never, never>) & {"
     # ---- RadioGroup (a fieldset with a legend over native radios that share a name): the group's name, the shared name, required, the error on the
     # group, disabled, controlled and uncontrolled, no key handling of its own; its stylesheet starts with Checkbox's and keeps the native radio.
     RG=src/components/RadioGroup/RadioGroup.tsx; RGC=src/components/RadioGroup/RadioGroup.css; RGT=src/components/RadioGroup/RadioGroup.test.tsx; RCT=test/radio-group-css.test.ts

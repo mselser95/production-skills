@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, useState } from 'react';
-import type { ChangeEvent, ComponentPropsWithRef, ReactNode } from 'react';
+import type { ChangeEvent, ComponentPropsWithRef, ReactElement, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
+import { useUnnamedReport } from '../../internal/name.ts';
 import type { Named } from '../../internal/name.ts';
 import { isPresent } from '../../internal/present.ts';
 import './RadioGroup.css';
@@ -106,8 +107,8 @@ export function RadioGroup({ legend, children, name, value, defaultValue, onChan
   );
 }
 
-export type RadioProps = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 'children' | 'name' | 'checked' | 'defaultChecked' | 'required' | 'value' | 'defaultValue' | 'aria-invalid' | 'aria-required'> &
-  Named & {
+export type RadioProps<L extends string = string> = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 'children' | 'name' | 'checked' | 'defaultChecked' | 'required' | 'value' | 'defaultValue' | 'aria-invalid' | 'aria-required'> &
+  Named<L> & {
     /** The value this option stands for: what the group's `value` is compared with and what a form submits. Required. */
     value: string;
     children?: ReactNode;
@@ -116,9 +117,11 @@ export type RadioProps = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 
 /**
  * One option of a `RadioGroup`: a native `<input type="radio">` inside its `<label>` (the label text is part of the click target and
  * the accessible name; with no children the types require `aria-label` or `aria-labelledby`). The group owns `name`, `required`
- * and the selection; the component owns `type`, `role`, `aria-invalid` and `aria-required` (those two belong to the group). `disabled` is the option's own, and a disabled group disables it anyway.
+ * and the selection; the component owns `type`, `role`, `aria-invalid` and `aria-required` (those two belong to the group). `disabled` is the option's own, and a disabled group disables it anyway. With no content and no non-blank name (a `string` that is empty at run time) it still renders, and reports once in development.
  */
-export function Radio({ className, children, onChange, value, ref, ...rest }: RadioProps) {
+export function Radio<L extends string = string>(props: RadioProps<L>): ReactElement;
+export function Radio({ className, children, onChange, value, ref, ...rest }: RadioProps): ReactElement {
+  useUnnamedReport('Radio', { children, 'aria-label': rest['aria-label'], 'aria-labelledby': rest['aria-labelledby'] });
   const group = useContext(GroupContext);
   const handleChange = (event: ChangeEvent<HTMLInputElement>): void => {
     onChange?.(event);
