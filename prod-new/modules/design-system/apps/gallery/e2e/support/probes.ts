@@ -380,14 +380,41 @@ export function judgeContainment(items: readonly Held[], tolerance = CONTAIN_TOL
 
 // ---- target size (WCAG 2.5.8)
 
+/**
+ * What the page says about a control that the INLINE exception of WCAG 2.2 SC 2.5.8 Target Size (Minimum) depends on. The exception reads: "Inline: The target is in a
+ * sentence or its size is otherwise constrained by the line-height of non-target text" (Understanding SC 2.5.8, "Inline"). The rule here takes ONLY that case, and every
+ * condition is measured in the rendered page (no class name, no component list, no per-row opt-out):
+ *  1. `anchor`: the control is an `a` with an `href` (a button, an input, an element with a button role is never inline text);
+ *  2. `display`: its own computed display is `inline` (an inline-block, inline-flex or block link is sized by itself: its size is not constrained by a line, so it is not exempt);
+ *  3. `sentence`: its nearest block-level ancestor holds, outside the link and outside every other control, at least one DRAWN non-blank text node (not the visually hidden idiom,
+ *     which is a 1 px box): a link alone in its block, or among other links and icons only, is a list of links and not a sentence;
+ *  4. `drawsText`: the link draws words itself (an icon-only link is not "in a sentence" in any useful sense).
+ * `lineHeight` is the tallest line box of the link, judged against INLINE_FLOOR so a collapsed link is not exempt by being inline.
+ */
+export interface InlineFacts {
+  readonly anchor: boolean;
+  readonly display: string;
+  readonly sentence: boolean;
+  readonly drawsText: boolean;
+  readonly lineHeight: number;
+}
+
 export interface Target {
   readonly desc: string;
   readonly receiver: string;
   readonly width: number;
   readonly height: number;
+  readonly inline?: InlineFacts;
 }
 
-/** For every enabled control: the element that RECEIVES a click at the control's centre (its label when it sits inside one) and that element's rendered size. */
+/**
+ * The floor of an exempt inline link: the tallest line box of its words, in CSS px. 12 is half of the 24 px minimum: an inline box is as tall as the font's content area
+ * (about 1.15 em), so a link whose words are shorter than 12 px is a collapsed link or text too small to read, and is judged, not exempted. A fixed number rather than a
+ * multiple of the font size: a multiple would let a link whose font size was shrunk to nothing meet its own floor.
+ */
+export const INLINE_FLOOR = 12;
+
+/** For every enabled control: the element that RECEIVES a click at the control's centre (its label when it sits inside one) and that element's rendered size, plus the facts of InlineFacts. */
 export async function clickTargets(page: Page): Promise<Target[]> {
   return page.evaluate((): Target[] => {
     const root = document.querySelector('main') ?? document.body;
@@ -396,22 +423,78 @@ export async function clickTargets(page: Page): Promise<Target[]> {
       const role = e.getAttribute('role');
       return `${e.tagName.toLowerCase()}${type === null ? '' : `[type=${type}]`}${role === null ? '' : `[role=${role}]`}`;
     };
+    // "Drawn" is the notion of the forced-colours probe below (rendered: a box, visible, not transparent; and a box larger than 1 x 1 px, which leaves out the visually hidden idiom).
+    const rendered = (e: Element): boolean => {
+      const r = e.getBoundingClientRect();
+      if (e.getClientRects().length === 0 || r.width <= 0 || r.height <= 0) return false;
+      if (getComputedStyle(e).visibility !== 'visible') return false;
+      for (let a: Element | null = e; a !== null; a = a.parentElement) if (Number(getComputedStyle(a).opacity) <= 0) return false;
+      return true;
+    };
+    const drawnText = (t: Node): boolean => {
+      const holder = t.parentElement;
+      if ((t.textContent ?? '').trim() === '' || holder === null || !rendered(holder)) return false;
+      const r = holder.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    };
+    const controls = 'a[href], button, input, select, textarea, label, [role="button"]';
+    const facts = (el: HTMLElement): InlineFacts => {
+      const display = getComputedStyle(el).display;
+      let drawsText = false;
+      for (const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); !drawsText && w.nextNode() !== null; ) drawsText = drawnText(w.currentNode);
+      let block: Element = el;
+      for (let p = el.parentElement; p !== null; p = p.parentElement) {
+        block = p;
+        const d = getComputedStyle(p).display;
+        if (d !== 'inline' && d !== 'contents') break;
+      }
+      let sentence = false;
+      for (const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT); !sentence && w.nextNode() !== null; ) {
+        const t = w.currentNode;
+        sentence = t.parentElement !== null && t.parentElement.closest(controls) === null && drawnText(t);
+      }
+      const lines = [...el.getClientRects()];
+      return { anchor: el instanceof HTMLAnchorElement && el.hasAttribute('href'), display, sentence, drawsText, lineHeight: lines.length === 0 ? 0 : Math.max(...lines.map((l) => l.height)) };
+    };
     return [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea')]
       .filter((e) => !e.matches(':disabled'))
       .map((el) => {
         el.scrollIntoView({ block: 'center', inline: 'center' });
+        const inline = facts(el);
+        // A link that flows in a line is measured as the box it is: the centre of a link that wraps can lie on the text of the line, and the element that receives the click there is not it.
+        const own = inline.anchor && inline.display === 'inline';
         const r = el.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        const recv = hit === null ? el : (hit.closest('label') ?? hit.closest('button, a[href], input, select, textarea') ?? hit);
+        const recv = own || hit === null ? el : (hit.closest('label') ?? hit.closest('button, a[href], input, select, textarea') ?? hit);
         const rr = recv.getBoundingClientRect();
-        return { desc: name(el), receiver: name(recv), width: rr.width, height: rr.height };
+        return { desc: name(el), receiver: name(recv), width: rr.width, height: rr.height, inline };
       });
   });
 }
 
+/** Why a control is not an inline target (the maintainer's next step), or null when it is one. Facts absent: nothing measured, nothing to say. */
+export function notInline(f: InlineFacts | undefined): string | null {
+  if (f === undefined) return null;
+  if (!f.anchor) return 'only a link with an href is exempt as an inline target';
+  if (f.display !== 'inline') return `an inline link is exempt only when its display is inline; this one is ${f.display}, sized by itself`;
+  if (!f.drawsText) return 'an inline link is exempt only when it draws text; this one has no text';
+  if (!f.sentence) return 'an inline link is exempt only inside a sentence; this one is alone in its block';
+  return null;
+}
+
 export function judgeTargets(targets: readonly Target[], min = 24): string[] {
   if (targets.length === 0) return []; // every control of the row is disabled: an inactive target is exempt from the size rule
-  return targets.filter((t) => t.width < min - 0.01 || t.height < min - 0.01).map((t) => `${t.desc}: the click target (${t.receiver}) is ${t.width.toFixed(2)} x ${t.height.toFixed(2)} CSS px, below ${min} x ${min}`);
+  const out: string[] = [];
+  for (const t of targets) {
+    const why = notInline(t.inline);
+    if (t.inline !== undefined && why === null) {
+      // WCAG 2.2 SC 2.5.8, exception "Inline": exempt from min x min, still judged on a floor that catches a collapsed link.
+      if (t.inline.lineHeight < INLINE_FLOOR - 0.01) out.push(`${t.desc}: an inline link in a sentence is exempt from ${min} x ${min}, but its line box is ${t.inline.lineHeight.toFixed(2)} CSS px tall, below the ${INLINE_FLOOR} px floor: a collapsed link`);
+      continue;
+    }
+    if (t.width < min - 0.01 || t.height < min - 0.01) out.push(`${t.desc}: the click target (${t.receiver}) is ${t.width.toFixed(2)} x ${t.height.toFixed(2)} CSS px, below ${min} x ${min}${why === null ? '' : `: ${why}`}`);
+  }
+  return out;
 }
 
 // ---- direction

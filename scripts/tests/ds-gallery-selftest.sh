@@ -56,6 +56,7 @@ anchor A_ICON_BOX "$F_BTN_CSS" $'.ds-button__icon {\n  display: inline-flex;\n  
 anchor A_ICON_SLOT "$F_BTN_CSS" $'.ds-button__icon > :is(svg, img) {\n  flex: none;\n  inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);'
 anchor A_IB_MD "$F_IB_CSS" $'.ds-button.ds-icon-button--md {\n  min-inline-size: var(--ds-control-height-md);'
 anchor A_LINK_RULE "$F_LINK_CSS" $'.ds-link:any-link {\n  color: var(--ds-color-text-link);'
+anchor A_LINK_STANDALONE "$F_LINK_CSS" $'padding-block: var(--ds-space-inset-sm);\n  padding-inline: var(--ds-space-inline-xs);'
 anchor A_RG_RING "$F_RG_CSS" $'.ds-radio-group__control:focus-visible {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);'
 anchor A_TOKEN_SIZE "$F_TOKENS" '"6": { "$value": "1.5rem" }'
 
@@ -337,6 +338,11 @@ body = sec.group(1) if sec else ""
 needs = ["e2e:prepare", "run e2e", "Known failures", "Not proven", "known-failures.ts", "?c=<Component>&row=", "GALLERY_LIVE=1", "ds-gallery-selftest.sh", "design-system alone", "not judged"]
 miss = [n for n in needs if n not in body]
 say(sec is not None and not miss, "design-system README has its '## Gallery' section with what it is, how to run it, the known-failure list and what is not proven" + ("" if not miss else ": missing " + ", ".join(miss)))
+pr_src = read(gal, "e2e/support/probes.ts")
+ni = re.search(r"export function notInline.*?\n}\n", pr_src, re.S)
+ni = ni.group(0) if ni else ""
+inline_ok = all(x in ni for x in ["!f.anchor", "f.display !== 'inline'", "!f.drawsText", "!f.sentence"]) and "SC 2.5.8" in pr_src and "INLINE_FLOOR" in pr_src and not re.search(r"classList|className|class=", pr_src[pr_src.find("export async function clickTargets"):pr_src.find("export function judgeTargets")]) and "SC 2.5.8" in body and "Inline: the target is in a sentence" in body
+say(inline_ok, "the inline exception of the target-size check (WCAG 2.2 SC 2.5.8, cited in probes.ts and the README) tests the four conditions (an anchor with an href, display inline, drawn text of its own, drawn text of non-target around it) from the rendered page, with a floor, and reads no class name")
 
 # 10. no product name in code comments or README prose
 BRAND = re.compile(r"\b(playwright|axe|axe-core|chromium|chrome|vite|vitest|react|storybook|firefox|webkit|safari|jest|cypress|lighthouse)\b", re.I)
@@ -656,6 +662,8 @@ hmut() { # <name> <expected FAIL regex> <patch file relative to the placement> <
   else fail "mutation: $name: the checker was not RED for the stated reason" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
 }
 hmut "one byte changed in a copied support file (a11y.ts)" "support file a11y.ts is byte-identical" "gal/e2e/support/a11y.ts" "analyze()" "analyze() "
+hmut "the display condition of the inline exception dropped from the target-size verdict" "the inline exception of the target-size check" "gal/e2e/support/probes.ts" "if (f.display !== 'inline') return" "if (false) return"
+hmut "the sentence condition of the inline exception dropped from the target-size verdict" "the inline exception of the target-size check" "gal/e2e/support/probes.ts" "if (!f.sentence) return" "if (false) return"
 hmut "one byte changed in the shared pre-flight copy (preflight.ts)" "support file preflight.ts is byte-identical" "gal/e2e/support/preflight.ts" "process.exit(" "process.exit( "
 hmut "one byte changed in the web app's overflow.ts (the gallery copy is now behind)" "support file overflow.ts is byte-identical" "web/e2e/support/overflow.ts" "TOLERANCE = 1" "TOLERANCE = 2"
 hmut "the runner image differs from the web app's" "runner-image is byte-identical" "gal/e2e/runner-image" "sha256:1507" "sha256:1508"
@@ -958,6 +966,19 @@ TSX
       # the keyboard plan and the text link's shape (probes.ts and the Link and RadioGroup stylesheets)
       m_radio_arrow() { patch1 "$ws/$F_RG_CSS" "$A_RG_RING" $'label:not(:first-of-type) > .ds-radio-group__control:focus-visible {\n  outline: none;\n}\n\n'"$A_RG_RING"; }   # the ring is gone from every radio but the first: only a radio reached by ArrowDown is wrong
       m_plan_inputs() { gpatch "$g/e2e/support/probes.ts" "const radio = e instanceof HTMLInputElement && e.type === 'radio';" "const radio = false;"; }   # a plan that counts every input as a stop
+      # the inline exception of the target-size check (WCAG 2.2 SC 2.5.8, "Inline"): a component mutant (the standalone link's padding gone: a 18 px tall inline-block link must be RED) and the mutants of the RULE
+      m_link_pad() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_STANDALONE" $'padding-block: 0;\n  padding-inline: var(--ds-space-inline-xs);'; }
+      P_PROBES="$g/e2e/support/probes.ts"
+      m_any_anchor() { gpatch "$P_PROBES" "  if (f === undefined) return null;" $'  if (f === undefined) return null;\n  if (f.anchor) return null;'; }
+      m_no_sentence() { gpatch "$P_PROBES" "  if (!f.sentence) return 'an inline link is exempt only inside a sentence; this one is alone in its block';" "  "; }
+      m_own_text() { gpatch "$P_PROBES" "t.parentElement.closest(controls) === null && drawnText(t)" "drawnText(t)"; }
+      m_hidden_text() { gpatch "$P_PROBES" "return r.width > 1 && r.height > 1;" "return true;"; }
+      m_no_text_rule() { gpatch "$P_PROBES" "  if (!f.drawsText) return 'an inline link is exempt only when it draws text; this one has no text';" "  "; }
+      m_no_floor() { gpatch "$P_PROBES" "export const INLINE_FLOOR = 12;" "export const INLINE_FLOOR = 0;"; }
+      z_alone() { zz_second '<p><a href="#a">Alone</a></p>'; }
+      z_hidden() { zz_second '<p><a href="#a">Alone</a><span style={{ position: "absolute", inlineSize: 1, blockSize: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>words nobody sees</span></p>'; }
+      z_icon() { zz_second '<p>Read <a href="#a" aria-label="Home" style={{ display: "inline" }}><svg aria-hidden="true" width="16" height="16" /></a> here</p>'; }
+      z_collapsed() { zz_second '<p>Read <a href="#a" style={{ fontSize: 4 }}>x</a> here</p>'; }
       m_link_nounder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration: none !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
       m_link_clearunder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration-color: transparent !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
       m_link_zerounder() { patch1 "$ws/$F_LINK_CSS" "$A_LINK_RULE" $'@media (forced-colors: active) {\n  .ds-link:any-link {\n    text-decoration-thickness: 0 !important;\n  }\n}\n\n'"$A_LINK_RULE"; }
@@ -979,6 +1000,17 @@ TSX
         if [[ $rc -eq 0 ]] && grep -Eq '^ *[0-9]+ passed' <<<"$o" && ! grep -Eq '[0-9]+ (failed|skipped|flaky)' <<<"$o"; then pass "live mutant: $name: stays GREEN as it must ($(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//'))"
         else fail "live mutant: $name must stay green" "rc=$rc; $(grep -E ' passed| failed|no visible|contrast' <<<"$o" | head -n 2 | head -c 240)"; fi
         restore; restored_clean || fail "live mutant: $name: after restore the workspace differs from the baseline taken before the mutant"
+      }
+      loosened() { # <name> <setup> <mutation of the RULE> <reason regex> <selection args...>: the control (rule intact) is RED for the stated reason; with the rule loosened the same selection is GREEN, so the loosening is a loophole the control row catches
+        local name="$1" setup="$2" mutation="$3" reason="$4" o rc; shift 4
+        restore; $setup; o="$(sel "$@")"; rc=$?
+        if [[ $rc -eq 0 ]] || ! grep -Eq "$reason" <<<"$o"; then fail "live rule mutant control: $name: the unmutated rule must be RED for the stated reason" "rc=$rc; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; restore; return; fi
+        local ctl_line; ctl_line="$(grep -Eom1 "$reason" <<<"$o" | cut -c1-90)"
+        if ! apply_mutant "$setup" "$mutation"; then fail "live rule mutant: $name" "$apply_err"; restore; return; fi
+        o="$(sel "$@")"; rc=$?
+        if [[ $rc -eq 0 ]] && grep -Eq '^ *[0-9]+ passed' <<<"$o" && ! grep -Eq '[0-9]+ (failed|skipped|flaky)' <<<"$o"; then pass "live rule mutant: $name: control RED for the stated reason ($ctl_line); with the rule loosened the same selection is GREEN ($(grep -E '^ *[0-9]+ passed' <<<"$o" | tail -n 1 | sed 's/^ *//')): the loophole is caught only by this rule"
+        else fail "live rule mutant: $name: the loosened rule still failed the row" "rc=$rc; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
+        restore; restored_clean || fail "live rule mutant: $name: after restore the workspace differs from the baseline taken before the mutant"
       }
       declare -A ctl_done=()
       mutant() { # <name> <setup for the control (or :)> <mutation function> <reason regex> <selection args...>
@@ -1028,6 +1060,13 @@ TSX
       mutant "the underline removed from the inline link in forced colours (a text link has no box: its underline is its shape)" : m_link_nounder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line none" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
       mutant "the underline of the inline link made fully transparent in forced colours" : m_link_clearunder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line underline, transparent colour" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
       mutant "the underline of the inline link given a thickness of 0 in forced colours" : m_link_zerounder "a text link needs a visible underline, or a border or outline, in forced-colours mode \(text-decoration-line underline, opaque colour, thickness 0px" media.spec.ts --project=narrow -g 'Link: inline-in-a-paragraph.* forced colours'
+      mutant "the standalone link's padding removed (a link sized by itself, 18 px tall: the inline exception does not cover an inline-block link)" : m_link_pad "the click target \(a\) is [0-9.]+ x [0-9.]+ CSS px, below 24 x 24: an inline link is exempt only when its display is inline; this one is inline-block" rows.spec.ts --project=narrow -g 'Link: standalone-no-underline'
+      loosened "any anchor exempt (the padded-off standalone link would pass)" m_link_pad m_any_anchor "this one is inline-block" rows.spec.ts --project=narrow -g 'Link: standalone-no-underline'
+      loosened "the sentence condition dropped (a link alone in its block would pass)" z_alone m_no_sentence "this one is alone in its block" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "the link's own words counted as the sentence around it" z_alone m_own_text "this one is alone in its block" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "visually hidden words counted as a sentence" z_hidden m_hidden_text "this one is alone in its block" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "the drawn-text condition dropped (an icon-only link in a sentence would pass)" z_icon m_no_text_rule "this one has no text" rows.spec.ts --project=narrow -g 'Zz: '
+      loosened "the floor dropped (a collapsed inline link would pass)" z_collapsed m_no_floor "below the 12 px floor: a collapsed link" rows.spec.ts --project=narrow -g 'Zz: '
       stays_green "a button with the switch role and its own border, followed by a text span, is its own shape in forced colours" m_button_switch media.spec.ts --project=narrow -g 'Zz: '
       stays_green "a focus ring in rgb(1, 2, 3), a colour a sentinel would collide with" m_ring_rgb123 focus.spec.ts --project=narrow -g 'Switch: '
       # the harness's own mutants: the write check must REFUSE each of these (a refused mutant never reaches its test, so no browser runs); the controls (declared
