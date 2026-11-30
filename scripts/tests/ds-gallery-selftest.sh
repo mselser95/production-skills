@@ -448,6 +448,52 @@ gpatch() { # <file> <old> <new>: the gallery-local mutant helper (live section):
 tier_failed_titles() { # <tier output>: the titles of the failed tests, one per line, from the reporter's closing list (the lines under "N failed"), without the rule that pads them
   awk '/^  [0-9]+ failed$/ { on = 1; next } /^  [0-9]+ [a-z]/ { on = 0 } on && /^    \[/ { sub(/^    /, ""); sub(/ [─-]+$/, ""); print }' <<<"$1"
 }
+# What a RED tier says about itself. A tier that FINISHED prints the reporter's closing summary ("N passed", "N failed", ...) and reports every test the manifest expects; one that
+# did not (a config the loader refused, a web server that never started, the global timeout, a crash) has no summary, or says "N did not run", or reports fewer tests than the
+# manifest expects, and listing "0 failing tests" for it hides that. `tier_summary` sets t_passed t_failed t_skipped t_flaky t_dnr (counts from the closing lines, 0 when absent) and
+# t_seen (1 when any closing count line was found); `tier_first_error` is the first line that reads as an error.
+tier_summary() { # <tier output>
+  t_passed=0; t_failed=0; t_skipped=0; t_flaky=0; t_dnr=0; t_seen=0
+  local l n
+  while IFS= read -r l; do
+    if [[ "$l" =~ ^\ *([0-9]+)\ (passed|failed|skipped|flaky|did\ not\ run)(\ \(|$) ]]; then
+      n="${BASH_REMATCH[1]}"; t_seen=1
+      case "${BASH_REMATCH[2]}" in passed) t_passed=$n;; failed) t_failed=$n;; skipped) t_skipped=$n;; flaky) t_flaky=$n;; *) t_dnr=$n;; esac
+    fi
+  done <<<"$1"
+}
+tier_first_error() { # <tier output>: the line that says why the tier is red: a run-level line (timeout, web server, load failure) first, else the first line that reads as an error; empty when none
+  local l pass
+  for pass in 1 2; do
+    while IFS= read -r l; do
+      if [[ $pass -eq 1 && ( "$l" =~ Timed\ out\ waiting || "$l" =~ Process\ from\ config\.webServer || "$l" =~ Cannot\ find\ module || "$l" =~ ERR_[A-Z_]+ || "$l" =~ ELIFECYCLE ) ]] \
+        || [[ $pass -eq 2 && ( "$l" =~ ^\ *(Error|[A-Za-z]*Error):\  || "$l" =~ error\ TS[0-9]+ || "$l" =~ [0-9]+\ did\ not\ run ) ]]; then
+        l="${l#"${l%%[![:space:]]*}"}"; printf '%s' "${l:0:200}"; return 0
+      fi
+    done <<<"$1"
+  done
+}
+tier_finished() { # <tier output> <expected test count>: 0 only when the reporter closed with its summary, nothing "did not run", and as many tests were reported as the manifest expects
+  tier_summary "$1"
+  [[ $t_seen -eq 1 && $t_dnr -eq 0 && $((t_passed + t_failed + t_skipped + t_flaky)) -ge $2 ]]
+}
+tier_failure_text() { # <tier output> <rc> <expected count> <saved log path> <titles listed>: the one FAIL line for a tier that was not green
+  local out="$1" rc="$2" want="$3" log="$4" titles="$5" err ran reason extra
+  err="$(tier_first_error "$out")"
+  if tier_finished "$out" "$want"; then
+    printf '%s' "rc=$rc want $want passed; $(grep -E ' passed| failed|skipped|flaky' <<<"$out" | head -n 3 | tr '\n' ' ' | head -c 300); $t_failed test(s) failed${titles:+ ($titles listed below)}${err:+; first error: $err}; full output saved to $log"
+  else
+    ran=$((t_passed + t_failed + t_flaky))
+    if [[ $t_seen -eq 0 ]]; then ran="$(grep -Ec '^ +(✓|✘) +[0-9]+ ' <<<"$out" || true)"; fi
+    if [[ -z "${out//[[:space:]]/}" ]]; then reason="no output at all (the tier died before printing anything)"
+    elif [[ -n "$err" ]]; then reason="$err"
+    elif [[ $t_dnr -gt 0 ]]; then reason="$t_dnr did not run"
+    elif [[ $t_seen -eq 1 ]]; then reason="the closing summary reports only $((t_passed + t_failed + t_skipped + t_flaky)) tests"
+    else reason="no closing summary (last line: $(grep -v '^[[:space:]]*$' <<<"$out" | tail -n 1 | head -c 120))"; fi
+    extra=""; [[ $t_dnr -gt 0 ]] && extra="; $t_dnr did not run"; [[ $t_failed -gt 0 ]] && extra="$extra; $t_failed failed so far"
+    printf '%s' "the tier did not finish: $reason; ran $ran of $want expected tests (rc=$rc$extra); full output saved to $log"
+  fi
+}
 # the listing of failed tests is proven on a fixture shaped like the reporter's closing summary: the failed block only (not the skipped one), the padding rule removed; and a
 # copy that no longer stops at the next block (it would list the skipped test too) is told apart from the real one
 fx=$'\n  2 failed\n    [narrow] › e2e/a.spec.ts:1:1 › A: x ──────\n    [wide] › e2e/b.spec.ts:2:2 › B: y focus ring ───\n  1 skipped\n    [narrow] › e2e/c.spec.ts:3:3 › C: z ──\n  7 passed (3s)\n'
@@ -455,6 +501,33 @@ want_titles=$'[narrow] › e2e/a.spec.ts:1:1 › A: x\n[wide] › e2e/b.spec.ts:
 [[ "$(tier_failed_titles "$fx")" == "$want_titles" ]] && pass "the tier's failing test titles are listed from the reporter's summary (the failed block only, padding removed)" || fail "tier_failed_titles on a fixture" "$(tier_failed_titles "$fx" | head -c 200)"
 mut_fn="$(declare -f tier_failed_titles | sed 's/ { on = 0 }//')"
 [[ "$mut_fn" != "$(declare -f tier_failed_titles)" ]] && [[ "$(eval "$mut_fn"; tier_failed_titles "$fx")" != "$want_titles" ]] && pass "a title lister that does not stop at the next block lists the skipped test too: RED against the fixture (control above GREEN)" || fail "the title lister's mutant was not told apart from the real one"
+
+# the failure text of a tier that was not green, on fixtures shaped like what Playwright prints: a normal failing summary; a config the loader refused (no summary); the global timeout
+# (a summary with "N did not run"); a summary that reports fewer tests than the manifest expects; a crash with no output at all
+fx_fail=$'  Error: expect(locator).toBeVisible() failed\n  2 failed\n    [narrow] › e2e/a.spec.ts:1:1 › A: x ──────\n    [wide] › e2e/b.spec.ts:2:2 › B: y ──\n  1 skipped\n    [narrow] › e2e/c.spec.ts:3:3 › C: z ──\n  70 passed (3s)\n'
+fx_cfg=$'Error: Cannot find module \'@fixture/missing\'\nRequire stack:\n- /w/playwright.config.ts\n'
+fx_timeout=$'  Error: expect(locator).toBeVisible() failed\n  ✓  1 [narrow] › e2e/a.spec.ts:1:1 › A: x (12ms)\n  ✓  2 [narrow] › e2e/a.spec.ts:2:1 › A: y (12ms)\nError: Timed out waiting 360s for the tier to run\n  3 failed\n    [narrow] › e2e/a.spec.ts:1:1 › A: x ──\n  2 skipped\n  5 did not run\n  40 passed (6.0m)\n'
+fx_short=$'  10 passed (1s)\n'
+tfx() { tier_failure_text "$1" "$2" "$3" "/log/tier.log" "$4"; }
+tfx_check() { # <name> <text> <must match> <must not match>
+  if [[ "$2" =~ $3 ]] && ! [[ "$2" =~ $4 ]]; then pass "the tier's failure text: $1: $(head -c 150 <<<"$2")"; else fail "the tier's failure text: $1" "$(head -c 300 <<<"$2")"; fi
+}
+tfx_check "a normal failing summary says N tests failed, with the first error and the titles count" "$(tfx "$fx_fail" 1 73 2)" "2 test\(s\) failed \(2 listed below\); first error: Error: expect\(locator\)\.toBeVisible\(\) failed; full output saved to /log/tier\.log" "did not finish"
+tfx_check "a config refusal with no summary is a tier that did not finish, with the error line and 0 of N run" "$(tfx "$fx_cfg" 1 73 "")" "^the tier did not finish: Error: Cannot find module '@fixture/missing'; ran 0 of 73 expected tests \(rc=1\); full output saved to /log/tier\.log" "0 failing|test\(s\) failed"
+tfx_check "a global timeout with N did not run names the timeout, the tests that ran and the ones that did not" "$(tfx "$fx_timeout" 1 45 3)" "^the tier did not finish: Error: Timed out waiting 360s for the tier to run; ran 43 of 45 expected tests \(rc=1; 5 did not run; 3 failed so far\)" "^rc=1 want"
+tfx_check "a summary that reports fewer tests than the manifest expects did not finish" "$(tfx "$fx_short" 0 73 "")" "^the tier did not finish: the closing summary reports only 10 tests; ran 10 of 73 expected tests" "test\(s\) failed"
+tfx_check "a crash with no output says so" "$(tfx "" 137 73 "")" "^the tier did not finish: no output at all \(the tier died before printing anything\); ran 0 of 73 expected tests \(rc=137\)" "0 failing"
+# each clause of the finished test is pinned by a mutant: with it dropped, a fixture is called finished (its text no longer starts with "the tier did not finish")
+tfx_mut() { # <name> <sed expression over tier_finished and tier_failure_text> <fixture> <rc> <want>
+  local m1 m2 txt
+  m1="$(declare -f tier_finished | sed "$2")"; m2="$(declare -f tier_failure_text)"
+  [[ "$m1" != "$(declare -f tier_finished)" ]] || { fail "the failure-text mutant '$1' did not change the function"; return; }
+  txt="$( eval "$m1"; eval "$m2"; tfx "$3" "$4" "$5" "" )"
+  if [[ "$txt" != "the tier did not finish"* ]]; then pass "the failure-text mutant '$1' is RED: the fixture is called finished ($(head -c 70 <<<"$txt")...)"; else fail "the failure-text mutant '$1' was not told apart"; fi
+}
+tfx_mut "the count clause dropped" 's/ \&\& \$((t_passed + t_failed + t_skipped + t_flaky)) -ge \$2//' "$fx_short" 0 73
+tfx_mut "the did-not-run clause dropped" 's/ \&\& \$t_dnr -eq 0//' "$fx_timeout" 1 45
+tfx_mut "the summary-seen clause dropped, with an empty manifest count" 's/\$t_seen -eq 1 \&\& //; s/-ge \$2/-ge 0/' "$fx_cfg" 1 73
 
 # ---- the text check (an EARLY WARNING only; it cannot prove that nothing else writes): every anchor the block declares is used by some live mutant, so a dead
 # entry (a mutant deleted, its anchor left behind) rots no more. Only the text after the live-section marker is read as mutants. What text cannot say honestly
@@ -915,7 +988,7 @@ PY
         # The FULL output is saved (a failing tier used to show only its first error, which hid 35 of 36 failures), and the failing test titles are listed, one per line.
         tier_log="$orig_tmpdir/ds-gallery-tier-$$.log"; printf '%s\n' "$out" >"$tier_log"
         titles="$(tier_failed_titles "$out")"; nfail=0; [[ -n "$titles" ]] && nfail="$(wc -l <<<"$titles" | tr -d ' ')"
-        fail "live: pnpm e2e" "rc=$rc want $want passed; $(grep -E ' passed| failed|skipped|flaky|error TS' <<<"$out" | head -n 3 | tr '\n' ' ' | head -c 300); $nfail failing test(s), full output saved to $tier_log"
+        fail "live: pnpm e2e" "$(tier_failure_text "$out" "$rc" "$want" "$tier_log" "$([[ $nfail -gt 0 ]] && echo "$nfail")")"
         if [[ $nfail -gt 0 ]]; then head -n 60 <<<"$titles" | sed 's/^/       failing: /'; [[ $nfail -gt 60 ]] && echo "       … and $((nfail - 60)) more"; fi
       fi
       kf="$(grep -c "known-failure" "$g/.e2e-report/results.json" 2>/dev/null || true)"
@@ -1067,6 +1140,52 @@ TSX
       loosened "visually hidden words counted as a sentence" z_hidden m_hidden_text "this one is alone in its block" rows.spec.ts --project=narrow -g 'Zz: '
       loosened "the drawn-text condition dropped (an icon-only link in a sentence would pass)" z_icon m_no_text_rule "this one has no text" rows.spec.ts --project=narrow -g 'Zz: '
       loosened "the floor dropped (a collapsed inline link would pass)" z_collapsed m_no_floor "below the 12 px floor: a collapsed link" rows.spec.ts --project=narrow -g 'Zz: '
+      # the focus walk's base for a radio (a group that paints its SELECTED state from its own state: a class set on change) and the forced-colours text link whose words are not in its flow
+      z_radio_first() { wrows <<'TSX'
+import { useState } from 'react';
+const CSS = `
+.zc { display: flex; gap: 8px; margin: 8px; }
+.zc label { display: block; padding: 8px 12px; border: 1px solid #888; border-radius: 6px; }
+.zc input:focus-visible { outline: none; }
+.zc .card--sel { box-shadow: 0 0 0 2px #0033aa; }
+.zc.first label:first-of-type input:focus-visible { outline: 3px solid #0033aa; outline-offset: 2px; }
+.zc.all input:focus-visible { outline: 3px solid #0033aa; outline-offset: 2px; }
+`;
+const Group = ({ mode }: { mode: 'first' | 'all' }) => {
+  const [sel, setSel] = useState('a');
+  return (
+    <div className={`zc ${mode}`} role="radiogroup" aria-label="Plan">
+      <style>{CSS}</style>
+      {['a', 'b', 'c'].map((v) => (
+        <label key={v} className={sel === v ? 'card card--sel' : 'card'}>
+          <input type="radio" name="g" value={v} checked={sel === v} onChange={() => setSel(v)} />
+          Option {v}
+        </label>
+      ))}
+    </div>
+  );
+};
+export const rows = [
+  { component: 'Zz', state: 'ring on the first radio only', render: () => <Group mode="first" /> },
+  { component: 'Zz', state: 'ring on every radio', render: () => <Group mode="all" /> },
+];
+TSX
+      }
+      z_link_boxed() { zz_second '<p>See <a href="#x"><span style={{ display: "inline-block" }}>boxed label</span></a> now</p>'; }
+      z_link_plain() { zz_second '<p>See <a href="#x"><span>plain label</span></a> now</p>'; }
+      z_link_away() { zz_second '<p><a href="#x" style={{ display: "inline-block", blockSize: 24 }}><span style={{ position: "relative", insetBlockStart: 120, whiteSpace: "nowrap" }}>Away label</span></a></p>'; }
+      m_radio_base_page() { gpatch "$P_PROBES" "sel.el === active ? sel.map : w.__ringBase;" "false ? sel.map : w.__ringBase;"; }   # a radio compared with the page before any focus: its selected-state style reads as a ring
+      m_no_flow() { gpatch "$P_PROBES" $'    if (ATOMIC_INLINE.has(s.display)) return `an ${s.display} ${s.tag}`;\n' ""; }
+      m_no_meet() { gpatch "$P_PROBES" "if (![...range.getClientRects()].some((tr) => own.some((ar) => overlaps(tr, ar)))) continue;" ""; }
+      loosened "the base of a radio taken from the page before any focus (a radio with no ring of its own passes on the style its selected state gains)" z_radio_first m_radio_base_page "radio 2 of 3 reached by ArrowDown: input\[type=radio\]: no visible focus indicator" focus.spec.ts --project=narrow -g 'Zz: ring-on-the-first-radio-only'
+      restore; z_radio_first; o="$(sel focus.spec.ts --project=narrow -g 'Zz: ring-on-every-radio')"; rc=$?
+      if [[ $rc -eq 0 ]] && grep -Eq '^ *1 passed' <<<"$o"; then pass "live: a radio group that paints its selected state from its own state AND has a real :focus-visible ring on every radio is GREEN (the control of the radio base proof)"; else fail "live: the radio control row (ring on every radio)" "rc=$rc; $(grep -E ' passed| failed|Error' <<<"$o" | head -n 2 | head -c 200)"; fi
+      restore
+      loosened "the flow condition of the underline dropped (a link whose words sit in an inline-block span would pass)" z_link_boxed m_no_flow "inside an inline-block span: an underline on the anchor does not reach it" media.spec.ts --project=narrow -g 'Zz: '
+      loosened "the text-meets-the-link condition dropped (a label placed away from the link would count as drawn text)" z_link_away m_no_meet "has no visible non-transparent border or outline" media.spec.ts --project=narrow -g 'Zz: '
+      restore; z_link_plain; o="$(sel media.spec.ts --project=narrow -g 'Zz: ')"; rc=$?
+      if [[ $rc -eq 0 ]] && grep -Eq '^ *2 passed' <<<"$o"; then pass "live: a link whose words sit in a plain inline span is GREEN in forced colours (the control of the flow proof)"; else fail "live: the plain inline span link row" "rc=$rc; $(grep -E ' passed| failed|Error' <<<"$o" | head -n 2 | head -c 200)"; fi
+      restore
       stays_green "a button with the switch role and its own border, followed by a text span, is its own shape in forced colours" m_button_switch media.spec.ts --project=narrow -g 'Zz: '
       stays_green "a focus ring in rgb(1, 2, 3), a colour a sentinel would collide with" m_ring_rgb123 focus.spec.ts --project=narrow -g 'Switch: '
       # the harness's own mutants: the write check must REFUSE each of these (a refused mutant never reaches its test, so no browser runs); the controls (declared

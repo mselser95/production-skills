@@ -92,8 +92,8 @@ export function planStops(controls: readonly PlanControl[]): PlanStop[] {
 }
 
 /**
- * The keyboard stops of the row (see `planStops`), and the style of every element BEFORE any focus (kept in the page), also for every radio of a group while IT is the checked one:
- * an arrow key moves the selection as well as focus, and a style that follows `:checked` is not a focus indicator. The controls are kept in the page for `focusedControl`.
+ * The keyboard stops of the row (see `planStops`), and the style of every element BEFORE any focus (kept in the page). A radio is compared with a different base,
+ * taken by `selectedBase` once focus is ON it: an arrow key moves the selection as well as focus, and a style that follows the selection is not a focus indicator. The controls are kept in the page for `focusedControl`.
  */
 export async function focusPlan(page: Page): Promise<PlanStop[]> {
   const controls = await page.evaluate((): PlanControl[] => {
@@ -118,44 +118,51 @@ export async function focusPlan(page: Page): Promise<PlanStop[]> {
       return { radio, name: radio ? e.name : '', owner, checked: radio && e.checked, enabled: !e.matches(':disabled') && e.tabIndex >= 0 && e.getClientRects().length > 0 };
     });
   });
-  const stops = planStops(controls);
-  await page.evaluate((walks: number[][]): void => {
-    const root = document.querySelector('main') ?? document.body;
-    const w = window as unknown as { __controls: HTMLElement[]; __checkedBase: Map<Element, Map<Element, string>> };
-    const sig = (e: Element): string => {
-      const c = getComputedStyle(e);
-      return [c.outlineStyle, c.outlineWidth, c.outlineColor, c.outlineOffset, c.boxShadow].join('|');
-    };
-    const checkedBase = new Map<Element, Map<Element, string>>();
-    w.__checkedBase = checkedBase;
-    // Transitions off while the selection is set and put back, so that the computed style read is the final one and the restore starts no animation.
-    const quiet = document.createElement('style');
-    quiet.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
-    document.head.append(quiet);
-    for (const walk of walks) {
-      if (walk.length < 2) continue;
-      const radios = walk.map((i) => w.__controls[i]).filter((e): e is HTMLInputElement => e instanceof HTMLInputElement);
-      const was = radios.map((r) => r.checked);
-      for (const r of radios) {
-        r.checked = true;
-        const m = new Map<Element, string>();
-        for (const e of [root, ...root.querySelectorAll('*')]) m.set(e, sig(e));
-        checkedBase.set(r, m);
-      }
-      for (const r of radios) r.checked = false;
-      const was1 = was.indexOf(true);
-      const keep = radios[was1];
-      if (keep !== undefined) keep.checked = true;
-    }
-    void getComputedStyle(root).outlineStyle;
-    quiet.remove();
-  }, stops.filter((s) => s.walk.length > 1).map((s) => [...s.walk]));
-  return stops;
+  return planStops(controls);
 }
 
 /** The index (into the plan's control list) of the element that holds focus now; -1: none of them. */
 export async function focusedControl(page: Page): Promise<number> {
   return page.evaluate((): number => (window as unknown as { __controls: Element[] }).__controls.indexOf(document.activeElement as Element));
+}
+
+/**
+ * For the radio that holds keyboard focus now (reached by Tab, or by an arrow key, which also selected it): the style of every element in the SAME state with the focus taken off,
+ * kept in the page for the next `focusStop`. The state is produced the way a user produces it, not set from code: the selection is whatever the real key press made (the component
+ * has handled its change event), the focus is removed with `blur()`, two frames pass (the component's re-render and any style change have settled), and the style is read; then
+ * the focus is put back on the same radio. A script focus() after a key press matches `:focus-visible` (the browser's heuristic: the last input was the keyboard), which is checked,
+ * so the measured state afterwards is "this radio selected AND focused by keyboard". Returns a problem text when the radio did not get its keyboard focus back, else null.
+ */
+export async function selectedBase(page: Page): Promise<string | null> {
+  return page.evaluate(async (): Promise<string | null> => {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLInputElement) || el.type !== 'radio') return null;
+    const root = document.querySelector('main') ?? document.body;
+    const w = window as unknown as { __selBase?: { el: Element; map: Map<Element, string> } };
+    const sig = (e: Element): string => {
+      const c = getComputedStyle(e);
+      return [c.outlineStyle, c.outlineWidth, c.outlineColor, c.outlineOffset, c.boxShadow].join('|');
+    };
+    const frames = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    // Transitions off, so that the style read is the final one on both sides; nothing is set that a user would not set.
+    const quiet = document.createElement('style');
+    quiet.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.append(quiet);
+    try {
+      el.blur();
+      await frames();
+      const map = new Map<Element, string>();
+      for (const e of [root, ...root.querySelectorAll('*')]) map.set(e, sig(e));
+      w.__selBase = { el, map };
+      el.focus();
+      await frames();
+    } finally {
+      quiet.remove();
+    }
+    if (document.activeElement !== el) return 'the radio did not take its focus back after the base was read';
+    if (!el.matches(':focus-visible')) return 'the radio took its focus back without keyboard focus visibility (:focus-visible does not match): the focused state cannot be measured';
+    return null;
+  });
 }
 
 /** The focus indicators of the element that holds focus now: every element of its control (its label, or its parent) whose outline or box shadow differs from before focus. */
@@ -164,9 +171,12 @@ export async function focusStop(page: Page): Promise<FocusStop | null> {
     const root = document.querySelector('main') ?? document.body;
     const active = document.activeElement;
     if (active === null || active === document.body) return null;
-    const w = window as unknown as { __ringBase: Map<Element, string>; __checkedBase?: Map<Element, Map<Element, string>> };
-    // A radio that is checked now is compared with the page as it was with THAT radio checked, so that a `:checked` style never counts as a focus indicator.
-    const base = (active instanceof HTMLInputElement && active.type === 'radio' && active.checked ? w.__checkedBase?.get(active) : undefined) ?? w.__ringBase;
+    const w = window as unknown as { __ringBase: Map<Element, string>; __selBase?: { el: Element; map: Map<Element, string> } };
+    // A radio is compared with the page in the SAME selection state without keyboard focus (`selectedBase`, taken a moment ago, once): whatever follows the selection (a `:checked`
+    // rule, a class the component sets on change) is in both, so only the difference focus makes is judged. Anything else: the page before any focus.
+    const sel = w.__selBase;
+    delete w.__selBase;
+    const base = active instanceof HTMLInputElement && active.type === 'radio' && sel !== undefined && sel.el === active ? sel.map : w.__ringBase;
     const canvas = document.createElement('canvas');
     canvas.width = 1;
     canvas.height = 1;
@@ -583,6 +593,8 @@ export interface Boundary {
   readonly boundary: string | null;
   /** Set when `boundary` is null and the control is a link whose content is text: the underline it has at rest, which draws a text link's shape. */
   readonly textLink?: Underline;
+  /** With `textLink`: every text the link draws, with the elements between it and the link. Absent: no text is out of the link's flow (a hand-built fact). */
+  readonly holders?: readonly TextHolder[];
 }
 
 /** The underline of a text link in forced colours, as computed: the line list (`text-decoration-line`), whether its colour is fully transparent, and the thickness as computed. */
@@ -591,6 +603,49 @@ export interface Underline {
   readonly clear: boolean;
   /** `auto` and `from-font` (a non-zero default) or a length. */
   readonly thickness: string;
+}
+
+/** One element between a drawn text and the link that holds it, as measured: what decides whether the link's text decoration reaches the text. */
+export interface FlowStep {
+  readonly tag: string;
+  readonly display: string;
+  readonly float: string;
+  readonly position: string;
+}
+
+/** A DRAWN text of a link: the elements from the element that holds it up to, but not including, the link itself (empty: the link holds the text directly). */
+export interface TextHolder {
+  readonly path: readonly FlowStep[];
+}
+
+const ATOMIC_INLINE = new Set(['inline-block', 'inline-flex', 'inline-grid', 'inline-table']);
+
+/**
+ * Why a text decoration set on an ancestor does NOT reach the text under `path` (the elements from the text's holder up to just below the decorating element), or null when it
+ * does. CSS Text Decoration Module Level 3, section 2.1 (line decoration): a decoration is not propagated to floating or absolutely positioned descendants, nor into the contents
+ * of atomic inline-level descendants (inline-block, inline-flex, inline-grid, inline-table; also inline images, which hold no text). A float and an absolutely positioned
+ * element compute to a block display, so they are tested first.
+ */
+export function flowBreak(path: readonly FlowStep[]): string | null {
+  for (const s of path) {
+    if (s.position === 'absolute' || s.position === 'fixed') return `an absolutely positioned ${s.tag}`;
+    if (s.float !== 'none') return `a floated ${s.tag}`;
+    if (ATOMIC_INLINE.has(s.display)) return `an ${s.display} ${s.tag}`;
+  }
+  return null;
+}
+
+/**
+ * Whether an underline on the link reaches every text the link draws. ALL drawn texts must be in the link's inline flow: when only some are, the rest carries no mark, and the
+ * conservative reading is that the link is not marked as one (it then needs a border or an outline, as an icon-only link does). Null: it reaches them (or the link draws no text);
+ * otherwise the message names the first holder that broke the propagation.
+ */
+export function underlineReach(holders: readonly TextHolder[]): string | null {
+  for (const h of holders) {
+    const why = flowBreak(h.path);
+    if (why !== null) return `the link's text is inside ${why}: an underline on the anchor does not reach it`;
+  }
+  return null;
 }
 
 /** A visible underline: the line list names `underline`, its colour is not transparent, and its thickness is not zero (`auto` and `from-font` are the font's non-zero default). */
@@ -602,9 +657,9 @@ export function underlineVisible(u: Underline): boolean {
  * In the current media emulation: for every control, whether the element(s) that carry its SHAPE draw a visible boundary. Which element that is comes from the control's
  * rendering, not from a class name: a control that has a visible box is its own shape (a checkbox or radio: its native look counts; a button, link, field, select or text area;
  * a button with the switch role), and a control with none (a switch's native input is transparent and lies over the drawn track) is drawn by the sibling that follows it, the track.
- * A boundary is a border on any side or an outline with a non-transparent colour. A TEXT LINK (an `a[href]` whose content is DRAWN text: a non-blank text node in a box larger than 1 x 1 px, which leaves out the visually hidden words of an icon-only link) has no box to draw: in forced colours its
+ * A boundary is a border on any side or an outline with a non-transparent colour. A TEXT LINK (an `a[href]` whose content is DRAWN text: a non-blank text node in a box larger than 1 x 1 px that meets the link's own boxes, which leaves out the visually hidden words of an icon-only link and a label placed off-screen) has no box to draw: in forced colours its
  * background is gone, so its text and its underline are its shape, and a visible underline at rest counts as its boundary like a border does (`textLink`, judged by
- * `judgeBoundaries`). A link with no text (an icon-only link) has nothing to underline and keeps the border or outline requirement. An element that is not rendered (no box, visibility hidden, opacity 0 on it or on an
+ * `judgeBoundaries`) ONLY when the underline reaches the text (`underlineReach`: the decoration of an anchor does not pass into an inline-block, a float or an out-of-flow descendant). A link with no text (an icon-only link) has nothing to underline and keeps the border or outline requirement. An element that is not rendered (no box, visibility hidden, opacity 0 on it or on an
  * ancestor) draws nothing, and its edge is ignored; a decoration inside the control (a switch's thumb) is not its shape and cannot stand in for it.
  */
 export async function boundaries(page: Page): Promise<Boundary[]> {
@@ -658,19 +713,33 @@ export async function boundaries(page: Page): Promise<Boundary[]> {
       // A text link: no edge of its own, but its words are drawn and underlined. What the underline IS is reported, the verdict is judgeBoundaries'.
       // "Text" means words that are DRAWN: a non-blank text node whose holder is rendered with a box larger than 1 x 1 px (the visually hidden idiom is a 1 px box: its words
       // are part of the accessible name and draw nothing, so an icon-only link that carries them is still an icon-only link).
-      const drawsText = (a: Element): boolean => {
+      // A text counts as DRAWN only when its box also meets the link's own boxes: a label placed off-screen at normal size draws nothing the link shows.
+      const overlaps = (x: DOMRect, y: DOMRect): boolean => Math.min(x.right, y.right) - Math.max(x.left, y.left) > 0 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 0;
+      const drawnHolders = (a: Element): TextHolder[] => {
+        const out: TextHolder[] = [];
+        const own = [...a.getClientRects()];
         const walker = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
         for (let t = walker.nextNode(); t !== null; t = walker.nextNode()) {
           const holder = t.parentElement;
           if ((t.textContent ?? '').trim() === '' || holder === null || !rendered(holder)) continue;
           const r = holder.getBoundingClientRect();
-          if (r.width > 1 && r.height > 1) return true;
+          if (!(r.width > 1 && r.height > 1)) continue;
+          const range = document.createRange();
+          range.selectNodeContents(t);
+          if (![...range.getClientRects()].some((tr) => own.some((ar) => overlaps(tr, ar)))) continue;
+          const path: FlowStep[] = [];
+          for (let e: Element | null = holder; e !== null && e !== a; e = e.parentElement) {
+            const cs = getComputedStyle(e);
+            path.push({ tag: e.tagName.toLowerCase(), display: cs.display, float: cs.float, position: cs.position });
+          }
+          out.push({ path });
         }
-        return false;
+        return out;
       };
-      if (el instanceof HTMLAnchorElement && el.hasAttribute('href') && rendered(el) && drawsText(el)) {
+      const holders = el instanceof HTMLAnchorElement && el.hasAttribute('href') && rendered(el) ? drawnHolders(el) : [];
+      if (holders.length > 0) {
         const c = getComputedStyle(el);
-        return { desc: name(el), boundary: null, textLink: { line: c.textDecorationLine, clear: clear(c.textDecorationColor), thickness: c.textDecorationThickness } };
+        return { desc: name(el), boundary: null, textLink: { line: c.textDecorationLine, clear: clear(c.textDecorationColor), thickness: c.textDecorationThickness }, holders };
       }
       return { desc: name(el), boundary: null };
     });
@@ -681,7 +750,9 @@ export function judgeBoundaries(b: readonly Boundary[]): string[] {
   const out: string[] = [];
   for (const x of b) {
     if (x.boundary !== null) continue;
-    if (x.textLink === undefined) out.push(`${x.desc}: the element that draws the control's shape has no visible non-transparent border or outline (and no native look) in forced-colours mode: the control's edge is not drawn`);
+    const reach = x.textLink === undefined ? null : underlineReach(x.holders ?? []);
+    if (reach !== null) out.push(`${x.desc}: ${reach}; the link has no border or outline either, so nothing in forced-colours mode marks it as a link`);
+    else if (x.textLink === undefined) out.push(`${x.desc}: the element that draws the control's shape has no visible non-transparent border or outline (and no native look) in forced-colours mode: the control's edge is not drawn`);
     else if (!underlineVisible(x.textLink)) out.push(`${x.desc}: a text link needs a visible underline, or a border or outline, in forced-colours mode (text-decoration-line ${x.textLink.line}, ${x.textLink.clear ? 'transparent' : 'opaque'} colour, thickness ${x.textLink.thickness}): its words are drawn but nothing marks it as a link`);
   }
   return out;
