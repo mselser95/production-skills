@@ -79,46 +79,113 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
 checker="$tmp/check.py"
 cat >"$checker" <<'PY'
 import fnmatch, hashlib, json, os, re, sys
-def entries(src, name):
-    """The top-level object literals of `export const <name>...= [ ... ]`, whatever their layout (None: no such array). One scan, no regex over lines:
-    brackets are tracked as a stack; a quoted string ('', "", ``) is skipped whole (an escape skips one character), so a brace or bracket inside a
-    string never counts; a `//` or `/* */` comment is skipped whole (a commented-out entry is not one); a `/.../` regular expression literal (a `/` after
-    an operator or opener, never a division) is skipped whole, its character classes included. An entry is a `{` met with the array itself as the
-    only open bracket; it ends at its own closing `}`. A string-like thing this scan does not know (a template with `${}` nesting backticks) is not handled."""
-    m = re.search(r"\b" + re.escape(name) + r"\b[^=;]*=\s*\[", src)
-    if not m: return None
-    i, n, depth, start, found, prev = m.end(), len(src), 1, 0, [], "["
-    while i < n and depth > 0:
-        c = src[i]
-        if c in "'\"`":
-            i += 1
-            while i < n and src[i] != c: i += 2 if src[i] == "\\" else 1
-            prev = c
-        elif c == "/" and src[i + 1:i + 2] == "/":
-            while i < n and src[i] != "\n": i += 1
-        elif c == "/" and src[i + 1:i + 2] == "*":
-            j = src.find("*/", i + 2); i = n if j < 0 else j + 1
-        elif c == "/" and prev in "[({,:=!&|?;":
-            i += 1; cls = False
-            while i < n and (cls or src[i] != "/"):
-                if src[i] == "\\": i += 1
-                elif src[i] == "[": cls = True
-                elif src[i] == "]": cls = False
-                i += 1
-            prev = "/"
-        else:
-            if c in "([{":
-                if c == "{" and depth == 1: start = i
-                depth += 1
-            elif c in ")]}":
-                depth -= 1
-                if c == "}" and depth == 1: found.append(src[start:i + 1])
-            if not c.isspace(): prev = c
+RX_AFTER = "[({,:=!&|?;"   # a `/` after one of these opens a regular expression literal, after anything else it is a division
+def lit_end(s, i, prev):
+    """The end of the string or regular-expression literal that starts at s[i] (None: none starts there). An escape skips one character; a regex's character class may hold a `/`."""
+    c = s[i]
+    if c in "'\"`":
+        j = i + 1
+        while j < len(s) and s[j] != c: j += 2 if s[j] == "\\" else 1
+        return j + 1
+    if c == "/" and prev in RX_AFTER and s[i + 1:i + 2] not in ("/", "*"):
+        j, cls = i + 1, False
+        while j < len(s) and (cls or s[j] != "/"):
+            if s[j] == "\\": j += 1
+            elif s[j] == "[": cls = True
+            elif s[j] == "]": cls = False
+            j += 1
+        return j + 1
+    return None
+def blank_comments(s):
+    """The text with every `//` and `/* */` comment replaced by spaces (newlines kept), strings and regex literals skipped whole so a `//` inside one is not a comment."""
+    out, i, n, prev = [], 0, len(s), ";"
+    while i < n:
+        c = s[i]
+        if c == "/" and s[i + 1:i + 2] == "/":
+            j = s.find("\n", i); j = n if j < 0 else j
+            out.append(" " * (j - i)); i = j; continue
+        if c == "/" and s[i + 1:i + 2] == "*":
+            j = s.find("*/", i + 2); j = n if j < 0 else j + 2
+            out.append(re.sub(r"[^\n]", " ", s[i:j])); i = j; continue
+        j = lit_end(s, i, prev)
+        if j is not None:
+            out.append(s[i:j]); i, prev = j, c; continue
+        out.append(c)
+        if not c.isspace(): prev = c
         i += 1
-    return found
-if len(sys.argv) == 4 and sys.argv[1] == "--entries":   # --entries <name> <file>: print the number of entries (-1: no such array)
-    f = entries(open(sys.argv[3], encoding="utf-8").read(), sys.argv[2])
-    print(-1 if f is None else len(f)); sys.exit(0)
+    return "".join(out)
+def lex(s, i):
+    """Tokens (kind, text, position) of comment-free text from s[i]: id (a word or number), lit (a string or a regex literal), p (one other character)."""
+    toks, n, prev = [], len(s), ";"
+    while i < n:
+        c = s[i]
+        if c.isspace(): i += 1; continue
+        j = lit_end(s, i, prev)
+        if j is not None: toks.append(("lit", s[i:j], i)); i, prev = j, c; continue
+        m = re.compile(r"[A-Za-z0-9_$]+").match(s, i)
+        if m: toks.append(("id", m.group(0), i)); i, prev = m.end(), "a"; continue
+        toks.append(("p", c, i)); prev = c; i += 1
+    return toks
+def declaration(src, name):
+    """(tokens after `export const <name>`, initializer index, error): the declaration is looked for OUTSIDE comments, at the start of a line; (None, 0, None): there is none."""
+    text = blank_comments(src)
+    m = re.search(r"(?m)^export\s+const\s+" + re.escape(name) + r"\b", text)
+    if not m: return None, 0, None
+    toks, k, depth = lex(text, m.end()), 0, 0
+    while k < len(toks):   # the type annotation, up to the `=` outside any bracket (a `;` inside braces of the annotation is fine, one outside means no initializer)
+        kind, t, pos = toks[k]
+        if kind == "p" and t in "([{": depth += 1
+        elif kind == "p" and t in ")]}": depth -= 1
+        elif kind == "p" and t == ";" and depth == 0: return toks, 0, "no initializer before `;`"
+        elif kind == "p" and t == "=" and depth == 0:
+            if k + 1 < len(toks) and toks[k + 1][1] in ("=", ">") and toks[k + 1][2] == pos + 1: k += 2; continue
+            break
+        k += 1
+    if k + 1 >= len(toks) or toks[k + 1][1] != "[": return toks, 0, "the initializer is not an array literal: `%s`" % text[toks[min(k + 1, len(toks) - 1)][2]:][:40].split("\n")[0] if toks else "empty"
+    return toks, k + 2, None
+def snippet(toks, k):   # the first few tokens of what the scan met and could not count
+    return " ".join(x[1] for x in toks[k:k + 6])
+def entries(src, name):
+    """(count, error) of the top-level object literals of `export const <name>...= [ ... ]`, whatever their layout; (None, None): no such declaration. The text is read ONCE and
+    only to WARN EARLY: the run-time pin (the browser tier's config, validateKnownFailures) is the proof, so anything this scan cannot count FAILS CLOSED. Comments are blanked
+    first (a commented-out entry, or a header comment naming the array, is nothing); strings and regex literals are skipped whole. At depth 1 of the array only `{...}`
+    object literals separated by commas are accepted: a call, a spread, an identifier or a parenthesised expression is an error naming what was found."""
+    toks, k, err = declaration(src, name)
+    if toks is None: return None, None
+    if err is not None: return None, err
+    count, n, want_elem = 0, len(toks), True
+    while k < n:
+        kind, t, pos = toks[k]
+        if kind == "p" and t == "]": return count, None
+        if want_elem:
+            if not (kind == "p" and t == "{"):
+                return None, snippet(toks, k)
+            depth = 0
+            while k < n:
+                kind, t, pos = toks[k]
+                if kind == "p" and t in "([{": depth += 1
+                elif kind == "p" and t in ")]}":
+                    depth -= 1
+                    if depth == 0: break
+                k += 1
+            count, want_elem, k = count + 1, False, k + 1
+        else:
+            if not (kind == "p" and t == ","):
+                return None, snippet(toks, k)
+            want_elem, k = True, k + 1
+    return None, "the array is not closed"
+def pin_of(src, name):
+    """The integer after `export const <name> =` (None: no declaration; the string `bad`: it is not a plain integer literal)."""
+    text = blank_comments(src)
+    m = re.search(r"(?m)^export\s+const\s+" + re.escape(name) + r"\s*=\s*(\S[^;\n]*?)\s*;?\s*$", text)
+    if not m: return None
+    return int(m.group(1)) if re.fullmatch(r"[0-9]+", m.group(1)) else "bad"
+CANNOT = "cannot count the %s from its text (found `%s` at depth 1): the run-time pin is the proof: write entries as object literals or update this scanner"
+if len(sys.argv) == 4 and sys.argv[1] == "--entries":   # --entries <name> <file>: print the number of entries (-1: no such array, "ERR <what was found>": cannot count)
+    f, e = entries(open(sys.argv[3], encoding="utf-8").read(), sys.argv[2])
+    print("ERR " + e if e is not None else -1 if f is None else f); sys.exit(0)
+if len(sys.argv) == 4 and sys.argv[1] == "--pin":   # --pin <name> <file>
+    print(pin_of(open(sys.argv[3], encoding="utf-8").read(), sys.argv[2])); sys.exit(0)
 gal, web, rows_dir, modjson, root_ws, pin, pinned_kf, pinned_exc = sys.argv[1:9]
 pinned_kf, pinned_exc = int(pinned_kf), int(pinned_exc)
 out = []
@@ -224,14 +291,18 @@ rs = strip_comments(read(gal, "e2e/rows.spec.ts"))
 say("judgeContainment(await held(page))" in rs and "judgeTargets(targets)" in rs and "clickTargets(page)" in rs and "'containment'" in rs and "'target-size'" in rs and ".filter(" not in rs and "includes(row.component" not in rs, "rows.spec.ts runs the containment and the target-size checks on EVERY row (what the row renders decides which has controls: no filter, no list of component names)")
 
 # 8. pinned list sizes
-kfe = entries(read(gal, "e2e/support/known-failures.ts"), "KNOWN_FAILURES")
-n_kf = -1 if kfe is None else len(kfe)
-n_match = -1 if kfe is None else sum(1 for e in kfe if re.search(r"\bmatch\s*:", e))
-say(n_match == n_kf, "every known-failure entry names the problems it excuses (`match`): %d entries, %d `match` fields (an entry without one would excuse a whole row)" % (n_kf, n_match))
-say(n_kf == pinned_kf, "the known-failure list has the pinned %d entries (it has %d): adding one is a deliberate edit of this suite, and a fixed component deletes its entry" % (pinned_kf, n_kf))
-exe = entries(read(gal, "e2e/support/a11y-policy.ts"), "EXCEPTIONS")
-n_exc = -1 if exe is None else len(exe)
-say(n_exc == pinned_exc, "the accessibility exception table has the pinned %d entries (it has %d)" % (pinned_exc, n_exc))
+kf_src, kf_name = read(gal, "e2e/support/known-failures.ts"), "KNOWN_FAILURES"
+n_kf, kf_err = entries(kf_src, kf_name)
+pin_kf = pin_of(kf_src, "KNOWN_FAILURES_PINNED")
+if n_kf is None:
+    say(False, ("the known-failure list: " + CANNOT % ("known-failure list", kf_err)) if kf_err is not None else "known-failures.ts has no `export const KNOWN_FAILURES` declaration outside comments")
+elif pin_kf is None or pin_kf == "bad":
+    say(False, "cannot read KNOWN_FAILURES_PINNED from known-failures.ts as a plain integer literal (`export const KNOWN_FAILURES_PINNED = <digits>;`): the run-time pin is the proof, and the pin must be readable here too")
+else:
+    say(n_kf == pin_kf == pinned_kf, "the known-failure list has the pinned %d entries (it has %d; KNOWN_FAILURES_PINNED says %d): adding one is a deliberate edit of the list, of that pin and of this suite, and a fixed component deletes its entry. An early warning only: the browser tier's config proves it on the value at run time" % (pinned_kf, n_kf, pin_kf))
+n_exc, exc_err = entries(read(gal, "e2e/support/a11y-policy.ts"), "EXCEPTIONS")
+if n_exc is None: say(False, ("the accessibility exception table: " + CANNOT % ("exception table", exc_err)) if exc_err is not None else "a11y-policy.ts has no `export const EXCEPTIONS` declaration outside comments")
+else: say(n_exc == pinned_exc, "the accessibility exception table has the pinned %d entries (it has %d)" % (pinned_exc, n_exc))
 
 # 8b. the rows-support plugin: refuses test-tree imports at resolve time, checks the built bundle, stubs the one inert helper
 stub = strip_comments(read(gal, "rows-support-stub.ts"))
@@ -330,14 +401,21 @@ if s.count(old) != 1: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PY
 }
+gpatch() { # <file> <old> <new>: the gallery-local mutant helper (live section): the file must lie under "$g/" (the scratch copy of the gallery), the anchor occurs exactly once
+  [[ "$1" == "$g"/* && "$1" != *..* ]] && patch1 "$@"
+}
 
 # ---- the live mutants use the anchor block and nothing else (read from this suite's own source): every call of the live patch helper takes its file
 # from an F_* variable and its anchor from the A_* variable the block declares FOR THAT FILE (the `anchor <A_> "$F_" <text>` lines are the table of
 # triples: name -> file -> anchor), and every entry of the table is used by some mutant (a dead entry rots). Only the text after the live-section
 # marker is read as mutants; a literal anchor, an alias variable, or an anchor aimed at another file's F_ fails here, not minutes into a live run.
+# The block is also the ONLY way a mutant may reach a file of the scratch workspace: after the marker, `patch1` (strict, over the block) and `gpatch` (gallery files
+# only, a literal path under "$g/") are the writers; any other line that writes into the workspace or the source trees (a redirect, sed -i, perl -i, python, cp, mv,
+# tee, rm, tar -x, the non-strict `patch`) is refused unless it is one of the lines of ALLOW below, each with its reason; no A_/F_ variable is assigned after the marker;
+# and a file variable is judged by its PATH: one that names a file inside the gallery is refused (a gallery file is edited by gpatch, never through the table).
 use_script="$tmp/anchoruse.py"
 cat >"$use_script" <<'PYU'
-import re, sys
+import posixpath, re, sys
 MARK = "\n# ---- live" + " section\n"
 src = open(sys.argv[1], encoding="utf-8").read()
 out = []
@@ -347,7 +425,8 @@ head, tail = src.split(MARK)
 table = re.findall(r'^anchor (A_[A-Z0-9_]+) "\$(F_[A-Z0-9_]+)" ', head, re.M)
 files = dict(re.findall(r'^(F_[A-Z0-9_]+)="([^"]*)"', head, re.M))
 pair = dict(table)
-calls = [l for l in tail.splitlines() if not l.lstrip().startswith("#") for _ in [0] if re.search(r"(?<![\w-])patch" "1 ", l)]
+tlines = [l for l in tail.splitlines() if not l.lstrip().startswith("#")]
+calls = [l for l in tlines if re.search(r"(?<![\w-])patch" "1 ", l)]
 used = set()
 STRICT = re.compile(r'(?<![\w-])patch' r'1 "\$ws/\$(F_[A-Z0-9_]+)" "\$(A_[A-Z0-9_]+)"(?= )')
 for l in calls:
@@ -363,8 +442,38 @@ for a, f in table:
     if a not in used: out.append("FAIL anchor %s is declared in the block and used by no live mutant (a dead entry rots: delete it)" % a)
 for f in files:
     if f not in dict((v, k) for k, v in table): out.append("FAIL file variable %s is declared in the block and no anchor is declared for it" % f)
+for f, v in files.items():   # decided from the PATH, whatever the variable is called
+    n = posixpath.normpath(v)
+    if v.startswith("/") or n.startswith("..") or "$" in v or n == "apps/gallery" or n.startswith("apps/gallery/"):
+        out.append("FAIL file variable %s names %s, a file inside the gallery (or not a plain path under the design-system): the anchor block lists files OUTSIDE the gallery; a gallery file is edited by gpatch" % (f, v))
+# the lines of the live section that may touch the workspace or a source tree by a way other than the helpers, each with its reason
+ALLOW = {
+    'cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$root_mod/pnpm-workspace.yaml" "$ws/"': "setup: the monorepo-root files into the scratch workspace",
+    'for p in tokens theme ui; do cp -R "$ds_mod/packages/$p" "$ws/packages/$p"; done': "setup: the three packages into the scratch workspace",
+    'cp -R "$gal" "$ws/apps/gallery"; g="$ws/apps/gallery"': "setup: the gallery under test into the scratch workspace",
+    'restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }': "the one undo of every mutant: the pristine copy back, the scratch rows file removed",
+    "expected_tests() { python3 -I -B - \"$g/.e2e-out/manifest.json\" <<'PY'": "reads the manifest and prints a count; writes nothing",
+}
+ALLOW_TARGETS = {"$ws/packages/ui/test/rows/Zz.rows.tsx": "the scratch rows file of the `Zz` component: created whole by a mutant, never a file the package ships"}
+TREE = r'\$\{?(?:ws|g|gal|ds_mod|root_mod|here|web|ui_rows)\b'
+REDIR = re.compile(r'(?:&>>?|(?<![<>&])>>?)\s*("?)(' + TREE + r'\}?[^\s"\';<>|&)]*)\1')
+CMD = re.compile(r'(?<![\w./$-])(cp|mv|tee|rm|touch|truncate|rsync|chmod|sed\s+-[A-Za-z]*i|perl\s+-[A-Za-z]*i|awk\s+-i|python3?|git\s+apply|patch(?!1)|tar\b[^|;&\n]*\s-[A-Za-z]*x)(?![\w-])')
+ASSIGN = re.compile(r'(?<![\w$])(?:A|F)_[A-Z0-9_]+\+?=(?!=)|printf\s+-v\s+(?:A|F)_|\bread\b[^\n;]*\b(?:A|F)_[A-Z0-9_]+|\b(?:unset|declare|typeset|local|export|readonly)\b[^\n;]*\b(?:A|F)_[A-Z0-9_]+|^\s*anchor\s|\beval\b')
+GP = re.compile(r'(?<![\w-])gpatch\b')
+GP_OK = re.compile(r'(?<![\w-])gpatch "\$g/(?!\.\.)(?:(?!\.\.)[A-Za-z0-9_./-])+" ')
+for l in tlines:
+    t = l.strip()
+    if ASSIGN.search(t): out.append("FAIL a live mutant assigns an A_/F_ variable (or calls anchor, eval) after the live-section marker, so the anchor block no longer says what the mutants edit: %s" % t[:90])
+    if re.match(r'(?:patch1|gpatch|patch|anchor)\(\)', t): out.append("FAIL the live section redefines a patch helper: %s" % t[:90])
+    if GP.search(t) and len(GP.findall(t)) != len(GP_OK.findall(t)):
+        out.append("FAIL a live mutant calls gpatch with a path that is not a literal \"$g/<file>\" without `..`: %s" % t[:90])
+    bad = [x for x in REDIR.finditer(t) if x.group(2) not in ALLOW_TARGETS]
+    cmd = CMD.search(t) if re.search(TREE, t) else None
+    if bad or (cmd and t not in ALLOW):
+        what = ("redirect to %s" % bad[0].group(2)) if bad else cmd.group(1)
+        out.append("FAIL a live mutant writes into the scratch workspace by a way other than patch1 or gpatch (%s): use them, or add the line to ALLOW with its reason: %s" % (what, t[:90]))
 if len(table) < 1 or not calls: out.append("FAIL the anchor-use check found no table or no live mutant call (it would pass nothing)")
-print("\n".join(out) if out else "ok   the live mutants use only the anchor block: %d calls, each with its file's own anchor; all %d declared anchors used" % (len(calls), len(table)))
+print("\n".join(out) if out else "ok   the live mutants use only the anchor block and gpatch: %d patch1 calls, each with its file's own anchor; all %d declared anchors used; no other write into the workspace beyond the %d allowed lines and %d scratch file; no A_/F_ assignment after the marker; no F_ inside the gallery" % (len(calls), len(table), len(ALLOW), len(ALLOW_TARGETS)))
 PYU
 check_use() { python3 -I -B "$use_script" "$1" 2>&1; }
 self="${BASH_SOURCE[0]}"
@@ -397,6 +506,27 @@ PY
   umut "a live mutant takes a literal anchor" "without taking BOTH arguments" tail 'patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL"' 'patch1 "$ws/$F_IN_CSS" ".ds-input__label {"'
   umut "a live mutant aims an anchor at another file's F_ variable" "pairs A_IN_LABEL with F_CB_CSS" tail 'patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL"' 'patch1 "$ws/$F_CB_CSS" "$A_IN_LABEL"'
   umut "a live mutant goes through an alias variable" "without taking BOTH arguments" tail 'patch1 "$ws/$F_CB_CSS" "$A_CB_BOX"' 'patch1 "$cb_css" "$A_CB_BOX"'
+  pwl='      pw_path="$g/node_modules/.bin:$PATH"'   # the one line of the live section these mutants are put in front of
+  wmut() { umut "$1" "writes into the scratch workspace" tail "$pwl" "$2"$'\n'"$pwl"; }   # <name> <the offending line>
+  wmut "a live mutant edits a file of the workspace with sed -i" 'sed -i "s/a/b/" "$ws/packages/ui/src/components/Input/Input.css"'
+  wmut "a live mutant edits a file of the workspace with perl -pi" 'perl -pi -e "s/a/b/" "$ws/packages/ui/src/components/Input/Input.css"'
+  wmut "a live mutant edits a file of the workspace with python3" "python3 -c \"open('\$ws/packages/ui/src/components/Input/Input.css','w').write('')\""
+  wmut "a live mutant rewrites a file of the workspace with a here-document redirect" 'cat >"$ws/packages/ui/src/components/Input/Input.css" <<EOT'
+  wmut "a live mutant appends to a file of the workspace" 'echo x >>"$ws/packages/ui/src/components/Input/Input.css"'
+  wmut "a live mutant redirects into a rows file other than the scratch one" 'printf x >"$ws/packages/ui/test/rows/Other.rows.tsx"'
+  wmut "a live mutant overwrites a file of the workspace with cp" 'cp "$tmp/x" "$ws/packages/ui/src/components/Input/Input.css"'
+  wmut "a live mutant overwrites a file of the workspace with mv" 'mv "$tmp/x" "$ws/packages/ui/src/components/Input/Input.css"'
+  wmut "a live mutant overwrites a file of the workspace with tee" 'echo x | tee "$ws/packages/ui/src/components/Input/Input.css"'
+  wmut "a live mutant edits the workspace with the non-strict patch helper" 'patch "$ws/$F_IN_CSS" "x" "y"'
+  wmut "a live mutant edits the SOURCE tree of the gallery" 'sed -i "s/a/b/" "$gal/src/routes.ts"'
+  umut "an allowed setup line is widened to copy somewhere else" "writes into the scratch workspace" tail 'cp -R "$gal" "$ws/apps/gallery"; g=' 'cp -R "$gal" "$ws/packages/ui/src"; g='
+  umut "a live mutant reassigns an anchor variable after the marker" "assigns an A_/F_ variable" tail "$pwl" "A_IN_LABEL='x'"$'\n'"$pwl"
+  umut "a live mutant reassigns a file variable after the marker" "assigns an A_/F_ variable" tail "$pwl" "F_IN_CSS='apps/gallery/src/routes.ts'"$'\n'"$pwl"
+  umut "a live mutant declares an anchor after the marker" "assigns an A_/F_ variable" tail "$pwl" 'anchor A_LATE "$F_IN_CSS" "x"'$'\n'"$pwl"
+  umut "a file variable of the block points inside the gallery" "names apps/gallery/src/routes.ts, a file inside the gallery" head 'F_IN_CSS="packages/ui/src/components/Input/Input.css"' 'F_IN_CSS="apps/gallery/src/routes.ts"'
+  umut "a gallery mutant reaches out of the gallery with .." "not a literal \"\\\$g/<file>\" without" tail "$pwl" 'gpatch "$g/../packages/ui/src/x.css" "a" "b"'$'\n'"$pwl"
+  umut "a gallery mutant takes its path from a variable" "not a literal \"\\\$g/<file>\" without" tail "$pwl" 'gpatch "$kf_file" "a" "b"'$'\n'"$pwl"
+  umut "the live section redefines a patch helper" "redefines a patch helper" tail "$pwl" 'patch1() { true; }'$'\n'"$pwl"
   umut "an anchor is declared in the block and no mutant uses it" "anchor A_DEAD is declared in the block and used by no live mutant" head 'anchor A_TOKEN_SIZE ' 'anchor A_DEAD "$F_IN_CSS" "dead"
 anchor A_TOKEN_SIZE '
 fi
@@ -433,9 +563,28 @@ ent braces "$D
   { check: 'focus', component: 'X', row: 'y', reason: 'a { and ] and } in a string, and \"quoted\" \\' too', match: [/\\{x\\]/, /[}\\]]/] },
 ];"
 ent none "export const KNOWN_FAILURES: readonly KnownFailure[] = [];"
-entcase() { # <fixture> <want> <what>
+ent call "$D
+  kf({ check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] }),
+];"
+ent spread "$D
+  ...made,
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];"
+ent header "/*
+export const KNOWN_FAILURES: readonly KnownFailure[] = [];
+*/
+// KNOWN_FAILURES = []
+$D
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+  { check: 'rtl', component: 'Z', row: 'w', reason: 'q', match: [/^z/] },
+];"
+ent annot "export const KNOWN_FAILURES: readonly { a: 1; b: 2 }[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'r', match: [/^x/] },
+];"
+ent noinit "export const KNOWN_FAILURES: readonly KnownFailure[];"
+entcase() { # <fixture> <want> <what>: want is a count, or ERR (cannot count: fails closed)
   local got; got="$(entc "$1")"
-  if [[ "$got" == "$2" ]]; then pass "entry counter: $3 -> $2"; else fail "entry counter: $3" "want $2, got $got"; fi
+  if [[ "$got" == "$2" || ( "$2" == ERR && "$got" == "ERR "* ) ]]; then pass "entry counter: $3 -> $2"; else fail "entry counter: $3" "want $2, got $got"; fi
 }
 entcase one 1 "a one-line entry"
 entcase multi 1 "a multi-line entry (the formatter's layout)"
@@ -443,15 +592,26 @@ entcase two 2 "two entries in mixed layouts"
 entcase commented 0 "a commented-out entry (line and block comments)"
 entcase braces 1 "a pattern string and a regex holding { } ] are counted once"
 entcase none 0 "the empty list"
-# the mutant: the counter reverted to the line pattern; the multi-line entry is then missed (the one-line entry still counts: the control)
-cm="$tmp/check-line-pattern.py"; cp "$checker" "$cm"
-if [[ "$(entc multi)" == 1 ]] && patch "$cm" '    return found
-' "    return re.findall(r\"\\{ check: '\", src)
-"; then
-  ml="$(python3 -I -B "$cm" --entries KNOWN_FAILURES "$tmp/ent/multi.ts")"; ol="$(python3 -I -B "$cm" --entries KNOWN_FAILURES "$tmp/ent/one.ts" 2>&1)"
-  if [[ "$ml" == "0" && "$ol" == "1" ]]; then pass "mutation: the entry counter reverted to the line pattern: RED on the multi-line entry (counts 0, not 1); the one-line control still counts 1"
-  else fail "mutation: the line-pattern counter was not RED on the multi-line case" "multi=$ml one=$ol"; fi
-else fail "mutation: the line-pattern counter" "control not green or the patch changed nothing"; fi
+entcase header 2 "a header comment naming the array (a block comment holding a whole declaration, a line comment) is not the list"
+entcase annot 1 "a type annotation containing ; before the = (inside braces) is counted right"
+entcase call ERR "an entry written as a call FAILS CLOSED (the scanner cannot count it)"
+entcase spread ERR "a spread FAILS CLOSED"
+entcase noinit ERR "a declaration with no initializer FAILS CLOSED"
+[[ "$(entc call)" == "ERR kf ( { check : 'focus'"* ]] && pass "entry counter: the fail-closed finding names what it found at depth 1 ($(entc call | cut -c1-48))" || fail "entry counter: the finding does not name the call" "$(entc call)"
+pin() { printf '%s\n' "$2" >"$tmp/ent/$1.ts"; python3 -I -B "$checker" --pin KNOWN_FAILURES_PINNED "$tmp/ent/$1.ts" 2>&1; }
+[[ "$(pin p1 'export const KNOWN_FAILURES_PINNED = 3;')" == 3 && "$(pin p2 'export const KNOWN_FAILURES_PINNED = 1 + 2;')" == bad && "$(pin p3 '// export const KNOWN_FAILURES_PINNED = 5;')" == None && "$(pin p4 'export const KNOWN_FAILURES_PINNED = 0x2;')" == bad ]] && pass "pin reader: a plain integer is read, an expression or a hex literal is refused (fails closed), a commented-out pin is none" || fail "pin reader" "$(pin p1 'export const KNOWN_FAILURES_PINNED = 3;') $(pin p2 'export const KNOWN_FAILURES_PINNED = 1 + 2;')"
+# the mutants of the scanner, each on a copy: the control (the unmutated scanner on the same fixture) is GREEN first
+cmut() { # <name> <fixture> <want unmutated> <want mutated> <old> <new> [<old2> <new2>]
+  local cm="$tmp/check-mut-$RANDOM.py" a b; cp "$checker" "$cm"
+  a="$(python3 -I -B "$checker" --entries KNOWN_FAILURES "$tmp/ent/$2.ts" 2>&1)"
+  if [[ "$a" == "$3"* ]] && patch "$cm" "$5" "$6" && { [[ -z "${7:-}" ]] || patch "$cm" "$7" "$8"; }; then
+    b="$(python3 -I -B "$cm" --entries KNOWN_FAILURES "$tmp/ent/$2.ts" 2>&1)"
+    if [[ "$b" != "$3"* && "$b" == "$4"* ]]; then pass "mutation: $1: RED on the $2 fixture (counts '$b', not '$3'); the unmutated scanner gives '${a:0:20}'"
+    else fail "mutation: $1 was not RED on the $2 fixture" "mutated: $b"; fi
+  else fail "mutation: $1" "control not green or the patch changed nothing ($a)"; fi
+}
+cmut "the fail-closed branches removed (a call is skipped, the object inside it is counted)" call ERR 1 '                return None, snippet(toks, k)' '                k += 1; continue' '                return None, snippet(toks, k)' '                k += 1; continue'
+cmut "comment blanking removed (the declaration inside a header comment is taken for the list)" header 2 0 '    text = blank_comments(src)' '    text = src'
 
 # ---- unit-test and typecheck files exist and the gallery has no committed build output
 if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
@@ -500,7 +660,18 @@ hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "r
 hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
   { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
 ];"
-hmut "a known-failure entry with no match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "KNOWN_FAILURES: readonly KnownFailure[] = [];" "KNOWN_FAILURES: readonly KnownFailure[] = [{ check: 'focus', component: 'X', row: 'y', reason: 'no match field' }];"
+hmut "the known-failure list gets an entry written as a call (the reviewer's reproducer: two entries, one uncounted)" "cannot count the known-failure list from its text \\(found .kf \\(" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
+  kf({ check: 'rtl', component: 'Z', row: 'w', reason: 'q', match: [/^z/] }),
+];"
+hmut "the known-failure pin is raised with no entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES_PINNED = 0;" "export const KNOWN_FAILURES_PINNED = 1;"
+hmut "the known-failure pin is written as an expression" "cannot read KNOWN_FAILURES_PINNED" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES_PINNED = 0;" "export const KNOWN_FAILURES_PINNED = 0 + 0;"
+hmut "a header comment names the array and the real list has an entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "/*
+export const KNOWN_FAILURES: readonly KnownFailure[] = [];
+*/
+export const KNOWN_FAILURES: readonly KnownFailure[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
+];"
 hmut "the rows spec filters the containment and target-size checks to a list of components" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "for (const row of readManifest()) {" "for (const row of readManifest().filter((r) => ['Button'].includes(r.component))) {"
 hmut "the rows spec no longer measures containment" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeContainment(await held(page))" "judgeContainment([])"
 hmut "the rows spec no longer judges the click targets" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeTargets(targets)" "judgeTargets([])"
@@ -568,7 +739,7 @@ PY
       list="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1 | tail -n 1)"
       pass "live: the tier lists its tests ($list)"
 
-      tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist
+      tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist apps/gallery/e2e/support
       restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }
       zz_fine() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
 export const rows = [
@@ -615,6 +786,8 @@ TSX
       m_small_unlisted() { zz_second '<button type="button" aria-label="Close" style={{ inlineSize: 10, blockSize: 10, padding: 0 }} />'; }
       m_icon_block() { patch1 "$ws/$F_BTN_CSS" "$A_ICON_BOX" $'.ds-button__icon {\n  display: inline-flex;\n  flex: none;\n  block-size: 1rem;'; }
       m_icon_button_shrunk() { patch1 "$ws/$F_BTN_CSS" "$A_ICON_SLOT" $'.ds-button__icon > :is(svg, img) {\n  flex: none;\n  inline-size: 0.5rem;\n  block-size: 0.5rem;' && patch1 "$ws/$F_IB_CSS" "$A_IB_MD" $'.ds-button.ds-icon-button--md {\n  min-inline-size: 1rem;\n  max-inline-size: 1rem;'; }
+      m_kf_entry() { gpatch "$g/e2e/support/known-failures.ts" 'KNOWN_FAILURES: readonly KnownFailure[] = [];' "KNOWN_FAILURES: readonly KnownFailure[] = [{ check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^a made-up pattern text/] }];"; }
+      m_kf_pin() { gpatch "$g/e2e/support/known-failures.ts" 'export const KNOWN_FAILURES_PINNED = 0;' 'export const KNOWN_FAILURES_PINNED = 1;'; }
       stays_green() { # <name> <mutation function> <selection args...>: a mutation the tier must ACCEPT (the selection is green with it), after the same selection ran green without it
         local name="$1" mutation="$2" o rc; shift 2
         restore
@@ -642,6 +815,8 @@ TSX
         else fail "live mutant: $name" "rc=$rc, reason /$reason/ not found; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
         restore
       }
+      mutant "an entry added to the known-failure list without touching its pin: the tier refuses to start" : m_kf_entry "the known-failure list has 1 entries and the pin says 0: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
+      mutant "the known-failure pin raised with no entry: the tier refuses to start" : m_kf_pin "the known-failure list has 0 entries and the pin says 1: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "an icon that sticks out vertically (the package icon slot is shorter than the svg it holds): containment" : m_icon_block "containment: svg lies outside [^ ]*ds-button__icon[^ ]* on the block axis" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "an icon button shrunk to 16 px wide (target size)" : m_icon_button_shrunk "the click target \(button\[type=button\]\) is 16\.00 x [0-9.]+ CSS px, below 24 x 24" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "a child taller than the box that holds it, in a component the tier has never heard of (containment)" zz_fine m_tall_child "containment: div lies outside div on the block axis: [0-9.]+\.\.[0-9.]+ against" rows.spec.ts --project=narrow -g 'Zz: '
@@ -672,7 +847,7 @@ TSX
       zkey="zz_fine rows.spec.ts --project=narrow -g Zz: "
       [[ "${ctl_done[$zkey]:-}" == "2 passed"* ]] && pass "live: a rows file added to the package (two rows) was discovered and rendered with no edit in the gallery (${ctl_done[$zkey]})" || fail "live: the added rows file was not discovered" "${ctl_done[$zkey]:-none}"
       restore
-      if diff -rq "$ws/packages/ui/src" "$ds_mod/packages/ui/src" >/dev/null && diff -rq "$ws/packages/tokens/src" "$ds_mod/packages/tokens/src" >/dev/null && diff -rq "$ws/packages/ui/test/rows" "$ui_rows" >/dev/null; then pass "live: after the mutants the scratch packages equal the repository's (nothing leaked)"; else fail "live: a mutant left a change in the scratch packages"; fi
+      if diff -rq "$ws/packages/ui/src" "$ds_mod/packages/ui/src" >/dev/null && diff -rq "$ws/packages/tokens/src" "$ds_mod/packages/tokens/src" >/dev/null && diff -rq "$ws/packages/ui/test/rows" "$ui_rows" >/dev/null && diff -rq "$ws/apps/gallery/e2e/support" "$gal/e2e/support" >/dev/null; then pass "live: after the mutants the scratch packages and the gallery's support files equal the repository's (nothing leaked)"; else fail "live: a mutant left a change in the scratch packages"; fi
       pass "live section wall: $((SECONDS - live_start))s"
     fi
   fi

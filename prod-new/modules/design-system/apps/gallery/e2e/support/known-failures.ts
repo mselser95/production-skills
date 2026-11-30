@@ -21,3 +21,9 @@ export interface KnownFailure {
 }
 
 export const KNOWN_FAILURES: readonly KnownFailure[] = [];
+
+/**
+ * The size the list is PINNED to. The browser tier's config checks this at load (known-failures-check.ts) against the list's VALUE, however its entries are built, and
+ * refuses to start when the two disagree: growing the list is a deliberate edit of both lines. The suite reads this line too, as an early warning only.
+ */
+export const KNOWN_FAILURES_PINNED = 0;
