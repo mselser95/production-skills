@@ -31,9 +31,72 @@ export interface FocusStop {
   readonly rings: readonly Ring[];
 }
 
-/** How many keyboard stops the row has (enabled controls and tab-indexed elements), and the style of every element BEFORE any focus (kept in the page). */
-export async function focusPlan(page: Page): Promise<number> {
-  return page.evaluate(() => {
+/** One focusable-looking control of the row, as the page reports it (plain data: the plan below is a pure function of a list of these, in document order). */
+export interface PlanControl {
+  /** `<input type="radio">`. */
+  readonly radio: boolean;
+  /** The radio's `name` ('' for a control with none, and for every non-radio). */
+  readonly name: string;
+  /** The form owner of a radio, as a number the page assigns per form element; null: no form. Two radios share a group only when name AND owner are equal. */
+  readonly owner: number | null;
+  readonly checked: boolean;
+  /** Not disabled, tab-indexed (>= 0) and rendered: what Tab can reach. */
+  readonly enabled: boolean;
+}
+
+/** A keyboard stop: the control indices (into the plan's list) it covers, and for a radio group the ORDER the arrow key visits them in, starting at where Tab lands. */
+export interface PlanStop {
+  /** Every enabled member: one index for a plain control, every enabled radio of the group for a radio group. */
+  readonly members: readonly number[];
+  /** Radios only (else empty): the members in the order Tab, then ArrowDown, visits them: the landing radio first, then the rest in document order, wrapping round. */
+  readonly walk: readonly number[];
+}
+
+/**
+ * The keyboard as the platform models it. A stop is what Tab reaches: every enabled focusable control, EXCEPT that a radio group counts once: enabled radios with the same
+ * non-empty `name` and the same form owner are ONE Tab stop (HTML standard, radio button group; ARIA Authoring Practices, radio group: Tab enters the group, the arrow keys
+ * move inside it), and a radio with no name is its own group. Tab lands on the CHECKED radio of the group, or on the first when none is checked; the stop sits at that radio's
+ * place in the document. The walk after landing is the arrow key's: ArrowDown moves to the NEXT enabled radio of the group (a disabled one is skipped) and wraps from the last to the
+ * first, so starting at the landing radio, `walk` lists every enabled radio exactly once. ArrowDown (and ArrowUp) are direction-independent: only the left and right arrows swap
+ * under right-to-left text, which is why the walk uses the block-direction key.
+ */
+export function planStops(controls: readonly PlanControl[]): PlanStop[] {
+  interface Open { radio: boolean; members: number[] }
+  const opened: Open[] = [];
+  const byKey = new Map<string, Open>();
+  controls.forEach((c, i) => {
+    if (!c.enabled) return;
+    if (!c.radio) {
+      opened.push({ radio: false, members: [i] });
+      return;
+    }
+    const key = c.name === '' ? null : JSON.stringify([c.owner, c.name]);
+    const group = key === null ? undefined : byKey.get(key);
+    if (group !== undefined) {
+      group.members.push(i);
+      return;
+    }
+    const fresh: Open = { radio: true, members: [i] };
+    opened.push(fresh);
+    if (key !== null) byKey.set(key, fresh);
+  });
+  const stops = opened.map((o): PlanStop => {
+    if (!o.radio) return { members: o.members, walk: [] };
+    const landing = o.members.find((m) => controls[m]?.checked === true) ?? o.members[0] ?? -1;
+    const at = o.members.indexOf(landing);
+    return { members: o.members, walk: [...o.members.slice(at), ...o.members.slice(0, at)] };
+  });
+  // Tab order is document order: a radio group's stop is at its landing radio.
+  const place = (s: PlanStop): number => s.walk[0] ?? s.members[0] ?? 0;
+  return stops.sort((x, y) => place(x) - place(y));
+}
+
+/**
+ * The keyboard stops of the row (see `planStops`), and the style of every element BEFORE any focus (kept in the page), also for every radio of a group while IT is the checked one:
+ * an arrow key moves the selection as well as focus, and a style that follows `:checked` is not a focus indicator. The controls are kept in the page for `focusedControl`.
+ */
+export async function focusPlan(page: Page): Promise<PlanStop[]> {
+  const controls = await page.evaluate((): PlanControl[] => {
     const root = document.querySelector('main') ?? document.body;
     const sig = (e: Element): string => {
       const c = getComputedStyle(e);
@@ -41,10 +104,58 @@ export async function focusPlan(page: Page): Promise<number> {
     };
     const base = new Map<Element, string>();
     for (const e of [root, ...root.querySelectorAll('*')]) base.set(e, sig(e));
-    (window as unknown as { __ringBase: Map<Element, string> }).__ringBase = base;
-    const stops = [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]')].filter((e) => !e.matches(':disabled') && e.tabIndex >= 0 && e.getClientRects().length > 0);
-    return stops.length;
+    const w = window as unknown as { __ringBase: Map<Element, string>; __controls: HTMLElement[] };
+    w.__ringBase = base;
+    w.__controls = [...root.querySelectorAll<HTMLElement>('button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]')];
+    const forms = new Map<Element, number>();
+    return w.__controls.map((e): PlanControl => {
+      const radio = e instanceof HTMLInputElement && e.type === 'radio';
+      let owner: number | null = null;
+      if (radio && e.form !== null) {
+        if (!forms.has(e.form)) forms.set(e.form, forms.size);
+        owner = forms.get(e.form) ?? null;
+      }
+      return { radio, name: radio ? e.name : '', owner, checked: radio && e.checked, enabled: !e.matches(':disabled') && e.tabIndex >= 0 && e.getClientRects().length > 0 };
+    });
   });
+  const stops = planStops(controls);
+  await page.evaluate((walks: number[][]): void => {
+    const root = document.querySelector('main') ?? document.body;
+    const w = window as unknown as { __controls: HTMLElement[]; __checkedBase: Map<Element, Map<Element, string>> };
+    const sig = (e: Element): string => {
+      const c = getComputedStyle(e);
+      return [c.outlineStyle, c.outlineWidth, c.outlineColor, c.outlineOffset, c.boxShadow].join('|');
+    };
+    const checkedBase = new Map<Element, Map<Element, string>>();
+    w.__checkedBase = checkedBase;
+    // Transitions off while the selection is set and put back, so that the computed style read is the final one and the restore starts no animation.
+    const quiet = document.createElement('style');
+    quiet.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.append(quiet);
+    for (const walk of walks) {
+      if (walk.length < 2) continue;
+      const radios = walk.map((i) => w.__controls[i]).filter((e): e is HTMLInputElement => e instanceof HTMLInputElement);
+      const was = radios.map((r) => r.checked);
+      for (const r of radios) {
+        r.checked = true;
+        const m = new Map<Element, string>();
+        for (const e of [root, ...root.querySelectorAll('*')]) m.set(e, sig(e));
+        checkedBase.set(r, m);
+      }
+      for (const r of radios) r.checked = false;
+      const was1 = was.indexOf(true);
+      const keep = radios[was1];
+      if (keep !== undefined) keep.checked = true;
+    }
+    void getComputedStyle(root).outlineStyle;
+    quiet.remove();
+  }, stops.filter((s) => s.walk.length > 1).map((s) => [...s.walk]));
+  return stops;
+}
+
+/** The index (into the plan's control list) of the element that holds focus now; -1: none of them. */
+export async function focusedControl(page: Page): Promise<number> {
+  return page.evaluate((): number => (window as unknown as { __controls: Element[] }).__controls.indexOf(document.activeElement as Element));
 }
 
 /** The focus indicators of the element that holds focus now: every element of its control (its label, or its parent) whose outline or box shadow differs from before focus. */
@@ -53,7 +164,9 @@ export async function focusStop(page: Page): Promise<FocusStop | null> {
     const root = document.querySelector('main') ?? document.body;
     const active = document.activeElement;
     if (active === null || active === document.body) return null;
-    const base = (window as unknown as { __ringBase: Map<Element, string> }).__ringBase;
+    const w = window as unknown as { __ringBase: Map<Element, string>; __checkedBase?: Map<Element, Map<Element, string>> };
+    // A radio that is checked now is compared with the page as it was with THAT radio checked, so that a `:checked` style never counts as a focus indicator.
+    const base = (active instanceof HTMLInputElement && active.type === 'radio' && active.checked ? w.__checkedBase?.get(active) : undefined) ?? w.__ringBase;
     const canvas = document.createElement('canvas');
     canvas.width = 1;
     canvas.height = 1;
@@ -385,13 +498,30 @@ export interface Boundary {
   readonly desc: string;
   /** What keeps the control's edge visible in forced-colours mode; null: nothing does. */
   readonly boundary: string | null;
+  /** Set when `boundary` is null and the control is a link whose content is text: the underline it has at rest, which draws a text link's shape. */
+  readonly textLink?: Underline;
+}
+
+/** The underline of a text link in forced colours, as computed: the line list (`text-decoration-line`), whether its colour is fully transparent, and the thickness as computed. */
+export interface Underline {
+  readonly line: string;
+  readonly clear: boolean;
+  /** `auto` and `from-font` (a non-zero default) or a length. */
+  readonly thickness: string;
+}
+
+/** A visible underline: the line list names `underline`, its colour is not transparent, and its thickness is not zero (`auto` and `from-font` are the font's non-zero default). */
+export function underlineVisible(u: Underline): boolean {
+  return /(^|\s)underline(\s|$)/.test(u.line) && !u.clear && !(parseFloat(u.thickness) === 0);
 }
 
 /**
  * In the current media emulation: for every control, whether the element(s) that carry its SHAPE draw a visible boundary. Which element that is comes from the control's
  * rendering, not from a class name: a control that has a visible box is its own shape (a checkbox or radio: its native look counts; a button, link, field, select or text area;
  * a button with the switch role), and a control with none (a switch's native input is transparent and lies over the drawn track) is drawn by the sibling that follows it, the track.
- * A boundary is a border on any side or an outline with a non-transparent colour. An element that is not rendered (no box, visibility hidden, opacity 0 on it or on an
+ * A boundary is a border on any side or an outline with a non-transparent colour. A TEXT LINK (an `a[href]` whose content is DRAWN text: a non-blank text node in a box larger than 1 x 1 px, which leaves out the visually hidden words of an icon-only link) has no box to draw: in forced colours its
+ * background is gone, so its text and its underline are its shape, and a visible underline at rest counts as its boundary like a border does (`textLink`, judged by
+ * `judgeBoundaries`). A link with no text (an icon-only link) has nothing to underline and keeps the border or outline requirement. An element that is not rendered (no box, visibility hidden, opacity 0 on it or on an
  * ancestor) draws nothing, and its edge is ignored; a decoration inside the control (a switch's thumb) is not its shape and cannot stand in for it.
  */
 export async function boundaries(page: Page): Promise<Boundary[]> {
@@ -442,13 +572,36 @@ export async function boundaries(page: Page): Promise<Boundary[]> {
         const c = getComputedStyle(el);
         if (shape === el && el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') && c.appearance !== 'none') return { desc: name(el), boundary: `native ${el.type} look (appearance ${c.appearance})` };
       }
+      // A text link: no edge of its own, but its words are drawn and underlined. What the underline IS is reported, the verdict is judgeBoundaries'.
+      // "Text" means words that are DRAWN: a non-blank text node whose holder is rendered with a box larger than 1 x 1 px (the visually hidden idiom is a 1 px box: its words
+      // are part of the accessible name and draw nothing, so an icon-only link that carries them is still an icon-only link).
+      const drawsText = (a: Element): boolean => {
+        const walker = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+        for (let t = walker.nextNode(); t !== null; t = walker.nextNode()) {
+          const holder = t.parentElement;
+          if ((t.textContent ?? '').trim() === '' || holder === null || !rendered(holder)) continue;
+          const r = holder.getBoundingClientRect();
+          if (r.width > 1 && r.height > 1) return true;
+        }
+        return false;
+      };
+      if (el instanceof HTMLAnchorElement && el.hasAttribute('href') && rendered(el) && drawsText(el)) {
+        const c = getComputedStyle(el);
+        return { desc: name(el), boundary: null, textLink: { line: c.textDecorationLine, clear: clear(c.textDecorationColor), thickness: c.textDecorationThickness } };
+      }
       return { desc: name(el), boundary: null };
     });
   });
 }
 
 export function judgeBoundaries(b: readonly Boundary[]): string[] {
-  return b.filter((x) => x.boundary === null).map((x) => `${x.desc}: the element that draws the control's shape has no visible non-transparent border or outline (and no native look) in forced-colours mode: the control's edge is not drawn`);
+  const out: string[] = [];
+  for (const x of b) {
+    if (x.boundary !== null) continue;
+    if (x.textLink === undefined) out.push(`${x.desc}: the element that draws the control's shape has no visible non-transparent border or outline (and no native look) in forced-colours mode: the control's edge is not drawn`);
+    else if (!underlineVisible(x.textLink)) out.push(`${x.desc}: a text link needs a visible underline, or a border or outline, in forced-colours mode (text-decoration-line ${x.textLink.line}, ${x.textLink.clear ? 'transparent' : 'opaque'} colour, thickness ${x.textLink.thickness}): its words are drawn but nothing marks it as a link`);
+  }
+  return out;
 }
 
 // ---- reduced motion
