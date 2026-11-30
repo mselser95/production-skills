@@ -31,7 +31,7 @@ export interface InputProps extends Omit<ComponentPropsWithRef<'input'>, 'type' 
  */
 export function Input({ label, hint, error, invalid = false, id, type, className, disabled, required, 'aria-describedby': describedBy, ref, ...rest }: InputProps) {
   const kind = INPUT_TYPES.find((t) => t === type) ?? 'text';
-  const fieldId = useFieldId(id);
+  const fieldId = useFieldId(id, 'Input');
   const hintId = `${fieldId}-hint`;
   const errorId = `${fieldId}-error`;
   const hasHint = isPresent(hint);

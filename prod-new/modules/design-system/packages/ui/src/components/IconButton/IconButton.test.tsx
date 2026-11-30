@@ -1,7 +1,7 @@
 // provenance: candidate; ttl: 2027-06-30; subject: IconButton is a native button whose only content is a decorative icon, named by aria-label or aria-labelledby, and keeps Button's disabled and loading behaviour
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createRef } from 'react';
+import { StrictMode, createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
 import { BUTTON_SIZES } from '../Button/Button.tsx';
@@ -212,6 +212,15 @@ describe('IconButton with no usable name at run time', () => {
     expect(container.querySelector('button')).not.toBeNull();
     rerender(<IconButton aria-label={emptyText}>{icon}</IconButton>);
     expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('reports once under StrictMode too: its simulated unmount and remount of the effects does not report a second time', () => {
+    const error = spy();
+    const { rerender } = render(<StrictMode><IconButton aria-label={emptyText}>{icon}</IconButton></StrictMode>);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain('IconButton');
+    rerender(<StrictMode><IconButton aria-label={emptyText}>{icon}</IconButton></StrictMode>);
+    expect(error, 'a re-render under StrictMode does not report again').toHaveBeenCalledTimes(1);
   });
 
   it('an empty or blank aria-label or aria-labelledby is no name', () => {

@@ -1,7 +1,7 @@
 // provenance: candidate; ttl: 2027-06-30; subject: Checkbox is a native checkbox inside its label, toggled by click on the label and by Space, with the mixed state set as a DOM property, forwarded refs, and controlled and uncontrolled use; pinning: true
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createRef, useState } from 'react';
+import { StrictMode, createRef, useState } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessibleName } from '../../../test/support/a11y.ts';
@@ -379,6 +379,15 @@ describe('Checkbox with no usable name at run time', () => {
     expect(container.querySelector('input')).not.toBeNull();
     rerender(<Checkbox>{emptyText}</Checkbox>);
     expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('reports once under StrictMode too: its simulated unmount and remount of the effects does not report a second time', () => {
+    const error = spy();
+    const { rerender } = render(<StrictMode><Checkbox>{emptyText}</Checkbox></StrictMode>);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain('Checkbox');
+    rerender(<StrictMode><Checkbox>{emptyText}</Checkbox></StrictMode>);
+    expect(error, 'a re-render under StrictMode does not report again').toHaveBeenCalledTimes(1);
   });
 
   it('an empty or blank aria-label or aria-labelledby is no name', () => {

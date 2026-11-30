@@ -4,7 +4,7 @@ React components over the design-system theme contract (`@ds-scope/theme`). Nati
 theme custom properties, no CSS-in-JS runtime, no utility framework, no React Server Components (no `use client` /
 `use server` directive anywhere, no `react-server-dom-*`).
 
-Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
+Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`, `NameContent`,
 `ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
@@ -89,7 +89,7 @@ A native `<a href>`, styled: the control for a DESTINATION, an address or a plac
 - **Not a button.** A "link" that runs an action (opens a dialog, submits, toggles, deletes) is a `Button`: the link role announces
   navigation, and a user of assistive technology expects to land somewhere when they follow one. `Button` has the role, the Space
   key and the states of an action. `href` is REQUIRED by the type: an anchor without it is not a link (see Element below). There is no
-  `role` prop and it is dropped at run time, and there is no link that works through `onClick` alone.
+  `role` prop and it is dropped at run time (so is `dangerouslySetInnerHTML`, in any case of the key, and the type refuses it: the link draws its own children), and there is no link that works through `onClick` alone.
 - **Element.** The HTML standard defines an `a` element with an `href` as a hyperlink and one without it as a placeholder for where a
   link might have been; HTML-AAM maps the first to the `link` role and the second to `generic`, which is not focusable; WAI-ARIA defines
   the `link` role. So the element is the role, and the component writes none.
@@ -140,7 +140,7 @@ A native `<a href>`, styled: the control for a DESTINATION, an address or a plac
   `aria-labelledby` that is the empty literal. The type cannot refuse a `string` that turns out empty at run time (a title from a content
   system), nor children that are the empty literal. For that case the component renders what it was given and, in development
   (`process.env.NODE_ENV` is not `production`), reports ONCE per mounted instance with `console.error`, naming the component and what is
-  missing; it never throws. A server render does not report. A link with no children gets the modifier `ds-link--icon-only`: a box of its own
+  missing (once under `StrictMode` too: a flag kept in a ref survives its simulated unmount and remount of the effects); it never throws. A server render does not report. A link with no children gets the modifier `ds-link--icon-only`: a box of its own
   at least as large as the target-size minimum on each side (a flex box, border included, so a graphic of any size is centred in it), with a
   thin border in a transparent colour, invisible in normal mode and repainted in a system colour in forced colours, so the control has an edge
   there. Text links get no such border. The icons are decorative and hidden from assistive technology. The package ships no icon set and draws no icon of its own.
@@ -152,7 +152,7 @@ A native `<a href>`, styled: the control for a DESTINATION, an address or a plac
   holds only for a link that draws text inside a block with other drawn text. What a caller must not do: use the `inline` variant alone in
   a block, for example as a navigation item; that link is not exempt, and `standalone` is the variant for it. A `standalone` link is
   inline-block and not exempt, so it meets the minimum by itself (block padding and a minimum inline size from the space scale), and so does
-  an icon-only link in either variant (see Name). The gallery's size check measures EVERY enabled `a[href]` of a row at 24 by 24 CSS pixels
+  an icon-only link in either variant (see Name). An icon-only link inside a sentence is that box, aligned to the middle of the line, so it can make its line slightly taller than the surrounding text's line height. The gallery's size check measures EVERY enabled `a[href]` of a row at 24 by 24 CSS pixels
   and applies the exception the same way (an inline link that draws text inside a block with other drawn text is exempt down to a floor of 12
   CSS pixels).
 - **Wrapping.** `overflow-wrap: anywhere`: a long unbroken label (an address) wraps inside its container instead of leaving it.
@@ -193,7 +193,21 @@ A native `<a href>`, styled: the control for a DESTINATION, an address or a plac
 - **Not checked here**: how each screen reader announces the new-window words or the link; the contrast of the link colour against its
   surface; that a link's text makes sense out of context (2.4.4 asks for it, an automated scan cannot decide it); the real focus ring and
   underline (the stylesheet text is checked, not the pixels); forced-colours rendering; target size in a real browser, which is what the
-  gallery's size check measures on the rows and is not a test of this package.
+  gallery's size check measures on the rows and is not a test of this package. Known limits: a refused link keeps `contentEditable`, `accessKey` and
+  `draggable` (nothing can navigate); the naming report reads props, not the DOM (an empty `<span/>` child, or an `aria-labelledby` that points at a
+  missing id, is not caught).
+
+### Wrapping a named control
+
+A component that wraps `Link`, `Checkbox`, `Switch`, `Radio` or `IconButton` and forwards its own `children: ReactNode` does not compile:
+`ReactNode` admits `null`, `undefined` and booleans, which draw nothing, so the type cannot prove the control has a name (the same holds for
+`{cond && 'text'}` or `{node ?? ''}` as the only child). Three patterns compile, each covered by `test/link-types.test.tsx` through `tsc`:
+
+1. Type the wrapper's props from the control: `ComponentProps<typeof Link>`, or `DistributiveOmit<LinkProps, 'className'>` to remove keys. The
+   wrapper's callers then meet the same naming rule.
+2. Take `children: NameContent` (exported): content a name can come from, `ReactNode` without `null`, `undefined` and booleans. The wrapper's
+   callers must handle the absent case (`title ?? 'Docs'`).
+3. Require the label in the wrapper's own props (`'aria-label': string`) and pass it on: the control is named whatever children arrive.
 
 ## Input
 
@@ -209,7 +223,7 @@ hint and an optional error message. Everything a caller passes other than the pr
 | `error` | `ReactNode` | none | message under the field; sets `aria-invalid="true"`, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
 | `invalid` | `boolean` | `false` | invalid with no message of its own (a group or form text carries it) |
 | `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
-| `id` | `string` | `useId()` | the hint and error ids derive from it; no id is written by hand. Only a non-empty id with no ASCII whitespace is used: `''` or an id with a space is replaced by the generated one |
+| `id` | `string` | `useId()` | the hint and error ids derive from it; no id is written by hand. Only a non-empty id with no ASCII whitespace is used: `''` or an id with a space is replaced by the generated one, and a caller id that is replaced is reported once with `console.error` in development (naming the component and the id), because the caller's own `<label for>` or `getElementById` would no longer find the control |
 | `type` | `'text' \| 'email' \| 'url' \| 'tel' \| 'search'` (`InputType`, listed in `INPUT_TYPES`) | `text` | anything else is a type error and falls back to `text` at run time; `email`, `url` and `tel` keep the `textbox` role, `search` is a `searchbox`; no password field yet (it has no `textbox` role and would need its own contract) |
 | `role` | not a prop | none | owned by the component: it is not in `InputProps` and a `role` passed through a cast is dropped, so the textbox role cannot be replaced |
 
@@ -240,7 +254,7 @@ props below (`className`, `rows`, `autoComplete`, `name`, `placeholder`, `maxLen
 | `error` | `ReactNode` | none | message under the field; sets `aria-invalid="true"`, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
 | `invalid` | `boolean` | `false` | invalid with no message of its own (a group or form text carries it) |
 | `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
-| `id` | `string` | `useId()` | the hint and error ids derive from it. Only a non-empty id with no ASCII whitespace is used: `''` or an id with a space is replaced by the generated one |
+| `id` | `string` | `useId()` | the hint and error ids derive from it. Only a non-empty id with no ASCII whitespace is used: `''` or an id with a space is replaced by the generated one, and a caller id that is replaced is reported once with `console.error` in development (naming the component and the id), because the caller's own `<label for>` or `getElementById` would no longer find the control |
 | `rows` | `number` | `TEXTAREA_DEFAULT_ROWS` (3) | visible lines; the HTML standard's own default is 2 (the `rows` attribute), three shows at once that the field takes more than one line |
 | `role` | not a prop | none | owned by the component: not in `TextareaProps`, and a `role` passed through a cast is dropped, so the textbox role cannot be replaced |
 
@@ -284,7 +298,7 @@ A single-choice picker: a native `<select>` with a programmatically associated `
 | `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
 | `placeholder` | `string` | none | renders the conventional first option: an empty value, `disabled`, a direct child of the select; see below |
 | `value` / `defaultValue` | `string \| number` | none | a single value; an array is a type error (it is the value of a multiple select) |
-| `id` | `string` | `useId()` | the hint and error ids derive from it. Only a non-empty id with no ASCII whitespace is used: `''` or an id with a space is replaced by the generated one |
+| `id` | `string` | `useId()` | the hint and error ids derive from it. Only a non-empty id with no ASCII whitespace is used: `''` or an id with a space is replaced by the generated one, and a caller id that is replaced is reported once with `console.error` in development (naming the component and the id), because the caller's own `<label for>` or `getElementById` would no longer find the control |
 | `multiple`, `size` | not props | none | refused by the type (a select with either is a list box, a different control); passed through a cast they are dropped at run time |
 | `role` | not a prop | none | owned by the component: not in `SelectProps`, and a `role` passed through a cast is dropped |
 
@@ -307,7 +321,7 @@ colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`)
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name: the visible label, or one of the two attributes. `CheckboxProps` is a UNION of the three: a wrapper that removes keys uses `DistributiveOmit` (exported), because plain `Omit` on a union drops the name requirement and the wrapper then fails to compile when it spreads its props back (tested in `test/form-types.test.tsx`) |
+| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name: the visible label, or one of the two attributes. `CheckboxProps` is a UNION of the three: a wrapper that removes keys uses `DistributiveOmit` (exported), and wrapping it in general follows "Wrapping a named control" under Link, because plain `Omit` on a union drops the name requirement and the wrapper then fails to compile when it spreads its props back (tested in `test/form-types.test.tsx`) |
 | `indeterminate` | `boolean` | `false` | the mixed state, written to the DOM property before paint when it changes, and, for a controlled box, again after every change event |
 | `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
 | `type`, `role` | not props | `checkbox`, none | owned by the component: neither is in `CheckboxProps`, and a `role` passed through a cast is dropped (a checkbox cannot be turned into a switch) |
@@ -345,7 +359,7 @@ than the props below lands on the fieldset (`className` included); everything it
 | `legend` | `ReactNode` | required | the group's accessible name, drawn as the `<legend>`. Mandatory in the type: a group with no `legend` does not compile, and `aria-label` / `aria-labelledby` are not props of the group (tested in `test/radio-group-types.test.tsx`) |
 | `children` | `ReactNode` | required | the `Radio` options |
 | `name` | `string` | `useId()` | the `name` every option shares (`''` counts as none); the fieldset's own `name` attribute is not used |
-| `value` / `defaultValue` | `string` | none | controlled / uncontrolled, as on the package's other form controls; `value=""` is "nothing selected". Each option compares its own `value` with it. Uncontrolled, the group keeps the selection itself (seeded from `defaultValue`, moved by every change), so an option that unmounts and mounts again does not take the choice back. A native form reset (`<button type="reset">`, `form.reset()`) returns the uncontrolled group to `defaultValue` (nothing selected without one), unless some handler cancels the reset; the controlled group does nothing on a reset, its `value` is the caller's to reset. The group follows the fieldset's form owner (`form=` included, and it hands that `form` to its options) |
+| `value` / `defaultValue` | `string` | none | controlled / uncontrolled, as on the package's other form controls; `value=""` is "nothing selected". Each option compares its own `value` with it. Uncontrolled, the group keeps the selection itself (seeded from `defaultValue`, moved by every change), so an option that unmounts and mounts again does not take the choice back. Each uncontrolled option keeps the platform's default checkedness of its radio equal to the group's `defaultValue` (also when the default arrives late or an option mounts again), so a native form reset (`<button type="reset">`, `form.reset()`) is right at once: a `FormData` read right after `form.reset()` already shows `defaultValue` (nothing selected without one), and the group's state follows one timer tick later, unless some handler cancels the reset (then the selection stays); the controlled group does nothing on a reset and its options' defaults are left alone, its `value` is the caller's to reset. Switching a group between controlled and uncontrolled mid-life is reported once per direction with `console.error` in development; going from controlled to uncontrolled keeps the last controlled value as the selection. The group follows the fieldset's form owner (`form=` included, and it hands that `form` to its options) |
 | `onChange` | `(event: ChangeEvent<HTMLInputElement>) => void` | none | the native change event of the option that became selected (`event.target.value` is the new value); an option's own `onChange` runs first |
 | `hint` | `ReactNode` | none | help text under the legend, pointed at by `aria-describedby` |
 | `error` | `ReactNode` | none | message under the options; sets `aria-invalid="true"` on the group, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
@@ -355,7 +369,7 @@ than the props below lands on the fieldset (`className` included); everything it
 | `role`, `aria-invalid` | not props | `radiogroup`, none | owned by the component: not in `RadioGroupProps`, and a value passed through a cast is dropped. A caller's `aria-describedby` is kept and extended with the hint and error ids |
 
 `Radio` takes `value` (required: a radio with no value submits the string `on`), the visible label as `children` or one of
-`aria-label` / `aria-labelledby` (`RadioProps` is a union like `CheckboxProps`: the type refuses a control WRITTEN with no content and no name, and a name that is absent (`null`, `undefined`, a boolean) or an empty literal; a `string` that turns out empty at run time cannot be refused by the type, so it is reported once with `console.error` in development (`process.env.NODE_ENV` is not `production`) and the control still renders; a wrapper that removes keys uses `DistributiveOmit`), `disabled` (this option only) and the other native input props. `type`, `role`, `name`, `required`, `checked`, `defaultChecked`, `aria-invalid` and `aria-required` are not props of an option (dropped at run time too): the group owns the name, the requirement, the invalid state and the selection, the component owns `type` and `role`. An option rendered with no group still draws a native radio, with no name and no selection state; it is not a supported use.
+`aria-label` / `aria-labelledby` (`RadioProps` is a union like `CheckboxProps`: the type refuses a control WRITTEN with no content and no name, and a name that is absent (`null`, `undefined`, a boolean) or an empty literal; a `string` that turns out empty at run time cannot be refused by the type, so it is reported once with `console.error` in development (`process.env.NODE_ENV` is not `production`) and the control still renders; a wrapper that removes keys uses `DistributiveOmit`; wrapping it in general follows "Wrapping a named control" under Link), `disabled` (this option only) and the other native input props. `type`, `role`, `name`, `required`, `checked`, `defaultChecked`, `aria-invalid` and `aria-required` are not props of an option (dropped at run time too): the group owns the name, the requirement, the invalid state and the selection, the component owns `type` and `role`. An option rendered with no group still draws a native radio, with no name and no selection state; it is not a supported use.
 
 - **States covered**: unselected, one selected, controlled, disabled group, one disabled option, required, hint, error, hint and error
   with a caller description, long labels and a long legend that wrap, many options, inline, inline with long labels that wrap, inside a
@@ -408,7 +422,7 @@ than the props below lands on the fieldset (`className` included); everything it
   each screen reader reads the group name, the required state, the group description and the error when focus enters the group; contrast of
   the native ring and dot (the browser draws them; only `accent-color` comes from a token), how the dot is painted in forced colours, the
   real focus ring, text wrapping and click-target size in a narrow container (the gallery's browser checks look at the rows); a legend or
-  option label that is empty at run time (`{''}` or `{null}`: the types accept a `ReactNode` and nothing reports it).
+  option label that is empty at run time (`{''}` or `{null}`: the types accept a `ReactNode` and nothing reports it); that a reset handler cancelling the event is waited out by ONE TIMER TICK and not a microtask (replacing the timer by a microtask stays green in the test DOM, which runs no microtasks between the listeners of a script-dispatched event); a form reset in a real browser.
 
 ## Switch
 
@@ -427,7 +441,7 @@ re-fetched.)
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name. `SwitchProps` is a UNION like `CheckboxProps`: the type refuses a control WRITTEN with no content and no name, and a name that is absent (`null`, `undefined`, a boolean) or an empty literal; a `string` that turns out empty at run time cannot be refused by the type, so it is reported once with `console.error` in development (`process.env.NODE_ENV` is not `production`) and the control still renders; a wrapper that removes keys uses `DistributiveOmit`, not `Omit` |
+| `children` \| `aria-label` \| `aria-labelledby` | `ReactNode` \| `string` \| `string` | one required | the accessible name. `SwitchProps` is a UNION like `CheckboxProps`: the type refuses a control WRITTEN with no content and no name, and a name that is absent (`null`, `undefined`, a boolean) or an empty literal; a `string` that turns out empty at run time cannot be refused by the type, so it is reported once with `console.error` in development (`process.env.NODE_ENV` is not `production`) and the control still renders; a wrapper that removes keys uses `DistributiveOmit`, not `Omit`; wrapping it in general follows "Wrapping a named control" under Link |
 | `checked` / `defaultChecked` | `boolean` | none | controlled / uncontrolled, as on a native input |
 | `type`, `role`, `aria-checked` | not props | `checkbox`, `switch`, none | owned by the component: not in `SwitchProps`, and a value passed through a cast is not forwarded |
 
@@ -461,7 +475,7 @@ While `loading`, the spinner REPLACES the icon (the icon is not rendered), so a 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
 | `children` | `ReactNode` | required | the icon, passed inline; wrapped in an `aria-hidden` element, so it is never read as the name: the name is the attribute below. A graphic (`svg`, `img`) is the normal case; text is allowed under the rule in Accessibility |
-| `aria-label` \| `aria-labelledby` | `string` \| `string` | one required | the accessible name. `IconButtonProps` is a UNION of the two (`NamedByAttribute`, exported): the type refuses a button WRITTEN with no name (it does not compile), an `aria-label` that is the empty literal and a `string | undefined` label; a `string` that turns out blank at run time cannot be refused by the type, so it is reported once with `console.error` in development (`process.env.NODE_ENV` is not `production`) and the button still renders; a wrapper that removes keys uses `DistributiveOmit`, not `Omit` (tested in `test/icon-button-types.test.tsx`) |
+| `aria-label` \| `aria-labelledby` | `string` \| `string` | one required | the accessible name. `IconButtonProps` is a UNION of the two (`NamedByAttribute`, exported): the type refuses a button WRITTEN with no name (it does not compile), an `aria-label` that is the empty literal and a `string | undefined` label; a `string` that turns out blank at run time cannot be refused by the type, so it is reported once with `console.error` in development (`process.env.NODE_ENV` is not `production`) and the button still renders; a wrapper that removes keys uses `DistributiveOmit`, not `Omit` (tested in `test/icon-button-types.test.tsx`); wrapping it in general follows "Wrapping a named control" under Link |
 | `variant`, `size`, `loading`, `disabled`, `type`, handlers, `ref` | as on `Button` | as on `Button` | passed to `Button`; `type` is a default of `button` and a caller may pass `submit` or `reset` |
 | `leadingIcon`, `trailingIcon` | not props | none | the icon is the child; the two Button slots are refused by the types, and dropped at run time when an object typed as `ButtonProps` is spread in |
 

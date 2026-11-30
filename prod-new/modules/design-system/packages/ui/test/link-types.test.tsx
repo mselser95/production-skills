@@ -1,9 +1,11 @@
 // provenance: candidate; ttl: 2027-06-30; subject: the Link types refuse a link with no href, a role, a new window without its words, the words without a new window, a named browsing context and an unnamed icon-only link; compile-time facts checked by tsc in this repo
 // These live outside src/ on purpose: the source guard refuses `@ts-expect-error` under src/, and a type-level refusal needs one.
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import type { ComponentProps, ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderToString } from 'react-dom/server';
 import { Link } from '../src/index.ts';
-import type { DistributiveOmit, LinkProps } from '../src/index.ts';
+import type { DistributiveOmit, LinkProps, NameContent } from '../src/index.ts';
 
 const icon = <svg aria-hidden="true" focusable="false" />;
 
@@ -88,5 +90,79 @@ describe('what the Link types refuse', () => {
     const anyString: string = '';
     render(<Link href="#i" leadingIcon={icon} aria-label={anyString} />);
     expect(screen.getAllByRole('link')).toHaveLength(9);
+  });
+});
+
+/** A compile-time assertion: `Assert<false extends X ? ...>` style, written so a wrong claim is a type error at the call. */
+type IsFalse<T extends false> = T;
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('wrapping a named control (the README note "Wrapping a named control" shows these three patterns)', () => {
+  it('the naive wrapper is refused: children typed ReactNode may be null, undefined or a boolean, and those are not a name', () => {
+    function Naive({ children }: { children: ReactNode }) {
+      // @ts-expect-error ReactNode admits null, undefined and booleans, which draw nothing: Link cannot prove a name
+      return <Link href="/x">{children}</Link>;
+    }
+    // the documented reason, stated as types: the content a name can come from excludes exactly those three, and ReactNode does not
+    const reasons: [IsFalse<null extends NameContent ? true : false>, IsFalse<undefined extends NameContent ? true : false>, IsFalse<boolean extends NameContent ? true : false>, IsFalse<ReactNode extends NameContent ? true : false>] = [false, false, false, false];
+    expect(reasons).toHaveLength(4);
+    expect(typeof Naive).toBe('function');
+  });
+
+  it('pattern 1: a wrapper typed with ComponentProps of Link forwards everything and compiles', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    function Typed(props: ComponentProps<typeof Link>) {
+      return <Link {...props} />;
+    }
+    render(<Typed href="/typed">Typed</Typed>);
+    // @ts-expect-error the wrapper keeps the requirement: no content and no name
+    render(<Typed href="/unnamed" />);
+    // the compile-time refusal above is the test; the development report of the one that did render is expected noise
+    expect(screen.getByRole('link', { name: 'Typed' }).getAttribute('href')).toBe('/typed');
+  });
+
+  it('pattern 2: a wrapper whose children are typed NameContent compiles, and its callers must give content', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    function Content({ children }: { children: NameContent }) {
+      return <Link href="/content">{children}</Link>;
+    }
+    const maybeTitle = ((): string | undefined => 'Title')();
+    render(<Content>Content</Content>);
+    render(<Content>{maybeTitle ?? 'Fallback'}</Content>);
+    // @ts-expect-error the wrapper's caller cannot pass something that may be absent
+    render(<Content>{maybeTitle}</Content>);
+    expect(screen.getAllByRole('link', { name: /Content|Title/ })).toHaveLength(3);
+  });
+
+  it('pattern 3: a wrapper that requires its own aria-label compiles whatever children it forwards', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    function Labelled(props: { 'aria-label': string; children?: ReactNode }) {
+      return (
+        <Link href="/labelled" aria-label={props['aria-label']}>
+          {props.children}
+        </Link>
+      );
+    }
+    render(<Labelled aria-label="Home">{null}</Labelled>);
+    // @ts-expect-error the wrapper's caller must give the label
+    render(<Labelled>text</Labelled>);
+    expect(screen.getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/labelled');
+  });
+
+  it('dangerouslySetInnerHTML is refused by the type (the link draws its own children)', () => {
+    // @ts-expect-error a link whose markup is a caller's string is not offered
+    render(<Link href="#a" dangerouslySetInnerHTML={{ __html: '<b>x</b>' }} aria-label="Raw" />);
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('the raw-markup prop in any case is dropped at run time: the link draws its children and does not throw (client and server)', () => {
+    // this file is outside src/, where the source guard refuses to see the sink's name
+    for (const key of ['dangerouslySetInnerHTML', 'DANGEROUSLYSETINNERHTML', 'dangerouslysetinnerhtml']) {
+      const cast: Record<string, unknown> = { [key]: { __html: '<b>raw</b>' } };
+      const { container } = render(<Link href="/safe" {...cast}>Text</Link>);
+      expect(container.querySelector('a')?.innerHTML, key).toBe('Text');
+      expect(renderToString(<Link href="/safe" {...cast}>Text</Link>), key).not.toContain('raw');
+    }
   });
 });

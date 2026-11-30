@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { isPresent } from './present.ts';
 
@@ -51,15 +51,18 @@ function isProduction(): boolean {
 
 /**
  * Run time half of the naming rule. The types cannot see a `string` that turns out empty (a title from a content system), so a control
- * left with no content and no non-blank `aria-label` / `aria-labelledby` is reported ONCE per mounted instance with `console.error`
+ * left with no content and no non-blank `aria-label` / `aria-labelledby` is reported ONCE per mounted instance (also under StrictMode: a ref keeps the flag across its simulated remount) with `console.error`
  * naming the component, in development only (`process.env.NODE_ENV !== 'production'`, the convention the bundlers rewrite). It never
  * throws and the control renders exactly what it was given: a content glitch must not take the page down. It runs in an effect, so a
  * server render does not report. `byAttributeOnly`: the control's children are a graphic (an icon button), so the message does not offer content as a way to be named.
  */
 export function useUnnamedReport(component: string, props: { children?: ReactNode; 'aria-label'?: unknown; 'aria-labelledby'?: unknown }, byAttributeOnly = false): void {
+  // a ref, not state: React keeps it across StrictMode's simulated unmount and remount of the effects, so the report stays one per instance
+  const reported = useRef(false);
   const named = hasContent(props.children) || usable(props['aria-label']) || usable(props['aria-labelledby']);
   useEffect(() => {
-    if (named || isProduction()) return;
+    if (named || reported.current || isProduction()) return;
+    reported.current = true;
     console.error(
       `${component}: the control has no accessible name. It has ${byAttributeOnly ? 'no non-blank aria-label or aria-labelledby' : 'no content and no non-blank aria-label or aria-labelledby'}. A screen reader announces it with no name (WCAG 2.4.4, 4.1.2).`,
     );

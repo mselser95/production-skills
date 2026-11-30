@@ -1020,12 +1020,12 @@ PY
     nm_ts_mutant "the nameless form is admitted (Named with a bare member)" "export type Named<L extends string = string> = { children: NameContent } |" "export type Named<L extends string = string> = Record<never, never> | { children: NameContent } |"
     # the run time half (finding 1b): the report of a control with no usable name, one edit of name.ts at a time, seen by the tests of every component that uses it
     NMT="src/components/Link/Link.test.tsx src/components/Checkbox/Checkbox.test.tsx src/components/Switch/Switch.test.tsx src/components/IconButton/IconButton.test.tsx src/components/RadioGroup/RadioGroup.test.tsx"
-    mutate "Named: a control with no name is never reported" src/internal/name.ts "$NMT" "reports once with console.error naming" "    if (named || isProduction()) return;" "    return;"
-    mutate "Named: the report is also written in production" src/internal/name.ts "$NMT" "is silent in production" "    if (named || isProduction()) return;" "    if (named) return;"
-    mutate "Named: a named control is reported too" src/internal/name.ts "$NMT" "a named (control|link) reports nothing" "    if (named || isProduction()) return;" "    if (isProduction()) return;"
+    mutate "Named: a control with no name is never reported" src/internal/name.ts "$NMT" "reports once with console.error naming" "    if (named || reported.current || isProduction()) return;" "    return;"
+    mutate "Named: the report is also written in production" src/internal/name.ts "$NMT" "is silent in production" "    if (named || reported.current || isProduction()) return;" "    if (named || reported.current) return;"
+    mutate "Named: a named control is reported too" src/internal/name.ts "$NMT" "a named (control|link) reports nothing" "    if (named || reported.current || isProduction()) return;" "    if (reported.current || isProduction()) return;"
     mutate "Named: a blank aria-label counts as a name" src/internal/name.ts "$NMT" "empty or blank aria-label" "typeof text === 'string' && text.trim() !== ''" "typeof text === 'string' && text !== ''"
     mutate "Named: a blank text child counts as a name" src/internal/name.ts "$NMT" "empty or blank aria-label" "  if (typeof node === 'string') return node.trim() !== '';" "  if (typeof node === 'string') return node !== '';"
-    mutate "Named: the report is written again after every render" src/internal/name.ts "$NMT" "reports once with console.error naming" "  }, [component, named, byAttributeOnly]);" "  });"
+    mutate "Named: the once flag is never kept (StrictMode reports twice; the Link test catches it)" src/internal/name.ts "$NMT" "reports once under StrictMode too" "    reported.current = true;" "    reported.current = false;"
     mutate "Named: the report does not name the component" src/internal/name.ts "$NMT" "reports once with console.error naming" "      \`\${component}: the control has no accessible name." "      \`The control has no accessible name."
     mutate "Named: the report of an icon button offers content as a name" src/internal/name.ts "$IBT" "reports once with console.error naming" "\${byAttributeOnly ? 'no non-blank aria-label or aria-labelledby' : 'no content and no non-blank aria-label or aria-labelledby'}" "no content and no non-blank aria-label or aria-labelledby"
     mutate "Named: the report throws" src/internal/name.ts "$NMT" "reports once with console.error naming" "    console.error(" "    throw new Error("
@@ -1228,7 +1228,8 @@ PY
     mutate "Link: a target in another case is not owned" $LK "$LKT" "TARGET, REL and ROLE through a spread" "'xlinkhref', 'target', 'rel'," "'xlinkhref', 'rel',"
     mutate "Link: a rel in another case is not owned" $LK "$LKT" "TARGET, REL and ROLE through a spread" "'target', 'rel', 'role'," "'target', 'role',"
     mutate "Link: a role in another case is not owned" $LK "$LKT" "TARGET, REL and ROLE through a spread" "'rel', 'role', 'aria-label'," "'rel', 'aria-label',"
-    mutate "Link: an aria-label in another case is not owned" $LK "$LKT" "aria-label and aria-labelledby in another case" "'role', 'aria-label', 'aria-labelledby']" "'role']"
+    mutate "Link: an aria-label in another case is not owned" $LK "$LKT" "aria-label and aria-labelledby in another case" "'role', 'aria-label', 'aria-labelledby', 'dangerouslysetinnerhtml']" "'role']"
+    mutate "Link: the raw markup prop is not owned (it reaches the element and the render throws)" $LK "test/link-types.test.tsx" "the raw-markup prop in any case is dropped" ", 'dangerouslysetinnerhtml'];" "];"
     mutate "Link: a refused link keeps its tabIndex" $LK "$LKT" "drops tabIndex and every" "lower === 'tabindex' || ACTIVATION_HANDLER.test(key)" "ACTIVATION_HANDLER.test(key)"
     mutate "Link: a refused link keeps its handlers" $LK "$LKT" "drops tabIndex and every" "lower === 'tabindex' || ACTIVATION_HANDLER.test(key)" "lower === 'tabindex'"
     mutate "Link: the handlers and tabIndex are never dropped" $LK "$LKT" "drops tabIndex and every|writes no href for" "callerProps(rest, safeHref === undefined)}
@@ -1392,7 +1393,17 @@ PY
       cp "$tmp/lk.bak" "$pk/$LK"
     }
     lk_ts_mutant "href optional (a link with no address compiles)" "    href: string;" "    href?: string;"
-    lk_ts_mutant "role allowed" "'children' | 'href' | 'role' | 'target'>" "'children' | 'href' | 'target'>"
+    lk_ts_mutant "role allowed" "'children' | RawMarkupProp | 'href' | 'role' | 'target'>" "'children' | RawMarkupProp | 'href' | 'target'>"
+    lk_ts_mutant "raw markup prop allowed (the link accepts a caller's markup string)" "'children' | RawMarkupProp | 'href' | 'role' | 'target'>" "'children' | 'href' | 'role' | 'target'>"
+    ix_ts_mutant() { # <name> <old> <new> : one edit of src/index.ts must turn the typecheck RED
+      cp "$pk/src/index.ts" "$tmp/ix.bak"
+      if ! patch "$pk/src/index.ts" "$2" "$3" || cmp -s "$pk/src/index.ts" "$tmp/ix.bak"; then fail "mutant index $1: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant index $1: typecheck stayed GREEN" || { pass "mutant index $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/ix.bak" "$pk/src/index.ts"
+    }
+    ix_ts_mutant "Named: NameContent is not exported (a wrapper cannot name the type the README shows)" "export type { NameContent, NamedByAttribute } from" "export type { NamedByAttribute } from"
     lk_ts_mutant "_blank allowed without its words" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top' | '_blank'; newWindowLabel?: undefined };"
     lk_ts_mutant "the words optional with _blank" "type NewWindow = { target: '_blank'; newWindowLabel: string };" "type NewWindow = { target: '_blank'; newWindowLabel?: string };"
     lk_ts_mutant "the words allowed without a new window" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: string };"
@@ -1481,8 +1492,10 @@ PY
     FID=src/internal/fieldId.ts
     for c in Input Textarea Select; do
       case "$c" in Input) ct="$INT";; Textarea) ct="$TAT";; Select) ct="$SET";; esac
-      mutate "$c: the id helper takes an empty id as the caller's (the old nullish fallback)" $FID "$ct" "$c id the caller leaves unusable" "typeof id === 'string' && USABLE_ID.test(id) ? id : generated" "id ?? generated"
-      mutate "$c: the id helper keeps an id with whitespace" $FID "$ct" "$c id the caller leaves unusable" "typeof id === 'string' && USABLE_ID.test(id) ? id : generated" "typeof id === 'string' && id !== '' ? id : generated"
+      mutate "$c: the id helper takes an empty id as the caller's (the old nullish fallback)" $FID "$ct" "$c id the caller leaves unusable" "const usable = typeof id === 'string' && USABLE_ID.test(id);" "const usable = id !== undefined;"
+      mutate "$c: the id helper keeps an id with whitespace" $FID "$ct" "$c id the caller leaves unusable" "const usable = typeof id === 'string' && USABLE_ID.test(id);" "const usable = typeof id === 'string' && id !== '';"
+      mutate "$c: the id helper never reports a replaced caller id" $FID "$ct" "$c id the caller leaves unusable" "id === undefined || usable ? undefined :" "true ? undefined :"
+      mutate "$c: the id helper reports an absent id too" $FID "$ct" "$c id the caller leaves unusable" "id === undefined || usable ? undefined :" "usable ? undefined :"
     done
     mutate "Input: the hint is a live region" $IN "$INT" "Input id the caller leaves unusable" "<p id={hintId} className=\"ds-input__hint\">" "<p id={hintId} className=\"ds-input__hint\" role=\"alert\">"
     mutate "Textarea: the hint is a live region" $TA "$TAT" "Textarea id the caller leaves unusable" "<p id={hintId} className=\"ds-textarea__hint\">" "<p id={hintId} className=\"ds-textarea__hint\" role=\"alert\">"
@@ -1493,6 +1506,16 @@ PY
     mutate "RadioGroup: the controlled group reacts to a form reset" $RG "$RGT" "controlled: a reset changes nothing" "    if (controlled || !owner) return undefined;" "    if (!owner) return undefined;"
     mutate "RadioGroup: the form reset listener is not removed" $RG "$RGT" "removed again on unmount" "      owner.removeEventListener('reset', onReset);
 " ""
+    mutate "RadioGroup: the option no longer keeps its default checkedness equal to the group's default (layout effect removed)" $RG "$RGT" "a default that arrives after mount|unmounted and mounted again|SYNCHRONOUS FormData" "    if (input) input.defaultChecked = groupDefault === value;" "    void input;"
+    mutate "RadioGroup: the default checkedness is not rewritten when defaultValue changes" $RG "$RGT" "defaultValue changing after mount" "  }, [inGroup, groupControlled, groupDefault, value]);" "  }, [inGroup, groupControlled, value]);"
+    mutate "RadioGroup: the group state is not brought back in line after a reset" $RG "$RGT" "the group state follows the reset" "        if (!event.defaultPrevented) setSelected(defaultValue);" "        void setSelected;"
+    mutate "RadioGroup: the default checkedness is written on a controlled group too" $RG "$RGT" "a controlled group leaves the options default checkedness alone" "    if (!inGroup || groupControlled) return;" "    if (!inGroup) return;"
+    mutate "RadioGroup: becoming uncontrolled keeps a stale state (the group does not follow the controlled value)" $RG "$RGT" "keeps the LAST controlled value" "  if (controlled && selected !== value) setSelected(value);" "  void setSelected;"
+    mutate "RadioGroup: a controlled to uncontrolled switch is never reported" $RG "$RGT" "controlled to uncontrolled: reports once|uncontrolled to controlled: reports once" "    if (wasControlled.current === controlled) return;" "    return;"
+    mutate "RadioGroup: a controlled switch is reported every time (no once-per-direction flag)" $RG "$RGT" "reports once per direction under StrictMode" "    if (switchReported.current[direction] || isProduction()) return;" "    if (isProduction()) return;"
+    mutate "RadioGroup: a controlled switch is reported in production too" $RG "$RGT" "is silent in production" "    if (switchReported.current[direction] || isProduction()) return;" "    if (switchReported.current[direction]) return;"
+    mutate "Input: the shared development report runs every time (no once-per-instance flag)" src/internal/devReport.ts "$INT" "Input id the caller leaves unusable" "    if (message === undefined || reported.current || isProduction()) return;" "    if (message === undefined || isProduction()) return;"
+    mutate "Input: the shared development report speaks in production too" src/internal/devReport.ts "$INT" "Input id the caller leaves unusable" "    if (message === undefined || reported.current || isProduction()) return;" "    if (message === undefined || reported.current) return;"
     mutate "RadioGroup: the hint is a live region" $RG "$RGT" "RadioGroup empty name, hint role" "<p id={hintId} className=\"ds-radio-group__hint\">" "<p id={hintId} className=\"ds-radio-group__hint\" role=\"alert\">"
     mutate "RadioGroup: an empty name is taken as the caller's name" $RG "$RGT" "RadioGroup empty name, hint role" "const groupName = name !== undefined && name !== '' ? name : generated;" "const groupName = name ?? generated;"
     mutate "RadioGroup: the selection is not kept by the group (an option that mounts again takes the default back)" $RG "$RGT" "survives a remount" "    if (value === undefined) setSelected(event.target.value);

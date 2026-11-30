@@ -1,7 +1,7 @@
 // provenance: candidate; ttl: 2027-06-30; subject: Link renders a native anchor with an href and no role, merges rel and adds the new-window words when target is _blank, refuses a javascript: URL at run time and has the class contract
 import { fireEvent, render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createRef } from 'react';
+import { StrictMode, createRef } from 'react';
 import type { MouseEvent } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -407,6 +407,15 @@ describe('Link with no usable name at run time', () => {
     expect(container.querySelector('a')?.getAttribute('href')).toBe('/a');
     rerender(<Link href="/a" leadingIcon={icon}>{emptyText}</Link>);
     expect(error, 'a re-render of the same instance does not report again').toHaveBeenCalledTimes(1);
+  });
+
+  it('reports once under StrictMode too: its simulated unmount and remount of the effects does not report a second time', () => {
+    const error = spy();
+    const { rerender } = render(<StrictMode><Link href="/a" leadingIcon={icon}>{emptyText}</Link></StrictMode>);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain('Link');
+    rerender(<StrictMode><Link href="/a" leadingIcon={icon}>{emptyText}</Link></StrictMode>);
+    expect(error, 'a re-render under StrictMode does not report again').toHaveBeenCalledTimes(1);
   });
 
   it('an empty or blank aria-label or aria-labelledby is no name; children of spaces are no name', () => {

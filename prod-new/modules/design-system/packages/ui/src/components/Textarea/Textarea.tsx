@@ -27,7 +27,7 @@ export interface TextareaProps extends Omit<ComponentPropsWithRef<'textarea'>, '
  * The component owns `role` (dropped), `aria-invalid` and `aria-describedby` (a caller's `aria-describedby` is kept and extended).
  */
 export function Textarea({ label, hint, error, invalid = false, id, className, disabled, required, rows = TEXTAREA_DEFAULT_ROWS, 'aria-describedby': describedBy, ref, ...rest }: TextareaProps) {
-  const fieldId = useFieldId(id);
+  const fieldId = useFieldId(id, 'Textarea');
   const hintId = `${fieldId}-hint`;
   const errorId = `${fieldId}-error`;
   const hasHint = isPresent(hint);
