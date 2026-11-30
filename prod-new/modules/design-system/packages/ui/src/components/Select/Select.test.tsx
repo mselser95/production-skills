@@ -364,3 +364,42 @@ describe('Select controlled and uncontrolled', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
+
+describe('Select id the caller leaves unusable', () => {
+  // An empty id is not "the caller's id": the label's for would point nowhere and the hint id would be "-hint" on every such field.
+  // An id with ASCII whitespace is refused the same way: in aria-describedby it would be read as two ids.
+  it.each([[''], ['a b'], [' '], ['a\tb']])('id=%j is replaced by a generated id: named, described, unique across two instances', (bad) => {
+    const { container } = render(
+      <>
+        <Select label="One" id={bad} hint="Hint one" error="Error one">{fruit}</Select>
+        <Select label="Two" id={bad} hint="Hint two">{fruit}</Select>
+      </>,
+    );
+    const one = screen.getByRole('combobox', { name: 'One' });
+    const two = screen.getByRole('combobox', { name: 'Two' });
+    expect(one.id).not.toBe('');
+    expect(one.id).not.toBe(two.id);
+    expect(/\s/.test(one.id + two.id)).toBe(false);
+    expect(container.querySelector(`label[for="${one.id}"]`)?.textContent).toBe('One');
+    expect(descriptionOf(one)).toEqual(['Hint one', 'Error one']);
+    expect(descriptionOf(two)).toEqual(['Hint two']);
+    const ids = [...container.querySelectorAll('[id]')].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => id !== '' && !id.startsWith('-'))).toBe(true);
+  });
+
+  it('a usable caller id (non-empty, no whitespace) is kept for the control, the hint and the error', () => {
+    const { container } = render(<Select label="One" id="mine" hint="H" error="E">{fruit}</Select>);
+    expect(screen.getByRole('combobox', { name: 'One' }).id).toBe('mine');
+    expect(container.querySelector('#mine-hint')?.textContent).toBe('H');
+    expect(container.querySelector('#mine-error')?.textContent).toBe('E');
+  });
+
+  it('the hint has no role: only the error is a live region', () => {
+    const { container } = render(<Select label="One" hint="H">{fruit}</Select>);
+    expect(container.querySelector('.ds-select__hint')?.hasAttribute('role')).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('log')).toBeNull();
+  });
+});

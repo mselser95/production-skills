@@ -3,7 +3,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Radio, RadioGroup } from '../src/index.ts';
-import type { RadioGroupProps } from '../src/index.ts';
+import type { RadioGroupProps, RadioProps } from '../src/index.ts';
 
 describe('what the radio-group types refuse', () => {
   it('a group with no legend does not compile; the legend may be any node', () => {
@@ -68,5 +68,20 @@ describe('what the radio-group types refuse', () => {
       </RadioGroup>,
     );
     expect(screen.getAllByRole('radio')).toHaveLength(3);
+  });
+
+  it('an option refuses aria-invalid and aria-required: the group carries them', () => {
+    // JSX never checks a hyphenated attribute name, so the refusal is shown on the props type itself
+    // @ts-expect-error aria-invalid belongs to the group (the error prop sets it there)
+    const invalid: RadioProps = { value: 'a', children: 'A', 'aria-invalid': true };
+    // @ts-expect-error aria-required belongs to the group (the required prop writes it as the native attribute)
+    const required: RadioProps = { value: 'b', children: 'B', 'aria-required': true };
+    render(
+      <RadioGroup legend="Five">
+        <Radio {...invalid} />
+        <Radio {...required} />
+      </RadioGroup>,
+    );
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
   });
 });

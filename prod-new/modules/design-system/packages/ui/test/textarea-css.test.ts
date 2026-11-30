@@ -26,6 +26,11 @@ describe('Textarea stylesheet', () => {
     expect(decls('Textarea').filter((d) => refused.test(d.prop)).map((d) => `${d.selector} { ${d.prop} }`)).toEqual([]);
   });
 
+  it('the one permitted difference from Input is pinned on both sides: Textarea has the resize rule, Input has no resize rule at all', () => {
+    expect(decls('Textarea').filter((d) => d.prop === 'resize').map((d) => `${d.selector} { ${d.prop}: ${d.value} }`)).toEqual(['.ds-textarea__control { resize: vertical }']);
+    expect(decls('Input').filter((d) => d.prop === 'resize')).toEqual([]);
+  });
+
   it('is the Input stylesheet apart from the resize rule: the same tokens, states and logical properties', () => {
     const norm = (css: string): string => stripCss(css).replace(/\s+/g, ' ').trim();
     const sheet = norm(raw('Textarea')).replace(/ds-textarea/g, 'ds-input').replace(' resize: vertical;', '');

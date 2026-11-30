@@ -19,6 +19,13 @@ describe('RadioGroup stylesheet', () => {
     expect(norm(raw('RadioGroup')).startsWith(shared)).toBe(true);
   });
 
+  it('the shared part is the WHOLE Checkbox stylesheet and ends where the group-only rules begin: a rule removed from Checkbox leaves RadioGroup with a rule Checkbox no longer has', () => {
+    const shared = norm(raw('Checkbox')).replace(/ds-checkbox--disabled/g, 'ds-radio-group__option--disabled').replace(/ds-checkbox__/g, 'ds-radio-group__').replace(/ds-checkbox/g, 'ds-radio-group__option');
+    const tail = norm(raw('RadioGroup')).slice(shared.length).trimStart();
+    expect(tail.startsWith('.ds-radio-group {')).toBe(true);
+    expect(decls.filter((d) => /^\.ds-radio-group__(option|control|label)/.test(d.selector) && !d.selector.includes(' ')).length).toBe(parseCss(stripCss(raw('Checkbox'))).decls.length);
+  });
+
   it('keeps the radio the browser draws: no appearance reset, no painted dot, no pseudo-element on the control', () => {
     const selectors = decls.map((d) => d.selector);
     expect(decls.filter((d) => /^(-webkit-|-moz-)?appearance$/.test(d.prop)).map((d) => d.selector)).toEqual([]);

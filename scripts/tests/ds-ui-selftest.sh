@@ -1222,8 +1222,8 @@ PY
     mutate "RadioGroup: built from a div instead of a native fieldset" $RG "$RGT" "is a fieldset exposed as a radio group|disables every option natively" "    <fieldset
 " "    <div
 " "    </fieldset>" "    </div>"
-    mutate "RadioGroup: every group gets the same name (generated names are constant)" $RG "$RGT" "two groups on a page never merge" "const groupName = name ?? generated;" "const groupName = name ?? 'radio-group';"
-    mutate "RadioGroup: the caller's name is ignored" $RG "$RGT" "uses the caller name when given" "const groupName = name ?? generated;" "const groupName = generated;"
+    mutate "RadioGroup: every group gets the same name (generated names are constant)" $RG "$RGT" "two groups on a page never merge" "const groupName = name !== undefined && name !== '' ? name : generated;" "const groupName = name !== undefined && name !== '' ? name : 'radio-group';"
+    mutate "RadioGroup: the caller's name is ignored" $RG "$RGT" "uses the caller name when given" "const groupName = name !== undefined && name !== '' ? name : generated;" "const groupName = generated;"
     mutate "RadioGroup: the options no longer get the shared name" $RG "$RGT" "gives every option the same name" "        name={group?.name}" "        name={undefined}"
     mutate "RadioGroup: required is no longer written on the options" $RG "$RGT" "required is written on every option|satisfied by any one option" "        required={group?.required}" "        required={undefined}"
     mutate "RadioGroup: the group role is removed (a plain group)" $RG "$RGT" "is a fieldset exposed as a radio group" "      role=\"radiogroup\"
@@ -1247,11 +1247,13 @@ PY
       disabled={false}
 "
     mutate "RadioGroup: the controlled value no longer drives the options" $RG "$RGT" "controlled: follows the value prop" "{ checked: group.value === value }" "{ defaultChecked: group.value === value }"
-    mutate "RadioGroup: the default value is ignored" $RG "$RGT" "uncontrolled: starts from defaultValue" "{ defaultChecked: group.defaultValue === value }" "{}"
+    mutate "RadioGroup: the default value is ignored" $RG "$RGT" "uncontrolled: starts from defaultValue" "{ checked: group.selected === value }" "{}"
     mutate "RadioGroup: the group's onChange is never called" $RG "$RGT" "starts from defaultValue and follows the user|runs as well as the group" "    group?.onChange?.(event);
 " ""
     mutate "RadioGroup: an option's own onChange is never called" $RG "$RGT" "runs as well as the group" "    onChange?.(event);
-" ""
+    group?.onChange?.(event);
+" "    group?.onChange?.(event);
+"
     mutate "RadioGroup: an unknown orientation is passed on instead of falling back to block" $RG "$RGT" "follow orientation" "RADIO_GROUP_ORIENTATIONS.find((o) => o === orientation) ?? 'block'" "orientation ?? 'block'"
     mutate "RadioGroup: a key handler is added to the option (it would compete with the platform)" $RG "$RGT" "sets no tabindex anywhere" "        type=\"radio\"
 " "        type=\"radio\"
@@ -1292,6 +1294,59 @@ PY
   cursor: pointer;"
     mutate "browser floor: flex-wrap and align-self are no longer listed features" $BF "$BFT" "every property, value function" "  u('flex-wrap', 29, 28, 9), u('align-self', 29, 20, 9),
 " ""
+    # ---- the form controls' shared id helper, the RadioGroup's own selection state and owned attributes, the hint's lack of a role, and the sheet pins
+    FID=src/internal/fieldId.ts
+    for c in Input Textarea Select; do
+      case "$c" in Input) ct="$INT";; Textarea) ct="$TAT";; Select) ct="$SET";; esac
+      mutate "$c: the id helper takes an empty id as the caller's (the old nullish fallback)" $FID "$ct" "$c id the caller leaves unusable" "typeof id === 'string' && USABLE_ID.test(id) ? id : generated" "id ?? generated"
+      mutate "$c: the id helper keeps an id with whitespace" $FID "$ct" "$c id the caller leaves unusable" "typeof id === 'string' && USABLE_ID.test(id) ? id : generated" "typeof id === 'string' && id !== '' ? id : generated"
+    done
+    mutate "Input: the hint is a live region" $IN "$INT" "Input id the caller leaves unusable" "<p id={hintId} className=\"ds-input__hint\">" "<p id={hintId} className=\"ds-input__hint\" role=\"alert\">"
+    mutate "Textarea: the hint is a live region" $TA "$TAT" "Textarea id the caller leaves unusable" "<p id={hintId} className=\"ds-textarea__hint\">" "<p id={hintId} className=\"ds-textarea__hint\" role=\"alert\">"
+    mutate "Select: the hint is a live region" $SE "$SET" "Select id the caller leaves unusable" "<p id={hintId} className=\"ds-select__hint\">" "<p id={hintId} className=\"ds-select__hint\" role=\"alert\">"
+    mutate "RadioGroup: the hint is a live region" $RG "$RGT" "RadioGroup empty name, hint role" "<p id={hintId} className=\"ds-radio-group__hint\">" "<p id={hintId} className=\"ds-radio-group__hint\" role=\"alert\">"
+    mutate "RadioGroup: an empty name is taken as the caller's name" $RG "$RGT" "RadioGroup empty name, hint role" "const groupName = name !== undefined && name !== '' ? name : generated;" "const groupName = name ?? generated;"
+    mutate "RadioGroup: the selection is not kept by the group (an option that mounts again takes the default back)" $RG "$RGT" "survives a remount" "    if (value === undefined) setSelected(event.target.value);
+" "" "{ checked: group.selected === value }" "{ defaultChecked: group.selected === value }"
+    mutate "RadioGroup: the group's own selection does not follow the user" $RG "$RGT" "starts from defaultValue and follows the user" "    if (value === undefined) setSelected(event.target.value);
+" ""
+    mutate "RadioGroup: the group's onChange runs before the option's own" $RG "$RGT" "own onChange runs first" "    onChange?.(event);
+    group?.onChange?.(event);
+" "    group?.onChange?.(event);
+    onChange?.(event);
+"
+    mutate "RadioGroup: an option keeps a caller's aria-invalid and aria-required" $RG "$RGT" "aria-invalid and aria-required passed to an option" "        aria-invalid={undefined}
+        aria-required={undefined}
+" ""
+    mutate "css: Select pin, Input loses the read-only rule" $INC "$SCT" "each permitted difference from Input is pinned by name" ".ds-input__control[readonly] {
+  border-style: dashed;
+  background-color: var(--ds-color-surface-sunken);
+}
+
+" ""
+    mutate "css: Select pin, Input loses the placeholder rule" $INC "$SCT" "each permitted difference from Input is pinned by name" ".ds-input__control::placeholder {
+  color: var(--ds-color-text-muted);
+}
+
+" ""
+    mutate "css: Select pin, Input gains the inline minimum" $INC "$SCT" "each permitted difference from Input is pinned by name" "  inline-size: 100%;
+" "  inline-size: 100%;
+  min-inline-size: 0;
+"
+    mutate "css: Select pin, Select loses the inline minimum" $SEC "$SCT" "each permitted difference from Input is pinned by name|may shrink below its longest option" "  inline-size: 100%;
+  min-inline-size: 0;
+" "  inline-size: 100%;
+"
+    mutate "css: Textarea pin, Input gains a resize rule" $INC "$TCT" "the one permitted difference from Input is pinned on both sides" "  inline-size: 100%;
+" "  inline-size: 100%;
+  resize: vertical;
+"
+    mutate "css: RadioGroup pin, Checkbox loses its label rule" $CBC "$RCT" "the shared part is the WHOLE Checkbox stylesheet" ".ds-checkbox__label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+" ""
     rows_away RadioGroup
     # the types: with the legend optional, the nameless group of test/radio-group-types.test.tsx compiles and the typechecker turns RED
     flush_jobs
@@ -1309,6 +1364,15 @@ PY
       out="$(pm tsc -p tsconfig.json)" && fail "mutant Radio value optional (an option with no value compiles): typecheck stayed GREEN" || { pass "mutant Radio value optional (an option with no value compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
     fi
     cp "$tmp/rg.bak" "$pk/$RG"
+    for dropped in "aria-invalid" "aria-required"; do
+      cp "$pk/$RG" "$tmp/rg.bak"
+      if [[ "$dropped" == aria-invalid ]]; then old=" | 'aria-invalid' | 'aria-required'>"; new=" | 'aria-required'>"; else old=" | 'aria-required'>"; new=">"; fi
+      if ! patch "$pk/$RG" "$old" "$new" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant RadioGroup option allows $dropped: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant RadioGroup option allows $dropped (the group's attribute compiles on an option): typecheck stayed GREEN" || { pass "mutant RadioGroup option allows $dropped (the group's attribute compiles on an option): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/rg.bak" "$pk/$RG"
+    done
     RRT=test/radio-group-readme.test.ts
     mutate "readme: RadioGroup no longer says aria-invalid sits on the group only" README.md "$RRT" "says required is native on the options" "\`aria-invalid\` is written on the GROUP only" "\`aria-invalid\` is written on every option"
     mutate "readme: RadioGroup no longer says why it sets no key handler" README.md "$RRT" "says why it handles no keys" "sets no key handler and no \`tabindex\`" "sets a key handler and a \`tabindex\`"

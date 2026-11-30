@@ -1,4 +1,4 @@
-import { createContext, useContext, useId } from 'react';
+import { createContext, useContext, useId, useState } from 'react';
 import type { ChangeEvent, ComponentPropsWithRef, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
 import type { Named } from '../../internal/name.ts';
@@ -9,11 +9,15 @@ import './RadioGroup.css';
 export const RADIO_GROUP_ORIENTATIONS = ['block', 'inline'] as const;
 export type RadioGroupOrientation = (typeof RADIO_GROUP_ORIENTATIONS)[number];
 
-/** What a group tells its options: the shared `name`, the selection it owns (controlled or initial), `required` and the change handler. */
+/**
+ * What a group tells its options: the shared `name`, the selection it owns (`value` when controlled, `selected` when not: the group's own
+ * state, seeded from `defaultValue` and moved by every change, so an option that unmounts and mounts again cannot take the choice back),
+ * `required` and the change handler.
+ */
 interface GroupState {
   readonly name: string;
   readonly value: string | undefined;
-  readonly defaultValue: string | undefined;
+  readonly selected: string | undefined;
   readonly required: boolean;
   readonly onChange: ((event: ChangeEvent<HTMLInputElement>) => void) | undefined;
 }
@@ -55,14 +59,19 @@ export interface RadioGroupProps
  */
 export function RadioGroup({ legend, children, name, value, defaultValue, onChange, hint, error, required = false, orientation, className, 'aria-describedby': describedBy, ref, ...rest }: RadioGroupProps) {
   const generated = useId();
-  const groupName = name ?? generated;
+  const groupName = name !== undefined && name !== '' ? name : generated;
+  const [selected, setSelected] = useState<string | undefined>(defaultValue);
   const hintId = `${generated}-hint`;
   const errorId = `${generated}-error`;
   const hasHint = isPresent(hint);
   const hasError = isPresent(error);
   const describedby = [describedBy, hasHint ? hintId : undefined, hasError ? errorId : undefined].filter((part): part is string => typeof part === 'string' && part !== '').join(' ');
   const layout = RADIO_GROUP_ORIENTATIONS.find((o) => o === orientation) ?? 'block';
-  const state: GroupState = { name: groupName, value, defaultValue, required, onChange };
+  const handleChange = (event: ChangeEvent<HTMLInputElement>): void => {
+    if (value === undefined) setSelected(event.target.value);
+    onChange?.(event);
+  };
+  const state: GroupState = { name: groupName, value, selected, required, onChange: handleChange };
   return (
     <fieldset
       {...rest}
@@ -97,7 +106,7 @@ export function RadioGroup({ legend, children, name, value, defaultValue, onChan
   );
 }
 
-export type RadioProps = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 'children' | 'name' | 'checked' | 'defaultChecked' | 'required' | 'value' | 'defaultValue'> &
+export type RadioProps = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 'children' | 'name' | 'checked' | 'defaultChecked' | 'required' | 'value' | 'defaultValue' | 'aria-invalid' | 'aria-required'> &
   Named & {
     /** The value this option stands for: what the group's `value` is compared with and what a form submits. Required. */
     value: string;
@@ -107,7 +116,7 @@ export type RadioProps = Omit<ComponentPropsWithRef<'input'>, 'type' | 'role' | 
 /**
  * One option of a `RadioGroup`: a native `<input type="radio">` inside its `<label>` (the label text is part of the click target and
  * the accessible name; with no children the types require `aria-label` or `aria-labelledby`). The group owns `name`, `required`
- * and the selection; the component owns `type` and `role`. `disabled` is the option's own, and a disabled group disables it anyway.
+ * and the selection; the component owns `type`, `role`, `aria-invalid` and `aria-required` (those two belong to the group). `disabled` is the option's own, and a disabled group disables it anyway.
  */
 export function Radio({ className, children, onChange, value, ref, ...rest }: RadioProps) {
   const group = useContext(GroupContext);
@@ -115,7 +124,7 @@ export function Radio({ className, children, onChange, value, ref, ...rest }: Ra
     onChange?.(event);
     group?.onChange?.(event);
   };
-  const selection = group === null ? {} : group.value !== undefined ? { checked: group.value === value } : group.defaultValue !== undefined ? { defaultChecked: group.defaultValue === value } : {};
+  const selection = group === null ? {} : group.value !== undefined ? { checked: group.value === value } : { checked: group.selected === value };
   return (
     <label className={cx('ds-radio-group__option', rest.disabled === true && 'ds-radio-group__option--disabled')}>
       <input
@@ -127,6 +136,8 @@ export function Radio({ className, children, onChange, value, ref, ...rest }: Ra
         {...selection}
         name={group?.name}
         required={group?.required}
+        aria-invalid={undefined}
+        aria-required={undefined}
         type="radio"
         role={undefined}
       />

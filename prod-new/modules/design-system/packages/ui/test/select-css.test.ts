@@ -33,6 +33,16 @@ describe('Select stylesheet', () => {
     expect(decls('Select').filter((d) => refused.test(d.prop)).map((d) => `${d.selector} { ${d.prop} }`)).toEqual([]);
   });
 
+  it('each permitted difference from Input is pinned by name, on both sides: Input has the read-only rule and the placeholder rule, Select has neither; Select has the inline minimum on the control, Input has none', () => {
+    const selectors = (name: string): string[] => decls(name).map((d) => d.selector);
+    const has = (name: string, selector: string, prop?: string): boolean => decls(name).some((d) => d.selector === selector && (prop === undefined || d.prop === prop));
+    expect(has('Input', '.ds-input__control[readonly]')).toBe(true);
+    expect(has('Input', '.ds-input__control::placeholder')).toBe(true);
+    expect(selectors('Select').filter((s) => /readonly|read-only|placeholder/.test(s))).toEqual([]);
+    expect(has('Select', '.ds-select__control', 'min-inline-size')).toBe(true);
+    expect(has('Input', '.ds-input__control', 'min-inline-size')).toBe(false);
+  });
+
   it('is the Input stylesheet apart from the placeholder rule, the read-only rule and the inline minimum: the same tokens, states and logical properties', () => {
     const placeholder = /\.ds-input__control::placeholder \{[^}]*\} ?/;
     const readonly = /\.ds-input__control\[readonly\] \{[^}]*\} ?/;

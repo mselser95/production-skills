@@ -397,3 +397,88 @@ describe('RadioGroup controlled and uncontrolled', () => {
     expect(inputOf(screen.getByRole('radio', { name: 'Solo' })).value).toBe('solo');
   });
 });
+
+describe('RadioGroup uncontrolled selection survives a remount of an option', () => {
+  function Toggling() {
+    const [shown, setShown] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setShown((v) => !v)}>
+          toggle pro
+        </button>
+        <RadioGroup legend="Plan" defaultValue="pro">
+          <Radio value="free">Free</Radio>
+          {shown ? <Radio value="pro">Pro</Radio> : null}
+        </RadioGroup>
+      </>
+    );
+  }
+
+  it('the user picks Free, the Pro option is removed and added again: Free stays selected and Pro does not take the choice back', async () => {
+    const user = userEvent.setup();
+    render(<Toggling />);
+    expect(radios().map((r) => r.checked)).toEqual([false, true]);
+    await user.click(screen.getByLabelText('Free'));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    expect(radios().map((r) => [r.value, r.checked])).toEqual([['free', true], ['pro', false]]);
+  });
+
+  it('an option that was never touched and is remounted still shows the default', async () => {
+    const user = userEvent.setup();
+    render(<Toggling />);
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    await user.click(screen.getByRole('button', { name: 'toggle pro' }));
+    expect(radios().map((r) => [r.value, r.checked])).toEqual([['free', false], ['pro', true]]);
+  });
+});
+
+describe('RadioGroup empty name, hint role and the option attributes the group owns', () => {
+  it('an empty name is no name: the options share a generated one and two groups still never merge', () => {
+    render(
+      <>
+        {pair({ name: '' })}
+        {pair({ name: '', legend: 'Other' })}
+      </>,
+    );
+    const names = radios().map((r) => r.name);
+    expect(names.every((n) => n !== '')).toBe(true);
+    expect(names[0]).toBe(names[1]);
+    expect(names[2]).toBe(names[3]);
+    expect(names[0]).not.toBe(names[2]);
+  });
+
+  it('the hint has no role: only the error is a live region', () => {
+    const { container } = render(pair({ hint: 'Later' }));
+    expect(container.querySelector('.ds-radio-group__hint')?.hasAttribute('role')).toBe(false);
+    for (const role of ['alert', 'status', 'log']) expect(screen.queryByRole(role)).toBeNull();
+  });
+
+  it('aria-invalid and aria-required passed to an option (a cast) are dropped: they belong to the group', () => {
+    const fromJavaScript: Record<string, unknown> = { 'aria-invalid': 'true', 'aria-required': 'true' };
+    render(
+      <RadioGroup legend="Plan">
+        <Radio value="free" {...fromJavaScript}>
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    const radio = radios()[0];
+    expect(radio?.hasAttribute('aria-invalid')).toBe(false);
+    expect(radio?.hasAttribute('aria-required')).toBe(false);
+  });
+
+  it("an option's own onChange runs first, then the group's", async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    render(
+      <RadioGroup legend="Plan" onChange={() => order.push('group')}>
+        <Radio value="free" onChange={() => order.push('option')}>
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    await user.click(screen.getByLabelText('Free'));
+    expect(order).toEqual(['option', 'group']);
+  });
+});

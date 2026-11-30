@@ -1,6 +1,6 @@
-import { useId } from 'react';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
+import { useFieldId } from '../../internal/fieldId.ts';
 import { isPresent } from '../../internal/present.ts';
 import './Textarea.css';
 
@@ -27,8 +27,7 @@ export interface TextareaProps extends Omit<ComponentPropsWithRef<'textarea'>, '
  * The component owns `role` (dropped), `aria-invalid` and `aria-describedby` (a caller's `aria-describedby` is kept and extended).
  */
 export function Textarea({ label, hint, error, invalid = false, id, className, disabled, required, rows = TEXTAREA_DEFAULT_ROWS, 'aria-describedby': describedBy, ref, ...rest }: TextareaProps) {
-  const generated = useId();
-  const fieldId = id ?? generated;
+  const fieldId = useFieldId(id);
   const hintId = `${fieldId}-hint`;
   const errorId = `${fieldId}-error`;
   const hasHint = isPresent(hint);

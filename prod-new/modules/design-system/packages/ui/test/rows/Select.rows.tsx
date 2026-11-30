@@ -73,4 +73,16 @@ export const rows: readonly Row[] = [
   },
   { component: 'Select', state: 'a long label and hint', render: () => <Select label="A label long enough that it has to wrap onto a second line in a narrow column" hint="A hint long enough that it also has to wrap onto a second line in a narrow column">{fruit}</Select> },
   { component: 'Select', state: 'inside a form, next to plain text', render: () => <form><p>Account</p><Select label="Fruit" name="fruit">{fruit}</Select></form> },
+  {
+    component: 'Select',
+    state: 'a long option label as a flex item of a narrow row (the wrapper is the item)',
+    render: () => (
+      <div style={{ display: 'flex', gap: '1rem', inlineSize: '16rem' }}>
+        <Select label="Plan" defaultValue="long">
+          <option value="long">An option label long enough that the closed control has to cut it short, and the field must not push the row wider than its container</option>
+        </Select>
+        <span>Next to it</span>
+      </div>
+    ),
+  },
 ];
