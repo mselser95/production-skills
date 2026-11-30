@@ -12,7 +12,8 @@
 # component" performed with the README's own Divider; the suite fails when the README's step list and the steps the walk
 # performs differ), then MUTATIONS of the package, each proven RED after its unmutated control ran GREEN the same way.
 # PKG_SRC=<dir> tests another copy of the package (mutation proofs of this script). Final line:
-# `<N> ok, <M> failed[, K skipped]`. Exit: 0 all ok - 1 a case failed - 2 cannot run.
+# `<N> ok, <M> failed[, K skipped]`. Exit: 0 all ok - 1 a case failed - 2 cannot run - 3 a green SUBSET run (DS_UI_SUBSET with
+# DS_UI_HARNESS_DEV=1: final line `SUBSET RUN (<pattern>): N ok, M failed — not a full run`; never a full pass, no gate may accept status 3).
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -43,6 +44,129 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
     esac
   done <<<"$1"
 }
+
+# BEGIN lane engine
+# ---- lanes: the queued cases run in N lanes, each lane with its OWN copy of the package (copied once, not per case). It is plain bash, defined here
+# (not inside the live section) so the engine's own proofs further down run it hermetically, on a scratch workspace, in the default run.
+# A queued case is `<function> <name> <args...>`; the function runs in a subshell whose `pk` and `tmp` are the lane's, so every case written against
+# "$pk" / "$tmp" (backups, the per-test-set control memo) is lane-private. node_modules/.pnpm, tokens and theme are shared and only read.
+# FAIL CLOSED: every queued case must leave ONE well-formed `COUNTS ok bad skipped nred` line in its own result file ($res/<i>.cnt). The engine
+# writes it after the case body returns, from the case's own counters, to a file the body never names; the counts are read from that file ONLY
+# (never from the case's printed output). A case that dies first (unbound variable, SIGKILL, out of memory), a lane that dies, a missing, empty,
+# doubled or malformed result: each is a FAIL harness line naming the case or the lane, counted. The end of the script is a flush barrier and
+# (queued cases) == (results replayed) is asserted. Results are replayed in queue order whatever the lane timing.
+queue=(); queue_names=(); queued_total=0; replayed_total=0; flushes=0; cap=""; cap_ok=0; cap_bad=0; cap_skipped=0; cap_nred=0
+lane_count() { # the CPUs this process may use (cgroup v2 cpu.max, or v1 cfs quota / period, when there is a quota), capped at 2
+  local c q p f root="${LANE_CGROUP_ROOT:-/sys/fs/cgroup}"
+  c="${LANE_NPROC:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+  if read -r q p 2>/dev/null <"$root/cpu.max" && [[ "$q" =~ ^[0-9]+$ && "$p" =~ ^[0-9]+$ && "$p" -gt 0 ]]; then q=$(((q + p - 1) / p)); [[ $q -lt $c ]] && c=$q; fi
+  for f in "$root/cpu" "$root/cpu,cpuacct"; do
+    [[ -r "$f/cpu.cfs_quota_us" && -r "$f/cpu.cfs_period_us" ]] || continue
+    read -r q <"$f/cpu.cfs_quota_us"; read -r p <"$f/cpu.cfs_period_us"
+    if [[ "$q" =~ ^[0-9]+$ && "$p" =~ ^[0-9]+$ && "$p" -gt 0 ]]; then q=$(((q + p - 1) / p)); [[ $q -lt 1 ]] && q=1; [[ $q -lt $c ]] && c=$q; fi
+    break
+  done
+  [[ $c -gt 2 ]] && c=2; [[ $c -lt 1 ]] && c=1
+  echo "$c"
+}
+queue_job() { # <function> <name> <args...>: the name (second word) is what a subset selects on and what a harness failure names
+  if [[ -n "${DS_UI_SUBSET:-}" && -z "${probe_lanes:-}" && ! "${2:-}" =~ $DS_UI_SUBSET ]]; then return 0; fi
+  queue+=("$(printf '%q ' "$@")"); queue_names+=("${2:-$1}"); queued_total=$((queued_total + 1))
+}
+shared_sig() { (cd "$ws/packages" && find tokens theme -type f -not -path '*/node_modules/*' -exec cksum {} + | sort | cksum); }
+nm_sig() { # <package dir>: the names and checksums of what the package's OWN node_modules holds, two levels deep, symlinks (the shared store) not followed
+  (cd "$1" 2>/dev/null && [[ -d node_modules ]] || { echo none; exit 0; }
+   { find node_modules -maxdepth 2 -not -path 'node_modules/.vite*' -not -path 'node_modules/.vitest*' -not -path 'node_modules/.cache*'
+     find node_modules -maxdepth 2 -type f -not -path 'node_modules/.vite*' -not -path 'node_modules/.vitest*' -not -path 'node_modules/.cache*' -exec cksum {} +; } 2>/dev/null | sort | cksum)
+}
+lane_ensure() { # <lane>: the lane's workspace exists (a pristine copy of the package, shared node_modules / tokens / theme)
+  local l="$tmp/lane$1"
+  [[ -d "$tmp/pristine-ui" ]] || cp -a "$pk" "$tmp/pristine-ui"
+  [[ -d "$l/packages/ui" ]] && return 0
+  mkdir -p "$l/packages" "$tmp/lanetmp$1"
+  cp "$ws/package.json" "$ws/tsconfig.base.json" "$ws/pnpm-workspace.yaml" "$l/"
+  ln -s "$ws/node_modules" "$l/node_modules"; ln -s "$ws/packages/tokens" "$l/packages/tokens"; ln -s "$ws/packages/theme" "$l/packages/theme"
+  cp -a "$tmp/pristine-ui" "$l/packages/ui"
+}
+lane_run() { # <lane> <lanes> <results dir>: queue entries l, l+lanes, ... in order; a dirty tree after one is reported, then restored
+  local l="$1" lanes="$2" res="$3" i d s base nm0 lpk="$tmp/lane$1/packages/ui" ltmp="$tmp/lanetmp$1"
+  read -r base <"$res/shared.sig"; nm0="$(nm_sig "$tmp/pristine-ui")"
+  for ((i = l; i < ${#queue[@]}; i += lanes)); do
+    (in_lane=$l; pk="$lpk"; tmp="$ltmp"; ok=0; bad=0; skipped=0; nred=0
+     eval "${queue[i]}"
+     printf 'COUNTS %s %s %s %s\n' "$ok" "$bad" "$skipped" "$nred" >"$res/$i.cnt.part" && mv "$res/$i.cnt.part" "$res/$i.cnt") >"$res/$i.out" 2>&1
+    d="$(diff -rq -x node_modules "$tmp/pristine-ui" "$lpk" 2>&1 | head -n 3 | sed "s#$tmp/##g" | tr '\n' ';')"
+    if [[ -n "$d" ]]; then
+      echo "harness: lane $l left its copy of the package dirty after queued case $((i + 1)) ($(head -c 60 <<<"${queue[i]}")): $d" >>"$res/$i.dirty"
+      rm -rf "$lpk"; cp -a "$tmp/pristine-ui" "$lpk"
+    elif [[ "$(nm_sig "$lpk")" != "$nm0" ]]; then
+      echo "harness: lane $l left its own node_modules changed after queued case $((i + 1)) (${queue_names[i]})" >>"$res/$i.dirty"
+      rm -rf "$lpk"; cp -a "$tmp/pristine-ui" "$lpk"
+    fi
+    s="$(shared_sig)"
+    if [[ "$s" != "$base" ]]; then echo "harness: queued case $((i + 1)) (${queue_names[i]}) wrote into the shared tokens/theme packages (or another lane did, in this window)" >>"$res/$i.dirty"; base="$s"; fi
+  done
+  return 0
+}
+_hfail() { # <mode> <message>: a harness failure, printed (or, in capture mode, captured) and counted
+  if [[ "$1" == capture ]]; then cap+="FAIL $2"$'\n'; cap_bad=$((cap_bad + 1)); else fail "$2"; fi
+}
+read_counts() { # <file>: sets c1..c4 from the file's ONE `COUNTS a b c d` line. 0 ok - 1 missing or empty - 2 not exactly one well-formed line
+  local all="" re=$'^COUNTS ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)\n$'
+  [[ -f "$1" ]] || return 1
+  IFS= read -r -d '' all <"$1" || :
+  [[ -n "$all" ]] || return 1
+  [[ "$all" =~ $re ]] || return 2
+  c1=$((10#${BASH_REMATCH[1]})); c2=$((10#${BASH_REMATCH[2]})); c3=$((10#${BASH_REMATCH[3]})); c4=$((10#${BASH_REMATCH[4]}))
+}
+flush_jobs() { # [capture]: run the queue; print the results in queue order (or, with `capture`, leave the lines in $cap and the counts in $cap_ok/bad/skipped/nred)
+  local mode="${1:-}" n=${#queue[@]} lanes="${probe_lanes:-$lane_n}" l i rc cr line nm res c1 c2 c3 c4 pids=()
+  [[ $n -gt 0 ]] || return 0
+  [[ $lanes -gt $n ]] && lanes=$n
+  flushes=$((flushes + 1)); res="$tmp/res.$flushes"; mkdir -p "$res"; cap=""; cap_ok=0; cap_bad=0; cap_skipped=0; cap_nred=0; shared_sig >"$res/shared.sig"
+  for ((l = 0; l < lanes; l++)); do lane_ensure "$l"; done
+  for ((l = 0; l < lanes; l++)); do lane_run "$l" "$lanes" "$res" & pids[l]=$!; done
+  for ((l = 0; l < lanes; l++)); do
+    wait "${pids[l]}"; rc=$?
+    [[ $rc -eq 0 ]] || _hfail "$mode" "harness: lane $l exited with status $rc before it finished its queue"
+  done
+  for ((i = 0; i < n; i++)); do
+    nm="${queue_names[i]}"
+    if [[ -f "$res/$i.out" ]]; then
+      while IFS= read -r line; do if [[ "$mode" == capture ]]; then cap+="$line"$'\n'; else printf '%s\n' "$line"; fi; done <"$res/$i.out"
+    fi
+    if [[ -f "$res/$i.dirty" ]]; then
+      while IFS= read -r line; do _hfail "$mode" "$line"; done <"$res/$i.dirty"
+    fi
+    replayed_total=$((replayed_total + 1))
+    read_counts "$res/$i.cnt"; cr=$?
+    case $cr in
+      0) if [[ "$mode" == capture ]]; then cap_ok=$((cap_ok + c1)); cap_bad=$((cap_bad + c2)); cap_skipped=$((cap_skipped + c3)); cap_nred=$((cap_nred + c4))
+         else ok=$((ok + c1)); bad=$((bad + c2)); skipped=$((skipped + c3)); nred=$((nred + c4)); fi;;
+      1) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced no result: it died before finishing";;
+      *) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced a malformed result";;
+    esac
+  done
+  queue=(); queue_names=()
+}
+engine_finish() { # the END of the script is a flush barrier and a count check: nothing queued may be dropped or lost
+  if [[ ${#queue[@]} -gt 0 ]]; then fail "harness: ${#queue[@]} queued case(s) were still waiting at the end of the script (no flush_jobs after the last queue_job); running them now"; flush_jobs; fi
+  [[ $queued_total -eq $replayed_total ]] || fail "harness: $queued_total case(s) were queued but $replayed_total result(s) were replayed"
+  [[ -n "${tmp:-}" && -e "$tmp/barrier-missing" ]] && fail "harness: a serial case reached the package while mutants were queued (a flush_jobs barrier is missing)"
+  return 0
+}
+finish_summary() { # the final line and the exit status. A subset run is never a full pass: its own line, and status 3 even when green
+  local summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"
+  if [[ -n "${DS_UI_SUBSET:-}" ]]; then
+    echo "SUBSET RUN ($DS_UI_SUBSET): $ok ok, $bad failed — not a full run"
+    [[ $bad -eq 0 ]] && return 3
+    return 1
+  fi
+  echo "$summary"
+  [[ $((ok + bad)) -gt 0 ]] || return 2
+  [[ $bad -eq 0 ]]
+}
+# END lane engine
 
 # ---- manifest: allow-list and catalog rules, read from the monorepo-root module's own definitions
 py_out="$(python3 -I -B - "$pkg/package.json" "$root_mod" <<'PY'
@@ -305,7 +429,7 @@ else
       [[ -z "${in_lane:-}" && ${#queue[@]} -gt 0 ]] && : > "$tmp/barrier-missing"
       (cd "$pk" && if [[ -n "$e" && -f "$e" ]]; then shift; timeout 90 node "$e" "$@" 2>&1; else timeout 90 pnpm exec "$@" 2>&1; fi)
     }
-    queue=(); in_lane=""
+    in_lane=""
     out="$(pm tsc -p tsconfig.json)" && pass "live: typecheck (tsc -p tsconfig.json) is clean" || fail "live: typecheck" "$(head -c 300 <<<"$out")"
     out="$(pm vitest run)"; rc=$?
     summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
@@ -417,66 +541,8 @@ PY
       cp "$tmp/orig.bak" "$file"
       verdict "$name" "$mrc" "$m" "$must"
     }
-    # ---- lanes: the queued mutants run in N lanes, each lane with its OWN copy of the package (copied once, not per mutant)
-    # A queued mutant is `<function> <args>`; the function runs in a subshell whose `pk` and `tmp` are the lane's, so every case written against
-    # "$pk" / "$tmp" (backups, the per-test-set control memo) is lane-private. node_modules/.pnpm, tokens and theme are shared and only read: a
-    # mutant never edits them (a signature of both is checked around every flush). Results are replayed in queue order whatever the lane timing.
-    lane_count() { # the CPUs this process may use (cgroup quota when there is one), capped at 2
-      local c q p
-      c="$(nproc 2>/dev/null || echo 1)"
-      if read -r q p 2>/dev/null </sys/fs/cgroup/cpu.max && [[ "$q" =~ ^[0-9]+$ && "$p" =~ ^[0-9]+$ && "$p" -gt 0 ]]; then q=$(((q + p - 1) / p)); [[ $q -lt $c ]] && c=$q; fi
-      [[ $c -gt 2 ]] && c=2; [[ $c -lt 1 ]] && c=1
-      echo "$c"
-    }
-    lane_n="$(lane_count)"; flushes=0
-    queue_job() { # <function> <args...>
-      if [[ -n "${DS_UI_SUBSET:-}" && -z "${probe_lanes:-}" && ! "${2:-}" =~ $DS_UI_SUBSET ]]; then return 0; fi
-      queue+=("$(printf '%q ' "$@")")
-    }
-    shared_sig() { (cd "$ws/packages" && find tokens theme -type f -not -path '*/node_modules/*' -exec cksum {} + | sort | cksum); }
-    lane_ensure() { # <lane>: the lane's workspace exists (a pristine copy of the package, shared node_modules / tokens / theme)
-      local l="$tmp/lane$1"
-      [[ -d "$tmp/pristine-ui" ]] || cp -a "$pk" "$tmp/pristine-ui"
-      [[ -d "$l/packages/ui" ]] && return 0
-      mkdir -p "$l/packages" "$tmp/lanetmp$1"
-      cp "$ws/package.json" "$ws/tsconfig.base.json" "$ws/pnpm-workspace.yaml" "$l/"
-      ln -s "$ws/node_modules" "$l/node_modules"; ln -s "$ws/packages/tokens" "$l/packages/tokens"; ln -s "$ws/packages/theme" "$l/packages/theme"
-      cp -a "$tmp/pristine-ui" "$l/packages/ui"
-    }
-    lane_run() { # <lane> <lanes> <results dir>: queue entries l, l+lanes, ... in order; a dirty tree after one is reported, then restored
-      local l="$1" lanes="$2" res="$3" i d lpk="$tmp/lane$1/packages/ui" ltmp="$tmp/lanetmp$1"
-      for ((i = l; i < ${#queue[@]}; i += lanes)); do
-        (in_lane=$l; pk="$lpk"; tmp="$ltmp"; ok=0; bad=0; skipped=0; nred=0
-         eval "${queue[i]}"; echo "@counts $ok $bad $skipped $nred") >"$res/$i" 2>&1
-        d="$(diff -rq -x node_modules "$tmp/pristine-ui" "$lpk" 2>&1 | head -n 3 | sed "s#$tmp/##g" | tr '\n' ';')"
-        if [[ -n "$d" ]]; then
-          echo "FAIL harness: lane $l left its copy of the package dirty after queued case $((i + 1)) ($(head -c 60 <<<"${queue[i]}")): $d" >>"$res/$i"; echo "@counts 0 1 0 0" >>"$res/$i"
-          rm -rf "$lpk"; cp -a "$tmp/pristine-ui" "$lpk"
-        fi
-      done
-    }
-    flush_jobs() { # [capture]: run the queue; print the results in queue order (or, with `capture`, leave them in $cap and count nothing)
-      local n=${#queue[@]} lanes="${probe_lanes:-$lane_n}" l i line c1 c2 c3 c4 res sig
-      [[ $n -gt 0 ]] || return 0
-      [[ $lanes -gt $n ]] && lanes=$n
-      flushes=$((flushes + 1)); res="$tmp/res.$flushes"; mkdir -p "$res"; cap=""; sig="$(shared_sig)"
-      for ((l = 0; l < lanes; l++)); do lane_ensure "$l"; done
-      for ((l = 0; l < lanes; l++)); do lane_run "$l" "$lanes" "$res" & done
-      wait
-      for ((i = 0; i < n; i++)); do
-        while IFS= read -r line; do
-          if [[ "$line" == "@counts "* ]]; then
-            read -r _ c1 c2 c3 c4 <<<"$line"
-            [[ "${1:-}" == capture ]] || { ok=$((ok + c1)); bad=$((bad + c2)); skipped=$((skipped + c3)); nred=$((nred + c4)); }
-          elif [[ "${1:-}" == capture ]]; then cap+="$line"$'\n'
-          else echo "$line"; fi
-        done <"$res/$i"
-      done
-      if [[ "$(shared_sig)" != "$sig" ]]; then
-        if [[ "${1:-}" == capture ]]; then cap+="FAIL harness: a queued case wrote into the shared tokens/theme packages"$'\n'; else fail "harness: a queued case wrote into the shared tokens/theme packages"; fi
-      fi
-      queue=()
-    }
+    # ---- lanes: the engine (lane_count, queue_job, flush_jobs, engine_finish ...) is defined near the top of this script; lane_n is read here
+    lane_n="$(lane_count)"
     mutate() { queue_job mutate_now "$@"; }
     B=src/components/Button/Button.tsx; BC=src/components/Button/Button.css; BT=src/components/Button/Button.test.tsx
     G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx; IT=test/interactive.test.tsx
@@ -1430,7 +1496,7 @@ PY
       mv "$tmp/Switch.rows.away" "$pk/test/rows/Switch.rows.tsx"
       verdict "a component whose rows file is gone" "$mrc" "$m" "has at least one row"
     }
-    rows_gone() { queue_job rows_gone_now; }
+    rows_gone() { queue_job rows_gone_now "a component whose rows file is gone"; }
     rows_gone
     # a component directory added by hand: files written, control GREEN first, removed afterwards
     ghost_now() { # <name> <files...> : a Ghost component exported from index.ts
@@ -1461,7 +1527,7 @@ PY
       rm -rf "$pk/src/components/Ghost"; cp "$idx_bak" "$pk/src/index.ts"
       verdict "a component exported with no render row" "$mrc" "$m" "has at least one row"
     }
-    ghost_rows() { queue_job ghost_rows_now; }
+    ghost_rows() { queue_job ghost_rows_now "a component exported with no render row"; }
     ghost() { queue_job ghost_now "$@"; }
     ghost_rows
     ghost "a component exported without a test file" tsx css
@@ -1490,23 +1556,26 @@ PY
     [[ ! -e "$tmp/barrier-missing" ]] && pass "live: lanes: no serial case reached the package while mutants were still queued (the printed order is the written order)" || fail "live: lanes: a serial case ran while mutants were queued (a flush_jobs barrier is missing)"
     # ---- the lane engine itself, each case run through the SAME engine on two lanes (forced, whatever the CPU count) and judged on the captured lines
     probe_leak() { printf 'left behind\n' > "$pk/src/zz-probe-leak.txt"; pass "probe leak"; }
-    probe_same_file() { # <marker>: write a marker into Button.tsx, give the other lane time to write its own, read it back, restore
+    probe_bar="$tmp/probe-barrier"; mkdir -p "$probe_bar"
+    probe_wait() { local k=0; while [[ ! ( -e "$probe_bar/$1.A" && -e "$probe_bar/$1.B" ) && $k -lt 300 ]]; do sleep 0.1; k=$((k + 1)); done; }
+    probe_same_file() { # <marker>: write a marker into Button.tsx, wait until BOTH lanes have written theirs (a file barrier, not a sleep), read it back, restore
       local f="$pk/$B" mine="$1" seen
       cp "$f" "$tmp/probe.bak"; printf '// lane marker %s\n' "$mine" >> "$f"
-      sleep 1
+      : > "$probe_bar/wrote.$mine"; probe_wait wrote
       seen="$(grep -c 'lane marker' "$f")"
+      : > "$probe_bar/read.$mine"; probe_wait read
       grep -q "lane marker $mine\$" "$f" && [[ "$seen" -eq 1 ]] && pass "probe same file $mine: only my change" || fail "probe same file $mine: saw $seen marker lines"
       cp "$tmp/probe.bak" "$f"
     }
-    probe_lanes=2; queue=()
+    probe_lanes=2
     queue_job mutate_now "probe: a patch that does not apply" "$B" "$BT" "never" "THIS TEXT IS NOT IN THE FILE" "x"
     flush_jobs capture
     grep -Fq "FAIL mutant probe: a patch that does not apply: the patch did not apply exactly as written" <<<"$cap" && ! grep -q '^ok ' <<<"$cap" \
       && pass "live: lanes: a mutant whose patch does not apply is reported as before (FAIL mutant ...: the patch did not apply exactly as written)" \
       || fail "live: lanes: a patch that does not apply was not reported as before" "$(head -c 200 <<<"$cap")"
-    queue_job probe_leak; queue_job probe_leak
+    queue_job probe_leak "leak in the first lane"; queue_job probe_leak "leak in the second lane"
     flush_jobs capture
-    { grep -Eq "^FAIL harness: lane 0 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap" && grep -Eq "^FAIL harness: lane 1 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap"; } \
+    { grep -Eq "^FAIL harness: lane 0 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap" && grep -Eq "^FAIL harness: lane 1 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap" && [[ $cap_bad -eq 2 && $cap_ok -eq 2 ]]; } \
       && pass "live: lanes: a lane whose copy is left dirty fails the suite, naming the lane and the file (lane 0 and lane 1 both checked)" \
       || fail "live: lanes: a dirty lane was not reported with its lane and file" "$(head -c 240 <<<"$cap")"
     queue_job probe_same_file A; queue_job probe_same_file B
@@ -1521,6 +1590,108 @@ PY
   fi
 fi
 
-summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
-[[ $((ok + bad)) -gt 0 ]] || exit 2
-[[ $bad -eq 0 ]]
+# ---- the lane engine's own proofs (hermetic: the engine text is cut out of THIS file and run on a scratch workspace; each proof is judged on the
+# engine's real output, then the SAME proof is run against a copy of the engine with ONE guard removed and must go RED)
+self="${BASH_SOURCE[0]}"; eng_file="$tmp/engine.sh"; proof_n=0
+{ grep -E '^(ok=0; bad=0|pass\(\)|fail\(\)|skip\(\))' "$self"; sed -n '/^# BEGIN lane engine$/,/^# END lane engine$/p' "$self"; } >"$eng_file"
+proof_run() { # <engine file> <scenario text>: runs the scenario against a scratch workspace, in a clean environment; $pr_out
+  local eng="$1" scen="$2" d
+  d="$tmp/proof.$((proof_n += 1))"
+  mkdir -p "$d/ws/node_modules/.pnpm" "$d/ws/packages/tokens" "$d/ws/packages/theme" "$d/ws/packages/ui/src" "$d/ws/packages/ui/node_modules/.bin" "$d/t"
+  printf '{}\n' >"$d/ws/package.json"; printf '{}\n' >"$d/ws/tsconfig.base.json"; printf 'packages:\n' >"$d/ws/pnpm-workspace.yaml"
+  printf 'a\n' >"$d/ws/packages/tokens/t.css"; printf 'b\n' >"$d/ws/packages/theme/h.css"; printf 'x\n' >"$d/ws/packages/ui/src/x.txt"
+  printf '#!/bin/sh\n' >"$d/ws/packages/ui/node_modules/.bin/vitest"; ln -s ../../../node_modules/.pnpm "$d/ws/packages/ui/node_modules/dep"
+  { printf 'set -uo pipefail\nd=%q; pdir=%q; ws="$d/ws"; pk="$ws/packages/ui"; tmp="$d/t"; lane_n=2; probe_lanes=""; in_lane=""; nred=0\nsource %q\n' "$d" "$d" "$eng"
+    printf 'good() { pass "case $1"; }\n%s\nengine_finish; finish_summary; echo "RC=$?"\n' "$scen"; } >"$d/run.sh"
+  pr_out="$(cd "$d" && env -i PATH="$PATH" HOME="$d" TMPDIR="$d" bash "$d/run.sh" 2>&1)"
+}
+eng_mutate() { # <in> <out> <from> <to>: <from> must occur exactly once
+  python3 -I -B -c 'import sys
+s = open(sys.argv[1]).read()
+sys.exit(3) if s.count(sys.argv[3]) != 1 else open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))' "$@"
+}
+engine_proof() { # <label> <scenario> <judge function> <from> <to>: control GREEN on the real engine, RED on the engine with <from> replaced by <to>
+  local label="$1" scen="$2" judge="$3" mut="$tmp/engine.mut.$proof_n"
+  proof_run "$eng_file" "$scen"
+  "$judge" || { fail "harness proof: $label: control (the real engine) does not satisfy the proof" "$(head -c 300 <<<"$pr_out" | tr '\n' '|')"; return; }
+  eng_mutate "$eng_file" "$mut" "$4" "$5" || { fail "harness proof: $label: the guard text to remove was not found exactly once in the engine"; return; }
+  proof_run "$mut" "$scen"
+  if "$judge"; then fail "harness proof: $label: still green with the guard removed (the proof does not bite)"
+  else pass "harness proof: $label (control GREEN, RED with the guard removed)"; fi
+}
+has() { grep -Fq -- "$1" <<<"$pr_out"; }
+hasx() { grep -Fxq -- "$1" <<<"$pr_out"; }
+j_died() { has 'FAIL case B printed FAIL first' && has 'FAIL harness: case 2 (B) produced no result: it died before finishing' && hasx '3 ok, 1 failed' && hasx 'RC=1'; }
+j_lane() { has 'FAIL harness: lane 0 exited with status 137' && has 'FAIL harness: case 1 (K0) produced no result' && has 'FAIL harness: case 3 (C) produced no result' && ! has 'lane 1 exited' && hasx '2 ok, 3 failed' && hasx 'RC=1'; }
+j_stray() { hasx 'ok   noisy' && hasx '2 ok, 0 failed' && hasx 'RC=0' && ! has 'harness'; }
+j_late() { hasx 'ok   case B' && has 'FAIL harness: 1 queued case(s) were still waiting at the end of the script' && hasx '2 ok, 1 failed' && hasx 'RC=1'; }
+j_count() { has 'FAIL harness: 2 case(s) were queued but 0 result(s) were replayed' && hasx 'RC=1'; }
+j_subset() { hasx 'SUBSET RUN (^keep): 1 ok, 0 failed — not a full run' && ! has 'case drop' && hasx 'RC=3'; }
+j_leak() { has 'FAIL harness: lane 0 left its copy of the package dirty after queued case 1' && has 'FAIL harness: lane 1 left its copy of the package dirty after queued case 2' && hasx '2 ok, 2 failed' && hasx 'RC=1'; }
+j_nm() { has 'FAIL harness: lane 0 left its own node_modules changed after queued case 1 (N)' && ! has 'lane 1 left' && hasx '2 ok, 1 failed' && hasx 'RC=1'; }
+j_shared() { has 'FAIL harness: queued case 1 (S) wrote into the shared tokens/theme packages' && hasx 'RC=1'; }
+j_same() { hasx 'ok   same file A: only my change' && hasx 'ok   same file B: only my change' && hasx '2 ok, 0 failed' && hasx 'RC=0'; }
+j_lanes() { hasx 'LC none=2 v1one=1 v1half=1 v1two=2 v1unl=2 v1acct=1 v2one=1 v2max=2'; }
+j_read() { hasx 'RD g1=0:1,2,3,4 g2=2 g3=2 g4=1 g5=2 gone=1'; }
+S_DIED='dies() { fail "case $1 printed FAIL first"; echo "$undefined_var_for_the_proof"; }
+queue_job good A; queue_job dies B; queue_job good C; queue_job good D; flush_jobs'
+S_KILL='killed() { fail "case $1 printed FAIL first"; kill -9 "$BASHPID"; }
+queue_job good A; queue_job killed B; queue_job good C; queue_job good D; flush_jobs'
+S_LANE='lane_killer() { local me="$BASHPID" lp; lp="$(ps -o ppid= -p "$me" | tr -d " ")"; kill -9 "$lp"; kill -9 "$me"; }
+queue_job lane_killer K0; queue_job good B; queue_job good C; queue_job good D; flush_jobs'
+S_STRAY='noisy() { echo "COUNTS 5 0 0 0"; echo "@counts 5 0 0 0"; echo "COUNTS 1 1 1 1" >&2; pass "noisy"; }
+queue_job noisy N; queue_job good B; flush_jobs'
+S_LATE='queue_job good A; flush_jobs; queue_job good B'
+S_COUNT='queue_job good A; queue_job good B; queue=(); queue_names=()'
+S_SUBSET='DS_UI_SUBSET="^keep"; queue_job good keep1; queue_job good drop1; flush_jobs'
+S_LEAK='leak() { printf "x\n" > "$pk/src/zz-leak.txt"; pass "leak"; }
+queue_job leak L0; queue_job leak L1; flush_jobs'
+S_NM='nmwrite() { printf x > "$pk/node_modules/zz-own.txt"; pass "nmwrite"; }
+cachewrite() { mkdir -p "$pk/node_modules/.vite/vitest"; printf x > "$pk/node_modules/.vite/vitest/results.json"; pass "cachewrite"; }
+queue_job nmwrite N; queue_job cachewrite C; flush_jobs'
+S_SHARED='shw() { printf "zz\n" >> "$ws/packages/tokens/t.css"; pass "shw"; }
+queue_job shw S; flush_jobs'
+S_SAME='bar_wait() { local k=0; while [[ ! ( -e "$pdir/$1.A" && -e "$pdir/$1.B" ) && $k -lt 300 ]]; do sleep 0.1; k=$((k + 1)); done; }
+samefile() { local f="$pk/src/x.txt" mine="$1" seen
+  cp "$f" "$tmp/x.bak"; printf "marker %s\n" "$mine" >> "$f"
+  : > "$pdir/wrote.$mine"; bar_wait wrote
+  seen="$(grep -c marker "$f")"
+  : > "$pdir/read.$mine"; bar_wait read
+  if grep -q "marker $mine\$" "$f" && [[ "$seen" -eq 1 ]]; then pass "same file $mine: only my change"; else fail "same file $mine: saw $seen marker lines"; fi
+  cp "$tmp/x.bak" "$f"; }
+queue_job samefile A; queue_job samefile B; flush_jobs'
+S_LANES='mk() { mkdir -p "$pdir/cg/$1/$2"; printf "%s\n" "$3" > "$pdir/cg/$1/$2/$4"; printf "%s\n" "$5" > "$pdir/cg/$1/$2/$6"; }
+mkdir -p "$pdir/cg/none" "$pdir/cg/v2one" "$pdir/cg/v2max"
+mk v1one cpu 100000 cpu.cfs_quota_us 100000 cpu.cfs_period_us
+mk v1half cpu 50000 cpu.cfs_quota_us 100000 cpu.cfs_period_us
+mk v1two cpu 150000 cpu.cfs_quota_us 100000 cpu.cfs_period_us
+mk v1unl cpu -1 cpu.cfs_quota_us 100000 cpu.cfs_period_us
+mk v1acct cpu,cpuacct 100000 cpu.cfs_quota_us 100000 cpu.cfs_period_us
+printf "100000 100000\n" > "$pdir/cg/v2one/cpu.max"; printf "max 100000\n" > "$pdir/cg/v2max/cpu.max"
+lc() { LANE_NPROC=4 LANE_CGROUP_ROOT="$pdir/cg/$1" lane_count; }
+echo "LC none=$(lc none) v1one=$(lc v1one) v1half=$(lc v1half) v1two=$(lc v1two) v1unl=$(lc v1unl) v1acct=$(lc v1acct) v2one=$(lc v2one) v2max=$(lc v2max)"'
+S_READ='printf "COUNTS 1 2 3 4\n" > "$pdir/g1"; printf "COUNTS 1 2 3 4\nCOUNTS 9 9 9 9\n" > "$pdir/g2"; printf "COUNTS 1 2\n" > "$pdir/g3"; : > "$pdir/g4"; printf "COUNTS 1 2 3 4\n\n" > "$pdir/g5"
+r() { c1=-; c2=-; c3=-; c4=-; read_counts "$pdir/$1"; local rc=$?; if [[ $rc -eq 0 ]]; then echo "$rc:$c1,$c2,$c3,$c4"; else echo "$rc"; fi; }
+echo "RD g1=$(r g1) g2=$(r g2) g3=$(r g3) g4=$(r g4) g5=$(r g5) gone=$(r gone)"'
+engine_proof "a case that prints FAIL and then dies (unbound variable) is counted as a failure of that case" "$S_DIED" j_died '1) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced no result: it died before finishing";;' '1) :;;'
+engine_proof "a case killed with SIGKILL is counted as a failure of that case" "$S_KILL" j_died '1) _hfail "$mode" "harness: case $((i + 1)) ($nm) produced no result: it died before finishing";;' '1) :;;'
+engine_proof "a lane killed mid-queue fails the suite, naming the lane and every lost case" "$S_LANE" j_lane '[[ $rc -eq 0 ]] || _hfail "$mode" "harness: lane $l exited with status $rc before it finished its queue"' ':'
+engine_proof "a stray COUNTS / @counts line in a case's output does not change the totals (the counts come from a file the case does not write)" "$S_STRAY" j_stray 'read_counts "$res/$i.cnt"' 'read_counts "$res/$i.out"'
+engine_proof "a case queued after the last flush is run by the end-of-script barrier and reported" "$S_LATE" j_late '; flush_jobs; fi' '; fi'
+engine_proof "queued cases != replayed results fails loudly with both numbers" "$S_COUNT" j_count '[[ $queued_total -eq $replayed_total ]]' 'true'
+engine_proof "a subset run ends with its own final line and a distinct non-zero status (3), never a full pass" "$S_SUBSET" j_subset '    [[ $bad -eq 0 ]] && return 3' '    [[ $bad -eq 0 ]] && return 0'
+engine_proof "a dirty lane copy is counted (2 lanes, 2 ok, 2 failed) and not only printed" "$S_LEAK" j_leak 'while IFS= read -r line; do _hfail "$mode" "$line"; done <"$res/$i.dirty"' 'while IFS= read -r line; do echo "FAIL $line"; done <"$res/$i.dirty"'
+engine_proof "a write into the lane's own node_modules is caught, a write into the vitest cache is not" "$S_NM" j_nm '"$(nm_sig "$lpk")" != "$nm0"' '0 -eq 1'
+engine_proof "a write into the shared tokens/theme is caught after the case that did it, and names it" "$S_SHARED" j_shared '[[ "$s" != "$base" ]]' '[[ 0 -eq 1 ]]'
+engine_proof "two lanes that both hold a change on the same file at the same moment (file barrier, no sleep) do not see each other's" "$S_SAME" j_same 'lpk="$tmp/lane$1/packages/ui"' 'lpk="$tmp/lane0/packages/ui"'
+engine_proof "lane_count honours a cgroup v1 quota (cpu and cpu,cpuacct), -1 as none, and still the v2 cpu.max" "$S_LANES" j_lanes 'for f in "$root/cpu" "$root/cpu,cpuacct"; do' 'for f in; do'
+engine_proof "a result file is exactly one well-formed counts line (missing, empty, doubled, trailing blank, short: refused)" "$S_READ" j_read ']+)\n$'"'" ']+)\n'"'"
+# every queue_job call names its case (a subset selects on the name, a harness failure quotes it)
+nameless_calls() { grep -cE 'queue_job +[A-Za-z_][A-Za-z0-9_]*( *[;}]| *$)' "$1"; }
+printf '    ghost_rows() { queue_%s ghost_rows_now; }\n' job >"$tmp/nameless.txt"
+[[ "$(nameless_calls "$self")" -eq 0 && "$(nameless_calls "$tmp/nameless.txt")" -eq 1 ]] \
+  && pass "harness proof: every queue_job call passes a name (control: a nameless call is counted, none in this file)" \
+  || fail "harness proof: a queue_job call has no name" "$(grep -nE 'queue_job +[A-Za-z_][A-Za-z0-9_]*( *[;}]| *$)' "$self" | head -n 2 | head -c 200)"
+engine_finish
+finish_summary
+exit $?
