@@ -1,5 +1,6 @@
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
+import { isPresent } from '../../internal/present.ts';
 import './Button.css';
 
 /** Variants the theme contract can express: one per `color.action.<name>` group. */
@@ -49,7 +50,8 @@ export function Button({
     }
     onClick?.(event);
   };
-  const has = (node: ReactNode): boolean => node !== undefined && node !== null;
+  // React renders nothing for null, undefined, a boolean or the empty string: none of them is a label or an icon (isPresent).
+  const has = isPresent;
   const spinner = <span className="ds-button__spinner" aria-hidden="true" />;
   // One rule: the button does not change size when it starts loading. The spinner takes the place of the icon: the leading one, or, with
   // no label and no leading icon, the trailing one. It is drawn over the slot, which keeps its size (see .ds-button__icon--busy). Only a

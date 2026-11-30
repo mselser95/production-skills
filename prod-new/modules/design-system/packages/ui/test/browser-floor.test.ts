@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BROWSERS, FLOOR_TABLE, REFUSED_TABLE, UNIVERSAL, computeFloor, featuresOf, floorSentence, unlistedFeatures } from './browser-floor.ts';
+import { BROWSERS, FLOOR_TABLE, REFUSED_TABLE, UNIVERSAL, computeFloor, featuresOf, floorClaimFindings, floorSentence, refusedSyntax, unlistedFeatures } from './browser-floor.ts';
 import type { FloorRow } from './browser-floor.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -115,9 +115,95 @@ describe('the floor is computed, and the README states the computed numbers', ()
     expect(readme, `the README must contain exactly:\n${floorSentence(floor)}`).toContain(floorSentence(floor));
   });
 
+  it('the README states a floor exactly once: the computed sentence occurs once and no other text names a browser next to a number', () => {
+    expect(floorClaimFindings(readme, floorSentence(floor))).toEqual([]);
+  });
+
+  it('a second, contradicting floor sentence (or a second copy of the computed one, or none) is a finding', () => {
+    const sentence = floorSentence(floor);
+    expect(floorClaimFindings(`# R\n\n${sentence}\n`, sentence)).toEqual([]);
+    expect(floorClaimFindings(`${sentence}\nThe floor is Chrome 60 and Safari 12.\n`, sentence).join('\n')).toContain('README.md:2:');
+    expect(floorClaimFindings(`${sentence}\nWorks from Firefox\n78.\n`, sentence)).toHaveLength(1);
+    expect(floorClaimFindings(`${sentence}\n${sentence}\n`, sentence).join('\n')).toContain('occurs 2 times');
+    expect(floorClaimFindings('nothing here', sentence).join('\n')).toContain('occurs 0 times');
+    expect(floorClaimFindings(`${sentence}\nChrome, Edge, Firefox and Safari are the browsers.\n`, sentence)).toEqual([]);
+  });
+
   it('the README names no logical corner radius (no stylesheet uses one) and says where the table is', () => {
     expect(readme).not.toContain('logical corner radii');
     expect(readme).toContain('`test/browser-floor.ts`');
     expect([...used].filter((f) => /^border-(start|end)-(start|end)-radius$/.test(f))).toEqual([]);
+  });
+});
+
+describe('what the collector cannot classify is refused, not guessed', () => {
+  const NESTING = "nested rules are refused: the package's stylesheets are flat (nesting is newer than the browser floor)";
+  const button = readFileSync(join(src, 'components', 'Button', 'Button.css'), 'utf8');
+
+  it('today\'s stylesheets use no nesting, no refused at-rule and no media syntax beyond the grammar', () => {
+    expect(sheets.flatMap((s) => refusedSyntax(s.name, s.css))).toEqual([]);
+  });
+
+  it('a style rule inside a style rule is refused, naming the sheet, the selector and the rule (appended to the real Button.css)', () => {
+    const out = unlistedFeatures('Button.css', `${button}\n.ds-button { .ds-button__label { padding-inline: var(--ds-space-inline-sm); } }`);
+    expect(out.join('\n')).toContain('Button.css');
+    expect(out.join('\n')).toContain('.ds-button');
+    expect(out.join('\n')).toContain(NESTING);
+  });
+
+  it('an at-rule inside a style rule is refused', () => {
+    const out = unlistedFeatures('Button.css', `${button}\n.ds-button { @media (forced-colors: active) { border-color: var(--ds-color-border-default); } }`);
+    expect(out.join('\n')).toContain(NESTING);
+  });
+
+  it('nesting with an & is refused, and the feature is a refused row, never a table row', () => {
+    const css = '.a { &:hover { color: var(--ds-color-text-primary); } }';
+    expect(refusedSyntax('A.css', css).join('\n')).toContain(NESTING);
+    expect(featuresOf(css).has('nesting (&)')).toBe(true);
+    expect(REFUSED_TABLE.map((r) => r.feature)).toContain('nesting (&)');
+    expect(FLOOR_TABLE.map((r) => r.feature)).not.toContain('nesting (&)');
+  });
+
+  it('an at-rule at the top level that contains style rules is NOT nesting', () => {
+    const css = '@media (forced-colors: active) { .a { border-color: var(--ds-color-border-default); } .b { color: var(--ds-color-text-primary); } }\n@keyframes k { to { transform: rotate(1turn); } }';
+    expect(refusedSyntax('A.css', css)).toEqual([]);
+  });
+
+  it.each([
+    ['or', '@media (prefers-reduced-motion: reduce) or (forced-colors: active) { .a { animation: none; } }'],
+    ['not', '@media not (forced-colors: active) { .a { color: var(--ds-color-text-primary); } }'],
+    ['only', '@media only screen and (forced-colors: active) { .a { color: var(--ds-color-text-primary); } }'],
+    ['a comma list', '@media (forced-colors: active), (prefers-reduced-motion: reduce) { .a { color: var(--ds-color-text-primary); } }'],
+    ['a range', '@media (0 < width) { .a { color: var(--ds-color-text-primary); } }'],
+    ['a range with >=', '@media (width >= 40em) { .a { color: var(--ds-color-text-primary); } }'],
+    ['nested parentheses', '@media ((forced-colors: active)) { .a { color: var(--ds-color-text-primary); } }'],
+    ['a function in a value', '@media (min-width: calc(1px)) { .a { color: var(--ds-color-text-primary); } }'],
+    ['a type that is not listed', '@media tv and (forced-colors: active) { .a { color: var(--ds-color-text-primary); } }'],
+    ['two features with no and', '@media (forced-colors: active) (prefers-reduced-motion: reduce) { .a { color: var(--ds-color-text-primary); } }'],
+  ])('a media prelude with %s is refused, and the message quotes the prelude', (_name, css) => {
+    const out = refusedSyntax('A.css', css);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('the media query is refused');
+    expect(out[0]).toContain(css.slice(0, css.indexOf(' {')));
+  });
+
+  it('the media shapes that are allowed: (name), (name: value), a type, and and-joined features', () => {
+    for (const q of ['(forced-colors)', '(forced-colors: active)', 'screen and (forced-colors: active)', '(forced-colors: active) and (prefers-reduced-motion: reduce)', 'all']) {
+      expect(refusedSyntax('A.css', `@media ${q} { .a { color: var(--ds-color-text-primary); } }`), q).toEqual([]);
+    }
+    expect(refusedSyntax('A.css', '@media { .a { color: red; } }')).toHaveLength(1);
+  });
+
+  it('an unknown media feature name that is in the right shape is still found by the table (not refused, not accepted)', () => {
+    expect(unlistedFeatures('A.css', '@media (min-width: 5px) { .a { color: var(--ds-color-text-primary); } }').join('\n')).toContain('@media (min-width)');
+  });
+
+  it('an at-rule other than @media and @keyframes is refused outright (@supports, @layer, @container, @import), quoting it', () => {
+    for (const css of ['@supports (display: grid) { .a { color: var(--ds-color-text-primary); } }', '@layer base { .a { color: var(--ds-color-text-primary); } }', '@import "x.css";']) {
+      const out = refusedSyntax('A.css', css);
+      expect(out, css).toHaveLength(1);
+      expect(out[0]).toContain('the at-rule is refused');
+      expect(out[0]).toContain(css.split(' ')[0] ?? '');
+    }
   });
 });

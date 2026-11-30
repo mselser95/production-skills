@@ -52,8 +52,9 @@ the tokens carry no colours for one; a test fails if a variant appears without a
 - `leadingIcon` / `trailingIcon` are decorative (`aria-hidden`); the accessible name comes from the children, or from
   `aria-label` for an icon-only button. The component owns the size of the REPLACED content, not of the slot: an `svg` or an `img` that is a direct
   child of `.ds-button__icon` is a square from the space scale (24 px at `md` and above, 16 at `sm`, `object-fit: contain`), so a graphic with no
-  `width` and `height` (an inline `svg` is 300 by 150 by default) or a large image does not set the size of the button. The slot sizes itself to its
-  content, so a text glyph keeps its own width (a word is as wide as the word).
+  `width` and `height` (an inline `svg` is 300 by 150 by default) or a large image does not set the size of the button. The slot sets no width or height of its
+  own, only a minimum equal to the spinner's size (the spinner replaces the icon while loading and must not stick out), so a text glyph keeps its own
+  width above that minimum.
 - One rule for `loading`: the button does not change size when it starts loading. The spinner takes the place of the icon: the leading one, or,
   with no label and no leading icon, the trailing one (an icon-only button). It is drawn over that slot, which keeps its size (the icon stays in it,
   hidden). A button with no icon to take over (a label alone) gets the spinner beside the label and is wider while it loads: it has no slot to reuse,
@@ -188,7 +189,7 @@ re-fetched.)
 A `Button` whose only content is an icon. It renders the `Button` component with the graphic in Button's decorative icon slot, so the native
 `<button type="button">`, `disabled`, `loading`, the `type` default and the owned `aria-busy` / `aria-disabled` are Button's own and are not
 copied. The package ships no icon set: the caller passes an inline graphic as `children`. The icon box is Button's own (`.ds-button__icon`:
-the slot sizes itself to its content; an `svg` or an `img` child is a square from the space scale, smaller at `sm`), which an icon button inherits
+the slot sets no width or height, only a minimum equal to the spinner's size, so a glyph keeps its own width above it; an `svg` or an `img` child is a square from the space scale, smaller at `sm`), which an icon button inherits
 and does not duplicate, so a graphic with no `width` and `height`, or a large image, does not size the button. The box is as wide as it is tall
 (the control height of the size, `min-inline-size`) for a graphic and for a text glyph that fits inside it; a longer glyph (a word wider than the
 box) widens the button past square instead of overflowing, and a button that wide changes size when `loading` replaces the glyph with the spinner.
@@ -329,10 +330,13 @@ the message into an existing callout after load, or changes its text, chooses th
   `overflow-wrap: anywhere`: a long word overflows; `@media (forced-colors)`: it only matters in that mode). `test/browser-floor.test.ts` walks
   EVERY stylesheet under `src/` and requires every property, custom property, value function (`calc()`, `var()`, `min()`, `color-mix()`, ...),
   pseudo-class and pseudo-element, at-rule and media feature it finds to be in that table or in `UNIVERSAL`, the short list of features that
-  every browser had at or before the computed floor (the test checks that rule against the versions written there): an unlisted feature fails the
-  test naming the stylesheet and the feature, so a new CSS feature forces a decision about the floor. Not collected: the keywords of a property
+  every browser had at or before the computed floor (the test checks that rule against the versions written there): an unlisted property, selector part,
+  value function, at-rule or media feature fails the test naming the stylesheet and the feature, so each one forces a decision about the floor.
+  What the collector cannot classify is REFUSED, not guessed, and the stylesheets stay flat by rule: a rule nested inside a style rule (with or without
+  `&`), an at-rule other than `@media` and `@keyframes`, and a media query outside the shape `[all|screen|print] and (name) and (name: value)` (`or`,
+  `not`, `only`, a comma list, a range with `<` `>` `=`, nested parentheses) fail the same test, quoting the rule or the query. Not collected: the keywords of a property
   (`overflow-wrap: anywhere` is a row because it is newer than its property and is matched as that exact pair; a new keyword of a known property is
-  not found), units, and selector parts other than pseudos, attribute selectors, combinators and `&`. The package imports no stylesheet from the
+  not found), units, and selector parts other than pseudos, attribute selectors and combinators. The package imports no stylesheet from the
   theme (the components name its tokens with `var()` and the consumer loads the theme), so there is no theme stylesheet to walk; the test checks
   that no `.css` import leaves the package. The floor is the per-browser MAXIMUM over the `required` rows that a stylesheet uses, and a test compares
   the sentence below with the computed one, word for word, so it cannot drift:

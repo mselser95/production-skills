@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { BADGE_TONES } from '../src/components/Badge/Badge.tsx';
 import { BUTTON_SIZES } from '../src/components/Button/Button.tsx';
 import { CALLOUT_TONES } from '../src/components/Callout/Callout.tsx';
-import { parseCss, stripCss } from './css.ts';
+import { parseCss, spinnerSizeFindings, stripCss, subjectsOf } from './css.ts';
 
 const components = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
 const names = readdirSync(components, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
@@ -142,5 +142,45 @@ describe('Button owns the size of the REPLACED content of its icon slots, not of
     expect(value('Button', '.ds-button__icon--busy', 'visibility')).toBe('hidden');
     expect(value('Button', '.ds-button__icon--busy > .ds-button__spinner', 'visibility')).toBe('visible');
     expect(value('Button', '.ds-button__icon--busy > .ds-button__spinner', 'position')).toBe('absolute');
+  });
+});
+
+describe('the spinner and its slot have ONE size source, across every component stylesheet', () => {
+  const sheets = names.map((name) => ({ name: `${name}.css`, css: raw(name) }));
+  const real = (override: { name: string; extra: string }) => sheets.map((s) => (s.name === override.name ? { ...s, css: `${s.css}\n${override.extra}` } : s));
+
+  it('today\'s stylesheets: every spinner size, every slot minimum and the one declaration of --_spinner-size are the guaranteed ones', () => {
+    expect(sheets.map((s) => s.name)).toContain('IconButton.css');
+    expect(spinnerSizeFindings(sheets)).toEqual([]);
+  });
+
+  it('a compound selector in IconButton.css that sizes the spinner from another token is refused', () => {
+    const out = spinnerSizeFindings(real({ name: 'IconButton.css', extra: '.ds-button.ds-icon-button .ds-button__spinner { inline-size: var(--ds-space-inline-lg); block-size: var(--ds-space-inline-lg); }' }));
+    expect(out).toHaveLength(2);
+    expect(out.join('\n')).toContain('IconButton.css');
+    expect(out.join('\n')).toContain("the spinner's inline-size must be var(--_spinner-size)");
+  });
+
+  it('a compound selector in Button.css that sizes the spinner (width, a list selector, a pseudo) is refused', () => {
+    for (const extra of ['.ds-button--lg .ds-button__spinner { width: var(--ds-space-inline-lg); }', '.a, .ds-button__icon--busy > .ds-button__spinner { height: var(--ds-space-inline-lg); }', '.ds-button__spinner:not(.x) { inline-size: var(--ds-space-inline-lg); }']) {
+      expect(spinnerSizeFindings(real({ name: 'Button.css', extra })), extra).toHaveLength(1);
+    }
+  });
+
+  it('--_spinner-size may be declared only on .ds-button in Button.css (another selector, another sheet: refused)', () => {
+    expect(spinnerSizeFindings(real({ name: 'Button.css', extra: '.ds-button--lg { --_spinner-size: var(--ds-space-inline-lg); }' }))).toHaveLength(1);
+    expect(spinnerSizeFindings(real({ name: 'IconButton.css', extra: '.ds-button { --_spinner-size: var(--ds-space-inline-lg); }' }))).toHaveLength(1);
+    expect(spinnerSizeFindings(real({ name: 'Card.css', extra: '.ds-button { --_spinner-size: var(--ds-space-inline-lg); }' }))).toHaveLength(1);
+  });
+
+  it('a slot minimum that is not the spinner\'s size is refused in any compound form (a rule that is not about the slot or the spinner is not)', () => {
+    expect(spinnerSizeFindings(real({ name: 'IconButton.css', extra: '.ds-icon-button .ds-button__icon { min-inline-size: var(--ds-space-inline-lg); }' }))).toHaveLength(1);
+    expect(spinnerSizeFindings(real({ name: 'IconButton.css', extra: '.ds-icon-button .ds-button__icon { min-inline-size: var(--_spinner-size); }' }))).toEqual([]);
+    expect(spinnerSizeFindings(real({ name: 'IconButton.css', extra: '.ds-button__spinner .ds-icon-button { inline-size: var(--ds-space-inline-lg); }' }))).toEqual([]);
+    expect(spinnerSizeFindings(real({ name: 'IconButton.css', extra: '.ds-button__icon--busy { min-inline-size: var(--ds-space-inline-lg); }' }))).toEqual([]);
+  });
+
+  it('subjectsOf reads the last compound of every selector in a list', () => {
+    expect(subjectsOf('.a .b > .c:hover, .d')).toEqual(['.c:hover', '.d']);
   });
 });

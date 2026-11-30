@@ -1,17 +1,20 @@
 // The browser floor, as data. The README states a floor; this file COMPUTES it from the CSS features the shipped stylesheets use, so the
 // sentence cannot be written from memory. test/browser-floor.test.ts walks every stylesheet under src/, collects every feature (property
 // name, custom property, value function, pseudo-class and pseudo-element, at-rule, media feature), and requires each to be in FLOOR_TABLE
-// or in UNIVERSAL. A feature in neither fails the test and names the stylesheet and the feature: a new CSS feature forces a decision here.
+// or in UNIVERSAL. A feature in neither fails the test and names the stylesheet and the feature: a new property, selector part or at-rule feature forces a decision here.
+//
+// REFUSED, not guessed: what the collector cannot classify (a nested rule, an at-rule other than @media and @keyframes, a media query
+// beyond `[type] and (name) and (name: value)`) fails by `refusedSyntax`, so the stylesheets stay flat.
 //
 // Not collected: the VALUE keywords of a property (`overflow-wrap: anywhere` is a table row because it is newer than its property, and is
 // recognised as that exact `property: value` pair; a new keyword of a known property is not found), units, and selectors beyond their
-// pseudo parts, attribute selectors, combinators and `&`.
+// pseudo parts, attribute selectors and combinators.
 //
 // Versions are the first STABLE desktop release with the feature, unprefixed, behind no flag; `null` means no stable release has it.
 // Mobile browsers are out of scope.
 // `source` is `unverified` until a row is checked against the published compatibility data, then `verified: <date>`.
 
-import { parseCss, stripCss } from './css.ts';
+import { parseCss, parseMedia, stripCss } from './css.ts';
 
 export const BROWSERS = ['chrome', 'edge', 'firefox', 'safari'] as const;
 export type Browser = (typeof BROWSERS)[number];
@@ -59,6 +62,7 @@ export const FLOOR_TABLE: readonly FloorRow[] = [
 /** Features this package REFUSES by rule (test/css.ts: `:dir()` follows the language, an x-axis `translate` does not mirror), kept with their versions so they are not re-entered by guess. The test checks no stylesheet uses them. */
 export const REFUSED_TABLE: readonly FloorRow[] = [
   row(':dir()', 120, 120, 49, 16.4, 'required', 'verified: 2026-11-29', 'refused by directionFindings'),
+  row('nesting (&)', 112, 112, 117, 16.5, 'required', 'unverified', 'refused by refusedSyntax: the stylesheets are flat, nested rules are not understood by an older browser (the whole rule is dropped)'),
   row('translate', 104, 104, 72, 14.1, 'required', 'verified: 2026-11-29', 'the individual property, refused by directionFindings when its x value is not zero'),
 ];
 
@@ -110,7 +114,7 @@ export function featuresOf(css: string, pairs: ReadonlySet<string> = new Set(FLO
     const selector = d.selector.replace(/\[[^\]]*\]/g, '');
     for (const m of selector.matchAll(/(::?)([a-z-]+)(\()?/gi)) out.add(`${m[1] ?? ''}${(m[2] ?? '').toLowerCase()}${m[3] === undefined ? '' : '()'}`);
     if (/[+>~]/.test(selector)) out.add('selector combinators');
-    if (selector.includes('&')) out.add('nesting (&)');
+    if (selector.includes('&')) out.add('nesting (&)'); // a refused feature (REFUSED_TABLE): refusedSyntax names the rule that holds it
   }
   for (const p of preludes) {
     const at = /^@([a-z-]+)/i.exec(p.text)?.[1]?.toLowerCase();
@@ -121,10 +125,34 @@ export function featuresOf(css: string, pairs: ReadonlySet<string> = new Set(FLO
   return out;
 }
 
-/** The features a stylesheet uses that are in neither list, as messages naming the stylesheet and the feature. */
+const MAX_PRELUDE = 120;
+/**
+ * Syntax this collector cannot classify, REFUSED and not guessed (the stylesheets are flat by rule): a style rule or an at-rule inside a
+ * style rule (nesting is newer than the floor and `featuresOf` would see it only by an `&`), an at-rule other than `@media` and
+ * `@keyframes` (their conditions are not read), and a media prelude outside the grammar of `parseMedia`.
+ */
+export function refusedSyntax(sheet: string, css: string): string[] {
+  const parsed = parseCss(stripCss(css));
+  const out: string[] = [];
+  for (const n of parsed.nested) out.push(`${sheet}:${n.line} ${n.parent}: \`${n.text.slice(0, MAX_PRELUDE)}\` is inside a style rule: nested rules are refused: the package's stylesheets are flat (nesting is newer than the browser floor)`);
+  for (const p of parsed.preludes) {
+    const at = /^@([a-z-]+)/i.exec(p.text)?.[1]?.toLowerCase();
+    if (at === 'keyframes') continue;
+    if (at !== 'media') {
+      out.push(`${sheet}:${p.line} \`${p.text.slice(0, MAX_PRELUDE)}\`: the at-rule is refused: only @media (a listed grammar) and @keyframes are read, a condition of any other at-rule is not`);
+      continue;
+    }
+    const m = parseMedia(p.text);
+    if (!m.ok) out.push(`${sheet}:${p.line} \`${p.text.slice(0, MAX_PRELUDE)}\`: the media query is refused (${m.why}); allowed: an optional media type and \`and\`-joined (name) or (name: value) features`);
+  }
+  return out;
+}
+
+/** The features a stylesheet uses that are in neither list, and the syntax it uses that is refused, as messages naming the stylesheet. */
 export function unlistedFeatures(sheet: string, css: string, table: readonly FloorRow[] = FLOOR_TABLE, universal: readonly UniversalRow[] = UNIVERSAL): string[] {
+  const refused = refusedSyntax(sheet, css);
   const known = new Set([...table.map((r) => r.feature), ...universal.map((r) => r.feature)]);
-  return [...featuresOf(css)].filter((f) => !known.has(f)).sort().map((f) => `${sheet}: the CSS feature \`${f}\` is not in test/browser-floor.ts: add it to FLOOR_TABLE (with its role) or, if every browser at the floor has it, to UNIVERSAL`);
+  return [...refused, ...[...featuresOf(css)].filter((f) => !known.has(f)).sort().map((f) => `${sheet}: the CSS feature \`${f}\` is not in test/browser-floor.ts: add it to FLOOR_TABLE (with its role) or, if every browser at the floor has it, to UNIVERSAL`)];
 }
 
 // ---- computing
@@ -152,4 +180,23 @@ const NAMES: Readonly<Record<Browser, string>> = { chrome: 'Chrome', edge: 'Edge
 export function floorSentence(floor: Record<Browser, Floor>): string {
   const parts = BROWSERS.map((b) => `${NAMES[b]} ${floor[b].version === null ? 'none' : String(floor[b].version)} (${floor[b].setBy.map((f) => `\`${f}\``).join(' and ')})`);
   return `Computed browser floor: ${parts.join(', ')}.`;
+}
+
+/** A browser name followed, within a few characters, by a number or `none`: a claim about a version (`Chrome 88`, `Safari/Edge 15.4`, `Firefox none`). */
+const VERSION_CLAIM = /\b(?:chrome|edge|firefox|safari)\b[^.]{0,12}?(?:\d|\bnone\b)/gi;
+
+/**
+ * Exactly ONE place in a README states a browser floor: the computed sentence occurs exactly once, and no other text names a browser
+ * next to a number (a second, contradicting floor). Messages carry the line.
+ */
+export function floorClaimFindings(readme: string, sentence: string): string[] {
+  const out: string[] = [];
+  const count = readme.split(sentence).length - 1;
+  if (count !== 1) out.push(`the computed floor sentence occurs ${count} times, expected exactly once`);
+  const rest = readme.replaceAll(sentence, (m) => ' '.repeat(m.length));
+  for (const m of rest.matchAll(VERSION_CLAIM)) {
+    const line = rest.slice(0, m.index).split('\n').length;
+    out.push(`README.md:${line}: \`${m[0].replace(/\s+/g, ' ')}\` states a browser version outside the computed floor sentence: the floor is stated once`);
+  }
+  return out;
 }
