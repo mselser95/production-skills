@@ -210,4 +210,21 @@ describe('Link refuses javascript: URLs', () => {
     const { container } = render(<Link href="/a" {...bypass}>Nothing</Link>);
     expect(container.querySelector('a')?.hasAttribute('href')).toBe(false);
   });
+
+  it('carries the icon-only modifier exactly when the link has no children of its own', () => {
+    render(
+      <>
+        <Link href="/a" aria-label="Home" leadingIcon={icon} />
+        <Link href="/b" target="_blank" newWindowLabel={WORDS} aria-label="Site" trailingIcon={icon} />
+        <Link href="/c" variant="standalone" aria-label="Menu" leadingIcon={icon} />
+        <Link href="/d">Docs</Link>
+        <Link href="/e" target="_blank" newWindowLabel={WORDS} leadingIcon={icon}>
+          Docs
+        </Link>
+      </>,
+    );
+    const has = (href: string) => document.querySelector(`a[href="${href}"]`)?.classList.contains('ds-link--icon-only');
+    expect(['/a', '/b', '/c'].map(has)).toEqual([true, true, true]);
+    expect(['/d', '/e'].map(has)).toEqual([false, false]);
+  });
 });

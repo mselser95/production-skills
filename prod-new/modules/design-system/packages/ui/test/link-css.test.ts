@@ -77,4 +77,24 @@ describe('Link stylesheet', () => {
     expect(value('.ds-link__cue', 'display')).toBeUndefined();
     expect(value('.ds-link__cue', 'visibility')).toBeUndefined();
   });
+
+  it('in forced colours a standalone link is underlined at rest; the inline variant has no forced-colours override', () => {
+    const fc = raw.replace(/\/\*[\s\S]*?\*\//g, '').match(/@media \(forced-colors: active\)\s*\{([\s\S]*?\n\})/);
+    expect(fc, 'a forced-colors block exists').not.toBeNull();
+    const inner = fc?.[1] ?? '';
+    expect(inner).toMatch(/\.ds-link--standalone:any-link\s*\{\s*text-decoration:\s*underline;\s*\}/);
+    expect(inner).not.toMatch(/\.ds-link:any-link/);
+    expect(inner).not.toMatch(/\bnone\b/);
+  });
+
+  it('an icon-only link has a transparent border of the token width, which the block padding or margin pays for; no other variant has a border', () => {
+    expect(value('.ds-link--icon-only:any-link', 'border')).toBe('var(--ds-border-width-thin) solid transparent');
+    expect(value('.ds-link--icon-only:any-link', 'padding-block')).toBe('calc(var(--ds-space-inset-xs) - var(--ds-border-width-thin))');
+    expect(value('.ds-link--icon-only:any-link', 'margin-inline')).toBe('calc(-1 * var(--ds-border-width-thin))');
+    expect(value('.ds-link--standalone.ds-link--icon-only:any-link', 'padding-block')).toBe('calc(var(--ds-space-inset-sm) - var(--ds-border-width-thin))');
+    expect(value('.ds-link--standalone.ds-link--icon-only:any-link', 'padding-inline')).toBe('calc(var(--ds-space-inline-xs) - var(--ds-border-width-thin))');
+    expect(decls.filter((d) => /^border(-(?!radius)|$)/.test(d.prop)).map((d) => d.selector)).toEqual(['.ds-link--icon-only:any-link']);
+    expect(value('.ds-link:any-link', 'border')).toBeUndefined();
+    expect(value('.ds-link--standalone:any-link', 'border')).toBeUndefined();
+  });
 });

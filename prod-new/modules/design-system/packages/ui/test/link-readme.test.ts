@@ -27,7 +27,7 @@ describe('README: Link', () => {
   });
 
   it('says an inline link is always underlined, a standalone one gains it on hover and focus, and no prop removes it', () => {
-    for (const phrase of ['1.4.1', 'F73', 'G183', 'always underlined', 'on hover AND on keyboard focus', 'no prop that removes the underline']) expect(text, `missing ${phrase}`).toContain(phrase);
+    for (const phrase of ['1.4.1', 'F73', 'G183', 'always underlined', 'on hover AND on keyboard focus', 'no prop that removes the underline', 'underlined at rest too', 'ds-link--icon-only', 'Text links get no such border']) expect(text, `missing ${phrase}`).toContain(phrase);
   });
 
   it('says visited is not styled, and why', () => {

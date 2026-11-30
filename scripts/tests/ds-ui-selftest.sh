@@ -1178,6 +1178,25 @@ PY
     mutate "readme: Link no longer says what the size check measures" README.md "$LRT" "target-size claim" "EVERY enabled \`a[href]\`" "SOME enabled \`a[href]\`"
     mutate "readme: Link no longer says what is not here (a router)" README.md "$LRT" "what is not here" "(1) A router." "(1) Routing."
     mutate "readme: Link no longer says aria-disabled still navigates" README.md "$LRT" "what is not here" "\`aria-disabled\` on an anchor" "\`aria-current\` on an anchor"
+    mutate "css: Link forced-colours rule no longer underlines the standalone variant" $LKC "$LCT" "in forced colours a standalone link is underlined" "  .ds-link--standalone:any-link {
+    text-decoration: underline;" "  .ds-link--standalone:any-link {
+    text-decoration: none;"
+    mutate "css: Link forced-colours underline is on the inline variant instead" $LKC "$LCT" "in forced colours a standalone link is underlined" "  .ds-link--standalone:any-link {
+    text-decoration: underline;" "  .ds-link:any-link {
+    text-decoration: underline;"
+    mutate "css: Link icon-only border is drawn in a visible colour" $LKC "$LCT" "icon-only link has a transparent border" "  border: var(--ds-border-width-thin) solid transparent;" "  border: var(--ds-border-width-thin) solid currentcolor;"
+    mutate "css: Link icon-only border does not use the width token" $LKC "$LCT $G" "icon-only link has a transparent border|no stylesheet has a finding" "  border: var(--ds-border-width-thin) solid transparent;" "  border: 1px solid transparent;"
+    mutate "css: Link icon-only block padding does not pay for the border" $LKC "$LCT" "icon-only link has a transparent border" "  padding-block: calc(var(--ds-space-inset-xs) - var(--ds-border-width-thin));" "  padding-block: var(--ds-space-inset-xs);"
+    mutate "css: Link inline variant gets a border" $LKC "$LCT" "icon-only link has a transparent border" "  border-radius: var(--ds-radius-sm);
+}
+
+.ds-link:any-link:hover {" "  border-radius: var(--ds-radius-sm);
+  border: var(--ds-border-width-thin) solid transparent;
+}
+
+.ds-link:any-link:hover {"
+    mutate "Link: the icon-only modifier is never written" $LK "$LKT" "icon-only modifier exactly when" "iconOnly && 'ds-link--icon-only'" "false && 'ds-link--icon-only'"
+    mutate "Link: the icon-only modifier is always written" $LK "$LKT" "icon-only modifier exactly when" "iconOnly && 'ds-link--icon-only'" "true && 'ds-link--icon-only'"
     rows_away Link
     # the types: a link with no href, a role, a new window without its words, the words without a new window, a named browsing context or no name stops being refused, and the typechecker turns RED
     flush_jobs
