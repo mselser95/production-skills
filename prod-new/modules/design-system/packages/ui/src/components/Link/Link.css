@@ -1,0 +1,76 @@
+/* Every value is a token (var(--ds-...)). The guard in test/guard.test.ts refuses a raw colour, length or duration.
+   Every rule that styles the link is on `:any-link`: an anchor with no `href` (a refused `javascript:` URL) is a placeholder, not a link, and is drawn as plain text.
+   `:visited` is not styled. The theme contract has a link colour and a hover colour and no visited colour, so a visited link looks like an unvisited one
+   (the colour rule below covers both). */
+.ds-link:any-link {
+  color: var(--ds-color-text-link);
+  text-decoration: underline;
+  text-decoration-thickness: var(--ds-border-width-thin);
+  overflow-wrap: anywhere;
+  /* The box of an inline link grows by this much above and below the text without changing the height of its line: the click target is the
+     box, and the target size check measures it. The text around it needs a line height of at least the relaxed one to hold the extra. */
+  padding-block: var(--ds-space-inset-xs);
+  border-radius: var(--ds-radius-sm);
+}
+
+.ds-link:any-link:hover {
+  color: var(--ds-color-text-link-hover);
+  text-decoration-thickness: var(--ds-border-width-medium);
+}
+
+/* A link outside running text: no underline at rest (it is not inside a sentence, so colour alone is allowed), the underline on hover and on keyboard focus. */
+.ds-link--standalone:any-link {
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: var(--ds-space-inline-lg);
+  padding-block: var(--ds-space-inset-sm);
+  padding-inline: var(--ds-space-inline-xs);
+  text-align: center;
+  text-decoration: none;
+}
+
+.ds-link--standalone:any-link:hover,
+.ds-link--standalone:any-link:focus-visible {
+  text-decoration: underline;
+}
+
+.ds-link:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+/* The icon is a decorative box before or after the text. It is an atomic inline, so the underline of the link is not drawn through it. */
+.ds-link__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+.ds-link__icon--leading {
+  margin-inline-end: var(--ds-space-inline-sm);
+}
+
+.ds-link__icon--trailing {
+  margin-inline-start: var(--ds-space-inline-sm);
+}
+
+.ds-link__icon > :is(svg, img) {
+  flex: none;
+  inline-size: var(--ds-space-inline-md);
+  block-size: var(--ds-space-inline-md);
+  object-fit: contain;
+}
+
+/* The words that warn of a new window: part of the accessible name, not drawn (the visually hidden idiom). */
+.ds-link__cue {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

@@ -56,6 +56,7 @@ export const FLOOR_TABLE: readonly FloorRow[] = [
   row('accent-color', 93, 93, 92, 26.2, 'enhancement', 'verified: 2026-11-29', "the checkbox is drawn in the platform's default accent colour (Safari 15.4 to 26.1 support it partially: no minimum contrast)"),
   row('gap', 84, 84, 63, 14.1, 'enhancement', 'verified: 2026-11-29', 'flex items (icon and label, control and label) touch: spacing is lost, nothing overlaps'),
   row('overflow-wrap: anywhere', 80, 80, 65, 15.4, 'enhancement', 'verified: 2026-11-29', 'the declaration is dropped: an unbroken long word overflows its box instead of wrapping'),
+  row('text-decoration-thickness', 89, 89, 70, 12.1, 'enhancement', 'verified: 2026-11-30', 'the declaration is dropped: the underline of a link keeps the browser\'s own thickness (it is still drawn, so the link is still told from the text without colour), and hover does not thicken it'),
   row('@media (forced-colors)', 89, 79, 89, 16, 'enhancement', 'verified: 2026-11-29', 'the rule only matters in forced-colours mode (the Switch thumb border); without the query that mode is not detected. Safari parses the query from 16 but `active` never matches there'),
 ];
 
@@ -93,8 +94,11 @@ export const UNIVERSAL: readonly UniversalRow[] = [
   u('max-inline-size', 57, 41, 12.1), u('min-block-size', 57, 41, 12.1), u('min-inline-size', 57, 41, 12.1), u('object-fit', 32, 36, 10),
   u('opacity', 1, 1, 1), u('outline', 1, 1.5, 1.2), u('outline-offset', 4, 15, 5), u('overflow-wrap', 23, 49, 7), u('padding', 1, 1, 1),
   u('position', 1, 1, 1), u('text-align', 1, 1, 1), u('transform', 36, 16, 9), u('transition', 26, 16, 9), u('visibility', 1, 1, 1),
+  u('resize', 1, 4, 3),
+  u('margin-inline-end', 69, 41, 12.1), u('text-decoration', 1, 1, 1), u('overflow', 1, 1, 1), u('clip', 1, 1, 1), u('white-space', 1, 1, 1), u('vertical-align', 1, 1, 1),
+  u('flex-wrap', 29, 28, 9), u('align-self', 29, 20, 9),
   // values, pseudos, at-rules, syntax
-  u('calc()', 26, 16, 7), u('var()', 49, 31, 9.1), u('rotate()', 36, 16, 9), u('custom property', 49, 31, 9.1),
+  u('rect()', 1, 1, 1), u(':any-link', 65, 50, 9), u('calc()', 26, 16, 7), u('var()', 49, 31, 9.1), u('rotate()', 36, 16, 9), u('custom property', 49, 31, 9.1),
   u(':hover', 1, 1, 1), u(':active', 1, 1, 1), u(':checked', 1, 1, 3.1), u(':disabled', 1, 1, 3.1), u('::placeholder', 57, 51, 10.1),
   u('@keyframes', 43, 16, 9), u('@media', 21, 3.5, 4), u('@media (prefers-reduced-motion)', 74, 63, 10.1),
   u('attribute selector', 1, 1, 3), u('selector combinators', 1, 1, 1),

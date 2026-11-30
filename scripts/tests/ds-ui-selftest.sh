@@ -25,6 +25,10 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-ui.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 
+# DS_UI_SUBSET=<ERE> keeps only the queued mutants whose first argument (their name) matches. It exists to iterate on THIS harness, so it is
+# refused unless DS_UI_HARNESS_DEV=1 is also set; it never changes the default run (unset: every case runs).
+if [[ -n "${DS_UI_SUBSET:-}" && "${DS_UI_HARNESS_DEV:-}" != 1 ]]; then echo "FAIL: DS_UI_SUBSET is for developing this harness and needs DS_UI_HARNESS_DEV=1" >&2; exit 2; fi
+
 ok=0; bad=0; skipped=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
@@ -163,6 +167,7 @@ scan_mutant "a use client directive" components/Button/Button.tsx "'use client';
 scan_mutant "an any annotation" components/Button/Button.tsx 'export const y = (z: any) => z;'
 scan_mutant "a hex colour in the Input stylesheet" components/Input/Input.css '.x { color: #cc0000; }'
 scan_mutant "a 18px length in the Checkbox stylesheet" components/Checkbox/Checkbox.css '.x { inline-size: 18px; }'
+scan_mutant "a 18px length in the RadioGroup stylesheet" components/RadioGroup/RadioGroup.css '.x { inline-size: 18px; }'
 scan_mutant "a 150ms duration in the Switch stylesheet" components/Switch/Switch.css '.x { transition: translate 150ms; }'
 scan_mutant "an inline style in the Switch component" components/Switch/Switch.tsx 'export const z = <i style={{ margin: 0 }} />;'
 printf '.x { border: 1px solid transparent; margin: 0px; width: 50%%; flex: 1; transform: rotate(360deg); animation-delay: 0s; }\n' >> "$tmp/src-ctl/components/Button/Button.css"
@@ -283,13 +288,24 @@ elif ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; the
 else
   ws="$tmp/ws"; mkdir -p "$ws/packages" "$tmp/pnpmhome"
   export PNPM_HOME="$tmp/pnpmhome" npm_config_cache="$tmp/cache" npm_config_store_dir="$tmp/store" CI=true
+  # node's on-disk compile cache (keyed by file content, so never stale): every vitest start loads the same few MB of vite / jsdom / react
+  export NODE_COMPILE_CACHE="$tmp/node-compile-cache"
   cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$root_mod/pnpm-workspace.yaml" "$ws/"
   cp -R "$ds_pkgs/tokens" "$ws/packages/tokens"; cp -R "$ds_pkgs/theme" "$ws/packages/theme"; cp -R "$pkg" "$ws/packages/ui"; pk="$ws/packages/ui"
   ins="$(cd "$ws" && NODE_OPTIONS="--dns-result-order=ipv4first --no-network-family-autoselection" timeout 200 pnpm install --ignore-scripts 2>&1 | tail -n 3)"
   if [[ ! -d "$pk/node_modules" ]]; then fail "live: pnpm install" "$(tr '\n' ' ' <<<"$ins" | head -c 240)"
   else
     pass "live: pnpm install --ignore-scripts into a scratch workspace (strict catalog, minimumReleaseAge, strict peers)"
-    pm() { (cd "$pk" && timeout 90 pnpm exec "$@" 2>&1); }
+    # pm <tool> <args>: vitest and tsc start as `node <entry>` -- the pnpm wrapper costs a second node start (~0.25 s of CPU) per call and adds
+    # nothing (measured: same output, same exit status); any other tool still goes through `pnpm exec`.
+    pm() {
+      local e=""
+      case "$1" in vitest) e="node_modules/vitest/vitest.mjs";; tsc) e="node_modules/typescript/bin/tsc";; esac
+      # a serial case that reaches the real package while mutants are still queued would print out of order: loud, not silent
+      [[ -z "${in_lane:-}" && ${#queue[@]} -gt 0 ]] && : > "$tmp/barrier-missing"
+      (cd "$pk" && if [[ -n "$e" && -f "$e" ]]; then shift; timeout 90 node "$e" "$@" 2>&1; else timeout 90 pnpm exec "$@" 2>&1; fi)
+    }
+    queue=(); in_lane=""
     out="$(pm tsc -p tsconfig.json)" && pass "live: typecheck (tsc -p tsconfig.json) is clean" || fail "live: typecheck" "$(head -c 300 <<<"$out")"
     out="$(pm vitest run)"; rc=$?
     summary_line="$(grep -E 'Tests +[0-9]+' <<<"$out" | head -n 1 | sed 's/^ *//')"
@@ -390,7 +406,7 @@ PY
       else pass "mutant $name: control GREEN, mutant RED in /$must/"; nred=$((nred + 1)); fi
     }
     # mutate <name> <file under the package> <test files> <failing-test regex> <old> <new> [<old> <new> ...]
-    mutate() {
+    mutate_now() {
       local name="$1" file="$pk/$2" tests="$3" must="$4" m mrc; shift 4
       cp "$file" "$tmp/orig.bak"
       control_ok "$tests" || { fail "mutant $name: control (unmutated) is not green" "$(grep -E 'FAIL' <<<"${ctl_out:-}" | head -n 2 | head -c 200)"; return; }
@@ -401,6 +417,67 @@ PY
       cp "$tmp/orig.bak" "$file"
       verdict "$name" "$mrc" "$m" "$must"
     }
+    # ---- lanes: the queued mutants run in N lanes, each lane with its OWN copy of the package (copied once, not per mutant)
+    # A queued mutant is `<function> <args>`; the function runs in a subshell whose `pk` and `tmp` are the lane's, so every case written against
+    # "$pk" / "$tmp" (backups, the per-test-set control memo) is lane-private. node_modules/.pnpm, tokens and theme are shared and only read: a
+    # mutant never edits them (a signature of both is checked around every flush). Results are replayed in queue order whatever the lane timing.
+    lane_count() { # the CPUs this process may use (cgroup quota when there is one), capped at 2
+      local c q p
+      c="$(nproc 2>/dev/null || echo 1)"
+      if read -r q p 2>/dev/null </sys/fs/cgroup/cpu.max && [[ "$q" =~ ^[0-9]+$ && "$p" =~ ^[0-9]+$ && "$p" -gt 0 ]]; then q=$(((q + p - 1) / p)); [[ $q -lt $c ]] && c=$q; fi
+      [[ $c -gt 2 ]] && c=2; [[ $c -lt 1 ]] && c=1
+      echo "$c"
+    }
+    lane_n="$(lane_count)"; flushes=0
+    queue_job() { # <function> <args...>
+      if [[ -n "${DS_UI_SUBSET:-}" && -z "${probe_lanes:-}" && ! "${2:-}" =~ $DS_UI_SUBSET ]]; then return 0; fi
+      queue+=("$(printf '%q ' "$@")")
+    }
+    shared_sig() { (cd "$ws/packages" && find tokens theme -type f -not -path '*/node_modules/*' -exec cksum {} + | sort | cksum); }
+    lane_ensure() { # <lane>: the lane's workspace exists (a pristine copy of the package, shared node_modules / tokens / theme)
+      local l="$tmp/lane$1"
+      [[ -d "$tmp/pristine-ui" ]] || cp -a "$pk" "$tmp/pristine-ui"
+      [[ -d "$l/packages/ui" ]] && return 0
+      mkdir -p "$l/packages" "$tmp/lanetmp$1"
+      cp "$ws/package.json" "$ws/tsconfig.base.json" "$ws/pnpm-workspace.yaml" "$l/"
+      ln -s "$ws/node_modules" "$l/node_modules"; ln -s "$ws/packages/tokens" "$l/packages/tokens"; ln -s "$ws/packages/theme" "$l/packages/theme"
+      cp -a "$tmp/pristine-ui" "$l/packages/ui"
+    }
+    lane_run() { # <lane> <lanes> <results dir>: queue entries l, l+lanes, ... in order; a dirty tree after one is reported, then restored
+      local l="$1" lanes="$2" res="$3" i d lpk="$tmp/lane$1/packages/ui" ltmp="$tmp/lanetmp$1"
+      for ((i = l; i < ${#queue[@]}; i += lanes)); do
+        (in_lane=$l; pk="$lpk"; tmp="$ltmp"; ok=0; bad=0; skipped=0; nred=0
+         eval "${queue[i]}"; echo "@counts $ok $bad $skipped $nred") >"$res/$i" 2>&1
+        d="$(diff -rq -x node_modules "$tmp/pristine-ui" "$lpk" 2>&1 | head -n 3 | sed "s#$tmp/##g" | tr '\n' ';')"
+        if [[ -n "$d" ]]; then
+          echo "FAIL harness: lane $l left its copy of the package dirty after queued case $((i + 1)) ($(head -c 60 <<<"${queue[i]}")): $d" >>"$res/$i"; echo "@counts 0 1 0 0" >>"$res/$i"
+          rm -rf "$lpk"; cp -a "$tmp/pristine-ui" "$lpk"
+        fi
+      done
+    }
+    flush_jobs() { # [capture]: run the queue; print the results in queue order (or, with `capture`, leave them in $cap and count nothing)
+      local n=${#queue[@]} lanes="${probe_lanes:-$lane_n}" l i line c1 c2 c3 c4 res sig
+      [[ $n -gt 0 ]] || return 0
+      [[ $lanes -gt $n ]] && lanes=$n
+      flushes=$((flushes + 1)); res="$tmp/res.$flushes"; mkdir -p "$res"; cap=""; sig="$(shared_sig)"
+      for ((l = 0; l < lanes; l++)); do lane_ensure "$l"; done
+      for ((l = 0; l < lanes; l++)); do lane_run "$l" "$lanes" "$res" & done
+      wait
+      for ((i = 0; i < n; i++)); do
+        while IFS= read -r line; do
+          if [[ "$line" == "@counts "* ]]; then
+            read -r _ c1 c2 c3 c4 <<<"$line"
+            [[ "${1:-}" == capture ]] || { ok=$((ok + c1)); bad=$((bad + c2)); skipped=$((skipped + c3)); nred=$((nred + c4)); }
+          elif [[ "${1:-}" == capture ]]; then cap+="$line"$'\n'
+          else echo "$line"; fi
+        done <"$res/$i"
+      done
+      if [[ "$(shared_sig)" != "$sig" ]]; then
+        if [[ "${1:-}" == capture ]]; then cap+="FAIL harness: a queued case wrote into the shared tokens/theme packages"$'\n'; else fail "harness: a queued case wrote into the shared tokens/theme packages"; fi
+      fi
+      queue=()
+    }
+    mutate() { queue_job mutate_now "$@"; }
     B=src/components/Button/Button.tsx; BC=src/components/Button/Button.css; BT=src/components/Button/Button.test.tsx
     G=test/guard.test.ts; CC=test/css-contract.test.ts; R=test/rendered.test.tsx; IT=test/interactive.test.tsx
     # ---- behaviour of Button
@@ -587,7 +664,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     mutate "floor: a nested list item opens its own block (a browser and its version part)" $BFT "$BF" "a second, contradicting floor sentence" 'if (owner !== null && indented) {' 'if (false) {'
     mutate "floor: a vendor prefix (-webkit-, -moz-) counts as a browser name" $BFT "$BF" "a second, contradicting floor sentence" '(?<![\w-])(?:chrome' '(?<![\w])(?:chrome'
     mutate "Button: a boolean or empty-string child counts as a label again" $B "$BT" "renders as nothing" "  const has = isPresent;" "  const has = (node: ReactNode): boolean => node !== undefined && node !== null;"
-    mutate "spinner: only the exact selector `.ds-button__spinner` is read (a compound selector sizes the spinner)" $CSSX test/batch2-css.test.ts "a compound selector in" "hasClass(x, 'ds-button__spinner')" "d.selector === '.ds-button__spinner'"
+    mutate "spinner: only the exact selector .ds-button__spinner is read (a compound selector sizes the spinner)" $CSSX test/batch2-css.test.ts "a compound selector in" "hasClass(x, 'ds-button__spinner')" "d.selector === '.ds-button__spinner'"
     mutate "spinner: only Button.css is read" $CSSX test/batch2-css.test.ts "a compound selector in IconButton.css" "for (const sheet of sheets) {" "for (const sheet of sheets.filter((x) => x.name === 'Button.css')) {"
     mutate "spinner: --_spinner-size may be declared on any selector" $CSSX test/batch2-css.test.ts "declared only on" "&& d.selector === '.ds-button'" ""
     mutate "spinner: the slot minimum is no longer read" $CSSX test/batch2-css.test.ts "slot minimum that is not" "hasClass(x, 'ds-button__icon')" "false"
@@ -632,6 +709,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
       cp "$tmp/k.css.bak" "$css"; cp "$tmp/k.kw.bak" "$kw"
       verdict "keyword walk: a colour name added to KEYWORDS" "$mrc" "$m" "no CSS named colour"
     }
+    flush_jobs
     keyword_walk
     # ---- README: "add the token first" with a new controlHeight step, performed on the scratch workspace (tokens, theme, ui)
     token_example() {
@@ -668,6 +746,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
       [[ $mrc -eq 0 ]] && pass "token example: the ui guard now accepts var(--ds-control-height-2xl)" || fail "token example: the ui guard still refuses the new variable" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 200)"
       rm -f "$probe"; cp "$tmp/t.dim.bak" "$dim"; cp "$tmp/t.snap.bak" "$snap"; cp "$tmp/t.con.bak" "$con"
     }
+    flush_jobs
     token_example
 
     # ---- the stylesheet contract, over parsed declarations
@@ -836,11 +915,12 @@ PY
       rm -rf "$pk/src/components/Ghost"; cp "$tmp/gh.index.bak" "$pk/src/index.ts"; cp "$tmp/gh.readme.bak" "$pk/README.md"
       ghost_out="$m"; return $mrc
     }
+    flush_jobs
     if ghost_case 1; then pass "scratch component with a section of all four parts: control GREEN (index, public surface and section in place)"
     else fail "scratch component control: the README test is red with all four parts present" "$(grep -E 'FAIL|×' <<<"${ghost_out:-}" | head -n 2 | head -c 240)"; fi
     ghost_case 0; ghost_rc=$?
     verdict "a scratch component directory added without the four parts" "$ghost_rc" "${ghost_out:-}" "Ghost: an API table"
-    rows_away() { # <Name> : the rows file of a new component is moved away and back: the rendered suite must notice (control GREEN first)
+    rows_away_now() { # <Name> : the rows file of a new component is moved away and back: the rendered suite must notice (control GREEN first)
       local n="$1" m mrc
       control_ok "$R" || { fail "mutant a new component ($n) whose rows file is gone: control (unmutated) is not green"; return; }
       mv "$pk/test/rows/$n.rows.tsx" "$tmp/$n.rows.away"
@@ -848,8 +928,10 @@ PY
       mv "$tmp/$n.rows.away" "$pk/test/rows/$n.rows.tsx"
       verdict "a new component ($n) whose rows file is gone" "$mrc" "$m" "has at least one row"
     }
+    rows_away() { queue_job rows_away_now "$@"; }
     rows_away IconButton
     rows_away Callout
+    flush_jobs
     # the name requirement is a type: with the nameless form allowed, the @ts-expect-error cases of test/icon-button-types.test.tsx stop being errors
     cp "$pk/src/internal/name.ts" "$tmp/name.bak"
     if ! patch "$pk/src/internal/name.ts" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string };" "export type NamedByAttribute = { 'aria-label': string } | { 'aria-labelledby': string } | Record<never, never>;" || cmp -s "$pk/src/internal/name.ts" "$tmp/name.bak"; then fail "mutant IconButton name requirement removed: the patch did not apply"
@@ -880,6 +962,338 @@ PY
     mutate "css: a margin-left in the Checkbox stylesheet" $CBC "$CC" "Checkbox: only logical properties" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: var(--ds-space-inline-lg);
   margin-left: var(--ds-space-inline-lg);"
     mutate "css: a text-align: left in the Input stylesheet" $INC "$CC" "Input: only logical properties" "  text-align: start;" "  text-align: left;"
+    # ---- Textarea (Input's multi-line sibling): behaviour shared with Input, then what is its own (rows, block-axis resize, no clipping, no counter)
+    TA=src/components/Textarea/Textarea.tsx; TAC=src/components/Textarea/Textarea.css; TAT=src/components/Textarea/Textarea.test.tsx; TCT=test/textarea-css.test.ts; BF=test/browser-floor.ts; BFT=test/browser-floor.test.ts
+    mutate "Textarea: the label association is removed (no for/id)" $TA "$TAT" "accessible name is its visible label|ties the label" "<label className=\"ds-textarea__label\" htmlFor={fieldId}>" "<label className=\"ds-textarea__label\">"
+    mutate "Textarea: aria-describedby drops the error when one is shown" $TA "$TAT" "describes the field by its error|hint and error together|keeps the error wired" "hasError ? errorId : undefined" "undefined"
+    mutate "Textarea: aria-invalid is stuck on" $TA "$TAT" "carries no aria-invalid" "aria-invalid={invalid || hasError ? true : undefined}" "aria-invalid={true}"
+    mutate "Textarea: the caller's props come after the component's own attributes" $TA "$R $TAT" "attributes the component owns" "      <textarea
+        {...rest}
+        ref={ref}" "      <textarea
+        ref={ref}" "        aria-describedby={describedby === '' ? undefined : describedby}
+      />" "        aria-describedby={describedby === '' ? undefined : describedby}
+        {...rest}
+      />"
+    mutate "Textarea: a caller's role is forwarded" $TA "$TAT" "a role passed through a cast is dropped" "        role={undefined}
+" ""
+    mutate "Textarea: built from an input instead of a native textarea" $TA "$TAT" "native <textarea>" "      <textarea
+        {...rest}" "      <input
+        {...rest}"
+    mutate "Textarea: the default number of rows is gone" $TA "$TAT" "shows TEXTAREA_DEFAULT_ROWS" "rows = TEXTAREA_DEFAULT_ROWS," "rows,"
+    mutate "Textarea: the default number of rows is two" $TA "$TAT" "shows TEXTAREA_DEFAULT_ROWS" "TEXTAREA_DEFAULT_ROWS = 3;" "TEXTAREA_DEFAULT_ROWS = 2;"
+    mutate "Textarea: a caller's rows are not passed on" $TA "$TAT" "shows TEXTAREA_DEFAULT_ROWS" "        rows={rows}
+" ""
+    mutate "Textarea: a live region appears next to the field (a half-built counter)" $TA "$TAT" "has no character counter" "      {hasError ? (
+        <p id={errorId}" "      <span aria-live=\"polite\" />
+      {hasError ? (
+        <p id={errorId}"
+    mutate "guard: a hard-coded colour in the Textarea stylesheet" $TAC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-secondary);" "  color: #cc0000;"
+    mutate "css: a text-align: left in the Textarea stylesheet" $TAC "$CC" "Textarea: only logical properties" "  text-align: start;" "  text-align: left;"
+    mutate "css: the Textarea resizes on both axes" $TAC "$TCT" "resizes on the block axis only" "  resize: vertical;" "  resize: both;"
+    mutate "css: the Textarea box is cut off by an overflow rule" $TAC "$TCT" "declares no fixed or maximum block size" "  resize: vertical;" "  resize: vertical;
+  overflow: hidden;"
+    mutate "css: the Textarea gets a fixed block size" $TAC "$TCT" "declares no fixed or maximum block size" "  min-block-size: var(--ds-control-height-md);" "  min-block-size: var(--ds-control-height-md);
+  block-size: var(--ds-control-height-md);"
+    mutate "css: the Textarea loses its minimum block size" $TAC "$TCT" "never collapses below" "  min-block-size: var(--ds-control-height-md);
+" ""
+    mutate "css: the Textarea drifts from Input (the hint colour differs)" $TAC "$TCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
+    mutate "browser floor: the resize property is no longer a listed feature" $BF "$BFT" "every property, value function" "  u('resize', 1, 4, 3),
+" ""
+    # ---- Select (a native single-select, Input's sibling): behaviour shared with Input, then what is its own (owned role / multiple / size, placeholder idiom, kept native indicator, no key handling)
+    SE=src/components/Select/Select.tsx; SEC=src/components/Select/Select.css; SET=src/components/Select/Select.test.tsx; SCT=test/select-css.test.ts; SST=test/select-source.test.ts; SRT=test/select-readme.test.ts
+    mutate "Select: the label association is removed (no for/id)" $SE "$SET" "accessible name is its visible label|ties the label" "<label className=\"ds-select__label\" htmlFor={fieldId}>" "<label className=\"ds-select__label\">"
+    mutate "Select: aria-describedby drops the error when one is shown" $SE "$SET" "describes the select by its error|hint and error together|keeps the error wired" "hasError ? errorId : undefined" "undefined"
+    mutate "Select: aria-describedby drops the hint when one is shown" $SE "$SET" "describes the select by its hint|hint and error together" "hasHint ? hintId : undefined" "undefined"
+    mutate "Select: aria-invalid is stuck on" $SE "$SET" "carries no aria-invalid" "aria-invalid={invalid || hasError ? true : undefined}" "aria-invalid={true}"
+    mutate "Select: the caller's props come after the component's own attributes" $SE "$R $SET" "attributes the component owns" "      <select
+        {...rest}
+        ref={ref}" "      <select
+        ref={ref}" "        aria-describedby={describedby === '' ? undefined : describedby}
+      >" "        aria-describedby={describedby === '' ? undefined : describedby}
+        {...rest}
+      >"
+    mutate "Select: a caller's role is forwarded" $SE "$SET" "a role passed through a cast is dropped" "        role={undefined}
+" ""
+    mutate "Select: a role of listbox is written" $SE "$SET $SST" "a role passed through a cast is dropped|writes no role other than" "        role={undefined}" "        role=\"listbox\""
+    mutate "Select: a caller's multiple is forwarded (a list box)" $SE "$SET" "multiple and size passed through a cast are dropped" "        multiple={undefined}
+" ""
+    mutate "Select: a caller's size is forwarded (a list box)" $SE "$SET" "multiple and size passed through a cast are dropped" "        size={undefined}
+" ""
+    mutate "Select: built from a div instead of a native select" $SE "$SET" "native single select with the combobox role" "      <select
+        {...rest}" "      <div
+        {...rest}" "      </select>" "      </div>"
+    mutate "Select: the required attribute is not passed on" $SE "$SET" "marks a required select natively|fails the browser constraint validation" "        required={required}
+" ""
+    mutate "Select: the placeholder option is not disabled" $SE "$SET $SST" "renders the conventional first option|renders a native select and" "<option value=\"\" disabled>" "<option value=\"\">"
+    mutate "Select: the placeholder option has a non-empty value (required validation cannot fire)" $SE "$SET" "renders the conventional first option|fails the browser constraint validation" "<option value=\"\" disabled>" "<option value=\"none\" disabled>"
+    mutate "Select: the placeholder is not the default selection" $SE "$SET" "renders the conventional first option" "(defaultValue ?? (hasPlaceholder ? '' : undefined))" "defaultValue"
+    mutate "Select: a defaultValue no longer wins over the placeholder" $SE "$SET" "a defaultValue wins over the placeholder" "(defaultValue ?? (hasPlaceholder ? '' : undefined))" "(hasPlaceholder ? '' : undefined)"
+    mutate "Select: an empty placeholder string renders an option" $SE "$SET" "an empty placeholder string is no placeholder" "typeof placeholder === 'string' && placeholder !== ''" "typeof placeholder === 'string'"
+    mutate "Select: a key handler is added" $SE "$SST" "writes no role other than" "        role={undefined}
+" "        role={undefined}
+        onKeyDown={() => undefined}
+"
+    mutate "Select: a change submits the form by itself (a change of context)" $SE "$SET" "never changes context by itself" "        role={undefined}
+" "        role={undefined}
+        onChange={(event) => {
+          event.currentTarget.form?.requestSubmit();
+        }}
+"
+    mutate "guard: a hard-coded colour in the Select stylesheet" $SEC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-secondary);" "  color: #cc0000;"
+    mutate "css: a text-align: left in the Select stylesheet" $SEC "$CC" "Select: only logical properties" "  text-align: start;" "  text-align: left;"
+    mutate "css: the Select draws its own appearance (the native indicator is dropped)" $SEC "$SCT" "keeps the native control" "  text-align: start;" "  text-align: start;
+  appearance: none;"
+    mutate "css: the Select draws a chevron as a background image" $SEC "$SCT" "keeps the native control" "  text-align: start;" "  text-align: start;
+  background-image: var(--ds-chevron);"
+    mutate "css: the Select gets a fixed block size" $SEC "$SCT" "declares no fixed or maximum block size" "  min-block-size: var(--ds-control-height-md);" "  min-block-size: var(--ds-control-height-md);
+  block-size: var(--ds-control-height-md);"
+    mutate "css: the Select truncates with its own text-overflow rule" $SEC "$SCT" "declares no fixed or maximum block size" "  text-align: start;" "  text-align: start;
+  text-overflow: ellipsis;"
+    mutate "css: the Select loses its minimum block size" $SEC "$SCT" "never collapses below" "  min-block-size: var(--ds-control-height-md);
+" ""
+    mutate "css: the Select may no longer shrink below its longest option" $SEC "$SCT" "may shrink below its longest option" "  min-inline-size: 0;
+" ""
+    mutate "css: the Select drifts from Input (the hint colour differs)" $SEC "$SCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
+    mutate "readme: a component with no README section (Select)" README.md "$CR" "Select: has its own section" "## Select
+" "## Selectx
+"
+    mutate "readme: the public-surface paragraph no longer names SelectProps" README.md "$CR" "Select: the public-surface paragraph names it" "Also \`Select\` and its type \`SelectProps\`. " ""
+    mutate "readme: Select no longer says it is native only" README.md "$SRT" "says it is native only and why" "No custom listbox, no \`role\` override, no key handling" "A custom listbox, a \`role\` override, key handling"
+    mutate "readme: Select no longer says the native indicator is kept" README.md "$SRT" "says the native indicator is kept" "the native indicator is kept" "the native indicator is drawn"
+    mutate "readme: Select no longer says the placeholder is not hidden" README.md "$SRT" "says what the placeholder option is" "The option is not \`hidden\`" "The option is \`hidden\`"
+    mutate "readme: Select no longer carries the on-input warning" README.md "$SRT" "warns that a change must not change context" "(3.2.2 On Input)" "(3.2.2)"
+    mutate "readme: Select no longer says why there is no read-only state" README.md "$SRT" "says there is no read-only state" "no \`readonly\` attribute" "a \`readonly\` attribute"
+    rows_away Select
+    # the types: a select that allows multiple, size, an array value, a role or no label stops refusing it, and the typechecker turns RED (the clean tree was GREEN above)
+    flush_jobs
+    ts_mutant() { # <name> <old> <new> : one edit of Select.tsx must turn the typecheck RED
+      cp "$pk/$SE" "$tmp/se.bak"
+      if ! patch "$pk/$SE" "$2" "$3" || cmp -s "$pk/$SE" "$tmp/se.bak"; then fail "mutant Select $1: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant Select $1: typecheck stayed GREEN" || { pass "mutant Select $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/se.bak" "$pk/$SE"
+    }
+    ts_mutant "multiple allowed (a list box compiles)" "'role' | 'multiple' | 'size'" "'role' | 'size'"
+    ts_mutant "size allowed (a list box compiles)" "'multiple' | 'size' | 'value'" "'multiple' | 'value'"
+    ts_mutant "array value allowed" "  value?: string | number;" "  value?: string | number | readonly string[];"
+    ts_mutant "array defaultValue allowed" "  defaultValue?: string | number;" "  defaultValue?: string | number | readonly string[];"
+    ts_mutant "role allowed" "Omit<ComponentPropsWithRef<'select'>, 'role' |" "Omit<ComponentPropsWithRef<'select'>,"
+    ts_mutant "label optional (a select with no name compiles)" "  label: ReactNode;" "  label?: ReactNode;"
+    # ---- Link (a styled native anchor): the element, the refusal of a javascript: URL, rel and the new-window words, the underline rule, what the types refuse, the README decisions
+    LK=src/components/Link/Link.tsx; LKC=src/components/Link/Link.css; LKT=src/components/Link/Link.test.tsx; LCT=test/link-css.test.ts; LST=test/link-source.test.ts; LRT=test/link-readme.test.ts; LBF=test/browser-floor.ts; LBFT=test/browser-floor.test.ts
+    mutate "Link: built from a div with a role instead of a native anchor" $LK "$LKT" "renders a real" "    <a
+      {...rest}" "    <div
+      role=\"link\"
+      {...rest}" "    </a>" "    </div>"
+    mutate "Link: the href is not written" $LK "$LKT" "renders a real" "      href={safeHref}
+" ""
+    mutate "Link: a javascript: URL is written as the href" $LK "$LKT" "writes no href for" "typeof href === 'string' && !isScriptUrl(href) ? href : undefined" "typeof href === 'string' ? href : undefined"
+    mutate "Link: a href that is not a string is not handled" $LK "$LKT" "not a string" "typeof href === 'string' && " ""
+    mutate "Link: the scheme is compared case sensitively" $LK "$LKT" "writes no href for" "/^javascript:/i" "/^javascript:/"
+    mutate "Link: leading controls and spaces are not stripped before the scheme is read" $LK "$LKT" "writes no href for" "[\\u0000-\\u0020]+" "[\\u0020]+"
+    mutate "Link: tabs and newlines inside the scheme are not removed" $LK "$LKT" "writes no href for" "[\\t\\n\\r]" "[\\r]"
+    mutate "Link: the caller's rel is replaced, not merged" $LK "$LKT" "merges the rel" "(rel ?? '')" "''"
+    mutate "Link: noreferrer is not added" $LK "$LKT" "adds rel noopener noreferrer|merges the rel" "['noopener', 'noreferrer']" "['noopener']"
+    mutate "Link: noopener is not added" $LK "$LKT" "adds rel noopener noreferrer|merges the rel" "['noopener', 'noreferrer']" "['noreferrer']"
+    mutate "Link: a token the caller already has is added again" $LK "$LKT" "no duplicate token" "if (!tokens.some((token) => token.toLowerCase() === required))" "if (true)"
+    mutate "Link: the rel is rewritten for a link that opens in the same window" $LK "$LKT" "no target and no rel by default|leaves the rel" "rel={opensNew ? mergeRel(rel) : rel}" "rel={mergeRel(rel)}"
+    mutate "Link: the rel is never merged" $LK "$LKT" "adds rel noopener noreferrer" "rel={opensNew ? mergeRel(rel) : rel}" "rel={rel}"
+    mutate "Link: a _blank target is written without its words" $LK "$LKT $LST" "no usable words|writes the _blank target" "target={opensNew ? '_blank' : target === '_blank' ? undefined : target}" "target={target}"
+    mutate "Link: the words of a blank label count as words" $LK "$LKT" "no usable words" "newWindowLabel.trim() !== ''" "newWindowLabel !== ''"
+    mutate "Link: the new-window words are not rendered" $LK "$LKT" "adds rel noopener noreferrer and the words" "      {opensNew ? (" "      {false ? ("
+    mutate "Link: the words are not added to an aria-label" $LK "$LKT" "puts the words into aria-label" "opensNew && label !== undefined" "false"
+    mutate "Link: the words are not added to an aria-labelledby" $LK "$LKT" "puts the words into aria-label" "opensNew && labelledby !== undefined" "false"
+    mutate "Link: the words have no id for aria-labelledby to point at" $LK "$LKT" "puts the words into aria-label" "<span id={cueId} className=\"ds-link__cue\">" "<span className=\"ds-link__cue\">"
+    mutate "Link: a caller's role is forwarded" $LK "$LKT $LST" "writes no role" "      role={undefined}
+" ""
+    mutate "Link: a role of link is written" $LK "$LKT $LST" "writes no role" "      role={undefined}" "      role=\"link\""
+    mutate "Link: the caller's props come after the component's own attributes" $LK "$LKT" "writes no role" "    <a
+      {...rest}
+      ref={ref}" "    <a
+      ref={ref}" "      role={undefined}
+    >" "      role={undefined}
+      {...rest}
+    >"
+    mutate "Link: the default variant is standalone" $LK "$LKT" "inline by default" "variant = 'inline'" "variant = 'standalone'"
+    mutate "Link: a third variant" $LK "$LKT" "one modifier per variant" "['inline', 'standalone'] as const" "['inline', 'standalone', 'plain'] as const"
+    mutate "Link: the leading icon is not hidden from assistive technology" $LK "$LKT" "icons are decorative" "<span className=\"ds-link__icon ds-link__icon--leading\" aria-hidden=\"true\">" "<span className=\"ds-link__icon ds-link__icon--leading\">"
+    mutate "Link: the trailing icon is not hidden from assistive technology" $LK "$LKT" "icons are decorative" "<span className=\"ds-link__icon ds-link__icon--trailing\" aria-hidden=\"true\">" "<span className=\"ds-link__icon ds-link__icon--trailing\">"
+    mutate "Link: an empty icon slot renders its wrapper" $LK "$LKT" "empty icon slot" "isPresent(leadingIcon)" "leadingIcon !== undefined"
+    mutate "Link: a key handler is added" $LK "$LST" "writes no role" "      role={undefined}" "      role={undefined}
+      onKeyDown={() => undefined}"
+    mutate "Link: the link navigates by script" $LK "$LST" "renders a native anchor and nothing" "  const cueId = useId();" "  const cueId = useId();
+  const go = () => window.location.assign('/');"
+    mutate "guard: a hard-coded colour in the Link stylesheet" $LKC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-link);" "  color: #0000cc;"
+    mutate "css: a margin-right in the Link stylesheet" $LKC "$CC" "Link: only logical properties" "  margin-inline-end: var(--ds-space-inline-sm);" "  margin-right: var(--ds-space-inline-sm);"
+    mutate "css: the inline link loses its underline" $LKC "$LCT" "underlined at rest" "  text-decoration: underline;
+  text-decoration-thickness: var(--ds-border-width-thin);" "  text-decoration: none;
+  text-decoration-thickness: var(--ds-border-width-thin);"
+    mutate "css: the hover rule removes the underline from an inline link" $LKC "$LCT" "underlined at rest" "  color: var(--ds-color-text-link-hover);
+  text-decoration-thickness: var(--ds-border-width-medium);" "  color: var(--ds-color-text-link-hover);
+  text-decoration: none;
+  text-decoration-thickness: var(--ds-border-width-medium);"
+    mutate "css: the standalone link gains no underline on keyboard focus" $LKC "$LCT" "hover AND on keyboard focus" ",
+.ds-link--standalone:any-link:focus-visible {" " {"
+    mutate "css: the standalone link gains no underline on hover" $LKC "$LCT" "hover AND on keyboard focus" ".ds-link--standalone:any-link:hover,
+" ""
+    mutate "css: the link colour differs on hover no more" $LKC "$LCT" "hover changes the colour" "  color: var(--ds-color-text-link-hover);" "  color: var(--ds-color-text-link);"
+    mutate "css: a visited colour is styled" $LKC "$LCT" "styles no visited colour" ".ds-link:focus-visible {" ".ds-link:visited {
+  color: var(--ds-color-text-secondary);
+}
+
+.ds-link:focus-visible {"
+    mutate "css: the standalone rule is not on :any-link" $LKC "$LCT" "every rule that styles the link" ".ds-link--standalone:any-link {
+  display: inline-block;" ".ds-link--standalone {
+  display: inline-block;"
+    mutate "css: the focus ring is removed" $LKC "$LCT" "draws the focus ring" "  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);" "  outline: none;"
+    mutate "css: a long unbroken label no longer wraps" $LKC "$LCT" "wraps a long unbroken label" "  overflow-wrap: anywhere;
+" ""
+    mutate "css: the standalone link loses its block padding" $LKC "$LCT" "24 pixel target" "  padding-block: var(--ds-space-inset-sm);" "  padding-block: var(--ds-space-inset-xs);"
+    mutate "css: the standalone link loses its minimum inline size" $LKC "$LCT" "24 pixel target" "  min-inline-size: var(--ds-space-inline-lg);
+" ""
+    mutate "css: the inline link loses its block padding" $LKC "$LCT" "inline link has block padding" "  padding-block: var(--ds-space-inset-xs);
+  border-radius: var(--ds-radius-sm);" "  border-radius: var(--ds-radius-sm);"
+    mutate "css: the icon is no longer an atomic inline" $LKC "$LCT" "atomic inline" "  display: inline-flex;
+  flex: none;
+  align-items: center;" "  display: flex;
+  flex: none;
+  align-items: center;"
+    mutate "css: the new-window words are removed from the accessibility tree" $LKC "$LCT" "visually hidden idiom" "  white-space: nowrap;" "  white-space: nowrap;
+  display: none;"
+    mutate "css: the new-window words are no longer clipped" $LKC "$LCT" "visually hidden idiom" "  clip: rect(0 0 0 0);
+" ""
+    mutate "browser floor: text-decoration is no longer a listed feature" $LBF "$LBFT" "every property, value function" "u('text-decoration', 1, 1, 1), " ""
+    mutate "browser floor: the thickness of the underline becomes a required feature (the floor moves)" $LBF "$LBFT" "README contains the computed sentence" "row('text-decoration-thickness', 89, 89, 70, 12.1, 'enhancement'," "row('text-decoration-thickness', 89, 89, 70, 12.1, 'required',"
+    mutate "readme: a component with no README section (Link)" README.md "$CR" "Link: has its own section" "## Link
+" "## Linkx
+"
+    mutate "readme: the public-surface paragraph no longer names LinkProps" README.md "$CR" "Link: the public-surface paragraph names it" "Also \`Link\`, \`LINK_VARIANTS\` and the types \`LinkProps\`, \`LinkVariant\`. " ""
+    mutate "readme: Link no longer says href is required" README.md "$LRT" "says a link is a destination" "\`href\` is REQUIRED by the type" "\`href\` is optional in the type"
+    mutate "readme: Link no longer says javascript: is refused" README.md "$LRT" "refused at run time, how" "**\`javascript:\` is refused at run time.**" "**\`javascript:\` is allowed.**"
+    mutate "readme: Link no longer says it does not throw" README.md "$LRT" "refused at run time, how" "It does not throw:" "It throws:"
+    mutate "readme: Link no longer says visited is unstyled" README.md "$LRT" "says visited is not styled" "**Visited is not styled.**" "**Visited is styled.**"
+    mutate "readme: Link no longer says the rel is merged" README.md "$LRT" "what target _blank does" "merged into the caller's own" "replacing the caller's own"
+    mutate "readme: Link no longer cites the new-window technique" README.md "$LRT" "what target _blank does" "@all:G201" "G20x"
+    mutate "readme: Link no longer says what the size check measures" README.md "$LRT" "target-size claim" "EVERY enabled \`a[href]\`" "SOME enabled \`a[href]\`"
+    mutate "readme: Link no longer says what is not here (a router)" README.md "$LRT" "what is not here" "(1) A router." "(1) Routing."
+    mutate "readme: Link no longer says aria-disabled still navigates" README.md "$LRT" "what is not here" "\`aria-disabled\` on an anchor" "\`aria-current\` on an anchor"
+    rows_away Link
+    # the types: a link with no href, a role, a new window without its words, the words without a new window, a named browsing context or no name stops being refused, and the typechecker turns RED
+    flush_jobs
+    lk_ts_mutant() { # <name> <old> <new> : one edit of Link.tsx must turn the typecheck RED
+      cp "$pk/$LK" "$tmp/lk.bak"
+      if ! patch "$pk/$LK" "$2" "$3" || cmp -s "$pk/$LK" "$tmp/lk.bak"; then fail "mutant Link $1: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant Link $1: typecheck stayed GREEN" || { pass "mutant Link $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/lk.bak" "$pk/$LK"
+    }
+    lk_ts_mutant "href optional (a link with no address compiles)" "    href: string;" "    href?: string;"
+    lk_ts_mutant "role allowed" "'children' | 'href' | 'role' | 'target'>" "'children' | 'href' | 'target'>"
+    lk_ts_mutant "_blank allowed without its words" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top' | '_blank'; newWindowLabel?: undefined };"
+    lk_ts_mutant "the words optional with _blank" "type NewWindow = { target: '_blank'; newWindowLabel: string };" "type NewWindow = { target: '_blank'; newWindowLabel?: string };"
+    lk_ts_mutant "the words allowed without a new window" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: string };"
+    lk_ts_mutant "a named browsing context allowed" "type SameWindow = { target?: '_self' | '_parent' | '_top';" "type SameWindow = { target?: string;"
+    lk_ts_mutant "name optional (an unnamed icon-only link compiles)" "  Named & {" "  (Named | Record<never, never>) & {"
+    # ---- RadioGroup (a fieldset with a legend over native radios that share a name): the group's name, the shared name, required, the error on the
+    # group, disabled, controlled and uncontrolled, no key handling of its own; its stylesheet starts with Checkbox's and keeps the native radio.
+    RG=src/components/RadioGroup/RadioGroup.tsx; RGC=src/components/RadioGroup/RadioGroup.css; RGT=src/components/RadioGroup/RadioGroup.test.tsx; RCT=test/radio-group-css.test.ts
+    mutate "RadioGroup: the legend is no longer a legend (the group loses its name)" $RG "$RGT" "is a fieldset exposed as a radio group" "      <legend className=\"ds-radio-group__legend\">" "      <span className=\"ds-radio-group__legend\">" "      </legend>" "      </span>"
+    mutate "RadioGroup: built from a div instead of a native fieldset" $RG "$RGT" "is a fieldset exposed as a radio group|disables every option natively" "    <fieldset
+" "    <div
+" "    </fieldset>" "    </div>"
+    mutate "RadioGroup: every group gets the same name (generated names are constant)" $RG "$RGT" "two groups on a page never merge" "const groupName = name ?? generated;" "const groupName = name ?? 'radio-group';"
+    mutate "RadioGroup: the caller's name is ignored" $RG "$RGT" "uses the caller name when given" "const groupName = name ?? generated;" "const groupName = generated;"
+    mutate "RadioGroup: the options no longer get the shared name" $RG "$RGT" "gives every option the same name" "        name={group?.name}" "        name={undefined}"
+    mutate "RadioGroup: required is no longer written on the options" $RG "$RGT" "required is written on every option|satisfied by any one option" "        required={group?.required}" "        required={undefined}"
+    mutate "RadioGroup: the group role is removed (a plain group)" $RG "$RGT" "is a fieldset exposed as a radio group" "      role=\"radiogroup\"
+" ""
+    mutate "RadioGroup: aria-invalid is stuck on" $RG "$RGT" "carries no aria-invalid" "aria-invalid={hasError ? true : undefined}" "aria-invalid={true}"
+    mutate "RadioGroup: the error is no longer part of the group's description" $RG "$RGT" "describes the group by its error|caller description, then the hint" "hasError ? errorId : undefined" "undefined"
+    mutate "RadioGroup: the hint is no longer part of the group's description" $RG "$RGT" "describes the group by its hint|caller description, then the hint" "hasHint ? hintId : undefined" "undefined"
+    mutate "RadioGroup: an empty error string counts as an error" $RG "$RGT" "an empty error or hint string is none" "const hasError = isPresent(error);" "const hasError = error !== undefined;"
+    mutate "RadioGroup: the error is no longer an alert" $RG "$RGT" "describes the group by its error" "className=\"ds-radio-group__error\" role=\"alert\"" "className=\"ds-radio-group__error\""
+    mutate "RadioGroup: the required asterisk is exposed to assistive technology" $RG "$RGT" "required is written on every option" "className=\"ds-radio-group__required\" aria-hidden=\"true\"" "className=\"ds-radio-group__required\""
+    mutate "RadioGroup: a caller's role or aria-invalid wins over the component's (props after its own)" $RG "$R $RGT" "attributes the component owns|owns its role and its invalid state" "      aria-describedby={describedby === '' ? undefined : describedby}
+    >" "      aria-describedby={describedby === '' ? undefined : describedby}
+      {...rest}
+    >"
+    mutate "RadioGroup: an option's own type, role, name and required are replaced by the caller's" $RG "$R $RGT" "attributes the component owns|owns type, role, name and required" "        role={undefined}
+" "        role={undefined}
+        {...rest}
+"
+    mutate "RadioGroup: the group forces its options enabled (disabled=false after the fieldset's)" $RG "$RGT" "an option cannot be re-enabled individually|disables every option natively" "      role=\"radiogroup\"
+" "      role=\"radiogroup\"
+      disabled={false}
+"
+    mutate "RadioGroup: the controlled value no longer drives the options" $RG "$RGT" "controlled: follows the value prop" "{ checked: group.value === value }" "{ defaultChecked: group.value === value }"
+    mutate "RadioGroup: the default value is ignored" $RG "$RGT" "uncontrolled: starts from defaultValue" "{ defaultChecked: group.defaultValue === value }" "{}"
+    mutate "RadioGroup: the group's onChange is never called" $RG "$RGT" "starts from defaultValue and follows the user|runs as well as the group" "    group?.onChange?.(event);
+" ""
+    mutate "RadioGroup: an option's own onChange is never called" $RG "$RGT" "runs as well as the group" "    onChange?.(event);
+" ""
+    mutate "RadioGroup: an unknown orientation is passed on instead of falling back to block" $RG "$RGT" "follow orientation" "RADIO_GROUP_ORIENTATIONS.find((o) => o === orientation) ?? 'block'" "orientation ?? 'block'"
+    mutate "RadioGroup: a key handler is added to the option (it would compete with the platform)" $RG "$RGT" "sets no tabindex anywhere" "        type=\"radio\"
+" "        type=\"radio\"
+        onKeyDown={() => undefined}
+"
+    mutate "RadioGroup: a roving tabindex is added to the option" $RG "$RGT" "sets no tabindex anywhere" "        type=\"radio\"
+" "        type=\"radio\"
+        tabIndex={-1}
+"
+    mutate "RadioGroup: the option is built from a div with a radio role" $RG "$RGT" "is a fieldset exposed as a radio group" "      <input
+" "      <div role=\"radio\" aria-checked={false}
+" "        role={undefined}
+      />" "        role={undefined}
+      ></div>"
+    mutate "guard: a hard-coded length in the RadioGroup stylesheet" $RGC "$G" "no stylesheet has a finding" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: 18px;"
+    mutate "css: a margin-left in the RadioGroup stylesheet" $RGC "$CC" "RadioGroup: only logical properties" "  margin-inline-start: var(--ds-space-inline-xs);" "  margin-left: var(--ds-space-inline-xs);"
+    mutate "css: the RadioGroup drifts from Checkbox (the accent colour differs)" $RGC "$RCT" "starts with the Checkbox stylesheet" "  accent-color: var(--ds-color-action-primary-default);" "  accent-color: var(--ds-color-text-primary);"
+    mutate "css: the radio is redrawn with an appearance reset" $RGC "$RCT" "keeps the radio the browser draws" "  accent-color: var(--ds-color-action-primary-default);" "  appearance: none;
+  accent-color: var(--ds-color-action-primary-default);"
+    mutate "css: a painted dot replaces the native one" $RGC "$RCT" "keeps the radio the browser draws" ".ds-radio-group__error {" ".ds-radio-group__control::after {
+  content: '';
+}
+
+.ds-radio-group__error {"
+    mutate "css: the inline layout no longer wraps" $RGC "$RCT" "the inline layout wraps" "  flex-wrap: wrap;" "  flex-wrap: nowrap;"
+    mutate "css: the group keeps the fieldset's minimum width" $RGC "$RCT" "the group \(not the drawn circle" "  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;" "  max-inline-size: 100%;
+  margin: 0;"
+    mutate "css: the group clips its content" $RGC "$RCT" "the group \(not the drawn circle" "  border: 0;
+" "  border: 0;
+  overflow: hidden;
+"
+    mutate "css: a disabled group keeps the pointer cursor" $RGC "$RCT" "the disabled group greys" ".ds-radio-group:disabled .ds-radio-group__hint {
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;" ".ds-radio-group:disabled .ds-radio-group__hint {
+  color: var(--ds-color-text-disabled);
+  cursor: pointer;"
+    mutate "browser floor: flex-wrap and align-self are no longer listed features" $BF "$BFT" "every property, value function" "  u('flex-wrap', 29, 28, 9), u('align-self', 29, 20, 9),
+" ""
+    rows_away RadioGroup
+    # the types: with the legend optional, the nameless group of test/radio-group-types.test.tsx compiles and the typechecker turns RED
+    flush_jobs
+    cp "$pk/$RG" "$tmp/rg.bak"
+    if ! patch "$pk/$RG" "  legend: ReactNode;" "  legend?: ReactNode;" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant RadioGroup legend optional: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant RadioGroup legend optional (a group with no legend compiles): typecheck stayed GREEN" || { pass "mutant RadioGroup legend optional (a group with no legend compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/rg.bak" "$pk/$RG"
+    cp "$pk/$RG" "$tmp/rg.bak"
+    if ! patch "$pk/$RG" "  value: string;
+    children?: ReactNode;" "  value?: string;
+    children?: ReactNode;" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant Radio value optional: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant Radio value optional (an option with no value compiles): typecheck stayed GREEN" || { pass "mutant Radio value optional (an option with no value compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/rg.bak" "$pk/$RG"
+    RRT=test/radio-group-readme.test.ts
+    mutate "readme: RadioGroup no longer says aria-invalid sits on the group only" README.md "$RRT" "says required is native on the options" "\`aria-invalid\` is written on the GROUP only" "\`aria-invalid\` is written on every option"
+    mutate "readme: RadioGroup no longer says why it sets no key handler" README.md "$RRT" "says why it handles no keys" "sets no key handler and no \`tabindex\`" "sets a key handler and a \`tabindex\`"
+    mutate "readme: RadioGroup no longer names the pin against Checkbox" README.md "$RRT" "says what is shared with Checkbox" "\`test/radio-group-css.test.ts\` requires" "a test requires"
     mutate "css rule: bare left and right are no longer refused" $CC_ "$CC" "refuses (left|right): 0" "|left|right)\$/;" ")\$/;"
     mutate "css rule: text-align, float and clear values are no longer refused" $CC_ "$CC" "refuses (text-align|float|clear)" "PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right' || (prop === 'text-align' && VENDOR_SIDE.test(value)))" "false"
     mutate "css rule: a four-value shorthand with a different right and left is no longer refused" $CC_ "$CC" "refuses the shorthand margin" "v.length === 4 && v[1] !== v[3]" "false"
@@ -906,7 +1320,7 @@ PY
       rm -rf "$d"
       return $mrc
     }
-    divider_case() { # <name> <differs|extra> <file> <old> <new> : that Divider is RED unmutated and its section test passes with the guard removed
+    divider_case_now() { # <name> <differs|extra> <file> <old> <new> : that Divider is RED unmutated and its section test passes with the guard removed
       local name="$1" variant="$2" file="$pk/$3" mrc
       control_ok "$CR" || { fail "divider: $name: control (unmutated) is not green"; return; }
       divider_run exact && pass "divider: control: the README's own Divider directory (unchanged, complete) needs no section: GREEN" || fail "divider: control: the README's example was not exempt" "$(grep -E 'FAIL' <<<"$dv_out" | head -n 1 | head -c 200)"
@@ -919,12 +1333,13 @@ PY
       # the file's other tests may be red (the unit case of the guard is meant to be): only the section test is the question
       grep -Eq 'Tests +[0-9]+' <<<"$dv_out" && ! grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out" && pass "divider: $name: with the guard removed the same Divider no longer fails its section test (so the guard is what turns it red)" || fail "divider: $name: still red with the guard removed (the guard is not what bites)"
     }
+    divider_case() { queue_job divider_case_now "$@"; }
     divider_case "file text no longer compared" differs $RD "if (files.get(file) !== text) return false;" "if (false) return false;"
     divider_case "an extra file allowed" extra $RD " || example.files.size !== files.size" ""
     divider_case "fenced example text counted as documentation" differs test/components-readme.test.ts "const prose = readme.replace(/\`\`\`[\\s\\S]*?\`\`\`/g, '');" "const prose = readme;"
     mutate "idiom: the checkbox group loses its legend" test/fixtures/form-idioms.tsx "$FI" "exposed as a group named by its legend" "      <legend>{legend}</legend>
 " ""
-    rows_gone() { # the rows file of a real component is moved away and back: the rendered suite must notice (control GREEN first)
+    rows_gone_now() { # the rows file of a real component is moved away and back: the rendered suite must notice (control GREEN first)
       local m mrc
       control_ok "$R" || { fail "mutant a component whose rows file is gone: control (unmutated) is not green"; return; }
       mv "$pk/test/rows/Switch.rows.tsx" "$tmp/Switch.rows.away"
@@ -932,9 +1347,10 @@ PY
       mv "$tmp/Switch.rows.away" "$pk/test/rows/Switch.rows.tsx"
       verdict "a component whose rows file is gone" "$mrc" "$m" "has at least one row"
     }
+    rows_gone() { queue_job rows_gone_now; }
     rows_gone
     # a component directory added by hand: files written, control GREEN first, removed afterwards
-    ghost() { # <name> <files...> : a Ghost component exported from index.ts
+    ghost_now() { # <name> <files...> : a Ghost component exported from index.ts
       local name="$1" f d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" c m mrc; shift
       control_ok "$G" || { fail "mutant $name: control (unmutated) is not green"; return; }
       cp "$pk/src/index.ts" "$idx_bak"; mkdir -p "$d"
@@ -950,7 +1366,7 @@ PY
       rm -rf "$pk/src/components/Ghost"; cp "$idx_bak" "$pk/src/index.ts"
       verdict "$name" "$mrc" "$m" "every component directory"
     }
-    ghost_rows() { # a complete Ghost (tsx, css, test) exported from index.ts, with NO render row: the rendered test must go red
+    ghost_rows_now() { # a complete Ghost (tsx, css, test) exported from index.ts, with NO render row: the rendered test must go red
       local d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" m mrc
       control_ok "$R" || { fail "mutant a component with no render row: control (unmutated) is not green"; return; }
       cp "$pk/src/index.ts" "$idx_bak"; mkdir -p "$d"
@@ -962,11 +1378,14 @@ PY
       rm -rf "$pk/src/components/Ghost"; cp "$idx_bak" "$pk/src/index.ts"
       verdict "a component exported with no render row" "$mrc" "$m" "has at least one row"
     }
+    ghost_rows() { queue_job ghost_rows_now; }
+    ghost() { queue_job ghost_now "$@"; }
     ghost_rows
     ghost "a component exported without a test file" tsx css
     ghost "a component without a stylesheet" tsx test
     # own callbacks: an on* prop whose type differs from the native prop is no longer the component's own, so a Tabs onChange(index)
     # may be left off the list: nothing fails at run time, the typechecker is what turns RED (the clean tree was GREEN above)
+    flush_jobs
     cp "$pk/$RTS" "$tmp/rts.bak"
     if ! patch "$pk/$RTS" "([Differs<P[K], Native[K]>] extends [never] ? never : K)" "never" || cmp -s "$pk/$RTS" "$tmp/rts.bak"; then fail "mutant own callbacks: the patch did not apply"
     else
@@ -984,6 +1403,35 @@ PY
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
     rm -f "$pk/src/zz-type-error.ts"
+    flush_jobs
+    [[ ! -e "$tmp/barrier-missing" ]] && pass "live: lanes: no serial case reached the package while mutants were still queued (the printed order is the written order)" || fail "live: lanes: a serial case ran while mutants were queued (a flush_jobs barrier is missing)"
+    # ---- the lane engine itself, each case run through the SAME engine on two lanes (forced, whatever the CPU count) and judged on the captured lines
+    probe_leak() { printf 'left behind\n' > "$pk/src/zz-probe-leak.txt"; pass "probe leak"; }
+    probe_same_file() { # <marker>: write a marker into Button.tsx, give the other lane time to write its own, read it back, restore
+      local f="$pk/$B" mine="$1" seen
+      cp "$f" "$tmp/probe.bak"; printf '// lane marker %s\n' "$mine" >> "$f"
+      sleep 1
+      seen="$(grep -c 'lane marker' "$f")"
+      grep -q "lane marker $mine\$" "$f" && [[ "$seen" -eq 1 ]] && pass "probe same file $mine: only my change" || fail "probe same file $mine: saw $seen marker lines"
+      cp "$tmp/probe.bak" "$f"
+    }
+    probe_lanes=2; queue=()
+    queue_job mutate_now "probe: a patch that does not apply" "$B" "$BT" "never" "THIS TEXT IS NOT IN THE FILE" "x"
+    flush_jobs capture
+    grep -Fq "FAIL mutant probe: a patch that does not apply: the patch did not apply exactly as written" <<<"$cap" && ! grep -q '^ok ' <<<"$cap" \
+      && pass "live: lanes: a mutant whose patch does not apply is reported as before (FAIL mutant ...: the patch did not apply exactly as written)" \
+      || fail "live: lanes: a patch that does not apply was not reported as before" "$(head -c 200 <<<"$cap")"
+    queue_job probe_leak; queue_job probe_leak
+    flush_jobs capture
+    { grep -Eq "^FAIL harness: lane 0 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap" && grep -Eq "^FAIL harness: lane 1 left its copy of the package dirty .*zz-probe-leak\.txt" <<<"$cap"; } \
+      && pass "live: lanes: a lane whose copy is left dirty fails the suite, naming the lane and the file (lane 0 and lane 1 both checked)" \
+      || fail "live: lanes: a dirty lane was not reported with its lane and file" "$(head -c 240 <<<"$cap")"
+    queue_job probe_same_file A; queue_job probe_same_file B
+    flush_jobs capture
+    { grep -Fq "ok   probe same file A: only my change" <<<"$cap" && grep -Fq "ok   probe same file B: only my change" <<<"$cap" && ! grep -q '^FAIL' <<<"$cap"; } \
+      && pass "live: lanes: two mutants on the same file in different lanes do not see each other's change (each lane's copy is its own)" \
+      || fail "live: lanes: two lanes saw each other's change on one file" "$(head -c 240 <<<"$cap")"
+    probe_lanes=""
     # the final tree is the control tree: everything is green again
     out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"
     echo "mutants: $nred RED with green controls"

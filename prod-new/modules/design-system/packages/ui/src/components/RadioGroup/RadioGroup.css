@@ -1,0 +1,108 @@
+/* Every value is a token (var(--ds-...)). The native radio is kept (the browser draws the ring and the dot, and keeps both in forced
+   colours; the dot against the empty ring is a shape, not a colour); the circle is sized from the spacing scale and the whole label
+   is the target, so the target is never below 24 by 24. The rules down to `.ds-radio-group__option--disabled` are the Checkbox stylesheet with
+   its class prefix renamed: test/radio-group-css.test.ts pins that, so the two cannot drift apart. */
+.ds-radio-group__option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-inline-sm);
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-block-size: var(--ds-control-height-sm);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-primary);
+  cursor: pointer;
+}
+
+.ds-radio-group__control {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: var(--ds-space-inline-lg);
+  block-size: var(--ds-space-inline-lg);
+  margin: 0;
+  accent-color: var(--ds-color-action-primary-default);
+  cursor: inherit;
+}
+
+.ds-radio-group__control:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-radio-group__label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.ds-radio-group__option--disabled {
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}
+
+/* The group: a fieldset with its browser border, padding and margin taken off, and the minimum width a fieldset has by default
+   removed, so a narrow container does not make it overflow. */
+.ds-radio-group {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: var(--ds-font-family-sans);
+  color: var(--ds-color-text-primary);
+}
+
+.ds-radio-group__legend {
+  padding: 0;
+  margin-block: 0 var(--ds-space-stack-xs);
+  font-size: var(--ds-font-size-sm);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-normal);
+}
+
+.ds-radio-group__required {
+  margin-inline-start: var(--ds-space-inline-xs);
+  color: var(--ds-color-text-negative);
+}
+
+.ds-radio-group__hint {
+  margin-block: 0 var(--ds-space-stack-xs);
+  font-size: var(--ds-font-size-sm);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-secondary);
+}
+
+/* The options sit in a div inside the fieldset: a fieldset itself is not a reliable flex container. */
+.ds-radio-group__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-stack-xs);
+}
+
+.ds-radio-group--inline .ds-radio-group__list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--ds-space-stack-xs) var(--ds-space-inline-lg);
+}
+
+/* An option is as wide as its label, not as wide as the group: the click target is the label. */
+.ds-radio-group__list .ds-radio-group__option {
+  align-self: flex-start;
+}
+
+.ds-radio-group__error {
+  margin-block: var(--ds-space-stack-xs) 0;
+  font-size: var(--ds-font-size-sm);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-negative);
+}
+
+/* A disabled group disables every option natively (fieldset disabled); the label text and the cursor follow. */
+.ds-radio-group:disabled .ds-radio-group__option,
+.ds-radio-group:disabled .ds-radio-group__legend,
+.ds-radio-group:disabled .ds-radio-group__hint {
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}

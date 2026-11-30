@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -82,6 +82,93 @@ the tokens carry no colours for one; a test fails if a variant appears without a
   how each screen reader announces `aria-busy` (jsdom announces nothing; the tests check the attribute); contrast of each variant's text on its fill; forced-colours rendering; the spinner's
   animation and the real focus ring (the stylesheet text is checked, not the pixels); target size in a browser.
 
+## Link
+
+A native `<a href>`, styled: the control for a DESTINATION, an address or a place in the page. It is a link and nothing else.
+
+- **Not a button.** A "link" that runs an action (opens a dialog, submits, toggles, deletes) is a `Button`: the link role announces
+  navigation, and a user of assistive technology expects to land somewhere when they follow one. `Button` has the role, the Space
+  key and the states of an action. `href` is REQUIRED by the type: an anchor without it is not a link (see Element below). There is no
+  `role` prop and it is dropped at run time, and there is no link that works through `onClick` alone.
+- **Element.** The HTML standard defines an `a` element with an `href` as a hyperlink and one without it as a placeholder for where a
+  link might have been; HTML-AAM maps the first to the `link` role and the second to `generic`, which is not focusable; WAI-ARIA defines
+  the `link` role. So the element is the role, and the component writes none.
+- **`javascript:` is refused at run time.** A design system is the one place this rule can be enforced once. The scheme is read the way
+  the URL standard's parser reads it (leading controls and spaces dropped, tabs and newlines removed, case ignored), so `JaVa\nScRiPt:`
+  is caught. The component then writes NO `href`: the anchor is a placeholder, not focusable, not clickable, and drawn as plain text
+  (every rule of the stylesheet is on `:any-link`). It does not throw: a value from a content system or a query string must not take the
+  whole page down, and a link that does nothing is the smaller failure. The cost: a refused link is silent, and a developer sees plain
+  text where they expected a link (the last row of `test/rows/Link.rows.tsx` shows it). Other schemes (`data:`, `vbscript:`) are not
+  refused here: a caller that renders addresses it does not control validates them before it passes them.
+- **Not told from the text by colour alone** (WCAG 1.4.1 Use of Color; failure F73 is a link told from its text by colour only, G183 is the
+  cue that fixes it). An `inline` link, the default, is always underlined. A `standalone` link, one that is not inside a sentence (a
+  navigation list, a footer), has no underline at rest and gains it on hover AND on keyboard focus. There is no prop that removes the
+  underline from an inline link. The hover underline is also thicker; that is an enhancement (the browser-floor table says what is
+  lost without it).
+- **Visited is not styled.** Only colour may be changed for `:visited` (the browser limits the properties so a page cannot read the
+  history), and the theme contract has `text.link` and `text.linkHover` and NO visited colour. By the rule of "When the contract has no
+  token for what you need" a literal is never written, and adding a token is a theme decision, so a visited link looks like an unvisited
+  one: one colour rule covers both.
+- **New window.** `target="_blank"` is the caller's choice and never a default. When it is set the component writes
+  `rel="noopener noreferrer"` merged into the caller's own `rel` tokens (`rel="author"` becomes `author noopener noreferrer`; nothing is
+  duplicated or dropped). The HTML standard notes that `target="_blank"` implies `noopener`; both tokens are written anyway so the intent
+  is in the markup. Opening a window without warning is a known failure (WCAG technique G201, advance warning; related to 3.2.5 Change on
+  Request), so the type REQUIRES the words: `newWindowLabel` is a required `string` exactly when `target` is `"_blank"` (a union), and
+  refused otherwise. It is appended to the accessible name as visually hidden text; when the caller names the link with `aria-label` or
+  `aria-labelledby`, which replace the content, the words are added to that name too. The words are the caller's, in the caller's language.
+  With `target="_blank"` and no usable words (a type bypass: an empty string), the link opens in the SAME window: never a new window
+  without a warning. Only `_self`, `_parent` and `_top` are accepted otherwise; a named browsing context opens a window just the same.
+- **Name.** From the text (WCAG 2.4.4 Link Purpose, in context). An icon-only link is named by `aria-label` or `aria-labelledby`:
+  the types reuse `Named`, so a link with neither children nor a name does not compile. The icons are decorative and hidden from
+  assistive technology. The package ships no icon set and draws no icon of its own.
+- **Focus ring** (2.4.7 Focus Visible): an `outline` from `--ds-color-border-focus`, which follows each line of a link that wraps and is
+  not cut by the line box (an ancestor with `overflow` other than `visible` can still clip it).
+- **Target size** (2.5.8 Target Size Minimum). The criterion exempts a link inside a sentence (its inline exception), but the gallery's
+  size check measures the box of EVERY enabled `a[href]` it finds in a row at 24 by 24 CSS pixels and has no inline exception, so the
+  claim made here is the stricter one that the check verifies: a `standalone` link meets it by itself (block padding and a minimum inline
+  size from the space scale), and an inline link's box is taller than its text by the block padding above and below, which does NOT change
+  the height of its line. The rows put every inline link in text with the relaxed line height of the theme, so the extra stays inside its
+  paragraph (the check also requires that a box lies inside the box that holds it). A one-letter inline link is narrower than 24 and is the
+  caller's case.
+- **Wrapping.** `overflow-wrap: anywhere`: a long unbroken label (an address) wraps inside its container instead of leaving it.
+- **Direction.** Logical properties only; the icons sit at the inline start and end and mirror with the page.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `href` | `string` | none, required | where the link goes; `javascript:` is refused at run time (no `href` is written) |
+| `variant` | `'inline' \| 'standalone'` (`LinkVariant`, listed in `LINK_VARIANTS`) | `inline` | `inline` is always underlined; `standalone` is underlined on hover and focus only |
+| `target` | `'_self' \| '_parent' \| '_top'`, or `'_blank'` with `newWindowLabel` | none | `_blank` makes `newWindowLabel` required and adds `rel="noopener noreferrer"` |
+| `newWindowLabel` | `string`, required with `target="_blank"`, refused without | none | the words that warn of a new window: part of the accessible name, not drawn |
+| `rel` | `string` | none | the caller's tokens; with `target="_blank"` `noopener` and `noreferrer` are added to them |
+| `leadingIcon`, `trailingIcon` | `ReactNode` | none | decorative: wrapped in an `aria-hidden` element before and after the text; never part of the name |
+| `children` | `ReactNode` | none | the text, and the accessible name; with none, the name must come from `aria-label` or `aria-labelledby` (the types require one of the three) |
+| `className`, `ref`, native `a` attributes | as on an `a` | none | `className` is joined after the `ds-link` classes; `ref` reaches the `<a>`; `role` is not accepted |
+
+- **States covered**: inline in a paragraph (with a click callback), standalone, standalone in a list, opens a new window with its words and a
+  `rel` of the caller's, standalone with leading and trailing icons, icon only named by `aria-label`, icon only that opens a new window, a long
+  unbroken label inline and standalone in a narrow container, right-to-left text with an icon and a new window, a `javascript:` URL
+  refused (`test/rows/Link.rows.tsx`); and, in `Link.test.tsx`, the element and its name, activation by Enter, the `rel` merge, the
+  new-window words in the name, the `javascript:` cases, the owned role, a ref and the class contract.
+- **Accessibility**: a real anchor with an `href`, so the link role, Enter activation, the focus order and "open in a new tab" are the
+  browser's. The name is the text plus, for a new window, the words that say so. Inline links are underlined; the ring is drawn from
+  `--ds-color-border-focus`. Sources: the HTML standard (the `a` element, link types), HTML-AAM, the WAI-ARIA `link` role, WCAG 1.4.1,
+  1.4.11, 2.4.4, 2.4.7, 2.5.8 and 3.2.5, techniques F73, G183 and G201.
+- **Security note**: a link that opens a new window never hands the new page a way back to the opener (`noopener`) and sends no referrer
+  (`noreferrer`); a `javascript:` URL is never written as an `href`. The package does not validate any other address: an `href` from an
+  untrusted source is checked by the caller.
+- **What is not here**: (1) A router. The package depends on none. A caller that uses a client-side router keeps the real `href` on the
+  `Link` and passes an `onClick` that, for a plain primary-button click (no modifier key, no `target`, not already prevented), calls
+  `preventDefault()` and the router's navigate function with the same address; every other click (a new tab, a copied address, a click with
+  no script) stays the browser's, which is why the `href` stays real. (2) A disabled link: a link has no disabled state, and
+  `aria-disabled` on an anchor with an `href` still navigates, so none is faked; render the text without a link, or, for an action that is
+  unavailable, a disabled `Button`. (3) A button-like link: there is no `as` or `asChild`, and `Button` renders only a `<button>`; a
+  navigation drawn as a button is a separate decision, and the answer today is a `standalone` `Link`. (4) A named browsing context as
+  `target`. (5) A link-type list beyond `noopener` and `noreferrer`: the caller's `rel` passes through.
+- **Not checked here**: how each screen reader announces the new-window words or the link; the contrast of the link colour against its
+  surface; that a link's text makes sense out of context (2.4.4 asks for it, an automated scan cannot decide it); the real focus ring and
+  underline (the stylesheet text is checked, not the pixels); forced-colours rendering; target size in a real browser, which is what the
+  gallery's size check measures on the rows and is not a test of this package.
+
 ## Input
 
 A single-line text field: a native `<input>` (type `text`, `email`, `url`, `tel` or `search`) with a programmatically associated `<label>` (`for` / `id`), an optional
@@ -111,6 +198,75 @@ hint and an optional error message. Everything a caller passes other than the pr
 - **Not checked here**: contrast of the placeholder, the hint, the error and the border against the page; that the error ring and
   the dashed border read well; that a screen reader announces an error present on first render (it is announced when it appears
   later; support for the first case varies); the real focus ring.
+
+## Textarea
+
+A multi-line text field: a native `<textarea>` with a programmatically associated `<label>` (`for` / `id`), an optional hint and an
+optional error message. It is Input's sibling and behaves the same wherever the two overlap. Everything a caller passes other than the
+props below (`className`, `rows`, `autoComplete`, `name`, `placeholder`, `maxLength`, `readOnly`, `value` or `defaultValue`, handlers,
+`ref`) lands on the native element; so does `className`, so the wrapper has no caller hook.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `label` | `ReactNode` | required | the visible label and the accessible name; a `placeholder` is not a name |
+| `hint` | `ReactNode` | none | help text; the field points at it with `aria-describedby` |
+| `error` | `ReactNode` | none | message under the field; sets `aria-invalid="true"`, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
+| `invalid` | `boolean` | `false` | invalid with no message of its own (a group or form text carries it) |
+| `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
+| `id` | `string` | `useId()` | the hint and error ids derive from it |
+| `rows` | `number` | `TEXTAREA_DEFAULT_ROWS` (3) | visible lines; the HTML standard's own default is 2 (the `rows` attribute), three shows at once that the field takes more than one line |
+| `role` | not a prop | none | owned by the component: not in `TextareaProps`, and a `role` passed through a cast is dropped, so the textbox role cannot be replaced |
+
+- **States covered**: default, hint, error, invalid with no message, hint and error with a caller description, required, disabled,
+  read-only, a value with autocomplete and a caller id, several rows, long content that scrolls, a long unbroken word, a long label and
+  hint, inside a form, controlled and uncontrolled. "Resized by the user" is not a state a row can render, so no row covers it.
+- **Accessibility**: a native `<textarea>` has the `textbox` role (HTML-AAM) and an implicit `aria-multiline="true"`, so no role is
+  written (WAI-ARIA, first rule of ARIA use: use the native element). The label is a real `<label for>` (clicking it focuses the
+  field; WCAG 2.2 1.3.1 and 3.3.2); `aria-describedby` lists the caller's own reference first, then the hint, then the error;
+  `aria-invalid` is present only while the field is invalid and is never `"false"`; the error is announced when it appears
+  (`role="alert"`) and focus does not move (3.3.1); `required` is the native attribute. `disabled` leaves the tab order and the
+  submission; `readOnly` stays focusable and is submitted, and is drawn with a dashed border so the difference does not rest on colour
+  (1.4.1). Enter inserts a line break and does not submit the form (the HTML standard's textarea element: the value is multi-line).
+  Resizing is allowed on the block axis only (`resize: vertical`): a horizontal drag would break the inline layout and the reflow
+  rule (1.4.10); the physical keyword is used because the logical `resize: block` is, per the published compatibility data as
+  recalled and not re-checked here, first stable in a much later release of one of the four browsers than the computed floor below, so listing it as a required
+  feature would raise that floor (the keyword is not a table row: the table collects properties, and `resize` is in `UNIVERSAL`,
+  `unverified`, like its neighbours); in a vertical writing mode the keyword names the wrong axis, which is the price of the floor. The control has
+  a `min-block-size` of the single-line control (`--ds-control-height-md`), and no fixed block size and no `overflow` declaration: the
+  text box grows from `rows` and scrolls, so increased text spacing (1.4.12) and zoom do not clip it. Own attributes (`aria-invalid`,
+  `aria-describedby`, `role`) are found by the owned-attribute test, which renders the component again with the caller passing the opposite.
+- **Not here**: a character counter (a visible `maxLength` count would need a polite live region that pre-exists in the DOM and
+  updates at thresholds, not per keystroke; until that is built and measured, `maxLength` passes through natively and nothing is
+  counted); auto-grow (it needs layout measurement the tests of this package cannot prove); a size variant.
+- **Not checked here**: contrast of the placeholder, the hint, the error and the border against the page; that the error ring and the
+  dashed border read well; that a screen reader announces an error present on first render; the real focus ring; the real resize
+  handle and that long content scrolls (a layout engine is not here: the gallery's browser checks look at the rows).
+
+## Select
+
+A single-choice picker: a native `<select>` with a programmatically associated `<label>` (`for` / `id`), an optional hint, an optional error message and an optional placeholder option. It is Input's sibling and behaves the same wherever the two overlap. The options are the caller's own native `<option>` and `<optgroup>` children. Everything a caller passes other than the props below (`className`, `name`, `autoComplete`, `value` or `defaultValue`, handlers, `ref`) lands on the native element; so does `className`, so the wrapper has no caller hook.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `label` | `ReactNode` | required | the visible label and the accessible name; the first option is not a name |
+| `hint` | `ReactNode` | none | help text; the select points at it with `aria-describedby` |
+| `error` | `ReactNode` | none | message under the control; sets `aria-invalid="true"`, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
+| `invalid` | `boolean` | `false` | invalid with no message of its own (a group or form text carries it) |
+| `required` | `boolean` | `false` | native `required`, plus an `aria-hidden` asterisk in the label |
+| `placeholder` | `string` | none | renders the conventional first option: an empty value, `disabled`, a direct child of the select; see below |
+| `value` / `defaultValue` | `string \| number` | none | a single value; an array is a type error (it is the value of a multiple select) |
+| `id` | `string` | `useId()` | the hint and error ids derive from it |
+| `multiple`, `size` | not props | none | refused by the type (a select with either is a list box, a different control); passed through a cast they are dropped at run time |
+| `role` | not a prop | none | owned by the component: not in `SelectProps`, and a `role` passed through a cast is dropped |
+
+- **States covered**: default with a selected value, placeholder shown, required, hint, error, invalid with no message, hint and error with a caller description, disabled, a long option label, option groups (with a disabled option), many options, a long label and hint, inside a form, controlled and uncontrolled.
+- **Accessibility**: a native single-choice `<select>` maps to the `combobox` role (HTML-AAM, the select element; a select with `multiple` or a `size` above one maps to `listbox`, which is why both are refused), and its options and groups map to `option` and `group`, so no role is written (WAI-ARIA, first rule of ARIA use: use the native element; WCAG 2.2 4.1.2 name, role, value). The label is a real `<label for>` (clicking it focuses the control; 1.3.1 and 3.3.2); `aria-describedby` lists the caller's own reference first, then the hint, then the error; `aria-invalid` is present only while the control is invalid and is never `"false"`; the error is announced when it appears (`role="alert"`) and focus does not move; `required` is the native attribute and is also marked by the asterisk, which is hidden from the name (1.4.1: the error is a message, not only a colour). `disabled` leaves the tab order and the submission. There is no read-only state because the HTML standard gives the select element no `readonly` attribute, so there is no dashed-border rule here (Input has one). The control has a `min-block-size` of the single-line control (`--ds-control-height-md`, at least the 24 by 24 CSS pixel target of 2.5.8) and no fixed block size, no `overflow` and no truncation rule, so increased text spacing (1.4.12) and zoom do not clip it; the closed control is `inline-size: 100%` with `min-inline-size: 0`, so a long option label is cut by the control itself and cannot push it out of its container. The focus ring and the forced-colours rules are Input's (1.4.11 for the border). Own attributes (`aria-invalid`, `aria-describedby`, `role`) are found by the owned-attribute test, which renders the component again with the caller passing the opposite.
+- **Native only, and why**: the browser's own popup is used. No custom listbox, no `role` override, no key handling: the native control already has the keyboard model, the platform picker on touch devices and assistive-technology support, and a custom listbox is a different, much larger component that is out of scope. A test reads the source and refuses a `role`, a key handler, a `tabindex` or a click handler on it.
+- **The indicator**: the native indicator is kept (the stylesheet writes no `appearance` rule, no background image, no generated content). Drawing a chevron needs either an image URL, which the token rule does not accept, or a shape on a pseudo-element of a wrapper, and the package ships no icon set; neither could be shown here to survive forced colours and a right-to-left page, which the native indicator does by itself. The cost: the indicator looks as the platform draws it, and the border, radius and background are the only parts the design system styles; an open popup is the platform's and is not themed. A test pins the absence of those rules.
+- **The placeholder**: with `placeholder` the first option has an empty value, is `disabled`, and is a direct child of the select, not of a group. The HTML standard defines the placeholder label option exactly so (the first option, empty value, a child of the select), and a required select whose selected option is that one fails constraint validation (value missing), so the browser's own required check fires with no script. A select with no `value` and no `defaultValue` gets the empty value as its default, because the browser would otherwise select the first option that is not disabled and skip the placeholder. The option is not `hidden`: hiding it is a rendering matter that could not be checked here, and the standard's definition does not depend on it. The cost: the placeholder shows greyed in the open popup and cannot be chosen again, so a select that is not required cannot be cleared by the user; a caller who wants a clearable select passes its own `<option value="">` instead.
+- **Change of context (3.2.2 On Input)**: the component never changes context by itself; `onChange` is the caller's. Do not navigate, submit or move focus on change without telling the user beforehand, in the label or the hint; a select that acts on change makes a keyboard user's arrow keys act at every step, so give a separate button when the action is not trivial.
+- **Not here**: multiple selection; a searchable select or a combobox with a text field; a custom popup or a themed option list; a clear button; a size variant.
+- **Not checked here**: contrast of the hint, the error and the border against the page; that the error ring reads well; the real focus ring; that a screen reader announces an error present on first render; that the closed control contains a long label in a real layout engine and how each platform draws the native popup and indicator (the gallery's browser checks look at the rows, and the popup is not part of them).
 
 ## Checkbox
 
@@ -146,6 +302,82 @@ colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`)
 - **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: the types accept a `ReactNode`, and
   the package has no development-time warning convention, so nothing reports it); contrast of the native box border (the browser draws it; only `accent-color` comes from a token), how
   the mixed state is painted in each browser, the real focus ring, text wrapping in a narrow container.
+
+## RadioGroup
+
+One question with one answer: a `<fieldset role="radiogroup">` whose `<legend>` is the group's name, holding `Radio` options, each a
+native `<input type="radio">` inside its `<label>`. The options share one `name`, which is what makes them one choice: the group
+generates it (`useId`) when the caller gives none, so two groups on a page never merge. Everything a caller passes to the group other
+than the props below lands on the fieldset (`className` included); everything it passes to an option lands on that option's input.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `legend` | `ReactNode` | required | the group's accessible name, drawn as the `<legend>`. Mandatory in the type: a group with no `legend` does not compile, and `aria-label` / `aria-labelledby` are not props of the group (tested in `test/radio-group-types.test.tsx`) |
+| `children` | `ReactNode` | required | the `Radio` options |
+| `name` | `string` | `useId()` | the `name` every option shares; the fieldset's own `name` attribute is not used |
+| `value` / `defaultValue` | `string` | none | controlled / uncontrolled, as on the package's other form controls; `value=""` is "nothing selected". Each option compares its own `value` with it |
+| `onChange` | `(event: ChangeEvent<HTMLInputElement>) => void` | none | the native change event of the option that became selected (`event.target.value` is the new value); an option's own `onChange` runs first |
+| `hint` | `ReactNode` | none | help text under the legend, pointed at by `aria-describedby` |
+| `error` | `ReactNode` | none | message under the options; sets `aria-invalid="true"` on the group, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
+| `required` | `boolean` | `false` | written as native `required` on every option, plus an `aria-hidden` asterisk in the legend |
+| `disabled` | `boolean` | `false` | native `disabled` on the fieldset: every option is disabled by the platform |
+| `orientation` | `'block'` \| `'inline'` (`RADIO_GROUP_ORIENTATIONS`) | `'block'` | `block` stacks the options; `inline` lays them in a row that wraps. Anything else (a cast) is `block` |
+| `role`, `aria-invalid` | not props | `radiogroup`, none | owned by the component: not in `RadioGroupProps`, and a value passed through a cast is dropped. A caller's `aria-describedby` is kept and extended with the hint and error ids |
+
+`Radio` takes `value` (required: a radio with no value submits the string `on`), the visible label as `children` or one of
+`aria-label` / `aria-labelledby` (`RadioProps` is a union like `CheckboxProps`: a nameless option does not compile; a wrapper that removes keys uses `DistributiveOmit`), `disabled` (this option only) and the other native input props. `type`, `role`, `name`, `required`, `checked` and `defaultChecked` are not props of an option: the group owns the name, the requirement and the selection, the component owns `type` and `role`. An option rendered with no group still draws a native radio, with no name and no selection state; it is not a supported use.
+
+- **States covered**: unselected, one selected, controlled, disabled group, one disabled option, required, hint, error, hint and error
+  with a caller description, long labels and a long legend that wrap, many options, inline, inline with long labels that wrap, inside a
+  form, and an option named by `aria-label` only. Rows are in `test/rows/RadioGroup.rows.tsx`.
+- **Accessibility**: the choices below, each against its source.
+  - Native radios, no scripting of the keys. The HTML standard's radio button state defines the radio button group (the inputs with the
+    same `name` and form owner) and that at most one of them is checked; the ARIA Authoring Practices radio group pattern asks for one tab
+    stop on the group (the checked option, or the first), the arrow keys moving the selection and wrapping, and Space checking the focused
+    option. Native radios with a shared `name` already behave this way in the browser, so the component sets no key handler and no `tabindex`
+    (a handler would only compete with the platform and a `tabindex` would break the single tab stop: WCAG 2.2 2.1.1). Tests assert that no
+    element of the group carries `tabindex`, `onKey*` or `tabIndex`, and that user-event's own radio emulation moves the selection across
+    the shared name; the real focus movement is a browser behaviour that jsdom cannot prove.
+  - The group is named by a `fieldset` / `legend`, with `role="radiogroup"` written on the fieldset. The HTML standard's `fieldset`
+    gives the group a name from its first `legend` child, and ARIA in HTML lists `radiogroup` among the roles a `fieldset` may take. Plain
+    `role="group"` (the fieldset's implicit role) would also be named, but WAI-ARIA 1.2 supports `aria-invalid` on `radiogroup` and not on
+    `group`, and the group is the thing that is invalid ("pick one"): so the role is the one that lets the state sit where it belongs
+    (WCAG 2.2 1.3.1, 3.3.2 and 4.1.2). The alternative, a `div` with `role="radiogroup"` and `aria-labelledby`, is not used: the native
+    element needs no id wiring and keeps the name when a caller forgets a reference. The legend is the first child, as the standard requires.
+  - `required` is the native attribute on every option: the HTML standard makes a required radio button group satisfied by any one
+    checked option, so the browser's constraint validation says what the pattern means. `aria-required` is not added on top (the native
+    state already reaches the accessibility tree), and the asterisk is `aria-hidden` and not part of the name.
+  - The error. `aria-invalid` is written on the GROUP only: WAI-ARIA 1.2 does not support it on `radio` (it is a deprecated global
+    there), so it is not put on any option. `aria-describedby` is also on the fieldset: the hint and the error describe the choice as a
+    whole, so they are tied once rather than repeated on every option (a global attribute, valid on both elements; the package's checkbox
+    group idiom does the same). The error is a `role="alert"` element, announced when it appears, and focus does not move (3.3.1). Whether
+    a given screen reader reads a group description when focus enters the group is not in the specification and is not tested here.
+  - `disabled` on the fieldset disables every option natively (the HTML standard: a control is disabled when it descends from a disabled
+    `fieldset`, except inside that fieldset's first `legend`, where the component puts no control). An option's own `disabled={false}`
+    changes nothing inside a disabled group; a single option can be disabled on its own. Both are tested.
+  - Not by colour alone (1.4.1): the selected option is the ring with a dot against the empty ring, a shape the browser draws and keeps in
+    forced-colours mode with system colours (the component paints no dot, resets no `appearance`, and a test pins that); an error is its text and
+    the alert, and a required group is marked with the asterisk. The focus ring is the one the package draws on controls, from
+    `--ds-color-border-focus` (2.4.7). Each option's click target is its whole label, at least `controlHeight.sm` tall, so never below 24 by 24
+    CSS pixels (2.5.8); the options are `align-self: flex-start`, so the target is the label and not the full width of the group.
+  - Layout. Logical properties only, so the group mirrors in a right-to-left page (the inline layout is a flex row that follows the
+    direction). The fieldset's default minimum width is removed (`min-inline-size: 0`) and the options sit in a `div` inside it, because a
+    fieldset is not a dependable flex container. The inline layout wraps (`flex-wrap`), so a narrow container or long labels never overflow;
+    long words break (`overflow-wrap: anywhere`, as in Checkbox). The block axis is the default because a column keeps the labels and the
+    eye line aligned and needs no width to be honest; no breakpoint is used (component CSS has none, see below).
+- **Shared with Checkbox**: the option's rules are the Checkbox stylesheet with `ds-checkbox` renamed `ds-radio-group__option` (its parts `ds-radio-group__<part>`, because the focus-ring rule counts only classes of the component's own name), the same tokens and the
+  same drawn-control technique (the native control, `accent-color` from `--ds-color-action-primary-default`, the circle at
+  `--ds-space-inline-lg`). Plain CSS has no include, and the convention is one stylesheet per component imported by its own file (step 2 of "Adding a
+  component"), so the rules are copied and the copy is pinned: `test/radio-group-css.test.ts` requires the stylesheet to START with the Checkbox
+  stylesheet after that rename (the same approach as Textarea against Input), so a change to one without the other is red.
+- **Not here**: card-style or segmented radios; a "none of the above" option or a way to clear the choice (a radio group cannot be unselected
+  by the user, and the component adds no control for it); options that sit apart in the DOM (they would need a group name and the
+  `form` attribute, and the group would no longer be one fieldset); a descriptive hint per option.
+- **Not checked here**: the real arrow-key and focus movement in a browser (the radios share a name; the platform does the rest); how
+  each screen reader reads the group name, the required state, the group description and the error when focus enters the group; contrast of
+  the native ring and dot (the browser draws them; only `accent-color` comes from a token), how the dot is painted in forced colours, the
+  real focus ring, text wrapping and click-target size in a narrow container (the gallery's browser checks look at the rows); a legend or
+  option label that is empty at run time (`{''}` or `{null}`: the types accept a `ReactNode` and nothing reports it).
 
 ## Switch
 
