@@ -682,6 +682,157 @@ hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: th
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
 
+# ---- THE WRITE CHECK (the proof that nothing but the helpers writes), written once so the hermetic section proves it and the live section uses it
+# patch1/gpatch/wrows/theme_rebuild append the workspace-relative path they change to $wlog; after a mutant's setup and mutation, and before its test runs, the files
+# whose content differs from the baseline taken right after `restore` MUST EQUAL the logged set. The comparison covers every file of the workspace EXCEPT, by reason:
+#   node_modules (every depth)    installed packages: the tier consumes them, but nothing in a mutant's reach edits them (a known limit: an edit there is not seen)
+#   apps/gallery/.e2e-out         OUTPUT only: the config rewrites manifest.json when it loads and `vite build --outDir .e2e-out/gallery --emptyOutDir` rebuilds the app
+#                                 from source before every server start (playwright.config.ts), so nothing a mutant leaves there is read
+#   apps/gallery/.e2e-report      OUTPUT only: the json report and the artifacts the run writes (playwright.config.ts: reporter outputFile and outputDir); read only by this suite afterwards
+# Everything else is compared, notably packages/theme/dist: it is an INPUT (apps/gallery/src/main.tsx imports the theme's `./css` export, which package.json maps to
+# ./dist/theme.css, and every run bundles it). A raw write there is refused; the one sanctioned way to change it is theme_rebuild, which logs what the build changed.
+# No other `dist`, coverage directory, test-results directory or *.tsbuildinfo is excluded: the tier creates none of them (tsc runs with noEmit), so they are compared by default.
+snap_script="$tmp/snap.py"; snap_base="$tmp/base.snap"; wlog="$tmp/write.log"
+cat >"$snap_script" <<'PYS'
+import hashlib, os, sys
+mode, ws, base = sys.argv[1:4]
+SKIP_NAMES = {"node_modules"}
+SKIP_PATHS = {"apps/gallery/.e2e-out", "apps/gallery/.e2e-report"}
+def snap():
+    d = {}
+    for root, dirs, files in os.walk(ws):
+        dirs[:] = [x for x in dirs if not (x in SKIP_NAMES or os.path.relpath(os.path.join(root, x), ws) in SKIP_PATHS)]
+        for f in files:
+            fp = os.path.join(root, f)
+            try: d[os.path.relpath(fp, ws)] = hashlib.sha256(open(fp, "rb").read()).hexdigest()
+            except OSError: d[os.path.relpath(fp, ws)] = "unreadable"
+    return d
+out = []
+if mode == "save":
+    open(base, "w").write("".join("%s\t%s\n" % kv for kv in sorted(snap().items())))
+elif mode == "tree":   # tree <prefix>: "path<TAB>hash" for every file under the prefix
+    out = ["%s\t%s" % kv for kv in sorted(snap().items()) if kv[0].startswith(sys.argv[4] + "/")]
+else:
+    old = dict(l.rstrip("\n").split("\t") for l in open(base))
+    new = snap()
+    changed = sorted(f for f in set(old) | set(new) if old.get(f) != new.get(f))
+    if mode == "changed": out = changed
+    else:   # unlogged <log>: changed and not in the log
+        logged = set(l.strip() for l in open(sys.argv[4]))
+        out = [f for f in changed if f not in logged]
+print("SNAPSHOT-OK")   # first line, printed only when everything above ran: a crash or an empty output is never read as "nothing changed"
+for l in out: print(l)
+PYS
+wcheck() { # <mode> <args>: the script's answer without its first line; FAILS when the script crashed or did not say SNAPSHOT-OK first (fail closed)
+  local o rc=0
+  o="$(python3 -I -B "$snap_script" "$@" 2>/dev/null)" || rc=$?
+  [[ $rc -eq 0 && "${o%%$'\n'*}" == "SNAPSHOT-OK" ]] || return 1
+  [[ "$o" == *$'\n'* ]] && printf '%s\n' "${o#*$'\n'}"
+  return 0
+}
+wsnap() { wcheck save "$ws" "$snap_base" >/dev/null; }
+apply_mutant() { # <setup> <mutation>: restore, baseline, setup, mutation, then the write check; 0 = the test may run; else 1 with the reason in $apply_err
+  local setup="$1" mutation="$2" f
+  restore
+  wsnap || { apply_err="the write check could not take its snapshot"; return 1; }
+  : >"$wlog"
+  apply_err="$($setup 2>&1)" || { apply_err="the setup failed: $apply_err"; return 1; }
+  apply_err="$($mutation 2>&1)" || { apply_err="the patch changed nothing or failed: $(head -c 240 <<<"$apply_err")"; return 1; }
+  f="$(wcheck unlogged "$ws" "$snap_base" "$wlog")" || { apply_err="the write check could not take its snapshot"; return 1; }
+  f="$(head -n 1 <<<"$f")"
+  [[ -z "$f" ]] || { apply_err="mutant changed $f outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"; return 1; }
+  return 0
+}
+restored_clean() { # after restore: nothing differs from the baseline taken before the mutant; fails closed when the snapshot cannot be taken
+  local c
+  c="$(wcheck changed "$ws" "$snap_base")" || return 1
+  [[ -z "$c" ]]
+}
+theme_rebuild() { # the ONE sanctioned write under packages/theme/dist: run the theme's build, then log every file under it that the build changed (so the comparison stays exact)
+  local pre post
+  pre="$(wcheck tree "$ws" "$snap_base" packages/theme/dist)" || return 1
+  (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1) || return 1
+  post="$(wcheck tree "$ws" "$snap_base" packages/theme/dist)" || return 1
+  [[ -n "$post" ]] || return 1
+  comm -3 <(sort <<<"$pre") <(sort <<<"$post") | sed 's/^\t//' | cut -f1 | sort -u >>"$wlog"
+}
+
+# the write check, proved on a small tree with the real functions (a fake pnpm stands in for the theme's build)
+wfx() { # a fresh fixture workspace in $ws, with the write log and the baseline fresh
+  ws="$(mktemp -d "$tmp/wfx.XXXXXX")"
+  mkdir -p "$ws/packages/theme/dist" "$ws/packages/ui/src" "$ws/packages/new/dist" "$ws/apps/gallery/dist" "$ws/apps/gallery/.e2e-out" "$ws/apps/gallery/.e2e-report" "$ws/node_modules/x" "$ws/packages/ui/node_modules/y"
+  echo ".a{inline-size:2.5rem}" >"$ws/packages/theme/dist/theme.css"; echo "a" >"$ws/packages/ui/src/a.css"; echo "n" >"$ws/packages/new/dist/q.css"
+  echo "g" >"$ws/apps/gallery/dist/g.js"; echo "o" >"$ws/apps/gallery/.e2e-out/m.json"; echo "r" >"$ws/apps/gallery/.e2e-report/r.json"; echo "m" >"$ws/node_modules/x/i.js"; echo "m" >"$ws/packages/ui/node_modules/y/i.js"
+  : >"$wlog"
+}
+mkdir -p "$tmp/fakebin"
+cat >"$tmp/fakebin/pnpm" <<'SH'
+#!/bin/sh
+# stands in for the theme's build: rewrites theme.css and adds a file (FAKE_BUILD=extra: adds the file only)
+[ "${FAKE_BUILD:-}" = extra ] || echo ".a{inline-size:1rem}" >packages/theme/dist/theme.css
+echo "m" >packages/theme/dist/theme.css.map
+SH
+chmod +x "$tmp/fakebin/pnpm"
+restore() { :; }
+f_ok() { echo "b" >>"$ws/packages/ui/src/a.css" && echo "packages/ui/src/a.css" >>"$wlog"; }
+f_rawdist() { echo ".a{inline-size:1rem}" >"$ws/packages/theme/dist/theme.css"; }
+f_rawnew() { echo "x" >>"$ws/packages/new/dist/q.css"; }
+f_rawgal() { echo "x" >>"$ws/apps/gallery/dist/g.js"; }
+f_excluded() { echo "x" >>"$ws/node_modules/x/i.js"; echo "x" >>"$ws/packages/ui/node_modules/y/i.js"; echo "x" >>"$ws/apps/gallery/.e2e-out/m.json"; echo "x" >>"$ws/apps/gallery/.e2e-report/r.json"; }
+f_rebuild() { PATH="$tmp/fakebin:$PATH" theme_rebuild; }
+f_rawthenrebuild() { f_rawdist && FAKE_BUILD=extra PATH="$tmp/fakebin:$PATH" theme_rebuild; }
+wf_expect() { # <name> <mutation> <accepted|refused> <message regex>: the verdict of apply_mutant on a fresh fixture
+  local name="$1" want="$3" rc=0
+  wfx; apply_mutant : "$2" || rc=$?
+  if [[ "$want" == accepted && $rc -eq 0 ]] || { [[ "$want" == refused && $rc -ne 0 ]] && grep -Eq "$4" <<<"$apply_err"; }; then pass "write check (fixture): $name: $want"
+  else fail "write check (fixture): $name was not $want" "rc=$rc; $(head -c 200 <<<"$apply_err" | tr '\n' ' ')"; fi
+}
+wf_all() { # the scenario set; prints one verdict token per line, so a mutant of the check can be compared with the real one
+  local m rc
+  for m in f_ok f_rawdist f_rawnew f_rawgal f_excluded f_rebuild f_rawthenrebuild; do wfx; rc=0; apply_mutant : "$m" || rc=$?; echo "$m $rc"; done
+}
+WF_OK='\.'
+wf_expect "a declared change" f_ok accepted "$WF_OK"
+wf_expect "a raw write under packages/theme/dist (the file the tier reads)" f_rawdist refused "changed packages/theme/dist/theme.css outside the patch helpers"
+wf_expect "a raw write under a NEW package's dist (path-anchored exclusions)" f_rawnew refused "changed packages/new/dist/q.css outside the patch helpers"
+wf_expect "a raw write under the gallery's own dist (not the tier's output directory)" f_rawgal refused "changed apps/gallery/dist/g.js outside the patch helpers"
+wf_expect "writes under node_modules, .e2e-out and .e2e-report (output only or out of reach)" f_excluded accepted "$WF_OK"
+wf_expect "the sanctioned theme rebuild (rewrites theme.css, adds a file)" f_rebuild accepted "$WF_OK"
+wf_expect "a raw write under packages/theme/dist followed by a rebuild that does not touch that file" f_rawthenrebuild refused "changed packages/theme/dist/theme.css outside the patch helpers"
+wfx; f_rebuild; grep -qx "packages/theme/dist/theme.css" "$wlog" && grep -qx "packages/theme/dist/theme.css.map" "$wlog" && pass "write check (fixture): theme_rebuild logs the changed and the added file under packages/theme/dist" || fail "write check (fixture): theme_rebuild's log" "$(tr '\n' ' ' <"$wlog")"
+# a snapshot script that crashes, one that prints nothing, one that answers without the sentinel: the mutant is refused and the restored tree is not called clean
+sv_snap="$snap_script"
+for kind in "raise SystemExit('boom')" "pass" "print('x')"; do
+  snap_script="$tmp/badsnap.py"; echo "$kind" >"$snap_script"
+  wfx; rc=0; apply_mutant : f_ok || rc=$?; rc2=0; restored_clean || rc2=$?
+  if [[ $rc -ne 0 && $rc2 -ne 0 && "$apply_err" == "the write check could not take its snapshot" ]]; then pass "write check (fixture): a snapshot script that does \`$kind\` refuses the mutant and the restored tree is not clean ($apply_err)"
+  else fail "write check (fixture): a snapshot script that does \`$kind\` was accepted" "rc=$rc rc2=$rc2 $apply_err"; fi
+done
+snap_script="$sv_snap"
+wfx; apply_mutant : f_ok; restored_clean && fail "write check (fixture): restored_clean calls a changed tree clean" || pass "write check (fixture): restored_clean sees the declared change still on the tree"
+# mutants of the check itself; the control (the unmutated check gives the expected verdicts) comes first
+wf_want="$(wf_all)"
+wmut() { # <name> <snap | funcs> <sed expression>: the mutated check must give DIFFERENT verdicts from the real one (on the scenarios or on a bad snapshot script)
+  local name="$1" what="$2" sedx="$3" got
+  sed -n '/^wcheck() {/,/^theme_rebuild() {/p' "$0" | sed '$d' >"$tmp/orig.sh"
+  got="$(
+    if [[ "$what" == snap ]]; then sed -E "$sedx" "$snap_script" >"$tmp/mut.py"; cmp -s "$snap_script" "$tmp/mut.py" && { echo "NOCHANGE"; exit 0; }; snap_script="$tmp/mut.py"
+    else sed -E "$sedx" "$tmp/orig.sh" >"$tmp/mut.sh"; cmp -s "$tmp/orig.sh" "$tmp/mut.sh" && { echo "NOCHANGE"; exit 0; }; . "$tmp/mut.sh"; fi
+    wf_all
+    for kind in "raise SystemExit('boom')" "pass" "print('x')"; do
+      sv="$snap_script"; snap_script="$tmp/badsnap.py"; echo "$kind" >"$snap_script"; wfx; rc=0; apply_mutant : f_ok || rc=$?; echo "bad $rc"; snap_script="$sv"
+    done)"
+  if [[ "$got" == NOCHANGE ]]; then fail "write check mutant: $name: the sed changed nothing"
+  elif [[ "$got" != "$wf_want"$'\nbad 1\nbad 1\nbad 1' ]]; then pass "write check mutant: $name: RED (differs from the real verdicts: $(diff <(echo "$wf_want"$'\nbad 1\nbad 1\nbad 1') <(echo "$got") | grep '^>' | tr '\n' ' ' | head -c 90))"
+  else fail "write check mutant: $name: the check still gave the real verdicts" "$(tr '\n' ' ' <<<"$got" | head -c 200)"; fi
+}
+if [[ "$wf_want" == *"f_rawdist 1"* && "$wf_want" == *"f_rawnew 1"* && "$wf_want" == *"f_ok 0"* && "$wf_want" == *"f_rebuild 0"* ]]; then
+  wmut "the exclusion is widened back to any directory named dist" snap 's/SKIP_NAMES = \{"node_modules"\}/SKIP_NAMES = {"node_modules", "dist"}/'
+  wmut "the sentinel is not required (a silent snapshot is accepted)" funcs 's/== "SNAPSHOT-OK"/!= "ZZ"/'
+  wmut "the fail-closed branch of apply_mutant is removed" funcs 's/ \|\| \{ apply_err="the write check could not take its snapshot"; return 1; \}/ || true/'
+else fail "write check mutants: the control (the real check's verdicts) is not as expected" "$(tr '\n' ' ' <<<"$wf_want")"; fi
+unset ws; unset -f restore
+
 # ---- live section
 if [[ -z "${GALLERY_LIVE:-}" ]]; then
   skip "live section (install, type check, unit tests, the tier, mutants)" "GALLERY_LIVE is not set; the default run is hermetic"
@@ -743,48 +894,8 @@ PY
 
       tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist apps/gallery/e2e/support
       restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }
-      # THE WRITE CHECK (the proof that nothing but the helpers writes): patch1/gpatch/wrows append the workspace-relative path they change to $wlog; after a
-      # mutant's setup and mutation, and before its test runs, the files whose content differs from the baseline taken right after `restore` MUST EQUAL the logged set.
-      # Excluded from the comparison (build output and artefacts, never source): node_modules (installed packages), dist (the theme's build output, which m_size
-      # rebuilds), .e2e-out, .e2e-report, test-results, playwright-report (the tier's builds and reports), coverage, *.tsbuildinfo (compiler caches).
-      wlog="$tmp/write.log"; snap_script="$tmp/snap.py"; snap_base="$tmp/base.snap"
-      cat >"$snap_script" <<'PYS'
-import hashlib, os, sys
-mode, ws, base = sys.argv[1:4]
-SKIP = {"node_modules", "dist", ".e2e-out", ".e2e-report", "test-results", "playwright-report", "coverage"}
-def snap():
-    d = {}
-    for root, dirs, files in os.walk(ws):
-        dirs[:] = [x for x in dirs if x not in SKIP]
-        for f in files:
-            if f.endswith(".tsbuildinfo"): continue
-            fp = os.path.join(root, f)
-            try: d[os.path.relpath(fp, ws)] = hashlib.sha256(open(fp, "rb").read()).hexdigest()
-            except OSError: d[os.path.relpath(fp, ws)] = "unreadable"
-    return d
-if mode == "save":
-    open(base, "w").write("".join("%s\t%s\n" % kv for kv in sorted(snap().items()))); sys.exit(0)
-old = dict(l.rstrip("\n").split("\t") for l in open(base))
-new = snap()
-changed = sorted(f for f in set(old) | set(new) if old.get(f) != new.get(f))
-if mode == "changed": print("\n".join(changed))
-else:   # unlogged <log>: changed and not in the log
-    logged = set(l.strip() for l in open(sys.argv[4]))
-    print("\n".join(f for f in changed if f not in logged))
-PYS
-      wsnap() { python3 -I -B "$snap_script" save "$ws" "$snap_base"; }
       zzrows="$ws/packages/ui/test/rows/Zz.rows.tsx"
       wrows() { cat >"$zzrows" && echo "packages/ui/test/rows/Zz.rows.tsx" >>"$wlog"; }   # the one sanctioned whole-file write: the scratch rows file of the `Zz` component, from stdin
-      apply_mutant() { # <setup> <mutation>: restore, baseline, setup, mutation, then the write check; 0 = the test may run; else 1 with the reason in $apply_err
-        local setup="$1" mutation="$2" f
-        restore; wsnap; : >"$wlog"
-        apply_err="$($setup 2>&1)" || { apply_err="the setup failed: $apply_err"; return 1; }
-        apply_err="$($mutation 2>&1)" || { apply_err="the patch changed nothing or failed: $(head -c 240 <<<"$apply_err")"; return 1; }
-        f="$(python3 -I -B "$snap_script" unlogged "$ws" "$snap_base" "$wlog" | head -n 1)"
-        [[ -z "$f" ]] || { apply_err="mutant changed $f outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"; return 1; }
-        return 0
-      }
-      restored_clean() { [[ -z "$(python3 -I -B "$snap_script" changed "$ws" "$snap_base")" ]]; }   # after restore: nothing differs from the baseline taken before the mutant
       zz_fine() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
@@ -794,7 +905,7 @@ TSX
       }
       m_focus() { patch1 "$ws/$F_SW_CSS" "$A_SW_FOCUS" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: none;'; }
       m_rtl() { patch1 "$ws/$F_SW_CSS" "$A_SW_INSET" $'inset-block-start: 0;\n  left: 0;'; }
-      m_size() { patch1 "$ws/$F_TOKENS" "$A_TOKEN_SIZE" '"6": { "$value": "1rem" }' && (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1); }
+      m_size() { patch1 "$ws/$F_TOKENS" "$A_TOKEN_SIZE" '"6": { "$value": "1rem" }' && theme_rebuild; }   # the theme rebuild is the one sanctioned write under packages/theme/dist (it logs what the build changed)
       m_overflow() { wrows <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
@@ -905,6 +1016,16 @@ TSX
       wproof "a change made with a raw sed -E -i" : h_raw "changed packages/ui/src/components/Input/Input.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
       wproof "a change through a helper defined elsewhere" : h_helper "changed packages/ui/src/components/Switch/Switch.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
       wproof "patch1 on an outside file with an undeclared literal anchor" : h_undeclared "patch1 refused: \(packages/ui/src/components/Input/Input.css, .*not a declared pair of the EXTERNAL ANCHORS block"
+      # the theme's dist is an INPUT of the tier: a raw write there is refused, the sanctioned rebuild (m_size's) is accepted, a snapshot that cannot be taken refuses
+      h_rawdist() { printf '.x{}\n' >>"$ws/packages/theme/dist/theme.css"; }
+      wcontrol "the sanctioned theme rebuild after its declared patch (m_size)" : m_size
+      wproof "a raw write under packages/theme/dist" : h_rawdist "changed packages/theme/dist/theme.css outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"
+      sv_snap="$snap_script"
+      for kind in "raise SystemExit('boom')" "pass"; do
+        snap_script="$tmp/crash.py"; echo "$kind" >"$snap_script"
+        wproof "a snapshot script that does \`$kind\`" : : "^the write check could not take its snapshot$"
+      done
+      snap_script="$sv_snap"
       # a rows file added to the package appears in the gallery with no edit here: the control above ran its two rows
       zkey="zz_fine rows.spec.ts --project=narrow -g Zz: "
       [[ "${ctl_done[$zkey]:-}" == "2 passed"* ]] && pass "live: a rows file added to the package (two rows) was discovered and rendered with no edit in the gallery (${ctl_done[$zkey]})" || fail "live: the added rows file was not discovered" "${ctl_done[$zkey]:-none}"
