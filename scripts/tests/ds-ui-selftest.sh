@@ -581,7 +581,9 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
 
   Computed browser floor: Chrome 88"
     mutate "floor: a second copy of the computed sentence is no longer a finding" $BFT "$BF" "a second, contradicting floor sentence" "if (count !== 1)" "if (count < 1)"
-    mutate "floor: a version claim is only seen when the number follows the name directly" $BFT "$BF" "a second, contradicting floor sentence" "{0,12}?" "{0,0}?"
+    mutate "floor: the version-claim check reads one line at a time (a wrapped paragraph escapes)" $BFT "$BF" "a second, contradicting floor sentence" 'if (cur === null || item !== null) {' 'if (true) {'
+    mutate "floor: the word none is no longer a version claim" $BFT "$BF" "a second, contradicting floor sentence" '(?![\w-])|\bnone\b/gi;' '(?![\w-])/gi;'
+    mutate "floor: a vendor prefix (-webkit-, -moz-) counts as a browser name" $BFT "$BF" "a second, contradicting floor sentence" '(?<![\w-])(?:chrome' '(?<![\w])(?:chrome'
     mutate "Button: a boolean or empty-string child counts as a label again" $B "$BT" "renders as nothing" "  const has = isPresent;" "  const has = (node: ReactNode): boolean => node !== undefined && node !== null;"
     mutate "spinner: only the exact selector `.ds-button__spinner` is read (a compound selector sizes the spinner)" $CSSX test/batch2-css.test.ts "a compound selector in" "hasClass(x, 'ds-button__spinner')" "d.selector === '.ds-button__spinner'"
     mutate "spinner: only Button.css is read" $CSSX test/batch2-css.test.ts "a compound selector in IconButton.css" "for (const sheet of sheets) {" "for (const sheet of sheets.filter((x) => x.name === 'Button.css')) {"
