@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, ComponentPropsWithRef, ReactElement, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
 import { useUnnamedReport } from '../../internal/name.ts';
@@ -12,7 +12,7 @@ export type RadioGroupOrientation = (typeof RADIO_GROUP_ORIENTATIONS)[number];
 
 /**
  * What a group tells its options: the shared `name`, the selection it owns (`value` when controlled, `selected` when not: the group's own
- * state, seeded from `defaultValue` and moved by every change, so an option that unmounts and mounts again cannot take the choice back),
+ * state, seeded from `defaultValue` and moved by every change, so an option that unmounts and mounts again cannot take the choice back; a form reset puts it back to `defaultValue`),
  * `required` and the change handler.
  */
 interface GroupState {
@@ -20,6 +20,7 @@ interface GroupState {
   readonly value: string | undefined;
   readonly selected: string | undefined;
   readonly required: boolean;
+  readonly form: string | undefined;
   readonly onChange: ((event: ChangeEvent<HTMLInputElement>) => void) | undefined;
 }
 
@@ -58,10 +59,46 @@ export interface RadioGroupProps
  * no `tabindex`. `disabled` goes on the fieldset, which disables every option natively. The component owns `role`, `aria-invalid`
  * and `aria-describedby` (a caller's `aria-describedby` is kept and extended); the caller's other props land on the fieldset.
  */
-export function RadioGroup({ legend, children, name, value, defaultValue, onChange, hint, error, required = false, orientation, className, 'aria-describedby': describedBy, ref, ...rest }: RadioGroupProps) {
+export function RadioGroup({ legend, children, name, value, defaultValue, onChange, hint, error, required = false, orientation, className, form, 'aria-describedby': describedBy, ref, ...rest }: RadioGroupProps) {
   const generated = useId();
+  const fieldsetRef = useRef<HTMLFieldSetElement | null>(null);
+  const attachRef = useCallback(
+    (node: HTMLFieldSetElement | null) => {
+      fieldsetRef.current = node;
+      const callerCleanup = typeof ref === 'function' ? ref(node) : undefined;
+      if (typeof ref === 'object' && ref !== null) ref.current = node;
+      return () => {
+        fieldsetRef.current = null;
+        if (typeof callerCleanup === 'function') callerCleanup();
+        else if (typeof ref === 'function') ref(null);
+        else if (typeof ref === 'object' && ref !== null) ref.current = null;
+      };
+    },
+    [ref],
+  );
   const groupName = name !== undefined && name !== '' ? name : generated;
   const [selected, setSelected] = useState<string | undefined>(defaultValue);
+  const controlled = value !== undefined;
+  // A native form reset puts every radio back to its DEFAULT checkedness (the `checked` attribute), which React's `checked` leaves
+  // nothing to return to. So the uncontrolled group follows the reset itself. The form owner is the fieldset's `.form` (the platform's
+  // rule, `form=` included; the group hands the same `form` to its options so they share it). `reset` fires BEFORE the controls are reset
+  // and can be cancelled by any later listener, so the decision waits one task: a cancelled reset leaves the selection alone.
+  useEffect(() => {
+    const owner = fieldsetRef.current?.form;
+    if (controlled || !owner) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onReset = (event: Event): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!event.defaultPrevented) setSelected(defaultValue);
+      }, 0);
+    };
+    owner.addEventListener('reset', onReset);
+    return () => {
+      owner.removeEventListener('reset', onReset);
+      clearTimeout(timer);
+    };
+  }, [controlled, form, defaultValue]);
   const hintId = `${generated}-hint`;
   const errorId = `${generated}-error`;
   const hasHint = isPresent(hint);
@@ -72,11 +109,12 @@ export function RadioGroup({ legend, children, name, value, defaultValue, onChan
     if (value === undefined) setSelected(event.target.value);
     onChange?.(event);
   };
-  const state: GroupState = { name: groupName, value, selected, required, onChange: handleChange };
+  const state: GroupState = { name: groupName, value, selected, required, form, onChange: handleChange };
   return (
     <fieldset
       {...rest}
-      ref={ref}
+      ref={attachRef}
+      form={form}
       className={cx('ds-radio-group', `ds-radio-group--${layout}`, className)}
       role="radiogroup"
       aria-invalid={hasError ? true : undefined}
@@ -137,6 +175,7 @@ export function Radio({ className, children, onChange, value, ref, ...rest }: Ra
         value={value}
         onChange={handleChange}
         {...selection}
+        {...(group?.form === undefined ? {} : { form: group.form })}
         name={group?.name}
         required={group?.required}
         aria-invalid={undefined}

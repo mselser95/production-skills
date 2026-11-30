@@ -1448,6 +1448,12 @@ PY
     mutate "Input: the hint is a live region" $IN "$INT" "Input id the caller leaves unusable" "<p id={hintId} className=\"ds-input__hint\">" "<p id={hintId} className=\"ds-input__hint\" role=\"alert\">"
     mutate "Textarea: the hint is a live region" $TA "$TAT" "Textarea id the caller leaves unusable" "<p id={hintId} className=\"ds-textarea__hint\">" "<p id={hintId} className=\"ds-textarea__hint\" role=\"alert\">"
     mutate "Select: the hint is a live region" $SE "$SET" "Select id the caller leaves unusable" "<p id={hintId} className=\"ds-select__hint\">" "<p id={hintId} className=\"ds-select__hint\" role=\"alert\">"
+    mutate "RadioGroup: the form reset listener is never attached" $RG "$RGT" "a reset returns the group to defaultValue|exactly one reset listener" "    owner.addEventListener('reset', onReset);
+" ""
+    mutate "RadioGroup: a cancelled form reset is still applied" $RG "$RGT" "a cancelled reset keeps the selection" "        if (!event.defaultPrevented) setSelected(defaultValue);" "        setSelected(defaultValue);"
+    mutate "RadioGroup: the controlled group reacts to a form reset" $RG "$RGT" "controlled: a reset changes nothing" "    if (controlled || !owner) return undefined;" "    if (!owner) return undefined;"
+    mutate "RadioGroup: the form reset listener is not removed" $RG "$RGT" "removed again on unmount" "      owner.removeEventListener('reset', onReset);
+" ""
     mutate "RadioGroup: the hint is a live region" $RG "$RGT" "RadioGroup empty name, hint role" "<p id={hintId} className=\"ds-radio-group__hint\">" "<p id={hintId} className=\"ds-radio-group__hint\" role=\"alert\">"
     mutate "RadioGroup: an empty name is taken as the caller's name" $RG "$RGT" "RadioGroup empty name, hint role" "const groupName = name !== undefined && name !== '' ? name : generated;" "const groupName = name ?? generated;"
     mutate "RadioGroup: the selection is not kept by the group (an option that mounts again takes the default back)" $RG "$RGT" "survives a remount" "    if (value === undefined) setSelected(event.target.value);
