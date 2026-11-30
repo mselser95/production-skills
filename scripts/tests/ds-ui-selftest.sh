@@ -1080,6 +1080,122 @@ PY
     ts_mutant "array defaultValue allowed" "  defaultValue?: string | number;" "  defaultValue?: string | number | readonly string[];"
     ts_mutant "role allowed" "Omit<ComponentPropsWithRef<'select'>, 'role' |" "Omit<ComponentPropsWithRef<'select'>,"
     ts_mutant "label optional (a select with no name compiles)" "  label: ReactNode;" "  label?: ReactNode;"
+    # ---- Link (a styled native anchor): the element, the refusal of a javascript: URL, rel and the new-window words, the underline rule, what the types refuse, the README decisions
+    LK=src/components/Link/Link.tsx; LKC=src/components/Link/Link.css; LKT=src/components/Link/Link.test.tsx; LCT=test/link-css.test.ts; LST=test/link-source.test.ts; LRT=test/link-readme.test.ts; LBF=test/browser-floor.ts; LBFT=test/browser-floor.test.ts
+    mutate "Link: built from a div with a role instead of a native anchor" $LK "$LKT" "renders a real" "    <a
+      {...rest}" "    <div
+      role=\"link\"
+      {...rest}" "    </a>" "    </div>"
+    mutate "Link: the href is not written" $LK "$LKT" "renders a real" "      href={safeHref}
+" ""
+    mutate "Link: a javascript: URL is written as the href" $LK "$LKT" "writes no href for" "typeof href === 'string' && !isScriptUrl(href) ? href : undefined" "typeof href === 'string' ? href : undefined"
+    mutate "Link: a href that is not a string is not handled" $LK "$LKT" "not a string" "typeof href === 'string' && " ""
+    mutate "Link: the scheme is compared case sensitively" $LK "$LKT" "writes no href for" "/^javascript:/i" "/^javascript:/"
+    mutate "Link: leading controls and spaces are not stripped before the scheme is read" $LK "$LKT" "writes no href for" "[\\u0000-\\u0020]+" "[\\u0020]+"
+    mutate "Link: tabs and newlines inside the scheme are not removed" $LK "$LKT" "writes no href for" "[\\t\\n\\r]" "[\\r]"
+    mutate "Link: the caller's rel is replaced, not merged" $LK "$LKT" "merges the rel" "(rel ?? '')" "''"
+    mutate "Link: noreferrer is not added" $LK "$LKT" "adds rel noopener noreferrer|merges the rel" "['noopener', 'noreferrer']" "['noopener']"
+    mutate "Link: noopener is not added" $LK "$LKT" "adds rel noopener noreferrer|merges the rel" "['noopener', 'noreferrer']" "['noreferrer']"
+    mutate "Link: a token the caller already has is added again" $LK "$LKT" "no duplicate token" "if (!tokens.some((token) => token.toLowerCase() === required))" "if (true)"
+    mutate "Link: the rel is rewritten for a link that opens in the same window" $LK "$LKT" "no target and no rel by default|leaves the rel" "rel={opensNew ? mergeRel(rel) : rel}" "rel={mergeRel(rel)}"
+    mutate "Link: the rel is never merged" $LK "$LKT" "adds rel noopener noreferrer" "rel={opensNew ? mergeRel(rel) : rel}" "rel={rel}"
+    mutate "Link: a _blank target is written without its words" $LK "$LKT $LST" "no usable words|writes the _blank target" "target={opensNew ? '_blank' : target === '_blank' ? undefined : target}" "target={target}"
+    mutate "Link: the words of a blank label count as words" $LK "$LKT" "no usable words" "newWindowLabel.trim() !== ''" "newWindowLabel !== ''"
+    mutate "Link: the new-window words are not rendered" $LK "$LKT" "adds rel noopener noreferrer and the words" "      {opensNew ? (" "      {false ? ("
+    mutate "Link: the words are not added to an aria-label" $LK "$LKT" "puts the words into aria-label" "opensNew && label !== undefined" "false"
+    mutate "Link: the words are not added to an aria-labelledby" $LK "$LKT" "puts the words into aria-label" "opensNew && labelledby !== undefined" "false"
+    mutate "Link: the words have no id for aria-labelledby to point at" $LK "$LKT" "puts the words into aria-label" "<span id={cueId} className=\"ds-link__cue\">" "<span className=\"ds-link__cue\">"
+    mutate "Link: a caller's role is forwarded" $LK "$LKT $LST" "writes no role" "      role={undefined}
+" ""
+    mutate "Link: a role of link is written" $LK "$LKT $LST" "writes no role" "      role={undefined}" "      role=\"link\""
+    mutate "Link: the caller's props come after the component's own attributes" $LK "$LKT" "writes no role" "    <a
+      {...rest}
+      ref={ref}" "    <a
+      ref={ref}" "      role={undefined}
+    >" "      role={undefined}
+      {...rest}
+    >"
+    mutate "Link: the default variant is standalone" $LK "$LKT" "inline by default" "variant = 'inline'" "variant = 'standalone'"
+    mutate "Link: a third variant" $LK "$LKT" "one modifier per variant" "['inline', 'standalone'] as const" "['inline', 'standalone', 'plain'] as const"
+    mutate "Link: the leading icon is not hidden from assistive technology" $LK "$LKT" "icons are decorative" "<span className=\"ds-link__icon ds-link__icon--leading\" aria-hidden=\"true\">" "<span className=\"ds-link__icon ds-link__icon--leading\">"
+    mutate "Link: the trailing icon is not hidden from assistive technology" $LK "$LKT" "icons are decorative" "<span className=\"ds-link__icon ds-link__icon--trailing\" aria-hidden=\"true\">" "<span className=\"ds-link__icon ds-link__icon--trailing\">"
+    mutate "Link: an empty icon slot renders its wrapper" $LK "$LKT" "empty icon slot" "isPresent(leadingIcon)" "leadingIcon !== undefined"
+    mutate "Link: a key handler is added" $LK "$LST" "writes no role" "      role={undefined}" "      role={undefined}
+      onKeyDown={() => undefined}"
+    mutate "Link: the link navigates by script" $LK "$LST" "renders a native anchor and nothing" "  const cueId = useId();" "  const cueId = useId();
+  const go = () => window.location.assign('/');"
+    mutate "guard: a hard-coded colour in the Link stylesheet" $LKC "$G" "no stylesheet has a finding" "  color: var(--ds-color-text-link);" "  color: #0000cc;"
+    mutate "css: a margin-right in the Link stylesheet" $LKC "$CC" "Link: only logical properties" "  margin-inline-end: var(--ds-space-inline-sm);" "  margin-right: var(--ds-space-inline-sm);"
+    mutate "css: the inline link loses its underline" $LKC "$LCT" "underlined at rest" "  text-decoration: underline;
+  text-decoration-thickness: var(--ds-border-width-thin);" "  text-decoration: none;
+  text-decoration-thickness: var(--ds-border-width-thin);"
+    mutate "css: the hover rule removes the underline from an inline link" $LKC "$LCT" "underlined at rest" "  color: var(--ds-color-text-link-hover);
+  text-decoration-thickness: var(--ds-border-width-medium);" "  color: var(--ds-color-text-link-hover);
+  text-decoration: none;
+  text-decoration-thickness: var(--ds-border-width-medium);"
+    mutate "css: the standalone link gains no underline on keyboard focus" $LKC "$LCT" "hover AND on keyboard focus" ",
+.ds-link--standalone:any-link:focus-visible {" " {"
+    mutate "css: the standalone link gains no underline on hover" $LKC "$LCT" "hover AND on keyboard focus" ".ds-link--standalone:any-link:hover,
+" ""
+    mutate "css: the link colour differs on hover no more" $LKC "$LCT" "hover changes the colour" "  color: var(--ds-color-text-link-hover);" "  color: var(--ds-color-text-link);"
+    mutate "css: a visited colour is styled" $LKC "$LCT" "styles no visited colour" ".ds-link:focus-visible {" ".ds-link:visited {
+  color: var(--ds-color-text-secondary);
+}
+
+.ds-link:focus-visible {"
+    mutate "css: the standalone rule is not on :any-link" $LKC "$LCT" "every rule that styles the link" ".ds-link--standalone:any-link {
+  display: inline-block;" ".ds-link--standalone {
+  display: inline-block;"
+    mutate "css: the focus ring is removed" $LKC "$LCT" "draws the focus ring" "  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);" "  outline: none;"
+    mutate "css: a long unbroken label no longer wraps" $LKC "$LCT" "wraps a long unbroken label" "  overflow-wrap: anywhere;
+" ""
+    mutate "css: the standalone link loses its block padding" $LKC "$LCT" "24 pixel target" "  padding-block: var(--ds-space-inset-sm);" "  padding-block: var(--ds-space-inset-xs);"
+    mutate "css: the standalone link loses its minimum inline size" $LKC "$LCT" "24 pixel target" "  min-inline-size: var(--ds-space-inline-lg);
+" ""
+    mutate "css: the inline link loses its block padding" $LKC "$LCT" "inline link has block padding" "  padding-block: var(--ds-space-inset-xs);
+  border-radius: var(--ds-radius-sm);" "  border-radius: var(--ds-radius-sm);"
+    mutate "css: the icon is no longer an atomic inline" $LKC "$LCT" "atomic inline" "  display: inline-flex;
+  flex: none;
+  align-items: center;" "  display: flex;
+  flex: none;
+  align-items: center;"
+    mutate "css: the new-window words are removed from the accessibility tree" $LKC "$LCT" "visually hidden idiom" "  white-space: nowrap;" "  white-space: nowrap;
+  display: none;"
+    mutate "css: the new-window words are no longer clipped" $LKC "$LCT" "visually hidden idiom" "  clip: rect(0 0 0 0);
+" ""
+    mutate "browser floor: text-decoration is no longer a listed feature" $LBF "$LBFT" "every property, value function" "u('text-decoration', 1, 1, 1), " ""
+    mutate "browser floor: the thickness of the underline becomes a required feature (the floor moves)" $LBF "$LBFT" "README contains the computed sentence" "row('text-decoration-thickness', 89, 89, 70, 12.1, 'enhancement'," "row('text-decoration-thickness', 89, 89, 70, 12.1, 'required',"
+    mutate "readme: a component with no README section (Link)" README.md "$CR" "Link: has its own section" "## Link
+" "## Linkx
+"
+    mutate "readme: the public-surface paragraph no longer names LinkProps" README.md "$CR" "Link: the public-surface paragraph names it" "Also \`Link\`, \`LINK_VARIANTS\` and the types \`LinkProps\`, \`LinkVariant\`. " ""
+    mutate "readme: Link no longer says href is required" README.md "$LRT" "says a link is a destination" "\`href\` is REQUIRED by the type" "\`href\` is optional in the type"
+    mutate "readme: Link no longer says javascript: is refused" README.md "$LRT" "refused at run time, how" "**\`javascript:\` is refused at run time.**" "**\`javascript:\` is allowed.**"
+    mutate "readme: Link no longer says it does not throw" README.md "$LRT" "refused at run time, how" "It does not throw:" "It throws:"
+    mutate "readme: Link no longer says visited is unstyled" README.md "$LRT" "says visited is not styled" "**Visited is not styled.**" "**Visited is styled.**"
+    mutate "readme: Link no longer says the rel is merged" README.md "$LRT" "what target _blank does" "merged into the caller's own" "replacing the caller's own"
+    mutate "readme: Link no longer cites the new-window technique" README.md "$LRT" "what target _blank does" "@all:G201" "G20x"
+    mutate "readme: Link no longer says what the size check measures" README.md "$LRT" "target-size claim" "EVERY enabled \`a[href]\`" "SOME enabled \`a[href]\`"
+    mutate "readme: Link no longer says what is not here (a router)" README.md "$LRT" "what is not here" "(1) A router." "(1) Routing."
+    mutate "readme: Link no longer says aria-disabled still navigates" README.md "$LRT" "what is not here" "\`aria-disabled\` on an anchor" "\`aria-current\` on an anchor"
+    rows_away Link
+    # the types: a link with no href, a role, a new window without its words, the words without a new window, a named browsing context or no name stops being refused, and the typechecker turns RED
+    flush_jobs
+    lk_ts_mutant() { # <name> <old> <new> : one edit of Link.tsx must turn the typecheck RED
+      cp "$pk/$LK" "$tmp/lk.bak"
+      if ! patch "$pk/$LK" "$2" "$3" || cmp -s "$pk/$LK" "$tmp/lk.bak"; then fail "mutant Link $1: the patch did not apply"
+      else
+        out="$(pm tsc -p tsconfig.json)" && fail "mutant Link $1: typecheck stayed GREEN" || { pass "mutant Link $1: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+      fi
+      cp "$tmp/lk.bak" "$pk/$LK"
+    }
+    lk_ts_mutant "href optional (a link with no address compiles)" "    href: string;" "    href?: string;"
+    lk_ts_mutant "role allowed" "'children' | 'href' | 'role' | 'target'>" "'children' | 'href' | 'target'>"
+    lk_ts_mutant "_blank allowed without its words" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top' | '_blank'; newWindowLabel?: undefined };"
+    lk_ts_mutant "the words optional with _blank" "type NewWindow = { target: '_blank'; newWindowLabel: string };" "type NewWindow = { target: '_blank'; newWindowLabel?: string };"
+    lk_ts_mutant "the words allowed without a new window" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: undefined };" "target?: '_self' | '_parent' | '_top'; newWindowLabel?: string };"
+    lk_ts_mutant "a named browsing context allowed" "type SameWindow = { target?: '_self' | '_parent' | '_top';" "type SameWindow = { target?: string;"
+    lk_ts_mutant "name optional (an unnamed icon-only link compiles)" "  Named & {" "  (Named | Record<never, never>) & {"
     # ---- RadioGroup (a fieldset with a legend over native radios that share a name): the group's name, the shared name, required, the error on the
     # group, disabled, controlled and uncontrolled, no key handling of its own; its stylesheet starts with Checkbox's and keeps the native radio.
     RG=src/components/RadioGroup/RadioGroup.tsx; RGC=src/components/RadioGroup/RadioGroup.css; RGT=src/components/RadioGroup/RadioGroup.test.tsx; RCT=test/radio-group-css.test.ts

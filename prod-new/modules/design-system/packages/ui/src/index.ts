@@ -22,3 +22,5 @@ export { RADIO_GROUP_ORIENTATIONS, Radio, RadioGroup } from './components/RadioG
 export type { RadioGroupOrientation, RadioGroupProps, RadioProps } from './components/RadioGroup/RadioGroup.tsx';
 export { Select } from './components/Select/Select.tsx';
 export type { SelectProps } from './components/Select/Select.tsx';
+export { LINK_VARIANTS, Link } from './components/Link/Link.tsx';
+export type { LinkProps, LinkVariant } from './components/Link/Link.tsx';

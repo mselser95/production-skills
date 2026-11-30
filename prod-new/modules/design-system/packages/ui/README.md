@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -81,6 +81,93 @@ the tokens carry no colours for one; a test fails if a variant appears without a
 - **Not checked here**: a name that is empty at run time (an icon-only `Button` with no `aria-label` compiles: only `IconButton` requires the name);
   how each screen reader announces `aria-busy` (jsdom announces nothing; the tests check the attribute); contrast of each variant's text on its fill; forced-colours rendering; the spinner's
   animation and the real focus ring (the stylesheet text is checked, not the pixels); target size in a browser.
+
+## Link
+
+A native `<a href>`, styled: the control for a DESTINATION, an address or a place in the page. It is a link and nothing else.
+
+- **Not a button.** A "link" that runs an action (opens a dialog, submits, toggles, deletes) is a `Button`: the link role announces
+  navigation, and a user of assistive technology expects to land somewhere when they follow one. `Button` has the role, the Space
+  key and the states of an action. `href` is REQUIRED by the type: an anchor without it is not a link (see Element below). There is no
+  `role` prop and it is dropped at run time, and there is no link that works through `onClick` alone.
+- **Element.** The HTML standard defines an `a` element with an `href` as a hyperlink and one without it as a placeholder for where a
+  link might have been; HTML-AAM maps the first to the `link` role and the second to `generic`, which is not focusable; WAI-ARIA defines
+  the `link` role. So the element is the role, and the component writes none.
+- **`javascript:` is refused at run time.** A design system is the one place this rule can be enforced once. The scheme is read the way
+  the URL standard's parser reads it (leading controls and spaces dropped, tabs and newlines removed, case ignored), so `JaVa\nScRiPt:`
+  is caught. The component then writes NO `href`: the anchor is a placeholder, not focusable, not clickable, and drawn as plain text
+  (every rule of the stylesheet is on `:any-link`). It does not throw: a value from a content system or a query string must not take the
+  whole page down, and a link that does nothing is the smaller failure. The cost: a refused link is silent, and a developer sees plain
+  text where they expected a link (the last row of `test/rows/Link.rows.tsx` shows it). Other schemes (`data:`, `vbscript:`) are not
+  refused here: a caller that renders addresses it does not control validates them before it passes them.
+- **Not told from the text by colour alone** (WCAG 1.4.1 Use of Color; failure F73 is a link told from its text by colour only, G183 is the
+  cue that fixes it). An `inline` link, the default, is always underlined. A `standalone` link, one that is not inside a sentence (a
+  navigation list, a footer), has no underline at rest and gains it on hover AND on keyboard focus. There is no prop that removes the
+  underline from an inline link. The hover underline is also thicker; that is an enhancement (the browser-floor table says what is
+  lost without it).
+- **Visited is not styled.** Only colour may be changed for `:visited` (the browser limits the properties so a page cannot read the
+  history), and the theme contract has `text.link` and `text.linkHover` and NO visited colour. By the rule of "When the contract has no
+  token for what you need" a literal is never written, and adding a token is a theme decision, so a visited link looks like an unvisited
+  one: one colour rule covers both.
+- **New window.** `target="_blank"` is the caller's choice and never a default. When it is set the component writes
+  `rel="noopener noreferrer"` merged into the caller's own `rel` tokens (`rel="author"` becomes `author noopener noreferrer`; nothing is
+  duplicated or dropped). The HTML standard notes that `target="_blank"` implies `noopener`; both tokens are written anyway so the intent
+  is in the markup. Opening a window without warning is a known failure (WCAG technique G201, advance warning; related to 3.2.5 Change on
+  Request), so the type REQUIRES the words: `newWindowLabel` is a required `string` exactly when `target` is `"_blank"` (a union), and
+  refused otherwise. It is appended to the accessible name as visually hidden text; when the caller names the link with `aria-label` or
+  `aria-labelledby`, which replace the content, the words are added to that name too. The words are the caller's, in the caller's language.
+  With `target="_blank"` and no usable words (a type bypass: an empty string), the link opens in the SAME window: never a new window
+  without a warning. Only `_self`, `_parent` and `_top` are accepted otherwise; a named browsing context opens a window just the same.
+- **Name.** From the text (WCAG 2.4.4 Link Purpose, in context). An icon-only link is named by `aria-label` or `aria-labelledby`:
+  the types reuse `Named`, so a link with neither children nor a name does not compile. The icons are decorative and hidden from
+  assistive technology. The package ships no icon set and draws no icon of its own.
+- **Focus ring** (2.4.7 Focus Visible): an `outline` from `--ds-color-border-focus`, which follows each line of a link that wraps and is
+  not cut by the line box (an ancestor with `overflow` other than `visible` can still clip it).
+- **Target size** (2.5.8 Target Size Minimum). The criterion exempts a link inside a sentence (its inline exception), but the gallery's
+  size check measures the box of EVERY enabled `a[href]` it finds in a row at 24 by 24 CSS pixels and has no inline exception, so the
+  claim made here is the stricter one that the check verifies: a `standalone` link meets it by itself (block padding and a minimum inline
+  size from the space scale), and an inline link's box is taller than its text by the block padding above and below, which does NOT change
+  the height of its line. The rows put every inline link in text with the relaxed line height of the theme, so the extra stays inside its
+  paragraph (the check also requires that a box lies inside the box that holds it). A one-letter inline link is narrower than 24 and is the
+  caller's case.
+- **Wrapping.** `overflow-wrap: anywhere`: a long unbroken label (an address) wraps inside its container instead of leaving it.
+- **Direction.** Logical properties only; the icons sit at the inline start and end and mirror with the page.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `href` | `string` | none, required | where the link goes; `javascript:` is refused at run time (no `href` is written) |
+| `variant` | `'inline' \| 'standalone'` (`LinkVariant`, listed in `LINK_VARIANTS`) | `inline` | `inline` is always underlined; `standalone` is underlined on hover and focus only |
+| `target` | `'_self' \| '_parent' \| '_top'`, or `'_blank'` with `newWindowLabel` | none | `_blank` makes `newWindowLabel` required and adds `rel="noopener noreferrer"` |
+| `newWindowLabel` | `string`, required with `target="_blank"`, refused without | none | the words that warn of a new window: part of the accessible name, not drawn |
+| `rel` | `string` | none | the caller's tokens; with `target="_blank"` `noopener` and `noreferrer` are added to them |
+| `leadingIcon`, `trailingIcon` | `ReactNode` | none | decorative: wrapped in an `aria-hidden` element before and after the text; never part of the name |
+| `children` | `ReactNode` | none | the text, and the accessible name; with none, the name must come from `aria-label` or `aria-labelledby` (the types require one of the three) |
+| `className`, `ref`, native `a` attributes | as on an `a` | none | `className` is joined after the `ds-link` classes; `ref` reaches the `<a>`; `role` is not accepted |
+
+- **States covered**: inline in a paragraph (with a click callback), standalone, standalone in a list, opens a new window with its words and a
+  `rel` of the caller's, standalone with leading and trailing icons, icon only named by `aria-label`, icon only that opens a new window, a long
+  unbroken label inline and standalone in a narrow container, right-to-left text with an icon and a new window, a `javascript:` URL
+  refused (`test/rows/Link.rows.tsx`); and, in `Link.test.tsx`, the element and its name, activation by Enter, the `rel` merge, the
+  new-window words in the name, the `javascript:` cases, the owned role, a ref and the class contract.
+- **Accessibility**: a real anchor with an `href`, so the link role, Enter activation, the focus order and "open in a new tab" are the
+  browser's. The name is the text plus, for a new window, the words that say so. Inline links are underlined; the ring is drawn from
+  `--ds-color-border-focus`. Sources: the HTML standard (the `a` element, link types), HTML-AAM, the WAI-ARIA `link` role, WCAG 1.4.1,
+  1.4.11, 2.4.4, 2.4.7, 2.5.8 and 3.2.5, techniques F73, G183 and G201.
+- **Security note**: a link that opens a new window never hands the new page a way back to the opener (`noopener`) and sends no referrer
+  (`noreferrer`); a `javascript:` URL is never written as an `href`. The package does not validate any other address: an `href` from an
+  untrusted source is checked by the caller.
+- **What is not here**: (1) A router. The package depends on none. A caller that uses a client-side router keeps the real `href` on the
+  `Link` and passes an `onClick` that, for a plain primary-button click (no modifier key, no `target`, not already prevented), calls
+  `preventDefault()` and the router's navigate function with the same address; every other click (a new tab, a copied address, a click with
+  no script) stays the browser's, which is why the `href` stays real. (2) A disabled link: a link has no disabled state, and
+  `aria-disabled` on an anchor with an `href` still navigates, so none is faked; render the text without a link, or, for an action that is
+  unavailable, a disabled `Button`. (3) A button-like link: there is no `as` or `asChild`, and `Button` renders only a `<button>`; a
+  navigation drawn as a button is a separate decision, and the answer today is a `standalone` `Link`. (4) A named browsing context as
+  `target`. (5) A link-type list beyond `noopener` and `noreferrer`: the caller's `rel` passes through.
+- **Not checked here**: how each screen reader announces the new-window words or the link; the contrast of the link colour against its
+  surface; that a link's text makes sense out of context (2.4.4 asks for it, an automated scan cannot decide it); the real focus ring and
+  underline (the stylesheet text is checked, not the pixels); forced-colours rendering; target size in a real browser, which is what the
+  gallery's size check measures on the rows and is not a test of this package.
 
 ## Input
 
