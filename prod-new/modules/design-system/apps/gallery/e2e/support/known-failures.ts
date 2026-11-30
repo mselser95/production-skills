@@ -20,12 +20,4 @@ export interface KnownFailure {
   readonly projects?: readonly string[];
 }
 
-const CARD_BUTTON =
-  'the row puts a native, unstyled button inside the card as its content (it is not a component of the package): the browser default draws it 54.5 x 21.0 CSS px, below 24 x 24. ' +
-  'The defect is in the row, which lives in packages/ui/test/rows and is not the gallery to change: the row should render the package button, or give its native one a size';
-
-const CARD_BUTTON_PROBLEMS: readonly RegExp[] = [/^button\[type=button\]: the click target \(button\[type=button\]\) is 54\.5\d x 21\.00 CSS px, below 24 x 24$/];
-
-export const KNOWN_FAILURES: readonly KnownFailure[] = [
-  { check: 'target-size', component: 'Card', row: 'a-control-inside-with-a-caller-class', reason: CARD_BUTTON, match: CARD_BUTTON_PROBLEMS },
-];
+export const KNOWN_FAILURES: readonly KnownFailure[] = [];

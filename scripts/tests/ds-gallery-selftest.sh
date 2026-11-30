@@ -23,10 +23,36 @@ ds_mod="$here/prod-new/modules/design-system"
 web="$here/prod-new/modules/web-react/apps/web"
 gal="${PKG_SRC:-$ds_mod/apps/gallery}"
 web_fixtures_sha="2abc9df633cb9c5a0d8fd9b9815acc6949a4d7c0fed59b0a78a7dee0ac0511ae" # sha256 of apps/web/e2e/support/fixtures.ts: a deliberate edit of this line follows a port of the guard change
-pinned_known_failures=1   # entries of KNOWN_FAILURES in e2e/support/known-failures.ts: growing it is a deliberate edit of this line too
+pinned_known_failures=0   # entries of KNOWN_FAILURES in e2e/support/known-failures.ts: growing it is a deliberate edit of this line too
 pinned_exceptions=0       # entries of EXCEPTIONS in e2e/support/a11y-policy.ts (a byte copy of the web app's)
 runner_pin="1.65.1"
 orig_home="$HOME"
+
+# ---- EXTERNAL ANCHORS: the ONE place that lists every piece of text this suite edits in a file OUTSIDE the gallery (the live mutants patch the
+# component package's stylesheets and sources and the token file). A change to that package that moves one of these texts strands its mutant:
+# the live run would fail minutes in. So the hermetic run checks that each anchor occurs EXACTLY ONCE in its file in the current tree
+# (check_anchors below, mutated further down) and the live mutants take their anchors from these variables, never from a literal of their own.
+# anchor <variable> <file relative to prod-new/modules/design-system> <exact text>
+ANCHOR_FILES=(); ANCHOR_TEXTS=()
+anchor() { ANCHOR_FILES+=("$2"); ANCHOR_TEXTS+=("$3"); printf -v "$1" '%s' "$3"; }
+F_SW_CSS="packages/ui/src/components/Switch/Switch.css"
+F_SW_TSX="packages/ui/src/components/Switch/Switch.tsx"
+F_CB_CSS="packages/ui/src/components/Checkbox/Checkbox.css"
+F_IN_CSS="packages/ui/src/components/Input/Input.css"
+F_BTN_CSS="packages/ui/src/components/Button/Button.css"
+F_IB_CSS="packages/ui/src/components/IconButton/IconButton.css"
+F_TOKENS="packages/tokens/src/json/primitives.json"
+anchor A_SW_FOCUS "$F_SW_CSS" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);'
+anchor A_SW_INSET "$F_SW_CSS" $'inset-block-start: 0;\n  inset-inline-start: 0;'
+anchor A_SW_FORCED "$F_SW_CSS" $'@media (forced-colors: active) {\n  .ds-switch__thumb {'
+anchor A_SW_RING "$F_SW_CSS" $'outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);\n  outline-offset: var(--ds-border-width-medium);'
+anchor A_SW_IMPORT "$F_SW_TSX" "import { cx } from '../../internal/cx.ts';"
+anchor A_CB_BOX "$F_CB_CSS" $'inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);'
+anchor A_IN_LABEL "$F_IN_CSS" '.ds-input__label {'
+anchor A_ICON_BOX "$F_BTN_CSS" $'.ds-button__icon {\n  display: inline-flex;\n  flex: none;'
+anchor A_ICON_SLOT "$F_BTN_CSS" $'.ds-button__icon > :is(svg, img) {\n  flex: none;\n  inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);'
+anchor A_IB_MD "$F_IB_CSS" $'.ds-button.ds-icon-button--md {\n  min-inline-size: var(--ds-control-height-md);'
+anchor A_TOKEN_SIZE "$F_TOKENS" '"6": { "$value": "1.5rem" }'
 
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
 [[ -f "$gal/package.json" ]] || { echo "FAIL: no gallery at $gal" >&2; exit 2; }
@@ -211,6 +237,42 @@ out="$(run_checker "$gal" "$web" "$ui_rows" "$ds_mod/module.json" "$root_mod")"
 report "$out"
 [[ -n "$out" ]] || fail "the hermetic checker printed nothing"
 
+# ---- the external anchors occur exactly once (a package change that moves one turns this red NOW, not in a live run)
+anchor_script="$tmp/anchors.py"
+cat >"$anchor_script" <<'PYA'
+import os, sys
+root, listing = sys.argv[1:3]
+parts = open(listing, "rb").read().decode("utf-8").split("\0")
+pairs = list(zip(parts[0::2], parts[1::2]))
+bad = []
+for f, text in pairs:
+    try: n = open(os.path.join(root, f), encoding="utf-8").read().count(text)
+    except OSError: n = -1
+    if n != 1:
+        bad.append("FAIL external anchor in %s (%s): %s: the component package moved this text: update the anchor in scripts/tests/ds-gallery-selftest.sh (EXTERNAL ANCHORS block)" % (f, repr(text[:48]), "the file is missing" if n < 0 else "it occurs %d times, not once" % n))
+print("\n".join(bad) if bad else "ok   all %d external anchors (the text the live mutants edit outside the gallery) occur exactly once in the component package's current tree" % len(pairs))
+PYA
+write_anchors() { # <file>: the anchor table as a NUL-separated file, text pairs
+  local i; : >"$1"
+  for i in "${!ANCHOR_FILES[@]}"; do printf '%s\0%s\0' "${ANCHOR_FILES[$i]}" "${ANCHOR_TEXTS[$i]}" >>"$1"; done
+}
+check_anchors() { python3 -I -B "$anchor_script" "$1" "$2" 2>&1; }
+write_anchors "$tmp/anchors.bin"
+c="$(check_anchors "$ds_mod" "$tmp/anchors.bin")"
+report "$c"
+if grep -q '^ok' <<<"$c"; then
+  saved_texts=("${ANCHOR_TEXTS[@]}")
+  ANCHOR_TEXTS[2]="${saved_texts[2]}ABSENT"; write_anchors "$tmp/anchors-absent.bin"
+  c="$(check_anchors "$ds_mod" "$tmp/anchors-absent.bin")"
+  if grep -E "^FAIL external anchor in .* it occurs 0 times.*the component package moved this text: update the anchor in scripts/tests/ds-gallery-selftest.sh" <<<"$c" >/dev/null; then pass "mutation: an anchor changed to text that is absent: the anchor check is RED ($(head -n 1 <<<"$c" | cut -c1-110)); control GREEN above"
+  else fail "mutation: an absent anchor was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+  ANCHOR_TEXTS[2]="ds-"; write_anchors "$tmp/anchors-twice.bin"
+  c="$(check_anchors "$ds_mod" "$tmp/anchors-twice.bin")"
+  if grep -E "^FAIL external anchor in .*it occurs [2-9][0-9]* times, not once" <<<"$c" >/dev/null; then pass "mutation: an anchor that occurs more than once: the anchor check is RED ($(head -n 1 <<<"$c" | cut -c1-110)); control GREEN above"
+  else fail "mutation: an ambiguous anchor was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+  ANCHOR_TEXTS=("${saved_texts[@]}")
+fi
+
 # ---- unit-test and typecheck files exist and the gallery has no committed build output
 if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z "${PKG_SRC:-}" ]]; then fail "the gallery directory holds build output (node_modules, .e2e-out or dist)"; else pass "the gallery directory holds no build output"; fi
 [[ -n "$(find "$gal/test" -name '*.test.ts' 2>/dev/null | head -n 1)" ]] && pass "the unit test script runs real test files (test/*.test.ts)" || fail "no unit test files"
@@ -273,9 +335,10 @@ hmut "a spec skips a test" "none focused or skipped" "gal/e2e/index.spec.ts" "te
 hmut "a spec imports the runner directly" "none focused or skipped" "gal/e2e/focus.spec.ts" "import { settled, test } from './support/fixtures.ts';" "import { settled } from './support/fixtures.ts'; import { test } from '@playwright/test';"
 hmut "the global time bound is removed from the config" "keeps the guard reporter and a global time bound" "gal/playwright.config.ts" "  globalTimeout," ""
 hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "reuseExistingServer: false" "reuseExistingServer: true"
-hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
-  { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry' },"
-hmut "a known-failure entry loses its match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "reason: CARD_BUTTON, match: CARD_BUTTON_PROBLEMS }" "reason: CARD_BUTTON }"
+hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
+  { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
+];"
+hmut "a known-failure entry with no match (it would excuse the whole row)" "every known-failure entry names the problems it excuses" "gal/e2e/support/known-failures.ts" "KNOWN_FAILURES: readonly KnownFailure[] = [];" "KNOWN_FAILURES: readonly KnownFailure[] = [{ check: 'focus', component: 'X', row: 'y', reason: 'no match field' }];"
 hmut "the rows spec filters the containment and target-size checks to a list of components" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "for (const row of readManifest()) {" "for (const row of readManifest().filter((r) => ['Button'].includes(r.component))) {"
 hmut "the rows spec no longer measures containment" "rows.spec.ts runs the containment and the target-size checks on EVERY row" "gal/e2e/rows.spec.ts" "judgeContainment(await held(page))" "judgeContainment([])"
 hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "generateBundle(_options, bundle) {" "generateBundleOff(_options, bundle) {"
@@ -351,9 +414,9 @@ export const rows = [
 ];
 TSX
       }
-      m_focus() { patch "$ws/packages/ui/src/components/Switch/Switch.css" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);' $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: none;'; }
-      m_rtl() { patch1 "$ws/packages/ui/src/components/Switch/Switch.css" $'inset-block-start: 0;\n  inset-inline-start: 0;' $'inset-block-start: 0;\n  left: 0;'; }
-      m_size() { patch "$ws/packages/tokens/src/json/primitives.json" '"6": { "$value": "1.5rem" }' '"6": { "$value": "1rem" }' && (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1); }
+      m_focus() { patch1 "$ws/$F_SW_CSS" "$A_SW_FOCUS" $'.ds-switch__control:focus-visible + .ds-switch__track {\n  outline: none;'; }
+      m_rtl() { patch1 "$ws/$F_SW_CSS" "$A_SW_INSET" $'inset-block-start: 0;\n  left: 0;'; }
+      m_size() { patch1 "$ws/$F_TOKENS" "$A_TOKEN_SIZE" '"6": { "$value": "1rem" }' && (cd "$ws" && timeout 60 pnpm --filter @ds-scope/theme run build >/dev/null 2>&1); }
       m_overflow() { cat >"$ws/packages/ui/test/rows/Zz.rows.tsx" <<'TSX'
 export const rows = [
   { component: 'Zz', state: 'fine', render: () => <p>Fine</p> },
@@ -368,31 +431,29 @@ export const rows = [
 ];
 TSX
       }
-      sw_css="$ws/packages/ui/src/components/Switch/Switch.css"
-      m_second_problem() { patch1 "$ws/packages/ui/test/rows/Card.rows.tsx" $'<button type="button" data-row-content="">Delete</button>' $'<button type="button" data-row-content="">Delete</button><button type="button" aria-label="More" style={{ display: "block", marginBlockStart: 60, inlineSize: 10, blockSize: 10, padding: 0 }} />'; }
-      m_track_border() { patch1 "$sw_css" $'@media (forced-colors: active) {\n  .ds-switch__thumb {' $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
-      ring_old=$'outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);\n  outline-offset: var(--ds-border-width-medium);'
+      sw_css="$ws/$F_SW_CSS"
+      m_track_border() { patch1 "$sw_css" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border: 0;\n  }\n\n  .ds-switch__thumb {'; }
+      ring_old="$A_SW_RING"
       m_ring_oklch() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.35 0.15 260);'; }
       m_ring_mix() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px color-mix(in srgb, black 80%, white);'; }
       m_ring_pale() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px oklch(0.99 0 0);'; }
-      m_checkbox_box() { patch1 "$ws/packages/ui/src/components/Checkbox/Checkbox.css" $'inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);' $'inline-size: 1rem;\n  block-size: 1rem;'; }
-      m_input_label() { patch1 "$ws/packages/ui/src/components/Input/Input.css" '.ds-input__label {' $'.ds-input__label {\n  text-align: left;'; }
+      m_checkbox_box() { patch1 "$ws/$F_CB_CSS" "$A_CB_BOX" $'inline-size: 1rem;\n  block-size: 1rem;'; }
+      m_input_label() { patch1 "$ws/$F_IN_CSS" "$A_IN_LABEL" $'.ds-input__label {\n  text-align: left;'; }
       m_refuse_form() { printf "import { inputOf } from '../support/form.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(inputOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_refuse_a11y() { printf "import { roleOf } from '../support/a11y.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(roleOf)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_refuse_ns() { printf "import * as r from '../support/rendered.ts';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_refuse_js_ns() { printf "import * as r from '../support/rendered.js';\nexport const rows = [{ component: 'Zz', state: 'fine', render: () => <p>{String(r.makeSpy)}</p> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_button_switch() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <div><button type=\"button\" role=\"switch\" aria-checked=\"true\" style={{ border: '2px solid currentColor', background: 'transparent' }}>Notifications</button><span>on</span></div> }];\n" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_ring_rgb123() { patch1 "$sw_css" "$ring_old" $'outline: none;\n  box-shadow: 0 0 0 3px rgb(1, 2, 3);'; }
-      m_track_clear() { patch1 "$sw_css" $'@media (forced-colors: active) {\n  .ds-switch__thumb {' $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
-      m_leak() { patch1 "$ws/packages/ui/src/components/Switch/Switch.tsx" "import { cx } from '../../internal/cx.ts';" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
+      m_track_clear() { patch1 "$sw_css" "$A_SW_FORCED" $'@media (forced-colors: active) {\n  .ds-switch__track {\n    border-color: hsl(0 0% 0% / 0);\n    forced-color-adjust: none;\n  }\n\n  .ds-switch__thumb {'; }
+      m_leak() { patch1 "$ws/$F_SW_TSX" "$A_SW_IMPORT" $'import { cx } from \'../../internal/cx.ts\';\nimport { inputOf } from \'../../../test/support/form.ts\';\n(globalThis as { leak?: unknown }).leak = inputOf;'; }
       zz_second() { printf "export const rows = [{ component: 'Zz', state: 'fine', render: () => <p>Fine</p> }, { component: 'Zz', state: 'also fine', render: () => %s }];\n" "$1" >"$ws/packages/ui/test/rows/Zz.rows.tsx"; }
       m_tall_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20 }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
       m_clipped_child() { zz_second '<div style={{ inlineSize: 100, blockSize: 20, overflowY: "hidden" }}><div style={{ blockSize: 90 }}>Tall</div></div>'; }
       m_shadow_out() { zz_second '<div style={{ inlineSize: 120, blockSize: 30 }}><button type="button" style={{ inlineSize: 100, blockSize: 30, boxShadow: "0 0 0 20px black, 0 40px 0 black", outline: "10px solid red", outlineOffset: 10 }}>Hi</button></div>'; }
       m_small_unlisted() { zz_second '<button type="button" aria-label="Close" style={{ inlineSize: 10, blockSize: 10, padding: 0 }} />'; }
-      ib_css="$ws/packages/ui/src/components/IconButton/IconButton.css"
-      m_icon_block() { patch1 "$ib_css" $'inline-size: 100%;\n  block-size: 100%;' $'inline-size: 100%;'; }
-      m_icon_button_shrunk() { patch1 "$ib_css" $'inline-size: var(--ds-space-inline-lg);\n  block-size: var(--ds-space-inline-lg);' $'inline-size: 0.5rem;\n  block-size: 0.5rem;' && patch1 "$ib_css" $'.ds-button.ds-icon-button--md {\n  min-inline-size: var(--ds-control-height-md);' $'.ds-button.ds-icon-button--md {\n  min-inline-size: 1rem;\n  max-inline-size: 1rem;'; }
+      m_icon_block() { patch1 "$ws/$F_BTN_CSS" "$A_ICON_BOX" $'.ds-button__icon {\n  display: inline-flex;\n  flex: none;\n  block-size: 1rem;'; }
+      m_icon_button_shrunk() { patch1 "$ws/$F_BTN_CSS" "$A_ICON_SLOT" $'.ds-button__icon > :is(svg, img) {\n  flex: none;\n  inline-size: 0.5rem;\n  block-size: 0.5rem;' && patch1 "$ws/$F_IB_CSS" "$A_IB_MD" $'.ds-button.ds-icon-button--md {\n  min-inline-size: 1rem;\n  max-inline-size: 1rem;'; }
       stays_green() { # <name> <mutation function> <selection args...>: a mutation the tier must ACCEPT (the selection is green with it), after the same selection ran green without it
         local name="$1" mutation="$2" o rc; shift 2
         restore
@@ -420,7 +481,7 @@ TSX
         else fail "live mutant: $name" "rc=$rc, reason /$reason/ not found; $(grep -E ' passed| failed' <<<"$o" | head -n 2 | head -c 200)"; fi
         restore
       }
-      mutant "an icon that sticks out vertically (the package icon slot's svg loses its block size): containment" : m_icon_block "containment: svg lies outside [^ ]*ds-button__icon[^ ]* on the block axis" rows.spec.ts --project=narrow -g 'IconButton: default'
+      mutant "an icon that sticks out vertically (the package icon slot is shorter than the svg it holds): containment" : m_icon_block "containment: svg lies outside [^ ]*ds-button__icon[^ ]* on the block axis" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "an icon button shrunk to 16 px wide (target size)" : m_icon_button_shrunk "the click target \(button\[type=button\]\) is 16\.00 x [0-9.]+ CSS px, below 24 x 24" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "a child taller than the box that holds it, in a component the tier has never heard of (containment)" zz_fine m_tall_child "containment: div lies outside div on the block axis: [0-9.]+\.\.[0-9.]+ against" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "a 10 x 10 native button in a component the tier has never heard of (target size from what renders, not from a list of names)" zz_fine m_small_unlisted "the click target \(button\[type=button\]\) is 10\.00 x 10\.00 CSS px, below 24 x 24" rows.spec.ts --project=narrow -g 'Zz: '
@@ -432,7 +493,6 @@ TSX
       mutant "a row made to overflow at the narrow width" zz_fine m_overflow "overflow: [0-9]+ finding" rows.spec.ts --project=narrow -g 'Zz: '
       mutant "an accessibility violation injected into one row" zz_fine m_scan "image-alt" rows.spec.ts --project=narrow -g 'Zz: '
       # a known failure excuses only what it names: a second, different problem in the row that has an entry (a second, narrower native button next to the excused one) fails the row
-      want_red=1 mutant "a second, different problem added to the one row that has a known failure (a narrower native button)" : m_second_problem "excuse only the problems they match" rows.spec.ts --project=narrow -g 'Card: a-control-inside'
       mutant "the switch track's border removed in forced colours (the thumb's border no longer stands in for it)" : m_track_border "the element that draws the control's shape has no visible" media.spec.ts --project=narrow -g 'Switch: off.* forced colours'
       stays_green "a focus ring written as a box shadow in oklch()" m_ring_oklch focus.spec.ts --project=narrow -g 'Switch: '
       stays_green "a focus ring written as a box shadow in color-mix()" m_ring_mix focus.spec.ts --project=narrow -g 'Switch: '
