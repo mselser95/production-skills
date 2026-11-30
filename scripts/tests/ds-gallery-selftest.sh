@@ -438,8 +438,9 @@ gpatch() { # <file> <old> <new>: the gallery-local mutant helper (live section):
 # entry (a mutant deleted, its anchor left behind) rots no more. Only the text after the live-section marker is read as mutants. What text cannot say honestly
 # is "this suite writes nowhere else": a ban list over shell text never closes (a helper defined before the marker, `sed -E -i`, `install`, `git checkout`, a
 # redirect through a variable all write). The PROOF is the run-time comparison in the live section: every live mutant is applied through `mutant` /
-# `stays_green`, and the files that differ from the pristine copy afterwards must EQUAL the files patch1/gpatch/wrows logged; patch1 itself refuses a file outside
-# the gallery whose (file, anchor) pair the block does not declare. Three mutants of that harness are proven refused in the live section.
+# `stays_green`, and the files that differ from the pristine copy afterwards must EQUAL the files the helpers logged (patch1, gpatch, wrows, and theme_rebuild for
+# what the theme's build wrote); patch1 itself refuses a file outside the gallery whose (file, anchor) pair the block does not declare. The harness is itself
+# proven: refusals and accepted controls in the live section, and a hermetic fixture that runs the real functions.
 use_script="$tmp/anchoruse.py"
 cat >"$use_script" <<'PYU'
 import re, sys
