@@ -189,32 +189,41 @@ export function floorSentence(floor: Record<Browser, Floor>): string {
  */
 const BROWSER_NAME = /(?<![\w-])(?:chrome|chromium|edge|firefox|safari|webkit|gecko|blink)\b/gi;
 
-/** Shapes that are numbers and not versions: a date, a WCAG criterion, a px/rem/em/% quantity. Blanked before the number is looked for. */
-const NOT_A_VERSION = /\b\d{4}-\d{2}-\d{2}\b|\bWCAG\s+\d+(?:\.\d+)*(?:,\s*\d+(?:\.\d+)+)*|(?<![\w.])\d+(?:\.\d+)?(?:px|rem|em|%)(?![\w])/g;
+/** Shapes that are numbers and not versions: a date, a WCAG criterion, a px/rem/em/% quantity (a space before the unit is allowed). Blanked before a digit is looked for. */
+const NOT_A_VERSION = /\b\d{4}-\d{2}-\d{2}\b|\bWCAG\s+\d+(?:\.\d+)*(?:,\s*\d+(?:\.\d+)+)*|(?<![\w.])\d+(?:\.\d+)?\s?(?:px|rem|em|%)(?![\w])/g;
 
-/** A version claim: an integer or dotted number standing alone (not inside an identifier like `h1` or `ds-space-2`), or the word `none`. */
-const VERSION_WORD = /(?<![\w.-])\d+(?:\.\d+)*(?![\w-])|\bnone\b/gi;
+/** A version claim is ANY digit (reported as the whole run it starts, `88`, `15.4`) or the word `none`: no word-boundary or range grammar to maintain. */
+const VERSION_WORD = /[0-9]+(?:\.[0-9]+)*|\bnone\b/gi;
 
 /**
- * A paragraph is a block of consecutive non-blank lines; a list item (a line starting `- `, `* ` or `1. `, indented or not) opens a new
- * block and owns its continuation lines; a table (consecutive `|` lines) is one block because it has no blank line. Returns each block with the
- * 1-based line of its first line.
+ * A paragraph is a block of consecutive non-blank lines; a table (consecutive `|` lines) is one block because it has no blank line. A TOP-LEVEL
+ * list item (a line starting `- `, `* ` or `1. ` at column 0) opens a block and owns everything indented under it, nested items included, even
+ * across a blank line, until the next top-level item or unindented text after a blank line. An indented item with no top-level owner opens its
+ * own block. Returns each block with the 1-based line of its first line; a block keeps its line breaks so a name's line can be computed.
  */
 function paragraphs(text: string): { line: number; text: string }[] {
   const out: { line: number; text: string }[] = [];
   let cur: { line: number; text: string } | null = null;
+  let owner: { line: number; text: string } | null = null;
+  let blanks = 0;
   text.split('\n').forEach((l, i) => {
-    if (l.trim() === '') { cur = null; return; }
+    if (l.trim() === '') { cur = null; blanks += 1; return; }
     const item = /^\s*(?:[-*]|\d+\.)\s/.exec(l);
     const body = item === null ? l : ' '.repeat(item[0].length) + l.slice(item[0].length);
-    if (cur === null || item !== null) { cur = { line: i + 1, text: body }; out.push(cur); } else cur.text += `\n${body}`;
+    const indented = /^\s/.test(l);
+    if (owner !== null && indented) { owner.text += `${'\n'.repeat(blanks + 1)}${body}`; cur = owner; }
+    else if (cur === null || item !== null) {
+      cur = { line: i + 1, text: body }; out.push(cur);
+      owner = item !== null && !indented ? cur : null;
+    } else cur.text += `\n${body}`;
+    blanks = 0;
   });
   return out;
 }
 
 /**
  * Exactly ONE place in a README states a browser floor: the computed sentence occurs exactly once, and outside it no paragraph holds BOTH a
- * browser or engine name AND a version claim (a number or `none`), wherever they sit in the paragraph (a table cell, number first, a wrapped line).
+ * browser or engine name AND a version claim (any digit, or `none`), wherever they sit in the paragraph (a table cell, number first, a wrapped line).
  * Messages carry the line of the name and both matches.
  */
 export function floorClaimFindings(readme: string, sentence: string): string[] {
@@ -228,7 +237,7 @@ export function floorClaimFindings(readme: string, sentence: string): string[] {
     const claim = p.text.replace(NOT_A_VERSION, (m) => ' '.repeat(m.length)).match(VERSION_WORD);
     if (claim === null) continue;
     const line = p.line + p.text.slice(0, name.index).split('\n').length - 1;
-    out.push(`README.md:${line}: the paragraph names \`${name[0]}\` and holds \`${claim[0]}\`, a version claim outside the computed floor sentence: the floor is stated once (reword the paragraph if the number is not a version)`);
+    out.push(`README.md:${line}: the paragraph names \`${name[0]}\` and holds \`${claim[0]}\`, a version claim outside the computed floor sentence: the floor is stated once (reword the paragraph if the digit is not a version: \`Edge\` at the start of a sentence, or an identifier with a digit, cannot be told from a browser)`);
   }
   return out;
 }

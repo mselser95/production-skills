@@ -146,7 +146,20 @@ describe('the floor is computed, and the README states the computed numbers', ()
     // numbers that are not versions: a date, a WCAG criterion, a px/rem/em/% quantity (and digits inside an identifier)
     expect(claim('Chrome data verified 2026-11-29')).toBe('');
     expect(claim('Safari and WCAG 2.2, 1.4.1 hold')).toBe('');
-    expect(claim('Firefox draws 4px, 0.5rem and 100% wide in `ds-space-2` and h1')).toBe('');
+    expect(claim('Firefox draws 4px, 0.5rem and 100% wide')).toBe('');
+    expect(claim('Firefox draws the focus ring 2 px outside.')).toBe('');
+    // ANY other digit counts, an identifier's too (reword the paragraph); and capitalised `Edge` at a sentence start is the browser
+    expect(claim('Firefox draws it in `ds-space-2`')).toContain('names `Firefox` and holds `2`');
+    expect(claim('Firefox sets h1')).toContain('holds `1`');
+    expect(claim('Edge cases: a label of 0 renders.')).toContain('README.md:3: the paragraph names `Edge` and holds `0`, a version claim outside the computed floor sentence: the floor is stated once (reword the paragraph if the digit is not a version: `Edge` at the start of a sentence, or an identifier with a digit, cannot be told from a browser)');
+    // a version is any digit: a letter or a dash beside it does not hide it
+    expect(claim('Requires Chrome v88 or later.')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    expect(claim('Requires Chrome M88 or later.')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    expect(claim('Tested on Chrome 88-120.')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    // a top-level list item owns its nested items, with or without a blank line between them
+    expect(claim('- Chrome\n  - 88 or later\n- Safari\n  - 15.4 or later')).toContain('README.md:3: the paragraph names `Chrome` and holds `88`');
+    expect(claim('- Safari\n\n  - 15.4 or later')).toContain('README.md:3: the paragraph names `Safari` and holds `15.4`');
+    expect(claim('- Chrome is a browser\n\n  - ok\n- 88 rows')).toBe('');
     expect(claim('Chrome and 4px and 15.4')).toContain('holds `15.4`');
   });
 
