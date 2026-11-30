@@ -7,7 +7,7 @@ import './Link.css';
 
 /**
  * `inline` is a link inside running text: always underlined, because colour alone does not tell it from the text (WCAG 1.4.1).
- * `standalone` is a link that is not inside a sentence (a navigation list, a footer): no underline until hover or keyboard focus.
+ * `standalone` is a link that is not inside a sentence (a navigation list, a footer): no underline until hover or keyboard focus (outside forced colours, where it is underlined at rest).
  * There is no variant that removes the underline from an inline link.
  */
 export const LINK_VARIANTS = ['inline', 'standalone'] as const;
@@ -63,6 +63,8 @@ export function Link({ variant = 'inline', leadingIcon, trailingIcon, className,
   const cueId = useId();
   const safeHref = typeof href === 'string' && !isScriptUrl(href) ? href : undefined;
   const cue = typeof newWindowLabel === 'string' && newWindowLabel.trim() !== '' ? newWindowLabel : undefined;
+  // no text of its own: the icon-only case, which `Named` allows through `aria-label` or `aria-labelledby`
+  const iconOnly = !isPresent(children);
   const opensNew = target === '_blank' && cue !== undefined;
   // an aria-label or aria-labelledby REPLACES the content as the name, so the hidden words must be part of it too
   const label = rest['aria-label'];
@@ -74,7 +76,7 @@ export function Link({ variant = 'inline', leadingIcon, trailingIcon, className,
       href={safeHref}
       target={opensNew ? '_blank' : target === '_blank' ? undefined : target}
       rel={opensNew ? mergeRel(rel) : rel}
-      className={cx('ds-link', `ds-link--${variant}`, className)}
+      className={cx('ds-link', `ds-link--${variant}`, iconOnly && 'ds-link--icon-only', className)}
       aria-label={opensNew && label !== undefined ? `${label} ${cue}` : label}
       aria-labelledby={opensNew && labelledby !== undefined ? `${labelledby} ${cueId}` : labelledby}
       role={undefined}

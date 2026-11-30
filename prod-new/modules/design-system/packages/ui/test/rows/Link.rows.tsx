@@ -27,7 +27,7 @@ export const rows: readonly Row[] = [
       </p>
     ),
   },
-  { component: 'Link', state: 'standalone, no underline until hover or focus', render: () => <Link href="#pricing" variant="standalone">Pricing</Link> },
+  { component: 'Link', state: 'standalone, no underline until hover or focus outside forced colours', render: () => <Link href="#pricing" variant="standalone">Pricing</Link> },
   {
     component: 'Link',
     state: 'standalone in a list',

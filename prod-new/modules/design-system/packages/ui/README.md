@@ -102,8 +102,9 @@ A native `<a href>`, styled: the control for a DESTINATION, an address or a plac
   refused here: a caller that renders addresses it does not control validates them before it passes them.
 - **Not told from the text by colour alone** (WCAG 1.4.1 Use of Color; failure F73 is a link told from its text by colour only, G183 is the
   cue that fixes it). An `inline` link, the default, is always underlined. A `standalone` link, one that is not inside a sentence (a
-  navigation list, a footer), has no underline at rest and gains it on hover AND on keyboard focus. There is no prop that removes the
-  underline from an inline link. The hover underline is also thicker; that is an enhancement (the browser-floor table says what is
+  navigation list, a footer), has no underline at rest outside forced colours and gains it on hover AND on keyboard focus; in forced
+  colours (`@media (forced-colors: active)`, an enhancement: no new floor row) it is underlined at rest too, because the system link colour is then the only
+  cue. There is no prop that removes the underline from an inline link. The hover underline is also thicker; that is an enhancement (the browser-floor table says what is
   lost without it).
 - **Visited is not styled.** Only colour may be changed for `:visited` (the browser limits the properties so a page cannot read the
   history), and the theme contract has `text.link` and `text.linkHover` and NO visited colour. By the rule of "When the contract has no
@@ -119,7 +120,9 @@ A native `<a href>`, styled: the control for a DESTINATION, an address or a plac
   With `target="_blank"` and no usable words (a type bypass: an empty string), the link opens in the SAME window: never a new window
   without a warning. Only `_self`, `_parent` and `_top` are accepted otherwise; a named browsing context opens a window just the same.
 - **Name.** From the text (WCAG 2.4.4 Link Purpose, in context). An icon-only link is named by `aria-label` or `aria-labelledby`:
-  the types reuse `Named`, so a link with neither children nor a name does not compile. The icons are decorative and hidden from
+  the types reuse `Named`, so a link with neither children nor a name does not compile. A link with no children gets the modifier `ds-link--icon-only`: a thin border in a
+  transparent colour, invisible in normal mode and repainted in a system colour in forced colours, so the control has an edge there. The padding (or, for an inline
+  link, a negative inline margin) pays for the border, so the box and its target keep their size. Text links get no such border. The icons are decorative and hidden from
   assistive technology. The package ships no icon set and draws no icon of its own.
 - **Focus ring** (2.4.7 Focus Visible): an `outline` from `--ds-color-border-focus`, which follows each line of a link that wraps and is
   not cut by the line box (an ancestor with `overflow` other than `visible` can still clip it).

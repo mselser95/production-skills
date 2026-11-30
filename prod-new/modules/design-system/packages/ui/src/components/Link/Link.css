@@ -18,7 +18,8 @@
   text-decoration-thickness: var(--ds-border-width-medium);
 }
 
-/* A link outside running text: no underline at rest (it is not inside a sentence, so colour alone is allowed), the underline on hover and on keyboard focus. */
+/* A link outside running text: no underline at rest outside forced colours (it is not inside a sentence, so colour alone is allowed), the underline on hover and on
+   keyboard focus, and at rest in forced colours (see below). */
 .ds-link--standalone:any-link {
   display: inline-block;
   box-sizing: border-box;
@@ -33,6 +34,29 @@
 .ds-link--standalone:any-link:hover,
 .ds-link--standalone:any-link:focus-visible {
   text-decoration: underline;
+}
+
+/* Forced colours leave only the system link colour to tell a standalone link from the text around it: it is underlined at rest there, as an inline link is. */
+@media (forced-colors: active) {
+  .ds-link--standalone:any-link {
+    text-decoration: underline;
+  }
+}
+
+/* A link with no text of its own (an icon-only link, named by aria-label) has no shape beyond the icon the caller passes. A border in a transparent colour is
+   invisible in normal mode and repainted in a system colour in forced colours, which gives the control an edge. The border is paid for inside the same rule, so
+   the box and the target keep their size: the block padding shrinks by the border width, and an inline box takes a negative inline margin of the same width
+   (a standalone box is border-box, so it shrinks its inline padding instead). Text links do not get it: it would box each line of a wrapped inline link. */
+.ds-link--icon-only:any-link {
+  border: var(--ds-border-width-thin) solid transparent;
+  padding-block: calc(var(--ds-space-inset-xs) - var(--ds-border-width-thin));
+  margin-inline: calc(-1 * var(--ds-border-width-thin));
+}
+
+.ds-link--standalone.ds-link--icon-only:any-link {
+  padding-block: calc(var(--ds-space-inset-sm) - var(--ds-border-width-thin));
+  padding-inline: calc(var(--ds-space-inline-xs) - var(--ds-border-width-thin));
+  margin-inline: 0;
 }
 
 .ds-link:focus-visible {
