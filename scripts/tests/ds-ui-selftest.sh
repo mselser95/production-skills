@@ -582,7 +582,9 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
   Computed browser floor: Chrome 88"
     mutate "floor: a second copy of the computed sentence is no longer a finding" $BFT "$BF" "a second, contradicting floor sentence" "if (count !== 1)" "if (count < 1)"
     mutate "floor: the version-claim check reads one line at a time (a wrapped paragraph escapes)" $BFT "$BF" "a second, contradicting floor sentence" 'if (cur === null || item !== null) {' 'if (true) {'
-    mutate "floor: the word none is no longer a version claim" $BFT "$BF" "a second, contradicting floor sentence" '(?![\w-])|\bnone\b/gi;' '(?![\w-])/gi;'
+    mutate "floor: the word none is no longer a version claim" $BFT "$BF" "a second, contradicting floor sentence" '[0-9]+)*|\bnone\b/gi;' '[0-9]+)*/gi;'
+    mutate "floor: a version is again a word-bounded number (v88, M88 and 88-120 escape)" $BFT "$BF" "a second, contradicting floor sentence" 'const VERSION_WORD = /[0-9]+(?:\.[0-9]+)*|' 'const VERSION_WORD = /(?<![\w.-])\d+(?:\.\d+)*(?![\w-])|'
+    mutate "floor: a nested list item opens its own block (a browser and its version part)" $BFT "$BF" "a second, contradicting floor sentence" 'if (owner !== null && indented) {' 'if (false) {'
     mutate "floor: a vendor prefix (-webkit-, -moz-) counts as a browser name" $BFT "$BF" "a second, contradicting floor sentence" '(?<![\w-])(?:chrome' '(?<![\w])(?:chrome'
     mutate "Button: a boolean or empty-string child counts as a label again" $B "$BT" "renders as nothing" "  const has = isPresent;" "  const has = (node: ReactNode): boolean => node !== undefined && node !== null;"
     mutate "spinner: only the exact selector `.ds-button__spinner` is read (a compound selector sizes the spinner)" $CSSX test/batch2-css.test.ts "a compound selector in" "hasClass(x, 'ds-button__spinner')" "d.selector === '.ds-button__spinner'"
