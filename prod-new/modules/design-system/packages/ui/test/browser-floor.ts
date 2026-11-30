@@ -94,6 +94,7 @@ export const UNIVERSAL: readonly UniversalRow[] = [
   u('opacity', 1, 1, 1), u('outline', 1, 1.5, 1.2), u('outline-offset', 4, 15, 5), u('overflow-wrap', 23, 49, 7), u('padding', 1, 1, 1),
   u('position', 1, 1, 1), u('text-align', 1, 1, 1), u('transform', 36, 16, 9), u('transition', 26, 16, 9), u('visibility', 1, 1, 1),
   u('resize', 1, 4, 3),
+  u('flex-wrap', 29, 28, 9), u('align-self', 29, 20, 9),
   // values, pseudos, at-rules, syntax
   u('calc()', 26, 16, 7), u('var()', 49, 31, 9.1), u('rotate()', 36, 16, 9), u('custom property', 49, 31, 9.1),
   u(':hover', 1, 1, 1), u(':active', 1, 1, 1), u(':checked', 1, 1, 3.1), u(':disabled', 1, 1, 3.1), u('::placeholder', 57, 51, 10.1),

@@ -1,0 +1,399 @@
+// provenance: candidate; ttl: 2027-06-30; subject: RadioGroup is a fieldset named by its legend holding native radios that share one name, with the group's required, hint, error, disabled, controlled and uncontrolled state, and no key handler or tabindex of its own; pinning: true
+import { render, screen } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { createRef, useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { expectAccessibleName } from '../../../test/support/a11y.ts';
+import { descriptionOf, inputOf } from '../../../test/support/form.ts';
+import { reactProps } from '../../../test/support/rendered.ts';
+import { RADIO_GROUP_ORIENTATIONS, Radio, RadioGroup } from './RadioGroup.tsx';
+
+const radios = (): HTMLInputElement[] => screen.getAllByRole('radio').map(inputOf);
+const pair = (props: Partial<Parameters<typeof RadioGroup>[0]> = {}) => (
+  <RadioGroup legend="Plan" {...props}>
+    <Radio value="free">Free</Radio>
+    <Radio value="pro">Pro</Radio>
+  </RadioGroup>
+);
+
+describe('RadioGroup element', () => {
+  it('is a fieldset exposed as a radio group, named by its legend, holding native radios named by their labels', () => {
+    render(pair());
+    const group = screen.getByRole('radiogroup', { name: 'Plan' });
+    expect(group.tagName).toBe('FIELDSET');
+    expect(group.getAttribute('role')).toBe('radiogroup');
+    expect(group.firstElementChild?.tagName).toBe('LEGEND');
+    expectAccessibleName(group, 'Plan');
+    for (const [i, label] of ['Free', 'Pro'].entries()) {
+      const radio = radios()[i];
+      expect(radio?.getAttribute('type')).toBe('radio');
+      expect(radio?.hasAttribute('role')).toBe(false);
+      expectAccessibleName(screen.getByRole('radio', { name: label }), label);
+    }
+    expect(document.querySelector('[role="radio"]')).toBeNull();
+  });
+
+  it('is named by aria-label only on an option that has no visible label', () => {
+    render(
+      <RadioGroup legend="Row">
+        <Radio value="a" aria-label="Choose row 3" />
+      </RadioGroup>,
+    );
+    expectAccessibleName(screen.getByRole('radio'), 'Choose row 3');
+    expect(document.querySelector('.ds-radio-group__label')).toBeNull();
+  });
+
+  it('has the class contract: ds-radio-group on the fieldset, ds-radio-group__option on each label, a caller class last', () => {
+    const { container } = render(pair({ className: 'extra' }));
+    expect(container.firstElementChild?.className).toBe('ds-radio-group ds-radio-group--block extra');
+    expect(container.querySelectorAll('label.ds-radio-group__option')).toHaveLength(2);
+    expect(radios()[0]?.className).toBe('ds-radio-group__control');
+  });
+
+  it('puts the caller props on the fieldset, the radios on the inputs, and writes no inline style', () => {
+    const ref = createRef<HTMLFieldSetElement>();
+    render(
+      <RadioGroup legend="Plan" ref={ref} id="plan" data-probe="yes">
+        <Radio value="free" data-option="yes">
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    expect(ref.current).toBe(screen.getByRole('radiogroup'));
+    expect(ref.current?.getAttribute('data-probe')).toBe('yes');
+    expect(radios()[0]?.getAttribute('data-option')).toBe('yes');
+    expect(document.querySelectorAll('[style]')).toHaveLength(0);
+  });
+
+  it('owns its role and its invalid state: a caller cannot replace them', () => {
+    const fromJavaScript: Record<string, string> = { role: 'group', 'aria-invalid': 'true', 'aria-labelledby': 'elsewhere' };
+    render(pair(fromJavaScript));
+    const group = screen.getByRole('radiogroup', { name: 'Plan' });
+    expect(group.hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('the options follow orientation: block by default, inline on request, block for anything else', () => {
+    expect(RADIO_GROUP_ORIENTATIONS).toEqual(['block', 'inline']);
+    const { container, rerender } = render(pair());
+    expect(container.firstElementChild?.className).toContain('ds-radio-group--block');
+    rerender(pair({ orientation: 'inline' }));
+    expect(container.firstElementChild?.className).toContain('ds-radio-group--inline');
+    const fromJavaScript: Record<string, string> = { orientation: 'diagonal' };
+    rerender(pair(fromJavaScript));
+    expect(container.firstElementChild?.className).toContain('ds-radio-group--block');
+  });
+});
+
+describe('RadioGroup shared name', () => {
+  it('gives every option the same name, generated when the caller gives none', () => {
+    render(pair());
+    const names = new Set(radios().map((r) => r.name));
+    expect(names.size).toBe(1);
+    expect([...names][0]).not.toBe('');
+  });
+
+  it('uses the caller name when given', () => {
+    render(pair({ name: 'plan' }));
+    expect(radios().map((r) => r.name)).toEqual(['plan', 'plan']);
+  });
+
+  it('two groups on a page never merge: separate generated names, separate selections', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <RadioGroup legend="First">
+          <Radio value="a">First A</Radio>
+          <Radio value="b">First B</Radio>
+        </RadioGroup>
+        <RadioGroup legend="Second">
+          <Radio value="a">Second A</Radio>
+          <Radio value="b">Second B</Radio>
+        </RadioGroup>
+      </>,
+    );
+    const all = radios();
+    expect(all[0]?.name).toBe(all[1]?.name);
+    expect(all[2]?.name).toBe(all[3]?.name);
+    expect(all[0]?.name).not.toBe(all[2]?.name);
+    await user.click(screen.getByLabelText('First A'));
+    await user.click(screen.getByLabelText('Second B'));
+    expect(all.map((r) => r.checked)).toEqual([true, false, false, true]);
+  });
+});
+
+describe('RadioGroup keyboard and focus belong to the browser', () => {
+  it('sets no tabindex anywhere and no key handler or tabIndex prop on the fieldset, the legend, a label or an option', () => {
+    const { container } = render(pair({ defaultValue: 'free' }));
+    expect(document.querySelectorAll('[tabindex]')).toHaveLength(0);
+    const fieldset = container.firstElementChild;
+    const elements = [fieldset, ...(fieldset?.querySelectorAll('*') ?? [])];
+    expect(elements.length).toBeGreaterThan(8);
+    for (const el of elements) {
+      if (el === undefined || el === null) throw new Error('no element');
+      const props = reactProps(el);
+      expect(props, `${el.localName}: React props are readable (else this check is vacuous)`).toBeDefined();
+      expect(Object.keys(props ?? {}).filter((k) => /^onKey|^tabIndex$/.test(k)), el.localName).toEqual([]);
+    }
+  });
+
+  it('one Tab reaches the group and the arrow keys move the selection (the radios share a name, so the platform does it)', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        {pair({ defaultValue: 'free' })}
+        <button type="button">After</button>
+      </>,
+    );
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Free' }));
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('radio', { name: 'Pro' })).toHaveProperty('checked', true);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'After' }));
+  });
+});
+
+describe('RadioGroup required, hint and error belong to the group', () => {
+  it('required is written on every option, marked in the legend without changing the name, and not as an aria attribute', () => {
+    render(pair({ required: true }));
+    expect(radios().map((r) => r.required)).toEqual([true, true]);
+    expect(screen.getByRole('radiogroup').hasAttribute('aria-required')).toBe(false);
+    expect(screen.getByRole('radiogroup', { name: 'Plan' })).toBeTruthy();
+    expect(document.querySelector('.ds-radio-group__required')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('not required: no required attribute and no marker', () => {
+    render(pair());
+    expect(radios().map((r) => r.required)).toEqual([false, false]);
+    expect(document.querySelector('.ds-radio-group__required')).toBeNull();
+  });
+
+  it('a required group is satisfied by any one option (native constraint validation)', async () => {
+    const user = userEvent.setup();
+    render(<form>{pair({ required: true })}</form>);
+    const form = document.querySelector('form');
+    expect(form?.checkValidity()).toBe(false);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(form?.checkValidity()).toBe(true);
+  });
+
+  it('describes the group by its hint, in the hint element, not on the options', () => {
+    render(pair({ hint: 'You can change it later' }));
+    const group = screen.getByRole('radiogroup');
+    expect(descriptionOf(group)).toEqual(['You can change it later']);
+    for (const r of radios()) expect(r.hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('describes the group by its error, marks the GROUP invalid (never an option) and announces an alert', () => {
+    render(pair({ error: 'Pick a plan' }));
+    const group = screen.getByRole('radiogroup');
+    expect(group.getAttribute('aria-invalid')).toBe('true');
+    expect(descriptionOf(group)).toEqual(['Pick a plan']);
+    expect(screen.getByRole('alert').textContent).toBe('Pick a plan');
+    for (const r of radios()) {
+      expect(r.hasAttribute('aria-invalid')).toBe(false);
+      expect(r.hasAttribute('aria-describedby')).toBe(false);
+    }
+  });
+
+  it('describes by a caller description, then the hint, then the error', () => {
+    render(
+      <>
+        <p id="note">Note</p>
+        {pair({ 'aria-describedby': 'note', hint: 'Hint', error: 'Error' })}
+      </>,
+    );
+    expect(descriptionOf(screen.getByRole('radiogroup'))).toEqual(['Note', 'Hint', 'Error']);
+  });
+
+  it('carries no aria-invalid and no aria-describedby while valid, and never aria-invalid="false"', () => {
+    const { rerender } = render(pair());
+    const group = screen.getByRole('radiogroup');
+    expect(group.hasAttribute('aria-invalid')).toBe(false);
+    expect(group.hasAttribute('aria-describedby')).toBe(false);
+    rerender(pair({ error: 'Bad' }));
+    expect(group.getAttribute('aria-invalid')).toBe('true');
+    rerender(pair());
+    expect(group.hasAttribute('aria-invalid')).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('an empty error or hint string is none', () => {
+    render(pair({ error: '', hint: '' }));
+    expect(screen.getByRole('radiogroup').hasAttribute('aria-describedby')).toBe(false);
+    expect(document.querySelector('.ds-radio-group__hint')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('announcing an error does not move focus', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <>
+        <button type="button">Elsewhere</button>
+        {pair()}
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
+    rerender(
+      <>
+        <button type="button">Elsewhere</button>
+        {pair({ error: 'Bad' })}
+      </>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Elsewhere' }));
+  });
+});
+
+describe('RadioGroup disabled', () => {
+  it('a disabled group disables every option natively and nothing can be chosen', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(pair({ disabled: true, onChange }));
+    for (const r of radios()) {
+      expect(r.matches(':disabled')).toBe(true);
+      expect(r.hasAttribute('disabled')).toBe(false);
+    }
+    await user.click(screen.getByText('Pro'));
+    await user.tab();
+    expect(radios().map((r) => r.checked)).toEqual([false, false]);
+    expect(document.activeElement).not.toBe(radios()[0]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('an option cannot be re-enabled individually inside a disabled group (disabled={false} changes nothing)', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <RadioGroup legend="Plan" disabled onChange={onChange}>
+        <Radio value="free" disabled={false}>
+          Free
+        </Radio>
+        <Radio value="pro">Pro</Radio>
+      </RadioGroup>,
+    );
+    const first = radios()[0];
+    expect(first?.disabled).toBe(false);
+    expect(first?.matches(':disabled')).toBe(true);
+    await user.click(screen.getByText('Free'));
+    expect(first?.checked).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('a single disabled option is skipped and cannot be chosen, the others still work', async () => {
+    const user = userEvent.setup();
+    render(
+      <RadioGroup legend="Plan">
+        <Radio value="free">Free</Radio>
+        <Radio value="pro" disabled>
+          Pro
+        </Radio>
+        <Radio value="team">Team</Radio>
+      </RadioGroup>,
+    );
+    await user.click(screen.getByText('Pro'));
+    expect(radios().map((r) => r.checked)).toEqual([false, false, false]);
+    await user.click(screen.getByText('Team'));
+    expect(radios().map((r) => r.checked)).toEqual([false, false, true]);
+    expect(document.querySelectorAll('.ds-radio-group__option--disabled')).toHaveLength(1);
+  });
+});
+
+describe('RadioGroup controlled and uncontrolled', () => {
+  it('uncontrolled: starts from defaultValue and follows the user, calling onChange with the new option', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(pair({ defaultValue: 'free', onChange }));
+    expect(radios().map((r) => r.checked)).toEqual([true, false]);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(radios().map((r) => r.checked)).toEqual([false, true]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(inputOf(onChange.mock.calls[0]?.[0].target).value).toBe('pro');
+  });
+
+  it('uncontrolled with no default: nothing is selected', () => {
+    render(pair());
+    expect(radios().map((r) => r.checked)).toEqual([false, false]);
+  });
+
+  it('controlled: follows the value prop, and only a parent update changes it', async () => {
+    const user = userEvent.setup();
+    const seen: string[] = [];
+    function Parent({ lock }: { lock: boolean }) {
+      const [value, setValue] = useState('free');
+      return pair({
+        value,
+        onChange: (event) => {
+          seen.push(event.target.value);
+          if (!lock) setValue(event.target.value);
+        },
+      });
+    }
+    const { rerender } = render(<Parent lock />);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(seen).toEqual(['pro']);
+    expect(radios().map((r) => r.checked)).toEqual([true, false]);
+    rerender(<Parent lock={false} />);
+    await user.click(screen.getByLabelText('Pro'));
+    expect(radios().map((r) => r.checked)).toEqual([false, true]);
+  });
+
+  it('controlled with the empty value: nothing is selected', () => {
+    render(pair({ value: '', onChange: () => undefined }));
+    expect(radios().map((r) => r.checked)).toEqual([false, false]);
+  });
+
+  it('a controlled group with no onChange raises no read-only warning (the group always has a handler)', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(pair({ value: 'free' }));
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('an option onChange runs as well as the group onChange', async () => {
+    const user = userEvent.setup();
+    const own = vi.fn();
+    const group = vi.fn();
+    render(
+      <RadioGroup legend="Plan" onChange={group}>
+        <Radio value="free" onChange={own}>
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    await user.click(screen.getByLabelText('Free'));
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(group).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards ref to the native input of an option', () => {
+    const ref = createRef<HTMLInputElement>();
+    render(
+      <RadioGroup legend="Plan">
+        <Radio value="free" ref={ref}>
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    expect(ref.current).toBe(screen.getByRole('radio'));
+  });
+
+  it('owns type, role, name and required on an option: a caller cannot change them', () => {
+    const fromJavaScript: Record<string, unknown> = { type: 'text', role: 'switch', name: 'other', required: false };
+    render(
+      <RadioGroup legend="Plan" name="plan" required>
+        <Radio value="free" {...fromJavaScript}>
+          Free
+        </Radio>
+      </RadioGroup>,
+    );
+    const radio = radios()[0];
+    expect(radio?.getAttribute('type')).toBe('radio');
+    expect(radio?.hasAttribute('role')).toBe(false);
+    expect([radio?.name, radio?.required]).toEqual(['plan', true]);
+  });
+
+  it('an option on its own still renders a native radio with its value (no group, no selection state)', () => {
+    render(<Radio value="solo">Solo</Radio>);
+    expect(inputOf(screen.getByRole('radio', { name: 'Solo' })).value).toBe('solo');
+  });
+});

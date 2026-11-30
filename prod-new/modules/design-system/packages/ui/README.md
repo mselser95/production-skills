@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -189,6 +189,82 @@ colours; the stylesheet sizes the box from the spacing scale (`space.inline.lg`)
 - **Not checked here**: a name that is empty at run time (`{''}` or `{null}` as the only child: the types accept a `ReactNode`, and
   the package has no development-time warning convention, so nothing reports it); contrast of the native box border (the browser draws it; only `accent-color` comes from a token), how
   the mixed state is painted in each browser, the real focus ring, text wrapping in a narrow container.
+
+## RadioGroup
+
+One question with one answer: a `<fieldset role="radiogroup">` whose `<legend>` is the group's name, holding `Radio` options, each a
+native `<input type="radio">` inside its `<label>`. The options share one `name`, which is what makes them one choice: the group
+generates it (`useId`) when the caller gives none, so two groups on a page never merge. Everything a caller passes to the group other
+than the props below lands on the fieldset (`className` included); everything it passes to an option lands on that option's input.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `legend` | `ReactNode` | required | the group's accessible name, drawn as the `<legend>`. Mandatory in the type: a group with no `legend` does not compile, and `aria-label` / `aria-labelledby` are not props of the group (tested in `test/radio-group-types.test.tsx`) |
+| `children` | `ReactNode` | required | the `Radio` options |
+| `name` | `string` | `useId()` | the `name` every option shares; the fieldset's own `name` attribute is not used |
+| `value` / `defaultValue` | `string` | none | controlled / uncontrolled, as on the package's other form controls; `value=""` is "nothing selected". Each option compares its own `value` with it |
+| `onChange` | `(event: ChangeEvent<HTMLInputElement>) => void` | none | the native change event of the option that became selected (`event.target.value` is the new value); an option's own `onChange` runs first |
+| `hint` | `ReactNode` | none | help text under the legend, pointed at by `aria-describedby` |
+| `error` | `ReactNode` | none | message under the options; sets `aria-invalid="true"` on the group, is pointed at by `aria-describedby` and sits in a `role="alert"` element |
+| `required` | `boolean` | `false` | written as native `required` on every option, plus an `aria-hidden` asterisk in the legend |
+| `disabled` | `boolean` | `false` | native `disabled` on the fieldset: every option is disabled by the platform |
+| `orientation` | `'block'` \| `'inline'` (`RADIO_GROUP_ORIENTATIONS`) | `'block'` | `block` stacks the options; `inline` lays them in a row that wraps. Anything else (a cast) is `block` |
+| `role`, `aria-invalid` | not props | `radiogroup`, none | owned by the component: not in `RadioGroupProps`, and a value passed through a cast is dropped. A caller's `aria-describedby` is kept and extended with the hint and error ids |
+
+`Radio` takes `value` (required: a radio with no value submits the string `on`), the visible label as `children` or one of
+`aria-label` / `aria-labelledby` (`RadioProps` is a union like `CheckboxProps`: a nameless option does not compile; a wrapper that removes keys uses `DistributiveOmit`), `disabled` (this option only) and the other native input props. `type`, `role`, `name`, `required`, `checked` and `defaultChecked` are not props of an option: the group owns the name, the requirement and the selection, the component owns `type` and `role`. An option rendered with no group still draws a native radio, with no name and no selection state; it is not a supported use.
+
+- **States covered**: unselected, one selected, controlled, disabled group, one disabled option, required, hint, error, hint and error
+  with a caller description, long labels and a long legend that wrap, many options, inline, inline with long labels that wrap, inside a
+  form, and an option named by `aria-label` only. Rows are in `test/rows/RadioGroup.rows.tsx`.
+- **Accessibility**: the choices below, each against its source.
+  - Native radios, no scripting of the keys. The HTML standard's radio button state defines the radio button group (the inputs with the
+    same `name` and form owner) and that at most one of them is checked; the ARIA Authoring Practices radio group pattern asks for one tab
+    stop on the group (the checked option, or the first), the arrow keys moving the selection and wrapping, and Space checking the focused
+    option. Native radios with a shared `name` already behave this way in the browser, so the component sets no key handler and no `tabindex`
+    (a handler would only compete with the platform and a `tabindex` would break the single tab stop: WCAG 2.2 2.1.1). Tests assert that no
+    element of the group carries `tabindex`, `onKey*` or `tabIndex`, and that user-event's own radio emulation moves the selection across
+    the shared name; the real focus movement is a browser behaviour that jsdom cannot prove.
+  - The group is named by a `fieldset` / `legend`, with `role="radiogroup"` written on the fieldset. The HTML standard's `fieldset`
+    gives the group a name from its first `legend` child, and ARIA in HTML lists `radiogroup` among the roles a `fieldset` may take. Plain
+    `role="group"` (the fieldset's implicit role) would also be named, but WAI-ARIA 1.2 supports `aria-invalid` on `radiogroup` and not on
+    `group`, and the group is the thing that is invalid ("pick one"): so the role is the one that lets the state sit where it belongs
+    (WCAG 2.2 1.3.1, 3.3.2 and 4.1.2). The alternative, a `div` with `role="radiogroup"` and `aria-labelledby`, is not used: the native
+    element needs no id wiring and keeps the name when a caller forgets a reference. The legend is the first child, as the standard requires.
+  - `required` is the native attribute on every option: the HTML standard makes a required radio button group satisfied by any one
+    checked option, so the browser's constraint validation says what the pattern means. `aria-required` is not added on top (the native
+    state already reaches the accessibility tree), and the asterisk is `aria-hidden` and not part of the name.
+  - The error. `aria-invalid` is written on the GROUP only: WAI-ARIA 1.2 does not support it on `radio` (it is a deprecated global
+    there), so it is not put on any option. `aria-describedby` is also on the fieldset: the hint and the error describe the choice as a
+    whole, so they are tied once rather than repeated on every option (a global attribute, valid on both elements; the package's checkbox
+    group idiom does the same). The error is a `role="alert"` element, announced when it appears, and focus does not move (3.3.1). Whether
+    a given screen reader reads a group description when focus enters the group is not in the specification and is not tested here.
+  - `disabled` on the fieldset disables every option natively (the HTML standard: a control is disabled when it descends from a disabled
+    `fieldset`, except inside that fieldset's first `legend`, where the component puts no control). An option's own `disabled={false}`
+    changes nothing inside a disabled group; a single option can be disabled on its own. Both are tested.
+  - Not by colour alone (1.4.1): the selected option is the ring with a dot against the empty ring, a shape the browser draws and keeps in
+    forced-colours mode with system colours (the component paints no dot, resets no `appearance`, and a test pins that); an error is its text and
+    the alert, and a required group is marked with the asterisk. The focus ring is the one the package draws on controls, from
+    `--ds-color-border-focus` (2.4.7). Each option's click target is its whole label, at least `controlHeight.sm` tall, so never below 24 by 24
+    CSS pixels (2.5.8); the options are `align-self: flex-start`, so the target is the label and not the full width of the group.
+  - Layout. Logical properties only, so the group mirrors in a right-to-left page (the inline layout is a flex row that follows the
+    direction). The fieldset's default minimum width is removed (`min-inline-size: 0`) and the options sit in a `div` inside it, because a
+    fieldset is not a dependable flex container. The inline layout wraps (`flex-wrap`), so a narrow container or long labels never overflow;
+    long words break (`overflow-wrap: anywhere`, as in Checkbox). The block axis is the default because a column keeps the labels and the
+    eye line aligned and needs no width to be honest; no breakpoint is used (component CSS has none, see below).
+- **Shared with Checkbox**: the option's rules are the Checkbox stylesheet with `ds-checkbox` renamed `ds-radio-group__option` (its parts `ds-radio-group__<part>`, because the focus-ring rule counts only classes of the component's own name), the same tokens and the
+  same drawn-control technique (the native control, `accent-color` from `--ds-color-action-primary-default`, the circle at
+  `--ds-space-inline-lg`). Plain CSS has no include, and the convention is one stylesheet per component imported by its own file (step 2 of "Adding a
+  component"), so the rules are copied and the copy is pinned: `test/radio-group-css.test.ts` requires the stylesheet to START with the Checkbox
+  stylesheet after that rename (the same approach as Textarea against Input), so a change to one without the other is red.
+- **Not here**: card-style or segmented radios; a "none of the above" option or a way to clear the choice (a radio group cannot be unselected
+  by the user, and the component adds no control for it); options that sit apart in the DOM (they would need a group name and the
+  `form` attribute, and the group would no longer be one fieldset); a descriptive hint per option.
+- **Not checked here**: the real arrow-key and focus movement in a browser (the radios share a name; the platform does the rest); how
+  each screen reader reads the group name, the required state, the group description and the error when focus enters the group; contrast of
+  the native ring and dot (the browser draws them; only `accent-color` comes from a token), how the dot is painted in forced colours, the
+  real focus ring, text wrapping and click-target size in a narrow container (the gallery's browser checks look at the rows); a legend or
+  option label that is empty at run time (`{''}` or `{null}`: the types accept a `ReactNode` and nothing reports it).
 
 ## Switch
 

@@ -163,6 +163,7 @@ scan_mutant "a use client directive" components/Button/Button.tsx "'use client';
 scan_mutant "an any annotation" components/Button/Button.tsx 'export const y = (z: any) => z;'
 scan_mutant "a hex colour in the Input stylesheet" components/Input/Input.css '.x { color: #cc0000; }'
 scan_mutant "a 18px length in the Checkbox stylesheet" components/Checkbox/Checkbox.css '.x { inline-size: 18px; }'
+scan_mutant "a 18px length in the RadioGroup stylesheet" components/RadioGroup/RadioGroup.css '.x { inline-size: 18px; }'
 scan_mutant "a 150ms duration in the Switch stylesheet" components/Switch/Switch.css '.x { transition: translate 150ms; }'
 scan_mutant "an inline style in the Switch component" components/Switch/Switch.tsx 'export const z = <i style={{ margin: 0 }} />;'
 printf '.x { border: 1px solid transparent; margin: 0px; width: 50%%; flex: 1; transform: rotate(360deg); animation-delay: 0s; }\n' >> "$tmp/src-ctl/components/Button/Button.css"
@@ -917,6 +918,103 @@ PY
     mutate "css: the Textarea drifts from Input (the hint colour differs)" $TAC "$TCT" "is the Input stylesheet apart" "  color: var(--ds-color-text-secondary);" "  color: var(--ds-color-text-primary);"
     mutate "browser floor: the resize property is no longer a listed feature" $BF "$BFT" "every property, value function" "  u('resize', 1, 4, 3),
 " ""
+    # ---- RadioGroup (a fieldset with a legend over native radios that share a name): the group's name, the shared name, required, the error on the
+    # group, disabled, controlled and uncontrolled, no key handling of its own; its stylesheet starts with Checkbox's and keeps the native radio.
+    RG=src/components/RadioGroup/RadioGroup.tsx; RGC=src/components/RadioGroup/RadioGroup.css; RGT=src/components/RadioGroup/RadioGroup.test.tsx; RCT=test/radio-group-css.test.ts
+    mutate "RadioGroup: the legend is no longer a legend (the group loses its name)" $RG "$RGT" "is a fieldset exposed as a radio group" "      <legend className=\"ds-radio-group__legend\">" "      <span className=\"ds-radio-group__legend\">" "      </legend>" "      </span>"
+    mutate "RadioGroup: built from a div instead of a native fieldset" $RG "$RGT" "is a fieldset exposed as a radio group|disables every option natively" "    <fieldset
+" "    <div
+" "    </fieldset>" "    </div>"
+    mutate "RadioGroup: every group gets the same name (generated names are constant)" $RG "$RGT" "two groups on a page never merge" "const groupName = name ?? generated;" "const groupName = name ?? 'radio-group';"
+    mutate "RadioGroup: the caller's name is ignored" $RG "$RGT" "uses the caller name when given" "const groupName = name ?? generated;" "const groupName = generated;"
+    mutate "RadioGroup: the options no longer get the shared name" $RG "$RGT" "gives every option the same name" "        name={group?.name}" "        name={undefined}"
+    mutate "RadioGroup: required is no longer written on the options" $RG "$RGT" "required is written on every option|satisfied by any one option" "        required={group?.required}" "        required={undefined}"
+    mutate "RadioGroup: the group role is removed (a plain group)" $RG "$RGT" "is a fieldset exposed as a radio group" "      role=\"radiogroup\"
+" ""
+    mutate "RadioGroup: aria-invalid is stuck on" $RG "$RGT" "carries no aria-invalid" "aria-invalid={hasError ? true : undefined}" "aria-invalid={true}"
+    mutate "RadioGroup: the error is no longer part of the group's description" $RG "$RGT" "describes the group by its error|caller description, then the hint" "hasError ? errorId : undefined" "undefined"
+    mutate "RadioGroup: the hint is no longer part of the group's description" $RG "$RGT" "describes the group by its hint|caller description, then the hint" "hasHint ? hintId : undefined" "undefined"
+    mutate "RadioGroup: an empty error string counts as an error" $RG "$RGT" "an empty error or hint string is none" "const hasError = isPresent(error);" "const hasError = error !== undefined;"
+    mutate "RadioGroup: the error is no longer an alert" $RG "$RGT" "describes the group by its error" "className=\"ds-radio-group__error\" role=\"alert\"" "className=\"ds-radio-group__error\""
+    mutate "RadioGroup: the required asterisk is exposed to assistive technology" $RG "$RGT" "required is written on every option" "className=\"ds-radio-group__required\" aria-hidden=\"true\"" "className=\"ds-radio-group__required\""
+    mutate "RadioGroup: a caller's role or aria-invalid wins over the component's (props after its own)" $RG "$R $RGT" "attributes the component owns|owns its role and its invalid state" "      aria-describedby={describedby === '' ? undefined : describedby}
+    >" "      aria-describedby={describedby === '' ? undefined : describedby}
+      {...rest}
+    >"
+    mutate "RadioGroup: an option's own type, role, name and required are replaced by the caller's" $RG "$R $RGT" "attributes the component owns|owns type, role, name and required" "        role={undefined}
+" "        role={undefined}
+        {...rest}
+"
+    mutate "RadioGroup: the group forces its options enabled (disabled=false after the fieldset's)" $RG "$RGT" "an option cannot be re-enabled individually|disables every option natively" "      role=\"radiogroup\"
+" "      role=\"radiogroup\"
+      disabled={false}
+"
+    mutate "RadioGroup: the controlled value no longer drives the options" $RG "$RGT" "controlled: follows the value prop" "{ checked: group.value === value }" "{ defaultChecked: group.value === value }"
+    mutate "RadioGroup: the default value is ignored" $RG "$RGT" "uncontrolled: starts from defaultValue" "{ defaultChecked: group.defaultValue === value }" "{}"
+    mutate "RadioGroup: the group's onChange is never called" $RG "$RGT" "starts from defaultValue and follows the user|runs as well as the group" "    group?.onChange?.(event);
+" ""
+    mutate "RadioGroup: an option's own onChange is never called" $RG "$RGT" "runs as well as the group" "    onChange?.(event);
+" ""
+    mutate "RadioGroup: an unknown orientation is passed on instead of falling back to block" $RG "$RGT" "follow orientation" "RADIO_GROUP_ORIENTATIONS.find((o) => o === orientation) ?? 'block'" "orientation ?? 'block'"
+    mutate "RadioGroup: a key handler is added to the option (it would compete with the platform)" $RG "$RGT" "sets no tabindex anywhere" "        type=\"radio\"
+" "        type=\"radio\"
+        onKeyDown={() => undefined}
+"
+    mutate "RadioGroup: a roving tabindex is added to the option" $RG "$RGT" "sets no tabindex anywhere" "        type=\"radio\"
+" "        type=\"radio\"
+        tabIndex={-1}
+"
+    mutate "RadioGroup: the option is built from a div with a radio role" $RG "$RGT" "is a fieldset exposed as a radio group" "      <input
+" "      <div role=\"radio\" aria-checked={false}
+" "        role={undefined}
+      />" "        role={undefined}
+      ></div>"
+    mutate "guard: a hard-coded length in the RadioGroup stylesheet" $RGC "$G" "no stylesheet has a finding" "  inline-size: var(--ds-space-inline-lg);" "  inline-size: 18px;"
+    mutate "css: a margin-left in the RadioGroup stylesheet" $RGC "$CC" "RadioGroup: only logical properties" "  margin-inline-start: var(--ds-space-inline-xs);" "  margin-left: var(--ds-space-inline-xs);"
+    mutate "css: the RadioGroup drifts from Checkbox (the accent colour differs)" $RGC "$RCT" "starts with the Checkbox stylesheet" "  accent-color: var(--ds-color-action-primary-default);" "  accent-color: var(--ds-color-text-primary);"
+    mutate "css: the radio is redrawn with an appearance reset" $RGC "$RCT" "keeps the radio the browser draws" "  accent-color: var(--ds-color-action-primary-default);" "  appearance: none;
+  accent-color: var(--ds-color-action-primary-default);"
+    mutate "css: a painted dot replaces the native one" $RGC "$RCT" "keeps the radio the browser draws" ".ds-radio-group__error {" ".ds-radio-group__control::after {
+  content: '';
+}
+
+.ds-radio-group__error {"
+    mutate "css: the inline layout no longer wraps" $RGC "$RCT" "the inline layout wraps" "  flex-wrap: wrap;" "  flex-wrap: nowrap;"
+    mutate "css: the group keeps the fieldset's minimum width" $RGC "$RCT" "the group \(not the drawn circle" "  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;" "  max-inline-size: 100%;
+  margin: 0;"
+    mutate "css: the group clips its content" $RGC "$RCT" "the group \(not the drawn circle" "  border: 0;
+" "  border: 0;
+  overflow: hidden;
+"
+    mutate "css: a disabled group keeps the pointer cursor" $RGC "$RCT" "the disabled group greys" ".ds-radio-group:disabled .ds-radio-group__hint {
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;" ".ds-radio-group:disabled .ds-radio-group__hint {
+  color: var(--ds-color-text-disabled);
+  cursor: pointer;"
+    mutate "browser floor: flex-wrap and align-self are no longer listed features" $BF "$BFT" "every property, value function" "  u('flex-wrap', 29, 28, 9), u('align-self', 29, 20, 9),
+" ""
+    rows_away RadioGroup
+    # the types: with the legend optional, the nameless group of test/radio-group-types.test.tsx compiles and the typechecker turns RED
+    cp "$pk/$RG" "$tmp/rg.bak"
+    if ! patch "$pk/$RG" "  legend: ReactNode;" "  legend?: ReactNode;" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant RadioGroup legend optional: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant RadioGroup legend optional (a group with no legend compiles): typecheck stayed GREEN" || { pass "mutant RadioGroup legend optional (a group with no legend compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/rg.bak" "$pk/$RG"
+    cp "$pk/$RG" "$tmp/rg.bak"
+    if ! patch "$pk/$RG" "  value: string;
+    children?: ReactNode;" "  value?: string;
+    children?: ReactNode;" || cmp -s "$pk/$RG" "$tmp/rg.bak"; then fail "mutant Radio value optional: the patch did not apply"
+    else
+      out="$(pm tsc -p tsconfig.json)" && fail "mutant Radio value optional (an option with no value compiles): typecheck stayed GREEN" || { pass "mutant Radio value optional (an option with no value compiles): typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    fi
+    cp "$tmp/rg.bak" "$pk/$RG"
+    RRT=test/radio-group-readme.test.ts
+    mutate "readme: RadioGroup no longer says aria-invalid sits on the group only" README.md "$RRT" "says required is native on the options" "\`aria-invalid\` is written on the GROUP only" "\`aria-invalid\` is written on every option"
+    mutate "readme: RadioGroup no longer says why it sets no key handler" README.md "$RRT" "says why it handles no keys" "sets no key handler and no \`tabindex\`" "sets a key handler and a \`tabindex\`"
+    mutate "readme: RadioGroup no longer names the pin against Checkbox" README.md "$RRT" "says what is shared with Checkbox" "\`test/radio-group-css.test.ts\` requires" "a test requires"
     mutate "css rule: bare left and right are no longer refused" $CC_ "$CC" "refuses (left|right): 0" "|left|right)\$/;" ")\$/;"
     mutate "css rule: text-align, float and clear values are no longer refused" $CC_ "$CC" "refuses (text-align|float|clear)" "PHYSICAL_VALUE_PROPS.has(prop) && (value === 'left' || value === 'right' || (prop === 'text-align' && VENDOR_SIDE.test(value)))" "false"
     mutate "css rule: a four-value shorthand with a different right and left is no longer refused" $CC_ "$CC" "refuses the shorthand margin" "v.length === 4 && v[1] !== v[3]" "false"

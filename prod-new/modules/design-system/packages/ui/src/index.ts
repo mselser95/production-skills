@@ -18,3 +18,5 @@ export { CALLOUT_ROLES, CALLOUT_TONES, Callout } from './components/Callout/Call
 export type { CalloutProps, CalloutRole, CalloutTone } from './components/Callout/Callout.tsx';
 export { TEXTAREA_DEFAULT_ROWS, Textarea } from './components/Textarea/Textarea.tsx';
 export type { TextareaProps } from './components/Textarea/Textarea.tsx';
+export { RADIO_GROUP_ORIENTATIONS, Radio, RadioGroup } from './components/RadioGroup/RadioGroup.tsx';
+export type { RadioGroupOrientation, RadioGroupProps, RadioProps } from './components/RadioGroup/RadioGroup.tsx';
