@@ -137,6 +137,7 @@ export function refusedSyntax(sheet: string, css: string): string[] {
   for (const n of parsed.nested) out.push(`${sheet}:${n.line} ${n.parent}: \`${n.text.slice(0, MAX_PRELUDE)}\` is inside a style rule: nested rules are refused: the package's stylesheets are flat (nesting is newer than the browser floor)`);
   for (const p of parsed.preludes) {
     const at = /^@([a-z-]+)/i.exec(p.text)?.[1]?.toLowerCase();
+    if (p.atRules.length > 0 && at !== undefined) out.push(`${sheet}:${p.line} \`${p.text.slice(0, MAX_PRELUDE)}\`: an at-rule inside an at-rule is refused: the package's stylesheets are flat (an enclosing condition would narrow the inner one)`);
     if (at === 'keyframes') continue;
     if (at !== 'media') {
       out.push(`${sheet}:${p.line} \`${p.text.slice(0, MAX_PRELUDE)}\`: the at-rule is refused: only @media (a listed grammar) and @keyframes are read, a condition of any other at-rule is not`);

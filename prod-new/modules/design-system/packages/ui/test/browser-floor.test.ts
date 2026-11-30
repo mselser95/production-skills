@@ -207,3 +207,33 @@ describe('what the collector cannot classify is refused, not guessed', () => {
     }
   });
 });
+
+describe('at-rules and enclosures the collector refuses, one case each', () => {
+  const body = '{ .a { color: var(--ds-color-text-primary); } }';
+  it.each([
+    ['@layer', `@layer base ${body}`],
+    ['@container', `@container (min-width: 10em) ${body}`],
+    ['@supports', `@supports (display: grid) ${body}`],
+    ['@import', '@import "x.css";'],
+    ['@font-face', '@font-face { font-family: x; src: local(x); }'],
+    ['@property', "@property --x { syntax: '<length>'; inherits: false; initial-value: 0px; }"],
+    ['@scope', `@scope (.b) ${body}`],
+    ['@starting-style', `@starting-style ${body}`],
+    ['@namespace', '@namespace svg url(http://www.w3.org/2000/svg);'],
+    ['@page', '@page { margin: 0; }'],
+  ])('%s is refused as an at-rule, quoting it', (name, css) => {
+    const out = refusedSyntax('A.css', css);
+    expect(out, name).toHaveLength(1);
+    expect(out[0]).toContain('the at-rule is refused');
+    expect(out[0]).toContain(name);
+  });
+
+  it('an @media inside an @media (or inside any at-rule) is refused: the stylesheets are flat', () => {
+    const inner = '@media (prefers-reduced-motion: reduce) { .a { animation: none; } }';
+    for (const css of [`@media (min-width: 9999em) { ${inner} }`, `@media (forced-colors: active) { ${inner} }`]) {
+      const out = refusedSyntax('A.css', css);
+      expect(out, css).toHaveLength(1);
+      expect(out[0]).toContain('an at-rule inside an at-rule is refused');
+    }
+  });
+});
