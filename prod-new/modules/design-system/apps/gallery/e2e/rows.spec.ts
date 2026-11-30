@@ -16,8 +16,8 @@ import { clickTargets, held, judgeContainment, judgeTargets, notInline } from '.
 // TARGET SIZE (WCAG 2.5.8): the element that receives the click on every enabled control the row renders (a button, a link, an input, a select,
 // a text area; so every interactive component, with no list of names) measures at least 24 x 24 CSS px. ONE exception, the one WCAG 2.2 SC 2.5.8 defines ("Inline: the target is in a sentence or its size is otherwise constrained by the
 // line-height of non-target text"; Understanding SC 2.5.8): an `a[href]` whose own display is inline, that draws text and sits in a block that also holds drawn text of its own
-// (outside every control) is judged on a 12 px floor instead; see InlineFacts in support/probes.ts. A link that is inline-block, alone in its block, in a list of links or icon only is not. "The element that receives the click"
-// is found with elementFromPoint at the control's centre; where the control sits inside a label, the label is the target. A disabled control is
+// (outside every control) is judged on a 12 px floor instead; see InlineFacts in support/probes.ts. A link that is inline-block, alone in its block, among links with nothing drawn between them, or icon only is not. "The element that receives the click"
+// is found with elementFromPoint at the control's centre, except an inline link, which is measured as its own box; where the control sits inside a label, the label is the target. A disabled control is
 // an inactive target and is exempt; a row with no control has nothing to measure.
 for (const row of readManifest()) {
   test(`${row.component}: ${row.id} (ltr)`, async ({ page }) => {
