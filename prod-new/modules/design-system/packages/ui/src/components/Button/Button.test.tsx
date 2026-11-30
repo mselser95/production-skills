@@ -287,6 +287,38 @@ describe('Button loading does not change its size: the spinner takes the place o
     expect(classesOf(button)).toEqual(['ds-button__spinner', 'ds-button__label']);
   });
 
+  it.each([
+    ['false', false],
+    ['true', true],
+    ['the empty string', ''],
+    ['null', null],
+    ['undefined', undefined],
+  ])('children that React renders as nothing (%s) are no label: the spinner takes the trailing icon and no label is written', (_name, children) => {
+    render(
+      <Button aria-label="Next" loading trailingIcon={<i />}>
+        {children}
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Next' });
+    expect(classesOf(button)).toEqual(['ds-button__icon ds-button__icon--busy']);
+    expect(button.querySelectorAll('.ds-button__spinner')).toHaveLength(1);
+    expect(button.querySelector('.ds-button__label')).toBeNull();
+  });
+
+  it.each([
+    ['false', false],
+    ['true', true],
+    ['the empty string', ''],
+  ])('an icon that React renders as nothing (%s) is no icon: no slot is written and the spinner goes beside the label', (_name, icon) => {
+    render(
+      <Button loading leadingIcon={icon} trailingIcon={icon}>
+        Save
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(classesOf(button)).toEqual(['ds-button__spinner', 'ds-button__label']);
+  });
+
   it('the spinner is hidden from assistive technology wherever it is', () => {
     render(<Button loading leadingIcon="+">Add</Button>);
     expect(screen.getByRole('button', { name: 'Add' }).querySelector('.ds-button__spinner')?.closest('[aria-hidden="true"]')).not.toBeNull();

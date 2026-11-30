@@ -267,3 +267,19 @@ describe('the direction rule follows an x-axis movement hidden in a custom prope
     });
   }
 });
+
+describe('motion: the off-switch is read through the same parsed media query the browser floor refuses from', () => {
+  const sheet = (query: string): string => `.a { animation: x var(--ds-motion-duration-slow); } ${query} { .a { animation: none; } }`;
+  it.each([
+    '@media (prefers-reduced-motion: reduce) or (forced-colors: active)',
+    '@media not (prefers-reduced-motion: reduce)',
+    '@media (prefers-reduced-motion: reduce), print',
+    '@media (prefers-reduced-motion: reduce) and (forced-colors: active)',
+    '@media only screen and (prefers-reduced-motion: reduce)',
+  ])('%s is not an off-switch (the floor refuses it, or it narrows the switch)', (query) => {
+    expect(motionFindings(sheet(query)).length).toBeGreaterThan(0);
+  });
+  it.each(['@media (prefers-reduced-motion: reduce)', '@media (prefers-reduced-motion:reduce)', '@media screen and (prefers-reduced-motion: reduce)', '@media (PREFERS-REDUCED-MOTION: REDUCE)'])('%s is the off-switch', (query) => {
+    expect(motionFindings(sheet(query))).toEqual([]);
+  });
+});

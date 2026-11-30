@@ -26,7 +26,16 @@ export interface Prelude {
   readonly line: number;
   readonly atRules: readonly string[];
 }
+/** A rule inside a STYLE rule: a nested style rule (`.a { .b { ... } }`) or an at-rule (`.a { @media ... { ... } }`). Neither is allowed in this package. */
+export interface Nested {
+  readonly kind: 'style-rule' | 'at-rule';
+  readonly text: string;
+  /** The selector of the enclosing style rules (joined with a space), whitespace-normalised. */
+  readonly parent: string;
+  readonly line: number;
+}
 export interface Parsed {
+  readonly nested: Nested[];
   readonly decls: Decl[];
   /** Every at-rule header (`@media ...`, `@keyframes x`) and every at-rule statement (`@import ...`). */
   readonly preludes: Prelude[];
@@ -82,6 +91,7 @@ export function parseCss(clean: string): Parsed {
   const lineOf = lineIndex(clean);
   const decls: Decl[] = [];
   const preludes: Prelude[] = [];
+  const nested: Nested[] = [];
   const stack: { text: string; at: boolean }[] = [];
   let buf = '';
   let start = 0;
@@ -114,7 +124,9 @@ export function parseCss(clean: string): Parsed {
     if (c === ')') paren = Math.max(0, paren - 1);
     if (paren === 0 && c === '{') {
       const text = squash(buf);
-      if (text.startsWith('@')) preludes.push({ text, line: lineOf(start + (buf.length - buf.trimStart().length)), atRules: atRules() });
+      const line = lineOf(start + (buf.length - buf.trimStart().length));
+      if (text.startsWith('@')) preludes.push({ text, line, atRules: atRules() });
+      if (stack.some((s) => !s.at)) nested.push({ kind: text.startsWith('@') ? 'at-rule' : 'style-rule', text, parent: squash(selector()), line });
       stack.push({ text, at: text.startsWith('@') });
       buf = '';
     } else if (paren === 0 && c === ';') {
@@ -125,7 +137,69 @@ export function parseCss(clean: string): Parsed {
     } else buf += c;
   }
   flush();
-  return { decls, preludes };
+  return { decls, preludes, nested };
+}
+
+/** One media feature: `(name)` has value null, `(name: value)` carries it. Lower-cased. */
+export interface MediaFeature {
+  readonly name: string;
+  readonly value: string | null;
+}
+export type MediaParse = { readonly ok: true; readonly type: string | null; readonly features: MediaFeature[] } | { readonly ok: false; readonly why: string };
+const MEDIA_TYPES = ['all', 'screen', 'print'];
+const MEDIA_SHAPE = new RegExp(`^(?:(?:${MEDIA_TYPES.join('|')})(?: and F)*|F(?: and F)*)$`);
+/**
+ * The ONE reading of an `@media` prelude, shared by the browser floor and the reduced-motion guard. An ALLOW-LIST for its grammar: an
+ * optional media type (all, screen, print), then features joined by `and`, each `(name)` or `(name: value)`. Anything else (`or`, `not`,
+ * `only`, a comma list, a range with `<` `>` `=`, nested parentheses) is not ok, and the reason quotes what was found.
+ */
+export function parseMedia(prelude: string): MediaParse {
+  const m = /^@media\b\s*([\s\S]*)$/i.exec(prelude.trim());
+  if (m === null) return { ok: false, why: 'not an @media prelude' };
+  const features: MediaFeature[] = [];
+  let bad: string | null = null;
+  const shape = squash((m[1] ?? '').toLowerCase()).replace(/\(([^()]*)\)/g, (_all, inner: string) => {
+    const f = /^\s*([a-z][a-z-]*)\s*(?::\s*([a-z0-9.-]+)\s*)?$/.exec(inner);
+    if (f === null) bad ??= `the feature (${squash(inner)}) is not (name) or (name: value)`;
+    else features.push({ name: f[1] ?? '', value: f[2] ?? null });
+    return ' F ';
+  });
+  if (bad !== null) return { ok: false, why: bad };
+  if (/[()]/.test(shape)) return { ok: false, why: 'nested or unbalanced parentheses' };
+  const flat = squash(shape);
+  if (!MEDIA_SHAPE.test(flat)) return { ok: false, why: `only an optional media type (${MEDIA_TYPES.join(', ')}) and features joined by \`and\` are allowed, found \`${flat.replaceAll('F', '(feature)')}\`` };
+  return { ok: true, type: MEDIA_TYPES.find((t) => flat.startsWith(t)) ?? null, features };
+}
+
+/** The subject (last compound) of every selector of a list: `.a .b > .c:hover, .d` gives `.c:hover` and `.d`. */
+export function subjectsOf(selector: string): string[] {
+  return splitTopLevel(selector, ',').map((part) => splitCompounds(part).at(-1) ?? '');
+}
+
+const SPINNER_PROP = '--_spinner-size';
+const SPINNER_SIZE_PROP = /^(?:min-|max-)?(?:inline-size|block-size|width|height)$/;
+const hasClass = (compound: string, cls: string): boolean => new RegExp(`\\.${cls}(?![\\w-])`).test(compound);
+/**
+ * ONE source for the spinner's size and the icon slot's minimum: across ALL component stylesheets, a rule whose subject is
+ * `.ds-button__spinner` (any compound or descendant form) may size it only with `var(--_spinner-size)`, a rule whose subject is
+ * `.ds-button__icon` may set a minimum only with it, and `--_spinner-size` is declared on `.ds-button` in Button.css and nowhere else.
+ */
+export function spinnerSizeFindings(sheets: ReadonlyArray<{ name: string; css: string }>): string[] {
+  const out: string[] = [];
+  const own = `var(${SPINNER_PROP})`;
+  for (const sheet of sheets) {
+    for (const d of parseCss(stripCss(sheet.css)).decls) {
+      const where = `${sheet.name}:${d.line} ${d.selector}`;
+      if (d.prop === SPINNER_PROP) {
+        if (!(sheet.name.endsWith('Button.css') && !sheet.name.endsWith('IconButton.css') && d.selector === '.ds-button')) out.push(`${where}: ${SPINNER_PROP} may be declared only on .ds-button in Button.css (an override would break the one-size guarantee)`);
+        continue;
+      }
+      const subjects = subjectsOf(d.selector);
+      if (SPINNER_SIZE_PROP.test(d.prop) && subjects.some((x) => hasClass(x, 'ds-button__spinner')) && d.value !== own) out.push(`${where}: the spinner's ${d.prop} must be ${own}, found ${d.value}`);
+      if (/^min-(?:inline-size|block-size|width|height)$/.test(d.prop) && subjects.some((x) => hasClass(x, 'ds-button__icon')) && d.value !== own) out.push(`${where}: the icon slot's ${d.prop} must be ${own}, found ${d.value}`);
+    }
+  }
+  return out;
 }
 
 // ---- the tables. Every exemption is one entry here.
@@ -430,8 +504,9 @@ const offFor = (family: 'animation' | 'transition', d: Decl): boolean => {
   if (d.prop === `${family}-duration`) return zeroTime(v);
   return false;
 };
-const REDUCE = /prefers-reduced-motion\s*:\s*reduce/i;
-const NO_PREFERENCE = /prefers-reduced-motion\s*:\s*no-preference/i;
+/** Read through parseMedia, so a prelude the browser floor refuses is never an off-switch: the prelude is exactly the reduce feature (a conjunction would narrow it). */
+const REDUCE = { test: (a: string): boolean => { const p = parseMedia(a); const f = p.ok ? p.features : []; return f.length === 1 && f[0]?.name === 'prefers-reduced-motion' && f[0].value === 'reduce'; } };
+const NO_PREFERENCE = { test: (a: string): boolean => { const p = parseMedia(a); return p.ok && p.features.some((f) => f.name === 'prefers-reduced-motion' && f.value === 'no-preference'); } };
 
 /**
  * Every `animation*` / `transition*` declaration (longhands included) outside a reduced-motion block needs, for the SAME
