@@ -7,7 +7,7 @@
 # required check: green only when discover, root and units are ALL `success`; a skipped, cancelled
 # or failed needed job is red (e2e's skip is accepted only when discovery found no browser tier), so a leg that did not run cannot leave the pull request green).
 # e2e (a sixth stage, only when a unit has a browser tier; one leg per (unit, shard) when the unit declares e2e/shards): see the
-# comment on the job below. `required` also counts the e2e legs the platform ran and succeeded against the number discovery emitted.
+# comment on the job below. `required` also checks, by name, that every e2e leg discovery emitted succeeded in this run attempt.
 # The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
 # `required` still fails, because `needs.units.result` is `failure` when any leg failed.
 # What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
@@ -290,16 +290,23 @@ jobs:
         env:
           HAS_E2E: ${{ needs.discover.outputs.has_e2e }}
           E2E_LEGS: ${{ needs.discover.outputs.e2e_legs }}
+          E2E_MATRIX: ${{ needs.discover.outputs.e2e }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           # `needs.e2e.result` aggregates the legs it created (a failed or cancelled leg turns it red) and cannot see a leg that
-          # was never created; this step counts, from the platform's own list of this run's jobs, the legs named `e2e <label>` whose
-          # conclusion is `success` and compares that with the number discovery emitted. No tier (has_e2e false): zero legs.
+          # was never created. This step compares SETS: the expected names are exactly `e2e <label>` for every entry of the matrix
+          # discovery emitted (E2E_MATRIX, read as data by python, never interpolated into this script), the actual names are those of
+          # this run attempt's jobs whose conclusion is `success` (the platform's own list). Every expected name must be there; a
+          # job that merely starts with `e2e ` and is not expected cannot stand in for a missing leg. e2e_legs is a cross-check:
+          # the number of expected names must equal it. No tier (has_e2e false): no legs expected.
           set -eu
           [[ "$E2E_LEGS" =~ ^[0-9]+$ ]] || { echo "::error::e2e_legs is '$E2E_LEGS', not a number"; exit 1; }
+          expected="$(python3 -I -c 'import json, os; inc = json.loads(os.environ["E2E_MATRIX"])["include"]; names = ["e2e " + e["label"] for e in inc]; assert all(isinstance(e["label"], str) and e["label"] and "\n" not in e["label"] for e in inc) and len(set(names)) == len(names); print("\n".join(names))' 2>/dev/null)" || { echo "::error::the e2e matrix is not the JSON discovery emits (or repeats a label)"; exit 1; }
+          n="$(printf '%s' "$expected" | awk 'NF { n++ } END { print n + 0 }')"
+          [ "$n" = "$E2E_LEGS" ] || { echo "::error::the e2e matrix names $n distinct legs but e2e_legs is $E2E_LEGS"; exit 1; }
           if [ "$HAS_E2E" = false ]; then
             [ "$E2E_LEGS" = 0 ] || { echo "::error::has_e2e is false but discovery emitted $E2E_LEGS e2e legs"; exit 1; }
             exit 0
@@ -307,5 +314,12 @@ jobs:
           [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::has_e2e is '$HAS_E2E' with $E2E_LEGS legs"; exit 1; }
           lines="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | "\(.conclusion) \(.name)"')"
-          ok="$(printf '%s\n' "$lines" | awk '$1 == "success" && $2 == "e2e" { n++ } END { print n + 0 }')"
-          [ "$ok" = "$E2E_LEGS" ] || { echo "::error::e2e legs that succeeded: $ok, discovery emitted: $E2E_LEGS"; exit 1; }
+          report="$(printf '%s\n' "$lines" | EXPECTED="$expected" awk '
+            BEGIN { n = split(ENVIRON["EXPECTED"], want, "\n") }
+            { c = $1; sub(/^[^ ]+ /, ""); seen[$0] = 1; if (c == "success") ok[$0] = 1 }
+            END { for (i = 1; i <= n; i++) if (!ok[want[i]]) print (seen[want[i]] ? "not successful: " : "missing: ") want[i] }')"
+          if [ -n "$report" ]; then
+            printf '%s\n' "$report" | sed 's/^/::error::e2e leg /'
+            echo "::error::e2e legs discovery emitted did not all succeed in this run attempt; if this is a partial re-run, re-run all jobs"
+            exit 1
+          fi

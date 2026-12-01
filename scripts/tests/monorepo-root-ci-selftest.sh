@@ -115,7 +115,7 @@ RSTEPS = [("every job succeeded", {"DISCOVER_RESULT": "${{ needs.discover.result
                                    "HAS_E2E": "${{ needs.discover.outputs.has_e2e }}"}),
           ("e2e legs that succeeded equal the legs discovery emitted",
            {"HAS_E2E": "${{ needs.discover.outputs.has_e2e }}", "E2E_LEGS": "${{ needs.discover.outputs.e2e_legs }}",
-            "GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}", "RUN_ID": "${{ github.run_id }}",
+            "E2E_MATRIX": "${{ needs.discover.outputs.e2e }}", "GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}", "RUN_ID": "${{ github.run_id }}",
             "RUN_ATTEMPT": "${{ github.run_attempt }}"})]
 rst = req.get("steps", [])
 if [(x.get("name"), x.get("env") or {}) for x in rst] != RSTEPS:
@@ -133,7 +133,7 @@ for var, val in renv.items():
     if var == "HAS_E2E":
         if val != "${{ needs.discover.outputs.has_e2e }}":
             bad.append("required: env HAS_E2E is %r, want needs.discover.outputs.has_e2e" % (val,))
-    elif var in ("E2E_LEGS", "GH_TOKEN", "REPO", "RUN_ID", "RUN_ATTEMPT"):
+    elif var in ("E2E_LEGS", "E2E_MATRIX", "GH_TOKEN", "REPO", "RUN_ID", "RUN_ATTEMPT"):
         pass  # pinned value by value in RSTEPS above
     elif var not in {j.upper() + "_RESULT" for j in others}:
         bad.append("required: unexpected env %s: %r" % (var, val))
@@ -438,8 +438,9 @@ e2erun() { local m="$1" f="$tmp/fkr"; step_run "$m" e2e "run the browser tier" >
     [[ ! -s "$f/log" ]] || return 1
   done
   return 0; }
-# legs <module> [<fake gh output> <has_e2e> <e2e_legs> <rc of gh>]: the completeness step of `required`, run with a fake gh that checks
-# the call it gets (the path of THIS run's attempt, --paginate, the exact jq filter) and prints the lines that filter would print
+# legs <module>: the completeness step of `required`, run with a fake gh that checks the call it gets (the path of THIS run's
+# attempt, --paginate, the exact jq filter) and prints the lines that filter would print (one or two pages), and the matrix
+# discovery emitted as E2E_MATRIX. lg <page1> <has_e2e> <e2e_legs> <matrix labels, space separated> [<page2> [<gh fails>]]
 legs_run() { local m="$1" f="$tmp/fkl"; step_run "$m" required "e2e legs that succeeded" >"$tmp/l1.sh" || return 99
   rm -rf "$f"; mkdir -p "$f"
   cat >"$f/gh" <<'G'
@@ -448,34 +449,55 @@ legs_run() { local m="$1" f="$tmp/fkl"; step_run "$m" required "e2e legs that su
 [ "$5" = '.jobs[] | "\(.conclusion) \(.name)"' ] || exit 7
 [ -n "$GH_TOKEN" ] || exit 7
 [ -z "${FK_GHFAIL-}" ] || exit 1
-cat "$FK_LINES"
+cat "$FK_DIR"/page.*
 G
   chmod +x "$f/gh"
   local dec; dec="$(step_env "$m" required "e2e legs that succeeded")" || return 99
-  lg() { printf '%s' "$1" >"$f/lines"; scoped "$dec" PATH="$f:$PATH" FK_LINES="$f/lines" FK_GHFAIL="${4-}" HAS_E2E="$2" E2E_LEGS="$3" GH_TOKEN="t" REPO="o/r" RUN_ID=77 RUN_ATTEMPT=2 -- bash "$tmp/l1.sh" >/dev/null 2>&1; }
-  local ok3=$'success e2e web/chromium\nsuccess e2e web/firefox\nsuccess e2e docs\nsuccess unit web\nsuccess root\n'
-  lg "$ok3" true 3 || return 1                                        # exactly the legs discovery emitted
-  lg "$ok3" true 2 && return 1                                        # more legs ran than discovery emitted
-  lg "$ok3" true 4 && return 1                                        # a leg is missing (never created)
-  lg $'success e2e web/chromium\nfailure e2e web/firefox\nsuccess e2e docs\n' true 3 && return 1   # a failed leg is not counted
-  lg $'success e2e web/chromium\nskipped e2e web/firefox\nsuccess e2e docs\n' true 3 && return 1
-  lg $'success e2e web/chromium\ncancelled e2e web/firefox\nsuccess e2e docs\n' true 3 && return 1
-  lg $'success e2e web/chromium\n\nsuccess e2e docs\n' true 3 && return 1
-  lg $'success unit web\nsuccess e2e-x web\nsuccess root\n' true 1 && return 1   # only a job named `e2e <label>` counts
-  lg "" true 1 && return 1
-  lg "" false 0 || return 1                                           # no tier: no legs, nothing to ask
-  lg "$ok3" false 0 || return 1
-  lg "" false 3 && return 1                                           # no tier but legs emitted
-  lg "$ok3" true 0 && return 1                                        # a tier with no legs
-  lg "$ok3" "" 3 && return 1
-  lg "$ok3" maybe 3 && return 1
-  lg "$ok3" True 3 && return 1
-  lg "$ok3" true "" && return 1
-  lg "$ok3" true 3x && return 1
-  lg "$ok3" true " 3" && return 1
-  lg "$ok3" true 03 && return 1
-  lg "$ok3" false "" && return 1
-  lg "$ok3" true 3 1 && return 1                                      # gh itself fails: the step fails
+  mx() { local o='' l; for l in $1; do o="$o{\"id\":\"x\",\"label\":\"$l\"},"; done; printf '{"include":[%s]}' "${o%,}"; }
+  lg() { rm -f "$f"/page.*; printf '%s' "$1" >"$f/page.1"; [[ -z "${5-}" ]] || printf '%s' "$5" >"$f/page.2"
+    scoped "$dec" PATH="$f:$PATH" FK_DIR="$f" FK_GHFAIL="${6-}" HAS_E2E="$2" E2E_LEGS="$3" E2E_MATRIX="${MXV-$(mx "$4")}" GH_TOKEN="t" REPO="o/r" RUN_ID=77 RUN_ATTEMPT=2 -- bash "$tmp/l1.sh" >"$f/out" 2>&1; }
+  local L3='web/chromium web/firefox docs' ok3=$'success e2e web/chromium\nsuccess e2e web/firefox\nsuccess e2e docs\nsuccess unit web\nsuccess root\n'
+  lg "$ok3" true 3 "$L3" || return 1                                  # exactly the legs discovery emitted
+  lg "$ok3" true 2 "$L3" && return 1                                  # e2e_legs disagrees with the matrix
+  lg "$ok3" true 4 "$L3" && return 1
+  lg $'success e2e web/chromium\nsuccess e2e docs\n' true 3 "$L3" && return 1      # a leg is missing (never created) ...
+  grep -q 'missing: e2e web/firefox' "$f/out" || return 1                          # ... and the report names it
+  grep -q 're-run all jobs' "$f/out" || return 1
+  lg $'success e2e web/chromium\nfailure e2e web/firefox\nsuccess e2e docs\n' true 3 "$L3" && return 1   # a failed leg
+  grep -q 'not successful: e2e web/firefox' "$f/out" || return 1
+  lg $'success e2e web/chromium\nskipped e2e web/firefox\nsuccess e2e docs\n' true 3 "$L3" && return 1
+  lg $'success e2e web/chromium\ncancelled e2e web/firefox\nsuccess e2e docs\n' true 3 "$L3" && return 1
+  # the reviewer's reproducer: an unexpected `e2e smoke-extra` replaces the missing web/b
+  lg $'success e2e web/a\nsuccess e2e admin\nsuccess e2e smoke-extra\n' true 3 'web/a web/b admin' && return 1
+  grep -q 'missing: e2e web/b' "$f/out" || return 1
+  lg $'success e2e web/a\nsuccess e2e web/b\nsuccess e2e admin\nsuccess e2e smoke-extra\n' true 3 'web/a web/b admin' || return 1   # extra alongside: fine
+  lg $'success e2e web/a\n' true 3 'web/a web/b admin' $'success e2e web/b\nsuccess e2e admin\n' || return 1             # two pages
+  lg $'success e2e web/a\n' true 3 'web/a web/b admin' $'success e2e admin\nsuccess e2e smoke-extra\n' && return 1
+  lg $'success e2e a-b\nsuccess e2e c/d-e\n' true 2 'a-b c/d-e' || return 1                                       # `-` and `/` in labels
+  lg $'success e2e a-b\n' true 2 'a-b c/d-e' && return 1
+  lg $'success unit web\nsuccess e2e-x web\nsuccess root\n' true 1 'web' && return 1   # only a job named exactly `e2e <label>` counts
+  lg $'success e2e web extra\n' true 1 'web' && return 1
+  lg $'success e2e web/chromium\n\nsuccess e2e docs\n' true 3 "$L3" && return 1
+  lg "" true 1 'web' && return 1
+  lg "" false 0 "" || return 1                                        # no tier: no legs, nothing to ask
+  lg "$ok3" false 0 "" || return 1
+  lg "" false 3 "$L3" && return 1                                     # no tier but legs emitted
+  lg "" false 0 "$L3" && return 1                                     # no tier but a matrix
+  lg "$ok3" true 0 "" && return 1                                     # a tier with no legs
+  lg "$ok3" "" 3 "$L3" && return 1
+  lg "$ok3" maybe 3 "$L3" && return 1
+  lg "$ok3" True 3 "$L3" && return 1
+  lg "$ok3" true "" "$L3" && return 1
+  lg "$ok3" true 3x "$L3" && return 1
+  lg "$ok3" true " 3" "$L3" && return 1
+  lg "$ok3" true 03 "$L3" && return 1
+  lg "$ok3" false "" "" && return 1
+  lg "$ok3" true 3 "$L3" "" 1 && return 1                             # gh itself fails: the step fails
+  local v                                                             # a matrix that is not the JSON discovery emits, or repeats a label
+  for v in 'not json' '' '{}' '{"include":[{"id":"x"}]}' '{"include":[{"label":"a"},{"label":"a"}]}' '{"include":[{"label":1}]}' '[]'; do
+    MXV="$v" lg $'success e2e a\n' true 1 && return 1
+    MXV="$v" lg "" false 0 && return 1
+  done
   return 0; }
 # langtable <module>: every language of the inventory schema has a run-step branch and a toolchain step (sql needs none)
 langtable() { "$py" -I -B - "$1" <<'E'
@@ -1754,10 +1776,12 @@ mut "e2e shards: required has no permissions block of its own" "$WF" "    # acti
 " "" static
 mut "e2e shards: the guard step is switched off by a step-level if" "$WF" '      - name: e2e legs that succeeded equal the legs discovery emitted' '      - name: e2e legs that succeeded equal the legs discovery emitted
         if: false' static
-mut "e2e shards: the guard compares nothing" "$WF" '[ "$ok" = "$E2E_LEGS" ] ||' 'true ||' legs_run
-mut "e2e shards: the guard accepts MORE succeeded legs than emitted" "$WF" '[ "$ok" = "$E2E_LEGS" ] ||' '[ "$ok" -ge "$E2E_LEGS" ] ||' legs_run
-mut "e2e shards: the guard counts every conclusion, not only success" "$WF" '$1 == "success" && $2 == "e2e"' '$2 == "e2e"' legs_run
-mut "e2e shards: the guard counts every job, not only the e2e legs" "$WF" '$1 == "success" && $2 == "e2e" {' '$1 == "success" {' legs_run
+mut "e2e shards: the guard compares nothing" "$WF" '          if [ -n "$report" ]; then' '          if false; then' legs_run
+mut "e2e shards: the guard compares a COUNT of e2e-prefixed successes (the reviewer's stand-in case)" "$WF" 'if (c == "success") ok[$0] = 1' 'if (c == "success" && $0 ~ /^e2e /) ok[want[++k]] = 1' legs_run
+mut "e2e shards: the success filter is dropped (any conclusion counts)" "$WF" 'if (c == "success") ok[$0] = 1' 'ok[$0] = 1' legs_run
+mut "e2e shards: the guard reports no missing leg" "$WF" "if (!ok[want[i]]) print" "if (0) print" legs_run
+mut "e2e shards: the e2e_legs cross-check is dropped" "$WF" '[ "$n" = "$E2E_LEGS" ] ||' 'true ||' legs_run
+mut "e2e shards: the failure message does not tell about a partial re-run" "$WF" 'if this is a partial re-run, re-run all jobs' 'check the jobs' legs_run
 mut "e2e shards: the guard asks for another run's attempt (the path)" "$WF" 'attempts/$RUN_ATTEMPT/jobs' 'attempts/1/jobs' legs_run
 mut "e2e shards: the guard lists a single page of jobs (no --paginate)" "$WF" 'gh api --paginate "repos' 'gh api "repos' legs_run
 mut "e2e shards: the guard skips the has_e2e=false consistency (legs emitted with no tier)" "$WF" '[ "$E2E_LEGS" = 0 ] || { echo "::error::has_e2e is false' 'true || { echo "::error::has_e2e is false' legs_run

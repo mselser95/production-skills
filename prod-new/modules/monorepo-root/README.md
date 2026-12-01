@@ -331,8 +331,9 @@ unit, and discovery reads it with no guess about the app's source: `e2e/shards`,
 No file: one run, exactly as before. With the file the tier runs once per shard and the shard name reaches the unit's `e2e` script as
 `--project=<name>`; what a name MEANS is the unit's (for the supported runner, a browser project).
 
-What the UNIT must guarantee: the shards PARTITION the tier, every test in exactly one shard. The root cannot know the unit's test set;
-the unit's own suite proves the partition. What CI proves: every declared shard RAN and PASSED.
+What the UNIT must guarantee: the shards PARTITION the tier, every test in exactly one shard. This is a DUTY, not something CI checks: a
+browser project (or any group of tests) that is not named in `e2e/shards` silently stops running in CI. The unit MUST have a check of its
+own that its shards cover every test exactly once; CI cannot see the unit's test set. What CI proves: every declared shard RAN and PASSED.
 
 Arguments. The run step is `pnpm --dir "$UNIT_PATH" run e2e "--project=$SHARD"` (no `--`): measured with pnpm 10.34.3 in a scratch workspace,
 the words after the script name are appended to the script's LAST command (`echo first && printf ...` ran `printf ... --project=x`),
@@ -344,11 +345,16 @@ machine), and a leg with an empty shard runs `pnpm --dir "$UNIT_PATH" run e2e` a
 The guard. `needs.e2e.result` is the platform's aggregate over the legs it CREATED: `failure` when any failed, `cancelled` when cancelled,
 `skipped` when none ran. It cannot see a leg that was never created (a discovery or matrix defect), and a job-level `if` cannot
 use the matrix, so a single leg cannot be skipped. So `required` has a second step that asks the platform for this run's jobs
-(`gh api repos/<repo>/actions/runs/<id>/attempts/<n>/jobs`, which needs `actions: read` on that ONE job, never write), counts those whose
-name starts with `e2e ` and whose conclusion is `success`, and fails unless that equals `e2e_legs`. It also fails on a non-numeric
+(`gh api repos/<repo>/actions/runs/<id>/attempts/<n>/jobs`, which needs `actions: read` on that ONE job, never write) and compares SETS: the
+expected names are exactly `e2e <label>` for every entry of the matrix discovery emitted (read from the `e2e` output as data), the actual
+names are the jobs of this run attempt whose conclusion is `success`. It fails unless every expected name is there, and prints which legs
+are missing and which are not successful; a job that merely starts with `e2e ` and is not expected cannot stand in for a missing leg.
+`e2e_legs` is a cross-check (it must equal the number of expected names). It also fails on a non-numeric
 `e2e_legs`, on `has_e2e` false with legs emitted, and on `has_e2e` true with none. What it does not see: that the unit's shards
 partition its tests; a leg whose job succeeded while the unit's script ran nothing (the unit's grammar rules refuse the known ways); more
-than 256 legs (the platform refuses the matrix); an API that lists fewer jobs than ran (the step then fails closed).
+than 256 legs (the platform refuses the matrix); an API that lists fewer jobs than ran (the step then fails closed). Re-runs are UNVERIFIED: the guard reads only the jobs listed for the
+current attempt, so if "Re-run failed jobs" leaves the legs that already succeeded out of that list the guard reports them missing; then use
+"Re-run all jobs". This was not tried on a real runner.
 
 `make e2e`: a unit with shards runs prepare once, then `pnpm --dir <unit> run e2e --project=<shard>` for EVERY shard in file order
 (a failed shard does not stop the others, as in CI), and the unit fails when any failed, so a unit that refuses to start unsharded
