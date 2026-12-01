@@ -56,12 +56,13 @@ here would be a threshold nobody derived.
 | `install-hosts-mutations-selftest.sh` | 38 |
 | `install-hosts-selftest.sh` | 52 |
 | `integration-train-selftest.sh` | 655 |
-| `lint-parallel-selftest.sh` | 44 |
+| `lint-parallel-selftest.sh` | 43 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 253 |
+| `monorepo-root-ci-selftest.sh` | 262 |
 | `monorepo-root-selftest.sh` | 723 |
 | `mutation-baseline-selftest.sh` | 31 |
 | `plan-dag-selftest.sh` | 347 |
+| `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 172 |
 | `service-python-gates-selftest.sh` | 109 |
 | `template-vendored-list-selftest.sh` | 5 |
@@ -71,4 +72,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6173** |
+| **total** | **6236** |
