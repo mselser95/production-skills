@@ -82,8 +82,8 @@ if "pull_request_target" in (trig if isinstance(trig, (dict, list)) else [trig])
 if d.get("permissions") != {"contents": "read"}:
     bad.append("top-level permissions is %r, want {contents: read}" % (d.get("permissions"),))
 for j, job in d["jobs"].items():
-    if "permissions" in job and job["permissions"] != {"contents": "read"}:
-        bad.append("job %s widens permissions: %r" % (j, job["permissions"]))
+    if "permissions" in job and job["permissions"] != ({"contents": "read", "actions": "read"} if j == "required" else {"contents": "read"}):
+        bad.append("job %s widens permissions: %r (only `required` may add actions: read, to list this run's jobs)" % (j, job["permissions"]))
     for s in job.get("steps", []):
         u = s.get("uses")
         if u is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}", u):
@@ -98,6 +98,11 @@ for m in re.finditer(r"^\s*uses:\s*(\S+)(.*)$", text, re.M):
 if "github.ref" not in str(d.get("concurrency", {})):
     bad.append("concurrency is not per ref")
 req = d["jobs"].get("required", {})
+if req.get("permissions") != {"contents": "read", "actions": "read"}:
+    bad.append("required: permissions are %r, want exactly {contents: read, actions: read} (the guard lists this run's jobs)" % (req.get("permissions"),))
+for j, job in d["jobs"].items():
+    if j != "required" and "actions" in (job.get("permissions") or {}):
+        bad.append("job %s has an actions permission: only `required` may" % j)
 if str(req.get("if", "")).strip() != "always()":
     bad.append("required job lacks if: always()")
 others = set(d["jobs"]) - {"required"}
@@ -105,7 +110,17 @@ if set(req.get("needs") or []) != others:
     bad.append("required needs %r, want every other job %r" % (sorted(req.get("needs") or []), sorted(others)))
 renv = {}
 rrun = ""
-for s in req.get("steps", []):
+RSTEPS = [("every job succeeded", {"DISCOVER_RESULT": "${{ needs.discover.result }}", "ROOT_RESULT": "${{ needs.root.result }}",
+                                   "UNITS_RESULT": "${{ needs.units.result }}", "E2E_RESULT": "${{ needs.e2e.result }}",
+                                   "HAS_E2E": "${{ needs.discover.outputs.has_e2e }}"}),
+          ("e2e legs that succeeded equal the legs discovery emitted",
+           {"HAS_E2E": "${{ needs.discover.outputs.has_e2e }}", "E2E_LEGS": "${{ needs.discover.outputs.e2e_legs }}",
+            "GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}", "RUN_ID": "${{ github.run_id }}",
+            "RUN_ATTEMPT": "${{ github.run_attempt }}"})]
+rst = req.get("steps", [])
+if [(x.get("name"), x.get("env") or {}) for x in rst] != RSTEPS:
+    bad.append("required: its steps and their env are %r, want exactly %r" % ([(x.get("name"), x.get("env")) for x in rst], RSTEPS))
+for s in rst:
     renv.update(s.get("env") or {})
     rrun += s.get("run", "")
 for j in sorted(others):
@@ -118,6 +133,8 @@ for var, val in renv.items():
     if var == "HAS_E2E":
         if val != "${{ needs.discover.outputs.has_e2e }}":
             bad.append("required: env HAS_E2E is %r, want needs.discover.outputs.has_e2e" % (val,))
+    elif var in ("E2E_LEGS", "GH_TOKEN", "REPO", "RUN_ID", "RUN_ATTEMPT"):
+        pass  # pinned value by value in RSTEPS above
     elif var not in {j.upper() + "_RESULT" for j in others}:
         bad.append("required: unexpected env %s: %r" % (var, val))
 if "HAS_E2E" not in renv:
@@ -131,8 +148,8 @@ if units.get("strategy", {}).get("fail-fast") is not False:
     bad.append("units strategy lacks fail-fast: false (one red unit would cancel the other legs' evidence)")
 disc = d["jobs"]["discover"]
 if disc.get("outputs") != {"matrix": "${{ steps.matrix.outputs.matrix }}", "e2e": "${{ steps.matrix.outputs.e2e }}",
-                           "has_e2e": "${{ steps.matrix.outputs.has_e2e }}"}:
-    bad.append("discover outputs are not exactly matrix, e2e, has_e2e <- steps.matrix.outputs.*: %r" % (disc.get("outputs"),))
+                           "has_e2e": "${{ steps.matrix.outputs.has_e2e }}", "e2e_legs": "${{ steps.matrix.outputs.e2e_legs }}"}:
+    bad.append("discover outputs are not exactly matrix, e2e, has_e2e, e2e_legs <- steps.matrix.outputs.*: %r" % (disc.get("outputs"),))
 e2ej = d["jobs"].get("e2e")
 if e2ej is None:
     bad.append("job e2e is missing")
@@ -143,14 +160,16 @@ else:
         bad.append("e2e matrix is not exactly the discovery e2e output")
     if e2ej.get("strategy", {}).get("fail-fast") is not False:
         bad.append("e2e strategy lacks fail-fast: false")
+    if e2ej.get("name") != "e2e ${{ matrix.label }}":
+        bad.append("e2e name is %r, want exactly 'e2e ${{ matrix.label }}' (the guard in `required` counts legs by the `e2e ` prefix; label is the id or id/shard)" % (e2ej.get("name"),))
     if e2ej.get("timeout-minutes") != 15:
         bad.append("e2e timeout-minutes is %r, want 15" % (e2ej.get("timeout-minutes"),))
     if "container" not in e2ej:
         bad.append("e2e has no container (the tier runs in the unit's pinned image)")
     if e2ej.get("if") != "needs.discover.outputs.has_e2e == 'true'":
         bad.append("e2e has no `if: needs.discover.outputs.has_e2e == 'true'` (an empty matrix is an error: the job must be skipped)")
-# the e2e job carries no environment of its own beyond the unit's path and prepare flag (the root never sets a browser variable,
-# a registry credential or a token for it): no workflow- or job-level env, and each step's env keys are within these two
+# the e2e job carries no environment of its own beyond the unit's path, prepare flag and shard (the root never sets a browser variable,
+# a registry credential or a token for it): no workflow- or job-level env, and each step's env keys are within these three
 if d.get("env") or (e2ej or {}).get("env"):
     bad.append("e2e: a workflow- or job-level env: (the root adds nothing to the unit's environment)")
 # the step LIST of job e2e is pinned: these names in this order (the checkout has none), each step's env EXACTLY this mapping (values
@@ -159,7 +178,7 @@ if d.get("env") or (e2ej or {}).get("env"):
 E2E_STEPS = [(None, {}), ("validate the unit path", {"UNIT_PATH": "${{ matrix.path }}"}),
              ("e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)", {}),
              ("e2e install (frozen lockfile, no lifecycle script)", {}),
-             ("run the browser tier (prepare when the unit declares it, then e2e)", {"UNIT_PATH": "${{ matrix.path }}", "PREPARE": "${{ matrix.prepare }}"})]
+             ("run the browser tier (prepare when the unit declares it, then e2e)", {"UNIT_PATH": "${{ matrix.path }}", "PREPARE": "${{ matrix.prepare }}", "SHARD": "${{ matrix.shard }}"})]
 if e2ej is not None:
     esteps = e2ej.get("steps") or []
     if [s.get("name") for s in esteps] != [n for n, _ in E2E_STEPS]:
@@ -391,7 +410,7 @@ e2epnpm() { local m="$1" f="$tmp/fke" k; step_run "$m" e2e "e2e pnpm" >"$tmp/e1.
 e2erun() { local m="$1" f="$tmp/fkr"; step_run "$m" e2e "run the browser tier" >"$tmp/r1.sh" || return 99
   rm -rf "$f"; mkdir -p "$f"; printf '#!/bin/sh\necho "pnpm $*" >>"$FK_LOG"\ncase "$*" in *"$FK_FAIL"*) exit 1;; esac\nexit 0\n' >"$f/pnpm"; chmod +x "$f/pnpm"
   local dec; dec="$(step_env "$m" e2e "run the browser tier")" || return 99
-  rr() { : >"$f/log"; scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" FK_FAIL="${2-NEVERMATCH}" UNIT_PATH="apps/web" PREPARE="$1" -- bash "$tmp/r1.sh" >/dev/null 2>&1; }
+  rr() { : >"$f/log"; scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" FK_FAIL="${2-NEVERMATCH}" UNIT_PATH="apps/web" PREPARE="$1" SHARD="${3-}" -- bash "$tmp/r1.sh" >/dev/null 2>&1; }
   rr true || return 1
   [[ "$(cat "$f/log")" == $'pnpm --dir apps/web run e2e:prepare\npnpm --dir apps/web run e2e' ]] || return 1
   rr false || return 1
@@ -402,6 +421,61 @@ e2erun() { local m="$1" f="$tmp/fkr"; step_run "$m" e2e "run the browser tier" >
   [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e:prepare" ]] || return 1
   rr false "run e2e" && return 1
   rr true "run e2e" && return 1
+  # a shard: the argument is `--project=<shard>` straight after the script name (NO `--` between: pnpm would hand the script a literal
+  # `--`), prepare still first and once; an empty SHARD is the old command; a failing shard fails the step; a value that is not a shard
+  # name stops BEFORE pnpm is asked to run the tier (prepare may have run: it comes first and is not the tier)
+  rr true NEVERMATCH chromium || return 1
+  [[ "$(cat "$f/log")" == $'pnpm --dir apps/web run e2e:prepare\npnpm --dir apps/web run e2e --project=chromium' ]] || return 1
+  rr false NEVERMATCH mobile-safari2 || return 1
+  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e --project=mobile-safari2" ]] || return 1
+  rr false "project=webkit" webkit && return 1
+  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e --project=webkit" ]] || return 1
+  rr true "e2e:prepare" chromium && return 1
+  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e:prepare" ]] || return 1
+  local bs
+  for bs in 'Chromium' '-x' 'a b' 'a;id' 'a$(id)' '--project=x' 'a/b' $'a\nb' '_a'; do
+    rr false NEVERMATCH "$bs" && return 1
+    [[ ! -s "$f/log" ]] || return 1
+  done
+  return 0; }
+# legs <module> [<fake gh output> <has_e2e> <e2e_legs> <rc of gh>]: the completeness step of `required`, run with a fake gh that checks
+# the call it gets (the path of THIS run's attempt, --paginate, the exact jq filter) and prints the lines that filter would print
+legs_run() { local m="$1" f="$tmp/fkl"; step_run "$m" required "e2e legs that succeeded" >"$tmp/l1.sh" || return 99
+  rm -rf "$f"; mkdir -p "$f"
+  cat >"$f/gh" <<'G'
+#!/bin/sh
+[ "$1" = api ] && [ "$2" = --paginate ] && [ "$3" = "repos/o/r/actions/runs/77/attempts/2/jobs?per_page=100" ] && [ "$4" = --jq ] || exit 7
+[ "$5" = '.jobs[] | "\(.conclusion) \(.name)"' ] || exit 7
+[ -n "$GH_TOKEN" ] || exit 7
+[ -z "${FK_GHFAIL-}" ] || exit 1
+cat "$FK_LINES"
+G
+  chmod +x "$f/gh"
+  local dec; dec="$(step_env "$m" required "e2e legs that succeeded")" || return 99
+  lg() { printf '%s' "$1" >"$f/lines"; scoped "$dec" PATH="$f:$PATH" FK_LINES="$f/lines" FK_GHFAIL="${4-}" HAS_E2E="$2" E2E_LEGS="$3" GH_TOKEN="t" REPO="o/r" RUN_ID=77 RUN_ATTEMPT=2 -- bash "$tmp/l1.sh" >/dev/null 2>&1; }
+  local ok3=$'success e2e web/chromium\nsuccess e2e web/firefox\nsuccess e2e docs\nsuccess unit web\nsuccess root\n'
+  lg "$ok3" true 3 || return 1                                        # exactly the legs discovery emitted
+  lg "$ok3" true 2 && return 1                                        # more legs ran than discovery emitted
+  lg "$ok3" true 4 && return 1                                        # a leg is missing (never created)
+  lg $'success e2e web/chromium\nfailure e2e web/firefox\nsuccess e2e docs\n' true 3 && return 1   # a failed leg is not counted
+  lg $'success e2e web/chromium\nskipped e2e web/firefox\nsuccess e2e docs\n' true 3 && return 1
+  lg $'success e2e web/chromium\ncancelled e2e web/firefox\nsuccess e2e docs\n' true 3 && return 1
+  lg $'success e2e web/chromium\n\nsuccess e2e docs\n' true 3 && return 1
+  lg $'success unit web\nsuccess e2e-x web\nsuccess root\n' true 1 && return 1   # only a job named `e2e <label>` counts
+  lg "" true 1 && return 1
+  lg "" false 0 || return 1                                           # no tier: no legs, nothing to ask
+  lg "$ok3" false 0 || return 1
+  lg "" false 3 && return 1                                           # no tier but legs emitted
+  lg "$ok3" true 0 && return 1                                        # a tier with no legs
+  lg "$ok3" "" 3 && return 1
+  lg "$ok3" maybe 3 && return 1
+  lg "$ok3" True 3 && return 1
+  lg "$ok3" true "" && return 1
+  lg "$ok3" true 3x && return 1
+  lg "$ok3" true " 3" && return 1
+  lg "$ok3" true 03 && return 1
+  lg "$ok3" false "" && return 1
+  lg "$ok3" true 3 1 && return 1                                      # gh itself fails: the step fails
   return 0; }
 # langtable <module>: every language of the inventory schema has a run-step branch and a toolchain step (sql needs none)
 langtable() { "$py" -I -B - "$1" <<'E'
@@ -924,7 +998,8 @@ is "go extra steps: probe-selftests and govulncheck run in the unit directory an
 is "ts toolchain step: pnpm install is --frozen-lockfile --ignore-scripts, pnpm pinned from packageManager" 0 tsstep "$R"
 is "e2e job: the unit-path step accepts a unit directory and refuses the rest" 0 pathstep "$R" e2e
 is "e2e job: pnpm is installed at the packageManager version under a prefix in RUNNER_TEMP, whose bin goes on GITHUB_PATH (no python3 needed)" 0 e2epnpm "$R"
-is "e2e job: prepare (only when declared) runs before e2e, a failing prepare stops before e2e, a failing e2e fails the step" 0 e2erun "$R"
+is "e2e job: prepare (only when declared) runs before e2e, a failing prepare stops before e2e, a failing e2e fails the step; a shard runs as e2e --project=<shard> (no --), an empty shard as before, a bad shard value stops" 0 e2erun "$R"
+is "required: the completeness step passes only when the e2e legs that succeeded equal e2e_legs (missing, extra, failed, skipped, cancelled, non-numeric, has_e2e inconsistent, gh failing: all red)" 0 legs_run "$R"
 # the unit workflows as the repository has them, and as scratch trees the mutants edit
 pn_base="$tmp/pn-source"; mkdir -p "$pn_base/template/.github/workflows" "$pn_base/modules/service-python/template/.github/workflows" "$pn_base/modules/service-rust"
 cp "$here/prod-new/template/.github/workflows/"*.y*ml "$pn_base/template/.github/workflows/"
@@ -968,7 +1043,7 @@ fi
 [[ -d "$zero" ]] && is "discovery: a monorepo with zero units fails (never an empty matrix)" 1 disc "$R" "$zero"
 # the github-output form
 if [[ -d "$two" ]]; then : >"$tmp/gho"; "$py" -I -B "$R/$DISC" "$two" "$tmp/gho" >/dev/null 2>&1
-  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 3 ]] && [[ "$(head -n 1 "$tmp/gho")" =~ ^matrix=\{\"include\":\[ ]] && grep -q '^e2e={"include":\[\]}$' "$tmp/gho" && grep -qx 'has_e2e=false' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly three lines: matrix= first, then e2e= and has_e2e=" || fail "GITHUB_OUTPUT lines" "$(head -c 300 "$tmp/gho")"; fi
+  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 4 ]] && [[ "$(head -n 1 "$tmp/gho")" =~ ^matrix=\{\"include\":\[ ]] && grep -q '^e2e={"include":\[\]}$' "$tmp/gho" && grep -qx 'has_e2e=false' "$tmp/gho" && grep -qx 'e2e_legs=0' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly four lines: matrix= first, then e2e=, has_e2e= and e2e_legs=" || fail "GITHUB_OUTPUT lines" "$(head -c 300 "$tmp/gho")"; fi
 
 # ---- 3b. the checker's own decision for every kind (fixtures with real Makefiles / package.json scripts)
 uline() { echo "{ id: \"$1\", kind: \"$2\", language: \"$3\", path: \"$4\" }"; }
@@ -1309,18 +1384,18 @@ d_e2e_out() { : >"$3"; "$py" -I -B "$1/$DISC" "$2" "$3" >"$tmp/d.out" 2>"$tmp/d.
 # d_e2e_none: no tier: stdout and the matrix= line are exactly the old output; e2e is the empty list, has_e2e=false
 d_e2e_none() { local r; r="$(e2e_fx e2enone - 0 0)"; d_e2e_out "$1" "$r" "$tmp/gh-none" || return 1
   [[ "$(cat "$tmp/d.out")" == "$OLDMATRIX" ]] || return 1
-  [[ "$(cat "$tmp/gh-none")" == "matrix=$OLDMATRIX"$'\ne2e={"include":[]}\nhas_e2e=false' ]]; }
-# d_e2e_tier <with-prepare 1|0>: one tier: the matrix is STILL the old bytes; e2e lists {id,path,image,prepare}; has_e2e=true
+  [[ "$(cat "$tmp/gh-none")" == "matrix=$OLDMATRIX"$'\ne2e={"include":[]}\nhas_e2e=false\ne2e_legs=0' ]]; }
+# d_e2e_tier <with-prepare 1|0>: one tier, no shards file: the matrix is STILL the old bytes; e2e lists ONE {id,path,image,prepare,shard:"",label}; has_e2e=true; e2e_legs=1
 d_e2e_tier() { local r; [[ "$2" == 1 ]] && r="$(e2e_fx e2etier1 'reg.example.com/team/runner:v1.2-noble@sha256:%s\n' 1 1)" || r="$(e2e_fx e2etier0 'reg.example.com/team/runner:v1.2-noble@sha256:%s' 0 1)"
   d_e2e_out "$1" "$r" "$tmp/gh-tier" || return 1
   [[ "$(cat "$tmp/d.out")" == "$OLDMATRIX" ]] || return 1
   "$py" -I -B -c 'import json,sys
 lines = open(sys.argv[1]).read().split("\n")
-assert lines[0] == "matrix=" + sys.argv[2] and lines[3] == "" and len(lines) == 4, lines
+assert lines[0] == "matrix=" + sys.argv[2] and lines[4] == "" and len(lines) == 5, lines
 e2e = json.loads(lines[1][len("e2e="):])
-want = {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[3], "prepare": sys.argv[4] == "1"}]}
+want = {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[3], "prepare": sys.argv[4] == "1", "shard": "", "label": "web"}]}
 assert e2e == want and e2e["include"][0]["prepare"] is (sys.argv[4] == "1"), e2e
-assert lines[2] == "has_e2e=true", lines[2]' "$tmp/gh-tier" "$OLDMATRIX" "$GOODIMG" "$2"; }
+assert lines[2] == "has_e2e=true" and lines[3] == "e2e_legs=1", lines[2:4]' "$tmp/gh-tier" "$OLDMATRIX" "$GOODIMG" "$2"; }
 # d_e2e_badimg <image printf format or -> : discovery exits 1, stdout empty, the message names the unit and the file
 d_e2e_badimg() { local r; r="$(e2e_fx "e2ebad$RANDOM" "$1" 1 1)"; local out rc; out="$("$py" -I -B "$2/$DISC" "$r" "$tmp/gh-bad" 2>"$tmp/d.err")"; rc=$?
   [[ $rc -eq 1 && -z "$out" ]] && grep -q 'unit web: path apps/web: e2e/runner-image' "$tmp/d.err"; }
@@ -1333,13 +1408,64 @@ d_e2e_badimgs() { local c
   done; }
 # one unit of a tier-less package kind: its e2e script does not make a matrix entry
 is "discovery: no browser tier -> the matrix output is byte-identical to before, e2e is {\"include\":[]}, has_e2e=false" 0 d_e2e_none "$R"
-is "discovery: a tier with e2e:prepare -> e2e lists {id,path,image,prepare:true}, has_e2e=true, matrix bytes unchanged" 0 d_e2e_tier "$R" 1
+is "discovery: a tier with e2e:prepare and no shards file -> ONE entry {id,path,image,prepare:true,shard:\"\",label:id}, has_e2e=true, e2e_legs=1, matrix bytes unchanged" 0 d_e2e_tier "$R" 1
 is "discovery: a tier without e2e:prepare -> prepare:false, matrix bytes unchanged" 0 d_e2e_tier "$R" 0
 is "discovery refuses: a missing, unpinned, latest-tagged, two-line, padded, metacharacter, CRLF, tagless or empty runner-image (exit 1, nothing on stdout, names the unit)" 0 d_e2e_badimgs "$R"
 mut "discovery: has_e2e is always true" "$DISC" '"true" if e2e else "false"' '"true"' d_e2e_none
 mut "discovery: a matrix entry gains a key (the old output changed)" "$DISC" '"targets": " ".join(ts)})' '"targets": " ".join(ts), "e2e": 1})' d_e2e_none
 mut "discovery: the runner-image is read without the allow-list (any text reaches the matrix)" "$DISC" 'image, why = mc.read_runner_image(os.path.join(root, u["path"]))' 'image, why = open(os.path.join(root, u["path"], mc.E2E_IMAGE_FILE)).read().strip(), None' d_e2e_badimgs
-mut "discovery: prepare is always false" "$DISC" '"prepare": prep})' '"prepare": False})' d_e2e_tier 1
+mut "discovery: prepare is always false" "$DISC" '"prepare": prep, "shard": sh,' '"prepare": False, "shard": sh,' d_e2e_tier 1
+# ---- 6b. shards: e2e/shards (one name per line) -> one matrix entry per (unit, shard), in repo.yaml order then file order
+# e2e_sh <name> <shards file as printf format, or -> [<shards file for a second unit `docs`, or ->]: unit `web` (with a tier) and, with a third
+# argument, an unsharded unit `docs` (a tier too) listed AFTER it; the shards file of `web` is written byte for byte
+e2e_sh() { local r; if [[ -n "${3-}" ]]; then r="$(mkinv "$1" '{ id: "web", kind: "app", language: "ts", path: "apps/web" }' '{ id: "docs", kind: "app", language: "ts", path: "apps/docs" }')"
+    mkdir -p "$r/apps/docs/e2e"; printf '{"name":"docs","scripts":{"typecheck":"tsc","test":"vitest run","e2e":"run-tier"}}\n' >"$r/apps/docs/package.json"; printf '%s\n' "reg.example.com/team/other:v2@sha256:$DG" >"$r/apps/docs/e2e/runner-image"
+  else r="$(mkinv "$1" '{ id: "web", kind: "app", language: "ts", path: "apps/web" }')"; fi
+  mkdir -p "$r/apps/web/e2e"; printf '{"name":"web","scripts":{"typecheck":"tsc","test":"vitest run","e2e":"tsc -p e2e/tsconfig.json && playwright test"}}\n' >"$r/apps/web/package.json"
+  printf '%s\n' "$GOODIMG" >"$r/apps/web/e2e/runner-image"
+  [[ "$2" != - ]] && printf "$2" >"$r/apps/web/e2e/shards"
+  echo "$r"; }
+# d_shards <module>: three shards in a NON-alphabetical order, plus an unsharded unit after it: five fields per entry in order, the legs counted
+d_shards() { local r; r="$(e2e_sh e2esh 'firefox\nchromium\nwebkit\n' 2)"; d_e2e_out "$1" "$r" "$tmp/gh-sh" || return 1
+  "$py" -I -B -c 'import json,sys
+lines = open(sys.argv[1]).read().split("\n")
+e2e = json.loads(lines[1][len("e2e="):])["include"]
+img1, img2 = sys.argv[2], "reg.example.com/team/other:v2@sha256:" + sys.argv[3]
+want = [{"id": "web", "path": "apps/web", "image": img1, "prepare": False, "shard": s, "label": "web/" + s} for s in ("firefox", "chromium", "webkit")]
+want.append({"id": "docs", "path": "apps/docs", "image": img2, "prepare": False, "shard": "", "label": "docs"})
+assert e2e == want, e2e
+assert lines[2] == "has_e2e=true" and lines[3] == "e2e_legs=4", lines[2:4]
+assert [list(x) for x in e2e] == [["id", "path", "image", "prepare", "shard", "label"]] * 4' "$tmp/gh-sh" "$GOODIMG" "$DG"; }
+# d_shards_stable <module>: the same tree twice -> byte-identical output file (no set, no sort by hash, no clock)
+d_shards_stable() { local r; r="$(e2e_sh e2est 'b\na\nc\n' 2)"; d_e2e_out "$1" "$r" "$tmp/gh-st1" && d_e2e_out "$1" "$r" "$tmp/gh-st2" && cmp -s "$tmp/gh-st1" "$tmp/gh-st2" \
+  && grep -q '"shard":"b".*"shard":"a".*"shard":"c".*"shard":""' "$tmp/gh-st1"; }
+# d_shards_two <module>: the minimum (2) and the maximum (8) of lines, with and without a trailing newline, are accepted
+d_shards_two() { local r; r="$(e2e_sh e2es2 'a\nb' )"; d_e2e_out "$1" "$r" "$tmp/gh-s2" && grep -qx 'e2e_legs=2' "$tmp/gh-s2" || return 1
+  r="$(e2e_sh e2es8 'a1\nb-2\n0c\nd\ne\nf\ng\nh\n')"; d_e2e_out "$1" "$r" "$tmp/gh-s8" && grep -qx 'e2e_legs=8' "$tmp/gh-s8"; }
+# d_shards_bad <module> <printf format>: discovery exits 1, nothing on stdout, the message names the unit, the file and the line
+d_shards_bad() { local r out rc; r="$(e2e_sh "e2esb$RANDOM" "$2")"; out="$("$py" -I -B "$1/$DISC" "$r" "$tmp/gh-sbad" 2>"$tmp/d.err")"; rc=$?
+  [[ $rc -eq 1 && -z "$out" ]] && grep -Eq 'unit web: path apps/web: e2e/shards line [0-9]+ ' "$tmp/d.err"; }
+d_shards_bads() { local c
+  for c in '' 'a\n' 'a\n\nb\n' 'a\nb\n\n' '\na\nb\n' 'a\na\nb\n' 'a\n#b\n' 'a\nb # c\n' 'a\nB\n' 'a\n-b\n' 'a\n_b\n' 'a\nb b\n' 'a\nb \n' ' a\nb\n' 'a\r\nb\r\n' \
+           'a\nb/c\n' 'a\nb.c\n' 'a\nb\tc\n' 'a\nb\xc3\xa9\n' 'a\nb\nc\nd\ne\nf\ng\nh\ni\n' 'a\nb;id\n' 'a\n$(id)\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\n'; do
+    d_shards_bad "$1" "$c" || { echo "accepted or wrong message: $c" >&2; return 1; }
+  done; }
+d_shards_link() { local r out rc; r="$(e2e_sh e2esl 'a\nb\n')"; mv "$r/apps/web/e2e/shards" "$r/real-shards"; ln -s ../../../real-shards "$r/apps/web/e2e/shards"
+  out="$("$py" -I -B "$1/$DISC" "$r" "$tmp/gh-sl" 2>"$tmp/d.err")"; rc=$?; [[ $rc -eq 1 && -z "$out" ]] && grep -q 'e2e/shards line 1 is not a regular file' "$tmp/d.err"; }
+is "discovery: shards a,b in file order + an unsharded unit -> one entry per (unit, shard) then one for the other unit, e2e_legs=4, fields in a fixed order" 0 d_shards "$R"
+is "discovery: ordering is stable (unit order from repo.yaml, shard order from the file, byte-identical on a second run)" 0 d_shards_stable "$R"
+is "discovery: 2 and 8 shard lines are accepted, with or without a trailing newline" 0 d_shards_two "$R"
+is "discovery refuses: an empty, 1-line, 9-line, blank-line, duplicate, comment, upper-case, leading-dash, underscore, space, CR, slash, dot, tab, non-ASCII, metacharacter or 41-character shards file (exit 1, nothing on stdout, names unit, file and line)" 0 d_shards_bads "$R"
+is "discovery refuses: a linked e2e/shards" 0 d_shards_link "$R"
+mut "discovery: one entry per unit even with shards (the shards are not expanded)" "$DISC" 'for sh in shards or [""]:' 'for sh in [""]:' d_shards
+mut "discovery: the shards are sorted instead of kept in file order" "$DISC" 'for sh in shards or [""]:' 'for sh in sorted(shards) or [""]:' d_shards_stable
+mut "discovery: the shards file is not read through the strict reader (any text is a shard)" "$DISC" 'shards, bad = mc.read_shards(os.path.join(root, u["path"]))' 'shards, bad = (open(os.path.join(root, u["path"], "e2e/shards")).read().split() if os.path.exists(os.path.join(root, u["path"], "e2e/shards")) else []), None' d_shards_bads
+mut "discovery: a malformed shards file is skipped, not refused" "$DISC" '                print("repo.yaml: unit %s: path %s: %s line %d %s" % (u["id"], u["path"], mc.E2E_SHARDS_FILE, bad[0], bad[1]),
+                      file=sys.stderr)
+                problems += 1' '                pass' d_shards_bads
+mut "discovery: the leg label is the id only (two shards of a unit share a name)" "$DISC" '"label": "%s/%s" % (u["id"], sh) if sh else u["id"]})' '"label": u["id"]})' d_shards
+mut "discovery: e2e_legs is not written" "$DISC" '            f.write("e2e_legs=%d\n" % len(e2e))' '            pass' d_shards
+mut "discovery: e2e_legs counts units, not legs" "$DISC" 'f.write("e2e_legs=%d\n" % len(e2e))' 'f.write("e2e_legs=%d\n" % len({x["id"] for x in e2e}))' d_shards
 mut "discovery: the e2e output is not written" "$DISC" '            f.write("e2e=%s\n"' '            pass  # f.write("e2e=%s\n"' d_e2e_tier 1
 # the workflow's e2e rules: one relaxation each, and what is still refused
 mut "e2e: another job-level if (on root)" "$WF" "  root:
@@ -1368,7 +1494,9 @@ mut "e2e: required does not need e2e" "$WF" "    needs: [discover, root, units, 
 mut "e2e: required accepts skipped unconditionally" "$WF" '|| { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; }' '|| [ "$E2E_RESULT" = skipped ]' agg_ok
 mut "e2e: required accepts skipped when has_e2e is not exactly false (!= true)" "$WF" '[ "$HAS_E2E" = false ]' '[ "$HAS_E2E" != true ]' agg_ok
 mut "e2e: required never reads e2e (failure passes)" "$WF" '[ "$E2E_RESULT" = success ] ||' '[ "$E2E_RESULT" != cancelled ] ||' agg_ok
-mut "e2e: required HAS_E2E reads another expression" "$WF" 'HAS_E2E: ${{ needs.discover.outputs.has_e2e }}' "HAS_E2E: \${{ 'false' }}" static
+mut "e2e: required HAS_E2E reads another expression" "$WF" '          E2E_RESULT: ${{ needs.e2e.result }}
+          HAS_E2E: ${{ needs.discover.outputs.has_e2e }}' "          E2E_RESULT: \${{ needs.e2e.result }}
+          HAS_E2E: \${{ 'false' }}" static
 mut "e2e: required takes an extra env" "$WF" '          E2E_RESULT: ${{ needs.e2e.result }}' '          E2E_RESULT: ${{ needs.e2e.result }}
           EXTRA: ${{ needs.e2e.outputs.x }}' static
 mut "e2e: matrix hard-coded" "$WF" 'matrix: ${{ fromJSON(needs.discover.outputs.e2e) }}' 'matrix: {"include":[{"id":"a","path":"apps/a","image":"x","prepare":false}]}' static
@@ -1480,8 +1608,10 @@ mut "e2e: an extra step in the middle" "$WF" "      - name: e2e install (frozen 
         run: 'true'
       - name: e2e install (frozen lockfile, no lifecycle script)
 " static
-mut "e2e: an extra step last" "$WF" "          pnpm --dir \"\$UNIT_PATH\" run e2e
-" "          pnpm --dir \"\$UNIT_PATH\" run e2e
+mut "e2e: an extra step last" "$WF" "            pnpm --dir \"\$UNIT_PATH\" run e2e \"--project=\$SHARD\"
+          fi
+" "            pnpm --dir \"\$UNIT_PATH\" run e2e \"--project=\$SHARD\"
+          fi
       - name: extra
         run: 'true'
 " static
@@ -1581,20 +1711,59 @@ mut "e2e: the pnpm prefix bin is not put on GITHUB_PATH" "$WF" '          echo "
 mut "e2e: pnpm version is a literal, not the packageManager" "$WF" '"${pm%%+*}"
           echo "$prefix' '"pnpm@9.0.0"
           echo "$prefix' e2epnpm
-mut "e2e: e2e runs before prepare" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e:prepare
+mut "e2e: prepare runs after the tier (an EXIT trap)" "$WF" '          if [ "$PREPARE" = true ]; then
+            pnpm --dir "$UNIT_PATH" run e2e:prepare
           fi
-          pnpm --dir "$UNIT_PATH" run e2e' '          fi
-          pnpm --dir "$UNIT_PATH" run e2e
-          if [ "$PREPARE" = true ]; then pnpm --dir "$UNIT_PATH" run e2e:prepare; fi' e2erun
+          if [ -z "$SHARD" ]; then' '          trap '"'"'if [ "$PREPARE" = true ]; then pnpm --dir "$UNIT_PATH" run e2e:prepare; fi'"'"' EXIT
+          if [ -z "$SHARD" ]; then' e2erun
 mut "e2e: a failing prepare does not stop the step" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e:prepare
 ' '            pnpm --dir "$UNIT_PATH" run e2e:prepare || true
 ' e2erun
-mut "e2e: a failing tier passes" "$WF" '          fi
-          pnpm --dir "$UNIT_PATH" run e2e
-' '          fi
-          pnpm --dir "$UNIT_PATH" run e2e || true
+mut "e2e: a failing tier passes" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e
+          else
+' '            pnpm --dir "$UNIT_PATH" run e2e || true
+          else
 ' e2erun
 mut "e2e: prepare always runs (the flag is ignored)" "$WF" 'if [ "$PREPARE" = true ]; then' 'if true; then' e2erun
+# the shard dimension: each changed line of the job and of `required`, one mutant each (the control is the unmutated copy, GREEN)
+mut "e2e shards: the leg name uses the id only (shards would share a name and the guard could not count them)" "$WF" '    name: e2e ${{ matrix.label }}' '    name: e2e ${{ matrix.id }}' static
+mut "e2e shards: the leg name loses the `e2e ` prefix the guard counts by" "$WF" '    name: e2e ${{ matrix.label }}' '    name: ${{ matrix.label }}' static
+mut "e2e shards: discover stops exporting e2e_legs" "$WF" "      e2e_legs: \${{ steps.matrix.outputs.e2e_legs }}
+" "" static
+mut "e2e shards: SHARD is a literal in the tier step" "$WF" '          SHARD: ${{ matrix.shard }}' '          SHARD: chromium' static
+mut "e2e shards: the tier step reads SHARD without declaring it" "$WF" '          SHARD: ${{ matrix.shard }}
+' '' static
+mut "e2e shards: the shard is interpolated in run:" "$WF" 'run e2e "--project=$SHARD"' 'run e2e "--project=${{ matrix.shard }}"' static
+mut "e2e shards: the argument goes after a -- (the script would get a literal --)" "$WF" 'run e2e "--project=$SHARD"' 'run e2e -- "--project=$SHARD"' e2erun
+mut "e2e shards: the argument is passed to pnpm before the script (pnpm --project=x run e2e)" "$WF" 'pnpm --dir "$UNIT_PATH" run e2e "--project=$SHARD"' 'pnpm --dir "$UNIT_PATH" "--project=$SHARD" run e2e' e2erun
+mut "e2e shards: the argument is always passed (an empty shard runs --project=)" "$WF" 'if [ -z "$SHARD" ]; then' 'if false; then' e2erun
+mut "e2e shards: the shard is never passed" "$WF" 'run e2e "--project=$SHARD"' 'run e2e' e2erun
+mut "e2e shards: the shard value is not validated before it is used" "$WF" '            [[ "$SHARD" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::shard '"'"'$SHARD'"'"' is not a shard name"; exit 1; }
+' '' e2erun
+mut "e2e shards: the shard grammar accepts a leading dash" "$WF" '^[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::shard' '^[a-z0-9-]*$ ]] || { echo "::error::shard' e2erun
+mut "e2e shards: a failing shard passes" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e "--project=$SHARD"' '            pnpm --dir "$UNIT_PATH" run e2e "--project=$SHARD" || true' e2erun
+mut "e2e shards: required gets no actions: read (the guard could not list the jobs)" "$WF" '      actions: read
+' '' static
+mut "e2e shards: required gets actions: write" "$WF" '      actions: read
+' '      actions: write
+' static
+mut "e2e shards: required has no permissions block of its own" "$WF" "    # actions: read, on this job only, is what lets the second step list the jobs the platform ran in THIS run (never write)
+    permissions:
+      contents: read
+      actions: read
+" "" static
+mut "e2e shards: the guard step is switched off by a step-level if" "$WF" '      - name: e2e legs that succeeded equal the legs discovery emitted' '      - name: e2e legs that succeeded equal the legs discovery emitted
+        if: false' static
+mut "e2e shards: the guard compares nothing" "$WF" '[ "$ok" = "$E2E_LEGS" ] ||' 'true ||' legs_run
+mut "e2e shards: the guard accepts MORE succeeded legs than emitted" "$WF" '[ "$ok" = "$E2E_LEGS" ] ||' '[ "$ok" -ge "$E2E_LEGS" ] ||' legs_run
+mut "e2e shards: the guard counts every conclusion, not only success" "$WF" '$1 == "success" && $2 == "e2e"' '$2 == "e2e"' legs_run
+mut "e2e shards: the guard counts every job, not only the e2e legs" "$WF" '$1 == "success" && $2 == "e2e" {' '$1 == "success" {' legs_run
+mut "e2e shards: the guard asks for another run's attempt (the path)" "$WF" 'attempts/$RUN_ATTEMPT/jobs' 'attempts/1/jobs' legs_run
+mut "e2e shards: the guard lists a single page of jobs (no --paginate)" "$WF" 'gh api --paginate "repos' 'gh api "repos' legs_run
+mut "e2e shards: the guard skips the has_e2e=false consistency (legs emitted with no tier)" "$WF" '[ "$E2E_LEGS" = 0 ] || { echo "::error::has_e2e is false' 'true || { echo "::error::has_e2e is false' legs_run
+mut "e2e shards: the guard accepts a tier with zero legs" "$WF" '[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] ||' 'true ||' legs_run
+mut "e2e shards: the guard reads E2E_LEGS from another expression" "$WF" '          E2E_LEGS: ${{ needs.discover.outputs.e2e_legs }}' "          E2E_LEGS: \${{ '3' }}" static
+mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
 
 echo
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"

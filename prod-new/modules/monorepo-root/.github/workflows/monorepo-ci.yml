@@ -6,7 +6,8 @@
 # then the unit's own make/pnpm targets, then the language's extra gates) -> required (the ONE
 # required check: green only when discover, root and units are ALL `success`; a skipped, cancelled
 # or failed needed job is red (e2e's skip is accepted only when discovery found no browser tier), so a leg that did not run cannot leave the pull request green).
-# e2e (a sixth stage, only when a unit has a browser tier): see the comment on the job below.
+# e2e (a sixth stage, only when a unit has a browser tier; one leg per (unit, shard) when the unit declares e2e/shards): see the
+# comment on the job below. `required` also counts the e2e legs the platform ran and succeeded against the number discovery emitted.
 # The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
 # `required` still fails, because `needs.units.result` is `failure` when any leg failed.
 # What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
@@ -49,6 +50,7 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       e2e: ${{ steps.matrix.outputs.e2e }}
       has_e2e: ${{ steps.matrix.outputs.has_e2e }}
+      e2e_legs: ${{ steps.matrix.outputs.e2e_legs }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -201,6 +203,10 @@ jobs:
     # that prefix's bin goes on GITHUB_PATH for the later steps; the version is the root packageManager, read with node (an
     # image may have no python3). The job runs only when discovery found a tier: an empty matrix is an error on the platform,
     # so the job is SKIPPED then, and `required` accepts that skip only when has_e2e is exactly `false`.
+    # Shards: a unit with an e2e/shards file (one shard name per line, validated by discovery) has ONE LEG PER SHARD, the shard
+    # name passed to the unit's e2e script as `--project=<name>` (no `--` between: pnpm appends what follows the script name to the
+    # script's last command and drops nothing, whereas `-- --project=x` hands the script a literal `--`); a unit without the file
+    # has one leg with an empty shard and the command it always had. The leg's name is `e2e <label>` (label: id, or id/shard).
     # This job has never run on the hosting platform: the suite checks it statically and with actionlint only.
     needs: discover
     if: needs.discover.outputs.has_e2e == 'true'
@@ -209,7 +215,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover.outputs.e2e) }}
-    name: e2e ${{ matrix.id }}
+    name: e2e ${{ matrix.label }}
     container:
       image: ${{ matrix.image }}
       options: --user 1001 --ipc=host
@@ -238,13 +244,19 @@ jobs:
         env:
           UNIT_PATH: ${{ matrix.path }}
           PREPARE: ${{ matrix.prepare }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -eu
           : "${UNIT_PATH:?}"
           if [ "$PREPARE" = true ]; then
             pnpm --dir "$UNIT_PATH" run e2e:prepare
           fi
-          pnpm --dir "$UNIT_PATH" run e2e
+          if [ -z "$SHARD" ]; then
+            pnpm --dir "$UNIT_PATH" run e2e
+          else
+            [[ "$SHARD" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::shard '$SHARD' is not a shard name"; exit 1; }
+            pnpm --dir "$UNIT_PATH" run e2e "--project=$SHARD"
+          fi
 
   required:
     # The one required check. Runs even when a needed job failed, was cancelled or was skipped;
@@ -253,6 +265,10 @@ jobs:
     needs: [discover, root, units, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # actions: read, on this job only, is what lets the second step list the jobs the platform ran in THIS run (never write)
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: every job succeeded
         env:
@@ -270,3 +286,26 @@ jobs:
           # is true, an empty or unknown has_e2e, a failure and a cancellation are all red
           [ "$E2E_RESULT" = success ] || { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; } || { echo "::error::e2e: $E2E_RESULT (has_e2e: $HAS_E2E)"; fail=1; }
           exit "$fail"
+      - name: e2e legs that succeeded equal the legs discovery emitted
+        env:
+          HAS_E2E: ${{ needs.discover.outputs.has_e2e }}
+          E2E_LEGS: ${{ needs.discover.outputs.e2e_legs }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          # `needs.e2e.result` aggregates the legs it created (a failed or cancelled leg turns it red) and cannot see a leg that
+          # was never created; this step counts, from the platform's own list of this run's jobs, the legs named `e2e <label>` whose
+          # conclusion is `success` and compares that with the number discovery emitted. No tier (has_e2e false): zero legs.
+          set -eu
+          [[ "$E2E_LEGS" =~ ^[0-9]+$ ]] || { echo "::error::e2e_legs is '$E2E_LEGS', not a number"; exit 1; }
+          if [ "$HAS_E2E" = false ]; then
+            [ "$E2E_LEGS" = 0 ] || { echo "::error::has_e2e is false but discovery emitted $E2E_LEGS e2e legs"; exit 1; }
+            exit 0
+          fi
+          [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::has_e2e is '$HAS_E2E' with $E2E_LEGS legs"; exit 1; }
+          lines="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | "\(.conclusion) \(.name)"')"
+          ok="$(printf '%s\n' "$lines" | awk '$1 == "success" && $2 == "e2e" { n++ } END { print n + 0 }')"
+          [ "$ok" = "$E2E_LEGS" ] || { echo "::error::e2e legs that succeeded: $ok, discovery emitted: $E2E_LEGS"; exit 1; }

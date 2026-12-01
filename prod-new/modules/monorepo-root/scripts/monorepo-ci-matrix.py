@@ -17,12 +17,16 @@ unit's own CI does not run it separately), and when `verify` is there and the la
 against the three Makefiles) only `verify` is emitted: the template's CI runs it once, not twice.
 `check-fast` must still exist (a missing one is a failure). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
 package.json script names behind check-fast and test (`typecheck test`; `verify` is those two, so it is not emitted); a database runs every one of ORDER the unit has.
-With a second argument it appends THREE lines: matrix=<json> (the line above, byte for byte what it was before the browser
-tier existed), e2e=<json> and has_e2e=true|false. e2e is {"include":[{"id","path","image","prepare"}]} for the units that
-have a browser tier (a TS app with an `e2e` script; monorepo_check.e2e_tier), `prepare` true when the unit declares
-`e2e:prepare`; its `image` is the content of the unit's e2e/runner-image, validated by monorepo_check.image_problem (the one
-anchored allow-list) before it is written: a missing, unpinned or malformed one is exit 1 naming the unit. has_e2e is `false`
-(and e2e {"include":[]}) when no unit has a tier: the workflow skips the e2e job on it, an empty matrix being an error there.
+With a second argument it appends FOUR lines: matrix=<json> (the line above, byte for byte what it was before the browser
+tier existed), e2e=<json>, has_e2e=true|false and e2e_legs=<N>. e2e is {"include":[{"id","path","image","prepare","shard","label"}]}
+for the units that have a browser tier (a TS app with an `e2e` script; monorepo_check.e2e_tier), ONE entry per (unit, shard) in
+repo.yaml order then e2e/shards line order, or ONE entry with shard "" for a unit with no e2e/shards file; `label` is the id, or
+`<id>/<shard>`: the leg's name is `e2e <label>` (the guard in `required` counts legs by it). `prepare` is true when the unit
+declares `e2e:prepare`; `image` is the content of the unit's e2e/runner-image, validated by monorepo_check.image_problem (the
+one anchored allow-list) before it is written: a missing, unpinned or malformed one is exit 1 naming the unit, and so is a
+malformed e2e/shards (monorepo_check.read_shards, the one strict reader). e2e_legs is the number of entries. has_e2e is `false`
+(and e2e {"include":[]}, e2e_legs 0) when no unit has a tier: the workflow skips the e2e job on it, an empty matrix being an
+error there.
 """
 import os
 import shutil
@@ -117,8 +121,16 @@ def main(argv):
             if why:
                 print("repo.yaml: unit %s: path %s: %s %s" % (u["id"], u["path"], mc.E2E_IMAGE_FILE, why), file=sys.stderr)
                 problems += 1
-            else:
-                e2e.append({"id": u["id"], "path": u["path"], "image": image, "prepare": prep})
+                continue
+            shards, bad = mc.read_shards(os.path.join(root, u["path"]))
+            if bad:
+                print("repo.yaml: unit %s: path %s: %s line %d %s" % (u["id"], u["path"], mc.E2E_SHARDS_FILE, bad[0], bad[1]),
+                      file=sys.stderr)
+                problems += 1
+                continue
+            for sh in shards or [""]:
+                e2e.append({"id": u["id"], "path": u["path"], "image": image, "prepare": prep, "shard": sh,
+                            "label": "%s/%s" % (u["id"], sh) if sh else u["id"]})
     if problems:
         return 1
     matrix = mc.json.dumps({"include": include}, separators=(",", ":"))
@@ -128,6 +140,7 @@ def main(argv):
             f.write("matrix=%s\n" % matrix)
             f.write("e2e=%s\n" % mc.json.dumps({"include": e2e}, separators=(",", ":")))
             f.write("has_e2e=%s\n" % ("true" if e2e else "false"))
+            f.write("e2e_legs=%d\n" % len(e2e))
     return 0
 
 
