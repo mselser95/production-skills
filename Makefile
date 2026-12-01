@@ -142,7 +142,8 @@ invariants:
 	  for t in verification/ratified/inv-*.sh; do \
 	    [ -f "$$t" ] || continue; \
 	    printf '  %-52s ' "$$(basename $$t)"; \
-	    if bash "$$t" >/dev/null 2>&1; then echo ok; else echo FAIL; bash "$$t" 2>&1 | tail -20; exit 1; fi; \
+	    out=$$(mktemp); \
+	    if bash "$$t" >"$$out" 2>&1; then echo ok; rm -f "$$out"; else echo FAIL; awk '/^FAIL/ { k++; if (k <= 50) print } END { if (k > 50) printf "… %d more FAIL line(s) omitted\n", k - 50 }' "$$out"; tail -n 20 "$$out"; rm -f "$$out"; exit 1; fi; \
 	    n=$$((n+1)); \
 	  done; \
 	  if [ "$$n" -eq 0 ]; then echo 'invariants: found ZERO ratified invariants -- refusing to report a pass over an empty set' >&2; exit 2; fi; \
