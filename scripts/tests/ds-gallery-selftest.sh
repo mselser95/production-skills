@@ -70,6 +70,58 @@ ok=0; bad=0; skipped=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+
+# THE SUITE'S WRAPPER HEADROOM, ONE NAMED CONSTANT. A piece of the live tier is `pnpm --dir apps/gallery run e2e ...` = `tsc -p e2e/tsconfig.json && playwright test`; the runner's own limit (the config's globalTimeout, derived) starts counting only after
+# the work BEFORE it, and the suite's wrapper must outlast that work too or a clean "limit exceeded" becomes an opaque kill. Worst case of those phases, from the code: the type check (unbounded in the script; the suite bounds the same command at TSC_S
+# wherever it runs it alone), the shared pre-flight (spawnSync timeout 20_000 in playwright.config.ts), the row manifest (spawnSync timeout 60_000 there), plus a margin for pnpm and node start-up and the config load. Both wrappers (the whole run
+# and each piece of the sharded run) allow the runner's limit + WRAP_HEADROOM_S. A hermetic rule below reads the two spawnSync timeouts from the config and fails when they are not the figures stated here.
+TSC_S=120; PREFLIGHT_S=20; MANIFEST_S=60; WRAP_MARGIN_S=30
+WRAP_HEADROOM_S=$((TSC_S + PREFLIGHT_S + MANIFEST_S + WRAP_MARGIN_S))   # 230 s
+WRAP_KILL_S=5   # the grace between the wrapper's TERM and its KILL (timeout -k)
+wrap_run() { # [--preview-port=<port>] <runner limit in seconds> <command...>: runs it under limit + WRAP_HEADROOM_S; the wrapper's OWN kill (status 124) prints a line that names it, so it can never be taken for the runner's limit. --preview-port is given ONLY by a caller that started a preview server in this run (the two live callers): without it the sweep looks at the scratch directory alone
+  local pv="" lim wl rc o f t0=$SECONDS; if [[ "${1:-}" == --preview-port=* ]]; then pv="${1#--preview-port=}"; shift; fi; lim="$1"; shift; wl=$((lim + $WRAP_HEADROOM_S))
+  f="$(mktemp "${TMPDIR:-/tmp}/wrap-out.XXXXXX")" || return 2   # a FILE, not a pipe: a leftover browser or web server holding a pipe open would keep the caller's capture waiting after the kill
+  timeout -k "$WRAP_KILL_S" "$wl" "$@" >"$f" 2>&1; rc=$?   # -k: a child that ignores TERM is killed WRAP_KILL_S seconds later; timeout signals its whole process group, not only the child
+  o="$(<"$f")"; rm -f "$f"
+  [[ -n "$o" ]] && printf '%s\n' "$o"
+  if [[ $rc -eq 124 || ( $rc -eq 137 && $((SECONDS - t0)) -ge $((wl - 1)) ) ]]; then   # 137 = the KILL after the grace, counted as the wrapper's only when its own time had really run out
+    rc=124; wrap_sweep "$pv"
+    # what the wrapper KNOWS is that it stopped the run; WHOSE limit came first is decided from the output: the runner's own timeout line (is_runner_limit_line, the one recogniser tier_first_error uses too)
+    if is_runner_limit_line "$o"; then echo "the runner's limit fired and the run did not exit afterwards; the wrapper stopped it after ${wl} s (the runner's limit ${lim} s + $WRAP_HEADROOM_S s of headroom): the runner's own timeout line is in this output"
+    else echo "the wrapper stopped the run; the runner's limit had NOT fired (the phases before it ran long): it ran past ${wl} s (the runner's limit ${lim} s + $WRAP_HEADROOM_S s of headroom) and the runner's own timeout line is NOT in this output"; fi
+  fi
+  return $rc
+}
+is_runner_limit_line() { # <text>: 0 when it holds the runner's own GLOBAL-limit line ("Timed out waiting 360s for ..."); the web server's "Timed out waiting 120000ms from config.webServer" is not it (ms, not s)
+  local re='Timed out waiting [0-9.]+s for '; [[ "$1" =~ $re ]]
+}
+WRAP_PORT="$(sed -n 's/^export const APP_PORT = \([0-9][0-9]*\);.*/\1/p' "$gal/e2e/support/constants.ts" 2>/dev/null | head -n 1)"
+wrap_cwd_in_scratch() { # <pid>: 0 when the process's working directory (Linux /proc; no /proc, no proof) is under this run's scratch directory
+  local c t; c="$(readlink "/proc/$1/cwd" 2>/dev/null)" || return 1; t="$(cd "$tmp" 2>/dev/null && pwd -P)" || return 1; [[ -n "$c" && -n "$t" && "$c/" == "$t/"* ]]
+}
+wrap_sweep() { # [<preview port>]: stops what a killed run may have left, SCOPED to this run. SELECTION RULE: a process whose command line holds this run's scratch directory (the runner's browsers keep their profile under TMPDIR); and, only when the caller names a preview port (a live caller that started the gallery's preview server in THIS run), a `vite preview --port <port>` process whose working directory is under the scratch directory too (the server is started by the config with the workspace as its cwd, its command line carries nothing run-specific). Without the port argument the port is not looked at at all. The one risk that remains: another process of this user, started from inside this run's scratch directory, with that port. Exact pids, never a pattern kill
+  local pv="${1:-}" pid args pids=() p list anc=" $$ ${BASHPID:-$$} " n i live f
+  list="$(ps -ww -ax -o pid=,args= 2>/dev/null)"   # -ww: the full command line, never cut to the terminal width (procps cuts when stdout is not a tty)
+  if [[ -z "$list" && -d /proc/self ]]; then list="$(for f in /proc/[0-9]*/cmdline; do p="${f#/proc/}"; p="${p%/cmdline}"; printf '%s ' "$p"; tr '\0' ' ' <"$f" 2>/dev/null; echo; done)"; fi
+  if [[ -z "$list" ]]; then echo "warning: wrap_sweep could not list processes (ps failed, no /proc): nothing swept" >&2; return 0; fi
+  p=$$; n=0; while [[ -n "$p" && "$p" -gt 1 && $n -lt 64 ]]; do p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; anc+="$p "; n=$((n + 1)); done   # the whole ancestor chain (the runner above the suite may carry the scratch path in its own arguments) is never swept
+  while read -r pid args; do
+    [[ "$anc" == *" $pid "* ]] && continue
+    if [[ "$args" == *"$tmp/"* ]]; then pids+=("$pid")
+    elif [[ -n "$pv" && "$args" == *vite*preview*"--port $pv "* ]] && wrap_cwd_in_scratch "$pid"; then pids+=("$pid"); fi
+  done <<<"$list"
+  [[ ${#pids[@]} -gt 0 ]] || return 0
+  kill -TERM "${pids[@]}" 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in "${pids[@]}"; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # bounded wait (2 s) for the TERM to take effect
+  for p in "${pids[@]}"; do wrap_alive "$p" && kill -KILL "$p" 2>/dev/null; done
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in "${pids[@]}"; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # and 2 s for the KILL
+  return 0
+}
+wrap_alive() { # <pid>: 0 when it is a LIVE process; a zombie (killed, not yet reaped: with no init that reaps, e.g. a container whose pid 1 is not one, it stays) is gone, though kill -0 still answers for it
+  local s st; kill -0 "$1" 2>/dev/null || return 1; s="$(ps -o stat= -p "$1" 2>/dev/null)"
+  if [[ -z "$s" && -r "/proc/$1/stat" ]]; then st="$(<"/proc/$1/stat")"; s="${st##*) }"; fi   # no ps: the state letter of /proc/<pid>/stat (the field after the command's closing parenthesis); Z = zombie
+  [[ "$s" != Z* ]]
+}
 report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
   local l
   while IFS= read -r l; do
@@ -538,20 +590,31 @@ cfg = strip_comments(read(gal, "playwright.config.ts"))
 say("forbidOnly: true" in cfg and "retries: 0" in cfg and "failOnFlakyTests: true" in cfg, "playwright.config.ts: forbidOnly, retries 0, failOnFlakyTests")
 say(cfg.count("reuseExistingServer: false") == 1 and "reuseExistingServer: true" not in cfg, "playwright.config.ts: the one server is never reused (a stale build is never the thing under test)")
 say("guard-reporter.ts" in cfg and "preflight.ts" in cfg and "scripts/manifest.ts" in cfg and re.search(r"^\s*globalTimeout,", cfg, re.M) is not None, "playwright.config.ts: runs the shared pre-flight, writes the row manifest, keeps the guard reporter and a global time bound")
-# The runner configuration's `projects` must be EXACTLY the mapping of the one table and nothing else: CI runs one job per line of e2e/shards, so a project the config adds on the side (a leading entry, a spread, `.concat`, a later push, a second `projects`
-# key) would run in no shard. The pinned expression below is compared whitespace-normalised, must occur once, directly after `use: { baseURL ... }` and before `webServer`; with it removed, the rest of the file may not mention `projects`, a `name:` entry,
-# a spread, `.push(`, `.concat(` or a second `defineConfig(`.
+# The runner configuration's `projects` must be EXACTLY the mapping of the one table and nothing else: CI runs one job per line of e2e/shards, so a project the config adds on the side (a leading entry, a spread, `.concat`, a later push, a second
+# `projects` key, a second table, an override of the built config) would run in no shard. The rule pins ONLY what that is about, on the comment-stripped, whitespace-normalised text: (a) exactly ONE import statement mentions PROJECT_DEFS and it is the
+# pinned line from ./e2e/support/constants.ts (an import from another file, an alias, a second binding are refused); (b) PROJECT_DEFS then occurs exactly once more, as the head of the pinned `projects:` expression (a local const, a destructuring or a
+# re-declaration would add an occurrence); (c) the `projects:` expression is exactly the pinned mapping, once; (d) outside it the file does not mention `projects`, a `name:` entry, a spread, push/concat, Object.assign/defineProperty, an assignment to
+# a `.projects` property; (e) there is exactly one `defineConfig(` call and it is the expression of the default export itself (`export default defineConfig({`), so no identifier is exported and nothing can modify the built config. Other options
+# (`use:` entries, a reporter, `expect:`) are none of this rule's business and stay free.
 cfgn = re.sub(r"\s+", " ", cfg)
-PROJECTS_PIN = re.sub(r"\s+", " ", r"""use: { baseURL: APP_ORIGIN, trace: 'retain-on-failure' }, projects: PROJECT_DEFS.map(({ name, width, scheme }) => ({ name, use: { browserName: 'chromium' as const, viewport: { width, height: 800 }, colorScheme: scheme }, testIgnore: Object.entries(SPEC_PROJECTS) .filter(([, projects]) => !(projects as readonly string[]).includes(name)) .map(([file]) => `**/${file}`), })), webServer: [""")
-proj_rest = cfgn.replace(PROJECTS_PIN, " ")
+IMPORT_PIN = "import { APP_ORIGIN, APP_PORT, HOST, PROJECT_DEFS, SPEC_PROJECTS } from './e2e/support/constants.ts';"
+PROJECTS_PIN = re.sub(r"\s+", " ", r"""projects: PROJECT_DEFS.map(({ name, width, scheme }) => ({ name, use: { browserName: 'chromium' as const, viewport: { width, height: 800 }, colorScheme: scheme }, testIgnore: Object.entries(SPEC_PROJECTS) .filter(([, projects]) => !(projects as readonly string[]).includes(name)) .map(([file]) => `**/${file}`), })),""")
 proj_bad = []
-if cfgn.count(PROJECTS_PIN) != 1: proj_bad.append("the projects expression is not exactly the one pinned mapping of PROJECT_DEFS (found %d times)" % cfgn.count(PROJECTS_PIN))
-else:
+imps = [i for i in re.findall(r"\bimport\b[^;]*;", cfgn) if "PROJECT_DEFS" in i]
+if imps != [IMPORT_PIN]: proj_bad.append("PROJECT_DEFS is bound by %d import statement(s) %s, not by exactly the one pinned line `%s` (it must come from ./e2e/support/constants.ts, once, unaliased)" % (len(imps), imps if imps else "[]", IMPORT_PIN))
+body_n = cfgn.replace(IMPORT_PIN, " ")
+if not [i for i in imps if i != IMPORT_PIN] and body_n.count("PROJECT_DEFS") != 2: proj_bad.append("PROJECT_DEFS occurs %d times outside the import, not twice (the `names` list of the time limit and the head of the pinned projects expression): a shadowing declaration, a destructuring or a second use" % body_n.count("PROJECT_DEFS"))
+if cfgn.count(PROJECTS_PIN) != 1: proj_bad.append("the `projects:` expression differs from the one pinned mapping of PROJECT_DEFS (found %d times)" % cfgn.count(PROJECTS_PIN))
+proj_rest = cfgn.replace(PROJECTS_PIN, " ")
+if cfgn.count(PROJECTS_PIN) == 1:
     if re.search(r"\bprojects\b", proj_rest): proj_bad.append("`projects` is mentioned outside the pinned expression")
     if re.search(r"\bname\s*:", proj_rest): proj_bad.append("a `name:` entry outside the pinned expression")
     if "..." in proj_rest: proj_bad.append("a spread outside the pinned expression")
     if re.search(r"\.(push|concat|unshift|splice)\s*\(", proj_rest): proj_bad.append("a push/concat outside the pinned expression")
-    if proj_rest.count("defineConfig(") != 1 or proj_rest.count("export default") != 1: proj_bad.append("not exactly one `export default defineConfig(`")
+if re.search(r"\bObject\s*\.\s*(assign|defineProperty|defineProperties|setPrototypeOf)\b", cfgn): proj_bad.append("Object.assign/defineProperty on a value (the built config could be overridden after defineConfig)")
+if re.search(r"\.\s*projects\s*=(?!=)|\[\s*['\"]projects['\"]\s*\]\s*=(?!=)", cfgn): proj_bad.append("an assignment to a `.projects` property")
+if cfgn.count("defineConfig(") != 1 or cfgn.count("export default defineConfig({") != 1: proj_bad.append("not exactly one `defineConfig(` call written as the default export `export default defineConfig({` (found %d calls, %d such exports; a default export that is an identifier is refused)" % (cfgn.count("defineConfig("), cfgn.count("export default defineConfig({")))
+if len(re.findall(r"\bexport\s+default\b", cfgn)) != 1: proj_bad.append("not exactly one `export default`")
 say(not proj_bad and "SPEC_PROJECTS" in cfg, "playwright.config.ts: projects are EXACTLY the mapping of constants.ts PROJECT_DEFS and nothing else (a project added on the side would run in no CI shard)" + ("" if not proj_bad else ": " + "; ".join(proj_bad)))
 say("planFor(readManifest().length, names, SPEC_PROJECTS, process.argv.slice(2), process.env['E2E_GLOBAL_TIMEOUT_MS'], process.env['PWDEBUG'])" in cfg and "globalTimeout = plan.ms;" in cfg and "applied-limit.json" in cfg and "workers: WORKERS" in cfg and not re.search(r"\b\d[\d_]{4,}\b", cfg.split("export default defineConfig")[0].split("globalTimeout = CEILING_MS")[0].split("timeout: 60_000")[-1]), "playwright.config.ts: the time limit is DERIVED from the test count (planFor: the selected projects, workers and repeats are counted, the environment may only lower it), the applied limit is written to applied-limit.json, and the workers come from the same module; no fixed number of ms stands in for it")
 
@@ -576,6 +639,9 @@ say(rc == 0 and json.loads(o).get("rows.spec.ts", {}).get("projects") == "all", 
 tlsrc = read(gal, "e2e/support/time-limit.ts")
 say("SPEC_SHAPE" not in tlsrc and "import { SPEC_TABLE } from './constants.ts'" in tlsrc, "time-limit.ts keeps no table of the specs of its own: its count of tests reads the one table (constants.ts SPEC_TABLE)")
 say("GALLERY_TIER_SHARDED=1" in tlsrc and "playwright test --project=<name>" in tlsrc and "the monorepo's CI must run this tier per project" in tlsrc, "time-limit.ts: the refusal says HOW to shard (the suite's GALLERY_TIER_SHARDED=1, the runner's --project=<name> once per project) and that the monorepo's CI must run this tier per project")
+pf_i = tlsrc.find("export function planFor")
+pf_body = tlsrc[pf_i:] if pf_i >= 0 else ""
+say(pf_i >= 0 and pf_body.find("const unmodelled = sel.interactive ?") >= 0 and pf_body.find("const unmodelled = sel.interactive ?") < pf_body.find("limitFor(tests, envMs)") and "const INTERACTIVE = /^--(debug|ui|headed|" in tlsrc, "time-limit.ts planFor decides an interactive run (--headed among them) BEFORE it derives a limit, so it takes the ceiling and is never refused: the sharded live run lists the whole tier with `playwright test --list --headed`, which works past the ceiling where a plain `--list` is refused")
 want = {"rows.spec.ts", "focus.spec.ts", "rtl.spec.ts", "media.spec.ts", "index.spec.ts"}
 say(want <= set(specs), "the specs exist: rows (every row, every project: state check, containment, target size), focus ring, right-to-left, media (forced colours, reduced motion) and index")
 rs = strip_comments(read(gal, "e2e/rows.spec.ts"))
@@ -618,7 +684,7 @@ say(tlp is not None and not tl_digits and "HEADROOM" in tlp.group(0) and "applie
 # 9b. e2e/shards: the OPT-IN file the monorepo's CI reads (one CI job per line, `pnpm run e2e "--project=<name>"`). CI cannot see this unit's test set, so THIS rule is the unit's duty: the lines are EXACTLY the projects of the
 # one table (PROJECT_DEFS in constants.ts: no missing project, no stranger, no duplicate), so a project outside the file cannot silently stop running in CI. The grammar is the root's, re-implemented small and local (this module stands alone).
 def shards_problems(path):
-    if os.path.islink(path) or os.path.islink(os.path.dirname(path)): return ["the file or its directory e2e is a symlink (the root refuses a symlink anywhere on the path of the shards file)"], []
+    if os.path.islink(path) or os.path.islink(os.path.dirname(path)) or os.path.islink(os.path.dirname(os.path.dirname(path))): return ["the file, its directory e2e or the unit directory apps/gallery is a symlink (the root refuses a symlink anywhere on the path of the shards file; this local check covers three levels only: the file, e2e and apps/gallery; links above the unit directory are the root's to refuse)"], []
     try: data = open(path, "rb").read()
     except OSError: return ["the file is missing (a tier with no shards file is run as one piece by CI: the unit declares its shards)"], []
     probs = []
@@ -770,7 +836,8 @@ tier_first_error() { # <tier output>: the line that says why the tier is red: a 
   local l pass
   for pass in 1 2; do
     while IFS= read -r l; do
-      if [[ $pass -eq 1 && ( "$l" =~ Timed\ out\ waiting || "$l" =~ Process\ from\ config\.webServer || "$l" =~ Cannot\ find\ module || "$l" =~ ERR_[A-Z_]+ || "$l" =~ ELIFECYCLE ) ]] \
+      if [[ $pass -eq 1 ]] && is_runner_limit_line "$l" \
+        || [[ $pass -eq 1 && ( "$l" =~ Timed\ out\ waiting\ [0-9]+ms\ from || "$l" =~ Process\ from\ config\.webServer || "$l" =~ Cannot\ find\ module || "$l" =~ ERR_[A-Z_]+ || "$l" =~ ELIFECYCLE ) ]] \
         || [[ $pass -eq 2 && ( "$l" =~ ^\ *(Error|[A-Za-z]*Error):\  || "$l" =~ error\ TS[0-9]+ || "$l" =~ [0-9]+\ did\ not\ run ) ]]; then
         l="${l#"${l%%[![:space:]]*}"}"; printf '%s' "${l:0:200}"; return 0
       fi
@@ -1328,6 +1395,26 @@ hmut2 "the config adds a project of its own in front of the table's (it would ru
 hmut "the config appends a project to the table's with concat" "projects are EXACTLY the mapping" "gal/playwright.config.ts" $'  })),\n  webServer' $'  })).concat([{ name: 'extra', use: {} }]),\n  webServer'
 hmut "the config declares a second projects key" "projects are EXACTLY the mapping" "gal/playwright.config.ts" "  webServer: [" $'  projects: [{ name: \'extra\', use: {} }],\n  webServer: ['
 hmut "the config pushes a project after the table" "projects are EXACTLY the mapping" "gal/playwright.config.ts" "export default defineConfig({" $'const extra = []; extra.push(1);\nexport default defineConfig({'
+hgreen() { # <name> <file> <old> <new>: a harmless change of the config; the checker must stay GREEN (an over-refusing rule fails the suite here)
+  local name="$1" d c
+  [[ "$ctl_ok" == 1 ]] || { skip "green control: $name" "its control is not green"; return; }
+  d="$(place "$name")"
+  if ! patch "$d/$2" "$3" "$4"; then fail "green control: $name" "the patch changed nothing (anchor absent in $2)"; return; fi
+  c="$(chk "$d")"
+  if grep -q '^FAIL' <<<"$c"; then fail "green control: $name: the checker refused a harmless change" "$(grep '^FAIL' <<<"$c" | head -n 1 | head -c 300)"
+  else pass "green control: $name: the checker stays GREEN"; fi
+}
+CFG_IMP="import { APP_ORIGIN, APP_PORT, HOST, PROJECT_DEFS, SPEC_PROJECTS } from './e2e/support/constants.ts';"
+CFG_IMP_NO="import { APP_ORIGIN, APP_PORT, HOST, SPEC_PROJECTS } from './e2e/support/constants.ts';"
+hmut "the config imports PROJECT_DEFS from another file (the reviewer's reproducer: a second table)" "projects are EXACTLY the mapping.*PROJECT_DEFS is bound by" "gal/playwright.config.ts" "$CFG_IMP" "$CFG_IMP_NO"$'\nimport { PROJECT_DEFS } from \'./e2e/support/more-defs.ts\';'
+hmut "the config binds PROJECT_DEFS by an import alias" "projects are EXACTLY the mapping.*PROJECT_DEFS is bound by" "gal/playwright.config.ts" "$CFG_IMP" "$CFG_IMP_NO"$'\nimport { OTHER as PROJECT_DEFS } from \'./e2e/support/more-defs.ts\';'
+hmut "the config shadows PROJECT_DEFS with a local declaration" "projects are EXACTLY the mapping.*PROJECT_DEFS occurs 3 times" "gal/playwright.config.ts" "export default defineConfig({" $'const PROJECT_DEFS = [{ name: \'x\', width: 1, scheme: \'light\' }];\nexport default defineConfig({'
+hmut2 "the built config is overridden by Object.assign and exported by name" "projects are EXACTLY the mapping.*Object.assign" "gal/playwright.config.ts" "export default defineConfig({" "const config = defineConfig({" $'  ],\n});' $'  ],\n});\nObject.assign(config, OVERRIDES);\nexport default config;'
+hmut2 "the built config's projects are assigned after the fact" "projects are EXACTLY the mapping.*an assignment to a .+projects.+ property" "gal/playwright.config.ts" "export default defineConfig({" "const config = defineConfig({" $'  ],\n});' $'  ],\n});\nconfig.projects = [];\nexport default config;'
+hmut "the projects expression itself differs (a width)" "projects are EXACTLY the mapping.*the .projects:. expression differs from the one pinned mapping" "gal/playwright.config.ts" "height: 800" "height: 801"
+hgreen "a new use: option in the config" "gal/playwright.config.ts" "use: { baseURL: APP_ORIGIN, " "use: { locale: 'en-US', baseURL: APP_ORIGIN, "
+hgreen "a second reporter in the config" "gal/playwright.config.ts" "['./e2e/support/guard-reporter.ts']]," "['./e2e/support/guard-reporter.ts'], ['list']],"
+hgreen "an expect: option in the config" "gal/playwright.config.ts" "  outputDir:" $'  expect: { timeout: 5_000 },\n  outputDir:'
 if [[ "$ctl_ok" == 1 ]]; then
   d="$(place shards-symlink)"; mv "$d/gal/e2e/shards" "$d/gal/e2e/shards.real" && ln -s shards.real "$d/gal/e2e/shards"; c="$(chk "$d")"
   if grep -E "^FAIL .*e2e/shards follows the root's grammar.*symlink" <<<"$c" >/dev/null; then pass "mutation: the shards file is a symlink: the checker is RED (symlink)"
@@ -1335,6 +1422,9 @@ if [[ "$ctl_ok" == 1 ]]; then
   d="$(place shards-dir-symlink)"; mv "$d/gal/e2e" "$d/gal/e2e.real" && ln -s e2e.real "$d/gal/e2e"; c="$(chk "$d")"
   if grep -E "^FAIL .*e2e/shards follows the root's grammar.*symlink" <<<"$c" >/dev/null; then pass "mutation: the e2e directory is a symlink: the checker is RED (symlink)"
   else fail "mutation: a symlinked e2e directory was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+  d="$(place shards-unit-symlink)"; mv "$d/gal" "$d/gal.real" && ln -s gal.real "$d/gal"; c="$(chk "$d")"
+  if grep -E "^FAIL .*e2e/shards follows the root's grammar.*unit directory apps/gallery is a symlink" <<<"$c" >/dev/null; then pass "mutation: the unit directory apps/gallery is a symlink: the checker is RED (unit directory apps/gallery is a symlink)"
+  else fail "mutation: a symlinked unit directory was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
 fi
 hmut "the global time bound is removed from the config" "keeps the guard reporter and a global time bound" "gal/playwright.config.ts" "  globalTimeout," ""
 hmut "the derived time limit is replaced by a fixed one" "the time limit is DERIVED from the test count" "gal/playwright.config.ts" "globalTimeout = plan.ms;" "globalTimeout = 360_000;"
@@ -1360,7 +1450,114 @@ hmut "the rows spec no longer judges the click targets" "rows.spec.ts runs the c
 hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "generateBundle(_options, bundle) {" "generateBundleOff(_options, bundle) {"
 hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
+hmut "an interactive run is no longer decided before the limit is derived (the sharded listing would be refused past the ceiling)" "decides an interactive run \(--headed among them\) BEFORE" "gal/e2e/support/time-limit.ts" "const unmodelled = sel.interactive ?" "const unmodelled = false ?"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
+# the wrapper headroom (finding: per-piece wrapper headroom) and the wrapper's own kill message
+cfg_pre="$(sed -n "s/.*preflight\.ts', import\.meta\.url))\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
+cfg_man="$(sed -n "s/.*scripts\/manifest\.ts', import\.meta\.url)), MANIFEST_PATH\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
+if [[ "$cfg_pre" == "$((PREFLIGHT_S * 1000))" && "$cfg_man" == "$((MANIFEST_S * 1000))" && "$WRAP_HEADROOM_S" -ge $((TSC_S + PREFLIGHT_S + MANIFEST_S + WRAP_MARGIN_S)) && "$WRAP_MARGIN_S" -gt 0 ]]; then pass "wrapper headroom: ${WRAP_HEADROOM_S} s = type check ${TSC_S} + pre-flight ${PREFLIGHT_S} (the config's spawnSync timeout) + manifest ${MANIFEST_S} (the config's) + margin ${WRAP_MARGIN_S}, for the whole run and every piece"
+else fail "wrapper headroom: the config's pre-flight/manifest timeouts are not the ones the headroom constant states" "config pre-flight '${cfg_pre:-none}' ms vs ${PREFLIGHT_S} s, manifest '${cfg_man:-none}' ms vs ${MANIFEST_S} s"; fi
+# the wrapper's attribution is decided from the OUTPUT: with the runner's own global-limit line in it the runner's limit fired first and the run then hung; without it the phases before the limit ran long
+WRAP_MSG_NOLIMIT="the wrapper stopped the run; the runner's limit had NOT fired"
+WRAP_MSG_LIMIT="the runner's limit fired and the run did not exit afterwards; the wrapper stopped it"
+wcase_nolimit() { ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo "phase output"; sleep 5' ); }
+wcase_limit() { ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo "Error: Timed out waiting 360s for the entire test run"; sleep 5' ); }
+wo="$(wcase_nolimit)"; wrc=$?
+if [[ $wrc -eq 124 && "$wo" == *"$WRAP_MSG_NOLIMIT"* && "$wo" != *"$WRAP_MSG_LIMIT"* && "$wo" == "phase output"* ]]; then pass "wrapper kill: a command that outlives the wrapper with no runner timeout line is stopped with status 124 and says the runner's limit had NOT fired; its output is kept: $(tail -n 1 <<<"$wo" | head -c 130)..."
+else fail "wrapper kill: the suite's own timeout (runner's limit not fired) is not announced" "rc $wrc, output: $(head -c 300 <<<"$wo")"; fi
+wo="$(wcase_limit)"; wrc=$?
+if [[ $wrc -eq 124 && "$wo" == *"$WRAP_MSG_LIMIT"* && "$wo" != *"$WRAP_MSG_NOLIMIT"* && "$wo" == *"Timed out waiting 360s"* ]]; then pass "wrapper kill: a command that printed the runner's timeout line and then hung is stopped with status 124 and says the runner's limit fired and the run did not exit: $(tail -n 1 <<<"$wo" | head -c 130)..."
+else fail "wrapper kill: the suite's own timeout (runner's limit fired, run hung) is not announced" "rc $wrc, output: $(head -c 300 <<<"$wo")"; fi
+wmut_attr() { # <name> <sed expression over wrap_run>: the attribution mutant must change the text of at least one of the two cases
+  local m a b
+  m="$(declare -f wrap_run | sed "$2")"
+  [[ "$m" != "$(declare -f wrap_run)" ]] || { fail "wrapper mutant '$1' did not change wrap_run"; return; }
+  a="$( eval "$m"; wcase_nolimit )"; b="$( eval "$m"; wcase_limit )"
+  if [[ "$a" != *"$WRAP_MSG_NOLIMIT"* || "$b" != *"$WRAP_MSG_LIMIT"* ]]; then pass "wrapper mutant '$1' is RED (control above GREEN): no-limit case says '$(tail -n 1 <<<"$a" | head -c 60)...', limit case says '$(tail -n 1 <<<"$b" | head -c 60)...'"
+  else fail "wrapper mutant '$1' was not told apart"; fi
+}
+wmut_attr "the attribution reversed" 's/if is_runner_limit_line "\$o"/if ! is_runner_limit_line "$o"/'
+wmut_attr "the recogniser not consulted" 's/if is_runner_limit_line "\$o"/if false/'
+# a child that IGNORES TERM (the ignore is inherited by what it execs): without -k the wrapper waits for it; with -k it is gone within limit + grace. The child would sleep 8 s; the wrapper's time is 2 s + grace 1 s, and the assertion is an upper bound of 7 s on a KILL (about 3 s in practice, 4 s of margin), never a wait for something to finish, so it cannot flake short of a host stalled for seconds; a child that survives is killed here
+wwait_pid() { # <pid file>: prints the pid once the file holds one (bounded wait, 15 s: a helper that is slow to start under load is waited for, never read as absent); status 1 when it never did
+  local i; for i in $(seq 1 150); do [[ -s "$1" ]] && { cat "$1"; return 0; }; sleep 0.1; done; return 1
+}
+wcase_term() { # prints "<rc> <seconds> <alive|gone|nopid>"; the child sleeps 12 s and the wrapper's time is 2 s + grace 1 s: a KILL is back in about 3 s, the missing -k only after the child's 12 s, the bound (8 s, whole-second clock) sits between with 5 s of margin on the left
+  local pf="$tmp/term-pid" t0=$SECONDS r pid alive=gone; rm -f "$pf"
+  ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo $$ >"$1"; trap "" TERM; exec sleep 12' _ "$pf" ) >/dev/null; r=$?
+  local s=$((SECONDS - t0))
+  if pid="$(wwait_pid "$pf")"; then wrap_alive "$pid" && { alive=alive; kill -KILL "$pid" 2>/dev/null; }; else alive=nopid; fi
+  echo "$r $s $alive"
+}
+read -r t_rc t_s t_alive < <(wcase_term)
+if [[ "$t_rc" == 124 && "$t_alive" == gone && $t_s -lt 8 ]]; then pass "wrapper kill: a child that ignores TERM is killed after the grace (-k): status 124, gone, back in ${t_s} s with limit 2 + grace 1 (before: it kept the wrapper for the child's whole 12 s)"
+else fail "wrapper kill: a TERM-ignoring child outlived the wrapper" "rc $t_rc, ${t_s} s, $t_alive"; fi
+m="$(declare -f wrap_run | sed 's/ -k "\$WRAP_KILL_S"//')"
+if [[ "$m" != "$(declare -f wrap_run)" ]]; then read -r m_rc m_s m_alive < <(eval "$m"; wcase_term)
+  if [[ "$m_alive" != nopid && ! ( "$m_rc" == 124 && "$m_alive" == gone && $m_s -lt 8 ) ]]; then pass "wrapper mutant 'timeout without -k' is RED (control above GREEN): rc $m_rc, ${m_s} s, $m_alive"; else fail "wrapper mutant 'timeout without -k' was not told apart" "rc $m_rc, ${m_s} s, $m_alive"; fi
+else fail "wrapper mutant 'timeout without -k' did not change wrap_run"; fi
+# a process in its OWN session (a browser, the preview server) is not in timeout's group: the sweep stops it, scoped to this run's scratch directory; a process outside the scratch directory is left alone
+# The helpers below are started BEFORE the wrapped command, in their own session, and the case waits (bounded, generous) for their pid file: a helper slow to start under load is waited for, never read as absent.
+wspawn_scratch() { # <pid file>: a detached process whose command line holds the scratch directory (the pid file path); its pid goes to the file
+  python3 -I -B -c 'import os,sys,time; os.setsid(); open(sys.argv[1],"w").write(str(os.getpid())); time.sleep(30)' "$1" </dev/null >/dev/null 2>&1 &
+}
+PV_TEST_PORT=47183   # a port nothing real uses: the hermetic cases never name the gallery's own, so they cannot meet a preview server of another session
+wspawn_pv() { # <pid file> <working directory>: a detached process whose command line reads `vite preview ... --port <PV_TEST_PORT> --strictPort` and whose working directory is the one given; nothing run-specific in its command line (the pid file is only an argument of the launcher, gone with the exec)
+  python3 -I -B -c 'import os,sys; os.setsid(); os.chdir(sys.argv[2]); open(sys.argv[1],"w").write(str(os.getpid())); os.execvp("sleep", ["node vite preview --outDir .e2e-out/gallery --host 127.0.0.1 --port " + sys.argv[3] + " --strictPort", "30"])' "$1" "$2" "$PV_TEST_PORT" </dev/null >/dev/null 2>&1 &
+}
+wcase_sweep() { # prints "<detached: alive|gone> <bystander: alive|gone>"
+  local pf="$tmp/sweep-mark" d=gone b=gone dpid bpid
+  rm -f "$pf"; sleep 20 & bpid=$!; wspawn_scratch "$pf"
+  if dpid="$(wwait_pid "$pf")"; then
+    ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 sleep 6 ) >/dev/null
+    wrap_alive "$dpid" && { d=alive; kill -KILL "$dpid" 2>/dev/null; }   # wrap_alive: a zombie (reparented to a pid 1 that does not reap) is gone
+  else d=nopid; fi
+  kill -0 "$bpid" 2>/dev/null && { b=alive; kill -KILL "$bpid" 2>/dev/null; }; wait "$bpid" 2>/dev/null
+  echo "$d $b"
+}
+wcase_pv() { # <with|without: the preview-port argument> <working directory of the fake preview server>: prints "<alive|gone|nopid>"
+  local pf="$tmp/pv-mark.$RANDOM" pid st=gone a=()
+  [[ "$1" == with ]] && a=(--preview-port="$PV_TEST_PORT")
+  wspawn_pv "$pf" "$2"
+  if pid="$(wwait_pid "$pf")"; then
+    sleep 0.3   # the pid is written just before the exec that drops the launcher's own arguments (the pid file path, under the scratch directory): let the exec happen
+    ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run ${a[@]+"${a[@]}"} 0 sleep 6 ) >/dev/null
+    wrap_alive "$pid" && { st=alive; kill -KILL "$pid" 2>/dev/null; }
+  else st=nopid; fi
+  echo "$st"
+}
+read -r s_d s_b < <(wcase_sweep)
+if [[ "$s_d" == gone && "$s_b" == alive ]]; then pass "wrapper kill: a process in its own session whose command line holds the run's scratch directory is stopped by the wrapper-kill sweep, and an unrelated process is left alone"
+else fail "wrapper kill: the sweep" "detached $s_d, bystander $s_b"; fi
+m="$(declare -f wrap_run | sed 's/^\( *\)wrap_sweep\( .*\)\{0,1\};*$/\1:;/')"
+if [[ "$m" != "$(declare -f wrap_run)" ]]; then read -r ms_d _ < <(eval "$m"; wcase_sweep)
+  [[ "$ms_d" == alive ]] && pass "wrapper mutant 'the sweep not called' is RED (control above GREEN): the detached process is still alive" || fail "wrapper mutant 'the sweep not called' was not told apart" "detached $ms_d"
+else fail "wrapper mutant 'the sweep not called' did not change wrap_run"; fi
+# THE PORT IS NOT THE RUN. A process of ANOTHER session whose command line is `vite preview ... --port <port>` (the gallery's preview server on the same port) and whose working directory is OUTSIDE this run's scratch directory must survive the sweep: in a hermetic call (no preview-port argument: the six cases above), and even in a live call that names the port (the working directory is not this run's). A fake of the run's OWN preview server (working directory under the scratch directory) is stopped by a live call. The decoys use a port of this suite's own (PV_TEST_PORT), never the gallery's.
+mkdir -p "$tmp/pvws/apps/gallery"
+pv1="$(wcase_pv without /)"
+if [[ "$pv1" == alive ]]; then pass "wrapper sweep: a same-port 'vite preview' process outside the scratch directory survives every hermetic wrapper call (no preview-port argument: the port is not looked at): $pv1"
+else fail "wrapper sweep: a preview-server look-alike outside the scratch directory did not survive a hermetic wrapper call" "decoy $pv1"; fi
+pv2="$(wcase_pv with /)"
+if [[ "$pv2" == alive ]]; then pass "wrapper sweep: even a live call that names the port leaves a same-port 'vite preview' process whose working directory is outside the scratch directory alone: $pv2"
+else fail "wrapper sweep: a same-port preview-server look-alike outside the scratch directory was stopped by a live call" "decoy $pv2"; fi
+if [[ -d /proc/self/cwd ]]; then
+  pv3="$(wcase_pv with "$tmp/pvws/apps/gallery")"
+  if [[ "$pv3" == gone ]]; then pass "wrapper sweep: the run's own preview server (same port, working directory under the scratch directory) is stopped by a live call: $pv3"
+  else fail "wrapper sweep: the run's own preview server look-alike was not stopped by a live call" "server $pv3"; fi
+else skip "wrapper sweep: the run's own preview server is stopped by a live call" "no /proc: the working directory cannot be proven, so the sweep selects nothing by port here (Linux only; the live tier runs in the runner image)"; fi
+# mutants: (1) the old rule (the port alone, for every call: the working-directory proof removed and the port always handed to the sweep) kills the decoy of a hermetic call; (2) the working-directory proof removed from a live call kills the decoy outside the scratch directory
+m1w="$(declare -f wrap_run | sed 's/wrap_sweep "\$pv"/wrap_sweep "$PV_TEST_PORT"/')"; m1s="$(declare -f wrap_sweep | sed 's/ && wrap_cwd_in_scratch "\$pid"//')"
+m2s="$m1s"
+if [[ "$m1w" != "$(declare -f wrap_run)" && "$m1s" != "$(declare -f wrap_sweep)" ]]; then
+  read -r mp1 < <(eval "$m1w"; eval "$m1s"; wcase_pv without /)
+  [[ "$mp1" == gone ]] && pass "wrapper mutant 'the sweep selects by port alone, for every call' is RED (control above GREEN): the decoy outside the scratch directory was killed ($mp1)" || fail "wrapper mutant 'the sweep selects by port alone' was not told apart" "decoy $mp1"
+  read -r mp2 < <(eval "$m2s"; wcase_pv with /)
+  [[ "$mp2" == gone ]] && pass "wrapper mutant 'the working-directory proof removed from the port clause' is RED (control above GREEN): the decoy outside the scratch directory was killed by a live call ($mp2)" || fail "wrapper mutant 'the working-directory proof removed' was not told apart" "decoy $mp2"
+else fail "wrapper mutant 'the sweep selects by port' did not change wrap_run or wrap_sweep"; fi
+wo="$( wrap_run 5 echo fine )"; wrc=$?
+if [[ $wrc -eq 0 && "$wo" == "fine" ]]; then pass "wrapper kill: a command inside the limit passes through unchanged (status 0, output as is, no wrapper line)"
+else fail "wrapper kill: a fast command was altered" "rc $wrc, output: $(head -c 160 <<<"$wo")"; fi
 
 # ---- THE WRITE CHECK (the proof that nothing but the helpers writes), written once so the hermetic section proves it and the live section uses it
 # patch1/gpatch/wrows/theme_rebuild append the workspace-relative path they change to $wlog; after a mutant's setup and mutation, and before its test runs, the files
@@ -1613,7 +1810,7 @@ PY
         fail "live: pnpm e2e:prepare" "$(tier_failure_text "$out" "$rc" "$want" "$orig_tmpdir/ds-gallery-tier-$$.log" "")"
       elif [[ $tier_sharded -eq 0 ]]; then
         e0=$SECONDS
-        out="$(cd "$ws" && timeout $((cfg_ms / 1000 + 90)) pnpm --dir apps/gallery run e2e 2>&1)"; rc=$?
+        out="$(cd "$ws" && wrap_run --preview-port="$WRAP_PORT" $((cfg_ms / 1000)) pnpm --dir apps/gallery run e2e)"; rc=$?
         tier_secs=$((SECONDS - t0)); tier_ran=1
         summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
         if [[ $rc -eq 0 && "$summary" =~ ^$want\ passed && -z "$(grep -E '[0-9]+ (failed|skipped|flaky|did not run)' <<<"$out")" ]]; then
@@ -1633,7 +1830,7 @@ PY
         piece_args=("all=$tmp/piece-all.json"); speed_args=("all=$tmp/piece-all.json:$((SECONDS - e0)):$cfg_ms")
       else
         tier_ran=1
-        tsc_o="$(cd "$ws" && timeout 120 pnpm --dir apps/gallery exec tsc -p e2e/tsconfig.json 2>&1)" && pass "live: the tier's type check is clean (sharded run: once, before the pieces)" || fail "live: the tier's type check" "$(head -c 240 <<<"$tsc_o" | tr '\n' ' ')"
+        tsc_o="$(cd "$ws" && timeout $TSC_S pnpm --dir apps/gallery exec tsc -p e2e/tsconfig.json 2>&1)" && pass "live: the tier's type check is clean (sharded run: once, before the pieces)" || fail "live: the tier's type check" "$(head -c 240 <<<"$tsc_o" | tr '\n' ' ')"
         for proj in $(cat "$g/e2e/shards"); do   # the SHARDS FILE is the one source of the pieces: it is what the monorepo's CI runs, and the hermetic rule keeps it equal to the table's projects (a piece the file lacks would also be missing from the union judged below)
           read -r pwant _ < <(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --count "$g/.e2e-out/manifest.json" "$proj")
           read -r _ pms < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" "$proj" 2>/dev/null)
@@ -1641,7 +1838,7 @@ PY
           [[ "$pl" == "$pwant" ]] || { fail "live: the runner lists a different count for the piece $proj than the manifest's" "listed ${pl:-none}, manifest $pwant"; piece_bad=1; }
           listed_sum=$((listed_sum + ${pl:-0}))
           rm -f "$g/.e2e-report/results.json" "$g/.e2e-out/applied-limit.json"; p0=$SECONDS
-          pout="$(cd "$ws" && timeout $(( ${pms:-600000} / 1000 + 150)) pnpm --dir apps/gallery run e2e "--project=$proj" 2>&1)"; prc=$?   # the CI form: the argument is appended to the unit's e2e script (its type check runs per piece, as in CI)
+          pout="$(cd "$ws" && wrap_run --preview-port="$WRAP_PORT" $(( ${pms:-600000} / 1000)) pnpm --dir apps/gallery run e2e "--project=$proj")"; prc=$?   # the CI form: the argument is appended to the unit's e2e script (its type check runs per piece, as in CI)
           [[ -f "$g/.e2e-report/results.json" ]] && cp "$g/.e2e-report/results.json" "$tmp/piece-$proj.json"
           piece_args+=("$proj=$tmp/piece-$proj.json"); report_files+=("$tmp/piece-$proj.json"); speed_args+=("$proj=$tmp/piece-$proj.json:$((SECONDS - p0)):${pms:-600000}")
           applied="$(sed -n 's/^{"ms":\([0-9]*\),.*"mode":"\([a-z]*\)".*/\1 \2/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null)"
@@ -1656,6 +1853,12 @@ PY
             if [[ $pn -gt 0 ]]; then head -n 30 <<<"$ptitles" | sed 's/^/       failing: /'; fi
           fi
         done
+        # the runner's OWN full listing of the whole tier must be the manifest's count too: the pieces above sum only the projects NAMED in the shards file, so a project that exists at run time (a side-effect import adds it) and is in no shard would otherwise pass in sharded mode.
+        # The plain `--list` (`lst`) cannot be that listing here: a tier that NEEDS sharding is past the ceiling (today's is not, but the mode must work when it is), and the config refuses a whole-tier run past it (`--list` included), so it prints no total. The listing is therefore taken with `--headed`: the limit module reads it as an interactive run, gives it the
+        # ceiling and does not derive (so does not refuse) a limit (time-limit.ts planFor), and `--list` runs no browser and opens no window. It lists every project the runner knows, the table's or not. Hermetic rule: the module keeps that order of decisions (the interactive branch before limitFor).
+        lst_all="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list --headed 2>&1)"
+        full_listed="$(tail -n 1 <<<"$lst_all" | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
+        [[ "$full_listed" == "$want" ]] && pass "live: sharded: the runner's full listing of the whole tier (${lst_all##*$'\n'}) is the count computed from the manifest, so no project exists at run time outside the table and the shards" || { piece_bad=1; fail "live: sharded: the runner's full listing differs from the manifest's count (a project in no shard?)" "listed ${full_listed:-none}, manifest $want"; }
         tier_secs=$((SECONDS - t0))
         [[ $piece_bad -eq 0 && $listed_sum -eq $want ]] && pass "live: the tier, SHARDED per browser project (each piece under the limit the config applied, which is its own derived one), has every piece green and the runner's listed counts add up to the manifest's ($want):$piece_summary" || fail "live: a piece of the sharded tier was not green, was not run under its derived limit, or the listed counts do not add up" "pieces listed $listed_sum of $want"
       fi

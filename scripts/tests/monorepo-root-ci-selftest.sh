@@ -3,7 +3,7 @@
 # and its discovery script (scripts/monorepo-ci-matrix.py). Hermetic, no network, no Docker, no GitHub: the workflow's
 # own shell steps are extracted from the YAML and run against synthetic inputs, the discovery script against trees
 # built with the real assembler, and every guarded thing has a mutant with a GREEN control (the same check on an
-# unmutated copy placed the same way). Cases: actionlint (SKIP when absent; CI has it), static rules of the YAML
+# unmutated copy placed the same way). Cases: actionlint (SKIP when absent; FAIL when present without shellcheck; CI has both), static rules of the YAML
 # (permissions, triggers, pinned uses, no ${{ }} in run:, aggregate shape), discovery on assembled trees and on
 # broken inventories and checker-decided targets (catch-all, unreadable Makefile, optional targets), the aggregate script
 # on synthetic results and its env wiring, the unit-path step, the per-language branch table, failing make/pnpm (no `|| true`),
@@ -70,8 +70,165 @@ scoped() { local dec=" $1 " kv; shift; local -a ev=()
   done
   shift; [[ "$1" == bash ]] && shift && set -- "$bashbin" "$@"
   env -i HOME="$HOME" CI=true "${ev[@]+"${ev[@]}"}" "$@"; }
+# ---- the SC2015 recogniser (a fallback: shellcheck itself is authoritative where it reports the rule)
+# `A && B || C` is not if-then-else: C also runs when B fails. MEASURED over A, B in {command, [ ] test} and C in {command, { c; d; },
+# { echo x; exit 1; }, true, :, echo x, exit 1}: shellcheck 0.9.0 (the CI runner's) reports SC2015 for every shape except C = echo or exit;
+# version 0.11.0 still reports it, but only when B is a command (not a [ ] test) and C is not true, :, echo or exit. So 0.11 reports
+# a subset of what 0.9.0 reports, and a developer machine on 0.11 passes shapes CI refuses (the old guard line, [ ] && [ ] || { echo; exit 1; }).
+# This recogniser flags exactly the 0.9.0 set (the union of both versions), as the fallback on a machine with the newer shellcheck.
+# COVERS: the pattern at one command-list level, also split over lines after `&&`/`||`/`|`/a backslash, inside `$( )`, `( )`,
+# `{ ; }` groups, double quotes, after then/do/else, and in a case arm; a `&&` chain longer than two operands.
+# DOES NOT FLAG (neither shellcheck version does, measured): `A && B || C` when C starts with echo, printf, exit or return;
+# the pattern in the CONDITION of if/elif/while/until, `a && b; c || d`, `[[ a && b ]] || c`,
+# and anything inside quotes or comments. DOES NOT SEE: a pattern built by eval.
+# Backticks hold a COMMAND, so the pattern inside them is flagged rightly (measured: shellcheck 0.9.0 and 0.11.0 both report SC2015 there).
+# KNOWN FALSE ALARM (flagged although it is data; pinned in FALSE_ALARM below): the body of a here-document is read as commands.
+# A workflow step that carries the pattern in a here-document body is flagged: rewrite it.
+# It is not a shell parser: `${ ; }` is not entered; shellcheck remains the judge of everything else.
+cat >"$tmp/sc2015.py" <<'E'
+import re
+
+def _match(s, i, open_c, close_c):
+    """index of the bracket closing the one opened just before i (quotes and escapes skipped); len(s) when unbalanced"""
+    depth, n = 1, len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'":
+            j = s.find("'", i + 1)
+            i = n if j < 0 else j + 1
+            continue
+        if c == '"':
+            i = _dq(s, i + 1, [])
+            continue
+        if c == open_c:
+            depth += 1
+        elif c == close_c:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return n
+
+def _dq(s, i, subs):
+    """index just past the double-quoted string whose body starts at i; $( ) bodies go to subs"""
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i += 2
+        elif s.startswith("$(", i) and not s.startswith("$((", i):
+            j = _match(s, i + 2, "(", ")")
+            subs.append(s[i + 2:j])
+            i = j + 1
+        elif c == '"':
+            return i + 1
+        else:
+            i += 1
+    return n
+
+def _flat(s, subs):
+    out, i, n = [], 0, len(s)
+    while i < n:
+        c = s[i]
+        prev = s[i - 1] if i else "\n"
+        if c == "\\" and i + 1 < n:
+            out.append(" " if s[i + 1] == "\n" else "x")
+            i += 2
+        elif c == "'":
+            j = s.find("'", i + 1)
+            out.append("''")
+            i = n if j < 0 else j + 1
+        elif c == '"':
+            i = _dq(s, i + 1, subs)
+            out.append("''")
+        elif c == "#" and prev in " \t\n;&|(":
+            while i < n and s[i] != "\n":
+                i += 1
+        elif s.startswith("$((", i):
+            j = _match(s, i + 3, "(", ")")
+            out.append("X")
+            i = j + 2
+        elif s.startswith("$(", i):
+            j = _match(s, i + 2, "(", ")")
+            subs.append(s[i + 2:j])
+            out.append("X")
+            i = j + 1
+        elif s.startswith("${", i):
+            j = s.find("}", i)
+            out.append("X")
+            i = n if j < 0 else j + 1
+        elif c == "[" and s.startswith("[[", i) and prev in " \t\n;&|(!":
+            j = s.find("]]", i)
+            out.append("X")
+            i = n if j < 0 else j + 2
+        elif c == "(":
+            j = _match(s, i + 1, "(", ")")
+            subs.append(s[i + 1:j])
+            out.append("X")
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+def sc2015(text, _depth=0):
+    """the lines (stripped, <= 80 chars) in which `A && B || C` stands in a command list"""
+    subs, hits = [], []
+    flat = _flat(text, subs)
+    while True:                      # { ...; } groups are one operand; their bodies are lists of their own
+        m = re.search(r"(?:(?<=\s)|^)\{\s([^{}]*)\}", flat)
+        if not m:
+            break
+        subs.append(m.group(1))
+        flat = flat[:m.start()] + "X" + flat[m.end():]
+    flat = re.sub(r"(&&|\|\||\|)[ \t]*\n\s*", r"\1 ", flat)
+    for seg in re.split(r"[;\n]", flat):
+        seg = seg.strip()
+        while True:
+            m = re.match(r"(then|do|else|!)\s+", seg)
+            if not m:
+                break
+            seg = seg[m.end():]
+        seg = re.sub(r"^[^\s]*\)\s+", "", seg)          # a case arm's pattern
+        if re.match(r"(if|elif|while|until)\b", seg):
+            continue
+        parts = [x.strip() for x in re.split(r"(&&|\|\|)", seg)]
+        if "&&" in parts and "||" in parts[parts.index("&&"):]:
+            c = parts[parts.index("||", parts.index("&&")) + 1:]
+            if c and not re.match(r"(echo|printf|exit|return)\b", c[0]):      # shellcheck 0.9 does not report these as C
+                hits.append(seg[:80])
+    if _depth < 8:
+        for sub in subs:
+            hits += sc2015(sub, _depth + 1)
+    return hits
+E
+# sc2015_shapes: every shape the recogniser claims to flag is flagged, every shape it must not flag is not (ONE python process)
+sc2015_shapes() { "$py" -I -B - "$tmp/sc2015.py" <<'E'
+import sys
+ns = {}
+exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"), ns)
+RED = [r"a && b || c", r'[ "$x" = y ] && echo ok || ls', "a && b || true", 'a && b || { echo x; exit 1; }', "a &&\n  b || c", "a && b ||\n  c", "a && \\\n  b || c",
+       'x="$( a && b || c )"', "x=$(a && b || c)", 'x="$(a &&\n b || c)"', "( a && b || c )", "{ a && b || c; }",
+       "a && { b; } || c", "if x; then a && b || c; fi", "for i in 1; do a && b || c; done",
+       "case $x in\n  y) a && b || c;;\nesac", "a && b && c || d", "echo go; a && b || c", "a && b | c || d", "x=`a && b || c`"]
+GREEN = ["a && b || echo c", "a && b || exit 1", "a && b || return 1", 'a && b || printf c >&2', '[ "$x" = y ] && echo ok || echo no', "a && b; c || d", "a && b\nc || d", "[[ a && b ]] || c", "[[ a && b ]] || [[ c && d ]] || e", "if a && b || c; then x; fi",
+         "while a && b || c; do x; done", "a || b && c", "a && b", "a || b || c", 'echo "a && b || c"', "echo 'a && b || c'",
+         "a # b && c || d", 'if ! { [ "$a" = true ] && [ "$b" -gt 0 ]; }; then exit 1; fi', 'x="${y:-a && b || c}"']
+# known false alarm, pinned to the CURRENT behaviour (flagged although data): a here-document body is read as commands
+FALSE_ALARM = ["cat <<X\na && b || c\nX"]
+bad = [("not flagged", t) for t in RED if not ns["sc2015"](t)] + [("wrongly flagged", t) for t in GREEN if ns["sc2015"](t)] \
+    + [("known false alarm no longer flagged (update the header)", t) for t in FALSE_ALARM if not ns["sc2015"](t)]
+for k, t in bad:
+    print("%s: %r" % (k, t))
+print("%d red shapes, %d green shapes, %d known false alarms" % (len(RED), len(GREEN), len(FALSE_ALARM)))
+sys.exit(1 if bad else 0)
+E
+}
 # static <module>: the rules of the YAML itself; one finding per line, exit 1 when any
-static() { "$py" -I -B - "$1/$WF" <<'E'
+static() { "$py" -I -B - "$1/$WF" "$tmp/sc2015.py" <<'E'
 import re, sys, yaml
 text = open(sys.argv[1]).read()
 d = yaml.safe_load(text)
@@ -290,15 +447,13 @@ for j, job in d["jobs"].items():
                 bad.append("job %s: step %r reads $%s but does not declare it in its own env:" % (j, s.get("name", run[:30]), v))
 if isinstance(trig, dict) and "schedule" in trig:
     bad.append("a schedule trigger: the README states this workflow has no schedule and nothing runs nightly")
-# shellcheck SC2015 (`A && B || C` is not if-then-else): CI's actionlint runs shellcheck on every run: script when the runner has it
-# (ubuntu-latest does, the gate image does not), so the pattern is refused here, where the gate image can see it.
+# shellcheck SC2015 (`A && B || C` is not if-then-else): the recogniser in $tmp/sc2015.py (see its header for what it covers)
+_ns = {}
+exec(compile(open(sys.argv[2]).read(), sys.argv[2], "exec"), _ns)
 for j, job in d["jobs"].items():
     for s in job.get("steps", []):
-        for ln in str(s.get("run", "")).splitlines():
-            flat = re.sub(r"\"[^\"]*\"|'[^']*'", "''", ln.split("#")[0])
-            flat = re.sub(r"\{[^{}]*\}", "X", flat)    # a { ...; } group is one operand
-            if re.search(r"(?<![&|])&&(?!&).*\|\|", flat) and not re.match(r"\s*(if|elif|while|until)\b", flat):
-                bad.append("job %s: step %r: `A && B || C` (shellcheck SC2015): %s" % (j, s.get("name", "?"), ln.strip()[:80]))
+        for hit in _ns["sc2015"](str(s.get("run", ""))):
+            bad.append("job %s: step %r: `A && B || C` (shellcheck SC2015): %s" % (j, s.get("name", "?"), hit))
 for b in bad:
     print(b)
 sys.exit(1 if bad else 0)
@@ -1022,10 +1177,26 @@ R="$tmp/real"
 
 # ---- 1. actionlint
 al="$(command -v actionlint || true)"; [[ -z "$al" && -x "$(go env GOPATH 2>/dev/null)/bin/actionlint" ]] && al="$(go env GOPATH)/bin/actionlint"
-if [[ -n "$al" ]]; then is "actionlint is clean on the root workflow" 0 "$al" "$R/$WF"; else skip "actionlint on the root workflow" "actionlint not installed (CI has it)"; fi
+# al_run <workflow> <actionlint>: actionlint WITH shellcheck or not at all. actionlint runs shellcheck on every run: script only
+# when shellcheck is on PATH; without it the lint is silently weaker, so that is a failure (exit 3), never a pass.
+# (No comment line here may BEGIN with the checker's name: it would be read as one of its directives.)
+al_run() { local v
+  command -v shellcheck >/dev/null 2>&1 || { echo "actionlint is present but shellcheck is not: the run: scripts would not be linted"; return 3; }
+  v="$(shellcheck --version | sed -n 's/^version: //p')"; echo "linted with shellcheck $v"
+  "$2" "$1"; }
+# a search path on which the checker cannot be found; replacing PATH is the point, and it stays inside the subshell
+# shellcheck disable=SC2123
+al_hidden() { ( PATH="$tmp/nosc"; al_run "$@" ); }
+mkdir -p "$tmp/nosc"
+if [[ -n "$al" ]]; then
+  is "actionlint (with shellcheck on PATH) is clean on the root workflow" 0 al_run "$R/$WF" "$al"
+  echo "     $(shellcheck --version 2>/dev/null | sed -n 's/^version: /actionlint linted with shellcheck /p')"
+  is "actionlint present, shellcheck hidden from PATH: the case FAILS (exit 3), it does not pass" 3 al_hidden "$R/$WF" "$al"
+else skip "actionlint on the root workflow" "actionlint not installed (CI has it)"; fi
 
 # ---- 2. static rules, then the other checks on the real module
 is "static: permissions, triggers, pinned uses, no \${{ }} in run:, aggregate shape" 0 static "$R"
+is "SC2015 recogniser: every shape it claims is flagged, every shape it must not flag is not" 0 sc2015_shapes
 is "aggregate: all success passes; a failed, cancelled, skipped or missing result of discover, root or units fails; e2e may be skipped only when has_e2e is exactly false" 0 agg_ok "$R"
 is "unit-path step: a unit directory passes; .., an absolute path, a missing directory, a space all fail" 0 pathstep "$R"
 is "run step: per-language branches, go verify base, empty targets, unknown language fails" 0 runstep "$R"
@@ -1764,7 +1935,7 @@ mut "e2e: a failing tier passes" "$WF" '            pnpm --dir "$UNIT_PATH" run 
 mut "e2e: prepare always runs (the flag is ignored)" "$WF" 'if [ "$PREPARE" = true ]; then' 'if true; then' e2erun
 # the shard dimension: each changed line of the job and of `required`, one mutant each (the control is the unmutated copy, GREEN)
 mut "e2e shards: the leg name uses the id only (shards would share a name and the guard could not count them)" "$WF" '    name: e2e ${{ matrix.label }}' '    name: e2e ${{ matrix.id }}' static
-mut "e2e shards: the leg name loses the `e2e ` prefix the guard counts by" "$WF" '    name: e2e ${{ matrix.label }}' '    name: ${{ matrix.label }}' static
+mut "e2e shards: the leg name loses the 'e2e ' prefix the guard's expected names carry" "$WF" '    name: e2e ${{ matrix.label }}' '    name: ${{ matrix.label }}' static
 mut "e2e shards: discover stops exporting e2e_legs" "$WF" "      e2e_legs: \${{ steps.matrix.outputs.e2e_legs }}
 " "" static
 mut "e2e shards: SHARD is a literal in the tier step" "$WF" '          SHARD: ${{ matrix.shard }}' '          SHARD: chromium' static
@@ -1801,9 +1972,45 @@ mut "e2e shards: the failure message does not tell about a partial re-run" "$WF"
 mut "e2e shards: the guard asks for another run's attempt (the path)" "$WF" 'attempts/$RUN_ATTEMPT/jobs' 'attempts/1/jobs' legs_run
 mut "e2e shards: the guard lists a single page of jobs (no --paginate)" "$WF" 'gh api --paginate "repos' 'gh api "repos' legs_run
 mut "e2e shards: the guard skips the has_e2e=false consistency (legs emitted with no tier)" "$WF" '[ "$E2E_LEGS" = 0 ] || { echo "::error::has_e2e is false' 'true || { echo "::error::has_e2e is false' legs_run
-mut "e2e shards: the guard accepts a tier with zero legs" "$WF" '[ "$HAS_E2E" != true ] || [ "$E2E_LEGS" -le 0 ]' 'false' legs_run
+mut "e2e shards: the guard accepts a tier with zero legs" "$WF" '! { [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ]; }' 'false' legs_run
 mut "e2e shards: the guard reads E2E_LEGS from another expression" "$WF" '          E2E_LEGS: ${{ needs.discover.outputs.e2e_legs }}' "          E2E_LEGS: \${{ '3' }}" static
-mut "e2e shards: the zero-legs guard is written A && B || C (shellcheck SC2015 in CI's actionlint)" "$WF" 'if [ "$HAS_E2E" != true ] || [ "$E2E_LEGS" -le 0 ]; then echo "::error::has_e2e is '"'"'$HAS_E2E'"'"' with $E2E_LEGS legs"; exit 1; fi' '[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::x"; exit 1; }' static
+GUARD='if ! { [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ]; }; then echo "::error::has_e2e is '"'"'$HAS_E2E'"'"' with $E2E_LEGS legs"; exit 1; fi'
+mut "e2e shards: the zero-legs guard is written A && B || C (SC2015: the recogniser)" "$WF" "$GUARD" '[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::x"; exit 1; }' static
+mut "e2e shards: the zero-legs guard is written A && B || C over three lines (the recogniser)" "$WF" "$GUARD" '[ "$HAS_E2E" = true ] &&
+            [ "$E2E_LEGS" -gt 0 ] ||
+            { echo "::error::x"; exit 1; }' static
+mut "e2e shards: the zero-legs guard is written A && B || C inside a command substitution (the recogniser)" "$WF" "$GUARD" ': "$( [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || true )"' static
+# the guard's own line, alone: it must fail CLOSED, also when `[` itself errors (an overflowing e2e_legs makes `[ -gt ]` exit 2)
+zeroguard() { local m="$1" dec n
+  step_run "$m" required "e2e legs that succeeded" >"$tmp/zg-step.sh" || return 99
+  n="$(grep -cF -- 'with $E2E_LEGS legs' "$tmp/zg-step.sh")"; [[ "$n" == 1 ]] || return 99
+  { echo 'set -eu'; grep -F -- 'with $E2E_LEGS legs' "$tmp/zg-step.sh"; } >"$tmp/zg.sh"
+  dec="$(step_env "$m" required "e2e legs that succeeded")" || return 99
+  zg() { scoped "$dec" HAS_E2E="$1" E2E_LEGS="$2" -- bash "$tmp/zg.sh" >/dev/null 2>&1; }
+  zg true 3 || return 1; zg true 1 || return 1
+  zg true 0 && return 1; zg true -1 && return 1; zg true "" && return 1; zg true abc && return 1
+  zg true 99999999999999999999 && return 1                         # `[` errors (exit 2): the guard still refuses
+  zg false 3 && return 1; zg "" 3 && return 1; zg maybe 3 && return 1
+  return 0; }
+is "zero-legs guard line, alone: passes for true with legs, fails closed for zero, negative, empty, non-numeric, overflowing, has_e2e not true" 0 zeroguard "$R"
+mut "e2e shards: the zero-legs guard fails OPEN when [ errors (written A || B, overflowing e2e_legs passes)" "$WF" 'if ! { [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ]; }; then' 'if [ "$HAS_E2E" != true ] || [ "$E2E_LEGS" -le 0 ]; then' zeroguard
+mut "e2e shards: the zero-legs guard accepts zero legs (-ge)" "$WF" '[ "$E2E_LEGS" -gt 0 ]; }; then' '[ "$E2E_LEGS" -ge 0 ]; }; then' zeroguard
+mut "e2e shards: the zero-legs guard no longer requires has_e2e to be true" "$WF" '! { [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ]; }' '! { [ "$E2E_LEGS" -gt 0 ]; }' zeroguard
+# the old shape through the REAL shellcheck, where it reports SC2015 (0.9.0 does; 0.11.0 does not for a [ ] test as B): actionlint turns RED;
+# a shellcheck that does not report this very line skips the mutant, the recogniser above is the cover. The probe tests the mutant's own line.
+# al_mod <module-copy> <actionlint>: GREEN (0) = the copy is clean, or the mutated copy is not flagged for SC2015; RED (1) = the mutated
+# copy's output carries SC2015. The unmutated copy (control) is judged by the exit code alone and must be clean. For the mutated copy
+# the output line is left in $tmp/al_mod.out: the SC2015 line when RED, the first lines of the actionlint output when it is not.
+OLDGUARD='[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::x"; exit 1; }'
+al_mod() { local o rc=0; o="$(al_run "$1/$WF" "$2" 2>&1)" || rc=$?
+  ! grep -qF -- "$GUARD" "$1/$WF" || return "$rc"   # the guard line is intact: this is the control
+  if grep -q 'SC2015' <<<"$o"; then grep -m1 'SC2015' <<<"$o" >"$tmp/al_mod.out"; return 1; fi
+  { echo "actionlint exit $rc, no SC2015 in its output:"; head -n 3 <<<"$o"; } >"$tmp/al_mod.out"; return 0; }
+sc_probe=""; command -v shellcheck >/dev/null 2>&1 && sc_probe="$(printf '#!/bin/bash\n%s\n' "$OLDGUARD" | shellcheck -s bash - 2>&1)"
+if [[ -n "$al" && "$sc_probe" == *SC2015* ]]; then
+  mut "actionlint (shellcheck reporting SC2015): the zero-legs guard written A && B || C -> actionlint RED" "$WF" "$GUARD" "$OLDGUARD" al_mod "$al"
+  [[ -s "$tmp/al_mod.out" ]] && sed 's/^/     al_mod: /' "$tmp/al_mod.out"
+else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 for the old guard line [ ] && [ ] || { echo; exit 1; } (0.9.0 does, 0.11.0 does not), or no actionlint: the recogniser mutants above are the cover"; fi
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
 
 echo
