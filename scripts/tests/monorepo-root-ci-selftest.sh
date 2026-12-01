@@ -71,14 +71,19 @@ scoped() { local dec=" $1 " kv; shift; local -a ev=()
   shift; [[ "$1" == bash ]] && shift && set -- "$bashbin" "$@"
   env -i HOME="$HOME" CI=true "${ev[@]+"${ev[@]}"}" "$@"; }
 # ---- the SC2015 recogniser (a fallback: shellcheck itself is authoritative where it reports the rule)
-# `A && B || C` is not if-then-else: C also runs when B fails. shellcheck <= 0.9 (the CI runner's) reports it as SC2015 through
-# actionlint; 0.11 no longer does, so a developer machine would pass what CI refuses. This recogniser keeps the construct caught there.
+# `A && B || C` is not if-then-else: C also runs when B fails. MEASURED over A, B in {command, [ ] test} and C in {command, { c; d; },
+# { echo x; exit 1; }, true, :, echo x, exit 1}: shellcheck 0.9.0 (the CI runner's) reports SC2015 for every shape except C = echo or exit;
+# version 0.11.0 still reports it, but only when B is a command (not a [ ] test) and C is not true, :, echo or exit. So 0.11 reports
+# a subset of what 0.9.0 reports, and a developer machine on 0.11 passes shapes CI refuses (the old guard line, [ ] && [ ] || { echo; exit 1; }).
+# This recogniser flags exactly the 0.9.0 set (the union of both versions), as the fallback on a machine with the newer shellcheck.
 # COVERS: the pattern at one command-list level, also split over lines after `&&`/`||`/`|`/a backslash, inside `$( )`, `( )`,
 # `{ ; }` groups, double quotes, after then/do/else, and in a case arm; a `&&` chain longer than two operands.
-# DOES NOT FLAG (shellcheck 0.9.0 does not either, measured): `A && B || C` when C starts with echo, printf, exit or return;
+# DOES NOT FLAG (neither shellcheck version does, measured): `A && B || C` when C starts with echo, printf, exit or return;
 # the pattern in the CONDITION of if/elif/while/until, `a && b; c || d`, `[[ a && b ]] || c`,
-# and anything inside quotes or comments. DOES NOT SEE: a pattern built by eval or inside a here-document body (read as plain text).
-# It is not a shell parser: backtick substitutions and `${ ; }` are not entered; shellcheck remains the judge of everything else.
+# and anything inside quotes or comments. DOES NOT SEE: a pattern built by eval.
+# KNOWN FALSE ALARMS (flagged although they are data; pinned in FALSE_ALARM below): the body of a here-document, and the inside of
+# backticks, are read as commands. A workflow step that carries the pattern in a here-document body is flagged: rewrite it.
+# It is not a shell parser: `${ ; }` is not entered; shellcheck remains the judge of everything else.
 cat >"$tmp/sc2015.py" <<'E'
 import re
 
@@ -211,10 +216,13 @@ RED = [r"a && b || c", r'[ "$x" = y ] && echo ok || ls', "a && b || true", 'a &&
 GREEN = ["a && b || echo c", "a && b || exit 1", "a && b || return 1", 'a && b || printf c >&2', '[ "$x" = y ] && echo ok || echo no', "a && b; c || d", "a && b\nc || d", "[[ a && b ]] || c", "[[ a && b ]] || [[ c && d ]] || e", "if a && b || c; then x; fi",
          "while a && b || c; do x; done", "a || b && c", "a && b", "a || b || c", 'echo "a && b || c"', "echo 'a && b || c'",
          "a # b && c || d", 'if ! { [ "$a" = true ] && [ "$b" -gt 0 ]; }; then exit 1; fi', 'x="${y:-a && b || c}"']
-bad = [("not flagged", t) for t in RED if not ns["sc2015"](t)] + [("wrongly flagged", t) for t in GREEN if ns["sc2015"](t)]
+# known false alarms, pinned to the CURRENT behaviour (flagged although data): a here-document body and backticks are read as commands
+FALSE_ALARM = ["cat <<X\na && b || c\nX", "x=`a && b || c`"]
+bad = [("not flagged", t) for t in RED if not ns["sc2015"](t)] + [("wrongly flagged", t) for t in GREEN if ns["sc2015"](t)] \
+    + [("known false alarm no longer flagged (update the header)", t) for t in FALSE_ALARM if not ns["sc2015"](t)]
 for k, t in bad:
     print("%s: %r" % (k, t))
-print("%d red shapes, %d green shapes" % (len(RED), len(GREEN)))
+print("%d red shapes, %d green shapes, %d known false alarms" % (len(RED), len(GREEN), len(FALSE_ALARM)))
 sys.exit(1 if bad else 0)
 E
 }
@@ -1987,12 +1995,14 @@ is "zero-legs guard line, alone: passes for true with legs, fails closed for zer
 mut "e2e shards: the zero-legs guard fails OPEN when [ errors (written A || B, overflowing e2e_legs passes)" "$WF" 'if ! { [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ]; }; then' 'if [ "$HAS_E2E" != true ] || [ "$E2E_LEGS" -le 0 ]; then' zeroguard
 mut "e2e shards: the zero-legs guard accepts zero legs (-ge)" "$WF" '[ "$E2E_LEGS" -gt 0 ]; }; then' '[ "$E2E_LEGS" -ge 0 ]; }; then' zeroguard
 mut "e2e shards: the zero-legs guard no longer requires has_e2e to be true" "$WF" '! { [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ]; }' '! { [ "$E2E_LEGS" -gt 0 ]; }' zeroguard
-# the old shape through the REAL shellcheck, where it still reports SC2015 (<= 0.9): actionlint turns RED; newer shellcheck does not, the recogniser above does
+# the old shape through the REAL shellcheck, where it reports SC2015 (0.9.0 does; 0.11.0 does not for a [ ] test as B): actionlint turns RED;
+# a shellcheck that does not report this very line skips the mutant, the recogniser above is the cover. The probe tests the mutant's own line.
 al_mod() { al_run "$1/$WF" "$2" >/dev/null; }
-sc_probe=""; command -v shellcheck >/dev/null 2>&1 && sc_probe="$(printf '#!/bin/bash\n[ "$1" = a ] && ls || true\n' | shellcheck -s bash - 2>&1)"
+OLDGUARD='[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::x"; exit 1; }'
+sc_probe=""; command -v shellcheck >/dev/null 2>&1 && sc_probe="$(printf '#!/bin/bash\n%s\n' "$OLDGUARD" | shellcheck -s bash - 2>&1)"
 if [[ -n "$al" && "$sc_probe" == *SC2015* ]]; then
-  mut "actionlint (shellcheck reporting SC2015): the zero-legs guard written A && B || C -> actionlint RED" "$WF" "$GUARD" '[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::x"; exit 1; }' al_mod "$al"
-else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 (or no actionlint): the recogniser mutants above are the cover"; fi
+  mut "actionlint (shellcheck reporting SC2015): the zero-legs guard written A && B || C -> actionlint RED" "$WF" "$GUARD" "$OLDGUARD" al_mod "$al"
+else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 for the old guard line [ ] && [ ] || { echo; exit 1; } (0.9.0 does, 0.11.0 does not), or no actionlint: the recogniser mutants above are the cover"; fi
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
 
 echo
