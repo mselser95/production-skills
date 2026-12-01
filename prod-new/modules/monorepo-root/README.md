@@ -97,6 +97,10 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   one anchored allow-list, the only door the reference passes before it reaches the CI matrix, where it is DATA). A missing,
   unreadable, oversized or malformed file, and a link at ANY part of the path (the file, or its `e2e` directory), is a finding at the file; a `runner-image` in a unit with NO `e2e` script is
   a finding too (a dead declaration); an `e2e` script on a `package` is a finding (only an app has a browser tier).
+  `e2e-shards`: the OPTIONAL `e2e/shards` file of a unit with a tier (see "Browser tiers"): one shard name per line,
+  `[a-z0-9][a-z0-9-]*` (at most 40 characters), 2 to 8 lines, no blank line, no comment, no duplicate, no CRLF, a link at any part
+  of its path refused; a finding at the file with the line number and the reason (`unit web: line 3 of e2e/shards repeats
+  'webkit' (first on line 1): a shard runs once`); a `shards` file in a unit with no `e2e` script is a dead declaration.
   `e2e-script`: the `e2e` and `e2e:prepare` scripts (when present, on any TS unit) follow the `ts-test` grammar: no `||`, `;` or
   newline outside quotes, no no-op `&&` tail, not a no-op as a whole, a non-empty string.
 - `pkg-name`: every `package.json` (the workspace packages and the root) has a `name` that is a non-empty string of at
@@ -202,7 +206,8 @@ unit has a browser tier: see "Browser tiers") and `required`
 What protects against a skipped unit. `required` needs EVERY other job and tests that each `needs.<job>.result` is
 `success`: a failed, cancelled or skipped `discover`, `root` or `units` is red, and `units` is `success` only when every leg
 of the matrix succeeded. There is no separate "legs equal units" count: it would compare the discovery output with itself
-(the matrix is the only list of units there is), so it could not fail. The matrix is exactly the discovery output (the
+(the matrix is the only list of units there is), so it could not fail. The one count that exists is the e2e one, and it does
+not compare discovery with itself: see "Browser tiers, shards". The matrix is exactly the discovery output (the
 selftest refuses a hard-coded one), discovery refuses zero units, and the strategy is `fail-fast: false` so one red unit does not
 cancel the other legs' evidence; `required` still fails in that case, because `needs.units.result` is `failure` as soon as one leg failed.
 
@@ -290,14 +295,18 @@ app of a repository implements and this root only runs:
   (`<registry>/<path>:<tag>@sha256:<64 hex>`; a registry port, when present, is 1-65535 with no leading zero). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
 - optionally a script `e2e:prepare`; when present it runs first (`pnpm --dir <unit> run e2e:prepare`) and builds what the tier needs
   from other workspace packages.
+- optionally `e2e/shards`, a tier that has outgrown one run: one shard name per line (`[a-z0-9][a-z0-9-]*`, 2 to 8 lines, no blank
+  line, no comment, no duplicate; rule `e2e-shards`). See "Browser tiers, shards" below.
 - the tier is `pnpm --dir <unit> run e2e`, as a NON-root user, on a workspace installed with `pnpm install --frozen-lockfile --ignore-scripts` at the root (the CI job runs that
   install; `make e2e` does not, and expects an existing install).
   The root sets no variable of its own (in particular none that stops a runner from downloading browsers: the image already has
   them); the unit's scripts and config say what else they need.
 
-What CI does. `discover` writes two more outputs next to `matrix` (whose bytes do not change): `e2e`, `{"include":[{id,path,image,
-prepare}]}` for the units that have a tier, and `has_e2e`, `true` or `false`. The job `e2e` runs only when `has_e2e` is `true` (an
-empty matrix is an error on the platform, so with no tier the job is skipped, not run empty), one leg per unit,
+What CI does. `discover` writes three more outputs next to `matrix` (whose bytes do not change): `e2e`, `{"include":[{id,path,image,
+prepare,shard,label}]}` for the units that have a tier (one entry per unit, or per (unit, shard) for a unit with `e2e/shards`),
+`has_e2e`, `true` or `false`, and `e2e_legs`, the number of entries. The job `e2e` runs only when `has_e2e` is `true` (an
+empty matrix is an error on the platform, so with no tier the job is skipped, not run empty), one leg per entry named
+`e2e <label>` (`<id>`, or `<id>/<shard>`),
 `fail-fast: false`, 15 minutes, in `container: image: ${{ matrix.image }}` with options `--user 1001 --ipc=host` (non-root uid,
 host IPC for the browser). It checks out without credentials, validates the unit path, installs pnpm at the root `packageManager`
 version with the image's npm under a prefix in `$RUNNER_TEMP` (writable by uid 1001; that prefix's `bin` goes on `GITHUB_PATH`; node
@@ -309,10 +318,47 @@ one job-level `if` (on `e2e`, that expression); a step-level `if` exists only in
 `${{ matrix.image }}` and exactly those options.
 
 `make e2e` runs, through `monorepo-run.sh`, the tier of every unit that has one (prepare, then `e2e`; the first failing script stops the
-run and fails it). It is NOT part of `check-fast`, `verify` or `test`, and it starts no container and installs nothing (it expects the workspace already installed with `pnpm install`): it needs the unit's tooling and
+run and fails it; a unit with `e2e/shards` runs prepare once and then every shard, see below). It is NOT part of `check-fast`, `verify` or `test`, and it starts no container and installs nothing (it expects the workspace already installed with `pnpm install`): it needs the unit's tooling and
 browsers where it runs, and when they are absent the unit's own tooling fails (the root adds nothing, and does not read
 `e2e/runner-image`: `settings-check` does). With no unit that has a tier it prints a notice and exits 0. A service or database is never
 asked for an `e2e` make target here.
+
+### Browser tiers, shards
+
+A tier can outgrow one run (a unit may refuse to start once its derived time limit passes a ceiling). The unit then says so, in the
+unit, and discovery reads it with no guess about the app's source: `e2e/shards`, one shard name per line, 2 to 8 lines, grammar
+`[a-z0-9][a-z0-9-]*` (at most 40 characters), nothing else (no blank line, no comment, no duplicate; one trailing newline at most).
+No file: one run, exactly as before. With the file the tier runs once per shard and the shard name reaches the unit's `e2e` script as
+`--project=<name>`; what a name MEANS is the unit's (for the supported runner, a browser project).
+
+What the UNIT must guarantee: the shards PARTITION the tier, every test in exactly one shard. This is a DUTY, not something CI checks: a
+browser project (or any group of tests) that is not named in `e2e/shards` silently stops running in CI. The unit MUST have a check of its
+own that its shards cover every test exactly once; CI cannot see the unit's test set. What CI proves: every declared shard RAN and PASSED.
+
+Arguments. The run step is `pnpm --dir "$UNIT_PATH" run e2e "--project=$SHARD"` (no `--`): measured with pnpm 10.34.3 in a scratch workspace,
+the words after the script name are appended to the script's LAST command (`echo first && printf ...` ran `printf ... --project=x`),
+and pnpm itself does not read them; `run e2e -- --project=x` hands the script a literal `--` first, which most CLIs read as "end of
+options". A script `tsc -p e2e/tsconfig.json && playwright test` therefore gets the argument on `playwright test`, as wanted; a script that
+ends in a command which does not take `--project` is the unit's to fix. `e2e:prepare` runs once per leg before the shard (each leg is its own
+machine), and a leg with an empty shard runs `pnpm --dir "$UNIT_PATH" run e2e` as always.
+
+The guard. `needs.e2e.result` is the platform's aggregate over the legs it CREATED: `failure` when any failed, `cancelled` when cancelled,
+`skipped` when none ran. It cannot see a leg that was never created (a discovery or matrix defect), and a job-level `if` cannot
+use the matrix, so a single leg cannot be skipped. So `required` has a second step that asks the platform for this run's jobs
+(`gh api repos/<repo>/actions/runs/<id>/attempts/<n>/jobs`, which needs `actions: read` on that ONE job, never write) and compares SETS: the
+expected names are exactly `e2e <label>` for every entry of the matrix discovery emitted (read from the `e2e` output as data), the actual
+names are the jobs of this run attempt whose conclusion is `success`. It fails unless every expected name is there, and prints which legs
+are missing and which are not successful; a job that merely starts with `e2e ` and is not expected cannot stand in for a missing leg.
+`e2e_legs` is a cross-check (it must equal the number of expected names). It also fails on a non-numeric
+`e2e_legs`, on `has_e2e` false with legs emitted, and on `has_e2e` true with none. What it does not see: that the unit's shards
+partition its tests; a leg whose job succeeded while the unit's script ran nothing (the unit's grammar rules refuse the known ways); more
+than 256 legs (the platform refuses the matrix); an API that lists fewer jobs than ran (the step then fails closed). Re-runs are UNVERIFIED: the guard reads only the jobs listed for the
+current attempt, so if "Re-run failed jobs" leaves the legs that already succeeded out of that list the guard reports them missing; then use
+"Re-run all jobs". This was not tried on a real runner.
+
+`make e2e`: a unit with shards runs prepare once, then `pnpm --dir <unit> run e2e --project=<shard>` for EVERY shard in file order
+(a failed shard does not stop the others, as in CI), and the unit fails when any failed, so a unit that refuses to start unsharded
+is usable. Units run in repo.yaml order; the first failed unit stops the run.
 
 The job's `pnpm install --frozen-lockfile` needs a committed root lockfile, and the existing rule `lockfile-missing` demands
 one for any workspace with JS packages: a unit with a tier in a repository that never ran `make lock` is red at `settings-check`

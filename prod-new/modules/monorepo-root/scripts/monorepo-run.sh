@@ -46,6 +46,9 @@
 # The target `e2e` (make e2e) is the browser tier and is NOT a make target: the unit is asked in monorepo_check.py (an app with an
 # `e2e` script has it; a service or database never does and is not asked), its scripts are `e2e:prepare` when declared and then
 # `e2e`, and no unit having it prints a notice and exits 0. The root starts no container and sets no browser variable.
+# A unit with e2e/shards (monorepo_check.read_shards, the 7th column of the `units e2e` listing) runs its prepare ONCE and then its `e2e`
+# once per shard, in file order, as `pnpm --dir <unit> run e2e --project=<shard>`, EVERY shard even after one failed (CI's
+# fail-fast: false), and the unit fails when any did: a unit that has outgrown one run may refuse to start unsharded.
 # PYTHON / PNPM override the interpreters (tests use fakes).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,7 +80,7 @@ while IFS= read -r row; do [[ -n "$row" ]] && rows+=("$row"); done <<<"$listing"
 total=${#rows[@]}
 will=0; missing=0
 for row in ${rows[@]+"${rows[@]}"}; do
-  IFS=$'\t' read -r id _kind path has must _steps <<<"$row"
+  IFS=$'\t' read -r id _kind path has must _steps _shards <<<"$row"
   if [[ "$has" == "1" ]]; then will=$((will + 1))
   elif [[ "$must" == "1" ]]; then echo "$target $id: FAIL (mandatory target $target missing in $path)"; missing=$((missing + 1)); fi
 done
@@ -88,7 +91,7 @@ if [[ "$target" == e2e && $will -eq 0 ]]; then
 fi
 ran=0
 for row in ${rows[@]+"${rows[@]}"}; do
-  IFS=$'\t' read -r id kind path has _must steps <<<"$row"
+  IFS=$'\t' read -r id kind path has _must steps shards <<<"$row"
   if [[ "$has" != "1" ]]; then echo "$target $id: skip (no $target)"; continue; fi
   if [[ "$kind" == "service" || "$kind" == "database" ]]; then
     run_child make -C "$root/$path" "$target" </dev/null
@@ -96,12 +99,23 @@ for row in ${rows[@]+"${rows[@]}"}; do
   else
     # an app/package: the scripts behind the target, in order, from monorepo_check.py's ts_steps (the one table); the
     # first failing script stops the unit
-    rc=0; failed=""
+    rc=0; failed=""; bad_shards=""
     IFS=, read -r -a scripts <<<"$steps"
     for sc in "${scripts[@]}"; do
-      run_child "$pnpm_bin" --dir "$root/$path" run "$sc" </dev/null
-      rc=$?
-      if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi
+      if [[ "$target" == e2e && "$sc" == e2e && -n "${shards:-}" && "$shards" != "-" ]]; then
+        # the sharded tier: every shard runs (and is reported), the unit fails when any failed
+        IFS=, read -r -a shard_list <<<"$shards"
+        for sh in "${shard_list[@]}"; do
+          run_child "$pnpm_bin" --dir "$root/$path" run "$sc" "--project=$sh" </dev/null
+          src=$?
+          if [[ $src -ne 0 ]]; then echo "$target $id: shard $sh FAIL ($src)"; rc=$src; bad_shards+="${bad_shards:+,}$sh"; else echo "$target $id: shard $sh ok"; fi
+        done
+        [[ -z "$bad_shards" ]] || failed=" in script $sc, failed shard(s): $bad_shards (every shard still ran)"
+      else
+        run_child "$pnpm_bin" --dir "$root/$path" run "$sc" </dev/null
+        rc=$?
+      fi
+      if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; break; fi
     done
   fi
   if [[ $rc -ne 0 ]]; then echo "$target $id: FAIL ($rc)${failed:-}"; exit 1; fi

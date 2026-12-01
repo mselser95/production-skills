@@ -426,7 +426,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
 tsmut "the mandatory rule for the type check removed" scripts/monorepo_check.py '"app": ("check-fast", "test"), "package": ("check-fast", "test"),' '"app": ("test",), "package": ("test",),' ts_missing
 tsmut "the runner skips check-fast for a TS unit" scripts/monorepo-run.sh 'if [[ "$has" != "1" ]]; then echo "$target $id: skip (no $target)"; continue; fi' 'if [[ "$has" != "1" || ( "$kind" == package && "$target" == check-fast ) ]]; then echo "$target $id: skip (no $target)"; continue; fi' ts_checkfast
 tsmut "verify of a TS unit leaves the type check out" scripts/monorepo_check.py '"verify": ("typecheck", "test")' '"verify": ("test",)' ts_verify
-tsmut "the runner goes on after a failed script of a TS unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi' 'if false; then break; fi' ts_fail
+tsmut "the runner goes on after a failed script of a TS unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; break; fi' 'if false; then break; fi' ts_fail
 M1="$tmp/b3a"; mkfake "$M1"; svc_make "$M1/services/x" x "check-fast verify"; svc_make "$M1/services/y" y "check-fast"
 repo_yaml "$M1" svc-x:services/x svc-y:services/y
 : > "$LOG"; out="$(make -s -C "$M1" verify 2>&1)"; rc=$?
@@ -1185,11 +1185,13 @@ def five(label, text, want, extra=None):
     def judge(): m._rc_cache.clear(); return m.make_target_state(d, "verify")
     def real(): subprocess.run(["make", "-C", d, "verify"], capture_output=True)
     # the double-colon shapes make every judgement wait out the probe limit on GNU make 4.x (5 s by default, 25 s per case): 1 s, as the cases below that need a timeout
-    m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0
+    # Only the looping control (make -q -o ...) is meant to run to its limit, so only PROBE_TIMEOUT is short; the questions that must settle
+    # (probe, list pass, the retry without -o, the -B look) keep a generous limit: at 1 s a loaded host made one of them 'error' (1 in ~30).
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 1.0; m.SETTLE_TIMEOUT = 10.0
     pts = [judge()]; real(); pts.append(judge()); pts.append(judge())
     if os.path.exists(os.path.join(d, "src.c")): os.utime(os.path.join(d, "src.c"), None)
     pts.append(judge()); real(); pts.append(judge())
-    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0; m.SETTLE_TIMEOUT = None
     say(pts == [want] * 5, "-B look pinned, %s: judged %s at all five points" % (label, want), "points %s" % pts)
 SRC = {"src.c": "x"}
 five("`-include gen.mk` with a rule + .PHONY verify (no rule runs anything)", GEN + ".PHONY: verify\n", "idle")
@@ -1682,6 +1684,44 @@ e2ok "e2e: a registry port at the top of the range (65535) is clean" 'localhost:
 e2red "e2e-image: registry port 0 is RED" e2e-image "$IMGF" 'localhost:0/a/runner:v1@sha256:%s\n' '"run-tier"' -
 e2red "e2e-image: registry port 0099 (leading zeros) is RED" e2e-image "$IMGF" 'localhost:0099/a/runner:v1@sha256:%s\n' '"run-tier"' -
 e2red "e2e-image: registry port 99999 is RED" e2e-image "$IMGF" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -
+# rule `e2e-shards`: the optional e2e/shards file (one shard name per line, 2 to 8, no blank, no comment, no duplicate)
+e2sh() { local d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$E2GOOD" '"run-tier"' -; [[ "$1" != - ]] && printf "$1" > "$d/apps/web/e2e/shards"; echo "$d"; }
+e2shok() { local d out rc; d="$(e2sh "$2")"; out="$(check "$d" 2>&1)"; rc=$?; if [[ $rc -eq 0 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi; }
+e2shred() { # <label> <line> <shards printf format> [<reason pattern>]: RED, exactly one e2e finding, at apps/web/e2e/shards:<line>, naming the unit and the line
+  local d out rc; d="$(e2sh "$3")"; out="$(check "$d" 2>&1)"; rc=$?
+  if [[ $rc -eq 1 ]] && grep -Eq -- "^apps/web/e2e/shards:$2: e2e-shards unit web: line $2 of e2e/shards ${4:-}" <<<"$out" && [[ "$(grep -c ': e2e-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
+}
+e2shok "e2e-shards: no shards file is clean (one run, as before) (control)" -
+e2shok "e2e-shards: two shards are clean" 'chromium\nfirefox\n'
+e2shok "e2e-shards: two shards without a trailing newline are clean" 'chromium\nfirefox'
+e2shok "e2e-shards: eight shards with digits and dashes are clean" 'a\nb-2\n3\nd\ne\nf\ng\nh\n'
+e2shred "e2e-shards: a single shard is RED (a tier that needs no sharding has no file)" 1 'a\n' 'has 1 shard'
+e2shred "e2e-shards: an empty file is RED" 1 '' 'has 0 shard'
+e2shred "e2e-shards: nine shards are RED" 1 'a\nb\nc\nd\ne\nf\ng\nh\ni\n' 'has 9 shard'
+e2shred "e2e-shards: a blank line in the middle is RED at its line" 2 'a\n\nb\n' 'is blank'
+e2shred "e2e-shards: a second trailing newline (a blank last line) is RED at its line" 3 'a\nb\n\n' 'is blank'
+e2shred "e2e-shards: a leading blank line is RED at line 1" 1 '\na\nb\n' 'is blank'
+e2shred "e2e-shards: a duplicate is RED at the second line and names the first" 3 'a\nb\na\n' "repeats 'a' \\(first on line 1\\)"
+e2shred "e2e-shards: a comment line is RED (comments are not allowed)" 2 'a\n#b\nc\n' 'is a comment'
+e2shred "e2e-shards: a trailing comment is RED" 2 'a\nb # c\nc\n' ".*is not a shard name"
+e2shred "e2e-shards: an upper-case name is RED" 2 'a\nB\n' ".*is not a shard name"
+e2shred "e2e-shards: a leading dash is RED (it would read as an option)" 2 'a\n-b\n' ".*is not a shard name"
+e2shred "e2e-shards: a leading underscore is RED" 1 '_a\nb\n' ".*is not a shard name"
+e2shred "e2e-shards: a space inside is RED" 2 'a\nb c\n' ".*is not a shard name"
+e2shred "e2e-shards: trailing whitespace is RED" 1 'a \nb\n' ".*is not a shard name"
+e2shred "e2e-shards: a CRLF line end is RED" 1 'a\r\nb\r\n' ".*is not a shard name"
+e2shred "e2e-shards: a slash is RED" 2 'a\nb/c\n' ".*is not a shard name"
+e2shred "e2e-shards: a dot is RED" 2 'a\nb.c\n' ".*is not a shard name"
+e2shred "e2e-shards: a shell metacharacter is RED" 2 'a\nb;id\n' ".*is not a shard name"
+e2shred "e2e-shards: a command substitution is RED" 2 'a\n$(id)\n' ".*is not a shard name"
+e2shred "e2e-shards: a non-ASCII byte is RED" 1 'a\nb\xc3\xa9\n' 'is unreadable or not ASCII'
+e2shred "e2e-shards: a 41-character name is RED (the limit is 40)" 1 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\n' ".*is not a shard name"
+e2shok "e2e-shards: a 40-character name is clean" 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\n'
+# a shards file in a unit with no e2e script is a dead declaration; a link at any part of its path is refused
+e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2eroot "$d" - - -; printf 'a\nb\n' > "$d/apps/web/e2e/shards"
+out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^apps/web/e2e/shards:1: e2e-shards unit web: .*dead declaration" <<<"$out" && pass "e2e-shards: a shards file without an e2e script is a dead declaration, RED" || fail "e2e-shards: dead declaration" "exit $rc: $(head -c 300 <<<"$out")"
+e2n=$((e2n + 1)); d="$(e2sh 'a\nb\n')"; mv "$d/apps/web/e2e/shards" "$d/real-shards"; ln -s ../../../real-shards "$d/apps/web/e2e/shards"
+out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^apps/web/e2e/shards:1: e2e-shards unit web: line 1 of e2e/shards is not a regular file" <<<"$out" && pass "e2e-shards: a symlinked shards file is RED" || fail "e2e-shards: symlink" "exit $rc: $(head -c 300 <<<"$out")"
 # mutants: each guarded branch removed, the bad fixture must stop being RED (control: the unmutated copy reports the finding)
 fx_e2e_nodig() { e2eroot "$1" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -; }
 fx_e2e_latest() { e2eroot "$1" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; }
@@ -1696,6 +1736,29 @@ fx_e2e_dirlink() { e2e_dirlink "$1"; }
 fx_e2e_port0() { e2eroot "$1" 'localhost:0099/a/runner:v1@sha256:%s\n' '"run-tier"' -; }
 fx_e2e_port() { e2eroot "$1" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -; }
 fx_e2e_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e/runner-image" "$1/real-image"; ln -s ../../../real-image "$1/apps/web/e2e/runner-image"; }
+fx_sh_one() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_nine() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb\nc\nd\ne\nf\ng\nh\ni\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_blank() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\n\nb\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_dup() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb\na\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_comment() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\n#b\nc\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_upper() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nB\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_long() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_upper2() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb;id\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_dead() { e2eroot "$1" - - -; printf 'a\nb\n' > "$1/apps/web/e2e/shards"; }
+fx_sh_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb\n' > "$1/real-shards"; ln -s ../../../real-shards "$1/apps/web/e2e/shards"; }
+vmut "e2e-shards: the rule is not called" '            _, bad = read_shards(pkgdir)' '            bad = None' fx_sh_one "e2e-shards"
+vmut "e2e-shards: the minimum of two lines is not enforced" '    if not E2E_SHARDS_MIN <= len(names) <= E2E_SHARDS_MAX:' '    if not 0 <= len(names) <= E2E_SHARDS_MAX:' fx_sh_one "e2e-shards"
+vmut "e2e-shards: the maximum of eight lines is not enforced" '    if not E2E_SHARDS_MIN <= len(names) <= E2E_SHARDS_MAX:' '    if not E2E_SHARDS_MIN <= len(names) <= 99:' fx_sh_nine "e2e-shards"
+vmut "e2e-shards: a blank line is accepted" '        if ln == "":' '        if False:' fx_sh_blank "line 2 of e2e/shards is blank"
+vmut "e2e-shards: a duplicate is accepted" '        if ln in seen:' '        if False:' fx_sh_dup "e2e-shards"
+vmut "e2e-shards: a comment is accepted as a name check only (the comment branch removed, still refused by the grammar: the MESSAGE changes)" '        if ln.startswith("#"):' '        if False:' fx_sh_comment "e2e-shards unit web: line 2 of e2e/shards is a comment"
+vmut "e2e-shards: the name grammar is not enforced (upper case)" '        if not E2E_SHARD_RX.fullmatch(ln) or len(ln) > E2E_SHARD_LEN:' '        if False:' fx_sh_upper "e2e-shards"
+vmut "e2e-shards: the length limit is not enforced" '        if not E2E_SHARD_RX.fullmatch(ln) or len(ln) > E2E_SHARD_LEN:' '        if not E2E_SHARD_RX.fullmatch(ln):' fx_sh_long "e2e-shards"
+vmut "e2e-shards: the grammar is not anchored at the end (match, not fullmatch)" 'E2E_SHARD_RX.fullmatch(ln)' 'E2E_SHARD_RX.match(ln)' fx_sh_upper2 "e2e-shards"
+vmut "e2e-shards: a dead declaration is accepted" '        if not has or u["kind"] != "app":' '        if False:' fx_sh_dead "e2e-shards"
+vmut "e2e-shards: a linked shards file is accepted (the one link check removed)" '        if os.path.islink(cur):
+            return None, (1, "is not a regular file' '        if False:
+            return None, (1, "is not a regular file' fx_sh_link "e2e-shards"
 vmut "e2e rules not called at all" '            f.extend(e2e_findings(u, p, scr, ptext))' '            pass' fx_e2e_nodig "e2e-image"
 vmut "e2e-image: the shape allow-list removed (no digest accepted)" '    if not E2E_IMAGE_RX.fullmatch(body):' '    if False:' fx_e2e_nodig "e2e-image"
 vmut "e2e-image: the allow-list is not anchored at the end (match, not fullmatch)" 'E2E_IMAGE_RX.fullmatch(body)' 'E2E_IMAGE_RX.match(body)' fx_e2e_meta "e2e-image"
@@ -1719,13 +1782,13 @@ vmut "e2e-script: the e2e:prepare script is not checked" 'for sname in ("e2e", "
 # the discovery outputs on the same fixtures (the CI suite pins them with mutants; here: the real root's script, both shapes)
 e2out() { local d="$1"; : > "$tmp/e2gh"; "$py" -I -B "$d/scripts/monorepo-ci-matrix.py" "$d" "$tmp/e2gh" > "$tmp/e2so" 2>/dev/null; }
 e2eroot "$TP/e2m0" - - -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m0/scripts/"
-if e2out "$TP/e2m0" && [[ "$(cat "$tmp/e2gh")" == "matrix=$(cat "$tmp/e2so")"$'\ne2e={"include":[]}\nhas_e2e=false' ]] && grep -q '"targets":"typecheck test"}\]}$' "$tmp/e2so"; then
+if e2out "$TP/e2m0" && [[ "$(cat "$tmp/e2gh")" == "matrix=$(cat "$tmp/e2so")"$'\ne2e={"include":[]}\nhas_e2e=false\ne2e_legs=0' ]] && grep -q '"targets":"typecheck test"}\]}$' "$tmp/e2so"; then
   pass "e2e outputs: a monorepo with no tier -> has_e2e=false, an empty list, and the matrix line is exactly the stdout matrix"; else fail "e2e outputs: no tier" "$(head -c 300 "$tmp/e2gh")"; fi
 e2eroot "$TP/e2m1" "$E2GOOD" '"run-tier"' '"build"'; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m1/scripts/"
 if e2out "$TP/e2m1" && "$py" -I -B -c 'import json,sys
 l = open(sys.argv[1]).read().split("\n")
-assert json.loads(l[1][4:]) == {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[2], "prepare": True}]} and l[2] == "has_e2e=true", l' "$tmp/e2gh" "$E2IMG"; then
-  pass "e2e outputs: an app with a tier and e2e:prepare -> has_e2e=true and {id,path,image,prepare:true}"; else fail "e2e outputs: tier" "$(head -c 300 "$tmp/e2gh")"; fi
+assert json.loads(l[1][4:]) == {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[2], "prepare": True, "shard": "", "label": "web"}]} and l[2] == "has_e2e=true" and l[3] == "e2e_legs=1", l' "$tmp/e2gh" "$E2IMG"; then
+  pass "e2e outputs: an app with a tier and e2e:prepare -> has_e2e=true, e2e_legs=1 and {id,path,image,prepare:true,shard:\"\",label}"; else fail "e2e outputs: tier" "$(head -c 300 "$tmp/e2gh")"; fi
 e2eroot "$TP/e2m2" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m2/scripts/"
 e2out "$TP/e2m2" && fail "e2e outputs: a latest-tagged image reaches the matrix" || pass "e2e outputs: a latest-tagged runner-image stops discovery (exit 1) before the matrix"
 # `make e2e`: the tier of every unit that has one, prepare before e2e, never part of check-fast / verify / test
@@ -1765,10 +1828,107 @@ e2mok "a service whose Makefile has an e2e target is NOT run by make e2e (the br
 e2mok "make verify does not run the tier" fx_e2m_prep ck_notverify
 e2mmut "make e2e: prepare after e2e" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e,e2e:prepare" if prep' fx_e2m_prep ck_prep
 e2mmut "make e2e: prepare is not run" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e" if prep' fx_e2m_prep ck_prep
-e2mmut "make e2e: a failing prepare does not stop the unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi' 'if false; then break; fi' fx_e2m_prep ck_prepfail
+e2mmut "make e2e: a failing prepare does not stop the unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; break; fi' 'if false; then break; fi' fx_e2m_prep ck_prepfail
 e2mmut "make e2e: no notice when no unit has a tier" scripts/monorepo-run.sh 'if [[ "$target" == e2e && $will -eq 0 ]]; then' 'if false; then' fx_e2m_none ck_notier
 e2mmut "make e2e: a service is asked for its make target e2e" scripts/monorepo_check.py '    if target == "e2e":' '    if False:' fx_e2m_none ck_notier_svc
 e2mmut "make verify also runs e2e (the tier is in the gate)" Makefile 'check-fast verify: settings-check' 'check-fast verify: settings-check e2e' fx_e2m_prep ck_notverify
+
+# sharded tier: prepare ONCE, then e2e per shard in file order as `run e2e --project=<shard>`, every shard even after a failure, the unit fails when any did
+fx_e2m_sh() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build"'; printf 'beta\nalpha\ngamma\n' > "$1/apps/web/e2e/shards"; }
+fx_e2m_shnp() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'beta\nalpha\n' > "$1/apps/web/e2e/shards"; }
+fx_e2m_shbad() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'beta\n\nalpha\n' > "$1/apps/web/e2e/shards"; }
+ck_sh() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e:prepare"$'\n'"pnpm --dir $1/apps/web run e2e --project=beta"$'\n'"pnpm --dir $1/apps/web run e2e --project=alpha"$'\n'"pnpm --dir $1/apps/web run e2e --project=gamma"; }
+ck_shnp() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e --project=beta"$'\n'"pnpm --dir $1/apps/web run e2e --project=alpha"; }
+ck_shfail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='project=beta' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?   # the FIRST shard fails: the others still run
+  [[ $rc -ne 0 && "$out" == *"e2e web: shard beta FAIL (4)"* && "$out" == *"e2e web: shard alpha ok"* && "$out" == *"e2e web: shard gamma ok"* && "$out" == *"e2e web: FAIL (4) in script e2e, failed shard(s): beta (every shard still ran)"* \
+     && "$(grep -c 'run e2e --project=' "$LOG")" -eq 3 && "$(grep -c 'e2e:prepare' "$LOG")" -eq 1 ]]; }
+ck_shfail_last() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='project=gamma' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?
+  [[ $rc -ne 0 && "$out" == *"shard gamma FAIL"* && "$out" != *"e2e web: ok"* ]]; }
+ck_shprepfail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='e2e:prepare' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?   # prepare fails: no shard runs
+  [[ $rc -ne 0 && "$(cat "$LOG")" == "pnpm --dir $d/apps/web run e2e:prepare" ]]; }
+ck_shbad() { local d="$1" out rc; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?; [[ $rc -ne 0 && ! -s "$LOG" && "$out" == *"e2e/shards line 2 is blank"* ]]; }
+ck_shok_out() { local d="$1" out; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)" && [[ "$out" == *"e2e web: shard beta ok"* && "$out" == *"e2e web: ok"* && "$out" == *"will run in 1 of 1"* ]]; }
+e2mok "a sharded tier runs prepare once, then every shard in file order as run e2e --project=<shard>" fx_e2m_sh ck_sh
+e2mok "a sharded tier without e2e:prepare runs only the shards" fx_e2m_shnp ck_shnp
+e2mok "a failing first shard does not stop the other shards, and the unit fails naming the shard" fx_e2m_sh ck_shfail
+ck_shfail_all() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='run e2e --project=' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?   # every shard fails: the summary names all of them
+  [[ $rc -ne 0 && "$out" == *"failed shard(s): beta,alpha,gamma (every shard still ran)"* ]]; }
+e2mok "every failing shard is named in the unit's summary line and the exit is non-zero" fx_e2m_sh ck_shfail_all
+e2mmut "make e2e: the summary names only the last failed shard" scripts/monorepo-run.sh 'bad_shards+="${bad_shards:+,}$sh"' 'bad_shards="$sh"' fx_e2m_sh ck_shfail_all
+e2mok "a failing last shard fails the unit" fx_e2m_sh ck_shfail_last
+e2mok "a failing prepare of a sharded tier stops before any shard" fx_e2m_sh ck_shprepfail
+e2mok "a malformed e2e/shards refuses the whole run before anything runs, naming the line" fx_e2m_shbad ck_shbad
+e2mok "every shard and the unit are reported" fx_e2m_shnp ck_shok_out
+e2mmut "make e2e: the shards are not expanded (the unit runs once, unsharded)" scripts/monorepo-run.sh 'if [[ "$target" == e2e && "$sc" == e2e && -n "${shards:-}" && "$shards" != "-" ]]; then' 'if false; then' fx_e2m_sh ck_sh
+e2mmut "make e2e: the shard argument is not passed" scripts/monorepo-run.sh 'run "$sc" "--project=$sh" </dev/null' 'run "$sc" </dev/null' fx_e2m_sh ck_sh
+e2mmut "make e2e: the shard argument follows a --" scripts/monorepo-run.sh 'run "$sc" "--project=$sh" </dev/null' 'run "$sc" -- "--project=$sh" </dev/null' fx_e2m_sh ck_sh
+e2mmut "make e2e: the first failing shard stops the others" scripts/monorepo-run.sh 'rc=$src; bad_shards+=' 'rc=$src; break; bad_shards+=' fx_e2m_sh ck_shfail
+e2mmut "make e2e: a failing shard is forgotten when a later one passes" scripts/monorepo-run.sh 'echo "$target $id: shard $sh FAIL ($src)"; rc=$src;' 'echo "$target $id: shard $sh FAIL ($src)"; rc=0;' fx_e2m_sh ck_shfail
+e2mmut "make e2e: the shards are listed in reverse order" scripts/monorepo_check.py '",".join(shards) if shards else "-"' '",".join(reversed(shards)) if shards else "-"' fx_e2m_sh ck_sh
+e2mmut "make e2e: the shards column is not printed" scripts/monorepo_check.py '",".join(shards) if shards else "-"' '"-"' fx_e2m_sh ck_sh
+e2mmut "make e2e: a malformed shards file is not refused" scripts/monorepo_check.py '            if bad:
+                print("monorepo-run: unit' '            if False:
+                print("monorepo-run: unit' fx_e2m_shbad ck_shbad
+e2mmut "make e2e: a failing prepare does not stop the shards" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; break; fi' 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; fi' fx_e2m_sh ck_shprepfail
+
+# mutants of the make-question path on the module's OWN script (the matrix above runs against $D and cannot be run against a patched copy case by
+# case, and MOD_SRC has no caller): each case is one judgement of one fixture, run on an unmutated copy (control) and on a patched copy, placed alike.
+# 1. the retry without -o removed: the double-colon include rule (the -o control loops on GNU make 4.x) must stop being judged idle.
+# 2. the judge reporting a question that could not be answered (error) as idle: a unit that never converges must stop being an error.
+# 3. SETTLE_TIMEOUT ignored in make_ask: a list pass that takes ~3 s (the first parse of the unit, once) is answered under SETTLE_TIMEOUT=20, not PROBE_TIMEOUT=1.5.
+# No outcome below depends on something finishing within a short wall-clock limit. In cases 1 and 2 the short limit is the one a looping control is MEANT to
+# hit. In case 3 the -o control does not loop, so it does race the short limit, and losing that race changes nothing: its timeout sends the unit to the retry
+# without -o, which runs under SETTLE_TIMEOUT and settles.
+mkdir -p "$tmp/mm"
+cat > "$tmp/mm/probe.py" <<'P'
+import importlib.util, os, sys
+mod, kind, wd = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("mc", mod); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+os.makedirs(wd); mkf = os.path.join(wd, "Makefile")
+def put(f, body="x"): open(os.path.join(wd, f), "w").write(body)
+def age(f, t): os.utime(os.path.join(wd, f), (t, t))
+if kind == "dc":    # double-colon include rule: the control with -o loops, the retry without -o settles
+    put("Makefile", "-include gen.mk\ngen.mk:: gen.in\n\techo '# gen' > gen.mk\n.PHONY: verify\n")
+    for f in ("src.c", "gen.in", "Makefile.in"): put(f); age(f, 946684800)
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 1.0; m.SETTLE_TIMEOUT = 10.0
+elif kind == "plain":  # a makefile rule that never converges for plain make: both controls loop
+    put("Makefile", ".PHONY: verify\nMakefile:: Makefile.in\n\t@echo '# $$$$' >> Makefile; touch -t 203001010000 Makefile.in\nverify: build\nbuild: src.c\n\tcp src.c build\n")
+    for f in ("src.c", "Makefile.in", "build"): put(f)
+    age("Makefile", 946684800); age("Makefile.in", 946684900)
+    m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0
+elif kind == "slow":  # the first parse of the unit takes 3 s, once: the list pass, which runs under SETTLE_TIMEOUT
+    put("Makefile", "$(shell test -e started || { touch started; sleep 3; })\n.PHONY: verify\n")
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 1.5; m.SETTLE_TIMEOUT = 20.0
+m._rc_cache.clear(); m._timed_out.clear()
+print(m.make_target_state(wd, "verify"))
+P
+mmi=0
+mcm() { # <name> <old> <new> <kind> <state of the control> <state of the mutant>
+  local name="$1" old="$2" new="$3" kind="$4" wc="$5" wm="$6"; mmi=$((mmi + 1)); local c="$tmp/mm/$mmi-ctl" m="$tmp/mm/$mmi-mut" sc sm
+  mkdir -p "$c" "$m"; cp "$modsrc/scripts/monorepo_check.py" "$c/monorepo_check.py"; cp "$modsrc/scripts/monorepo_check.py" "$m/monorepo_check.py"
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  sc="$("$py" -I -B "$tmp/mm/probe.py" "$c/monorepo_check.py" "$kind" "$c/unit" 2>&1 | tail -n 1)"
+  [[ "$sc" == "$wc" ]] || { fail "control for mutant: $name" "the unmutated copy judged '$sc', want '$wc'"; return; }
+  sm="$("$py" -I -B "$tmp/mm/probe.py" "$m/monorepo_check.py" "$kind" "$m/unit" 2>&1 | tail -n 1)"
+  if [[ "$sm" == "$wm" ]]; then pass "mutant: $name -> RED (control GREEN: '$sc', mutant: '$sm')"; else fail "mutant: $name" "the mutant judged '$sm', want '$wm' (control '$sc')"; fi
+}
+mcm "the retry without -o removed: the double-colon include rule is no longer idle, the unit is an error" \
+  'if rc is None and _rc_cache.get(("timeout", unitdir)):
+                # GNU make 4.4 restarts' 'if False:
+                # GNU make 4.4 restarts' dc idle error
+mcm "the judge reports a unit that never converges (error) as idle" \
+  '    return "error"
+
+
+def has_make_target' '    return "idle"
+
+
+def has_make_target' plain error idle
+mcm "SETTLE_TIMEOUT ignored in make_ask: a list pass that takes 3 s is cut at PROBE_TIMEOUT" \
+  'timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT' 'timeout = PROBE_TIMEOUT' slow idle error
 
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
