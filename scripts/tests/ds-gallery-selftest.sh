@@ -294,6 +294,7 @@ say("forbidOnly: true" in cfg and "retries: 0" in cfg and "failOnFlakyTests: tru
 say(cfg.count("reuseExistingServer: false") == 1 and "reuseExistingServer: true" not in cfg, "playwright.config.ts: the one server is never reused (a stale build is never the thing under test)")
 say("guard-reporter.ts" in cfg and "preflight.ts" in cfg and "scripts/manifest.ts" in cfg and re.search(r"^\s*globalTimeout,", cfg, re.M) is not None, "playwright.config.ts: runs the shared pre-flight, writes the row manifest, keeps the guard reporter and a global time bound")
 say("PROJECT_DEFS.map" in cfg and "SPEC_PROJECTS" in cfg, "playwright.config.ts: projects come from constants.ts (the pre-flight reads the same list)")
+say("limitFor(tests, process.env['E2E_GLOBAL_TIMEOUT_MS'])" in cfg and "workers: WORKERS" in cfg and not re.search(r"\b\d[\d_]{4,}\b", cfg.split("export default defineConfig")[0].split("globalTimeout = CEILING_MS")[0].split("timeout: 60_000")[-1]), "playwright.config.ts: the time limit is DERIVED from the test count (limitFor, the environment may only lower it), and the workers come from the same module; no fixed number of ms stands in for it")
 
 # 7. specs: none focused or skipped, all through the shared fixture, every SPEC_PROJECTS entry is a real spec and every spec runs somewhere
 specs = sorted(f for f in os.listdir(os.path.join(gal, "e2e")) if f.endswith(".spec.ts")) if os.path.isdir(os.path.join(gal, "e2e")) else []
@@ -529,6 +530,179 @@ tfx_mut "the count clause dropped" 's/ \&\& \$((t_passed + t_failed + t_skipped 
 tfx_mut "the did-not-run clause dropped" 's/ \&\& \$t_dnr -eq 0//' "$fx_timeout" 1 45
 tfx_mut "the summary-seen clause dropped, with an empty manifest count" 's/\$t_seen -eq 1 \&\& //; s/-ge \$2/-ge 0/' "$fx_cfg" 1 73
 
+# ---- the sharded tier: the UNION of the pieces (one per browser project, each run under its own derived limit) must be exactly the manifest's test set. `tier_union.py` is the
+# checker (the live section runs it on the pieces' JSON reports; here it runs on fixtures): every expected test has exactly one outcome across the pieces, none missing (a test that
+# did not run counts as missing), none twice, none unexpected, a piece with no report is named; passed / failed / flaky / skipped are summed. It judges the SET only: whether the
+# counts are green is the caller's. The expected set is built from the manifest's rows and the spec table below (title patterns of the five specs, which projects run which).
+union_script="$tmp/tier_union.py"
+cat >"$union_script" <<'PYUN'
+import json, sys
+
+PROJECTS = ["narrow", "medium", "wide", "narrow-dark"]
+# spec file -> (projects it runs in, title patterns per row, fixed titles): the specs' own text, counted again here from the manifest (the constants of the config are checked against it by --list)
+SPECS = {
+    "rows.spec.ts": (PROJECTS, ["{c}: {i} (ltr)"], []),
+    "focus.spec.ts": (["narrow", "narrow-dark"], ["{c}: {i} focus ring"], []),
+    "rtl.spec.ts": (["narrow"], ["{c}: {i} (rtl)"], []),
+    "media.spec.ts": (["narrow"], ["{c}: {i} forced colours"], ["reduced motion: every row that animates stops animating"]),
+    "index.spec.ts": (["narrow"], [], ["the index links every discovered row, and every rows file of the package contributes", "an address that names no row shows the not-a-row page"]),
+}
+
+def expected_keys(rows, projects=PROJECTS):
+    keys = []
+    for p in projects:
+        for spec, (runs_in, per_row, fixed) in SPECS.items():
+            if p not in runs_in:
+                continue
+            for r in rows:
+                for pat in per_row:
+                    keys.append("%s|%s|%s" % (p, spec, pat.format(c=r["component"], i=r["id"])))
+            for t in fixed:
+                keys.append("%s|%s|%s" % (p, spec, t))
+    return keys
+
+def outcomes(report):
+    # one (key, outcome) per test entry of a runner JSON report; a test with no result at all did not run
+    out = []
+    def walk(suite):
+        for spec in suite.get("specs", []):
+            for t in spec.get("tests", []):
+                key = "%s|%s|%s" % (t.get("projectName"), spec.get("file", suite.get("file")), spec.get("title"))
+                if not t.get("results"):
+                    out.append((key, "notrun"))
+                else:
+                    out.append((key, {"expected": "passed", "unexpected": "failed", "flaky": "flaky", "skipped": "skipped"}.get(t.get("status"), "unknown")))
+        for s in suite.get("suites", []):
+            walk(s)
+    for s in report.get("suites", []):
+        walk(s)
+    return out
+
+def union_verdict(rows, pieces):
+    # pieces: {name: report dict, or None when the piece produced no report}. Returns (ok, one line).
+    want = expected_keys(rows)
+    problems = []
+    seen = {}
+    counts = {"passed": 0, "failed": 0, "flaky": 0, "skipped": 0}
+    for name, rep in pieces.items():
+        if rep is None:
+            problems.append("piece %s has no report" % name)
+            continue
+        for key, o in outcomes(rep):
+            seen.setdefault(key, []).append(o)
+            if o in counts:
+                counts[o] += 1
+    wanted = set(want)
+    missing = sorted(k for k in wanted if not [o for o in seen.get(k, []) if o != "notrun"])
+    twice = sorted(k for k in wanted if len(seen.get(k, [])) > 1)
+    extra = sorted(k for k in seen if k not in wanted)
+    unknown = sorted(k for k, v in seen.items() if "unknown" in v)
+    if missing:
+        problems.append("%d expected test(s) missing or not run (first: %s)" % (len(missing), missing[0]))
+    if twice:
+        problems.append("%d test(s) reported twice (first: %s)" % (len(twice), twice[0]))
+    if extra:
+        problems.append("%d test(s) not in the manifest's set (first: %s)" % (len(extra), extra[0]))
+    if unknown:
+        problems.append("%d test(s) with an outcome nobody knows (first: %s)" % (len(unknown), unknown[0]))
+    total = sum(counts.values())
+    if total != len(want) and not problems:
+        problems.append("the pieces report %d tests and the manifest expects %d" % (total, len(want)))
+    line = "total=%d expected=%d passed=%d failed=%d flaky=%d skipped=%d" % (total, len(want), counts["passed"], counts["failed"], counts["flaky"], counts["skipped"])
+    if problems:
+        return False, "UNION BAD: " + "; ".join(problems) + "; " + line
+    return True, "UNION OK " + line
+
+def main(argv):
+    # tier_union.py <manifest.json> <name=report.json>...   |   tier_union.py --count <manifest.json> [project]   |   tier_union.py --projects
+    if argv and argv[0] == "--projects":
+        print(" ".join(PROJECTS)); return 0
+    if argv and argv[0] == "--count":
+        rows = json.load(open(argv[1]))["rows"]
+        print(len(expected_keys(rows, [argv[2]] if len(argv) > 2 else PROJECTS)), len(rows)); return 0
+    rows = json.load(open(argv[0]))["rows"]
+    pieces = {}
+    for a in argv[1:]:
+        name, _, path = a.partition("=")
+        try:
+            pieces[name] = json.load(open(path))
+        except (OSError, ValueError):
+            pieces[name] = None
+    ok, line = union_verdict(rows, pieces)
+    print(line)
+    return 0 if ok else 1
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+PYUN
+# the driver builds the fixtures in ONE process and prints a verdict per fixture, for the real checker and for each mutant of it (the source text is exec'd, so a mutant is a changed copy)
+union_driver="$tmp/union_driver.py"
+cat >"$union_driver" <<'PYUD'
+import copy, sys
+ns = {"__name__": "union_checker"}
+exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"), ns)
+rows = [{"component": "A", "id": "x"}, {"component": "B", "id": "y"}]
+def report(keys, status="expected", nres=1):
+    suites = {}
+    for k in keys:
+        p, f, title = k.split("|", 2)
+        suites.setdefault(f, []).append({"title": title, "file": f, "tests": [{"projectName": p, "status": status, "results": [{}] * nres}]})
+    return {"suites": [{"title": f, "file": f, "suites": [{"title": "d", "specs": s}]} for f, s in suites.items()]}
+by_project = {p: ns["expected_keys"](rows, [p]) for p in ns["PROJECTS"]}
+good = {p: report(k) for p, k in by_project.items()}
+def variant(fn):
+    pieces = copy.deepcopy(good); fn(pieces); return pieces
+def drop_one(pieces): pieces["medium"]["suites"][0]["suites"][0]["specs"].pop()
+def dup_one(pieces): pieces["wide"]["suites"][0]["suites"][0]["specs"].append(copy.deepcopy(good["wide"]["suites"][0]["suites"][0]["specs"][0]))
+def cross_dup(pieces): pieces["medium"]["suites"][0]["suites"][0]["specs"].append(copy.deepcopy(good["narrow"]["suites"][0]["suites"][0]["specs"][0]))
+def no_report(pieces): pieces["narrow-dark"] = None
+def not_run(pieces): pieces["wide"]["suites"][0]["suites"][0]["specs"][0]["tests"][0]["results"] = []
+def one_failed(pieces):
+    pieces["narrow"]["suites"][0]["suites"][0]["specs"][0]["tests"][0]["status"] = "unexpected"
+    pieces["narrow"]["suites"][0]["suites"][0]["specs"][1]["tests"][0]["status"] = "flaky"
+def stranger(pieces): pieces["wide"]["suites"][0]["suites"][0]["specs"][0]["title"] = "A: not a row (ltr)"
+single = {"all": report([k for ks in by_project.values() for k in ks])}
+cases = [("sharded", variant(lambda p: None)), ("single", single), ("missing", variant(drop_one)), ("twice", variant(dup_one)), ("twice across pieces", variant(cross_dup)),
+         ("no report", variant(no_report)), ("did not run", variant(not_run)), ("failed and flaky", variant(one_failed)), ("stranger", variant(stranger))]
+for name, pieces in cases:
+    ok, line = ns["union_verdict"](rows, pieces)
+    print("%s: %s" % (name, line))
+PYUD
+union_want="$(cat <<'WANT'
+sharded: UNION OK total=19 expected=19 passed=19 failed=0 flaky=0 skipped=0
+single: UNION OK total=19 expected=19 passed=19 failed=0 flaky=0 skipped=0
+missing: UNION BAD: 1 expected test(s) missing or not run (first: medium|rows.spec.ts|B: y (ltr)); total=18 expected=19 passed=18 failed=0 flaky=0 skipped=0
+twice: UNION BAD: 1 test(s) reported twice (first: wide|rows.spec.ts|A: x (ltr)); total=20 expected=19 passed=20 failed=0 flaky=0 skipped=0
+twice across pieces: UNION BAD: 1 test(s) reported twice (first: narrow|rows.spec.ts|A: x (ltr)); total=20 expected=19 passed=20 failed=0 flaky=0 skipped=0
+no report: UNION BAD: piece narrow-dark has no report; 4 expected test(s) missing or not run (first: narrow-dark|focus.spec.ts|A: x focus ring); total=15 expected=19 passed=15 failed=0 flaky=0 skipped=0
+did not run: UNION BAD: 1 expected test(s) missing or not run (first: wide|rows.spec.ts|A: x (ltr)); total=18 expected=19 passed=18 failed=0 flaky=0 skipped=0
+failed and flaky: UNION OK total=19 expected=19 passed=17 failed=1 flaky=1 skipped=0
+stranger: UNION BAD: 1 expected test(s) missing or not run (first: wide|rows.spec.ts|A: x (ltr)); 1 test(s) not in the manifest's set (first: wide|rows.spec.ts|A: not a row (ltr)); total=19 expected=19 passed=19 failed=0 flaky=0 skipped=0
+WANT
+)"
+union_got="$(python3 -I -B "$union_driver" "$union_script" 2>&1)"
+if [[ "$union_got" == "$union_want" ]]; then pass "the union checker, on fixtures: 9 verdicts as stated (all pieces green = the same 19 tests as one run; missing, twice, twice across pieces, no report, did not run, a stranger refused; failed and flaky summed)"
+else fail "the union checker's verdicts on fixtures" "$(diff <(echo "$union_want") <(echo "$union_got") | head -n 6 | head -c 500)"; fi
+umut() { # <name> <old text of tier_union.py> <new text> <fixture whose verdict must change>: the mutant's verdict for that fixture differs from the real checker's (control: the real checker matched above)
+  local f="$tmp/union_mut.py" got
+  python3 -I -B - "$union_script" "$f" "$2" "$3" <<'PY' || { fail "union mutant '$1': the anchor is not there exactly once"; return; }
+import sys
+s = open(sys.argv[1]).read()
+if s.count(sys.argv[3]) != 1: sys.exit(1)
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))
+PY
+  got="$(python3 -I -B "$union_driver" "$f" 2>&1)"
+  if [[ "$(grep "^$4: " <<<"$got")" != "$(grep "^$4: " <<<"$union_want")" ]]; then pass "union mutant '$1' is RED on the fixture '$4' (control GREEN): $(grep "^$4: " <<<"$got" | head -c 110)"
+  else fail "union mutant '$1' was not told apart on the fixture '$4'" "$(grep "^$4: " <<<"$got" | head -c 200)"; fi
+}
+umut "the missing check dropped" 'if missing:' 'if False:' "missing"
+umut "the twice check dropped" 'if twice:' 'if False:' "twice"
+umut "a piece with no report is skipped silently" 'problems.append("piece %s has no report" % name)' 'pass' "no report"
+umut "a test that did not run counts as an outcome" 'missing = sorted(k for k in wanted if not [o for o in seen.get(k, []) if o != "notrun"])' 'missing = sorted(k for k in wanted if k not in seen)' "did not run"
+umut "a stranger test is not looked for" 'if extra:' 'if False:' "stranger"
+umut "failed tests are summed as passed" '"unexpected": "failed"' '"unexpected": "passed"' "failed and flaky"
+umut "the counts are not summed across pieces" 'counts[o] += 1' 'counts[o] = 1' "sharded"
+
 # ---- the text check (an EARLY WARNING only; it cannot prove that nothing else writes): every anchor the block declares is used by some live mutant, so a dead
 # entry (a mutant deleted, its anchor left behind) rots no more. Only the text after the live-section marker is read as mutants. What text cannot say honestly
 # is "this suite writes nowhere else": a ban list over shell text never closes (a helper defined before the marker, `sed -E -i`, `install`, `git checkout`, a
@@ -756,6 +930,7 @@ hmut "a gallery port equal to the web app's" "do not collide with the web app's"
 hmut "a spec skips a test" "none focused or skipped" "gal/e2e/index.spec.ts" "test('an address that names no row" "test.skip('an address that names no row"
 hmut "a spec imports the runner directly" "none focused or skipped" "gal/e2e/focus.spec.ts" "import { settled, test } from './support/fixtures.ts';" "import { settled } from './support/fixtures.ts'; import { test } from '@playwright/test';"
 hmut "the global time bound is removed from the config" "keeps the guard reporter and a global time bound" "gal/playwright.config.ts" "  globalTimeout," ""
+hmut "the derived time limit is replaced by a fixed one" "the time limit is DERIVED from the test count" "gal/playwright.config.ts" "globalTimeout = limitFor(tests, process.env['E2E_GLOBAL_TIMEOUT_MS']).ms;" "globalTimeout = 360_000;"
 hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "reuseExistingServer: false" "reuseExistingServer: true"
 hmut "the known-failure list grows by one entry" "known-failure list has the pinned" "gal/e2e/support/known-failures.ts" "export const KNOWN_FAILURES: readonly KnownFailure[] = [];" "export const KNOWN_FAILURES: readonly KnownFailure[] = [
   { check: 'focus', component: 'X', row: 'y', reason: 'a made-up entry', match: [/^x/] },
@@ -976,25 +1151,81 @@ n = len(rows)
 print(4 * n + 2 * n + n + n + 1 + 2, n)
 PY
       }
-      # the tier is run THE WAY THE ROOT'S CI JOB RUNS IT: from the workspace root, the unit's own prepare script, then its own e2e script
+      # The tier is run THE WAY THE ROOT'S CI JOB RUNS IT (from the workspace root, the unit's own prepare script, then its own e2e script) as ONE piece when the limit derived from its size
+      # fits the ceiling (e2e/support/time-limit.ts), and PER BROWSER PROJECT, one after the other and each under its own derived limit, when it does not or when GALLERY_TIER_SHARDED is set:
+      # a slow machine then makes the tier slower, never red for time alone. The pieces are the runner's own partition (--project); no limit is passed on a command line (the config is the
+      # one place for them). Whatever the mode, the tests that ran must be exactly the manifest's set (tier_union.py), and a piece that did not finish fails the case by name.
+      limit_script="$tmp/limit.mjs"
+      cat >"$limit_script" <<'JSL'
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+// <gallery dir> [project...]: the number of tests the config's own arithmetic gives for the selection, and its derived limit in ms (-1 when the tier refuses: outgrown one run)
+const [g, ...selected] = process.argv.slice(2);
+const { PROJECT_DEFS, SPEC_PROJECTS } = await import(pathToFileURL(`${g}/e2e/support/constants.ts`).href);
+const { testsFor, limitFor } = await import(pathToFileURL(`${g}/e2e/support/time-limit.ts`).href);
+const rows = JSON.parse(readFileSync(`${g}/.e2e-out/manifest.json`, 'utf8')).rows.length;
+const tests = testsFor(rows, PROJECT_DEFS.map((p) => p.name), SPEC_PROJECTS, selected);
+let ms = -1;
+try { ms = limitFor(tests, undefined).ms; } catch { ms = -1; }
+console.log(tests, ms);
+JSL
       t0=$SECONDS
-      out="$(cd "$ws" && timeout 60 pnpm --dir apps/gallery run e2e:prepare 2>&1 && timeout 420 pnpm --dir apps/gallery run e2e 2>&1)"; rc=$?
-      tier_secs=$((SECONDS - t0))
-      summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
+      prep="$(cd "$ws" && timeout 60 pnpm --dir apps/gallery run e2e:prepare 2>&1)"; prep_rc=$?
+      lst="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1)"   # loads the config: the manifest is written before any refusal, so it exists either way
       read -r want nrows < <(expected_tests)
-      if [[ $rc -eq 0 && "$summary" =~ ^$want\ passed && -z "$(grep -E '[0-9]+ (failed|skipped|flaky|did not run)' <<<"$out")" ]]; then
-        pass "live: e2e:prepare then e2e (type check, then the tier), as the root runs them, is green: $summary = the count computed from the manifest ($nrows rows); ${tier_secs}s wall on this machine including the stylesheet and app builds"
+      read -r cfg_tests cfg_ms < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" 2>/dev/null)
+      tier_sharded=0; [[ -n "${GALLERY_TIER_SHARDED:-}" || "${cfg_ms:-}" == "-1" ]] && tier_sharded=1
+      [[ "${cfg_tests:-}" == "$want" ]] && pass "live: the config's own count of the tier's tests (time-limit.ts) is the count computed from the manifest ($want)" || fail "live: the config's count of the tier's tests differs from the manifest's" "config ${cfg_tests:-none}, manifest $want"
+      if [[ $prep_rc -ne 0 ]]; then
+        out="$prep"; rc=$prep_rc
+        fail "live: pnpm e2e:prepare" "$(tier_failure_text "$out" "$rc" "$want" "$orig_tmpdir/ds-gallery-tier-$$.log" "")"
+      elif [[ $tier_sharded -eq 0 ]]; then
+        out="$(cd "$ws" && timeout $((cfg_ms / 1000 + 90)) pnpm --dir apps/gallery run e2e 2>&1)"; rc=$?
+        tier_secs=$((SECONDS - t0))
+        summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
+        if [[ $rc -eq 0 && "$summary" =~ ^$want\ passed && -z "$(grep -E '[0-9]+ (failed|skipped|flaky|did not run)' <<<"$out")" ]]; then
+          pass "live: e2e:prepare then e2e (type check, then the tier), as the root runs them, is green as ONE piece: $summary = the count computed from the manifest ($nrows rows); ${tier_secs}s wall (limit $((cfg_ms / 1000)) s) on this machine including the stylesheet and app builds"
+        else
+          # The FULL output is saved (a failing tier used to show only its first error, which hid 35 of 36 failures), and the failing test titles are listed, one per line.
+          tier_log="$orig_tmpdir/ds-gallery-tier-$$.log"; printf '%s\n' "$out" >"$tier_log"
+          titles="$(tier_failed_titles "$out")"; nfail=0; [[ -n "$titles" ]] && nfail="$(wc -l <<<"$titles" | tr -d ' ')"
+          fail "live: pnpm e2e" "$(tier_failure_text "$out" "$rc" "$want" "$tier_log" "$([[ $nfail -gt 0 ]] && echo "$nfail")")"
+          if [[ $nfail -gt 0 ]]; then head -n 60 <<<"$titles" | sed 's/^/       failing: /'; [[ $nfail -gt 60 ]] && echo "       … and $((nfail - 60)) more"; fi
+        fi
+        listed="$(tail -n 1 <<<"$lst" | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
+        [[ "$listed" == "$want" ]] && pass "live: the tier lists its tests (${lst##*$'\n'}) and that is the count computed from the manifest" || fail "live: the runner lists a different count than the manifest's" "listed ${listed:-none}, manifest $want"
+        report_files=("$g/.e2e-report/results.json")
       else
-        # The FULL output is saved (a failing tier used to show only its first error, which hid 35 of 36 failures), and the failing test titles are listed, one per line.
-        tier_log="$orig_tmpdir/ds-gallery-tier-$$.log"; printf '%s\n' "$out" >"$tier_log"
-        titles="$(tier_failed_titles "$out")"; nfail=0; [[ -n "$titles" ]] && nfail="$(wc -l <<<"$titles" | tr -d ' ')"
-        fail "live: pnpm e2e" "$(tier_failure_text "$out" "$rc" "$want" "$tier_log" "$([[ $nfail -gt 0 ]] && echo "$nfail")")"
-        if [[ $nfail -gt 0 ]]; then head -n 60 <<<"$titles" | sed 's/^/       failing: /'; [[ $nfail -gt 60 ]] && echo "       … and $((nfail - 60)) more"; fi
+        tsc_o="$(cd "$ws" && timeout 120 pnpm --dir apps/gallery exec tsc -p e2e/tsconfig.json 2>&1)" && pass "live: the tier's type check is clean (sharded run: once, before the pieces)" || fail "live: the tier's type check" "$(head -c 240 <<<"$tsc_o" | tr '\n' ' ')"
+        piece_args=(); report_files=(); piece_bad=0; listed_sum=0; piece_summary=""
+        for proj in $(python3 -I -B "$union_script" --projects); do
+          read -r pwant _ < <(python3 -I -B "$union_script" --count "$g/.e2e-out/manifest.json" "$proj")
+          read -r _ pms < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" "$proj" 2>/dev/null)
+          pl="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list --project="$proj" 2>&1 | tail -n 1 | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
+          [[ "$pl" == "$pwant" ]] || { fail "live: the runner lists a different count for the piece $proj than the manifest's" "listed ${pl:-none}, manifest $pwant"; piece_bad=1; }
+          listed_sum=$((listed_sum + ${pl:-0}))
+          rm -f "$g/.e2e-report/results.json"; p0=$SECONDS
+          pout="$(cd "$g" && PATH="$pw_path" timeout $(( ${pms:-600000} / 1000 + 90)) playwright test --project="$proj" 2>&1)"; prc=$?
+          [[ -f "$g/.e2e-report/results.json" ]] && cp "$g/.e2e-report/results.json" "$tmp/piece-$proj.json"
+          piece_args+=("$proj=$tmp/piece-$proj.json"); report_files+=("$tmp/piece-$proj.json")
+          tier_summary "$pout"
+          if [[ $prc -eq 0 ]] && tier_finished "$pout" "$pwant" && [[ $t_passed -eq $pwant && $t_failed -eq 0 && $t_flaky -eq 0 && $t_skipped -eq 0 ]]; then
+            piece_summary="$piece_summary $proj:$t_passed/$((SECONDS - p0))s"
+          else
+            piece_bad=1; tier_log="$orig_tmpdir/ds-gallery-tier-$$-$proj.log"; printf '%s\n' "$pout" >"$tier_log"
+            ptitles="$(tier_failed_titles "$pout")"; pn=0; [[ -n "$ptitles" ]] && pn="$(wc -l <<<"$ptitles" | tr -d ' ')"
+            fail "live: pnpm e2e, piece $proj" "$(tier_failure_text "$pout" "$prc" "$pwant" "$tier_log" "$([[ $pn -gt 0 ]] && echo "$pn")")"
+            if [[ $pn -gt 0 ]]; then head -n 30 <<<"$ptitles" | sed 's/^/       failing: /'; fi
+          fi
+        done
+        tier_secs=$((SECONDS - t0))
+        uo="$(python3 -I -B "$union_script" "$g/.e2e-out/manifest.json" "${piece_args[@]}" 2>&1)"; urc=$?
+        if [[ $piece_bad -eq 0 && $urc -eq 0 && "$uo" == "UNION OK total=$want expected=$want passed=$want failed=0 flaky=0 skipped=0" && $listed_sum -eq $want ]]; then
+          pass "live: the tier, SHARDED per browser project (each piece under its own derived limit), is green and its union is exactly the manifest's set: $uo ($nrows rows;$piece_summary; ${tier_secs}s wall in all)"
+        else fail "live: the sharded tier's union is not the manifest's set, or a piece was not green" "$uo; pieces listed $listed_sum of $want"; fi
       fi
-      kf="$(grep -c "known-failure" "$g/.e2e-report/results.json" 2>/dev/null || true)"
+      kf="$(cat "${report_files[@]}" 2>/dev/null | grep -c "known-failure" || true)"
       [[ "${kf:-0}" -ge 1 || "$pinned_known_failures" -eq 0 ]] && pass "live: the known failures are annotated in the run's report ($pinned_known_failures pinned entries)" || fail "live: no known-failure annotation in the report although $pinned_known_failures entries are pinned"
-      list="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1 | tail -n 1)"
-      pass "live: the tier lists its tests ($list)"
 
       tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist apps/gallery/e2e/support
       restore() { rm -f "$ws"/packages/ui/test/rows/Zz.rows.tsx; tar -C "$ws" -xf "$tmp/pristine.tar"; }
@@ -1104,6 +1335,30 @@ TSX
       }
       mutant "an entry added to the known-failure list without touching its pin: the tier refuses to start" : m_kf_entry "the known-failure list has 1 entries and the pin says 0: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "the known-failure pin raised with no entry: the tier refuses to start" : m_kf_pin "the known-failure list has 0 entries and the pin says 1: growing the list is a deliberate edit of both" rows.spec.ts --project=narrow -g 'IconButton: default'
+      # the limit's arithmetic (e2e/support/time-limit.ts) is held by its unit tests (test/time-limit.test.ts): a mutant of it is RED there, in the stated test, after the unmutated run was GREEN
+      TL="$g/e2e/support/time-limit.ts"; tl_old=""; tl_new=""
+      m_tl() { gpatch "$TL" "$tl_old" "$tl_new"; }
+      tl_unit() { local o rc; o="$(cd "$ws" && NO_COLOR=1 timeout 120 pnpm --dir apps/gallery exec vitest run test/time-limit.test.ts 2>&1)"; rc=$?; tl_rc=$rc; tl_out="$(sed 's/\x1b\[[0-9;]*m//g' <<<"$o")"; }
+      restore; tl_unit
+      if [[ $tl_rc -eq 0 ]]; then
+        tl_control="$(grep -E 'Tests +[0-9]+ passed' <<<"$tl_out" | head -n 1 | sed 's/^ *//')"
+        tlmutant() { # <name> <old text> <new text> <name of the unit test that must fail>
+          tl_old="$2"; tl_new="$3"; restore
+          if ! apply_mutant : m_tl; then fail "live mutant: $1" "$apply_err"; restore; return; fi
+          tl_unit
+          if [[ $tl_rc -ne 0 ]] && grep -Eq "FAIL .*$4" <<<"$tl_out"; then pass "live mutant: $1: RED in the unit test '$4' (control: $tl_control)"
+          else fail "live mutant: $1" "rc=$tl_rc, test /$4/ not among the failures; $(grep -E 'FAIL|Tests ' <<<"$tl_out" | head -n 2 | head -c 200)"; fi
+          restore; restored_clean || fail "live mutant: $1: after restore the workspace differs from the baseline taken before the mutant"
+        }
+        tlmutant "the ceiling check removed (a tier past it would start)" 'if (derivedMs > CEILING_MS) {' 'if (false) {' 'trips at the first count past the ceiling'
+        tlmutant "the environment may raise the limit" 'Math.min(env, derivedMs)' 'env' 'lets the environment lower the limit, never raise it'
+        tlmutant "the per-test term dropped (the limit no longer follows the size)" 'return Math.ceil(BASE_MS + (tests * PER_TEST_MS) / WORKERS);' 'return Math.ceil(BASE_MS);' 'follows the size'
+        tlmutant "an environment value of 0 is taken as a limit" 'Number.isFinite(env) && env > 0 ?' 'Number.isFinite(env) && env >= 0 ?' 'ignores an environment value that is not a positive number'
+        tlmutant "a count nobody computed becomes a limit" 'if (!Number.isInteger(tests) || tests < 0) throw new Error(`the tier' 'if (false) throw new Error(`the tier' 'refuses a count nobody computed'
+        tlmutant "the media spec's fixed test is forgotten in the count" "'media.spec.ts': { perRow: 1, fixed: 1 }" "'media.spec.ts': { perRow: 1, fixed: 0 }" 'is 8 per row and 3 for the whole tier'
+      else fail "live: the unit tests of the time limit (control of its mutants)" "rc=$tl_rc $(grep -E 'FAIL|Tests ' <<<"$tl_out" | head -n 2 | head -c 240)"; fi
+      m_ceiling() { gpatch "$TL" 'export const CEILING_MS = 720_000;' 'export const CEILING_MS = 300_000;'; }
+      mutant "the ceiling lowered under today's derived limit: the tier REFUSES TO START and says it must be sharded" : m_ceiling "the browser test tier refused to start: the browser test tier has outgrown one run: [0-9]+ tests derive a limit of [0-9]+ s, past the ceiling of 300 s" --list
       mutant "an icon that sticks out vertically (the package icon slot is shorter than the svg it holds): containment" : m_icon_block "containment: svg lies outside [^ ]*ds-button__icon[^ ]* on the block axis" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "an icon button shrunk to 16 px wide (target size)" : m_icon_button_shrunk "the click target \(button\[type=button\]\) is 16\.00 x [0-9.]+ CSS px, below 24 x 24" rows.spec.ts --project=narrow -g 'IconButton: default'
       mutant "a child taller than the box that holds it, in a component the tier has never heard of (containment)" zz_fine m_tall_child "containment: div lies outside div on the block axis: [0-9.]+\.\.[0-9.]+ against" rows.spec.ts --project=narrow -g 'Zz: '
