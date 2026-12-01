@@ -1854,7 +1854,7 @@ PY
           fi
         done
         # the runner's OWN full listing of the whole tier must be the manifest's count too: the pieces above sum only the projects NAMED in the shards file, so a project that exists at run time (a side-effect import adds it) and is in no shard would otherwise pass in sharded mode.
-        # The plain `--list` (`lst`) cannot be that listing here: a sharded tier is past the ceiling, and the config refuses a whole-tier run past it (`--list` included), so it prints no total. The listing is therefore taken with `--headed`: the limit module reads it as an interactive run, gives it the
+        # The plain `--list` (`lst`) cannot be that listing here: a tier that NEEDS sharding is past the ceiling (today's is not, but the mode must work when it is), and the config refuses a whole-tier run past it (`--list` included), so it prints no total. The listing is therefore taken with `--headed`: the limit module reads it as an interactive run, gives it the
         # ceiling and does not derive (so does not refuse) a limit (time-limit.ts planFor), and `--list` runs no browser and opens no window. It lists every project the runner knows, the table's or not. Hermetic rule: the module keeps that order of decisions (the interactive branch before limitFor).
         lst_all="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list --headed 2>&1)"
         full_listed="$(tail -n 1 <<<"$lst_all" | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
