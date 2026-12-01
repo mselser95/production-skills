@@ -122,8 +122,9 @@ export const BOOLEAN_OPTIONS: ReadonlySet<string> = new Set([
   '--fail-on-flaky-tests', '--forbid-only', '--fully-parallel', '--headed', '--ignore-snapshots', '--last-failed', '--list', '--no-deps', '--pass-with-no-tests', '--quiet', '--ui', '-x', '-h', '--help',
 ]);
 /** The short flags of the table and the long option each one is. */
-const SHORT_TO_LONG: Readonly<Record<string, string>> = { '-c': '--config', '-g': '--grep', '-G': '--grep-invert', '-j': '--workers', '-u': '--update-snapshots', '-h': '--help' };
-const VARIADIC_OPTIONS: ReadonlySet<string> = new Set(['--project']);
+export const SHORT_TO_LONG: Readonly<Record<string, string>> = { '-c': '--config', '-g': '--grep', '-G': '--grep-invert', '-j': '--workers', '-u': '--update-snapshots', '-h': '--help' };
+/** The options whose value is variadic (`<name...>` in the help): after the value they take every following word that is not an option. */
+export const VARIADIC_OPTIONS: ReadonlySet<string> = new Set(['--project']);
 
 export interface ArgvOption {
   /** The option's long name (a short flag is mapped to it; `-x` has none and keeps its own name). */
@@ -221,7 +222,7 @@ export interface Selection {
   readonly repeat: number;
   /** `--debug`, `--ui`, `--headed`: a person drives the run, the cost of a test is not the batch's. */
   readonly interactive: boolean;
-  /** `--list`: the runner only lists the tests and runs none (no browser, no web server), so no time limit is meaningful for the line. Only a `--list` in OPTION position counts (not a value of another option, not after `--`), and never on a line with an option the table does not know. */
+  /** `--list`: the runner only lists the tests and runs none (no browser, no web server), so no time limit is meaningful for the line. Only a `--list` in OPTION position counts (not a value of another option, not after `--`), never on a line with an option the table does not know, and never on a line with a UI option (`--ui`, `--ui-host h`, `--ui-port n`): the runner enters UI mode before it reads --list, so that line is interactive. */
   readonly listOnly: boolean;
 }
 
@@ -250,7 +251,9 @@ export function selectionFromArgv(argv: readonly string[], projects: readonly st
   };
   // WHEN UNSURE, IT IS A RUN: a word in option position that the table does not know leaves the arity of everything after it open, so such a line is never a listing and never interactive (a run gets the refusal past the ceiling).
   const interactive = !scan.unknown && scan.options.some((o) => INTERACTIVE.has(o.name));
-  const listOnly = !scan.unknown && scan.options.some((o) => o.name === '--list');
+  // the runner's `runTests` (testActions.js, 1.65.1: `if (opts.ui || opts.uiHost || opts.uiPort)`) enters UI mode BEFORE it looks at --list: a UI option (`--ui`; `--ui-host`/`--ui-port` with a non-empty value) pre-empts the listing, the line is the interactive run it is. `--headed`, `--debug` and `--last-failed` do not pre-empt it.
+  const pre = scan.options.some((o) => o.name === '--ui' || ((o.name === '--ui-host' || o.name === '--ui-port') && typeof o.value === 'string' && o.value !== ''));
+  const listOnly = !scan.unknown && !pre && scan.options.some((o) => o.name === '--list');
   const w = valueOf('--workers');
   if (w !== undefined) {
     if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = Math.min(Number(w), WORKERS);

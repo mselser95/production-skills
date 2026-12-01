@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_DEFS, SPEC_PROJECTS, SPEC_TABLE, SPEC_TABLE_JSON, parseSpecTable } from '../e2e/support/constants.ts';
-import { BASE_MS, BOOLEAN_OPTIONS, CEILING_MS, OPTIONAL_VALUE_OPTIONS, VALUE_OPTIONS, scanArgv, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, planFor, projectMatcher, projectsFromArgv, pwdebugOn, selectionFromArgv, testsFor } from '../e2e/support/time-limit.ts';
+import { BASE_MS, BOOLEAN_OPTIONS, CEILING_MS, OPTIONAL_VALUE_OPTIONS, SHORT_TO_LONG, VALUE_OPTIONS, VARIADIC_OPTIONS, scanArgv, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, planFor, projectMatcher, projectsFromArgv, pwdebugOn, selectionFromArgv, testsFor } from '../e2e/support/time-limit.ts';
 
 const names = PROJECT_DEFS.map((p) => p.name);
 
@@ -219,6 +219,24 @@ describe('the limit the config applies, per command line (116 rows: 931 tests)',
       expect(plan('--list', '--headed')).toMatchObject({ mode: 'listing', ms: CEILING_MS, tests: 931 });
       expect(lines).toEqual([]);
     });
+    it('does NOT list when a UI option pre-empts it (the runner enters UI mode before it reads --list): the line is the interactive run it is, never refused', () => {
+      // runner 1.65.1, testActions.js runTests: `if (opts.ui || opts.uiHost || opts.uiPort)` runs UI mode BEFORE `listMode` is read; --headed, --debug and --last-failed do not pre-empt it.
+      for (const a of [['--ui', '--list'], ['--list', '--ui'], ['--ui-port', '0', '--list'], ['--ui-port=0', '--list'], ['--ui-host', 'h', '--list'], ['--list', '--ui-host=h']]) {
+        expect(selectionFromArgv(a, names), a.join(' ')).toMatchObject({ listOnly: false, interactive: true });
+        expect(bigPlan(...a), a.join(' ')).toMatchObject({ mode: 'ceiling', ms: CEILING_MS }); // past the ceiling: no refusal, the interactive mode's own ceiling
+        expect(plan(...a, '--project=wide'), a.join(' ')).toMatchObject({ mode: 'ceiling', ms: CEILING_MS, tests: 116 });
+      }
+      expect(() => bigPlan('--ui', '--list')).not.toThrow();
+    });
+    it('still lists with --headed, --debug and --last-failed (they do not pre-empt --list), in either order', () => {
+      for (const a of [['--headed', '--list'], ['--list', '--headed'], ['--debug', '--list'], ['--debug=cli', '--list'], ['--last-failed', '--list']]) {
+        expect(bigPlan(...a), a.join(' ')).toMatchObject({ mode: 'listing', ms: CEILING_MS });
+      }
+    });
+    it('reads --ui as a VALUE, not an option, where another option takes it: `--output --ui --list` lists', () => {
+      expect(selectionFromArgv(['--output', '--ui', '--list'], names)).toMatchObject({ listOnly: true, interactive: false });
+      expect(bigPlan('--output', '--ui', '--list')).toMatchObject({ mode: 'listing' });
+    });
     it('does not turn a run into a listing: without --list the whole tier past the ceiling is refused with the sharding message', () => {
       expect(() => bigPlan('--headed')).not.toThrow(); // interactive: the ceiling, as before
       expect(() => bigPlan('--project=narrow', '--workers=2')).not.toThrow();
@@ -319,12 +337,12 @@ const RUNNER_HELP_OPTIONS = `
 `;
 
 /** The options of a help text: one entry per option line (a line indented by two spaces and starting with a dash), with the flags it lists and the shape of its value. */
-function parseHelpOptions(help: string): { flags: string[]; kind: 'required' | 'optional' | 'boolean' }[] {
-  const out: { flags: string[]; kind: 'required' | 'optional' | 'boolean' }[] = [];
+function parseHelpOptions(help: string): { flags: string[]; kind: 'required' | 'optional' | 'boolean'; variadic: boolean }[] {
+  const out: { flags: string[]; kind: 'required' | 'optional' | 'boolean'; variadic: boolean }[] = [];
   for (const line of help.split('\n')) {
-    const m = /^ {2}(-[^ ,]+(?:, -[^ ,]+)?)(?: ([<[])\S*)?(?: {2,}|$)/.exec(line);
+    const m = /^ {2}(-[^ ,]+(?:, -[^ ,]+)?)(?: ([<[])(\S*))?(?: {2,}|$)/.exec(line);
     if (m === null) continue;
-    out.push({ flags: (m[1] ?? '').split(', '), kind: m[2] === '<' ? 'required' : m[2] === '[' ? 'optional' : 'boolean' });
+    out.push({ flags: (m[1] ?? '').split(', '), kind: m[2] === '<' ? 'required' : m[2] === '[' ? 'optional' : 'boolean', variadic: (m[3] ?? '').includes('...') });
   }
   return out;
 }
@@ -351,6 +369,22 @@ describe("the runner's option table (the scanner's two sets) against the help of
     const listed = new Set(opts.flatMap((o) => o.flags));
     for (const f of [...VALUE_OPTIONS, ...BOOLEAN_OPTIONS]) expect(listed.has(f), `${f} is in the help`).toBe(true);
     for (const f of OPTIONAL_VALUE_OPTIONS) expect(VALUE_OPTIONS.has(f), `${f} optional but not a value option`).toBe(true);
+  });
+  it('has the short->long alias map of the help (every `-x, --long` pair, and no other)', () => {
+    const pairs = opts.filter((o) => o.flags.length === 2).map((o) => `${o.flags[0] ?? ''}=${o.flags[1] ?? ''}`).sort();
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(Object.entries(SHORT_TO_LONG).map(([s, l]) => `${s}=${l}`).sort()).toEqual(pairs);
+  });
+  it('has the variadic options of the help (`<name...>`), and no other', () => {
+    const variadic = opts.filter((o) => o.variadic).map((o) => o.flags[o.flags.length - 1] ?? '').sort();
+    expect(variadic).toEqual(['--project']);
+    expect([...VARIADIC_OPTIONS].sort()).toEqual(variadic);
+  });
+  it('sees a variadic-ness or an alias that changed in a help text (the parser reads them, so the checks above can go red)', () => {
+    const grepVariadic = parseHelpOptions(RUNNER_HELP_OPTIONS.replace('-g, --grep <grep>', '-g, --grep <grep...>'));
+    expect(grepVariadic.filter((o) => o.variadic).map((o) => o.flags.join(','))).toEqual(['-g,--grep', '--project']);
+    const renamed = parseHelpOptions(RUNNER_HELP_OPTIONS.replace('-j, --workers', '-k, --workers'));
+    expect(renamed.find((o) => o.flags.includes('--workers'))?.flags).toEqual(['-k', '--workers']);
   });
 });
 

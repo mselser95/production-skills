@@ -387,12 +387,26 @@ def main(argv):
             if len(m) != 1:
                 print("HELP BAD: time-limit.ts: %s is not exactly one `export const %s: ReadonlySet<string> = new Set([...]);`" % (name, name)); return 1
             sets[name] = set(re.findall(r"'(-[^']+)'", m[0]))
-        listed, probs = set(), []
+        # the table's two more facts: the variadic options (`<name...>`) and the short->long aliases; the help's own are compared below (an upgrade that makes an option variadic, or renames an alias, changes what a token IS)
+        m = re.findall(r"^export const VARIADIC_OPTIONS: ReadonlySet<string> = new Set\(\[(.*?)\]\);$", text, re.M | re.S)
+        if len(m) != 1:
+            print("HELP BAD: time-limit.ts: VARIADIC_OPTIONS is not exactly one `export const VARIADIC_OPTIONS: ReadonlySet<string> = new Set([...]);`"); return 1
+        table_variadic = set(re.findall(r"'(-[^']+)'", m[0]))
+        m = re.findall(r"^export const SHORT_TO_LONG: Readonly<Record<string, string>> = \{(.*?)\};$", text, re.M | re.S)
+        if len(m) != 1:
+            print("HELP BAD: time-limit.ts: SHORT_TO_LONG is not exactly one `export const SHORT_TO_LONG: Readonly<Record<string, string>> = {...};`"); return 1
+        table_alias = set(re.findall(r"'(-[^']+)': '(-[^']+)'", m[0]))
+        listed, probs, help_variadic, help_alias = set(), [], set(), set()
         for line in sys.stdin.read().splitlines():
-            m = re.match(r"^ {2}(-[^ ,]+(?:, -[^ ,]+)?)(?: ([<\[])\S*)?(?: {2,}|$)", line)
+            m = re.match(r"^ {2}(-[^ ,]+(?:, -[^ ,]+)?)(?: ([<\[])(\S*))?(?: {2,}|$)", line)
             if not m:
                 continue
-            for flag in m.group(1).split(", "):
+            flags_of_line = m.group(1).split(", ")
+            if len(flags_of_line) == 2:
+                help_alias.add((flags_of_line[0], flags_of_line[1]))
+            if m.group(3) is not None and "..." in m.group(3):
+                help_variadic.add(flags_of_line[-1])
+            for flag in flags_of_line:
                 listed.add(flag)
                 kind = m.group(2)
                 if kind is None:
@@ -403,6 +417,10 @@ def main(argv):
                     probs.append("%s (%s) is not in the table as the help shows it" % (flag, {None: "no value", "<": "a value", "[": "an optional value"}[kind]))
         if not listed:
             print("HELP BAD: no option found in the help text"); return 1
+        if help_variadic != table_variadic:
+            probs.append("variadic option(s) differ: the help has %s, the table's VARIADIC_OPTIONS has %s" % (sorted(help_variadic), sorted(table_variadic)))
+        if help_alias != table_alias:
+            probs.append("alias(es) differ: the help has %s, the table's SHORT_TO_LONG has %s" % (sorted(help_alias), sorted(table_alias)))
         extra = sorted((sets["VALUE_OPTIONS"] | sets["BOOLEAN_OPTIONS"]) - listed)
         if extra:
             probs.append("the table lists option(s) the help lacks: %s" % ", ".join(extra))
@@ -1171,8 +1189,13 @@ hd_new="$( { cat "$help_fix"; echo '  --brand-new <x>                  A new opt
 hd_arity="$(sed 's/^  --list  /  --list <x>/' "$help_fix" | hd)"
 hd_gone="$(grep -v '^  --output ' "$help_fix" | hd)"
 hd_empty="$(echo 'nothing here' | hd)"
-if [[ "$hd_ok" == "HELP OK: "* && "$hd_new" == "HELP DRIFT: --brand-new"* && "$hd_arity" == "HELP DRIFT: --list (a value)"* && "$hd_gone" == *"the table lists option(s) the help lacks: --output"* && "$hd_empty" == "HELP BAD"* ]]; then pass "the option-table drift check (tier_union.py --help-drift) is green on the unit test's help fixture ($hd_ok) and RED for a new option, a changed arity, a flag the help lacks, and a text with no option"
-else fail "the option-table drift check (tier_union.py --help-drift)" "ok='$hd_ok' new='$hd_new' arity='$hd_arity' gone='$hd_gone' empty='$hd_empty'"; fi
+hd_vari="$(sed 's/^  -g, --grep <grep>/  -g, --grep <grep...>/' "$help_fix" | hd)"   # an option becomes variadic in the help
+hd_novar="$(sed 's/<project-name\.\.\.>/<project-name>   /' "$help_fix" | hd)"   # --project stops being variadic in the help
+hd_alias="$(sed 's/^  -j, --workers /  -k, --workers /' "$help_fix" | hd)"   # an alias changes
+if [[ "$hd_ok" == "HELP OK: "* && "$hd_new" == "HELP DRIFT: --brand-new"* && "$hd_arity" == "HELP DRIFT: --list (a value)"* && "$hd_gone" == *"the table lists option(s) the help lacks: --output"* && "$hd_empty" == "HELP BAD"* \
+  && "$hd_vari" == "HELP DRIFT: variadic option(s) differ: the help has ['--grep', '--project'], the table's VARIADIC_OPTIONS has ['--project']"* && "$hd_novar" == "HELP DRIFT: variadic option(s) differ: the help has [], the table's VARIADIC_OPTIONS has ['--project']"* \
+  && "$hd_alias" == *"alias(es) differ"*"('-k', '--workers')"* ]]; then pass "the option-table drift check (tier_union.py --help-drift) is green on the unit test's help fixture ($hd_ok) and RED for a new option, a changed arity, a flag the help lacks, a text with no option, an option that becomes variadic, one that stops being variadic, and a changed alias"
+else fail "the option-table drift check (tier_union.py --help-drift)" "ok='$hd_ok' new='$hd_new' arity='$hd_arity' gone='$hd_gone' empty='$hd_empty' vari='$hd_vari' novar='$hd_novar' alias='$hd_alias'"; fi
 umuth() { # <name> <old> <new> <rows> <time-limit fixture> <status the control gives>: the mutant's line differs from the control's
   local f="$tmp/union_muth.py" o
   python3 -I -B - "$union_script" "$f" "$2" "$3" <<'PY' || { fail "early-warning mutant '$1': the anchor is not there exactly once"; return; }
@@ -2127,14 +2150,17 @@ TSX
         tlmutant "--workers is not counted" 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = Math.min(Number(w), WORKERS);' 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = WORKERS;' 'counts fewer workers and repeats'
         tlmutant "--repeat-each is not counted" 'if (r !== undefined && r !== null && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);' 'repeat = 1;' 'counts fewer workers and repeats'
         tlmutant "an interactive run keeps the derived limit" 'const interactive = !scan.unknown && scan.options.some((o) => INTERACTIVE.has(o.name));' 'const interactive = false;' 'gives an interactive run the ceiling'
-        tlmutant "an unknown option no longer makes the line a plain run (a --list after it is a listing again)" 'const listOnly = !scan.unknown && scan.options' 'const listOnly = scan.options' 'an option the table does not know makes the line a plain run'
+        tlmutant "an unknown option no longer makes the line a plain run (a --list after it is a listing again)" 'const listOnly = !scan.unknown && !pre && scan.options' 'const listOnly = !pre && scan.options' 'an option the table does not know makes the line a plain run'
         tlmutant "an unknown option no longer keeps an interactive flag from the ceiling" 'const interactive = !scan.unknown && scan.options' 'const interactive = scan.options' 'an option the table does not know makes the line a plain run'
         tlmutant "the scanner no longer skips the value of an option (--output --list is a listing again)" '      i++;' '      i += 0;' 'a value that looks like --list is a value'
         tlmutant "a value-taking option dropped from the table (--output is unknown, then a boolean)" "'--only-changed', '--output', '--project'," "'--only-changed', '--project'," 'has every option of the help in exactly the set that matches its shape'
         tlmutant "a scaled run past the ceiling is no longer warned about" 'if (CEILING_MS < derivedMs) {' 'if (false) {' 'warns once, in plain words, when a scaled run derives more than the ceiling it gets'
         tlmutant "a listing past the ceiling is refused like a run (it is no longer answered as a listing)" 'if (sel.listOnly) {' 'if (false) {' 'is not refused past the ceiling, gets the listing mode'
         tlmutant "a listing derives (and so may refuse) a limit before it gets the ceiling" 'return { ms: CEILING_MS, derivedMs: derive(tests, sel.workers)' 'limitFor(tests, envMs); return { ms: CEILING_MS, derivedMs: derive(tests, sel.workers)' 'is not refused past the ceiling, gets the listing mode'
-        tlmutant "--list is not read as a listing" "const listOnly = !scan.unknown && scan.options.some((o) => o.name === '--list');" 'const listOnly = false;' 'reads --list as a listing-only line'
+        tlmutant "--list is not read as a listing" "const listOnly = !scan.unknown && !pre && scan.options.some((o) => o.name === '--list');" 'const listOnly = false;' 'reads --list as a listing-only line'
+        tlmutant "a UI option no longer pre-empts the listing (--ui --list is a listing again)" "const pre = scan.options.some((o) => o.name === '--ui' ||" "const pre = false && scan.options.some((o) => o.name === '--ui' ||" 'does NOT list when a UI option pre-empts it'
+        tlmutant "the alias map loses an alias of the help" "{ '-c': '--config', '-g': '--grep'," "{ '-c': '--config'," 'has the short->long alias map of the help'
+        tlmutant "an option the help makes variadic is missing from the table" "VARIADIC_OPTIONS: ReadonlySet<string> = new Set(['--project']);" "VARIADIC_OPTIONS: ReadonlySet<string> = new Set([]);" 'has the variadic options of the help'
         tlmutant "a run past the ceiling is no longer refused (the planned default shape skips the limit check)" 'const l = limitFor(tests, envMs);' 'const l = { ms: derive(tests), derivedMs: derive(tests) };' 'still refuses the default shape of a tier that has outgrown one run'
         tlmutant "PWDEBUG=0 is taken as debug mode (the runner takes it as off)" "value !== '' && value !== '0' && value !== 'false';" "value !== '';" 'reads PWDEBUG the way the installed runner does'
       else fail "live: the unit tests of the time limit (control of its mutants)" "rc=$tl_rc $(grep -E 'FAIL|Tests ' <<<"$tl_out" | head -n 2 | head -c 240)"; fi
