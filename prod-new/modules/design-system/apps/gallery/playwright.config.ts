@@ -34,7 +34,7 @@ if (process.env['TEST_WORKER_INDEX'] === undefined) {
 // The whole run is bounded, and the bound FOLLOWS THE SIZE: e2e/support/time-limit.ts derives it from the number of tests the manifest says will run
 // (base + tests x per-test budget / workers, constants and the measurements behind them are written there), for the projects the command line selects (matched the way the runner
 // matches them: case-insensitive, `*` a wildcard; a pattern that matches nothing takes the whole tier's limit), so a piece run with `--project=<name>` is bounded by its own,
-// smaller limit. `--workers` and `--repeat-each` are counted; an interactive run (--debug, --ui, --headed) gets the ceiling instead of the derived limit. It is still a bound: a hang is ended,
+// smaller limit. `--workers` (every form the runner accepts) and `--repeat-each` are counted; an interactive run (--debug, --ui, --headed), a workers value that is not a whole number, `--trace` other than off and PWDEBUG get the ceiling instead of the derived limit. It is still a bound: a hang is ended,
 // and when the derived limit of the default shape passes the ceiling the tier REFUSES TO START and says it has outgrown one run and must be sharded (per project; README, "The time limit").
 // The environment (E2E_GLOBAL_TIMEOUT_MS) may only LOWER the limit. A test worker loads this file too and needs no limit (only the main process judges it): it gets the ceiling.
 // What was applied is written next to the manifest (applied-limit.json), so the suite can assert, per piece, that the config's own wiring applied the derived limit.
@@ -42,7 +42,7 @@ let globalTimeout = CEILING_MS;
 if (process.env['TEST_WORKER_INDEX'] === undefined) {
   const names = PROJECT_DEFS.map((p) => p.name);
   try {
-    const plan = planFor(readManifest().length, names, SPEC_PROJECTS, process.argv.slice(2), process.env['E2E_GLOBAL_TIMEOUT_MS']);
+    const plan = planFor(readManifest().length, names, SPEC_PROJECTS, process.argv.slice(2), process.env['E2E_GLOBAL_TIMEOUT_MS'], process.env['PWDEBUG']);
     globalTimeout = plan.ms;
     const out = `${dirname(MANIFEST_PATH)}/applied-limit.json`;
     mkdirSync(dirname(out), { recursive: true });

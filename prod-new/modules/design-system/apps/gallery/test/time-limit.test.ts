@@ -79,7 +79,7 @@ describe('the projects a command line asks for', () => {
   it('reads --project=a, --project a b, -p a, and nothing from a line without one', () => {
     expect(projectsFromArgv(['--project=narrow'])).toEqual(['narrow']);
     expect(projectsFromArgv(['--project', 'narrow', 'wide', '--reporter=list'])).toEqual(['narrow', 'wide']);
-    expect(projectsFromArgv(['-p', 'medium'])).toEqual(['medium']);
+    expect(projectsFromArgv(['-p', 'medium'])).toEqual([]); // the runner has no -p
     expect(projectsFromArgv(['--list', 'e2e/rows.spec.ts'])).toEqual([]);
   });
 });
@@ -114,7 +114,9 @@ describe('the projects a command line selects (the runner matches case-insensiti
     expect(selectionFromArgv(['--project=Narrow'], names)).toMatchObject({ selected: ['narrow'], resolved: true });
     expect(selectionFromArgv(['--project=narrow*'], names)).toMatchObject({ selected: ['narrow', 'narrow-dark'], resolved: true });
     expect(selectionFromArgv(['--project', 'wide', 'MEDIUM'], names)).toMatchObject({ selected: ['medium', 'wide'] });
-    expect(selectionFromArgv(['--project=wide', '-p', 'narrow'], names)).toMatchObject({ selected: ['narrow', 'wide'] });
+    // the runner has no `-p` (it answers "unknown option '-p'" and runs nothing): the resolver does not read it, and a line it does not understand never sizes a SMALLER run than the whole tier
+    expect(selectionFromArgv(['--project=wide', '-p', 'narrow'], names)).toMatchObject({ selected: ['wide'] });
+    expect(selectionFromArgv(['-p', 'narrow'], names)).toMatchObject({ selected: [], resolved: true });
     expect(selectionFromArgv(['--project=ghost'], names)).toMatchObject({ selected: [], resolved: false });
     expect(selectionFromArgv(['--project=wide', '--project=ghost'], names)).toMatchObject({ selected: [], resolved: false });
     expect(selectionFromArgv(['--list'], names)).toMatchObject({ selected: [], resolved: true, workers: WORKERS, repeat: 1, interactive: false });
@@ -123,7 +125,19 @@ describe('the projects a command line selects (the runner matches case-insensiti
     expect(selectionFromArgv(['--workers=1'], names).workers).toBe(1);
     expect(selectionFromArgv(['-j', '1'], names).workers).toBe(1);
     expect(selectionFromArgv(['--workers=8'], names).workers).toBe(WORKERS);
-    expect(selectionFromArgv(['--workers=50%'], names).workers).toBe(1);
+    expect(selectionFromArgv(['--workers', '1'], names).workers).toBe(1);
+    expect(selectionFromArgv(['-j1'], names).workers).toBe(1);
+    expect(selectionFromArgv(['-xj1'], names).workers).toBe(1);
+    expect(selectionFromArgv(['-j8'], names).workers).toBe(WORKERS);
+    expect(selectionFromArgv(['-j', '2'], names).workers).toBe(WORKERS);
+    expect(selectionFromArgv(['--workers=3', '--workers=1'], names).workers).toBe(1); // the last one wins, as in the runner
+    expect(selectionFromArgv(['--', '-j1'], names).workers).toBe(WORKERS);
+    for (const a of [['--workers=50%'], ['--workers', '50%'], ['-j50%'], ['-j', '50%'], ['--workers=0'], ['--workers=x'], ['--workers'], ['-j'], ['--workers', '--list']]) {
+      expect(selectionFromArgv(a, names).unmodelled, a.join(' ')).toMatch(/--workers/);
+    }
+    expect(selectionFromArgv(['-j1', '--workers=2'], names).unmodelled).toBeUndefined();
+    for (const a of [['--trace=on'], ['--trace', 'on'], ['--trace=retain-on-failure'], ['--trace']]) expect(selectionFromArgv(a, names).unmodelled, a.join(' ')).toMatch(/--trace/);
+    for (const a of [['--trace=off'], ['--trace', 'off'], ['--list']]) expect(selectionFromArgv(a, names).unmodelled, a.join(' ')).toBeUndefined();
     expect(selectionFromArgv(['--repeat-each=3'], names).repeat).toBe(3);
     expect(selectionFromArgv(['--repeat-each', '3'], names).repeat).toBe(3);
     for (const a of ['--debug', '--debug=cli', '--ui', '--headed', '--ui-port=1234']) expect(selectionFromArgv([a], names).interactive, a).toBe(true);
@@ -143,7 +157,7 @@ describe('the limit the config applies, per command line (116 rows: 931 tests)',
     expect(plan('--project=narrow*')).toMatchObject({ tests: 699, ms: derive(699) });
     expect(plan('--project=wide', '--project=medium')).toMatchObject({ tests: 232, ms: derive(232) });
     expect(plan('--project', 'wide', 'medium')).toMatchObject({ tests: 232 });
-    expect(plan('-p', 'NARROW-DARK')).toMatchObject({ tests: 232 });
+    expect(plan('-p', 'NARROW-DARK')).toMatchObject({ tests: 931, ms: whole }); // no `-p` in the runner: never a smaller count than what would run
     expect(plan('--project=*')).toMatchObject({ tests: 931, ms: whole });
   });
   it('falls back to the whole tier\'s limit for a selection it cannot resolve, never refuses it', () => {
@@ -155,9 +169,21 @@ describe('the limit the config applies, per command line (116 rows: 931 tests)',
     expect(plan('--repeat-each=3', '--project=wide')).toMatchObject({ tests: 348, ms: derive(348), mode: 'scaled' });
     expect(plan('--workers=1')).toMatchObject({ tests: 931, derivedMs: derive(931, 1), ms: CEILING_MS, mode: 'scaled' });
     expect(plan('--workers=4')).toMatchObject({ ms: whole, mode: 'derived' });
+    for (const a of [['-j1'], ['-j', '1'], ['--workers', '1']]) expect(plan(...a), a.join(' ')).toMatchObject({ tests: 931, ms: CEILING_MS, derivedMs: derive(931, 1), mode: 'scaled' });
+    expect(plan('-j1', '--project=wide')).toMatchObject({ tests: 116, ms: derive(116, 1), mode: 'scaled' });
   });
   it('gives an interactive run the ceiling: the derived limit is disabled', () => {
     for (const a of ['--debug', '--ui', '--headed']) expect(plan(a, '--project=wide'), a).toMatchObject({ ms: CEILING_MS, mode: 'ceiling' });
+  });
+  it('fails safe to the ceiling for what slows tests and is not modelled: a percentage of workers, tracing, PWDEBUG', () => {
+    for (const a of [['--workers=50%'], ['-j50%'], ['--workers', '50%'], ['-j', '50%'], ['--trace=on'], ['--trace', 'retain-on-failure']]) {
+      expect(plan(...a, '--project=wide'), a.join(' ')).toMatchObject({ ms: CEILING_MS, mode: 'ceiling', tests: 116 });
+    }
+    expect(plan('--trace=off', '--project=wide')).toMatchObject({ ms: derive(116), mode: 'derived' });
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], undefined, '1')).toMatchObject({ ms: CEILING_MS, mode: 'ceiling' });
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], undefined, '')).toMatchObject({ ms: derive(116), mode: 'derived' });
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], undefined, undefined)).toMatchObject({ ms: derive(116), mode: 'derived' });
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--workers=50%', '--project=wide'], '1000').ms).toBe(1000);
   });
   it('lets the environment lower any of them, never raise', () => {
     expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], '1000').ms).toBe(1000);

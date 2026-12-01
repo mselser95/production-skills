@@ -15,9 +15,15 @@
 //   CPU-seconds (the container's cgroup cpu.stat): 589 in all, 0.63 CPU-s a test (a test is two accessibility scans and a layout probe, and the scans are pinned by the guard).
 //   wall: 301 s as four pieces and a total of 4 startups; one piece of 116 tests took 45 to 53 s; 467 tests (the narrow project) took 147 s.
 //   a start (config, manifest, the production build of the gallery, the web server, the first browser launch) costs 1.5 s wall and 3.2 CPU-s: the build itself is 65 ms.
-//   a loaded host (load average 20 to 200, measured before this change): 614 of the 931 tests finished in 360 s, i.e. 0.59 s of wall a test, 1.17 s a test and worker.
-// PER_TEST_MS is 1.5 times the slowest mean above (0.84 s), which is also 1.07 times the loaded-host figure: a test may cost a worker 1.25 s. BASE_MS is 20 times a measured start (1.5 s), because
-// a start on a cold CI runner (an empty page cache, an image just pulled) is the part of it that varies most. At 931 tests the limit is 612 s; on a quiet machine the tier takes about 205 s.
+//   a loaded host (load average 20 to 200, measured before this change): a run that TIMED OUT at its 360 s limit with 614 of the 931 tests finished. 360 s x 2 workers / 614 finished tests is 1.17 s
+//     of worker time per finished test: an ESTIMATE from wall time and a count, not a mean of reported test durations like the 0.61 s above (a run that times out reports no complete set of durations, and
+//     its wall includes the start and the tests in flight); read it as the order of magnitude of a heavily loaded host, not as a measured mean.
+// PER_TEST_MS is 1.5 times the slowest mean above (0.84 s), a little above that loaded-host estimate: a test may cost a worker about 1.25 s. BASE_MS is 20 times a measured start (1.5 s), because
+// a start on a cold CI runner (an empty page cache, an image just pulled) is the part of it that varies most. The limit a given run gets, the test count at which the ceiling trips and the rows that
+// remain before it are not written here (a number in a comment is checked by nothing): the suite's HEADROOM line prints them from these constants, and the config writes the applied limit to .e2e-out/applied-limit.json.
+//
+// WHAT A LIMIT PROMISES. Each run, whole or one piece of a sharded tier, is bounded by ITS OWN derived limit. A host slower than the per-test budget above is red on time in either mode: sharding does not
+// make a slow host green. It keeps the tier startable past the ceiling (a piece is smaller than the whole) and lets CI run the pieces in parallel.
 import { SPEC_TABLE } from './constants.ts';
 
 export const WORKERS = 2;
@@ -30,7 +36,7 @@ export const PER_TEST_MS = 1_250;
 
 /**
  * The most the derived limit may be, whatever the size: the CI job that runs the tier has a 15-minute timeout in all, of which the checkout, the pnpm install,
- * the stylesheet build and the type check take a few; 12 minutes for the run leaves them three. At 1250 ms a test the ceiling is reached at 1105 tests (about 137 rows): the tripwire. A tier whose derived limit passes it is refused at the start.
+ * the stylesheet build and the type check take a few; 12 minutes for the run leaves them three. The count of tests at which the ceiling is reached is the tripwire (`largestSingleRunTests`, printed by the suite's HEADROOM line). A tier whose derived limit passes it is refused at the start.
  */
 export const CEILING_MS = 720_000;
 
@@ -96,14 +102,14 @@ export function testsFor(rows: number, projects: readonly string[], specProjects
   return n;
 }
 
-/** The project names asked for on a runner command line: `--project=a`, `--project a b` (the option takes every following word that is not an option), `-p a`; repeated options add up. Raw patterns: see `selectionFromArgv`. */
+/** The project names asked for on a runner command line: `--project=a`, `--project a b` (the option takes every following word that is not an option); repeated options add up. The runner has NO `-p` (it answers `unknown option '-p'` and runs nothing: there is nothing to size). Raw patterns: see `selectionFromArgv`. */
 export function projectsFromArgv(argv: readonly string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? '';
     if (a === '--') break;
     if (a.startsWith('--project=')) out.push(a.slice('--project='.length));
-    else if (a === '--project' || a === '-p') {
+    else if (a === '--project') {
       for (let j = i + 1; j < argv.length && !(argv[j] ?? '').startsWith('-'); j++) out.push(argv[j] ?? '');
     }
   }
@@ -121,8 +127,10 @@ export interface Selection {
   readonly selected: string[];
   /** False when a `--project` pattern matched no project (the runner will refuse such a line itself; the config does not guess, it takes the whole tier's limit, which is the larger). */
   readonly resolved: boolean;
-  /** The workers the line asks for, at most the config's WORKERS (more workers than the config's only make the run faster, the limit does not follow them up); 1 for a value that is not a whole number (a percentage: the slowest reading). */
+  /** The workers the line asks for, at most the config's WORKERS (more workers than the config's only make the run faster, the limit does not follow them up). A value that is not a whole number (a percentage, a missing value) is `unmodelled`, not a count. */
   readonly workers: number;
+  /** Why the cost of a test on this line cannot be modelled (a workers value that is not a whole number, `--trace` other than off), or undefined. Such a run gets the ceiling: the failure to resolve must never make the limit SMALLER than what will really run. */
+  readonly unmodelled: string | undefined;
   /** `--repeat-each`: every test runs this many times. */
   readonly repeat: number;
   /** `--debug`, `--ui`, `--headed`: a person drives the run, the cost of a test is not the batch's. */
@@ -145,21 +153,41 @@ export function selectionFromArgv(argv: readonly string[], projects: readonly st
   let workers = WORKERS;
   let repeat = 1;
   let interactive = false;
-  const value = (i: number, a: string, long: string, short?: string): string | undefined => {
-    if (a.startsWith(`${long}=`)) return a.slice(long.length + 1);
-    if (a === long || (short !== undefined && a === short)) return argv[i + 1];
-    return undefined;
+  let unmodelled: string | undefined;
+  // every form the runner (commander) accepts for an option with a value: `--long=v`, `--long v`, and for the short flag `-j v` and `-jv`; the LAST occurrence wins, as it does in the runner.
+  // `undefined` = the option is not on the line, `null` = it is there with no value.
+  const valueOf = (long: string, short?: string): string | null | undefined => {
+    let found: string | null | undefined;
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i] ?? '';
+      if (a === '--') break;
+      const next = (): string | null => {
+        const v = argv[i + 1];
+        return v === undefined || v === '--' ? null : v;
+      };
+      if (a.startsWith(`${long}=`)) found = a.slice(long.length + 1);
+      else if (a === long) found = next();
+      else if (short !== undefined) {
+        const m = new RegExp(`^-x*${short.slice(1)}(.*)$`).exec(a);
+        if (m !== null) found = (m[1] ?? '') === '' ? next() : (m[1] ?? '');
+      }
+    }
+    return found;
   };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i] ?? '';
+  for (const a of argv) {
     if (a === '--') break;
     if (INTERACTIVE.test(a)) interactive = true;
-    const w = value(i, a, '--workers', '-j');
-    if (w !== undefined) workers = /^[1-9][0-9]*$/.test(w) ? Math.min(Number(w), WORKERS) : 1;
-    const r = value(i, a, '--repeat-each');
-    if (r !== undefined && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);
   }
-  return { selected: resolved ? projects.filter((p) => picked.has(p)) : [], resolved, workers, repeat, interactive };
+  const w = valueOf('--workers', '-j');
+  if (w !== undefined) {
+    if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = Math.min(Number(w), WORKERS);
+    else unmodelled = `--workers ${w === null ? '(no value)' : JSON.stringify(w)} is not a whole number of workers (a percentage depends on a core count this limit cannot know)`;
+  }
+  const r = valueOf('--repeat-each');
+  if (r !== undefined && r !== null && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);
+  const tr = valueOf('--trace');
+  if (tr !== undefined && tr !== 'off') unmodelled = `--trace ${tr === null ? '(no value)' : JSON.stringify(tr)}: tracing slows every test and is not modelled`;
+  return { selected: resolved ? projects.filter((p) => picked.has(p)) : [], resolved, workers, repeat, interactive, unmodelled };
 }
 
 export interface Plan extends Limit {
@@ -167,7 +195,7 @@ export interface Plan extends Limit {
   readonly tests: number;
   readonly selected: readonly string[];
   /** `derived`: the size's own limit (the default shape of a run, and the only shape the tier REFUSES for outgrowing one run); `scaled`: the size's limit with fewer workers and repeats counted, held to the ceiling instead of refused
-   * (a person's odd run is not the CI tier); `ceiling`: an interactive run (--debug, --ui, --headed), where the derived limit is DISABLED in favour of the ceiling. */
+   * (a person's odd run is not the CI tier); `ceiling`: an interactive run (--debug, --ui, --headed) or one that slows tests in a way that is not modelled (a workers value that is not a whole number, --trace other than off, PWDEBUG set), where the derived limit is DISABLED in favour of the ceiling. */
   readonly mode: 'derived' | 'scaled' | 'ceiling';
   readonly why: string;
 }
@@ -178,13 +206,14 @@ const lowered = (envMs: string | undefined, ms: number): number => {
 };
 
 /** The limit the config applies to a run, from the manifest's row count and the command line (see `selectionFromArgv`, `Plan`). Throws only for the default shape of a run that has outgrown one run. */
-export function planFor(rows: number, projects: readonly string[], specProjects: Readonly<Record<string, readonly string[]>>, argv: readonly string[], envMs: string | undefined): Plan {
+export function planFor(rows: number, projects: readonly string[], specProjects: Readonly<Record<string, readonly string[]>>, argv: readonly string[], envMs: string | undefined, pwdebug?: string): Plan {
   const sel = selectionFromArgv(argv, projects);
   const base = testsFor(rows, projects, specProjects, sel.selected);
   const where = sel.resolved ? (sel.selected.length === 0 ? 'the whole tier' : sel.selected.join(', ')) : 'the whole tier (a --project pattern matched no project: the full limit, the runner refuses the line itself)';
-  if (sel.interactive) {
+  const unmodelled = sel.interactive ? 'interactive run (--debug, --ui or --headed)' : sel.unmodelled ?? (pwdebug !== undefined && pwdebug !== '' ? 'PWDEBUG is set' : undefined);
+  if (unmodelled !== undefined) {
     const ms = lowered(envMs, CEILING_MS);
-    return { ms, derivedMs: derive(base), tests: base, selected: sel.selected, mode: 'ceiling', why: `interactive run (--debug, --ui or --headed): the derived limit is disabled, the ceiling applies; ${where}` };
+    return { ms, derivedMs: derive(base), tests: base, selected: sel.selected, mode: 'ceiling', why: `${unmodelled}: the derived limit is disabled, the ceiling applies; ${where}` };
   }
   const tests = base * sel.repeat;
   if (sel.workers === WORKERS && sel.repeat === 1) {

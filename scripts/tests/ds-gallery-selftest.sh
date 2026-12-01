@@ -186,13 +186,11 @@ def headroom(L, rows):
     return status, "HEADROOM %s: %d rows make %d tests; the ceiling trips at %d tests (%d fit one run); %d more row(s) fit before it, and the early warning starts at %d tests" % (
         status, rows, tests, trips, last, left, -(-trips * 9 // 10))
 
-# THE SPEED BUDGET (mean duration of one test, from the runner's JSON report). Measured on this tier at 931 tests in the runner's own image, one container with 2 CPUs: 0.61 s a test
-# on a quiet host (host load average 4 to 8); 1.17 s a test on a heavily loaded host (load average 20 to 200). Doubling a quiet run's per-test cost gives 1.22 s, which the loaded host's
-# 1.17 s already nearly reaches: NO ONE NUMBER tells "a loaded machine that works" from "a test that became twice as slow on a quiet one". So: above 0.92 s (1.5 x the quiet mean) is a
-# WARNING that prints the figures and never fails; above 1.83 s (3 x the quiet mean, 1.56 x the loaded host's) FAILS, which a doubled per-test cost does NOT trip. The fail line catches
-# a tripled per-test cost or a hang-like slowness; the warning is the only voice of a 1.5x to 3x creep, and it can be a loaded host's.
+# THE SPEED FIGURE (mean duration of one test, from the runner's JSON report). Measured on this tier at 931 tests in the runner's own image, one container with 2 CPUs: 0.61 s a test on a quiet host (host
+# load average 4 to 8). Above 1.5 x that (0.92 s) the line WARNS and prints the figures; it never fails on speed. A FAIL threshold was removed because it could not fire on a green run: the durations of a run
+# sum to at most workers x wall, and the wall is bounded by the time limit, so a run that finishes inside its limit has a mean of at most about (limit x workers / tests), which for the derived limit is
+# PER_TEST_MS plus a share of BASE_MS: the time limit trips BEFORE any mean past that, and the limit is the hard bound. (The 1.17 s figure of time-limit.ts is an estimate from a run that timed out, not a mean of reported durations.)
 SPEED_WARN_MS = 920
-SPEED_FAIL_MS = 1830
 
 def speed(pieces):
     # pieces: [(name, report dict, wall seconds, limit ms)]. Returns (status, line): the mean test duration over every test of every piece, and the largest share of a limit a piece used.
@@ -216,9 +214,9 @@ def speed(pieces):
     if n == 0:
         return "FAIL", "SPEED FAIL: the reports hold no test"
     mean = total / n
-    status = "FAIL" if mean > SPEED_FAIL_MS else ("WARN" if mean > SPEED_WARN_MS else "OK")
-    return status, "SPEED %s: mean test duration %.2f s over %d tests (warn above %.2f s, fail above %.2f s); %d%% of the limit used (largest piece: %s)" % (
-        status, mean / 1000, n, SPEED_WARN_MS / 1000, SPEED_FAIL_MS / 1000, round(share[0]), share[1])
+    status = "WARN" if mean > SPEED_WARN_MS else "OK"
+    return status, "SPEED %s: mean test duration %.2f s over %d tests (warn above %.2f s; the time limit is the hard bound); %d%% of the limit used (largest piece: %s)" % (
+        status, mean / 1000, n, SPEED_WARN_MS / 1000, round(share[0]), share[1])
 
 def outcomes(report):
     # one (key, outcome) per test entry of a runner JSON report; a test with no result at all did not run
@@ -540,7 +538,7 @@ say("forbidOnly: true" in cfg and "retries: 0" in cfg and "failOnFlakyTests: tru
 say(cfg.count("reuseExistingServer: false") == 1 and "reuseExistingServer: true" not in cfg, "playwright.config.ts: the one server is never reused (a stale build is never the thing under test)")
 say("guard-reporter.ts" in cfg and "preflight.ts" in cfg and "scripts/manifest.ts" in cfg and re.search(r"^\s*globalTimeout,", cfg, re.M) is not None, "playwright.config.ts: runs the shared pre-flight, writes the row manifest, keeps the guard reporter and a global time bound")
 say("PROJECT_DEFS.map" in cfg and "SPEC_PROJECTS" in cfg, "playwright.config.ts: projects come from constants.ts (the pre-flight reads the same list)")
-say("planFor(readManifest().length, names, SPEC_PROJECTS, process.argv.slice(2), process.env['E2E_GLOBAL_TIMEOUT_MS'])" in cfg and "globalTimeout = plan.ms;" in cfg and "applied-limit.json" in cfg and "workers: WORKERS" in cfg and not re.search(r"\b\d[\d_]{4,}\b", cfg.split("export default defineConfig")[0].split("globalTimeout = CEILING_MS")[0].split("timeout: 60_000")[-1]), "playwright.config.ts: the time limit is DERIVED from the test count (planFor: the selected projects, workers and repeats are counted, the environment may only lower it), the applied limit is written to applied-limit.json, and the workers come from the same module; no fixed number of ms stands in for it")
+say("planFor(readManifest().length, names, SPEC_PROJECTS, process.argv.slice(2), process.env['E2E_GLOBAL_TIMEOUT_MS'], process.env['PWDEBUG'])" in cfg and "globalTimeout = plan.ms;" in cfg and "applied-limit.json" in cfg and "workers: WORKERS" in cfg and not re.search(r"\b\d[\d_]{4,}\b", cfg.split("export default defineConfig")[0].split("globalTimeout = CEILING_MS")[0].split("timeout: 60_000")[-1]), "playwright.config.ts: the time limit is DERIVED from the test count (planFor: the selected projects, workers and repeats are counted, the environment may only lower it), the applied limit is written to applied-limit.json, and the workers come from the same module; no fixed number of ms stands in for it")
 
 # 7. specs: none focused or skipped, all through the shared fixture, every SPEC_PROJECTS entry is a real spec and every spec runs somewhere
 specs = sorted(f for f in os.listdir(os.path.join(gal, "e2e")) if f.endswith(".spec.ts")) if os.path.isdir(os.path.join(gal, "e2e")) else []
@@ -594,6 +592,10 @@ body = sec.group(1) if sec else ""
 needs = ["e2e:prepare", "run e2e", "Known failures", "Not proven", "known-failures.ts", "?c=<Component>&row=", "GALLERY_LIVE=1", "ds-gallery-selftest.sh", "design-system alone", "not judged"]
 miss = [n for n in needs if n not in body]
 say(sec is not None and not miss, "design-system README has its '## Gallery' section with what it is, how to run it, the known-failure list and what is not proven" + ("" if not miss else ": missing " + ", ".join(miss)))
+tlp = re.search(r"^The time limit\. .*$", rd, re.M)
+tl_prose = re.sub(r"`[^`]*`", "", tlp.group(0)) if tlp else ""
+tl_digits = re.findall(r"[0-9]+(?:[.,][0-9]+)?", tl_prose)
+say(tlp is not None and not tl_digits and "HEADROOM" in tlp.group(0) and "applied-limit.json" in tlp.group(0), "design-system README: the 'The time limit.' paragraph restates no derived number (no digit outside code: a number in prose is checked by nothing) and says where they are printed (the HEADROOM line, applied-limit.json)" + ("" if not tl_digits else ": digits " + ", ".join(tl_digits[:4])))
 pr_src = read(gal, "e2e/support/probes.ts")
 ni = re.search(r"export function notInline.*?\n}\n", pr_src, re.S)
 ni = ni.group(0) if ni else ""
@@ -855,7 +857,7 @@ if out:
         json.dump(rep, open("%s/%s.json" % (out, name), "w"))
     for p, rep in good.items():
         json.dump(rep, open("%s/sharded-%s.json" % (out, p), "w"))
-    for ms in (600, 920, 921, 1000, 1830, 1831, 2000):
+    for ms in (600, 920, 921, 1000, 2000):
         json.dump(report(all_keys, duration=ms), open("%s/speed-%d.json" % (out, ms), "w"))
 PYUD
 union_want="$(cat <<'WANT'
@@ -1001,23 +1003,21 @@ if [[ "$est_rows" =~ ^[0-9]+$ ]]; then
   esac
 else fail "the rows of the package could not be counted from their text" "$est_rows"; fi
 
-# ---- the speed figures of a run (the mean duration of a test and the share of the limit used) and their budget: a WARNING from 0.92 s, a FAILURE from 1.83 s (the two measurements that bracket them are
-# written next to the constants in tier_union.py: 0.61 s quiet, 1.17 s on a heavily loaded host; a doubled quiet run, 1.22 s, is NOT told apart from the loaded one by any single number, so it warns)
+# ---- the speed figures of a run (the mean duration of a test and the share of the limit used) and their one threshold: a WARNING from 0.92 s (1.5 x the 0.61 s quiet mean measured at 931 tests). There is NO failure on
+# speed: it could not fire on a green run (see SPEED_WARN_MS in tier_union.py), the time limit is the hard bound. A run with no test in its reports still FAILS.
 sp() { python3 -I -B "${SP_SCRIPT:-$union_script}" --constants="$fxc" --speed "$@" 2>&1; echo "rc=$?"; }
-sp_got="$(sp "all=$fx/speed-600.json:6:100000"; sp "all=$fx/speed-920.json:6:100000"; sp "all=$fx/speed-921.json:6:100000"; sp "all=$fx/speed-1830.json:6:100000"; sp "all=$fx/speed-1831.json:6:100000"; sp "narrow=$fx/speed-600.json:30:100000" "wide=$fx/speed-600.json:60:100000")"
-sp_exp="SPEED OK: mean test duration 0.60 s over 13 tests (warn above 0.92 s, fail above 1.83 s); 6% of the limit used (largest piece: all)
+sp_got="$(sp "all=$fx/speed-600.json:6:100000"; sp "all=$fx/speed-920.json:6:100000"; sp "all=$fx/speed-921.json:6:100000"; sp "all=$fx/speed-2000.json:6:100000"; sp "narrow=$fx/speed-600.json:30:100000" "wide=$fx/speed-600.json:60:100000")"
+sp_exp="SPEED OK: mean test duration 0.60 s over 13 tests (warn above 0.92 s; the time limit is the hard bound); 6% of the limit used (largest piece: all)
 rc=0
-SPEED OK: mean test duration 0.92 s over 13 tests (warn above 0.92 s, fail above 1.83 s); 6% of the limit used (largest piece: all)
+SPEED OK: mean test duration 0.92 s over 13 tests (warn above 0.92 s; the time limit is the hard bound); 6% of the limit used (largest piece: all)
 rc=0
-SPEED WARN: mean test duration 0.92 s over 13 tests (warn above 0.92 s, fail above 1.83 s); 6% of the limit used (largest piece: all)
+SPEED WARN: mean test duration 0.92 s over 13 tests (warn above 0.92 s; the time limit is the hard bound); 6% of the limit used (largest piece: all)
 rc=0
-SPEED WARN: mean test duration 1.83 s over 13 tests (warn above 0.92 s, fail above 1.83 s); 6% of the limit used (largest piece: all)
+SPEED WARN: mean test duration 2.00 s over 13 tests (warn above 0.92 s; the time limit is the hard bound); 6% of the limit used (largest piece: all)
 rc=0
-SPEED FAIL: mean test duration 1.83 s over 13 tests (warn above 0.92 s, fail above 1.83 s); 6% of the limit used (largest piece: all)
-rc=1
-SPEED OK: mean test duration 0.60 s over 26 tests (warn above 0.92 s, fail above 1.83 s); 60% of the limit used (largest piece: wide)
+SPEED OK: mean test duration 0.60 s over 26 tests (warn above 0.92 s; the time limit is the hard bound); 60% of the limit used (largest piece: wide)
 rc=0"
-[[ "$sp_got" == "$sp_exp" ]] && pass "the speed figures: 0.60 s a test is OK, 0.920 s is OK and 0.921 s WARNS, 1.830 s WARNS and 1.831 s FAILS; the share of the limit is the largest piece's (60% of two pieces)" || fail "the speed figures" "$(diff <(echo "$sp_exp") <(echo "$sp_got") | head -n 4 | head -c 400)"
+[[ "$sp_got" == "$sp_exp" ]] && pass "the speed figures: 0.60 s a test is OK, 0.920 s is OK, 0.921 s and 2.0 s WARN (never a failure); the share of the limit is the largest piece's (60% of two pieces)" || fail "the speed figures" "$(diff <(echo "$sp_exp") <(echo "$sp_got") | head -n 4 | head -c 400)"
 umuts() { # <name> <old> <new> <fixture file>: the mutant's first output line differs from the real checker's on that fixture
   local f="$tmp/union_muts.py" o
   python3 -I -B - "$union_script" "$f" "$2" "$3" <<'PY' || { fail "speed mutant '$1': the anchor is not there exactly once"; return; }
@@ -1029,9 +1029,9 @@ PY
   o="$(SP_SCRIPT="$f" sp "all=$fx/$4:6:100000" | head -n 1)"
   if [[ "$o" != "$(sp "all=$fx/$4:6:100000" | head -n 1)" ]]; then pass "speed mutant '$1' is RED on $4 (control: $(sp "all=$fx/$4:6:100000" | head -n 1 | cut -c1-38)): $(head -c 38 <<<"$o")"; else fail "speed mutant '$1' was not told apart" "$o"; fi
 }
-umuts "the fail threshold is inclusive" 'mean > SPEED_FAIL_MS' 'mean >= SPEED_FAIL_MS' speed-1830.json
 umuts "the warn threshold is inclusive" 'mean > SPEED_WARN_MS' 'mean >= SPEED_WARN_MS' speed-920.json
-umuts "a slow run never fails" 'status = "FAIL" if mean > SPEED_FAIL_MS else' 'status = "OK" if False else' speed-2000.json
+umuts "a slow run never warns" 'status = "WARN" if mean > SPEED_WARN_MS else "OK"' 'status = "OK"' speed-2000.json
+umuts "a failure threshold is back (it could not fire on a green run)" 'status = "WARN" if mean > SPEED_WARN_MS else "OK"' 'status = "FAIL" if mean > 1830 else ("WARN" if mean > SPEED_WARN_MS else "OK")' speed-2000.json
 umuts "the share is taken of the wall in ms, not of the limit" '100.0 * wall * 1000 / limit_ms' '100.0 * wall / limit_ms' speed-600.json
 
 # ---- the text check (an EARLY WARNING only; it cannot prove that nothing else writes): every anchor the block declares is used by some live mutant, so a dead
@@ -1260,6 +1260,8 @@ hmut "the gallery unit removed from the module manifest" "declares the unit gall
 hmut "a gallery port equal to the web app's" "do not collide with the web app's" "gal/e2e/support/constants.ts" "APP_PORT = 4183" "APP_PORT = 4173"
 hmut "a spec skips a test" "none focused or skipped" "gal/e2e/index.spec.ts" "test('an address that names no row" "test.skip('an address that names no row"
 hmut "a spec imports the runner directly" "none focused or skipped" "gal/e2e/focus.spec.ts" "import { settled, test } from './support/fixtures.ts';" "import { settled } from './support/fixtures.ts'; import { test } from '@playwright/test';"
+hmut "a derived number is restated in the README's time limit paragraph" "restates no derived number" "README.md" "The time limit. The tier is bounded, and the bound follows its size:" "The time limit. The tier is bounded, and the bound follows its size (612 s today):"
+hmut "the README's time limit paragraph stops saying where the derived numbers are printed" "restates no derived number" "README.md" "applied-limit.json" "applied-limit.jsn"
 hmut "the global time bound is removed from the config" "keeps the guard reporter and a global time bound" "gal/playwright.config.ts" "  globalTimeout," ""
 hmut "the derived time limit is replaced by a fixed one" "the time limit is DERIVED from the test count" "gal/playwright.config.ts" "globalTimeout = plan.ms;" "globalTimeout = 360_000;"
 hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "reuseExistingServer: false" "reuseExistingServer: true"
@@ -1478,7 +1480,8 @@ else
       expected_tests() { python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --count "$g/.e2e-out/manifest.json"; }
       # The tier is run THE WAY THE ROOT'S CI JOB RUNS IT (from the workspace root, the unit's own prepare script, then its own e2e script) as ONE piece when the limit derived from its size
       # fits the ceiling (e2e/support/time-limit.ts), and PER BROWSER PROJECT, one after the other and each under its own derived limit, when it does not or when GALLERY_TIER_SHARDED is set:
-      # a slow machine then makes the tier slower, never red for time alone. The pieces are the runner's own partition (--project); no limit is passed on a command line (the config is the
+      # EACH PIECE IS BOUNDED BY ITS OWN derived limit: a host slower than the per-test budget is red on time in either mode (a measured sharded run went red on time alone, piece narrow-dark). Sharding keeps the tier
+      # startable past the ceiling and lets CI run the pieces in parallel; it does not make a slow host green. The pieces are the runner's own partition (--project); no limit is passed on a command line (the config is the
       # one place for them). Whatever the mode, the tests that ran must be exactly the manifest's set: ONE call of tier_judge (tier_union.py) after the branches judges the reports of the run, a whole run being ONE piece and a
       # sharded one having one per project, and a piece that did not finish fails the case by name.
       limit_script="$tmp/limit.mjs"
@@ -1587,23 +1590,26 @@ PY
         uo="$(tier_judge "$g/e2e/support/constants.ts" "$g/.e2e-out/manifest.json" "$want" "${piece_args[@]}" 2>&1)"; urc=$?   # JUDGE
         if [[ $urc -eq 0 ]]; then pass "live: the tests that ran ($([[ $tier_sharded -eq 1 ]] && echo "${#piece_args[@]} pieces, sharded" || echo "one piece, the whole tier")) are exactly the manifest's set: $uo ($nrows rows; ${tier_secs}s wall in all)"
         else fail "live: the tests that ran are not exactly the manifest's set" "$uo"; fi
-        # the speed of the run: the mean duration of a test (from the reports) and the share of the limit used; a FAILURE only past 3 x the quiet mean, a WARNING from 1.5 x (the budget and its two bracketing measurements: tier_union.py)
+        # the speed of the run: the mean duration of a test (from the reports) and the share of the limit used; a WARNING from 1.5 x the quiet mean, never a failure on speed (the time limit is the hard bound: tier_union.py)
         so="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --speed "${speed_args[@]}" 2>&1)"
         case "$so" in
-          "SPEED OK"*) pass "live: the tier's speed is within its budget: ${so#SPEED OK: }";;
+          "SPEED OK"*) pass "live: the tier's speed is within its warning figure: ${so#SPEED OK: }";;
           "SPEED WARN"*) echo "WARN the tier is slower than 1.5 x the quiet figure: ${so#SPEED WARN: }"; pass "live: the tier's speed is read (WARN printed above, not a failure): ${so#SPEED WARN: }";;
-          *) fail "live: the tier is too slow (a mean test duration past the budget)" "$so";;
+          *) fail "live: the speed figure could not be read (the reports hold no test)" "$so";;
         esac
       fi
       # the applied limit for command lines of other shapes (cheap `--list` runs through the config's own wiring): the project given in another case or with a wildcard, fewer workers. The runner's own count of the
       # listed tests must be the one the limit was sized for (so the config resolves a selection the way the runner does), and the limit the module's own plan for that line.
-      for shape in "--project=WIDE" "--project=NARROW*" "--workers=1 --project=Wide"; do
+      for shape in "--project=WIDE" "--project=NARROW*" "--workers=1 --project=Wide" "-j1" "--project narrow wide" "--workers=50%"; do
         rm -f "$g/.e2e-out/applied-limit.json"; read -ra sh_args <<<"$shape"
         tl="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list "${sh_args[@]}" 2>&1 | tail -n 1 | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
         a_ms="$(sed -n 's/^{"ms":\([0-9]*\),"derivedMs":[0-9]*,"tests":\([0-9]*\).*/\1 \2/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null)"
         read -r p_tests p_ms _ < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --plan "${sh_args[@]}" 2>/dev/null)
         [[ "$a_ms" == "$p_ms $p_tests" && "$tl" == "$p_tests" ]] && pass "live: '$shape' through the config: the runner lists $tl tests, the config applied $p_ms ms for $p_tests tests (the module's own plan for that line)" || fail "live: the config's resolution of '$shape' differs from the runner's or the module's" "runner lists '${tl:-none}', config applied '${a_ms:-none}', plan '$p_ms $p_tests'"
       done
+      # the runner has NO `-p` (the resolver does not read it): it refuses the line and lists nothing, so there is no run to size
+      pr_o="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list -p wide 2>&1 | tail -n 2)"
+      [[ "$pr_o" == *"unknown option '-p'"* ]] && pass "live: the runner refuses -p (unknown option): the time limit's resolver reads only --project" || fail "live: the runner no longer refuses -p: the resolver must read it" "$(head -c 200 <<<"$pr_o")"
       kf="$(cat "${report_files[@]}" 2>/dev/null | grep -c "known-failure" || true)"
       [[ "${kf:-0}" -ge 1 || "$pinned_known_failures" -eq 0 ]] && pass "live: the known failures are annotated in the run's report ($pinned_known_failures pinned entries)" || fail "live: no known-failure annotation in the report although $pinned_known_failures entries are pinned"
 
