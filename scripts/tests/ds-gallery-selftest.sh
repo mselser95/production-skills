@@ -70,6 +70,19 @@ ok=0; bad=0; skipped=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+
+# THE SUITE'S WRAPPER HEADROOM, ONE NAMED CONSTANT. A piece of the live tier is `pnpm --dir apps/gallery run e2e ...` = `tsc -p e2e/tsconfig.json && playwright test`; the runner's own limit (the config's globalTimeout, derived) starts counting only after
+# the work BEFORE it, and the suite's wrapper must outlast that work too or a clean "limit exceeded" becomes an opaque kill. Worst case of those phases, from the code: the type check (unbounded in the script; the suite bounds the same command at TSC_S
+# wherever it runs it alone), the shared pre-flight (spawnSync timeout 20_000 in playwright.config.ts), the row manifest (spawnSync timeout 60_000 there), plus a margin for pnpm and node start-up and the config load. Both wrappers (the whole run
+# and each piece of the sharded run) allow the runner's limit + WRAP_HEADROOM_S. A hermetic rule below reads the two spawnSync timeouts from the config and fails when they are not the figures stated here.
+TSC_S=120; PREFLIGHT_S=20; MANIFEST_S=60; WRAP_MARGIN_S=30
+WRAP_HEADROOM_S=$((TSC_S + PREFLIGHT_S + MANIFEST_S + WRAP_MARGIN_S))   # 230 s
+wrap_run() { # <runner limit in seconds> <command...>: runs it under limit + WRAP_HEADROOM_S; the wrapper's OWN kill (status 124) prints a line that names it, so it can never be taken for the runner's limit
+  local lim="$1" wl rc; shift; wl=$((lim + $WRAP_HEADROOM_S))
+  timeout "$wl" "$@" 2>&1; rc=$?
+  if [[ $rc -eq 124 ]]; then echo "the suite's wrapper stopped the piece before the runner's limit: it ran past ${wl} s (the runner's limit ${lim} s + $WRAP_HEADROOM_S s of headroom for the type check, the pre-flight and the manifest) and was killed by the suite's own timeout, not by the runner; the runner's own 'limit exceeded' line is NOT in this output"; fi
+  return $rc
+}
 report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
   local l
   while IFS= read -r l; do
@@ -538,20 +551,31 @@ cfg = strip_comments(read(gal, "playwright.config.ts"))
 say("forbidOnly: true" in cfg and "retries: 0" in cfg and "failOnFlakyTests: true" in cfg, "playwright.config.ts: forbidOnly, retries 0, failOnFlakyTests")
 say(cfg.count("reuseExistingServer: false") == 1 and "reuseExistingServer: true" not in cfg, "playwright.config.ts: the one server is never reused (a stale build is never the thing under test)")
 say("guard-reporter.ts" in cfg and "preflight.ts" in cfg and "scripts/manifest.ts" in cfg and re.search(r"^\s*globalTimeout,", cfg, re.M) is not None, "playwright.config.ts: runs the shared pre-flight, writes the row manifest, keeps the guard reporter and a global time bound")
-# The runner configuration's `projects` must be EXACTLY the mapping of the one table and nothing else: CI runs one job per line of e2e/shards, so a project the config adds on the side (a leading entry, a spread, `.concat`, a later push, a second `projects`
-# key) would run in no shard. The pinned expression below is compared whitespace-normalised, must occur once, directly after `use: { baseURL ... }` and before `webServer`; with it removed, the rest of the file may not mention `projects`, a `name:` entry,
-# a spread, `.push(`, `.concat(` or a second `defineConfig(`.
+# The runner configuration's `projects` must be EXACTLY the mapping of the one table and nothing else: CI runs one job per line of e2e/shards, so a project the config adds on the side (a leading entry, a spread, `.concat`, a later push, a second
+# `projects` key, a second table, an override of the built config) would run in no shard. The rule pins ONLY what that is about, on the comment-stripped, whitespace-normalised text: (a) exactly ONE import statement mentions PROJECT_DEFS and it is the
+# pinned line from ./e2e/support/constants.ts (an import from another file, an alias, a second binding are refused); (b) PROJECT_DEFS then occurs exactly once more, as the head of the pinned `projects:` expression (a local const, a destructuring or a
+# re-declaration would add an occurrence); (c) the `projects:` expression is exactly the pinned mapping, once; (d) outside it the file does not mention `projects`, a `name:` entry, a spread, push/concat, Object.assign/defineProperty, an assignment to
+# a `.projects` property; (e) there is exactly one `defineConfig(` call and it is the expression of the default export itself (`export default defineConfig({`), so no identifier is exported and nothing can modify the built config. Other options
+# (`use:` entries, a reporter, `expect:`) are none of this rule's business and stay free.
 cfgn = re.sub(r"\s+", " ", cfg)
-PROJECTS_PIN = re.sub(r"\s+", " ", r"""use: { baseURL: APP_ORIGIN, trace: 'retain-on-failure' }, projects: PROJECT_DEFS.map(({ name, width, scheme }) => ({ name, use: { browserName: 'chromium' as const, viewport: { width, height: 800 }, colorScheme: scheme }, testIgnore: Object.entries(SPEC_PROJECTS) .filter(([, projects]) => !(projects as readonly string[]).includes(name)) .map(([file]) => `**/${file}`), })), webServer: [""")
-proj_rest = cfgn.replace(PROJECTS_PIN, " ")
+IMPORT_PIN = "import { APP_ORIGIN, APP_PORT, HOST, PROJECT_DEFS, SPEC_PROJECTS } from './e2e/support/constants.ts';"
+PROJECTS_PIN = re.sub(r"\s+", " ", r"""projects: PROJECT_DEFS.map(({ name, width, scheme }) => ({ name, use: { browserName: 'chromium' as const, viewport: { width, height: 800 }, colorScheme: scheme }, testIgnore: Object.entries(SPEC_PROJECTS) .filter(([, projects]) => !(projects as readonly string[]).includes(name)) .map(([file]) => `**/${file}`), })),""")
 proj_bad = []
-if cfgn.count(PROJECTS_PIN) != 1: proj_bad.append("the projects expression is not exactly the one pinned mapping of PROJECT_DEFS (found %d times)" % cfgn.count(PROJECTS_PIN))
-else:
+imps = [i for i in re.findall(r"\bimport\b[^;]*;", cfgn) if "PROJECT_DEFS" in i]
+if imps != [IMPORT_PIN]: proj_bad.append("PROJECT_DEFS is bound by %d import statement(s) %s, not by exactly the one pinned line `%s` (it must come from ./e2e/support/constants.ts, once, unaliased)" % (len(imps), imps if imps else "[]", IMPORT_PIN))
+body_n = cfgn.replace(IMPORT_PIN, " ")
+if not [i for i in imps if i != IMPORT_PIN] and body_n.count("PROJECT_DEFS") != 2: proj_bad.append("PROJECT_DEFS occurs %d times outside the import, not twice (the `names` list of the time limit and the head of the pinned projects expression): a shadowing declaration, a destructuring or a second use" % body_n.count("PROJECT_DEFS"))
+if cfgn.count(PROJECTS_PIN) != 1: proj_bad.append("the `projects:` expression differs from the one pinned mapping of PROJECT_DEFS (found %d times)" % cfgn.count(PROJECTS_PIN))
+proj_rest = cfgn.replace(PROJECTS_PIN, " ")
+if cfgn.count(PROJECTS_PIN) == 1:
     if re.search(r"\bprojects\b", proj_rest): proj_bad.append("`projects` is mentioned outside the pinned expression")
     if re.search(r"\bname\s*:", proj_rest): proj_bad.append("a `name:` entry outside the pinned expression")
     if "..." in proj_rest: proj_bad.append("a spread outside the pinned expression")
     if re.search(r"\.(push|concat|unshift|splice)\s*\(", proj_rest): proj_bad.append("a push/concat outside the pinned expression")
-    if proj_rest.count("defineConfig(") != 1 or proj_rest.count("export default") != 1: proj_bad.append("not exactly one `export default defineConfig(`")
+if re.search(r"\bObject\s*\.\s*(assign|defineProperty|defineProperties|setPrototypeOf)\b", cfgn): proj_bad.append("Object.assign/defineProperty on a value (the built config could be overridden after defineConfig)")
+if re.search(r"\.\s*projects\s*=(?!=)|\[\s*['\"]projects['\"]\s*\]\s*=(?!=)", cfgn): proj_bad.append("an assignment to a `.projects` property")
+if cfgn.count("defineConfig(") != 1 or cfgn.count("export default defineConfig({") != 1: proj_bad.append("not exactly one `defineConfig(` call written as the default export `export default defineConfig({` (found %d calls, %d such exports; a default export that is an identifier is refused)" % (cfgn.count("defineConfig("), cfgn.count("export default defineConfig({")))
+if len(re.findall(r"\bexport\s+default\b", cfgn)) != 1: proj_bad.append("not exactly one `export default`")
 say(not proj_bad and "SPEC_PROJECTS" in cfg, "playwright.config.ts: projects are EXACTLY the mapping of constants.ts PROJECT_DEFS and nothing else (a project added on the side would run in no CI shard)" + ("" if not proj_bad else ": " + "; ".join(proj_bad)))
 say("planFor(readManifest().length, names, SPEC_PROJECTS, process.argv.slice(2), process.env['E2E_GLOBAL_TIMEOUT_MS'], process.env['PWDEBUG'])" in cfg and "globalTimeout = plan.ms;" in cfg and "applied-limit.json" in cfg and "workers: WORKERS" in cfg and not re.search(r"\b\d[\d_]{4,}\b", cfg.split("export default defineConfig")[0].split("globalTimeout = CEILING_MS")[0].split("timeout: 60_000")[-1]), "playwright.config.ts: the time limit is DERIVED from the test count (planFor: the selected projects, workers and repeats are counted, the environment may only lower it), the applied limit is written to applied-limit.json, and the workers come from the same module; no fixed number of ms stands in for it")
 
@@ -618,7 +642,7 @@ say(tlp is not None and not tl_digits and "HEADROOM" in tlp.group(0) and "applie
 # 9b. e2e/shards: the OPT-IN file the monorepo's CI reads (one CI job per line, `pnpm run e2e "--project=<name>"`). CI cannot see this unit's test set, so THIS rule is the unit's duty: the lines are EXACTLY the projects of the
 # one table (PROJECT_DEFS in constants.ts: no missing project, no stranger, no duplicate), so a project outside the file cannot silently stop running in CI. The grammar is the root's, re-implemented small and local (this module stands alone).
 def shards_problems(path):
-    if os.path.islink(path) or os.path.islink(os.path.dirname(path)): return ["the file or its directory e2e is a symlink (the root refuses a symlink anywhere on the path of the shards file)"], []
+    if os.path.islink(path) or os.path.islink(os.path.dirname(path)) or os.path.islink(os.path.dirname(os.path.dirname(path))): return ["the file, its directory e2e or the unit directory apps/gallery is a symlink (the root refuses a symlink anywhere on the path of the shards file)"], []
     try: data = open(path, "rb").read()
     except OSError: return ["the file is missing (a tier with no shards file is run as one piece by CI: the unit declares its shards)"], []
     probs = []
@@ -1328,6 +1352,26 @@ hmut2 "the config adds a project of its own in front of the table's (it would ru
 hmut "the config appends a project to the table's with concat" "projects are EXACTLY the mapping" "gal/playwright.config.ts" $'  })),\n  webServer' $'  })).concat([{ name: 'extra', use: {} }]),\n  webServer'
 hmut "the config declares a second projects key" "projects are EXACTLY the mapping" "gal/playwright.config.ts" "  webServer: [" $'  projects: [{ name: \'extra\', use: {} }],\n  webServer: ['
 hmut "the config pushes a project after the table" "projects are EXACTLY the mapping" "gal/playwright.config.ts" "export default defineConfig({" $'const extra = []; extra.push(1);\nexport default defineConfig({'
+hgreen() { # <name> <file> <old> <new>: a harmless change of the config; the checker must stay GREEN (an over-refusing rule fails the suite here)
+  local name="$1" d c
+  [[ "$ctl_ok" == 1 ]] || { skip "green control: $name" "its control is not green"; return; }
+  d="$(place "$name")"
+  if ! patch "$d/$2" "$3" "$4"; then fail "green control: $name" "the patch changed nothing (anchor absent in $2)"; return; fi
+  c="$(chk "$d")"
+  if grep -q '^FAIL' <<<"$c"; then fail "green control: $name: the checker refused a harmless change" "$(grep '^FAIL' <<<"$c" | head -n 1 | head -c 300)"
+  else pass "green control: $name: the checker stays GREEN"; fi
+}
+CFG_IMP="import { APP_ORIGIN, APP_PORT, HOST, PROJECT_DEFS, SPEC_PROJECTS } from './e2e/support/constants.ts';"
+CFG_IMP_NO="import { APP_ORIGIN, APP_PORT, HOST, SPEC_PROJECTS } from './e2e/support/constants.ts';"
+hmut "the config imports PROJECT_DEFS from another file (the reviewer's reproducer: a second table)" "projects are EXACTLY the mapping.*PROJECT_DEFS is bound by" "gal/playwright.config.ts" "$CFG_IMP" "$CFG_IMP_NO"$'\nimport { PROJECT_DEFS } from \'./e2e/support/more-defs.ts\';'
+hmut "the config binds PROJECT_DEFS by an import alias" "projects are EXACTLY the mapping.*PROJECT_DEFS is bound by" "gal/playwright.config.ts" "$CFG_IMP" "$CFG_IMP_NO"$'\nimport { OTHER as PROJECT_DEFS } from \'./e2e/support/more-defs.ts\';'
+hmut "the config shadows PROJECT_DEFS with a local declaration" "projects are EXACTLY the mapping.*PROJECT_DEFS occurs 3 times" "gal/playwright.config.ts" "export default defineConfig({" $'const PROJECT_DEFS = [{ name: \'x\', width: 1, scheme: \'light\' }];\nexport default defineConfig({'
+hmut2 "the built config is overridden by Object.assign and exported by name" "projects are EXACTLY the mapping.*Object.assign" "gal/playwright.config.ts" "export default defineConfig({" "const config = defineConfig({" $'  ],\n});' $'  ],\n});\nObject.assign(config, OVERRIDES);\nexport default config;'
+hmut2 "the built config's projects are assigned after the fact" "projects are EXACTLY the mapping.*an assignment to a .+projects.+ property" "gal/playwright.config.ts" "export default defineConfig({" "const config = defineConfig({" $'  ],\n});' $'  ],\n});\nconfig.projects = [];\nexport default config;'
+hmut "the projects expression itself differs (a width)" "projects are EXACTLY the mapping.*the .projects:. expression differs from the one pinned mapping" "gal/playwright.config.ts" "height: 800" "height: 801"
+hgreen "a new use: option in the config" "gal/playwright.config.ts" "use: { baseURL: APP_ORIGIN, " "use: { locale: 'en-US', baseURL: APP_ORIGIN, "
+hgreen "a second reporter in the config" "gal/playwright.config.ts" "['./e2e/support/guard-reporter.ts']]," "['./e2e/support/guard-reporter.ts'], ['list']],"
+hgreen "an expect: option in the config" "gal/playwright.config.ts" "  outputDir:" $'  expect: { timeout: 5_000 },\n  outputDir:'
 if [[ "$ctl_ok" == 1 ]]; then
   d="$(place shards-symlink)"; mv "$d/gal/e2e/shards" "$d/gal/e2e/shards.real" && ln -s shards.real "$d/gal/e2e/shards"; c="$(chk "$d")"
   if grep -E "^FAIL .*e2e/shards follows the root's grammar.*symlink" <<<"$c" >/dev/null; then pass "mutation: the shards file is a symlink: the checker is RED (symlink)"
@@ -1335,6 +1379,9 @@ if [[ "$ctl_ok" == 1 ]]; then
   d="$(place shards-dir-symlink)"; mv "$d/gal/e2e" "$d/gal/e2e.real" && ln -s e2e.real "$d/gal/e2e"; c="$(chk "$d")"
   if grep -E "^FAIL .*e2e/shards follows the root's grammar.*symlink" <<<"$c" >/dev/null; then pass "mutation: the e2e directory is a symlink: the checker is RED (symlink)"
   else fail "mutation: a symlinked e2e directory was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
+  d="$(place shards-unit-symlink)"; mv "$d/gal" "$d/gal.real" && ln -s gal.real "$d/gal"; c="$(chk "$d")"
+  if grep -E "^FAIL .*e2e/shards follows the root's grammar.*unit directory apps/gallery is a symlink" <<<"$c" >/dev/null; then pass "mutation: the unit directory apps/gallery is a symlink: the checker is RED (unit directory apps/gallery is a symlink)"
+  else fail "mutation: a symlinked unit directory was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
 fi
 hmut "the global time bound is removed from the config" "keeps the guard reporter and a global time bound" "gal/playwright.config.ts" "  globalTimeout," ""
 hmut "the derived time limit is replaced by a fixed one" "the time limit is DERIVED from the test count" "gal/playwright.config.ts" "globalTimeout = plan.ms;" "globalTimeout = 360_000;"
@@ -1361,6 +1408,17 @@ hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve s
 hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
+# the wrapper headroom (finding: per-piece wrapper headroom) and the wrapper's own kill message
+cfg_pre="$(sed -n "s/.*preflight\.ts', import\.meta\.url))\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
+cfg_man="$(sed -n "s/.*scripts\/manifest\.ts', import\.meta\.url)), MANIFEST_PATH\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
+if [[ "$cfg_pre" == "$((PREFLIGHT_S * 1000))" && "$cfg_man" == "$((MANIFEST_S * 1000))" && "$WRAP_HEADROOM_S" -ge $((TSC_S + PREFLIGHT_S + MANIFEST_S + WRAP_MARGIN_S)) && "$WRAP_MARGIN_S" -gt 0 ]]; then pass "wrapper headroom: ${WRAP_HEADROOM_S} s = type check ${TSC_S} + pre-flight ${PREFLIGHT_S} (the config's spawnSync timeout) + manifest ${MANIFEST_S} (the config's) + margin ${WRAP_MARGIN_S}, for the whole run and every piece"
+else fail "wrapper headroom: the config's pre-flight/manifest timeouts are not the ones the headroom constant states" "config pre-flight '${cfg_pre:-none}' ms vs ${PREFLIGHT_S} s, manifest '${cfg_man:-none}' ms vs ${MANIFEST_S} s"; fi
+wo="$( WRAP_HEADROOM_S=1; wrap_run 0 sleep 5 )"; wrc=$?
+if [[ $wrc -eq 124 && "$wo" == *"the suite's wrapper stopped the piece before the runner's limit"* ]]; then pass "wrapper kill: a command that outlives the wrapper is stopped with status 124 and the line \"the suite's wrapper stopped the piece before the runner's limit\""
+else fail "wrapper kill: the suite's own timeout is not announced" "rc $wrc, output: $(head -c 160 <<<"$wo")"; fi
+wo="$( wrap_run 5 echo fine )"; wrc=$?
+if [[ $wrc -eq 0 && "$wo" == "fine" ]]; then pass "wrapper kill: a command inside the limit passes through unchanged (status 0, output as is, no wrapper line)"
+else fail "wrapper kill: a fast command was altered" "rc $wrc, output: $(head -c 160 <<<"$wo")"; fi
 
 # ---- THE WRITE CHECK (the proof that nothing but the helpers writes), written once so the hermetic section proves it and the live section uses it
 # patch1/gpatch/wrows/theme_rebuild append the workspace-relative path they change to $wlog; after a mutant's setup and mutation, and before its test runs, the files
@@ -1613,7 +1671,7 @@ PY
         fail "live: pnpm e2e:prepare" "$(tier_failure_text "$out" "$rc" "$want" "$orig_tmpdir/ds-gallery-tier-$$.log" "")"
       elif [[ $tier_sharded -eq 0 ]]; then
         e0=$SECONDS
-        out="$(cd "$ws" && timeout $((cfg_ms / 1000 + 90)) pnpm --dir apps/gallery run e2e 2>&1)"; rc=$?
+        out="$(cd "$ws" && wrap_run $((cfg_ms / 1000)) pnpm --dir apps/gallery run e2e)"; rc=$?
         tier_secs=$((SECONDS - t0)); tier_ran=1
         summary="$(grep -E '^ *[0-9]+ passed' <<<"$out" | tail -n 1 | sed 's/^ *//')"
         if [[ $rc -eq 0 && "$summary" =~ ^$want\ passed && -z "$(grep -E '[0-9]+ (failed|skipped|flaky|did not run)' <<<"$out")" ]]; then
@@ -1633,7 +1691,7 @@ PY
         piece_args=("all=$tmp/piece-all.json"); speed_args=("all=$tmp/piece-all.json:$((SECONDS - e0)):$cfg_ms")
       else
         tier_ran=1
-        tsc_o="$(cd "$ws" && timeout 120 pnpm --dir apps/gallery exec tsc -p e2e/tsconfig.json 2>&1)" && pass "live: the tier's type check is clean (sharded run: once, before the pieces)" || fail "live: the tier's type check" "$(head -c 240 <<<"$tsc_o" | tr '\n' ' ')"
+        tsc_o="$(cd "$ws" && timeout $TSC_S pnpm --dir apps/gallery exec tsc -p e2e/tsconfig.json 2>&1)" && pass "live: the tier's type check is clean (sharded run: once, before the pieces)" || fail "live: the tier's type check" "$(head -c 240 <<<"$tsc_o" | tr '\n' ' ')"
         for proj in $(cat "$g/e2e/shards"); do   # the SHARDS FILE is the one source of the pieces: it is what the monorepo's CI runs, and the hermetic rule keeps it equal to the table's projects (a piece the file lacks would also be missing from the union judged below)
           read -r pwant _ < <(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --count "$g/.e2e-out/manifest.json" "$proj")
           read -r _ pms < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" "$proj" 2>/dev/null)
@@ -1641,7 +1699,7 @@ PY
           [[ "$pl" == "$pwant" ]] || { fail "live: the runner lists a different count for the piece $proj than the manifest's" "listed ${pl:-none}, manifest $pwant"; piece_bad=1; }
           listed_sum=$((listed_sum + ${pl:-0}))
           rm -f "$g/.e2e-report/results.json" "$g/.e2e-out/applied-limit.json"; p0=$SECONDS
-          pout="$(cd "$ws" && timeout $(( ${pms:-600000} / 1000 + 150)) pnpm --dir apps/gallery run e2e "--project=$proj" 2>&1)"; prc=$?   # the CI form: the argument is appended to the unit's e2e script (its type check runs per piece, as in CI)
+          pout="$(cd "$ws" && wrap_run $(( ${pms:-600000} / 1000)) pnpm --dir apps/gallery run e2e "--project=$proj")"; prc=$?   # the CI form: the argument is appended to the unit's e2e script (its type check runs per piece, as in CI)
           [[ -f "$g/.e2e-report/results.json" ]] && cp "$g/.e2e-report/results.json" "$tmp/piece-$proj.json"
           piece_args+=("$proj=$tmp/piece-$proj.json"); report_files+=("$tmp/piece-$proj.json"); speed_args+=("$proj=$tmp/piece-$proj.json:$((SECONDS - p0)):${pms:-600000}")
           applied="$(sed -n 's/^{"ms":\([0-9]*\),.*"mode":"\([a-z]*\)".*/\1 \2/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null)"
