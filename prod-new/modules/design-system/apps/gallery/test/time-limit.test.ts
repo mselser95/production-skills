@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_DEFS, SPEC_PROJECTS, SPEC_TABLE, SPEC_TABLE_JSON, parseSpecTable } from '../e2e/support/constants.ts';
-import { BASE_MS, CEILING_MS, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, planFor, projectMatcher, projectsFromArgv, selectionFromArgv, testsFor } from '../e2e/support/time-limit.ts';
+import { BASE_MS, CEILING_MS, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, planFor, projectMatcher, projectsFromArgv, pwdebugOn, selectionFromArgv, testsFor } from '../e2e/support/time-limit.ts';
 
 const names = PROJECT_DEFS.map((p) => p.name);
 
@@ -193,5 +193,50 @@ describe('the limit the config applies, per command line (116 rows: 931 tests)',
   it('still refuses the default shape of a tier that has outgrown one run', () => {
     expect(() => planFor(200, names, SPEC_PROJECTS, [], undefined)).toThrow(/outgrown one run/);
     expect(() => planFor(200, names, SPEC_PROJECTS, ['--project=narrow'], undefined)).not.toThrow();
+  });
+});
+
+describe('the leftovers of the review: odd command lines, PWDEBUG as the runner reads it, and an honest limit past the ceiling', () => {
+  const rows = 116;
+  const plan = (...argv: string[]) => planFor(rows, names, SPEC_PROJECTS, argv, undefined, undefined, () => undefined);
+  it('takes a spec path after --project for a project name it cannot resolve: the whole tier, never a smaller run', () => {
+    expect(selectionFromArgv(['--project', 'narrow', 'wide', 'rows.spec.ts'], names)).toMatchObject({ selected: [], resolved: false });
+    expect(plan('--project', 'narrow', 'wide', 'rows.spec.ts')).toMatchObject({ tests: 931, ms: derive(931), mode: 'derived' });
+  });
+  it('gives zero workers the ceiling (not a count of workers)', () => {
+    expect(selectionFromArgv(['-j0'], names).unmodelled).toMatch(/--workers/);
+    expect(plan('-j0', '--project=wide')).toMatchObject({ tests: 116, ms: CEILING_MS, mode: 'ceiling' });
+  });
+  it('counts a repeat-each of zero as 1 (nothing to multiply by)', () => {
+    expect(selectionFromArgv(['--repeat-each=0'], names).repeat).toBe(1);
+    expect(plan('--repeat-each=0', '--project=wide')).toMatchObject({ tests: 116, ms: derive(116), mode: 'derived' });
+  });
+  it('gives --trace followed by a positional word the ceiling (the word is taken as its value)', () => {
+    expect(selectionFromArgv(['--trace', 'rows.spec.ts'], names).unmodelled).toMatch(/--trace/);
+    expect(plan('--trace', 'rows.spec.ts', '--project=wide')).toMatchObject({ tests: 116, ms: CEILING_MS, mode: 'ceiling' });
+  });
+  it('reads PWDEBUG the way the installed runner does: unset, empty, 0 and false are off; anything else is on', () => {
+    for (const off of [undefined, '', '0', 'false']) expect(pwdebugOn(off), String(off)).toBe(false);
+    for (const on of ['1', 'console', 'inspector', 'true', 'False', ' 0', 'yes']) expect(pwdebugOn(on), on).toBe(true);
+    for (const off of ['0', 'false']) expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], undefined, off)).toMatchObject({ ms: derive(116), mode: 'derived' });
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], undefined, 'console')).toMatchObject({ ms: CEILING_MS, mode: 'ceiling' });
+  });
+  it('warns once, in plain words, when a scaled run derives more than the ceiling it gets: not refused, the ceiling not raised', () => {
+    const lines: string[] = [];
+    const p = planFor(rows, names, SPEC_PROJECTS, ['-j1'], undefined, undefined, (l) => lines.push(l));
+    expect(p).toMatchObject({ mode: 'scaled', ms: CEILING_MS, derivedMs: derive(931, 1) });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`${Math.round(derive(931, 1) / 1000)} s`);
+    expect(lines[0]).toContain(`${CEILING_MS / 1000} s`);
+    expect(lines[0]).toMatch(/likely to time out/);
+    expect(lines[0]).toMatch(/--project=<name>/);
+  });
+  it('says nothing when the scaled limit fits the ceiling, or in any other mode', () => {
+    const lines: string[] = [];
+    const w = (l: string) => lines.push(l);
+    planFor(rows, names, SPEC_PROJECTS, ['-j1', '--project=wide'], undefined, undefined, w);
+    planFor(rows, names, SPEC_PROJECTS, [], undefined, undefined, w);
+    planFor(rows, names, SPEC_PROJECTS, ['--debug', '-j1'], undefined, undefined, w);
+    expect(lines).toEqual([]);
   });
 });

@@ -1,5 +1,5 @@
-// The time limit of the gallery's browser tier, DERIVED from the size of what it runs, and the arithmetic that sizes it. Pure: no runner import, no file read, no
-// environment read (the config passes the environment in), so it is unit-tested as a function (test/time-limit.test.ts) and the config is only wiring.
+// The time limit of the gallery's browser tier, DERIVED from the size of what it runs, and the arithmetic that sizes it. Pure but for ONE thing: no runner import, no file read, no
+// environment read (the config passes the environment in), and its only output is the single warning line of a `scaled` run past the ceiling, handed to a `warn` function the caller may replace, so it is unit-tested as a function (test/time-limit.test.ts) and the config is only wiring.
 //
 //   limit = BASE_MS + tests x PER_TEST_MS / WORKERS      (never more than CEILING_MS: past it the tier REFUSES to start and says it must be sharded)
 //
@@ -195,9 +195,18 @@ export interface Plan extends Limit {
   readonly tests: number;
   readonly selected: readonly string[];
   /** `derived`: the size's own limit (the default shape of a run, and the only shape the tier REFUSES for outgrowing one run); `scaled`: the size's limit with fewer workers and repeats counted, held to the ceiling instead of refused
-   * (a person's odd run is not the CI tier); `ceiling`: an interactive run (--debug, --ui, --headed) or one that slows tests in a way that is not modelled (a workers value that is not a whole number, --trace other than off, PWDEBUG set), where the derived limit is DISABLED in favour of the ceiling. */
+   * (a person's odd run is not the CI tier; when the derived limit is past the ceiling, one warning line says the run is likely to time out); `ceiling`: an interactive run (--debug, --ui, --headed) or one that slows tests in a way that is not modelled (a workers value that is not a whole number, --trace other than off, PWDEBUG set), where the derived limit is DISABLED in favour of the ceiling. */
   readonly mode: 'derived' | 'scaled' | 'ceiling';
   readonly why: string;
+}
+
+/**
+ * Whether PWDEBUG puts the runner in debug mode, as the INSTALLED runner decides it (`debugMode()` in the core package of the runner, version 1.65.1): the variable unset or empty is off,
+ * `0` and `false` (exactly, lower case, not trimmed) are off, anything else (`1`, `console`, `inspector`, `true`, ...) is on. Matched here exactly. The runner also falls back to the package-manager variables
+ * `npm_config_pwdebug` and `npm_package_config_pwdebug` when PWDEBUG itself is unset; the config passes PWDEBUG alone, so a debug mode switched on through those is not seen here (a rare route, not modelled).
+ */
+export function pwdebugOn(value: string | undefined): boolean {
+  return value !== undefined && value !== '' && value !== '0' && value !== 'false';
 }
 
 const lowered = (envMs: string | undefined, ms: number): number => {
@@ -206,11 +215,11 @@ const lowered = (envMs: string | undefined, ms: number): number => {
 };
 
 /** The limit the config applies to a run, from the manifest's row count and the command line (see `selectionFromArgv`, `Plan`). Throws only for the default shape of a run that has outgrown one run. */
-export function planFor(rows: number, projects: readonly string[], specProjects: Readonly<Record<string, readonly string[]>>, argv: readonly string[], envMs: string | undefined, pwdebug?: string): Plan {
+export function planFor(rows: number, projects: readonly string[], specProjects: Readonly<Record<string, readonly string[]>>, argv: readonly string[], envMs: string | undefined, pwdebug?: string, warn: (line: string) => void = (line) => console.warn(line)): Plan {
   const sel = selectionFromArgv(argv, projects);
   const base = testsFor(rows, projects, specProjects, sel.selected);
   const where = sel.resolved ? (sel.selected.length === 0 ? 'the whole tier' : sel.selected.join(', ')) : 'the whole tier (a --project pattern matched no project: the full limit, the runner refuses the line itself)';
-  const unmodelled = sel.interactive ? 'interactive run (--debug, --ui or --headed)' : sel.unmodelled ?? (pwdebug !== undefined && pwdebug !== '' ? 'PWDEBUG is set' : undefined);
+  const unmodelled = sel.interactive ? 'interactive run (--debug, --ui or --headed)' : sel.unmodelled ?? (pwdebugOn(pwdebug) ? 'PWDEBUG is set' : undefined);
   if (unmodelled !== undefined) {
     const ms = lowered(envMs, CEILING_MS);
     return { ms, derivedMs: derive(base), tests: base, selected: sel.selected, mode: 'ceiling', why: `${unmodelled}: the derived limit is disabled, the ceiling applies; ${where}` };
@@ -221,5 +230,12 @@ export function planFor(rows: number, projects: readonly string[], specProjects:
     return { ...l, tests, selected: sel.selected, mode: 'derived', why: where };
   }
   const derivedMs = derive(tests, sel.workers);
+  if (CEILING_MS < derivedMs) {
+    // not refused (a person's odd run is not the CI tier) and the ceiling is not raised: but the limit is KNOWINGLY too small for the work, so the run is likely to time out, and that is said once, here
+    warn(
+      `WARNING (browser test tier): this run (${where}, ${sel.workers} worker(s), each test ${sel.repeat} time(s), ${tests} tests) derives a limit of ${Math.round(derivedMs / 1000)} s, but the ceiling of ${CEILING_MS / 1000} s is what is applied: ` +
+        `the run is likely to time out. Run it per project instead (--project=<name>, once per project: each piece is bounded by its own derived limit).`,
+    );
+  }
   return { ms: lowered(envMs, Math.min(derivedMs, CEILING_MS)), derivedMs, tests, selected: sel.selected, mode: 'scaled', why: `${where}, ${sel.workers} worker(s), each test ${sel.repeat} time(s)` };
 }

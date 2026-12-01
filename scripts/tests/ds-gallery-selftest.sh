@@ -595,7 +595,37 @@ say(sec is not None and not miss, "design-system README has its '## Gallery' sec
 tlp = re.search(r"^The time limit\. .*$", rd, re.M)
 tl_prose = re.sub(r"`[^`]*`", "", tlp.group(0)) if tlp else ""
 tl_digits = re.findall(r"[0-9]+(?:[.,][0-9]+)?", tl_prose)
-say(tlp is not None and not tl_digits and "HEADROOM" in tlp.group(0) and "applied-limit.json" in tlp.group(0), "design-system README: the 'The time limit.' paragraph restates no derived number (no digit outside code: a number in prose is checked by nothing) and says where they are printed (the HEADROOM line, applied-limit.json)" + ("" if not tl_digits else ": digits " + ", ".join(tl_digits[:4])))
+# a code span may hold identifiers, paths and flags (`e2e/support`, `--project=<name>`), never a derived figure: no span of digits alone, and none with a number and a unit or a count (`931 tests`, `612 s`)
+tl_spans = re.findall(r"`([^`]*)`", tlp.group(0)) if tlp else []
+tl_code_bad = [sp for sp in tl_spans if re.fullmatch(r"[0-9][0-9_.,\s]*", sp.strip()) or re.search(r"\b[0-9]+(?:\.[0-9]+)?\s*(?:s|ms|tests?|rows?|px)\b", sp)]
+tl_digits += tl_code_bad
+say(tlp is not None and not tl_digits and "HEADROOM" in tlp.group(0) and "applied-limit.json" in tlp.group(0), "design-system README: the 'The time limit.' paragraph restates no derived number (no digit outside code, and no figure inside a code span either: a number in prose is checked by nothing) and says where they are printed (the HEADROOM line, applied-limit.json)" + ("" if not tl_digits else ": digits " + ", ".join(tl_digits[:4])))
+# 9b. e2e/shards: the OPT-IN file the monorepo's CI reads (one CI job per line, `pnpm run e2e "--project=<name>"`). CI cannot see this unit's test set, so THIS rule is the unit's duty: the lines are EXACTLY the projects of the
+# one table (PROJECT_DEFS in constants.ts: no missing project, no stranger, no duplicate), so a project outside the file cannot silently stop running in CI. The grammar is the root's, re-implemented small and local (this module stands alone).
+def shards_problems(path):
+    try: data = open(path, "rb").read()
+    except OSError: return ["the file is missing (a tier with no shards file is run as one piece by CI: the unit declares its shards)"], []
+    probs = []
+    if any(b > 127 for b in data): probs.append("not ASCII")
+    if b"\r" in data: probs.append("a CR (CRLF line ends)")
+    if not data.endswith(b"\n"): probs.append("no final newline")
+    lines = data.decode("ascii", "replace").split("\n")
+    if lines and lines[-1] == "": lines = lines[:-1]
+    seen = {}
+    for n, l in enumerate(lines, 1):
+        if l == "": probs.append("line %d is blank" % n)
+        elif not re.fullmatch(r"[a-z0-9][a-z0-9-]*", l) or len(l) > 40: probs.append("line %d (%r) is not a shard name: [a-z0-9][a-z0-9-]*, at most 40 characters, no comment" % (n, l[:42]))
+        elif l in seen: probs.append("line %d repeats %r (first on line %d): a shard runs once" % (n, l, seen[l]))
+        else: seen[l] = n
+    if not 2 <= len(lines) <= 8: probs.append("%d lines: 2 to 8 are allowed" % len(lines))
+    return probs, lines
+sh_probs, sh_lines = shards_problems(os.path.join(gal, "e2e", "shards"))
+say(not sh_probs, "e2e/shards follows the root's grammar (one name per line, [a-z0-9][a-z0-9-]*, at most 40 characters, 2 to 8 lines, ASCII, no blank line, comment, duplicate or CRLF, a final newline)" + ("" if not sh_probs else ": " + "; ".join(sh_probs)))
+rc, o = union("--projects")
+table_projects = o.split() if rc == 0 else []
+sh_missing = [p for p in table_projects if p not in sh_lines]
+sh_strange = [p for p in dict.fromkeys(sh_lines) if p not in table_projects]
+say(rc == 0 and table_projects and not sh_missing and not sh_strange and len(sh_lines) == len(set(sh_lines)), "e2e/shards names exactly the projects of the one table (constants.ts PROJECT_DEFS: " + ", ".join(table_projects) + "): none missing, no stranger, no duplicate" + ("" if not (sh_missing or sh_strange) else ": missing " + (", ".join(sh_missing) or "none") + "; stranger " + (", ".join(sh_strange) or "none")))
 pr_src = read(gal, "e2e/support/probes.ts")
 ni = re.search(r"export function notInline.*?\n}\n", pr_src, re.S)
 ni = ni.group(0) if ni else ""
@@ -1262,6 +1292,13 @@ hmut "a spec skips a test" "none focused or skipped" "gal/e2e/index.spec.ts" "te
 hmut "a spec imports the runner directly" "none focused or skipped" "gal/e2e/focus.spec.ts" "import { settled, test } from './support/fixtures.ts';" "import { settled } from './support/fixtures.ts'; import { test } from '@playwright/test';"
 hmut "a derived number is restated in the README's time limit paragraph" "restates no derived number" "README.md" "The time limit. The tier is bounded, and the bound follows its size:" "The time limit. The tier is bounded, and the bound follows its size (612 s today):"
 hmut "the README's time limit paragraph stops saying where the derived numbers are printed" "restates no derived number" "README.md" "applied-limit.json" "applied-limit.jsn"
+hmut "a figure is restated inside a code span of the README's time limit paragraph (a count with a unit)" "restates no derived number" "README.md" "The time limit. The tier is bounded, and the bound follows its size:" "The time limit. The tier is bounded, and the bound follows its size (\`931 tests\` today):"
+hmut "a bare number is restated inside a code span of the README's time limit paragraph" "restates no derived number" "README.md" "The time limit. The tier is bounded, and the bound follows its size:" "The time limit. The tier is bounded, and the bound follows its size (\`612\`):"
+hmut "the shards file misses a project of the table (a project that silently stops running in CI)" "e2e/shards names exactly the projects.*missing narrow-dark" "gal/e2e/shards" $'narrow-dark\n' ""
+hmut "the shards file names a stranger" "e2e/shards names exactly the projects.*stranger ghost" "gal/e2e/shards" $'narrow-dark\n' $'narrow-dark\nghost\n'
+hmut "a project is added to the table and not to the shards file" "e2e/shards names exactly the projects.*missing tablet" "gal/e2e/support/constants.ts" "  { name: 'narrow-dark', width: 360, scheme: 'dark' }," $'  { name: \'tablet\', width: 1024, scheme: \'light\' },\n  { name: \'narrow-dark\', width: 360, scheme: \'dark\' },'
+hmut "the shards file repeats a project" "e2e/shards follows the root's grammar.*repeats 'wide'" "gal/e2e/shards" $'narrow-dark\n' $'narrow-dark\nwide\n'
+hmut "the shards file has no final newline" "e2e/shards follows the root's grammar.*no final newline" "gal/e2e/shards" $'narrow-dark\n' "narrow-dark"
 hmut "the global time bound is removed from the config" "keeps the guard reporter and a global time bound" "gal/playwright.config.ts" "  globalTimeout," ""
 hmut "the derived time limit is replaced by a fixed one" "the time limit is DERIVED from the test count" "gal/playwright.config.ts" "globalTimeout = plan.ms;" "globalTimeout = 360_000;"
 hmut "a stale server may be reused" "never reused" "gal/playwright.config.ts" "reuseExistingServer: false" "reuseExistingServer: true"
@@ -1560,7 +1597,7 @@ PY
       else
         tier_ran=1
         tsc_o="$(cd "$ws" && timeout 120 pnpm --dir apps/gallery exec tsc -p e2e/tsconfig.json 2>&1)" && pass "live: the tier's type check is clean (sharded run: once, before the pieces)" || fail "live: the tier's type check" "$(head -c 240 <<<"$tsc_o" | tr '\n' ' ')"
-        for proj in $(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --projects); do
+        for proj in $(cat "$g/e2e/shards"); do   # the SHARDS FILE is the one source of the pieces: it is what the monorepo's CI runs, and the hermetic rule keeps it equal to the table's projects (a piece the file lacks would also be missing from the union judged below)
           read -r pwant _ < <(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --count "$g/.e2e-out/manifest.json" "$proj")
           read -r _ pms < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" "$proj" 2>/dev/null)
           pl="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list --project="$proj" 2>&1 | tail -n 1 | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
@@ -1750,6 +1787,8 @@ TSX
         tlmutant "--workers is not counted" 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = Math.min(Number(w), WORKERS);' 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = WORKERS;' 'counts fewer workers and repeats'
         tlmutant "--repeat-each is not counted" 'if (r !== undefined && r !== null && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);' 'repeat = 1;' 'counts fewer workers and repeats'
         tlmutant "an interactive run keeps the derived limit" 'if (INTERACTIVE.test(a)) interactive = true;' 'if (false) interactive = true;' 'gives an interactive run the ceiling'
+        tlmutant "a scaled run past the ceiling is no longer warned about" 'if (CEILING_MS < derivedMs) {' 'if (false) {' 'warns once, in plain words, when a scaled run derives more than the ceiling it gets'
+        tlmutant "PWDEBUG=0 is taken as debug mode (the runner takes it as off)" "value !== '' && value !== '0' && value !== 'false';" "value !== '';" 'reads PWDEBUG the way the installed runner does'
       else fail "live: the unit tests of the time limit (control of its mutants)" "rc=$tl_rc $(grep -E 'FAIL|Tests ' <<<"$tl_out" | head -n 2 | head -c 240)"; fi
       m_ceiling() { gpatch "$TL" 'export const CEILING_MS = 720_000;' 'export const CEILING_MS = 300_000;'; }
       mutant "the ceiling lowered under today's derived limit: the tier REFUSES TO START and says it must be sharded" : m_ceiling "the browser test tier refused to start: the browser test tier has outgrown one run: [0-9]+ tests derive a limit of [0-9]+ s, past the ceiling of 300 s" --list
