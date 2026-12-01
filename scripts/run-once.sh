@@ -497,7 +497,9 @@ run_mode() {
   fi
   if (( quiet && rc != 0 )); then
     # every FAIL line first (a long suite's failing case is rarely in the last 20 lines), then the tail
-    awk '/^FAIL/ { n++; if (n <= 50) print } END { if (n > 50) printf "… %d more FAIL line(s) omitted\n", n - 50 }' "$tmp"
+    # pattern: a failing case at column 0 or indented, "FAIL " or "FAIL:" (the same text is in the Makefile
+    # `invariants` recipe; run-once-fail-lines-selftest.sh asserts the two are identical)
+    awk '/^[ \t]*FAIL[ :]/ { n++; if (n <= 50) print } END { if (n > 50) printf "... %d more FAIL line(s) omitted\n", n - 50 }' "$tmp" || true
     tail -n 20 "$tmp"
   fi
   rm -f "$tmp"
