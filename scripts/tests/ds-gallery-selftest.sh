@@ -641,7 +641,7 @@ say("SPEC_SHAPE" not in tlsrc and "import { SPEC_TABLE } from './constants.ts'" 
 say("GALLERY_TIER_SHARDED=1" in tlsrc and "playwright test --project=<name>" in tlsrc and "the monorepo's CI must run this tier per project" in tlsrc, "time-limit.ts: the refusal says HOW to shard (the suite's GALLERY_TIER_SHARDED=1, the runner's --project=<name> once per project) and that the monorepo's CI must run this tier per project")
 pf_i = tlsrc.find("export function planFor")
 pf_body = tlsrc[pf_i:] if pf_i >= 0 else ""
-say(pf_i >= 0 and pf_body.find("const unmodelled = sel.interactive ?") >= 0 and pf_body.find("const unmodelled = sel.interactive ?") < pf_body.find("limitFor(tests, envMs)") and "const INTERACTIVE = /^--(debug|ui|headed|" in tlsrc, "time-limit.ts planFor decides an interactive run (--headed among them) BEFORE it derives a limit, so it takes the ceiling and is never refused: the sharded live run lists the whole tier with `playwright test --list --headed`, which works past the ceiling where a plain `--list` is refused")
+say(pf_i >= 0 and "if (a === '--list') listOnly = true;" in tlsrc and pf_body.find("if (sel.listOnly) {") >= 0 and pf_body.find("mode: 'listing'") > pf_body.find("if (sel.listOnly) {") and pf_body.find("if (sel.listOnly) {") < pf_body.find("limitFor(tests, envMs)"), "time-limit.ts names a listing (--list) as its own mode: planFor answers it (mode listing, the ceiling) BEFORE it derives a limit, so the sharded live run lists the whole tier with a plain `playwright test --list`, which is never refused past the ceiling (the logic is held by test/time-limit.test.ts and its mutants; this is the cheap pointer to where the decision lives)")
 want = {"rows.spec.ts", "focus.spec.ts", "rtl.spec.ts", "media.spec.ts", "index.spec.ts"}
 say(want <= set(specs), "the specs exist: rows (every row, every project: state check, containment, target size), focus ring, right-to-left, media (forced colours, reduced motion) and index")
 rs = strip_comments(read(gal, "e2e/rows.spec.ts"))
@@ -1450,7 +1450,8 @@ hmut "the rows spec no longer judges the click targets" "rows.spec.ts runs the c
 hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "generateBundle(_options, bundle) {" "generateBundleOff(_options, bundle) {"
 hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
-hmut "an interactive run is no longer decided before the limit is derived (the sharded listing would be refused past the ceiling)" "decides an interactive run \(--headed among them\) BEFORE" "gal/e2e/support/time-limit.ts" "const unmodelled = sel.interactive ?" "const unmodelled = false ?"
+hmut "a listing is no longer answered before the limit is derived (the sharded listing would be refused past the ceiling)" "names a listing \(--list\) as its own mode" "gal/e2e/support/time-limit.ts" "if (sel.listOnly) {" "if (false) {"
+hmut "--list is no longer read as a listing" "names a listing \(--list\) as its own mode" "gal/e2e/support/time-limit.ts" "if (a === '--list') listOnly = true;" "if (a === '--listx') listOnly = true;"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
 # the wrapper headroom (finding: per-piece wrapper headroom) and the wrapper's own kill message
 cfg_pre="$(sed -n "s/.*preflight\.ts', import\.meta\.url))\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
@@ -1854,9 +1855,9 @@ PY
           fi
         done
         # the runner's OWN full listing of the whole tier must be the manifest's count too: the pieces above sum only the projects NAMED in the shards file, so a project that exists at run time (a side-effect import adds it) and is in no shard would otherwise pass in sharded mode.
-        # The plain `--list` (`lst`) cannot be that listing here: a tier that NEEDS sharding is past the ceiling (today's is not, but the mode must work when it is), and the config refuses a whole-tier run past it (`--list` included), so it prints no total. The listing is therefore taken with `--headed`: the limit module reads it as an interactive run, gives it the
-        # ceiling and does not derive (so does not refuse) a limit (time-limit.ts planFor), and `--list` runs no browser and opens no window. It lists every project the runner knows, the table's or not. Hermetic rule: the module keeps that order of decisions (the interactive branch before limitFor).
-        lst_all="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list --headed 2>&1)"
+        # The plain `--list` is that listing, and it works for a tier that NEEDS sharding too (past the ceiling): the limit module names a listing (`--list`, which runs no browser and no test) as its own mode, gives it the ceiling and never refuses it
+        # (time-limit.ts planFor, mode listing; held by its unit tests and their mutants below). It lists every project the runner knows, the table's or not.
+        lst_all="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1)"
         full_listed="$(tail -n 1 <<<"$lst_all" | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
         [[ "$full_listed" == "$want" ]] && pass "live: sharded: the runner's full listing of the whole tier (${lst_all##*$'\n'}) is the count computed from the manifest, so no project exists at run time outside the table and the shards" || { piece_bad=1; fail "live: sharded: the runner's full listing differs from the manifest's count (a project in no shard?)" "listed ${full_listed:-none}, manifest $want"; }
         tier_secs=$((SECONDS - t0))
@@ -1875,14 +1876,15 @@ PY
           *) fail "live: the speed figure could not be read (the reports hold no test)" "$so";;
         esac
       fi
-      # the applied limit for command lines of other shapes (cheap `--list` runs through the config's own wiring): the project given in another case or with a wildcard, fewer workers. The runner's own count of the
-      # listed tests must be the one the limit was sized for (so the config resolves a selection the way the runner does), and the limit the module's own plan for that line.
+      # command lines of other shapes: the project given in another case or with a wildcard, fewer workers. A `--list` of the shape goes through the config's own wiring and is a LISTING for the module (mode listing, the ceiling, never refused):
+      # the runner's own count of the listed tests must be the one the config sized (so the config resolves a selection the way the runner does) and the applied-limit file must say listing. WHAT LIMIT the line would get as a run is
+      # asked of the module's own plan for the line WITHOUT --list (`--plan`, no runner): the question these shapes used to put to `--list`, before a listing had a mode of its own.
       for shape in "--project=WIDE" "--project=NARROW*" "--workers=1 --project=Wide" "-j1" "--project narrow wide" "--workers=50%"; do
         rm -f "$g/.e2e-out/applied-limit.json"; read -ra sh_args <<<"$shape"
         tl="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list "${sh_args[@]}" 2>&1 | tail -n 1 | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
-        a_ms="$(sed -n 's/^{"ms":\([0-9]*\),"derivedMs":[0-9]*,"tests":\([0-9]*\).*/\1 \2/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null)"
-        read -r p_tests p_ms _ < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --plan "${sh_args[@]}" 2>/dev/null)
-        [[ "$a_ms" == "$p_ms $p_tests" && "$tl" == "$p_tests" ]] && pass "live: '$shape' through the config: the runner lists $tl tests, the config applied $p_ms ms for $p_tests tests (the module's own plan for that line)" || fail "live: the config's resolution of '$shape' differs from the runner's or the module's" "runner lists '${tl:-none}', config applied '${a_ms:-none}', plan '$p_ms $p_tests'"
+        a_mt="$(sed -n 's/^{"ms":[0-9]*,"derivedMs":[0-9]*,"tests":\([0-9]*\),.*"mode":"\([a-z]*\)".*/\2 \1/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null)"
+        read -r p_tests p_ms p_mode < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --plan "${sh_args[@]}" 2>/dev/null)
+        [[ "$a_mt" == "listing $p_tests" && "$tl" == "$p_tests" && -n "$p_ms" ]] && pass "live: '$shape' through the config: the runner lists $tl tests, the config sized the listing for $p_tests tests (applied-limit.json, mode listing); as a run the module's own plan gives it $p_ms ms ($p_mode)" || fail "live: the config's resolution of '$shape' differs from the runner's or the module's" "runner lists '${tl:-none}', config applied '${a_mt:-none}', plan '${p_tests:-none} ${p_ms:-none} ${p_mode:-none}'"
       done
       # the runner has NO `-p` (the resolver does not read it): it refuses the line and lists nothing, so there is no run to size
       pr_o="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list -p wide 2>&1 | tail -n 2)"
@@ -2028,20 +2030,39 @@ TSX
         tlmutant "--repeat-each is not counted" 'if (r !== undefined && r !== null && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);' 'repeat = 1;' 'counts fewer workers and repeats'
         tlmutant "an interactive run keeps the derived limit" 'if (INTERACTIVE.test(a)) interactive = true;' 'if (false) interactive = true;' 'gives an interactive run the ceiling'
         tlmutant "a scaled run past the ceiling is no longer warned about" 'if (CEILING_MS < derivedMs) {' 'if (false) {' 'warns once, in plain words, when a scaled run derives more than the ceiling it gets'
+        tlmutant "a listing past the ceiling is refused like a run (it is no longer answered as a listing)" 'if (sel.listOnly) {' 'if (false) {' 'is not refused past the ceiling, gets the listing mode'
+        tlmutant "a listing derives (and so may refuse) a limit before it gets the ceiling" 'return { ms: CEILING_MS, derivedMs: derive(tests, sel.workers)' 'limitFor(tests, envMs); return { ms: CEILING_MS, derivedMs: derive(tests, sel.workers)' 'is not refused past the ceiling, gets the listing mode'
+        tlmutant "--list is not read as a listing" "if (a === '--list') listOnly = true;" 'if (false) listOnly = true;' 'reads --list as a listing-only line'
+        tlmutant "a run past the ceiling is no longer refused (the planned default shape skips the limit check)" 'const l = limitFor(tests, envMs);' 'const l = { ms: derive(tests), derivedMs: derive(tests) };' 'still refuses the default shape of a tier that has outgrown one run'
         tlmutant "PWDEBUG=0 is taken as debug mode (the runner takes it as off)" "value !== '' && value !== '0' && value !== 'false';" "value !== '';" 'reads PWDEBUG the way the installed runner does'
       else fail "live: the unit tests of the time limit (control of its mutants)" "rc=$tl_rc $(grep -E 'FAIL|Tests ' <<<"$tl_out" | head -n 2 | head -c 240)"; fi
       m_ceiling() { gpatch "$TL" 'export const CEILING_MS = 720_000;' 'export const CEILING_MS = 300_000;'; }
-      mutant "the ceiling lowered under today's derived limit: the tier REFUSES TO START and says it must be sharded" : m_ceiling "the browser test tier refused to start: the browser test tier has outgrown one run: [0-9]+ tests derive a limit of [0-9]+ s, past the ceiling of 300 s" --list
+      # with the ceiling lowered under today's derived limit the tier is "past the ceiling": a RUN of the whole tier (a filter that matches no test, so nothing would run) is REFUSED and told to shard, a LISTING of the whole tier is not (it prints its total)
+      ceil_out() { (cd "$g" && PATH="$pw_path" timeout 60 playwright test "$@" 2>&1 | head -c 6000); }
+      # a listing prints one line per test (~80 KB) and its total is the LAST line: keep the tail, never the head (a head cap cut the total off)
+      ceil_list() { (cd "$g" && PATH="$pw_path" timeout 60 playwright test --list 2>&1 | tail -n 5 | head -c 6000); }
+      restore; cl_ctl="$(ceil_out -g zz-no-test-has-this-title)"
+      if grep -q "outgrown one run" <<<"$cl_ctl"; then fail "live mutant control: the ceiling lowered under today's derived limit: the unmutated whole-tier run is not refused" "$(head -c 200 <<<"$cl_ctl")"
+      elif ! apply_mutant : m_ceiling; then fail "live mutant: the ceiling lowered under today's derived limit" "$apply_err"
+      else
+        cl_run="$(ceil_out -g zz-no-test-has-this-title)"; cl_list="$(ceil_list)"
+        if grep -Eq "the browser test tier refused to start: the browser test tier has outgrown one run: [0-9]+ tests derive a limit of [0-9]+ s, past the ceiling of 300 s" <<<"$cl_run" && grep -q "Shard it" <<<"$cl_run"; then pass "live mutant: the ceiling lowered under today's derived limit: a whole-tier RUN is REFUSED and told to shard (control: not refused)"
+        else fail "live mutant: the ceiling lowered under today's derived limit: the whole-tier run was not refused for the stated reason" "$(head -c 300 <<<"$cl_run")"; fi
+        if grep -Eq '^Total: [0-9]+ tests' <<<"$cl_list" && ! grep -q "outgrown one run" <<<"$cl_list"; then pass "live: past the ceiling, a plain whole-tier --list is NOT refused and prints its total ($(grep -E '^Total: ' <<<"$cl_list" | tail -n 1))"
+        else fail "live: past the ceiling, a plain whole-tier --list is refused or prints no total" "$(head -c 300 <<<"$cl_list")"; fi
+      fi
+      restore; restored_clean || fail "live mutant: the lowered ceiling: after restore the workspace differs from the baseline taken before the mutant"
       # the config's OWN wiring of the command line into the limit (a helper that re-runs the module never goes through it): a mutant that stops the config from passing its arguments makes the limit
-      # of a `--project=wide` run the whole tier's, which the applied limit written by the config shows; control first (the unmutated config applies the derived limit of the piece)
-      applied_wide() { rm -f "$g/.e2e-out/applied-limit.json"; (cd "$g" && PATH="$pw_path" timeout 60 playwright test --list --project=wide >/dev/null 2>&1); sed -n 's/^{"ms":\([0-9]*\),.*/\1/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null; }
+      # of a `--project=wide` line the whole tier's. A `--list` is a listing (its limit is the ceiling whatever the selection), so what the config's own applied-limit.json shows of the wiring is the SIZE it planned for; control first
+      # (the unmutated config sizes the listing for the piece, mode listing)
+      applied_wide() { rm -f "$g/.e2e-out/applied-limit.json"; (cd "$g" && PATH="$pw_path" timeout 60 playwright test --list --project=wide >/dev/null 2>&1); sed -n 's/^{"ms":[0-9]*,"derivedMs":[0-9]*,"tests":\([0-9]*\),.*"mode":"\([a-z]*\)".*/\1 \2/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null; }   # "<tests> <mode>", whatever the mode: a config that drops the command line plans a RUN of the whole tier (mode derived), not a listing
       m_cfg_argv() { gpatch "$g/playwright.config.ts" 'SPEC_PROJECTS, process.argv.slice(2), process.env' 'SPEC_PROJECTS, [], process.env'; }
-      restore; aw_ctl="$(applied_wide)"; read -r _ aw_want < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" wide 2>/dev/null)
-      if [[ -z "$aw_ctl" || "$aw_ctl" != "$aw_want" ]]; then fail "live mutant control: the config's applied limit for --project=wide is the derived one" "applied '${aw_ctl:-none}', derived '${aw_want:-none}'"
+      restore; aw_ctl="$(applied_wide)"; read -r aw_want _ < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" wide 2>/dev/null)
+      if [[ -z "$aw_want" || "$aw_ctl" != "$aw_want listing" ]]; then fail "live mutant control: the config's applied-limit.json for a --project=wide listing is sized for the piece" "applied '${aw_ctl:-none}' (tests, mode), the piece has '${aw_want:-none}' tests, mode listing"
       elif ! apply_mutant : m_cfg_argv; then fail "live mutant: the config stops passing its command line to the limit" "$apply_err"
       else
         aw_mut="$(applied_wide)"
-        if [[ -n "$aw_mut" && "$aw_mut" != "$aw_ctl" ]]; then pass "live mutant: the config stops passing its command line to the limit: RED, the applied limit of a --project=wide run becomes $aw_mut ms instead of $aw_ctl ms (control GREEN)"
+        if [[ -n "$aw_mut" && "$aw_mut" != "$aw_ctl" ]]; then pass "live mutant: the config stops passing its command line to the limit: RED, the listing of a --project=wide line is planned as '$aw_mut' (tests, mode) instead of '$aw_ctl' (control GREEN)"
         else fail "live mutant: the config stops passing its command line to the limit was not told apart" "applied '${aw_mut:-none}' against '$aw_ctl'"; fi
       fi
       restore; restored_clean || fail "live mutant: the config's wiring: after restore the workspace differs from the baseline taken before the mutant"

@@ -135,6 +135,8 @@ export interface Selection {
   readonly repeat: number;
   /** `--debug`, `--ui`, `--headed`: a person drives the run, the cost of a test is not the batch's. */
   readonly interactive: boolean;
+  /** `--list`: the runner only lists the tests and runs none (no browser, no web server), so no time limit is meaningful for the line. */
+  readonly listOnly: boolean;
 }
 
 const INTERACTIVE = /^--(debug|ui|headed|ui-host|ui-port)(=.*)?$/;
@@ -153,6 +155,7 @@ export function selectionFromArgv(argv: readonly string[], projects: readonly st
   let workers = WORKERS;
   let repeat = 1;
   let interactive = false;
+  let listOnly = false;
   let unmodelled: string | undefined;
   // every form the runner (commander) accepts for an option with a value: `--long=v`, `--long v`, and for the short flag `-j v` and `-jv`; the LAST occurrence wins, as it does in the runner.
   // `undefined` = the option is not on the line, `null` = it is there with no value.
@@ -177,6 +180,7 @@ export function selectionFromArgv(argv: readonly string[], projects: readonly st
   for (const a of argv) {
     if (a === '--') break;
     if (INTERACTIVE.test(a)) interactive = true;
+    if (a === '--list') listOnly = true;
   }
   const w = valueOf('--workers', '-j');
   if (w !== undefined) {
@@ -187,7 +191,7 @@ export function selectionFromArgv(argv: readonly string[], projects: readonly st
   if (r !== undefined && r !== null && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);
   const tr = valueOf('--trace');
   if (tr !== undefined && tr !== 'off') unmodelled = `--trace ${tr === null ? '(no value)' : JSON.stringify(tr)}: tracing slows every test and is not modelled`;
-  return { selected: resolved ? projects.filter((p) => picked.has(p)) : [], resolved, workers, repeat, interactive, unmodelled };
+  return { selected: resolved ? projects.filter((p) => picked.has(p)) : [], resolved, workers, repeat, interactive, listOnly, unmodelled };
 }
 
 export interface Plan extends Limit {
@@ -195,8 +199,9 @@ export interface Plan extends Limit {
   readonly tests: number;
   readonly selected: readonly string[];
   /** `derived`: the size's own limit (the default shape of a run, and the only shape the tier REFUSES for outgrowing one run); `scaled`: the size's limit with fewer workers and repeats counted, held to the ceiling instead of refused
-   * (a person's odd run is not the CI tier; when the derived limit is past the ceiling, one warning line says the run is likely to time out); `ceiling`: an interactive run (--debug, --ui, --headed) or one that slows tests in a way that is not modelled (a workers value that is not a whole number, --trace other than off, PWDEBUG set), where the derived limit is DISABLED in favour of the ceiling. */
-  readonly mode: 'derived' | 'scaled' | 'ceiling';
+   * (a person's odd run is not the CI tier; when the derived limit is past the ceiling, one warning line says the run is likely to time out); `ceiling`: an interactive run (--debug, --ui, --headed) or one that slows tests in a way that is not modelled (a workers value that is not a whole number, --trace other than off, PWDEBUG set), where the derived limit is DISABLED in favour of the ceiling;
+   * `listing`: a line with `--list`, which runs no test: no limit is meaningful, the ceiling is applied (never refused, however large the selection), and `tests` is still the size of the selection. */
+  readonly mode: 'derived' | 'scaled' | 'ceiling' | 'listing';
   readonly why: string;
 }
 
@@ -214,11 +219,16 @@ const lowered = (envMs: string | undefined, ms: number): number => {
   return Number.isFinite(env) && env > 0 ? Math.min(env, ms) : ms;
 };
 
-/** The limit the config applies to a run, from the manifest's row count and the command line (see `selectionFromArgv`, `Plan`). Throws only for the default shape of a run that has outgrown one run. */
+/** The limit the config applies to a run, from the manifest's row count and the command line (see `selectionFromArgv`, `Plan`). Throws only for the default shape of a run (never a listing) that has outgrown one run. */
 export function planFor(rows: number, projects: readonly string[], specProjects: Readonly<Record<string, readonly string[]>>, argv: readonly string[], envMs: string | undefined, pwdebug?: string, warn: (line: string) => void = (line) => console.warn(line)): Plan {
   const sel = selectionFromArgv(argv, projects);
   const base = testsFor(rows, projects, specProjects, sel.selected);
   const where = sel.resolved ? (sel.selected.length === 0 ? 'the whole tier' : sel.selected.join(', ')) : 'the whole tier (a --project pattern matched no project: the full limit, the runner refuses the line itself)';
+  if (sel.listOnly) {
+    // a listing starts no browser and runs no test: nothing is timed, so nothing is refused, whatever the selection (the sharded suite lists the whole tier this way) and the harmless ceiling is applied. The size is still reported, with the workers and repeats of the line.
+    const tests = base * sel.repeat;
+    return { ms: CEILING_MS, derivedMs: derive(tests, sel.workers), tests, selected: sel.selected, mode: 'listing', why: `a listing (--list) runs no test, so no limit is derived and the ceiling applies; ${where}` };
+  }
   const unmodelled = sel.interactive ? 'interactive run (--debug, --ui or --headed)' : sel.unmodelled ?? (pwdebugOn(pwdebug) ? 'PWDEBUG is set' : undefined);
   if (unmodelled !== undefined) {
     const ms = lowered(envMs, CEILING_MS);

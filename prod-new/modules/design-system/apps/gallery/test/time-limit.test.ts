@@ -194,6 +194,38 @@ describe('the limit the config applies, per command line (116 rows: 931 tests)',
     expect(() => planFor(200, names, SPEC_PROJECTS, [], undefined)).toThrow(/outgrown one run/);
     expect(() => planFor(200, names, SPEC_PROJECTS, ['--project=narrow'], undefined)).not.toThrow();
   });
+  describe('a listing (--list) runs no test and is never refused', () => {
+    const big = 200; // rows: the whole tier derives a limit past the ceiling
+    const bigPlan = (...argv: string[]) => planFor(big, names, SPEC_PROJECTS, argv, undefined);
+    it('reads --list as a listing-only line, and only before a bare `--`', () => {
+      expect(selectionFromArgv(['--list'], names).listOnly).toBe(true);
+      expect(selectionFromArgv(['--project=wide', '--list'], names).listOnly).toBe(true);
+      expect(selectionFromArgv(['--project=wide'], names).listOnly).toBe(false);
+      expect(selectionFromArgv(['--', '--list'], names).listOnly).toBe(false);
+    });
+    it('is not refused past the ceiling, gets the listing mode and the ceiling, and still reports the size of the whole tier', () => {
+      expect(derive(testsFor(big, names, SPEC_PROJECTS))).toBeGreaterThan(CEILING_MS);
+      expect(() => bigPlan()).toThrow(/outgrown one run/); // the same tier, as a run, is refused
+      expect(bigPlan('--list')).toMatchObject({ mode: 'listing', ms: CEILING_MS, tests: testsFor(big, names, SPEC_PROJECTS), selected: [] });
+    });
+    it('keeps the size of the selection: --list --project=wide lists, and reports, only that project', () => {
+      expect(plan('--list', '--project=wide')).toMatchObject({ mode: 'listing', ms: CEILING_MS, tests: 116, selected: ['wide'], derivedMs: derive(116) });
+      expect(plan('--list', '--project=wide')).toMatchObject({ tests: plan('--project=wide').tests });
+    });
+    it('takes the listing mode with fewer workers (not scaled, no warning) and with an interactive option (not ceiling)', () => {
+      const lines: string[] = [];
+      expect(planFor(big, names, SPEC_PROJECTS, ['--list', '--workers=1'], undefined, undefined, (l) => lines.push(l))).toMatchObject({ mode: 'listing', ms: CEILING_MS });
+      expect(plan('--list', '--workers=1', '--project=wide')).toMatchObject({ mode: 'listing', tests: 116, derivedMs: derive(116, 1) });
+      expect(plan('--list', '--headed')).toMatchObject({ mode: 'listing', ms: CEILING_MS, tests: 931 });
+      expect(lines).toEqual([]);
+    });
+    it('does not turn a run into a listing: without --list the whole tier past the ceiling is refused with the sharding message', () => {
+      expect(() => bigPlan('--headed')).not.toThrow(); // interactive: the ceiling, as before
+      expect(() => bigPlan('--project=narrow', '--workers=2')).not.toThrow();
+      expect(() => bigPlan()).toThrow(/Shard it: run one browser project at a time/);
+      expect(() => bigPlan('--grep=nothing')).toThrow(/outgrown one run/);
+    });
+  });
 });
 
 describe('the leftovers of the review: odd command lines, PWDEBUG as the runner reads it, and an honest limit past the ceiling', () => {
