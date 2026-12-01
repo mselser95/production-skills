@@ -1871,6 +1871,64 @@ e2mmut "make e2e: a malformed shards file is not refused" scripts/monorepo_check
                 print("monorepo-run: unit' fx_e2m_shbad ck_shbad
 e2mmut "make e2e: a failing prepare does not stop the shards" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; break; fi' 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; fi' fx_e2m_sh ck_shprepfail
 
+# mutants of the make-question path on the module's OWN script (the matrix above runs against $D and cannot be run against a patched copy case by
+# case, and MOD_SRC has no caller): each case is one judgement of one fixture, run on an unmutated copy (control) and on a patched copy, placed alike.
+# 1. the retry without -o removed: the double-colon include rule (the -o control loops on GNU make 4.x) must stop being judged idle.
+# 2. the judge reporting a question that could not be answered (error) as idle: a unit that never converges must stop being an error.
+# 3. SETTLE_TIMEOUT ignored in make_ask: a list pass that takes ~3 s (the first parse of the unit, once) is answered under SETTLE_TIMEOUT=20, not PROBE_TIMEOUT=1.5.
+# Every wait below is a hard lower bound (a looping control, a sleep), never a race against a short wall-clock limit; the only short limit is the one the
+# looping control is MEANT to hit.
+mkdir -p "$tmp/mm"
+cat > "$tmp/mm/probe.py" <<'P'
+import importlib.util, os, sys
+mod, kind, wd = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("mc", mod); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+os.makedirs(wd); mkf = os.path.join(wd, "Makefile")
+def put(f, body="x"): open(os.path.join(wd, f), "w").write(body)
+def age(f, t): os.utime(os.path.join(wd, f), (t, t))
+if kind == "dc":    # double-colon include rule: the control with -o loops, the retry without -o settles
+    put("Makefile", "-include gen.mk\ngen.mk:: gen.in\n\techo '# gen' > gen.mk\n.PHONY: verify\n")
+    for f in ("src.c", "gen.in", "Makefile.in"): put(f); age(f, 946684800)
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 1.0; m.SETTLE_TIMEOUT = 10.0
+elif kind == "plain":  # a makefile rule that never converges for plain make: both controls loop
+    put("Makefile", ".PHONY: verify\nMakefile:: Makefile.in\n\t@echo '# $$$$' >> Makefile; touch -t 203001010000 Makefile.in\nverify: build\nbuild: src.c\n\tcp src.c build\n")
+    for f in ("src.c", "Makefile.in", "build"): put(f)
+    age("Makefile", 946684800); age("Makefile.in", 946684900)
+    m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0
+elif kind == "slow":  # the first parse of the unit takes 3 s, once: the list pass, which runs under SETTLE_TIMEOUT
+    put("Makefile", "$(shell test -e started || { touch started; sleep 3; })\n.PHONY: verify\n")
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 1.5; m.SETTLE_TIMEOUT = 20.0
+m._rc_cache.clear(); m._timed_out.clear()
+print(m.make_target_state(wd, "verify"))
+P
+mmi=0
+mcm() { # <name> <old> <new> <kind> <state of the control> <state of the mutant>
+  local name="$1" old="$2" new="$3" kind="$4" wc="$5" wm="$6"; mmi=$((mmi + 1)); local c="$tmp/mm/$mmi-ctl" m="$tmp/mm/$mmi-mut" sc sm
+  mkdir -p "$c" "$m"; cp "$modsrc/scripts/monorepo_check.py" "$c/monorepo_check.py"; cp "$modsrc/scripts/monorepo_check.py" "$m/monorepo_check.py"
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  sc="$("$py" -I -B "$tmp/mm/probe.py" "$c/monorepo_check.py" "$kind" "$c/unit" 2>&1 | tail -n 1)"
+  [[ "$sc" == "$wc" ]] || { fail "control for mutant: $name" "the unmutated copy judged '$sc', want '$wc'"; return; }
+  sm="$("$py" -I -B "$tmp/mm/probe.py" "$m/monorepo_check.py" "$kind" "$m/unit" 2>&1 | tail -n 1)"
+  if [[ "$sm" == "$wm" ]]; then pass "mutant: $name -> RED (control GREEN: '$sc', mutant: '$sm')"; else fail "mutant: $name" "the mutant judged '$sm', want '$wm' (control '$sc')"; fi
+}
+mcm "the retry without -o removed: the double-colon include rule is no longer idle, the unit is an error" \
+  'if rc is None and _rc_cache.get(("timeout", unitdir)):
+                # GNU make 4.4 restarts' 'if False:
+                # GNU make 4.4 restarts' dc idle error
+mcm "the judge reports a unit that never converges (error) as idle" \
+  '    return "error"
+
+
+def has_make_target' '    return "idle"
+
+
+def has_make_target' plain error idle
+mcm "SETTLE_TIMEOUT ignored in make_ask: a list pass that takes 3 s is cut at PROBE_TIMEOUT" \
+  'timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT' 'timeout = PROBE_TIMEOUT' slow idle error
+
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
 [[ $bad -eq 0 ]]

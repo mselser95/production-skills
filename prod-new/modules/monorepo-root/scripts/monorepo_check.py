@@ -492,10 +492,14 @@ def make_ask(unitdir, target, *flags, cache=True, assume_old=True):
         except OSError:
             pass
     rc = None
-    # Only the control that carries -o can legitimately run to its limit (GNU make 4.4 restarts for ever under -o, see makefile_names);
-    # the probe, the list pass and the retry without -o are expected to answer at once, so a slow answer is load, not a loop.
-    # SETTLE_TIMEOUT (None = PROBE_TIMEOUT, the shipped behaviour) lets a caller that shortens PROBE_TIMEOUT to cut the cost of
-    # the looping control keep a generous limit for the questions that must settle.
+    # The control that carries -o is the one question known to run to its limit on a healthy unit (GNU make 4.4 restarts for ever
+    # under -o, see makefile_names). The probe, the list pass and the retry without -o normally answer at once, but each of them CAN
+    # loop too (a retry that loops leaves the unit a timeout; a parse-time $(shell ...) can hold the list pass), and then it ends at
+    # its limit as a timeout, whatever that limit is. SETTLE_TIMEOUT only lengthens that limit: None = PROBE_TIMEOUT, the shipped
+    # behaviour. It exists for a caller that shortens PROBE_TIMEOUT to cut the cost of the looping control and still wants the other
+    # questions not to be cut short by a loaded machine. Trade-off of the shipped default: the three share PROBE_TIMEOUT, so a
+    # machine slow enough to hold one of them past it reports an error; giving them a longer default would make every unit whose
+    # retry really loops cost that much longer.
     if target == CONTROL_NAME and "-o" in flags:
         timeout = PROBE_TIMEOUT
     elif target in (PROBE_NAME, CONTROL_NAME):
