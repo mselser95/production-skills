@@ -77,11 +77,44 @@ skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
 # and each piece of the sharded run) allow the runner's limit + WRAP_HEADROOM_S. A hermetic rule below reads the two spawnSync timeouts from the config and fails when they are not the figures stated here.
 TSC_S=120; PREFLIGHT_S=20; MANIFEST_S=60; WRAP_MARGIN_S=30
 WRAP_HEADROOM_S=$((TSC_S + PREFLIGHT_S + MANIFEST_S + WRAP_MARGIN_S))   # 230 s
+WRAP_KILL_S=5   # the grace between the wrapper's TERM and its KILL (timeout -k)
 wrap_run() { # <runner limit in seconds> <command...>: runs it under limit + WRAP_HEADROOM_S; the wrapper's OWN kill (status 124) prints a line that names it, so it can never be taken for the runner's limit
-  local lim="$1" wl rc; shift; wl=$((lim + $WRAP_HEADROOM_S))
-  timeout "$wl" "$@" 2>&1; rc=$?
-  if [[ $rc -eq 124 ]]; then echo "the suite's wrapper stopped the piece before the runner's limit: it ran past ${wl} s (the runner's limit ${lim} s + $WRAP_HEADROOM_S s of headroom for the type check, the pre-flight and the manifest) and was killed by the suite's own timeout, not by the runner; the runner's own 'limit exceeded' line is NOT in this output"; fi
+  local lim="$1" wl rc o f t0=$SECONDS; shift; wl=$((lim + $WRAP_HEADROOM_S))
+  f="$(mktemp "${TMPDIR:-/tmp}/wrap-out.XXXXXX")" || return 2   # a FILE, not a pipe: a leftover browser or web server holding a pipe open would keep the caller's capture waiting after the kill
+  timeout -k "$WRAP_KILL_S" "$wl" "$@" >"$f" 2>&1; rc=$?   # -k: a child that ignores TERM is killed WRAP_KILL_S seconds later; timeout signals its whole process group, not only the child
+  o="$(<"$f")"; rm -f "$f"
+  [[ -n "$o" ]] && printf '%s\n' "$o"
+  if [[ $rc -eq 124 || ( $rc -eq 137 && $((SECONDS - t0)) -ge $((wl - 1)) ) ]]; then   # 137 = the KILL after the grace, counted as the wrapper's only when its own time had really run out
+    rc=124; wrap_sweep
+    # what the wrapper KNOWS is that it stopped the run; WHOSE limit came first is decided from the output: the runner's own timeout line (is_runner_limit_line, the one recogniser tier_first_error uses too)
+    if is_runner_limit_line "$o"; then echo "the runner's limit fired and the run did not exit afterwards; the wrapper stopped it after ${wl} s (the runner's limit ${lim} s + $WRAP_HEADROOM_S s of headroom): the runner's own timeout line is in this output"
+    else echo "the wrapper stopped the run; the runner's limit had NOT fired (the phases before it ran long): it ran past ${wl} s (the runner's limit ${lim} s + $WRAP_HEADROOM_S s of headroom) and the runner's own timeout line is NOT in this output"; fi
+  fi
   return $rc
+}
+is_runner_limit_line() { # <text>: 0 when it holds the runner's own GLOBAL-limit line ("Timed out waiting 360s for ..."); the web server's "Timed out waiting 120000ms from config.webServer" is not it (ms, not s)
+  local re='Timed out waiting [0-9.]+s for '; [[ "$1" =~ $re ]]
+}
+WRAP_PORT="$(sed -n 's/^export const APP_PORT = \([0-9][0-9]*\);.*/\1/p' "$gal/e2e/support/constants.ts" 2>/dev/null | head -n 1)"
+wrap_sweep() { # stops what a killed run may have left, SCOPED to this run: a process whose command line holds this run's scratch directory (the runner's browsers keep their profile under TMPDIR) or is the gallery's preview server on its own port; exact pids, never a pattern kill
+  local pid args pids=() p list anc=" $$ ${BASHPID:-$$} " n i live f
+  list="$(ps -ww -ax -o pid=,args= 2>/dev/null)"   # -ww: the full command line, never cut to the terminal width (procps cuts when stdout is not a tty)
+  if [[ -z "$list" && -d /proc/self ]]; then list="$(for f in /proc/[0-9]*/cmdline; do p="${f#/proc/}"; p="${p%/cmdline}"; printf '%s ' "$p"; tr '\0' ' ' <"$f" 2>/dev/null; echo; done)"; fi
+  if [[ -z "$list" ]]; then echo "warning: wrap_sweep could not list processes (ps failed, no /proc): nothing swept" >&2; return 0; fi
+  p=$$; n=0; while [[ -n "$p" && "$p" -gt 1 && $n -lt 64 ]]; do p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; anc+="$p "; n=$((n + 1)); done   # the whole ancestor chain (the runner above the suite may carry the scratch path in its own arguments) is never swept
+  while read -r pid args; do
+    [[ "$anc" == *" $pid "* ]] && continue
+    if [[ "$args" == *"$tmp/"* ]] || [[ -n "$WRAP_PORT" && "$args" == *vite*preview*"--port $WRAP_PORT "* ]]; then pids+=("$pid"); fi
+  done <<<"$list"
+  [[ ${#pids[@]} -gt 0 ]] || return 0
+  kill -TERM "${pids[@]}" 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in "${pids[@]}"; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # bounded wait (2 s) for the TERM to take effect
+  for p in "${pids[@]}"; do wrap_alive "$p" && kill -KILL "$p" 2>/dev/null; done
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in "${pids[@]}"; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # and 2 s for the KILL
+  return 0
+}
+wrap_alive() { # <pid>: 0 when it is a LIVE process; a zombie (killed, not yet reaped: with no init that reaps, e.g. a container whose pid 1 is not one, it stays) is gone, though kill -0 still answers for it
+  local s; kill -0 "$1" 2>/dev/null || return 1; s="$(ps -o stat= -p "$1" 2>/dev/null)"; [[ "$s" != Z* ]]
 }
 report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
   local l
@@ -642,7 +675,7 @@ say(tlp is not None and not tl_digits and "HEADROOM" in tlp.group(0) and "applie
 # 9b. e2e/shards: the OPT-IN file the monorepo's CI reads (one CI job per line, `pnpm run e2e "--project=<name>"`). CI cannot see this unit's test set, so THIS rule is the unit's duty: the lines are EXACTLY the projects of the
 # one table (PROJECT_DEFS in constants.ts: no missing project, no stranger, no duplicate), so a project outside the file cannot silently stop running in CI. The grammar is the root's, re-implemented small and local (this module stands alone).
 def shards_problems(path):
-    if os.path.islink(path) or os.path.islink(os.path.dirname(path)) or os.path.islink(os.path.dirname(os.path.dirname(path))): return ["the file, its directory e2e or the unit directory apps/gallery is a symlink (the root refuses a symlink anywhere on the path of the shards file)"], []
+    if os.path.islink(path) or os.path.islink(os.path.dirname(path)) or os.path.islink(os.path.dirname(os.path.dirname(path))): return ["the file, its directory e2e or the unit directory apps/gallery is a symlink (the root refuses a symlink anywhere on the path of the shards file; this local check covers three levels only: the file, e2e and apps/gallery; links above the unit directory are the root's to refuse)"], []
     try: data = open(path, "rb").read()
     except OSError: return ["the file is missing (a tier with no shards file is run as one piece by CI: the unit declares its shards)"], []
     probs = []
@@ -794,7 +827,8 @@ tier_first_error() { # <tier output>: the line that says why the tier is red: a 
   local l pass
   for pass in 1 2; do
     while IFS= read -r l; do
-      if [[ $pass -eq 1 && ( "$l" =~ Timed\ out\ waiting || "$l" =~ Process\ from\ config\.webServer || "$l" =~ Cannot\ find\ module || "$l" =~ ERR_[A-Z_]+ || "$l" =~ ELIFECYCLE ) ]] \
+      if [[ $pass -eq 1 ]] && is_runner_limit_line "$l" \
+        || [[ $pass -eq 1 && ( "$l" =~ Timed\ out\ waiting\ [0-9]+ms\ from || "$l" =~ Process\ from\ config\.webServer || "$l" =~ Cannot\ find\ module || "$l" =~ ERR_[A-Z_]+ || "$l" =~ ELIFECYCLE ) ]] \
         || [[ $pass -eq 2 && ( "$l" =~ ^\ *(Error|[A-Za-z]*Error):\  || "$l" =~ error\ TS[0-9]+ || "$l" =~ [0-9]+\ did\ not\ run ) ]]; then
         l="${l#"${l%%[![:space:]]*}"}"; printf '%s' "${l:0:200}"; return 0
       fi
@@ -1413,9 +1447,57 @@ cfg_pre="$(sed -n "s/.*preflight\.ts', import\.meta\.url))\], { encoding: 'utf8'
 cfg_man="$(sed -n "s/.*scripts\/manifest\.ts', import\.meta\.url)), MANIFEST_PATH\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
 if [[ "$cfg_pre" == "$((PREFLIGHT_S * 1000))" && "$cfg_man" == "$((MANIFEST_S * 1000))" && "$WRAP_HEADROOM_S" -ge $((TSC_S + PREFLIGHT_S + MANIFEST_S + WRAP_MARGIN_S)) && "$WRAP_MARGIN_S" -gt 0 ]]; then pass "wrapper headroom: ${WRAP_HEADROOM_S} s = type check ${TSC_S} + pre-flight ${PREFLIGHT_S} (the config's spawnSync timeout) + manifest ${MANIFEST_S} (the config's) + margin ${WRAP_MARGIN_S}, for the whole run and every piece"
 else fail "wrapper headroom: the config's pre-flight/manifest timeouts are not the ones the headroom constant states" "config pre-flight '${cfg_pre:-none}' ms vs ${PREFLIGHT_S} s, manifest '${cfg_man:-none}' ms vs ${MANIFEST_S} s"; fi
-wo="$( WRAP_HEADROOM_S=1; wrap_run 0 sleep 5 )"; wrc=$?
-if [[ $wrc -eq 124 && "$wo" == *"the suite's wrapper stopped the piece before the runner's limit"* ]]; then pass "wrapper kill: a command that outlives the wrapper is stopped with status 124 and the line \"the suite's wrapper stopped the piece before the runner's limit\""
-else fail "wrapper kill: the suite's own timeout is not announced" "rc $wrc, output: $(head -c 160 <<<"$wo")"; fi
+# the wrapper's attribution is decided from the OUTPUT: with the runner's own global-limit line in it the runner's limit fired first and the run then hung; without it the phases before the limit ran long
+WRAP_MSG_NOLIMIT="the wrapper stopped the run; the runner's limit had NOT fired"
+WRAP_MSG_LIMIT="the runner's limit fired and the run did not exit afterwards; the wrapper stopped it"
+wcase_nolimit() { ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo "phase output"; sleep 5' ); }
+wcase_limit() { ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo "Error: Timed out waiting 360s for the entire test run"; sleep 5' ); }
+wo="$(wcase_nolimit)"; wrc=$?
+if [[ $wrc -eq 124 && "$wo" == *"$WRAP_MSG_NOLIMIT"* && "$wo" != *"$WRAP_MSG_LIMIT"* && "$wo" == "phase output"* ]]; then pass "wrapper kill: a command that outlives the wrapper with no runner timeout line is stopped with status 124 and says the runner's limit had NOT fired; its output is kept: $(tail -n 1 <<<"$wo" | head -c 130)..."
+else fail "wrapper kill: the suite's own timeout (runner's limit not fired) is not announced" "rc $wrc, output: $(head -c 300 <<<"$wo")"; fi
+wo="$(wcase_limit)"; wrc=$?
+if [[ $wrc -eq 124 && "$wo" == *"$WRAP_MSG_LIMIT"* && "$wo" != *"$WRAP_MSG_NOLIMIT"* && "$wo" == *"Timed out waiting 360s"* ]]; then pass "wrapper kill: a command that printed the runner's timeout line and then hung is stopped with status 124 and says the runner's limit fired and the run did not exit: $(tail -n 1 <<<"$wo" | head -c 130)..."
+else fail "wrapper kill: the suite's own timeout (runner's limit fired, run hung) is not announced" "rc $wrc, output: $(head -c 300 <<<"$wo")"; fi
+wmut_attr() { # <name> <sed expression over wrap_run>: the attribution mutant must change the text of at least one of the two cases
+  local m a b
+  m="$(declare -f wrap_run | sed "$2")"
+  [[ "$m" != "$(declare -f wrap_run)" ]] || { fail "wrapper mutant '$1' did not change wrap_run"; return; }
+  a="$( eval "$m"; wcase_nolimit )"; b="$( eval "$m"; wcase_limit )"
+  if [[ "$a" != *"$WRAP_MSG_NOLIMIT"* || "$b" != *"$WRAP_MSG_LIMIT"* ]]; then pass "wrapper mutant '$1' is RED (control above GREEN): no-limit case says '$(tail -n 1 <<<"$a" | head -c 60)...', limit case says '$(tail -n 1 <<<"$b" | head -c 60)...'"
+  else fail "wrapper mutant '$1' was not told apart"; fi
+}
+wmut_attr "the attribution reversed" 's/if is_runner_limit_line "\$o"/if ! is_runner_limit_line "$o"/'
+wmut_attr "the recogniser not consulted" 's/if is_runner_limit_line "\$o"/if false/'
+# a child that IGNORES TERM (the ignore is inherited by what it execs): without -k the wrapper waits for it; with -k it is gone within limit + grace. The child would sleep 8 s; the wrapper's time is 2 s + grace 1 s, and the assertion is an upper bound of 7 s on a KILL (about 3 s in practice, 4 s of margin), never a wait for something to finish, so it cannot flake short of a host stalled for seconds; a child that survives is killed here
+wcase_term() { # prints "<rc> <seconds> <alive|gone>"
+  local pf="$tmp/term-pid" t0=$SECONDS r pid alive=gone; rm -f "$pf"
+  ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo $$ >"$1"; trap "" TERM; exec sleep 8' _ "$pf" ) >/dev/null; r=$?
+  pid="$(<"$pf")"; wrap_alive "$pid" && { alive=alive; kill -KILL "$pid" 2>/dev/null; }
+  echo "$r $((SECONDS - t0)) $alive"
+}
+read -r t_rc t_s t_alive < <(wcase_term)
+if [[ "$t_rc" == 124 && "$t_alive" == gone && $t_s -lt 7 ]]; then pass "wrapper kill: a child that ignores TERM is killed after the grace (-k): status 124, gone, back in ${t_s} s with limit 2 + grace 1 (before: it kept the wrapper for the child's whole 4-8 s)"
+else fail "wrapper kill: a TERM-ignoring child outlived the wrapper" "rc $t_rc, ${t_s} s, $t_alive"; fi
+m="$(declare -f wrap_run | sed 's/ -k "\$WRAP_KILL_S"//')"
+if [[ "$m" != "$(declare -f wrap_run)" ]]; then read -r m_rc m_s m_alive < <(eval "$m"; wcase_term)
+  if [[ ! ( "$m_rc" == 124 && "$m_alive" == gone && $m_s -lt 7 ) ]]; then pass "wrapper mutant 'timeout without -k' is RED (control above GREEN): rc $m_rc, ${m_s} s, $m_alive"; else fail "wrapper mutant 'timeout without -k' was not told apart" "rc $m_rc, ${m_s} s, $m_alive"; fi
+else fail "wrapper mutant 'timeout without -k' did not change wrap_run"; fi
+# a process in its OWN session (a browser, the preview server) is not in timeout's group: the sweep stops it, scoped to this run's scratch directory; a process outside the scratch directory is left alone
+wcase_sweep() { # prints "<detached: alive|gone> <bystander: alive|gone>"
+  local pf="$tmp/sweep-mark" d=gone b=gone dpid bpid
+  rm -f "$pf"; sleep 20 & bpid=$!
+  ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'python3 -c "import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(20)" "$1" & sleep 8' _ "$pf" ) >/dev/null
+  dpid="$(<"$pf")"; wrap_alive "$dpid" && { d=alive; kill -KILL "$dpid" 2>/dev/null; }   # wrap_alive: a zombie (reparented to a pid 1 that does not reap) is gone
+  kill -0 "$bpid" 2>/dev/null && { b=alive; kill -KILL "$bpid" 2>/dev/null; }; wait "$bpid" 2>/dev/null
+  echo "$d $b"
+}
+read -r s_d s_b < <(wcase_sweep)
+if [[ "$s_d" == gone && "$s_b" == alive ]]; then pass "wrapper kill: a process in its own session whose command line holds the run's scratch directory is stopped by the wrapper-kill sweep, and an unrelated process is left alone"
+else fail "wrapper kill: the sweep" "detached $s_d, bystander $s_b"; fi
+m="$(declare -f wrap_run | sed 's/^\( *\)wrap_sweep;*$/\1:;/')"
+if [[ "$m" != "$(declare -f wrap_run)" ]]; then read -r ms_d _ < <(eval "$m"; wcase_sweep)
+  [[ "$ms_d" == alive ]] && pass "wrapper mutant 'the sweep not called' is RED (control above GREEN): the detached process is still alive" || fail "wrapper mutant 'the sweep not called' was not told apart" "detached $ms_d"
+else fail "wrapper mutant 'the sweep not called' did not change wrap_run"; fi
 wo="$( wrap_run 5 echo fine )"; wrc=$?
 if [[ $wrc -eq 0 && "$wo" == "fine" ]]; then pass "wrapper kill: a command inside the limit passes through unchanged (status 0, output as is, no wrapper line)"
 else fail "wrapper kill: a fast command was altered" "rc $wrc, output: $(head -c 160 <<<"$wo")"; fi
@@ -1714,6 +1796,9 @@ PY
             if [[ $pn -gt 0 ]]; then head -n 30 <<<"$ptitles" | sed 's/^/       failing: /'; fi
           fi
         done
+        # the runner's OWN full listing of the whole tier (`lst`, one `--list` without --project, no browser) must be the manifest's count too: the pieces above sum only the projects NAMED in the shards file, so a project that exists at run time (a side-effect import adds it) and is in no shard would otherwise pass in sharded mode
+        full_listed="$(tail -n 1 <<<"$lst" | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
+        [[ "$full_listed" == "$want" ]] && pass "live: sharded: the runner's full listing of the whole tier (${lst##*$'\n'}) is the count computed from the manifest, so no project exists at run time outside the table and the shards" || { piece_bad=1; fail "live: sharded: the runner's full listing differs from the manifest's count (a project in no shard?)" "listed ${full_listed:-none}, manifest $want"; }
         tier_secs=$((SECONDS - t0))
         [[ $piece_bad -eq 0 && $listed_sum -eq $want ]] && pass "live: the tier, SHARDED per browser project (each piece under the limit the config applied, which is its own derived one), has every piece green and the runner's listed counts add up to the manifest's ($want):$piece_summary" || fail "live: a piece of the sharded tier was not green, was not run under its derived limit, or the listed counts do not add up" "pieces listed $listed_sum of $want"
       fi
