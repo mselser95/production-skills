@@ -102,17 +102,103 @@ export function testsFor(rows: number, projects: readonly string[], specProjects
   return n;
 }
 
-/** The project names asked for on a runner command line: `--project=a`, `--project a b` (the option takes every following word that is not an option); repeated options add up. The runner has NO `-p` (it answers `unknown option '-p'` and runs nothing: there is nothing to size). Raw patterns: see `selectionFromArgv`. */
-export function projectsFromArgv(argv: readonly string[]): string[] {
-  const out: string[] = [];
+// THE RUNNER'S OPTION TABLE, transcribed from the help of the runner's test command, of the installed runner (version 1.65.1; the unit test holds the help text and the suite's live part
+// compares the real one, so an upgrade that adds an option turns them red). The command line is parsed by commander, and what it does with an option decides what a token IS:
+//   - an option that REQUIRES a value takes the next word whatever it looks like (`--output --list` runs the tier into a directory named `--list`);
+//   - an option with an OPTIONAL value takes the next word only when it does not start with `-`;
+//   - a boolean takes none; `--name=value` is a value only for the two kinds above (`--list=x` is an unknown option);
+//   - `--project` is variadic: after its value it takes every following word that does not start with `-`; and `--` ends the options.
+// So `--list`, `--headed`... mean something ONLY in option position. A token this table does not know leaves the arity of what follows unknown: the line is then read as a plain RUN (never a listing, never interactive).
+/** Every option that takes a value (required or optional), long name and short flag. */
+export const VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  '--add-reporter', '--browser', '-c', '--config', '--debug', '-g', '--grep', '-G', '--grep-invert', '--global-timeout', '-j', '--workers', '--last-failed-file', '--max-failures',
+  '--only-changed', '--output', '--project', '--repeat-each', '--reporter', '--retries', '--run-agents', '--shard', '--shuffle', '--test-list', '--test-list-invert', '--timeout',
+  '--trace', '--tsconfig', '-u', '--update-snapshots', '--ui-host', '--ui-port', '--update-source-method',
+]);
+/** The subset of `VALUE_OPTIONS` whose value is optional (`[mode]`, `[ref]`, `[seed]` in the help). */
+export const OPTIONAL_VALUE_OPTIONS: ReadonlySet<string> = new Set(['--debug', '--only-changed', '--shuffle', '-u', '--update-snapshots']);
+/** Every option that takes no value. */
+export const BOOLEAN_OPTIONS: ReadonlySet<string> = new Set([
+  '--fail-on-flaky-tests', '--forbid-only', '--fully-parallel', '--headed', '--ignore-snapshots', '--last-failed', '--list', '--no-deps', '--pass-with-no-tests', '--quiet', '--ui', '-x', '-h', '--help',
+]);
+/** The short flags of the table and the long option each one is. */
+const SHORT_TO_LONG: Readonly<Record<string, string>> = { '-c': '--config', '-g': '--grep', '-G': '--grep-invert', '-j': '--workers', '-u': '--update-snapshots', '-h': '--help' };
+const VARIADIC_OPTIONS: ReadonlySet<string> = new Set(['--project']);
+
+export interface ArgvOption {
+  /** The option's long name (a short flag is mapped to it; `-x` has none and keeps its own name). */
+  readonly name: string;
+  /** The value: a string; `null` = the option takes one and the line has none; `undefined` = the option takes no value. */
+  readonly value: string | null | undefined;
+}
+export interface ArgvScan {
+  readonly options: readonly ArgvOption[];
+  /** True when a word in option position is not in the table (so what follows it cannot be classified). */
+  readonly unknown: boolean;
+}
+
+const looksLikeOption = (w: string): boolean => w.length > 1 && w.startsWith('-');
+
+/** Reads a runner command line the way the runner does (see the table above): the options in option position, with their values. Words consumed as a value, positional words and everything after a bare `--` are never options. */
+export function scanArgv(argv: readonly string[]): ArgvScan {
+  const options: ArgvOption[] = [];
+  let unknown = false;
+  let variadic: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? '';
     if (a === '--') break;
-    if (a.startsWith('--project=')) out.push(a.slice('--project='.length));
-    else if (a === '--project') {
-      for (let j = i + 1; j < argv.length && !(argv[j] ?? '').startsWith('-'); j++) out.push(argv[j] ?? '');
+    if (variadic !== null && !looksLikeOption(a)) {
+      options.push({ name: variadic, value: a });
+      continue;
+    }
+    variadic = null;
+    if (!looksLikeOption(a)) continue; // a test filter
+    const take = (name: string): string | null => {
+      // a required value is the next word whatever it looks like; an optional one only when it is not an option; the end of the line gives none
+      const next = argv[i + 1];
+      if (next === undefined) return null;
+      if (OPTIONAL_VALUE_OPTIONS.has(name) && looksLikeOption(next)) return null;
+      i++;
+      return next;
+    };
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      const flag = eq === -1 ? a : a.slice(0, eq);
+      if (VALUE_OPTIONS.has(flag)) {
+        const long = SHORT_TO_LONG[flag] ?? flag;
+        if (eq !== -1) options.push({ name: long, value: a.slice(eq + 1) });
+        else {
+          options.push({ name: long, value: take(flag) });
+          if (VARIADIC_OPTIONS.has(long)) variadic = long;
+        }
+      } else if (eq === -1 && BOOLEAN_OPTIONS.has(flag)) options.push({ name: SHORT_TO_LONG[flag] ?? flag, value: undefined });
+      else unknown = true;
+      continue;
+    }
+    // short flags, as commander reads them: `-j2`, `-xj2`, `-g foo`, `-xg foo`; a boolean flag is followed by the rest of the word read as flags again
+    let rest = a.slice(1);
+    while (rest !== '') {
+      const flag = `-${rest[0] ?? ''}`;
+      const name = SHORT_TO_LONG[flag] ?? flag;
+      if (VALUE_OPTIONS.has(flag)) {
+        options.push({ name, value: rest.length > 1 ? rest.slice(1) : take(flag) });
+        break;
+      }
+      if (!BOOLEAN_OPTIONS.has(flag)) {
+        unknown = true;
+        break;
+      }
+      options.push({ name, value: undefined });
+      rest = rest.slice(1);
     }
   }
+  return { options, unknown };
+}
+
+/** The project names asked for on a runner command line: `--project=a`, `--project a b` (the option takes every following word that is not an option); repeated options add up. The runner has NO `-p` (it answers `unknown option '-p'` and runs nothing: there is nothing to size). Raw patterns: see `selectionFromArgv`. */
+export function projectsFromArgv(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const o of scanArgv(argv).options) if (o.name === '--project' && typeof o.value === 'string') out.push(o.value);
   return out;
 }
 
@@ -135,11 +221,11 @@ export interface Selection {
   readonly repeat: number;
   /** `--debug`, `--ui`, `--headed`: a person drives the run, the cost of a test is not the batch's. */
   readonly interactive: boolean;
-  /** `--list`: the runner only lists the tests and runs none (no browser, no web server), so no time limit is meaningful for the line. */
+  /** `--list`: the runner only lists the tests and runs none (no browser, no web server), so no time limit is meaningful for the line. Only a `--list` in OPTION position counts (not a value of another option, not after `--`), and never on a line with an option the table does not know. */
   readonly listOnly: boolean;
 }
 
-const INTERACTIVE = /^--(debug|ui|headed|ui-host|ui-port)(=.*)?$/;
+const INTERACTIVE: ReadonlySet<string> = new Set(['--debug', '--ui', '--headed', '--ui-host', '--ui-port']);
 
 /** Reads the options of a runner command line that change which tests run or what a test costs. Filters that only SHRINK the run (-g, files, --shard, --last-failed) are not read: the limit then stays the larger, which is safe. */
 export function selectionFromArgv(argv: readonly string[], projects: readonly string[]): Selection {
@@ -154,35 +240,18 @@ export function selectionFromArgv(argv: readonly string[], projects: readonly st
   }
   let workers = WORKERS;
   let repeat = 1;
-  let interactive = false;
-  let listOnly = false;
   let unmodelled: string | undefined;
-  // every form the runner (commander) accepts for an option with a value: `--long=v`, `--long v`, and for the short flag `-j v` and `-jv`; the LAST occurrence wins, as it does in the runner.
-  // `undefined` = the option is not on the line, `null` = it is there with no value.
-  const valueOf = (long: string, short?: string): string | null | undefined => {
+  const scan = scanArgv(argv);
+  // the LAST occurrence of an option wins, as it does in the runner. `undefined` = the option is not on the line, `null` = it is there with no value.
+  const valueOf = (long: string): string | null | undefined => {
     let found: string | null | undefined;
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i] ?? '';
-      if (a === '--') break;
-      const next = (): string | null => {
-        const v = argv[i + 1];
-        return v === undefined || v === '--' ? null : v;
-      };
-      if (a.startsWith(`${long}=`)) found = a.slice(long.length + 1);
-      else if (a === long) found = next();
-      else if (short !== undefined) {
-        const m = new RegExp(`^-x*${short.slice(1)}(.*)$`).exec(a);
-        if (m !== null) found = (m[1] ?? '') === '' ? next() : (m[1] ?? '');
-      }
-    }
+    for (const o of scan.options) if (o.name === long) found = o.value ?? null;
     return found;
   };
-  for (const a of argv) {
-    if (a === '--') break;
-    if (INTERACTIVE.test(a)) interactive = true;
-    if (a === '--list') listOnly = true;
-  }
-  const w = valueOf('--workers', '-j');
+  // WHEN UNSURE, IT IS A RUN: a word in option position that the table does not know leaves the arity of everything after it open, so such a line is never a listing and never interactive (a run gets the refusal past the ceiling).
+  const interactive = !scan.unknown && scan.options.some((o) => INTERACTIVE.has(o.name));
+  const listOnly = !scan.unknown && scan.options.some((o) => o.name === '--list');
+  const w = valueOf('--workers');
   if (w !== undefined) {
     if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = Math.min(Number(w), WORKERS);
     else unmodelled = `--workers ${w === null ? '(no value)' : JSON.stringify(w)} is not a whole number of workers (a percentage depends on a core count this limit cannot know)`;

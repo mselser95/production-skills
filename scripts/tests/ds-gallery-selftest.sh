@@ -223,6 +223,36 @@ def largest_single_run(L):
     # the largest test count whose derived limit (base + tests x per-test / workers) still fits the ceiling: time-limit.ts's largestSingleRunTests, in integer arithmetic
     return ((L["CEILING_MS"] - L["BASE_MS"]) * L["WORKERS"]) // L["PER_TEST_MS"]
 
+def plan_expected(L, rows, workers, repeat, mode, projects, env_ms, pwdebug):
+    # THE PLAN OF A COMMAND LINE, computed here from the constants and the spec table alone (not from time-limit.ts's code): the tests of the selected projects (the whole tier when none), the
+    # limit in ms and the mode, for the SHAPE the caller states (workers, repeats, mode). derived = the size's own limit (two workers, no repeat; REFUSED past the ceiling); scaled = the same
+    # arithmetic with fewer workers and repeats counted, held to the ceiling; ceiling = a line whose cost is not modelled (the size without the repeats, the ceiling); listing = the ceiling, never
+    # lowered. The environment may only LOWER a limit (E2E_GLOBAL_TIMEOUT_MS); PWDEBUG other than unset/empty/0/false turns any run into a ceiling run, as the config's wiring passes both.
+    base = len(expected_keys(rows, projects or None))
+    if pwdebug not in (None, "", "0", "false") and mode in ("derived", "scaled"):
+        mode = "ceiling"
+    tests = base if mode == "ceiling" else base * repeat
+    derived = -(-(L["BASE_MS"] * workers + tests * L["PER_TEST_MS"]) // workers)
+    def lowered(ms):
+        try:
+            v = float(env_ms)
+        except (TypeError, ValueError):
+            return ms
+        return min(v, ms) if v == v and v not in (float("inf"), float("-inf")) and v > 0 else ms
+    if mode == "listing":
+        ms = L["CEILING_MS"]
+    elif mode == "ceiling":
+        ms = lowered(L["CEILING_MS"])
+    elif mode == "scaled":
+        ms = lowered(min(derived, L["CEILING_MS"]))
+    elif mode == "derived":
+        if derived > L["CEILING_MS"]:
+            return "REFUSED"
+        ms = lowered(derived)
+    else:
+        raise ValueError("unknown mode %r" % mode)
+    return "%d %s %s" % (tests, int(ms) if ms == int(ms) else ms, mode)
+
 def headroom(L, rows):
     tests = len(expected_keys([{"component": "c", "id": str(i)} for i in range(rows)]))
     last = largest_single_run(L)
@@ -346,6 +376,43 @@ def main(argv):
     if argv and argv[0] == "--count":
         rows = json.load(open(argv[1]))["rows"]
         print(len(expected_keys(rows, [argv[2]] if len(argv) > 2 else None)), len(rows)); return 0
+    if argv and argv[0] == "--help-drift":
+        # --help-drift <time-limit.ts>, the text of `playwright test --help` on stdin: every option the help lists must be in the scanner's table with the arity the help shows (a value
+        # `<..>` in VALUE_OPTIONS, `[..]` there and in OPTIONAL_VALUE_OPTIONS, none in BOOLEAN_OPTIONS), and the table must list nothing the help lacks; a runner upgrade that adds a
+        # value-taking option would otherwise reopen the bypass the table closes
+        text = open(argv[1], encoding="utf-8").read()
+        sets = {}
+        for name in ("VALUE_OPTIONS", "OPTIONAL_VALUE_OPTIONS", "BOOLEAN_OPTIONS"):
+            m = re.findall(r"^export const %s: ReadonlySet<string> = new Set\(\[(.*?)\]\);$" % name, text, re.M | re.S)
+            if len(m) != 1:
+                print("HELP BAD: time-limit.ts: %s is not exactly one `export const %s: ReadonlySet<string> = new Set([...]);`" % (name, name)); return 1
+            sets[name] = set(re.findall(r"'(-[^']+)'", m[0]))
+        listed, probs = set(), []
+        for line in sys.stdin.read().splitlines():
+            m = re.match(r"^ {2}(-[^ ,]+(?:, -[^ ,]+)?)(?: ([<\[])\S*)?(?: {2,}|$)", line)
+            if not m:
+                continue
+            for flag in m.group(1).split(", "):
+                listed.add(flag)
+                kind = m.group(2)
+                if kind is None:
+                    ok = flag in sets["BOOLEAN_OPTIONS"] and flag not in sets["VALUE_OPTIONS"]
+                else:
+                    ok = flag in sets["VALUE_OPTIONS"] and flag not in sets["BOOLEAN_OPTIONS"] and ((flag in sets["OPTIONAL_VALUE_OPTIONS"]) == (kind == "["))
+                if not ok:
+                    probs.append("%s (%s) is not in the table as the help shows it" % (flag, {None: "no value", "<": "a value", "[": "an optional value"}[kind]))
+        if not listed:
+            print("HELP BAD: no option found in the help text"); return 1
+        extra = sorted((sets["VALUE_OPTIONS"] | sets["BOOLEAN_OPTIONS"]) - listed)
+        if extra:
+            probs.append("the table lists option(s) the help lacks: %s" % ", ".join(extra))
+        if probs:
+            print("HELP DRIFT: " + "; ".join(probs)); return 1
+        print("HELP OK: %d option flag(s), %d value-taking, %d boolean" % (len(listed), len(sets["VALUE_OPTIONS"]), len(sets["BOOLEAN_OPTIONS"]))); return 0
+    if argv and argv[0] == "--plan":
+        # --plan <time-limit.ts> <manifest.json> <workers> <repeat> <mode> [project...]: "<tests> <ms> <mode>" the shape's plan, or REFUSED (the environment is read here as the config reads it)
+        L = limits(open(argv[1], encoding="utf-8").read())
+        print(plan_expected(L, json.load(open(argv[2]))["rows"], int(argv[3]), int(argv[4]), argv[5], argv[6:], os.environ.get("E2E_GLOBAL_TIMEOUT_MS"), os.environ.get("PWDEBUG"))); return 0
     if argv and argv[0] == "--headroom":
         status, line = headroom(limits(open(argv[1], encoding="utf-8").read()), int(argv[2]))
         print(line); return 0 if status != "OVER" else 1
@@ -641,7 +708,7 @@ say("SPEC_SHAPE" not in tlsrc and "import { SPEC_TABLE } from './constants.ts'" 
 say("GALLERY_TIER_SHARDED=1" in tlsrc and "playwright test --project=<name>" in tlsrc and "the monorepo's CI must run this tier per project" in tlsrc, "time-limit.ts: the refusal says HOW to shard (the suite's GALLERY_TIER_SHARDED=1, the runner's --project=<name> once per project) and that the monorepo's CI must run this tier per project")
 pf_i = tlsrc.find("export function planFor")
 pf_body = tlsrc[pf_i:] if pf_i >= 0 else ""
-say(pf_i >= 0 and "if (a === '--list') listOnly = true;" in tlsrc and pf_body.find("if (sel.listOnly) {") >= 0 and pf_body.find("mode: 'listing'") > pf_body.find("if (sel.listOnly) {") and pf_body.find("if (sel.listOnly) {") < pf_body.find("limitFor(tests, envMs)"), "time-limit.ts names a listing (--list) as its own mode: planFor answers it (mode listing, the ceiling) BEFORE it derives a limit, so the sharded live run lists the whole tier with a plain `playwright test --list`, which is never refused past the ceiling (the logic is held by test/time-limit.test.ts and its mutants; this is the cheap pointer to where the decision lives)")
+say(pf_i >= 0 and "scan.options.some((o) => o.name === '--list')" in tlsrc and pf_body.find("if (sel.listOnly) {") >= 0 and pf_body.find("mode: 'listing'") > pf_body.find("if (sel.listOnly) {") and pf_body.find("if (sel.listOnly) {") < pf_body.find("limitFor(tests, envMs)"), "time-limit.ts names a listing (--list) as its own mode: planFor answers it (mode listing, the ceiling) BEFORE it derives a limit, so the sharded live run lists the whole tier with a plain `playwright test --list`, which is never refused past the ceiling (the logic is held by test/time-limit.test.ts and its mutants; this is the cheap pointer to where the decision lives)")
 want = {"rows.spec.ts", "focus.spec.ts", "rtl.spec.ts", "media.spec.ts", "index.spec.ts"}
 say(want <= set(specs), "the specs exist: rows (every row, every project: state check, containment, target size), focus ring, right-to-left, media (forced colours, reduced motion) and index")
 rs = strip_comments(read(gal, "e2e/rows.spec.ts"))
@@ -1089,6 +1156,23 @@ hr_want() { echo "HEADROOM $1: $2 rows make $3 tests; the ceiling trips at ${4:-
 hr_got="$(hr 149; hr 150; hr 166; hr 167; hr 167 "$fx/time-limit-2x.ts"; hr 166 "$fx/time-limit-edge.ts")"
 hr_exp="$(hr_want OK 149 895 '' '' 17; hr_want WARN 150 901 '' '' 16; hr_want WARN 166 997 '' '' 0; hr_want OVER 167 1003 '' '' 0; hr_want OK 167 1003 2001 2000 166 1801; hr_want WARN 166 997 998 997 0 899)"
 [[ "$hr_got" == "$hr_exp" ]] && pass "the early warning's arithmetic: OK at 895 tests, WARN from 901 (within 10% of the 1001 at which the ceiling trips) with the rows that remain, OVER at 1003, WARN (not OVER) at exactly the last count that fits; a ceiling twice as high moves the count to 2001 (computed from the constants, not written twice)" || fail "the early warning's arithmetic" "$(diff <(echo "$hr_exp") <(echo "$hr_got") | head -n 4 | head -c 400)"
+# the independent plan of a command line (tier_union.py --plan): the fixture tier is 2 rows -> narrow 5 tests (rows 2 + focus 2 + media 1), medium 2, wide 2, narrow-dark 4: 13 tests, 1 worker, 1000 ms a test, ceiling 1000000
+echo '{"rows":[{"component":"A","id":"x"},{"component":"B","id":"y"}]}' >"$fx/manifest2.json"
+python3 -I -B -c 'import json; print(json.dumps({"rows": [{"component": "C", "id": str(i)} for i in range(1100)]}))' >"$fx/manifest1100.json"
+pl() { python3 -I -B "$union_script" --constants="$fxc" --plan "$fx/time-limit.ts" "${PL_MANIFEST:-$fx/manifest2.json}" "$@" 2>&1; }
+pl_got="$(pl 1 1 derived; pl 1 1 derived narrow; pl 1 3 scaled narrow; pl 1 3 ceiling; pl 1 1 listing; pl 1 1 derived medium wide; PL_MANIFEST="$fx/manifest1100.json" pl 1 1 derived; PL_MANIFEST="$fx/manifest1100.json" pl 1 1 scaled; E2E_GLOBAL_TIMEOUT_MS=5000 pl 1 1 derived; E2E_GLOBAL_TIMEOUT_MS=99999999 pl 1 1 derived; E2E_GLOBAL_TIMEOUT_MS=5000 pl 1 1 listing; PWDEBUG=1 pl 1 1 derived; PWDEBUG=0 pl 1 1 derived)"
+pl_exp="$(printf '%s\n' '13 13000 derived' '5 5000 derived' '15 15000 scaled' '13 1000000 ceiling' '13 1000000 listing' '4 4000 derived' REFUSED '6601 1000000 scaled' '13 5000 derived' '13 13000 derived' '13 1000000 listing' '13 1000000 ceiling' '13 13000 derived')"
+[[ "$pl_got" == "$pl_exp" ]] && pass "the independent plan (tier_union.py --plan): derived is the size's limit and REFUSED past the ceiling, scaled counts the repeats and stops at the ceiling, ceiling and listing are the ceiling, the environment only lowers (never a listing's), PWDEBUG makes a run a ceiling run" || fail "the independent plan (tier_union.py --plan) gave other plans than the arithmetic of the constants" "$(diff <(echo "$pl_exp") <(echo "$pl_got") | head -n 6 | tr '\n' ' ' | head -c 300)"
+# the runner's option table (time-limit.ts) against a help text: the fixture is the one the unit test holds, copied from the real output; a flag the sets lack, or an arity that differs, or a flag the help lacks, is DRIFT
+help_fix="$tmp/help-fixture.txt"; sed -n '/^const RUNNER_HELP_OPTIONS = `$/,/^`;$/p' "$gal/test/time-limit.test.ts" | sed '1d;$d' >"$help_fix"
+hd() { python3 -I -B "$union_script" --constants="$fxc" --help-drift "$gal/e2e/support/time-limit.ts" 2>&1; }
+hd_ok="$(hd <"$help_fix")"
+hd_new="$( { cat "$help_fix"; echo '  --brand-new <x>                  A new option that takes a value'; } | hd)"
+hd_arity="$(sed 's/^  --list  /  --list <x>/' "$help_fix" | hd)"
+hd_gone="$(grep -v '^  --output ' "$help_fix" | hd)"
+hd_empty="$(echo 'nothing here' | hd)"
+if [[ "$hd_ok" == "HELP OK: "* && "$hd_new" == "HELP DRIFT: --brand-new"* && "$hd_arity" == "HELP DRIFT: --list (a value)"* && "$hd_gone" == *"the table lists option(s) the help lacks: --output"* && "$hd_empty" == "HELP BAD"* ]]; then pass "the option-table drift check (tier_union.py --help-drift) is green on the unit test's help fixture ($hd_ok) and RED for a new option, a changed arity, a flag the help lacks, and a text with no option"
+else fail "the option-table drift check (tier_union.py --help-drift)" "ok='$hd_ok' new='$hd_new' arity='$hd_arity' gone='$hd_gone' empty='$hd_empty'"; fi
 umuth() { # <name> <old> <new> <rows> <time-limit fixture> <status the control gives>: the mutant's line differs from the control's
   local f="$tmp/union_muth.py" o
   python3 -I -B - "$union_script" "$f" "$2" "$3" <<'PY' || { fail "early-warning mutant '$1': the anchor is not there exactly once"; return; }
@@ -1451,7 +1535,7 @@ hmut "the plugin's bundle check is removed" "rows-support-stub.ts: the resolve s
 hmut "the plugin no longer refuses a test-tree import" "rows-support-stub.ts: the resolve step refuses" "gal/rows-support-stub.ts" "return this.error(" "return this.warn("
 hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "// The address of one row" "// A react-style address of one row"
 hmut "a listing is no longer answered before the limit is derived (the sharded listing would be refused past the ceiling)" "names a listing \(--list\) as its own mode" "gal/e2e/support/time-limit.ts" "if (sel.listOnly) {" "if (false) {"
-hmut "--list is no longer read as a listing" "names a listing \(--list\) as its own mode" "gal/e2e/support/time-limit.ts" "if (a === '--list') listOnly = true;" "if (a === '--listx') listOnly = true;"
+hmut "--list is no longer read as a listing" "names a listing \(--list\) as its own mode" "gal/e2e/support/time-limit.ts" "scan.options.some((o) => o.name === '--list')" "scan.options.some((o) => o.name === '--listx')"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
 # the wrapper headroom (finding: per-piece wrapper headroom) and the wrapper's own kill message
 cfg_pre="$(sed -n "s/.*preflight\.ts', import\.meta\.url))\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
@@ -1771,8 +1855,10 @@ const names = PROJECT_DEFS.map((p) => p.name);
 if (selected[0] === '--meta') {
   console.log(JSON.stringify({ specs: SPEC_TABLE, trips: largestSingleRunTests() + 1 }));
 } else if (selected[0] === '--plan') {
-  const plan = planFor(rows, names, SPEC_PROJECTS, selected.slice(1), undefined);
-  console.log(plan.tests, plan.ms, plan.mode);
+  // the SAME inputs the config passes to planFor (playwright.config.ts): the manifest's rows, the tier's projects and spec table, the command line, the environment's limit override and PWDEBUG
+  let plan;
+  try { plan = planFor(rows, names, SPEC_PROJECTS, selected.slice(1), process.env.E2E_GLOBAL_TIMEOUT_MS, process.env.PWDEBUG, () => {}); } catch { plan = undefined; }
+  console.log(plan === undefined ? 'REFUSED' : `${plan.tests} ${plan.ms} ${plan.mode}`);
 } else {
   const tests = testsFor(rows, names, SPEC_PROJECTS, selected);
   let ms = -1;
@@ -1878,17 +1964,29 @@ PY
       fi
       # command lines of other shapes: the project given in another case or with a wildcard, fewer workers. A `--list` of the shape goes through the config's own wiring and is a LISTING for the module (mode listing, the ceiling, never refused):
       # the runner's own count of the listed tests must be the one the config sized (so the config resolves a selection the way the runner does) and the applied-limit file must say listing. WHAT LIMIT the line would get as a run is
-      # asked of the module's own plan for the line WITHOUT --list (`--plan`, no runner): the question these shapes used to put to `--list`, before a listing had a mode of its own.
-      for shape in "--project=WIDE" "--project=NARROW*" "--workers=1 --project=Wide" "-j1" "--project narrow wide" "--workers=50%"; do
-        rm -f "$g/.e2e-out/applied-limit.json"; read -ra sh_args <<<"$shape"
+      # asked of the module's own plan for the line WITHOUT --list (`--plan`, no runner; it passes planFor the same inputs the config does, the environment's limit override and PWDEBUG included) and it must EQUAL the plan
+      # computed independently by tier_union.py --plan from the constants and the spec table, for the shape's stated workers, repeats, mode and projects (the ms and the mode are compared, not only printed).
+      # Each shape: <command line>|<workers>|<repeats>|<mode>|<the tier's projects it selects, empty = the whole tier>
+      for shape_row in "--project=WIDE|2|1|derived|wide" "--project=NARROW*|2|1|derived|narrow narrow-dark" "--workers=1 --project=Wide|1|1|scaled|wide" "-j1|1|1|scaled|" "--project narrow wide|2|1|derived|narrow wide" "--workers=50%|2|1|ceiling|" "--output out --project=wide|2|1|derived|wide"; do
+        IFS='|' read -r shape sh_w sh_r sh_mode sh_proj <<<"$shape_row"
+        rm -f "$g/.e2e-out/applied-limit.json"; read -ra sh_args <<<"$shape"; read -ra sh_projs <<<"$sh_proj"
         tl="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list "${sh_args[@]}" 2>&1 | tail -n 1 | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
         a_mt="$(sed -n 's/^{"ms":[0-9]*,"derivedMs":[0-9]*,"tests":\([0-9]*\),.*"mode":"\([a-z]*\)".*/\2 \1/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null)"
-        read -r p_tests p_ms p_mode < <(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --plan "${sh_args[@]}" 2>/dev/null)
-        [[ "$a_mt" == "listing $p_tests" && "$tl" == "$p_tests" && -n "$p_ms" ]] && pass "live: '$shape' through the config: the runner lists $tl tests, the config sized the listing for $p_tests tests (applied-limit.json, mode listing); as a run the module's own plan gives it $p_ms ms ($p_mode)" || fail "live: the config's resolution of '$shape' differs from the runner's or the module's" "runner lists '${tl:-none}', config applied '${a_mt:-none}', plan '${p_tests:-none} ${p_ms:-none} ${p_mode:-none}'"
+        p_got="$(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --plan "${sh_args[@]}" 2>/dev/null)"
+        p_exp="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --plan "$g/e2e/support/time-limit.ts" "$g/.e2e-out/manifest.json" "$sh_w" "$sh_r" "$sh_mode" "${sh_projs[@]}" 2>&1)"
+        p_tests="${p_exp%% *}"
+        [[ "$a_mt" == "listing $p_tests" && "$tl" == "$p_tests" && -n "$p_exp" && "$p_got" == "$p_exp" ]] && pass "live: '$shape' through the config: the runner lists $tl tests, the config sized the listing for $p_tests tests (applied-limit.json, mode listing); as a run the module's plan '$p_got' (tests, ms, mode) equals the independent computation" || fail "live: the config's resolution of '$shape' differs from the runner's or the independent computation" "runner lists '${tl:-none}', config applied '${a_mt:-none}', plan '${p_got:-none}', expected '${p_exp:-none}'"
       done
       # the runner has NO `-p` (the resolver does not read it): it refuses the line and lists nothing, so there is no run to size
       pr_o="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list -p wide 2>&1 | tail -n 2)"
       [[ "$pr_o" == *"unknown option '-p'"* ]] && pass "live: the runner refuses -p (unknown option): the time limit's resolver reads only --project" || fail "live: the runner no longer refuses -p: the resolver must read it" "$(head -c 200 <<<"$pr_o")"
+      # the runner's own option table against the scanner's (time-limit.ts: VALUE_OPTIONS, OPTIONAL_VALUE_OPTIONS, BOOLEAN_OPTIONS): an option the real `playwright test --help` lists that the sets lack, or lists with another arity,
+      # is red here, so a runner upgrade that adds a value-taking option cannot reopen the bypass in which an option's value is read as `--list`
+      hp_o="$(cd "$g" && PATH="$pw_path" timeout 30 playwright test --help 2>&1 | python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --help-drift "$g/e2e/support/time-limit.ts" 2>&1)"
+      case "$hp_o" in
+        "HELP OK"*) pass "live: the real 'playwright test --help' (runner $installed) lists no option the scanner's table lacks, with the arity it shows: ${hp_o#HELP OK: }";;
+        *) fail "live: the runner's option table drifted from the scanner's (time-limit.ts)" "$hp_o";;
+      esac
       kf="$(cat "${report_files[@]}" 2>/dev/null | grep -c "known-failure" || true)"
       [[ "${kf:-0}" -ge 1 || "$pinned_known_failures" -eq 0 ]] && pass "live: the known failures are annotated in the run's report ($pinned_known_failures pinned entries)" || fail "live: no known-failure annotation in the report although $pinned_known_failures entries are pinned"
 
@@ -2028,11 +2126,15 @@ TSX
         tlmutant "an unresolvable --project pattern selects what did resolve (not the whole tier)" 'resolved ? projects.filter((p) => picked.has(p)) : []' 'projects.filter((p) => picked.has(p))' 'falls back to the whole tier'
         tlmutant "--workers is not counted" 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = Math.min(Number(w), WORKERS);' 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = WORKERS;' 'counts fewer workers and repeats'
         tlmutant "--repeat-each is not counted" 'if (r !== undefined && r !== null && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);' 'repeat = 1;' 'counts fewer workers and repeats'
-        tlmutant "an interactive run keeps the derived limit" 'if (INTERACTIVE.test(a)) interactive = true;' 'if (false) interactive = true;' 'gives an interactive run the ceiling'
+        tlmutant "an interactive run keeps the derived limit" 'const interactive = !scan.unknown && scan.options.some((o) => INTERACTIVE.has(o.name));' 'const interactive = false;' 'gives an interactive run the ceiling'
+        tlmutant "an unknown option no longer makes the line a plain run (a --list after it is a listing again)" 'const listOnly = !scan.unknown && scan.options' 'const listOnly = scan.options' 'an option the table does not know makes the line a plain run'
+        tlmutant "an unknown option no longer keeps an interactive flag from the ceiling" 'const interactive = !scan.unknown && scan.options' 'const interactive = scan.options' 'an option the table does not know makes the line a plain run'
+        tlmutant "the scanner no longer skips the value of an option (--output --list is a listing again)" '      i++;' '      i += 0;' 'a value that looks like --list is a value'
+        tlmutant "a value-taking option dropped from the table (--output is unknown, then a boolean)" "'--only-changed', '--output', '--project'," "'--only-changed', '--project'," 'has every option of the help in exactly the set that matches its shape'
         tlmutant "a scaled run past the ceiling is no longer warned about" 'if (CEILING_MS < derivedMs) {' 'if (false) {' 'warns once, in plain words, when a scaled run derives more than the ceiling it gets'
         tlmutant "a listing past the ceiling is refused like a run (it is no longer answered as a listing)" 'if (sel.listOnly) {' 'if (false) {' 'is not refused past the ceiling, gets the listing mode'
         tlmutant "a listing derives (and so may refuse) a limit before it gets the ceiling" 'return { ms: CEILING_MS, derivedMs: derive(tests, sel.workers)' 'limitFor(tests, envMs); return { ms: CEILING_MS, derivedMs: derive(tests, sel.workers)' 'is not refused past the ceiling, gets the listing mode'
-        tlmutant "--list is not read as a listing" "if (a === '--list') listOnly = true;" 'if (false) listOnly = true;' 'reads --list as a listing-only line'
+        tlmutant "--list is not read as a listing" "const listOnly = !scan.unknown && scan.options.some((o) => o.name === '--list');" 'const listOnly = false;' 'reads --list as a listing-only line'
         tlmutant "a run past the ceiling is no longer refused (the planned default shape skips the limit check)" 'const l = limitFor(tests, envMs);' 'const l = { ms: derive(tests), derivedMs: derive(tests) };' 'still refuses the default shape of a tier that has outgrown one run'
         tlmutant "PWDEBUG=0 is taken as debug mode (the runner takes it as off)" "value !== '' && value !== '0' && value !== 'false';" "value !== '';" 'reads PWDEBUG the way the installed runner does'
       else fail "live: the unit tests of the time limit (control of its mutants)" "rc=$tl_rc $(grep -E 'FAIL|Tests ' <<<"$tl_out" | head -n 2 | head -c 240)"; fi
@@ -2050,6 +2152,12 @@ TSX
         else fail "live mutant: the ceiling lowered under today's derived limit: the whole-tier run was not refused for the stated reason" "$(head -c 300 <<<"$cl_run")"; fi
         if grep -Eq '^Total: [0-9]+ tests' <<<"$cl_list" && ! grep -q "outgrown one run" <<<"$cl_list"; then pass "live: past the ceiling, a plain whole-tier --list is NOT refused and prints its total ($(grep -E '^Total: ' <<<"$cl_list" | tail -n 1))"
         else fail "live: past the ceiling, a plain whole-tier --list is refused or prints no total" "$(head -c 300 <<<"$cl_list")"; fi
+        # `--output --list` is a RUN (the runner takes the next word as the value of --output): it must be refused like any other whole-tier run, not planned as a listing; `--grep-invert --list` the same
+        for byp in "--output --list -g zz-no-test-has-this-title" "--grep-invert --list -g zz-no-test-has-this-title"; do
+          read -ra byp_args <<<"$byp"; cl_byp="$(ceil_out "${byp_args[@]}")"
+          if grep -Eq "the browser test tier refused to start: the browser test tier has outgrown one run: [0-9]+ tests derive a limit of [0-9]+ s, past the ceiling of 300 s" <<<"$cl_byp" && grep -q "Shard it" <<<"$cl_byp"; then pass "live: past the ceiling, 'playwright test $byp' (a run: the option takes --list as its value) is REFUSED and told to shard"
+          else fail "live: past the ceiling, 'playwright test $byp' was not refused (an option's value was read as --list)" "$(head -c 300 <<<"$cl_byp")"; fi
+        done
       fi
       restore; restored_clean || fail "live mutant: the lowered ceiling: after restore the workspace differs from the baseline taken before the mutant"
       # the config's OWN wiring of the command line into the limit (a helper that re-runs the module never goes through it): a mutant that stops the config from passing its arguments makes the limit

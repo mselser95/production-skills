@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { PROJECT_DEFS, SPEC_PROJECTS, SPEC_TABLE, SPEC_TABLE_JSON, parseSpecTable } from '../e2e/support/constants.ts';
-import { BASE_MS, CEILING_MS, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, planFor, projectMatcher, projectsFromArgv, pwdebugOn, selectionFromArgv, testsFor } from '../e2e/support/time-limit.ts';
+import { BASE_MS, BOOLEAN_OPTIONS, CEILING_MS, OPTIONAL_VALUE_OPTIONS, VALUE_OPTIONS, scanArgv, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, planFor, projectMatcher, projectsFromArgv, pwdebugOn, selectionFromArgv, testsFor } from '../e2e/support/time-limit.ts';
 
 const names = PROJECT_DEFS.map((p) => p.name);
 
@@ -270,5 +270,141 @@ describe('the leftovers of the review: odd command lines, PWDEBUG as the runner 
     planFor(rows, names, SPEC_PROJECTS, [], undefined, undefined, w);
     planFor(rows, names, SPEC_PROJECTS, ['--debug', '-j1'], undefined, undefined, w);
     expect(lines).toEqual([]);
+  });
+});
+
+// The Options block of the help of the runner's test command, copied from the real output of the pinned runner, version 1.65.1 (the suite's live part compares the real one on every run).
+const RUNNER_HELP_OPTIONS = `
+  --add-reporter <reporter>        Reporter to add on top of the configured
+  --browser <browser>              Browser to use for tests, one of "all",
+  -c, --config <file>              Configuration file, or a test directory with
+  --debug [mode]                   Run tests with Playwright Inspector. Shortcut
+  --fail-on-flaky-tests            Fail if any test is flagged as flaky
+  --forbid-only                    Fail if test.only is called (default: false)
+  --fully-parallel                 Run all tests in parallel (default: false)
+  -g, --grep <grep>                Only run tests matching this regular
+  -G, --grep-invert <grep>         Only run tests that do not match this regular
+  --global-timeout <timeout>       Maximum time this test suite can run in
+  --headed                         Run tests in headed browsers (default:
+  --ignore-snapshots               Ignore screenshot and snapshot expectations
+  -j, --workers <workers>          Number of concurrent workers or percentage of
+  --last-failed                    Only re-run the failures
+  --last-failed-file <file>        Override the default path for the last-run
+  --list                           Collect all the tests and report them, but do
+  --max-failures <N>               Stop after the first N failures
+  --no-deps                        Do not run project dependencies
+  --only-changed [ref]             Only run test files that have been changed
+  --output <dir>                   Folder for output artifacts (default:
+  --pass-with-no-tests             Makes test run succeed even if no tests were
+  --project <project-name...>      Only run tests from the specified list of
+  --quiet                          Suppress stdio
+  --repeat-each <N>                Run each test N times (default: 1)
+  --reporter <reporter>            Reporter to use, comma-separated, can be
+  --retries <retries>              Maximum retry count for flaky tests, zero for
+  --run-agents <mode>              Run agents to generate the code for
+  --shard <shard>                  Shard tests and execute only the selected
+  --shuffle [seed]                 Schedule test files, and tests in parallel
+  --test-list <file>               Path to a file containing a list of tests to
+  --test-list-invert <file>        Path to a file containing a list of tests to
+  --timeout <timeout>              Specify test timeout threshold in
+  --trace <mode>                   Force tracing mode (choices: "on", "off",
+  --tsconfig <path>                Path to a single tsconfig applicable to all
+  -u, --update-snapshots [mode]    Update snapshots with actual results. Running
+  --ui                             Run tests in interactive UI mode
+  --ui-host <host>                 Host to serve UI on; specifying this option
+  --ui-port <port>                 Port to serve UI on, 0 for any free port;
+  --update-source-method <method>  Chooses the way source is updated (default:
+  -x                               Stop after the first failure
+  -h, --help                       display help for command
+`;
+
+/** The options of a help text: one entry per option line (a line indented by two spaces and starting with a dash), with the flags it lists and the shape of its value. */
+function parseHelpOptions(help: string): { flags: string[]; kind: 'required' | 'optional' | 'boolean' }[] {
+  const out: { flags: string[]; kind: 'required' | 'optional' | 'boolean' }[] = [];
+  for (const line of help.split('\n')) {
+    const m = /^ {2}(-[^ ,]+(?:, -[^ ,]+)?)(?: ([<[])\S*)?(?: {2,}|$)/.exec(line);
+    if (m === null) continue;
+    out.push({ flags: (m[1] ?? '').split(', '), kind: m[2] === '<' ? 'required' : m[2] === '[' ? 'optional' : 'boolean' });
+  }
+  return out;
+}
+
+describe("the runner's option table (the scanner's two sets) against the help of the pinned runner", () => {
+  const opts = parseHelpOptions(RUNNER_HELP_OPTIONS);
+  it('reads the fixture as the whole option list (a parser that finds nothing would pass every check below)', () => {
+    expect(opts.length).toBe(41);
+    expect(opts.flatMap((o) => o.flags)).toContain('--project');
+  });
+  it('has every option of the help in exactly the set that matches its shape, and no option the help lacks', () => {
+    for (const o of opts) {
+      for (const f of o.flags) {
+        if (o.kind === 'boolean') {
+          expect(BOOLEAN_OPTIONS.has(f), `${f} (takes no value) is in BOOLEAN_OPTIONS`).toBe(true);
+          expect(VALUE_OPTIONS.has(f), `${f} is not in VALUE_OPTIONS`).toBe(false);
+        } else {
+          expect(VALUE_OPTIONS.has(f), `${f} (takes a value) is in VALUE_OPTIONS`).toBe(true);
+          expect(BOOLEAN_OPTIONS.has(f), `${f} is not in BOOLEAN_OPTIONS`).toBe(false);
+          expect(OPTIONAL_VALUE_OPTIONS.has(f), `${f} optional-ness`).toBe(o.kind === 'optional');
+        }
+      }
+    }
+    const listed = new Set(opts.flatMap((o) => o.flags));
+    for (const f of [...VALUE_OPTIONS, ...BOOLEAN_OPTIONS]) expect(listed.has(f), `${f} is in the help`).toBe(true);
+    for (const f of OPTIONAL_VALUE_OPTIONS) expect(VALUE_OPTIONS.has(f), `${f} optional but not a value option`).toBe(true);
+  });
+});
+
+describe('an option value or an unknown option is never read as --list or an interactive flag (when unsure, it is a RUN)', () => {
+  const big = 200; // rows: the whole tier derives a limit past the ceiling
+  const small = 116;
+  const mode = (...argv: string[]) => planFor(small, names, SPEC_PROJECTS, argv, undefined, undefined, () => undefined).mode;
+  const refused = (...argv: string[]) => expect(() => planFor(big, names, SPEC_PROJECTS, argv, undefined)).toThrow(/Shard it: run one browser project at a time/);
+  const notRefused = (...argv: string[]) => expect(() => planFor(big, names, SPEC_PROJECTS, argv, undefined)).not.toThrow();
+  it('a value that looks like --list is a value: the line is a RUN, derived, and past the ceiling it is refused', () => {
+    for (const argv of [['--output', '--list'], ['-g', '--list'], ['--grep', '--list'], ['--grep-invert', '--list'], ['-G', '--list'], ['--reporter', '--list'], ['--project', '--list'], ['--output=--list'], ['--shard', '--list'], ['-c', '--list'], ['-xg', '--list'], ['-g--list']]) {
+      expect(mode(...argv), argv.join(' ')).toBe('derived');
+      refused(...argv);
+    }
+  });
+  it('a value that looks like an interactive flag is a value: the derived limit, not the ceiling', () => {
+    for (const argv of [['--output', '--headed'], ['-g', '--debug'], ['--grep', '--ui'], ['--reporter', '--headed']]) {
+      expect(mode(...argv), argv.join(' ')).toBe('derived');
+      refused(...argv);
+    }
+  });
+  it('the real listings stay listings, and are never refused', () => {
+    for (const argv of [['--list'], ['--list', '--project=wide'], ['-g', 'foo', '--list'], ['--output', 'out', '--list'], ['--project', 'wide', '--list'], ['--debug', '--list'], ['-xg', 'foo', '--list'], ['--only-changed', '--list'], ['--list', 'rows.spec.ts']]) {
+      expect(mode(...argv), argv.join(' ')).toBe('listing');
+      notRefused(...argv);
+    }
+  });
+  it('an optional value takes the next word only when it is not an option; the real interactive flags are still interactive', () => {
+    expect(mode('--only-changed', '--list')).toBe('listing');
+    expect(mode('--only-changed', 'main', '--list')).toBe('listing');
+    expect(mode('--debug', 'cli')).toBe('ceiling');
+    expect(mode('--headed')).toBe('ceiling');
+    expect(mode('-x', '--headed')).toBe('ceiling');
+    expect(mode('--output', 'out', '--ui')).toBe('ceiling');
+    expect(mode('--ui-port', '0')).toBe('ceiling');
+  });
+  it('an option the table does not know makes the line a plain run: never a listing, never interactive (the plan is then derived, or scaled, and refused past the ceiling)', () => {
+    for (const argv of [['--no-such-option', '--list'], ['--list', '--no-such-option'], ['--list=1'], ['-p', 'wide', '--list'], ['--list', '-q'], ['-xq', '--list']]) {
+      expect(mode(...argv), argv.join(' ')).toBe('derived');
+      refused(...argv);
+    }
+    for (const argv of [['--no-such-option', '--headed'], ['--headed', '--no-such-option'], ['-z', '--debug']]) {
+      expect(mode(...argv), argv.join(' ')).toBe('derived');
+      refused(...argv);
+    }
+    expect(mode('--no-such-option', '--workers=1', '--list')).toBe('scaled');
+  });
+  it('nothing after a bare -- is an option; a word consumed by --project (variadic) is a project, not an option', () => {
+    expect(mode('--', '--list')).toBe('derived');
+    expect(mode('-g', 'x', '--', '--list')).toBe('derived');
+    expect(scanArgv(['--project', '--list']).options).toEqual([{ name: '--project', value: '--list' }]);
+    expect(projectsFromArgv(['--project', '--list'])).toEqual(['--list']);
+    expect(projectsFromArgv(['--project', 'a', 'b', '--list', 'c'])).toEqual(['a', 'b']);
+    expect(projectsFromArgv(['--project=a', 'b'])).toEqual(['a']);
+    expect(selectionFromArgv(['--project', '--list'], names)).toMatchObject({ selected: [], resolved: false, listOnly: false });
   });
 });
