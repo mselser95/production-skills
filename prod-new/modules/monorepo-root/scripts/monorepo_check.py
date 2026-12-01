@@ -302,6 +302,7 @@ def _timeout_from_env(var, default):
 # Test hook: MONOREPO_QUESTION_LOG=<file> appends one line `<unitdir> <target> <flags>` per question actually asked.
 MAKE_TIMEOUT = _timeout_from_env("MONOREPO_QUESTION_TIMEOUT", 20.0)  # seconds per question
 PROBE_TIMEOUT = min(5.0, MAKE_TIMEOUT)  # the random-name probe runs first, on a unit nobody has judged yet
+SETTLE_TIMEOUT = None  # see make_ask
 _rc_cache = {}
 _timed_out = set()
 _live_groups = set()
@@ -491,7 +492,20 @@ def make_ask(unitdir, target, *flags, cache=True, assume_old=True):
         except OSError:
             pass
     rc = None
-    timeout = PROBE_TIMEOUT if target in (PROBE_NAME, CONTROL_NAME) else MAKE_TIMEOUT
+    # The control that carries -o is the one question known to run to its limit on a healthy unit (GNU make 4.4 restarts for ever
+    # under -o, see makefile_names). The probe, the list pass and the retry without -o normally answer at once, but each of them CAN
+    # loop too (a retry that loops leaves the unit a timeout; a parse-time $(shell ...) can hold the list pass), and then it ends at
+    # its limit as a timeout, whatever that limit is. SETTLE_TIMEOUT only lengthens that limit: None = PROBE_TIMEOUT, the shipped
+    # behaviour. It exists for a caller that shortens PROBE_TIMEOUT to cut the cost of the looping control and still wants the other
+    # questions not to be cut short by a loaded machine. Trade-off of the shipped default: the three share PROBE_TIMEOUT, so a
+    # machine slow enough to hold one of them past it reports an error; giving them a longer default would make every unit whose
+    # retry really loops cost that much longer.
+    if target == CONTROL_NAME and "-o" in flags:
+        timeout = PROBE_TIMEOUT
+    elif target in (PROBE_NAME, CONTROL_NAME):
+        timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT
+    else:
+        timeout = MAKE_TIMEOUT
     proc = None
     try:
         _defer["on"], _defer["sig"] = True, None
@@ -823,6 +837,56 @@ def read_runner_image(pkgdir):
     return text[:-1] if text.endswith("\n") else text, None
 
 
+# ---- the shards of a browser tier (README, "Browser tiers"): an OPTIONAL file e2e/shards beside e2e/runner-image. One shard
+# name per line, nothing else: no comment, no blank line, no space, 2 to 8 lines, no duplicate. The root passes a shard to the
+# unit's `e2e` script as `--project=<name>` and CI runs the tier once per line; the unit owns what a name means and that the
+# shards PARTITION its tests (the root cannot see the unit's test set).
+E2E_SHARDS_FILE = "e2e/shards"
+E2E_SHARD_RX = re.compile(r"[a-z0-9][a-z0-9-]*")
+E2E_SHARDS_MIN, E2E_SHARDS_MAX, E2E_SHARD_LEN = 2, 8, 40
+
+
+def read_shards(pkgdir):
+    """([], None) when the unit has no e2e/shards file; (names, None) for a valid one; (None, (line, why)) for any other
+    (line 1 for a problem of the file as a whole): the one strict reader, the checker and discovery both ask it."""
+    path = os.path.join(pkgdir, E2E_SHARDS_FILE)
+    cur = pkgdir
+    for part in E2E_SHARDS_FILE.split("/"):
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return None, (1, "is not a regular file (`%s` is a link: a link at any part of the path is refused)" % part)
+    if not os.path.lexists(path):
+        return [], None
+    if not os.path.isfile(path):
+        return None, (1, "is not a regular file (a link or a directory is refused)")
+    try:
+        if os.lstat(path).st_size > 1024:
+            return None, (1, "is larger than 1024 bytes")
+        with open(path, "rb") as fh:
+            text = fh.read().decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        return None, (1, "is unreadable or not ASCII")
+    body = text[:-1] if text.endswith("\n") else text
+    lines = body.split("\n") if body else []
+    names, seen = [], {}
+    for i, ln in enumerate(lines, 1):
+        if ln.startswith("#"):
+            return None, (i, "is a comment (%r): comments are not allowed, one shard name per line and nothing else" % ln[:40])
+        if ln == "":
+            return None, (i, "is blank: no blank line is allowed (one shard name per line, one trailing newline at most)")
+        if not E2E_SHARD_RX.fullmatch(ln) or len(ln) > E2E_SHARD_LEN:
+            return None, (i, "%r is not a shard name: [a-z0-9][a-z0-9-]*, at most %d characters, no space, no carriage return"
+                          % (ln[:40], E2E_SHARD_LEN))
+        if ln in seen:
+            return None, (i, "repeats %r (first on line %d): a shard runs once" % (ln, seen[ln]))
+        seen[ln] = i
+        names.append(ln)
+    if not E2E_SHARDS_MIN <= len(names) <= E2E_SHARDS_MAX:
+        return None, (1, "has %d shard name(s): %d to %d are required (a tier that needs no sharding has no file)"
+                      % (len(names), E2E_SHARDS_MIN, E2E_SHARDS_MAX))
+    return names, None
+
+
 def ts_scripts(pkgdir):
     data, _, err = read_json(os.path.join(pkgdir, "package.json"))
     scr = data.get("scripts") if err is None and isinstance(data, dict) else None
@@ -838,7 +902,7 @@ def e2e_tier(root, unit):
 
 
 def e2e_findings(u, pkgdir, scr, ptext):
-    """The `e2e-image` and `e2e-script` findings of one TS (app or package) unit whose package.json parsed."""
+    """The `e2e-image`, `e2e-shards` and `e2e-script` findings of one TS (app or package) unit whose package.json parsed."""
     pj = u["path"] + "/package.json"
     out = []
     scr = scr if isinstance(scr, dict) else {}
@@ -856,6 +920,16 @@ def e2e_findings(u, pkgdir, scr, ptext):
         out.append((u["path"] + "/" + E2E_IMAGE_FILE, 1, "e2e-image",
                     "unit %s: %s without an `e2e` script is a dead declaration: remove it or add the script"
                     % (u["id"], E2E_IMAGE_FILE)))
+    if os.path.lexists(os.path.join(pkgdir, E2E_SHARDS_FILE)):
+        if not has or u["kind"] != "app":
+            out.append((u["path"] + "/" + E2E_SHARDS_FILE, 1, "e2e-shards",
+                        "unit %s: %s without an `e2e` script is a dead declaration: remove it or add the script"
+                        % (u["id"], E2E_SHARDS_FILE)))
+        else:
+            _, bad = read_shards(pkgdir)
+            if bad:
+                out.append((u["path"] + "/" + E2E_SHARDS_FILE, bad[0], "e2e-shards",
+                            "unit %s: line %d of %s %s" % (u["id"], bad[0], E2E_SHARDS_FILE, bad[1])))
     for sname in ("e2e", "e2e:prepare"):
         if sname in scr and test_problem(scr[sname]):
             out.append((pj, line_of(ptext, "scripts", sname), "e2e-script",
@@ -1268,8 +1342,14 @@ def cmd_units(root, target):
         # `e2e:prepare` when declared, then `e2e`); a service or database is never asked, and none is mandatory
         for u in data["units"]:
             tier, prep = e2e_tier(root, u)
-            print("%s\t%s\t%s\t%d\t0\t%s" % (u["id"], u["kind"], u["path"], 1 if tier else 0,
-                                             ("e2e:prepare,e2e" if prep else "e2e") if tier else "-"))
+            shards, bad = read_shards(os.path.join(root, u["path"])) if tier else ([], None)
+            if bad:
+                print("monorepo-run: unit %s: path %s: %s line %d %s" % (u["id"], u["path"], E2E_SHARDS_FILE, bad[0], bad[1]),
+                      file=sys.stderr)
+                return 2
+            print("%s\t%s\t%s\t%d\t0\t%s\t%s" % (u["id"], u["kind"], u["path"], 1 if tier else 0,
+                                                   ("e2e:prepare,e2e" if prep else "e2e") if tier else "-",
+                                                   ",".join(shards) if shards else "-"))
         return 0
     if shutil.which("make") is None:
         print("monorepo-run: make is not installed; cannot decide which units have %s" % target, file=sys.stderr)
