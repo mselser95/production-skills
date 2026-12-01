@@ -21,7 +21,7 @@ With a second argument it appends FOUR lines: matrix=<json> (the line above, byt
 tier existed), e2e=<json>, has_e2e=true|false and e2e_legs=<N>. e2e is {"include":[{"id","path","image","prepare","shard","label"}]}
 for the units that have a browser tier (a TS app with an `e2e` script; monorepo_check.e2e_tier), ONE entry per (unit, shard) in
 repo.yaml order then e2e/shards line order, or ONE entry with shard "" for a unit with no e2e/shards file; `label` is the id, or
-`<id>/<shard>`: the leg's name is `e2e <label>` (the guard in `required` counts legs by it). `prepare` is true when the unit
+`<id>/<shard>`: the leg's name is `e2e <label>` (the guard in `required` compares these names with the names of the successful jobs). `prepare` is true when the unit
 declares `e2e:prepare`; `image` is the content of the unit's e2e/runner-image, validated by monorepo_check.image_problem (the
 one anchored allow-list) before it is written: a missing, unpinned or malformed one is exit 1 naming the unit, and so is a
 malformed e2e/shards (monorepo_check.read_shards, the one strict reader). e2e_legs is the number of entries. has_e2e is `false`

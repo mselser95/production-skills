@@ -1185,11 +1185,13 @@ def five(label, text, want, extra=None):
     def judge(): m._rc_cache.clear(); return m.make_target_state(d, "verify")
     def real(): subprocess.run(["make", "-C", d, "verify"], capture_output=True)
     # the double-colon shapes make every judgement wait out the probe limit on GNU make 4.x (5 s by default, 25 s per case): 1 s, as the cases below that need a timeout
-    m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0
+    # Only the looping control (make -q -o ...) is meant to run to its limit, so only PROBE_TIMEOUT is short; the questions that must settle
+    # (probe, list pass, the retry without -o, the -B look) keep a generous limit: at 1 s a loaded host made one of them 'error' (1 in ~30).
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 1.0; m.SETTLE_TIMEOUT = 10.0
     pts = [judge()]; real(); pts.append(judge()); pts.append(judge())
     if os.path.exists(os.path.join(d, "src.c")): os.utime(os.path.join(d, "src.c"), None)
     pts.append(judge()); real(); pts.append(judge())
-    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
+    m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0; m.SETTLE_TIMEOUT = None
     say(pts == [want] * 5, "-B look pinned, %s: judged %s at all five points" % (label, want), "points %s" % pts)
 SRC = {"src.c": "x"}
 five("`-include gen.mk` with a rule + .PHONY verify (no rule runs anything)", GEN + ".PHONY: verify\n", "idle")

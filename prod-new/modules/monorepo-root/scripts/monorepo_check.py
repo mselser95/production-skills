@@ -302,6 +302,7 @@ def _timeout_from_env(var, default):
 # Test hook: MONOREPO_QUESTION_LOG=<file> appends one line `<unitdir> <target> <flags>` per question actually asked.
 MAKE_TIMEOUT = _timeout_from_env("MONOREPO_QUESTION_TIMEOUT", 20.0)  # seconds per question
 PROBE_TIMEOUT = min(5.0, MAKE_TIMEOUT)  # the random-name probe runs first, on a unit nobody has judged yet
+SETTLE_TIMEOUT = None  # see make_ask
 _rc_cache = {}
 _timed_out = set()
 _live_groups = set()
@@ -491,7 +492,16 @@ def make_ask(unitdir, target, *flags, cache=True, assume_old=True):
         except OSError:
             pass
     rc = None
-    timeout = PROBE_TIMEOUT if target in (PROBE_NAME, CONTROL_NAME) else MAKE_TIMEOUT
+    # Only the control that carries -o can legitimately run to its limit (GNU make 4.4 restarts for ever under -o, see makefile_names);
+    # the probe, the list pass and the retry without -o are expected to answer at once, so a slow answer is load, not a loop.
+    # SETTLE_TIMEOUT (None = PROBE_TIMEOUT, the shipped behaviour) lets a caller that shortens PROBE_TIMEOUT to cut the cost of
+    # the looping control keep a generous limit for the questions that must settle.
+    if target == CONTROL_NAME and "-o" in flags:
+        timeout = PROBE_TIMEOUT
+    elif target in (PROBE_NAME, CONTROL_NAME):
+        timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT
+    else:
+        timeout = MAKE_TIMEOUT
     proc = None
     try:
         _defer["on"], _defer["sig"] = True, None

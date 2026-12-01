@@ -475,6 +475,12 @@ G
   lg $'success e2e web/a\n' true 3 'web/a web/b admin' $'success e2e admin\nsuccess e2e smoke-extra\n' && return 1
   lg $'success e2e a-b\nsuccess e2e c/d-e\n' true 2 'a-b c/d-e' || return 1                                       # `-` and `/` in labels
   lg $'success e2e a-b\n' true 2 'a-b c/d-e' && return 1
+  # an EXPECTED label that is a prefix of another: the successful longer leg must not stand in for the shorter one
+  lg $'success e2e web/a\n' true 2 'web web/a' && return 1
+  grep -q 'missing: e2e web$' "$f/out" || return 1
+  lg $'success e2e a-b\n' true 2 'a a-b' && return 1
+  grep -q 'missing: e2e a$' "$f/out" || return 1
+  lg $'success e2e web\nsuccess e2e web/a\n' true 2 'web web/a' || return 1                                     # both there: green
   lg $'success unit web\nsuccess e2e-x web\nsuccess root\n' true 1 'web' && return 1   # only a job named exactly `e2e <label>` counts
   lg $'success e2e web extra\n' true 1 'web' && return 1
   lg $'success e2e web/chromium\n\nsuccess e2e docs\n' true 3 "$L3" && return 1
@@ -1779,6 +1785,7 @@ mut "e2e shards: the guard step is switched off by a step-level if" "$WF" '     
 mut "e2e shards: the guard compares nothing" "$WF" '          if [ -n "$report" ]; then' '          if false; then' legs_run
 mut "e2e shards: the guard compares a COUNT of e2e-prefixed successes (the reviewer's stand-in case)" "$WF" 'if (c == "success") ok[$0] = 1' 'if (c == "success" && $0 ~ /^e2e /) ok[want[++k]] = 1' legs_run
 mut "e2e shards: the success filter is dropped (any conclusion counts)" "$WF" 'if (c == "success") ok[$0] = 1' 'ok[$0] = 1' legs_run
+mut "e2e shards: the guard matches a leg by PREFIX (an expected label that prefixes another is satisfied by the longer one)" "$WF" 'if (c == "success") ok[$0] = 1' 'if (c == "success") for (j = 1; j <= n; j++) if (index($0, want[j]) == 1) ok[want[j]] = 1' legs_run
 mut "e2e shards: the guard reports no missing leg" "$WF" "if (!ok[want[i]]) print" "if (0) print" legs_run
 mut "e2e shards: the e2e_legs cross-check is dropped" "$WF" '[ "$n" = "$E2E_LEGS" ] ||' 'true ||' legs_run
 mut "e2e shards: the failure message does not tell about a partial re-run" "$WF" 'if this is a partial re-run, re-run all jobs' 'check the jobs' legs_run
