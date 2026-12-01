@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # run-once-fail-lines-selftest.sh -- a QUIET failure shows WHICH case failed, not only the last 20 lines.
-# scripts/run-once.sh --quiet prints every capture line starting with FAIL (the first 50, then one
+# scripts/run-once.sh --quiet prints every capture line that is a failing case -- `FAIL ` or `FAIL:` at
+# column 0 or after blanks; a suite that reports failures another way shows only its tail -- (the first 50, then one
 # "... N more FAIL line(s) omitted" line) before the tail; the Makefile `invariants` recipe does the
 # same from ONE run of each invariant script (no second run to get the output).
 # provenance: candidate; ttl: 2027-02-27; pinning: true
