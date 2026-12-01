@@ -1876,8 +1876,9 @@ e2mmut "make e2e: a failing prepare does not stop the shards" scripts/monorepo-r
 # 1. the retry without -o removed: the double-colon include rule (the -o control loops on GNU make 4.x) must stop being judged idle.
 # 2. the judge reporting a question that could not be answered (error) as idle: a unit that never converges must stop being an error.
 # 3. SETTLE_TIMEOUT ignored in make_ask: a list pass that takes ~3 s (the first parse of the unit, once) is answered under SETTLE_TIMEOUT=20, not PROBE_TIMEOUT=1.5.
-# Every wait below is a hard lower bound (a looping control, a sleep), never a race against a short wall-clock limit; the only short limit is the one the
-# looping control is MEANT to hit.
+# No outcome below depends on something finishing within a short wall-clock limit. In cases 1 and 2 the short limit is the one a looping control is MEANT to
+# hit. In case 3 the -o control does not loop, so it does race the short limit, and losing that race changes nothing: its timeout sends the unit to the retry
+# without -o, which runs under SETTLE_TIMEOUT and settles.
 mkdir -p "$tmp/mm"
 cat > "$tmp/mm/probe.py" <<'P'
 import importlib.util, os, sys
