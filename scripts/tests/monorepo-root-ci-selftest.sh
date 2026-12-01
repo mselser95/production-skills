@@ -81,8 +81,9 @@ scoped() { local dec=" $1 " kv; shift; local -a ev=()
 # DOES NOT FLAG (neither shellcheck version does, measured): `A && B || C` when C starts with echo, printf, exit or return;
 # the pattern in the CONDITION of if/elif/while/until, `a && b; c || d`, `[[ a && b ]] || c`,
 # and anything inside quotes or comments. DOES NOT SEE: a pattern built by eval.
-# KNOWN FALSE ALARMS (flagged although they are data; pinned in FALSE_ALARM below): the body of a here-document, and the inside of
-# backticks, are read as commands. A workflow step that carries the pattern in a here-document body is flagged: rewrite it.
+# Backticks hold a COMMAND, so the pattern inside them is flagged rightly (measured: shellcheck 0.9.0 and 0.11.0 both report SC2015 there).
+# KNOWN FALSE ALARM (flagged although it is data; pinned in FALSE_ALARM below): the body of a here-document is read as commands.
+# A workflow step that carries the pattern in a here-document body is flagged: rewrite it.
 # It is not a shell parser: `${ ; }` is not entered; shellcheck remains the judge of everything else.
 cat >"$tmp/sc2015.py" <<'E'
 import re
@@ -212,12 +213,12 @@ exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"), ns)
 RED = [r"a && b || c", r'[ "$x" = y ] && echo ok || ls', "a && b || true", 'a && b || { echo x; exit 1; }', "a &&\n  b || c", "a && b ||\n  c", "a && \\\n  b || c",
        'x="$( a && b || c )"', "x=$(a && b || c)", 'x="$(a &&\n b || c)"', "( a && b || c )", "{ a && b || c; }",
        "a && { b; } || c", "if x; then a && b || c; fi", "for i in 1; do a && b || c; done",
-       "case $x in\n  y) a && b || c;;\nesac", "a && b && c || d", "echo go; a && b || c", "a && b | c || d"]
+       "case $x in\n  y) a && b || c;;\nesac", "a && b && c || d", "echo go; a && b || c", "a && b | c || d", "x=`a && b || c`"]
 GREEN = ["a && b || echo c", "a && b || exit 1", "a && b || return 1", 'a && b || printf c >&2', '[ "$x" = y ] && echo ok || echo no', "a && b; c || d", "a && b\nc || d", "[[ a && b ]] || c", "[[ a && b ]] || [[ c && d ]] || e", "if a && b || c; then x; fi",
          "while a && b || c; do x; done", "a || b && c", "a && b", "a || b || c", 'echo "a && b || c"', "echo 'a && b || c'",
          "a # b && c || d", 'if ! { [ "$a" = true ] && [ "$b" -gt 0 ]; }; then exit 1; fi', 'x="${y:-a && b || c}"']
-# known false alarms, pinned to the CURRENT behaviour (flagged although data): a here-document body and backticks are read as commands
-FALSE_ALARM = ["cat <<X\na && b || c\nX", "x=`a && b || c`"]
+# known false alarm, pinned to the CURRENT behaviour (flagged although data): a here-document body is read as commands
+FALSE_ALARM = ["cat <<X\na && b || c\nX"]
 bad = [("not flagged", t) for t in RED if not ns["sc2015"](t)] + [("wrongly flagged", t) for t in GREEN if ns["sc2015"](t)] \
     + [("known false alarm no longer flagged (update the header)", t) for t in FALSE_ALARM if not ns["sc2015"](t)]
 for k, t in bad:
@@ -1934,7 +1935,7 @@ mut "e2e: a failing tier passes" "$WF" '            pnpm --dir "$UNIT_PATH" run 
 mut "e2e: prepare always runs (the flag is ignored)" "$WF" 'if [ "$PREPARE" = true ]; then' 'if true; then' e2erun
 # the shard dimension: each changed line of the job and of `required`, one mutant each (the control is the unmutated copy, GREEN)
 mut "e2e shards: the leg name uses the id only (shards would share a name and the guard could not count them)" "$WF" '    name: e2e ${{ matrix.label }}' '    name: e2e ${{ matrix.id }}' static
-mut "e2e shards: the leg name loses the `e2e ` prefix the guard counts by" "$WF" '    name: e2e ${{ matrix.label }}' '    name: ${{ matrix.label }}' static
+mut "e2e shards: the leg name loses the 'e2e ' prefix the guard's expected names carry" "$WF" '    name: e2e ${{ matrix.label }}' '    name: ${{ matrix.label }}' static
 mut "e2e shards: discover stops exporting e2e_legs" "$WF" "      e2e_legs: \${{ steps.matrix.outputs.e2e_legs }}
 " "" static
 mut "e2e shards: SHARD is a literal in the tier step" "$WF" '          SHARD: ${{ matrix.shard }}' '          SHARD: chromium' static
@@ -1997,11 +1998,18 @@ mut "e2e shards: the zero-legs guard accepts zero legs (-ge)" "$WF" '[ "$E2E_LEG
 mut "e2e shards: the zero-legs guard no longer requires has_e2e to be true" "$WF" '! { [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ]; }' '! { [ "$E2E_LEGS" -gt 0 ]; }' zeroguard
 # the old shape through the REAL shellcheck, where it reports SC2015 (0.9.0 does; 0.11.0 does not for a [ ] test as B): actionlint turns RED;
 # a shellcheck that does not report this very line skips the mutant, the recogniser above is the cover. The probe tests the mutant's own line.
-al_mod() { al_run "$1/$WF" "$2" >/dev/null; }
+# al_mod <module-copy> <actionlint>: GREEN (0) = the copy is clean, or the mutated copy is not flagged for SC2015; RED (1) = the mutated
+# copy's output carries SC2015. The unmutated copy (control) is judged by the exit code alone and must be clean. For the mutated copy
+# the output line is left in $tmp/al_mod.out: the SC2015 line when RED, the first lines of the actionlint output when it is not.
 OLDGUARD='[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::x"; exit 1; }'
+al_mod() { local o rc=0; o="$(al_run "$1/$WF" "$2" 2>&1)" || rc=$?
+  ! grep -qF -- "$GUARD" "$1/$WF" || return "$rc"   # the guard line is intact: this is the control
+  if grep -q 'SC2015' <<<"$o"; then grep -m1 'SC2015' <<<"$o" >"$tmp/al_mod.out"; return 1; fi
+  { echo "actionlint exit $rc, no SC2015 in its output:"; head -n 3 <<<"$o"; } >"$tmp/al_mod.out"; return 0; }
 sc_probe=""; command -v shellcheck >/dev/null 2>&1 && sc_probe="$(printf '#!/bin/bash\n%s\n' "$OLDGUARD" | shellcheck -s bash - 2>&1)"
 if [[ -n "$al" && "$sc_probe" == *SC2015* ]]; then
   mut "actionlint (shellcheck reporting SC2015): the zero-legs guard written A && B || C -> actionlint RED" "$WF" "$GUARD" "$OLDGUARD" al_mod "$al"
+  [[ -s "$tmp/al_mod.out" ]] && sed 's/^/     al_mod: /' "$tmp/al_mod.out"
 else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 for the old guard line [ ] && [ ] || { echo; exit 1; } (0.9.0 does, 0.11.0 does not), or no actionlint: the recogniser mutants above are the cover"; fi
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
 
