@@ -81,6 +81,15 @@
 # run time (the function `--run gates` itself uses); it executes no gate, writes nothing and needs no run id. A selftest
 # that asks "is gate X in `make gates`?" asks this, never the text of this file.
 #
+# THE SUITE CACHE (`--run selftests` only, opt-in): ONE suite (gate-run-cached-selftest.sh, see CACHED_SUITES) can be
+# served from a content-keyed cache. Opt in with `GATE_CACHE=on make selftests`; `readonly` serves hits and never stores;
+# `verify` re-runs the suite on a hit and fails the step if it no longer passes (it does not compare output); `off`,
+# empty or unset never uses it; any other value fails the step.
+# Never cached: anything with a run id, anything under CI or GITHUB_ACTIONS (any non-empty value), and anything nested
+# inside a recorded gate, `make evidence` included -- run-once.sh strips the caller's GATE_CACHE from a gate's
+# environment, so this holds as long as no recorded command sets GATE_CACHE itself (none does). A cached suite prints
+# `cached`, never `ok`, and the summary counts it apart (`N ok, M cached, 0 failed`).
+#
 # Usage: evidence-record.sh [--attest | --run <gates|selftests|check-fast|id>... | --list <group>]
 # Exit: 0 every gate passed · 1 a gate failed (recorded, then reported) · 2 refused
 # ---- end of header ----------------------------------------------------------------------------------------
@@ -105,6 +114,11 @@ IFS=$' \t\n'
 _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # shellcheck source=run-once.sh
 \. "$_cs_d/run-once.sh"
+# GATE_CACHE (the cache opt-in: on | readonly | verify) must survive the clean start, or `GATE_CACHE=on make selftests`
+# would silently run uncached. This recorder hands it to the cache wrapper only: run-once.sh builds a gate's environment
+# from ALLOW alone, so no gate or suite ever sees it.
+# shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
+ALLOW_EXTRA=(GATE_CACHE) # MUT:keep
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -167,6 +181,7 @@ AGG_IDS=(probe-selftests)
 # shellcheck disable=SC2034  # read by probe-wiring.sh, not by this script
 RUNNER_HELPERS=(
   scripts/run-once.sh
+  scripts/gate-run-cached.sh
 )
 (( ${#GATES[@]} > 0 )) || { echo "evidence-record: ZERO gates declared -- a record over nothing attests nothing" >&2; exit 2; }
 
@@ -265,15 +280,56 @@ run_one_gate() {
   if (( rc == 0 )); then printf '  PASS  %s\n' "$id"; else printf '  FAIL  %s (exit %d)\n' "$id" "$rc" >&2; fi
   return "$rc"
 }
+# THE GATE CACHE is OPT-IN: GATE_CACHE=on|readonly|verify, in this recorder's own environment. Never with a run id,
+# never in CI. run-once.sh runs every gate under `env -i` + ALLOW and GATE_CACHE is not in ALLOW, so a recorder nested
+# inside any recorded gate never sees the opt-in: nothing recorded or attested is ever served from the cache, and CI
+# stays the executed oracle. Unset, empty or `off`: the suite runs as before the cache existed; any other value fails.
+# Limit: tool versions (git, perl, sha256sum, coreutils), PATH and locale are not in the key; acceptable only because
+# this is a local convenience and CI always executes. The wrapper (scripts/gate-run-cached.sh) is used for a
+# suite ONLY when ALL hold: the suite is in CACHED_SUITES; GATE_CACHE is on, readonly or verify; EVIDENCE_RUN_ID is
+# unset or empty; CI and GITHUB_ACTIONS are unset or empty. An entry is `suite|input input ...` (git pathspecs, no spaces): EVERY repo
+# file the suite reads must be listed, plus the runner files the cached command line goes through; a missing
+# input is a silent false pass (GATE_CACHE=verify finds it). Add a suite only after enumerating what it reads.
+CACHED_SUITES=(
+  "scripts/tests/gate-run-cached-selftest.sh|scripts/tests/gate-run-cached-selftest.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/evidence-record.sh"
+)
+CFLAGS=()
+cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when the suite is not in the table
+  local e w ws
+  CFLAGS=()
+  for e in "${CACHED_SUITES[@]}"; do
+    if [[ "${e%%|*}" == "$1" ]]; then read -ra ws <<<"${e#*|}"; for w in "${ws[@]}"; do CFLAGS+=(--inputs "$w"); done; return 0; fi # MUT:lookup
+  done
+  return 1
+}
+cache_allowed() { # opted in, no run id, not CI (any non-empty CI or GITHUB_ACTIONS value)
+  case "${GATE_CACHE:-}" in on|readonly|verify) ;; *) return 1 ;; esac # MUT:optin
+  [[ -z "${EVIDENCE_RUN_ID:-}" ]] || return 1 # MUT:runid
+  [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]] || return 1 # MUT:ci
+  return 0
+}
 run_suites() {
-  local t n=0 tl
+  local t n=0 nc=0 tl rc cached
+  case "${GATE_CACHE:-}" in ""|off|on|readonly|verify) ;; *) echo "evidence-record: GATE_CACHE='${GATE_CACHE}' is not valid; accepted values: on, readonly, verify (opt in), off or unset (never cached)" >&2; return 2 ;; esac # MUT:garbage
   resolve_suites || { echo "$SUITE_ERR" >&2; return 2; }
   for t in "${SUITES[@]}"; do
     printf '  %-52s ' "$(basename "$t")"
-    if tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); then echo "ok"; else echo "FAIL"; printf '%s\n' "$tl"; return 1; fi
+    cached=0
+    if cache_allowed && cache_inputs "$t"; then
+      tl=$(bash scripts/gate-run-cached.sh --name "selftest:${t##*/}" ${CFLAGS[@]+"${CFLAGS[@]}"} -- bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t" </dev/null); rc=$?
+      case "$rc" in
+        117|118|119) echo "FAIL"; printf 'gate-cache: exit %d: the wrapper refused or the suite itself exited %d — either way it is a failure\n' "$rc" "$rc"; printf '%s\n' "$tl"; return 1 ;; # MUT:refused
+      esac
+      if [[ "$rc" == 0 && "$tl" == "gate-cache: HIT "* ]]; then cached=1; fi # MUT:hit
+    else
+      tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
+    fi
+    if (( rc == 0 )); then
+      if (( cached )); then echo "cached"; printf '    %s\n' "$tl"; nc=$((nc+1)); else echo "ok"; fi
+    else echo "FAIL"; printf '%s\n' "$tl"; return 1; fi
     n=$((n+1))
   done
-  echo "selftests: $n passed"
+  if (( nc > 0 )); then echo "selftests: $((n-nc)) ok, $nc cached, 0 failed"; else echo "selftests: $n passed"; fi
 }
 ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$1" == all || "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
 if [[ -n "$list_group" ]]; then ids_of_group "$list_group"; exit 0; fi

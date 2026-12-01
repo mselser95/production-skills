@@ -148,7 +148,7 @@ ALLOW=(
   GITHUB_WORKSPACE      # checkout root; pr.yaml steps and tool wrappers resolve paths from it
   XDG_CACHE_HOME        # pip / tool cache location
 )
-ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps none
+ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps only GATE_CACHE
 CENV=()
 build_env() {
   local n
