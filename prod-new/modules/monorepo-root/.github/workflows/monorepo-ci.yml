@@ -311,7 +311,7 @@ jobs:
             [ "$E2E_LEGS" = 0 ] || { echo "::error::has_e2e is false but discovery emitted $E2E_LEGS e2e legs"; exit 1; }
             exit 0
           fi
-          [ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::has_e2e is '$HAS_E2E' with $E2E_LEGS legs"; exit 1; }
+          if [ "$HAS_E2E" != true ] || [ "$E2E_LEGS" -le 0 ]; then echo "::error::has_e2e is '$HAS_E2E' with $E2E_LEGS legs"; exit 1; fi
           lines="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | "\(.conclusion) \(.name)"')"
           report="$(printf '%s\n' "$lines" | EXPECTED="$expected" awk '

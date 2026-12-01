@@ -290,6 +290,15 @@ for j, job in d["jobs"].items():
                 bad.append("job %s: step %r reads $%s but does not declare it in its own env:" % (j, s.get("name", run[:30]), v))
 if isinstance(trig, dict) and "schedule" in trig:
     bad.append("a schedule trigger: the README states this workflow has no schedule and nothing runs nightly")
+# shellcheck SC2015 (`A && B || C` is not if-then-else): CI's actionlint runs shellcheck on every run: script when the runner has it
+# (ubuntu-latest does, the gate image does not), so the pattern is refused here, where the gate image can see it.
+for j, job in d["jobs"].items():
+    for s in job.get("steps", []):
+        for ln in str(s.get("run", "")).splitlines():
+            flat = re.sub(r"\"[^\"]*\"|'[^']*'", "''", ln.split("#")[0])
+            flat = re.sub(r"\{[^{}]*\}", "X", flat)    # a { ...; } group is one operand
+            if re.search(r"(?<![&|])&&(?!&).*\|\|", flat) and not re.match(r"\s*(if|elif|while|until)\b", flat):
+                bad.append("job %s: step %r: `A && B || C` (shellcheck SC2015): %s" % (j, s.get("name", "?"), ln.strip()[:80]))
 for b in bad:
     print(b)
 sys.exit(1 if bad else 0)
@@ -1792,8 +1801,9 @@ mut "e2e shards: the failure message does not tell about a partial re-run" "$WF"
 mut "e2e shards: the guard asks for another run's attempt (the path)" "$WF" 'attempts/$RUN_ATTEMPT/jobs' 'attempts/1/jobs' legs_run
 mut "e2e shards: the guard lists a single page of jobs (no --paginate)" "$WF" 'gh api --paginate "repos' 'gh api "repos' legs_run
 mut "e2e shards: the guard skips the has_e2e=false consistency (legs emitted with no tier)" "$WF" '[ "$E2E_LEGS" = 0 ] || { echo "::error::has_e2e is false' 'true || { echo "::error::has_e2e is false' legs_run
-mut "e2e shards: the guard accepts a tier with zero legs" "$WF" '[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] ||' 'true ||' legs_run
+mut "e2e shards: the guard accepts a tier with zero legs" "$WF" '[ "$HAS_E2E" != true ] || [ "$E2E_LEGS" -le 0 ]' 'false' legs_run
 mut "e2e shards: the guard reads E2E_LEGS from another expression" "$WF" '          E2E_LEGS: ${{ needs.discover.outputs.e2e_legs }}' "          E2E_LEGS: \${{ '3' }}" static
+mut "e2e shards: the zero-legs guard is written A && B || C (shellcheck SC2015 in CI's actionlint)" "$WF" 'if [ "$HAS_E2E" != true ] || [ "$E2E_LEGS" -le 0 ]; then echo "::error::has_e2e is '"'"'$HAS_E2E'"'"' with $E2E_LEGS legs"; exit 1; fi' '[ "$HAS_E2E" = true ] && [ "$E2E_LEGS" -gt 0 ] || { echo "::error::x"; exit 1; }' static
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
 
 echo
