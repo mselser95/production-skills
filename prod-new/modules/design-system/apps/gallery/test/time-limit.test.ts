@@ -228,6 +228,31 @@ describe('the limit the config applies, per command line (116 rows: 931 tests)',
       }
       expect(() => bigPlan('--ui', '--list')).not.toThrow();
     });
+    it('does NOT pre-empt the listing with an EMPTY --ui-port/--ui-host value: the runner does not enter UI mode then, the line lists', () => {
+      // probed on runner 1.65.1 with a trivial config: `--ui-port= --list`, `--ui-port '' --list`, `--ui-host '' --list` and `--ui-host= --list` each print the listing (rc 0): an empty value is falsy in `opts.uiHost || opts.uiPort`.
+      for (const a of [['--ui-port=', '--list'], ['--ui-port', '', '--list'], ['--ui-host', '', '--list'], ['--ui-host=', '--list'], ['--list', '--ui-port=']]) {
+        expect(selectionFromArgv(a, names), JSON.stringify(a)).toMatchObject({ listOnly: true });
+        expect(bigPlan(...a), JSON.stringify(a)).toMatchObject({ mode: 'listing', ms: CEILING_MS });
+      }
+      // `interactive` follows the option's presence; the listing wins in the plan
+      expect(selectionFromArgv(['--ui-port=', '--list'], names)).toMatchObject({ listOnly: true, interactive: true });
+      expect(plan('--ui-host', '', '--list', '--project=wide')).toMatchObject({ mode: 'listing', ms: CEILING_MS, tests: 116 });
+      // the control: the same option with a value DOES pre-empt
+      expect(selectionFromArgv(['--ui-port=0', '--list'], names)).toMatchObject({ listOnly: false, interactive: true });
+      expect(bigPlan('--ui-port=0', '--list')).toMatchObject({ mode: 'ceiling' });
+    });
+    it('stops a variadic --project at a UI option and a bare `--`: `--project a --ui --list` is not a listing, `--list -- --ui` is', () => {
+      expect(selectionFromArgv(['--project', 'wide', '--ui', '--list'], names)).toMatchObject({ listOnly: false, interactive: true });
+      expect(bigPlan('--project', 'wide', '--ui', '--list')).toMatchObject({ mode: 'ceiling', ms: CEILING_MS });
+      // after a bare `--` the word is a positional (a test file filter), not an option
+      expect(selectionFromArgv(['--list', '--', '--ui'], names)).toMatchObject({ listOnly: true, interactive: false });
+      expect(bigPlan('--list', '--', '--ui')).toMatchObject({ mode: 'listing', ms: CEILING_MS });
+    });
+    it('plans a listing for `--list --ui-host` (value missing): safe, the runner refuses that line with a usage error (rc 1) before it lists or runs anything', () => {
+      // probed on runner 1.65.1: `--list --ui-host` -> "error: option '--ui-host <host>' argument missing", rc 1. The module's plan is moot: no test starts.
+      expect(selectionFromArgv(['--list', '--ui-host'], names)).toMatchObject({ listOnly: true, interactive: true });
+      expect(bigPlan('--list', '--ui-host')).toMatchObject({ mode: 'listing', ms: CEILING_MS });
+    });
     it('still lists with --headed, --debug and --last-failed (they do not pre-empt --list), in either order', () => {
       for (const a of [['--headed', '--list'], ['--list', '--headed'], ['--debug', '--list'], ['--debug=cli', '--list'], ['--last-failed', '--list']]) {
         expect(bigPlan(...a), a.join(' ')).toMatchObject({ mode: 'listing', ms: CEILING_MS });
