@@ -49,8 +49,8 @@ here would be a threshold nobody derived.
 | `probe-self-gate-selftest.sh` | 29 |
 | `assemble-multi-unit-selftest.sh` | 155 |
 | `assemble-parity-selftest.sh` | 242 |
-| `ds-gallery-selftest.sh` | 128 |
-| `ds-ui-selftest.sh` | 218 |
+| `ds-gallery-selftest.sh` | 180 |
+| `ds-ui-selftest.sh` | 242 |
 | `evidence-record-selftest.sh` | 85 |
 | `go-unit-root-selftest.sh` | 145 |
 | `install-hosts-mutations-selftest.sh` | 38 |
@@ -58,8 +58,8 @@ here would be a threshold nobody derived.
 | `integration-train-selftest.sh` | 655 |
 | `lint-parallel-selftest.sh` | 44 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 209 |
-| `monorepo-root-selftest.sh` | 663 |
+| `monorepo-root-ci-selftest.sh` | 252 |
+| `monorepo-root-selftest.sh` | 723 |
 | `mutation-baseline-selftest.sh` | 31 |
 | `plan-dag-selftest.sh` | 347 |
 | `run-once-selftest.sh` | 172 |
@@ -71,4 +71,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **5987** |
+| **total** | **6166** |
