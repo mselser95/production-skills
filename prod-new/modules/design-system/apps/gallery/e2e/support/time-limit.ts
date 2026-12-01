@@ -18,6 +18,8 @@
 //   a loaded host (load average 20 to 200, measured before this change): 614 of the 931 tests finished in 360 s, i.e. 0.59 s of wall a test, 1.17 s a test and worker.
 // PER_TEST_MS is 1.5 times the slowest mean above (0.84 s), which is also 1.07 times the loaded-host figure: a test may cost a worker 1.25 s. BASE_MS is 20 times a measured start (1.5 s), because
 // a start on a cold CI runner (an empty page cache, an image just pulled) is the part of it that varies most. At 931 tests the limit is 612 s; on a quiet machine the tier takes about 205 s.
+import { SPEC_TABLE } from './constants.ts';
+
 export const WORKERS = 2;
 
 /** Everything a run pays once: the pre-flight, the manifest, the production build, the web server's start, the workers' browser launch. */
@@ -39,9 +41,9 @@ export interface Limit {
   readonly derivedMs: number;
 }
 
-/** The derived limit for `tests` tests, before the environment and the ceiling: BASE_MS + tests x PER_TEST_MS / WORKERS, rounded up to a whole millisecond. */
-export function derive(tests: number): number {
-  return Math.ceil(BASE_MS + (tests * PER_TEST_MS) / WORKERS);
+/** The derived limit for `tests` tests, before the environment and the ceiling: BASE_MS + tests x PER_TEST_MS / workers (the config's WORKERS unless a command line asks for fewer), rounded up to a whole millisecond. */
+export function derive(tests: number, workers: number = WORKERS): number {
+  return Math.ceil(BASE_MS + (tests * PER_TEST_MS) / workers);
 }
 
 /** The largest test count whose derived limit still fits the ceiling: the count at which the tier trips and must be sharded is this plus one. */
@@ -65,7 +67,8 @@ export function limitFor(tests: number, envMs: string | undefined): Limit {
   if (derivedMs > CEILING_MS) {
     throw new Error(
       `the browser test tier has outgrown one run: ${tests} tests derive a limit of ${Math.round(derivedMs / 1000)} s, past the ceiling of ${CEILING_MS / 1000} s (at most ${largestSingleRunTests()} tests fit). ` +
-        `Shard it: run one browser project at a time (the runner's --project=<name>, each piece is bounded by its own derived limit), and make the CI job a matrix over the projects (README, "The time limit").`,
+        `Shard it: run one browser project at a time (the runner's --project=<name>; each piece is bounded by its own derived limit). Locally, the suite does it with GALLERY_TIER_SHARDED=1 (scripts/tests/ds-gallery-selftest.sh with GALLERY_LIVE=1) ` +
+        `and checks that the union of the pieces is the manifest's set; by hand, run \`playwright test --project=<name>\` once per project. In CI the monorepo's CI must run this tier per project (a matrix over the projects): one job cannot hold it. See the README, "The time limit".`,
     );
   }
   const env = envMs === undefined || envMs.trim() === '' ? NaN : Number(envMs);
@@ -73,17 +76,9 @@ export function limitFor(tests: number, envMs: string | undefined): Limit {
   return { ms, derivedMs };
 }
 
-/** The per-spec shape of the tier: how many tests a spec file makes, per manifest row and once per project. Counted by the specs; the runner's `--list` is the check (the suite). */
-export const SPEC_SHAPE: Readonly<Record<string, { readonly perRow: number; readonly fixed: number }>> = {
-  'rows.spec.ts': { perRow: 1, fixed: 0 },
-  'focus.spec.ts': { perRow: 1, fixed: 0 },
-  'rtl.spec.ts': { perRow: 1, fixed: 0 },
-  'media.spec.ts': { perRow: 1, fixed: 1 },
-  'index.spec.ts': { perRow: 0, fixed: 2 },
-};
-
 /**
- * The number of tests the given projects run, from the row count: each spec runs in every project unless `specProjects` names it, then only in those it lists.
+ * The number of tests the given projects run, from the row count and the ONE spec table (constants.ts): each spec makes `perRow` titles per row and its `fixed` titles once, in every
+ * project unless `specProjects` names it, then only in those it lists (the config passes SPEC_PROJECTS, which is derived from the table; a test may pass its own).
  * `projects` is every project of the tier, `selected` the ones the command line asked for (all of them when it asked for none); a name that is not a project is refused.
  */
 export function testsFor(rows: number, projects: readonly string[], specProjects: Readonly<Record<string, readonly string[]>>, selected: readonly string[] = []): number {
@@ -93,23 +88,109 @@ export function testsFor(rows: number, projects: readonly string[], specProjects
   const run = selected.length === 0 ? projects : projects.filter((p) => selected.includes(p));
   let n = 0;
   for (const p of run) {
-    for (const [spec, shape] of Object.entries(SPEC_SHAPE)) {
+    for (const [spec, shape] of Object.entries(SPEC_TABLE)) {
       const only = specProjects[spec];
-      if (only === undefined || only.includes(p)) n += shape.perRow * rows + shape.fixed;
+      if (only === undefined || only.includes(p)) n += shape.perRow.length * rows + shape.fixed.length;
     }
   }
   return n;
 }
 
-/** The project names asked for on a runner command line: `--project=a`, `--project a b` (the option takes every following word that is not an option), `-p a`. */
+/** The project names asked for on a runner command line: `--project=a`, `--project a b` (the option takes every following word that is not an option), `-p a`; repeated options add up. Raw patterns: see `selectionFromArgv`. */
 export function projectsFromArgv(argv: readonly string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? '';
+    if (a === '--') break;
     if (a.startsWith('--project=')) out.push(a.slice('--project='.length));
     else if (a === '--project' || a === '-p') {
       for (let j = i + 1; j < argv.length && !(argv[j] ?? '').startsWith('-'); j++) out.push(argv[j] ?? '');
     }
   }
   return out;
+}
+
+/** The runner's own matching of a `--project` pattern: case-insensitive, `*` a wildcard for any run of characters, everything else literal, the whole name. */
+export function projectMatcher(pattern: string): RegExp {
+  const literal = (part: string): string => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('^' + pattern.split('*').map(literal).join('.*') + '$', 'i');
+}
+
+export interface Selection {
+  /** The projects the command line selects, as the tier's own names, in the tier's order; EMPTY when it names none or when a pattern could not be resolved (then the whole tier is meant). */
+  readonly selected: string[];
+  /** False when a `--project` pattern matched no project (the runner will refuse such a line itself; the config does not guess, it takes the whole tier's limit, which is the larger). */
+  readonly resolved: boolean;
+  /** The workers the line asks for, at most the config's WORKERS (more workers than the config's only make the run faster, the limit does not follow them up); 1 for a value that is not a whole number (a percentage: the slowest reading). */
+  readonly workers: number;
+  /** `--repeat-each`: every test runs this many times. */
+  readonly repeat: number;
+  /** `--debug`, `--ui`, `--headed`: a person drives the run, the cost of a test is not the batch's. */
+  readonly interactive: boolean;
+}
+
+const INTERACTIVE = /^--(debug|ui|headed|ui-host|ui-port)(=.*)?$/;
+
+/** Reads the options of a runner command line that change which tests run or what a test costs. Filters that only SHRINK the run (-g, files, --shard, --last-failed) are not read: the limit then stays the larger, which is safe. */
+export function selectionFromArgv(argv: readonly string[], projects: readonly string[]): Selection {
+  const patterns = projectsFromArgv(argv);
+  const picked = new Set<string>();
+  let resolved = true;
+  for (const pattern of patterns) {
+    const re = projectMatcher(pattern);
+    const hits = projects.filter((p) => re.test(p));
+    if (hits.length === 0) resolved = false;
+    for (const h of hits) picked.add(h);
+  }
+  let workers = WORKERS;
+  let repeat = 1;
+  let interactive = false;
+  const value = (i: number, a: string, long: string, short?: string): string | undefined => {
+    if (a.startsWith(`${long}=`)) return a.slice(long.length + 1);
+    if (a === long || (short !== undefined && a === short)) return argv[i + 1];
+    return undefined;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] ?? '';
+    if (a === '--') break;
+    if (INTERACTIVE.test(a)) interactive = true;
+    const w = value(i, a, '--workers', '-j');
+    if (w !== undefined) workers = /^[1-9][0-9]*$/.test(w) ? Math.min(Number(w), WORKERS) : 1;
+    const r = value(i, a, '--repeat-each');
+    if (r !== undefined && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);
+  }
+  return { selected: resolved ? projects.filter((p) => picked.has(p)) : [], resolved, workers, repeat, interactive };
+}
+
+export interface Plan extends Limit {
+  /** The tests the limit was sized for (repeats included). */
+  readonly tests: number;
+  readonly selected: readonly string[];
+  /** `derived`: the size's own limit (the default shape of a run, and the only shape the tier REFUSES for outgrowing one run); `scaled`: the size's limit with fewer workers and repeats counted, held to the ceiling instead of refused
+   * (a person's odd run is not the CI tier); `ceiling`: an interactive run (--debug, --ui, --headed), where the derived limit is DISABLED in favour of the ceiling. */
+  readonly mode: 'derived' | 'scaled' | 'ceiling';
+  readonly why: string;
+}
+
+const lowered = (envMs: string | undefined, ms: number): number => {
+  const env = envMs === undefined || envMs.trim() === '' ? NaN : Number(envMs);
+  return Number.isFinite(env) && env > 0 ? Math.min(env, ms) : ms;
+};
+
+/** The limit the config applies to a run, from the manifest's row count and the command line (see `selectionFromArgv`, `Plan`). Throws only for the default shape of a run that has outgrown one run. */
+export function planFor(rows: number, projects: readonly string[], specProjects: Readonly<Record<string, readonly string[]>>, argv: readonly string[], envMs: string | undefined): Plan {
+  const sel = selectionFromArgv(argv, projects);
+  const base = testsFor(rows, projects, specProjects, sel.selected);
+  const where = sel.resolved ? (sel.selected.length === 0 ? 'the whole tier' : sel.selected.join(', ')) : 'the whole tier (a --project pattern matched no project: the full limit, the runner refuses the line itself)';
+  if (sel.interactive) {
+    const ms = lowered(envMs, CEILING_MS);
+    return { ms, derivedMs: derive(base), tests: base, selected: sel.selected, mode: 'ceiling', why: `interactive run (--debug, --ui or --headed): the derived limit is disabled, the ceiling applies; ${where}` };
+  }
+  const tests = base * sel.repeat;
+  if (sel.workers === WORKERS && sel.repeat === 1) {
+    const l = limitFor(tests, envMs);
+    return { ...l, tests, selected: sel.selected, mode: 'derived', why: where };
+  }
+  const derivedMs = derive(tests, sel.workers);
+  return { ms: lowered(envMs, Math.min(derivedMs, CEILING_MS)), derivedMs, tests, selected: sel.selected, mode: 'scaled', why: `${where}, ${sel.workers} worker(s), each test ${sel.repeat} time(s)` };
 }

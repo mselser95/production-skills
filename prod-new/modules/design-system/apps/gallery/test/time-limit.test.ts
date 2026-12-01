@@ -1,9 +1,11 @@
 // provenance: candidate (ttl 2027-03-01); no ratified clause behind it yet. pinning: true for the numbers of today's tier (931 tests, 116 rows): they are the
 // measured size of the tier at the time of writing, not a property of the design. The derivation itself (a limit that follows the size, a ceiling, an environment
 // value that may only lower it) is what the cases below hold.
+import { readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { PROJECT_DEFS, SPEC_PROJECTS } from '../e2e/support/constants.ts';
-import { BASE_MS, CEILING_MS, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, projectsFromArgv, testsFor } from '../e2e/support/time-limit.ts';
+import { PROJECT_DEFS, SPEC_PROJECTS, SPEC_TABLE, SPEC_TABLE_JSON, parseSpecTable } from '../e2e/support/constants.ts';
+import { BASE_MS, CEILING_MS, PER_TEST_MS, WORKERS, derive, fitsOneRun, largestSingleRunTests, limitFor, planFor, projectMatcher, projectsFromArgv, selectionFromArgv, testsFor } from '../e2e/support/time-limit.ts';
 
 const names = PROJECT_DEFS.map((p) => p.name);
 
@@ -27,6 +29,8 @@ describe('the derived limit', () => {
     expect(derive(last + 1)).toBeGreaterThan(CEILING_MS);
     expect(() => limitFor(last, undefined)).not.toThrow();
     expect(() => limitFor(last + 1, undefined)).toThrow(/outgrown one run.*Shard it: run one browser project at a time/s);
+    // the refusal says HOW: the suite's local way, the runner's per-project way, and that the monorepo's CI must run the tier per project
+    expect(() => limitFor(last + 1, undefined)).toThrow(/GALLERY_TIER_SHARDED=1.*playwright test --project=<name>.*the monorepo's CI must run this tier per project/s);
     expect(fitsOneRun(last + 1)).toBe(false);
   });
   it('refuses a count nobody computed', () => {
@@ -77,5 +81,91 @@ describe('the projects a command line asks for', () => {
     expect(projectsFromArgv(['--project', 'narrow', 'wide', '--reporter=list'])).toEqual(['narrow', 'wide']);
     expect(projectsFromArgv(['-p', 'medium'])).toEqual(['medium']);
     expect(projectsFromArgv(['--list', 'e2e/rows.spec.ts'])).toEqual([]);
+  });
+});
+
+describe('the one table of the specs', () => {
+  const dir = fileURLToPath(new URL('../e2e/', import.meta.url));
+  it('has a key for every spec file of e2e/ and no other: a spec added or removed without the table is red', () => {
+    expect(Object.keys(SPEC_TABLE).sort()).toEqual(readdirSync(dir).filter((f) => f.endsWith('.spec.ts')).sort());
+  });
+  it('is the one source of the config\'s per-project ignore list: SPEC_PROJECTS is derived from it', () => {
+    expect(SPEC_PROJECTS).toEqual({ 'focus.spec.ts': ['narrow', 'narrow-dark'], 'rtl.spec.ts': ['narrow'], 'media.spec.ts': ['narrow'], 'index.spec.ts': ['narrow'] });
+    expect(parseSpecTable(SPEC_TABLE_JSON, names)).toEqual(SPEC_TABLE);
+  });
+  it('refuses a table that is not strictly shaped', () => {
+    const one = (row: string): string => `{ "a.spec.ts": ${row} }`;
+    expect(() => parseSpecTable(one('{ "projects": "all", "perRow": [], "fixed": [], "extra": 1 }'), names)).toThrow(/exactly projects, perRow and fixed/);
+    expect(() => parseSpecTable(one('{ "projects": ["ghost"], "perRow": [], "fixed": [] }'), names)).toThrow(/unknown one \(ghost\)/);
+    expect(() => parseSpecTable(one('{ "projects": "all", "perRow": [""], "fixed": [] }'), names)).toThrow(/non-empty strings/);
+    expect(() => parseSpecTable('{ "a.ts": {} }', names)).toThrow(/not a spec file name/);
+  });
+});
+
+describe('the projects a command line selects (the runner matches case-insensitively, with `*`)', () => {
+  it('matches the way the runner does', () => {
+    expect(projectMatcher('Narrow').test('narrow')).toBe(true);
+    expect(projectMatcher('narrow*').test('narrow-dark')).toBe(true);
+    expect(projectMatcher('narrow').test('narrow-dark')).toBe(false);
+    expect(projectMatcher('*').test('wide')).toBe(true);
+    expect(projectMatcher('n.rrow').test('narrow')).toBe(false);
+  });
+  it('resolves a selection, or says it could not', () => {
+    expect(selectionFromArgv(['--project=Narrow'], names)).toMatchObject({ selected: ['narrow'], resolved: true });
+    expect(selectionFromArgv(['--project=narrow*'], names)).toMatchObject({ selected: ['narrow', 'narrow-dark'], resolved: true });
+    expect(selectionFromArgv(['--project', 'wide', 'MEDIUM'], names)).toMatchObject({ selected: ['medium', 'wide'] });
+    expect(selectionFromArgv(['--project=wide', '-p', 'narrow'], names)).toMatchObject({ selected: ['narrow', 'wide'] });
+    expect(selectionFromArgv(['--project=ghost'], names)).toMatchObject({ selected: [], resolved: false });
+    expect(selectionFromArgv(['--project=wide', '--project=ghost'], names)).toMatchObject({ selected: [], resolved: false });
+    expect(selectionFromArgv(['--list'], names)).toMatchObject({ selected: [], resolved: true, workers: WORKERS, repeat: 1, interactive: false });
+  });
+  it('reads workers, repeat-each and the interactive options', () => {
+    expect(selectionFromArgv(['--workers=1'], names).workers).toBe(1);
+    expect(selectionFromArgv(['-j', '1'], names).workers).toBe(1);
+    expect(selectionFromArgv(['--workers=8'], names).workers).toBe(WORKERS);
+    expect(selectionFromArgv(['--workers=50%'], names).workers).toBe(1);
+    expect(selectionFromArgv(['--repeat-each=3'], names).repeat).toBe(3);
+    expect(selectionFromArgv(['--repeat-each', '3'], names).repeat).toBe(3);
+    for (const a of ['--debug', '--debug=cli', '--ui', '--headed', '--ui-port=1234']) expect(selectionFromArgv([a], names).interactive, a).toBe(true);
+    expect(selectionFromArgv(['--', '--debug'], names).interactive).toBe(false);
+  });
+});
+
+describe('the limit the config applies, per command line (116 rows: 931 tests)', () => {
+  const rows = 116;
+  const plan = (...argv: string[]) => planFor(rows, names, SPEC_PROJECTS, argv, undefined);
+  const whole = derive(931);
+  it('is the size\'s own limit for the whole tier and for a piece, however the project is written', () => {
+    expect(plan()).toMatchObject({ tests: 931, ms: whole, mode: 'derived' });
+    expect(plan('--project=narrow')).toMatchObject({ tests: 467, ms: derive(467), mode: 'derived' });
+    expect(plan('--project', 'narrow')).toMatchObject({ tests: 467, ms: derive(467) });
+    expect(plan('--project=Narrow')).toMatchObject({ tests: 467, ms: derive(467) });
+    expect(plan('--project=narrow*')).toMatchObject({ tests: 699, ms: derive(699) });
+    expect(plan('--project=wide', '--project=medium')).toMatchObject({ tests: 232, ms: derive(232) });
+    expect(plan('--project', 'wide', 'medium')).toMatchObject({ tests: 232 });
+    expect(plan('-p', 'NARROW-DARK')).toMatchObject({ tests: 232 });
+    expect(plan('--project=*')).toMatchObject({ tests: 931, ms: whole });
+  });
+  it('falls back to the whole tier\'s limit for a selection it cannot resolve, never refuses it', () => {
+    expect(plan('--project=ghost')).toMatchObject({ tests: 931, ms: whole, mode: 'derived' });
+    expect(plan('--project=wide', '--project=ghost')).toMatchObject({ tests: 931, ms: whole });
+  });
+  it('counts fewer workers and repeats; held to the ceiling, not refused (a person\'s run is not the CI tier)', () => {
+    expect(plan('--workers=1', '--project=wide')).toMatchObject({ tests: 116, ms: derive(116, 1), mode: 'scaled' });
+    expect(plan('--repeat-each=3', '--project=wide')).toMatchObject({ tests: 348, ms: derive(348), mode: 'scaled' });
+    expect(plan('--workers=1')).toMatchObject({ tests: 931, derivedMs: derive(931, 1), ms: CEILING_MS, mode: 'scaled' });
+    expect(plan('--workers=4')).toMatchObject({ ms: whole, mode: 'derived' });
+  });
+  it('gives an interactive run the ceiling: the derived limit is disabled', () => {
+    for (const a of ['--debug', '--ui', '--headed']) expect(plan(a, '--project=wide'), a).toMatchObject({ ms: CEILING_MS, mode: 'ceiling' });
+  });
+  it('lets the environment lower any of them, never raise', () => {
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], '1000').ms).toBe(1000);
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--debug'], '1000').ms).toBe(1000);
+    expect(planFor(rows, names, SPEC_PROJECTS, ['--project=wide'], '99999999').ms).toBe(derive(116));
+  });
+  it('still refuses the default shape of a tier that has outgrown one run', () => {
+    expect(() => planFor(200, names, SPEC_PROJECTS, [], undefined)).toThrow(/outgrown one run/);
+    expect(() => planFor(200, names, SPEC_PROJECTS, ['--project=narrow'], undefined)).not.toThrow();
   });
 });
