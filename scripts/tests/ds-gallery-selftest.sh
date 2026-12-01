@@ -1747,8 +1747,8 @@ TSX
         tlmutant "the refusal no longer says how to shard locally" 'Locally, the suite does it with GALLERY_TIER_SHARDED=1 (' 'Locally, the suite does it with an environment variable (' 'trips at the first count past the ceiling'
         tlmutant "--project is matched case-sensitively" "join('.*') + '\$', 'i')" "join('.*') + '\$')" 'matches the way the runner does'
         tlmutant "an unresolvable --project pattern selects what did resolve (not the whole tier)" 'resolved ? projects.filter((p) => picked.has(p)) : []' 'projects.filter((p) => picked.has(p))' 'falls back to the whole tier'
-        tlmutant "--workers is not counted" "workers = /^[1-9][0-9]*\$/.test(w) ? Math.min(Number(w), WORKERS) : 1;" 'workers = WORKERS;' 'counts fewer workers and repeats'
-        tlmutant "--repeat-each is not counted" 'if (r !== undefined && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);' 'repeat = 1;' 'counts fewer workers and repeats'
+        tlmutant "--workers is not counted" 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = Math.min(Number(w), WORKERS);' 'if (w !== null && /^[1-9][0-9]*$/.test(w)) workers = WORKERS;' 'counts fewer workers and repeats'
+        tlmutant "--repeat-each is not counted" 'if (r !== undefined && r !== null && /^[1-9][0-9]*$/.test(r)) repeat = Number(r);' 'repeat = 1;' 'counts fewer workers and repeats'
         tlmutant "an interactive run keeps the derived limit" 'if (INTERACTIVE.test(a)) interactive = true;' 'if (false) interactive = true;' 'gives an interactive run the ceiling'
       else fail "live: the unit tests of the time limit (control of its mutants)" "rc=$tl_rc $(grep -E 'FAIL|Tests ' <<<"$tl_out" | head -n 2 | head -c 240)"; fi
       m_ceiling() { gpatch "$TL" 'export const CEILING_MS = 720_000;' 'export const CEILING_MS = 300_000;'; }
