@@ -52,7 +52,7 @@ here would be a threshold nobody derived.
 | `ds-gallery-selftest.sh` | 216 |
 | `ds-ui-selftest.sh` | 242 |
 | `evidence-record-selftest.sh` | 85 |
-| `gate-cache-wiring-selftest.sh` | 61 |
+| `gate-cache-wiring-selftest.sh` | 122 |
 | `gate-run-cached-selftest.sh` | 98 |
 | `go-unit-root-selftest.sh` | 145 |
 | `install-hosts-mutations-selftest.sh` | 38 |
@@ -74,4 +74,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6432** |
+| **total** | **6493** |

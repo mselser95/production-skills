@@ -450,7 +450,7 @@ t_cache_default_outside() {
   g_clone; eq "clone rc" "$RC" 0; case $(<"$C/stdout") in *cached*) fail "a clone replayed the original's entry" ;; esac
   eq "two directories" "$(find "$C/xdg/gate-run-cached" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')" 2
   # neither HOME nor XDG_CACHE_HOME: refuse
-  ( cd "$R" && env -u XDG_CACHE_HOME -u GATE_CACHE_DIR -u HOME "$BASH_BIN" "$subject" --name d --inputs src -- sh -c : ) >"$C/stdout" 2>"$C/stderr"; eq "no home rc" "$?" 117
+  ( cd "$R" && env -u XDG_CACHE_HOME -u GATE_CACHE_DIR -u HOME "$BASH_BIN" "$subject" --name d --inputs src -- sh -c : ) >"$C/stdout" 2>"$C/stderr"; eq "no home rc" "$?" 116
 }
 t_cache_intree_refused() {
   local k c; printf '*.log\n' > "$R/.gitignore"          # .cache is NOT ignored here
@@ -459,14 +459,14 @@ t_cache_intree_refused() {
   has "control: the forged entry is accepted in a trusted place" "$(<"$C/stdout")" "f: cached PASS"
   forge "$R/.cache/gates" f "$k"; GATE_CACHE_DIR=".cache/gates"; export GATE_CACHE_DIR
   c=$(cnt); g --name f --inputs src -- fail.sh 1
-  eq "in-tree unignored: refused" "$RC" 117; eq "not read, not run" "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "not ignored"
-  g --name f --inputs src --explain -- fail.sh 1; eq "explain refuses too" "$RC" 117
+  eq "in-tree unignored: refused" "$RC" 116; eq "not read, not run" "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "not ignored"
+  g --name f --inputs src --explain -- fail.sh 1; eq "explain refuses too" "$RC" 116
   # ignored but TRACKED (a committed entry replayed from a clone): refused
   printf '.cache/\n*.log\n' > "$R/.gitignore"; ( cd "$R" && git add -f .cache/gates && git add .gitignore && git commit -qm forged )
   g --name f --inputs src -- fail.sh 1
-  eq "committed entry: refused" "$RC" 117; eq "still not run" "$(cnt)" "$c"; has msg2 "$(<"$C/stderr")" "tracks"
+  eq "committed entry: refused" "$RC" 116; eq "still not run" "$(cnt)" "$c"; has msg2 "$(<"$C/stderr")" "tracks"
   # the log inside the work tree must be ignored too
-  unset GATE_CACHE_DIR; GATE_CACHE_LOG="visible-hits.txt" gd; eq "in-tree unignored log: refused" "$RC" 117
+  unset GATE_CACHE_DIR; GATE_CACHE_LOG="visible-hits.txt" gd; eq "in-tree unignored log: refused" "$RC" 116
   GATE_CACHE_LOG="ok-hits.log" gd; eq "in-tree ignored log: fine" "$RC" 0
 }
 t_cache_intree_ignored_ok() {
@@ -478,23 +478,23 @@ t_cache_intree_ignored_ok() {
 t_cache_symlink_refused() {
   local k c; k=$(forged_key f); forge "$C/real" f "$k"; ln -s "$C/real" "$C/linkcache"
   c=$(cnt); GATE_CACHE_DIR="$C/linkcache" g --name f --inputs src -- fail.sh 1
-  eq "symlinked dir: refused" "$RC" 117; eq "forged entry behind it never read" "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "symlink"
+  eq "symlinked dir: refused" "$RC" 116; eq "forged entry behind it never read" "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "symlink"
   # a symlinked COMPONENT of the default directory
   unset GATE_CACHE_DIR; gd; eq "default dir created" "$RC" 0
   mv "$C/xdg/gate-run-cached" "$C/xdg-real"; ln -s "$C/xdg-real" "$C/xdg/gate-run-cached"; c=$(cnt)
-  gd; eq "symlinked parent: refused" "$RC" 117; eq "not run" "$(cnt)" "$c"
+  gd; eq "symlinked parent: refused" "$RC" 116; eq "not run" "$(cnt)" "$c"
 }
 t_cache_perm_refused() {
   local m c
   prime; c=$(cnt)
   for m in 770 707 777 775 757; do
-    chmod "$m" "$CACHE"; gd; eq "mode $m rc" "$RC" 117; eq "mode $m ran" "$(cnt)" "$c"
+    chmod "$m" "$CACHE"; gd; eq "mode $m rc" "$RC" 116; eq "mode $m ran" "$(cnt)" "$c"
   done
   chmod 755 "$CACHE"; LBL=mode755; expect_hit
   chmod 700 "$CACHE"; LBL=mode700; expect_hit
   # a group-writable PARENT below the cache root
   unset GATE_CACHE_DIR; gd; eq "default rc" "$RC" 0; chmod 775 "$C/xdg/gate-run-cached"; c=$(cnt)
-  gd; eq "writable parent rc" "$RC" 117; eq "writable parent ran" "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "writable by group or others"
+  gd; eq "writable parent rc" "$RC" 116; eq "writable parent ran" "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "writable by group or others"
   chmod 700 "$C/xdg/gate-run-cached"; gd; has "parent fixed: hit" "$(<"$C/stdout")" "cached PASS"
 }
 
@@ -556,8 +556,10 @@ t_exit_codes() {
   g --name e0 --inputs src -- count.sh; eq "gate 0" "$RC" 0
   g --name x --inputs nope -- count.sh; eq "refusal" "$RC" 117; has "refusal prefix" "$(<"$C/stderr")" "gate-run-cached: "
   gd --explain; eq "explain" "$RC" 119
+  GATE_CACHE_DIR="a/../b" gd; eq "a location refusal is 116" "$RC" 116; has "location refusal prefix" "$(<"$C/stderr")" "gate-run-cached: "
+  [ "$RC" -ne 117 ] || fail "a location refusal collapsed into the any-other-refusal code"
   g --help; eq "help" "$RC" 119
-  for n in 117 118 119; do has "help documents $n" "$(<"$C/stdout")$(<"$C/stderr")" "$n"; done
+  for n in 116 117 118 119; do has "help documents $n" "$(<"$C/stdout")$(<"$C/stderr")" "$n"; done
   [ "$RC" -ne 0 ] || fail "--help exits 0"
 }
 t_log_format() {
@@ -716,23 +718,23 @@ t_cache_dir_deep_symlink() { # a symlink ANYWHERE above a not-yet-created tail i
   snap0=$(snap)
   for d in "$C/s/lnk/c" "$C/s/lnk/newd/c" "$C/s/lnk/newd" "$C/s/lnk/n1/n2/n3/c"; do
     c=$(cnt); GATE_CACHE_DIR="$d" gd
-    eq "[$d] rc" "$RC" 117; eq "[$d] ran" "$(cnt)" "$c"; has "[$d] msg" "$(<"$C/stderr")" "through a symlink"
+    eq "[$d] rc" "$RC" 116; eq "[$d] ran" "$(cnt)" "$c"; has "[$d] msg" "$(<"$C/stderr")" "through a symlink"
     snap1=$(snap); eq "[$d] work tree untouched" "$snap1" "$snap0"
   done
   # the default location behind a symlinked XDG_CACHE_HOME
   unset GATE_CACHE_DIR; c=$(cnt); XDG_CACHE_HOME="$C/s/lnk/xdgnew" gd
-  eq "xdg rc" "$RC" 117; eq "xdg ran" "$(cnt)" "$c"; snap1=$(snap); eq "xdg: work tree untouched" "$snap1" "$snap0"
+  eq "xdg rc" "$RC" 116; eq "xdg ran" "$(cnt)" "$c"; snap1=$(snap); eq "xdg: work tree untouched" "$snap1" "$snap0"
   # an in-tree path that leaves the tree through a symlink
-  GATE_CACHE_DIR="lnkout/new/c" gd; eq "leaving rc" "$RC" 117; [ ! -e "$C/outside/new" ] || fail "a refused run created a directory outside, through the in-tree symlink"
+  GATE_CACHE_DIR="lnkout/new/c" gd; eq "leaving rc" "$RC" 116; [ ! -e "$C/outside/new" ] || fail "a refused run created a directory outside, through the in-tree symlink"
   # control: a plain new directory is created
   GATE_CACHE_DIR="$C/s/plain/new/c" gd; eq "control rc" "$RC" 0; [ -d "$C/s/plain/new/c" ] || fail "control: directory not created"
 }
 t_cache_dir_spelling() {
   local d c; c=$(cnt)
   for d in "$C/x/../cache" "$C/./cache" "$C//cache" "$C/cache/." "$C/cache/.."; do
-    GATE_CACHE_DIR="$d" gd; eq "[$d] rc" "$RC" 117; has "[$d] msg" "$(<"$C/stderr")" "'.', '..' or '//'"
+    GATE_CACHE_DIR="$d" gd; eq "[$d] rc" "$RC" 116; has "[$d] msg" "$(<"$C/stderr")" "'.', '..' or '//'"
   done
-  d="$C/ca${NLC}che"; GATE_CACHE_DIR="$d" gd; eq "newline rc" "$RC" 117; has "newline msg" "$(<"$C/stderr")" "must not contain a newline"
+  d="$C/ca${NLC}che"; GATE_CACHE_DIR="$d" gd; eq "newline rc" "$RC" 116; has "newline msg" "$(<"$C/stderr")" "must not contain a newline"
   eq "ran" "$(cnt)" "$c"; [ ! -e "$d" ] && [ ! -e "$C/cache" ] || fail "a refused spelling created a directory"
   GATE_CACHE_DIR="$C/cache2" gd; eq "control rc" "$RC" 0
 }
@@ -749,10 +751,10 @@ t_cache_intree_negation() { # an ignore rule that un-ignores the entries must no
   GATE_CACHE_DIR="ng"; export GATE_CACHE_DIR
   printf '*.log\nng/*\n!ng/[0-9a-f]*\n' > "$R/.gitignore"
   local c; c=$(cnt); gd
-  eq "negation: refused" "$RC" 117; eq "negation: not run" "$(cnt)" "$c"; has "negation msg" "$(<"$C/stderr")" "not ignored by git"
+  eq "negation: refused" "$RC" 116; eq "negation: not run" "$(cnt)" "$c"; has "negation msg" "$(<"$C/stderr")" "not ignored by git"
   [ ! -e "$R/ng" ] || fail "a refused run created the cache directory in the work tree"
   printf 'ng/[0-9a-f]*\nng/.entry.*\nng/.run.*\n' > "$R/.gitignore"
-  gd; eq "log not ignored: refused" "$RC" 117; has "log msg" "$(<"$C/stderr")" "hits.log"
+  gd; eq "log not ignored: refused" "$RC" 116; has "log msg" "$(<"$C/stderr")" "hits.log"
   printf '*.log\nng/\n' > "$R/.gitignore"; CACHE="$R/ng"; LOGN=0
   LBL=control; expect_miss; LBL=control-hit; expect_hit
   eq "control: nothing visible to git" "$(cd "$R" && git status --porcelain -- ng)" ""
@@ -1055,8 +1057,8 @@ t_tools_delimited() { # W2: the tools section is length-delimited: no tool list 
 t_cache_dir_kind() { # the cache dir must be a directory and owned by the current user
   [ "$(id -u)" != 0 ] || { INFO="skipped: root owns everything"; return; }
   local c; c=$(cnt)
-  GATE_CACHE_DIR=/usr/share gd; eq "foreign-owned rc" "$RC" 117; has "foreign-owned msg" "$(<"$C/stderr")" "is not owned by the current user"
-  : > "$C/afile"; GATE_CACHE_DIR="$C/afile" gd; eq "not-a-directory rc" "$RC" 117; has "not-a-directory msg" "$(<"$C/stderr")" "is not a directory"
+  GATE_CACHE_DIR=/usr/share gd; eq "foreign-owned rc" "$RC" 116; has "foreign-owned msg" "$(<"$C/stderr")" "is not owned by the current user"
+  : > "$C/afile"; GATE_CACHE_DIR="$C/afile" gd; eq "not-a-directory rc" "$RC" 116; has "not-a-directory msg" "$(<"$C/stderr")" "is not a directory"
   eq "nothing ran" "$(cnt)" "$c"
 }
 t_cache_dir_excluded() { # the files a run writes into an in-tree cache dir are never inputs, even where only the probed shapes are ignored
@@ -1185,6 +1187,7 @@ writable-cache-accepted@@permguard=:@@cache_perm_refused
 env-dropped@@keyenv=:@@env_declared
 daily-dropped@@keydaily=:@@volatile_daily
 exit-code-collides@@rccollide=RC_REFUSE=2@@usage exit_codes
+location-refusal-exits-117@@rclocation=RC_LOCATION=117@@exit_codes cache_intree_refused cache_symlink_refused cache_perm_refused cache_dir_spelling cache_dir_deep_symlink
 hit-prefix-dropped@@hitprefix=  printf '%s: cached PASS — proven at %s %s, %ss saved (key %s)%s\n' "$name" "$E_commit" "$E_ts" "$E_dur" "${key:0:12}" "${SEAMS:+ [TEST SEAM: $SEAMS]}"@@miss_then_hit log_format
 log-prefix-dropped@@logprefix=  printf '%s\t%s\t%s\t%s\t%s%s\n' "$1" "${TSNOW:=$(utc)}" "$name" "$key" "$2" "${SEAMS:+${TAB}test-seams=$SEAMS}" >> "$lf" 2>/dev/null || true@@log_format
 argv-covered-word-refused@@argvrefuseall=    argv_bad "$w" "is not one of the files --inputs keys"; return 1@@argv_covered
