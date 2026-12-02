@@ -147,13 +147,14 @@ ALLOW=(
   RUNNER_OS             # runner OS name that tool wrappers branch on
   GITHUB_WORKSPACE      # checkout root; pr.yaml steps and tool wrappers resolve paths from it
   XDG_CACHE_HOME        # pip / tool cache location
+  EVIDENCE_IN_GATE      # the marker "this process runs inside a gate": passed through the clean start so a nested recorder sees it; a GATE gets it forced to 1 (see the execution below)
 )
-ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps none
+ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps only GATE_CACHE
 CENV=()
 build_env() {
   local n
   CENV=()
-  for n in "${ALLOW[@]}"; do
+  for n in "${ALLOW[@]}"; do # MUT:allowextra
     if [[ -n "${!n+x}" ]]; then CENV+=("$n=${!n}"); fi
   done
 }
@@ -475,6 +476,9 @@ run_mode() {
   fi
   local cmd; cmd=$(canon "$@")
   build_env
+  # THE GATE MARKER: every gate, recorded or not, gets EVIDENCE_IN_GATE=1, whatever the caller exported (env applies the last
+  # assignment, so a caller's value, even an empty one, cannot clear it). A recorder nested in a gate refuses the suite cache.
+  CENV+=("EVIDENCE_IN_GATE=1") # MUT:gatemarker
 
   local tmp t0 t1 rc tree_a="" tree_b tree cnt="" ev osha now
   tmp=$(mktemp "${TMPDIR:-/tmp}/run-once.XXXXXX") || exit 2

@@ -308,7 +308,7 @@ check "tree-id: a GIT_DIR in the caller's environment cannot redirect the identi
 # ---- the line states which contract it ran under, and a reader trusts only its own ---------------
 fresh sig
 ro h1 -- bash -c 'echo hello' >/dev/null 2>&1
-want_env=$(printf '%s\n' PATH HOME TMPDIR LANG LC_ALL LC_CTYPE TERM USER LOGNAME CI GITHUB_ACTIONS CLAUDE_CONFIG_DIR EVIDENCE_RUN_ID EVIDENCE_RESULTS GOROOT GOPATH GOCACHE GOMODCACHE GOPROXY GOTOOLCHAIN LD_LIBRARY_PATH pythonLocation PKG_CONFIG_PATH RUNNER_TEMP RUNNER_OS GITHUB_WORKSPACE XDG_CACHE_HOME | git hash-object --stdin | cut -c1-12)
+want_env=$(printf '%s\n' PATH HOME TMPDIR LANG LC_ALL LC_CTYPE TERM USER LOGNAME CI GITHUB_ACTIONS CLAUDE_CONFIG_DIR EVIDENCE_RUN_ID EVIDENCE_RESULTS GOROOT GOPATH GOCACHE GOMODCACHE GOPROXY GOTOOLCHAIN LD_LIBRARY_PATH pythonLocation PKG_CONFIG_PATH RUNNER_TEMP RUNNER_OS GITHUB_WORKSPACE XDG_CACHE_HOME EVIDENCE_IN_GATE | git hash-object --stdin | cut -c1-12)
 check "line: column 13 is the hash of the allowlist NAMES (never values)" "$want_env" "$(cut -f13 "$RES")"
 check "line: column 14 is the hash of the runner script itself" "$(git hash-object "$S/scripts/run-once.sh" | cut -c1-16)" "$(cut -f14 "$RES")"
 good=$(cat "$RES")
@@ -378,6 +378,43 @@ TABLE
 check "MAKEFLAGS table: all 39 spellings decided as make writes them (n nw kn w k B -n -Otarget -Iinc ...)" "" "$tbl"
 rm -f "$RES"; MAKEFLAGS='-Otarget' ro dr -- true >/dev/null 2>&1; rc=$?
 check "dry run: MAKEFLAGS='-Otarget' is NOT a dry run end to end (no false refusal) -> recorded" "0 present" "$rc $(present "$RES")"
+
+# ---- the gate marker, and what a gate never sees ---------------------------------------------------
+# EVIDENCE_IN_GATE=1 is forced into EVERY gate's environment (recorded or not, whatever the caller exported); a name in ALLOW_EXTRA
+# (EVIDENCE_MAX_AGE here) never reaches a gate. The mutations of run-once.sh are scratch copies with the `# MUT:<id>` line replaced:
+# the unmodified copy, placed the same way, must give the expected answer first, the mutant must not.
+mkcopy() { # NAME [ID REPLACEMENT]: a committed scratch repo $T/m/NAME holding run-once.sh, one marker line replaced when ID is given
+  local d="$T/m/$1"; mkdir -p "$d/scripts"
+  if [ -n "${2-}" ]; then ID=$2 REPL=$3 awk '{ if (index($0, "# MUT:" ENVIRON["ID"])) print ENVIRON["REPL"]; else print }' "$root/scripts/run-once.sh" > "$d/scripts/run-once.sh"
+  else cp "$root/scripts/run-once.sh" "$d/scripts/run-once.sh"; fi
+  git -C "$d" init -q . && git -C "$d" add -A && git -C "$d" -c user.email=t@t -c user.name=t commit -q -m base
+}
+seen_by_gate() { # DIR NAME [VAR=value ...]: what the gate prints for ${NAME-unset}; DIR's run-once.sh, under `env` with the given assignments
+  local d=$1 n=$2 o; shift 2
+  o=$(cd "$d" && env "$@" bash scripts/run-once.sh gm -- sh -c "echo \"gate-sees=\${$n-unset}\"" 2>&1); o=${o#*gate-sees=}; printf '%s' "${o%%$'\n'*}"
+}
+marker_battery() { # DIR: the marker seen with a run id, without one, with the caller's EVIDENCE_IN_GATE empty, and with it 0
+  local d=$1 r="$T/m/battery.tsv"; rm -f "$r"
+  printf '%s %s %s %s' \
+    "$(seen_by_gate "$d" EVIDENCE_IN_GATE EVIDENCE_RESULTS="$r" EVIDENCE_RUN_ID=r1)" \
+    "$(seen_by_gate "$d" EVIDENCE_IN_GATE)" \
+    "$(seen_by_gate "$d" EVIDENCE_IN_GATE EVIDENCE_IN_GATE=)" \
+    "$(seen_by_gate "$d" EVIDENCE_IN_GATE EVIDENCE_IN_GATE=0)"
+}
+extra_battery() { # DIR: EVIDENCE_MAX_AGE=5 in the caller's environment, as seen by a direct (unrecorded) and a recorded gate
+  local d=$1 r="$T/m/extra.tsv"; rm -f "$r"
+  printf '%s %s' "$(seen_by_gate "$d" EVIDENCE_MAX_AGE EVIDENCE_MAX_AGE=5)" "$(seen_by_gate "$d" EVIDENCE_MAX_AGE EVIDENCE_MAX_AGE=5 EVIDENCE_RESULTS="$r" EVIDENCE_RUN_ID=r1)"
+}
+mkcopy ctl
+check "gate marker: a gate sees EVIDENCE_IN_GATE=1 with a run id, without one, and when the caller exported it empty or 0" "1 1 1 1" "$(marker_battery "$T/m/ctl")"
+check "ALLOW_EXTRA: EVIDENCE_MAX_AGE=5 in the caller's environment never reaches a gate (direct run, recorded run)" "unset unset" "$(extra_battery "$T/m/ctl")"
+check "ALLOW: EVIDENCE_IN_GATE is on the allowlist (the clean start keeps it for a nested recorder)" 1 "$(grep -c '^  EVIDENCE_IN_GATE  ' "$root/scripts/run-once.sh")"
+mkcopy mut-marker gatemarker '  :'
+check "mutation (marker not forced into the gate): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-marker/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (marker not forced into the gate): the marker battery goes RED" "red" "$([ "$(marker_battery "$T/m/mut-marker")" != "1 1 1 1" ] && echo red || echo green)"
+mkcopy mut-extra allowextra '  for n in "${ALLOW[@]}" ${ALLOW_EXTRA[@]+"${ALLOW_EXTRA[@]}"}; do'
+check "mutation (build_env merges ALLOW_EXTRA): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-extra/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (build_env merges ALLOW_EXTRA): EVIDENCE_MAX_AGE reaches the gate: RED" "red" "$([ "$(extra_battery "$T/m/mut-extra")" != "unset unset" ] && echo red || echo green)"
 
 # ---- the trust model is stated in the header -----------------------------------------------------
 check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"

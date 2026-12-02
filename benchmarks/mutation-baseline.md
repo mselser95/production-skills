@@ -52,6 +52,8 @@ here would be a threshold nobody derived.
 | `ds-gallery-selftest.sh` | 216 |
 | `ds-ui-selftest.sh` | 242 |
 | `evidence-record-selftest.sh` | 85 |
+| `gate-cache-wiring-selftest.sh` | 61 |
+| `gate-run-cached-selftest.sh` | 98 |
 | `go-unit-root-selftest.sh` | 145 |
 | `install-hosts-mutations-selftest.sh` | 38 |
 | `install-hosts-selftest.sh` | 52 |
@@ -63,7 +65,7 @@ here would be a threshold nobody derived.
 | `mutation-baseline-selftest.sh` | 31 |
 | `plan-dag-selftest.sh` | 347 |
 | `run-once-fail-lines-selftest.sh` | 55 |
-| `run-once-selftest.sh` | 172 |
+| `run-once-selftest.sh` | 179 |
 | `service-python-gates-selftest.sh` | 109 |
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
@@ -72,4 +74,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6266** |
+| **total** | **6432** |
