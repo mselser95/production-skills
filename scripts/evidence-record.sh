@@ -81,18 +81,37 @@
 # run time (the function `--run gates` itself uses); it executes no gate, writes nothing and needs no run id. A selftest
 # that asks "is gate X in `make gates`?" asks this, never the text of this file.
 #
-# THE SUITE CACHE (`--run selftests` only, opt-in): ONE suite (gate-run-cached-selftest.sh, see CACHED_SUITES) can be
-# served from a content-keyed cache. Opt in with `GATE_CACHE=on make selftests`; `readonly` serves hits and never stores;
-# `verify` re-runs the suite on a hit and fails the step if it no longer passes (it does not compare output); `off`,
-# empty or unset never uses it; any other value fails the step.
-# Never cached: anything with a run id, anything under CI or GITHUB_ACTIONS (any non-empty value), and anything nested
-# inside a gate, `make evidence` included. Two rules make that hold: run-once.sh strips the caller's GATE_CACHE from a
-# gate's environment, and it puts EVIDENCE_IN_GATE=1 into EVERY gate's environment (recorded or not, whatever the caller
-# exported); a recorder that sees a non-empty EVIDENCE_IN_GATE never uses the cache, so even a gate command that sets
-# GATE_CACHE itself is never served from it. A cached suite prints
-# `cached`, never `ok`, and the summary counts it apart (`N ok, M cached, 0 failed`).
+# THE SUITE CACHE (`--run selftests` only, ON BY DEFAULT for local runs): ONE suite (gate-run-cached-selftest.sh, see
+# CACHED_SUITES) is served from a content-keyed cache. `GATE_CACHE` unset or empty means `on`; `on` serves a hit and
+# stores a pass; `readonly` serves hits and never stores; `verify` re-runs the suite on a hit and fails the step if it no
+# longer passes (it does not compare output); `GATE_CACHE=off make selftests` runs every suite and never touches the
+# cache; any other value fails the step before any suite runs.
+# Never cached, whatever GATE_CACHE says: anything with a run id (EVIDENCE_RUN_ID non-empty), anything under CI or
+# GITHUB_ACTIONS (any non-empty value), and anything nested inside a gate, `make evidence` included. These three
+# exclusions are the only thing that keeps the cache out of recorded evidence. The last one rests on run-once.sh, which
+# puts EVIDENCE_IN_GATE=1 into EVERY gate's environment (recorded or not, whatever the caller exported); a recorder that
+# sees a non-empty EVIDENCE_IN_GATE never uses the cache, so even a gate command that sets GATE_CACHE itself is never
+# served from it. A cached suite prints `cached`, never `ok`, and the summary counts it apart (`N ok, M cached, 0
+# failed`), followed by one line saying how to force execution. When the caller sets GATE_CACHE to on, readonly or
+# verify explicitly and one of the exclusions refuses it, one stderr line `gate-cache: not used: <reason>` says why; with
+# GATE_CACHE unset or empty the refusal is silent (it is the normal case under CI and inside gates).
+# A SUITE NEVER RUNS TWICE IN ONE STEP. When the cache is on only BY DEFAULT (GATE_CACHE unset or empty) and GATE_CACHE_DIR
+# is empty, the recorder FIRST asks the wrapper (the same arguments with --explain, which runs nothing): exit 116 (no usable
+# default cache LOCATION, for instance no absolute HOME or XDG_CACHE_HOME) prints one stderr line `gate-cache: not used:
+# <the first line of that --explain's stderr>; running the suite uncached` and runs the suite unwrapped, once; exit 119 runs
+# it wrapped, once; any other exit (117: a usage error or a broken CACHED_SUITES entry such as an input that matches
+# nothing) FAILS the step with the wrapper's message and the suite is not run. That is the ONLY degrade. With an explicit
+# on, readonly or verify, or a GATE_CACHE_DIR set, there is no pre-flight and the wrapped run is final. In every mode
+# whatever a wrapped run returns is final: a non-zero exit, 116 included (a suite may exit 116 itself), FAILS the step and
+# nothing is re-run. A cache directory the wrapper cannot create or fails to re-check after creating it is not a refusal:
+# the wrapper prints its "not caching this run" notice (passed through) and runs the suite uncached, once, in every mode.
+# No stderr text is matched anywhere.
 #
-# Usage: evidence-record.sh [--attest | --run <gates|selftests|check-fast|id>... | --list <group>]
+# `--list cached` prints, one line per CACHED_SUITES entry, `<suite><TAB><the wrapper's arguments>` (what `--run selftests`
+# passes to scripts/gate-run-cached.sh, from `--name` on); read-only, runs nothing. The wiring selftest feeds the REAL
+# table to `gate-run-cached.sh --explain` with it.
+#
+# Usage: evidence-record.sh [--attest | --run <gates|selftests|check-fast|id>... | --list <group|cached>]
 # Exit: 0 every gate passed · 1 a gate failed (recorded, then reported) · 2 refused
 # ---- end of header ----------------------------------------------------------------------------------------
 # CLEAN START: the first executable lines, identical in scripts/run-once.sh and scripts/evidence-record.sh (a selftest
@@ -116,11 +135,13 @@ IFS=$' \t\n'
 _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # shellcheck source=run-once.sh
 \. "$_cs_d/run-once.sh"
-# GATE_CACHE (the cache opt-in: on | readonly | verify) must survive the clean start, or `GATE_CACHE=on make selftests`
-# would silently run uncached. This recorder hands it to the cache wrapper only: run-once.sh builds a gate's environment
-# from ALLOW alone, so no gate or suite ever sees it.
+# GATE_CACHE (the cache mode: on | readonly | verify | off; unset or empty = on) must survive the clean start, or
+# `GATE_CACHE=off make selftests` would be ignored and the suite served from the cache anyway. GATE_CACHE_DIR (where the
+# cache lives) must too: the wrapper's refusal message advises it when there is no usable HOME or XDG_CACHE_HOME. This
+# recorder hands both to the cache wrapper only: run-once.sh builds a gate's environment from ALLOW alone (ALLOW_EXTRA names
+# are kept for this script's own clean start and never reach a gate or a suite).
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE) # MUT:keep
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_DIR) # MUT:keep
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -132,7 +153,7 @@ while (( $# > 0 )); do
   case "$1" in
     --attest) attest=1 ;;
     --list)
-      case "${2:-}" in main|pre|post|agg|all) list_group="$2"; shift ;; *) echo "evidence-record: --list needs one of main, pre, post, agg, all" >&2; exit 2 ;; esac ;;
+      case "${2:-}" in main|pre|post|agg|all|cached) list_group="$2"; shift ;; *) echo "evidence-record: --list needs one of main, pre, post, agg, all, cached" >&2; exit 2 ;; esac ;;
     --run) run_mode=1; shift; TARGETS=("$@"); break ;;
     *) echo "evidence-record: unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -282,20 +303,21 @@ run_one_gate() {
   if (( rc == 0 )); then printf '  PASS  %s\n' "$id"; else printf '  FAIL  %s (exit %d)\n' "$id" "$rc" >&2; fi
   return "$rc"
 }
-# THE GATE CACHE is OPT-IN: GATE_CACHE=on|readonly|verify, in this recorder's own environment. Never with a run id,
-# never in CI, never inside a gate. run-once.sh runs every gate under `env -i` + ALLOW: GATE_CACHE is not in ALLOW, so a
-# nested recorder does not see the CALLER's opt-in, and EVIDENCE_IN_GATE=1 is forced into every gate's environment, so a
-# nested recorder knows it is inside a gate even when the gate command sets GATE_CACHE itself (`env GATE_CACHE=on ...`)
-# and there is no run id: nothing recorded or attested is ever served from the cache, and CI stays the executed oracle.
-# Unset, empty or `off`: the suite runs as before the cache existed; any other value fails.
+# THE GATE CACHE is ON BY DEFAULT for local runs: GATE_CACHE unset or empty means `on`; `GATE_CACHE=off` disables it; any
+# value other than on, readonly, verify, off or empty fails the step. It is never used with a run id, never under CI,
+# never inside a gate (`make evidence` included). run-once.sh runs every gate under `env -i` + ALLOW and forces
+# EVIDENCE_IN_GATE=1 into every gate's environment, so a nested recorder knows it is inside a gate whatever GATE_CACHE it
+# sees (a gate command may set `env GATE_CACHE=on ...` itself) and whether or not there is a run id: nothing recorded or
+# attested is ever served from the cache, and CI stays the executed oracle. That marker, the run id and CI are the only
+# exclusions, and they are not optional.
 # Limit: tool versions (git, perl, sha256sum, coreutils), PATH and locale are not in the key; acceptable only because
 # this is a local convenience and CI always executes. The wrapper (scripts/gate-run-cached.sh) is used for a
-# suite ONLY when ALL hold: the suite is in CACHED_SUITES; GATE_CACHE is on, readonly or verify; EVIDENCE_RUN_ID is
-# unset or empty; CI, GITHUB_ACTIONS and EVIDENCE_IN_GATE are unset or empty. An entry is `suite|input input ...` (git pathspecs, no spaces): EVERY repo
+# suite ONLY when ALL hold: the suite is in CACHED_SUITES; GATE_CACHE is unset, empty, on, readonly or verify (not off);
+# EVIDENCE_RUN_ID is unset or empty; CI, GITHUB_ACTIONS and EVIDENCE_IN_GATE are unset or empty. An entry is `suite|input input ...` (git pathspecs, no spaces): EVERY repo
 # file the suite reads must be listed, plus the runner files the cached command line goes through; a missing
 # input is a silent false pass (GATE_CACHE=verify finds it). Add a suite only after enumerating what it reads.
 CACHED_SUITES=(
-  "scripts/tests/gate-run-cached-selftest.sh|scripts/tests/gate-run-cached-selftest.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/evidence-record.sh"
+  "scripts/tests/gate-run-cached-selftest.sh|scripts/tests/gate-run-cached-selftest.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/evidence-record.sh" # MUT:realtable
 )
 CFLAGS=()
 cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when the suite is not in the table
@@ -306,26 +328,70 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   done
   return 1
 }
-cache_allowed() { # opted in, no run id, not CI (any non-empty CI or GITHUB_ACTIONS value), not inside a gate (any non-empty EVIDENCE_IN_GATE)
-  case "${GATE_CACHE:-}" in on|readonly|verify) ;; *) return 1 ;; esac # MUT:optin
-  [[ -z "${EVIDENCE_RUN_ID:-}" ]] || return 1 # MUT:runid
-  [[ -z "${EVIDENCE_IN_GATE:-}" ]] || return 1 # MUT:ingate
-  [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]] || return 1 # MUT:ci
+WARGS=()
+cache_wrapper_args() { # SUITE: WARGS = the wrapper's arguments for the suite (one place: `--run selftests` and `--list cached` both use it); fails when the suite is not in the table
+  cache_inputs "$1" || return 1
+  WARGS=(--name "selftest:${1##*/}" ${CFLAGS[@]+"${CFLAGS[@]}"} -- bash scripts/run-once.sh --quiet --count "selftest:$1" -- bash "$1")
+}
+list_cached() { local e; for e in "${CACHED_SUITES[@]}"; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done; } # MUT:listcached
+CACHE_WHY=""
+cache_refused() { # 0 when an exclusion refuses the cache (sets CACHE_WHY): a run id, inside a gate, CI (any non-empty CI or GITHUB_ACTIONS value)
+  [[ -z "${EVIDENCE_RUN_ID:-}" ]] || { CACHE_WHY="EVIDENCE_RUN_ID is set"; return 0; } # MUT:runid
+  [[ -z "${EVIDENCE_IN_GATE:-}" ]] || { CACHE_WHY="running inside a recorded gate"; return 0; } # MUT:ingate
+  [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]] || { CACHE_WHY="CI or GITHUB_ACTIONS is set"; return 0; } # MUT:ci
+  return 1
+}
+cache_allowed() { # not off (unset and empty mean on) and no exclusion refuses it
+  [[ "${GATE_CACHE:-on}" != off ]] || return 1 # MUT:off
+  if cache_refused; then return 1; fi
   return 0
 }
+preflight() { # WARGS: ask the wrapper, BEFORE anything runs, whether it can use its cache location (--explain runs nothing): PF_RC = its exit code, PF_ERR = its stderr, PF_MSG = the first line of that
+  PF_ERR=$(GATE_CACHE=on bash scripts/gate-run-cached.sh --explain "${WARGS[@]}" </dev/null 2>&1 >/dev/null); PF_RC=$?
+  PF_MSG=${PF_ERR%%$'\n'*}
+}
+wrapped_failed() { # CODE: the step's FAIL report for a wrapped run that returned CODE (uses tl of run_suites)
+  echo "FAIL"; printf 'gate-cache: exit %d: the wrapper refused or the suite itself exited %d — either way it is a failure; nothing was re-run\n' "$1" "$1"; printf '%s\n' "$tl"
+}
+PF_RC=0 PF_ERR="" PF_MSG=""
 run_suites() {
-  local t n=0 nc=0 tl rc cached
-  case "${GATE_CACHE:-}" in ""|off|on|readonly|verify) ;; *) echo "evidence-record: GATE_CACHE='${GATE_CACHE}' is not valid; accepted values: on, readonly, verify (opt in), off or unset (never cached)" >&2; return 2 ;; esac # MUT:garbage
+  local t n=0 nc=0 tl rc cached ef plain
+  case "${GATE_CACHE:-}" in ""|off|on|readonly|verify) ;; *) echo "evidence-record: GATE_CACHE='${GATE_CACHE}' is not valid; accepted values: on, readonly, verify (use the cache), off (never), or unset/empty (= on)" >&2; return 2 ;; esac # MUT:garbage
+  case "${GATE_CACHE:-}" in on|readonly|verify) if cache_refused; then echo "gate-cache: not used: $CACHE_WHY" >&2; fi ;; esac # MUT:explicit
   resolve_suites || { echo "$SUITE_ERR" >&2; return 2; }
   for t in "${SUITES[@]}"; do
     printf '  %-52s ' "$(basename "$t")"
     cached=0
-    if cache_allowed && cache_inputs "$t"; then
-      tl=$(bash scripts/gate-run-cached.sh --name "selftest:${t##*/}" ${CFLAGS[@]+"${CFLAGS[@]}"} -- bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t" </dev/null); rc=$?
-      case "$rc" in
-        117|118|119) echo "FAIL"; printf 'gate-cache: exit %d: the wrapper refused or the suite itself exited %d — either way it is a failure\n' "$rc" "$rc"; printf '%s\n' "$tl"; return 1 ;; # MUT:refused
-      esac
-      if [[ "$rc" == 0 && "$tl" == "gate-cache: HIT "* ]]; then cached=1; fi # MUT:hit
+    if cache_allowed && cache_wrapper_args "$t"; then
+      # NOTHING RUNS TWICE. The question "can the wrapper use its cache location?" is asked BEFORE, never after a run, and
+      # whatever a wrapped run returns is final: a non-zero exit (116 included: a suite may exit 116 itself) FAILS the step and
+      # nothing is re-run. In default mode (GATE_CACHE unset or empty) with no GATE_CACHE_DIR, nobody asked for a cache, so
+      # the wrapper is first run with --explain (same arguments; it runs nothing): 116 (no usable default HOME / XDG_CACHE_HOME
+      # location) prints one stderr line and runs the suite UNWRAPPED, once; 119 runs it wrapped, once; anything else (117: a
+      # usage error or a broken CACHED_SUITES entry) FAILS the step and the suite is not run. An explicit on, readonly or
+      # verify, or a GATE_CACHE_DIR the caller set, asks for the cache: no pre-flight, the wrapped run is final (116, 117,
+      # 118 and 119 fail the step). The wrapper's own stderr, its "not caching this run" notice included, is passed through.
+      plain=0
+      if [[ -z "${GATE_CACHE:-}" && -z "${GATE_CACHE_DIR:-}" ]]; then # MUT:preflight # MUT:cachedir
+        preflight
+        case "$PF_RC" in
+          116) echo "gate-cache: not used: $PF_MSG; running the suite uncached" >&2; plain=1 ;; # MUT:degrade
+          119) ;;
+          *) printf '%s\n' "$PF_ERR" >&2; echo "FAIL"; printf 'gate-cache: exit %d: the wrapper refused; the suite was not run\n' "$PF_RC"; return 1 ;; # MUT:preflightother
+        esac
+      fi
+      if (( plain )); then
+        tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$? # MUT:swallow
+      else
+        ef=$(mktemp "${TMPDIR:-/tmp}/er-gate-cache.XXXXXX" 2>/dev/null) || ef=/dev/null
+        tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?
+        if [[ "$ef" != /dev/null ]]; then cat "$ef" >&2; rm -f "$ef"; fi
+        case "$rc" in
+          116) wrapped_failed "$rc"; return 1 ;; # MUT:rerun
+          117|118|119) wrapped_failed "$rc"; return 1 ;; # MUT:refused
+        esac
+        if [[ "$rc" == 0 && "$tl" == "gate-cache: HIT "* ]]; then cached=1; fi # MUT:hit
+      fi
     else
       tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
     fi
@@ -335,8 +401,10 @@ run_suites() {
     n=$((n+1))
   done
   if (( nc > 0 )); then echo "selftests: $((n-nc)) ok, $nc cached, 0 failed"; else echo "selftests: $n passed"; fi
+  if (( nc > 0 )); then echo "selftests: $nc served from the cache -- GATE_CACHE=off make selftests runs them"; fi # MUT:hint
 }
 ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$1" == all || "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
+if [[ "$list_group" == cached ]]; then list_cached; exit $?; fi
 if [[ -n "$list_group" ]]; then ids_of_group "$list_group"; exit 0; fi
 if (( run_mode )); then
   PLAN=()

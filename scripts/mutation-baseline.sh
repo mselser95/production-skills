@@ -11,8 +11,9 @@
 # What this repo actually has is stronger than a score and weaker than nothing
 # measured it: TEN selftests, each of which is a battery of fixtures where one
 # property is FALSE and the subject must go red. That is mutation testing done by
-# hand and committed -- 272 cases as of 2026-08-30. `make selftests` executes
-# every one on every commit.
+# hand and committed -- 272 cases as of 2026-08-30. `make selftests` runs
+# every one on every commit (locally one suite may be served from a content-keyed
+# cache unless GATE_CACHE=off; never under CI, with a run id, or inside a recorded gate).
 #
 # So the baseline is the CASE COUNT PER SELFTEST, derived by running them rather
 # than typed. And the one thing it gates on is the direction that matters:

@@ -193,7 +193,8 @@
 # XDG_CACHE_HOME or HOME the script refuses. GATE_CACHE_DIR overrides it (relative
 # = to the repo root; no '.', '..' or '//' components). TRUST RULES, checked before
 # anything in the directory is read or written (a forged entry in a refused
-# location is never read), refusal = exit 117: the directory and every component
+# location is never read), refusal = exit 116 (every refusal that is about WHERE the
+# cache lives, with the same "gate-run-cached:" message; see EXIT CODES): the directory and every component
 # below the cache root (the XDG/HOME location, or the work tree top level for an
 # in-tree directory) must not be a symlink, must be owned by the current user and
 # must not be writable by group or others; an explicit directory outside the tree
@@ -235,11 +236,31 @@
 #
 # EXIT CODES. A gate's own exit code is passed through UNCHANGED (0 pass or HIT).
 # The script's own failures use codes a gate is very unlikely to use, all < 126:
-#   117  usage error or refusal: nothing was run (a refusal's message on stderr starts
-#        "gate-run-cached:"; a usage error prints the usage text)
+#   116  NO USABLE CACHE LOCATION: nothing was run. A refusal about where the cache
+#        lives and nothing else: no absolute XDG_CACHE_HOME or HOME; GATE_CACHE_DIR with
+#        a '.', '..' or '//' component or a newline; a directory that reaches the work
+#        tree through a symlink; a cache directory (or a component) that is a symlink,
+#        not a directory, not owned by the caller or group/other-writable; a cache
+#        directory whose existing ancestor cannot be resolved ("cannot resolve ...") or
+#        that cannot be stat'ed ("cannot stat the cache directory"); an in-tree
+#        directory or GATE_CACHE_LOG that git does not ignore or under which git tracks
+#        files. These checks all run BEFORE the directory is created. A check that
+#        fails AFTER creating it (the re-check of the fresh directory), or a directory
+#        that cannot be created, is NOT a 116: it is a FALLBACK, the notice "not caching
+#        this run" on stderr and the gate runs uncached, so its exit code is the gate's.
+#        A gate may exit 116 itself, so a 116 after a run proves nothing about the
+#        location: a caller that wants to degrade asks first, with --explain, which
+#        answers 116 for these refusals and runs nothing, and never re-runs a gate.
+#        A caller may fall back to running the gate uncached on this code from --explain ONLY.
+#   117  usage error or any other refusal: nothing was run (a refusal's message on stderr
+#        starts "gate-run-cached:"; a usage error prints the usage text): unknown
+#        GATE_CACHE mode, a bad --name or --env, not inside a git work tree, an --inputs
+#        pathspec that matches nothing, an input that cannot be hashed, a submodule, an
+#        argv word that names something on disk the inputs do not key, a failing --tool.
+#        A caller must treat it as a bug in how the wrapper is called, never as "no cache".
 #   118  CACHE LIE (verify mode): the cached pass is no longer true
 #   119  informational (--explain, --help): nothing was run, NOT a pass
-# A gate that itself exits 117-119 cannot be told apart by the code alone; use the
+# A gate that itself exits 116-119 cannot be told apart by the code alone; use the
 # stderr prefix. A non-zero exit, a death by signal (exit > 128) or a pass during
 # which the inputs changed under it is NEVER cached.
 #
@@ -255,6 +276,7 @@ set -uo pipefail
 unset CDPATH   # `cd` must never print or search elsewhere
 
 FORMAT_VERSION="gate-cache-key-v5"
+RC_LOCATION=116 # MUT:rclocation
 RC_REFUSE=117 # MUT:rccollide
 RC_LIE=118
 RC_INFO=119
@@ -313,8 +335,9 @@ usage_text() {
 usage: gate-run-cached.sh --name <id> --inputs <pathspec> [--inputs <pathspec> ...]
                           [--tool '<cmd>' ...] [--env NAME ...] [--volatile-daily]
                           [--explain] [--no-cache] [--help] -- <command> [args...]
-exit codes: a gate's own code unchanged; 117 usage/refusal (nothing run);
-            118 CACHE LIE (verify); 119 --explain/--help (nothing run, not a pass)
+exit codes: a gate's own code unchanged; 116 no usable cache location (nothing run);
+            117 usage/any other refusal (nothing run); 118 CACHE LIE (verify);
+            119 --explain/--help (nothing run, not a pass)
 every POSITIVE --inputs pathspec must match a file (an exclusion need not); a word of the
 command that names something on disk must be exactly one of the files --inputs keys, else
 the run is refused: see the header of this script
@@ -329,6 +352,7 @@ EOF
 }
 usage() { usage_text >&2; exit "$RC_REFUSE"; }
 refuse() { printf 'gate-run-cached: %s\n' "$*" >&2; exit "$RC_REFUSE"; }
+refuse_location() { printf 'gate-run-cached: %s\n' "$*" >&2; exit "$RC_LOCATION"; } # no usable cache LOCATION: not about the inputs or the command
 
 # ---- arguments ---------------------------------------------------------------
 name="" ; inputs=() ; tools=() ; envs=() ; explain=0 ; nocache=0 ; daily=0 ; cmd=() ; seen_dd=0
@@ -392,13 +416,13 @@ if [ -n "${GATE_CACHE_DIR:-}" ]; then
   cache=$GATE_CACHE_DIR
   case $cache in /*) ;; *) cache="$root/$cache" ;; esac
   while [ "${#cache}" -gt 1 ] && [ "${cache%/}" != "$cache" ]; do cache=${cache%/}; done
-  case "$cache/" in */../*|*/./*|*//*) refuse "GATE_CACHE_DIR must have no '.', '..' or '//' components: $cache" ;; esac # MUT:dotcomp
-  case $cache in *"$NL"*) refuse "GATE_CACHE_DIR must not contain a newline" ;; esac # MUT:nlcache
+  case "$cache/" in */../*|*/./*|*//*) refuse_location "GATE_CACHE_DIR must have no '.', '..' or '//' components: $cache" ;; esac # MUT:dotcomp
+  case $cache in *"$NL"*) refuse_location "GATE_CACHE_DIR must not contain a newline" ;; esac # MUT:nlcache
 else
   xr=${XDG_CACHE_HOME:-}
   case $xr in /*) ;; *) xr="" ;; esac
   if [ -z "$xr" ]; then
-    case ${HOME:-} in /*) xr="$HOME/.cache" ;; *) refuse "no absolute XDG_CACHE_HOME or HOME: set GATE_CACHE_DIR" ;; esac # MUT:nohome
+    case ${HOME:-} in /*) xr="$HOME/.cache" ;; *) refuse_location "no absolute XDG_CACHE_HOME or HOME: set GATE_CACHE_DIR" ;; esac # MUT:nohome
   fi
   while [ "${#xr}" -gt 1 ] && [ "${xr%/}" != "$xr" ]; do xr=${xr%/}; done
   rid=$(printf '%s' "$root" | "${SHA[@]}"); rid=${rid%% *}
@@ -412,10 +436,10 @@ fi
 anc=$cache tail=""
 while [ ! -e "$anc" ] && [ ! -L "$anc" ]; do tail="/${anc##*/}$tail"; anc=${anc%/*}; [ -n "$anc" ] || anc=/; done # MUT:deepanc
 resolved=$cache
-if [ -d "$anc" ]; then ra=$(cd "$anc" 2>/dev/null && pwd -P) || refuse "cannot resolve $anc"; resolved="${ra%/}$tail"; fi
+if [ -d "$anc" ]; then ra=$(cd "$anc" 2>/dev/null && pwd -P) || refuse_location "cannot resolve $anc"; resolved="${ra%/}$tail"; fi
 case $cache in
   "$root"/*) ;;
-  *) case $resolved in "$root"|"$root"/*) refuse "the cache directory $cache reaches the work tree through a symlink (it resolves to $resolved)" ;; esac ;; # MUT:viasymlink
+  *) case $resolved in "$root"|"$root"/*) refuse_location "the cache directory $cache reaches the work tree through a symlink (it resolves to $resolved)" ;; esac ;; # MUT:viasymlink
 esac
 intree=0 crel="" excl=()
 case $cache in "$root"/*) intree=1; crel=${cache#"$root"/}; excl=(":(exclude,literal)$crel") ;; esac # MUT:cachexcl
@@ -452,8 +476,8 @@ cache_dir_verdict() { # 0 = trusted (or not created yet); 1 = BAD says why
   done <<< "$perms"
   return 0
 }
-if [ "$intree" = 1 ]; then probes=("$crel/$ZEROS" "$crel/.entry.probe" "$crel/.run.probe/out"); [ -n "${GATE_CACHE_LOG:-}" ] || probes+=("$crel/hits.log"); tree_guard "$crel" "${probes[@]}" || refuse "cache directory refused: $BAD"; fi # MUT:probes
-cache_dir_verdict || refuse "cache directory refused: $BAD"
+if [ "$intree" = 1 ]; then probes=("$crel/$ZEROS" "$crel/.entry.probe" "$crel/.run.probe/out"); [ -n "${GATE_CACHE_LOG:-}" ] || probes+=("$crel/hits.log"); tree_guard "$crel" "${probes[@]}" || refuse_location "cache directory refused: $BAD"; fi # MUT:probes
+cache_dir_verdict || refuse_location "cache directory refused: $BAD"
 CACHE_OK=0; [ -d "$cache" ] && CACHE_OK=1
 ensure_cache_dir() { # create (0700) and re-verify; 1 = unusable
   [ "$CACHE_OK" = 1 ] && return 0
@@ -464,7 +488,7 @@ ensure_cache_dir() { # create (0700) and re-verify; 1 = unusable
 lf=${GATE_CACHE_LOG:-$cache/hits.log}
 if [ -n "${GATE_CACHE_LOG:-}" ]; then
   case $lf in /*) ;; *) lf="$root/$lf" ;; esac
-  case $lf in "$root"/*) tree_guard "${lf#"$root"/}" "${lf#"$root"/}" || refuse "GATE_CACHE_LOG refused: $BAD" ;; esac # MUT:logguard
+  case $lf in "$root"/*) tree_guard "${lf#"$root"/}" "${lf#"$root"/}" || refuse_location "GATE_CACHE_LOG refused: $BAD" ;; esac # MUT:logguard
 fi
 specs=("${inputs[@]}" ${excl[@]+"${excl[@]}"})
 

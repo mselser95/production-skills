@@ -176,8 +176,9 @@ mutation:
 # for weeks because nothing invoked them -- so the glob is the safer default
 # HERE, with the guard closing the hole the workflow names.
 # THE SUITE LIST (the globs, the template-only suites and the REQUIRED ones that must exist and
-# must have run) lives in ONE place, scripts/evidence-record.sh, which executes it: each suite
-# once through scripts/run-once.sh, one line per suite with its case count, which
+# must have run) lives in ONE place, scripts/evidence-record.sh, which runs it: each suite
+# once through scripts/run-once.sh (one suite may instead be served from a local content-keyed cache unless
+# GATE_CACHE=off; never under CI, with a run id, or inside a recorded gate), one line per suite with its case count, which
 # mutation-baseline.sh reads instead of running the suite again. There is NO aggregate line:
 # `make evidence` derives the `probe-selftests` gate from the per-suite lines of the same run.
 selftests:
