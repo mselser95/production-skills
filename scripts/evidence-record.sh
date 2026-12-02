@@ -86,8 +86,10 @@
 # `verify` re-runs the suite on a hit and fails the step if it no longer passes (it does not compare output); `off`,
 # empty or unset never uses it; any other value fails the step.
 # Never cached: anything with a run id, anything under CI or GITHUB_ACTIONS (any non-empty value), and anything nested
-# inside a recorded gate, `make evidence` included -- run-once.sh strips the caller's GATE_CACHE from a gate's
-# environment, so this holds as long as no recorded command sets GATE_CACHE itself (none does). A cached suite prints
+# inside a gate, `make evidence` included. Two rules make that hold: run-once.sh strips the caller's GATE_CACHE from a
+# gate's environment, and it puts EVIDENCE_IN_GATE=1 into EVERY gate's environment (recorded or not, whatever the caller
+# exported); a recorder that sees a non-empty EVIDENCE_IN_GATE never uses the cache, so even a gate command that sets
+# GATE_CACHE itself is never served from it. A cached suite prints
 # `cached`, never `ok`, and the summary counts it apart (`N ok, M cached, 0 failed`).
 #
 # Usage: evidence-record.sh [--attest | --run <gates|selftests|check-fast|id>... | --list <group>]
@@ -281,13 +283,15 @@ run_one_gate() {
   return "$rc"
 }
 # THE GATE CACHE is OPT-IN: GATE_CACHE=on|readonly|verify, in this recorder's own environment. Never with a run id,
-# never in CI. run-once.sh runs every gate under `env -i` + ALLOW and GATE_CACHE is not in ALLOW, so a recorder nested
-# inside any recorded gate never sees the opt-in: nothing recorded or attested is ever served from the cache, and CI
-# stays the executed oracle. Unset, empty or `off`: the suite runs as before the cache existed; any other value fails.
+# never in CI, never inside a gate. run-once.sh runs every gate under `env -i` + ALLOW: GATE_CACHE is not in ALLOW, so a
+# nested recorder does not see the CALLER's opt-in, and EVIDENCE_IN_GATE=1 is forced into every gate's environment, so a
+# nested recorder knows it is inside a gate even when the gate command sets GATE_CACHE itself (`env GATE_CACHE=on ...`)
+# and there is no run id: nothing recorded or attested is ever served from the cache, and CI stays the executed oracle.
+# Unset, empty or `off`: the suite runs as before the cache existed; any other value fails.
 # Limit: tool versions (git, perl, sha256sum, coreutils), PATH and locale are not in the key; acceptable only because
 # this is a local convenience and CI always executes. The wrapper (scripts/gate-run-cached.sh) is used for a
 # suite ONLY when ALL hold: the suite is in CACHED_SUITES; GATE_CACHE is on, readonly or verify; EVIDENCE_RUN_ID is
-# unset or empty; CI and GITHUB_ACTIONS are unset or empty. An entry is `suite|input input ...` (git pathspecs, no spaces): EVERY repo
+# unset or empty; CI, GITHUB_ACTIONS and EVIDENCE_IN_GATE are unset or empty. An entry is `suite|input input ...` (git pathspecs, no spaces): EVERY repo
 # file the suite reads must be listed, plus the runner files the cached command line goes through; a missing
 # input is a silent false pass (GATE_CACHE=verify finds it). Add a suite only after enumerating what it reads.
 CACHED_SUITES=(
@@ -302,9 +306,10 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   done
   return 1
 }
-cache_allowed() { # opted in, no run id, not CI (any non-empty CI or GITHUB_ACTIONS value)
+cache_allowed() { # opted in, no run id, not CI (any non-empty CI or GITHUB_ACTIONS value), not inside a gate (any non-empty EVIDENCE_IN_GATE)
   case "${GATE_CACHE:-}" in on|readonly|verify) ;; *) return 1 ;; esac # MUT:optin
   [[ -z "${EVIDENCE_RUN_ID:-}" ]] || return 1 # MUT:runid
+  [[ -z "${EVIDENCE_IN_GATE:-}" ]] || return 1 # MUT:ingate
   [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]] || return 1 # MUT:ci
   return 0
 }

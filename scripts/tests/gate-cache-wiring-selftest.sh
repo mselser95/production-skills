@@ -4,9 +4,11 @@
 # is unset or empty, CI and GITHUB_ACTIONS are unset or empty (any non-empty value is CI). Everywhere else (default, off,
 # empty, a run id, CI=1, a suite outside the table) the suite runs exactly as before, and a cached suite is reported as
 # `cached` (never `ok`) and counted apart in the summary. A garbage GATE_CACHE fails the step before any suite runs. A
-# wrapper refusal (exit 117/118/119) FAILS the step. A recorder nested inside a recorded gate (run-once.sh strips
-# GATE_CACHE) never sees the opt-in: proven with the nesting reproducer and with a modelled `--attest`. The cache itself
-# is proven by gate-run-cached-selftest.sh; this proves the WIRING only.
+# wrapper refusal (exit 117/118/119) FAILS the step. A recorder nested inside a gate (run-once.sh strips the caller's
+# GATE_CACHE and forces EVIDENCE_IN_GATE=1 into every gate) never serves from the cache, not even when the gate command
+# sets GATE_CACHE itself with no run id: proven with the nesting reproducer, a modelled `--attest`, a gate that sets the
+# opt-in (`env GATE_CACHE=on ...`) and a direct EVIDENCE_IN_GATE=1. The cache itself is proven by
+# gate-run-cached-selftest.sh; this proves the WIRING only.
 # provenance: candidate; ttl: 2027-02-27; pinning: true
 # Hermetic: every case is a scratch git repo holding the REAL run-once.sh and gate-run-cached.sh, a copy of the REAL
 # evidence-record.sh whose suite arrays and CACHED_SUITES table are replaced (the neighbour suite does the same), and a
@@ -28,7 +30,7 @@ WRAPPER=$root/scripts/gate-run-cached.sh
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_MAX_AGE EVIDENCE_CLEAN_ENV MAKEFLAGS MFLAGS CI GITHUB_ACTIONS \
+unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_IN_GATE EVIDENCE_MAX_AGE EVIDENCE_CLEAN_ENV MAKEFLAGS MFLAGS CI GITHUB_ACTIONS \
   GATE_CACHE GATE_CACHE_DIR GATE_CACHE_LOG GATE_CACHE_EPOCH XDG_CACHE_HOME \
   GATE_CACHE_TEST_FORMAT GATE_CACHE_TEST_BASHV GATE_CACHE_TEST_UNAME GATE_CACHE_TEST_TODAY
 
@@ -156,6 +158,44 @@ t_attest() {
   check "attest: the record says source executed, totals executed 1 / attested 0" "yes yes yes" "$(has "$j" '"source": "executed"') $(has "$j" '"executed": 1') $(has "$j" '"attested": 0')"
   check "attest: nothing cached in the record or the output" "no no" "$(has "$j" 'cached') $(has "$OUT" 'cached')"
 }
+t_ingate_attest() {
+  # the reviewer's reproducer: a recorded gate command that ITSELF sets the opt-in, two --attest runs, no run id anywhere
+  newcase ingateattest "$GOOD_TABLE" "probe-selftests|env GATE_CACHE=on make --no-print-directory selftests"
+  local rc1 rc2 j1="" j2="" f
+  ( cd "$R" && capped 60 env -u EVIDENCE_RUN_ID bash scripts/evidence-record.sh --attest ) </dev/null >"$C/out" 2>"$C/err"; rc1=$?
+  for f in "$R"/.prod/evidence/*.json; do [ -f "$f" ] && j1=$(<"$f"); done
+  ( cd "$R" && capped 60 env -u EVIDENCE_RUN_ID bash scripts/evidence-record.sh --attest ) </dev/null >"$C/out" 2>"$C/err"; rc2=$?
+  OUT=$(<"$C/out")
+  for f in "$R"/.prod/evidence/*.json; do [ -f "$f" ] && j2=$(<"$f"); done
+  check "gate sets GATE_CACHE itself, attest x2: exit 0 twice, the suite ran BOTH times" "0 0 2" "$rc1 $rc2 $(cnt)"
+  check "gate sets GATE_CACHE itself: the record says executed both times, nothing cached anywhere" "yes yes no no no" "$(has "$j1" '"source": "executed"') $(has "$j2" '"source": "executed"') $(has "$j1$j2" 'cached') $(has "$OUT" 'cached') $(has "$OUT" 'gate-cache')"
+  check "gate sets GATE_CACHE itself: no cache artefact was created" 0 "$(entries)"
+}
+t_ingate_runonce() {
+  # the same through plain run-once.sh (no GATES entry), the opt-in set by the gate command, no run id
+  newcase ingaterunonce "$GOOD_TABLE"
+  local rc1 rc2
+  ( cd "$R" && capped 60 env -u EVIDENCE_RUN_ID bash scripts/run-once.sh x -- env GATE_CACHE=on bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/out" 2>"$C/err"; rc1=$?
+  ( cd "$R" && capped 60 env -u EVIDENCE_RUN_ID bash scripts/run-once.sh x -- env GATE_CACHE=on bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/out" 2>"$C/err"; rc2=$?
+  OUT=$(<"$C/out")
+  check "run-once x -- env GATE_CACHE=on recorder, no run id: exit 0 twice, the suite ran both times" "0 0 2" "$rc1 $rc2 $(cnt)"
+  check "run-once x -- env GATE_CACHE=on recorder: never cached, no HIT line, no cache artefact" "no no 0" "$(has "$OUT" 'cached') $(has "$OUT" 'gate-cache') $(entries)"
+}
+t_ingate_direct() {
+  # the marker alone, set by the caller of the recorder: the cache is never used, even with a warm entry
+  newcase ingatedirect "$GOOD_TABLE"
+  er GATE_CACHE=on EVIDENCE_IN_GATE=1; er GATE_CACHE=on EVIDENCE_IN_GATE=1
+  check "EVIDENCE_IN_GATE=1 with GATE_CACHE=on: executed twice, never cached" "2 yes 0" "$(cnt) $(suiteline ok) $(entries)"
+  er GATE_CACHE=on EVIDENCE_IN_GATE=0
+  check "EVIDENCE_IN_GATE=0 (any non-empty value is a gate): executed again, never cached" "3 yes 0" "$(cnt) $(suiteline ok) $(entries)"
+  # the positive control, in the same repo: without the marker the opt-in IS served, and a warm entry is not served to a gate
+  er GATE_CACHE=on; er GATE_CACHE=on
+  check "no marker, opted in: the first run stores (executes), the second is served as cached" "4 yes" "$(cnt) $(suiteline cached)"
+  er GATE_CACHE=on EVIDENCE_IN_GATE=1
+  check "a warm entry exists, EVIDENCE_IN_GATE=1: executed, not served" "5 yes" "$(cnt) $(suiteline ok)"
+  er GATE_CACHE=on EVIDENCE_IN_GATE=
+  check "EVIDENCE_IN_GATE empty counts as unset (served from the warm entry)" "5 yes" "$(cnt) $(suiteline cached)"
+}
 t_cached() {
   newcase cached "$GOOD_TABLE"
   er GATE_CACHE=on; check "first run executes: exit 0, per-suite line ok" "0 yes" "$RC $(suiteline ok)"
@@ -231,7 +271,7 @@ t_failing() {
   check "fixed: executes (never served from the failure) and passes" "3 0 yes" "$(cnt) $RC $(suiteline ok)"
 }
 
-CASE_LIST="default off_empty garbage ci_value readonly nesting attest cached input_change run_id ci verify not_in_table refused failing"
+CASE_LIST="default off_empty garbage ci_value readonly nesting attest ingate_attest ingate_runonce ingate_direct cached input_change run_id ci verify not_in_table refused failing"
 run_cases() {
   local c
   for c in ${WIRING_ONLY:-$CASE_LIST}; do "t_$c"; done
@@ -243,6 +283,7 @@ run_cases() {
 MUTATIONS='opt-in-check-removed@@optin=  :@@default off_empty nesting attest
 run-id-check-removed@@runid=  :@@run_id
 ci-check-removed@@ci=  :@@ci
+in-gate-check-removed@@ingate=  :@@ingate_attest ingate_runonce ingate_direct
 ci-check-weakened-to-equals-true@@ci=  [[ "${CI:-}" != true && "${GITHUB_ACTIONS:-}" != true ]] || return 1@@ci_value
 garbage-accepted@@garbage=  :@@garbage
 cache-switch-dropped-by-clean-start@@keep=ALLOW_EXTRA=()@@cached readonly

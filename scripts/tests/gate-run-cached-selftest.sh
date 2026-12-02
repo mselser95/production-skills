@@ -184,6 +184,11 @@ t_readonly() {
   printf 'alphd\n' > "$R/src/a.txt"; GATE_CACHE="readonly" gd; outc; eq "ro miss" "$OUTC" "MISS"
   eq "ro miss wrote nothing" "$(entries)" 1
 }
+t_inherited_ent() { # an `ent` in the CALLER's environment is not ours: cleanup must never remove the file it names
+  printf 'victim\n' > "$C/victim"
+  ent="$C/victim" GATE_CACHE="readonly" gd; eq rc "$RC" 0; outc; eq "the run was a plain readonly miss" "$OUTC" "MISS"
+  [ -f "$C/victim" ] && eq "the file an inherited ent names survives" "$(<"$C/victim")" "victim" || fail "the file an inherited ent names was deleted"
+}
 t_zero_match() {
   g --name z --inputs nonexistent -- count.sh; eq rc1 "$RC" 117; eq ran1 "$(cnt)" 0
   has msg "$(<"$C/stderr")" "inputs matched nothing: refusing to cache over nothing"
@@ -1075,7 +1080,7 @@ CASES="miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unst
  relay_reopen relay_exact relay_tail relay_nul relay_similar relay_straggler relay_term relay_closed_stdout
  stdin_passthrough tools_delimited cache_dir_kind cache_dir_excluded
  stdin_off stdin_untouched relay_unavailable fd_reserved sweep_runs tty_gate
- signal_relay signal_readonly signal_verify signal_fallback signal_noperl relay_int markers"
+ signal_relay signal_readonly signal_verify signal_fallback signal_noperl relay_int inherited_ent markers"
 
 one_case() { # runs in its own subshell; prints one result line
   local n=$1 want="" t0=$SECONDS
@@ -1243,6 +1248,7 @@ int-forwarded-as-int-without-perl@@sigintnoperl=    :@@signal_noperl
 gate-keeps-sigint-ignored@@sigreset=launch=()@@relay_int signal_relay
 readonly-and-fallback-gate-not-signalled@@sigplain=  "${cmd[@]}" <&0; gpid=@@signal_readonly signal_fallback
 verify-gate-not-signalled@@sigverify=    "${cmd[@]}" <&0; gpid=@@signal_verify
+inherited-ent-not-initialised@@entinit=:@@inherited_ent
 marker-dropped-from-the-subject@@keyformat=:@@markers
 EOF
 

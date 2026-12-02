@@ -584,6 +584,8 @@ fi
 
 # ---- the cache ------------------------------------------------------------------
 tmpd="" gpid="" p1="" p2="" gsig="" logged="" termed="" grc=0
+# cleanup removes the file `ent` names: an INHERITED `ent` must never name a victim, so it starts empty
+ent="" # MUT:entinit
 start=$SECONDS
 # How the gate is started (header: SIGNALS): a background job of a non-interactive shell has SIGINT and SIGQUIT ignored, and
 # so would everything it starts. With perl the gate is exec'd through a one-liner that sets both back to the default (same pid).
