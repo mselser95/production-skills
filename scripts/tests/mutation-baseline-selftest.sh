@@ -108,5 +108,14 @@ check "check mode: no results file at all -> both executed" "0 2" "$(runr) $(run
 (EVIDENCE_RESULTS="$EV" MUTATION_BASELINE_SUITES="$SU2" MUTATION_BASELINE_FILE="$TMP/base2.md" bash "$MB" >"$TMP/out3" 2>&1; echo $? >"$TMP/rc3")
 check "check mode: with no run id nothing recorded is trusted (both executed)" "0 2" "$(cat "$TMP/rc3") $(runs)"
 
+# ---- a failing suite: exit 2 AND the tail of its output, so the failure can be diagnosed ----------
+# provenance: candidate; ttl: 2027-02-27; pinning: true
+printf '#!/usr/bin/env bash\nfor i in $(seq 1 40); do echo "suite line $i"; done\nexit 1\n' > "$TMP/f-selftest.sh"
+rm -f "$EV"
+EVIDENCE_RESULTS="$EV" MUTATION_BASELINE_SUITES="$TMP/f-selftest.sh" MUTATION_BASELINE_FILE="$TMP/base4.md" bash "$MB" --write >"$TMP/out4" 2>&1; rc4=$?
+check "failing suite: exit 2" 2 "$rc4"
+check "failing suite: the last line of its output is printed, indented" 1 "$(grep -c '^    suite line 40$' "$TMP/out4")"
+check "failing suite: only the last 30 lines (line 11 yes, line 10 no)" "1 0" "$(grep -c '^    suite line 11$' "$TMP/out4") $(grep -c '^    suite line 10$' "$TMP/out4")"
+
 if (( FAILED > 0 )); then echo "mutation-baseline selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
 echo "mutation-baseline selftest: $CASES case(s) passed"

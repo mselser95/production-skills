@@ -88,6 +88,8 @@ for t in "${SUITES[@]}"; do
     if (( rc != 0 )); then
       echo "mutation-baseline: $name FAILED (rc=$rc) -- counting cases from a failing" >&2
       echo "  suite would record a number nobody can trust. Fix the selftest first." >&2
+      echo "  last 30 lines of its output:" >&2
+      printf '%s\n' "$out" | tail -n 30 | sed 's/^/    /' >&2
       exit 2
     fi
     # Every selftest here ends with a summary carrying its own case count. Take the

@@ -35,7 +35,7 @@
 # PASS EXISTS ONLY FOR A LINE WRITTEN BY AN EXECUTION OF THAT EXACT GATE COMMAND, ON THIS TREE, IN THIS RUN.
 #
 #   evidence-record.sh --run gates       every `main` gate of GATES, in order, stop at the first failure
-#   evidence-record.sh --run selftests   every suite of the ONE suite list below, stop at the first failure
+#   evidence-record.sh --run selftests   every suite of the ONE suite list below, in a bounded pool (SELFTEST_JOBS, below)
 #   evidence-record.sh --run check-fast  the `pre` gates, then the `main` ones
 #   evidence-record.sh --run <id>...     named gates, in the order given (unknown id: exit 2, nothing run)
 #
@@ -111,6 +111,37 @@
 # passes to scripts/gate-run-cached.sh, from `--name` on); read-only, runs nothing. The wiring selftest feeds the REAL
 # table to `gate-run-cached.sh --explain` with it.
 #
+# THE SUITE POOL (`--run selftests`). The suites ran one after another and the step's wall time was the SUM of their
+# durations (719 s on 2 CPUs, 68 suites, measured 2026-12-03; benchmarks/gate-runtime.md). SELFTEST_JOBS is the number of suites running at once: a positive integer (1 to 9999), or
+# unset/empty = min(4, CPUs), no more than a cgroup v2 CPU quota (cpu_jobs below is a COPY of lint-parallel.sh's pick_jobs
+# arithmetic, pinned equal by scripts/tests/selftest-pool-selftest.sh). Anything else exits 2 before any suite runs. A pool of
+# one (SELFTEST_JOBS=1, a one-suite list, or one CPU) IS the old sequential loop, byte for byte: same commands, same order,
+# stops at the first failure, suites keep the recorder's stdin. With two or more:
+#   - every suite is still executed exactly once through the SAME command line (run-once.sh, or the cache wrapper form
+#     for a CACHED_SUITES entry: pre-flight / wrapped / uncached decided per suite by suite_step, one function for both modes) and
+#     writes its own results line when EVIDENCE_RUN_ID is set. Workers get stdin from /dev/null and a PRIVATE TMPDIR
+#     ($TMPDIR/st.XXXXXX/tK, 0700, removed with the pool directory): a suite may assert its temp root is clean, so another
+#     worker's leftovers must never be in it. SELFTEST_JOBS=1 keeps the caller's TMPDIR and stdin.
+#   - each suite's stdout and stderr go to its own files under ONE private directory ($TMPDIR/st.XXXXXX) and are
+#     replayed as `  <name>  ok|cached|FAIL` blocks in SUITE LIST order, each as soon as every suite before it has been
+#     replayed: nothing interleaves, the output does not depend on which suite finished first.
+#   - FAILURE RULE: once the pool has SEEN a failure (the failing worker leaves a stop marker before its verdict) no new suite
+#     is launched; the suites already launched run to completion; every failure that happened is reported, in list order;
+#     exit 1. The suites that never started are counted in one line. (SELFTEST_JOBS=1 stops at the first failure and nothing
+#     else runs.)
+#   - FAIL CLOSED: a worker that ends without a verdict (killed, its output file gone) is a FAILURE of that suite, never a
+#     pass; after the replay an exactly-once guard requires the verdict files to be exactly the launched suites, one record each
+#     (no missing, no extra, no duplicate) or the step fails naming the difference. INT, TERM and HUP stop the pool: the trap ONLY records the
+#     signal (the first one wins; a second changes nothing); the scheduler loop sees it before it launches anything and after
+#     every wait and, outside any trap, sends TERM to every live worker's process group, polls (bounded, 0.1 s steps) up to seven
+#     seconds for them to go (the cache wrapper's own shutdown needs up to 6 s by its own bound, 4.4 s measured worst case, hence 7 s), KILLs what is left, polls two seconds more,
+#     removes the directory, replays what had finished, prints `selftests: interrupted by INT|TERM|HUP: ...` and exits 130 / 143 /
+#     129 (SIGKILL of the recorder cannot be handled: it orphans the workers and leaves the directory). No unbounded wait.
+# Why running them together is sound: run-once.sh appends ONE record per suite in a single write (it refuses an id and
+# command too long for that) and measures the tree with GIT_OPTIONAL_LOCKS=0 (no index refresh, no index.lock); the cache wrapper
+# keys entries by sha256 of the suite's name and inputs and stores through a unique mktemp + mv. A suite that WRITES the
+# checkout would show as +unstable on the others' lines: that is a finding, not something this pool hides.
+#
 # Usage: evidence-record.sh [--attest | --run <gates|selftests|check-fast|id>... | --list <group|cached>]
 # Exit: 0 every gate passed · 1 a gate failed (recorded, then reported) · 2 refused
 # ---- end of header ----------------------------------------------------------------------------------------
@@ -139,9 +170,10 @@ _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # `GATE_CACHE=off make selftests` would be ignored and the suite served from the cache anyway. GATE_CACHE_DIR (where the
 # cache lives) must too: the wrapper's refusal message advises it when there is no usable HOME or XDG_CACHE_HOME. This
 # recorder hands both to the cache wrapper only: run-once.sh builds a gate's environment from ALLOW alone (ALLOW_EXTRA names
-# are kept for this script's own clean start and never reach a gate or a suite).
+# are kept for this script's own clean start and never reach a gate or a suite). SELFTEST_JOBS (the size of the suite pool)
+# is kept for the same reason: this script reads it, no suite does.
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_DIR) # MUT:keep
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_DIR SELFTEST_JOBS) # MUT:keep
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -248,13 +280,13 @@ SUITES=(); SUITE_ERR=""
 resolve_suites() {
   local w p seen=" " ran
   SUITES=(); SUITE_ERR=""
-  for w in "${SUITE_TEMPLATE[@]}"; do
+  for w in ${SUITE_TEMPLATE[@]+"${SUITE_TEMPLATE[@]}"}; do # the +"..." form: bash 3.2 under set -u fails on an EMPTY array's [@]
     [[ -f "$w" ]] || { SUITE_ERR="selftests: $w is missing: a vendored selftest nothing runs here is first exercised in someone else's CI"; return 1; }
   done
-  for w in "${SUITE_REQUIRED[@]}"; do
+  for w in ${SUITE_REQUIRED[@]+"${SUITE_REQUIRED[@]}"}; do
     [[ -f "$w" ]] || { SUITE_ERR="selftests: $w is missing: it was run by name in CI and must stay"; return 1; }
   done
-  for p in "${SUITE_GLOBS[@]}" "${SUITE_TEMPLATE[@]}"; do
+  for p in ${SUITE_GLOBS[@]+"${SUITE_GLOBS[@]}"} ${SUITE_TEMPLATE[@]+"${SUITE_TEMPLATE[@]}"}; do
     # shellcheck disable=SC2086  # the glob IS the point
     for w in $p; do
       [[ -f "$w" ]] || continue
@@ -262,7 +294,7 @@ resolve_suites() {
     done
   done
   ran=" ${SUITES[*]+"${SUITES[*]}"} "
-  for w in "${SUITE_REQUIRED[@]}"; do
+  for w in ${SUITE_REQUIRED[@]+"${SUITE_REQUIRED[@]}"}; do
     case "$ran" in *" $w "*) ;; *) SUITES=(); SUITE_ERR="selftests: $w exists but the glob did not run it"; return 1 ;; esac
   done
   (( ${#SUITES[@]} > 0 )) || { SUITE_ERR="selftests: found ZERO selftests -- refusing to report a pass over an empty set"; return 1; }
@@ -323,7 +355,7 @@ CFLAGS=()
 cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when the suite is not in the table
   local e w ws
   CFLAGS=()
-  for e in "${CACHED_SUITES[@]}"; do
+  for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do
     if [[ "${e%%|*}" == "$1" ]]; then read -ra ws <<<"${e#*|}"; for w in "${ws[@]}"; do CFLAGS+=(--inputs "$w"); done; return 0; fi # MUT:lookup
   done
   return 1
@@ -333,7 +365,7 @@ cache_wrapper_args() { # SUITE: WARGS = the wrapper's arguments for the suite (o
   cache_inputs "$1" || return 1
   WARGS=(--name "selftest:${1##*/}" ${CFLAGS[@]+"${CFLAGS[@]}"} -- bash scripts/run-once.sh --quiet --count "selftest:$1" -- bash "$1")
 }
-list_cached() { local e; for e in "${CACHED_SUITES[@]}"; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done; } # MUT:listcached
+list_cached() { local e; for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done; } # MUT:listcached
 CACHE_WHY=""
 cache_refused() { # 0 when an exclusion refuses the cache (sets CACHE_WHY): a run id, inside a gate, CI (any non-empty CI or GITHUB_ACTIONS value)
   [[ -z "${EVIDENCE_RUN_ID:-}" ]] || { CACHE_WHY="EVIDENCE_RUN_ID is set"; return 0; } # MUT:runid
@@ -354,54 +386,269 @@ wrapped_failed() { # CODE: the step's FAIL report for a wrapped run that returne
   echo "FAIL"; printf 'gate-cache: exit %d: the wrapper refused or the suite itself exited %d — either way it is a failure; nothing was re-run\n' "$1" "$1"; printf '%s\n' "$tl"
 }
 PF_RC=0 PF_ERR="" PF_MSG=""
-run_suites() {
-  local t n=0 nc=0 tl rc cached ef plain
-  case "${GATE_CACHE:-}" in ""|off|on|readonly|verify) ;; *) echo "evidence-record: GATE_CACHE='${GATE_CACHE}' is not valid; accepted values: on, readonly, verify (use the cache), off (never), or unset/empty (= on)" >&2; return 2 ;; esac # MUT:garbage
-  case "${GATE_CACHE:-}" in on|readonly|verify) if cache_refused; then echo "gate-cache: not used: $CACHE_WHY" >&2; fi ;; esac # MUT:explicit
-  resolve_suites || { echo "$SUITE_ERR" >&2; return 2; }
-  for t in "${SUITES[@]}"; do
-    printf '  %-52s ' "$(basename "$t")"
-    cached=0
-    if cache_allowed && cache_wrapper_args "$t"; then
-      # NOTHING RUNS TWICE. The question "can the wrapper use its cache location?" is asked BEFORE, never after a run, and
-      # whatever a wrapped run returns is final: a non-zero exit (116 included: a suite may exit 116 itself) FAILS the step and
-      # nothing is re-run. In default mode (GATE_CACHE unset or empty) with no GATE_CACHE_DIR, nobody asked for a cache, so
-      # the wrapper is first run with --explain (same arguments; it runs nothing): 116 (no usable default HOME / XDG_CACHE_HOME
-      # location) prints one stderr line and runs the suite UNWRAPPED, once; 119 runs it wrapped, once; anything else (117: a
-      # usage error or a broken CACHED_SUITES entry) FAILS the step and the suite is not run. An explicit on, readonly or
-      # verify, or a GATE_CACHE_DIR the caller set, asks for the cache: no pre-flight, the wrapped run is final (116, 117,
-      # 118 and 119 fail the step). The wrapper's own stderr, its "not caching this run" notice included, is passed through.
-      plain=0
-      if [[ -z "${GATE_CACHE:-}" && -z "${GATE_CACHE_DIR:-}" ]]; then # MUT:preflight # MUT:cachedir
-        preflight
-        case "$PF_RC" in
-          116) echo "gate-cache: not used: $PF_MSG; running the suite uncached" >&2; plain=1 ;; # MUT:degrade
-          119) ;;
-          *) printf '%s\n' "$PF_ERR" >&2; echo "FAIL"; printf 'gate-cache: exit %d: the wrapper refused; the suite was not run\n' "$PF_RC"; return 1 ;; # MUT:preflightother
-        esac
-      fi
-      if (( plain )); then
-        tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$? # MUT:swallow
-      else
-        ef=$(mktemp "${TMPDIR:-/tmp}/er-gate-cache.XXXXXX" 2>/dev/null) || ef=/dev/null
-        tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?
-        if [[ "$ef" != /dev/null ]]; then cat "$ef" >&2; rm -f "$ef"; fi
-        case "$rc" in
-          116) wrapped_failed "$rc"; return 1 ;; # MUT:rerun
-          117|118|119) wrapped_failed "$rc"; return 1 ;; # MUT:refused
-        esac
-        if [[ "$rc" == 0 && "$tl" == "gate-cache: HIT "* ]]; then cached=1; fi # MUT:hit
-      fi
-    else
-      tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
+SS_CACHED=0
+suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (the sequential loop and every pool worker call this one function). Prints what follows the name on stdout: ok | cached + the wrapper's line | FAIL + the detail. Returns 0 (passed or served from the cache: SS_CACHED says which) or 1 (FAIL)
+  local t=$1 tl rc cached ef plain
+  cached=0
+  if cache_allowed && cache_wrapper_args "$t"; then
+    # NOTHING RUNS TWICE. The question "can the wrapper use its cache location?" is asked BEFORE, never after a run, and
+    # whatever a wrapped run returns is final: a non-zero exit (116 included: a suite may exit 116 itself) FAILS the step and
+    # nothing is re-run. In default mode (GATE_CACHE unset or empty) with no GATE_CACHE_DIR, nobody asked for a cache, so
+    # the wrapper is first run with --explain (same arguments; it runs nothing): 116 (no usable default HOME / XDG_CACHE_HOME
+    # location) prints one stderr line and runs the suite UNWRAPPED, once; 119 runs it wrapped, once; anything else (117: a
+    # usage error or a broken CACHED_SUITES entry) FAILS the step and the suite is not run. An explicit on, readonly or
+    # verify, or a GATE_CACHE_DIR the caller set, asks for the cache: no pre-flight, the wrapped run is final (116, 117,
+    # 118 and 119 fail the step). The wrapper's own stderr, its "not caching this run" notice included, is passed through.
+    plain=0
+    if [[ -z "${GATE_CACHE:-}" && -z "${GATE_CACHE_DIR:-}" ]]; then # MUT:preflight # MUT:cachedir
+      preflight
+      case "$PF_RC" in
+        116) echo "gate-cache: not used: $PF_MSG; running the suite uncached" >&2; plain=1 ;; # MUT:degrade
+        119) ;;
+        *) printf '%s\n' "$PF_ERR" >&2; echo "FAIL"; printf 'gate-cache: exit %d: the wrapper refused; the suite was not run\n' "$PF_RC"; return 1 ;; # MUT:preflightother
+      esac
     fi
-    if (( rc == 0 )); then
-      if (( cached )); then echo "cached"; printf '    %s\n' "$tl"; nc=$((nc+1)); else echo "ok"; fi
-    else echo "FAIL"; printf '%s\n' "$tl"; return 1; fi
-    n=$((n+1))
-  done
+    if (( plain )); then
+      tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$? # MUT:swallow
+    else
+      ef=$(mktemp "${TMPDIR:-/tmp}/er-gate-cache.XXXXXX" 2>/dev/null) || ef=/dev/null
+      tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?
+      if [[ "$ef" != /dev/null ]]; then cat "$ef" >&2; rm -f "$ef"; fi
+      case "$rc" in
+        116) wrapped_failed "$rc"; return 1 ;; # MUT:rerun
+        117|118|119) wrapped_failed "$rc"; return 1 ;; # MUT:refused
+      esac
+      if [[ "$rc" == 0 && "$tl" == "gate-cache: HIT "* ]]; then cached=1; fi # MUT:hit
+    fi
+  else
+    tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
+  fi
+  SS_CACHED=0
+  if (( rc == 0 )); then
+    if (( cached )); then echo "cached"; printf '    %s\n' "$tl"; SS_CACHED=1; else echo "ok"; fi
+  else echo "FAIL"; printf '%s\n' "$tl"; return 1; fi
+  return 0
+}
+print_summary() { # PASSED CACHED: the step's summary, in the two formats it has always had
+  local n=$1 nc=$2
   if (( nc > 0 )); then echo "selftests: $((n-nc)) ok, $nc cached, 0 failed"; else echo "selftests: $n passed"; fi
   if (( nc > 0 )); then echo "selftests: $nc served from the cache -- GATE_CACHE=off make selftests runs them"; fi # MUT:hint
+}
+cpu_jobs() { # the default pool size, printed: min(4, cores), no more than a cgroup v2 CPU quota. The block between the if and the fi is a COPY of
+  # scripts/lint-parallel.sh's `pick_jobs` (the same arithmetic, byte for byte); scripts/tests/selftest-pool-selftest.sh pins the two equal.
+  local jobs quota period
+  if [ -z "${jobs:-}" ]; then
+    jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || jobs=""
+    case $jobs in '' | *[!0-9]*) jobs=$(sysctl -n hw.ncpu 2>/dev/null) || jobs="" ;; esac
+    case $jobs in '' | *[!0-9]* | 0) jobs=2 ;; esac
+    [ "$jobs" -le 4 ] || jobs=4
+    # a container's CPU quota (cgroup v2) is invisible to getconf (measured: oversubscribing it is slower)
+    if [ -r /sys/fs/cgroup/cpu.max ] && read -r quota period < /sys/fs/cgroup/cpu.max; then
+      case $quota$period in
+        *[!0-9]*) ;;
+        *) quota=$(((quota + period - 1) / period)); [ "$quota" -lt 1 ] || [ "$jobs" -le "$quota" ] || jobs=$quota ;;
+      esac
+    fi
+  fi
+  printf '%s' "$jobs"
+}
+run_suites_seq() { # the sequential loop: one suite after another, stops at the first failure (SELFTEST_JOBS=1)
+  local t n=0 nc=0
+  for t in "${SUITES[@]}"; do
+    printf '  %-52s ' "$(basename "$t")"
+    suite_step "$t" || return 1
+    nc=$((nc+SS_CACHED))
+    n=$((n+1))
+  done
+  print_summary "$n" "$nc"
+}
+# ---- the pool (two or more suites at once). State is global so the signal handler and the helpers share it. ----
+POOL_D=""; POOL_PID=(); POOL_START=(); POOL_DONE=()
+POOL_NEXT=0 POOL_RUNNING=0 POOL_CURSOR=0 POOL_N=0 POOL_NC=0 POOL_F=0 POOL_SKIP=0
+pool_exit() { # EXIT (every path): close the wake-up pipe, remove the private directory
+  exec 3>&-
+  if [[ -n "${POOL_D:-}" ]]; then case $POOL_D in */st.*) rm -rf -- "$POOL_D" ;; esac; fi
+}
+POOL_SIG=""; POOL_INTR=0; POOL_KILLED=0
+POOL_GRACE=70 # MUT:poolgrace  (tenths of a second between the TERM and the KILL: the cache wrapper's own shutdown needs up to 6 s by its own bound, 4.4 s measured worst case, hence 7 s; see gate-run-cached.sh stop_pids)
+pool_sig() { # CODE: THE TRAP RECORDS THE SIGNAL AND RETURNS, nothing else (first signal wins). bash 3.2 aborts a handler when the scheduler's `read -t` times out inside it, so a shutdown run here is timing-dependent; pool_halt runs from the scheduler loop instead
+  [[ -n "$POOL_SIG" ]] || POOL_SIG=$1
+}
+pool_alive() { # 0 when any launched worker that has not reported still has a process in its group
+  local k
+  for (( k = 0; k < POOL_NEXT; k++ )); do
+    [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    if kill -0 -- "-${POOL_PID[k]}" 2>/dev/null; then return 0; fi
+  done
+  return 1
+}
+pool_halt() { # runs from the scheduler loop, outside any trap, every wait bounded: TERM every live worker's group, poll up to POOL_GRACE tenths of a second, KILL what is left, poll up to 2 s more, then account for every launched worker
+  local k n
+  for (( k = 0; k < POOL_NEXT; k++ )); do
+    [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    kill -TERM -- "-${POOL_PID[k]}" 2>/dev/null # MUT:poolterm
+  done
+  n=0
+  while (( n < POOL_GRACE )) && pool_alive; do # MUT:poolbounded
+    sleep 0.1; n=$((n+1)) # MUT:poolsleep
+  done
+  for (( k = 0; k < POOL_NEXT; k++ )); do
+    [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    kill -KILL -- "-${POOL_PID[k]}" 2>/dev/null # MUT:poolkill
+  done
+  n=0
+  while (( n < 20 )) && pool_alive; do sleep 0.1; n=$((n+1)); done
+  for (( k = 0; k < POOL_NEXT; k++ )); do
+    [[ -n "${POOL_DONE[k]:-}" ]] || pool_gone "$k"
+  done
+}
+pool_worker() { # INDEX SUITE: runs in its own process group; leaves its verdict in $POOL_D/INDEX.verdict (one line: suite TAB kind) and wakes the scheduler
+  local k=$1 t=$2 rc=0 kind first=""
+  trap - INT TERM HUP
+  trap 'printf "%s\n" "$k" >&3' EXIT
+  # A PRIVATE TEMP ROOT per worker ($POOL_D/tK, mode 0700; TMPDIR is on run-once's allowlist, so the suite sees it): a suite may assert
+  # that its temp root is clean (assemble-parity-selftest.sh: "temp root polluted"), and with a root of its own another worker's leftovers
+  # can never be mistaken for this suite's. It goes with the pool directory. The sequential path leaves the caller's TMPDIR alone.
+  ( exec 3>&-
+    { mkdir -m 700 "$POOL_D/t$k" 2>/dev/null && export TMPDIR="$POOL_D/t$k"; } || { echo "FAIL"; echo "selftest-pool: cannot create a private temp root for $t"; exit 1; } # MUT:pooltmp
+    suite_step "$t" ) >"$POOL_D/$k.out" 2>"$POOL_D/$k.err" </dev/null; rc=$?
+  case $rc in
+    0) first=""; read -r first <"$POOL_D/$k.out" 2>/dev/null || first=""
+       if [[ "$first" == cached ]]; then kind=cached; else kind=ok; fi ;;
+    1) kind=fail; : > "$POOL_D/stop" ;; # the stop marker BEFORE the verdict: nothing starts after a failure is known
+    *) kind=died; : > "$POOL_D/stop" ;; # the step was killed from outside: not a verdict a pass can come from
+  esac
+  printf '%s\t%s\n' "$t" "$kind" > "$POOL_D/$k.v.tmp" && mv -f "$POOL_D/$k.v.tmp" "$POOL_D/$k.verdict"
+}
+pool_launch() { # INDEX: start the suite in a process group of its own (job control on for this one command)
+  local k=$1
+  set -m
+  pool_worker "$k" "${SUITES[k]}" &
+  POOL_PID[k]=$!
+  set +m
+  POOL_START[k]=1; POOL_NEXT=$((k+1)); POOL_RUNNING=$((POOL_RUNNING+1))
+  printf '%s\n' "${POOL_PID[k]}" > "$POOL_D/$k.pid"
+}
+pool_gone() { # INDEX: this worker is finished; a finish with no verdict file stops new suites too
+  POOL_DONE[$1]=1; POOL_RUNNING=$((POOL_RUNNING-1))
+  [[ -f "$POOL_D/$1.verdict" ]] || : > "$POOL_D/stop"
+}
+pool_event() { # block for one worker to report (at most a second), then account for every worker that is gone without reporting (killed: its EXIT trap never ran)
+  local line k
+  if read -r -t 1 line <&3 2>/dev/null; then
+    case $line in ''|*[!0-9]*) ;; *) if (( line < POOL_NEXT )) && [[ -z "${POOL_DONE[line]:-}" ]]; then pool_gone "$line"; fi ;; esac
+  fi
+  for (( k = 0; k < POOL_NEXT; k++ )); do
+    [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    if ! kill -0 "${POOL_PID[k]}" 2>/dev/null; then # MUT:poolscan
+      pool_gone "$k"
+      kill -KILL -- "-${POOL_PID[k]}" 2>/dev/null # what the dead worker left running
+    fi
+  done
+}
+pool_flush() { # FINAL: replay, in LIST order, every suite whose worker is finished; stops at the first one still running (and, unless FINAL, at the first one not started)
+  local k t kind=""
+  while (( POOL_CURSOR < ${#SUITES[@]} )); do
+    k=$POOL_CURSOR; t=${SUITES[k]}
+    if [[ -n "${POOL_START[k]:-}" ]]; then [[ -n "${POOL_DONE[k]:-}" ]] || return 0 # MUT:poolorder
+    else (( $1 )) || return 0; fi
+    POOL_CURSOR=$((k+1))
+    kind=""
+    if [[ -n "${POOL_START[k]:-}" && -f "$POOL_D/$k.verdict" ]]; then IFS=$'\t' read -r _ kind <"$POOL_D/$k.verdict" 2>/dev/null || kind=""; fi
+    if [[ -z "${POOL_START[k]:-}" ]]; then POOL_SKIP=$((POOL_SKIP+1)); continue; fi
+    # interrupted: a worker the shutdown stopped has no verdict of its own to replay; it is counted in the summary line, not printed as a result
+    if (( POOL_INTR )); then case $kind in ok|cached|fail) ;; *) POOL_KILLED=$((POOL_KILLED+1)); continue ;; esac; fi
+    printf '  %-52s ' "${t##*/}"
+    case $kind in
+      ok|cached|fail)
+        if [[ -f "$POOL_D/$k.out" && -f "$POOL_D/$k.err" ]]; then
+          cat "$POOL_D/$k.err" >&2; cat "$POOL_D/$k.out"
+          case $kind in ok) POOL_N=$((POOL_N+1)) ;; cached) POOL_N=$((POOL_N+1)); POOL_NC=$((POOL_NC+1)) ;; *) POOL_F=$((POOL_F+1)) ;; esac # MUT:poolfailcount
+        else echo "FAIL"; printf 'selftest-pool: the output files of %s are gone: a verdict without its output is a failure\n' "$t"; POOL_F=$((POOL_F+1)); fi ;; # MUT:poolgone
+      *) echo "FAIL"; printf 'selftest-pool: no verdict for %s: its worker ended without one (%s): a suite without a verdict is a failure\n' "$t" "${kind:-killed}"; POOL_F=$((POOL_F+1)) ;; # MUT:poolnoverdict
+    esac
+  done
+}
+pool_guard() { # THE EXACTLY-ONCE GUARD: the verdict files must be exactly the launched suites, one record each, naming that suite. Prints each problem; returns 1 when there is one.
+  local k t f base l first lines bad=0 stopped=0
+  [[ -e "$POOL_D/stop" ]] && stopped=1
+  for (( k = 0; k < ${#SUITES[@]}; k++ )); do
+    t=${SUITES[k]}
+    if [[ -n "${POOL_START[k]:-}" ]]; then
+      if [[ ! -f "$POOL_D/$k.verdict" ]]; then echo "selftests: exactly-once guard: no verdict for $t"; bad=1; continue; fi
+      lines=0; first=""
+      while IFS= read -r l || [[ -n "$l" ]]; do lines=$((lines+1)); [[ $lines -gt 1 ]] || first=$l; done <"$POOL_D/$k.verdict"
+      if (( lines != 1 )); then echo "selftests: exactly-once guard: $t has $lines verdict records, not one"; bad=1
+      elif [[ "$first" != "$t"$'\t'* ]]; then echo "selftests: exactly-once guard: the verdict in slot $k does not name $t"; bad=1; fi
+    elif (( ! stopped )); then echo "selftests: exactly-once guard: $t never started and no failure stopped the pool"; bad=1 # MUT:poolneverstarted
+    fi
+  done
+  for f in "$POOL_D"/*verdict*; do
+    [[ -e "$f" ]] || continue
+    base=${f##*/}; k=${base%.verdict}
+    case $k in ''|*[!0-9]*) echo "selftests: exactly-once guard: unexpected record $base"; bad=1; continue ;; esac
+    if [[ "$base" != "$k.verdict" || -z "${POOL_START[k]:-}" ]]; then echo "selftests: exactly-once guard: unexpected record $base"; bad=1; fi
+  done
+  return "$bad"
+}
+pool_main() { # JOBS: the pool; returns the step's exit status
+  local jobs=$1 total=${#SUITES[@]} k guard_bad=0 line signame
+  POOL_PID=(); POOL_START=(); POOL_DONE=()
+  POOL_NEXT=0 POOL_RUNNING=0 POOL_CURSOR=0 POOL_N=0 POOL_NC=0 POOL_F=0 POOL_SKIP=0 POOL_SIG="" POOL_INTR=0 POOL_KILLED=0
+  POOL_D="" # the traps first: no window between the directory's creation and its cleanup (pool_exit copes with an empty POOL_D)
+  trap pool_exit EXIT
+  trap 'pool_sig 130' INT # MUT:trapint
+  trap 'pool_sig 143' TERM
+  trap 'pool_sig 129' HUP
+  POOL_D=$(mktemp -d "${TMPDIR:-/tmp}/st.XXXXXX") || { echo "evidence-record: cannot create the pool's directory under ${TMPDIR:-/tmp}" >&2; POOL_D=""; return 2; }
+  mkfifo "$POOL_D/q" && exec 3<>"$POOL_D/q" || { echo "evidence-record: cannot create the pool's wake-up pipe" >&2; return 2; }
+  # A signal only sets POOL_SIG (the traps above); this loop looks at it before it launches anything and after every wait.
+  while (( POOL_NEXT < total )); do
+    [[ -z "$POOL_SIG" ]] || break # MUT:poolsigcheck
+    if (( POOL_RUNNING >= jobs )); then pool_event; pool_flush 0; continue; fi # MUT:poolbound
+    [[ ! -e "$POOL_D/stop" ]] || break # a failure is known: nothing new starts # MUT:poolstop
+    pool_launch "$POOL_NEXT"
+  done
+  while (( POOL_RUNNING > 0 )) && [[ -z "$POOL_SIG" ]]; do pool_event; pool_flush 0; done
+  if [[ -n "$POOL_SIG" ]]; then
+    # INTERRUPTED: the shutdown, outside any trap and with every wait bounded; a second signal only finds POOL_SIG already set
+    POOL_INTR=1
+    pool_halt
+    pool_flush 1
+    case $POOL_SIG in 130) signame=INT ;; 143) signame=TERM ;; *) signame=HUP ;; esac
+    echo "selftests: interrupted by $signame: $POOL_F failed, $POOL_N passed, $POOL_KILLED stopped mid-run, $POOL_SKIP not started"
+    return "$POOL_SIG"
+  fi
+  for (( k = 0; k < POOL_NEXT; k++ )); do { wait "${POOL_PID[k]}"; } 2>/dev/null; done
+  pool_flush 1
+  pool_guard || guard_bad=1 # MUT:poolguard
+  if (( POOL_F > 0 || guard_bad )); then
+    line="selftests: $POOL_F failed, $POOL_N passed"
+    if (( POOL_NC > 0 )); then line="$line ($POOL_NC cached)"; fi
+    if (( POOL_SKIP > 0 )); then line="$line, $POOL_SKIP not started after the first failure"; fi
+    echo "$line"
+    return 1
+  fi
+  print_summary "$POOL_N" "$POOL_NC"
+}
+run_suites_pool() { # JOBS: pool_main, then the directory and the traps are gone whatever it returned
+  local rc
+  pool_main "$1"; rc=$?
+  pool_exit; POOL_D="" # before the traps are reset: no window with the default handlers and a live directory
+  trap - EXIT INT TERM HUP
+  if [[ -n "$POOL_SIG" && "$rc" != "$POOL_SIG" ]]; then echo "selftests: interrupted after the last suite finished" >&2; rc=$POOL_SIG; fi # a signal that arrived after the loops: still honoured
+  return "$rc"
+}
+run_suites() {
+  local jobs
+  case "${GATE_CACHE:-}" in ""|off|on|readonly|verify) ;; *) echo "evidence-record: GATE_CACHE='${GATE_CACHE}' is not valid; accepted values: on, readonly, verify (use the cache), off (never), or unset/empty (= on)" >&2; return 2 ;; esac # MUT:garbage
+  jobs=${SELFTEST_JOBS-}
+  if [[ -z "$jobs" ]]; then jobs=$(cpu_jobs)
+  else case $jobs in *[!0-9]*|0*|?????*) echo "evidence-record: SELFTEST_JOBS='$jobs' is not valid; it must be a positive integer (1 to 9999), or unset/empty for min(4, CPUs)" >&2; return 2 ;; esac; fi # MUT:badjobs
+  case "${GATE_CACHE:-}" in on|readonly|verify) if cache_refused; then echo "gate-cache: not used: $CACHE_WHY" >&2; fi ;; esac # MUT:explicit
+  resolve_suites || { echo "$SUITE_ERR" >&2; return 2; }
+  if (( jobs > ${#SUITES[@]} )); then jobs=${#SUITES[@]}; fi
+  if (( jobs <= 1 )); then run_suites_seq; else run_suites_pool "$jobs"; fi
 }
 ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$1" == all || "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
 if [[ "$list_group" == cached ]]; then list_cached; exit $?; fi

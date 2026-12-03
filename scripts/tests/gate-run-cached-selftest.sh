@@ -927,6 +927,33 @@ t_relay_int() { # a terminal's Ctrl-C goes to the whole foreground group: the ga
   eq "nothing stored" "$(entries)" 0; eq "run directory removed" "$(dotfiles)" 0
   [ -n "$FAILS" ] || INFO="measured: wrapper rc $rc, gate saw INT, child saw INT, log $OUTC, entries $(entries)"
 }
+t_signal_ignored() { # a gate that ignores INT and TERM: the wrapper still exits within its grace, KILLing the gate
+  local sig wrc gp="" rc
+  mkfifos started.fifo never.fifo; fifo_write 5 started.fifo
+  cat > "$C/bin/stubborn.sh" <<EOF
+#!/usr/bin/env bash
+trap '' INT TERM
+exec 3<>"$C/never.fifo"
+echo \$\$ > "$C/started.fifo"
+read -r -u 3 x
+EOF
+  chmod +x "$C/bin/stubborn.sh"
+  SIGCAP=10   # the grace is 2 s (+1 s after KILL): a wrapper that waits for the gate ends only at this cap, rc 142
+  for sig in INT TERM; do
+    wrc=143; [ "$sig" != INT ] || wrc=130
+    gp=""
+    sigstart "$BASH_BIN" "$subject" --name "ig-$sig" --inputs src -- stubborn.sh
+    IFS= read -r -t 30 -u 5 gp
+    if [ -z "$gp" ]; then fail "$sig: the gate never started"; kill -KILL "$WP" 2>/dev/null; wait "$WP" 2>/dev/null; break; fi
+    kill -s "$sig" "$WP"; wait "$WP"; rc=$?
+    if kill -0 "$gp" 2>/dev/null; then fail "$sig: the gate (pid $gp) is still running after the wrapper exited"; kill -KILL "$gp" 2>/dev/null; fi
+    eq "$sig: the wrapper's rc (142 = it waited for a gate that ignores the signal)" "$rc" "$wrc"
+    outc; eq "$sig: the log" "$OUTC" "INTERRUPTED"
+    eq "$sig: nothing stored" "$(entries)" 0; eq "$sig: run directory removed" "$(dotfiles)" 0
+    [ -z "$FAILS" ] || break
+  done
+  exec 5>&-
+}
 marker_problems() { # subject-text table-text -> PROBLEMS: a `# MUT:<id>` marker without a table row, or a row naming a marker the subject lacks
   local l rest pair m re='# MUT:([A-Za-z0-9_]+)( |$)' marks=" " rows=" " spec
   PROBLEMS=""
@@ -1082,7 +1109,7 @@ CASES="miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unst
  relay_reopen relay_exact relay_tail relay_nul relay_similar relay_straggler relay_term relay_closed_stdout
  stdin_passthrough tools_delimited cache_dir_kind cache_dir_excluded
  stdin_off stdin_untouched relay_unavailable fd_reserved sweep_runs tty_gate
- signal_relay signal_readonly signal_verify signal_fallback signal_noperl relay_int inherited_ent markers"
+ signal_relay signal_readonly signal_verify signal_fallback signal_noperl relay_int signal_ignored inherited_ent markers"
 
 one_case() { # runs in its own subshell; prints one result line
   local n=$1 want="" t0=$SECONDS
@@ -1229,6 +1256,7 @@ marker-without-random-part@@markerfixed=  marker=$'\037'"gate-cache-end:fixed"@@
 relay-failed-sink-reported-ok@@relaysink=  if ($i >= 0) { put(substr($buf, 0, $i)); exit 0; }@@relay_closed_stdout
 failed-relay-stored@@relayok=  if false; then :@@relay_closed_stdout
 gate-not-killed-on-term@@gatekill=    :@@relay_term
+signal-path-waits-forever@@bounded=  wait "$@" 2>/dev/null; while [ "$i" -lt 20 ]; do@@signal_ignored
 newline-path-guard-removed@@nlpath=:@@newline_path
 stat-count-removed@@countstat=:@@count_layer
 hash-count-removed@@counthash=:@@count_layer

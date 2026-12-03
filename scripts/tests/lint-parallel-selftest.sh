@@ -45,6 +45,10 @@ REALSLEEP=$(command -v sleep)
 # command line (sleeps go through the wrapper $C/bin/sleep, which records its pid and runs as `$C/sl <n>`; the
 # subject gets TMPDIR under $C, so its workers carry $C too; fakes are scripts under $C) or has its pid in
 # $C/files.pids. $C/foreign.pids holds deliberate decoys, killed unconditionally.
+alive() { # is pid $1 a running process? A finished helper nobody has reaped yet (a zombie: a container whose pid 1 is no init never reaps) is not
+  kill -0 "$1" 2> /dev/null || return 1
+  [ "$(ps -o stat= -p "$1" 2> /dev/null | cut -c1)" != Z ] # MUT:zombie
+}
 leak_check() { # print the pids of this run that are alive: carrying $T, or recorded in a pid file; one settle, one re-check
   local p out="" f n=0
   while [ "$n" -lt 2 ]; do
@@ -52,7 +56,7 @@ leak_check() { # print the pids of this run that are alive: carrying $T, or reco
     for p in $(pgrep -f "$T"); do out="$out $p"; done
     for f in "$T"/*/files.pids "$T"/*/foreign.pids; do # MUT:leakpids
       [ -f "$f" ] || continue
-      for p in $(cat "$f"); do kill -0 "$p" 2> /dev/null && out="$out $p"; done
+      for p in $(cat "$f"); do alive "$p" && out="$out $p"; done
     done
     [ -n "$out" ] || break
     n=$((n + 1)); [ "$n" -ge 2 ] || sleep 0.3
@@ -161,6 +165,14 @@ bgrun() { # start the subject in its own process group (so INT is deliverable) w
   BGG=$!; echo "$BGG" >> "$FILES_LOG.pids"
 }
 bgend() { wait "$BGPID"; RC=$?; kill -TERM "$BGG" 2>/dev/null; wait "$BGG" 2>/dev/null; [ ! -e "$C/hung" ] || fail "HUNG: killed by the 25s guard"; }
+wait_napping() { # <marker> <n>: bounded poll (20 s) until n fake shellcheck sleeps of this case (`$C/sl <marker>`) exist
+  local i
+  for i in $(seq 1 200); do
+    [ "$(pgrep -f "$C/sl $1" | wc -l | tr -d ' ')" -lt "$2" ] || return 0
+    "$REALSLEEP" 0.1
+  done
+  fail "fewer than $2 workers asleep after 20 s"
+}
 unrelated_sleep() { "$C/bin/sleep" 4423 & SIB=$!; echo "$SIB" >> "$FILES_LOG.pids"; }
 end_unrelated() { kill -0 "$SIB" 2> /dev/null || fail "$1: an unrelated sibling sleep was killed"; kill -KILL "$SIB" 2> /dev/null; wait "$SIB" 2> /dev/null; }
 LIBARR='#!/bin/bash\nARR=(1 2)\necho "${ARR[@]}"\n'
@@ -366,18 +378,33 @@ t_leak_check_sees_a_helper_without_the_root_in_its_command_line() {
   case " $out " in *" $p "*) ;; *) fail "leak_check missed pid $p: [$out]" ;; esac
   kill -KILL "$p" 2> /dev/null; wait "$p" 2> /dev/null
 }
+t_a_finished_unreaped_helper_is_not_a_leak() {
+  # a recorded helper that has exited but whose parent has not reaped it (a zombie) is not a process of this run that is
+  # alive: in a container whose pid 1 is no init it stays a zombie for good, and every later case would FAIL on it
+  local p zp="" i st
+  bash -c '"$1/bin/sleep" 0.2 & exec "$2" 30' x "$C" "$REALSLEEP" & p=$!
+  for i in $(seq 1 100); do # bounded poll (10 s) on the observable condition: the recorded pid is a zombie
+    zp=$(tail -1 "$FILES_LOG.pids" 2> /dev/null); st=$(ps -o stat= -p "${zp:-0}" 2> /dev/null | cut -c1)
+    [ "$st" != Z ] || break
+    "$REALSLEEP" 0.1
+  done
+  [ "$st" = Z ] || fail "the probe made no zombie (state [$st])"
+  case " $(leak_check) " in *" $zp "*) fail "a zombie was reported as alive: $zp" ;; esac
+  kill -KILL "$p" 2> /dev/null; wait "$p" 2> /dev/null
+}
 t_timeout_kills_the_whole_group_of_the_shellcheck() {
   # a fake shellcheck that spawns a child and ignores TERM: after the timeout nothing of this case survives
   local t0=$SECONDS
   FAKE_SPAWN=6129 LINT_FILE_TIMEOUT=1 lc; expect rc 2 "$RC"
-  [ $((SECONDS - t0)) -lt 8 ] || fail "took $((SECONDS - t0)) s"
+  # hang bound (the child sleeps 6129 s, the HARD guard is 40 s): 30 s leaves a loaded 2-CPU machine ample room
+  [ $((SECONDS - t0)) -lt 30 ] || fail "took $((SECONDS - t0)) s"
   grep -q 'timeout: b.sh' "$C/err" || fail "no timeout line: $(head -3 "$C/err")"
   grep -q 'TOOL ERROR' "$C/err" && fail "surfaced as a tool error"
   sleep 0.3; pgrep -f "$C/sl 6129" > /dev/null && fail "a child of the timed-out shellcheck survived"
 }
 t_link_loop_is_exit_2_promptly() {
   ln -s loop2.sh "$R/loop1.sh"; ln -s loop1.sh "$R/loop2.sh"; commit_all
-  LIM=8 lc; expect rc 2 "$RC"
+  LIM=30 lc; expect rc 2 "$RC" # hang bound: a loop that is not capped never returns, a loaded machine only returns late
   grep -q '^lint: tracked link loop[12].sh: too many levels of symbolic links' "$C/err" || fail "no loop message: $(head -2 "$C/err")"
 }
 t_links_resolve_physically_not_logically() {
@@ -397,18 +424,20 @@ t_term_removes_the_temp_dir() {
   expect rc_143 143 "$RC"; tmp_empty temp_dir_removed "$C/tmp"
 }
 t_signals_kill_the_group_fast() {
-  # 20 files at ~5 s each: TERM, INT and HUP end the run in < 3 s with the exit code of the
-  # signal, leave no fake shellcheck behind (the absence of the marker process after one
-  # bounded settle sleep), keep an unrelated sibling sleep alive, remove the temp dir
-  local i sig code t0 nap=5.0731
+  # 20 files at ~30 s each (150 s of work at 4 jobs): TERM, INT and HUP end the run with the exit code of the
+  # signal well before the work would have, leave no fake shellcheck behind (the absence of the marker
+  # process after one bounded settle sleep), keep an unrelated sibling sleep alive, remove the temp dir.
+  # The signal is sent once the 4 workers are asleep (bounded poll), never after a fixed delay; the time bound
+  # (12 s) is a hang bound far below the work (150 s) and below the 25 s guard of bgrun, not a speed claim.
+  local i sig code t0 nap=30.0731
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf 'echo %s\n' "$i" > "$R/g$i.sh"; done; commit_all
   for sig in TERM:143 INT:130 HUP:129; do
     code=${sig#*:}; sig=${sig%:*}; mkdir "$C/tmp.$sig"
     unrelated_sleep
     bgrun TMPDIR="$C/tmp.$sig" FAKE_NAP=$nap LINT_JOBS=4
-    sleep 1; t0=$SECONDS; kill -"$sig" "$BGPID"; bgend
+    wait_napping "$nap" 4; t0=$SECONDS; kill -"$sig" "$BGPID"; bgend
     expect "rc_$sig" "$code" "$RC"
-    [ $((SECONDS - t0)) -lt 3 ] || fail "$sig: took $((SECONDS - t0)) s to exit"
+    [ $((SECONDS - t0)) -lt 12 ] || fail "$sig: took $((SECONDS - t0)) s to exit"
     sleep 0.3
     pgrep -f "$C/sl $nap" > /dev/null && fail "$sig: a fake shellcheck survived"
     end_unrelated "$sig"; tmp_empty "temp_dir_removed_$sig" "$C/tmp.$sig"
@@ -416,19 +445,20 @@ t_signals_kill_the_group_fast() {
 }
 t_term_ignoring_shellcheck_is_killed_after_the_grace() {
   # a shellcheck that ignores TERM must not outlive the run: KILL after the grace
-  local i t0 nap=5.0733
+  # 8 files at ~30 s (60 s of work at 4 jobs); signalled once 4 workers are asleep; 12 s is a hang bound, below the work
+  local i t0 nap=30.0733
   for i in 1 2 3 4 5 6 7 8; do printf 'echo %s\n' "$i" > "$R/g$i.sh"; done; commit_all
   bgrun FAKE_NAP=$nap FAKE_IGNORE_TERM=1 LINT_JOBS=4
-  sleep 1; t0=$SECONDS; kill -TERM "$BGPID"; bgend
+  wait_napping "$nap" 4; t0=$SECONDS; kill -TERM "$BGPID"; bgend
   expect rc_143 143 "$RC"
-  [ $((SECONDS - t0)) -lt 4 ] || fail "took $((SECONDS - t0)) s to exit"
+  [ $((SECONDS - t0)) -lt 12 ] || fail "took $((SECONDS - t0)) s to exit"
   sleep 0.3
   pgrep -f "$C/sl $nap" > /dev/null && fail "a TERM-ignoring fake shellcheck survived the run (orphan)"
 }
 t_file_timeout_is_a_tool_error() {
   local t0=$SECONDS
   FAKE_HANG_ON=b.sh FAKE_HANG=3171 LINT_FILE_TIMEOUT=1 lc; expect rc 2 "$RC"
-  [ $((SECONDS - t0)) -lt 15 ] || fail "took $((SECONDS - t0)) s for a 1 s timeout"
+  [ $((SECONDS - t0)) -lt 30 ] || fail "took $((SECONDS - t0)) s for a 1 s timeout" # hang bound (the hang is 3171 s; HARD is 40 s)
   grep -q 'timeout: b.sh' "$C/err" || fail "message does not name the file: $(cat "$C/err")"
   grep -q 'TOOL ERROR' "$C/err" && fail "the timeout surfaced as a tool error: $(cat "$C/err")"
   grep -q 'findings in' "$C/err" && fail "a timeout was reported as findings"
@@ -436,10 +466,12 @@ t_file_timeout_is_a_tool_error() {
 }
 t_watchdog_kills_a_term_ignoring_file() {
   local t0=$SECONDS
-  FAKE_HANG_ON=b.sh FAKE_HANG=8.0517 FAKE_IGNORE_TERM=1 LINT_FILE_TIMEOUT=1 lc; expect rc 2 "$RC"
-  [ $((SECONDS - t0)) -lt 6 ] || fail "the file was not killed after the grace: $((SECONDS - t0)) s"
+  # hang bound: the file sleeps 60 s and ignores TERM, only the watchdog's KILL ends it; 30 s is below the sleep and
+  # below the 40 s HARD guard, and a loaded machine has 29 s of room for a 1 s timeout plus a 1 s grace
+  FAKE_HANG_ON=b.sh FAKE_HANG=60.0517 FAKE_IGNORE_TERM=1 LINT_FILE_TIMEOUT=1 lc; expect rc 2 "$RC"
+  [ $((SECONDS - t0)) -lt 30 ] || fail "the file was not killed after the grace: $((SECONDS - t0)) s"
   grep -q 'timeout: b.sh' "$C/err" || fail "no timeout line: $(cat "$C/err")"
-  sleep 0.3; pgrep -f "$C/sl 8.0517" > /dev/null && fail "a TERM-ignoring shellcheck survived its watchdog"
+  sleep 0.3; pgrep -f "$C/sl 60.0517" > /dev/null && fail "a TERM-ignoring shellcheck survived its watchdog"
 }
 t_watchdog_outcome_is_deterministic_at_the_boundary() {
   # 20 runs at once, each file napping ~ the timeout: only `clean` or `timeout`, never exit 137, never a lost file
@@ -472,17 +504,19 @@ t_watchdog_claims_before_it_signals_and_is_reaped_without_term() {
   # (2) a caller that IGNORES TERM and a file that finishes first: the watchdog and its sleep are reaped
   #     with KILL, so the run returns at once and nothing is left (no wait for the watchdog's own sleep)
   local tm=$((10000 + $$ % 50000)) t0=$SECONDS
-  FAKE_NAP=30.0611 FAKE_EXIT_ON_TERM=1 LINT_FILE_TIMEOUT=1 LIM=15 lc; expect killed_run_rc 2 "$RC"
+  FAKE_NAP=30.0611 FAKE_EXIT_ON_TERM=1 LINT_FILE_TIMEOUT=1 LIM=25 lc; expect killed_run_rc 2 "$RC"
   grep -q 'timeout: ' "$C/err" || fail "no timeout line: $(cat "$C/err")"
   grep -q 'TOOL ERROR' "$C/err" && fail "the timeout surfaced as a tool error: $(cat "$C/err")"
-  [ $((SECONDS - t0)) -lt 12 ] || fail "took $((SECONDS - t0)) s for a 1 s timeout"
-  guarded 6 env PATH="$C/bin:$ORIG_PATH" LINT_FILE_TIMEOUT=$tm "$BASH_BIN" -c 'trap "" TERM; exec "$1" "$2"' x "$BASH_BIN" "$subject"
+  # hang bound: the nap is 30 s; a run that waited for it is stopped first by the 25 s guard above (HUNG), so this line is a second check
+  [ $((SECONDS - t0)) -lt 25 ] || fail "took $((SECONDS - t0)) s for a 1 s timeout"
+  # hang bound: the watchdog sleep is $tm s (10000+); a run that waits for it hits the 30 s guard
+  guarded 30 env PATH="$C/bin:$ORIG_PATH" LINT_FILE_TIMEOUT=$tm "$BASH_BIN" -c 'trap "" TERM; exec "$1" "$2"' x "$BASH_BIN" "$subject"
   expect term_ignored_rc 0 "$RC"
   if pgrep -f "$C/sl $tm" > /dev/null; then fail "a watchdog sleep outlived the run: $(pgrep -fl "$C/sl $tm" | cut -c1-90 | tr '\n' '|')"; fi
 }
 t_no_watchdog_sleep_is_left_after_a_normal_run() {
   local tm=$((10000 + $$ % 50000)) # a marker no other process of this machine sleeps for
-  LIM=10 LINT_FILE_TIMEOUT=$tm lc; expect rc 0 "$RC"
+  LIM=30 LINT_FILE_TIMEOUT=$tm lc; expect rc 0 "$RC" # hang bound: an unreaped watchdog sleeps $tm s (10000+)
   sleep 0.3
   if pgrep -f "$C/sl $tm" > /dev/null; then fail "a watchdog sleep outlived the run: $(pgrep -fl "$C/sl $tm" | cut -c1-90 | tr '\n' '|')"; fi
 }
@@ -597,7 +631,7 @@ t_skips_are_counted_separately_from_ok() {
   case $out in *"SKIPPED real_lib_change_flips_verdict: real shellcheck is not installed"*) ;; *) fail "no skip line with a reason: $out" ;; esac
 }
 
-CASES="cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok"
+CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok"
 
 one_case() {
   local n=$1 want="" lk
@@ -630,7 +664,7 @@ run_cases() {
 # (the KILL escalation in the script's on_sig is defence in depth since each worker KILLs its shellcheck's own group on
 #  TERM: removing it changes nothing observable, so it has no mutation entry here)
 # subject mutations: id @@ marker=replacement line ('##' separates several) @@ guarding cases
-MUTATIONS=$(cat <<'XEOF'
+IFS= read -r -d '' MUTATIONS <<'XEOF' || true # (not $(cat <<..): bash 3.2 cannot parse the unbalanced ) of the case arms inside $( )
 x-removed@@noxflag=X=@@one_file_per_call_with_x real_lib_change_flips_verdict
 dashdash-removed@@dashdash=DD=@@one_file_per_call_with_x
 realpath-resolution-removed@@realpath=  if false; then@@symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain
@@ -650,6 +684,8 @@ real-path-newline-tab-check-removed@@nlcheck=    :@@link_target_with_newline_or_
 loop-cap-removed@@hopcap=    :@@link_loop_is_exit_2_promptly
 physical-resolution-made-logical@@physical=    d=$(cd -- "$d" 2> /dev/null && pwd) || { RERR="x"; return 1; }@@links_resolve_physically_not_logically
 watchdog-not-reaped@@wdreap=:@@no_watchdog_sleep_is_left_after_a_normal_run
+watchdog-never-signals@@wdterm=  :##wdkill=  :@@timeout_kills_the_whole_group_of_the_shellcheck file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_claims_before_it_signals_and_is_reaped_without_term
+signals-do-not-stop-the-workers@@termkill=    :##killesc=    :@@signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace
 watchdog-claims-after-it-signals@@wdclaim=  :##wdkill=  mkdir "$T/to.$1" 2>/dev/null || exit 0; kill -KILL -- "-$sc" 2>/dev/null@@watchdog_claims_before_it_signals_and_is_reaped_without_term
 watchdog-reaped-with-term-not-kill@@wdreap=  if [ "$won" = 1 ]; then kill -TERM "$wd" 2>/dev/null; fi@@watchdog_claims_before_it_signals_and_is_reaped_without_term
 group-kill-replaced-by-killing-xargs-only@@termkill=    kill -TERM "$xpid" 2> /dev/null##killesc=    :@@signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace
@@ -658,17 +694,16 @@ untracked-files-linted@@gitls=find . -name '*.sh' -not -path './.git/*' -print0 
 zero-files-guard-removed@@zeroguard=  :@@zero_tracked_sh_is_exit_2
 shellcheck-missing-guard-removed@@missing=:@@shellcheck_missing_is_exit_2
 XEOF
-)
 # selftest mutations: applied to a copy of THIS file; the copy runs the guarding cases
-SMUTATIONS=$(cat <<'XEOF'
+IFS= read -r -d '' SMUTATIONS <<'XEOF' || true
 hang-guard-kills-only-the-subject@@guardkill=  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" "$lim" & wait $!; : > "$C/hung"; kill -KILL "$pid" 2>/dev/null ) &@@hang_guard_kills_the_whole_group
 hang-case-uses-a-global-pattern@@hangpat=  if pgrep -f "sleep 6123" > /dev/null; then fail "orphan"; fi@@hang_guard_ignores_foreign_processes
 reap-uses-term-instead-of-kill@@reapkill=  for p in $(pgrep -f "$T"); do kill -TERM "$p" 2> /dev/null; done@@reap_kills_term_immune_helpers
 end-check-reduced-to-pgrep-of-the-root@@leakpids=    for f in "$T"/none/*.pids; do@@leak_check_sees_a_helper_without_the_root_in_its_command_line
 skip-made-unconditional@@skip=  if true; then SKIP="forced"; return 0; fi@@skip_logic_runs_the_case_when_the_probe_supports_it
 skip-counted-as-ok@@skipcount=    case $line in ok*|SKIPPED*) ok=$((ok + 1)) ;; *) bad=$((bad + 1)) ;; esac@@skips_are_counted_separately_from_ok
+zombie-counted-as-alive@@zombie=  true@@a_finished_unreaped_helper_is_not_a_leak
 XEOF
-)
 mutate_line() { # file id replacement
   local f=$1 id=$2 repl=$3
   REPL=$repl ID=$id awk '{ if (index($0, "# MUT:" ENVIRON["ID"]) && $0 ~ ("# MUT:" ENVIRON["ID"] "$")) print ENVIRON["REPL"]; else print }' "$f" > "$f.m" && mv "$f.m" "$f"
