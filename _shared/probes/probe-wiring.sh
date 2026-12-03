@@ -287,6 +287,105 @@ for p in "${PROBES[@]}"; do
   fi
 done
 
+# SOURCED COUNTS AS DRIVEN. A library that a driven suite `source`s (or `.`s) runs whenever that suite runs: a suite
+# split into parts that share one sourced fixture file is not an orphan (measured 2026-12-03: scripts/tests/lib/
+# monorepo-root-fixture.sh, sourced by three *-selftest.sh wrappers). The rule is on the SOURCING side only: a code
+# line of a probe that is itself driven -- wired, glob-covered, or driven through another sourced file, to a fixpoint --
+# whose FIRST word is `source` or `.`, and whose argument RESOLVES to exactly the orphan's path. Three fail-closed limits:
+#  * Executed text only: heredoc bodies are skipped, comments are skipped, and a line that begins inside an open quote
+#    (a multi-line string) is skipped. (Quote state is a plain toggle per line, which is exact for balanced lines.)
+#  * Resolved, never matched by basename: the argument is normalised relative to the sourcing file's directory. Forms
+#    understood (BASH_SOURCE forms ONLY: inside a sourced file $0 is the top script, and a plain relative path resolves
+#    against the CWD at run time, so neither says which file is loaded): "$(dirname "${BASH_SOURCE[0]}")/x", the same
+#    inside `$(cd ... && pwd)`; "${BASH_SOURCE%/*}/x"; "$VAR/x" only when the same file assigns VAR once to one of those
+#    directory forms. Any token containing `..` drives nothing (folding it lexically is wrong under symlinks). Anything
+#    else drives nothing, and so does a path that is not the orphan's.
+#  * Text, not control flow: a `source` line inside a function nobody calls counts, the same limit as the main loop
+#    (a probe named in a never-run recipe line counts there too).
+# A file sourced by NOTHING, or only by an orphan or a declared exception, stays orphaned.
+norm_path() { # a/b/../c/./d -> a/c/d (no symlinks resolved)
+  local IFS=/ part lead="" out=(); [[ "$1" == /* ]] && lead=/
+  set -f
+  for part in $1; do
+    case "$part" in
+      ''|.) ;;
+      ..) if (( ${#out[@]} > 0 )) && [[ "${out[${#out[@]}-1]}" != .. ]]; then out=("${out[@]:0:${#out[@]}-1}"); else out+=(..); fi ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  set +f
+  echo "$lead${out[*]:-}"
+}
+SRC_DIRX='(\$BASH_SOURCE|\$\{BASH_SOURCE\}|\$\{BASH_SOURCE\[0\]\})'
+SRC_REL='([A-Za-z0-9_./-]+)([[:space:]]|$)'
+resolve_src() { # <sourcing file> <text after `source`/`.`> -> the normalised path it names, or nothing (fail closed)
+  local f="$1" a="$2" dirf var val
+  dirf=$(dirname "$f"); a="${a//\"/}"; a="${a//\'/}"
+  [[ "$a" == *..* ]] && return 0   # symlink-unsafe; fail closed
+  if [[ "$a" =~ ^\$\(cd\ \$\(dirname\ ${SRC_DIRX}\)\ \&\&\ pwd\)/${SRC_REL} ]]; then norm_path "$dirf/${BASH_REMATCH[2]}"
+  elif [[ "$a" =~ ^\$\(dirname\ ${SRC_DIRX}\)/${SRC_REL} ]]; then norm_path "$dirf/${BASH_REMATCH[2]}"
+  elif [[ "$a" =~ ^\$\{(BASH_SOURCE|BASH_SOURCE\[0\])%/\*\}/${SRC_REL} ]]; then norm_path "$dirf/${BASH_REMATCH[2]}"
+  elif [[ "$a" =~ ^\$\{?([A-Za-z_][A-Za-z_0-9]*)\}?/${SRC_REL} ]]; then
+    var="${BASH_REMATCH[1]}"; local rel="${BASH_REMATCH[2]}" n
+    n=$(grep -cE "^[[:space:]]*(readonly[[:space:]]+)?${var}=" "$f")
+    val=$(grep -E "^[[:space:]]*(readonly[[:space:]]+)?${var}=" "$f" | head -n 1)
+    val="${val#*=}"; val="${val//\"/}"; val="${val//\'/}"
+    if [[ "$n" == 1 ]] && { [[ "$val" =~ ^\$\(cd\ \$\(dirname\ ${SRC_DIRX}\)\ \&\&\ pwd\)$ ]] || [[ "$val" =~ ^\$\(dirname\ ${SRC_DIRX}\)$ ]] \
+        || [[ "$val" =~ ^\$\{(BASH_SOURCE|BASH_SOURCE\[0\])%/\*\}$ ]]; }; then norm_path "$dirf/$rel"; fi
+  fi
+}
+# the argument text of every executed `source X` / `. X` line: first word of a line that opens outside any quote, outside
+# heredoc bodies and comments
+source_args() { # <file>
+  awk -v sq="'" '
+    function hdword(s) { gsub(/^[^<]*<</, "", s); hdd = (substr(s, 1, 1) == "-"); sub(/^-?[ \t]*["\047]?/, "", s); sub(/[^A-Za-z_0-9].*$/, "", s); return s }
+    BEGIN { hd = ""; q = "" }
+    {
+      line = $0
+      if (hd != "") { t = line; if (hdd) sub(/^\t+/, "", t); if (t == hd) hd = ""; next }
+      startq = q; n = length(line); prevws = 1
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1)
+        if (q == "") {
+          if (c == "\\") { i++; prevws = 0; continue }
+          if (c == "#" && prevws) break
+          if (c == "\"") q = "\""; else if (c == sq) q = sq
+          prevws = (c == " " || c == "\t")
+        } else if (q == "\"") { if (c == "\\") { i++; continue } if (c == "\"") q = "" }
+        else if (c == sq) q = ""
+      }
+      if (startq != "") next
+      if (match(line, /^[ \t]*(source|\.)[ \t]+/)) print substr(line, RLENGTH + 1)
+      if (match(line, /(^|[^<])<<-?[ \t]*["\047]?[A-Za-z_]/)) hd = hdword(substr(line, RSTART))
+    }' "$1"
+}
+declare -A SOURCED_BY_FILE=()
+sourced_paths() { # <file>: fills SOURCED_BY_FILE[file] with the newline list of the paths the file sources (cached)
+  local d="$1" a
+  if [[ -z "${SOURCED_BY_FILE[$d]+x}" ]]; then
+    SOURCED_BY_FILE[$d]=""
+    while IFS= read -r a; do SOURCED_BY_FILE[$d]+="$(resolve_src "$d" "$a")"$'\n'; done < <(source_args "$d")
+  fi
+}
+changed=1
+while (( changed && ${#orphans[@]} > 0 )); do
+  changed=0; kept=()
+  # the set of paths sourced by a DRIVEN probe (not an orphan of this round, not a declared exception), built once a round
+  declare -A is_orph=() DRV=()
+  for o in "${orphans[@]}"; do is_orph[$o]=1; done
+  for d in "${PROBES[@]}"; do
+    [[ -n "${is_orph[$d]:-}" || -n "${EXCEPT[$d]:-}" || ! -f "$d" ]] && continue
+    sourced_paths "$d" > /dev/null   # fills the cache in THIS shell (no command substitution)
+    while IFS= read -r sp; do [[ -n "$sp" ]] && DRV[$sp]=1; done <<<"${SOURCED_BY_FILE[$d]}"
+  done
+  for o in "${orphans[@]}"; do
+    o_norm=$(norm_path "$o")
+    if [[ -n "${DRV[$o_norm]:-}" ]]; then wired=$((wired + 1)); changed=1; else kept+=("$o"); fi
+  done
+  unset is_orph DRV
+  orphans=(); (( ${#kept[@]} > 0 )) && orphans=("${kept[@]}")
+done
+
 if (( ${#orphans[@]} > 0 )); then
   echo "probe-wiring: ${#orphans[@]} of ${#PROBES[@]} probe(s) are invoked by NOTHING." >&2
   printf '  orphaned: %s\n' "${orphans[@]}" >&2

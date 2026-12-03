@@ -241,5 +241,80 @@ printf 'GATES=(\n)\nPRE_IDS=()\nPOST_IDS=()\nAGG_IDS=()\nRUNNER_HELPERS=(\n)\n' 
 out=$( cd "$d" && bash "$PROBE" scripts 2>&1 ); rc=$?
 if (( rc == 1 )) && grep -qF "orphaned: scripts/h.sh" <<<"$out"; then printf '  ok    %-58s\n' "runner: a script not in RUNNER_HELPERS is an orphan"; ok=$((ok+1)); else printf '  FAIL  %-58s rc=%s\n' "runner helper absent" "$rc"; failed=$((failed+1)); fi
 
+# 14. A FILE SOURCED BY A DRIVEN SUITE IS DRIVEN (2026-12-03: a suite split in parts that share one sourced fixture).
+#     The wrapper b-selftest.sh is driven by the *-selftest.sh glob; it sources lib/fixture.sh through a dirname form.
+#     A lib file sourced by nothing stays an orphan, and so does one sourced only by an orphan.
+d=$(fixture sourced 'a.sh' -- a.sh b-selftest.sh)
+printf '\t@for t in $(PROBES)/*-selftest.sh; do bash "$$t"; done\n' >> "$d/Makefile"
+mkdir -p "$d/_shared/probes/lib"
+printf '#!/usr/bin/env bash\necho lib\n' > "$d/_shared/probes/lib/fixture.sh"
+printf '#!/usr/bin/env bash\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/fixture.sh"\n' > "$d/_shared/probes/b-selftest.sh"
+check "a lib sourced by a driven suite is driven -> 0" 0 "$d"
+mut="$d/probe-wiring.sh"; sed 's/(source|\\\.)/(NOSOURCERULE)/' "$PROBE" > "$mut"
+if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the sourced-counts rule dropped (edit changed nothing)"; failed=$((failed+1))
+else
+  out=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
+  if (( rc == 1 )) && grep -qF "orphaned: _shared/probes/lib/fixture.sh" <<<"$out"; then printf '  ok    %-58s\n' "mutant: the sourced-counts rule dropped -> RED (control GREEN)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s rc=%s\n' "mutant: the sourced-counts rule dropped -> RED" "$rc"; failed=$((failed+1)); fi
+fi
+d=$(fixture sourced_none 'a.sh' -- a.sh b-selftest.sh)
+printf '\t@for t in $(PROBES)/*-selftest.sh; do bash "$$t"; done\n' >> "$d/Makefile"
+mkdir -p "$d/_shared/probes/lib"
+printf '#!/usr/bin/env bash\necho lib\n' > "$d/_shared/probes/lib/fixture.sh"
+check "a lib sourced by nothing stays an orphan -> 1" 1 "$d" "orphaned: _shared/probes/lib/fixture.sh"
+printf '#!/usr/bin/env bash\n# . lib/fixture.sh\necho "lib/fixture.sh"\n' > "$d/_shared/probes/b-selftest.sh"
+check "a lib named only in a comment or a string of a suite -> 1" 1 "$d" "orphaned: _shared/probes/lib/fixture.sh"
+d=$(fixture sourced_orphan 'a.sh' -- a.sh orphan.sh)
+mkdir -p "$d/_shared/probes/lib"
+printf '#!/usr/bin/env bash\necho lib\n' > "$d/_shared/probes/lib/fixture.sh"
+printf '#!/usr/bin/env bash\n. lib/fixture.sh\n' > "$d/_shared/probes/orphan.sh"
+check "a lib sourced only by an orphan stays an orphan -> 1" 1 "$d" "orphaned: _shared/probes/lib/fixture.sh"
+
+# 15. THE SOURCED PATH IS RESOLVED, NOT MATCHED BY BASENAME, AND ONLY EXECUTED TEXT COUNTS. A driven suite sources
+#     lib/x.sh; a genuine orphan other/x.sh shares the basename and must stay orphaned. A dangling source line, a
+#     `source` inside a heredoc body or inside a multi-line string, and a $VAR the file never assigns drive nothing.
+srcfix() { # <name> <body of b-selftest.sh>: lib/x.sh and other/x.sh present, b-selftest.sh driven by the glob
+  local dd; dd=$(fixture "$1" 'a.sh' -- a.sh b-selftest.sh)
+  printf '\t@for t in $(PROBES)/*-selftest.sh; do bash "$$t"; done\n' >> "$dd/Makefile"
+  mkdir -p "$dd/_shared/probes/lib" "$dd/_shared/probes/other"
+  printf '#!/usr/bin/env bash\necho lib\n' > "$dd/_shared/probes/lib/x.sh"
+  printf '#!/usr/bin/env bash\necho other\n' > "$dd/_shared/probes/other/x.sh"
+  printf '#!/usr/bin/env bash\n%s\n' "$2" > "$dd/_shared/probes/b-selftest.sh"
+  echo "$dd"
+}
+libdriven() { # <name> <dir>: lib/x.sh is NOT reported orphaned
+  local out; out=$( cd "$2" && bash "$PROBE" 2>&1 )
+  if grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out"; then printf '  FAIL  %-58s\n' "$1"; failed=$((failed+1)); else printf '  ok    %-58s\n' "$1"; ok=$((ok+1)); fi
+}
+d=$(srcfix collide '. "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"')
+check "basename collision: other/x.sh stays an orphan -> 1" 1 "$d" "orphaned: _shared/probes/other/x.sh"
+libdriven "basename collision: the really sourced lib/x.sh is driven" "$d"
+d=$(srcfix dangling 'source "${BASH_SOURCE%/*}/lib/nothere.sh"')
+check "a dangling source line drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix hd_source $'cat <<EOF\nsource lib/x.sh\nEOF\ncat <<-\'EOT\'\n\t. lib/x.sh\n\tEOT')
+check "source / . inside heredoc bodies drive nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix hd_dot $'cat <<"EOF"\n. lib/x.sh\nEOF')
+check ". inside a quoted-delimiter heredoc drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix mlstring $'msg="first line\nsource lib/x.sh\nlast"')
+check "source inside a multi-line string drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix hd_after $'cat <<EOF\nnot code\nEOF\nsource "${BASH_SOURCE%/*}/lib/x.sh"')
+libdriven "a real source line after a heredoc is driven (control)" "$d"
+d=$(srcfix herevar $'HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n. "$HERE/lib/x.sh"')
+libdriven "\$HERE assigned in the file resolves -> driven" "$d"
+d=$(srcfix hereunset '. "$HERE/lib/x.sh"')
+check "a \$VAR the file never assigns drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+# 16. THREE FORMS THAT DO NOT NAME THE LOADED FILE. In a sourced file $0 is the TOP script; a plain relative path is
+#     resolved against the CWD; `..` folded lexically is wrong under a symlink. Each drives nothing.
+d=$(srcfix dollar0 '. "${BASH_SOURCE%/*}/lib/x.sh"')
+printf '#!/usr/bin/env bash\n. "$(dirname "$0")/y.sh"\n' > "$d/_shared/probes/lib/x.sh"
+printf '#!/usr/bin/env bash\necho y\n' > "$d/_shared/probes/lib/y.sh"
+check "\$0 inside a sourced lib drives nothing (lib/y.sh stays orphan) -> 1" 1 "$d" "orphaned: _shared/probes/lib/y.sh"
+d=$(srcfix plainrel 'source lib/x.sh')
+check "a plain relative source (CWD-relative) drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix dotdot '. "${BASH_SOURCE%/*}/other/../lib/x.sh"')
+check "a path containing .. drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix dollar0top '. "$(dirname "$0")/lib/x.sh"')
+check "a \$0 form in a suite drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1

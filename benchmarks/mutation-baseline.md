@@ -61,7 +61,9 @@ here would be a threshold nobody derived.
 | `lint-parallel-selftest.sh` | 46 |
 | `monorepo-assembly-selftest.sh` | 159 |
 | `monorepo-root-ci-selftest.sh` | 262 |
-| `monorepo-root-selftest.sh` | 723 |
+| `monorepo-root-matrix-selftest.sh` | 214 |
+| `monorepo-root-rules-selftest.sh` | 287 |
+| `monorepo-root-tail-selftest.sh` | 222 |
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
 | `run-once-fail-lines-selftest.sh` | 55 |

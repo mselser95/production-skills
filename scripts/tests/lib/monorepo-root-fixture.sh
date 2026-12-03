@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# monorepo-root-selftest.sh -- the monorepo-root module, assembled for real with the design-system and a
+# monorepo-root-fixture.sh -- sourced by monorepo-root-{rules,matrix,tail}-selftest.sh (MR_PART, below): the monorepo-root module, assembled for real with the design-system and a
 # service module, then its settings check, its root Makefile and its repo.yaml schema, one RED case per rule.
 # The default run is hermetic, sequential, no network, no pnpm; it is what CI runs. MONOREPO_LIVE=1 (set by a human
 # or an opt-in job that has pnpm 10.34.3 and the registry) adds the live pnpm section; NO_PNPM=1 forces it off.
@@ -9,7 +9,15 @@
 # Exit: 0 all ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+: "${MR_PART:?this file is sourced by monorepo-root-{rules,matrix,tail}-selftest.sh, never run directly}"
+case "$MR_PART" in rules|matrix|tail) ;; *) echo "FAIL: MR_PART must be rules, matrix or tail" >&2; exit 2 ;; esac
+# The suite is split in three parts that the selftest pool runs side by side. Every part assembles the same fixture and
+# builds the same helpers; a case is OWNED by exactly one part: rules = every case before the in-process matrix, matrix =
+# the python in-process matrix (the longest region), tail = the manifest rules, the pnpm live section, the browser tier
+# and the mutants. A part that does not own the lines it passes runs them DRY (dry=1): pass/fail/skip/expect and the slow
+# case helpers return at once, so only the fixture-building lines execute (they feed the matrix and the tail).
+dry=0; [[ "$MR_PART" == rules ]] || dry=1
 mods="$here/prod-new/modules"
 modsrc="${MOD_SRC:-$mods/monorepo-root}"
 asm="$here/scripts/assemble.py"
@@ -27,13 +35,15 @@ trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home" REPO_HERE="$here"; mkdir -p "$HOME"
 
 ok=0; bad=0; skipped=0
-pass() { ok=$((ok + 1)); echo "ok   $1"; }
-fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
-skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+pass() { ((dry)) && return 0; ok=$((ok + 1)); echo "ok   $1"; }
+fail() { ((dry)) && return 0; bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
+skip() { ((dry)) && return 0; skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
 
 # expect <name> <rc> <egrep pattern> <command...>: the command exits <rc> and its output matches the pattern
+# (the one live case in a dry part is the assembly itself, whose command builds the fixture every part needs)
 expect() {
   local name="$1" want="$2" pat="$3" out rc; shift 3
+  if ((dry)) && [[ "$name" != "assemble monorepo-root + design-system + service-python" ]]; then return 0; fi
   out="$("$@" 2>&1)"; rc=$?
   if [[ $rc -ne $want ]]; then fail "$name" "exit $rc, want $want: $(head -c 240 <<<"$out")"
   elif [[ -n "$pat" ]] && ! grep -Eq -- "$pat" <<<"$out"; then fail "$name" "output lacks /$pat/: $(head -c 240 <<<"$out")"
@@ -570,7 +580,7 @@ b2ok "the same Makefile with a real verify rule (banner, .PHONY): present, runs 
 # BUILD STATE (real make, so it runs on whichever GNU make the host has): the root's verdict about a unit's target does not depend on
 # whether what the unit builds is fresh. The ROOT `make verify` is run three times in a row on a unit whose verify builds a file: green both
 # times (the later runs find the output up to date, where `make -q` alone answers 0).
-bs_root() { # <label> <unit Makefile text>: a root with one unit that builds services/x/build from src.c; verify three times
+bs_root() { ((dry)) && return 0 #<label> <unit Makefile text>: a root with one unit that builds services/x/build from src.c; verify three times
   local d out rc n; d="$(mk2 "bs-$1" "$2")"; echo src > "$d/services/x/src.c"
   for n in first second third; do
     out="$(make -s -C "$d" verify 2>&1)"; rc=$?
@@ -583,7 +593,7 @@ bs_root "verify: build with build a file target" '.PHONY: check-fast verify\nche
 # an included makefile that has a rule is remade by GNU make 3.81 under `-q -B` (4.3 does not): the -B look pins every makefile make has
 # read, so the verdict is about the target's own rule graph. The two include shapes have NO rule that runs anything for verify: RED three
 # times in a row; shapes A (`$(MAKE) build`) and B (`verify: build`) in a unit that ALSO has a remade include stay green three times.
-bs_red() { # <label> <unit Makefile text>: a root whose unit has no verify rule that runs anything: RED three times in a row, no recipe ran
+bs_red() { ((dry)) && return 0 #<label> <unit Makefile text>: a root whose unit has no verify rule that runs anything: RED three times in a row, no recipe ran
   local d out rc n; d="$(mk2 "bsr-$1" "$2")"; echo src > "$d/services/x/src.c"
   for n in first second third; do
     : > "$LOG"; out="$(make -s -C "$d" verify 2>&1)"; rc=$?
@@ -600,7 +610,7 @@ bs_root "shape A, MAKE build, plus a remade include" "$GENINC"'.PHONY: check-fas
 bs_root "shape B, verify depends on build, plus a remade include" "$GENINC"'.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 # review: the double-colon makefile-rule shapes (see the `five` cases): RED three times with nothing that runs for verify, green three times with a real verify
 bsxn=0
-bsx() { # <red|green> <label> <unit Makefile text>: like bs_root / bs_red, with gen.in and Makefile.in beside src.c
+bsx() { ((dry)) && return 0 #<red|green> <label> <unit Makefile text>: like bs_root / bs_red, with gen.in and Makefile.in beside src.c
   local d out rc n
   bsxn=$((bsxn + 1)); d="$(mk2 "bsx-$bsxn" "$3")"; echo src > "$d/services/x/src.c"; echo in > "$d/services/x/gen.in"; echo in > "$d/services/x/Makefile.in"
   touch -t 200001010000 "$d/services/x/gen.in" "$d/services/x/Makefile.in"
@@ -657,26 +667,26 @@ QL="$tmp/questions.log"; : > "$QL"; MONOREPO_QUESTION_LOG="$QL" bash "$T5/script
   || fail "probe first" "$(head -c 300 "$QL")"
 # a question that times out leaves nothing running: every question is its own process group, killed on timeout and afterwards.
 # MONOREPO_QUESTION_TIMEOUT=1 is the test hook (default 20 s). Markers: `sleep 3737.<pid>` / `sleep 3738.<pid>` / `MARK=storm<pid>`.
-leftover() { pgrep -f -- "$1" > /dev/null 2>&1; }
+leftover() { pgrep -f -- "$1\$" > /dev/null 2>&1; } # end-anchored: parts run side by side, and pid 123 must not match pid 1234's marker
 LKM="3737.$$"; BGM="3738.$$"
 TLK="$(mk2 leak "$CFR"'verify: build\nbuild:\n\t+$(MAKE) -f sub.mk t\n')"; printf 't:\n\t+sleep %s\n' "$LKM" > "$TLK/services/x/sub.mk"; : > "$TLK/services/x/build"
 SECONDS=0; : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=1 make -s -C "$TLK" verify 2>&1)"; rc=$?; el=$SECONDS
 if [[ $rc -ne 0 && "$out" == *"unit svc-x: timed out asking make about the verify target"* ]] && ! leftover "sleep $LKM" && ((el < 60)); then # bounded, not fast: catches a hang; 4 questions x 1 s by design, a loaded runner needs headroom
   pass "a question that times out (a sub-make of a + line sleeping) is judged missing and no process of that tree is left (${el}s)"
-else fail "timeout leaves processes" "rc=$rc el=$el left=$(pgrep -f -- "sleep $LKM" | tr '\n' ' ') $(head -c 300 <<<"$out")"; fi
-leftover "sleep $LKM" && pkill -f -- "sleep $LKM"
+else fail "timeout leaves processes" "rc=$rc el=$el left=$(pgrep -f -- "sleep $LKM\$" | tr '\n' ' ') $(head -c 300 <<<"$out")"; fi
+leftover "sleep $LKM" && pkill -f -- "sleep $LKM\$"
 TBG="$(mk2 bgjob "$CFR"'verify:\n\t+sleep '"$BGM"' &\n')"
 out="$(check "$TBG" 2>&1 < /dev/null)"; rc=$?  # the check alone: the root's make would RUN this verify for real and leave its own sleeper
 if ! leftover "sleep $BGM"; then pass "a + line that backgrounds a process and returns leaves nothing behind after the check"
-else fail "background job survives" "rc=$rc left=$(pgrep -f -- "sleep $BGM" | tr '\n' ' ')"; fi
-leftover "sleep $BGM" && pkill -f -- "sleep $BGM"
+else fail "background job survives" "rc=$rc left=$(pgrep -f -- "sleep $BGM\$" | tr '\n' ' ')"; fi
+leftover "sleep $BGM" && pkill -f -- "sleep $BGM\$"
 # TERM / HUP / INT: a question runs in its own session, so a signal to the checker, to its wrapper or to the root make's process
 # group does not reach it by itself. The checker's handler kills every live question group, removes its private temp dir and
 # exits 128+n; the bash wrapper runs the checker as a background child and forwards TERM. Each case: a unit whose question blocks on
 # `+sleep 43.<unique>` (MONOREPO_QUESTION_TIMEOUT=300), the target started in a NEW session with its own TMPDIR, the signal sent,
 # and within 2 s no process matches the marker and the TMPDIR is empty (the private dir and the wrapper's temp file are gone).
 sign=0
-sigcase() { # <label> <check|wrapper|make> <signal name> <expected exit status or -> [q1|b]: where the question blocks (q1: the first question; b: the -B look, after the list pass made the private dir)
+sigcase() { ((dry)) && return 0 #<label> <check|wrapper|make> <signal name> <expected exit status or -> [q1|b]: where the question blocks (q1: the first question; b: the -B look, after the list pass made the private dir)
   local label="$1" kind="$2" sig="$3" want="$4" stage="${5:-q1}" n=$((++sign)) u td d pid rc=- left_p left_t
   u="43.$$$n"; td="$tmp/sigt$n"; mkdir -p "$td"
   if [[ "$stage" == b ]]; then
@@ -696,10 +706,10 @@ sigcase() { # <label> <check|wrapper|make> <signal name> <expected exit status o
   if [[ "$kind" == make ]]; then kill "-$sig" -- "-$pid" 2>/dev/null; else kill "-$sig" "$pid" 2>/dev/null; fi
   for _ in $(seq 1 20); do leftover "sleep $u" || [[ -n "$(find "$td" -mindepth 1 -maxdepth 1 2>/dev/null)" ]] || break; sleep 0.1; done
   { wait "$pid"; rc=$?; } 2>/dev/null
-  left_p="$(pgrep -f -- "sleep $u" | tr '\n' ' ')"; left_t="$(find "$td" -mindepth 1 -maxdepth 1 2>/dev/null | tr '\n' ' ')"
+  left_p="$(pgrep -f -- "sleep $u\$" | tr '\n' ' ')"; left_t="$(find "$td" -mindepth 1 -maxdepth 1 2>/dev/null | tr '\n' ' ')"
   if [[ -z "$left_p" && -z "$left_t" ]] && { [[ "$want" == - ]] || [[ "$rc" == "$want" ]]; }; then pass "$label (exit $rc, nothing left)"
   else fail "$label" "exit $rc (want $want) processes: $left_p temp: $left_t"; fi
-  [[ -n "$left_p" ]] && pkill -f -- "sleep $u"; [[ "$kind" == make ]] && kill -KILL -- "-$pid" 2>/dev/null
+  [[ -n "$left_p" ]] && pkill -f -- "sleep $u\$"; [[ "$kind" == make ]] && kill -KILL -- "-$pid" 2>/dev/null
   return 0
 }
 sigcase "TERM to the checker (blocked in the first question) kills the question's group" check TERM 143
@@ -732,8 +742,8 @@ P
 swrc=$?
 sleep 1  # a surviving question needs a moment to reach its sleep: look only after that
 if [[ $swrc -eq 143 ]] && ! leftover "sleep $swu" && [[ -z "$(find "$swd" -mindepth 1 -maxdepth 1 2>/dev/null)" ]]; then pass "a TERM that lands while a question is being spawned still kills its group and removes the private temp dir (exit 143)"
-else fail "spawn window" "exit $swrc left=$(pgrep -f -- "sleep $swu" | tr '\n' ' ') temp=$(find "$swd" -mindepth 1 -maxdepth 1 | tr '\n' ' ')"; fi
-leftover "sleep $swu" && pkill -f -- "sleep $swu"
+else fail "spawn window" "exit $swrc left=$(pgrep -f -- "sleep $swu\$" | tr '\n' ' ') temp=$(find "$swd" -mindepth 1 -maxdepth 1 | tr '\n' ' ')"; fi
+leftover "sleep $swu" && pkill -f -- "sleep $swu\$"
 # a second TERM during the cleanup (a process group TERM reaches the checker twice: from the group and forwarded by make) must not cut it short:
 # the test sends the second TERM from inside the removal of the private temp dir; the dir must still be gone and the exit status 143.
 rsd="$tmp/sigt-re"; mkdir -p "$rsd"
@@ -760,8 +770,8 @@ if [[ -n "${MONOREPO_STORM:-}" ]]; then # a forwarding catch-all forks without b
   # a catch-all; under a pids limit the storm hits the cap, make's forks fail and answer 2 / 2, so the unit is "no verify target"
   if [[ $rc -ne 0 && ( "$out" == *"timed out asking make about"* || "$out" == *"svc-x: Makefile has no verify target"* ) ]] && ! leftover "MARK=storm$$" && ((el < 60)); then # bounded, not fast (designed: 5 s list pass + 5 s controls)
     pass "a forwarding catch-all (%: +\$(MAKE) \$@) is refused (RED: $([[ "$out" == *"answers for any target name"* ]] && echo catch-all || echo "no verify target, forks capped")) and nothing is left (${el}s)"
-  else fail "forwarding catch-all" "rc=$rc el=$el left=$(pgrep -f -- "MARK=storm$$" | wc -l) $(head -c 300 <<<"$out")"; fi
-  leftover "MARK=storm$$" && pkill -f -- "MARK=storm$$"
+  else fail "forwarding catch-all" "rc=$rc el=$el left=$(pgrep -f -- "MARK=storm$$\$" | wc -l) $(head -c 300 <<<"$out")"; fi
+  leftover "MARK=storm$$" && pkill -f -- "MARK=storm$$\$"
 else skip "forwarding catch-all storm" "MONOREPO_STORM is not set (run it where the process count is capped, e.g. docker --pids-limit 512)"; fi
 # A FAKE make on PATH answers the question by exit status only, so a Linux host with another GNU make is covered by
 # the same verdicts: it is called `make -C <dir> -q|-n -- <target>`. FAKE_MAKE_MODE: rc0 | rc1 | rc2 | rc3 | sleep | sig | q2n0 | q2n3 | q2sleep | q2env | catchq2n0 (q2n0 | q2n3 | q2sleep: -q 2, then
@@ -814,7 +824,9 @@ M7="$tmp/b3g"; mkfake "$M7"; svc_make "$M7/services/a" a "check-fast verify"; ln
 [[ $rc -eq 2 && "$out" == *"services/b is a symlink"* && ! -s "$LOG" ]] && pass "the runner alone refuses the in-repo unit symlink (services/b -> a), nothing ran" || fail "in-repo symlink runner" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"
 # git: a tracked node_modules/
 G="$tmp/gt"; cp -R "$B" "$G"; mkdir -p "$G/node_modules/x"; printf '{}' > "$G/node_modules/x/package.json"; git -C "$G" init -q 2>/dev/null
-# the in-process matrix (module under test = the assembled copy of it)
+# the in-process matrix (module under test = the assembled copy of it): owned by the matrix part, the longest region
+if [[ "$MR_PART" == matrix ]]; then
+dry=0
 "$py" -B - "$D/scripts/monorepo_check.py" "$W" "$T2" "$T4" "$T6" "$FB" "$M7" "$G" "$tmp" <<'P' > "$tmp/matrix.out" 2>&1
 import importlib.util, json, os, re, shutil, subprocess, sys, time
 mod, W, T2, T4, T6, FB, M7, G, TMP = sys.argv[1:10]
@@ -1435,6 +1447,11 @@ os.rmdir(os.path.join(W, "services")) if os.path.isdir(os.path.join(W, "services
 P
 while IFS= read -r l; do case "$l" in "ok   "*) pass "${l#ok   }";; "FAIL "*) fail "${l#FAIL }";; *) fail "matrix output" "$l";; esac; done < "$tmp/matrix.out"
 [[ -s "$tmp/matrix.out" ]] || fail "matrix produced no output"
+fi # matrix part
+
+# Everything below is owned by the tail part (the other two parts stop here).
+if [[ "$MR_PART" == tail ]]; then
+dry=0
 
 # ---- the manifest rules `ts-typecheck`, `ts-test` (a script that cannot fail is no gate) and `pkg-name` (one valid name each)
 # candidate fixtures: a root with TS package units whose `scripts` / `name` are written as RAW JSON, then checked.
@@ -1929,6 +1946,8 @@ def has_make_target' '    return "idle"
 def has_make_target' plain error idle
 mcm "SETTLE_TIMEOUT ignored in make_ask: a list pass that takes 3 s is cut at PROBE_TIMEOUT" \
   'timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT' 'timeout = PROBE_TIMEOUT' slow idle error
+
+fi # tail part
 
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
