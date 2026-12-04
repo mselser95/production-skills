@@ -287,7 +287,8 @@ for p in "${PROBES[@]}"; do
   fi
 done
 
-# SOURCED COUNTS AS DRIVEN. A library that a driven suite `source`s (or `.`s) runs whenever that suite runs: a suite
+# SOURCED COUNTS AS DRIVEN. A library that a driven suite `source`s (or `.`s, or runs as `[exec] bash <BASH_SOURCE form>/x`,
+# for a wrapper that must keep $0 of the file it runs) runs whenever that suite runs: a suite
 # split into parts that share one sourced fixture file is not an orphan (measured 2026-12-03: scripts/tests/lib/
 # monorepo-root-fixture.sh, sourced by three *-selftest.sh wrappers). The rule is on the SOURCING side only: a code
 # line of a probe that is itself driven -- wired, glob-covered, or driven through another sourced file, to a fixpoint --
@@ -302,6 +303,8 @@ done
 #    else drives nothing, and so does a path that is not the orphan's.
 #  * Text, not control flow: a `source` line inside a function nobody calls counts, the same limit as the main loop
 #    (a probe named in a never-run recipe line counts there too).
+#  * Continuation lines: a trailing-backslash continuation is read as separate lines, so a `source` / `bash` that starts the
+#    continued line counts as a first word.
 # A file sourced by NOTHING, or only by an orphan or a declared exception, stays orphaned.
 norm_path() { # a/b/../c/./d -> a/c/d (no symlinks resolved)
   local IFS=/ part lead="" out=(); [[ "$1" == /* ]] && lead=/
@@ -356,6 +359,13 @@ source_args() { # <file>
       }
       if (startq != "") next
       if (match(line, /^[ \t]*(source|\.)[ \t]+/)) print substr(line, RLENGTH + 1)
+      else {
+        # `[NAME=value ...] [exec] bash <path>`: a child bash that runs the file. Same resolution as `source` (the path
+        # must be a BASH_SOURCE form; a bare `bash x` resolves against the CWD and drives nothing, as does `bash -x ...`)
+        t = line; sub(/^[ \t]+/, "", t)
+        while (match(t, /^[A-Za-z_][A-Za-z_0-9]*=("[^"]*"|\047[^\047]*\047|[^ \t"\047]*)[ \t]+/)) t = substr(t, RLENGTH + 1)
+        if (match(t, /^(exec[ \t]+)?bash[ \t]+/)) print substr(t, RLENGTH + 1)
+      }
       if (match(line, /(^|[^<])<<-?[ \t]*["\047]?[A-Za-z_]/)) hd = hdword(substr(line, RSTART))
     }' "$1"
 }
