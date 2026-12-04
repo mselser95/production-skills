@@ -1,0 +1,114 @@
+/* Every value is a token (var(--ds-...)). The tab is a native button; the selected tab is told apart by an edge line (a border, which
+   keeps its place and size in forced colours), a heavier weight (not a colour) and the primary text colour. The line sits on the block
+   end of a horizontal list and on the inline end of a vertical one (against the panel's side of the list). Every tab has the same border width, selected or not, so selecting
+   never moves anything. */
+.ds-tabs {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  font-family: var(--ds-font-family-sans);
+  color: var(--ds-color-text-primary);
+}
+
+.ds-tabs--vertical {
+  display: flex;
+  gap: var(--ds-space-inline-lg);
+}
+
+.ds-tabs__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-inline-xs);
+}
+
+.ds-tabs--horizontal .ds-tabs__list {
+  flex-direction: row;
+  border-block-end: var(--ds-border-width-thin) solid var(--ds-color-border-subtle);
+}
+
+.ds-tabs--vertical .ds-tabs__list {
+  flex: none;
+  flex-direction: column;
+  align-self: flex-start;
+  border-inline-end: var(--ds-border-width-thin) solid var(--ds-color-border-subtle);
+}
+
+.ds-tabs__tab {
+  box-sizing: border-box;
+  min-block-size: var(--ds-control-height-md);
+  margin: 0;
+  padding-block: var(--ds-space-inset-xs);
+  padding-inline: var(--ds-space-inset-md);
+  border: 0 solid transparent;
+  background-color: transparent;
+  font-family: inherit;
+  font-size: var(--ds-font-size-md);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-secondary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.ds-tabs--horizontal .ds-tabs__tab {
+  border-block-end: var(--ds-border-width-thick) solid transparent;
+}
+
+.ds-tabs--vertical .ds-tabs__tab {
+  border-inline-end: var(--ds-border-width-thick) solid transparent;
+}
+
+.ds-tabs__tab:hover {
+  color: var(--ds-color-text-primary);
+}
+
+.ds-tabs__tab[aria-selected='true'] {
+  border-color: var(--ds-color-action-primary-default);
+  font-weight: var(--ds-font-weight-semibold);
+  color: var(--ds-color-text-primary);
+}
+
+.ds-tabs__tab:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: calc(var(--ds-border-width-medium) * -1);
+}
+
+.ds-tabs__tab:disabled {
+  color: var(--ds-color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ds-tabs__panel {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--ds-space-inset-md);
+  overflow-wrap: anywhere;
+}
+
+.ds-tabs--vertical .ds-tabs__panel {
+  flex: 1;
+}
+
+.ds-tabs__panel:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: calc(var(--ds-border-width-medium) * -1);
+}
+
+/* Forced colours replace every colour with the user's palette. Every tab keeps the same border WIDTH, so the line is told apart by colour
+   alone: unselected tabs get the page colour (no visible line) and the selected one CanvasText, the highest contrast against the page.
+   The selectors are as specific as the border rules above (two classes) or more, and come later, so these colours win; the heavier
+   weight stays a second, colour-free cue. */
+@media (forced-colors: active) {
+  .ds-tabs--horizontal .ds-tabs__tab,
+  .ds-tabs--vertical .ds-tabs__tab {
+    border-color: Canvas;
+    color: ButtonText;
+  }
+
+  .ds-tabs .ds-tabs__tab[aria-selected='true'] {
+    border-color: CanvasText;
+  }
+
+  .ds-tabs .ds-tabs__tab:disabled {
+    color: GrayText;
+  }
+}
