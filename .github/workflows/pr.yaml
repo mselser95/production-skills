@@ -123,14 +123,23 @@ jobs:
   # scripts/evidence-record.sh, so it writes no run-once lines and `make evidence` does not
   # read it: there is nothing to upload or merge. Its only product is this job's own result,
   # which `gates` requires. Needs python3, git, make (all on ubuntu-latest).
+  # SHARDED (S24): benchmarks/eval/selftest.sh is split into parts that run in parallel, one leg
+  # each, plus an `extras` leg (corpus libtests + lint). The matrix must name EXACTLY the Makefile's
+  # EVAL_PARTS + extras (scripts/tests/pr-workflow-graph-selftest.sh pins it; `make eval` runs them
+  # all locally): a part missing here would be a section of the harness nobody runs. The job id stays
+  # `eval`, so `gates` needs it unchanged and a red or cancelled leg makes the whole job non-success.
   eval:
     name: eval harness (hermetic)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [adapters, core, rows, extras]
     steps:
       - uses: actions/checkout@v4
-      - name: eval harness (hermetic)
-        run: make eval
+      - name: eval harness (hermetic) -- ${{ matrix.leg }}
+        run: make eval-leg LEG=${{ matrix.leg }}
 
   # EVERYTHING THAT DOES NOT NEED THE SHARDS' EVIDENCE, from t=0 (S23). It used to run in the
   # aggregator after the shards finished, adding ~65 s to the critical path. Each gate still

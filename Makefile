@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-live db-test
+.PHONY: help check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test
 
 help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
@@ -244,10 +244,20 @@ skill-weight-baseline:
 
 # ---- skill-eval harness (benchmarks/eval/README.md) --------------------------
 # eval: hermetic. The corpus may not exist yet; only then is an empty lint allowed.
+# selftest.sh is sharded into parts (S24; `selftest.sh --parts` is the list, pinned against EVAL_PARTS by case 13i): `make eval` runs
+# ALL parts then the extras, in turn; CI runs one leg per part and one for the extras (`eval-leg`, the matrix of the `eval` job).
+EVAL_PARTS := adapters core rows
 eval:
-	@bash benchmarks/eval/selftest.sh
+	@for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.sh $$p || exit 1; done
+	@$(MAKE) --no-print-directory eval-extras
+
+eval-extras:
 	@bash benchmarks/eval/lib/libtests.sh
 	@if [ -d benchmarks/eval/corpus ]; then bash benchmarks/eval/lint.sh; else bash benchmarks/eval/lint.sh --allow-empty; fi
+
+# One CI leg: LEG is a selftest part or `extras` (libtests + lint). Anything else is refused by selftest.sh (exit 2): never a silent pass.
+eval-leg:
+	@if [ "$(LEG)" = extras ]; then $(MAKE) --no-print-directory eval-extras; else bash benchmarks/eval/selftest.sh "$(LEG)"; fi
 
 # eval-live: spends money (real agent runs). Refuses unless EVAL_LIVE=1; prints the plan either way.
 N ?= 3
