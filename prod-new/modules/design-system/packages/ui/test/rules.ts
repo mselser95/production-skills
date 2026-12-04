@@ -6,7 +6,7 @@
 // instead of silently hiding the rest of it (write `&apos;` or move the text into a string).
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { CSS_PROPS, keyframeNames, lineIndex, parseCss, preludeFindings, stripCss, valueFindings } from './css.ts';
+import { CSS_PROPS, keyframeNames, lineIndex, parseCss, declValueFindings, preludeFindings, stripCss, valueFindings } from './css.ts';
 
 export interface Finding {
   readonly rule: Rule;
@@ -241,7 +241,8 @@ export function cssFindings(src: string, file: string, known: ReadonlySet<string
   for (const d of parsed.decls) {
     if (d.important) out.push({ rule: 'important', file, line: d.line, text: `${d.prop}: ${d.value} !important` });
     if (d.prop.startsWith('--') && !d.prop.startsWith('--_')) out.push({ rule: 'unknown-token', file, line: d.line, text: `${d.prop} declared (a component-private property starts with --_)` });
-    for (const f of valueFindings(d.prop, d.value, { known, keyframes })) out.push({ rule: f.rule, file, line: d.line, text: f.text });
+    // A system colour is exempt only inside `@media (forced-colors: active)` (css.ts reads the at-rules of the declaration).
+    for (const f of declValueFindings(d, { known, keyframes })) out.push({ rule: f.rule, file, line: d.line, text: f.text });
   }
   // A private `--_x` is not a place to hide a value: its value must obey the grammar of EVERY property where `var(--_x)` is used in
   // this file (directly, or through another private variable), so `--_z: 9999; z-index: var(--_z)` is the raw-number it is.
@@ -261,6 +262,9 @@ export function cssFindings(src: string, file: string, known: ReadonlySet<string
       for (const m of d.value.matchAll(/var\(\s*(--_[\w-]+)/g)) for (const p of uses.get(d.prop) ?? []) changed = (p.startsWith('--_') ? false : use(m[1] ?? '', p)) || changed;
     }
   }
+  // `--_x: Highlight` is already a finding where it is declared: a custom property is not a colour property, so the exemption (colour
+  // properties only) never applies to it. This loop then judges the same value under each property that USES it, with no at-rules (valueFindings,
+  // not declValueFindings), so the use as a colour is reported too, strict, naming the property. Handing it the exemption would drop that finding.
   const seen = new Set(out.map((f) => `${f.rule}|${f.line}|${f.text}`));
   for (const d of parsed.decls) {
     if (!d.prop.startsWith('--_')) continue;
