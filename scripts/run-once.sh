@@ -147,6 +147,8 @@ ALLOW=(
   RUNNER_OS             # runner OS name that tool wrappers branch on
   GITHUB_WORKSPACE      # checkout root; pr.yaml steps and tool wrappers resolve paths from it
   XDG_CACHE_HOME        # pip / tool cache location
+  LINT_JOBS             # lint-parallel.sh:62: parallel shellcheck count, a resource knob; no verdict depends on it (LINT_SEVERITY stays OUT: it can weaken the gate) # MUT:lintjobs
+  LINT_FILE_TIMEOUT     # lint-parallel.sh:65: per-file shellcheck watchdog seconds; a slow runner needs it raised, and a timeout is exit 2, never a pass # MUT:linttmo
   EVIDENCE_IN_GATE      # the marker "this process runs inside a gate": passed through the clean start so a nested recorder sees it; a GATE gets it forced to 1 (see the execution below)
 )
 ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps its own list (ALLOW_EXTRA in evidence-record.sh)
