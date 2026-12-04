@@ -174,6 +174,32 @@ check "attest: the evidence column of the record is the gate's own summary" 1 "$
 check "attest: the verdict line counts attested vs executed" 1 "$(grep -c 'VERDICT: COMPLETE -- 2/2 gates passed (2 attested, 0 executed)' "$T/o")"
 check "attest: the record is named after the commit (clean tree)" "$(git -C "$S" rev-parse --short HEAD).json" "$(basename "$S"/.prod/evidence/*.json)"
 
+# ---- SPLIT MODE (EVIDENCE_PRE_MAIN_FROM_LINES=1, only the pr.yaml job `attest` sets it): the pre/main gates ran in ANOTHER job and
+# arrive as lines; a gate without a matching line is a FAIL naming it and is NEVER executed here. Post gates still execute.
+ers() { EVIDENCE_PRE_MAIN_FROM_LINES=1 er "$@"; }
+use0 sp1; ers --attest >"$T/o" 2>&1; rc=$?
+check "split: every line present (control) -> exit 0, nothing executed, both attested" "0 0 2 0" "$rc $(execs) $(nrec '"source": "attested"') $(nrec '"source": "executed"')"
+use0 sp2; grep -v 'g-two' "$RES" > "$RES.n" && mv "$RES.n" "$RES"; ers --attest >"$T/o" 2>&1; rc=$?
+check "split: a gate with NO line -> exit 1, NOT executed, the record says rejected and names the gate" "1 0 1 1 1" "$rc $(execs) $(nrec '"source": "rejected"') $(nrec 'no matching line for gate g-two') $(nrec '"source": "attested"')"
+use0 sp3; RUN=r2; ers --attest >"$T/o" 2>&1; rc=$?; RUN=r1
+check "split: lines of ANOTHER run (stale id) -> exit 1, both rejected, nothing executed" "1 0 2" "$rc $(execs) $(nrec '"source": "rejected"')"
+use0 sp4; echo dirty >> "$S/tracked.txt"; ers --attest >"$T/o" 2>&1; rc=$?; git -C "$S" checkout -q -- tracked.txt
+check "split: lines of ANOTHER tree (the tree changed since the lines) -> exit 1, both rejected, nothing executed" "1 0 2" "$rc $(execs) $(nrec '"source": "rejected"')"
+use0 sp5; grep -v 'g-two' "$RES" > "$RES.n" && mv "$RES.n" "$RES"; er --attest >"$T/o" 2>&1; rc=$?
+check "default (env unset, a local make evidence): the gate with no line IS executed, exit 0 (unchanged)" "0 1 1 1" "$rc $(execs) $(nrec '"source": "executed"') $(nrec '"source": "attested"')"
+S6="$T/repo6"; R_POST_IDS=g-two build "$S6" '"g-one|bash gates/one.sh"' '"g-two|bash gates/two.sh"'
+RES6="$T/res6.tsv"; fresh sp6; RES="$RES6"; erd "$S6" --run g-one >/dev/null 2>&1; : > "$LOG"
+EVIDENCE_PRE_MAIN_FROM_LINES=1 erd "$S6" --attest >"$T/o" 2>&1; rc=$?
+check "split: a POST gate with no line still executes (it is produced in attest), the main one is attested" "0 1 1 1" "$rc $(execs) $(nrec '"source": "executed"') $(nrec '"source": "attested"')"
+# mutation: remove the refusal -> the missing-line case executes the gate instead (control: the same file copied the same way refuses)
+cp "$S/scripts/evidence-record.sh" "$T/er.orig"
+cp "$T/er.orig" "$S/scripts/evidence-record.sh"; use0 sp7; grep -v 'g-two' "$RES" > "$RES.n" && mv "$RES.n" "$RES"; ers --attest >/dev/null 2>&1
+ctl_split="$(execs) $(nrec '"source": "rejected"')"
+awk '/src=rejected; rc=1; ev="split attest/ { print "          :"; next } { print }' "$T/er.orig" > "$S/scripts/evidence-record.sh"
+use0 sp8; grep -v 'g-two' "$RES" > "$RES.n" && mv "$RES.n" "$RES"; ers --attest >/dev/null 2>&1
+check "split mutation: control refuses (0 executed, 1 rejected); with the refusal removed gates are EXECUTED, none rejected" "0 1 / yes 0" "$ctl_split / $([ "$(execs)" -gt 0 ] && echo yes || echo no) $(nrec '"source": "rejected"')"
+cp "$T/er.orig" "$S/scripts/evidence-record.sh"
+
 # ---- executed when it does not: ONE gate (S1, the runner untracked so an edit of it is invisible to git) ---------------
 S1="$T/repo1"; build "$S1" '"g-one|bash gates/one.sh"'
 printf 'scripts/run-once.sh\n' >> "$S1/.git/info/exclude"; git -C "$S1" rm -q --cached scripts/run-once.sh; git -C "$S1" -c user.email=t@t -c user.name=t commit -q -m untrack
