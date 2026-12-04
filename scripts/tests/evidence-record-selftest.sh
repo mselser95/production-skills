@@ -15,7 +15,7 @@
 # Usage: evidence-record-selftest.sh [--only hostile]   (--only runs just the accident-class cases)
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_MAX_AGE MAKEFLAGS MFLAGS EVIDENCE_CLEAN_ENV
+unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_MAX_AGE MAKEFLAGS MFLAGS EVIDENCE_CLEAN_ENV CI # CI: the attest is strict under CI + a run id (evidence-shard-selftest.sh pins that); these cases model the local one
 ONLY=""; [[ "${1:-}" == --only ]] && ONLY="${2:-}"
 T=$(mktemp -d) || exit 2
 trap 'rm -rf "$T"' EXIT

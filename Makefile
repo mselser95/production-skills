@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline invariants token-report token-baseline skill-weight-baseline eval eval-live db-test
+.PHONY: help check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-live db-test
 
 help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
@@ -35,6 +35,7 @@ help:
 	@echo "evidence    run every gate and write .prod/evidence/<sha>.json (dimension 11)"
 	@echo "template-digest  recompute prod-new/TEMPLATE-DIGEST after a reviewed template change"
 	@echo "mutation-baseline  re-record benchmarks/mutation-baseline.md after adding/removing cases"
+	@echo "selftest-weights   re-record benchmarks/selftest-weights.tsv (the CI shard plan's weights) from RESULTS=<run-once results.tsv> [RUN_ID=<id>]"
 	@echo "token-report    agent token cost per (agentType, model) from ~/.claude* transcripts; exit 1 if tokens/completed rose >25%"
 	@echo "token-baseline  re-record benchmarks/token-baseline.md (a trend, not a gate; reads \$$HOME, not in check-fast)"
 	@echo "skill-weight-baseline  re-record benchmarks/skill-weight-baseline.md (the file-list and +5 % ratchet of the EAGER and REACHABLE sets; deliberate, never part of a gate run)"
@@ -221,6 +222,13 @@ template-digest:
 # shrinking one stops being visible.
 mutation-baseline:
 	@bash scripts/mutation-baseline.sh --write
+
+# The CI shard plan's weights, from the per-suite durations of a recorded selftest run
+# (EVIDENCE_RUN_ID set). Deliberate, like the baseline above; the generator refuses to
+# write a partial table.
+selftest-weights:
+	@test -n "$(RESULTS)" || { echo "usage: make selftest-weights RESULTS=<results.tsv> [RUN_ID=<id>]" >&2; exit 2; }
+	@bash scripts/selftest-weights.sh "$(RESULTS)" $(RUN_ID)
 
 # Agent token cost, as a TREND. Deliberately outside `gates`/`check-fast`: it
 # reads the user's home directory (transcripts), not the repo.
