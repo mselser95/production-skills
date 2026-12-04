@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# single-suite-run-selftest.sh -- the verifier of verify-standard.sh's "the suite
+# single-suite-run-core.sh -- the engine of the suite-run selftest (run whole as scripts/tests/single-suite-run-selftest.sh in a
+# scaffolded repo; split into three parts here, see PARTS below). It is the verifier of verify-standard.sh's "the suite
 # runs ONCE, and the probe runs it" block (rows tests / race / coverage /
 # coverage-ratchet).
 #
@@ -15,6 +16,13 @@
 # as before (two executions). Earlier designs inferred the race verdict from
 # what the script chose to run and leaked a new way every round, which is why
 # the scenarios below are ATTACKS on that inference, not just happy paths.
+#
+# PARTS. The repo runs this suite as single-suite-run-{a,b,c}-selftest.sh, three processes the selftest pool runs in
+# parallel (the whole took 103 s on a CI shard and set its floor). Each wrapper sets SSR_PART and sources this file; the
+# scenarios are partitioned by the ssr_owner table below: a scenario that no part owns, or a table id that matches no
+# scenario, is a hard FAIL in EVERY part, so a case cannot fall out of the union unnoticed. Cases outside the part
+# are not run and not counted (SKIP). SSR_PART unset = every scenario (the scaffolded repo's single suite); an unknown
+# value exits 2.
 #
 # SCENARIOS (the count is derived at run time, not written here):
 #   A  opted-in script, healthy            one execution, four rows PASS
@@ -66,6 +74,20 @@
 # covers its two opt-in modes in the repo itself, and nothing here proves its
 # floor/ratchet logic (that is coverage-ratchet-selftest.sh's job).
 set -uo pipefail
+
+SSR_PART="${SSR_PART-all}"
+case "$SSR_PART" in all|a|b|c) ;; *) echo "single-suite-run: FAIL -- SSR_PART must be a, b, c (or unset for the whole suite), got '$SSR_PART'" >&2; exit 2 ;; esac
+# scenario id -> owning part. Sized by measured wall time so the three parts are about equal.
+SSR_IDS="A B C D E F G J K O T U V H Q Q2 S2 W X I P S V2 R"
+ssr_owner() { # sets OWN
+  case "$1" in
+    A|B|C|D|E|F|G|J|K|O|T|U|V) OWN=a ;;
+    H|Q|Q2|S2|W|X) OWN=b ;;
+    I|P|S|V2|R) OWN=c ;;
+    *) OWN=none ;;
+  esac
+}
+SKIP=0; SEEN=" "
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 probe=""; coverage_sh=""
@@ -299,8 +321,12 @@ GO
 }
 
 failures=0; ROWS=""; CASES=0; SCEN=0
-scenario() { SCEN=$((SCEN+1)); echo "$1"; }
-ok() { CASES=$((CASES+1)); echo "  ok   $1"; }
+scenario() {
+  local id="${1%%.*}"; ssr_owner "$id"; SEEN+="$id "
+  if [[ "$OWN" == none ]]; then echo "single-suite-run: FAIL -- scenario '$id' is owned by no part: its cases would never run" >&2; exit 1; fi
+  if [[ "$SSR_PART" == all || "$SSR_PART" == "$OWN" ]]; then SKIP=0; SCEN=$((SCEN+1)); echo "$1"; else SKIP=1; fi
+}
+ok() { (( SKIP )) && return 0; CASES=$((CASES+1)); echo "  ok   $1"; }
 # row_line <name>: the single row of that name. DUPLICATES are an error -- a
 # probe that emits a dimension twice would let the second hide behind the first.
 row_line() {
@@ -309,6 +335,7 @@ row_line() {
   awk -F'|' -v r="$1" '$1==r' <<<"$ROWS"
 }
 want_row() { # want_row <label> <name> <verdict> [evidence-substring]
+  (( SKIP )) && return 0
   local line; line="$(row_line "$2")"
   if [[ "$line" == ROW-COUNT-* ]]; then
     echo "  FAIL $1: row '$2' was emitted ${line#ROW-COUNT-} time(s), want exactly 1" >&2; failures=$((failures+1)); return
@@ -322,6 +349,7 @@ want_row() { # want_row <label> <name> <verdict> [evidence-substring]
   ok "$1"
 }
 want_not() { # want_not <label> <name> <substring>  -- evidence must NOT contain it
+  (( SKIP )) && return 0
   local line; line="$(row_line "$2")"
   if grep -qF -- "$3" <<<"$line"; then
     echo "  FAIL $1: row '$2' must not say '$3' (got: $line)" >&2; failures=$((failures+1)); return
@@ -329,6 +357,7 @@ want_not() { # want_not <label> <name> <substring>  -- evidence must NOT contain
   ok "$1"
 }
 want_runs() { # want_runs <label> <n>  -- number of `go test` invocations
+  (( SKIP )) && return 0
   local n; n="$(wc -l < "$GO_LOG" | tr -d ' ')"
   if [[ "$n" != "$2" ]]; then
     echo "  FAIL $1: go test ran ${n}x, want $2 ($(tr '\n' ';' < "$GO_LOG"))" >&2; failures=$((failures+1)); return
@@ -340,6 +369,7 @@ want_runs() { # want_runs <label> <n>  -- number of `go test` invocations
 row() { printf '%s|%s|%s\n' "$1" "$2" "$3" >> "${ROWS_FILE:-/dev/null}"; }
 # run_case <kind> <script> [coverage-min] [reject-race] [drop-ok-pkg]
 run_case() {
+  (( SKIP )) && return 0
   local d="$work/$1-$2-${3:-0}-${4:-0}-${5:-none}"; fixture "$d" "$1" "$2"
   export GO_LOG="$d/go.log" ROWS_FILE="$d/rows.txt"; : > "$GO_LOG"; : > "$ROWS_FILE"
   ( cd "$d" && export PATH="$work/shim:$PATH" COVERAGE_MIN="${3:-0}" GO_SHIM_REJECT_RACE="${4:-0}" GO_SHIM_DROP_OK="${5:-}" && eval "$block" ) >"$d/probe.out" 2>&1
@@ -475,6 +505,7 @@ unset GOFLAGS
 want_row "S2 GOFLAGS=-tags=xtag: race PASS (go list and go test both see the cleared build)" race PASS "probe-owned"
 
 scenario "T. an inherited COVERAGE_PROFILE is never evaluated over a red suite"
+if (( ! SKIP )); then
 good="$work/good"; fixture "$good" healthy modes
 if (cd "$good" && go test -count=1 -coverpkg=./... -coverprofile="$work/good.cov" ./... >/dev/null 2>&1) && [[ -s "$work/good.cov" ]]; then
   export COVERAGE_PROFILE="$work/good.cov"
@@ -484,6 +515,7 @@ if (cd "$good" && go test -count=1 -coverpkg=./... -coverprofile="$work/good.cov
   want_not "T ...and it did not evaluate a supplied profile" coverage "TOTAL COVERAGE"
 else
   echo "  FAIL T: could not produce a good profile" >&2; failures=$((failures+1))
+fi
 fi
 
 scenario "U. a legacy script that only MENTIONS --print-coverpkg / COVERAGE_PROFILE is not opted in"
@@ -521,6 +553,7 @@ unset GO_SHIM_FAIL_LIST
 want_row "W race FAIL: could not enumerate" race FAIL "could not enumerate"
 
 scenario "X. a CACHED green result over a suite that is now red -> -count=1 runs it"
+if (( ! SKIP )); then
 xd="$work/x"; fixture "$xd" extstate legacy
 if (cd "$xd" && env GOFLAGS= go test ./... -race >/dev/null 2>&1); then
   printf 'red\n' > "$xd/state.txt"
@@ -532,11 +565,14 @@ if (cd "$xd" && env GOFLAGS= go test ./... -race >/dev/null 2>&1); then
 else
   echo "  FAIL X: could not warm the cache with a green run" >&2; failures=$((failures+1))
 fi
+fi
 
 # --- R. brownfield: the REPO's own coverage.sh, in the repo --------------------
 repo_root="$(cd "${here}/../.." 2>/dev/null && pwd)"
-if [[ "$coverage_sh" == "${here}/../coverage.sh" && -f "${repo_root}/go.mod" ]]; then
-  scenario "R. the repo's own scripts/coverage.sh, in the repo (brownfield contract)"
+# The scenario is ALWAYS announced (so the ownership table and the stale-id check cover R like every other id); its body
+# only runs inside the repo that has a go.mod, and only in the part that owns it.
+scenario "R. the repo's own scripts/coverage.sh, in the repo (brownfield contract)"
+if (( ! SKIP )) && [[ "$coverage_sh" == "${here}/../coverage.sh" && -f "${repo_root}/go.mod" ]]; then
   repo_cov="${repo_root}/scripts/coverage.sh"
   if grep -qE '^# coverage-script-api: 2[[:space:]]*$' "$repo_cov"; then
     rcp="$(cd "$repo_root" && "$repo_cov" --print-coverpkg 2>/dev/null)"; rrc=$?
@@ -560,8 +596,11 @@ if [[ "$coverage_sh" == "${here}/../coverage.sh" && -f "${repo_root}/go.mod" ]];
   fi
 fi
 
+for id in $SSR_IDS; do
+  [[ "$SEEN" == *" $id "* ]] || { echo "single-suite-run: FAIL -- ownership table names scenario '$id' but no such scenario exists" >&2; failures=$((failures+1)); }
+done
 if [[ "$failures" -ne 0 ]]; then
   echo "single-suite-run-selftest: FAIL -- ${failures} assertion(s) failed" >&2
   exit 1
 fi
-echo "single-suite-run-selftest: PASS -- ${CASES} case(s) over ${SCEN} scenarios against the probe's real block"
+echo "single-suite-run-selftest: PASS -- ${CASES} case(s) over ${SCEN} scenarios (part ${SSR_PART}) against the probe's real block"

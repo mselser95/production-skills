@@ -42,7 +42,9 @@ here would be a threshold nobody derived.
 | `row-vacuity-sweep-selftest.sh` | 19 |
 | `sbom-ordering-selftest.sh` | 10 |
 | `shard-selftest.sh` | 41 |
-| `single-suite-run-selftest.sh` | 106 |
+| `single-suite-run-a-selftest.sh` | 49 |
+| `single-suite-run-b-selftest.sh` | 32 |
+| `single-suite-run-c-selftest.sh` | 25 |
 | `skill-weight-selftest.sh` | 169 |
 | `skills-static-selftest.sh` | 21 |
 | `template-digest-selftest.sh` | 8 |
@@ -52,11 +54,11 @@ here would be a threshold nobody derived.
 | `ds-gallery-selftest.sh` | 216 |
 | `ds-ui-selftest.sh` | 242 |
 | `evidence-record-selftest.sh` | 93 |
-| `evidence-shard-selftest.sh` | 85 |
+| `evidence-shard-selftest.sh` | 90 |
 | `gate-cache-wiring-selftest.sh` | 122 |
 | `gate-run-cached-selftest.sh` | 99 |
 | `go-unit-root-selftest.sh` | 145 |
-| `install-hosts-mutations-selftest.sh` | 38 |
+| `install-hosts-mutations-selftest.sh` | 41 |
 | `install-hosts-selftest.sh` | 52 |
 | `integration-train-selftest.sh` | 655 |
 | `lint-parallel-selftest.sh` | 46 |
@@ -79,4 +81,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6697** |
+| **total** | **6705** |

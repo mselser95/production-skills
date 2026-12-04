@@ -270,14 +270,7 @@ probe_twohost()    { local b; newhomes; mkdir -p "$CX/agents"; echo mine > "$CX/
   [[ $RC == 5 && "$(snap "$CX")" == "$b" && -z "$(find "$CL" -mindepth 1)" ]]; }
 probe_chmod()      { newhomes; run "$1" --host claude; [[ $RC == 0 ]] && run "$1" --verify --host claude && [[ $RC == 0 ]]; }
 FIXTURE="$root/scripts/tests/fixtures/install.base.sh.txt"
-guard_baseline() { # guard_baseline <fixture file>: not vacuous, and the committed copy of the merge-base script
-  local f="$1" sha
-  ! cmp -s "$f" "$root/install.sh" || return 1                 # must differ from the script under test
-  sha="$(sed -n 's/.*install\.sh at commit \([0-9a-f]\{40\}\).*/\1/p' "$f" | head -n 1)"; [[ -n "$sha" ]] || return 1
-  if git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null; then
-    sed '/^# BASELINE-FIXTURE-BEGIN/,/^# BASELINE-FIXTURE-END/d' "$f" | cmp -s - <(git -C "$root" show "$sha:install.sh") || return 1
-  fi
-}
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/install-baseline-guard.sh"   # guard_baseline, baseline_matches
 
 # --- the 21 mutations of the previous round (patterns updated to the work-directory code) ------------
 red "codex manifest not written" probe_manifest \
@@ -306,6 +299,15 @@ red "manifest written before the copy finished" probe_first_fail \
   '|| fail_step "cannot create $cfg/skills and $cfg/agents"' '|| fail_step "cannot create $cfg/skills and $cfg/agents"
 echo premature > "$manifest"'
 red "lock removed" probe_lock_live 'for h in "${hosts[@]}"; do set_host "$h"; lock_host; done' ':'
+# the RENAMED mechanism, on synthetic inputs (no git history needed): control green, then two mutants RED
+bg_f="$T/bg.fixture"; bg_s="$T/bg.src"; printf 'a OLD b\nc\n' > "$bg_s"
+bg_mk() { printf '# BASELINE-FIXTURE-BEGIN\n# %s\n# BASELINE-FIXTURE-END\n%s' "$1" "$2" > "$bg_f"; }
+bg_mk 'RENAMED OLD -> NEW' $'a NEW b\nc\n'
+if baseline_matches "$bg_f" "$bg_s"; then ok=$((ok+1)); echo "ok   - baseline guard: a declared rename reproduces the fixture (control)"; else bad=$((bad+1)); echo "FAIL - baseline guard rejects its control"; fi
+bg_mk 'RENAMED OLD -> NEW' $'a NEW b\nc EXTRA\n'
+if ! baseline_matches "$bg_f" "$bg_s"; then ok=$((ok+1)); echo "ok   - mutation baseline fixture with an UNDECLARED edit: RED"; else bad=$((bad+1)); echo "FAIL - undeclared edit in the baseline fixture: GREEN"; fi
+bg_mk 'RENAMED GONE -> NEW' $'a OLD b\nc\n'
+if ! baseline_matches "$bg_f" "$bg_s"; then ok=$((ok+1)); echo "ok   - mutation baseline guard with a declared rename that never occurs: RED"; else bad=$((bad+1)); echo "FAIL - a non-occurring declared rename: GREEN"; fi
 if guard_baseline "$FIXTURE"; then ok=$((ok+1)); echo "ok   - baseline fixture guard accepts the real fixture"; else bad=$((bad+1)); echo "FAIL - fixture guard rejects the real fixture"; fi
 c_baseline_mutant() { ! guard_baseline "$root/install.sh"; }   # the fixture replaced by the current script (what HEAD:install.sh is once committed)
 if c_baseline_mutant; then ok=$((ok+1)); echo "ok   - mutation baseline fixture replaced by HEAD: RED"; else bad=$((bad+1)); echo "FAIL - mutation baseline fixture replaced by HEAD: GREEN"; fi

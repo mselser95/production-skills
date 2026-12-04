@@ -497,7 +497,7 @@ mirrors=(
   "prod-new/template/scripts/tests/sbom-ordering-selftest.sh:_shared/probes/sbom-ordering-selftest.sh"
   # The suite-run selftest lifts the probe's block by anchor and drives the
   # template coverage.sh, so a drifted copy would certify a different probe.
-  "prod-new/template/scripts/tests/single-suite-run-selftest.sh:_shared/probes/single-suite-run-selftest.sh"
+  "prod-new/template/scripts/tests/single-suite-run-selftest.sh:_shared/probes/single-suite-run-core.sh"
   # Added 2026-10-02: the acceptance-spec gate, vendored so a scaffolded repo's
   # copy is drift-checked like every other probe.
   # Added 2026-10-02: gate-run, the context-sparing gate runner (full log kept,

@@ -344,14 +344,7 @@ c_default_roots() { # no CODEX_HOME / CLAUDE_CONFIG_DIR: roots fall back to $HOM
 check "default roots are \$HOME/.codex and \$HOME/.claude (temp HOME); the env-named dirs stay empty" c_default_roots
 
 # --- baseline fixture guard ---------------------------------------------------------------------------
-guard_baseline() { # guard_baseline <fixture file>: not vacuous, and the committed copy of the merge-base script
-  local f="$1" sha
-  ! cmp -s "$f" "$root/install.sh" || return 1                 # must differ from the script under test
-  sha="$(sed -n 's/.*install\.sh at commit \([0-9a-f]\{40\}\).*/\1/p' "$f" | head -n 1)"; [[ -n "$sha" ]] || return 1
-  if git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null; then
-    sed '/^# BASELINE-FIXTURE-BEGIN/,/^# BASELINE-FIXTURE-END/d' "$f" | cmp -s - <(git -C "$root" show "$sha:install.sh") || return 1
-  else echo "     (baseline commit not reachable here: content check skipped, difference check ran)"; fi
-}
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/install-baseline-guard.sh"   # guard_baseline, baseline_matches
 c_baseline() { guard_baseline "$FIXTURE"; }
 check "baseline fixture differs from install.sh and equals install.sh at its named commit (when reachable)" c_baseline
 
