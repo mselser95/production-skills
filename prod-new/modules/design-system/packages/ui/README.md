@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`, `NameContent`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `Skeleton`, `SKELETON_SHAPES`, `Pagination`, `paginationWindow`, `EmptyState`, `EMPTY_STATE_HEADING_LEVELS` and the types `SkeletonProps`, `SkeletonShape`, `PaginationProps`, `PaginationItem`, `EmptyStateProps`, `EmptyStateHeadingLevel`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `Skeleton`, `SKELETON_SHAPES`, `Pagination`, `paginationWindow`, `EmptyState`, `EMPTY_STATE_HEADING_LEVELS` and the types `SkeletonProps`, `SkeletonShape`, `PaginationProps`, `PaginationItem`, `EmptyStateProps`, `EmptyStateHeadingLevel`. Also `Progress`, `PROGRESS_DEFAULT_MAX`, `AppBar`, `APP_BAR_HEADING_LEVELS`, `APP_BAR_POSITIONS`, `DataTable`, `DATA_TABLE_ALIGNS`, `DATA_TABLE_SORT_DIRECTIONS`, `Tabs`, `TABS_ORIENTATIONS`, `TABS_ACTIVATIONS`, `Menu` and the types `ProgressProps`, `AppBarProps`, `AppBarHeadingLevel`, `AppBarPosition`, `DataTableProps`, `DataTableColumn`, `DataTableSort`, `DataTableSortDirection`, `DataTableSortValue`, `DataTableAlign`, `TabsProps`, `TabItem`, `TabsOrientation`, `TabsActivation`, `MenuProps`, `MenuItem`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -631,6 +631,100 @@ Example: `<EmptyState heading="No projects" headingLevel={2} description="Create
 - **Accessibility**: the heading is found at the level given (`getByRole('heading', { level })`); the icon is `aria-hidden`; the action is a control of the caller
   and keeps its own name; the empty state itself is not interactive and takes no handler.
 - **Not checked here**: that the level fits the page's outline; the look and spacing of the icon, text and action; contrast of the text on the surface.
+
+## Progress
+
+A progress bar on the native `<progress>`, whose implicit role is `progressbar`; `value` and `max` reach assistive technology through the element itself, and the component writes no ARIA for them. With a `value` it is determinate; with none it is indeterminate: no `value` attribute is written, so a screen reader reports no figure. The component is not focusable and has no handler of its own.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `aria-label` or `aria-labelledby` | non-empty `string` | required | the accessible name; `ProgressProps` is a union and the types refuse a bar with neither. A name that is blank at run time still renders and is reported once in development |
+| `value` | `number \| null \| undefined` | none (indeterminate) | work done, clamped into `0` to `max`. `undefined`, `null`, `NaN` and a non-finite number all mean indeterminate |
+| `max` | `number` | `100` (`PROGRESS_DEFAULT_MAX`) | the value that means done; a `max` that is not a finite number above 0 is replaced by 100 and reported once in development |
+| `aria-valuetext` | `string` | none | a human reading ("3 of 10 files"); written only while determinate, dropped while indeterminate |
+| `children`, `role`, `aria-valuenow`, `aria-valuemin`, `aria-valuemax` | not props | none | `role`, `aria-valuenow`, `aria-valuemin` and `aria-valuemax` are owned by the component: a value passed through a cast is dropped (the minimum is always 0, from the element). `children` is refused by the type only: a cast child would land inside the `<progress>` as its fallback content |
+| `className`, `ref`, native `progress` attributes | as on a `progress` | none | `className` is joined after the component's own classes; `ref` reaches the element |
+
+- **States covered**: determinate, a value clamped from below and above, indeterminate (no value, `null`, `NaN`), a custom `max`, a bad `max`, `aria-valuetext`, a caller class, a ref.
+- **Accessibility**: the name is `aria-label` or `aria-labelledby`. The indeterminate bar pulses its opacity between 1 and 0.8; the pulse stops under `prefers-reduced-motion: reduce`. **Measured limit of the pulse**: at its dimmest frame the indeterminate bar has a contrast of 3:1 or more against the page, raised and sunken surfaces ONLY; on the inverse surface it is about 2.1 to 2.4:1 and on a pressed surface about 2.4:1, so do not place an indeterminate bar on those. In forced colours the fill is the system colour `CanvasText` and the pulse is off (`Highlight` measured 2.94:1 against the canvas in the forced palette of one engine, under 3:1, so it is not used).
+- **Not checked here**: that a screen reader announces the value, the text or the indeterminate state; the forced-colours look in the older releases the stylesheet comment names (not run); contrast on a surface other than the five named above; how a determinate bar reads in a very narrow container.
+
+## AppBar
+
+The application's top bar: a native `<header>`, which is the `banner` landmark unless it sits inside an `article`, `aside`, `main`, `nav` or `section` (the nested exposure was not measured in a browser). The children are laid out in a row in this order: `start`, `heading`, the children (the middle, which takes the free space), `end`.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `start`, `end` | `ReactNode` | none | the brand or title block before the heading, and the actions after the children; each is wrapped in its own `div` only when it holds something (an empty string, `null`, `undefined`, a boolean or an empty fragment count as nothing) |
+| `heading` | `ReactNode` | none | the visible title, drawn as an `<h1>` to `<h6>`. It is `heading`, not `title`: the native `title` attribute stays a string and lands on the `<header>` |
+| `headingLevel` | `1 \| 2 \| 3 \| 4 \| 5 \| 6` (`AppBarHeadingLevel`, listed in `APP_BAR_HEADING_LEVELS`) | required with `heading` | depends on where the bar sits in the page, so there is no default. `AppBarProps` is a union: the pair comes together or not at all, and a wrapper that removes keys uses `DistributiveOmit`. At run time (a cast gets past the types) a level outside 1 to 6 renders the title as a `<p>`: the text is never dropped and no wrong level enters the outline |
+| `position` | `'static' \| 'sticky'` (`AppBarPosition`, listed in `APP_BAR_POSITIONS`) | `static` | `sticky` adds the `ds-app-bar--sticky` class (`position: sticky`, at the start of the block axis, `z-index` from `--ds-z-index-sticky`); any other value is treated as `static`. The root always carries `data-position`; the document order is the same in both |
+| `role` | not props | none | owned by the component: a value passed through a cast is dropped |
+| `children`, `className`, `ref`, native `header` attributes | as on a `header` | none | the children are the middle of the bar; the rest props land on the `<header>`, and `ref` reaches it |
+
+- **States covered**: static and sticky, with and without a heading, at a level, a bad level, with a `start`, an `end`, children in the middle, a control inside, a caller class, a ref.
+- **Accessibility**: the heading is found at the level given (`getByRole('heading', { level })`); the bar is not interactive itself (a handler on it is a finding of the rendered-tree check: put the control inside, as the rows do). The bottom edge is a real border, so it is still painted in forced colours.
+- **Not checked here**: whether a screen reader lists the bar as a banner when it is nested; how a sticky bar sits in a real scroll container (the stacking is a token, not measured); wrapping of a long `start` or `end` in a narrow container; contrast of the text on the raised surface.
+
+## DataTable
+
+A data table on a native `<table>` (the W3C Authoring Practices "Sortable Table" pattern): a required `<caption>`, `<th scope="col">` headers, and for a sortable column a `<button>` inside its header. No grid role and no virtualisation. The rows are never changed: the table draws a sorted COPY of `rows`, and the sort is stable.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `caption` | `ReactNode` | required | the table's accessible name, drawn as its `<caption>` |
+| `captionHidden` | `boolean` | `false` | draws the caption for assistive technology only |
+| `columns` | `readonly DataTableColumn<Row>[]` | required | per column: `key`, `header`, and optionally `cell(row)`, `sortable`, `align` (`'start' \| 'end'`, listed in `DATA_TABLE_ALIGNS`; use `end` for numbers), `sortValue(row)`, `compare(a, b)`. Without `cell` the cell shows the row's property named `key` when it is a string or a number, and nothing otherwise |
+| `rows`, `getRowKey` | `readonly Row[]`, `(row) => Key` | required | `getRowKey` is a stable identity per row, never the index: a sorted table moves its rows |
+| `sort`, `onSortChange` | `DataTableSort \| null`, `(sort) => void` | none | CONTROLLED: `sort` is `{ key, direction }` (`direction` is `'ascending' \| 'descending'`, listed in `DATA_TABLE_SORT_DIRECTIONS`) or `null` for no sort; the component still orders the rows by it. A click calls `onSortChange` with the next sort |
+| `defaultSort` | `DataTableSort \| null` | `null` | the sort an uncontrolled table starts with; an uncontrolled table keeps its own sort and also calls `onSortChange` |
+| `empty` | `ReactNode` | none | shown in one cell that spans every column (`colSpan` is the column count, at least 1) when `rows` is empty |
+| `children` | not props | none | owned by the component: the head and body are built from `columns` and `rows` |
+| `className`, `ref`, native `table` attributes | as on a `table` | none | the rest props land on the `<table>`; `ref` reaches it |
+
+How the sort works. A click on a sort button sorts ascending; a click on the column that is already ascending sorts descending, and a click on a descending one sorts ascending again. The `<th>` of the active column, and only that one, carries `aria-sort`. A `sort` whose key names no sortable column orders nothing and marks nothing. The default comparison reads `sortValue(row)`, or else the row's property named `key`: two numbers compare as numbers, anything else as text with digit runs compared as numbers (`item 2` before `item 10`). A `null` or `undefined` value sorts last in BOTH directions. A `compare` replaces all of that, and descending reverses it. Rows that tie keep their input order in both directions.
+
+- **States covered**: no sort, ascending, descending, controlled and uncontrolled, a column with `cell`, `sortValue` and `compare`, numbers aligned at the end, empty values, an empty `rows` with and without `empty`, a hidden caption, a caller class, a ref.
+- **Accessibility**: the caption names the table (`getByRole('table', { name })`); each header is a column header; the sort state is `aria-sort` on the active header and the arrow beside it is `aria-hidden` text, so the state is never colour alone; the sort control is a real button, reachable and operable by keyboard.
+- **Not checked here**: how a screen reader announces a change of sort (the table does not announce it itself); a very wide table in a narrow container; forced-colours rendering (the CSS sets the grid edges explicitly, but this is a CSS-text test, not a browser measurement); contrast of the header on the sunken surface.
+
+## Tabs
+
+The Authoring Practices "Tabs" pattern. A `<div role="tablist">`, named by `aria-label` or `aria-labelledby` (the types require one), holds native `<button role="tab">` elements, each tied by `aria-controls` and `aria-labelledby` to a `role="tabpanel"` that it names. EVERY panel is rendered and the unselected ones are `hidden`. Exactly one tab is in the tab order (roving `tabindex`: the focused tab, else the selected one).
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `aria-label` or `aria-labelledby` | non-empty `string` | required | the tablist's name; `TabsProps` is a union and the types refuse a list with neither |
+| `tabs` | `readonly TabItem[]` | required | per tab: `value` (unique), `label` (also the name of the tab and of its panel), `panel`, `disabled` (natively disabled: not focusable, not selectable, skipped by the arrow keys) |
+| `value`, `onValueChange` | `string`, `(value: string) => void` | none | CONTROLLED. `onValueChange` is called with the value of the tab just activated, never with the one the caller already holds |
+| `defaultValue` | `string` | the first enabled tab | UNCONTROLLED start. A value no enabled tab has selects the first enabled tab |
+| `orientation` | `'horizontal' \| 'vertical'` (`TabsOrientation`, listed in `TABS_ORIENTATIONS`) | `horizontal` | picks the arrow keys: Left and Right, or Up and Down; anything else (a cast) is `horizontal` |
+| `activation` | `'automatic' \| 'manual'` (`TabsActivation`, listed in `TABS_ACTIVATIONS`) | `automatic` | `automatic` selects a tab when an arrow key, Home or End moves focus to it; `manual` selects only on Enter, Space or a click; anything else (a cast) is `automatic` |
+| `role`, `children`, `onChange`, `aria-orientation` | not props | `tablist`, the orientation | `role` and `aria-orientation` are owned by the component, written after the rest props: a value passed through a cast is dropped. `children` and `onChange` are refused by the type only (a cast `onChange` lands on the tablist; the children of the tablist are the tabs). `defaultValue` is omitted from the native `div` type and declared again above as the tab to start on |
+| `className`, `ref`, native `div` attributes | as on a `div` | none | the rest props, `className` and `ref` land on the TABLIST (inside an outer `div` the component owns); the caller's `onKeyDown` runs first and can cancel the component's |
+
+Keys. In a horizontal list the arrows reverse in a right-to-left list (read from the computed `direction`); Up and Down are used when vertical. An arrow moves focus to the next or previous ENABLED tab and wraps; Home and End go to the first and last enabled tab. A `value` that names no enabled tab shows the first enabled tab, and a click on that tab still calls `onValueChange`, so the caller can recover. The selected panel always has `tabIndex` 0: the practices ask for it only when the panel has no focusable content first, which a component holding arbitrary content cannot know. A switch between controlled and uncontrolled is reported once per direction in development (`console.error`); going to uncontrolled keeps the last controlled value as the selection.
+
+- **States covered**: the first tab selected, another selected, a disabled tab, controlled and uncontrolled, automatic and manual, horizontal and vertical, a `value` that names no tab, a caller class, a ref.
+- **Accessibility**: tab and panel name each other (`getByRole('tab', { name })`, `getByRole('tabpanel', { name })`); `aria-selected` marks one tab; the selected tab is told apart by an edge border and a heavier weight, not by colour alone, and keeps its place in forced colours.
+- **Not checked here**: how a screen reader announces a change of tab; arrow-key direction in a real right-to-left page (the code reads the computed `direction`; jsdom is the check); a tab list wider than its container (it is not scrolled by the component); contrast of the tab text on the page.
+
+## Menu
+
+The Authoring Practices "Menu Button", for ACTIONS: not navigation (use `Link`) and not a choice kept in a field (use `Select`). The trigger is a native `<button type="button">` with `aria-haspopup="menu"`, `aria-expanded` and, while open, `aria-controls`. The list is a `role="menu"` of `role="menuitem"` buttons, drawn only while open, positioned absolutely under the trigger by the stylesheet (no popover API, no script positioning), so a menu inside an `overflow` clip is clipped. Focus moves with real focus: every item has `tabindex="-1"`.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `items` | `readonly MenuItem[]` | required | per item: `id` (unique), `label` (its text, and what type-ahead matches), `onSelect()`, `disabled`. A disabled item is focusable and announced with `aria-disabled`, stays in the arrow-key order and is never activated. An empty list opens an empty menu |
+| `children` | `ReactNode` | none | the trigger's content, and its name unless `aria-label` or `aria-labelledby` gives one. With no content and no non-blank name it still renders and is reported once in development |
+| `type`, `role`, `aria-haspopup`, `aria-expanded`, `aria-controls`, `aria-owns`, `aria-activedescendant`, `dangerouslySetInnerHTML` | not props | `button`, `menu` and the state | owned by the component: written after the caller's props, so a value passed through a cast is dropped. `dangerouslySetInnerHTML` is refused by the type (the omitted key is any `...InnerHTML` prop of a `button`) and dropped at run time too, so a cast cannot inject markup into the trigger |
+| `id`, `className`, `ref`, native `button` attributes | as on a `button` | none | the rest props land on the trigger; `ref` reaches the trigger; `id` becomes the trigger's id (else a generated one, which the menu's `aria-labelledby` points at); `className` is joined after the component's own. The caller's `onClick` and `onKeyDown` run first, and the menu does nothing for an event they cancel with `preventDefault` |
+
+Keys. On the trigger: Enter and Space (the native click) open on the first item; ArrowDown opens on the first, ArrowUp on the last; Escape closes an open menu. In the menu: ArrowDown and ArrowUp wrap, Home and End go to the ends, a printable character moves to the next item whose label starts with it (wrapping, without Ctrl, Meta or Alt), Escape closes and focuses the trigger, Tab closes and lets focus go on from the trigger. Activating an item (click, Enter or Space) closes the menu, focuses the trigger, THEN calls `onSelect`. A `pointerdown` outside the menu and the trigger closes it and leaves focus where the press went. Focus moves only when the menu opens: a later change of `items` does not steal it.
+
+- **States covered**: closed, open by each key, an empty list, a disabled item, type-ahead, Escape, Tab, a press outside, a caller handler that cancels, a caller class, a ref, an own `id`.
+- **Accessibility**: `aria-expanded` follows the state; the menu is named by its trigger; the current item is the focused one, shown by a background and, in forced colours, an outline (`:focus`, so it also covers focus that arrives by the first press, not only by keyboard); the open trigger gets a thicker border and a disabled item the system disabled-text colour in forced colours.
+- **Not checked here**: how a screen reader announces the menu and its items; placement near the edge of the viewport (the list does not flip); a menu inside an `overflow` clip (it is clipped); the stacking order against other overlays (the list takes `--ds-z-index-dropdown` and nothing more); a very long label (the list does not wrap).
 
 ## Form-control rules the stylesheets follow
 

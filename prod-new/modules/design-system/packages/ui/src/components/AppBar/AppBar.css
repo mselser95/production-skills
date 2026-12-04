@@ -1,0 +1,46 @@
+/* The bottom boundary is a real border, so it stays drawn under forced colours (the browser paints it in a system colour). */
+.ds-app-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-inline-md);
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-block: var(--ds-space-inset-sm);
+  padding-inline: var(--ds-space-inset-lg);
+  border-block-end: var(--ds-border-width-thin) solid var(--ds-color-border-subtle);
+  background-color: var(--ds-color-surface-raised);
+  color: var(--ds-color-text-primary);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+}
+
+.ds-app-bar--sticky {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--ds-z-index-sticky);
+}
+
+.ds-app-bar__start,
+.ds-app-bar__end {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-inline-sm);
+  flex: none;
+}
+
+.ds-app-bar__title {
+  margin: 0;
+  font-size: var(--ds-font-size-lg);
+  font-weight: var(--ds-font-weight-semibold);
+  line-height: var(--ds-line-height-tight);
+}
+
+.ds-app-bar__middle {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-inline-sm);
+  flex: 1;
+  min-inline-size: 0;
+}

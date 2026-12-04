@@ -253,11 +253,23 @@ def plan_expected(L, rows, workers, repeat, mode, projects, env_ms, pwdebug):
         raise ValueError("unknown mode %r" % mode)
     return "%d %s %s" % (tests, int(ms) if ms == int(ms) else ms, mode)
 
-def headroom(L, rows):
-    tests = len(expected_keys([{"component": "c", "id": str(i)} for i in range(rows)]))
+def headroom(L, rows, by_piece=False):
+    # by_piece=False: the whole tier as ONE run (the default shape of a run, the one the config refuses past the ceiling). by_piece=True: the tier is sharded (e2e/shards, one CI job per project,
+    # each piece bounded by its own derived limit), so the count that meets the ceiling is the LARGEST piece's; the whole tier's count is still printed.
+    rs = [{"component": "c", "id": str(i)} for i in range(rows)]
+    total = len(expected_keys(rs))
     last = largest_single_run(L)
     trips = last + 1
-    per_row = tests_per_row()
+    if by_piece:
+        counts = {p: len(expected_keys(rs, [p])) for p in PROJECTS}
+        big = max(counts, key=lambda p: counts[p])
+        tests = counts[big]
+        per_row = max(sum(len(pr) for (ri, pr, _f) in SPECS.values() if p in ri) for p in PROJECTS)
+        what = "%d rows make %d tests in the largest of %d pieces (%s; %d in all)" % (rows, tests, len(PROJECTS), big, total)
+    else:
+        tests = total
+        per_row = tests_per_row()
+        what = "%d rows make %d tests" % (rows, tests)
     left = max(0, (last - tests) // per_row) if per_row else 0
     if tests > last:
         status = "OVER"
@@ -265,8 +277,8 @@ def headroom(L, rows):
         status = "WARN"
     else:
         status = "OK"
-    return status, "HEADROOM %s: %d rows make %d tests; the ceiling trips at %d tests (%d fit one run); %d more row(s) fit before it, and the early warning starts at %d tests" % (
-        status, rows, tests, trips, last, left, -(-trips * 9 // 10))
+    return status, "HEADROOM %s: %s; the ceiling trips at %d tests (%d fit one run); %d more row(s) fit before it, and the early warning starts at %d tests" % (
+        status, what, trips, last, left, -(-trips * 9 // 10))
 
 # THE SPEED FIGURE (mean duration of one test, from the runner's JSON report). Measured on this tier at 931 tests in the runner's own image, one container with 2 CPUs: 0.61 s a test on a quiet host (host
 # load average 4 to 8). Above 1.5 x that (0.92 s) the line WARNS and prints the figures; it never fails on speed. A FAIL threshold was removed because it could not fire on a green run: the durations of a run
@@ -432,7 +444,7 @@ def main(argv):
         L = limits(open(argv[1], encoding="utf-8").read())
         print(plan_expected(L, json.load(open(argv[2]))["rows"], int(argv[3]), int(argv[4]), argv[5], argv[6:], os.environ.get("E2E_GLOBAL_TIMEOUT_MS"), os.environ.get("PWDEBUG"))); return 0
     if argv and argv[0] == "--headroom":
-        status, line = headroom(limits(open(argv[1], encoding="utf-8").read()), int(argv[2]))
+        status, line = headroom(limits(open(argv[1], encoding="utf-8").read()), int(argv[2]), "--by-piece" in argv[3:])
         print(line); return 0 if status != "OVER" else 1
     if argv and argv[0] == "--rows-estimate":
         # a TEXT count of the `state:` keys of the package's rows files: an ESTIMATE for the hermetic run (rows made another way are missed), the live run uses the manifest
@@ -1174,6 +1186,10 @@ hr_want() { echo "HEADROOM $1: $2 rows make $3 tests; the ceiling trips at ${4:-
 hr_got="$(hr 149; hr 150; hr 166; hr 167; hr 167 "$fx/time-limit-2x.ts"; hr 166 "$fx/time-limit-edge.ts")"
 hr_exp="$(hr_want OK 149 895 '' '' 17; hr_want WARN 150 901 '' '' 16; hr_want WARN 166 997 '' '' 0; hr_want OVER 167 1003 '' '' 0; hr_want OK 167 1003 2001 2000 166 1801; hr_want WARN 166 997 998 997 0 899)"
 [[ "$hr_got" == "$hr_exp" ]] && pass "the early warning's arithmetic: OK at 895 tests, WARN from 901 (within 10% of the 1001 at which the ceiling trips) with the rows that remain, OVER at 1003, WARN (not OVER) at exactly the last count that fits; a ceiling twice as high moves the count to 2001 (computed from the constants, not written twice)" || fail "the early warning's arithmetic" "$(diff <(echo "$hr_exp") <(echo "$hr_got") | head -n 4 | head -c 400)"
+# the SHARDED shape: the same fixture judged by its largest piece (narrow: 2 tests a row, 1 fixed): 167 rows are OVER as one run (1003 tests) and 335 tests as the largest of 4 pieces, with 332 more rows before the ceiling
+hr_pg="$(python3 -I -B "$union_script" --constants="$fxc" --headroom "$fx/time-limit.ts" 167 --by-piece 2>&1)"
+hr_pw="HEADROOM OK: 167 rows make 335 tests in the largest of 4 pieces (narrow; 1003 in all); the ceiling trips at 1001 tests (1000 fit one run); 332 more row(s) fit before it, and the early warning starts at 901 tests"
+[[ "$hr_pg" == "$hr_pw" ]] && pass "the early warning by piece: a tier whose whole count is past the ceiling is judged by its largest piece when sharded" || fail "the early warning by piece differs" "got: $hr_pg"
 # the independent plan of a command line (tier_union.py --plan): the fixture tier is 2 rows -> narrow 5 tests (rows 2 + focus 2 + media 1), medium 2, wide 2, narrow-dark 4: 13 tests, 1 worker, 1000 ms a test, ceiling 1000000
 echo '{"rows":[{"component":"A","id":"x"},{"component":"B","id":"y"}]}' >"$fx/manifest2.json"
 python3 -I -B -c 'import json; print(json.dumps({"rows": [{"component": "C", "id": str(i)} for i in range(1100)]}))' >"$fx/manifest1100.json"
@@ -1211,11 +1227,33 @@ umuth "the warning threshold dropped" 'elif tests * 10 >= trips * 9:' 'elif Fals
 umuth "the trip point is the last count that fits, not the first that does not" 'trips = last + 1' 'trips = last' 167 "$fx/time-limit-2x.ts" OK
 umuth "the ceiling is written a second time (a literal) instead of read" '(L["CEILING_MS"] - L["BASE_MS"])' '(1000000 - L["BASE_MS"])' 167 "$fx/time-limit-2x.ts" OK
 umuth "a count at the ceiling is called over" 'if tests > last:' 'if tests >= last:' 166 "$fx/time-limit-edge.ts" WARN
+HR_FLAG_BODY='{ [[ "$(grep -c . "$1" 2>/dev/null)" -ge 2 ]] && echo --by-piece; }'   # the switch: a shards file of two or more lines means the tier is sharded
+eval "hr_flag() $HR_FLAG_BODY"
+# by-piece fixture cases (narrow = 2 tests a row + 1 fixed; ceiling trips at 1001): 450 rows -> narrow 901 = WARN (the boundary), 500 rows -> narrow 1001 = OVER with status 1, 449 rows -> 899 = OK
+hrp() { python3 -I -B "${2:-$union_script}" --constants="$fxc" --headroom "$fx/time-limit.ts" "$1" --by-piece 2>&1; }
+hp_ok="$(hrp 449)"; hp_w="$(hrp 450)"; hp_o="$(hrp 500)"; python3 -I -B "$union_script" --constants="$fxc" --headroom "$fx/time-limit.ts" 500 --by-piece >/dev/null 2>&1; hp_rc=$?
+if [[ "$hp_ok" == "HEADROOM OK: 449 rows make 899 tests in the largest"* && "$hp_w" == "HEADROOM WARN: 450 rows make 901 tests in the largest"* && "$hp_o" == "HEADROOM OVER: 500 rows make 1001 tests in the largest"* && $hp_rc -eq 1 ]]; then pass "the early warning by piece: OK at 899, WARN from 901, OVER at 1001 with exit status 1 (one piece past the ceiling)"; else fail "the early warning by piece: boundaries differ" "$hp_ok | $hp_w | $hp_o | rc $hp_rc"; fi
+# mutants of the by-piece path: the argv parsing, and the shards-file switch
+python3 -I -B - "$union_script" "$tmp/union_piece.py" <<'PY'
+import sys
+s = open(sys.argv[1]).read(); a = '"--by-piece" in argv[3:]'
+assert s.count(a) == 1
+open(sys.argv[2], "w").write(s.replace(a, "False", 1))
+PY
+[[ "$(hrp 500 "$tmp/union_piece.py")" != "$hp_o" && "$(hrp 500 "$tmp/union_piece.py")" == "HEADROOM OK"* || "$(hrp 500 "$tmp/union_piece.py")" == "HEADROOM OVER: 500 rows make 3001 tests;"* ]] && pass "by-piece mutant: the --by-piece argument is not read: RED (the whole-tier count 3001 replaces the piece's 1001)" || fail "by-piece mutant: the argument parsing was not told apart" "$(hrp 500 "$tmp/union_piece.py")"
+printf 'narrow\nmedium\nwide\nnarrow-dark\n' >"$tmp/shards4"; printf 'narrow\n' >"$tmp/shards1"
+hf_ctl="$(hr_flag "$tmp/shards4")|$(hr_flag "$tmp/shards1")"
+eval "hr_flag() ${HR_FLAG_BODY//-ge 2/-ge 9}"; hf_mut="$(hr_flag "$tmp/shards4")|$(hr_flag "$tmp/shards1")"
+eval "hr_flag() ${HR_FLAG_BODY//-ge 2/-ge 0}"; hf_mut0="$(hr_flag "$tmp/shards4")|$(hr_flag "$tmp/shards1")"
+eval "hr_flag() $HR_FLAG_BODY"
+[[ "$hf_ctl" == "--by-piece|" && "$hf_mut" == "|" && "$hf_mut0" == "--by-piece|--by-piece" ]] && pass "by-piece mutants: the shards switch (4 lines -> flag, 1 line -> none) is RED when the threshold is raised (flag lost) or lowered (flag on an unsharded tier)" || fail "by-piece switch mutants not told apart" "ctl $hf_ctl mut $hf_mut mut0 $hf_mut0"
 # the REAL tree: the constants are read, the estimate of rows is a text count (an estimate: rows made another way are missed; the live run uses the manifest), and a tier near its ceiling WARNS
 real_consts="$gal/e2e/support/constants.ts"; real_tl="$gal/e2e/support/time-limit.ts"
+# a sharded tier (e2e/shards, two or more lines: the unit's CI runs one job per line, each bounded by its own limit) is judged by its LARGEST piece; the hermetic rule on the shards file keeps the lines equal to the projects
+hr_piece="$(hr_flag "$gal/e2e/shards")"
 est_rows="$(python3 -I -B "$union_script" --constants="$real_consts" --rows-estimate "$ui_rows" 2>&1)"
 if [[ "$est_rows" =~ ^[0-9]+$ ]]; then
-  hr_real="$(python3 -I -B "$union_script" --constants="$real_consts" --headroom "$real_tl" "$est_rows" 2>&1)"
+  hr_real="$(python3 -I -B "$union_script" --constants="$real_consts" --headroom "$real_tl" "$est_rows" $hr_piece 2>&1)"
   case "$hr_real" in
     "HEADROOM OK"*) pass "the tier's headroom (rows estimated from the text of the rows files, a lower bound): ${hr_real#HEADROOM OK: }";;
     "HEADROOM WARN"*) echo "WARN the tier is within 10% of the ceiling at which it must be sharded: ${hr_real#HEADROOM WARN: }"; pass "the tier's headroom is read (WARN printed above, not a failure)";;
@@ -1899,7 +1937,8 @@ JSL
       # the one table: what the module exports must be what this suite parsed from its text (the hermetic run has no node and trusts the parse), and the count at which the ceiling trips the same
       meta="$(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --meta 2>/dev/null)"
       mp="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --specs-json 2>&1)"
-      hr_line="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --headroom "$g/e2e/support/time-limit.ts" "$nrows" 2>&1)"
+      hr_piece_live="$(hr_flag "$g/e2e/shards")"
+      hr_line="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --headroom "$g/e2e/support/time-limit.ts" "$nrows" $hr_piece_live 2>&1)"
       if python3 -I -B - "$meta" "$mp" "$hr_line" <<'PY'
 import json, re, sys
 meta = json.loads(sys.argv[1]); parsed = json.loads(sys.argv[2])

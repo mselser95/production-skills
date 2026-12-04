@@ -8,6 +8,11 @@
 //   - the keywords in KEYWORDS (structural words: display, alignment, border style, cursor ...; no colour names);
 //   - the functions in MATH_FUNCTIONS and TRANSFORM_FUNCTIONS, whose arguments obey the same grammar;
 //   - numbers where the per-property tables below allow them.
+// One exemption to "no colour names": a CSS Color 4 SYSTEM colour (Highlight, CanvasText ...) in a colour property is allowed ONLY
+// inside an `@media` block whose query includes `(forced-colors: active)` (alone or joined with `and`; `not (...)` is refused by
+// parseMedia). There the user's palette beats author tokens, which can fail contrast on it. Anywhere else a system colour is a
+// raw-colour finding, and the deprecated keywords (Window, ButtonHighlight ...) are findings everywhere. Callers pass the
+// declaration through `declValueFindings`, which reads the at-rules around it; `valueFindings` alone never exempts.
 // Anything else (an unknown identifier such as `lightgray`, a fallback, `!important`, a colour function, `url(`) is a finding.
 import type { Rule } from './rules.ts';
 
@@ -320,6 +325,24 @@ export interface ValueContext {
   readonly known: ReadonlySet<string>;
   /** `@keyframes` names declared in the same stylesheet (an `animation` may name them). */
   readonly keyframes?: ReadonlySet<string>;
+  /** The declaration sits inside `@media (... forced-colors: active ...)`: CSS system colours are allowed in a colour property. Set by `declValueFindings`. */
+  readonly forcedColors?: boolean;
+}
+
+/** CSS Color 4 system colours, lower-case. The DEPRECATED ones (ActiveBorder, ButtonHighlight, Window, WindowText, Menu, ThreeD*, ...) are deliberately absent: banned everywhere. */
+export const SYSTEM_COLOURS: ReadonlySet<string> = new Set([
+  'accentcolor', 'accentcolortext', 'activetext', 'buttonborder', 'buttonface', 'buttontext', 'canvas', 'canvastext', 'field', 'fieldtext',
+  'graytext', 'highlight', 'highlighttext', 'linktext', 'mark', 'marktext', 'selecteditem', 'selecteditemtext', 'visitedtext',
+]);
+
+/** True when some enclosing at-rule is an `@media` that parseMedia accepts and that has the feature `(forced-colors: active)`. */
+export function inForcedColors(atRules: readonly string[]): boolean {
+  return atRules.some((a) => { const p = parseMedia(a); return p.ok && p.features.some((f) => f.name === 'forced-colors' && f.value === 'active'); });
+}
+
+/** `valueFindings` for a parsed declaration: the system-colour exemption applies when its at-rules put it inside forced-colors. */
+export function declValueFindings(d: Decl, ctx: ValueContext): ValueFinding[] {
+  return valueFindings(d.prop, d.value, { ...ctx, forcedColors: inForcedColors(d.atRules) });
 }
 
 /** The findings of one declaration's value under the allow-list grammar. `prop` is lower-case. */
@@ -387,7 +410,8 @@ export function valueFindings(prop: string, value: string, ctx: ValueContext): V
       const keyword = TOKEN_ONLY.has(prop) ? wide : KEYWORDS.has(lower);
       const named = (prop === 'animation' || prop === 'animation-name') && ctx.keyframes?.has(t.text) === true;
       const prop2 = (prop === 'transition' || prop === 'transition-property' || prop === 'will-change') && TRANSITION_PROPS.has(lower);
-      if (keyword || named || prop2) continue;
+      const system = colour && ctx.forcedColors === true && SYSTEM_COLOURS.has(lower);
+      if (keyword || named || prop2 || system) continue;
       add(colour ? 'raw-colour' : 'raw-value', t.text);
     } else if (t.kind === 'str') {
       if (prop !== 'content' && prop !== 'quotes') add('raw-value', 'a string');

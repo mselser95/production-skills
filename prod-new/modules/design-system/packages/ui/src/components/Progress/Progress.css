@@ -1,0 +1,87 @@
+/* A native <progress>: the browser's own bar is turned off (appearance) and drawn from tokens, track and fill, in both engines. */
+.ds-progress {
+  appearance: none;
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: var(--ds-space-inset-sm);
+  overflow: hidden;
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-default);
+  border-radius: var(--ds-radius-full);
+  background-color: var(--ds-color-surface-sunken);
+  color: var(--ds-color-action-primary-default);
+}
+
+.ds-progress::-webkit-progress-bar {
+  background-color: var(--ds-color-surface-sunken);
+}
+
+.ds-progress::-webkit-progress-value {
+  background-color: var(--ds-color-action-primary-default);
+}
+
+.ds-progress::-moz-progress-bar {
+  background-color: var(--ds-color-action-primary-default);
+}
+
+/* Indeterminate: there is no fill to draw (no value), so the whole bar takes the action colour and pulses between full and 0.8 opacity: 0.8 keeps the bar at 3.85:1 or more against the track in both themes (the page and raised surfaces, light and dark), where 0.4 gave under 3:1. */
+.ds-progress--indeterminate {
+  background-color: var(--ds-color-action-primary-default);
+  animation: ds-progress-pulse var(--ds-motion-duration-slower) var(--ds-motion-easing-linear) infinite alternate;
+}
+
+.ds-progress--indeterminate::-webkit-progress-bar {
+  background-color: var(--ds-color-action-primary-default);
+}
+
+/* Measured limit: at its dimmest frame (opacity 0.8) the indeterminate bar is 3:1 or more on the page, raised and sunken surfaces only; on the inverse surface it is about 2.1 to 2.4:1 and on a pressed surface about 2.4:1. */
+@keyframes ds-progress-pulse {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.8;
+  }
+}
+
+/* Forced colours: the user's palette beats the tokens, which fail contrast on it (Firefox dark: the token fill was 1.23:1 against the track). The fill is the system CanvasText colour: Highlight measured 2.94:1 against Canvas in Firefox's forced palette, under 3:1, while CanvasText is the palette's own maximum-contrast pair of Canvas. Measured: with every forced-color-adjust: none removed, Chromium and Firefox still gave 21:1, because forcing keeps a system-colour background, so the CanvasText background is what survives forcing and forced-color-adjust: none is belt-and-braces. Real Firefox 89 to 112 was not run. The track keeps a CanvasText border around a transparent interior, so fill and track differ in every palette. The host stays forced for the determinate bar. */
+@media (forced-colors: active) {
+  .ds-progress {
+    border-color: CanvasText;
+    background-color: transparent;
+  }
+
+  .ds-progress::-webkit-progress-bar {
+    background-color: transparent;
+  }
+
+  .ds-progress::-webkit-progress-value {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .ds-progress::-moz-progress-bar {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .ds-progress--indeterminate {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+    animation: none;
+    opacity: 1;
+  }
+
+  .ds-progress--indeterminate::-webkit-progress-bar {
+    background-color: CanvasText;
+  }
+}
+
+/* No motion: the bar stays at full opacity (the pulse's own darkest point is not a resting state) and still reads as "working" through its name. */
+@media (prefers-reduced-motion: reduce) {
+  .ds-progress--indeterminate {
+    animation: none;
+    opacity: 1;
+  }
+}

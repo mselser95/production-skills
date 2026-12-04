@@ -4,7 +4,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { directionFindings, focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, physicalFindings, stripCss, X_AXIS_EXEMPTIONS } from './css.ts';
+import { cssFindings } from './rules.ts';
+import { declValueFindings, directionFindings, focusRingOk, hasFocusVisibleRule, motionFindings, outlineFindings, parseCss, physicalFindings, stripCss, X_AXIS_EXEMPTIONS } from './css.ts';
 
 const components = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
 const names = readdirSync(components, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
@@ -299,4 +300,63 @@ describe('motion: the off-switch counts only when it reaches a reduced-motion us
   it('a declaration in a print-only reduce block does not stand in for the switch either', () => {
     expect(motionFindings('@media print and (prefers-reduced-motion: reduce) { .a { animation: x 1s; } }').length).toBeGreaterThan(0);
   });
+});
+
+// provenance: candidate; ttl: 2027-06-30; subject: CSS system colours are allowed only inside @media (forced-colors: active); deprecated keywords stay banned
+describe('system colours: allowed only inside (forced-colors: active)', () => {
+  const rules = (src: string): string[] => parseCss(stripCss(src)).decls.flatMap((d) => declValueFindings(d, { known: new Set<string>() }).map((f) => f.rule));
+  const fill = (media: string): string => (media === '' ? '.a { background-color: Highlight; }' : `${media} { .a { background-color: Highlight; } }`);
+  const passes: Array<[string, string]> = [
+    ['Highlight inside forced-colors', '@media (forced-colors: active)'],
+    ['inside reduced-motion and forced-colors', '@media (prefers-reduced-motion: reduce) and (forced-colors: active)'],
+    ['forced-colors nested inside print', '@media print and (forced-colors: active)'],
+    ['inside forced-colors and reduced-motion', '@media screen and (forced-colors: active) and (prefers-reduced-motion: reduce)'],
+  ];
+  const fails: Array<[string, string]> = [
+    ['at top level', ''],
+    ['inside prefers-reduced-motion', '@media (prefers-reduced-motion: reduce)'],
+    ['inside not (forced-colors: active)', '@media not (forced-colors: active)'],
+    ['a comma list, forced-colors first', '@media (forced-colors: active), (prefers-reduced-motion: reduce)'],
+    ['a comma list, forced-colors last', '@media (prefers-reduced-motion: reduce), (forced-colors: active)'],
+    ['only screen and (forced-colors: active)', '@media only screen and (forced-colors: active)'],
+    ['not all and (forced-colors: active)', '@media not all and (forced-colors: active)'],
+    ['inside forced-colors: none', '@media (forced-colors: none)'],
+  ];
+  for (const [n, m] of passes) it(`passes: ${n}`, () => expect(rules(fill(m))).toEqual([]));
+  for (const [n, m] of fails) it(`fails: ${n}`, () => expect(rules(fill(m))).toEqual(['raw-colour']));
+  it('every CSS Color 4 system colour passes inside forced-colors, in any case', () => {
+    for (const c of ['Highlight', 'CanvasText', 'Canvas', 'ButtonText', 'ButtonFace', 'ButtonBorder', 'LinkText', 'GrayText', 'HighlightText', 'Mark', 'MarkText', 'AccentColor', 'AccentColorText', 'Field', 'FieldText', 'VisitedText', 'ActiveText', 'SelectedItem', 'SelectedItemText', 'canvastext'])
+      expect(rules(`@media (forced-colors: active) { .a { color: ${c}; } }`), c).toEqual([]);
+  });
+  it('deprecated system colours stay banned even inside forced-colors', () => {
+    for (const c of ['ButtonHighlight', 'Window', 'WindowText', 'ActiveBorder', 'Menu', 'ThreeDFace', 'InfoBackground'])
+      expect(rules(`@media (forced-colors: active) { .a { color: ${c}; } }`), c).toEqual(['raw-colour']);
+  });
+  it('every other raw colour still fails inside forced-colors', () => {
+    for (const v of ['#fff', 'rgb(0 0 0)', 'red', 'color-mix(in srgb, red, blue)'])
+      expect(rules(`@media (forced-colors: active) { .a { background-color: ${v}; } }`), v).not.toEqual([]);
+  });
+  it('the shorthands take a system colour inside forced-colors: background, and the colour of a border', () => {
+    expect(rules('@media (forced-colors: active) { .a { background: Highlight; } }')).toEqual([]);
+    expect(rules('@media (forced-colors: active) { .a { border: var(--ds-border-width-thin) solid CanvasText; } }')).not.toContain('raw-colour');
+  });
+  it('a system colour in a non-colour property is no colour even inside forced-colors', () => {
+    expect(rules('@media (forced-colors: active) { .a { display: Highlight; } }')).toEqual(['raw-value']);
+  });
+});
+
+describe('the stylesheet guard itself (cssFindings) applies the system-colour exemption', () => {
+  const sheet = (src: string): string[] => cssFindings(src, 'x.css', new Set<string>()).map((f) => f.rule);
+  it('Highlight inside @media (forced-colors: active) gives no finding', () => {
+    expect(sheet('@media (forced-colors: active) { .x { forced-color-adjust: none; background-color: Highlight; } }')).toEqual([]);
+  });
+  it('the same declaration at top level gives exactly one finding', () => {
+    expect(sheet('.x { background-color: Highlight; }')).toEqual(['raw-colour']);
+  });
+  it('a private variable holding a system colour is refused twice: where declared (raw-value) and as a colour where used (raw-colour, strict loop)', () => {
+    const r = sheet('@media (forced-colors: active) { .x { --_c: Highlight; background-color: var(--_c); } }');
+    expect(r).toContain('raw-value');
+    expect(r).toContain('raw-colour');
+  });
+
 });

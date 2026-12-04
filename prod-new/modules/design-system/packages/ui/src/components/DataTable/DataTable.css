@@ -1,0 +1,103 @@
+/* Every value is a token (var(--ds-...)). Numerals are tabular through `font-variant-numeric` (the theme has no token for it). */
+.ds-data-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-normal);
+  color: var(--ds-color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-data-table__caption {
+  padding-block: var(--ds-space-inset-sm);
+  text-align: start;
+  font-weight: var(--ds-font-weight-semibold);
+}
+
+/* Hidden for the eye, kept for assistive technology (the visually hidden idiom). */
+.ds-data-table__caption--hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ds-data-table__th,
+.ds-data-table__td {
+  padding-block: var(--ds-space-inset-sm);
+  padding-inline: var(--ds-space-inset-md);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-subtle);
+  text-align: start;
+  vertical-align: baseline;
+}
+
+.ds-data-table__th {
+  background-color: var(--ds-color-surface-sunken);
+  border-color: var(--ds-color-border-default);
+  font-weight: var(--ds-font-weight-semibold);
+}
+
+.ds-data-table__cell--end {
+  text-align: end;
+}
+
+.ds-data-table__empty {
+  padding-block: var(--ds-space-inset-lg);
+  padding-inline: var(--ds-space-inset-md);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-subtle);
+  text-align: center;
+  color: var(--ds-color-text-secondary);
+}
+
+.ds-data-table__sort {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--ds-space-inline-xs);
+  min-block-size: var(--ds-space-inline-lg);
+  margin: 0;
+  padding: 0;
+  border: var(--ds-border-width-thin) solid transparent;
+  border-radius: var(--ds-radius-sm);
+  background-color: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+}
+
+.ds-data-table__sort:hover {
+  color: var(--ds-color-text-link-hover);
+}
+
+.ds-data-table__sort:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-data-table__glyph {
+  display: inline-block;
+  min-inline-size: var(--ds-space-inline-sm);
+  font-size: var(--ds-font-size-xs);
+}
+
+/* Forced colours repaint borders in system colours; the cell and header edges are set explicitly so the grid lines stay visible,
+   and the sort button gets a visible edge. The arrow is text, so it stays drawn. NOT measured in a browser: this is a CSS-text test. */
+@media (forced-colors: active) {
+  .ds-data-table__th,
+  .ds-data-table__td,
+  .ds-data-table__empty {
+    border-color: CanvasText;
+  }
+
+  .ds-data-table__sort {
+    border-color: ButtonText;
+  }
+}
