@@ -40,7 +40,24 @@ bash "$R" --shard-plan 5 > "$T/real.plan.5b"
 check "real tree: the plan is deterministic (byte-identical on a second run)" "same" "$(cmp -s "$T/real.plan.5" "$T/real.plan.5b" && echo same || echo differs)"
 check "real tree: every row of benchmarks/selftest-weights.tsv names a suite that exists in the list" "0" "$(awk -F'\t' -v lf="$T/real.list" 'BEGIN { while ((getline l < lf) > 0) s[l] = 1 } /^[[:space:]]*(#|$)/ { next } !($1 in s) || $2 !~ /^[0-9]+$/ { print $1 }' "$root/benchmarks/selftest-weights.tsv" | awk 'END{print NR}')"
 check "real tree: EVERY suite of the list has a weight row (a new suite must be weighed with scripts/selftest-weights.sh)" "0" "$(awk -F'\t' -v wf="$root/benchmarks/selftest-weights.tsv" 'BEGIN { while ((getline l < wf) > 0) { split(l, f, "\t"); if (l !~ /^#/) w[f[1]] = 1 } } !($0 in w) { print }' "$T/real.list" | awk 'END { print NR }')"
-check "real tree: the heaviest suites are NOT packed together (N=4: no index holds two of the three biggest)" "ok" "$(for s in scripts/tests/monorepo-root-matrix-selftest.sh scripts/tests/integration-train-selftest.sh _shared/probes/single-suite-run-selftest.sh; do awk -F'\t' -v s="$s" '$2 == s { print $1 }' "$T/real.plan.4"; done | sort | uniq -d | awk 'END { print (NR == 0 ? "ok" : "packed") }')"
+# The three heaviest suites are DERIVED from the weights table (a rename or a split cannot empty the check again). Verdict: "ok",
+# "packed" (two share an index), "missing:<suite>" (a heavy suite has no plan row), or "few" (fewer than 3 weighed suites).
+heavy_verdict() { # heavy_verdict <weights.tsv> <plan.tsv>
+  local top; top=$(awk -F'\t' '/^[[:space:]]*(#|$)/ { next } $2 ~ /^[0-9]+$/ { print $2 "\t" $1 }' "$1" | sort -t$'\t' -k1,1nr -k2,2 | head -3 | cut -f2)
+  [ "$(printf '%s\n' "$top" | awk 'NF' | awk 'END{print NR}')" = 3 ] || { echo few; return; }
+  awk -F'\t' -v tl="$top" 'BEGIN { n = split(tl, a, "\n"); for (i = 1; i <= n; i++) h[a[i]] = 1 }
+    $2 in h { if ($1 in used) packed = 1; used[$1] = 1; seen[$2] = 1 }
+    END { for (s in h) if (!(s in seen)) { print "missing:" s; exit }
+          print (packed ? "packed" : "ok") }' "$2"
+}
+for hn in 4 8; do
+  check "real tree: the heaviest suites (top 3 of the weights table) are NOT packed together (N=$hn)" "ok" "$(heavy_verdict "$root/benchmarks/selftest-weights.tsv" "$T/real.plan.$hn")"
+done
+printf 's1\t9\ns2\t8\ns3\t7\ns4\t1\n' > "$T/hw.tsv"
+check "heavy check: synthetic plan packing two heavy suites is RED (packed)" "packed" "$(printf '0\ts1\n0\ts2\n1\ts3\n2\ts4\n' | heavy_verdict "$T/hw.tsv" /dev/stdin)"
+check "heavy check: synthetic spread plan is green (control)" "ok" "$(printf '0\ts1\n1\ts2\n2\ts3\n3\ts4\n' | heavy_verdict "$T/hw.tsv" /dev/stdin)"
+check "heavy check: a heavy suite with no plan row is RED, never silent" "missing:s3" "$(printf '0\ts1\n1\ts2\n2\ts4\n' | heavy_verdict "$T/hw.tsv" /dev/stdin)"
+check "heavy check: fewer than 3 weighed suites is RED (an emptied table cannot pass)" "few" "$(printf 's1\t9\n' > "$T/hw1.tsv"; printf '0\ts1\n' | heavy_verdict "$T/hw1.tsv" /dev/stdin)"
 
 # ---- a scratch repo with seven fake suites ---------------------------------------------------------------------------
 B="$T/repo"

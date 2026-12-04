@@ -273,7 +273,8 @@ RUNNER_HELPERS=(
 #   byte-identical MIRRORS of a _shared source, which the globs already run:
 #     acceptance-audit, acceptance-coverage, acceptance-gap, check-registries, coverage-ratchet,
 #     gate-run, load-rows, non-vacuity, observability-provenance, probe-self-gate,
-#     sbom-ordering, single-suite-run
+#     sbom-ordering; single-suite-run (the mirror's source is _shared/probes/single-suite-run-core.sh, which the
+#     parts single-suite-run-{a,b,c}-selftest.sh run; the mirror runs it whole)
 #   TEMPLATE-ONLY, no _shared source (the globs cannot see them):
 #     changed-line-coverage, check-template-drift, probe-selftests-skip   -- run here, listed below
 #     error-handling-fitness, kill-durability-state, retry   -- NOT run by this target; they run

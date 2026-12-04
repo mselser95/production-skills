@@ -30,7 +30,9 @@ _shared/probes/row-catalogue-selftest.sh	1
 _shared/probes/row-vacuity-sweep-selftest.sh	2
 _shared/probes/sbom-ordering-selftest.sh	1
 _shared/probes/shard-selftest.sh	65
-_shared/probes/single-suite-run-selftest.sh	113
+_shared/probes/single-suite-run-a-selftest.sh	41
+_shared/probes/single-suite-run-b-selftest.sh	40
+_shared/probes/single-suite-run-c-selftest.sh	32
 _shared/probes/skill-weight-selftest.sh	5
 _shared/probes/skills-static-selftest.sh	2
 _shared/probes/template-digest-selftest.sh	3
