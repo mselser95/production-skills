@@ -1,0 +1,105 @@
+/* Every value is a token (var(--ds-...)). The guard in test/guard.test.ts refuses a raw colour, length or duration.
+   The list is drawn absolutely under the trigger (the root is its containing block): no popover API, no script positioning. */
+.ds-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.ds-menu__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-block-size: var(--ds-control-height-md);
+  padding-block: var(--ds-space-inset-xs);
+  padding-inline: var(--ds-space-inline-md);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-strong);
+  border-radius: var(--ds-radius-md);
+  background-color: var(--ds-color-action-secondary-default);
+  color: var(--ds-color-text-primary);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-tight);
+  cursor: pointer;
+}
+
+.ds-menu__trigger:hover {
+  background-color: var(--ds-color-action-secondary-hover);
+}
+
+.ds-menu__trigger[aria-expanded='true'] {
+  background-color: var(--ds-color-action-secondary-pressed);
+}
+
+.ds-menu__trigger:disabled {
+  background-color: var(--ds-color-surface-disabled);
+  border-color: var(--ds-color-border-disabled);
+  color: var(--ds-color-text-disabled);
+  cursor: default;
+}
+
+.ds-menu__trigger:focus-visible,
+.ds-menu__item:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-menu__list {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  z-index: var(--ds-z-index-dropdown);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-inline-size: 100%;
+  padding: var(--ds-space-inset-xs);
+  border: var(--ds-border-width-thin) solid var(--ds-color-border-default);
+  border-radius: var(--ds-radius-md);
+  background-color: var(--ds-color-surface-raised);
+}
+
+.ds-menu__item {
+  box-sizing: border-box;
+  min-block-size: var(--ds-control-height-sm);
+  padding-block: var(--ds-space-inset-xs);
+  padding-inline: var(--ds-space-inline-sm);
+  border: none;
+  border-radius: var(--ds-radius-sm);
+  background-color: transparent;
+  color: var(--ds-color-text-primary);
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  line-height: var(--ds-line-height-tight);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The current item is the focused one, whether focus arrived by key or by the first press (:focus, not only :focus-visible). */
+.ds-menu__item:hover,
+.ds-menu__item:focus {
+  background-color: var(--ds-color-surface-sunken);
+}
+
+.ds-menu__item[aria-disabled='true'] {
+  color: var(--ds-color-text-disabled);
+  cursor: default;
+}
+
+/* Forced colours drop background colours: the current item gets an outline (repainted in a system colour), the open trigger a thicker
+   border, and a disabled item the system disabled-text colour. */
+@media (forced-colors: active) {
+  .ds-menu__item:focus {
+    outline: var(--ds-border-width-medium) solid CanvasText;
+  }
+
+  .ds-menu__trigger[aria-expanded='true'] {
+    border-width: var(--ds-border-width-medium);
+  }
+
+  .ds-menu__item[aria-disabled='true'] {
+    color: GrayText;
+  }
+}
