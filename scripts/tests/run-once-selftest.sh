@@ -308,7 +308,7 @@ check "tree-id: a GIT_DIR in the caller's environment cannot redirect the identi
 # ---- the line states which contract it ran under, and a reader trusts only its own ---------------
 fresh sig
 ro h1 -- bash -c 'echo hello' >/dev/null 2>&1
-want_env=$(printf '%s\n' PATH HOME TMPDIR LANG LC_ALL LC_CTYPE TERM USER LOGNAME CI GITHUB_ACTIONS CLAUDE_CONFIG_DIR EVIDENCE_RUN_ID EVIDENCE_RESULTS GOROOT GOPATH GOCACHE GOMODCACHE GOPROXY GOTOOLCHAIN LD_LIBRARY_PATH pythonLocation PKG_CONFIG_PATH RUNNER_TEMP RUNNER_OS GITHUB_WORKSPACE XDG_CACHE_HOME EVIDENCE_IN_GATE | git hash-object --stdin | cut -c1-12)
+want_env=$(printf '%s\n' PATH HOME TMPDIR LANG LC_ALL LC_CTYPE TERM USER LOGNAME CI GITHUB_ACTIONS CLAUDE_CONFIG_DIR EVIDENCE_RUN_ID EVIDENCE_RESULTS GOROOT GOPATH GOCACHE GOMODCACHE GOPROXY GOTOOLCHAIN LD_LIBRARY_PATH pythonLocation PKG_CONFIG_PATH RUNNER_TEMP RUNNER_OS GITHUB_WORKSPACE XDG_CACHE_HOME LINT_JOBS LINT_FILE_TIMEOUT EVIDENCE_IN_GATE | git hash-object --stdin | cut -c1-12)
 check "line: column 13 is the hash of the allowlist NAMES (never values)" "$want_env" "$(cut -f13 "$RES")"
 check "line: column 14 is the hash of the runner script itself" "$(git hash-object "$S/scripts/run-once.sh" | cut -c1-16)" "$(cut -f14 "$RES")"
 good=$(cat "$RES")
@@ -415,6 +415,15 @@ check "mutation (marker not forced into the gate): the marker battery goes RED" 
 mkcopy mut-extra allowextra '  for n in "${ALLOW[@]}" ${ALLOW_EXTRA[@]+"${ALLOW_EXTRA[@]}"}; do'
 check "mutation (build_env merges ALLOW_EXTRA): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-extra/scripts/run-once.sh" && echo same || echo differs)"
 check "mutation (build_env merges ALLOW_EXTRA): EVIDENCE_MAX_AGE reaches the gate: RED" "red" "$([ "$(extra_battery "$T/m/mut-extra")" != "unset unset" ] && echo red || echo green)"
+mkcopy mut-linttmo linttmo '  # (LINT_FILE_TIMEOUT entry removed)'
+check "ALLOW: LINT_FILE_TIMEOUT=7 set by the caller reaches a gate (control copy)" "7" "$(seen_by_gate "$T/m/ctl" LINT_FILE_TIMEOUT LINT_FILE_TIMEOUT=7)"
+check "mutation (LINT_FILE_TIMEOUT off the allowlist): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-linttmo/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (LINT_FILE_TIMEOUT off the allowlist): the gate no longer sees it: RED" "red" "$([ "$(seen_by_gate "$T/m/mut-linttmo" LINT_FILE_TIMEOUT LINT_FILE_TIMEOUT=7)" != 7 ] && echo red || echo green)"
+mkcopy mut-lintjobs lintjobs '  # (LINT_JOBS entry removed)'
+check "ALLOW: LINT_JOBS=3 set by the caller reaches a gate (control copy)" "3" "$(seen_by_gate "$T/m/ctl" LINT_JOBS LINT_JOBS=3)"
+check "mutation (LINT_JOBS off the allowlist): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-lintjobs/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (LINT_JOBS off the allowlist): the gate no longer sees it: RED" "red" "$([ "$(seen_by_gate "$T/m/mut-lintjobs" LINT_JOBS LINT_JOBS=3)" != 3 ] && echo red || echo green)"
+check "ALLOW: LINT_SEVERITY stays OFF the allowlist (it can weaken the lint gate)" "unset" "$(seen_by_gate "$T/m/ctl" LINT_SEVERITY LINT_SEVERITY=error)"
 
 # ---- the trust model is stated in the header -----------------------------------------------------
 check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"

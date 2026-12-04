@@ -354,5 +354,46 @@ else
   else printf '  FAIL  %-58s rc=%s\n' "mutant: the child-bash rule dropped -> RED" "$rc"; failed=$((failed+1)); fi
 fi
 
+# 18. BACKSLASH CONTINUATIONS ARE ONE LOGICAL LINE. `echo x \` over a bash/source line makes that line an ARGUMENT of echo:
+#     nothing runs the file. A genuine call split over lines still drives it. Mutant: joining disabled -> the echo cases go RED.
+d=$(srcfix contecho_bash $'echo x \\\nbash "${BASH_SOURCE%/*}/lib/x.sh"')
+check "echo x \\ newline bash \"BASH_SOURCE/x\" is an echo argument -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix contecho_src $'echo x \\\nsource "${BASH_SOURCE%/*}/lib/x.sh"')
+check "echo x \\ newline source \"BASH_SOURCE/x\" is an echo argument -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix contreal_bash $'bash \\\n  "${BASH_SOURCE%/*}/lib/x.sh"')
+libdriven "bash \\ newline \"BASH_SOURCE/x\" is one call -> driven" "$d"
+d=$(srcfix contreal_src $'source \\\n  "${BASH_SOURCE%/*}/lib/x.sh"')
+libdriven "source \\ newline \"BASH_SOURCE/x\" is one call -> driven" "$d"
+d=$(srcfix contcomment $'# note \\\nbash "${BASH_SOURCE%/*}/lib/x.sh"')
+libdriven "a comment ending in a backslash does not continue -> next line driven" "$d"
+d=$(srcfix contmut $'echo x \\\nbash "${BASH_SOURCE%/*}/lib/x.sh"')
+mut="$d/probe-wiring.sh"; sed 's/if (cont) {/if (0 \&\& cont) {/' "$PROBE" > "$mut"
+if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: continuation joining disabled (edit changed nothing)"; failed=$((failed+1))
+else
+  out=$( cd "$d" && bash "$PROBE" 2>&1 ); rc0=$?
+  out2=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
+  if (( rc0 == 1 )) && grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out" && ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant: joining disabled -> x falsely driven, RED (control orphan)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s rc=%s\n' "mutant: joining disabled -> RED" "$rc"; failed=$((failed+1)); fi
+fi
+
+d=$(srcfix contlast $'bash "${BASH_SOURCE%/*}/lib/x.sh" \\')
+libdriven "a continuation on the LAST line still drives (END flush)" "$d"
+d=$(srcfix contdq $'B="${BASH_SOURCE%/*}"\nx="a \\\nb" bash "$B/lib/x.sh"')
+libdriven "x=\"a \\ newline b\" bash \"\$B/x\" (continuation inside double quotes) -> driven" "$d"
+for m in dq end; do
+  d=$(srcfix contmut_$m $'B="${BASH_SOURCE%/*}"\nx="a \\\nb" bash "$B/lib/x.sh"')
+  [[ $m == end ]] && d=$(srcfix contmut_$m $'bash "${BASH_SOURCE%/*}/lib/x.sh" \\')
+  mut="$d/probe-wiring.sh"; content=$(<"$PROBE")
+  if [[ $m == dq ]]; then mc=${content/'{ if (c == "\\") { if (i == n) cont = 1; i++; continue } if (c == "\"") q = "" }'/'{ if (c == "\\") { i++; continue } if (c == "\"") q = "" }'}
+  else mc=${content/'END { if (buf != "" && bq == "") emit(buf) }'/'END { }'}; fi
+  printf '%s\n' "$mc" > "$mut"
+  if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant $m (edit changed nothing)"; failed=$((failed+1))
+  else
+    out=$( cd "$d" && bash "$PROBE" 2>&1 ); out2=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
+    if ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out" && (( rc == 1 )) && grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant $m dropped -> RED (control GREEN)"; ok=$((ok+1))
+    else printf '  FAIL  %-58s rc=%s\n' "mutant $m dropped -> RED" "$rc"; failed=$((failed+1)); fi
+  fi
+done
+
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1
