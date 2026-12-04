@@ -67,7 +67,7 @@ here would be a threshold nobody derived.
 | `monorepo-root-tail-selftest.sh` | 222 |
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
-| `pr-workflow-graph-selftest.sh` | 17 |
+| `pr-workflow-graph-selftest.sh` | 21 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 179 |
 | `selftest-pool-selftest.sh` | 58 |
@@ -79,4 +79,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6686** |
+| **total** | **6690** |
