@@ -35,7 +35,7 @@ here would be a threshold nobody derived.
 | `policy-coverage-selftest.sh` | 7 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
-| `probe-wiring-selftest.sh` | 25 |
+| `probe-wiring-selftest.sh` | 43 |
 | `prove-mutation-selftest.sh` | 22 |
 | `provenance-headers-selftest.sh` | 12 |
 | `row-catalogue-selftest.sh` | 37 |
@@ -61,7 +61,9 @@ here would be a threshold nobody derived.
 | `lint-parallel-selftest.sh` | 46 |
 | `monorepo-assembly-selftest.sh` | 159 |
 | `monorepo-root-ci-selftest.sh` | 262 |
-| `monorepo-root-selftest.sh` | 723 |
+| `monorepo-root-matrix-selftest.sh` | 214 |
+| `monorepo-root-rules-selftest.sh` | 287 |
+| `monorepo-root-tail-selftest.sh` | 222 |
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
 | `run-once-fail-lines-selftest.sh` | 55 |
@@ -75,4 +77,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6559** |
+| **total** | **6577** |

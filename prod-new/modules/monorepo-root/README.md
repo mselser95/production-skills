@@ -403,6 +403,6 @@ check runs in `make check-fast`, `make verify` and the workflow's `root` job), a
 `production.yaml` v2 `units:` stanza (a later step generates it from `repo.yaml`), the tools a unit
 uses (eslint, vitest config), Docker.
 
-Tested by `scripts/tests/monorepo-root-selftest.sh` (needs python3 with PyYAML). The default run is hermetic
+Tested by `scripts/tests/monorepo-root-{rules,matrix,tail}-selftest.sh` (three parts of one suite, sharing `scripts/tests/lib/monorepo-root-fixture.sh`, run side by side by the selftest pool; needs python3 with PyYAML). The default run is hermetic
 (no pnpm, no network) and is what CI runs; `MONOREPO_LIVE=1`, set by a human with pnpm 10.34.3 and the registry,
 adds the live pnpm cases.
