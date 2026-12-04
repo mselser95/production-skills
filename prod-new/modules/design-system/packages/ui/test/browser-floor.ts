@@ -58,6 +58,10 @@ export const FLOOR_TABLE: readonly FloorRow[] = [
   row('overflow-wrap: anywhere', 80, 80, 65, 15.4, 'enhancement', 'verified: 2026-11-29', 'the declaration is dropped: an unbroken long word overflows its box instead of wrapping'),
   row('text-decoration-thickness', 89, 89, 70, 12.1, 'enhancement', 'verified: 2026-11-30', 'the declaration is dropped: the underline of a link keeps the browser\'s own thickness (it is still drawn, so the link is still told from the text without colour), and hover does not thicken it'),
   row('@media (forced-colors)', 89, 79, 89, 16, 'enhancement', 'verified: 2026-11-29', 'the rule only matters in forced-colours mode (the Switch thumb border); without the query that mode is not detected. Safari parses the query from 16 but `active` never matches there'),
+  row('forced-color-adjust', 89, 79, 113, null, 'enhancement', 'verified: 2026-12-04', 'only matters in forced-colours mode (Progress fill parts), and is belt-and-braces there: with it removed, Chromium and Firefox still gave 21:1, because forcing keeps the system-colour (CanvasText) background of the fill, which is what survives forcing. Real Firefox 89 to 112 was not run. Safari has no stable release with it, and `active` never matches there. Source: MDN browser-compat-data 8.1.12'),
+  row('::-webkit-progress-bar', 25, 79, null, 7, 'enhancement', 'verified: 2026-12-04', 'the rule is dropped in Firefox, which paints its own track from the host background (the Progress fill uses ::-moz-progress-bar there). Source: MDN browser-compat-data 8.1.12'),
+  row('::-webkit-progress-value', 25, 79, null, 7, 'enhancement', 'verified: 2026-12-04', 'the rule is dropped in Firefox, which paints the fill with ::-moz-progress-bar (a paired row). Source: MDN browser-compat-data 8.1.12'),
+  row('::-moz-progress-bar', null, null, 6, null, 'enhancement', 'verified: 2026-12-04', 'the rule is dropped in Chromium and Safari, which paint the fill with ::-webkit-progress-value (a paired row). Source: MDN browser-compat-data 8.1.12'),
 ];
 
 /** Features this package REFUSES by rule (test/css.ts: `:dir()` follows the language, an x-axis `translate` does not mirror), kept with their versions so they are not re-entered by guess. The test checks no stylesheet uses them. */
@@ -84,7 +88,7 @@ const u = (feature: string, chrome: number, firefox: number, safari: number): Un
  */
 export const UNIVERSAL: readonly UniversalRow[] = [
   // properties
-  u('align-items', 29, 20, 9), u('animation', 43, 16, 9), u('background-color', 1, 1, 1), u('block-size', 57, 41, 12.1),
+  u('appearance', 84, 80, 15.4), u('align-items', 29, 20, 9), u('animation', 43, 16, 9), u('background-color', 1, 1, 1), u('block-size', 57, 41, 12.1),
   u('border-block-start', 69, 41, 12.1), u('margin-block', 87, 66, 14.1), u('margin-inline', 87, 66, 14.1),
   u('border', 1, 1, 1), u('border-color', 1, 1, 1), u('border-inline-end-color', 69, 41, 12.1), u('border-inline-start-style', 69, 41, 12.1),
   u('border-inline-start-width', 69, 41, 12.1), u('border-radius', 4, 4, 5), u('border-style', 1, 1, 1), u('border-width', 1, 1, 1),
