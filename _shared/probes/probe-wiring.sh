@@ -303,8 +303,12 @@ done
 #    else drives nothing, and so does a path that is not the orphan's.
 #  * Text, not control flow: a `source` line inside a function nobody calls counts, the same limit as the main loop
 #    (a probe named in a never-run recipe line counts there too).
-#  * Continuation lines: a trailing-backslash continuation is read as separate lines, so a `source` / `bash` that starts the
-#    continued line counts as a first word.
+#  * Continuation lines: a trailing-backslash continuation is joined into ONE logical line before matching (a comment or a
+#    single-quoted line does not continue), so `echo x \` over `bash "${BASH_SOURCE%/*}/x.sh"` is one `echo` and drives
+#    nothing, while `bash \` over `"${BASH_SOURCE%/*}/x.sh"` is one `bash` and drives x. Still limits of a text-based check:
+#    `if false`, code after `exit`, and a shadowed `bash` / `source` (a function or alias of that name) count as driven.
+#    A quote opened on one physical line and closed on a later one, with a continuation inside (`x="abc` / `def" \` / `bash ...`),
+#    is not joined across the quote: fail-closed, it drives nothing.
 # A file sourced by NOTHING, or only by an orphan or a declared exception, stays orphaned.
 norm_path() { # a/b/../c/./d -> a/c/d (no symlinks resolved)
   local IFS=/ part lead="" out=(); [[ "$1" == /* ]] && lead=/
@@ -342,22 +346,7 @@ resolve_src() { # <sourcing file> <text after `source`/`.`> -> the normalised pa
 source_args() { # <file>
   awk -v sq="'" '
     function hdword(s) { gsub(/^[^<]*<</, "", s); hdd = (substr(s, 1, 1) == "-"); sub(/^-?[ \t]*["\047]?/, "", s); sub(/[^A-Za-z_0-9].*$/, "", s); return s }
-    BEGIN { hd = ""; q = "" }
-    {
-      line = $0
-      if (hd != "") { t = line; if (hdd) sub(/^\t+/, "", t); if (t == hd) hd = ""; next }
-      startq = q; n = length(line); prevws = 1
-      for (i = 1; i <= n; i++) {
-        c = substr(line, i, 1)
-        if (q == "") {
-          if (c == "\\") { i++; prevws = 0; continue }
-          if (c == "#" && prevws) break
-          if (c == "\"") q = "\""; else if (c == sq) q = sq
-          prevws = (c == " " || c == "\t")
-        } else if (q == "\"") { if (c == "\\") { i++; continue } if (c == "\"") q = "" }
-        else if (c == sq) q = ""
-      }
-      if (startq != "") next
+    function emit(line,   t) {
       if (match(line, /^[ \t]*(source|\.)[ \t]+/)) print substr(line, RLENGTH + 1)
       else {
         # `[NAME=value ...] [exec] bash <path>`: a child bash that runs the file. Same resolution as `source` (the path
@@ -366,8 +355,31 @@ source_args() { # <file>
         while (match(t, /^[A-Za-z_][A-Za-z_0-9]*=("[^"]*"|\047[^\047]*\047|[^ \t"\047]*)[ \t]+/)) t = substr(t, RLENGTH + 1)
         if (match(t, /^(exec[ \t]+)?bash[ \t]+/)) print substr(t, RLENGTH + 1)
       }
+    }
+    BEGIN { hd = ""; q = ""; buf = ""; bq = "" }
+    {
+      line = $0
+      if (hd != "") { t = line; if (hdd) sub(/^\t+/, "", t); if (t == hd) hd = ""; next }
+      startq = q; n = length(line); prevws = 1; cont = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1)
+        if (q == "") {
+          if (c == "\\") { if (i == n) cont = 1; i++; prevws = 0; continue }
+          if (c == "#" && prevws) break
+          if (c == "\"") q = "\""; else if (c == sq) q = sq
+          prevws = (c == " " || c == "\t")
+        } else if (q == "\"") { if (c == "\\") { if (i == n) cont = 1; i++; continue } if (c == "\"") q = "" }
+        else if (c == sq) q = ""
+      }
+      # a trailing backslash (outside a comment and a single quote) joins the next physical line: one LOGICAL line
+      if (cont) { if (buf == "") bq = startq; buf = buf substr(line, 1, n - 1); next }
+      if (buf != "") { startq = bq; line = buf line; buf = "" }
+      if (startq != "") next
+      emit(line)
       if (match(line, /(^|[^<])<<-?[ \t]*["\047]?[A-Za-z_]/)) hd = hdword(substr(line, RSTART))
-    }' "$1"
+    }
+    END { if (buf != "" && bq == "") emit(buf) }   # a continuation on the LAST line still ends the logical line there
+    ' "$1"
 }
 declare -A SOURCED_BY_FILE=()
 sourced_paths() { # <file>: fills SOURCED_BY_FILE[file] with the newline list of the paths the file sources (cached)
