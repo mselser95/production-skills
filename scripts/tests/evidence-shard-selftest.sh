@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# evidence-shard-selftest.sh -- the selftest set split over N parallel CI jobs (scripts/evidence-record.sh):
+#   --list suites          the resolved suite list, one path per line
+#   --shard-plan N         `index<TAB>suite` for every suite, LPT bin packing over benchmarks/selftest-weights.tsv
+#   --run selftests --shard i/N   runs only shard i's suites, records them as always, writes .evidence/shard-<i>-of-<N>.tsv
+#   --attest               with manifests, under CI, or with a run id: ONE line per suite (a duplicate fails), the
+#                          manifests complete and consistent, and no silent fallback to executing the suites.
+# provenance: candidate; ttl: 2027-03-03; pinning: true
+# Hermetic: a scratch git repo holds the REAL run-once.sh and a copy of evidence-record.sh whose suite arrays are replaced by
+# seven fake suites. Mutants are IGNORED copies (scripts/ev-*.sh, in .git/info/exclude) so the tree identity the recorded lines
+# carry is the same for the control and the mutant; every mutant has a control copy placed the same way that must behave as
+# the real script before the mutant counts.
+set -uo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_MAX_AGE MAKEFLAGS MFLAGS EVIDENCE_CLEAN_ENV CI SELFTEST_JOBS GATE_CACHE
+T=$(mktemp -d) || exit 2
+trap 'rm -rf "$T"' EXIT
+LOG="$T/exec.log"; : > "$LOG"
+CASES=0; FAILED=0; RED=0
+check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-84s %s\n' "$1" "$3"
+  else printf '  FAIL %-84s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
+
+R="$root/scripts/evidence-record.sh"
+# ---- the real tree: the plan covers every suite exactly once, for N = 1..8, and is deterministic -----------------------
+bash "$R" --list suites > "$T/real.list"; real_n=$(awk 'END{print NR}' "$T/real.list")
+check "real tree: --list suites prints the suites, one path per line, each an existing file" "0" "$(while IFS= read -r s; do [ -f "$root/$s" ] || echo "$s"; done < "$T/real.list" | awk 'END{print NR}')"
+check "real tree: the list is not tiny (the resolved list, not a stub)" "yes" "$([ "$real_n" -ge 60 ] && echo yes || echo "no:$real_n")"
+for n in 1 2 3 4 5 6 7 8; do
+  bash "$R" --shard-plan "$n" > "$T/real.plan.$n"
+  got=$(awk -F'\t' -v n="$n" -v want="$real_n" -v lf="$T/real.list" '
+    BEGIN { while ((getline l < lf) > 0) exp1[l] = 1 }
+    NF != 2 || $1 !~ /^[0-9]+$/ || $1 + 0 >= n { bad++ ; next }
+    !($2 in exp1) { bad++; next }
+    ($2 in seen) { dup++; next }
+    { seen[$2] = 1; c++ }
+    END { if ((bad + dup + 0) == 0 && c == want) print "exactly-once"; else print "bad=" bad+0 " dup=" dup+0 " n=" c+0 }' "$T/real.plan.$n")
+  check "real tree: --shard-plan $n assigns every suite to exactly one index 0..$((n-1))" "exactly-once" "$got"
+done
+bash "$R" --shard-plan 5 > "$T/real.plan.5b"
+check "real tree: the plan is deterministic (byte-identical on a second run)" "same" "$(cmp -s "$T/real.plan.5" "$T/real.plan.5b" && echo same || echo differs)"
+check "real tree: every row of benchmarks/selftest-weights.tsv names a suite that exists in the list" "0" "$(awk -F'\t' -v lf="$T/real.list" 'BEGIN { while ((getline l < lf) > 0) s[l] = 1 } /^[[:space:]]*(#|$)/ { next } !($1 in s) || $2 !~ /^[0-9]+$/ { print $1 }' "$root/benchmarks/selftest-weights.tsv" | awk 'END{print NR}')"
+check "real tree: EVERY suite of the list has a weight row (a new suite must be weighed with scripts/selftest-weights.sh)" "0" "$(awk -F'\t' -v wf="$root/benchmarks/selftest-weights.tsv" 'BEGIN { while ((getline l < wf) > 0) { split(l, f, "\t"); if (l !~ /^#/) w[f[1]] = 1 } } !($0 in w) { print }' "$T/real.list" | awk 'END { print NR }')"
+check "real tree: the heaviest suites are NOT packed together (N=4: no index holds two of the three biggest)" "ok" "$(for s in scripts/tests/monorepo-root-matrix-selftest.sh scripts/tests/integration-train-selftest.sh _shared/probes/single-suite-run-selftest.sh; do awk -F'\t' -v s="$s" '$2 == s { print $1 }' "$T/real.plan.4"; done | sort | uniq -d | awk 'END { print (NR == 0 ? "ok" : "packed") }')"
+
+# ---- a scratch repo with seven fake suites ---------------------------------------------------------------------------
+B="$T/repo"
+mkdir -p "$B/scripts/tests" "$B/gates" "$B/benchmarks"
+cp "$root/scripts/run-once.sh" "$B/scripts/run-once.sh"
+R_GATES='  "probe-selftests|bash gates/agg.sh"' R_SUITE_GLOBS="  'scripts/tests/*-selftest.sh'" R_SUITE_TEMPLATE='' R_SUITE_REQUIRED='' R_PRE_IDS='' R_POST_IDS='' R_AGG_IDS='probe-selftests' \
+awk '
+  /^(GATES|SUITE_GLOBS|SUITE_TEMPLATE|SUITE_REQUIRED)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=("; t = ENVIRON["R_" n]; if (t != "") print t; print ")"; skip = 1; next }
+  skip { if ($0 ~ /^\)/) skip = 0; next }
+  /^(PRE_IDS|POST_IDS|AGG_IDS)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=(" ENVIRON["R_" n] ")"; next }
+  { print }' "$R" > "$B/scripts/evidence-record.sh"
+printf '#!/usr/bin/env bash\necho agg >> "%s"\necho agg-ran\nexit 0\n' "$LOG" > "$B/gates/agg.sh"
+for s in a b c d e f g; do printf '#!/usr/bin/env bash\necho %s >> "%s"\necho "1 ok, 0 failed"\nexit 0\n' "$s" "$LOG" > "$B/scripts/tests/$s-selftest.sh"; done
+printf '# weights\nscripts/tests/a-selftest.sh\t10\nscripts/tests/b-selftest.sh\t7\nscripts/tests/c-selftest.sh\t6\nscripts/tests/d-selftest.sh\t5\nscripts/tests/e-selftest.sh\t4\nscripts/tests/f-selftest.sh\t3\nscripts/tests/g-selftest.sh\t5\n' > "$B/benchmarks/selftest-weights.tsv"
+cp "$root/scripts/selftest-weights.sh" "$B/scripts/selftest-weights.sh"
+git -C "$B" init -q . && printf '.evidence/\n.prod/\nscripts/ev-*.sh\n' >> "$B/.git/info/exclude" && git -C "$B" add -A && git -C "$B" -c user.email=t@t -c user.name=t commit -q -m base
+HEADC=$(git -C "$B" rev-parse HEAD)
+# mutate <dest> <old> <new>: an ignored copy of the recorder with one text replaced; refuses a replacement that changes nothing
+mutate() {
+  # awk, not ${s/pat/rep}: bash 3.2 takes minutes (or hangs) on a substitution inside a 60 KB string. RS=\001 reads the file as one record.
+  MUT_OLD="$2" MUT_NEW="$3" awk 'BEGIN { RS = "\001" } { i = index($0, ENVIRON["MUT_OLD"]); if (i == 0) exit 3; printf "%s%s%s", substr($0, 1, i - 1), ENVIRON["MUT_NEW"], substr($0, i + length(ENVIRON["MUT_OLD"])) }' "$B/scripts/evidence-record.sh" > "$B/scripts/$1" || { echo "mutate: pattern not found: $2" >&2; return 1; }
+}
+cp "$B/scripts/evidence-record.sh" "$B/scripts/ev-ctl.sh"
+rr() { (cd "$B" && EVIDENCE_RUN_ID="${RUN:-rA}" EVIDENCE_RESULTS="${RES:-$T/res.tsv}" bash "scripts/${SCRIPT:-evidence-record.sh}" "$@"); }
+
+# plan: exact LPT on the weights (a10 b7 c6 d5 g5 e4 f3), N=2: a,d,e | b,c,g,f
+plan2=$(rr --shard-plan 2 | awk -F'\t' 'BEGIN { prev = "x" } { printf "%s%s", ($1 == prev ? " " : (NR > 1 ? " | " : "")), substr($2, 15, 1); prev = $1 } END { print "" }')
+check "plan: LPT packs weights 10,7,6,5,5,4,3 over 2 bins as a,d,e | b,c,g,f" "a d e | b c f g" "$plan2"
+for n in 1 2 3 4 5 6 7 8; do
+  got=$(rr --shard-plan "$n" | awk -F'\t' -v n="$n" '$1 + 0 < n { c++ } { s[$2]++ } END { u = 0; for (k in s) if (s[k] == 1) u++; print c + 0 " " u }')
+  check "plan: scratch N=$n gives 7 lines, 7 distinct suites, every index < N" "7 7" "$got"
+done
+check "plan: the list prints the suites in resolve order" "a b c d e f g" "$(rr --list suites | awk '{ printf "%s%s", (NR > 1 ? " " : ""), substr($0, 15, 1) } END { print "" }')"
+rr --shard-plan 3 > "$T/p3a"; rr --shard-plan 3 > "$T/p3b"
+check "plan: deterministic on the scratch tree" "same" "$(cmp -s "$T/p3a" "$T/p3b" && echo same || echo differs)"
+printf 'scripts/tests/a-selftest.sh\tfast\n' > "$B/benchmarks/selftest-weights.tsv.bad"; cp "$B/benchmarks/selftest-weights.tsv" "$T/w.ok"; cp "$B/benchmarks/selftest-weights.tsv.bad" "$B/benchmarks/selftest-weights.tsv"
+out=$(rr --shard-plan 2 2>&1 >/dev/null); rc=$?
+check "plan: a malformed weights row refuses (exit 2, names the row)" "2 1" "$rc $(printf '%s' "$out" | grep -c 'malformed row')"
+grep -v 'g-selftest' "$T/w.ok" > "$B/benchmarks/selftest-weights.tsv"
+out=$(rr --shard-plan 2 2>&1 >/dev/null); rc=$?
+check "plan: a suite WITHOUT a weight row refuses (exit 2, names the suite) -- new suites must be weighed" "2 1" "$rc $(printf '%s' "$out" | grep -c 'no weight row for: scripts/tests/g-selftest.sh')"
+rr --run selftests --shard 0/2 >/dev/null 2>&1; check "plan: ...and so does a shard run (nothing runs on a plan that cannot be made)" "2" "$?"
+cp "$T/w.ok" "$B/benchmarks/selftest-weights.tsv"; rm -f "$B/benchmarks/selftest-weights.tsv.bad"
+
+# ---- shards: each runs exactly its slice, records it, writes its manifest ---------------------------------------------
+: > "$LOG"; RUN=rA; RES="$T/res0.tsv"; rr --run selftests --shard 0/2 >"$T/o0" 2>&1; rc0=$?
+log0=$(awk '{ printf "%s%s", (NR > 1 ? " " : ""), $0 } END { print "" }' "$LOG" | tr ' ' '\n' | sort | tr '\n' ' ')
+check "shard 0/2: exit 0 and exactly its slice (a d e) executed" "0 a d e " "$rc0 $log0"
+check "shard 0/2: one run-once line per suite of the slice, in ITS results file" "3" "$(awk 'END{print NR}' "$T/res0.tsv")"
+man0=$(cat "$B/.evidence/shard-0-of-2.tsv" 2>/dev/null)
+check "shard 0/2: the manifest names shard, N, run id, HEAD and the slice" "shard 0 2 rA $HEADC|suite scripts/tests/a-selftest.sh|suite scripts/tests/d-selftest.sh|suite scripts/tests/e-selftest.sh" "$(printf '%s\n' "$man0" | awk -F'\t' '{ printf "%s%s", (NR > 1 ? "|" : ""), $1 " " $2 ($3 != "" ? " " $3 " " $4 " " $5 : "") } END { print "" }')"
+: > "$LOG"; RES="$T/res1.tsv"; rr --run selftests --shard 1/2 >"$T/o1" 2>&1; rc1=$?
+log1=$(sort "$LOG" | tr '\n' ' ')
+check "shard 1/2: exit 0 and exactly its slice (b c f g) executed" "0 b c f g " "$rc1 $log1"
+mkdir -p "$T/man"; cp "$B/.evidence"/shard-*.tsv "$T/man/"
+check "shard: two manifests exist, nothing else is named shard-*" "shard-0-of-2.tsv shard-1-of-2.tsv" "$(for f in "$B/.evidence"/shard-*; do printf '%s ' "${f##*/}"; done | sed 's/ $//')"
+ec=0; for a in "--run selftests --shard 2/2" "--run selftests --shard 0/0" "--run selftests --shard x" "--run g --shard 0/2"; do rr $a >/dev/null 2>&1; [ $? -eq 2 ] || ec=$((ec+1)); done
+check "shard: bad --shard values and a non-selftests target are refused (exit 2)" "0" "$ec"
+(cd "$B" && env -u EVIDENCE_RUN_ID bash scripts/evidence-record.sh --run selftests --shard 0/2 >/dev/null 2>&1); check "shard: without EVIDENCE_RUN_ID the shard refuses (exit 2)" "2" "$?"
+
+# ---- attest ----------------------------------------------------------------------------------------------------------
+cat "$T/res0.tsv" "$T/res1.tsv" > "$T/resfull.tsv"
+awk 'NR == 1' "$T/res0.tsv" > "$T/line1"
+# ---- the weight generator (scripts/selftest-weights.sh): results TSV -> one row per suite, resolve order, seconds rounded UP ----
+G="$T/gen"; mkdir -p "$G"; cp -R "$B/scripts" "$B/benchmarks" "$G/"; rm -f "$G/benchmarks/selftest-weights.tsv"
+gen() { (cd "$G" && bash scripts/selftest-weights.sh "$@" 2>&1); }
+rows() { awk -F'\t' '!/^#/ && NF { printf "%s%s:%s", (n++ ? " " : ""), substr($1, 15, 1), $2 } END { print "" }' "$G/benchmarks/selftest-weights.tsv"; }
+awk -F'\t' -v OFS='\t' '$2 == "selftest:scripts/tests/a-selftest.sh" { $5 = 1001 } $2 == "selftest:scripts/tests/b-selftest.sh" { $5 = 2000 } $2 == "selftest:scripts/tests/c-selftest.sh" { $5 = 0 } { print }' "$T/resfull.tsv" > "$T/resround.tsv"
+gen "$T/resround.tsv" rA >/dev/null; rc=$?
+check "weights generator: exit 0; one row per suite in resolve order; seconds rounded UP, at least 1 (1001 ms -> 2, 2000 -> 2, 0 -> 1)" "0 a:2 b:2 c:1 d:1 e:1 f:1 g:1" "$rc $(rows)"
+check "weights generator: the generated table makes the plan work (exit 0)" "0" "$(cd "$G" && bash scripts/evidence-record.sh --shard-plan 3 >/dev/null 2>&1; echo $?)"
+cp "$G/benchmarks/selftest-weights.tsv" "$T/gen.ok"
+grep -v 'g-selftest' "$T/resfull.tsv" > "$T/resnog.tsv"; out=$(gen "$T/resnog.tsv" rA); rc=$?
+check "weights generator: a suite with no results line -> exit 2 naming it, the table is left as it was" "2 1 same" "$rc $(printf '%s' "$out" | grep -c 'no usable selftest line for: scripts/tests/g-selftest.sh') $(cmp -s "$T/gen.ok" "$G/benchmarks/selftest-weights.tsv" && echo same || echo changed)"
+gen "$T/resfull.tsv" rZ >/dev/null; rc=$?
+check "weights generator: a run id with no lines -> exit 2" "2" "$rc"
+cp "$root/scripts/selftest-weights.sh" "$G/scripts/gen-ctl.sh"
+MUT_OLD='ms[$0] + 999' MUT_NEW='ms[$0] + 0' awk 'BEGIN { RS = "\001" } { i = index($0, ENVIRON["MUT_OLD"]); if (i == 0) exit 3; printf "%s%s%s", substr($0, 1, i - 1), ENVIRON["MUT_NEW"], substr($0, i + length(ENVIRON["MUT_OLD"])) }' "$root/scripts/selftest-weights.sh" > "$G/scripts/gen-mut.sh" || echo "weights mutant did not apply" >&2
+rg1() { (cd "$G" && bash "scripts/$1" "$T/resround.tsv" rA >/dev/null 2>&1; rows); }
+gc=$(rg1 gen-ctl.sh); gm=$(rg1 gen-mut.sh)
+if [ "$gc" = "a:2 b:2 c:1 d:1 e:1 f:1 g:1" ] && [ "$gm" != "$gc" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant generator-rounds-down -> rounding case turns" "$gm"
+else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s control=%s mutant=%s\n' "mutant generator-rounds-down" "$gc" "$gm"; fi
+resetman() { rm -f "$B/.evidence"/shard-*; cp "$T/man"/* "$B/.evidence/"; }
+# scen <name> -> "rc gate-verdict source detail-flag" for the attest in the scenario (uses SCRIPT for the recorder copy)
+# mans: the manifests in .evidence as `file:run-id`; stale_scen: a manifest of run rA is lying around, shards 0 and 1 of run rS run
+mans() { local f rid o=""; for f in "$B/.evidence"/shard-*; do [ -f "$f" ] || continue; IFS=$'\t' read -r _ _ _ rid _ < "$f"; o="$o${o:+ }${f##*/}:$rid"; done; printf '%s' "$o"; }
+stale_scen() {
+  local a b
+  resetman; : > "$LOG"
+  RES="$T/rs0.tsv" RUN=rS rr --run selftests --shard 0/2 >/dev/null 2>&1; a=$(mans)
+  RES="$T/rs1.tsv" RUN=rS rr --run selftests --shard 1/2 >/dev/null 2>&1; b=$(mans)
+  printf 'after0=[%s] after1=[%s]' "$a" "$b"
+}
+scen() {
+  local name="$1" res="$T/res.$1.tsv" env_ci="" out rc agg_ran f
+  if [ "$name" = stale ]; then stale_scen; return; fi
+  if [ "$name" = plan_unweighted ]; then # a suite without a weight row: the plan must refuse (rc and the number of lines naming it)
+    cp "$B/benchmarks/selftest-weights.tsv" "$T/w.keep"; grep -v 'g-selftest' "$T/w.keep" > "$B/benchmarks/selftest-weights.tsv"
+    out=$(rr --shard-plan 2 2>&1 >/dev/null); rc=$?; cp "$T/w.keep" "$B/benchmarks/selftest-weights.tsv"
+    printf '%s %s' "$rc" "$(printf '%s\n' "$out" | grep -c 'no weight row for')"; return
+  fi
+  resetman; RES="$res"; RUN=rA
+  case "$name" in
+    man_attempt)   awk -F'\t' -v OFS='\t' '{ $10 = "rA-1"; print }' "$T/resfull.tsv" > "$res"; env_ci=1
+                   for f in "$T/man"/shard-*; do sed 's/\trA\t/\trA-1\t/' "$f" > "$B/.evidence/${f##*/}"; done ;;
+    full_ci)       cat "$T/resfull.tsv" > "$res"; env_ci=1 ;;
+    drop_ci)       cat "$T/res0.tsv" > "$res"; env_ci=1 ;;
+    dup_ci)        cat "$T/resfull.tsv" "$T/line1" > "$res"; env_ci=1 ;;
+    dup_local)     cat "$T/resfull.tsv" "$T/line1" > "$res"; rm -f "$B/.evidence"/shard-* ;;
+    miss_noman_ci) cat "$T/res0.tsv" > "$res"; env_ci=1; rm -f "$B/.evidence"/shard-* ;;
+    full_noman_ci) cat "$T/resfull.tsv" > "$res"; env_ci=1; rm -f "$B/.evidence"/shard-* ;;
+    full_local)    cat "$T/resfull.tsv" > "$res"; rm -f "$B/.evidence"/shard-* ;;
+    miss_local)    cat "$T/res0.tsv" > "$res"; rm -f "$B/.evidence"/shard-* ;;
+    man_missing)   cat "$T/resfull.tsv" > "$res"; env_ci=1; rm -f "$B/.evidence/shard-1-of-2.tsv" ;;
+    man_missing_sole) cat "$T/resfull.tsv" > "$res"; env_ci=1; rm -f "$B/.evidence"/shard-*
+                   { printf 'shard\t0\t3\trA\t%s\n' "$HEADC"; awk -F'\t' '$1 == "suite"' "$T/man/shard-0-of-2.tsv" "$T/man/shard-1-of-2.tsv"; } > "$B/.evidence/shard-0-of-3.tsv"
+                   printf 'shard\t1\t3\trA\t%s\n' "$HEADC" > "$B/.evidence/shard-1-of-3.tsv" ;;
+    man_runid)   cat "$T/resfull.tsv" > "$res"; env_ci=1; sed 's/\trA\t/\trZ\t/' "$T/man/shard-0-of-2.tsv" > "$B/.evidence/shard-0-of-2.tsv" ;;
+    man_head)      cat "$T/resfull.tsv" > "$res"; env_ci=1; sed "s/$HEADC/0000000000000000000000000000000000000000/" "$T/man/shard-1-of-2.tsv" > "$B/.evidence/shard-1-of-2.tsv" ;;
+    man_n)         cat "$T/resfull.tsv" > "$res"; env_ci=1; rm -f "$B/.evidence/shard-1-of-2.tsv"
+                   awk -F'\t' -v OFS='\t' 'NR == 1 { $2 = 1; $3 = 3 } { print }' "$T/man/shard-1-of-2.tsv" > "$B/.evidence/shard-1-of-3.tsv" ;;
+    man_twice)     cat "$T/resfull.tsv" > "$res"; env_ci=1; awk -F'\t' -v OFS='\t' 'NR == 1 { $2 = 0; $3 = 3 } { print }' "$T/man/shard-1-of-2.tsv" > "$B/.evidence/shard-0-of-3.tsv" ;;
+    man_overlap)   cat "$T/resfull.tsv" > "$res"; env_ci=1; printf 'suite\tscripts/tests/a-selftest.sh\n' >> "$B/.evidence/shard-1-of-2.tsv" ;;
+    man_union)     cat "$T/resfull.tsv" > "$res"; env_ci=1; grep -v 'e-selftest' "$T/man/shard-0-of-2.tsv" > "$B/.evidence/shard-0-of-2.tsv" ;;
+    man_noci)      cat "$T/res0.tsv" > "$res"; : ;; # manifests present, CI unset, one shard's lines missing
+  esac
+  : > "$LOG"; rm -f "$B/.prod/evidence"/*.json
+  out=$( (cd "$B" && if [ -n "$env_ci" ]; then CI=1; export CI; fi; EVIDENCE_RUN_ID=rA EVIDENCE_RESULTS="$res" bash "scripts/${SCRIPT:-evidence-record.sh}" --attest 2>&1) ); rc=$?
+  agg_ran=$(grep -c '^agg$' "$LOG")
+  printf '%s %s %s' "$rc" "$(printf '%s\n' "$out" | awk '$1 == "probe-selftests" { print $2 "/" $3 }')" "ran=$agg_ran"
+  cat "$B/.prod/evidence"/*.json > "$T/last.rec" 2>/dev/null
+}
+# exp: the scenario runs in THIS shell (its verdict goes to a file) so ATT_OUT, the full record text, survives for the checks that follow
+exp() { local v; scen "$3" > "$T/last.v"; v=$(cat "$T/last.v"); ATT_OUT=$(cat "$T/last.rec"); check "attest: $1" "$2" "$v"; }
+exp "CI, the concatenation of both shards' lines + both manifests -> PASS attested, nothing executed" "0 PASS/attested ran=0" full_ci
+exp "CI, shard 1's lines dropped -> FAIL (rejected), the suites are NOT re-executed" "1 FAIL/rejected ran=0" drop_ci
+check "attest: ...and the message names what is missing" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'b-selftest.sh: ' && echo yes || echo "no: $ATT_OUT" | head -c 200)"
+exp "CI, one suite line duplicated (same exit) -> FAIL" "1 FAIL/rejected ran=0" dup_ci
+dupname=$(awk -F'\t' '{ sub(/^selftest:/, "", $2); print $2 }' "$T/line1")
+check "attest: ...and the message names the duplicated suite ($dupname) with its count" "yes" "$(printf '%s' "$ATT_OUT" | grep -qF "duplicate line(s) for this run, each suite must have exactly one: $dupname(x2)" && echo yes || echo no)"
+exp "local, run id set, no manifests, one suite line duplicated -> FAIL" "1 FAIL/rejected ran=0" dup_local
+exp "CI, no manifests, a suite line missing -> FAIL, never a fallback execution" "1 FAIL/rejected ran=0" miss_noman_ci
+exp "CI, no manifests, every suite has its line -> PASS attested" "0 PASS/attested ran=0" full_noman_ci
+exp "local, no CI, no manifests, every suite has its line -> PASS attested (as before)" "0 PASS/attested ran=0" full_local
+exp "local, no CI, no manifests, a suite line missing -> falls back to EXECUTING (as before)" "0 PASS/executed ran=1" miss_local
+exp "manifests present but CI unset, shard 1's lines dropped -> FAIL (manifests alone make it strict)" "1 FAIL/rejected ran=0" man_noci
+exp "manifest of index 1 missing -> FAIL" "1 FAIL/rejected ran=0" man_missing
+check "attest: ...naming index 1 of 2" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'missing for index 1 of 2' && echo yes || echo no)"
+exp "manifest with another run id -> FAIL" "1 FAIL/rejected ran=0" man_runid
+check "attest: ...naming the stale manifest file and saying how to clear it" "yes" "$(printf '%s' "$ATT_OUT" | grep -qF "shard-0-of-2.tsv: run id 'rZ' is not this run's 'rA' (a stale manifest of another run or CI attempt: in CI re-run ALL jobs, never only the failed ones; locally delete .evidence/shard-*-of-*.tsv)" && echo yes || echo no)"
+exp "CI re-run of FAILED jobs only: manifests and lines of attempt rA-1 kept, attest under rA -> FAIL (fail closed)" "1 FAIL/rejected ran=0" man_attempt
+check "attest: ...and the message says to re-run ALL jobs" "yes" "$(printf '%s' "$ATT_OUT" | grep -q "run id 'rA-1' is not this run's 'rA'.*re-run ALL jobs" && echo yes || echo no)"
+check "stale manifests: a shard of run rS deletes the manifest of run rA, and never the other shard's manifest of its own run" "after0=[shard-0-of-2.tsv:rS] after1=[shard-0-of-2.tsv:rS shard-1-of-2.tsv:rS]" "$(scen stale)"
+exp "manifest with another HEAD -> FAIL" "1 FAIL/rejected ran=0" man_head
+exp "manifests with a different N (shard-0-of-2 and shard-1-of-3) -> FAIL" "1 FAIL/rejected ran=0" man_n
+check "attest: ...naming the N mismatch" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'N=3 but another manifest says N=2' && echo yes || echo no)"
+exp "index 0 in two manifests (shard-0-of-2 and shard-0-of-3) -> FAIL" "1 FAIL/rejected ran=0" man_twice
+check "attest: ...naming the N mismatch (one index twice is always an N mismatch: one file per i-of-N)" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'N=3 but another manifest says N=2' && echo yes || echo no)"
+exp "N=3 with indices 0 and 1 only (a whole list in 0, an empty slice in 1; every other check clean) -> FAIL" "1 FAIL/rejected ran=0" man_missing_sole
+check "attest: ...naming index 2 of 3" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'missing for index 2 of 3' && echo yes || echo no)"
+exp "a suite in two slices (not disjoint) -> FAIL" "1 FAIL/rejected ran=0" man_overlap
+check "attest: ...naming the suite" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'a-selftest.sh is in more than one shard slice' && echo yes || echo no)"
+exp "a suite in no slice (union != the list) -> FAIL" "1 FAIL/rejected ran=0" man_union
+check "attest: ...naming the suite" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'in no shard slice: scripts/tests/e-selftest.sh' && echo yes || echo no)"
+
+# ---- mutations: break the guarded thing, expect the case to turn; each has a control copy that must pass first ------------
+GREENM=""
+# mut <name> <scenario> <expected-with-control> <old> <new>: the control (unmutated ignored copy) must give <expected>; the mutant must not
+mut() {
+  local name="$1" sc="$2" want="$3" old="$4" new="$5" c m
+  SCRIPT=ev-ctl.sh; c=$(scen "$sc")
+  if [ "$c" != "$want" ]; then check "mutant $name: its control is green first" "$want" "$c"; return; fi
+  mutate "ev-mut.sh" "$old" "$new" || { check "mutant $name: the replacement applies" applied "pattern-missing"; return; }
+  cmp -s "$B/scripts/ev-mut.sh" "$B/scripts/evidence-record.sh" && { check "mutant $name: the replacement changes the file" changed same; return; }
+  SCRIPT=ev-mut.sh; m=$(scen "$sc")
+  SCRIPT=
+  if [ "$m" != "$want" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant $name -> $sc turns" "$m"
+  else CASES=$((CASES+1)); FAILED=$((FAILED+1)); GREENM="$GREENM $name"; printf '  FAIL %-84s still %s (GREEN)\n' "mutant $name -> $sc must turn" "$m"; fi
+}
+ST_WANT="after0=[shard-0-of-2.tsv:rS] after1=[shard-0-of-2.tsv:rS shard-1-of-2.tsv:rS]"
+mut stale-manifests-kept stale "$ST_WANT" '[[ "$_k" == shard && "$rid" == "${EVIDENCE_RUN_ID:-}" ]] || rm -f "$old"' ': # mutated'
+mut same-run-manifests-deleted stale "$ST_WANT" '[[ "$_k" == shard && "$rid" == "${EVIDENCE_RUN_ID:-}" ]] || rm -f "$old"' 'rm -f "$old"'
+mut ci-run-id-strict-trigger-off miss_noman_ci "1 FAIL/rejected ran=0" '[[ -z "${CI:-}" || -z "${EVIDENCE_RUN_ID:-}" ]] || SHARD_STRICT=1' ': # mutated'
+mut plan-accepts-unweighted plan_unweighted "2 1" 'if (miss != "") { print' 'if (0) { print'
+mut dup-check-off dup_ci "1 FAIL/rejected ran=0" 'c[k] > 1' 'c[k] > 99'
+mut dup-check-off-local dup_local "1 FAIL/rejected ran=0" 'c[k] > 1' 'c[k] > 99'
+mut ci-fallback-allowed miss_noman_ci "1 FAIL/rejected ran=0" 'elif (( SHARD_STRICT )); then' 'elif (( 0 )); then'
+mut manifests-do-not-make-strict man_noci "1 FAIL/rejected ran=0" '(( ${#SHARD_MANIFESTS[@]} == 0 )) || SHARD_STRICT=1' ': # mutated'
+mut missing-index-unseen man_missing_sole "1 FAIL/rejected ran=0" 'for (( i = 0; i < nmax; i++ ))' 'for (( i = 0; i < 0; i++ ))'
+mut run-id-unchecked man_runid "1 FAIL/rejected ran=0" '[[ "$rid" == "${EVIDENCE_RUN_ID:-}" ]] ||' 'true ||'
+mut head-unchecked man_head "1 FAIL/rejected ran=0" '[[ "$hd" == "$head_now" ]] ||' 'true ||'
+mut n-unchecked man_n "1 FAIL/rejected ran=0" '[[ "$n" == "$nmax" ]] ||' 'true ||'
+mut slices-may-overlap man_overlap "1 FAIL/rejected ran=0" 'case "$seen" in *" $t "*) SHARD_ERR' 'case "$seen" in *"~$t~"*) SHARD_ERR'
+mut union-unchecked man_union "1 FAIL/rejected ran=0" '[[ -z "$miss" ]] || SHARD_ERR+="${SHARD_ERR:+; }suite(s) in no shard slice' 'true || SHARD_ERR+="${SHARD_ERR:+; }suite(s) in no shard slice'
+# plan and slice mutants (not attest scenarios)
+SCRIPT=ev-ctl.sh; c=$(rr --shard-plan 3 | awk 'END { print NR }')
+mutate ev-mut.sh 'if (asg[i] == b) print' 'if (asg[i] == b && i < m) print' && SCRIPT=ev-mut.sh m=$(rr --shard-plan 3 | awk 'END { print NR }'); SCRIPT=
+if [ "$c" = 7 ] && [ "$m" != 7 ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control %s, mutant %s lines)\n' "mutant plan-drops-a-suite -> plan coverage turns" "$c" "$m"
+else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s control=%s mutant=%s\n' "mutant plan-drops-a-suite" "$c" "$m"; fi
+if mutate ev-mut.sh '[[ "$idx" == "$shard_i" ]] && mine+=("$t")' 'mine+=("$t")'; then applied=1; else applied=0; fi
+: > "$LOG"; SCRIPT=ev-ctl.sh RES="$T/resm0.tsv" RUN=rM rr --run selftests --shard 0/2 >/dev/null 2>&1; cn=$(awk 'END { print NR }' "$LOG")
+: > "$LOG"; SCRIPT=ev-mut.sh RES="$T/resm1.tsv" RUN=rM rr --run selftests --shard 0/2 >/dev/null 2>&1; mn=$(awk 'END { print NR }' "$LOG")
+if [ "$applied" = 1 ] && [ "$cn" = 3 ] && [ "$mn" != 3 ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control ran %s, mutant ran %s)\n' "mutant shard-runs-everything -> slice case turns" "$cn" "$mn"
+else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s applied=%s control=%s mutant=%s\n' "mutant shard-runs-everything" "$applied" "$cn" "$mn"; fi
+echo "$((CASES-FAILED)) ok, $FAILED failed ($RED mutants RED with green controls)"
+(( FAILED == 0 ))

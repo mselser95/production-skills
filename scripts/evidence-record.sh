@@ -180,18 +180,44 @@ clean_start "$_cs_att" "$@"
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2
 
-attest=0; run_mode=0; TARGETS=(); list_group=""
+attest=0; run_mode=0; TARGETS=(); list_group=""; plan_n=""; shard_i=""; shard_n=""
 while (( $# > 0 )); do
   case "$1" in
     --attest) attest=1 ;;
     --list)
-      case "${2:-}" in main|pre|post|agg|all|cached) list_group="$2"; shift ;; *) echo "evidence-record: --list needs one of main, pre, post, agg, all, cached" >&2; exit 2 ;; esac ;;
+      case "${2:-}" in main|pre|post|agg|all|cached|suites) list_group="$2"; shift ;; *) echo "evidence-record: --list needs one of main, pre, post, agg, all, cached, suites" >&2; exit 2 ;; esac ;;
+    --shard-plan)
+      case "${2:-}" in ""|*[!0-9]*|0*) echo "evidence-record: --shard-plan needs N, a positive integer" >&2; exit 2 ;; esac
+      plan_n="$2"; shift ;;
     --run) run_mode=1; shift; TARGETS=("$@"); break ;;
     *) echo "evidence-record: unknown argument '$1'" >&2; exit 2 ;;
   esac
   shift
 done
 if [[ -n "$list_group" ]] && (( run_mode || attest )); then echo "evidence-record: --list is exclusive" >&2; exit 2; fi
+if [[ -n "$plan_n" ]] && { (( run_mode || attest )) || [[ -n "$list_group" ]]; }; then echo "evidence-record: --shard-plan is exclusive" >&2; exit 2; fi
+# `--run selftests --shard i/N`: the shard flag rides in the --run tail; it is taken out here and only `selftests` may carry it
+if (( run_mode )); then
+  _t=(); _k=0
+  while (( _k < ${#TARGETS[@]} )); do
+    if [[ "${TARGETS[_k]}" == --shard ]]; then
+      _v="${TARGETS[_k+1]:-}"
+      case "$_v" in [0-9]*/[0-9]*) ;; *) echo "evidence-record: --shard needs i/N (for example 0/3)" >&2; exit 2 ;; esac
+      shard_i=${_v%%/*}; shard_n=${_v#*/}
+      case "$shard_i$shard_n" in *[!0-9]*) echo "evidence-record: --shard needs i/N (for example 0/3)" >&2; exit 2 ;; esac
+      (( ${#shard_n} < 5 && ${#shard_i} < 5 )) || { echo "evidence-record: --shard i/N is out of range" >&2; exit 2; }
+      shard_i=$((10#$shard_i)); shard_n=$((10#$shard_n))
+      (( shard_n >= 1 && shard_i < shard_n )) || { echo "evidence-record: --shard $_v: need 0 <= i < N, N >= 1" >&2; exit 2; }
+      _k=$((_k+2)); continue
+    fi
+    _t+=("${TARGETS[_k]}"); _k=$((_k+1))
+  done
+  TARGETS=(${_t[@]+"${_t[@]}"})
+  if [[ -n "$shard_n" ]]; then
+    [[ "${TARGETS[*]-}" == selftests ]] || { echo "evidence-record: --shard only goes with exactly: --run selftests" >&2; exit 2; }
+    [[ -n "${EVIDENCE_RUN_ID:-}" ]] || { echo "evidence-record: --shard needs EVIDENCE_RUN_ID (the shards of one run share it; the attest checks it)" >&2; exit 2; }
+  fi
+fi
 if (( run_mode && attest )); then echo "evidence-record: --run and --attest are exclusive" >&2; exit 2; fi
 if (( run_mode && ${#TARGETS[@]} == 0 )); then echo "evidence-record: --run needs gates, selftests, check-fast or gate ids" >&2; exit 2; fi
 
@@ -639,6 +665,55 @@ run_suites_pool() { # JOBS: pool_main, then the directory and the traps are gone
   if [[ -n "$POOL_SIG" && "$rc" != "$POOL_SIG" ]]; then echo "selftests: interrupted after the last suite finished" >&2; rc=$POOL_SIG; fi # a signal that arrived after the loops: still honoured
   return "$rc"
 }
+# SHARDS (`--shard-plan N`, `--run selftests --shard i/N`, `--list suites`): the suite list split over N parallel CI jobs.
+# The plan is LPT bin packing: suites by weight (benchmarks/selftest-weights.tsv, `suite<TAB>seconds`; every suite
+# must have a row, or the plan REFUSES (exit 2, naming the suites: a new suite is weighed with scripts/selftest-weights.sh
+# from a run-once results file) descending then by path, each into the lightest bin so far (lowest index on a tie). It is a
+# pure function of the tree: no clock, no cache, no randomness. Every suite lands in exactly one index 0..N-1.
+SHARD_WEIGHTS=benchmarks/selftest-weights.tsv
+shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped by index, resolve order within one index
+  printf '%s\n' "${SUITES[@]}" | awk -v n="$1" -v wf="$SHARD_WEIGHTS" '
+    BEGIN {
+      while ((getline l < wf) > 0) {
+        if (l ~ /^[[:space:]]*(#|$)/) continue
+        if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/) { print "evidence-record: " wf ": malformed row: " l > "/dev/stderr"; bad = 1; exit 2 }
+        w[f[1]] = f[2] + 0
+      }
+      close(wf)
+    }
+    { s[++m] = $0; o[m] = m; if ($0 in w) wt[m] = w[$0]; else { miss = miss " " $0; wt[m] = 0 } }
+    END {
+      if (bad) exit 2
+      if (miss != "") { print "evidence-record: " wf ": no weight row for:" miss " -- run scripts/selftest-weights.sh on a results file of a full run" > "/dev/stderr"; exit 2 }
+      for (i = 2; i <= m; i++) { # insertion sort of o[]: weight descending, then path ascending
+        x = o[i]; j = i - 1
+        while (j >= 1 && (wt[o[j]] < wt[x] || (wt[o[j]] == wt[x] && s[o[j]] > s[x]))) { o[j+1] = o[j]; j-- }
+        o[j+1] = x
+      }
+      for (b = 0; b < n; b++) load[b] = 0
+      for (i = 1; i <= m; i++) {
+        best = 0
+        for (b = 1; b < n; b++) if (load[b] < load[best]) best = b
+        asg[o[i]] = best; load[best] += wt[o[i]]
+      }
+      for (b = 0; b < n; b++) for (i = 1; i <= m; i++) if (asg[i] == b) print b "\t" s[i]
+    }'
+}
+shard_manifest() { # I N: the manifest of one shard (header: shard, i, N, run id, HEAD; then one `suite<TAB>path` per suite)
+  local i="$1" n="$2" f hd t old _k="" _i="" _n="" rid="" _h=""
+  hd=$(git rev-parse HEAD 2>/dev/null) || hd=unknown
+  f=".evidence/shard-$i-of-$n.tsv"
+  mkdir -p .evidence || return 2
+  # a manifest of ANOTHER run (a different run id, or one that cannot be read) is stale and would fail every later attest: remove it.
+  # A manifest of THIS run id (another shard's) is never touched.
+  for old in .evidence/shard-*-of-*.tsv; do
+    [[ -f "$old" ]] || continue
+    _k=""; rid=""
+    IFS=$'\t' read -r _k _i _n rid _h <"$old" || true
+    [[ "$_k" == shard && "$rid" == "${EVIDENCE_RUN_ID:-}" ]] || rm -f "$old"
+  done
+  { printf 'shard\t%s\t%s\t%s\t%s\n' "$i" "$n" "${EVIDENCE_RUN_ID:-}" "$hd"; for t in ${SUITES[@]+"${SUITES[@]}"}; do printf 'suite\t%s\n' "$t"; done; } > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+}
 run_suites() {
   local jobs
   case "${GATE_CACHE:-}" in ""|off|on|readonly|verify) ;; *) echo "evidence-record: GATE_CACHE='${GATE_CACHE}' is not valid; accepted values: on, readonly, verify (use the cache), off (never), or unset/empty (= on)" >&2; return 2 ;; esac # MUT:garbage
@@ -647,10 +722,21 @@ run_suites() {
   else case $jobs in *[!0-9]*|0*|?????*) echo "evidence-record: SELFTEST_JOBS='$jobs' is not valid; it must be a positive integer (1 to 9999), or unset/empty for min(4, CPUs)" >&2; return 2 ;; esac; fi # MUT:badjobs
   case "${GATE_CACHE:-}" in on|readonly|verify) if cache_refused; then echo "gate-cache: not used: $CACHE_WHY" >&2; fi ;; esac # MUT:explicit
   resolve_suites || { echo "$SUITE_ERR" >&2; return 2; }
+  if [[ -n "$shard_n" ]]; then
+    local plan idx t mine=()
+    plan=$(shard_plan "$shard_n") || return 2
+    while IFS=$'\t' read -r idx t; do [[ "$idx" == "$shard_i" ]] && mine+=("$t"); done <<<"$plan"
+    SUITES=(${mine[@]+"${mine[@]}"})
+    shard_manifest "$shard_i" "$shard_n" || { echo "evidence-record: cannot write the shard manifest under .evidence/" >&2; return 2; }
+    echo "selftests: shard $shard_i/$shard_n: ${#SUITES[@]} suite(s)"
+    (( ${#SUITES[@]} > 0 )) || return 0 # more shards than suites: an empty slice is a pass, and its manifest says so
+  fi
   if (( jobs > ${#SUITES[@]} )); then jobs=${#SUITES[@]}; fi
   if (( jobs <= 1 )); then run_suites_seq; else run_suites_pool "$jobs"; fi
 }
 ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$1" == all || "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
+if [[ "$list_group" == suites ]]; then resolve_suites || { echo "$SUITE_ERR" >&2; exit 2; }; printf '%s\n' "${SUITES[@]}"; exit 0; fi
+if [[ -n "$plan_n" ]]; then resolve_suites || { echo "$SUITE_ERR" >&2; exit 2; }; shard_plan "$plan_n"; exit $?; fi
 if [[ "$list_group" == cached ]]; then list_cached; exit $?; fi
 if [[ -n "$list_group" ]]; then ids_of_group "$list_group"; exit 0; fi
 if (( run_mode )); then
@@ -716,6 +802,72 @@ attest_selftests() {
   return 0
 }
 
+# SHARDED / CI ATTEST: when the suites ran as shards (manifests `.evidence/shard-<i>-of-<N>.tsv` exist), or under CI with a
+# run id, or (duplicates only) with a run id, `probe-selftests` is judged strictly (a shard that is missing must never turn into a silent re-execution of
+# everything):
+#   * every suite of the resolved list has exactly ONE line of this run on this tree: a duplicate (even with the same exit)
+#     FAILS, with a run id set; a missing one FAILS when there are manifests or CI is set (locally, with no manifests, a
+#     missing suite still falls back to executing, as before);
+#   * with manifests: indices 0..N-1 each present once, one N, this run id, this HEAD, slices disjoint, union = the list.
+# SHARD_ERR is empty when all of that holds, else it names what is missing or duplicated; SHARD_STRICT=1 when a gate that
+# cannot be attested must FAIL instead of being executed.
+SHARD_ERR=""; SHARD_STRICT=0; SHARD_MANIFESTS=()
+attest_shard_checks() {
+  local f b i n fi_ fn_ rid hd t kind head_now="" nmax="" lines seen=" " idxs=" " ran miss="" dup="" extra="" tree
+  SHARD_ERR=""; SHARD_STRICT=0; SHARD_MANIFESTS=()
+  for f in .evidence/shard-*-of-*.tsv; do [[ -f "$f" ]] && SHARD_MANIFESTS+=("$f"); done
+  [[ -z "${CI:-}" || -z "${EVIDENCE_RUN_ID:-}" ]] || SHARD_STRICT=1 # CI without a run id attests nothing anyway: it keeps the old path (execute)
+  (( ${#SHARD_MANIFESTS[@]} == 0 )) || SHARD_STRICT=1
+  [[ -n "${EVIDENCE_RUN_ID:-}" || $SHARD_STRICT == 1 ]] || return 0
+  (( ${#SUITES[@]} > 0 )) || return 0 # the suite-list error is reported by attest_selftests
+  # (1) one line per suite: counted over the well-formed lines of THIS run on THIS tree
+  tree=$(tree_id 2>/dev/null) || tree=""
+  if [[ -n "$tree" && -s "${EVIDENCE_RESULTS:-.evidence/results.tsv}" ]]; then
+    dup=$(awk -F'\t' -v run="${EVIDENCE_RUN_ID:-}" -v tree="$tree" 'NF == 14 && $1 == "v3" && $10 == run && $9 == tree && $2 ~ /^selftest:/ { c[$2]++ } END { for (k in c) if (c[k] > 1) printf "%s(x%d) ", substr(k, 10), c[k] }' "${EVIDENCE_RESULTS:-.evidence/results.tsv}")
+    [[ -z "$dup" ]] || SHARD_ERR="duplicate line(s) for this run, each suite must have exactly one: ${dup% }"
+  fi
+  # (2) the manifests
+  if (( ${#SHARD_MANIFESTS[@]} > 0 )); then
+    head_now=$(git rev-parse HEAD 2>/dev/null) || head_now=unknown
+    for f in "${SHARD_MANIFESTS[@]}"; do
+      b=${f##*/shard-}; b=${b%.tsv}; fi_=${b%%-of-*}; fn_=${b#*-of-}
+      case "$fi_$fn_" in ""|*[!0-9]*) SHARD_ERR+="${SHARD_ERR:+; }manifest $f: file name is not shard-<i>-of-<N>.tsv"; continue ;; esac
+      lines=0
+      while IFS=$'\t' read -r kind i n rid hd || [[ -n "$kind" ]]; do
+        lines=$((lines+1))
+        if (( lines == 1 )); then
+          if [[ "$kind" != shard || "$i" != "$fi_" || "$n" != "$fn_" ]]; then SHARD_ERR+="${SHARD_ERR:+; }manifest $f: header says shard $i of $n, not what its name says"; break; fi
+          [[ -z "$nmax" ]] && nmax=$n
+          [[ "$n" == "$nmax" ]] || SHARD_ERR+="${SHARD_ERR:+; }manifest $f: N=$n but another manifest says N=$nmax"
+          [[ "$rid" == "${EVIDENCE_RUN_ID:-}" ]] || SHARD_ERR+="${SHARD_ERR:+; }manifest $f: run id '$rid' is not this run's '${EVIDENCE_RUN_ID:-}' (a stale manifest of another run or CI attempt: in CI re-run ALL jobs, never only the failed ones; locally delete .evidence/shard-*-of-*.tsv)"
+          [[ "$hd" == "$head_now" ]] || SHARD_ERR+="${SHARD_ERR:+; }manifest $f: HEAD ${hd:0:12} is not this checkout's ${head_now:0:12}"
+          # one index twice cannot be a clean state: the same N means the same file name (one file), another N is the check above
+          idxs="$idxs$i "
+        else
+          t=$i # the second column of a `suite<TAB>path` row
+          if [[ "$kind" != suite || -z "$t" ]]; then SHARD_ERR+="${SHARD_ERR:+; }manifest $f: line $lines is not suite<TAB>path"; continue; fi
+          case "$seen" in *" $t "*) SHARD_ERR+="${SHARD_ERR:+; }suite $t is in more than one shard slice" ;; esac
+          seen="$seen$t "
+        fi
+      done <"$f"
+      (( lines > 0 )) || SHARD_ERR+="${SHARD_ERR:+; }manifest $f: empty"
+    done
+    if [[ -n "$nmax" ]]; then
+      for (( i = 0; i < nmax; i++ )); do case "$idxs" in *" $i "*) ;; *) miss+="$i " ;; esac; done
+      [[ -z "$miss" ]] || SHARD_ERR+="${SHARD_ERR:+; }shard manifest(s) missing for index ${miss% } of $nmax"
+      for t in $idxs; do (( t < nmax )) || extra+="$t "; done
+      [[ -z "$extra" ]] || SHARD_ERR+="${SHARD_ERR:+; }shard index ${extra% } is outside 0..$((nmax-1))"
+    fi
+    ran=" ${SUITES[*]} "; miss=""
+    for t in "${SUITES[@]}"; do case "$seen" in *" $t "*) ;; *) miss+="$t " ;; esac; done
+    [[ -z "$miss" ]] || SHARD_ERR+="${SHARD_ERR:+; }suite(s) in no shard slice: ${miss% }"
+    miss=""
+    for t in $seen; do case "$ran" in *" $t "*) ;; *) miss+="$t " ;; esac; done
+    [[ -z "$miss" ]] || SHARD_ERR+="${SHARD_ERR:+; }slice suite(s) not in the resolved list: ${miss% }"
+  fi
+  return 0
+}
+
 # JSON string escaping in pure bash: no interpreter start per field (the selftest drives this
 # script dozens of times). Backslash first, then the quote and the three common controls; any
 # other control character becomes `?` so the output is always valid JSON.
@@ -757,7 +909,7 @@ else
 fi
 mkdir -p .prod/evidence || exit 2
 
-if (( attest )); then resolve_suites || true; attest_prepare; fi
+if (( attest )); then resolve_suites || true; attest_prepare; attest_shard_checks; fi
 passes=0; fails=0; n_exec=0; n_att=0
 declare -a LINES=()
 for gt in "${GATES[@]}"; do
@@ -766,10 +918,14 @@ for gt in "${GATES[@]}"; do
   if (( attest )); then
     if [[ "$grp" == agg ]]; then
       ST_RC=0; ST_EV=""
-      if attest_selftests; then
+      if [[ -n "$SHARD_ERR" ]]; then
+        src=rejected; rc=1; ev="sharded/CI attest refused: $SHARD_ERR" # never executed in its place: the evidence is wrong, not absent
+      elif attest_selftests; then
         src=attested; rc=$ST_RC; ev=$ST_EV
         from=$(printf '{ "results_file": %s, "derived_from_suites": %s, "duration_ms": %s, "recorded_utc": "%s" }' \
           "$(jstr "${EVIDENCE_RESULTS:-.evidence/results.tsv}")" "$ST_N" "$ST_DUR" "$ST_UTC")
+      elif (( SHARD_STRICT )); then
+        src=rejected; rc=1; ev="CI/sharded attest refused to re-execute the suites: ${why:-unresolved}" # in CI or with shards the suites ran as lines of this run or the gate fails
       else
         why="${why:-unresolved}"
       fi
