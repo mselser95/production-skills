@@ -1,0 +1,38 @@
+/* The list items are flex boxes, which also drops the bullet without `list-style`, so the list keeps its role in every browser.
+   Every value is a token (var(--ds-...)). The guard in test/guard.test.ts refuses a raw colour, length or duration.
+   The pages are Button and Link, which draw their own focus ring and colours; this sheet only lays the list out. */
+.ds-pagination {
+  font-family: var(--ds-font-family-sans);
+  font-size: var(--ds-font-size-md);
+  color: var(--ds-color-text-primary);
+}
+
+.ds-pagination__list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-inline-sm);
+  margin: 0;
+  padding: 0;
+}
+
+.ds-pagination__item {
+  display: flex;
+}
+
+.ds-pagination__gap {
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ds-space-inline-lg);
+}
+
+.ds-pagination__button:focus-visible,
+.ds-pagination__link:focus-visible {
+  outline: var(--ds-border-width-medium) solid var(--ds-color-border-focus);
+  outline-offset: var(--ds-border-width-medium);
+}
+
+.ds-pagination__link:any-link[aria-current='page'] {
+  font-weight: var(--ds-font-weight-semibold);
+  text-decoration: underline;
+}
