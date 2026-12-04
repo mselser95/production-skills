@@ -126,6 +126,7 @@ newcase() { # name -> C R FILES_LOG; a repo with a, b, dup(=a), "sp ace/c d"
   export FILES_LOG
   cat > "$C/bin/shellcheck" <<'FAKE'
 #!/bin/sh
+[ -z "${FAKE_MARK:-}" ] || : > "$FAKE_MARK"
 echo $$ >> "$FILES_LOG.pids"
 printf '%s\n' "$*" >> "$FILES_LOG.argv"
 for a in "$@"; do f=$a; done
@@ -155,7 +156,7 @@ FAKE
     ( cd "$T/tmpl" && git init -q . && git add -A && git commit -qm init )
   fi
   rm -rf -- "$R"; cp -R "$T/tmpl" "$R"
-  unset FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS LIM
+  unset FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS LIM FAKE_MARK
   export LINT_JOBS=2
 }
 fail() { FAILS="$FAILS $1;"; }
@@ -475,6 +476,24 @@ t_term_removes_the_temp_dir() {
   read -r _ < "$C/fifo"; kill -TERM "$BGPID"; bgend
   expect rc_143 143 "$RC"; tmp_empty temp_dir_removed "$C/tmp"
 }
+t_signal_between_fork_and_assignment_leaves_no_shellcheck() {
+  # the worker is signalled in the window after it forked the shellcheck and before it knows its pid ($sc is
+  # still empty). Test-only seam LINT_PARALLEL_TEST_TERM_AFTER_FORK makes the worker TERM itself there, so the
+  # window is hit every time. The fake shellcheck sleeps 30 s: it must not survive the run.
+  # CI runs this under make: the seam refuses when MAKELEVEL is set, so the case must not inherit it.
+  local nap=30.0733
+  unset MAKELEVEL MAKEFLAGS
+  FAKE_MARK="$C/mark" FAKE_NAP=$nap LINT_JOBS=1 LINT_PARALLEL_TEST_TERM_AFTER_FORK="$C/mark" lc; expect rc 2 "$RC"
+  [ -e "$C/mark" ] || fail "the seam never forked"
+  sleep 0.5
+  pgrep -f "$C/sl $nap" > /dev/null && fail "the shellcheck forked just before the signal survived"
+  return 0
+}
+t_seam_is_refused_under_make() {
+  MAKELEVEL=1 LINT_PARALLEL_TEST_TERM_AFTER_FORK="$C/mark" lc; expect rc 64 "$RC"
+  grep -q 'LINT_PARALLEL_TEST_TERM_AFTER_FORK is test-only' "$C/err" || fail "no refusal message"
+  [ ! -e "$FILES_LOG.argv" ] || [ ! -s "$FILES_LOG.argv" ] || fail "a shellcheck ran despite the refusal"
+}
 t_signals_kill_the_group_fast() {
   # 20 files at ~30 s each (150 s of work at 4 jobs): TERM, INT and HUP end the run with the exit code of the
   # signal well before the work would have, leave no fake shellcheck behind (the absence of the marker
@@ -701,7 +720,7 @@ t_skips_are_counted_separately_from_ok() {
   case $out in *"SKIPPED real_lib_change_flips_verdict: real shellcheck is not installed"*) ;; *) fail "no skip line with a reason: $out" ;; esac
 }
 
-CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
+CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
 
 one_case() {
   local n=$1 want="" lk

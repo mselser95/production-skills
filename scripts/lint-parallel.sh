@@ -82,6 +82,9 @@ cd "$root" && root=$(pwd -P) && cd "$root" || exit 2
 
 case ${LINT_JOBS:-1} in *[!0-9]*) echo "lint: LINT_JOBS must be an integer" >&2; exit 2 ;; esac
 [ "${LINT_JOBS:-1}" -ge 1 ] || { echo "lint: LINT_JOBS must be >= 1" >&2; exit 2; }
+if [ -n "${LINT_PARALLEL_TEST_TERM_AFTER_FORK:-}" ] && [ -n "${MAKELEVEL:-}" ]; then
+  echo "lint: LINT_PARALLEL_TEST_TERM_AFTER_FORK is test-only" >&2; exit 64
+fi
 TMO=${LINT_FILE_TIMEOUT:-60}
 case $TMO in '' | *[!0-9]*) echo "lint: LINT_FILE_TIMEOUT must be an integer" >&2; exit 2 ;; esac
 [ "$TMO" -ge 1 ] || { echo "lint: LINT_FILE_TIMEOUT must be >= 1" >&2; exit 2; }
@@ -203,6 +206,10 @@ cat > "$T/worker.sh" <<'WORKER'
 # ignored, a trap that did not run) can turn into a wait for the sleep.
 sc=""; wd=""
 abort() { # a signal to the worker: both groups go, with KILL
+  local j
+  # a job forked just before the signal has no $sc / $wd yet (the assignment is the next command): the job
+  # table knows it, and under job control its pid is its group, so every job's group goes too
+  for j in $(jobs -p); do kill -KILL -- "-$j" 2>/dev/null || kill -KILL "$j" 2>/dev/null; done
   [ -z "$sc" ] || kill -KILL -- "-$sc" 2>/dev/null || kill -KILL "$sc" 2>/dev/null
   if [ -n "$wd" ]; then
     kill -KILL -- "-$wd" 2>/dev/null || kill -KILL "$wd" 2>/dev/null
@@ -214,6 +221,13 @@ abort() { # a signal to the worker: both groups go, with KILL
 trap abort TERM HUP INT
 set -m
 shellcheck $X -S "$SEV" $DD "$2" > "$T/o.$1" 2>&1 &
+# TEST-ONLY seam (read here and nowhere else; refused under make by the main script): the value is a marker
+# path the fake shellcheck creates once it runs; the worker waits (bounded) for it, then signals itself in the
+# fork -> `sc=$!` window, which no outside signal can hit deterministically.
+if [ -n "${LINT_PARALLEL_TEST_TERM_AFTER_FORK:-}" ]; then
+  n=0; while [ ! -e "$LINT_PARALLEL_TEST_TERM_AFTER_FORK" ] && [ "$n" -lt 100 ]; do n=$((n + 1)); sleep 0.1; done
+  kill -TERM $$
+fi
 sc=$!
 (
   sleep "$TMO"
