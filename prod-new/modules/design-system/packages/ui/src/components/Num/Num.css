@@ -1,0 +1,5 @@
+/* Digits of equal width, so a column of numbers lines up. No token exists for it (the tokens package has no numeric-variant entry); the
+   keyword is on the guard's allow list. Without support the digits are proportional: legible, not aligned. */
+.ds-num {
+  font-variant-numeric: tabular-nums;
+}
