@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { Tabs } from '../../src/components/Tabs/Tabs.tsx';
-import type { TabItem, TabsProps } from '../../src/components/Tabs/Tabs.tsx';
+import { Tabs } from '../../src/index.ts';
+import type { TabItem, TabsProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 

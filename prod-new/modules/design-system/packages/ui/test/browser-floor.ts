@@ -101,6 +101,9 @@ export const UNIVERSAL: readonly UniversalRow[] = [
   u('resize', 1, 4, 3),
   u('margin-inline-end', 69, 41, 12.1), u('text-decoration', 1, 1, 1), u('overflow', 1, 1, 1), u('clip', 1, 1, 1), u('white-space', 1, 1, 1), u('vertical-align', 1, 1, 1),
   u('flex-wrap', 29, 28, 9), u('align-self', 29, 20, 9),
+  // batch 3 (AppBar, DataTable, Tabs, Menu): versions read from MDN browser-compat-data 8.1.12 (the release Progress's rows cite), first unprefixed stable release; every one is below the computed floor in all four browsers
+  u('border-block-end', 69, 41, 12.1), u('border-inline-end', 69, 41, 12.1), u(':focus', 1, 1, 1), u('z-index', 1, 1, 1), u('border-collapse', 1, 1, 1.1),
+  u('font-variant-numeric', 52, 34, 9.1), u('clip-path', 55, 3.5, 9.1), u('inset()', 37, 54, 10.1),
   // values, pseudos, at-rules, syntax
   u('rect()', 1, 1, 1), u(':any-link', 65, 50, 9), u('calc()', 26, 16, 7), u('var()', 49, 31, 9.1), u('rotate()', 36, 16, 9), u('custom property', 49, 31, 9.1),
   u(':hover', 1, 1, 1), u(':active', 1, 1, 1), u(':checked', 1, 1, 3.1), u(':disabled', 1, 1, 3.1), u('::placeholder', 57, 51, 10.1),

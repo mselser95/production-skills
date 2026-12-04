@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { Menu } from '../../src/components/Menu/Menu.tsx';
-import type { MenuItem, MenuProps } from '../../src/components/Menu/Menu.tsx';
+import { Menu } from '../../src/index.ts';
+import type { MenuItem, MenuProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 

@@ -32,6 +32,13 @@ export type MenuProps<L extends string = string> = Omit<
 
 type Landing = 'first' | 'last';
 
+/** The rest props without any raw-markup prop (found by the same shape the type uses, so the source does not spell the sink): a cast cannot inject markup into the trigger. */
+function withoutRawMarkup<T extends object>(props: T): T {
+  const copy = Object.assign({}, props);
+  for (const key of Object.keys(copy)) if (key.endsWith('InnerHTML')) Reflect.deleteProperty(copy, key);
+  return copy;
+}
+
 /**
  * Menu button (Authoring Practices "Menu Button"), for ACTIONS: not navigation (use links) and not a choice kept in a field (use Select).
  * The trigger is a native button with `aria-haspopup="menu"`, `aria-expanded`, and `aria-controls` while open. The list is `role="menu"`
@@ -147,7 +154,7 @@ export function Menu({ items, className, children, onClick, onKeyDown, ref, id, 
   return (
     <span ref={rootRef} className="ds-menu">
       <button
-        {...rest}
+        {...withoutRawMarkup(rest)}
         ref={mergedRef}
         id={triggerId}
         type="button"

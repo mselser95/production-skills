@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { DataTable } from '../../src/components/DataTable/DataTable.tsx';
-import type { DataTableColumn, DataTableProps } from '../../src/components/DataTable/DataTable.tsx';
+import { DataTable } from '../../src/index.ts';
+import type { DataTableColumn, DataTableProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 

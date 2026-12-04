@@ -1,7 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { AppBar } from '../../src/components/AppBar/AppBar.tsx';
-import type { AppBarProps } from '../../src/components/AppBar/AppBar.tsx';
-import { Button } from '../../src/components/Button/Button.tsx';
+import { AppBar, Button } from '../../src/index.ts';
+import type { AppBarProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 
