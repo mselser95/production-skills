@@ -58,7 +58,7 @@ here would be a threshold nobody derived.
 | `install-hosts-mutations-selftest.sh` | 38 |
 | `install-hosts-selftest.sh` | 52 |
 | `integration-train-selftest.sh` | 655 |
-| `lint-parallel-selftest.sh` | 44 |
+| `lint-parallel-selftest.sh` | 46 |
 | `monorepo-assembly-selftest.sh` | 159 |
 | `monorepo-root-ci-selftest.sh` | 262 |
 | `monorepo-root-selftest.sh` | 723 |
@@ -75,4 +75,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6557** |
+| **total** | **6559** |

@@ -21,6 +21,7 @@
 # Env:   LINT_PARALLEL_SUBJECT   script under test (default ../lint-parallel.sh)
 #        LINT_SELFTEST_ONLY      space-separated case names (used by --mutations)
 #        LINT_MUT_ONLY           space-separated mutation ids: run only those
+#        LINT_SELFTEST_KILLLOG   file: every word refused as a signal target is appended to it (test mode)
 #        LINT_SELFTEST_RUNS      set: append the number of subject runs to each case line
 #        LINT_SELFTEST_FORCE_RCF set: the abbreviated-option probe reports "supported"
 #                                (it can only make a case RUN; nothing in the environment skips one)
@@ -36,11 +37,39 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 unset LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN XDG_CONFIG_HOME
 SD="SCRIPT""DIR" # the directory-relative source-path keyword, for the real fixtures
 
+PERL=$(command -v perl) || { echo "prerequisite missing: perl (the selftest starts its helpers in their own process group with it)" >&2; exit 2; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/lp.XXXXXX") || exit 2
 BASH_BIN=$BASH
 ORIG_PATH=$PATH
 ORIG_TMPDIR=${TMPDIR:-}
 REALSLEEP=$(command -v sleep)
+KILLLOG=${LINT_SELFTEST_KILLLOG:-} # test mode: every word refused as a signal target is appended here
+SELF_PGID=$(ps -o pgid= -p $$ 2> /dev/null | tr -d ' ')
+# SIGNAL SAFETY. A kill aimed at 0, 1, a negative, a word that is not a pid, this shell or its OWN process group takes the
+# caller's terminal down with it (a pid list read from a file or from pgrep is data, not trusted). Every pid read as data
+# (pgrep output, a pids file) goes through safe_kill or group_kill; a `$!` of this shell is signalled directly.
+note_refusal() { [ -z "${KILLLOG:-}" ] || printf 'refused [%s]\n' "$1" >> "$KILLLOG"; }
+safe_kill() { # safe_kill <SIG> <pid>: signal one process, only if it is a plain pid that is not ours
+  case $2 in '' | *[!0-9]*) note_refusal "$2"; return 1 ;; esac
+  [ "$2" -gt 1 ] && [ "$2" != "$$" ] && [ "$2" != "$SELF_PGID" ] || { note_refusal "$2"; return 1; } # MUT:safekill
+  kill -"$1" "$2" 2> /dev/null
+}
+group_kill() { # group_kill <SIG> <pid>: signal the process group led by <pid> ONLY if it verifiably is <pid>'s own and not ours; else the pid and its descendants
+  local own k
+  case $2 in '' | *[!0-9]*) return 1 ;; esac
+  [ "$2" -gt 1 ] || return 1
+  own=$(ps -o pgid= -p "$2" 2> /dev/null | tr -d ' ')
+  if [ "$own" = "$2" ] && [ "$2" != "$SELF_PGID" ]; then # MUT:groupif
+    kill -"$1" -- "-$own" 2> /dev/null
+    return
+  fi
+  for k in $(pgrep -P "$2" 2> /dev/null); do group_kill "$1" "$k"; done
+  safe_kill "$1" "$2"
+}
+spawn_group() { # spawn_group <cmd...>: exec cmd as the leader of a NEW process group (explicit setpgrp, not `set -m`)
+  # a background job of a shell without job control starts with INT and QUIT ignored (inherited through exec): undo that
+  exec "$PERL" -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; setpgrp(0, 0) or die "setpgrp: $!"; exec @ARGV or die "exec: $!"' -- "$@"
+}
 # PROCESS HYGIENE. No pattern here matches a process that is not this run's: every helper carries $T in its
 # command line (sleeps go through the wrapper $C/bin/sleep, which records its pid and runs as `$C/sl <n>`; the
 # subject gets TMPDIR under $C, so its workers carry $C too; fakes are scripts under $C) or has its pid in
@@ -63,18 +92,22 @@ leak_check() { # print the pids of this run that are alive: carrying $T, or reco
   done
   printf '%s' "$out"
 }
+reap_word() { # one word of a pgrep answer: signal it only if it is a decimal pid whose command line still carries $T
+  case $1 in '' | *[!0-9]*) note_refusal "$1"; return 1 ;; esac
+  case $(ps -o args= -p "$1" 2> /dev/null) in *"$T"*) safe_kill KILL "$1" ;; esac
+}
 reap_all() { # KILL (never TERM: a helper may ignore it) everything of this run, then say what is still alive
   local p f
-  for p in $(pgrep -f "$T"); do kill -KILL "$p" 2> /dev/null; done # MUT:reapkill
+  for p in $(pgrep -f "$T"); do reap_word "$p"; done # MUT:reapkill
   for f in "$T"/*/files.pids; do
     [ -f "$f" ] || continue
     for p in $(cat "$f"); do
-      case $(ps -o command= -p "$p" 2> /dev/null) in *"$T"*) kill -KILL "$p" 2> /dev/null ;; esac
+      case $(ps -o command= -p "$p" 2> /dev/null) in *"$T"*) safe_kill KILL "$p" ;; esac
     done
   done
   for f in "$T"/*/foreign.pids; do
     [ -f "$f" ] || continue
-    for p in $(cat "$f"); do kill -KILL "$p" 2> /dev/null; done
+    for p in $(cat "$f"); do safe_kill KILL "$p"; done
   done
   [ -z "$(pgrep -f "$T")" ]
 }
@@ -131,13 +164,12 @@ guarded() { # guarded <seconds> cmd... : run in $R, stdout/stderr to $C/out,$C/e
   local lim=$1 pid g; shift
   printf x >> "$T/runs"; rm -f "$C/hung"
   [ "${TMPDIR:-}" != "$ORIG_TMPDIR" ] || export TMPDIR="$C/tmp" # the subject's workers then carry $C in their command lines
-  set -m
-  ( cd "$R" && exec "$@" ) > "$C/out" 2> "$C/err" &
+  ( cd "$R" && spawn_group "$@" ) > "$C/out" 2> "$C/err" &
   pid=$!
-  set +m
   echo "$pid" >> "$FILES_LOG.pids"
-  # the subject runs in its own process group: TERM it first (the tool's handler kills its workers), KILL the group after a grace
-  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" "$lim" & wait $!; : > "$C/hung"; kill -TERM "$pid" 2>/dev/null; "$C/bin/sleep" 1 & wait $!; kill -KILL -- "-$pid" 2>/dev/null ) &  # MUT:guardkill
+  # the subject leads its own process group (explicit setpgrp, no `set -m`): TERM it first (the tool's handler kills its workers),
+  # KILL the group after a grace, but only once `ps` confirms the group IS the child's own (group_kill falls back to the pid tree)
+  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" "$lim" & wait $!; : > "$C/hung"; safe_kill TERM "$pid"; "$C/bin/sleep" 1 & wait $!; group_kill KILL "$pid" ) &  # MUT:guardkill
   g=$!; echo "$g" >> "$FILES_LOG.pids"
   wait "$pid"; RC=$?
   kill -TERM "$g" 2>/dev/null; wait "$g" 2>/dev/null
@@ -155,13 +187,11 @@ rmfix() { rm "$R/a.sh" "$R/b.sh" "$R/dup.sh" "$R/sp ace/c d.sh"; }
 physroot() { ( cd "$R" && pwd -P ); }
 tmp_empty() { expect "$1" 0 "$(find "$2" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"; }
 bgrun() { # start the subject in its own process group (so INT is deliverable) with env pairs; sets BGPID, BGG
-  set -m
-  ( cd "$R" && exec env TMPDIR="$C/tmp" "$@" PATH="$C/bin:$ORIG_PATH" "$BASH_BIN" "$subject" ) > "$C/out" 2> "$C/err" &
+  ( cd "$R" && spawn_group env TMPDIR="$C/tmp" "$@" PATH="$C/bin:$ORIG_PATH" "$BASH_BIN" "$subject" ) > "$C/out" 2> "$C/err" &
   BGPID=$!
-  set +m
   echo "$BGPID" >> "$FILES_LOG.pids"
   printf x >> "$T/runs"; rm -f "$C/hung"
-  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" 25 & wait $!; : > "$C/hung"; kill -TERM "$BGPID" 2>/dev/null; "$C/bin/sleep" 1 & wait $!; kill -KILL -- "-$BGPID" 2>/dev/null ) &
+  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" 25 & wait $!; : > "$C/hung"; safe_kill TERM "$BGPID"; "$C/bin/sleep" 1 & wait $!; group_kill KILL "$BGPID" ) &
   BGG=$!; echo "$BGG" >> "$FILES_LOG.pids"
 }
 bgend() { wait "$BGPID"; RC=$?; kill -TERM "$BGG" 2>/dev/null; wait "$BGG" 2>/dev/null; [ ! -e "$C/hung" ] || fail "HUNG: killed by the 25s guard"; }
@@ -350,6 +380,28 @@ t_hang_guard_kills_the_whole_group() {
   case $FAILS in *HUNG*) FAILS="" ;; *) fail "the guard did not fire" ;; esac
   sleep 0.3
   if pgrep -f "$C/sl 6123" > /dev/null; then fail "the guard left an orphan behind"; fi # MUT:hangpat
+}
+t_signal_helpers_never_reach_the_callers_group() {
+  # The helpers run in a child of their own SESSION, with a sentinel in that session's group standing for the caller:
+  # nothing that is not a plain foreign pid, and no group that is not the target's own, may be signalled.
+  local out="$C/sg.out" i
+  { declare -f note_refusal safe_kill group_kill; cat << 'EOS'
+SELF_PGID=$$
+"$1" 30 & sent=$!
+( "$1" 31 ) & kid=$!
+sleep 0.3
+for w in 0 1 -5 "" "ok," "$$" "$SELF_PGID"; do safe_kill KILL "$w"; done
+group_kill KILL 0; group_kill KILL 1; group_kill KILL "-$$"
+group_kill KILL "$kid" # a pid that does NOT lead its own group: its group is ours and must survive
+wait "$kid" 2> /dev/null; echo "kid-rc=$?"
+sleep 0.3
+if kill -0 "$sent" 2> /dev/null; then echo sentinel-alive; fi
+kill "$sent" 2> /dev/null; wait "$sent" 2> /dev/null
+echo done
+EOS
+  } > "$C/sg.sh"
+  "$PERL" -MPOSIX -e 'POSIX::setsid() or die; alarm 20; exec @ARGV' -- "$BASH_BIN" "$C/sg.sh" "$C/bin/sleep" < /dev/null > "$out" 2>&1
+  for i in sentinel-alive kid-rc=137 "done"; do grep -qx "$i" "$out" || fail "helper run lacks [$i]: $(tr '\n' ' ' < "$out" | cut -c1-120)"; done
 }
 t_hang_guard_ignores_foreign_processes() {
   # a decoy TERM-immune `sleep 6123` that this run did not start: the hang case must neither match nor kill it
@@ -603,10 +655,23 @@ t_real_abbreviated_rcfile_option_is_honoured() {
 }
 
 # ---- the selftest's own skip logic -------------------------------------------------
-nested() { # nested <case> <env...> : run this selftest on one case, print its first line
+nested() { # nested <case> <env...> : run this selftest on one case, print its first line (its exit status is left in $T/nested.rc)
   local c=$1; shift
   mkdir -p "$T/nt"
-  env TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$c" "$@" "$BASH_BIN" "$SELF" 2> /dev/null | head -1
+  # never a pipe into `head`: the nested run's closing summary would hit a closed pipe, and its EXIT trap would run on a dying shell
+  env TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$c" "$@" "$BASH_BIN" "$SELF" > "$T/nested.out" 2> /dev/null; echo $? > "$T/nested.rc" # MUT:nestedpipe
+  head -1 "$T/nested.out"
+}
+t_nested_run_never_sends_a_signal_to_a_non_pid() {
+  # A nested run whose stdout is read by `head -1` dies of SIGPIPE at its summary line and its EXIT trap then reaps with the
+  # summary words still in its unflushed buffer: the refusal log (LINT_SELFTEST_KILLLOG) must stay empty.
+  local line n
+  : > "$T/nt.killlog"
+  line=$(nested zero_tracked_sh_is_exit_2 LINT_SELFTEST_KILLLOG="$T/nt.killlog")
+  case $line in ok*) ;; *) fail "the nested case did not pass: $line" ;; esac
+  [ "$(cat "$T/nested.rc" 2> /dev/null)" = 0 ] || fail "the nested run did not exit 0: rc $(cat "$T/nested.rc" 2> /dev/null)"
+  n=$(wc -c < "$T/nt.killlog" | tr -d ' ')
+  [ "$n" = 0 ] || fail "words that are not pids reached a signal: $(tr '\n' ' ' < "$T/nt.killlog" | cut -c1-100)"
 }
 t_skip_logic_runs_the_case_when_the_probe_supports_it() {
   have_real || return 0
@@ -622,7 +687,7 @@ t_skips_are_counted_separately_from_ok() {
   # the installed shellcheck is hidden from PATH: the real cases skip, and the final line says "skipped", not "ok"
   local d="$C/nosc" tool out p
   mkdir -p "$d"
-  for tool in cksum git awk grep tr mkdir cp rm cat head wc sort cmp find mktemp pgrep pkill sleep kill printf env uname date xargs mv chmod mkfifo dirname readlink cut ls getconf sed ln touch tail; do
+  for tool in cksum git awk grep tr mkdir cp rm cat head wc sort cmp find mktemp pgrep pkill sleep kill printf env uname date xargs mv chmod mkfifo dirname readlink cut ls getconf sed ln touch tail ps perl; do
     p=$(command -v "$tool") && ln -sf "$p" "$d/$tool"
   done
   mkdir -p "$T/nt"
@@ -631,7 +696,7 @@ t_skips_are_counted_separately_from_ok() {
   case $out in *"SKIPPED real_lib_change_flips_verdict: real shellcheck is not installed"*) ;; *) fail "no skip line with a reason: $out" ;; esac
 }
 
-CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok"
+CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
 
 one_case() {
   local n=$1 want="" lk
@@ -697,12 +762,15 @@ XEOF
 # selftest mutations: applied to a copy of THIS file; the copy runs the guarding cases
 IFS= read -r -d '' SMUTATIONS <<'XEOF' || true
 hang-guard-kills-only-the-subject@@guardkill=  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" "$lim" & wait $!; : > "$C/hung"; kill -KILL "$pid" 2>/dev/null ) &@@hang_guard_kills_the_whole_group
+unchecked-signal-reaches-the-callers-group@@safekill=  :@@signal_helpers_never_reach_the_callers_group
+group-signalled-without-own-group-check@@groupif=  if [ -n "$own" ]; then@@signal_helpers_never_reach_the_callers_group
 hang-case-uses-a-global-pattern@@hangpat=  if pgrep -f "sleep 6123" > /dev/null; then fail "orphan"; fi@@hang_guard_ignores_foreign_processes
 reap-uses-term-instead-of-kill@@reapkill=  for p in $(pgrep -f "$T"); do kill -TERM "$p" 2> /dev/null; done@@reap_kills_term_immune_helpers
 end-check-reduced-to-pgrep-of-the-root@@leakpids=    for f in "$T"/none/*.pids; do@@leak_check_sees_a_helper_without_the_root_in_its_command_line
 skip-made-unconditional@@skip=  if true; then SKIP="forced"; return 0; fi@@skip_logic_runs_the_case_when_the_probe_supports_it
 skip-counted-as-ok@@skipcount=    case $line in ok*|SKIPPED*) ok=$((ok + 1)) ;; *) bad=$((bad + 1)) ;; esac@@skips_are_counted_separately_from_ok
 zombie-counted-as-alive@@zombie=  true@@a_finished_unreaped_helper_is_not_a_leak
+nested-run-piped-into-head@@nestedpipe=  env TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$c" "$@" "$BASH_BIN" "$SELF" 2> /dev/null | head -1 > "$T/nested.out"; echo $? > "$T/nested.rc"@@nested_run_never_sends_a_signal_to_a_non_pid
 XEOF
 mutate_line() { # file id replacement
   local f=$1 id=$2 repl=$3
