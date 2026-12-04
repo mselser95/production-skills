@@ -316,5 +316,43 @@ check "a path containing .. drives nothing -> 1" 1 "$d" "orphaned: _shared/probe
 d=$(srcfix dollar0top '. "$(dirname "$0")/lib/x.sh"')
 check "a \$0 form in a suite drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
 
+# 17. A CHILD BASH THAT RUNS A BASH_SOURCE-RESOLVED FILE DRIVES IT TOO (a wrapper that `exec bash`es its fixture so $0 stays
+#     the fixture's own). Same strictness as `source`: a bare `bash x`, a `bash -x`, a $0 form and a `bash` that only
+#     appears in a heredoc or a comment drive nothing. Mutant: the child-bash rule dropped -> the exec form goes RED.
+d=$(srcfix bashexec 'ITRAIN_PART="a" exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/x.sh" "$@"')
+libdriven "ITRAIN_PART=a exec bash \"\$(cd dirname BASH_SOURCE)/lib/x.sh\" -> driven" "$d"
+d=$(srcfix bashplain 'bash "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"')
+libdriven "bash \"\$(dirname BASH_SOURCE)/x\" without exec -> driven" "$d"
+d=$(srcfix bashbare 'bash lib/x.sh')
+check "a bare bash lib/x.sh drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix bashflag 'exec bash -x "${BASH_SOURCE%/*}/lib/x.sh"')
+check "bash -x <path> drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix bashdollar0 'exec bash "$(dirname "$0")/lib/x.sh"')
+check "exec bash with a \$0 form drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix bashother 'exec bash "${BASH_SOURCE%/*}/other/x.sh"')
+check "exec bash of other/x.sh leaves lib/x.sh an orphan -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix bashheredoc $'cat <<EOF\nexec bash "${BASH_SOURCE%/*}/lib/x.sh"\nEOF')
+check "exec bash inside a heredoc body drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix bashcomment '# exec bash "${BASH_SOURCE%/*}/lib/x.sh"')
+check "exec bash in a comment drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+d=$(srcfix bashnotfirst 'echo bash "${BASH_SOURCE%/*}/lib/x.sh"')
+check "bash that is not the first word (echo bash ...) drives nothing -> 1" 1 "$d" "orphaned: _shared/probes/lib/x.sh"
+mut="$d/probe-wiring.sh"; sed 's/(exec\[ \\t\]+)?bash/(exec[ \\t]+|echo[ \\t]+)?bash/' "$PROBE" > "$mut"
+if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: echo skipped like a NAME=value prefix (edit changed nothing)"; failed=$((failed+1))
+else
+  out2=$( cd "$d" && bash "$mut" 2>&1 )
+  if ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant: echo skipped before bash -> x driven, RED (control orphan)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s\n' "mutant: echo skipped before bash -> RED" ; failed=$((failed+1)); fi
+fi
+d=$(srcfix bashmut 'ITRAIN_PART="a" exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/x.sh" "$@"')
+mut="$d/probe-wiring.sh"; sed 's/(exec\[ \\t\]+)?bash/(NOBASHRULE)?bash/' "$PROBE" > "$mut"
+if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the child-bash rule dropped (edit changed nothing)"; failed=$((failed+1))
+else
+  out=$( cd "$d" && bash "$PROBE" 2>&1 )
+  out2=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
+  if ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out" && (( rc == 1 )) && grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant: the child-bash rule dropped -> RED (control GREEN)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s rc=%s\n' "mutant: the child-bash rule dropped -> RED" "$rc"; failed=$((failed+1)); fi
+fi
+
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1

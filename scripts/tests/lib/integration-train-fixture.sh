@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# integration-train-selftest.sh -- hermetic proof of scripts/integration-train.py.
+# lib/integration-train-fixture.sh (run by integration-train-{a,b,c}-selftest.sh) -- hermetic proof of scripts/integration-train.py.
 #
 # Scratch repositories only (built by `git fast-import`), a fake verify script, a fake git
 # on PATH that records and refuses. No network, no Docker. Every case asserts the summary
@@ -26,7 +26,7 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-SCRIPT=${TRAIN_SCRIPT:-$HERE/../integration-train.py}
+SCRIPT=${TRAIN_SCRIPT:-$HERE/../../integration-train.py}
 REAL_GIT=$(command -v git)
 export REAL_GIT
 # ---- the sections, and two lanes ---------------------------------------------
@@ -205,6 +205,39 @@ layout_problems() {
     for n in $(comm -23 <(printf '%s\n' "$want" | sort -u) <(printf '%s\n' "$got" | sort -u)); do echo "job '$n' is in no lane"; done
     for n in $(comm -13 <(printf '%s\n' "$want" | sort -u) <(printf '%s\n' "$got" | sort -u)); do echo "lane names job '$n' which JOBS does not define"; done
 }
+
+# THE PART this process owns (set by integration-train-{a,b,c}-selftest.sh; each of those is a suite of its own, run in
+# parallel by the selftest pool). A part is a SECTIONS run of this file: it keeps the run-time check that the sections
+# that counted a case equal the sections asked for, so a section owned by no part cannot hide. `raw` (the file's own
+# stub runs, below) keeps the old behaviour: SECTIONS unset = the driver, every job. Unset or unknown = exit 2.
+PART_A="newch"
+PART_B="newcf,oracle,sigmid"
+PART_C="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"
+case "${ITRAIN_PART-}" in
+    a) SECTIONS=$PART_A; export ITRAIN_RAW_FROM=$$ ;;
+    b) SECTIONS=$PART_B; export ITRAIN_RAW_FROM=$$ ;;
+    c) SECTIONS=$PART_C; export ITRAIN_RAW_FROM=$$ ;;
+    # `raw` skips the ownership check, so it is for this file's own stub re-invocations ONLY: it needs ITRAIN_RAW_FROM
+    # to be the pid of a part run that is its parent or grandparent (a command substitution sits between). A wrapper
+    # sets its own ITRAIN_PART, and CI or a shell that sets ITRAIN_PART=raw carries no such pid.
+    raw)
+        _pp=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')
+        case "${ITRAIN_RAW_FROM-}" in ''|*[!0-9]*) _pp="" ; ITRAIN_RAW_FROM=x ;; esac
+        if [ "$PPID" != "$ITRAIN_RAW_FROM" ] && [ "$_pp" != "$ITRAIN_RAW_FROM" ]; then
+            echo "FAIL: ITRAIN_PART=raw is private to this file's own stub runs" >&2; exit 2
+        fi ;;
+    *) echo "FAIL: ITRAIN_PART must be a, b or c (this file is run by integration-train-{a,b,c}-selftest.sh)" >&2; exit 2 ;;
+esac
+# every defined section is owned by exactly ONE part (the umbrella newc stands for its three sub-blocks): a section no
+# part names would run nowhere, and no part's own check could see it
+if [ "$ITRAIN_PART" != raw ]; then
+    _own=$(printf '%s,%s,%s\n' "$PART_A" "$PART_B" "$PART_C" | tr ',' '\n' | sort)
+    _all=$(tr -s ' ' '\n' <<<"$ALL_SECTIONS" | sed '/^$/d' | grep -vx -- "$UMBRELLA" | sort)
+    if [ "$_own" != "$_all" ]; then
+        echo "FAIL: the parts do not own every section exactly once: owned=[${_own//$'\n'/ }] defined=[${_all//$'\n'/ }]" >&2
+        exit 2
+    fi
+fi
 
 # a name in SECTIONS that is not a known section would silently run nothing
 if [ -n "${SECTIONS:-}" ]; then
@@ -3083,7 +3116,7 @@ STUBEOF
     cat "$DS/epi.sh" >>"$DS/stub.sh"
     mkstub() { { cat "$DS/pro.sh"; printf '%s\n' "${@:2}"; cat "$DS/epi.sh"; } >"$1"; }
     drv() { # env assignments for the driver; sets DOUT (output) and DRC (exit status)
-        DOUT=$(env -u SECTIONS -u FAILFAST -u LANES TMPDIR="$DS/tmp" ITRAIN_SELF="$DS/stub.sh" ITRAIN_UMBRELLA=none \
+        DOUT=$(env -u SECTIONS -u FAILFAST -u LANES ITRAIN_PART=raw TMPDIR="$DS/tmp" ITRAIN_SELF="$DS/stub.sh" ITRAIN_UMBRELLA=none \
             STUB_HELPERS="$DS/helpers.sh" ITRAIN_ALL="alpha beta gamma" ITRAIN_NOFIX= ITRAIN_JOBS="j1:alpha j2:beta,gamma" ITRAIN_LANE_A=j1 ITRAIN_LANE_B=j2 ITRAIN_LANE_C= \
             "$@" bash "$SUITE" 2>&1)
         DRC=$?
@@ -3223,10 +3256,32 @@ STUBEOF
     SOUT=$(env STUB_HELPERS="$DS/helpers.sh" SECTIONS=alpha ITRAIN_REC="$DS/single2.rec" bash "$DS/stub.sh" 2>&1)
     SRC=$?
     check "driver: a process on its own that reaches its summary exits 0 without the early-exit message" eq "$SRC$(has "$SOUT" "exited before" && echo y)" 0
-    OUT=$(env -u FAILFAST -u LANES SECTIONS=nosuchsection bash "$SUITE" 2>&1)
+    OUT=$(env -u FAILFAST -u LANES ITRAIN_PART=raw SECTIONS=nosuchsection bash "$SUITE" 2>&1)
     RC=$?
     check "driver: an unknown name in SECTIONS exits non-zero (it would run nothing)" test "$RC" -ne 0
     check "driver: ... and names it" has "$OUT" "unknown section 'nosuchsection'"
+    # RECURSION BOUND: if a refusal below were disabled, the child would run the whole suite, reach these same cases and
+    # start another child, forever (measured: 291 processes). The child carries ITRAIN_GATE_CHILD=1 and skips this block,
+    # so the loop is one level deep, and a `timeout` (when the host has one) bounds that level too.
+    if [ -z "${ITRAIN_GATE_CHILD-}" ]; then
+    gate_run() { if command -v timeout >/dev/null 2>&1; then timeout -k 5 30 env "$@"; else env "$@"; fi; }
+    # the part gate: `raw` skips the ownership check, so it refuses any caller that is not one of this file's own part runs
+    OUT=$(gate_run -u ITRAIN_RAW_FROM ITRAIN_PART=raw ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    RC=$?
+    check "part gate: ITRAIN_PART=raw without ITRAIN_RAW_FROM exits 2, refused as private" eq "$RC$(has "$OUT" "private to this file's own stub runs" && echo y)" 2y
+    OUT=$(gate_run ITRAIN_PART=raw ITRAIN_RAW_FROM=1 ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    RC=$?
+    check "part gate: ITRAIN_PART=raw with a pid that is not its parent exits 2, refused as private" eq "$RC$(has "$OUT" "private to this file's own stub runs" && echo y)" 2y
+    OUT=$(gate_run -u ITRAIN_PART ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    RC=$?
+    check "part gate: an unset ITRAIN_PART exits 2 and names the parts" eq "$RC$(has "$OUT" "ITRAIN_PART must be a, b or c" && echo y)" 2y
+    OUT=$(gate_run ITRAIN_PART=zzz ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    RC=$?
+    check "part gate: an unknown ITRAIN_PART exits 2 and names the parts" eq "$RC$(has "$OUT" "ITRAIN_PART must be a, b or c" && echo y)" 2y
+    OUT=$(gate_run ITRAIN_PART=a ITRAIN_ALL="base zzzorphan" ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    RC=$?
+    check "part gate: a section owned by no part exits 2 before running anything" eq "$RC$(has "$OUT" "the parts do not own every section exactly once" && echo y)" 2y
+    fi
 endsec
 fi # driver
 
@@ -3234,7 +3289,7 @@ _open_check
 # a process that is not a lane job (LANES=1, SECTIONS=..., FAILFAST) compares its own record
 if [ -n "$SELFCHECK" ]; then
     if [ -n "${SECTIONS:-}" ]; then _req=$(expand_req "$(printf '%s' "$SECTIONS" | tr ',' ' ')")
-    else _req=$(expand_req "$(printf '%s\n' $ALL_SECTIONS | grep -vx -- "${UMBRELLA:-}" | tr '\n' ' ')"); fi
+    else _req=$(expand_req "$(tr -s ' ' '\n' <<<"$ALL_SECTIONS" | sed '/^$/d' | grep -vx -- "${UMBRELLA:-}" | tr '\n' ' ')"); fi
     while IFS= read -r _rl; do
         [ -n "$_rl" ] || continue
         bad "run time: $_rl"
