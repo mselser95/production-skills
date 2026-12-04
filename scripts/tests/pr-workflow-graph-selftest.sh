@@ -3,6 +3,7 @@
 #   * `gates` (the required check) needs exactly selftests, eval, fast, attest, runs on !cancelled() and its
 #     "every needed job succeeded" step names exactly that set;
 #   * `attest` needs exactly selftests, fast, with the same kind of check naming exactly that set;
+#   * `eval` is a matrix whose legs are exactly the Makefile's EVAL_PARTS plus `extras` (a part left out of the matrix is never run);
 #   * `fast` runs `make check-fast` and uploads its lines as `fast-lines`; `attest` downloads them and runs
 #     `make evidence`; check-fast is not run twice.
 # Every property is also shown RED on a mutant of the real file (a control copy, mutated by nothing, must be GREEN first).
@@ -18,6 +19,10 @@ except ImportError:
     print("pr-workflow-graph-selftest: PyYAML missing"); sys.exit(2)
 
 src = open(sys.argv[1]).read()
+_mk = re.search(r"^EVAL_PARTS := (.*)$", open(sys.argv[1].rsplit("/.github/", 1)[0] + "/Makefile").read(), re.M)
+EVAL_PARTS = _mk.group(1).split() if _mk else []
+if not EVAL_PARTS:
+    print("pr-workflow-graph-selftest: Makefile has no EVAL_PARTS"); sys.exit(2)
 
 def problems(text):
     p = []
@@ -54,6 +59,12 @@ def problems(text):
             p.append("%s: if must be exactly ${{ !cancelled() }}, is %r" % (j, jobs[j].get("if")))
     if "name" in jobs["gates"]:
         p.append("gates must keep the default job name (the required check keys on it)")
+    # the eval job is a matrix over the harness's parts (S24): exactly the Makefile's EVAL_PARTS plus `extras`, each run by `make eval-leg`
+    legs = ((jobs["eval"].get("strategy") or {}).get("matrix") or {}).get("leg")
+    if not isinstance(legs, list) or sorted(legs) != sorted(EVAL_PARTS + ["extras"]) or len(set(legs)) != len(legs):
+        p.append("eval: matrix.leg is %r, want exactly the Makefile EVAL_PARTS %s + extras" % (legs, EVAL_PARTS))
+    if "make eval-leg LEG=${{ matrix.leg }}" not in runs("eval"):
+        p.append("eval: the step must run `make eval-leg LEG=${{ matrix.leg }}`")
     if "make check-fast" not in runs("fast"):
         p.append("fast does not run make check-fast")
     if "make check-fast" in runs("attest") or "make check-fast" in runs("gates"):
@@ -89,6 +100,10 @@ def mutate(old, new, count=1):
     return src.replace(old, new, count)
 
 mutants = {
+    "eval matrix misses a part (rows)": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, extras]"),
+    "eval matrix misses the extras leg": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, rows]"),
+    "eval matrix names a part the Makefile lacks": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, rows, extras, ghost]"),
+    "eval leg ignores the matrix": mutate("make eval-leg LEG=${{ matrix.leg }}", "make eval-leg LEG=core"),
     "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, attest]"),
     "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, fast]"),
     "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, fast, attest]"),

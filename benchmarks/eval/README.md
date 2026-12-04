@@ -215,7 +215,7 @@ Pin models with `EVAL_MODEL_CLAUDE` / `EVAL_MODEL_CODEX`; `EVAL_KEEP=1` keeps a 
 captures/logs (never `home`, `gocache`, `celltmp`, `sbx.*`, and never a file holding the credential: see **Credential in what the harness keeps**). Not in CI; hermetic `make eval` runs in `pr.yaml` `gates` (cases needing
 seatbelt/keychain print `SKIP <id> (darwin-only)`, never counted as passed). `skill_sha` /
 `harness_sha`: `<sha>` clean, `<sha>+dirty` if it differs from HEAD, `unknown` if never committed.
-Linux check: `docker run --rm -v <repo>:/src:ro golang:1.27-bookworm bash -c 'cp -r /src /w && cd /w && bash benchmarks/eval/selftest.sh'`.
+Linux check: `docker run --rm -v <repo>:/src:ro golang:1.27-bookworm bash -c 'cp -r /src /w && cd /w && for p in adapters core rows; do bash benchmarks/eval/selftest.sh $p; done' (one part: `selftest.sh <part>`, `--parts` lists them; no part = exit 2)`.
 
 ## NOT measured
 - Anything the grader does not check (style, explanation quality, breakage outside graded files).

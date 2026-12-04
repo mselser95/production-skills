@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034  # the per-group DO_DECL_<group> lists are read through ${!v} indirection
 # selftest.sh -- the harness proves itself, hermetically (no network, no model,
 # < 60 s). Every guarded property is shown RED on a fixture where it is false
 # and GREEN where it holds; a gate that cannot go red is not a gate.
@@ -6,6 +7,35 @@
 # Exit: 0 every case passed | 1 a case failed | 2 no case ran
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
+
+# PARTS (S24). The suite is sharded so CI runs the parts in parallel and `make eval` runs them all in turn: `selftest.sh <part>` runs the
+# sections (GROUPS: g1 g14 ... below, one `if own gN; then ... fi` region each, in file order) that part owns; every part sets up the fixtures
+# (corpus, skills, cell) and nothing else of the others. A group's cases run in exactly ONE part: the part table below is the only owner map,
+# and every part's accounting (case 17p) proves (a) the parts' groups are exactly ALL_GROUPS, each once, (b) every region's guard was
+# consulted in this run, (c) this part ran exactly the groups it owns. `selftest.sh --parts` prints the part names (the Makefile and the
+# workflow matrix are pinned to them). An unset or unknown part refuses (exit 2): a bare run no longer checks anything, so it must not pass.
+EVAL_PARTS="adapters core rows"
+ALL_GROUPS="g1 g14 g15 g15p g14q g14q2 g16 g18 g19 g21 g22 g23 g24 g25 g26"
+part_groups() { # <part> -> its groups, one line; non-zero for an unknown part
+  case "$1" in
+    adapters) echo "g14 g15 g15p g14q g14q2 g16 g21 g22" ;;
+    core)     echo "g1 g23 g24" ;;
+    rows)     echo "g18 g19 g25 g26" ;;
+    *) return 1 ;;
+  esac
+}
+if [[ "${1:-}" == --parts ]]; then echo "$EVAL_PARTS"; exit 0; fi
+PART="${1:-}"
+if [[ -z "$PART" ]] || ! PART_GROUPS="$(part_groups "$PART")"; then
+  echo "selftest: FAIL -- part '${PART}' is not one of: $EVAL_PARTS (usage: selftest.sh <part> | --parts)" >&2; exit 2
+fi
+OWN_SEEN="" OWN_RAN=""
+owned() { case " $PART_GROUPS " in *" $1 "*) return 0 ;; esac; return 1; }   # pure: re-opens a region around a helper every part defines
+own() { # <group>: record that its guard was consulted; 0 iff this part owns it
+  OWN_SEEN="$OWN_SEEN $1"
+  case " $PART_GROUPS " in *" $1 "*) OWN_RAN="$OWN_RAN $1"; return 0 ;; esac
+  return 1
+}
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # HERMETIC FROM THE FIRST LINE: the suite root is created here (the ONE use of the caller's TMPDIR, a mktemp and nothing else) and
@@ -15,6 +45,11 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/eval-selftest.XXXXXX")" || { echo "selftest: c
 SUITE_ROOT="$tmp"; mkdir -p "$tmp/tmp" "$tmp/home"
 export TMPDIR="$tmp/tmp" HOME="$tmp/home"
 trap 'rm -rf "$tmp"' EXIT
+# A case lost to a helper that this part never defined ("command not found") registers NO note, so nothing would fail. bash 4+ calls this
+# handler for every unknown command (also inside $(...) and ( ... ) subshells, which inherit it): it records the name, still reports and returns
+# 127, and case 17c fails the part if any name was recorded. On bash 3.2 (macOS /bin/bash) the handler is never called: there 17c passes vacuously
+# and the id-multiset comparison (README) is the only guard.
+command_not_found_handle() { printf '%s\n' "$1" >>"$tmp/cnf"; echo "${0##*/}: $1: command not found" >&2; return 127; }
 # inroot [path...]: fail the WHOLE suite (one line, exit 97) unless the exported TMPDIR is under $SUITE_ROOT/tmp, the exported HOME under
 # $SUITE_ROOT/home and every path given (the TMPDIR/HOME a helper overrides with) under $SUITE_ROOT. `..` is never accepted.
 _under() { case "$1" in *"/.."*|*"../"*) return 1 ;; "$2"|"$2"/*) return 0 ;; esac; return 1; }
@@ -36,7 +71,17 @@ note() { # name ok(0/1) detail
 # Darwin only; a case that needs one is guarded with `darwin_only <id>`, which on any other
 # platform prints `SKIP <id> (darwin-only)` and returns 1. The ONE declaration of which cases
 # those are is the next line; the accounting at the bottom fails on any drift, on either platform.
-DARWIN_ONLY_DECLARED="26l 14q2 14r 14s 14s2 14s3 14t 14u 14u2 14v 14v2 14v3 14v4 15a 15b 15i 15n 15o 15p 15q 15r 15s 15t 15u 15v 15w 15x 15y 15z1 15z2 15z3 15z4 19q 19x2 21a 22s 24a 24b 24c 24d 24e 24f 24g 24h 24i 24j 24k 24l 24m 24n 24o 24p 24q 24r"
+DO_DECL_g14q2="14q2 14u2"
+DO_DECL_g14q="14r 14s 14s2 14s3 14t 14u 14v 14v2 14v3 14v4 19x2"
+DO_DECL_g15="15a 15b 15n 15o"
+DO_DECL_g15p="15i 15p 15q 15r 15s 15t 15u 15v 15w 15x 15y 15z1 15z2 15z3 15z4"
+DO_DECL_g19="19q"
+DO_DECL_g21="21a"
+DO_DECL_g22="22s"
+DO_DECL_g24="24a 24b 24c 24d 24e 24f 24g 24h 24i 24j 24k 24l 24m 24n 24o 24p 24q 24r"
+DO_DECL_g26="26l"
+# (declared per group, all together HERE, not in each group's region; the part's accounting (17) wants the ids of the groups it ran, nothing else)
+DARWIN_ONLY_DECLARED=""; for g in $ALL_GROUPS; do v="DO_DECL_$g"; DARWIN_ONLY_DECLARED="$DARWIN_ONLY_DECLARED ${!v:-}"; done
 PLATFORM="$(uname)"; DO_SEEN="" DO_SKIPPED=""
 darwin_only() {
   DO_SEEN="$DO_SEEN $1"
@@ -102,6 +147,7 @@ cell() {
     bash "$here/run.sh" --task "$task" --arm "$arm" --host stub --rep 1 --out "$res" >/dev/null 2>&1
 }
 
+if own g1; then
 # ---- 1-4: the stub through the runner ----------------------------------------
 r="$tmp/r1.jsonl"; cell "$r" "$good" skill solve
 ok=1; [[ "$(rowval "$r" pass)" == true && "$(rowval "$r" tokens_in)" == 1200 && "$(rowval "$r" cost_usd)" == 0.01 && "$(rowval "$r" exit)" == 0 ]] && ok=0
@@ -147,10 +193,12 @@ ok=1; [[ "$wl" == *README.md* && "$wl" != *grade.sh* && "$wl" != *reference* && 
 note "6 grade.sh / reference / task.json never in the agent's workdir" $ok "workdir listing: $(echo "$wl" | tr '\n' ' ')"
 
 # ---- 7: lint goes red where it must ------------------------------------------
+fi
 lint_case() { # name root want_rc want_substring
   local out rc; out="$(bash "$here/lint.sh" "$2" 2>&1)"; rc=$?
   if [[ $rc -eq $3 && "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "$1" "$r" "rc=$rc want=$3, wanted '$4' in: $(echo "$out" | tail -n 4 | tr '\n' ' ')"
 }
+if owned g1; then
 mktask "$tmp/l-good" prod-review t-good heldout good >/dev/null
 lint_case "7a lint GREEN on a good task" "$tmp/l-good" 0 "lint: ok"
 mktask "$tmp/l-vac" prod-review t-vac heldout always0 >/dev/null
@@ -350,10 +398,17 @@ lt="$tmp/lt-bad"; mkdir -p "$lt/prod-review/_lib"; printf '#!/usr/bin/env bash\n
 out="$(bash "$here/lib/libtests.sh" "$lt" 2>&1)"; rc=$?
 if [[ $rc -eq 1 && "$out" == *"FAIL"* ]]; then ok=0; else ok=1; fi
 note "13h libtests FAILS when a corpus _lib selftest fails" $ok "rc=$rc $out"
-mk_eval="$(awk '/^eval:/{f=1;next} /^[a-z]/{f=0} f' "$here/../../Makefile")"
-if [[ "$mk_eval" == *lib/libtests.sh* && "$mk_eval" == *selftest.sh* && "$mk_eval" == *lint.sh* ]]; then ok=0; else ok=1; fi
-note "13i make eval runs selftest, libtests and lint" $ok "recipe: $mk_eval"
+mk_recipe() { awk -v t="$1:" '$0 ~ "^" t {f=1;next} /^[a-z]/ {f=0} f' "$here/../../Makefile"; }
+mk_eval="$(mk_recipe eval)"; mk_extras="$(mk_recipe eval-extras)"; mk_leg="$(mk_recipe eval-leg)"
+mk_parts="$(sed -n 's/^EVAL_PARTS := //p' "$here/../../Makefile")"
+if [[ "$mk_eval" == *'for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.sh $$p || exit 1; done'* && "$mk_eval" == *eval-extras* \
+   && "$mk_extras" == *lib/libtests.sh* && "$mk_extras" == *lint.sh* && "$mk_leg" == *selftest.sh* && "$mk_leg" == *eval-extras* \
+   && "$mk_parts" == "$(bash "$here/selftest.sh" --parts)" ]]; then ok=0; else ok=1; fi
+note "13i make eval runs EVERY selftest part (Makefile EVAL_PARTS == selftest.sh --parts), then libtests and lint (eval-extras); eval-leg runs one" $ok "eval: $mk_eval | extras: $mk_extras | leg: $mk_leg | parts: $mk_parts"
 
+fi
+# (the fixtures of section 14 -- fake claude/codex/security binaries, the caller's homes, `adapter` -- are built by EVERY part: the later
+# sections of other parts run the adapters through them; only section 14's own cases below are guarded)
 # ---- 14: the real adapters against FAKE claude/codex binaries ------------------
 # Nothing here touches the real ~/.claude*, ~/.codex or keychain: every home,
 # auth dir and keychain command is injected and points under $tmp.
@@ -439,6 +494,7 @@ adapter() {
 argafter() { awk -v f="$2" 'p {print; exit} $0 == f {p=1}' "$1"; }   # the argv line following a flag
 envhas() { grep -q "^$2=" "$1"; }                                      # $1 = recorded env file
 
+if own g14; then
 for h in claude codex; do
   cfgvar=CLAUDE_CONFIG_DIR; [[ $h == codex ]] && cfgvar=CODEX_HOME
   adapter $h read-only CLAUDE_CODE_OAUTH_TOKEN=CRED-CANARY-123 CODEX_API_KEY=k; arc=$?
@@ -606,6 +662,8 @@ if [[ $rc -eq 0 && "$(rowval "$tmp/rww.jsonl" error)" == grader-unconfined && "$
    && $rc2 -eq 0 && "$(rowval "$tmp/rro.jsonl" error)" != grader-unconfined && -e "$tmp/grader-ran-ro" ]]; then ok=0; else ok=1; fi
 note "19y run.sh refuses to run the grader of a workspace-write task (error:grader-unconfined, pass:false, grader never ran); a read-only task is graded as before" $ok "rc=$rc row: $(cut -c1-220 "$tmp/rww.jsonl" 2>&1) ran=$([[ -e "$tmp/grader-ran" ]] && echo yes || echo no)"
 
+fi
+if own g15; then
 # ---- 15: Claude is confined by a real seatbelt sandbox (fake claude, REAL sandbox-exec) ----
 # A PATH without sandbox-exec: every other tool on PATH is symlinked in.
 nosb="$tmp/nosb"; mkdir -p "$nosb"
@@ -651,6 +709,7 @@ o2="$(argafter "$av" --allowedTools)|$(argafter "$av" --disallowedTools)|$(argaf
 if [[ "$o1" == "Read Glob Grep Bash|Edit Write NotebookEdit WebFetch WebSearch|dontAsk" && "$o2" == "Read Glob Grep Edit Write Bash|NotebookEdit WebFetch WebSearch|acceptEdits" ]]; then ok=0; else ok=1; fi
 note "15o sandbox ON: unrestricted Bash, no Bash(...) patterns, no escape-flag denies (read-only and workspace-write)" $ok "ro=$o1 ww=$o2"
 fi
+fi   # (the helpers runclaude / runcodex / lint_case are defined by EVERY part: sections of other parts call them)
 runclaude() { # runclaude <task> <outfile> [env...] -> row file; kept home in $KT
   KT="$tmp/kt$((++kn))"; mkdir -p "$KT"; local task="$1" res="$2"; shift 2
   inroot "$KT"
@@ -658,6 +717,7 @@ runclaude() { # runclaude <task> <outfile> [env...] -> row file; kept home in $K
     bash "$here/run.sh" --task "$task" --arm bare --host claude --rep 1 --out "$res" >/dev/null 2>"$tmp/runclaude.err"
 }
 kn=0
+if own g15p; then
 # ---- 15p-15v: user data is DEFAULT-DENY (fake claude, REAL sandbox-exec) ----
 # 15p-15s run against a FAKE tree: the adapter's selftest-only --deny-roots (adapter arg DENYROOTS=) points the denied roots at $FT instead of the
 # user's real /Users, so the canaries are ours. The probe host records what it can and cannot do.
@@ -908,6 +968,8 @@ note "15l non-Darwin through run.sh: row error:sandbox, pass:false, exit 3" $ok 
 runclaude "$good" "$tmp/r15l.jsonl" EVAL_CLAUDE_NO_SANDBOX=1 PATH="$fu:$fb:$PATH"; rc=$?
 if [[ $rc -eq 0 && "$(rowval "$tmp/r15l.jsonl" sandbox)" == off && "$(rowval "$tmp/r15l.jsonl" error)" != sandbox && "$(cat "$tmp/runclaude.err")" == *UNCONFINED* ]]; then ok=0; else ok=1; fi
 note "15m non-Darwin + EVAL_CLAUDE_NO_SANDBOX=1: runs, row sandbox:off, warning on stderr" $ok "rc=$rc row: $(cut -c1-300 "$tmp/r15l.jsonl" 2>&1)"
+fi
+if own g14q; then
 # ---- 14q-14z: the Codex adapter runs under the SAME seatbelt profile as Claude (probe codex, REAL sandbox-exec) ----
 # 14q: the generator refuses a Codex re-allow that would contain what stays denied (pure python, runs on both platforms)
 qd="$tmp/q14"; mkdir -p "$qd/h/.codex/packages/rel/bin" "$qd/w"
@@ -916,6 +978,7 @@ python3 -I -B "$here/lib/seatbelt.py" "$qd/w" "$qd/home" "$qd/gc" "$qd/tmp" read
 python3 -I -B "$here/lib/seatbelt.py" "$qd/w" "$qd/home" "$qd/gc" "$qd/tmp" read-only --deny-root "$qd/h" --protect "$qd/h/.codex/packages" --reallow-read "$qd/h/.codex/packages/rel" >/dev/null 2>"$qd/e3"; q3=$?
 if [[ $q1 -eq 2 && $q2 -eq 0 && $q3 -eq 2 ]] && grep -q 'lies at or above' "$qd/e1" && [[ "$(grep -c '^(allow file-read\* (subpath "[^"]*/packages/rel/bin"))$' "$qd/p.sb")" == 1 ]]; then ok=0; else ok=1; fi
 note "14q seatbelt --reallow-read: refused when it contains a denied/protected path (the whole Codex home), accepted for its install dir only" $ok "rc=$q1/$q2/$q3 $(head -c 160 "$qd/e1")"
+fi
 kcn=0
 runcodex() { # runcodex <task> <outfile> [env...] -> row file; kept cell dir in $KC
   KC="$tmp/kc$((++kcn))"; mkdir -p "$KC"; local task="$1" res="$2"; shift 2
@@ -923,6 +986,7 @@ runcodex() { # runcodex <task> <outfile> [env...] -> row file; kept cell dir in 
   env TEE_HOME_TO="$KC/homecopy" HOME="$realhome" TMPDIR="$KC" EVAL_KEEP=1 CODEX_API_KEY=k EVAL_CODEX_REAL_HOME="$realcodex" EVAL_SKILLS_ROOT="$skills" PATH="$fb:$PATH" "$@" \
     bash "$here/run.sh" --task "$task" --arm bare --host codex --rep 1 --out "$res" >/dev/null 2>"$tmp/runcodex.err"
 }
+if owned g14q; then
 # fake Codex install under a fake caller home: the real binary sits INSIDE the real Codex home, next to the auth stand-in,
 # the config, a sibling file of its install dir and a sibling of the packages dir. $FT/$FHOME/$FREPO come from 15p.
 CXR="$FHOME/.codex"; CXREL="$CXR/packages/standalone/releases/9.9.9"; mkdir -p "$CXREL/bin" "$CXR/packages/standalone/other" "$FHOME/.local/bin"
@@ -1099,6 +1163,8 @@ note "14y codex non-Darwin + EVAL_NO_SANDBOX=1: runs under Codex's own -s worksp
 CXSB=1 adapter codex read-only CODEX_API_KEY=k EVAL_NO_SANDBOX=0 PATH="$fb:$nosb"; arc=$?
 if [[ $arc -eq 79 && ! -e "$frec/codex.argv" && ! -e "$AH/auth.json" ]]; then ok=0; else ok=1; fi
 note "14z codex with no sandbox-exec on PATH: exit 79, host never starts (no silent unconfined run)" $ok "rc=$arc $(head -c 160 "$tmp/adapter.err")"
+fi
+if own g14q2; then
 # ---- 14q2 / 14u2: metadata-only access to the ancestors of the cell (CLIs canonicalise their home) ----
 if darwin_only 14q2; then
 ad="$tmp/anc14"; mkdir -p "$ad/cell/work"; echo SIB >"$ad/sibling-file"; echo SIB2 >"$ad/cell/sibling2"
@@ -1152,6 +1218,8 @@ hits="$(grep -rnE 'bash -c "\$|(^|[;&| (])eval ' "$here" --include='*.sh' --excl
 if [[ -z "$hits" ]]; then ok=0; else ok=1; fi
 note "15j no env value is run as code (bash -c \"\$...\" / eval) under benchmarks/eval" $ok "$hits"
 
+fi
+if own g16; then
 # ---- 16: N2 N4 N8 + W1 W4 W5 -------------------------------------------------------
 # N2: the real auth.json changed during the run -> a rotated copy must NOT overwrite it
 : >"$frec/rotate"; : >"$frec/changereal"; echo '{"canary":"ORIG-CANARY"}' >"$realcodex/auth.json"
@@ -1264,6 +1332,8 @@ out="$(python3 -I -B "$here/report.py" "$tmp/sbx.jsonl" 2>&1)"
 if [[ "$(echo "$out" | grep -cE '^prod-ops +claude +m +seatbelt +dev +go +seeded +skill ')" == 1 && "$(echo "$out" | grep -cE '^prod-ops +claude +m +off +dev +go +seeded +skill ')" == 1 ]]; then ok=0; else ok=1; fi
 note "16j report: rows with different sandbox values are never pooled" $ok "$(echo "$out" | head -6 | tr '\n' '|')"
 
+fi
+if own g18; then
 # ---- 18: per-kind reports (seeded recall vs clean false-positive control) --------------------
 mkkinds() { # mkkinds <file> <n-seeded-tasks> <n-clean-tasks>: skill WINS on seeded, LOSES on clean, 2 reps per arm
 python3 -I -B - "$1" "$2" "$3" <<'PY'
@@ -1325,6 +1395,8 @@ msg="$(python3 -I -B "$here/report.py" "$tmp/nolang.jsonl" 2>&1 >/dev/null)"; rc
 if [[ $rc -ne 0 && "$msg" == *"nolang.jsonl:2:"* && "$msg" == *language* ]]; then r=0; else r=1; fi
 note "18h a row without language -> non-zero exit naming file:line (no silent default)" "$r" "rc=$rc $msg"
 
+fi
+if own g19; then
 # ---- 19: the output schema mechanism, the row, lint ---------------------------------------------
 sch="$tmp/schema/output.schema.json"; mkdir -p "$tmp/schema"
 printf '{\n  "type": "object",\n  "properties": {"findings": {"type": "array"}},\n  "required": ["findings"]\n}\n' >"$sch"
@@ -1449,6 +1521,8 @@ lint_case "19u lint RED when the reference output is not a JSON object under a s
 mktask "$tmp/l-sok" prod-review t-so heldout jsonobj >/dev/null; mkdir -p "$tmp/l-sok/prod-review/_lib"; cp "$sch" "$tmp/l-sok/prod-review/_lib/"
 lint_case "19v lint GREEN: schema present, reference writes a JSON object, kind set" "$tmp/l-sok" 0 "lint: ok"
 
+fi
+if own g21; then
 # ---- 21: second security review: the credential copy cannot be left behind, the grader never reads an agent-writable workdir ------
 # Everything below uses a FAKE codex (a dir of ours first on PATH), a FAKE caller home and a FAKE credential. Nothing touches a real
 # ~/.codex, ~/.claude* or ~/.ssh. The fake's behaviour is the content of $fx/bin/mode, read from its own install dir (the sandboxed
@@ -1661,6 +1735,8 @@ env EVAL_LIVE=1 N=1 EVAL_HOSTS=codex EVAL_CORPUS="$SC/lcorp" EVAL_RESULTS_DIR="$
 if [[ ! -e "$fx/bin/invoked" && "$(cat "$SC/live.err")" == *"SKIP prod-review/t-pfw on codex"* && -z "$(cat "$SC/lres"/*.jsonl 2>/dev/null)" && $lrc -eq 2 && "$(cat "$SC/live2.err")" == *EVAL_SKIP_GRADER* ]]; then ok=0; else ok=1; fi
 note "21j live.sh pre-flight skips an ungradeable cell with a reason before run.sh (host invoked: 0 times, no row), and refuses EVAL_SKIP_GRADER=1" $ok "invoked=$([[ -e "$fx/bin/invoked" ]] && echo yes || echo no) live.err: $(head -c 300 "$SC/live.err")"
 
+fi
+if own g22; then
 # ---- 22: the harness never removes or chmods by a path the agent could have replaced; the suite never leaves its root ---------
 # Finding 1: an agent that did `rm -rf $HOME; ln -s <victim> $HOME` made the old path-based `rm -f $home/auth.json` delete a file
 # OUTSIDE the cell. Now every removal is a directory-descriptor walk (lib/scrub.py rmcell / rmname). Finding 2: the suite exports its
@@ -1830,6 +1906,8 @@ done
 if [[ -z "$f_bad" && -d "$STAND/eval-cell.SELFTESTPROBE" && -f "$STAND/eval-cell.SELFTESTPROBE/f" && $i1 -eq 97 && $i2 -eq 97 && $i3 -eq 97 && $i4 -eq 97 && $i5 -eq 0 && $i6 -eq 97 ]]; then ok=0; else ok=1; fi
 note "22f hermetic: every harness-starting helper refuses a TMPDIR outside the exported suite TMPDIR (rc 97) and the probe cell survives; inroot fails for TMPDIR/HOME outside the root" $ok "bad=[$f_bad] probe=$([[ -f "$STAND/eval-cell.SELFTESTPROBE/f" ]] && echo alive || echo GONE) inroot rc=$i1/$i2/$i3/$i4/$i5/$i6"
 
+fi
+if own g23; then
 # ---- 23: the staged credential never persists in anything the harness keeps (lib/redact.py) ------------------------------------
 # Fake CLIs (no network, no model) leak a canary credential the way a real agent could; every case greps the row file, the --out dir, the
 # kept cell and the whole run's temp root for the canary RAW, base64, url-safe base64 and hex and expects NOTHING. EVAL_NO_SANDBOX +
@@ -1958,6 +2036,8 @@ if [[ $rrc -eq 3 && ! -e "$RD/tree/sub/hit.txt" && -f "$RD/tree/sub/ok.txt" && -
    && "$(cat "$RD/outside/file")" == "outside holds $CAN" && "$(cat "$RD/o")" == *"deleted sub/hit.txt"* ]]; then ok=0; else ok=1; fi
 note "23-9 redact.py scan-tree: a symlink to a file/dir holding the canary is neither read nor deleted, a FIFO does not hang it (rc $rrc), the file inside is deleted" $ok "rc=$rrc out=$(head -c 200 "$RD/o")"
 
+fi
+if own g24; then
 # ---- 24: the cell cannot leave the staged credential anywhere outside itself, nor kill the guard (lib/seatbelt.py IPC_BLOCK) --------------
 # `(allow default)` leaves IPC channels open that persist or act outside the cell: POSIX shm/semaphores and SysV IPC (a named
 # segment outlives the cell), signals (kill -9 of the holder disables the credential wipe) and the pasteboard. Each case runs a probe
@@ -2206,6 +2286,8 @@ if darwin_only 24r; then   # text: exactly two rules in ONE delimited block; non
 fi
 trap 'rm -rf "$tmp"' EXIT; s24_clean
 
+fi
+if own g25; then
 # ---- 25: a result row never reports usage or a pass the stream did not establish (lib/parse_codex.py, lib/parse_claude.py, run.sh) --------
 # provenance: candidate (TTL 2027-06-01), pinning: false -- the contract is the parsers' docstrings; the streams below are written here, not
 # captured from a real CLI. Parser cases drive the parsers on fixture files; the run.sh cases use a FAKE codex (our dir first on PATH).
@@ -2414,6 +2496,8 @@ rows=[json.loads(l) for l in open(sys.argv[2])];print(report.cell([r for r in ro
 if [[ "$sl" == *"200 (1 no usage)"* && "$nm" == 1 && "$rp" == *"WARNING"*"1 of 3 skill rows have no usage"* && "$rp2" != *"rows have no usage"* ]]; then ok=0; else ok=1; fi
 note "25x report: rows with null usage are excluded from the token figure ((150+250) over the 2 rows with usage / 2 passing = 200) and counted (n_usage_missing 1); an arm over 20% missing prints a WARNING, an arm at 20% does not" $ok "line=[$sl] n=$nm warn=$(grep -c 'rows have no usage' <<<"$rp")/$(grep -c 'rows have no usage' <<<"$rp2")"
 
+fi
+if own g26; then
 # ---- 26: the third review's warnings: HUP, the git-metadata digest, the host list, cell lifetime vs the sweep, a graded Codex pass ----
 # Own fakes (hang-capable, pid-recording) first on PATH; path26 aborts the whole suite (exit 97) when codex/claude do not resolve into them.
 S26="$tmp/s26"; mkdir -p "$S26/bin" "$S26/realcodex" "$S26/realclaude" "$S26/home"; S26_PATHCHK=0
@@ -2614,17 +2698,28 @@ fi
 if (( S26_PATHCHK >= 8 )); then ok=0; else ok=1; fi
 note "26z every run in this section resolved codex AND claude into $S26/bin first (checks: $S26_PATHCHK)" $ok "checks=$S26_PATHCHK"
 
+fi
+# 20 runs in EVERY part (not a group): in CI each leg is its own checkout, so a part that left bytecode behind is only seen by its own run
 # ---- 20: no bytecode litter outside the corpus -----------------------------------------------------
 pyc="$(find "$here" -name __pycache__ -not -path "$here/corpus/*" 2>/dev/null | head -3 | tr '\n' ' ')"
 if [[ -z "$pyc" ]]; then ok=0; else ok=1; fi
 note "20 no __pycache__ under benchmarks/eval outside corpus/ after the run" $ok "found: $pyc"
 
-# darwin-only accounting: skipped cases are never counted as passed and never silent
+# part accounting (17p): the owner map is a partition of ALL_GROUPS, every region's guard ran here, this part ran exactly its groups
 sorted_ids() { printf '%s\n' "$@" | grep . | sort | tr '\n' ' ' || true; }
-want="$(sorted_ids $DARWIN_ONLY_DECLARED)"; seen="$(sorted_ids $DO_SEEN)"; skipped="$(sorted_ids $DO_SKIPPED)"
+union=""; for p in $EVAL_PARTS; do union="$union $(part_groups "$p")"; done
+if [[ "$(sorted_ids $union)" == "$(sorted_ids $ALL_GROUPS)" && "$(sorted_ids $OWN_SEEN)" == "$(sorted_ids $ALL_GROUPS)" && "$(sorted_ids $OWN_RAN)" == "$(sorted_ids $PART_GROUPS)" ]]; then ok=0; else ok=1; fi
+note "17p part '$PART' accounting: parts own [$(sorted_ids $union)] of [$(sorted_ids $ALL_GROUPS)], guards consulted [$(sorted_ids $OWN_SEEN)], ran [$(sorted_ids $OWN_RAN)] of owned [$(sorted_ids $PART_GROUPS)]" $ok "owned-by-parts=[$(sorted_ids $union)] all=[$(sorted_ids $ALL_GROUPS)] consulted=[$(sorted_ids $OWN_SEEN)] ran=[$(sorted_ids $OWN_RAN)] owned=[$(sorted_ids $PART_GROUPS)]"
+
+# darwin-only accounting: skipped cases are never counted as passed and never silent (for the groups this part ran; the partition above covers the rest)
+want_all=""; for g in $OWN_RAN; do v="DO_DECL_$g"; want_all="$want_all ${!v:-}"; done
+want="$(sorted_ids $want_all)"; seen="$(sorted_ids $DO_SEEN)"; skipped="$(sorted_ids $DO_SKIPPED)"
 if [[ "$PLATFORM" == Darwin ]]; then wskip=""; else wskip="$want"; fi
 if [[ "$seen" == "$want" && "$skipped" == "$wskip" ]]; then ok=0; else ok=1; fi
 note "17 darwin-only accounting: declared [$want] seen [$seen] skipped [$skipped] (platform $PLATFORM expects skipped [$wskip])" $ok "declared=[$want] seen=[$seen] skipped=[$skipped] expected-skipped=[$wskip]"
+cnf=""; [[ -s "$tmp/cnf" ]] && cnf="$(sort -u "$tmp/cnf" | tr '\n' ' ')"
+if [[ -z "$cnf" ]]; then ok=0; else ok=1; fi
+note "17c no case was lost to a command that was not found (bash 4+; vacuous on bash 3.2)" $ok "command(s) not found: $cnf"
 nskip=$(printf '%s\n' $DO_SKIPPED | grep -c . || true)
 if (( total == 0 )); then echo "selftest: FAIL -- no case ran; nothing checked is not a pass" >&2; exit 2; fi
 echo "selftest: $pass/$total ok, $nskip skipped (darwin-only)"
