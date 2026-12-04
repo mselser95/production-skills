@@ -782,6 +782,8 @@ output-sort-removed@@sortmap=cp "$T/map" "$T/map.sorted"@@symlink_to_tracked_scr
 untracked-files-linted@@gitls=find . -name '*.sh' -not -path './.git/*' -print0 > "$T/files0"@@untracked_sh_is_not_linted
 zero-files-guard-removed@@zeroguard=  :@@zero_tracked_sh_is_exit_2
 shellcheck-missing-guard-removed@@missing=:@@shellcheck_missing_is_exit_2
+job-groups-not-killed-on-abort@@jobgroups=  :@@signal_between_fork_and_assignment_leaves_no_shellcheck
+seam-refusal-removed@@seamrefuse=:@@seam_is_refused_under_make
 XEOF
 # selftest mutations: applied to a copy of THIS file; the copy runs the guarding cases
 IFS= read -r -d '' SMUTATIONS <<'XEOF' || true
