@@ -97,6 +97,35 @@ jobs:
           command -v shellcheck
           shellcheck --version | grep '^version:'
 
+      # GO TOOLCHAIN + BUILD CACHE (S28). Each shard used to pay a cold `go test -race` build (the
+      # race-instrumented stdlib included) on its own runner, 55-64 s per single-suite part.
+      # The toolchain comes from a real go.mod, not the runner image. setup-go's own cache is OFF.
+      # Per the GitHub docs a PR run's cache is scoped to that PR's merge ref, so a PR cannot
+      # poison master or another PR; PR runs still must not write, so the GOCACHE is RESTORED on
+      # every run and SAVED only by shard 0 of a push to master (the `save` step below): ONE key
+      # shared by all shards (Go's cache is content-addressed, the key only decides the hit rate)
+      # and exactly ONE writer. Key = OS + go version + hash of every go.mod/go.sum; restore-keys
+      # fall back to the newest older entry for the same OS and Go version.
+      - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)
+        id: go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: prod-new/template/go.mod
+          cache: false
+
+      - name: Go build cache path
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: restore the Go build cache (read-only on PRs)
+        id: gocache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-
+
       - name: actionlint (pinned, two suites run it)
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
@@ -107,6 +136,19 @@ jobs:
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
           bash scripts/evidence-record.sh --run selftests --shard "${{ matrix.shard }}/$EVIDENCE_SHARDS"
+
+      # Only shard 0 of a push to master writes the cache, only after a green run, only when the exact key
+      # was not a hit; test results are dropped first so the entry holds compiled objects only.
+      - name: save the Go build cache (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'
+        run: go clean -testcache
+
+      - name: save the Go build cache (master push only, after the trim)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.gocache-restore.outputs.cache-primary-key }}
 
       - name: upload this shard's evidence lines and manifest
         if: always()
@@ -536,6 +578,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: prod-new/template/go.mod
+          cache: false
 
       # Slots live in PATHS as well as contents, and sed rewrites contents only.
       # The script does both and then REFUSES if either kind survives -- a
