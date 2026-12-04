@@ -140,6 +140,56 @@ rg1() { (cd "$G" && bash "scripts/$1" "$T/resround.tsv" rA >/dev/null 2>&1; rows
 gc=$(rg1 gen-ctl.sh); gm=$(rg1 gen-mut.sh)
 if [ "$gc" = "a:2 b:2 c:1 d:1 e:1 f:1 g:1" ] && [ "$gm" != "$gc" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant generator-rounds-down -> rounding case turns" "$gm"
 else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s control=%s mutant=%s\n' "mutant generator-rounds-down" "$gc" "$gm"; fi
+# ---- the weight generator, --merge: measured rows rewritten, untouched rows kept, unknown suites still an error ----
+awk -F'\t' -v OFS='\t' '$2 == "selftest:scripts/tests/a-selftest.sh" { $5 = 5000; print }' "$T/resround.tsv" > "$T/resonly.tsv"
+# mp <script> <results> <table-mode: full|nog|extra> <flags...> -> "rc rows" (the table is reset from gen.ok first)
+mp() {
+  local sc="$1" rs="$2" tm="$3"; shift 3
+  case "$tm" in
+    full) cp "$T/gen.ok" "$G/benchmarks/selftest-weights.tsv" ;;
+    nog) grep -v 'g-selftest' "$T/gen.ok" > "$G/benchmarks/selftest-weights.tsv" ;;
+    extra) { cat "$T/gen.ok"; printf 'scripts/tests/z-selftest.sh\t9\n'; } > "$G/benchmarks/selftest-weights.tsv" ;;
+    dup) { cat "$T/gen.ok"; printf 'scripts/tests/b-selftest.sh\t9\n'; } > "$G/benchmarks/selftest-weights.tsv" ;;
+    cmt) awk '{ print } /^scripts\/tests\/a-selftest.sh/ { print ""; print "# a note inside the table"; print "   " }' "$T/gen.ok" > "$G/benchmarks/selftest-weights.tsv" ;;
+    bad) awk -F'\t' -v OFS='\t' '$1 ~ /b-selftest/ { $2 = "fast" } { print }' "$T/gen.ok" > "$G/benchmarks/selftest-weights.tsv" ;;
+  esac
+  (cd "$G" && bash "scripts/$sc" "$@" "$rs" "${RUNID:-rA}" >"$T/mp.out" 2>&1; echo "$? $(rows)")
+}
+mkmut() { MUT_OLD="$1" MUT_NEW="$2" awk 'BEGIN { RS = "\001" } { i = index($0, ENVIRON["MUT_OLD"]); if (i == 0) exit 3; printf "%s%s%s", substr($0, 1, i - 1), ENVIRON["MUT_NEW"], substr($0, i + length(ENVIRON["MUT_OLD"])) }' "$root/scripts/selftest-weights.sh" > "$G/scripts/$3" || echo "weights mutant $3 did not apply" >&2; }
+# mcase <title> <expected> <mutant file> <control output> <mutant output>: the control must equal the expectation, the mutant must differ
+mcase() {
+  CASES=$((CASES+1))
+  if [ "$4" = "$2" ] && [ "$5" != "$4" ]; then RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant $1 -> its case turns" "$5"
+  else FAILED=$((FAILED+1)); printf '  FAIL %-84s control=%s mutant=%s\n' "mutant $1" "$4" "$5"; fi
+}
+check "weights --merge: a suite with no results line KEEPS its row; the measured one is rewritten (a 1001 ms->5 s; b stays 2)" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" "$(mp selftest-weights.sh "$T/resonly.tsv" full --merge)"
+check "weights --merge: a suite with neither a line nor a row -> exit 2 naming it, the table is left as it was" "2 a:2 b:2 c:1 d:1 e:1 f:1 1" "$(mp selftest-weights.sh "$T/resonly.tsv" nog --merge) $(grep -c 'no usable selftest line for:.*g-selftest.sh' "$T/mp.out")"
+check "weights --merge: a row of a suite no longer in the list is dropped and the output names it" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1 1" "$(mp selftest-weights.sh "$T/resonly.tsv" extra --merge) $(grep -c 'dropped.*z-selftest.sh' "$T/mp.out")"
+check "weights default mode is unchanged: the same partial results file is refused (exit 2), the table is left as it was" "2 a:2 b:2 c:1 d:1 e:1 f:1 g:1" "$(mp selftest-weights.sh "$T/resonly.tsv" full)"
+mkmut '!($0 in ms) && ($0 in prev)' '0' gen-m1.sh
+mkmut '!($0 in ms) && ($0 in prev)' '($0 in prev)' gen-m2.sh
+mkmut '!($0 in ms) && ($0 in prev))' '!($0 in ms))' gen-m3.sh
+mkmut 'merge=0;' 'merge=1;' gen-m4.sh
+mcase "merge-drops-untouched-row" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" full --merge)" "$(mp gen-m1.sh "$T/resonly.tsv" full --merge)"
+mcase "merge-prefers-old-row-over-measured" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" full --merge)" "$(mp gen-m2.sh "$T/resonly.tsv" full --merge)"
+mcase "merge-accepts-suite-with-neither" "2 a:2 b:2 c:1 d:1 e:1 f:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" nog --merge)" "$(mp gen-m3.sh "$T/resonly.tsv" nog --merge)"
+mcase "default-mode-merges" "2 a:2 b:2 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" full)" "$(mp gen-m4.sh "$T/resonly.tsv" full)"
+mp selftest-weights.sh "$T/resonly.tsv" full --merge >/dev/null; hdr=$(grep -c '^# MERGED' "$G/benchmarks/selftest-weights.tsv"); sm=$(grep -c 'kept 6 / measured 1 / dropped 0' "$T/mp.out")
+check "weights --merge: stderr says kept 6 / measured 1 / dropped 0, the header says MERGED; the default-mode table says GENERATED (no summary)" "1 1 1 0" "$hdr $sm $(grep -c '^# GENERATED' "$T/gen.ok") $(grep -c 'kept ' "$T/gen.ok")"
+check "weights --merge: duplicate rows of the old table -> the LAST wins, one row per suite out (b 2 then b 9 -> b:9)" "0 a:5 b:9 c:1 d:1 e:1 f:1 g:1" "$(mp selftest-weights.sh "$T/resonly.tsv" dup --merge)"
+check "weights --merge: a comment and blank lines inside the old table are skipped, not errors" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" "$(mp selftest-weights.sh "$T/resonly.tsv" cmt --merge)"
+check "weights --merge: a malformed old row -> exit 2 naming it, the table is left as it was" "2 a:2 b:fast c:1 d:1 e:1 f:1 g:1 1" "$(mp selftest-weights.sh "$T/resonly.tsv" bad --merge) $(grep -c 'malformed row in the existing table' "$T/mp.out")"
+{ cat "$T/resonly.tsv"; awk -F'\t' -v OFS='\t' '{ $10 = "rB"; $5 = 9000; print }' "$T/resonly.tsv"; } > "$T/resmix.tsv"
+check "weights --merge + run id: rA measures a=5 (rB's 9 s line is ignored); rB measures a=9" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1|0 a:9 b:2 c:1 d:1 e:1 f:1 g:1" "$(mp selftest-weights.sh "$T/resmix.tsv" full --merge)|$(RUNID=rB mp selftest-weights.sh "$T/resmix.tsv" full --merge)"
+mkmut 'prev[g[1]] = g[2]' 'if (!(g[1] in prev)) prev[g[1]] = g[2]' gen-m5.sh
+mkmut '/^[[:space:]]*(#|$)/' '/^#nomatch#/' gen-m6.sh
+mkmut '!= 2 || g[1] == "" || g[2] !~ /^[0-9]+$/' '< 0' gen-m7.sh
+mkmut 'if (run != "" && f[10] != run) continue' '' gen-m8.sh
+mcase "merge-first-duplicate-wins" "0 a:5 b:9 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" dup --merge)" "$(mp gen-m5.sh "$T/resonly.tsv" dup --merge)"
+mcase "merge-comment-in-table-is-an-error" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" cmt --merge)" "$(mp gen-m6.sh "$T/resonly.tsv" cmt --merge)"
+mcase "merge-malformed-old-row-accepted" "2 a:2 b:fast c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" bad --merge)" "$(mp gen-m7.sh "$T/resonly.tsv" bad --merge)"
+mcase "merge-ignores-run-id" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resmix.tsv" full --merge)" "$(mp gen-m8.sh "$T/resmix.tsv" full --merge)"
+cp "$T/gen.ok" "$G/benchmarks/selftest-weights.tsv"
 resetman() { rm -f "$B/.evidence"/shard-*; cp "$T/man"/* "$B/.evidence/"; }
 # scen <name> -> "rc gate-verdict source detail-flag" for the attest in the scenario (uses SCRIPT for the recorder copy)
 # mans: the manifests in .evidence as `file:run-id`; stale_scen: a manifest of run rA is lying around, shards 0 and 1 of run rS run
