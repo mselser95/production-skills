@@ -526,27 +526,32 @@ t_watchdog_kills_a_term_ignoring_file() {
   sleep 0.3; pgrep -f "$C/sl 60.0517" > /dev/null && fail "a TERM-ignoring shellcheck survived its watchdog"
 }
 t_watchdog_outcome_is_deterministic_at_the_boundary() {
-  # 20 runs at once, each file napping ~ the timeout: only `clean` or `timeout`, never exit 137, never a lost file
-  local i pids="" g bad=0 to=0 clean=0
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  # 8 runs at once, each file napping ~ the timeout: only `clean` or `timeout`, never exit 137, never a lost file.
+  # Root cause of the old load flake: 20 runs x 4 jobs exhausted the container pid limit (`fork: Resource temporarily
+  # unavailable`, a tool error that is the machine's); 8 runs stay far below it. The 120 s guard is ONLY a hang bound for
+  # a ~2 s run: a run it kills (no r.$i) is a FAIL, never counted as an outcome.
+  local i pids="" g bad=0 to=0 clean=0 guarded_n=0 ids="1 2 3 4 5 6 7 8" n=8
+  for i in $ids; do
     ( cd "$R" && TMPDIR="$C/tmp" FAKE_NAP=1 LINT_FILE_TIMEOUT=1 LINT_JOBS=4 PATH="$C/bin:$ORIG_PATH" "$BASH_BIN" "$subject" > "$C/o.$i" 2> "$C/e.$i"; echo $? > "$C/r.$i" ) &
     pids="$pids $!"; printf x >> "$T/runs"
   done
   # shellcheck disable=SC2086
-  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" 40 & wait $!; kill -KILL $pids 2>/dev/null ) &
+  ( trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM; "$C/bin/sleep" 120 & wait $!; kill -KILL $pids 2>/dev/null ) &
   g=$!
   # shellcheck disable=SC2086
   wait $pids
   kill -TERM "$g" 2>/dev/null; wait "$g" 2>/dev/null
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  for i in $ids; do
     case $(cat "$C/r.$i" 2> /dev/null) in
       0) clean=$((clean + 1)); grep -q 'timeout' "$C/e.$i" && bad=$((bad + 1)) ;;
       2) to=$((to + 1)); grep -q 'timeout: ' "$C/e.$i" || bad=$((bad + 1)); grep -q 'TOOL ERROR' "$C/e.$i" && bad=$((bad + 1)) ;;
+      '') guarded_n=$((guarded_n + 1)) ;;
       *) bad=$((bad + 1)) ;;
     esac
   done
   expect bad_outcomes 0 "$bad"
-  expect accounted_for 20 $((clean + to))
+  expect accounted_for "$n" $((clean + to + guarded_n))
+  expect guarded 0 "$guarded_n" # a run the 120 s hang bound had to kill is a hang
   sleep 1.1 # the napping fakes the watchdog TERMed finish their own `sleep 1`
 }
 t_watchdog_claims_before_it_signals_and_is_reaped_without_term() {
@@ -751,7 +756,7 @@ physical-resolution-made-logical@@physical=    d=$(cd -- "$d" 2> /dev/null && pw
 watchdog-not-reaped@@wdreap=:@@no_watchdog_sleep_is_left_after_a_normal_run
 watchdog-never-signals@@wdterm=  :##wdkill=  :@@timeout_kills_the_whole_group_of_the_shellcheck file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_claims_before_it_signals_and_is_reaped_without_term
 signals-do-not-stop-the-workers@@termkill=    :##killesc=    :@@signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace
-watchdog-claims-after-it-signals@@wdclaim=  :##wdkill=  mkdir "$T/to.$1" 2>/dev/null || exit 0; kill -KILL -- "-$sc" 2>/dev/null@@watchdog_claims_before_it_signals_and_is_reaped_without_term
+watchdog-claims-after-it-signals@@wdclaim=  :##wdkill=  mkdir "$T/to.$1" 2>/dev/null || exit 0; kill -KILL -- "-$sc" 2>/dev/null@@watchdog_claims_before_it_signals_and_is_reaped_without_term watchdog_outcome_is_deterministic_at_the_boundary
 watchdog-reaped-with-term-not-kill@@wdreap=  if [ "$won" = 1 ]; then kill -TERM "$wd" 2>/dev/null; fi@@watchdog_claims_before_it_signals_and_is_reaped_without_term
 group-kill-replaced-by-killing-xargs-only@@termkill=    kill -TERM "$xpid" 2> /dev/null##killesc=    :@@signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace
 output-sort-removed@@sortmap=cp "$T/map" "$T/map.sorted"@@symlink_to_tracked_script_is_one_invocation links_in_any_creation_order_give_the_same_output
