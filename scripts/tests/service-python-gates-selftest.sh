@@ -654,7 +654,12 @@ if [[ $envok == 0 ]]; then
   skip "assembled make check-fast and the gate mutations" "$envwhy"
 else
   out="$(cd "$A" && make check-fast 2>&1)"; rc=$?
-  if [[ $rc == 0 && "$out" == *"check-fast: ok"* ]]; then r=0; else r=1; fi; check "assembled make check-fast is green" "$r" "rc=$rc $(tail -n 3 <<<"$out" | tr '\n' '|')"
+  if [[ $rc == 0 && "$out" == *"check-fast: ok"* ]]; then r=0; else r=1; fi; if [[ $r == 0 ]]; then why=""; else
+    # name the failing test and the warning: the pytest summary lines, then the last 40 lines
+    why="$(grep -E '^(FAILED|ERROR) |Warning|warnings summary' <<<"$out" | head -n 12; tail -n 40 <<<"$out")"
+    why="$(tr '\n' '|' <<<"$why")"
+  fi
+  check "assembled make check-fast is green" "$r" "rc=$rc ${why:-$(tail -n 3 <<<"$out" | tr '\n' '|')}"
   out="$(cd / && make -f "$A/Makefile" lock-check 2>&1)"; rc=$?
   if [[ $rc == 0 && "$out" == *"lock-check: ok"* ]]; then r=0; else r=1; fi; check "make -f <assembled>/Makefile lock-check runs from /" "$r" "rc=$rc $(tail -n 2 <<<"$out" | tr '\n' '|')"
   out="$(cd "$A" && make test-lanes-cover 2>&1)"; rc=$?

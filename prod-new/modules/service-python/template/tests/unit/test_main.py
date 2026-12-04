@@ -63,7 +63,7 @@ def test_main_exits_2_without_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_main_shuts_down_cleanly_on_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SVC_API_TOKEN", "t" * 32)
     monkeypatch.setenv("SVC_PORT", "0")
-    saved = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    saved = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     timer = threading.Timer(0.3, os.kill, args=(os.getpid(), signal.SIGTERM))
     timer.start()
     try:

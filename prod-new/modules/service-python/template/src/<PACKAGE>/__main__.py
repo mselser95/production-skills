@@ -1,7 +1,8 @@
 """Composition root: wires ports to adapters, runs the server, shuts down cleanly.
 
 No business logic lives here. ``build`` is the wiring (testable without a socket);
-``run`` serves until ``stop`` is set; ``main`` binds SIGINT, SIGTERM and SIGHUP to ``stop``.
+``run`` serves until ``stop`` is set or ``interrupted()`` is true; ``main`` binds SIGINT, SIGTERM
+and SIGHUP to a flag that ``interrupted()`` reads (a handler that took a lock could deadlock).
 
 Shutdown sequence: stop accepting, close the listening socket (new connections are refused),
 let in-flight requests finish for up to ``SHUTDOWN_GRACE_SECONDS``, then exit. Exit codes:
@@ -13,6 +14,7 @@ ignored: it does not shorten the grace period.
 import logging
 import signal
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -43,6 +45,7 @@ from <PACKAGE>.platform.observability import (
 
 _LOG = logging.getLogger("<PACKAGE>")
 SHUTDOWN_POLL_SECONDS = 0.05  # how quickly server.shutdown() is noticed
+STOP_POLL_SECONDS = 0.05  # how often the main thread looks at the stop flag and the signal flag
 SHUTDOWN_GRACE_SECONDS = 10.0  # in-flight requests get this long to finish after a signal
 EXIT_OK = 0
 EXIT_CONFIG = 2
@@ -67,13 +70,20 @@ def _ignore_port(_port: int) -> None:
     return None
 
 
+def _never() -> bool:
+    return False
+
+
 def run(
     cfg: configuration.Config,
     stop: threading.Event,
     on_ready: Callable[[int], None] = _ignore_port,
     grace: float = SHUTDOWN_GRACE_SECONDS,
+    interrupted: Callable[[], bool] = _never,
 ) -> int:
-    """Serve until ``stop`` is set, stop accepting, drain for ``grace`` seconds, return the code.
+    """Serve until ``stop`` is set or ``interrupted()``; stop accepting, drain, return the code.
+
+    The drain lasts up to ``grace`` seconds.
 
     0 when every in-flight request finished (or none was running); 3 when some were abandoned.
     """
@@ -89,7 +99,12 @@ def run(
     _LOG.info("serving on %s:%d (revision %s)", cfg.host, port, cfg.revision)
     on_ready(port)
     try:
-        stop.wait()
+        # Lock-free polling: Event.set() and Event.wait() take the Event's non-reentrant lock, and a
+        # Python signal handler runs on THIS thread between bytecodes, even inside wait() with that
+        # lock held; a handler calling stop.set() would then deadlock on it. So the handler only
+        # sets a plain flag (``interrupted``), and this loop reads it (is_set() takes no lock).
+        while not (stop.is_set() or interrupted()):
+            time.sleep(STOP_POLL_SECONDS)
     finally:
         server.shutdown()
         server.server_close()  # the listener is closed: new connections are refused
@@ -107,9 +122,10 @@ def main() -> int:
         _LOG.error("configuration refused: %s", err)
         return EXIT_CONFIG
     stop = threading.Event()
+    signalled = [False]  # the handler takes no lock: it only stores into this list
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda _signum, _frame: stop.set())
-    return run(cfg, stop)
+        signal.signal(sig, lambda _signum, _frame: signalled.__setitem__(0, True))
+    return run(cfg, stop, interrupted=lambda: signalled[0])
 
 
 if __name__ == "__main__":
