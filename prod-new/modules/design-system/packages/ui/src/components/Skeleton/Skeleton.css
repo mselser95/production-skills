@@ -1,0 +1,38 @@
+/* A decorative placeholder block; the pulse is an opacity change only. */
+.ds-skeleton {
+  display: block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  background-color: var(--ds-color-surface-sunken);
+  animation: ds-skeleton-pulse var(--ds-motion-duration-slower) var(--ds-motion-easing-standard) infinite alternate;
+}
+
+.ds-skeleton--text {
+  inline-size: 100%;
+  block-size: var(--ds-space-inline-md);
+  border-radius: var(--ds-radius-sm);
+}
+
+.ds-skeleton--rectangle {
+  inline-size: 100%;
+  block-size: var(--ds-control-height-md);
+  border-radius: var(--ds-radius-md);
+}
+
+.ds-skeleton--circle {
+  inline-size: var(--ds-control-height-md);
+  block-size: var(--ds-control-height-md);
+  border-radius: var(--ds-radius-full);
+}
+
+@keyframes ds-skeleton-pulse {
+  to {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-skeleton {
+    animation: none;
+  }
+}
