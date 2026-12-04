@@ -1,7 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { Button } from '../../src/index.ts';
-import { EmptyState } from '../../src/components/EmptyState/EmptyState.tsx';
-import type { EmptyStateProps } from '../../src/components/EmptyState/EmptyState.tsx';
+import { Button, EmptyState } from '../../src/index.ts';
+import type { EmptyStateProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 

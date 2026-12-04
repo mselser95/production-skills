@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`, `NameContent`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `Skeleton`, `SKELETON_SHAPES`, `Pagination`, `paginationWindow`, `EmptyState`, `EMPTY_STATE_HEADING_LEVELS` and the types `SkeletonProps`, `SkeletonShape`, `PaginationProps`, `PaginationItem`, `EmptyStateProps`, `EmptyStateHeadingLevel`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -568,6 +568,69 @@ the message into an existing callout after load, or changes its text, chooses th
 - **Not checked here**: whether each browser and screen reader announces a `status` or `alert` inserted after load (support varies and jsdom
   has no announcements: the tests check the role, not the announcement); that the words name the tone; contrast of each tone's text on its
   fill and of the border styles against the page; forced-colours rendering.
+
+## Skeleton
+
+A decorative loading placeholder: an empty `<span aria-hidden="true">`. It is never read and never focused, and it writes no role, no name and no live region. The
+region being loaded is what announces: put `aria-busy="true"` on that region and render ONE status message for it (an element with the ARIA `status` role and the text
+`Loading…`, visually hidden if need be). `aria-busy` alone announces nothing in most screen readers, so the status message is the announcement.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `shape` | `'text' \| 'rectangle' \| 'circle'` (`SkeletonShape`, listed in `SKELETON_SHAPES`) | `text` | the outline of the placeholder; the size is the caller's (a class or style) |
+| `children`, `role`, `tabIndex`, `aria-hidden`, `aria-live`, `aria-busy`, `aria-label`, `aria-labelledby` | not props | `aria-hidden="true"`, the rest none | owned by the component: a value passed through a cast is dropped |
+| `className`, `ref`, native `span` attributes | as on a `span` | none | `className` is joined after the component's own classes; `ref` reaches the span |
+
+- **States covered**: each shape, with a caller class, a ref.
+- **Accessibility**: the placeholder is hidden from assistive technology (`aria-hidden`), so it must carry no meaning; the loading state is announced by the
+  region's `aria-busy` and a status message the caller renders. The pulse stops under `prefers-reduced-motion: reduce`.
+- **Not checked here**: that a screen reader announces the busy region or the status message; the look of the pulse and its size in a real layout; contrast of the
+  placeholder against the page.
+
+## Pagination
+
+A `<nav>` named by the required `aria-label`, holding a `<ul>` of page controls. Exactly one of `hrefForPage(n)` (the pages are `Link`s) or `onPageChange(n)` (the
+pages are `Button`s) is given. The component never throws for its numbers. A `pageCount` of 0 (an empty result set) renders nothing and reports nothing; any other invalid
+`pageCount` renders nothing; a `page` that is a whole number outside 1 to `pageCount` is clamped into that range, and any non-integer `page` (`2.5`, `NaN`) is shown as 1; an invalid `siblingCount` or `boundaryCount` falls back to 1. Each of these
+is reported once in development (`console.error`, not in production). Only the exported pure function `paginationWindow`, which computes the visible window, throws a `RangeError`.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `aria-label` | `string` | required | the name of the navigation landmark (for example `Results pages`) |
+| `page`, `pageCount` | `number` | required | the current page and the total, both whole numbers; `page` is 1 to `pageCount` |
+| `siblingCount`, `boundaryCount` | `number` | `1`, `1` | pages shown beside the current one, and at each end |
+| `previousLabel`, `nextLabel` | `string` | `Previous page`, `Next page` | the names of the two end controls |
+| `pageLabel` | `(n: number) => string` | `Page n` | the name of each page control; the number stays its text |
+| `hrefForPage` or `onPageChange` | `(n: number) => string` or `(n: number) => void` | one of the two is required | links mode or buttons mode; the type refuses both and neither (`PaginationProps` is a union) |
+| `children`, `role`, `aria-labelledby` | not props | none | owned by the component: the list is built from the numbers, so a caller's `children` is dropped |
+| `className`, `ref`, native `nav` attributes | as on a `nav` | none | the rest props land on the `nav`; `ref` reaches it |
+
+- **States covered**: buttons mode, links mode, first page, last page, a single page, both gaps; invalid numbers (nothing rendered, clamped, fallback) without a throw.
+- **Accessibility**: the authoring-practices pagination pattern. The current page has `aria-current="page"` and does not call `onPageChange`; previous and next are
+  disabled `Button`s at the ends (never an anchor without an `href`); each control is named `Page n` with the number as its text; a gap is an `aria-hidden` list item.
+- **Not checked here**: how a screen reader announces the landmark and the current page; visual spacing; wrapping with a very large `pageCount`.
+
+## EmptyState
+
+What a list or a page shows when there is nothing in it yet. A static `<div>` with no role: it is read in page order, and its heading already puts it in the outline.
+The `icon` is decorative (`aria-hidden`); `children` is the action, a `Button` or `Link` the caller passes in.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `heading` | `ReactNode` | required | what is missing, as the visible heading |
+| `headingLevel` | `1 \| 2 \| 3 \| 4 \| 5 \| 6` (`EmptyStateHeadingLevel`, listed in `EMPTY_STATE_HEADING_LEVELS`) | required | depends on where it sits in the page, so there is no default. At run time (a cast gets past the types) a level outside 1 to 6 renders the heading as a `<p>`, as `Card` does: the text is never dropped |
+| `description` | `ReactNode` | none | one or two sentences on why it is empty and what to do |
+| `icon` | `ReactNode` | none | a decorative picture, hidden from assistive technology: it must carry no meaning the text lacks |
+| `children` | `ReactNode` | none | the action; the component does not make one |
+| `role`, `aria-label` | not props | none | owned by the component: a value passed through a cast is dropped |
+| `className`, `ref`, native `div` attributes | as on a `div` | none | the rest props land on the root; `ref` reaches it |
+
+Example: `<EmptyState heading="No projects" headingLevel={2} description="Create one."><Button>New project</Button></EmptyState>`.
+
+- **States covered**: heading at a level, with a description, with an icon, with an action, a bad level, a caller class, a ref.
+- **Accessibility**: the heading is found at the level given (`getByRole('heading', { level })`); the icon is `aria-hidden`; the action is a control of the caller
+  and keeps its own name; the empty state itself is not interactive and takes no handler.
+- **Not checked here**: that the level fits the page's outline; the look and spacing of the icon, text and action; contrast of the text on the surface.
 
 ## Form-control rules the stylesheets follow
 

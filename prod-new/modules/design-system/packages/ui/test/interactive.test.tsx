@@ -59,7 +59,7 @@ describe('the components that are interactive, decided from their rendered rows'
   }
 
   it('the container components, the only ones whose rows may mark the caller\'s own content, are exactly these (a new one is a visible edit)', () => {
-    expect([...CONTAINER_COMPONENTS]).toEqual(['Card']);
+    expect([...CONTAINER_COMPONENTS]).toEqual(['Card', 'EmptyState']);
   });
 
   it('the test of every interactive component calls expectAccessibleName(', () => {

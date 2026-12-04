@@ -17,7 +17,7 @@ const OWNED = { role: undefined, tabIndex: undefined, 'aria-live': undefined, 'a
 /**
  * A decorative loading placeholder: an empty `<span aria-hidden="true">`, never read and never focused. Design: DECORATIVE ONLY,
  * as Badge and Callout wrap no loading state; the region being loaded (a caller's own element) announces busy with `aria-busy="true"`
- * AND a status message (for example `role="status"` with the text "Loading…", visually hidden if need be): aria-busy alone announces nothing in most screen readers, so the announcement lives in one place and a page of blocks is not read block by block.
+ * AND a status message (for example one with the ARIA status role and the text "Loading…", visually hidden if need be): aria-busy alone announces nothing in most screen readers, so the announcement lives in one place and a page of blocks is not read block by block.
  * The pulse switches off under prefers-reduced-motion.
  */
 export function Skeleton({ shape = 'text', className, ref, ...rest }: SkeletonProps) {

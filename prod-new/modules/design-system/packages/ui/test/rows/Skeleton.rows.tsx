@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { SKELETON_SHAPES, Skeleton } from '../../src/components/Skeleton/Skeleton.tsx';
-import type { SkeletonProps } from '../../src/components/Skeleton/Skeleton.tsx';
+import { SKELETON_SHAPES, Skeleton } from '../../src/index.ts';
+import type { SkeletonProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 

@@ -325,7 +325,7 @@ const MARKER = 'data-row-content';
  * mark it `data-row-content` (the exemption from the interactivity rules). A marker in a row of any other component is a finding
  * (`rowMarkerFindings`), and a test pins this list, so a new exemption is a visible edit.
  */
-export const CONTAINER_COMPONENTS: readonly string[] = ['Card'];
+export const CONTAINER_COMPONENTS: readonly string[] = ['Card', 'EmptyState'];
 
 /**
  * The ONE pinned set of components a caller's marked content (`data-row-content`) may be built from: the package's own control a consumer would
