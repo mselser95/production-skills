@@ -126,7 +126,14 @@ for s in "${skills[@]}"; do
     continue
   fi
   parsed=$(printf '%s\n' "$fm" | python3 -c '
-import sys, yaml
+import sys
+try:
+    import yaml
+except ImportError:
+    # Without this, the ImportError traceback carried no "ERR " prefix, so every
+    # skill was reported as having an EMPTY name and description -- a wrong cause
+    # that sends the reader to edit perfectly good frontmatter (2026-12-04).
+    print("ERR PyYAML is not installed, so the frontmatter could not be parsed -- unparsed is not valid (pip install pyyaml)"); raise SystemExit(0)
 try:
     d = yaml.safe_load(sys.stdin.read())
 except Exception as e:

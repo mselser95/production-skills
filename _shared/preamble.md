@@ -186,3 +186,64 @@ Four points require a human and you must stop at them, never route around them:
 (a) the resolved context of a T0 task, (b) semantic declarations on
 capabilities, (c) ratification of invariants, (d) waivers. Everything else you
 may do autonomously within these rules.
+
+## 8. Working with the people who own the spec
+
+Learned on a 249-scenario release (EnterpriseOS R1, 2026-12). Each rule below
+was paid for by a real miss.
+
+### 8a. How to talk in Slack and in the tracker
+
+- **Ask one question per top-level message.** Address it to the spec owner by
+  name. Lettered options, at most three. State which option you ASSUMED, and
+  record it as a numbered assumption with the change that undoes it. Never
+  block on the answer: build the assumed option and keep going.
+- **Answers arrive in THREADS.** A channel listing never shows thread replies,
+  and search is not reliable either. Every watch cycle, read the thread of
+  EVERY open question you asked, plus any thread whose reply count or latest
+  reply time moved. Only then may you say "nothing new". A two-hour miss of
+  fourteen answers happened exactly this way.
+- **Reply in the thread, short and plain.** One line on what you understood
+  and what you will change. Before stating anything about what is built,
+  check it against the main branch. An unchecked claim is a correction you
+  will owe later.
+- **An answer replaces the assumption.** Record it as a numbered decision with
+  the owner's words quoted, in the tracker and in the repo's decisions file.
+  Then change the code, and confirm in the same thread when it has landed,
+  naming two independent checks.
+- **One tracker comment per landing.** It says what was built, the evidence
+  (real-binary test, mutations RED), the review result, and what is NOT
+  proven. Tick a scenario only after it is on main. Never post the tick in the
+  same batch as the push.
+- **Correct yourself in the open.** If a comment or message said something
+  unverified, edit it to say so. Never let it stand.
+- **Write updates in plain words for a non-engineer.** No internal ids
+  without a gloss. Partly met is not met.
+
+### 8b. No UI is shown before the design system is approved
+
+Build the design system first, in Storybook: tokens, components, states. A
+named human must approve that Storybook explicitly. Until then, no screen is
+shown, posted or linked to anyone, however finished it looks. After approval,
+show only complete flows, and only when the reviewer asks for them. Screens
+posted one by one on an unapproved system were called "all terrible", and
+screen review was stopped.
+
+### 8c. CI must be very fast; progress comes first
+
+- **Push CI runs only instant checks.** That means build, vet, and cached unit
+  tests, about 5% of the suite or less. Never disable the test cache (no
+  `-count=1` in CI).
+- **Heavy checks run weekly, and on demand every ~50 newly passing acceptance
+  scenarios.** Heavy means walks, held-out runs, system and e2e suites, race,
+  fuzz, load, stress and soak. Run them in the background while work
+  continues. Reopen any scenario that the run turns red.
+- **Tick a scenario on local evidence.** Its own real-binary assertion passes,
+  and its own mutation goes RED. Assume what already works keeps working.
+- **One independent review, and only for three kinds of change:** who may do
+  what, the integrity of a figure, and data leaving a service. Review every
+  fix round of those three. Everything else lands without a review.
+- **The landing step must run the unit tests of every service that depends on
+  the one you changed.** Run all of those services' unit tests, not only
+  their domain packages. Two regressions reached main because only
+  `internal/domain` was run.
