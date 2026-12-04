@@ -149,7 +149,7 @@ ALLOW=(
   XDG_CACHE_HOME        # pip / tool cache location
   EVIDENCE_IN_GATE      # the marker "this process runs inside a gate": passed through the clean start so a nested recorder sees it; a GATE gets it forced to 1 (see the execution below)
 )
-ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps only GATE_CACHE, GATE_CACHE_DIR and SELFTEST_JOBS
+ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps its own list (ALLOW_EXTRA in evidence-record.sh)
 CENV=()
 build_env() {
   local n

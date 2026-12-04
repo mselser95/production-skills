@@ -23,32 +23,38 @@ permissions:
 # remembered to type their path. They now also run here, on every PR, where
 # forgetting is not available.
 
-# JOB GRAPH (S21). The old single `gates` job ran everything in series (~12 minutes, the
-# selftests alone 341 s). It is now:
+# JOB GRAPH (S23). The old single `gates` job ran everything in series (~12 minutes, the
+# selftests alone 341 s); S21 sharded the selftests; S23 moved everything that does not need
+# the shards' evidence out of the aggregator so it runs from t=0:
 #
-#   selftests (matrix, EVIDENCE_SHARDS shards, parallel) --+
-#   eval (parallel, no evidence lines)                    --+--> gates (aggregator, required check)
+#   selftests (matrix, EVIDENCE_SHARDS shards) --+
+#   fast (secret scan, actionlint, skill-weight, --+--> attest (merge evidence, install.sh e2e, make evidence)
+#         benchmark currency, make check-fast)   --+         |
+#   eval (no evidence lines) ---------------------+---------+--> gates (thin required check: needs-check only)
 #   db, scaffold: independent, unchanged
 #
-# The shard count lives in two places that must agree: `EVIDENCE_SHARDS` in the job env of `selftests` and `gates` and the
+# The needs-check lives in `attest` (its two producers) and in `gates` (all four), and
+# scripts/tests/pr-workflow-graph-selftest.sh pins both against this file.
+#
+# The shard count lives in two places that must agree: `EVIDENCE_SHARDS` in the job env of `selftests` and `attest` and the
 # literal `matrix.shard` list of job `selftests` (a matrix cannot read `env`). Each shard
-# step fails if strategy.job-total differs from EVIDENCE_SHARDS, and the aggregator fails
+# step fails if strategy.job-total differs from EVIDENCE_SHARDS, and `attest` fails
 # unless exactly that many shard manifests arrived, so a one-sided edit is red, not silent.
 #
-# The count is a JOB-level env (`selftests` and `gates`), not workflow-level: the db job's
+# The count is a JOB-level env (`selftests` and `attest`), not workflow-level: the db job's
 # wiring probe (db-ci-wired.sh) refuses a top-level `env`.
 
 jobs:
   # ONE SHARD of `make selftests`: scripts/evidence-record.sh --run selftests --shard i/N
   # runs the suites of shard i through scripts/run-once.sh and leaves their run-once lines
   # in .evidence/results.tsv plus a manifest .evidence/shard-<i>-of-<N>.tsv. The suites of
-  # all shards are the denominator `make evidence` checks in the aggregator below.
+  # all shards are the denominator `make evidence` checks in `attest`.
   #
-  # Tools: only what the suites call, taken from the old job. checkout at full depth (several
-  # suites use git history), PyYAML (skills-static parses frontmatter), uv (the Python
-  # service template's gate selftest), shellcheck (pinned; lint-based suites) and
-  # actionlint (two suites run it). NOT installed here: gitleaks (suites only mention it as
-  # text) -- the secret scan runs in the aggregator.
+  # Tools: only what the suites call. checkout at full depth (several suites use git
+  # history), PyYAML (skills-static parses frontmatter), uv (the Python service template's
+  # gate selftest), shellcheck (pinned; lint-based suites) and actionlint (two suites run
+  # it). NOT installed here: gitleaks (suites only mention it as text) -- the secret scan
+  # runs in `fast`.
   selftests:
     name: selftests (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -116,7 +122,7 @@ jobs:
   # The eval harness's own gate. `make eval` runs benchmarks/eval/*.sh directly, NOT through
   # scripts/evidence-record.sh, so it writes no run-once lines and `make evidence` does not
   # read it: there is nothing to upload or merge. Its only product is this job's own result,
-  # which the aggregator requires. Needs python3, git, make (all on ubuntu-latest).
+  # which `gates` requires. Needs python3, git, make (all on ubuntu-latest).
   eval:
     name: eval harness (hermetic)
     runs-on: ubuntu-latest
@@ -126,80 +132,39 @@ jobs:
       - name: eval harness (hermetic)
         run: make eval
 
-  # THE AGGREGATOR, and the job named `gates` on purpose: a required status check keys on
-  # this name. It runs after every shard and the eval job, merges their evidence lines and
-  # attests. `if: !cancelled()` is what makes it report on every outcome but a cancelled
-  # workflow (a job whose needs failed is otherwise SKIPPED, and a skipped required check
-  # can leave a PR waiting or, worse, count as passing). Its first step then fails unless
-  # EVERY needed job succeeded. Re-running: use "Re-run all jobs". "Re-run failed jobs"
-  # keeps the passing shards of the earlier attempt, whose lines and manifests carry that
-  # attempt's EVIDENCE_RUN_ID, so the attest refuses them (fail closed, by design).
-  # That explicit check is load-bearing: a shard that was skipped or
-  # cancelled (runner lost, workflow cancelled, a matrix cell never scheduled) would
-  # otherwise leave this job running over a record with a hole, and a green `gates` over
-  # missing selftests is exactly the nothing-checked-looks-like-checked shape. `make
-  # evidence` independently refuses a record without all shard manifests; this is the
-  # first of the two locks, and the one that names which job went wrong.
-  gates:
-    needs: [selftests, eval]
-    if: ${{ !cancelled() }}
+  # EVERYTHING THAT DOES NOT NEED THE SHARDS' EVIDENCE, from t=0 (S23). It used to run in the
+  # aggregator after the shards finished, adding ~65 s to the critical path. Each gate still
+  # runs ONCE: `make check-fast` runs the `pre` and `main` gates of scripts/evidence-record.sh
+  # through scripts/run-once.sh and leaves their lines in .evidence/results.tsv, which this job
+  # uploads as `fast-lines`; `attest` merges them with the shards' lines, so `make evidence`
+  # attests to them instead of executing them again. The gates `make check-fast` does NOT
+  # cover (group post: mutation-trend, ratified-invariants, tcb-integrity) stay in `attest`:
+  # they read the suite counts or need the installer step.
+  fast:
+    name: fast gates (secret scan, lint, check-fast)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
-      EVIDENCE_SHARDS: "6"
       # Ties every line scripts/run-once.sh writes to THIS run: `make evidence` attests
-      # only to lines carrying the same id, so a stale results file (a re-run on a
-      # reused workspace, a cache) can never be attested. It is on the allowlist of the clean
-      # environment every gate runs in, which is how the gates see it at all.
+      # only to lines carrying the same id (see `attest`).
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - name: every needed job succeeded (skipped and cancelled are failures)
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          needs = json.loads(os.environ["NEEDS"])
-          bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
-          for k in sorted(needs):
-              print(k, needs[k]["result"])
-          if set(needs) != {"selftests", "eval"} or bad:
-              print("FAIL: not every needed job succeeded:", bad or sorted(needs), file=sys.stderr)
-              sys.exit(1)
-          PY
-
       # fetch-depth: 0 is what makes the secret scan below mean anything.
       # actions/checkout defaults to depth 1, so `gitleaks detect` over history
       # would scan ONE commit and report clean -- a scan whose denominator is a
       # single commit is the zero-inputs shape wearing a green check.
-      # Measured locally at full depth: 231 commits scanned, no leaks.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # PINNED, both of them, as of 2026-08-29. Until today this step accepted
-      # whatever PyYAML the runner image happened to ship and `make lint` used
-      # whatever shellcheck was preinstalled -- so the definition of "green" here
-      # moved whenever GitHub rebuilt its image, in either direction. A linter
-      # that silently stops reporting a class of finding is the worse half: the
-      # build stays green and the coverage shrinks, which is the same
-      # nothing-checked-looks-like-checked-and-none shape every probe in this
-      # repo refuses.
-      #
-      # actionlint (v1.7.7) and gosec (v2.21.4, in the template) were already
-      # pinned; these two were the remaining unpinned tools in the gate path.
+      # PINNED: the definition of "green" must not move when GitHub rebuilds its image.
       - name: python + PyYAML (skills-static parses frontmatter as real YAML)
         run: |
           python3 -m pip install --quiet 'PyYAML==6.0.2'
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
-      # uv (hash-pinned) moved to the `selftests` shard jobs: only the template's
-      # gate selftest uses it.
 
       # Installed ahead of PATH so `make lint` picks up the pinned binary rather
-      # than the image's. Verified in the same run by printing the version the
-      # gate will actually use -- installing a pin and then linting with a
-      # different binary is a pin that documents an intention and enforces
-      # nothing.
+      # than the image's.
       - name: shellcheck (pinned)
         run: |
           ver=v0.10.0
@@ -209,83 +174,38 @@ jobs:
           command -v shellcheck
           shellcheck --version | grep '^version:'
 
-      # RUN ONCE. This place used to hold three named steps -- the skills-static
-      # selftest, skills-static itself, and a hand list of twelve commands (nine
-      # selftests plus the policy-coverage, agents-budget and skill-weight gates). Every
-      # one of them was run again, in the same job, by `make selftests` or `make
-      # check-fast` below; measured, each selftest suite executed three to four times per
-      # run. Each is now run exactly once, below, and each property its comment protected
-      # is kept by a mechanism that does not need the repetition:
-      #
-      #  * "prove the verifier before trusting its verdict": the selftests step runs
-      #    BEFORE check-fast in the single step below, and the job is red if either is.
-      #  * "listed individually, never globbed -- a glob over a renamed directory reports
-      #    success over nothing": the Makefile's REQUIRED_SELFTESTS lists the ten suites
-      #    this hand list named, and `make selftests` exits 2 if any of them is missing
-      #    or was not among the suites the glob ran. That is the fail-closed half the
-      #    list was for, with no second execution.
-      #  * "a hand list is exactly what let two selftests sit red for weeks": the glob is
-      #    the denominator, as the check-fast step's own comment says.
-      #  * policy-coverage, agents-budget and skill-weight are gates in `make gates`.
-      #
-      # The one exception is skill-weight, kept as named lines. The existing
-      # _shared/probes/skill-weight-selftest.sh wiring check greps THIS file for exactly
-      # these two standalone lines, and a selftest may not be edited to accommodate a
-      # workflow change; removing them turns that selftest red.
+      # skill-weight, kept as named lines: _shared/probes/skill-weight-selftest.sh's wiring
+      # check greps THIS file for exactly these two standalone lines, and a selftest may not
+      # be edited to accommodate a workflow change. (The probe itself is also a gate of
+      # `make check-fast`; the selftest is also a suite of the shards.)
       - name: skill-weight (the two lines skill-weight-selftest.sh's wiring check pins)
         run: |
           bash _shared/probes/skill-weight-selftest.sh
           bash _shared/probes/skill-weight.sh
 
-      # The eval harness (`make eval`) is its own parallel job, `eval`, required above.
-
-      # SECRET SCANNING, added 2026-08-29. Until today this repo ran NONE -- a
-      # grep for gitleaks/trufflehog in this file returned zero, in the
-      # repository whose own standard lists secret scanning on every trigger as
-      # a blocking supply-chain gate. It is not advisory and it has no
-      # continue-on-error: a leaked credential is not a trend.
-      #
-      # PINNED to v8.21.2, and installed from `github.com/zricethezav/gitleaks`
-      # -- the module path the tool actually declares. `github.com/gitleaks/...`
-      # is the repo URL and `go install` rejects it with "module declares its
-      # path as", which is the kind of failure that gets a security step
-      # commented out at 6pm.
-      #
-      # PROVEN NON-VACUOUS before being wired, and the first attempt was a false
-      # negative worth recording: planting AWS's own DOCUMENTATION keys
-      # (AKIAIOSFODNN7EXAMPLE / wJalrXUtnFEMI...) produced "no leaks found",
-      # because gitleaks allowlists exactly those. A scanner tested with a
-      # secret designed to be ignored proves nothing. Re-tested with
-      # non-allowlisted random keys plus an RSA private-key block: 2 leaks
-      # found, exit 1, and back to 0 once removed.
+      # SECRET SCANNING (blocking, no continue-on-error). PINNED to v8.21.2 and installed from
+      # `github.com/zricethezav/gitleaks` -- the module path the tool actually declares
+      # (`github.com/gitleaks/...` is rejected by `go install`). Proven non-vacuous with
+      # non-allowlisted random keys plus an RSA private-key block: 2 leaks, exit 1, back to 0
+      # once removed (AWS's documentation keys are allowlisted and prove nothing).
       - name: secret scanning (blocking)
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.21.2
           GOBIN="$(go env GOPATH)/bin"
           "$GOBIN/gitleaks" detect --source . --no-banner --redact --exit-code 1
 
-      # ADVISORY, and printed rather than gated. It answers "is each committed
-      # benchmark score still about the skill it sits next to?" -- currently no
-      # for all seven, by 10-12 days. Refreshing needs Codex credentials CI does
-      # not have, and a step that fails until someone supplies a secret it
-      # cannot supply is a step people delete. So it reports into the log where
-      # a reader of these scores will see it.
+      # ADVISORY, and printed rather than gated: refreshing the benchmark scores needs Codex
+      # credentials CI does not have, and a step that fails until someone supplies a secret it
+      # cannot supply is a step people delete.
       - name: benchmark currency (advisory)
         run: bash _shared/probes/benchmark-currency.sh
 
-      # Validate the workflow definitions. CI cannot meaningfully validate its
-      # own file -- an invalid workflow yields ZERO checks, not a red one -- so
-      # this is also wired into the local cheap gate. Here it covers the
-      # template's three workflows, which are copied verbatim into every repo
-      # the skill scaffolds and are therefore the ones with real blast radius.
-      # The template's three are linted AFTER slot substitution, which is the
-      # only form that ever runs. Linted raw they fail with SC1073 "couldn't
-      # parse this redirection" on `go build ./cmd/<SERVICE>`: shellcheck reads
-      # the placeholder as a shell redirect. The tempting fix -- drop them from
-      # the lint -- would leave the three workflows with real blast radius (they
-      # are copied verbatim into every scaffolded repo) unchecked, so the slot
-      # is filled instead. Verified 2026-08-29: raw -> 3 errors, substituted ->
-      # clean, so this step is not passing by looking away.
+      # Validate the workflow definitions. CI cannot meaningfully validate its own file -- an
+      # invalid workflow yields ZERO checks, not a red one -- so this is also wired into the
+      # local cheap gate. Here it covers the template's three workflows, which are copied
+      # verbatim into every repo the skill scaffolds. They are linted AFTER slot substitution,
+      # the only form that ever runs (raw: SC1073 on `go build ./cmd/<SERVICE>`; dropping them
+      # from the lint would leave the workflows with the most blast radius unchecked).
       - name: actionlint
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
@@ -298,39 +218,98 @@ jobs:
           done
           "$AL" -color /tmp/tmpl-wf/ci.yaml /tmp/tmpl-wf/pr.yaml /tmp/tmpl-wf/nightly.yaml
 
-      # THE REPO'S OWN ENTRYPOINT, added 2026-08-29 along with the Makefile it
-      # calls. Every step above names a probe path directly, which is how the
-      # repo ended up running gates it did not know it was missing: measured the
-      # same day, `_shared/probes/row-vacuity-sweep.sh` was invoked by this
-      # workflow ZERO times and by the pre-commit hook ZERO times, while being
-      # wired into prod-new/template/Makefile so that every SCAFFOLDED repo runs
-      # it. The framework vended a gate it did not run on itself.
-      # check-registries.sh had the same shape -- its selftest ran here, the
-      # check itself never looked at this repo's own four registries.
-      #
-      # `make check-fast` is also what the pre-commit hook runs, so running it
-      # here is what keeps the two from drifting: a probe added to the Makefile
-      # is a probe both surfaces run, with nothing to remember. It adds
-      # shellcheck (36 unique scripts of 62, deduped by content because
-      # install.sh mirrors the shared probes into all nine skills
-      # byte-identically), the vacuity sweep, and the registry check.
-      #
-      # actionlint is installed by the step above; PATH does not survive between
-      # steps, so it is re-exported rather than reinstalled.
-      # THE SHARD LINES, merged. Each `selftests` shard uploaded its run-once lines
-      # (results.tsv) and its manifest (shard-<i>-of-<N>.tsv). The lines are concatenated
-      # into this job's .evidence/results.tsv and the manifests copied next to it, which is
-      # exactly the state `make selftests` used to leave in one job. Done BEFORE check-fast,
-      # which appends its own lines to the same file. `make evidence` refuses a record in
-      # CI unless every suite has exactly one line and manifests 0..N-1 are all present,
-      # and there is no executing fallback: a lost shard cannot be quietly re-run here.
+      # THE REPO'S OWN ENTRYPOINT: `make check-fast` is also what the pre-commit hook runs, so
+      # running it here keeps the two from drifting. It runs the `pre` + `main` gates (about 26,
+      # incl. shellcheck over the tracked scripts, the vacuity sweep, the registry check). It
+      # needs nothing from the shards: the selftests were never an input to these gates; they
+      # only ran before it in the old single job so a broken verifier was seen first, and the
+      # run is red if either side is. `make selftests` is NOT run here (the shards run it).
+      # actionlint is installed by the step above; PATH does not survive between steps, so it
+      # is re-exported rather than reinstalled.
+      - name: make check-fast (each gate runs once, here)
+        run: |
+          GOBIN="$(go env GOPATH)/bin"
+          export PATH="$GOBIN:$PATH"
+          make check-fast
+
+      - name: upload the check-fast evidence lines
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fast-lines
+          path: .evidence/results.tsv
+          include-hidden-files: true
+          if-no-files-found: error
+
+  # THE ATTEST: merges the shards' and `fast`'s run-once lines, runs the steps that need the
+  # installer, and attests. `if: !cancelled()` is what makes it report on every outcome but a
+  # cancelled workflow (a job whose needs failed is otherwise SKIPPED). Its first step then
+  # fails unless EVERY needed job succeeded: a shard that was skipped or cancelled would
+  # otherwise leave this job running over a record with a hole. `make evidence` independently
+  # refuses a record without all shard manifests; this is the first of the two locks, and the
+  # one that names which job went wrong. Re-running: use "Re-run all jobs". "Re-run failed
+  # jobs" keeps the passing shards of the earlier attempt, whose lines carry that attempt's
+  # EVIDENCE_RUN_ID, so the attest refuses them (fail closed, by design).
+  attest:
+    name: attest (evidence record)
+    needs: [selftests, fast]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EVIDENCE_SHARDS: "6"
+      # Same id as the producers: `make evidence` attests only to lines carrying it, so a
+      # stale results file (a re-run on a reused workspace, a cache) can never be attested.
+      EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      # SPLIT MODE: a pre/main gate with no matching line from `fast` is a FAIL naming it, never
+      # re-executed here (scripts/evidence-record.sh; pinned by pr-workflow-graph-selftest.sh).
+      EVIDENCE_PRE_MAIN_FROM_LINES: "1"
+    steps:
+      - name: every needed job succeeded (skipped and cancelled are failures)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
+          for k in sorted(needs):
+              print(k, needs[k]["result"])
+          if set(needs) != {"selftests", "fast"} or bad:
+              print("FAIL: not every needed job succeeded:", bad or sorted(needs), file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      # Full depth: the tree identity of every line and the tcb gate read git.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: python + PyYAML (the gates `make evidence` may execute parse YAML)
+        run: |
+          python3 -m pip install --quiet 'PyYAML==6.0.2'
+          python3 -c "import yaml; print('PyYAML', yaml.__version__)"
+
+      # THE LINES, merged. Each `selftests` shard uploaded its run-once lines (results.tsv)
+      # and its manifest (shard-<i>-of-<N>.tsv); `fast` uploaded the check-fast lines. All are
+      # concatenated into this job's .evidence/results.tsv and the manifests copied next to it.
+      # `make evidence` refuses a record in CI unless every suite has exactly one line and
+      # manifests 0..N-1 are all present, and there is no executing fallback for a suite: a
+      # lost shard cannot be quietly re-run here. A check-fast gate whose line is missing is
+      # executed by `make evidence` itself (and so fails closed if its tools are absent).
       - name: download every shard's evidence
         uses: actions/download-artifact@v4
         with:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
 
-      - name: merge shard lines and manifests into .evidence/
+      - name: download the fast lines
+        uses: actions/download-artifact@v4
+        with:
+          name: fast-lines
+          path: ${{ runner.temp }}/fast
+
+      - name: merge shard and fast lines and manifests into .evidence/
         run: |
           mkdir -p .evidence
           n=0
@@ -344,19 +323,13 @@ jobs:
             cp "$d/shard-$i-of-$EVIDENCE_SHARDS.tsv" .evidence/
             n=$((n + 1))
           done
-          echo "merged $n shards, $(wc -l < .evidence/results.tsv) lines"
-
-      # check-fast stays in THIS job, after the merge: it needs the same pinned tools as the
-      # steps around it (shellcheck, actionlint on PATH, PyYAML) and appends its lines to the
-      # one results file the attest reads, so a separate job would only add a second artifact
-      # round trip and a second setup for a step that costs a fraction of the selftests.
-      # `make selftests` is NOT run here any more: its suites ran in the shards above
-      # (glob enumeration, REQUIRED_SELFTESTS guard and run-once lines are the shard plan's).
-      - name: make check-fast (each gate runs once, here)
-        run: |
-          GOBIN="$(go env GOPATH)/bin"
-          export PATH="$GOBIN:$PATH"
-          make check-fast
+          f="$RUNNER_TEMP/fast/results.tsv"
+          if [ ! -s "$f" ]; then
+            echo "FAIL: the fast job delivered no check-fast lines" >&2
+            exit 1
+          fi
+          cat "$f" >> .evidence/results.tsv
+          echo "merged $n shards plus the fast lines, $(wc -l < .evidence/results.tsv) lines"
 
       # End-to-end on the installer itself, into a throwaway config dir, so the
       # TCB manifest and the staleness branch are exercised rather than assumed.
@@ -372,8 +345,7 @@ jobs:
           bash install.sh
           bash install.sh --verify
 
-      # NON-VACUITY of the staleness branch. Without this the step above proves
-      # only that --verify can say yes. Touch a source file the installed copy
+      # NON-VACUITY of the staleness branch. Touch a source file the installed copy
       # cannot know about, and --verify MUST exit 2 and name it. If it stays
       # green, the check that guards "the installed skills are the current ones"
       # is decoration, and the whole TCB story with it.
@@ -382,12 +354,9 @@ jobs:
           CLAUDE_CONFIG_DIR: ${{ runner.temp }}/cfg
         run: |
           printf '\n<!-- ci staleness mutation -->\n' >> prod-ops/SKILL.md
-          # Into RUNNER_TEMP, not the repo root. This step wrote ./out.txt and never
-          # removed it, so every run left a stray file at the top of the tree --
-          # found because the evidence record started NAMING what made the tree
-          # dirty and reported `?? out.txt` on run 33285082743. A scratch file at
-          # the repo root is one careless `git add -A` from being committed, which
-          # has happened here before.
+          # Into RUNNER_TEMP, not the repo root: a scratch file at the repo root is one
+          # careless `git add -A` from being committed, and the evidence record NAMES
+          # whatever makes the tree dirty.
           out="$RUNNER_TEMP/verify-mutation.txt"
           if bash install.sh --verify > "$out" 2>&1; then
             echo "FAIL: --verify reported success with a stale source file" >&2
@@ -402,46 +371,21 @@ jobs:
           git checkout -- prod-ops/SKILL.md
           bash install.sh --verify
 
-      # THE EVIDENCE RECORD (dimension 11, reproducibility), added 2026-08-29.
-      # Every repo scaffolded from prod-new gets one, written by
-      # verify-standard.sh -- which is Go-only and refuses to run here, so this
-      # repo inherited the dimension with its mechanism attached to a probe that
-      # cannot execute, and nothing filled the gap.
+      # THE EVIDENCE RECORD (dimension 11, reproducibility). LAST IN THE JOB: `make evidence`
+      # includes the tcb-integrity gate, which needs the installer step above and the same
+      # CLAUDE_CONFIG_DIR. CI's tree is clean, so the record is named <sha>.json and IS an
+      # attestation. It is uploaded rather than committed (`contents: read`).
       #
-      # LAST IN THE JOB, and the first draft had it fourth from last, which
-      # would have shipped a permanently red step: `make evidence` includes the
-      # tcb-integrity gate, `install.sh --verify` exits 1 with "no manifest ...
-      # run install.sh first" until the installer has run, and the installer
-      # step came AFTER it. Caught by reading the step order against what the
-      # gate needs, not by CI. It also needs the same CLAUDE_CONFIG_DIR those
-      # steps used, or it verifies a config dir nobody installed into.
-      #
-      # CI's tree is clean, so the record is named <sha>.json and IS an
-      # attestation. It is uploaded rather than committed: this workflow holds
-      # `contents: read`, and a durable record is not worth granting a job write
-      # access to master. The run that produced it is its provenance.
-      #
-      # It no longer re-runs the gates the steps above already ran. The old comment
-      # here said it did so DELIBERATELY -- "a record assembled from another step's
-      # exit codes attests to what the YAML says ran, not to what ran" -- and that
-      # property is kept, by a different mechanism: the record is not assembled from
-      # step exit codes. scripts/evidence-record.sh --run (what `make gates` and `make
-      # selftests` call) runs every gate through scripts/run-once.sh, in a clean
-      # environment: that is the process that EXECUTES it and writes its line (command string, exit
-      # code, hash of the output, tree identity, this run's id). `make evidence`
-      # (evidence-record.sh --attest) takes a gate from that file only for a
-      # well-formed line with the same id, the same command string, the same tree
-      # (HEAD, clean, or dirty plus a content hash) and this run's id, and with no
-      # conflicting duplicate; anything else it executes itself, and the record names
-      # which gates were `executed` and which `attested`, with the results-file line.
-      # The recorded command is the argv that actually ran (no free-form label), a dry
-      # `make -n` records nothing, and `probe-selftests` has no aggregate line: it is
-      # derived from one line per suite of THIS run, so it cannot be attested while a
-      # suite is missing. EVIDENCE_RUN_ID (job env above) is what enables recording at all.
-      # What still executes here, through the same runner (group `post`/`agg` in GATES, not in
-      # `make gates`): mutation-trend (it reads the suite counts the selftests step recorded),
-      # ratified-invariants, tcb-integrity (it needs the installer step above), and any gate
-      # the single pass did not cover. The Makefile is not read to decide any of this.
+      # The record is not assembled from step exit codes. scripts/evidence-record.sh --run
+      # (what `make gates`, `make selftests` and `make check-fast` call) runs every gate
+      # through scripts/run-once.sh, in a clean environment, and writes its line (command
+      # string, exit code, hash of the output, tree identity, this run's id). `make evidence`
+      # (evidence-record.sh --attest) takes a gate from the merged file only for a well-formed
+      # line with the same id, the same command string, the same tree and no conflicting
+      # duplicate; anything else it executes itself, and the record names which gates were
+      # `executed` and which `attested`. What still executes here (group `post`/`agg` in GATES,
+      # not in `make gates`): mutation-trend, ratified-invariants, tcb-integrity, and any gate
+      # the single pass did not cover.
       - name: evidence record (dimension 11)
         env:
           CLAUDE_CONFIG_DIR: ${{ runner.temp }}/cfg
@@ -457,6 +401,34 @@ jobs:
           name: evidence-${{ github.sha }}
           path: .prod/evidence/*.json
           if-no-files-found: error
+
+  # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
+  # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.
+  # `if: !cancelled()` makes it report on every outcome but a cancelled workflow; without it a
+  # job whose needs failed is SKIPPED, and a skipped required check can leave a PR waiting or,
+  # worse, count as passing. `eval` is only here (it produces no evidence); selftests and fast
+  # are re-checked even though `attest` already needs them, so `gates` stays red on its own if
+  # `attest` is ever edited to need less.
+  gates:
+    needs: [selftests, eval, fast, attest]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every needed job succeeded (skipped and cancelled are failures)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
+          for k in sorted(needs):
+              print(k, needs[k]["result"])
+          if set(needs) != {"selftests", "eval", "fast", "attest"} or bad:
+              print("FAIL: not every needed job succeeded:", bad or sorted(needs), file=sys.stderr)
+              sys.exit(1)
+          PY
 
   # THE DATABASE MODULE'S BOOTSTRAP TEST, on a real PostgreSQL (Docker is preinstalled
   # on ubuntu-latest). Before this job the 107-assertion test existed and nothing ran
@@ -523,22 +495,15 @@ jobs:
 
   # THE VENDED PRODUCT, BUILT. Added 2026-08-29.
   #
-  # This repository's product is a scaffolded repo, and until today nothing ever
-  # built one. The `actionlint` step above substitutes the template's slots and
-  # lints its three WORKFLOW FILES -- real coverage, and it stops at YAML. A
-  # change that broke the template's Makefile, its fitness checks or its Go code
-  # shipped green here and was discovered by whoever scaffolded next. The
-  # integration lane existed for install.sh and not for the thing this repo is
-  # for.
+  # This repository's product is a scaffolded repo, and until then nothing ever built one.
+  # The `actionlint` step in `fast` lints the template's three WORKFLOW FILES -- real
+  # coverage, and it stops at YAML. A change that broke the template's Makefile, its fitness
+  # checks or its Go code shipped green and was discovered by whoever scaffolded next.
   #
-  # Measured by hand before wiring, which is why the scope is check-fast and not
-  # verify-standard: a correctly instantiated template reaches `make check-fast`
-  # exit 0, and `make verify-standard` PASS 64 / FAIL 3 / NA 18 -- where all
-  # three FAILs are prod-new Phase-3 steps a machine cannot do (SLO objectives a
-  # human ratifies, a load baseline only meaningful on the target hardware, and
-  # provenance headers needing a diff base). Gating on verify-standard would
-  # make this job permanently red for reasons that are not defects; gating on
-  # check-fast asks the question a machine can answer.
+  # Scope is check-fast and not verify-standard: a correctly instantiated template reaches
+  # `make check-fast` exit 0, and `make verify-standard` PASS 64 / FAIL 3 / NA 18, where all
+  # three FAILs are Phase-3 steps a machine cannot do. Gating on verify-standard would make
+  # this job permanently red for reasons that are not defects.
   #
   # Its own job, not a step, so a red scaffold is distinguishable at a glance
   # from a red framework.

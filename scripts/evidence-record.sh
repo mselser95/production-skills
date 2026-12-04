@@ -173,7 +173,7 @@ _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # are kept for this script's own clean start and never reach a gate or a suite). SELFTEST_JOBS (the size of the suite pool)
 # is kept for the same reason: this script reads it, no suite does.
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_DIR SELFTEST_JOBS) # MUT:keep
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_DIR SELFTEST_JOBS EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -938,6 +938,12 @@ for gt in "${GATES[@]}"; do
           "$(jstr "${EVIDENCE_RESULTS:-.evidence/results.tsv}")" "$r2" "$r3" "$r4" "$r5")
       else
         why="${r1:-unresolved}"
+        # SPLIT MODE (pr.yaml job `attest`): the pre and main gates ran in ANOTHER job and arrive as lines. A gate whose
+        # line is absent, stale or of another tree is a FAIL naming it, never executed here with this job's unpinned tools.
+        # Post gates (mutation-trend, ratified-invariants, tcb-integrity) are produced here and still execute.
+        if [[ "${EVIDENCE_PRE_MAIN_FROM_LINES:-}" == 1 && "$grp" != post ]]; then
+          src=rejected; rc=1; ev="split attest: no matching line for gate $name (${why}); refused to execute it here"
+        fi
       fi
     fi
   fi
