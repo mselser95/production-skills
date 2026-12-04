@@ -4,6 +4,7 @@
 #     "every needed job succeeded" step names exactly that set;
 #   * `attest` needs exactly selftests, fast, with the same kind of check naming exactly that set;
 #   * `eval` is a matrix whose legs are exactly the Makefile's EVAL_PARTS plus `extras` (a part left out of the matrix is never run);
+#   * `selftests` restores a content-keyed Go build cache and only a push to master saves it (S28);
 #   * `fast` runs `make check-fast` and uploads its lines as `fast-lines`; `attest` downloads them and runs
 #     `make evidence`; check-fast is not run twice.
 # Every property is also shown RED on a mutant of the real file (a control copy, mutated by nothing, must be GREEN first).
@@ -93,6 +94,45 @@ def problems(text):
         p.append("attest does not run make evidence")
     if "/fast/results.tsv" not in runs("attest"):
         p.append("attest does not merge the fast lines")
+    # the Go build cache of `selftests` (S28): restored everywhere, saved only by shard 0 of a push to master, keyed by content
+    st = jobs["selftests"]["steps"]
+    def idx(pred):
+        return [i for i, s in enumerate(st) if pred(s)]
+    def use(s):
+        return str(s.get("uses", ""))
+    ri = idx(lambda s: use(s).startswith("actions/cache/restore@"))
+    si = idx(lambda s: use(s).startswith("actions/cache/save@"))
+    if idx(lambda s: use(s).startswith("actions/cache@")):
+        p.append("selftests: plain actions/cache@ saves from PR runs; use cache/restore + a gated cache/save")
+    if len(ri) != 1 or len(si) != 1:
+        p.append("selftests: needs exactly one actions/cache/restore and one actions/cache/save step")
+        return p
+    rs, ss = st[ri[0]], st[si[0]]
+    rid = rs.get("id")
+    want_if = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.%s.outputs.cache-hit != 'true'" % rid
+    k = str((rs.get("with") or {}).get("key", ""))
+    if not (rid and k.startswith("gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-")
+            and "hashFiles('**/go.mod', '**/go.sum')" in k and "matrix.shard" not in k):
+        p.append("selftests: the cache key must be OS + go version + hashFiles of go.mod/go.sum, one key for all shards, is %r" % k)
+    if not str((rs.get("with") or {}).get("restore-keys", "")).strip():
+        p.append("selftests: the cache restore has no restore-keys fallback")
+    if str(ss.get("if", "")).strip() != want_if:
+        p.append("selftests: the cache/save `if` must be exactly %r, is %r" % (want_if, ss.get("if")))
+    sw = ss.get("with") or {}
+    if str(sw.get("key", "")) != "${{ steps.%s.outputs.cache-primary-key }}" % rid:
+        p.append("selftests: the save key must be the restore step's cache-primary-key, is %r" % sw.get("key"))
+    if str(sw.get("path", "")) != str((rs.get("with") or {}).get("path", "x")) or "steps.gocache.outputs.dir" not in str(sw.get("path", "")):
+        p.append("selftests: the save path must equal the restore path (the GOCACHE output), is %r" % sw.get("path"))
+    suites = idx(lambda s: "evidence-record.sh --run selftests" in str(s.get("run", "")))
+    trims = idx(lambda s: str(s.get("run", "")).strip() == "go clean -testcache" and str(s.get("if", "")).strip() == want_if)
+    if len(suites) != 1 or not (suites[0] < ri[0] + 99 and ri[0] < suites[0] < si[0]):
+        p.append("selftests: the restore must precede the suites step and the save must follow it")
+    if len(trims) != 1 or not (suites and trims[0] > suites[0] and trims[0] < si[0]):
+        p.append("selftests: `go clean -testcache` (same if) must run between the suites and the save")
+    if not any(use(s).startswith("actions/setup-go@") and (s.get("with") or {}).get("go-version-file") and (s.get("with") or {}).get("cache") is False for s in st):
+        p.append("selftests: setup-go must pin go-version-file and keep its own cache off")
+    if not any(use(s).startswith("actions/setup-go@") and (s.get("with") or {}).get("go-version-file") and (s.get("with") or {}).get("cache") is False for s in jobs["scaffold"]["steps"]):
+        p.append("scaffold: setup-go must pin go-version-file and keep its cache off (the default saves from PR runs)")
     return p
 
 ok = fail = 0
@@ -134,6 +174,22 @@ mutants = {
     "scaffold loses its make check-fast": mutate("stamp-template-provenance.sh\n          make check-fast\n", "stamp-template-provenance.sh\n"),
     "fast-lines upload loses include-hidden-files": mutate("path: .evidence/results.tsv\n          include-hidden-files: true", "path: .evidence/results.tsv"),
     "attest loses the strict split-mode env": mutate('EVIDENCE_PRE_MAIN_FROM_LINES: "1"', 'EVIDENCE_PRE_MAIN_FROM_LINES: "0"'),
+    "selftests cache save runs on PRs": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success()\n        uses: actions/cache/save@v4"),
+    "selftests save if gets `|| pull_request`": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true' || github.event_name == 'pull_request'\n        uses: actions/cache/save@v4"),
+    "selftests save if uses always()": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4".replace("success()", "always()")),
+    "selftests save loses the shard 0 single writer": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4".replace(" && matrix.shard == 0", "")),
+    "selftests save drops the cache-hit guard": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4".replace(" && steps.gocache-restore.outputs.cache-hit != 'true'", "")),
+    "selftests save key is a constant": mutate("key: ${{ steps.gocache-restore.outputs.cache-primary-key }}", "key: gobuild-const"),
+    "selftests save path is not the GOCACHE output": mutate("          path: ${{ steps.gocache.outputs.dir }}\n          key: ${{ steps.gocache-restore.outputs.cache-primary-key }}", "          path: ~/go\n          key: ${{ steps.gocache-restore.outputs.cache-primary-key }}"),
+    "selftests drops the go clean -testcache step": mutate("        run: go clean -testcache", "        run: true"),
+    "selftests save placed before the suites step": mutate("      - name: make selftests, shard", "      - name: save the Go build cache (early)\n        uses: actions/cache/save@v4\n        with:\n          path: x\n          key: y\n\n      - name: make selftests, shard"),
+    "selftests cache key loses the content hash": mutate("-${{ hashFiles('**/go.mod', '**/go.sum') }}\n", "\n"),
+    "selftests cache key goes per-shard again": mutate("-go${{ steps.go.outputs.go-version }}-${{ hashFiles", "-go${{ steps.go.outputs.go-version }}-s${{ matrix.shard }}-${{ hashFiles"),
+    "selftests cache restore has no fallback": mutate("          restore-keys: |\n            gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-\n", ""),
+    "selftests loses the cache restore step": mutate("uses: actions/cache/restore@v4", "uses: actions/checkout@v4"),
+    "selftests uses the PR-saving actions/cache": mutate("uses: actions/cache/restore@v4", "uses: actions/cache@v4"),
+    "selftests setup-go turns its own cache on": mutate("go-version-file: prod-new/template/go.mod\n          cache: false\n\n      - name: Go build cache path", "go-version-file: prod-new/template/go.mod\n          cache: true\n\n      - name: Go build cache path"),
+    "scaffold setup-go keeps the default cache": mutate("      - uses: actions/setup-go@v5\n        with:\n          go-version-file: prod-new/template/go.mod\n          cache: false\n", "      - uses: actions/setup-go@v5\n        with:\n          go-version-file: prod-new/template/go.mod\n"),
     "fast stops running check-fast": mutate("          make check-fast\n", "          true\n"),
     "fast stops uploading its lines": mutate("name: fast-lines\n          path: .evidence/results.tsv", "name: fast-lines-x\n          path: .evidence/results.tsv"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
