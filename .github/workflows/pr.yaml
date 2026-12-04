@@ -62,10 +62,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-      EVIDENCE_SHARDS: "6"
+      EVIDENCE_SHARDS: "8"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -266,7 +266,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      EVIDENCE_SHARDS: "6"
+      EVIDENCE_SHARDS: "8"
       # Same id as the producers: `make evidence` attests only to lines carrying it, so a
       # stale results file (a re-run on a reused workspace, a cache) can never be attested.
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
@@ -448,9 +448,18 @@ jobs:
   # jobs) and not a job-level `if`: a skipped job reports "skipped", and a required
   # check that is skipped can leave a PR waiting. The job always starts and always
   # reports; with no database change it says so on one line and ends green.
+  #
+  # Two parallel legs (matrix.variant: plain, timescale), each running only its variant of
+  # `make db-test` through DB_VARIANT; scripts db-ci-wired.sh pins both the matrix and the env.
   db:
     runs-on: ubuntu-latest
-    # parity + two bootstrap runs + two scrape runs + a cold pull of two images.
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plain, timescale]
+    env:
+      DB_VARIANT: ${{ matrix.variant }}
+    # parity + one bootstrap run + one scrape run + a cold pull of two images.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -490,15 +499,18 @@ jobs:
       - name: pre-pull the observability images
         if: steps.changed.outputs.run == 'true'
         run: |
-          lock=prod-new/modules/db-postgres/db/observability/image.lock
-          for k in exporter prometheus; do
+          # postgres too: the scrape test always starts the PLAIN compose, on both legs, so the
+          # timescale leg would otherwise pull it cold inside the start cap.
+          d=prod-new/modules/db-postgres/db
+          for spec in "$d/image.lock postgres" "$d/observability/image.lock exporter" "$d/observability/image.lock prometheus"; do
+            lock=${spec% *}; k=${spec#* }
             image=$(sed -n "s/^$k\.image = //p" "$lock")
             digest=$(sed -n "s/^$k\.digest = //p" "$lock")
             if [ -z "$image" ] || [ -z "$digest" ]; then echo "db: no $k image in $lock" >&2; exit 1; fi
             docker pull --quiet "$image@$digest"
           done
 
-      - name: db-postgres bootstrap test (plain, then timescale)
+      - name: db-postgres bootstrap test (${{ matrix.variant }})
         if: steps.changed.outputs.run == 'true'
         run: make db-test
 

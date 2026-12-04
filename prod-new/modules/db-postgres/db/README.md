@@ -83,7 +83,10 @@ database never became healthy (the run ends right after the 30 s health wait) / 
 
 - Locally: `make db-test` runs the plain image, then the Timescale variant, and stops at the first failure
   (about a minute, needs Docker). It is in no aggregate target (`check-fast`, `gates`, `selftests`).
-- In CI: job `db` in `.github/workflows/pr.yaml` runs `make db-test` on `ubuntu-latest` (timeout 10 minutes).
+  `make db-test DB_VARIANT=plain|timescale` runs one variant only (the scrape promtool check rides `plain`, the
+  revoke-monitor mutation `timescale`).
+- In CI: job `db` in `.github/workflows/pr.yaml` is two parallel legs (matrix `variant: [plain, timescale]`,
+  `fail-fast: false`, `DB_VARIANT` from the matrix) that each run `make db-test` on `ubuntu-latest` (timeout 10 minutes).
   It always starts and reports; a first step diffs the pull request against its base and, when nothing under
   `prod-new/modules/db-postgres/`, the Makefile or the workflow changed, prints `db: skipped: no database change`
   and ends green (so a required check never hangs on a skipped job). Pushes to master always run it.

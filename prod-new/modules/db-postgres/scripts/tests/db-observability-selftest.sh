@@ -1241,22 +1241,27 @@ sect "db-test recipe + scrape mutants (Makefile pin)"
 # mk_pin MAKEFILE: in the `db-test` recipe, in this order: the parity check, the bootstrap test(s),
 # the scrape test, then the --mutate line with its exit-1 requirement. A text pin of ONE recipe.
 mk_pin() {
-  local in=0 found=0 n=0 l ip=0 ib1=0 ib2=0 isc=0 im=0
+  local in=0 found=0 n=0 l ip=0 ib1=0 ib2=0 isc=0 im=0 sel=1
+  # SELECTORS (DB_VARIANT): CI runs one leg per variant, so each check must be reachable from `all` AND
+  # from exactly its own leg: parity on every leg (no case wrapper), bootstrap plain / promtool on `plain`,
+  # bootstrap timescale / revoke-monitor on `timescale`.
   while IFS= read -r l; do
     if ((in)); then
       [[ $l == $'\t'* || -z $l ]] || break
       [[ -z $l ]] && continue
       n=$((n + 1))
       case "$l" in
-        *db/observability/parity-check.sh*) ((ip)) || ip=$n ;;
-        *db-bootstrap-test.sh*) ((ib1)) || ib1=$n; ib2=$n ;;
-        *"db-scrape-test.sh --promtool"*) isc=$n ;;
-        *"db-scrape-test.sh --mutate revoke-monitor"*"-eq 1"*) im=$n ;;
+        *db/observability/parity-check.sh*) ((ip)) || ip=$n; [[ $l == *case* ]] && sel=0 ;;
+        *"db-bootstrap-test.sh --variant plain"*) ((ib1)) || ib1=$n; ib2=$n; [[ $l == *'in all|plain) bash '* ]] || sel=0 ;;
+        *"db-bootstrap-test.sh --variant timescale"*) ((ib1)) || ib1=$n; ib2=$n; [[ $l == *'in all|timescale) bash '* ]] || sel=0 ;;
+        *db-bootstrap-test.sh*) ((ib1)) || ib1=$n; ib2=$n; sel=0 ;;
+        *"db-scrape-test.sh --promtool"*) isc=$n; [[ $l == *'in all|plain) bash '* ]] || sel=0 ;;
+        *"db-scrape-test.sh --mutate revoke-monitor"*"-eq 1"*) im=$n; [[ $l == *'in all|timescale) bash '* ]] || sel=0 ;;
       esac
     elif [[ $l == "db-test:"* ]]; then in=1; found=1; fi
   done < "$1"
   ((found)) || { echo "selftest: no db-test recipe in $1" >&2; return 1; }
-  ((ip > 0 && ib1 > ip && ib2 >= ib1 && isc > ib2 && im > isc))
+  ((sel)) && ((ip > 0 && ib1 > ip && ib2 >= ib1 && isc > ib2 && im > isc))
 }
 if [[ -r $makefile ]]; then expect_ok "Makefile db-test: parity, bootstrap, scrape, then --mutate with its exit-1 requirement, in that order" mk_pin "$makefile"
 else flunk "Makefile db-test pin" "cannot read $makefile"; fi
@@ -1354,9 +1359,15 @@ vmut "scrape test: a failing inspect passes the exporter assertions" "$scrape" '
 vmut "scrape test: a third failing collector explained by the revoke" "$scrape" '[[ -n $bad && -z $rest ]] || broke=1' ':' sc_mutate_walstat
 # the Makefile pin
 vmut "Makefile: the parity line removed from db-test" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' '' mk_pin
-vmut "Makefile: the scrape test removed from db-test" "$makefile" $'\t@bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --promtool\n' '' mk_pin
+vmut "Makefile: the scrape test removed from db-test" "$makefile" $'\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --promtool ;; esac\n' '' mk_pin
 vmut "Makefile: the --mutate exit-1 requirement removed" "$makefile" '[ $$rc -eq 1 ]' 'true' mk_pin
-vmut "Makefile: parity moved after the bootstrap tests" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n\t@bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain\n' $'\t@bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain\n\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' mk_pin
+# the DB_VARIANT selectors: each check reachable from `all` and from exactly its own CI leg
+vmut "Makefile: revoke-monitor selector all|timescale -> all (the timescale leg never runs it)" "$makefile" 'all|timescale) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --mutate' 'all) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --mutate' mk_pin
+vmut "Makefile: timescale bootstrap selector all|timescale -> none (no leg runs it)" "$makefile" 'all|timescale) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh' 'none) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh' mk_pin
+vmut "Makefile: promtool selector all|plain -> all (the plain leg never runs it)" "$makefile" 'all|plain) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --promtool' 'all) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --promtool' mk_pin
+vmut "Makefile: plain bootstrap selector all|plain -> all (the plain leg never runs it)" "$makefile" 'all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh' 'all) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh' mk_pin
+vmut "Makefile: parity wrapped in a variant selector (one leg skips it)" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' $'\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/db/observability/parity-check.sh ;; esac\n' mk_pin
+vmut "Makefile: parity moved after the bootstrap tests" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain ;; esac\n' $'\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain ;; esac\n\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' mk_pin
 sect "CI wiring (db-ci-wired.sh)"
 # ---- 5b. the CI job `db` really installs PyYAML and pre-pulls before `make db-test`, with time to finish -----
 # db-ci-wired.sh on the repo's workflow, then on scratch copies of it with one step broken (PAIRED: the
@@ -1372,6 +1383,8 @@ if [[ -r $workflow ]]; then
   cp "$workflow" "$WFC"; replace_in "$WFC" 'docker pull --quiet "$image@$digest"' 'true' || flunk "CI scenario: no-prepull copy"
   cp "$workflow" "$WFD"; replace_in "$WFD" $'    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' $'    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' || flunk "CI scenario: short-timeout copy"
   vmut "CI: the PyYAML install step removed from job db" "$workflow" "python3 -m pip install --quiet 'PyYAML==6.0.2'" "true" ciw
+  # the pre-pull must also pull the plain postgres ref (the scrape test starts it on both legs)
+  vmut "CI: the postgres ref dropped from the db pre-pull" "$workflow" '"$d/image.lock postgres" ' '' ciw
   vmut "CI: the image pre-pull removed from job db" "$workflow" 'docker pull --quiet "$image@$digest"' 'true' ciw
   vmut "CI: job db timeout lowered below 10 minutes" "$workflow" $'    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' $'    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' ciw
   ciw_refuses() { ! bash "$1" "$2" >/dev/null 2>&1; }   # SCRIPT WORKFLOW: the script must refuse
@@ -1434,7 +1447,8 @@ if [[ -r $workflow ]]; then
   cw senv_k "$DBRUN" $'        env:\n          MAKEFLAGS: -k\n        run: make db-test\n'; S2="$CWF"
   cw senv_shell "$DBRUN" $'        env:\n          SHELL: /bin/true\n        run: make db-test\n'; S3="$CWF"
   cw senv_path "$DBRUN" $'        env:\n          PATH: /tmp/fake:/usr/bin\n        run: make db-test\n'; S4="$CWF"
-  cw jenv "$JOBHEAD" "$JOBHEAD"$'    env:\n      MAKEFLAGS: -n\n'; S5="$CWF"
+  JOBENV=$'    env:\n      DB_VARIANT: ${{ matrix.variant }}\n'   # the pinned job env (the legs); a second key on it is refused
+  cw jenv "$JOBENV" "$JOBENV"$'      MAKEFLAGS: -n\n'; S5="$CWF"
   cw wenv $'name: PR\non:' $'name: PR\nenv:\n  MAKEFLAGS: -n\non:'; S6="$CWF"
   cw jdef "$JOBHEAD" "$JOBHEAD"$'    defaults:\n      run:\n        shell: true {0}\n'; S7="$CWF"
   cw wdef $'name: PR\non:' $'name: PR\ndefaults:\n  run:\n    shell: true {0}\non:'; S8="$CWF"
@@ -1442,7 +1456,9 @@ if [[ -r $workflow ]]; then
   cw ghpath "$PYLINE" "$PYLINE"$'          echo /tmp/fake >> "$GITHUB_PATH"\n'; S10="$CWF"
   cw container "$JOBHEAD" "$JOBHEAD"$'    container: alpine\n'; S11="$CWF"
   cw needs "$JOBHEAD" "$JOBHEAD"$'    needs: [lint]\n'; S12="$CWF"
-  cw strategy "$JOBHEAD" "$JOBHEAD"$'    strategy:\n      matrix: {x: [1]}\n'; S13="$CWF"
+  cw strategy 'variant: [plain, timescale]' 'variant: [plain]'; S13="$CWF"   # a leg missing: the variant stops being tested
+  cw failfast $'      fail-fast: false\n      matrix:\n        variant:' $'      fail-fast: true\n      matrix:\n        variant:'; S13B="$CWF"
+  cw novariant $'    env:\n      DB_VARIANT: ${{ matrix.variant }}\n' ''; S13C="$CWF"   # without DB_VARIANT every leg runs both variants
   cw prestepshell "$PYLINE" "$PYLINE"$'        shell: true {0}\n'; S14="$CWF"   # a key of a preceding step outside the allow-list
   cw stepuses "$DBRUN" $'        uses: ./x\n        run: make db-test\n'; S15="$CWF"
   cw stepcoe "$DBRUN" $'        continue-on-error: false\n        run: make db-test\n'; S16="$CWF"
@@ -1459,13 +1475,17 @@ if [[ -r $workflow ]]; then
   expect_ok "CI: a preceding step writing to GITHUB_PATH is refused" ciw_names "$ciwired" "$S10" 'GITHUB_PATH'
   expect_ok "CI: job container is refused" ciw_names "$ciwired" "$S11" '`container`'
   expect_ok "CI: job needs is refused" ciw_names "$ciwired" "$S12" '`needs`'
-  expect_ok "CI: job strategy is refused" ciw_names "$ciwired" "$S13" '`strategy`'
+  expect_ok "CI: a db matrix missing a leg is refused, naming strategy" ciw_names "$ciwired" "$S13" '`strategy`'
+  expect_ok "CI: a db matrix with fail-fast on is refused, naming strategy" ciw_names "$ciwired" "$S13B" '`strategy`'
+  expect_ok "CI: a db job without the DB_VARIANT env is refused, naming env" ciw_names "$ciwired" "$S13C" '`env`'
+  vmut "db-ci-wired: the matrix pin removed (a leg missing passes)" "$ciwired" 'if job.get("strategy") != DB_STRATEGY:' 'if False:' ciw_refuses "$S13"
+  vmut "db-ci-wired: the job env pin removed (DB_VARIANT missing passes)" "$ciwired" 'if job.get("env") != DB_ENV:' 'if False:' ciw_refuses "$S13C"
   expect_ok "CI: a key outside the allow-list on a preceding step (shell) is refused" ciw_names "$ciwired" "$S14" '`shell`'
   expect_ok "CI: uses on the db-test step is refused" ciw_names "$ciwired" "$S15" '`uses`'
   expect_ok "CI: continue-on-error (even false) on the db-test step is refused" ciw_names "$ciwired" "$S16" '`continue-on-error`'
   expect_ok "CI: a preceding step env that names MAKEFLAGS is refused" ciw_names "$ciwired" "$S17" 'MAKEFLAGS'
   vmut "db-ci-wired: the step key allow-list removed" "$ciwired" '    if key not in STEP_KEYS:' '    if False:' ciw_names "$S1" '`env`'
-  vmut "db-ci-wired: the job key allow-list removed (job env)" "$ciwired" '    if key not in JOB_KEYS:' '    if False:' ciw_names "$S5" '`env`'
+  vmut "db-ci-wired: the job env pin removed (job env MAKEFLAGS next to DB_VARIANT)" "$ciwired" 'if job.get("env") != DB_ENV:' 'if False:' ciw_names "$S5" '`env`'
   vmut "db-ci-wired: the job key allow-list removed (container)" "$ciwired" '    if key not in JOB_KEYS:' '    if False:' ciw_names "$S11" '`container`'
   vmut "db-ci-wired: the workflow env/defaults rule removed (env)" "$ciwired" 'for key in ("env", "defaults"):' 'for key in ():' ciw_names "$S6" '`env`'
   vmut "db-ci-wired: the workflow env/defaults rule removed (defaults)" "$ciwired" 'for key in ("env", "defaults"):' 'for key in ():' ciw_names "$S8" '`defaults`'

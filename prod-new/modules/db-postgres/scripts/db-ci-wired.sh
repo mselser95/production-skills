@@ -25,8 +25,10 @@
 #       judged below); an `env` there may not name MAKE, MAKEFLAGS, MFLAGS, GNUMAKEFLAGS, SHELL,
 #       PATH, BASH_ENV or ENV; no `run` line of the job mentions GITHUB_ENV or GITHUB_PATH (a
 #       `echo MAKEFLAGS=-n >> "$GITHUB_ENV"` turns `make db-test` into a no-op for the later step);
-#       the JOB carries only `name`, `runs-on`, `timeout-minutes`, `steps` (no `env`, `defaults`,
-#       `if`, `needs`, `container`, `services`, `strategy`, `continue-on-error`);
+#       the JOB carries only `name`, `runs-on`, `timeout-minutes`, `steps`, plus `strategy` and `env`
+#       compared by EQUALITY with the pinned two-leg matrix (plain, timescale; fail-fast false) and
+#       `DB_VARIANT: ${{ matrix.variant }}` (no `defaults`, `if`, `needs`, `container`, `services`,
+#       `continue-on-error`);
 #       the WORKFLOW has no top-level `env` and no `defaults`;
 #   - `timeout-minutes` of the job is an integer >= 10;
 #   - before it, a live step whose run has a line matching one anchored pattern for installing
@@ -73,7 +75,13 @@ fi
 
 STEP_KEYS = {"name", "run", "if", "id", "timeout-minutes"}
 PRE_KEYS = {"name", "uses", "with", "run", "if", "id", "env", "continue-on-error"}
-JOB_KEYS = {"name", "runs-on", "timeout-minutes", "steps"}
+JOB_KEYS = {"name", "runs-on", "timeout-minutes", "steps", "strategy", "env"}
+# THE LEGS: job `db` is a 2-leg matrix, one Docker variant per leg (`make db-test` reads DB_VARIANT; without
+# it the target runs both, so a lost `env` would run everything twice, not nothing). Both are compared by
+# equality: a leg missing from the matrix silently stops testing that variant, and `fail-fast: true`
+# lets one red leg cancel the other before it reports.
+DB_STRATEGY = {"fail-fast": False, "matrix": {"variant": ["plain", "timescale"]}}
+DB_ENV = {"DB_VARIANT": "${{ matrix.variant }}"}
 BAD_ENV = re.compile(r"(MAKE|MAKEFLAGS|MFLAGS|GNUMAKEFLAGS|SHELL|PATH|BASH_ENV|ENV)\Z")
 
 def never(v):
@@ -101,6 +109,10 @@ for key in ("env", "defaults"):
 for key in job:
     if key not in JOB_KEYS:
         refuse(f"job `db` has the key `{key}` (allowed: {', '.join(sorted(JOB_KEYS))}; any other key can switch the job off or change how make runs)")
+if job.get("strategy") != DB_STRATEGY:
+    refuse(f"job `db` `strategy` is not the pinned two-leg matrix {DB_STRATEGY} (a missing leg stops testing that variant; update DB_STRATEGY in scripts/db-ci-wired.sh if the change is intended)")
+if job.get("env") != DB_ENV:
+    refuse(f"job `db` `env` is not exactly {DB_ENV} (it picks the variant each leg runs; any other key can change how make runs)")
 steps = job.get("steps") or []
 if not all(isinstance(s, dict) for s in steps):
     refuse("job `db` has a step that is not a mapping")
@@ -165,6 +177,10 @@ if not before(lambda l: PIP.match(l)):
     refuse("job `db` has no live step before `make db-test` with a line that is exactly a `pip install` of PyYAML (parity-check.sh needs it)")
 if not before(lambda l: re.match(r"docker\s+pull\b", l)):
     refuse("job `db` has no live step before `make db-test` with a `docker pull` line (the images named by image.lock)")
+# the scrape test always starts the PLAIN compose (postgres), on either leg: a cold pull of it inside its 45 s
+# start cap is a flake, so the pre-pull must read the postgres ref from db/image.lock too (not a second copy)
+if not before(lambda l: l.startswith("for spec in ") and "$d/image.lock postgres" in l):
+    refuse("job `db` has no live pre-pull step before `make db-test` that pulls the `postgres` ref of db/image.lock (the scrape test starts the plain postgres image on both legs)")
 tm = job.get("timeout-minutes")
 if isinstance(tm, bool) or not isinstance(tm, int) or tm < 10:
     refuse("job `db` needs an integer timeout-minutes >= 10 (a cold pull and five container runs)")
