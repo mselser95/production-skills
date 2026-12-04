@@ -181,6 +181,74 @@ run_case "a file named dispatch-message.md WITHOUT the H1 fails (pins the H1 che
 r=$(mk_spec_one orch_othername other-name.md '# Dispatch message — fixed section order, static to dynamic')
 run_case "a file WITH the H1 but another name fails (pins the basename check)" 1 "references/dispatch-message.md does not resolve to the dispatch-message format" "$r"
 
+# --- 19. PyYAML missing: the gate fails AND names the cause ---------------------
+# Without the ImportError guard the traceback had no "ERR " prefix, so the probe
+# reported an EMPTY name and description for every skill: a wrong cause. A shim
+# yaml.py that raises ImportError on PYTHONPATH simulates the missing package.
+shim="$tmp/noyaml"; mkdir -p "$shim"
+printf 'raise ImportError("simulated: no module named yaml")\n' >"$shim/yaml.py"
+r=$(mk_root noyaml)
+out=$(PYTHONPATH="$shim" SKILLS_STATIC_REQUIRE_ALL=0 "$probe" "$r" 2>&1); rc=$?
+if [[ "$rc" == 1 ]] && [[ "$out" == *"PyYAML is not installed"* ]]; then
+  printf '  ok   %s\n' "without PyYAML the gate fails and names the missing package"; pass=$((pass + 1))
+else
+  printf '  BAD  without PyYAML the gate must fail naming PyYAML\n       got rc=%s: %s\n' "$rc" "$(printf '%s' "$out" | tr '\n' '|')"
+  fail=$((fail + 1))
+fi
+
+# --- 20. a file the preamble orders loaded must exist and resolve to _shared ----
+# A deleted link is not dangling, so no other rule sees it. The list comes from
+# the preamble text; the control is green, then the link is removed, then pointed
+# at a same-named file outside _shared.
+mk_pre() { # mk_pre <name>
+  local r="$tmp/$1/skills"; mkdir -p "$r/prod-ops/references" "$tmp/$1/_shared"
+  printf -- '---\nname: prod-ops\ndescription: valid.\n---\nbody\n' >"$r/prod-ops/SKILL.md"
+  printf 'rules\nloads `extra-guide.md` (shipped beside this file) first.\n' >"$tmp/$1/_shared/preamble.md"
+  printf '# guide\n' >"$tmp/$1/_shared/extra-guide.md"
+  ln -s ../../../_shared/preamble.md "$r/prod-ops/references/preamble.md"
+  ln -s ../../../_shared/extra-guide.md "$r/prod-ops/references/extra-guide.md"
+  printf '%s' "$r"
+}
+r=$(mk_pre pre_ok)
+run_case "control: preamble-named reference linked to _shared passes" 0 "structurally valid" "$r"
+r=$(mk_pre pre_gone); rm "$r/prod-ops/references/extra-guide.md"
+run_case "a preamble-named reference whose link was deleted fails" 1 "references/extra-guide.md is missing" "$r"
+r=$(mk_pre pre_wrong); rm "$r/prod-ops/references/extra-guide.md"; mkdir "$tmp/pre_wrong/other"; printf '# x\n' >"$tmp/pre_wrong/other/extra-guide.md"
+ln -s ../../../other/extra-guide.md "$r/prod-ops/references/extra-guide.md"
+run_case "a preamble-named reference resolving outside _shared fails" 1 "does not resolve to the _shared file" "$r"
+
+# A name that wraps onto the next line is found (form: "shipped beside this file as
+# `x.md` where a skill ..."), and that form is conditional: absent is fine, present
+# and wrong is not. Here the wrapped, required name is deleted -> must fail.
+r=$(mk_pre pre_wrap); rm "$r/prod-ops/references/extra-guide.md"
+printf 'rules (a format, shipped beside this file as\n`extra-guide.md`) done\n' >"$tmp/pre_wrap/_shared/preamble.md"
+run_case "a wrapped required name is found: deleted link fails" 1 "references/extra-guide.md is missing" "$r"
+# Reworded phrase: the rule matches nothing and must FAIL, not pass silently.
+r=$(mk_pre pre_reword)
+printf 'rules\nloads `extra-guide.md` (it ships next to this file) first.\n' >"$tmp/pre_reword/_shared/preamble.md"
+run_case "a reworded phrase that matches no file fails as matched-nothing" 1 "matched nothing" "$r"
+# Only the REQUIRED form reworded while a conditional form still matches: the
+# required file would go unchecked with rc 0 if the guard counted both together.
+r=$(mk_pre pre_reqword); rm "$r/prod-ops/references/extra-guide.md"
+printf 'rules (a format, shipped beside this file as\n`cond-guide.md` where a skill uses it)\nloads `extra-guide.md` (it ships next to this file) first.\n' >"$tmp/pre_reqword/_shared/preamble.md"
+run_case "required form reworded, conditional intact: fails as required-form matched nothing" 1 "in its required form" "$r"
+
+# A regular file in place of the link: in a source checkout (_shared beside the
+# skills root) it must equal the source; identical is fine, stale fails.
+mk_copy() { # mk_copy <name> <content>: link replaced by a regular file
+  local r; r=$(mk_pre "$1"); cp -R "$tmp/$1/_shared" "$r/_shared"
+  rm "$r/prod-ops/references/extra-guide.md"
+  printf '%s\n' "$2" >"$r/prod-ops/references/extra-guide.md"
+  printf '%s' "$r"
+}
+r=$(mk_copy copy_same '# guide')
+run_case "control: an identical regular-file copy passes" 0 "structurally valid" "$r"
+r=$(mk_copy copy_stale '# stale')
+run_case "a stale regular-file copy fails" 1 "is a stale copy of _shared/extra-guide.md" "$r"
+# Installed tree: no _shared beside the root, a regular file is today's behaviour.
+r=$(mk_copy copy_inst '# stale'); rm -rf "$r/_shared"
+run_case "an installed tree (no _shared) keeps a regular file" 0 "structurally valid" "$r"
+
 echo
 if (( fail > 0 )); then
   echo "skills-static selftest: ${fail} case(s) BAD, ${pass} ok" >&2

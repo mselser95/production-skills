@@ -186,3 +186,6 @@ Four points require a human and you must stop at them, never route around them:
 (a) the resolved context of a T0 task, (b) semantic declarations on
 capabilities, (c) ratification of invariants, (d) waivers. Everything else you
 may do autonomously within these rules.
+
+A task that talks to spec owners, shows UI to a reviewer, or sets CI policy
+loads `working-with-owners.md` (shipped beside this file) first.
