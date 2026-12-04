@@ -49,7 +49,7 @@ skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth
 # message format by filename AND carry a resolving references/ symlink to it.
 orchestrators=" prod-spec prod-review prod-bootstrap prod-new prod-incident prod-curate "
 
-fails=0 checked=0
+fails=0 checked=0 pre_checked=0
 fail() { printf '  FAIL  %-16s %s\n' "$1" "$2"; fails=$((fails + 1)); }
 
 # LENGTH CHECK ON description: > 400 chars FAILS.
@@ -126,7 +126,14 @@ for s in "${skills[@]}"; do
     continue
   fi
   parsed=$(printf '%s\n' "$fm" | python3 -c '
-import sys, yaml
+import sys
+try:
+    import yaml
+except ImportError:
+    # Without this, the ImportError traceback carried no "ERR " prefix, so every
+    # skill was reported as having an EMPTY name and description -- a wrong cause
+    # that sends the reader to edit perfectly good frontmatter.
+    print("ERR PyYAML is not installed, so the frontmatter could not be parsed -- unparsed is not valid (pip install pyyaml)"); raise SystemExit(0)
 try:
     d = yaml.safe_load(sys.stdin.read())
 except Exception as e:
@@ -180,6 +187,57 @@ print("DESC %s" % ("" if s_ is None else str(s_).replace("\n", " ")))
       fail "$s" "references/dispatch-message.md does not resolve to the dispatch-message format"
     fi
   fi
+
+  # Every file the skill's preamble tells it to load ("shipped beside this file")
+  # must exist in references/ and resolve to the file of that name in a _shared
+  # directory. The preamble is read as ONE joined paragraph stream, so a name that
+  # wraps onto the next line is found. Two forms: "`x.md` (shipped beside this
+  # file)" is required in every skill; "shipped beside this file as `x.md` where a
+  # skill ..." is conditional, so it is checked only where the skill carries the
+  # link. A rule that matched NOTHING FAILS: a reworded phrase must not turn the
+  # check into a silent pass. A deleted link is not dangling, so the generic rule
+  # above stays green while the preamble sends the agent to a file that is not there.
+  pre="$dir/references/preamble.md"
+  if [[ -e "$pre" ]]; then
+    flat=$(tr '\n' ' ' <"$pre" | tr -s ' ')
+    refs=()
+    while IFS= read -r m; do
+      [[ -n "$m" ]] || continue
+      n="${m#*\`}"; n="${n%%\`*}"
+      if [[ "$m" == *"where a skill"* ]]; then refs+=("$n:cond"); else refs+=("$n:req"); fi
+    done < <(printf '%s' "$flat" | grep -oE '`[A-Za-z0-9._-]+\.md` \(shipped beside this file\)|shipped beside this file as `[A-Za-z0-9._-]+\.md`( where a skill)?')
+    nreq=0
+    for r in "${refs[@]}"; do [[ "$r" == *:req ]] && nreq=$((nreq + 1)); done
+    # The REQUIRED form is counted on its own: the conditional forms matching must
+    # not mask a reworded required one (the file would go unchecked, rc 0).
+    if (( nreq == 0 )); then
+      fail "$s" "the shipped-beside rule matched nothing in its required form in references/preamble.md: the preamble's wording changed? (a rule that checks no file is not a pass)"
+    fi
+    for r in "${refs[@]}"; do
+      ref="${r%%:*}"; kind="${r##*:}"
+      lnk="$dir/references/$ref"
+      if [[ ! -e "$lnk" ]]; then
+        [[ "$kind" == cond && ! -L "$lnk" ]] || fail "$s" "references/$ref is missing, but the preamble tells the skill to load it (shipped beside the preamble)"
+      elif [[ -L "$lnk" ]]; then # an installed copy holds real files: nothing to resolve
+        pre_checked=$((pre_checked + 1)) # counts only links that exist and are examined
+        rp=$(realpath "$lnk")
+        if [[ "$(basename "$rp")" != "$ref" || "$rp" != */_shared/* ]]; then # _shared or a subdirectory of it (formats/)
+          fail "$s" "references/$ref does not resolve to the _shared file of that name"
+        fi
+      else
+        # A regular file is legitimate in an installed copy (no _shared next to the
+        # skills root). In a source checkout it must equal the source of truth, or a
+        # stale copy replaces the link and the skill loads old rules unnoticed.
+        for src in "$root/_shared/$ref" "$root/_shared/formats/$ref"; do
+          if [[ -f "$src" ]]; then
+            pre_checked=$((pre_checked + 1))
+            cmp -s "$src" "$lnk" || fail "$s" "references/$ref is a stale copy of ${src#"$root/"}"
+            break
+          fi
+        done
+      fi
+    done
+  fi
 done
 
 # Zero-inputs: a sweep whose subject list came back empty must not report clean.
@@ -196,4 +254,4 @@ fi
 # "description present and within limits" for one commit after the length check
 # had been removed -- a green verdict claiming a check that no longer existed,
 # which is the same defect this probe was written to catch, in its own output.
-echo "skills-static: ok -- ${checked} skill(s) structurally valid (SKILL.md present, frontmatter parses as YAML, name matches dir, description non-empty and <= ${DESC_MAX} chars, no dangling symlinks; orchestrators reference dispatch-message.md)."
+echo "skills-static: ok -- ${checked} skill(s) structurally valid (SKILL.md present, frontmatter parses as YAML, name matches dir, description non-empty and <= ${DESC_MAX} chars, no dangling symlinks; orchestrators reference dispatch-message.md; ${pre_checked} preamble-named reference(s) checked)."
