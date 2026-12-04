@@ -181,6 +181,9 @@ mutation:
 # GATE_CACHE=off; never under CI, with a run id, or inside a recorded gate), one line per suite with its case count, which
 # mutation-baseline.sh reads instead of running the suite again. There is NO aggregate line:
 # `make evidence` derives the `probe-selftests` gate from the per-suite lines of the same run.
+# Each suite still runs exactly once, but up to SELFTEST_JOBS of them at a time (default min(4, CPUs); SELFTEST_JOBS=1 is the old
+# one-after-another loop that stops at the first failure): output is replayed in list order, after a failure nothing new starts and
+# every failure that happened is reported. The rules are in the header of scripts/evidence-record.sh.
 selftests:
 	@bash scripts/evidence-record.sh --run selftests
 

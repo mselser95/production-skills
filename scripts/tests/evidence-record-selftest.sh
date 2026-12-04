@@ -291,8 +291,14 @@ G3="  '_shared/probes/*-selftest.sh'
   'scripts/tests/*-selftest.sh'"
 mk5 "$G3" "  _shared/probes/a-selftest.sh" "  tpl/t-selftest.sh"
 git -C "$S5" add -A; git -C "$S5" -c user.email=t@t -c user.name=t commit -q -m base5
-fresh s0b; echo 1 > "$S5/scripts/tests/c-selftest.rc"; (cd "$S5" && bash scripts/evidence-record.sh --run selftests >"$T/o5" 2>&1); rc=$?; rm -f "$S5/scripts/tests/c-selftest.rc"
-check "selftests: a failing suite stops the run (exit 1), prints its output tail, later suites do not run" "1 3 1" "$rc $(execs) $(grep -c '3 ok, 0 failed' "$T/o5")"
+fresh s0b; echo 1 > "$S5/scripts/tests/c-selftest.rc"; (cd "$S5" && SELFTEST_JOBS=1 bash scripts/evidence-record.sh --run selftests >"$T/o5" 2>&1); rc=$?; rm -f "$S5/scripts/tests/c-selftest.rc"
+check "selftests: SELFTEST_JOBS=1 (the sequential loop): a failing suite stops the run (exit 1), prints its output tail, later suites do not run" "1 3 1" "$rc $(execs) $(grep -c '3 ok, 0 failed' "$T/o5")"
+# the pool's rule on the same four suites (SELFTEST_JOBS=2; whether the fourth had already started when the third failed depends on timing,
+# so the invariant is pinned): exit 1, the failing suite reported, every launched suite has its verdict (executions = passed + 1), and
+# passed + 1 failed + not-started = 4
+fresh s0c; echo 1 > "$S5/scripts/tests/c-selftest.rc"; (cd "$S5" && SELFTEST_JOBS=2 bash scripts/evidence-record.sh --run selftests >"$T/o5" 2>&1); rc=$?; rm -f "$S5/scripts/tests/c-selftest.rc"
+sl=$(grep '^selftests: ' "$T/o5" | head -1); sp=$(printf '%s' "$sl" | sed -n 's/^selftests: 1 failed, \([0-9]*\) passed.*/\1/p'); sk=$(printf '%s' "$sl" | sed -n 's/.*, \([0-9]*\) not started after the first failure$/\1/p'); sk=${sk:-0}
+check "selftests: SELFTEST_JOBS=2 (the pool): a failing suite is reported FAIL (exit 1), nothing is launched after it is seen, executions = passed + 1 and passed + 1 + not-started = 4" "1 1 yes yes" "$rc $(grep -c ' c-selftest.sh .* FAIL$' "$T/o5") $([ -n "$sp" ] && [ "$(execs)" -eq $((sp + 1)) ] && echo yes || echo no) $([ -n "$sp" ] && [ $((sp + 1 + sk)) -eq 4 ] && echo yes || echo no)"
 fresh s1; erd "$S5" --run selftests g-one >"$T/o5" 2>&1; rc=$?; cp "$RES" "$T/res-s1m.tsv"; base=$(execs)
 check "selftests: --run selftests runs exactly the resolved suites (then g-one), globs first then the template ones, in order, and states the total" "0 5 4 1" "$rc $base $(grep -c ' ok$' "$T/o5") $(grep -c '^selftests: 4 passed' "$T/o5")"
 erd "$S5" --attest >"$T/o5" 2>&1; rc=$?

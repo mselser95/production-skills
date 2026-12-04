@@ -616,27 +616,62 @@ start=$SECONDS
 LAUNCH_PL='$SIG{INT} = $SIG{QUIT} = "DEFAULT"; { exec { $ARGV[0] } @ARGV; } print STDERR "gate-run-cached: cannot run $ARGV[0]: $!\n"; exit($!{ENOENT} ? 127 : 126);'
 launch=()
 if command -v perl >/dev/null 2>&1; then launch=(perl -e "$LAUNCH_PL" --); fi # MUT:sigreset
+# SHUTDOWN IS BOUNDED: no blocking `wait` runs after a signal or inside cleanup (a wait on a child that the group's INT already
+# killed, or that ignores every signal, may never report). stop_pids signals, polls `kill -0` for 2 s, then KILLs and polls 1 s
+# more: the wrapper reaches its exit whatever its children do. (`sleep 0.1`: GNU and BSD sleep both take a fraction.)
+live=""
+alive() { # narrows $live to the pids that still exist
+  local p keep=""
+  for p in $live; do if kill -0 "$p" 2>/dev/null; then keep="$keep $p"; fi; done
+  live=$keep
+}
+stop_pids() { # signal pid...
+  local sig=$1 p i=0
+  shift
+  live=""
+  for p in "$@"; do if kill -"$sig" "$p" 2>/dev/null; then live="$live $p"; fi; done
+  while [ "$i" -lt 20 ]; do # MUT:bounded
+    alive; [ -n "$live" ] || return 0
+    sleep 0.1; i=$((i + 1))
+  done
+  for p in $live; do kill -KILL "$p" 2>/dev/null; done
+  i=0
+  while [ "$i" -lt 10 ]; do
+    alive; [ -n "$live" ] || return 0
+    sleep 0.1; i=$((i + 1))
+  done
+  return 0
+}
+cleaning=""
 cleanup() { # EXIT (also after TERM and INT): the gate and the relays are ours to stop; an interrupted run is logged, never stored
-  local p sig
+  [ -z "$cleaning" ] || return 0 # once: a signal during cleanup neither restarts it nor changes what it decides
+  cleaning=1
+  trap '' INT TERM
+  local sig
   if [ -n "$gpid" ]; then
     sig=${gsig:-TERM} # MUT:sigfwd
     [ "$sig" != INT ] || [ "${#launch[@]}" -gt 0 ] || sig=TERM # MUT:sigintnoperl
-    kill -"$sig" "$gpid" 2>/dev/null; wait "$gpid" 2>/dev/null # MUT:gatekill
+    stop_pids "$sig" "$gpid" # MUT:gatekill
   fi
-  for p in $p1 $p2; do kill "$p" 2>/dev/null; done
+  # shellcheck disable=SC2086 # the relay pids are plain numbers (or empty)
+  stop_pids TERM $p1 $p2
   [ -z "$tmpd" ] || rm -rf "$tmpd"
   [ -z "${ent:-}" ] || rm -f "$ent" 2>/dev/null # a signal during the store phase must not leave a partial `.entry.*`
   [ -z "$gsig" ] || [ -n "$logged" ] || log_outcome INTERRUPTED $((SECONDS - start)) # MUT:intlog
 }
+# The trap does the minimum: it records the signal in gsig FIRST (the first one wins); every later decision reads gsig
+sig_exit() { case $gsig in INT) exit 130 ;; *) exit 143 ;; esac; }
 trap cleanup EXIT
-trap 'gsig=TERM; exit 143' TERM
-trap 'gsig=INT; exit 130' INT
+trap '[ -n "$gsig" ] || gsig=TERM; sig_exit' TERM
+trap '[ -n "$gsig" ] || gsig=INT; sig_exit' INT
 # A TERM or INT between the fork and the assignment of gpid is only recorded (gate_arm), then acted on once the gate is known
 gate_arm() { termed=""; trap 'termed=TERM' TERM; trap 'termed=INT' INT; }
 gate_wait() { # after `... & gpid=$!`: wait for the gate (a trapped signal ends the wait at once and exits through cleanup); grc = its code
-  trap 'gsig=TERM; exit 143' TERM; trap 'gsig=INT; exit 130' INT
-  if [ "$termed" = INT ]; then gsig=INT; exit 130; elif [ "$termed" = TERM ]; then gsig=TERM; exit 143; fi
+  trap '[ -n "$gsig" ] || gsig=TERM; sig_exit' TERM; trap '[ -n "$gsig" ] || gsig=INT; sig_exit' INT
+  if [ -n "$termed" ]; then gsig=$termed; sig_exit; fi
   wait "$gpid"; grc=$?
+  # a signal recorded while the wait ended: never on to another wait (the relays), straight to the bounded shutdown
+  if [ -n "$gsig" ]; then sig_exit; fi
   gpid=""
 }
 

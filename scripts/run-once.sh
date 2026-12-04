@@ -149,7 +149,7 @@ ALLOW=(
   XDG_CACHE_HOME        # pip / tool cache location
   EVIDENCE_IN_GATE      # the marker "this process runs inside a gate": passed through the clean start so a nested recorder sees it; a GATE gets it forced to 1 (see the execution below)
 )
-ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps only GATE_CACHE and GATE_CACHE_DIR
+ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps only GATE_CACHE, GATE_CACHE_DIR and SELFTEST_JOBS
 CENV=()
 build_env() {
   local n
@@ -261,7 +261,12 @@ now_ms() { if [[ -n "${EPOCHREALTIME:-}" ]]; then local t=${EPOCHREALTIME/[.,]/}
 
 # git with the user's and the system's configuration neutralised: a textconv or an external
 # diff driver in ~/.gitconfig must not decide what "the tree" is.
-g() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null/none git "$@"; }
+#
+# GIT_OPTIONAL_LOCKS=0: the two tree measurements of a recorded run only READ. Without it `git status` (and `git diff`)
+# opportunistically refresh the index and take .git/index.lock to write it back; with several run-once invocations on one
+# repository at once (the recorder's selftest pool) that is a write nobody asked for, and a lock another git command of
+# the same repository can trip over. With it git skips the refresh and never touches .git/index.
+g() { GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null/none git "$@"; } # MUT:optlocks
 
 # own_dirs_out TEXT: OWN_OUT = TEXT without the lines `?? .prod/evidence[/]` and `?? .evidence[/]` (this tooling's own
 # output directories), in bash: a pipeline into grep is more processes on every tree measurement.
@@ -475,6 +480,15 @@ run_mode() {
     record=1
   fi
   local cmd; cmd=$(canon "$@")
+  # ONE APPEND PER RECORD: concurrent invocations (the recorder's selftest pool) append to one results file, which is safe only
+  # while a record leaves the shell in a single write(2) on an O_APPEND descriptor. bash's printf flushes its stdio buffer once, at the end
+  # of the builtin, so that holds below the buffer size (4096 on Linux and macOS). Every column but the id, the command and the
+  # run id is bounded (about 560 bytes with the 200-character evidence), so the unbounded three are capped here, BEFORE the gate
+  # runs: a record that could be written in pieces is refused instead of risking two interleaved lines.
+  if (( record )) && (( ${#id} + ${#cmd} + ${#RUN_ID} > 3000 )); then # MUT:reclen
+    echo "run-once: id, command and run id are $(( ${#id} + ${#cmd} + ${#RUN_ID} )) characters (limit 3000): one record would not be a single append to the results file -- refusing, nothing was run" >&2
+    exit 2
+  fi
   build_env
   # THE GATE MARKER: every gate, recorded or not, gets EVIDENCE_IN_GATE=1, whatever the caller exported (env applies the last
   # assignment, so a caller's value, even an empty one, cannot clear it). A recorder nested in a gate refuses the suite cache.
