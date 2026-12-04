@@ -67,6 +67,17 @@ def problems(text):
         p.append("eval: the step must run `make eval-leg LEG=${{ matrix.leg }}`")
     if "make check-fast" not in runs("fast"):
         p.append("fast does not run make check-fast")
+    # the db job is a two-leg matrix (plain, timescale), fail-fast off, whose leg reaches make through DB_VARIANT
+    _dbs = jobs["db"].get("strategy") or {}
+    if (_dbs.get("matrix") or {}).get("variant") != ["plain", "timescale"] or _dbs.get("fail-fast") is not False:
+        p.append("db: strategy must be fail-fast false over exactly the variants plain and timescale, got %r" % (_dbs,))
+    if (jobs["db"].get("env") or {}).get("DB_VARIANT") != "${{ matrix.variant }}":
+        p.append("db: env DB_VARIANT must be ${{ matrix.variant }}")
+    # the shard count: matrix.shard is exactly 0..N-1 and `selftests` and `attest` carry the same EVIDENCE_SHARDS = N
+    _sh = ((jobs["selftests"].get("strategy") or {}).get("matrix") or {}).get("shard")
+    _ns = [str((jobs[j].get("env") or {}).get("EVIDENCE_SHARDS")) for j in ("selftests", "attest")]
+    if not isinstance(_sh, list) or _sh != list(range(len(_sh))) or _ns != [str(len(_sh))] * 2:
+        p.append("selftests: matrix.shard %r and EVIDENCE_SHARDS %r (selftests, attest) do not agree" % (_sh, _ns))
     if "make check-fast" in runs("attest") or "make check-fast" in runs("gates"):
         p.append("check-fast would run twice")
     if "make check-fast" not in runs("scaffold"):
@@ -104,6 +115,13 @@ mutants = {
     "eval matrix misses the extras leg": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, rows]"),
     "eval matrix names a part the Makefile lacks": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, rows, extras, ghost]"),
     "eval leg ignores the matrix": mutate("make eval-leg LEG=${{ matrix.leg }}", "make eval-leg LEG=core"),
+    "db matrix loses the timescale leg": mutate("variant: [plain, timescale]", "variant: [plain]"),
+    "db matrix loses the plain leg": mutate("variant: [plain, timescale]", "variant: [timescale]"),
+    "db matrix turns fail-fast on": mutate("      fail-fast: false\n      matrix:\n        variant:", "      fail-fast: true\n      matrix:\n        variant:"),
+    "db legs ignore the matrix": mutate("DB_VARIANT: ${{ matrix.variant }}", "DB_VARIANT: plain"),
+    "selftests matrix loses a shard": mutate("shard: [0, 1, 2, 3, 4, 5, 6, 7]", "shard: [0, 1, 2, 3, 4, 5, 6]"),
+    "selftests EVIDENCE_SHARDS disagrees with the matrix": mutate('EVIDENCE_SHARDS: "8"', 'EVIDENCE_SHARDS: "6"'),
+    "attest EVIDENCE_SHARDS disagrees with the matrix": mutate('timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "8"', 'timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "6"'),
     "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, attest]"),
     "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, fast]"),
     "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, fast, attest]"),

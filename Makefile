@@ -118,12 +118,17 @@ gates:
 # The database module's bootstrap test: starts a REAL PostgreSQL per variant (Docker,
 # ~30 s each), so it is in no aggregate target. The pr.yaml job `db` runs it.
 # Sequential, first failure stops the target (make aborts on a non-zero recipe line).
+# DB_VARIANT=all (default, local) runs everything; CI runs two legs, `plain` and `timescale`
+# (job `db` matrix, parallel), each with its own bootstrap run. The scrape checks do not depend on
+# the variant: promtool rides the plain leg, the revoke-monitor mutation the timescale leg.
+DB_VARIANT ?= all
 db-test:
+	@case "$(DB_VARIANT)" in all|plain|timescale) ;; *) echo "db-test: DB_VARIANT must be all, plain or timescale (got '$(DB_VARIANT)')" >&2; exit 2 ;; esac
 	@bash prod-new/modules/db-postgres/db/observability/parity-check.sh
-	@bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain
-	@bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant timescale
-	@bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --promtool
-	@bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --mutate revoke-monitor; rc=$$?; [ $$rc -eq 1 ] || { echo "db-scrape-test: revoking pg_monitor must turn the scrape RED (exit 1), got $$rc" >&2; exit 1; }
+	@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain ;; esac
+	@case "$(DB_VARIANT)" in all|timescale) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant timescale ;; esac
+	@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --promtool ;; esac
+	@case "$(DB_VARIANT)" in all|timescale) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --mutate revoke-monitor; rc=$$?; [ $$rc -eq 1 ] || { echo "db-scrape-test: revoking pg_monitor must turn the scrape RED (exit 1), got $$rc" >&2; exit 1; } ;; esac
 
 # ---- the full gate --------------------------------------------------------
 verify: check-fast selftests invariants tcb mutation
