@@ -28,17 +28,20 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/monorepo-root-ci.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 
-ok=0; bad=0; skipped=0
-pass() { ok=$((ok + 1)); echo "ok   $1"; }
-fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
-skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+ok=0; bad=0; skipped=0; dry=0
+# shellcheck source=lib/monorepo-root-ci-common.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/monorepo-root-ci-common.sh"
+mr_ci_init "$0" "$@"
+pass() { ((dry)) && return 0; ok=$((ok + 1)); echo "ok   $1"; }
+fail() { ((dry)) && return 0; bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
+skip() { ((dry)) && return 0; skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
 # is <name> <rc> <command...>: the command exits <rc>
-is() { local name="$1" want="$2" rc; shift 2; "$@" >"$tmp/out" 2>&1; rc=$?
+is() { ((dry)) && return 0; local name="$1" want="$2" rc; shift 2; "$@" >"$tmp/out" 2>&1; rc=$?
   if [[ $rc -eq $want ]]; then pass "$name"; else fail "$name" "exit $rc, want $want: $(head -c 240 "$tmp/out")"; fi; }
 
 WF=".github/workflows/monorepo-ci.yml"
 DISC="scripts/monorepo-ci-matrix.py"
-A() { "$py" -I -B "$asm" --modules-dir "$mods" "$@"; }
+A() { ((dry)) && return 0; "$py" -I -B "$asm" --modules-dir "$mods" "$@"; }
 
 # ---- helpers over one module directory ($1)
 # step_run <module> <job> <name-substring>: the run: text of that step
@@ -1186,6 +1189,7 @@ cpmod() { rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1" && cp -R "$modsrc/." "$tmp/$1
 cpmod real
 R="$tmp/real"
 
+region s1
 # ---- 1. actionlint
 al="$(command -v actionlint || true)"; [[ -z "$al" && -x "$(go env GOPATH 2>/dev/null)/bin/actionlint" ]] && al="$(go env GOPATH)/bin/actionlint"
 # al_run <workflow> <actionlint>: actionlint WITH shellcheck or not at all. actionlint runs shellcheck on every run: script only
@@ -1201,10 +1205,14 @@ al_hidden() { ( PATH="$tmp/nosc"; al_run "$@" ); }
 mkdir -p "$tmp/nosc"
 if [[ -n "$al" ]]; then
   is "actionlint (with shellcheck on PATH) is clean on the root workflow" 0 al_run "$R/$WF" "$al"
-  echo "     $(shellcheck --version 2>/dev/null | sed -n 's/^version: /actionlint linted with shellcheck /p')"
+  ((dry)) || echo "     $(shellcheck --version 2>/dev/null | sed -n 's/^version: /actionlint linted with shellcheck /p')"
   is "actionlint present, shellcheck hidden from PATH: the case FAILS (exit 3), it does not pass" 3 al_hidden "$R/$WF" "$al"
-else skip "actionlint on the root workflow" "actionlint not installed (CI has it)"; fi
+else # one SKIP per case it would have run, so the case count (and the part table) is the same on every host
+  skip "actionlint (with shellcheck on PATH) is clean on the root workflow" "actionlint not installed (CI has it)"
+  skip "actionlint present, shellcheck hidden from PATH: the case FAILS (exit 3), it does not pass" "actionlint not installed (CI has it)"
+fi
 
+region s2
 # ---- 2. static rules, then the other checks on the real module
 is "static: permissions, triggers, pinned uses, no \${{ }} in run:, aggregate shape" 0 static "$R"
 is "SC2015 recogniser: every shape it claims is flagged, every shape it must not flag is not" 0 sc2015_shapes
@@ -1230,13 +1238,17 @@ pn_real() { local d="$tmp/pn-$1"; rm -rf "$d"; mkdir -p "$d" && cp -R "$pn_base/
 PN="$(pn_real base)"
 is "parity: each language's root leg runs what its own single-repo workflow runs (go, python; rust has none), exceptions pinned" 0 parity "$R" "$PN"
 
+region s3
 # ---- 3. discovery on assembled trees (the real assembler)
 mixed="$tmp/mixed"; two="$tmp/two"; zero="$tmp/zero"
+mk_trees() { ((dry)) && return 0; [[ -n "${trees_done:-}" ]] && return 0; trees_done=1
 A --dest "$mixed" --layout monorepo --module monorepo-root --module design-system --unit service-go:catalog --unit service-rust:billing \
   --unit "service-python:invoices,PACKAGE=invoices" --module db-postgres --slot REPO=demo-repo --slot SCOPE=demo --slot OWNER=demo-owner >/dev/null 2>&1 || fail "assemble the mixed monorepo"
 A --dest "$two" --layout monorepo --module monorepo-root --unit "service-python:alpha,PACKAGE=alpha" --unit "service-python:beta,PACKAGE=beta" \
   --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 || fail "assemble the two-python monorepo"
 A --dest "$zero" --layout monorepo --module monorepo-root --slot REPO=demo-repo >/dev/null 2>&1 || fail "assemble the zero-unit monorepo"
+}
+mk_trees
 # matches <root> <module>: the matrix lists exactly the inventory's units (id, path, language), in order, with the kind's targets
 matches() { "$py" -I -B - "$1" "$2" <<'E'
 import json, os, subprocess, sys, yaml
@@ -1264,6 +1276,7 @@ fi
 if [[ -d "$two" ]]; then : >"$tmp/gho"; "$py" -I -B "$R/$DISC" "$two" "$tmp/gho" >/dev/null 2>&1
   [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 4 ]] && [[ "$(head -n 1 "$tmp/gho")" =~ ^matrix=\{\"include\":\[ ]] && grep -q '^e2e={"include":\[\]}$' "$tmp/gho" && grep -qx 'has_e2e=false' "$tmp/gho" && grep -qx 'e2e_legs=0' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly four lines: matrix= first, then e2e=, has_e2e= and e2e_legs=" || fail "GITHUB_OUTPUT lines" "$(head -c 300 "$tmp/gho")"; fi
 
+region s3b
 # ---- 3b. the checker's own decision for every kind (fixtures with real Makefiles / package.json scripts)
 uline() { echo "{ id: \"$1\", kind: \"$2\", language: \"$3\", path: \"$4\" }"; }
 # mkunit <root> <dir> <makefile text>: a unit directory with a Makefile
@@ -1295,6 +1308,7 @@ is "discovery refuses: a database whose Makefile is a catch-all (message names t
 is "discovery refuses: a database whose Makefile make cannot read (message names the unit)" 0 d_db_broken "$R"
 is "discovery: a missing OPTIONAL target is a visible skip (notice on stderr), not a failure" 0 d_skip_visible "$R"
 
+region s3c
 # ---- 3c. the kinds cache / broker / infra, the languages node and mongodb: each is registered, discovered and assembled,
 # and an UNKNOWN language under each of them is refused. Every case below is mutated once per kind (its registry entry removed -> RED).
 NKU='api service node services/api|mongo database mongodb mongo|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
@@ -1358,7 +1372,7 @@ for nu in "database couchdb mongo" "cache valkey redis" "broker rabbitmq kafka" 
   read -r nk nl np <<<"$nu"
   is "assembler: an unknown language under kind $nk ($nl) is refused (exit non-zero, named)" 0 asm_unknown "$asm" "$nk" "$nl" "$np"
 done
-amut() { local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
+amut() { ((dry)) && return 0; local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
   if ! "$chk" "$asm" "$@" >/dev/null 2>&1; then fail "control for assembler mutant: $name" "the unmutated assembler fails the check"; return; fi
   if ! "$py" -I -B - "$a" "$old" "$new" <<'E'
 import sys
@@ -1378,10 +1392,14 @@ a, b = tab(sys.argv[1], "FIXED_PATHS"), tab(sys.argv[2], "FIXED_PATHS")
 sys.exit(0 if a == b and len(a) == 10 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
 is "the assembler's FIXED_PATHS and monorepo_check's are the same ten rows" 0 fixed_equal
 
+region s3d
 # ---- 3d. a node unit's own pnpm-workspace.yaml (root layer: monorepo_check; unit layer: service-node-check.sh), the
 # VERIFY_RUNS_CHECK_FAST pin against the real unit Makefiles, and the exemption staying root-only
 nwtree="$tmp/nwtree"
-A --dest "$nwtree" --layout monorepo --module monorepo-root --unit service-node:api --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 || fail "assemble the node-unit tree"
+mk_nw() { ((dry)) && return 0; [[ -n "${nw_done:-}" ]] && return 0; nw_done=1
+  A --dest "$nwtree" --layout monorepo --module monorepo-root --unit service-node:api --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 || fail "assemble the node-unit tree"
+}
+mk_nw
 nx_edit() { "$py" -I -B -c 'import sys
 p, o, n = sys.argv[1:4]; s = open(p).read()
 if o not in s: sys.exit(3)
@@ -1449,7 +1467,7 @@ nw_apply() { local w="$1/pnpm-workspace.yaml"; case "$2" in
 esac; }
 NWV="quoted-overrides packages-dotdot packages-abs dup-key storedir low-age pkg-resolutions pkg-pnpm-overrides pkg-pnpm-spaced-ext pkg-pnpm-patched pkg-dupkey pkg-postinstall pkg-extra-key lock-tarball lock-git lock-noint lock-overrides lock-link lk-ver-bump lk-version-other-name lk-spec-mismatch lk-extra-importer lk-missing-importer lk-extra-package lk-extra-snapshot alias-other-name pkg-devpreinstall lk-settings-url"
 # nw_root <module-root> <variant>: the ROOT check refuses (rule node-workspace); `none` must pass
-nw_root() { local d="$tmp/nwr-$2" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; nw_apply "$d/services/api" "$2"
+nw_root() { mk_nw; local d="$tmp/nwr-$2" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; nw_apply "$d/services/api" "$2"
   out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?
   if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'node-(workspace|package|lock)' <<<"$out"; fi; }
 nw_root_all() { local v; nw_root "$1" none || return 1; for v in $NWV; do nw_root "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
@@ -1459,9 +1477,11 @@ nw_unit() { local d="$tmp/nwu-$2" rc; rm -rf "$d"; mkdir -p "$d"; (cd "$mods/ser
   if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'FAIL (workspace-keys|release-age|exact-pins|json-duplicate-keys|lock-sources)' "$tmp/nwu.out"; fi; }
 nw_unit_all() { local v; nw_unit "$1" none || return 1; for v in $NWV; do nw_unit "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
 is "node unit workspace/package.json/lockfile, ROOT layer: 28 variants (quoted overrides, packages escapes, dup keys, storeDir, low age, resolutions, pnpm.{overrides,packageExtensions,patchedDependencies} incl. a spaced colon, postinstall, an extra key, lock tarball/git/no-integrity/overrides/link) are each refused; the shipped file passes" 0 nw_root_all "$R"
+region s3d2
 is "node unit workspace/package.json/lockfile, UNIT layer (service-node-check.sh): the same 28 are each refused; the shipped file passes" 0 nw_unit_all "$mods/service-node/scripts/service-node-check.sh"
+region s3d3
 # the exemption is root-only: a package.json / pnpm-lock.yaml / pnpm-workspace.yaml in a SUBDIRECTORY of a node unit is still flagged
-nested_flagged() { local d="$tmp/nested" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; mkdir -p "$d/services/api/sub"
+nested_flagged() { mk_nw; local d="$tmp/nested" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; mkdir -p "$d/services/api/sub"
   printf '{"name":"x"}\n' >"$d/services/api/sub/package.json"; : >"$d/services/api/sub/pnpm-lock.yaml"; printf 'engineStrict: true\n' >"$d/services/api/sub/pnpm-workspace.yaml"
   out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?; [[ $rc -ne 0 ]] && grep -q 'sub/package.json.*stray-package-json' <<<"$out" \
     && grep -q 'sub/pnpm-lock.yaml.*second-lockfile' <<<"$out" && grep -q 'sub/pnpm-workspace.yaml.*supply-override' <<<"$out"; }
@@ -1510,6 +1530,7 @@ E
   if nw_unit_all "$a" >/dev/null 2>&1; then fail "unit mutant: $name" "still GREEN"; else pass "unit mutant: $name -> RED (control GREEN)"; fi; }
 vrcf_pin_real() { vrcf_pin "$1" "$mods"; }
 
+region s4
 # ---- 4. discovery on broken inventories: non-zero, message names the unit
 brk() { # brk <name> <pattern> <root>
   local out rc; out="$(disc "$R" "$3" 2>&1 >/dev/null)"; rc=$?
@@ -1523,6 +1544,7 @@ r="$(mkinv lang "$(svc cobolu "services/cobolu" cobol)")"; mkdir -p "$r/services
 r="$(mkinv dup "$(svc same "services/a")" "$(svc same "services/b")")"; mkdir -p "$r/services/a" "$r/services/b"; brk "a duplicate id" "same" "$r"
 r="$(mkinv link "$(svc linked "services/linked")")"; mkdir -p "$r/real"; ln -s ../real "$r/services/linked" 2>/dev/null || { mkdir -p "$r/services"; ln -s ../real "$r/services/linked"; }; brk "a unit directory that is a symlink" "linked" "$r"
 
+region s5
 # ---- 5. mutants: control (same check, unmutated copy, same place) GREEN, then the edit, then RED
 mi=0
 # ctl <check> <module-copy> [args]: the control. The same check on the unmutated copy must be GREEN; it is asked once per distinct
@@ -1531,7 +1553,7 @@ ctl_seen=" "
 ctl() { local k="$1|${*:3}|"; case "$ctl_seen" in *" $k "*) return 0;; esac
   "$@" >/dev/null 2>&1 || return 1; ctl_seen+="$k "; return 0; }
 # mut <name> <file-in-module> <old> <new> <check-fn> [args...]: the check must pass before the edit and fail after
-mut() { local name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5; mi=$((mi + 1)); local m="$tmp/mut$mi"
+mut() { ((dry)) && return 0; local name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5; mi=$((mi + 1)); local m="$tmp/mut$mi"
   cpmod "mut$mi"
   if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "the unmutated copy fails the check"; return; fi
   if ! "$py" -I -B - "$m/$f" "$old" "$new" <<'E'
@@ -1548,7 +1570,7 @@ E
 d_missing() { local r="$tmp/inv-nofile"; ! disc "$1" "$r" >/dev/null 2>&1; }
 d_nodir() { local r out; r="$(mkinv nodir2 "$(svc ghost "services/ghost")")"; out="$(disc "$1" "$r" 2>&1 >/dev/null)" && return 1; grep -q 'directory is missing' <<<"$out"; }
 d_link() { local r="$tmp/inv-link" out; out="$(disc "$1" "$r" 2>&1 >/dev/null)" && return 1; grep -q 'is a symlink' <<<"$out"; }
-d_empty() { ! disc "$1" "$zero" >/dev/null 2>&1; }
+d_empty() { mk_trees; ! disc "$1" "$zero" >/dev/null 2>&1; }
 
 mut "aggregate without if: always()" "$WF" "    if: always()
 " "" static
@@ -1574,7 +1596,7 @@ concurrency" "permissions:
 concurrency" static
 mut "the run step has no failing default branch (an unknown language is skipped)" "$WF" '*) echo "::error::unit $UNIT_PATH: language '"'"'$LANGUAGE'"'"' has no branch in this workflow"; exit 1;;' '*) :;;' runstep
 # mutn <pattern> ...: like mut, and the RED output must also match the pattern (the finding names the thing)
-mutn() { local pat="$1"; shift; mi=$((mi + 1)); local m="$tmp/mut$mi" name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5
+mutn() { ((dry)) && return 0; local pat="$1"; shift; mi=$((mi + 1)); local m="$tmp/mut$mi" name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5
   cpmod "mut$mi"
   if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "the unmutated copy fails the check"; return; fi
   if ! "$py" -I -B -c 'import sys
@@ -1584,7 +1606,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
   local out; out="$("$chk" "$m" "$@" 2>&1)"; local rc=$?
   if [[ $rc -eq 0 ]]; then fail "mutant: $name" "still GREEN after the edit"; elif ! grep -Eq -- "$pat" <<<"$out"; then fail "mutant: $name" "RED but the output lacks /$pat/: $(head -c 200 <<<"$out")"; else pass "mutant: $name -> RED naming it (control GREEN)"; fi; }
 # parity checks over a scratch prod-new tree edited in place: pmut <name> <pattern> <file-in-pn> <old> <new>
-pmut() { local name="$1" pat="$2" f="$3" old="$4" new="$5"; mi=$((mi + 1)); local d; d="$(pn_real "m$mi")"
+pmut() { ((dry)) && return 0; local name="$1" pat="$2" f="$3" old="$4" new="$5"; mi=$((mi + 1)); local d; d="$(pn_real "m$mi")"
   ctl parity "$R" "$PN" || { fail "control for mutant: $name" "the unmutated tree fails parity"; return; }
   if ! "$py" -I -B -c 'import sys
 p, old, new = sys.argv[1:4]
@@ -1594,6 +1616,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$d
   if [[ $rc -eq 0 ]]; then fail "mutant: $name" "still GREEN after the edit"; elif ! grep -Eq -- "$pat" <<<"$out"; then fail "mutant: $name" "RED but lacks /$pat/: $(head -c 200 <<<"$out")"; else pass "mutant: $name -> RED naming it (control GREEN)"; fi; }
 GOWF="template/.github/workflows/ci.yaml"; PYWF="modules/service-python/template/.github/workflows/python-unit.yml"
 
+region par
 # --- parity (the blocker): root-leg edits (the call log must show the run), unit-workflow edits (items), exceptions, README
 PROBE='run: make -C "$UNIT_PATH" probe-selftests'
 mutn "go: the unit's own workflow runs .make probe-selftests" "go leg without probe-selftests" "$WF" "$PROBE" 'run: "true"' parity "$PN"
@@ -1733,7 +1756,7 @@ mut "govulncheck step: cd without the :? guard" "$WF" 'cd "${UNIT_PATH:?}"
 mut "the run step reads LANGUAGE without declaring it (static rule)" "$WF" "          LANGUAGE: \${{ matrix.language }}
 " "" static
 # discovery runs verify only for a service (check-fast is a prerequisite of verify): behaviour on the assembled mixed tree
-m_mixed() { matches "$mixed" "$1"; }
+m_mixed() { mk_trees; matches "$mixed" "$1"; }
 mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] in mc.MAKE_KINDS and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
 # step-level and job-level conditions
 mut "a step-level if never on the run-the-targets step" "$WF" "      - name: run the unit's targets
@@ -1748,6 +1771,7 @@ mut "a job-level if on units" "$WF" "    needs: discover
     if: github.event_name == 'never'
     runs-on: ubuntu-latest" static
 
+region warn
 # --- warnings and missing tests
 mut "required without root in needs" "$WF" "needs: [discover, root, units, e2e]" "needs: [discover, units, e2e]" static
 mut "required does not test the root result" "$WF" '          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
@@ -1805,6 +1829,7 @@ mut "discovery: a ts package also asks verify (the type check and the tests woul
 mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
 mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python", "node")' '("go", "rust", "python", "node", "zig")' langtable
 
+region s6
 # ---- 6. the browser tier: discovery's e2e and has_e2e outputs, the old matrix output unchanged, and the workflow's e2e rules
 DG="$(printf 'a%.0s' $(seq 64))"
 GOODIMG="reg.example.com/team/runner:v1.2-noble@sha256:$DG"
@@ -1853,6 +1878,7 @@ mut "discovery: has_e2e is always true" "$DISC" '"true" if e2e else "false"' '"t
 mut "discovery: a matrix entry gains a key (the old output changed)" "$DISC" '"targets": " ".join(ts)})' '"targets": " ".join(ts), "e2e": 1})' d_e2e_none
 mut "discovery: the runner-image is read without the allow-list (any text reaches the matrix)" "$DISC" 'image, why = mc.read_runner_image(os.path.join(root, u["path"]))' 'image, why = open(os.path.join(root, u["path"], mc.E2E_IMAGE_FILE)).read().strip(), None' d_e2e_badimgs
 mut "discovery: prepare is always false" "$DISC" '"prepare": prep, "shard": sh,' '"prepare": False, "shard": sh,' d_e2e_tier 1
+region s6b
 # ---- 6b. shards: e2e/shards (one name per line) -> one matrix entry per (unit, shard), in repo.yaml order then file order
 # e2e_sh <name> <shards file as printf format, or -> [<shards file for a second unit `docs`, or ->]: unit `web` (with a tier) and, with a third
 # argument, an unsharded unit `docs` (a tier too) listed AFTER it; the shards file of `web` is written byte for byte
@@ -2245,6 +2271,7 @@ if [[ -n "$al" && "$sc_probe" == *SC2015* ]]; then
 else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 for the old guard line [ ] && [ ] || { echo; exit 1; } (0.9.0 does, 0.11.0 does not), or no actionlint: the recogniser mutants above are the cover"; fi
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
 
+region m3c
 # ---- 3c mutants (they need mut(), defined above)
 CK="scripts/monorepo_check.py"
 mut "kind registry: service loses node -> RED" "$CK" '("go", "rust", "python", "node")' '("go", "rust", "python")' d_nk
@@ -2280,6 +2307,7 @@ amut "cache accepts valkey" '("cache", "redis"): "redis",' '("cache", "redis"): 
 amut "broker accepts rabbitmq" '("broker", "kafka"): "kafka",' '("broker", "kafka"): "kafka", ("broker", "rabbitmq"): "kafka",' asm_unknown broker rabbitmq kafka
 amut "infra accepts pulumi" '("infra", "ansible"): "infra/ansible",' '("infra", "ansible"): "infra/ansible", ("infra", "pulumi"): "infra/pulumi",' asm_unknown infra pulumi infra/pulumi
 
+region m3d
 # ---- 3d mutants
 mut "node workspace: the whole check removed from the root -> RED" "$CK" '        check_node_workspace(root, od, f)' '        pass' nw_root_all
 mut "node workspace: the key allowlist removed -> RED" "$CK" 'if k not in NODE_WS_KEYS:' 'if False:' nw_root_all
@@ -2297,6 +2325,7 @@ mut "node lock: top-level keys unchecked -> RED" "$CK" 'if k not in NODE_LOCK_KE
 mut "node lock: the registry-only resolution rule removed -> RED" "$CK" '        if not isinstance(res, dict) or set(res) != {"integrity"} or not isinstance(res["integrity"], str) \
                 or not NODE_LOCK_INTEGRITY_RX.fullmatch(res["integrity"]):' '        if False:' nw_root_all
 mut "node lock: the non-registry source scan removed -> RED" "$CK" 'if NODE_LOCK_SOURCE_RX.search(v):' 'if False:' nw_root_all
+region m3d2
 nw_mutant_unit "package.json key allowlist unchecked" 'for k in d if k not in KEYS]' 'for k in d if False]'
 nw_mutant_unit "install hook scripts allowed" 'if HOOK.fullmatch(k)]' 'if False]'
 nw_mutant_unit "lock top-level sections unchecked" 'if not m or m.group(1) not in TOP or m.group(1) in seen:' 'if not m:'
@@ -2309,6 +2338,7 @@ mut "node lock graph: importer names = package.json names unchecked -> RED" "$CK
 mut "node lock graph: unreachable snapshots allowed -> RED" "$CK" 'if set(snaps) != seen:' 'if False:' nw_root_all
 mut "node lock graph: extra packages entry allowed -> RED" "$CK" 'if set(pk) != {_lock_base(k) for k in seen}:' 'if False:' nw_root_all
 mut "node package: an alias to a different package allowed -> RED" "$CK" 'elif ver.startswith("npm:") and ver[4:].rsplit("@", 1)[0] not in (name, NODE_ALIASES.get(name)):' 'elif False:' nw_root_all
+region m3d3
 mut "node package: pnpm:* lifecycle scripts allowed -> RED" "$CK" '|prepublish|pnpm:.*")' '|prepublish")' nw_root_all
 nw_mutant_unit "lock: version = specifier unchecked" 'if base(key) != exp:' 'if False:'
 nw_mutant_unit "lock: specifier = package.json unchecked" 'if nm in want and spec != want[nm]:' 'if False:'
@@ -2321,6 +2351,7 @@ is "VERIFY_RUNS_CHECK_FAST pin: redis verify without check-fast is RED" 1 vrcf_m
 is "VERIFY_RUNS_CHECK_FAST pin: terraform verify without check-fast is RED" 1 vrcf_mutated_tf "$R"
 mut "VERIFY_RUNS_CHECK_FAST: a language listed whose Makefile is not pinned here -> RED" "$DISC" '"python", "node", "mongodb"' '"python", "node", "mongodb", "zig"' vrcf_pin_real
 
+mr_ci_conserve
 echo
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"
 [[ $bad -eq 0 ]]
