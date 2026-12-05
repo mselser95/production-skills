@@ -17,7 +17,7 @@ const filesOf = (name: string): Map<string, string> => new Map(readdirSync(join(
  */
 const exempt = dirs.filter((name) => isWorkedExample(name, filesOf(name), readme));
 const components = dirs.filter((name) => !exempt.includes(name));
-/** The README without its fenced blocks: the worked example carries a `## Divider` section and a surface line as TEXT TO COPY, and those must not count as documentation of a real component. */
+/** The README without its fenced blocks: the worked example carries a `## ExampleWidget` section and a surface line as TEXT TO COPY, and those must not count as documentation of a real component. */
 const prose = readme.replace(/```[\s\S]*?```/g, '');
 const indexSource = readFileSync(join(root, 'src', 'index.ts'), 'utf8');
 
@@ -30,8 +30,8 @@ function section(name: string): string {
 describe('the README has an entry for every component', () => {
   it('there are components to document, and the only exemption is the one the README itself works through', () => {
     expect(components).toEqual(expect.arrayContaining(['Button', 'Checkbox', 'Input', 'Switch']));
-    expect(workedExample(readme)?.name).toBe('Divider');
-    expect(exempt.every((name) => name === 'Divider')).toBe(true);
+    expect(workedExample(readme)?.name).toBe('ExampleWidget');
+    expect(exempt.every((name) => name === 'ExampleWidget')).toBe(true);
   });
 
   it('the exemption is an identity check on the whole directory: the README example is exempt, any difference, extra or missing file is not', () => {
@@ -39,15 +39,15 @@ describe('the README has an entry for every component', () => {
     expect(example).toBeDefined();
     const files = new Map(example?.files ?? []);
     expect(files.size, 'the example has a .tsx, a .css and a test file').toBe(3);
-    expect(isWorkedExample('Divider', files, readme)).toBe(true);
-    const tsx = files.get('Divider.tsx') ?? '';
-    expect(isWorkedExample('Divider', new Map(files).set('Divider.tsx', `${tsx} `), readme), 'a trailing space').toBe(false);
-    expect(isWorkedExample('Divider', new Map(files).set('Divider.tsx', tsx.replace('ds-divider', 'ds-divide')), readme), 'one character').toBe(false);
-    expect(isWorkedExample('Divider', new Map(files).set('extra.ts', 'export const x = 1;\n'), readme), 'an extra file').toBe(false);
-    expect(isWorkedExample('Divider', new Map([['Divider.tsx', tsx]]), readme), 'only the .tsx').toBe(false);
-    expect(isWorkedExample('Divider', new Map(), readme), 'an empty directory').toBe(false);
+    expect(isWorkedExample('ExampleWidget', files, readme)).toBe(true);
+    const tsx = files.get('ExampleWidget.tsx') ?? '';
+    expect(isWorkedExample('ExampleWidget', new Map(files).set('ExampleWidget.tsx', `${tsx} `), readme), 'a trailing space').toBe(false);
+    expect(isWorkedExample('ExampleWidget', new Map(files).set('ExampleWidget.tsx', tsx.replace('ds-example-widget', 'ds-example-widge')), readme), 'one character').toBe(false);
+    expect(isWorkedExample('ExampleWidget', new Map(files).set('extra.ts', 'export const x = 1;\n'), readme), 'an extra file').toBe(false);
+    expect(isWorkedExample('ExampleWidget', new Map([['ExampleWidget.tsx', tsx]]), readme), 'only the .tsx').toBe(false);
+    expect(isWorkedExample('ExampleWidget', new Map(), readme), 'an empty directory').toBe(false);
     expect(isWorkedExample('Rule', files, readme), 'another name with the same files').toBe(false);
-    expect(isWorkedExample('Divider', files, 'no walk-through here'), 'a README with no step-1 block').toBe(false);
+    expect(isWorkedExample('ExampleWidget', files, 'no walk-through here'), 'a README with no step-1 block').toBe(false);
   });
 
   for (const name of components) {

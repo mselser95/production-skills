@@ -796,10 +796,10 @@ Keys. On the trigger: Enter and Space (the native click) open on the first item;
 
 ## Adding a component
 
-The repository suite (`scripts/tests/ds-ui-selftest.sh`, live section) follows these seven steps literally, with the `Divider`
+The repository suite (`scripts/tests/ds-ui-selftest.sh`, live section) follows these seven steps literally, with the `ExampleWidget`
 below, in a scratch copy, and requires the result to be green. Every step is tagged with how it is checked, the suite
 fails when the README's numbered steps and the steps the walk-through performs are not the same set, and it proves the walk
-bites by breaking a block. Replace `Divider` by your name.
+bites by breaking a block. Replace `ExampleWidget` by your name.
 
 1. `src/components/<Name>/<Name>.tsx` (PascalCase directory): start from the native element, use a named export (never
    `export default`), import `./<Name>.css`, name classes `ds-<name>` with `--modifier` suffixes, assemble them with `cx`
@@ -858,22 +858,22 @@ bites by breaking a block. Replace `Divider` by your name.
 
 The worked example, one labelled block per file (the label names the step it performs):
 
-<!-- file: src/components/Divider/Divider.tsx step: 1 -->
+<!-- file: src/components/ExampleWidget/ExampleWidget.tsx step: 1 -->
 ```tsx
 import type { ComponentPropsWithRef } from 'react';
 import { cx } from '../../internal/cx.ts';
-import './Divider.css';
+import './ExampleWidget.css';
 
-export type DividerProps = ComponentPropsWithRef<'hr'>;
+export type ExampleWidgetProps = ComponentPropsWithRef<'hr'>;
 
-export function Divider({ className, ref, ...rest }: DividerProps) {
-  return <hr {...rest} ref={ref} className={cx('ds-divider', className)} />;
+export function ExampleWidget({ className, ref, ...rest }: ExampleWidgetProps) {
+  return <hr {...rest} ref={ref} className={cx('ds-example-widget', className)} />;
 }
 ```
 
-<!-- file: src/components/Divider/Divider.css step: 2 -->
+<!-- file: src/components/ExampleWidget/ExampleWidget.css step: 2 -->
 ```css
-.ds-divider {
+.ds-example-widget {
   margin-block: var(--ds-space-stack-sm);
   margin-inline: 0;
   border: 0;
@@ -881,70 +881,70 @@ export function Divider({ className, ref, ...rest }: DividerProps) {
 }
 ```
 
-<!-- file: src/components/Divider/Divider.test.tsx step: 3 -->
+<!-- file: src/components/ExampleWidget/ExampleWidget.test.tsx step: 3 -->
 ```tsx
-// provenance: candidate; ttl: 2027-06-30; subject: Divider renders a native hr with the separator role and its class contract
+// provenance: candidate; ttl: 2027-06-30; subject: ExampleWidget renders a native hr with the separator role and its class contract
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { Divider } from './Divider.tsx';
+import { ExampleWidget } from './ExampleWidget.tsx';
 
-describe('Divider', () => {
+describe('ExampleWidget', () => {
   it('renders a native <hr> with the separator role and the class contract', () => {
-    render(<Divider className="extra" />);
+    render(<ExampleWidget className="extra" />);
     const rule = screen.getByRole('separator');
     expect(rule.tagName).toBe('HR');
-    expect(rule.className).toBe('ds-divider extra');
+    expect(rule.className).toBe('ds-example-widget extra');
   });
 
   it('is not interactive: a click leaves it as it was', async () => {
     const user = userEvent.setup();
-    render(<Divider />);
+    render(<ExampleWidget />);
     const rule = screen.getByRole('separator');
     await user.click(rule);
-    expect(rule.className).toBe('ds-divider');
+    expect(rule.className).toBe('ds-example-widget');
   });
 });
 ```
 
-<!-- file: test/rows/Divider.rows.tsx step: 4 -->
+<!-- file: test/rows/ExampleWidget.rows.tsx step: 4 -->
 ```tsx
 import type { ComponentPropsWithRef } from 'react';
-import { Divider } from '../../src/index.ts';
-import type { DividerProps } from '../../src/index.ts';
+import { ExampleWidget } from '../../src/index.ts';
+import type { ExampleWidgetProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 
 // An <hr> declares no callback of its own, so there is nothing to list, and a caller may override none of its attributes.
-export const callbacks = declareCallbacks<DividerProps, ComponentPropsWithRef<'hr'>>()([]);
+export const callbacks = declareCallbacks<ExampleWidgetProps, ComponentPropsWithRef<'hr'>>()([]);
 export const overridable: Overridable = {};
 
 export const rows: readonly Row[] = [
-  { component: 'Divider', state: 'default', render: () => <Divider /> },
-  { component: 'Divider', state: 'with a caller class', render: () => <Divider className="extra" /> },
+  { component: 'ExampleWidget', state: 'default', render: () => <ExampleWidget /> },
+  { component: 'ExampleWidget', state: 'with a caller class', render: () => <ExampleWidget className="extra" /> },
 ];
 ```
 
 <!-- append: src/index.ts step: 5 -->
 ```ts
-export { Divider } from './components/Divider/Divider.tsx';
-export type { DividerProps } from './components/Divider/Divider.tsx';
+export { ExampleWidget } from './components/ExampleWidget/ExampleWidget.tsx';
+export type { ExampleWidgetProps } from './components/ExampleWidget/ExampleWidget.tsx';
 ```
 
 <!-- insert: README.md step: 6 -->
 ```md
-Also `Divider` and its type `DividerProps`.
+Also `ExampleWidget` and its type `ExampleWidgetProps`.
 ```
 
 <!-- append: README.md step: 6 -->
 ```md
-## Divider
+## ExampleWidget
 
 A native `<hr>`: a thematic break with the `separator` role, drawn as a thin rule from the theme's subtle border colour.
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `className` | `string` | none | joined after `ds-divider` |
+| `className` | `string` | none | joined after `ds-example-widget` |
 
 - **States covered**: default, with a caller class.
 - **Accessibility**: the native `<hr>` is announced as a separator; it takes no focus and no handler.

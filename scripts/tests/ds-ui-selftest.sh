@@ -9,7 +9,7 @@
 # DS_UI_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3 and the registry) adds the live
 # section: copy the package and its theme/tokens siblings plus the root's workspace file to a scratch workspace,
 # `pnpm install --ignore-scripts`, typecheck + vitest, the README walk-through (the seven numbered steps of "Adding a
-# component" performed with the README's own Divider; the suite fails when the README's step list and the steps the walk
+# component" performed with the README's own ExampleWidget; the suite fails when the README's step list and the steps the walk
 # performs differ), then MUTATIONS of the package, each proven RED after its unmutated control ran GREEN the same way.
 # PKG_SRC=<dir> tests another copy of the package (mutation proofs of this script). Final line:
 # `<N> ok, <M> failed[, K skipped]`. Exit: 0 all ok - 1 a case failed - 2 cannot run - 3 a green SUBSET run (DS_UI_SUBSET with
@@ -513,6 +513,26 @@ rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"
 python3 -I -B -c 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("expectAccessibleName(","expectAccessibleNom("))' "$tmp/src-mut/components/Button/Button.test.tsx"
 [[ -n "$(struct "$tmp/src-mut")" ]] && pass "structure mutant: an interactive component whose test never calls expectAccessibleName( is caught (text scan)" || fail "structure mutant: a missing accessible-name call went unnoticed"
 
+# ---- the walk-through's example name never equals a real component directory (the live section creates it in scratch; a real
+# component of that name would be overwritten there and exempted by the README test)
+walk_example_name() { # <readme> -> the component name of the step-1 block of "Adding a component"
+  local line re='^<!-- file: src/components/([A-Za-z0-9]+)/[^ ]+ step: 1 -->$'
+  while IFS= read -r line; do [[ "$line" =~ $re ]] && { printf '%s' "${BASH_REMATCH[1]}"; return 0; }; done < "$1"
+  return 1
+}
+walk_collision() { # <readme> <src dir> -> prints the name when it is a real component directory, else nothing
+  local n; n="$(walk_example_name "$1")" || { printf '%s' "(no step-1 block)"; return; }
+  [[ -d "$2/components/$n" ]] && printf '%s' "$n"
+  return 0
+}
+wn="$(walk_example_name "$pkg/README.md")" || wn=""
+if [[ -z "$wn" ]]; then fail "walk-through example name: no step-1 block found in the README"
+elif [[ -z "$(walk_collision "$pkg/README.md" "$pkg/src")" ]]; then pass "walk-through example name: $wn is not a real component directory"
+else fail "walk-through example name: $wn is a real component directory (the walk-through's example must be a name that is never a component)"; fi
+rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"; mkdir -p "$tmp/src-mut/components/$wn"
+[[ -n "$wn" && -n "$(walk_collision "$pkg/README.md" "$tmp/src-mut")" ]] && pass "walk-through example name mutant: a real $wn directory is caught" || fail "walk-through example name mutant: a real directory named like the example went unnoticed"
+rm -rf "$tmp/src-mut"
+
 # ---- every component directory has its render rows and its README section (a text mirror of test/rendered.test.tsx and
 # test/components-readme.test.ts, which run in the live section and in `pnpm test`)
 cat > "$tmp/docs.py" <<'PY'
@@ -618,8 +638,8 @@ else
     # (which runs the guards and the rendered checks over the new component). The steps the README numbers and the steps the
     # walk performs (the blocks' `step:` labels, plus 7 for the typecheck and test run) must be the same set. Restores the package.
     walk_restore() { # whatever a walk wrote (also a walk that stopped half way) goes away again
-      rm -rf "$pk/src/components/Divider"; cp "$tmp/index.bak" "$pk/src/index.ts"; cp "$tmp/readme.bak" "$pk/README.md"
-      [[ -e "$pk/test/rows/Divider.rows.tsx" ]] && mv -f "$pk/test/rows/Divider.rows.tsx" "$tmp/gone.Divider.rows.tsx"
+      rm -rf "$pk/src/components/ExampleWidget"; cp "$tmp/index.bak" "$pk/src/index.ts"; cp "$tmp/readme.bak" "$pk/README.md"
+      [[ -e "$pk/test/rows/ExampleWidget.rows.tsx" ]] && mv -f "$pk/test/rows/ExampleWidget.rows.tsx" "$tmp/gone.ExampleWidget.rows.tsx"
       return 0
     }
     walk() { # <readme> -> 0 when green
@@ -656,9 +676,9 @@ PY
       return $rc2
     }
     if walk "$pk/README.md"; then
-      pass "live: README walk-through (the seven numbered steps of Adding a component, with Divider, including its user-event import, its render rows and its README text) is green: typecheck, vitest, the guards and the rendered checks"; walk_ok=1
+      pass "live: README walk-through (the seven numbered steps of Adding a component, with ExampleWidget, including its user-event import, its render rows and its README text) is green: typecheck, vitest, the guards and the rendered checks"; walk_ok=1
     else walk_ok=0; cache_controls_ok=0; fail "live: README walk-through" "$(grep -E 'FAIL|error|differ' <<<"${walk_out:-}" | head -n 3 | head -c 300)"; fi
-    [[ ! -e "$pk/src/components/Divider" && ! -e "$pk/test/rows/Divider.rows.tsx" ]] && cmp -s "$tmp/index.bak" "$pk/src/index.ts" && cmp -s "$tmp/readme.bak" "$pk/README.md" && pass "live: the walk-through left the package as it was" || fail "live: the walk-through left files behind"
+    [[ ! -e "$pk/src/components/ExampleWidget" && ! -e "$pk/test/rows/ExampleWidget.rows.tsx" ]] && cmp -s "$tmp/index.bak" "$pk/src/index.ts" && cmp -s "$tmp/readme.bak" "$pk/README.md" && pass "live: the walk-through left the package as it was" || fail "live: the walk-through left files behind"
     readme_mutant() { # <name> <sed script> : the README with one edit must make the walk RED (control above was GREEN)
       local name="$1"
       sed "$2" "$pk/README.md" > "$tmp/README.mut"
@@ -668,14 +688,14 @@ PY
       else pass "README mutant $name: control walk-through GREEN, the mutated README is RED"; nred=$((nred + 1)); fi
     }
     nred=0
-    readme_mutant "a wrong index line" 's#from '"'"'./components/Divider/Divider.tsx'"'"';#from '"'"'./components/Divider/Divid.tsx'"'"';#'
-    readme_mutant "the test file block is no longer a block" 's#^<!-- file: src/components/Divider/Divider.test.tsx step: 3 -->#<!-- note: src/components/Divider/Divider.test.tsx -->#'
-    readme_mutant "the render-rows block is no longer a block" 's#^<!-- file: test/rows/Divider.rows.tsx step: 4 -->#<!-- note: test/rows/Divider.rows.tsx -->#'
+    readme_mutant "a wrong index line" 's#from '"'"'./components/ExampleWidget/ExampleWidget.tsx'"'"';#from '"'"'./components/ExampleWidget/Divid.tsx'"'"';#'
+    readme_mutant "the test file block is no longer a block" 's#^<!-- file: src/components/ExampleWidget/ExampleWidget.test.tsx step: 3 -->#<!-- note: src/components/ExampleWidget/ExampleWidget.test.tsx -->#'
+    readme_mutant "the render-rows block is no longer a block" 's#^<!-- file: test/rows/ExampleWidget.rows.tsx step: 4 -->#<!-- note: test/rows/ExampleWidget.rows.tsx -->#'
     readme_mutant "prose step 5 is no longer a numbered step" 's#^5\. Add the export#- Add the export#'
     readme_mutant "prose step 6 is no longer a numbered step" 's#^6\. Document it#- Document it#'
     readme_mutant "prose step 7 is no longer a numbered step" 's#^7\. Run #- Run #'
     readme_mutant "the README section block is no longer a block" 's#^<!-- append: README.md step: 6 -->#<!-- note: README.md -->#'
-    readme_mutant "the public-surface text is no longer a sentence" 's#^Also `Divider` and its type `DividerProps`\.#`Divider`, `DividerProps`,#'
+    readme_mutant "the public-surface text is no longer a sentence" 's#^Also `ExampleWidget` and its type `ExampleWidgetProps`\.#`ExampleWidget`, `ExampleWidgetProps`,#'
     readme_mutant "the public-surface block is no longer a block" 's#^<!-- insert: README.md step: 6 -->#<!-- note: README.md -->#'
     readme_mutant "the worked test imports user-event by default (tsc TS2339)" "s#^import { userEvent } from '@testing-library/user-event';#import userEvent from '@testing-library/user-event';#"
 
@@ -1753,18 +1773,18 @@ PY
     mutate "css rule: vendor-prefixed alignments are no longer refused" $CC_ "$CC" "refuses the shorthand text-align: -webkit-left" " || (prop === 'text-align' && VENDOR_SIDE.test(value))" ""
     mutate "readme duty: the files' text is no longer compared" $RD "$CR" "the exemption is an identity check" "if (files.get(file) !== text) return false;" "if (false) return false;"
     mutate "readme duty: an extra file in the directory is allowed" $RD "$CR" "the exemption is an identity check" " || example.files.size !== files.size" ""
-    # the same rule end to end: a Divider directory added to the package. The README's own example is exempt, a Divider that differs by one
+    # the same rule end to end: a ExampleWidget directory added to the package. The README's own example is exempt, a ExampleWidget that differs by one
     # character is red for its missing section, and each of the two guards (identity, fenced text not counted) is what makes it red
     # (with a guard removed the section test no longer fails; the unit case of that guard in the same file is the one that does).
-    divider_run() { # <exact|differs|extra> -> vitest of the README test with a Divider directory; the result is in dv_out
-      local d="$pk/src/components/Divider" mrc
+    divider_run() { # <exact|differs|extra> -> vitest of the README test with a ExampleWidget directory; the result is in dv_out
+      local d="$pk/src/components/ExampleWidget" mrc
       mkdir -p "$d"
       python3 -I -B - "$pk/README.md" "$d" "$1" <<'PY'
 import os, re, sys
 text = open(sys.argv[1], encoding="utf-8").read(); d = sys.argv[2]; variant = sys.argv[3]
-for m in re.finditer(r"<!-- file: src/components/Divider/(\S+) step: \d+ -->\n```\w*\n(.*?)```", text, re.S):
+for m in re.finditer(r"<!-- file: src/components/ExampleWidget/(\S+) step: \d+ -->\n```\w*\n(.*?)```", text, re.S):
     body = m.group(2)
-    if variant == "differs" and m.group(1) == "Divider.tsx": body = body.replace("ds-divider", "ds-divide", 1)
+    if variant == "differs" and m.group(1) == "ExampleWidget.tsx": body = body.replace("ds-example-widget", "ds-example-widge", 1)
     open(os.path.join(d, m.group(1)), "w", encoding="utf-8").write(body)
 if variant == "extra": open(os.path.join(d, "extra.ts"), "w", encoding="utf-8").write("export const extra = 1;\n")
 PY
@@ -1772,18 +1792,18 @@ PY
       rm -rf "$d"
       return $mrc
     }
-    divider_case_now() { # <name> <differs|extra> <file> <old> <new> : that Divider is RED unmutated and its section test passes with the guard removed
+    divider_case_now() { # <name> <differs|extra> <file> <old> <new> : that ExampleWidget is RED unmutated and its section test passes with the guard removed
       local name="$1" variant="$2" file="$pk/$3" mrc
       control_ok "$CR" || { fail "divider: $name: control (unmutated) is not green"; return; }
-      divider_run exact && pass "divider: control: the README's own Divider directory (unchanged, complete) needs no section: GREEN" || fail "divider: control: the README's example was not exempt" "$(grep -E 'FAIL' <<<"$dv_out" | head -n 1 | head -c 200)"
+      divider_run exact && pass "divider: control: the README's own ExampleWidget directory (unchanged, complete) needs no section: GREEN" || fail "divider: control: the README's example was not exempt" "$(grep -E 'FAIL' <<<"$dv_out" | head -n 1 | head -c 200)"
       divider_run "$variant"; mrc=$?
-      if [[ $mrc -ne 0 ]] && grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out"; then pass "divider: a Divider directory with $variant and no section is RED"; else fail "divider: a Divider ($variant) with no section was not red" "$(grep -E 'FAIL|×' <<<"$dv_out" | head -n 1 | head -c 200)"; fi
+      if [[ $mrc -ne 0 ]] && grep -Eq "(FAIL|×).*ExampleWidget: has its own section" <<<"$dv_out"; then pass "divider: a ExampleWidget directory with $variant and no section is RED"; else fail "divider: a ExampleWidget ($variant) with no section was not red" "$(grep -E 'FAIL|×' <<<"$dv_out" | head -n 1 | head -c 200)"; fi
       cp "$file" "$tmp/orig.bak"
       if ! patch "$file" "$4" "$5" || cmp -s "$file" "$tmp/orig.bak"; then fail "divider: $name: the patch did not apply"; cp "$tmp/orig.bak" "$file"; return; fi
       divider_run "$variant"
       cp "$tmp/orig.bak" "$file"
       # the file's other tests may be red (the unit case of the guard is meant to be): only the section test is the question
-      grep -Eq 'Tests +[0-9]+' <<<"$dv_out" && ! grep -Eq "(FAIL|×).*Divider: has its own section" <<<"$dv_out" && pass "divider: $name: with the guard removed the same Divider no longer fails its section test (so the guard is what turns it red)" || fail "divider: $name: still red with the guard removed (the guard is not what bites)"
+      grep -Eq 'Tests +[0-9]+' <<<"$dv_out" && ! grep -Eq "(FAIL|×).*ExampleWidget: has its own section" <<<"$dv_out" && pass "divider: $name: with the guard removed the same ExampleWidget no longer fails its section test (so the guard is what turns it red)" || fail "divider: $name: still red with the guard removed (the guard is not what bites)"
     }
     divider_case() { queue_job divider_case_now "$@"; }
     divider_case "file text no longer compared" differs $RD "if (files.get(file) !== text) return false;" "if (false) return false;"
