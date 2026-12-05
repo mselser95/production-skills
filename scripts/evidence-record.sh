@@ -231,6 +231,7 @@ GATES=(
   "skills-structural|bash _shared/probes/skills-static.sh"
   "agents-token-budget|bash _shared/probes/agents-budget.sh"
   "skill-weight|bash _shared/probes/skill-weight.sh"
+  "host-vocabulary|bash _shared/probes/host-vocabulary.sh"
   "policy-coverage|bash _shared/probes/policy-coverage.sh"
   "row-vacuity|bash _shared/probes/row-vacuity-sweep.sh"
   "row-catalogue|bash _shared/probes/row-catalogue.sh"

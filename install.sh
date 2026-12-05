@@ -771,7 +771,8 @@ for s in "${skills[@]}"; do
   chk_sig
   st="$work/stage/skills/$s"
   add_unit "$st" "$cfg/skills/$s"
-  cp -R "$src/$s" "$st" || fail_step "cannot copy skill $s"
+  # into a freshly made real directory, copying its CONTENTS: a link can never become the staged entry
+  mkdir "$st" && [[ ! -L "$st" ]] && cp -R "$src/$s/." "$st" || fail_step "cannot copy skill $s"
   # shared material travels as real files, resolved from the repo's symlinks
   if [[ -d "$src/$s/references" ]]; then
     rm -rf "$st/references" || fail_step "cannot reset $st/references"
@@ -793,6 +794,10 @@ for s in "${skills[@]}"; do
   fi
   # per-skill config stays LOCAL and unhashed: it holds org facts, not policy
   if [[ -f "$src/$s/config.sh" ]]; then cp "$src/$s/config.sh" "$st/config.sh" || fail_step "cannot copy config.sh of $s"; fi
+  # references/ was rewritten with cp -RL; any OTHER symlink left in the staged skill would be installed as a
+  # live link to a file outside the trusted copy. Refuse (fail_step rolls back; nothing is committed).
+  l="$(find "$st" -type l 2>/dev/null | head -n 1)"
+  [[ -z "$l" ]] || fail_step "source skill $s contains a symlink outside references/: ${l#"$st"/}"
 done
 # Agent definitions. Stage, then rename over: a plain `cp` onto an existing SYMLINK
 # would follow it and write through to its target, and `find -type f` skips
@@ -889,6 +894,15 @@ echo "  bash $src/install.sh --verify$( [[ "$cur_host" == claude ]] || echo " --
 # Locks for every chosen host first, then every refusal, THEN the first write.
 for h in "${hosts[@]}"; do set_host "$h"; lock_host; done
 chk_sig
+# A symlinked skill dir would be copied AS a link, and the later `rm -rf $st/references` and
+# `chmod -R a-w` would follow it into the link's target (the real tree). Both hosts: refuse any symlinked
+# source skill dir or agent file before anything is written.
+for s in "${skills[@]}"; do
+  [[ ! -L "$src/$s" ]] || { echo "install: refusing: source skill $src/$s is a symlink; nothing was written" >&2; exit 1; }
+done
+for a in "$src"/agents/*.md; do
+  [[ ! -L "$a" ]] || { echo "install: refusing: source agent $a is a symlink; nothing was written" >&2; exit 1; }
+done
 for h in "${hosts[@]}"; do set_host "$h"; precheck_host; done
 if (( refuse_sym )); then echo "install: nothing was installed (exit 4: destination is a symlink)" >&2; exit 4; fi
 if (( refuse_foreign )); then echo "install: nothing was installed (exit 5: destinations not installed by this tool)" >&2; exit 5; fi

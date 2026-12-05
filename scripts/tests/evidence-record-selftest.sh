@@ -364,6 +364,7 @@ all_ids=$(bash "$root/scripts/evidence-record.sh" --list all); main_ids=$(bash "
 grp=$(grep -E '^(PRE_IDS|POST_IDS|AGG_IDS)=\(' "$root/scripts/evidence-record.sh" | sed -E 's/^[A-Z_]+=\((.*)\)/\1/' | tr ' ' '\n' | grep .)
 check "real GATES: --list all names exactly the gates of the GATES array" "$real_ids" "$all_ids"
 check "real GATES: every PRE/POST/AGG id names a real gate (a typo would silently move a gate to main)" "" "$(for g in $grp; do [[ $'\n'"$all_ids"$'\n' == *$'\n'"$g"$'\n'* ]] || printf '%s ' "$g"; done)"
-check "real GATES: --list main (what make gates runs) is the 18 gates make gates ran before, and main + pre/post/agg is every gate" "18 $(printf '%s\n' "$all_ids" | grep -c .)" "$(printf '%s\n' "$main_ids" | grep -c .) $(( $(printf '%s\n' "$main_ids" | grep -c .) + $(printf '%s\n' "$grp" | grep -c .) ))"
+check "real GATES: the host-vocabulary entry is exactly id|command, and it is a main gate (a swapped command or gate fails)" "  \"host-vocabulary|bash _shared/probes/host-vocabulary.sh\" main" "$(sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -F '"host-vocabulary|') $(printf '%s\n' "$main_ids" | grep -x host-vocabulary | sed 's/.*/main/')"
+check "real GATES: --list main (what make gates runs) is the 19 gates (the 18 of before + host-vocabulary), and main + pre/post/agg is every gate" "19 $(printf '%s\n' "$all_ids" | grep -c .)" "$(printf '%s\n' "$main_ids" | grep -c .) $(( $(printf '%s\n' "$main_ids" | grep -c .) + $(printf '%s\n' "$grp" | grep -c .) ))"
 
 finish

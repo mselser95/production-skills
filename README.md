@@ -104,6 +104,19 @@ so it can be `source`d with no parser. Each skill reads shared material through
 relative symlinks in its `references/` — install by symlinking the skill
 directory (as above) and they resolve through the repo checkout.
 
+## Second host: Codex
+
+`bash install.sh --host codex` (or `--host both`) installs and verifies the same hash-verified
+copies for the Codex host; `--verify --host codex` checks them. The skills and agents are written
+in a neutral vocabulary: `_shared/hosts.md` maps each neutral term to its form on each host, and
+`_shared/probes/host-vocabulary.sh` (gate `host-vocabulary`) fails when core text uses a host-specific
+name outside that file's allowlist.
+
+Whether an installed host can really reach the agents is checked by an OWNER-run live smoke, never by
+CI or an agent: `SMOKE_LIVE=1 make host-live-smoke HOST=claude|codex OUT=<evidence-file>` (the same as `SMOKE_LIVE=1 scripts/host-live-smoke.sh --host claude|codex --out <evidence-file>`).
+It installs into a temporary home, drives the real host once, and writes the evidence file. Without
+`SMOKE_LIVE=1` it exits 3 and runs nothing; its selftest uses fake hosts only.
+
 ## Harness hooks and config
 
 Two things this repo enforces through the Claude Code harness rather than through

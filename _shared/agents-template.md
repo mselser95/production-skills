@@ -1,7 +1,7 @@
 # AGENTS.md template — the routing contract prod-bootstrap installs
 
 `prod-bootstrap` instantiates this file at the target repo's root as
-`AGENTS.md` (symlinked or duplicated as `CLAUDE.md` per the org's loader),
+`AGENTS.md` (symlinked or duplicated under the host's own instructions-file name per the org's loader, see `hosts.md`, Vocabulary),
 filling the `<...>` slots from the ratified spec. It is the enforcement
 surface the framework has inside every conversation: any agent loading the
 repo reads this FIRST, and every request routes through the pipeline — no
@@ -74,7 +74,7 @@ Instantiation rules for prod-bootstrap:
 
 - Every `<slot>` is filled from a ratified Phase-2 answer or a Phase-1
   detection the human confirmed — never from inference.
-- If the repo already has an AGENTS.md/CLAUDE.md, MERGE by appending the
+- If the repo already has an instructions file (AGENTS.md or the host's own), MERGE by appending the
   pipeline section and hard rules; never delete existing guidance — flag
   conflicts to the human instead.
 - `<IF DOMAIN-AWARE>` lines are instantiated only when `_shared/domain-

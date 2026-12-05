@@ -26,6 +26,7 @@ here would be a threshold nobody derived.
 | `fuzz-row-selftest.sh` | 8 |
 | `gate-hygiene-fitness-selftest.sh` | 23 |
 | `gate-run-selftest.sh` | 17 |
+| `host-vocabulary-selftest.sh` | 54 |
 | `integration-lane-selftest.sh` | 35 |
 | `load-rows-selftest.sh` | 60 |
 | `memory-index-check-selftest.sh` | 17 |
@@ -58,8 +59,10 @@ here would be a threshold nobody derived.
 | `gate-cache-wiring-selftest.sh` | 122 |
 | `gate-run-cached-selftest.sh` | 99 |
 | `go-unit-root-selftest.sh` | 145 |
+| `host-live-smoke-selftest.sh` | 33 |
 | `install-hosts-mutations-selftest.sh` | 41 |
 | `install-hosts-selftest.sh` | 52 |
+| `install-hosts-smoke-selftest.sh` | 25 |
 | `integration-train-a-selftest.sh` | 39 |
 | `integration-train-b-selftest.sh` | 88 |
 | `integration-train-c-selftest.sh` | 533 |
@@ -84,4 +87,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **6888** |
+| **total** | **7000** |

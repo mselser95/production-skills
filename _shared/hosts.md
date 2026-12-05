@@ -198,9 +198,61 @@ Cannot be checked without a model call, and are UNVERIFIED: that a spawned role 
 followed; that anything the DEGRADED rows above restate in words is obeyed; that `multi_agent_v2`
 off still allows spawning. `codex doctor` checks installation, auth and runtime, not skills.
 
+## Vocabulary (neutral term -> Claude Code form -> Codex form)
+
+Codex reads skill and agent text verbatim; nothing translates it at run time. Core prose
+therefore uses the NEUTRAL term in the first column, and this table is the one place that
+maps it to a host's own name. Official Codex sources: subagents
+<https://learn.chatgpt.com/docs/agent-configuration/subagents>, skills
+<https://learn.chatgpt.com/docs/build-skills>, AGENTS.md
+<https://learn.chatgpt.com/docs/agent-configuration/agents-md>, config and role keys
+<https://learn.chatgpt.com/docs/config-file/config-reference>. Roles live in `~/.codex/agents/`
+or `.codex/agents/`. UNSUPPORTED: the host has no such feature. UNVERIFIED: the docs say
+nothing settled and no live Codex session has confirmed it. VERIFIED by doc: the page names it.
+
+| Neutral term (core text) | Claude Code form | Codex form (source) | Label |
+|---|---|---|---|
+| dispatch a subagent; the subagent dispatch | Agent tool (`model`, `isolation`) | spawn an agent role defined in `agents/<name>.toml` (subagents page) | VERIFIED by doc that roles are spawned; UNVERIFIED that `developer_instructions` take effect |
+| dispatch a subagent in the background | the Agent tool's `run_in_background: true` | none documented (subagents page) | UNVERIFIED |
+| run a command in the background | Bash `run_in_background: true`, its exit notifies the session | none documented | UNVERIFIED: with no such mode, run in the foreground with a timeout |
+| load a skill | Skill tool | skill discovery over `.agents/skills` (skills page) | VERIFIED by doc for `.agents/skills`; UNVERIFIED for `$CODEX_HOME/skills`, see "Still to settle" |
+| run a workflow | Workflow tool | none | UNSUPPORTED: run the steps by hand, one dispatch at a time |
+| context-inheriting copy of the session | `fork` (a dispatch without an agent type) | none documented | UNVERIFIED |
+| worktree isolation on a subagent dispatch | Agent tool `isolation: "worktree"` | none documented | UNVERIFIED |
+| switch the session model | `/model` | `/model` in the CLI, or `model` in config | UNVERIFIED |
+| cheap tier | `haiku` | the role TOML's `model` key, or the spawn's model value (explicit spawn values override `agents.default_subagent_model`) | VERIFIED by doc (the key exists); which model name maps to the tier is the installer's `PROD_CODEX_MODEL_<ROLE>` choice |
+| standard tier | `sonnet` | as above | as above |
+| strong tier | `opus` | as above | as above |
+| the instructions file | `CLAUDE.md` | `AGENTS.md` (agents-md page) | VERIFIED by doc; the template installs `AGENTS.md` first, see `_shared/agents-template.md` |
+
+### Allowlist for the vocabulary probe
+
+The probe (`T-vocab-probe`) fails on a host-specific term in core text (`prod-*/SKILL.md`,
+`agents/*.md`, `_shared/*.md`, `_shared/formats/*.md`) unless an entry below exempts THAT TERM IN
+ITS CONTEXT. An entry never exempts a whole line for any other term. Format, one entry per line
+inside the fence, blank lines and lines starting with `#` ignored:
+
+    <kind>: <file glob> :: <ERE that must match the term WITH its context>
+
+The ERE is POSIX extended (`[[:space:]]`, never `\s`) and is matched against the line holding the
+term; the term must fall inside the match. Kinds: `frontmatter` (scoped by the probe to the
+file's leading `---` block, not by the regex), `history` (a measured-history sentence, a record
+and not an instruction, kept on ONE line), `quote` (a literal name the text must print: a file
+name such as AGENTS.md, quoted CLI output), `file` (the whole file is exempt; the pattern
+after `::` is `.`). The probe FAILS on an entry that matches zero lines of its files: a stale
+entry is an error, not a silent pass.
+
+```vocab-allowlist
+frontmatter: agents/*.md :: ^(model|tools):[[:space:]].*$
+history: _shared/dispatch.md :: haiku measured 2–5× more turns and 2 of 3 NO-OK
+history: _shared/dispatch.md :: the haiku-pinned scout and mechanic ran 6 times on sonnet
+history: _shared/formats/change-plan.md :: haiku measured$
+quote: _shared/formats/change-plan.md :: \(sonnet, haiku, opus\) are accepted$|mapped through hosts\.md \(sonnet is the$
+```
+
 ## Still to settle with a real Codex session
 
-1. Whether `~/.agents/skills` is also scanned (`$CODEX_HOME/skills` is, see above).
+1. Whether `$CODEX_HOME/skills` is scanned. The docs list `.agents/skills`, `$HOME/.agents/skills` and `/etc/codex/skills` as scanned; `$CODEX_HOME/skills` is UNVERIFIED (to settle with the owner's live smoke).
 2. Whether a spawned role applies `developer_instructions` and `model` (name and description are listed).
 3. Model names per role, and whether `model_reasoning_effort` should be set.
 4. A hook that enforces the DEGRADED rows above, proven by a run that it blocks.

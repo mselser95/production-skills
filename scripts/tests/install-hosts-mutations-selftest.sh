@@ -333,7 +333,7 @@ red "stage created OUTSIDE the work dir (predictable .prod-stage.<pid>.<name>, c
   '  st="$work/stage/skills/$s"' '  st="$cfg/skills/.prod-stage.$$.$s"'
 red "stage created with a clobbering mkdir -p at a predictable name" probe_planted \
   '  st="$work/stage/skills/$s"' '  st="$cfg/skills/.prod-stage.$$.$s"' \
-  '  cp -R "$src/$s" "$st" || fail_step "cannot copy skill $s"' '  mkdir -p "$st" && cp -R "$src/$s/." "$st/" || fail_step "cannot copy skill $s"'
+  '  mkdir "$st" && [[ ! -L "$st" ]] && cp -R "$src/$s/." "$st" || fail_step "cannot copy skill $s"' '  mkdir -p "$st" && cp -R "$src/$s/." "$st/" || fail_step "cannot copy skill $s"'
 red "cleanup globs .prod-work.* (deletes a leftover it did not create)" probe_stale_work \
   '  for p in "${locks[@]:-}"; do [[ -n "$p" ]] && { rm -f "$p/pid"; rmdir "$p" 2>/dev/null; }; done' \
   '  rm -rf "$cfg"/.prod-work.* 2>/dev/null
