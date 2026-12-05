@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseRoute, rowId, rowUrl } from '../src/routes.ts';
+import { findPage, PAGES, pagePath } from '../src/docs/pages.ts';
+import { pageUrl, parseRoute, rowId, rowUrl } from '../src/routes.ts';
 
 describe('row addresses', () => {
   it('turns a state text into a slug', () => {
@@ -17,5 +18,51 @@ describe('row addresses', () => {
     expect(parseRoute('?c=Switch').kind).toBe('bad');
     expect(parseRoute('?row=on').kind).toBe('bad');
     expect(parseRoute('?c=Switch&row=on&dir=up').kind).toBe('bad');
+  });
+});
+
+describe('docs routes', () => {
+  it('round-trips a page address and refuses a malformed or mixed one', () => {
+    expect(parseRoute(pageUrl('components', 'button').slice(1))).toEqual({ kind: 'page', section: 'components', slug: 'button' });
+    expect(parseRoute('?page=components').kind).toBe('bad');
+    expect(parseRoute('?page=A/b').kind).toBe('bad');
+    expect(parseRoute('?page=components/button&c=Switch').kind).toBe('bad');
+  });
+
+  it('routes every registered page to itself', () => {
+    for (const p of PAGES) {
+      const r = parseRoute(pagePath(p).slice(1));
+      expect(r.kind).toBe('page');
+      if (r.kind === 'page') expect(findPage(r.section, r.slug)).toBe(p);
+    }
+  });
+
+  it('has one route per page: no two pages share an address', () => {
+    const urls = PAGES.map(pagePath);
+    expect(new Set(urls).size).toBe(urls.length);
+  });
+
+  it('registers every route: each address in the independent list resolves to a registered page', () => {
+    // A literal list, not derived from PAGES: later tasks add addresses to it, and removing a page makes this red.
+    const ADDRESSES = ['?page=foundations%2Foverview', '?page=components%2Foverview', '?page=patterns%2Foverview'];
+    for (const a of ADDRESSES) {
+      const r = parseRoute(a);
+      expect(r.kind).toBe('page');
+      if (r.kind === 'page') expect(findPage(r.section, r.slug)).toBeDefined();
+    }
+  });
+
+  const BAD = { kind: 'bad', why: 'a docs page address is page=<section>/<slug> and nothing else' };
+  it.each([
+    ['a duplicate page', '?page=components/button&page=components/button'],
+    ['an unknown parameter', '?page=components/button&x=1'],
+    ['a dot-dot segment', '?page=..'],
+    ['a dot-dot path', '?page=components/..'],
+    ['an encoded slash in one part', '?page=components%2F%2Fbutton'],
+    ['an encoded double slash', '?page=%2F%2Fevil'],
+    ['an empty value', '?page='],
+    ['an uppercase slug', '?page=Components/Button'],
+  ])('refuses %s', (_name, search) => {
+    expect(parseRoute(search)).toEqual(BAD);
   });
 });

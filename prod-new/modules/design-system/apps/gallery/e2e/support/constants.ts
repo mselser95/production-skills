@@ -33,6 +33,7 @@ export const SPEC_TABLE_JSON = `{
   "focus.spec.ts": { "projects": ["narrow", "narrow-dark"], "perRow": ["{c}: {i} focus ring"], "fixed": [] },
   "rtl.spec.ts": { "projects": ["narrow"], "perRow": ["{c}: {i} (rtl)"], "fixed": [] },
   "media.spec.ts": { "projects": ["narrow"], "perRow": ["{c}: {i} forced colours"], "fixed": ["reduced motion: every row that animates stops animating"] },
+  "docs.spec.ts": { "projects": ["narrow"], "perRow": [], "fixed": ["every registered docs page loads, has one h1, a working skip link and its nav entry marked current", "the docs navigation and the manifest list the same pages", "a DataList sort click changes aria-sort and paging shows the other rows", "a failed Form submit moves the focus to the error summary", "a component page shows its README text after the lazy load", "a README that fails to load shows the section alert and no blank page", "forced colours: a docs page still shows its heading and navigation", "the Tokens page lists one row per token", "the Pagination chevron mirrors in right-to-left text and a nested left-to-right region turns it back"] },
   "index.spec.ts": { "projects": ["narrow"], "perRow": [], "fixed": ["the index links every discovered row, and every rows file of the package contributes", "an address that names no row shows the not-a-row page"] }
 }`;
 

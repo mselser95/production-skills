@@ -42,9 +42,9 @@ function canFormat(value: unknown): boolean {
 
 const DATA_ATTRIBUTE = /^data-[a-z0-9_.:-]+$/;
 /** The data-* names Num writes itself; a caller's is dropped and reported, so it cannot pose as the component's marker. */
-const RESERVED_DATA = ['data-raw'];
+export const RESERVED_DATA: readonly string[] = ['data-raw'];
 /** Pinned to the props types' keys by test/batch4-components-readme.test.tsx. */
-export const NUM_OWN_PROPS = ['value', 'locale', 'format', 'currency', 'unit', 'minimumFractionDigits', 'maximumFractionDigits', 'signDisplay', 'notation', 'className', 'ref'];
+export const NUM_OWN_PROPS = ['value', 'locale', 'format', 'currency', 'unit', 'minimumFractionDigits', 'maximumFractionDigits', 'signDisplay', 'notation', 'className', 'ref'] as const;
 const OWN: readonly string[] = NUM_OWN_PROPS;
 
 /** The DOM props from an allowlist, whatever the types said (keys are matched case-sensitively, so `ID` and `Title` are not `id` and `title`). `titleIgnored`: a caller title met compact notation. `titleInvalid`: a caller title that is not a string. */

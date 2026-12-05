@@ -365,7 +365,13 @@ for j, job in d["jobs"].items():
                 bad.append("job %s: container options are %r, want exactly --user 1001 --ipc=host" % (j, c["options"]))
 if [s.get("run") for s in disc["steps"] if s.get("id") == "matrix"] != ['python3 -I -B scripts/monorepo-ci-matrix.py . "$GITHUB_OUTPUT"']:
     bad.append("discover step matrix does not run the discovery script on the repository root")
-rsteps = [s.get("run") for s in d["jobs"].get("root", {}).get("steps", []) if "run" in s]
+rst = d["jobs"].get("root", {}).get("steps", [])
+rsteps = [s.get("run") for s in rst if "run" in s]
+CSRUN = "make changeset-check BASE='HEAD^1'"
+cs = [s for s in rst if s.get("name", "").startswith("changesets (")]
+if len(cs) != 1 or cs[0].get("if") != "github.event_name == 'pull_request'" or cs[0].get("run") != CSRUN or set(cs[0]) != {"name", "if", "run"}:
+    bad.append("job root changesets step is not exactly: if pull_request, then `make changeset-check BASE='HEAD^1'` (the depth-2 merge-commit checkout, no fetch): %r" % (cs,))
+rsteps = [r for r in rsteps if r != CSRUN]
 if len(rsteps) != 3 or rsteps[0] != "make settings-check" or rsteps[2] != "make lock-verify" or "PyYAML==6.0.2" not in rsteps[1] or "$GITHUB_PATH" not in rsteps[1] or "--require-hashes" not in rsteps[1] or "d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e" not in rsteps[1]:
     bad.append("job root does not run `make settings-check`, a PyYAML==6.0.2 venv step, then `make lock-verify`: %r" % (rsteps,))
 uy = [st for st in d["jobs"].get("units", {}).get("steps", []) if "PyYAML==6.0.2" in (st.get("run") or "")]
@@ -397,7 +403,7 @@ for j in ("discover", "root", "units", "e2e"):
     s0 = jsteps[0]
     if not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", str(s0.get("uses", ""))) or "run" in s0:
         bad.append("job %s: step 0 is not the SHA-pinned actions/checkout (uses %r, run %r)" % (j, s0.get("uses"), s0.get("run")))
-    want_with = {"persist-credentials": False, **({"fetch-depth": 0} if j == "units" else {})}
+    want_with = {"persist-credentials": False, **({"fetch-depth": 0} if j == "units" else {"fetch-depth": 2} if j == "root" else {})}
     if (s0.get("with") or {}) != want_with:
         bad.append("job %s: checkout `with` is %r, want exactly %r" % (j, s0.get("with"), want_with))
     for i, s in enumerate(jsteps[1:], 1):
@@ -418,6 +424,8 @@ for j, job in d["jobs"].items():
         bad.append("job %s has a job-level if (%r): only `required` (always()) and `e2e` (has_e2e == 'true') may" % (j, job["if"]))
     for s in job.get("steps", []):
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
+        if "if" in s and j == "root" and s.get("name", "").startswith("changesets (") and s["if"] == "github.event_name == 'pull_request'":
+            continue  # the ONE root-job step-level if: the changesets step, pull requests only (its exact shape is pinned below)
         if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
@@ -1773,6 +1781,10 @@ mut "persist-credentials removed from the discover checkout" "$WF" "          pe
 mut "persist-credentials removed from the root job checkout" "$WF" "          persist-credentials: false
       - name: root settings check" "          fetch-depth: 1
       - name: root settings check" static
+mut "root job checkout depth 1 (HEAD^1 would not exist)" "$WF" "          fetch-depth: 2
+" "          fetch-depth: 1
+" static
+mut "changesets step diffs against a branch ref instead of the merge parent" "$WF" "BASE='HEAD^1'" "BASE=origin/main" static
 mut "root job runs the wrong target" "$WF" "run: make settings-check" "run: make check-fast" static
 mut "pnpm install without --ignore-scripts" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" static
 mut "pnpm install without --ignore-scripts (behaviour: the fake pnpm sees the arguments)" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" tsstep
@@ -2095,9 +2107,11 @@ mut "discover: look-alike owner (actionz/checkout)" "$WF" "$DC0" "      - uses: 
       - name: units from repo.yaml" static
 mut "root: case variant (Actions/checkout)" "$WF" "      - uses: $CHK_USES
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: root settings check" "      - uses: Actions/checkout@$CHK_SHA # v4.2.2
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: root settings check" static
 mut "discover: the checkout removed" "$WF" "$DC0" "      - name: units from repo.yaml" static

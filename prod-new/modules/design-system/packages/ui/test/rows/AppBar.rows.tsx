@@ -11,7 +11,7 @@ export const callbacks = declareCallbacks<AppBarProps, ComponentPropsWithRef<'he
 export const overridable: Overridable = {};
 
 export const rows: readonly Row[] = [
-  { component: 'AppBar', state: 'with a title at level 1', render: () => <AppBar heading="Dashboard" headingLevel={1}><span>Middle</span></AppBar> },
+  { component: 'AppBar', state: 'with a title at level 2', render: () => <AppBar heading="Dashboard" headingLevel={2}><span>Middle</span></AppBar> },
   { component: 'AppBar', state: 'sticky, text only', render: () => <AppBar position="sticky" start={<span>Brand</span>} end={<span>Account</span>}><span>Middle</span></AppBar> },
   {
     component: 'AppBar',

@@ -14,11 +14,24 @@ export function rowUrl(component: string, id: string, dir: Dir = 'ltr'): string 
   return `/?${new URLSearchParams({ c: component, row: id, dir }).toString()}`;
 }
 
-export type Route = { readonly kind: 'index' } | { readonly kind: 'row'; readonly component: string; readonly id: string; readonly dir: Dir } | { readonly kind: 'bad'; readonly why: string };
+export type Route = { readonly kind: 'index' } | { readonly kind: 'row'; readonly component: string; readonly id: string; readonly dir: Dir } | { readonly kind: 'page'; readonly section: string; readonly slug: string } | { readonly kind: 'bad'; readonly why: string };
+
+/** The address of one docs page: `/?page=<section>/<slug>`. Both parts are lowercase slugs. */
+export function pageUrl(section: string, slug: string): string {
+  return `/?${new URLSearchParams({ page: `${section}/${slug}` }).toString()}`;
+}
+
+const PAGE_PARAM = /^([a-z0-9-]+)\/([a-z0-9-]+)$/;
 
 /** `search` is `location.search`. No parameters: the index. `c` and `row` together: a row. Anything else is `bad` (never guessed at). */
 export function parseRoute(search: string): Route {
   const q = new URLSearchParams(search);
+  if (q.has('page')) {
+    const pages = q.getAll('page');
+    const m = pages.length === 1 ? PAGE_PARAM.exec(pages[0] ?? '') : null;
+    if (m === null || [...q.keys()].some((k) => k !== 'page')) return { kind: 'bad', why: 'a docs page address is page=<section>/<slug> and nothing else' };
+    return { kind: 'page', section: m[1] ?? '', slug: m[2] ?? '' };
+  }
   const c = q.get('c');
   const row = q.get('row');
   const dir = q.get('dir') ?? 'ltr';

@@ -190,6 +190,8 @@ mutation:
 # Each suite still runs exactly once, but up to SELFTEST_JOBS of them at a time (default min(4, CPUs); SELFTEST_JOBS=1 is the old
 # one-after-another loop that stops at the first failure): output is replayed in list order, after a failure nothing new starts and
 # every failure that happened is reported. The rules are in the header of scripts/evidence-record.sh.
+# WEB_E2E_ONLY narrows web-e2e-selftest.sh to one section; a value inherited from the invoker must never shrink the gate.
+unexport WEB_E2E_ONLY
 selftests:
 	@bash scripts/evidence-record.sh --run selftests
 

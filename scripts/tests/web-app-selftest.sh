@@ -70,8 +70,9 @@ say(d.get("engines") == {"node": rootpkg["engines"]["node"]}, "engines match the
 life = {"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "preprepare", "postprepare"}
 scripts = d.get("scripts", {})
 say(not (set(scripts) & life), "no lifecycle script")
-say(set(scripts) == {"dev", "build", "test", "typecheck", "e2e", "e2e:prepare"}, "scripts are exactly dev, build, test, typecheck, e2e, e2e:prepare")
+say(set(scripts) == {"dev", "build", "test", "typecheck", "e2e", "e2e:prepare", "flows:check"}, "scripts are exactly dev, build, test, typecheck, e2e, e2e:prepare, flows:check")
 say(scripts.get("e2e:prepare") == "pnpm --filter @ds-scope/theme run build", "e2e:prepare is exactly `pnpm --filter @ds-scope/theme run build` (the stylesheet the tier needs, through the scope slot; no `||`, no `;`)")
+say(scripts.get("flows:check") == "case \"${FLOWS_PROBE:-}\" in -*) echo \"flows:check: FLOWS_PROBE must not start with a dash\" >&2; exit 2;; esac; playwright test --list --reporter=json | node e2e/support/spec-flow-coverage.ts acceptance/account-summary.yaml e2e/flows.yaml ${FLOWS_PROBE:+--probe \"$FLOWS_PROBE\"}", "flows:check is exactly the CLI fed by the runner's own test list, the probe passed as one quoted argv word only when FLOWS_PROBE is set (no `||`, no `;`)")
 say(scripts.get("e2e") == "tsc -p e2e/tsconfig.json && playwright test", "e2e is exactly `tsc -p e2e/tsconfig.json && playwright test` (type check first, then the tier; no `||`, no `;`)")
 say(scripts.get("test") == "vitest run" and "||" not in scripts.get("test", "") and ";" not in scripts.get("test", ""), "test is one vitest invocation: no `||`, no `;` (the monorepo settings rule)")
 say(scripts.get("typecheck") == "tsc -p tsconfig.json", "typecheck is exactly `tsc -p tsconfig.json` (the monorepo settings rule's grammar)")
@@ -117,9 +118,11 @@ PY
 cp "$pkg/package.json" "$tmp/mm/control.json"
 mc_out="$(manifest_check "$tmp/mm/control.json")"
 if grep -q '^FAIL ' <<<"$mc_out"; then fail "manifest control: a copy of the manifest has failing lines"; else pass "manifest control: an unmutated copy of the manifest passes every rule"; fi
-manifest_mutant "a script outside the six" 'd["scripts"]["lint"] = "eslint ."' "scripts are exactly dev, build, test, typecheck, e2e, e2e:prepare"
+manifest_mutant "a script outside the seven" 'd["scripts"]["lint"] = "eslint ."' "scripts are exactly dev, build, test, typecheck, e2e, e2e:prepare, flows:check"
 manifest_mutant "e2e:prepare made a no-op" 'd["scripts"]["e2e:prepare"] = "true"' "e2e:prepare is exactly"
 manifest_mutant "e2e:prepare with ||" 'd["scripts"]["e2e:prepare"] = "pnpm --filter @ds-scope/theme run build || true"' "e2e:prepare is exactly"
+manifest_mutant "flows:check made a no-op" 'd["scripts"]["flows:check"] = "true"' "flows:check is exactly"
+manifest_mutant "flows:check with an unquoted probe" 'd["scripts"]["flows:check"] = d["scripts"]["flows:check"].replace("\"$FLOWS_PROBE\"", "$FLOWS_PROBE")' "flows:check is exactly"
 manifest_mutant "the e2e script with ||" 'd["scripts"]["e2e"] = "playwright test || true"' "e2e is exactly"
 manifest_mutant "the e2e script without the type check" 'd["scripts"]["e2e"] = "playwright test"' "e2e is exactly"
 manifest_mutant "a second e2e runner" 'd["devDependencies"]["cypress"] = "catalog:"' "no router, data library"

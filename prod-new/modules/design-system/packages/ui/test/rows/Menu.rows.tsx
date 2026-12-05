@@ -28,7 +28,13 @@ export const rows: readonly Row[] = [
       </Menu>
     ),
   },
-  { component: 'Menu', state: 'closed, named by aria-label (an icon-only trigger)', render: () => <Menu items={items} aria-label="More actions">...</Menu> },
+  { component: 'Menu', state: 'closed, named by aria-label (an icon-only trigger)', render: () => <Menu items={items} aria-label="More actions">
+        <svg viewBox="0 0 12 4" width="12" height="4" focusable="false" aria-hidden="true">
+          <circle cx="2" cy="2" r="1.5" fill="currentColor" />
+          <circle cx="6" cy="2" r="1.5" fill="currentColor" />
+          <circle cx="10" cy="2" r="1.5" fill="currentColor" />
+        </svg>
+      </Menu> },
   { component: 'Menu', state: 'closed trigger, disabled', render: () => <Menu items={items} disabled>Actions</Menu> },
   { component: 'Menu', state: 'closed, no items', render: () => <Menu items={[]}>Actions</Menu> },
 ];

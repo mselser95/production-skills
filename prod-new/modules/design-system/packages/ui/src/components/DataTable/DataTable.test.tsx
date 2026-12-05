@@ -79,6 +79,14 @@ describe('DataTable semantics', () => {
     expect(th('Quantity').className).toContain('--end');
     expect(document.querySelector('.ds-data-table__glyph')?.getAttribute('aria-hidden')).toBe('true');
   });
+
+  it('the sort arrow is a graphic, not text: no text-contrast rule can apply to it, and aria-sort carries the state', () => {
+    render(table({ defaultSort: { key: 'qty', direction: 'descending' } }));
+    const glyph = th('Quantity').querySelector('.ds-data-table__glyph');
+    expect(glyph?.textContent).toBe('');
+    expect(glyph?.querySelector('svg[aria-hidden="true"] path')).not.toBeNull();
+    expect(th('Quantity').getAttribute('aria-sort')).toBe('descending');
+  });
 });
 
 describe('DataTable sorting', () => {

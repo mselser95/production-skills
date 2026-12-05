@@ -60,10 +60,26 @@ cases:
     lane: visible | held_out           # who may SEE this case (see Rules)
     mutation: <the one code change that must turn this RED — e.g. "skip the
                balance check in the transfer handler">
+
+flows:                                 # OPTIONAL: the user journeys a browser tier covers
+  - id: F1                             # F<N>, unique in the file
+    title: <one sentence: what the user does and sees>
+    covers: [AC-01, AC-02]             # >=1 case ids, each must exist in `cases`
+    screen: <optional: where it happens>
+    states: [<optional: the UI states it visits>]
 ```
 
 ## Rules
 
+- **Flows are optional.** A spec without `flows:` is checked exactly as before.
+  When present, `acceptance-coverage.sh` requires unique `F<N>` ids, a title,
+  a non-empty `covers` list with no duplicate AC, every id a case. The id
+  form is `F<N>` with no leading zero, ASCII digits only (`F1`, never `F01`).
+  `screen`, when present, is a non-empty string; `states`, when present, is a
+  non-empty list of strings. Any key beyond `id`, `title`, `covers`, `screen`,
+  `states` fails. `screen` and `states` exist so a
+  web tier's `e2e/flows.yaml` (F1-F6) can be carried as is. Matching flows to
+  the runner's tagged tests is the web gate's job, not this probe's.
 - **Ids** are `AC-NN`, unique in the file. Tests cite them as
   `acceptance:<feature>/AC-NN` in the provenance header (`provenance:
   derived` — the approved spec is the clause), one or more tests per case.

@@ -1890,6 +1890,21 @@ else
       o="$(sed 's/\x1b\[[0-9;]*m//g' <<<"$o")" # the runner may colour its summary whatever the environment says
       if [[ $rc -eq 0 && "$o" =~ Tests[^0-9]*([0-9]+)\ passed ]]; then pass "live: the gallery unit tests pass (${BASH_REMATCH[1]} tests: routes, discovery, verdicts, the known-failure list)"; else fail "live: gallery unit tests" "rc=$rc $(tail -n 5 <<<"$o" | head -c 240)"; fi
 
+      # behaviour mutant: the page registry drops one section's list, so the docs page registry test (docs-pages.test.ts) must go RED; control GREEN first
+      pg="$g/src/docs/pages.ts"; cp "$pg" "$tmp/pages.bak"
+      o="$(cd "$ws" && NO_COLOR=1 timeout 120 pnpm --dir apps/gallery exec vitest run test/docs-pages.test.ts 2>&1)"; rc=$?
+      if [[ $rc -ne 0 ]]; then fail "live: docs registry control (unmutated) is not green" "$(tail -n 3 <<<"$o" | head -c 240)"
+      else
+        sed '/^  \.\.\.PATTERN_PAGES,$/d' "$tmp/pages.bak" > "$pg"
+        if cmp -s "$pg" "$tmp/pages.bak"; then fail "live: docs registry mutant: the patch did not change pages.ts"
+        else
+          o="$(cd "$ws" && NO_COLOR=1 timeout 120 pnpm --dir apps/gallery exec vitest run test/docs-pages.test.ts 2>&1)"; rc=$?
+          o="$(sed 's/\x1b\[[0-9;]*m//g' <<<"$o")"
+          [[ $rc -ne 0 ]] && grep -Eq "(FAIL|×).*is exactly each section's overview" <<<"$o" && pass "live: docs registry mutant: a section's page list dropped from pages.ts turns the registry test RED (control GREEN)" || fail "live: docs registry mutant: not RED in the expected test" "$(tail -n 3 <<<"$o" | head -c 240)"
+        fi
+        cp "$tmp/pages.bak" "$pg"
+      fi
+
       gr="./e2e/support/guard-reporter.ts"
       pw_path="$g/node_modules/.bin:$PATH"
       sel() { (cd "$g" && PATH="$pw_path" timeout 150 playwright test --reporter=list,"$gr" "$@" 2>&1); }

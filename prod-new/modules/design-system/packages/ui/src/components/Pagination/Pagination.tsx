@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { cx } from '../../internal/cx.ts';
 import { useReportOnce } from '../../internal/devReport.ts';
 import { useUnnamedReport } from '../../internal/name.ts';
@@ -60,6 +60,17 @@ type PaginationBase = Omit<ComponentPropsWithRef<'nav'>, 'children' | 'role' | '
 type Mode = { hrefForPage: (page: number) => string; onPageChange?: undefined } | { onPageChange: (page: number) => void; hrefForPage?: undefined };
 export type PaginationProps = PaginationBase & Mode;
 
+const PREVIOUS = 'M6 1 1 6l5 5';
+const NEXT = 'M2 1l5 5-5 5';
+
+/** The previous / next arrow: a decorative graphic, not text, so the control has no visible text that its `aria-label` must contain (WCAG 2.5.3). It holds BOTH shapes and the stylesheet shows the one that fits the text direction (the character it replaced mirrored by itself). */
+const chevron = (direction: 'previous' | 'next'): ReactNode => (
+  <svg className="ds-pagination__chevron" viewBox="0 0 8 12" focusable="false" aria-hidden="true">
+    <path className="ds-pagination__chevron-ltr" fill="none" stroke="currentColor" strokeWidth="1.5" d={direction === 'previous' ? PREVIOUS : NEXT} />
+    <path className="ds-pagination__chevron-rtl" fill="none" stroke="currentColor" strokeWidth="1.5" d={direction === 'previous' ? NEXT : PREVIOUS} />
+  </svg>
+);
+
 const defaultPageLabel = (page: number): string => `Page ${page}`;
 
 /**
@@ -101,7 +112,7 @@ export function Pagination({
   if (!countOk) return null;
   const shown = pageOk ? page : integer(page) ? Math.min(Math.max(page, 1), pageCount) : 1;
   const items = paginationWindow(shown, pageCount, siblingsOk ? siblingCount : 1, boundaryOk ? boundaryCount : 1);
-  const control = (target: number, label: string, text: string, current: boolean, variant: 'primary' | 'secondary', disabled: boolean) => {
+  const control = (target: number, label: string, text: ReactNode, current: boolean, variant: 'primary' | 'secondary', disabled: boolean) => {
     if (hrefForPage !== undefined && !disabled) {
       return (
         <Link className="ds-pagination__link" variant="standalone" href={hrefForPage(target)} aria-label={label} aria-current={current ? 'page' : undefined}>
@@ -127,7 +138,7 @@ export function Pagination({
   return (
     <nav {...rest} ref={ref} role={undefined} aria-labelledby={undefined} className={cx('ds-pagination', className)}>
       <ul className="ds-pagination__list">
-        <li className="ds-pagination__item">{control(shown - 1, previousLabel, '‹', false, 'secondary', shown === 1)}</li>
+        <li className="ds-pagination__item">{control(shown - 1, previousLabel, chevron('previous'), false, 'secondary', shown === 1)}</li>
         {items.map((item) =>
           typeof item === 'number' ? (
             <li key={item} className="ds-pagination__item">
@@ -139,7 +150,7 @@ export function Pagination({
             </li>
           ),
         )}
-        <li className="ds-pagination__item">{control(shown + 1, nextLabel, '›', false, 'secondary', shown === pageCount)}</li>
+        <li className="ds-pagination__item">{control(shown + 1, nextLabel, chevron('next'), false, 'secondary', shown === pageCount)}</li>
       </ul>
     </nav>
   );

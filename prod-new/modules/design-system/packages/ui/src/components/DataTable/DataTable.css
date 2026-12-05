@@ -88,8 +88,14 @@
   font-size: var(--ds-font-size-xs);
 }
 
+.ds-data-table__arrow {
+  display: inline-block;
+  inline-size: var(--ds-font-size-xs);
+  block-size: var(--ds-font-size-xs);
+}
+
 /* Forced colours repaint borders in system colours; the cell and header edges are set explicitly so the grid lines stay visible,
-   and the sort button gets a visible edge. The arrow is text, so it stays drawn. NOT measured in a browser: this is a CSS-text test. */
+   and the sort button gets a visible edge. The arrow is an SVG filled with currentColor, so it stays drawn. NOT measured in a browser: this is a CSS-text test. */
 @media (forced-colors: active) {
   .ds-data-table__th,
   .ds-data-table__td,

@@ -243,7 +243,8 @@
   --ds-color-surface-disabled: #f1f3f5;
   --ds-color-border-subtle: #e4e7eb;
   --ds-color-border-default: #d0d5dc;
-  --ds-color-border-strong: #78818f;
+  --ds-color-border-control: #78818f;
+  --ds-color-border-strong: #5b6471;
   --ds-color-border-focus: #2559c4;
   --ds-color-border-disabled: #e4e7eb;
   --ds-color-action-primary-default: #2559c4;
@@ -265,7 +266,7 @@
   --ds-color-feedback-positive-border: #74cd9a;
   --ds-color-feedback-positive-text: #134f31;
   --ds-color-feedback-negative-bg: #fdeded;
-  --ds-color-feedback-negative-border: #ef8585;
+  --ds-color-feedback-negative-border: #e55a5a;
   --ds-color-feedback-negative-text: #741d1d;
   --ds-color-feedback-caution-bg: #fff6e5;
   --ds-color-feedback-caution-border: #fbbd3f;
@@ -297,7 +298,8 @@
   --ds-color-surface-disabled: #2b323c;
   --ds-color-border-subtle: #2b323c;
   --ds-color-border-default: #424a56;
-  --ds-color-border-strong: #78818f;
+  --ds-color-border-control: #78818f;
+  --ds-color-border-strong: #a3abb8;
   --ds-color-border-focus: #5d90f5;
   --ds-color-border-disabled: #2b323c;
   --ds-color-action-primary-default: #5d90f5;
@@ -319,7 +321,7 @@
   --ds-color-feedback-positive-border: #1c7f4b;
   --ds-color-feedback-positive-text: #a8e1bf;
   --ds-color-feedback-negative-bg: #571717;
-  --ds-color-feedback-negative-border: #b82a2a;
+  --ds-color-feedback-negative-border: #d33a3a;
   --ds-color-feedback-negative-text: #f6b2b2;
   --ds-color-feedback-caution-bg: #442b00;
   --ds-color-feedback-caution-border: #a06600;
@@ -352,7 +354,8 @@
     --ds-color-surface-disabled: #2b323c;
     --ds-color-border-subtle: #2b323c;
     --ds-color-border-default: #424a56;
-    --ds-color-border-strong: #78818f;
+    --ds-color-border-control: #78818f;
+    --ds-color-border-strong: #a3abb8;
     --ds-color-border-focus: #5d90f5;
     --ds-color-border-disabled: #2b323c;
     --ds-color-action-primary-default: #5d90f5;
@@ -374,7 +377,7 @@
     --ds-color-feedback-positive-border: #1c7f4b;
     --ds-color-feedback-positive-text: #a8e1bf;
     --ds-color-feedback-negative-bg: #571717;
-    --ds-color-feedback-negative-border: #b82a2a;
+    --ds-color-feedback-negative-border: #d33a3a;
     --ds-color-feedback-negative-text: #f6b2b2;
     --ds-color-feedback-caution-bg: #442b00;
     --ds-color-feedback-caution-border: #a06600;

@@ -61,6 +61,14 @@ The Switch finding (history). The gallery found that the checked switch thumb di
 
 Not proven. Other engines (one engine only). What a screen reader or another assistive technology says or does. Anything not in a rows file: a state the package does not list is not rendered, and a rows file is only as good as its states. The focus contrast is measured against the nearest opaque ancestor background, not against an image or a gradient. Forced colours is judged by the presence of a border or outline on the element that carries the control's shape, not by the colours the system picks. The 24 by 24 target of a checkbox with no visible label is measured on the element that receives the click (shrinking the native box turns it red). The automated scan finds only part of the accessibility problems (a floor, not a verdict). Behaviour: the rows render with callbacks that do nothing, so nothing here shows that a handler runs. Containment compares a box with the element that holds it: a graphic with no size inside a button makes the button grow to hold it (about 312 by 160 px), which lies inside its own box, so at 768 and 1280 px neither containment nor target size reports it and only the overflow check at 360 px does.
 
+## The docs site (the gallery)
+
+The gallery is also the docs site. Its pages are DISCOVERED, never listed by hand: Foundations (color, type, spacing, tokens), Components (one page per component, built from the `packages/ui/test/rows/*.rows.tsx` files, which are the stories) and Patterns (app shell, data list, form) live in `apps/gallery/src/docs/{foundations,components,patterns}` and are registered once in `src/docs/pages.ts`. `e2e/docs.spec.ts` loads every registered page in a real browser; its page list comes from the manifest, so a new page is covered with no edit to the spec, and `packages/ui/test/story-coverage.test.ts` fails when an exported component has no rows file (or a rows file names no component).
+
+Changesets. A change under `packages/*/src` needs a `.changeset/*.md` that names the package: run `make changeset-check BASE=<ref>` from the monorepo root (without `BASE`, only the changesets themselves are validated; an empty `BASE` is an error). The check is in `scripts/changeset-check.mjs`, node standard library only, and CI checks out depth 2 so the base exists.
+
+Flows gate. The acceptance spec may carry a `flows:` block. `pnpm --dir apps/web run flows:check` (the web app's `e2e/support/spec-flow-coverage.ts`) fails unless the spec's `flows:` ids, `e2e/flows.yaml` and the `@flow:<id>` tags of the Playwright tests are the same set.
+
 ## Token layers (`packages/tokens/src/json`)
 
 | File | Layer | Content |

@@ -36,3 +36,36 @@
   font-weight: var(--ds-font-weight-semibold);
   text-decoration: underline;
 }
+
+.ds-pagination__chevron {
+  display: inline-block;
+  inline-size: var(--ds-font-size-sm);
+  block-size: var(--ds-font-size-sm);
+}
+
+/* The chevron shows the shape for the text direction, as the character it replaced did. `:dir()` is refused by this package (test/css.ts: a production build may lower it
+   to a :lang() list), so the direction is read from the NEAREST element that carries a `dir` attribute, through inherited keyword properties: `html` sets the left-to-right
+   defaults first, a `dir` element later overrides them, and a nested dir="ltr" inside a dir="rtl" page turns it back. A direction that comes from CSS `direction` alone, with
+   no `dir` attribute, is NOT seen: the attribute is the contract. No `var()` fallback here: the package rule (test/rules.ts) refuses one, and the `html` rule is in this same file. */
+html {
+  --_chevron-ltr-display: inline;
+  --_chevron-rtl-display: none;
+}
+
+[dir='rtl'] {
+  --_chevron-ltr-display: none;
+  --_chevron-rtl-display: inline;
+}
+
+[dir='ltr'] {
+  --_chevron-ltr-display: inline;
+  --_chevron-rtl-display: none;
+}
+
+.ds-pagination__chevron-ltr {
+  display: var(--_chevron-ltr-display);
+}
+
+.ds-pagination__chevron-rtl {
+  display: var(--_chevron-rtl-display);
+}
