@@ -1,0 +1,20 @@
+{
+  "id": "infra-terraform",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "infra",
+  "placement": {
+    "infra/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "terraform",
+      "kind": "infra",
+      "language": "terraform",
+      "path": "infra/terraform"
+    }
+  ]
+}

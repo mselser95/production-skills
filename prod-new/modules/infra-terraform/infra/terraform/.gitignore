@@ -1,0 +1,11 @@
+.terraform/
+.cache/
+*.tfstate
+*.tfstate.*
+*.tfplan
+plan.json
+crash.log
+*.tfvars
+!*.auto.tfvars.json
+# lock files of modules/ are copied from envs/example at test time
+modules/*/.terraform.lock.hcl
