@@ -24,13 +24,21 @@
 # Needs python3 + PyYAML (the same dependency as parity-check.sh); without it the run
 # FAILS, it does not skip.
 set -uo pipefail
-# PART (a..f): which slice of the suite this process runs; the part files tests/db-observability[-b..-f]-selftest.sh set it and exec
-# this file. Each slice is a set of sections; the definitions every slice needs run in all of them.
-PART="${DBOBS_PART:-}"
-case "$PART" in a | b | c | d | e | f) ;; *) echo "db-observability: DBOBS_PART must be one of a b c d e f, got '$PART'" >&2; exit 2 ;; esac
-on() { [[ $PART == "$1" ]]; }
+# PART (a..f): which slice of the suite this process runs. It is DERIVED FROM THE INVOKED FILE NAME ($0, which the shell sets and no
+# part file can overwrite): tests/db-observability-selftest.sh is a, tests/db-observability-{b..f}-selftest.sh are b..f, and each SOURCES
+# this file. Run directly, or under any other name, this file refuses (exit 2). DBOBS_PART (or PART) in the environment is ignored.
+unset DBOBS_PART PART
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
 here="$(cd "${src%/*}/.." && pwd)"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then echo "db-observability: lib/db-observability-common.sh is sourced by a tests/db-observability[-b..-f]-selftest.sh part file, never run" >&2; exit 2; fi
+case "${0##*/}" in
+  db-observability-selftest.sh) PART=a ;;
+  db-observability-[b-f]-selftest.sh) PART="${0##*/}"; PART="${PART#db-observability-}"; PART="${PART%%-*}" ;;
+  *) echo "db-observability: '$0' is not a part file (db-observability-selftest.sh, db-observability-{b..f}-selftest.sh)" >&2; exit 2 ;;
+esac
+[[ -f $0 && "$(cd "$(dirname "$0")" && pwd)" == "$here" ]] || { echo "db-observability: part file '$0' is not beside lib/" >&2; exit 2; }
+if [[ ${1:-} == --print-part ]]; then echo "part=$PART"; exit 0; fi   # what the part-identity case reads
+on() { [[ $PART == "$1" ]]; }
 scripts="$(cd "$here/.." && pwd)"
 dbdir="$(cd "$here/../../db" && pwd)"
 obs="$dbdir/observability"
@@ -1541,6 +1549,25 @@ else flunk "CI wiring pin" "cannot read $workflow"; fi
 fi
 
 if on a; then
+# PART IDENTITY: the part is the letter in the invoked file's name; the environment never selects one, and no part file can name another's
+pid="$tmp/pid"; mkdir -p "$pid/tests/lib"; cp "$here/lib/db-observability-common.sh" "$pid/tests/lib/"
+cp "$here"/db-observability-selftest.sh "$here"/db-observability-[b-f]-selftest.sh "$pid/tests/"
+pid_bad=""; pid_got=""
+for pf in "" -b -c -d -e -f; do
+  pl="${pf#-}"; pl="${pl:-a}"
+  pid_out="$(env DBOBS_PART=b PART=e "$BASH" "$pid/tests/db-observability$pf-selftest.sh" --print-part 2>&1)"
+  [[ $pid_out == "part=$pl" ]] || pid_bad="$pid_bad [$pl: $pid_out]"; pid_got="$pid_got$pl"
+done
+sed 's|^\. |PART=b DBOBS_PART=b; . |' "$pid/tests/db-observability-c-selftest.sh" > "$pid/tests/c.new"
+cmp -s "$pid/tests/c.new" "$pid/tests/db-observability-c-selftest.sh" && pid_bad="$pid_bad [the lying-wrapper fixture changed nothing]"
+mv "$pid/tests/c.new" "$pid/tests/db-observability-c-selftest.sh"
+pid_out="$("$BASH" "$pid/tests/db-observability-c-selftest.sh" --print-part 2>&1)"; [[ $pid_out == "part=c" ]] || pid_bad="$pid_bad [c wrapper setting PART=b: $pid_out]"
+cp "$pid/tests/db-observability-d-selftest.sh" "$pid/tests/db-observability-x-selftest.sh"; cp "$pid/tests/db-observability-d-selftest.sh" "$pid/tests/other.sh"
+for pf in db-observability-x-selftest.sh other.sh; do "$BASH" "$pid/tests/$pf" --print-part >/dev/null 2>&1; [[ $? == 2 ]] || pid_bad="$pid_bad [$pf did not exit 2]"; done
+"$BASH" "$pid/tests/lib/db-observability-common.sh" --print-part >/dev/null 2>&1; [[ $? == 2 ]] || pid_bad="$pid_bad [the common file run directly did not exit 2]"
+if [[ -z $pid_bad && $pid_got == abcdef ]]; then pass "part identity: the part is the invoked file's name (six part files, env ignored, a lying or misnamed part file and the common file run directly exit 2)"; else flunk "part identity" "$pid_bad"; fi
+fi
+if on a; then
 if ((tree_git)); then
   if [[ "$(tree_status)" == "$tree0" ]]; then pass "the suite left the module's real tree unchanged (git status --porcelain --ignored)"
   else flunk "the suite changed the module's real tree" "$(diff <(printf '%s\n' "$tree0") <(tree_status) | head -n 5 | tr '\n' ' ')"; fi
@@ -1554,7 +1581,7 @@ for i in "${!TN[@]}"; do printf '  %4s  %s\n' "${TT[i]}" "${TN[i]}"; done
 # The skip count itself is pinned to what the host explains (one per part a and b exactly when promtool is absent; nothing else may skip).
 # A part fails on a mismatch (a case dropped or added; a new case must update the table), and part a also fails when a part file is missing
 # (a deleted part would otherwise take its cases with it, silently).
-declare -A PIN_TOTAL=([a]=375 [b]=22 [c]=54 [d]=13 [e]=31 [f]=71)
+declare -A PIN_TOTAL=([a]=376 [b]=22 [c]=54 [d]=13 [e]=31 [f]=71)
 ((HAVE_PT)) && PIN_TOTAL[b]=24   # with promtool part b also runs its three promtool cases (the one skip becomes 3 ok)
 want_skip=0; if [[ $PART == a || $PART == b ]] && ((HAVE_PT == 0)); then want_skip=1; fi
 if ((bad == 0)); then
