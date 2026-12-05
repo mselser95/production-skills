@@ -1,0 +1,4 @@
+# Managed by Ansible (base_hardening). Do not edit by hand.
+{% for item in base_hardening_sysctl | dict2items | sort(attribute='key') %}
+{{ item.key }} = {{ item.value }}
+{% endfor %}

@@ -1,0 +1,61 @@
+---
+- name: Ensure the sshd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the sshd hardening drop-in
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+    # `sshd -t -f` on the drop-in alone: it holds only global keywords, so it is a complete config file.
+    validate: "{{ base_hardening_sshd_validate_cmd }}"
+  notify: Reload sshd
+
+- name: Ensure the sysctl drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/sysctl.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the sysctl hardening drop-in
+  ansible.builtin.template:
+    src: sysctl-hardening.conf.j2
+    dest: /etc/sysctl.d/90-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload sysctl
+
+- name: Ensure the role config directory exists
+  ansible.builtin.file:
+    path: "{{ base_hardening_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install the API token file
+  ansible.builtin.copy:
+    content: "{{ base_hardening_api_token }}\n"
+    dest: "{{ base_hardening_config_dir }}/api-token"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: base_hardening_api_token | length > 0
+
+- name: Ensure the admin account has no login shell and a locked password
+  ansible.builtin.user:
+    name: "{{ base_hardening_admin_user }}"
+    shell: /usr/sbin/nologin
+    password_lock: true
+    create_home: false

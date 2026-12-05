@@ -1,0 +1,5 @@
+# Managed by Ansible (base_hardening). Do not edit by hand.
+PermitRootLogin {{ base_hardening_ssh_permit_root_login }}
+PasswordAuthentication {{ base_hardening_ssh_password_authentication }}
+MaxAuthTries {{ base_hardening_ssh_max_auth_tries }}
+X11Forwarding {{ base_hardening_ssh_x11_forwarding }}

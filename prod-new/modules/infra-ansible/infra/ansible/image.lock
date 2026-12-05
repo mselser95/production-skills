@@ -1,0 +1,6 @@
+# image.lock: the control-node base image. Line oriented `key = value`, read by scripts/infra-ansible-check.sh.
+# Reproduce: docker buildx imagetools inspect python:3.13-slim-bookworm  (use the INDEX digest).
+verified_utc = 2026-12-04
+python.image = python
+python.tag = 3.13-slim-bookworm
+python.digest = sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3

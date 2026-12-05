@@ -1,0 +1,3 @@
+---
+base_hardening_ssh_max_auth_tries: 2
+# Secrets come from a vault file (vault.yml next to this file, encrypted) or a lookup; never inline.

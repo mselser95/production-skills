@@ -1,0 +1,7 @@
+---
+- name: Apply the baseline to every host
+  hosts: baseline
+  become: true
+  gather_facts: false
+  roles:
+    - role: base_hardening

@@ -1,0 +1,20 @@
+{
+  "id": "infra-ansible",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "infra",
+  "placement": {
+    "infra/ansible/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "ansible",
+      "kind": "infra",
+      "language": "ansible",
+      "path": "infra/ansible"
+    }
+  ]
+}

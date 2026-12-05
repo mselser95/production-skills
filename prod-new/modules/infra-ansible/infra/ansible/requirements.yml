@@ -1,0 +1,3 @@
+---
+collections: []
+# Pin every collection exactly: - name: ns.coll / version: "==X.Y.Z" (the check refuses ranges and "latest").
