@@ -68,3 +68,15 @@ the three lists there. Its tests render its pages directly.
   value is an error, never a silent pass (changesets, 2026-12-05).
 - A token VALUE change greps every consumer first: states that rely on two tokens differing (hover, focus, active) and decorative uses
   that the change makes heavier. Prefer a new semantic token over moving a shared one (foundations, 2026-12-05).
+- A probe checks the exit status of every interpreter it runs (awk, python, grep) and FAILS on a crash, never prints ok; it
+  validates patterns with the SAME engine that applies them (grep vs mawk differ) (vocab-probe, 2026-12-05).
+- A selftest never asserts on SHARED state (/tmp, the invoker $HOME, ~/.cache): evidence-record runs up to 4 suites at once. Use dirs
+  private to the run, or a static check of the source (install-smoke, 2026-12-05).
+- No env var may choose an EXECUTABLE in a script the owner runs live (SMOKE_INSTALL_SH ran any file): tests copy the script into a temp
+  tree with fakes beside it instead (live-smoke, 2026-12-05).
+- Before any cp -R / rm -rf / chmod -R on a path derived from a SOURCE tree, refuse symlinks ([[ -L ]]) and copy contents (src/.), never the
+  entry: a symlinked skill dir made install.sh delete the real references/ (install.sh, 2026-12-05).
+- Lint every shell file you touch with CI's exact shellcheck before hand-back: `bash /Users/matiasselser/.claude-bloxroute/jobs/d1e79d60/tmp/lint-pinned.sh . <files>` must print LINT OK
+  (batch-6 train went red on 2 warnings no agent ran). A gate never takes its SCOPE from an env var: a filter is an explicit argument (VOCAB_FILTER, 2026-12-05).
+- Before hand-back run ALL fast gates, not one linter: `bash /Users/matiasselser/.claude-bloxroute/jobs/d1e79d60/tmp/check-fast.sh <your worktree>` must end
+  CHECK-FAST rc=0 (batch-6 train went red 3 times on shellcheck, gate-hygiene and probe-wiring). A new script nothing runs needs an EXCEPT entry with a reason.

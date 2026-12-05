@@ -1,0 +1,16 @@
+{
+  "tasks": [
+    {"id": "T-weights-merge", "estimate": 1,
+     "goal": "selftest-weights.sh gains a merge mode: rows for suites present in the results file are rewritten, rows of suites with no line are kept, a weighed suite missing from both is still an error; pinned with mutants in evidence-shard-selftest",
+     "files": ["scripts/selftest-weights.sh", "scripts/tests/evidence-shard-selftest.sh"]},
+    {"id": "T-runonce-lint-timeout", "estimate": 1,
+     "goal": "run-once.sh passes LINT_FILE_TIMEOUT through its env allowlist (lint-parallel.sh reads it), documented with its reader; pinned in run-once-selftest",
+     "files": ["scripts/run-once.sh", "scripts/tests/run-once-selftest.sh"]},
+    {"id": "T-probe-wiring-continuations", "estimate": 1,
+     "goal": "probe-wiring joins backslash-continued lines before matching, so `echo x \\` + a source/bash line on the next line no longer counts as driven; same for source; pinned with cases and mutants in probe-wiring-selftest",
+     "files": ["_shared/probes/probe-wiring.sh", "_shared/probes/probe-wiring-selftest.sh"]},
+    {"id": "T-ssr-scenario-r-scaffold", "estimate": 2,
+     "goal": "single-suite-run scenario R ('could not produce a sample profile') passes when the suite runs whole inside a scaffolded repo; find the cause first; mirror stays byte-identical; TEMPLATE-DIGEST and frozen service-go digests re-recorded",
+     "files": ["_shared/probes/single-suite-run-core.sh", "prod-new/template/scripts/tests/single-suite-run-selftest.sh", "prod-new/TEMPLATE-DIGEST", "scripts/tests/fixtures/assemble-golden-d020897.txt"]}
+  ]
+}

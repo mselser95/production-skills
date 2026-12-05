@@ -1,0 +1,54 @@
+{
+ "tasks": [
+  {
+   "id": "T-ds-skeleton",
+   "estimate": 1,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Skeleton/Skeleton.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Skeleton/Skeleton.css",
+    "prod-new/modules/design-system/packages/ui/src/components/Skeleton/Skeleton.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/Skeleton.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-emptystate",
+   "estimate": 1,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/EmptyState/EmptyState.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/EmptyState/EmptyState.css",
+    "prod-new/modules/design-system/packages/ui/src/components/EmptyState/EmptyState.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/EmptyState.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-pagination",
+   "estimate": 2,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Pagination/Pagination.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Pagination/Pagination.css",
+    "prod-new/modules/design-system/packages/ui/src/components/Pagination/Pagination.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/Pagination.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-wire-batch",
+   "estimate": 1,
+   "depends_on": [
+    "T-ds-skeleton",
+    "T-ds-emptystate",
+    "T-ds-pagination"
+   ],
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/index.ts",
+    "prod-new/modules/design-system/packages/ui/README.md",
+    "prod-new/modules/design-system/packages/ui/test/support/rendered.ts",
+    "prod-new/modules/design-system/packages/ui/test/interactive.test.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Skeleton/Skeleton.tsx",
+    "prod-new/modules/design-system/packages/ui/test/batch2-components-readme.test.tsx"
+   ]
+  }
+ ],
+ "ejected": {
+  "T-ds-progress": "forced-colours contrast needs system colours (Firefox dark 1.23:1); depends on T-ds-guard-system-colours -> batch 3"
+ }
+}

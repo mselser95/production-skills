@@ -1,0 +1,83 @@
+{
+ "tasks": [
+  {
+   "id": "T-ds-guard-system-colours",
+   "estimate": 1,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/test/css.ts",
+    "prod-new/modules/design-system/packages/ui/test/css-contract.test.ts",
+    "prod-new/modules/design-system/packages/ui/test/rules.ts"
+   ]
+  },
+  {
+   "id": "T-ds-progress",
+   "estimate": 1,
+   "depends_on": [
+    "T-ds-guard-system-colours"
+   ],
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Progress/Progress.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Progress/Progress.css",
+    "prod-new/modules/design-system/packages/ui/src/components/Progress/Progress.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/Progress.rows.tsx",
+    "prod-new/modules/design-system/packages/ui/test/browser-floor.ts"
+   ]
+  },
+  {
+   "id": "T-ds-tabs",
+   "estimate": 3,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Tabs/Tabs.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Tabs/Tabs.css",
+    "prod-new/modules/design-system/packages/ui/src/components/Tabs/Tabs.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/Tabs.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-appbar",
+   "estimate": 2,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/AppBar/AppBar.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/AppBar/AppBar.css",
+    "prod-new/modules/design-system/packages/ui/src/components/AppBar/AppBar.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/AppBar.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-menu",
+   "estimate": 3,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Menu/Menu.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Menu/Menu.css",
+    "prod-new/modules/design-system/packages/ui/src/components/Menu/Menu.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/Menu.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-datatable",
+   "estimate": 3,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/DataTable/DataTable.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/DataTable/DataTable.css",
+    "prod-new/modules/design-system/packages/ui/src/components/DataTable/DataTable.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/DataTable.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-wire-batch3",
+   "estimate": 1,
+   "depends_on": [
+    "T-ds-tabs",
+    "T-ds-appbar",
+    "T-ds-menu",
+    "T-ds-datatable",
+    "T-ds-progress"
+   ],
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/index.ts",
+    "prod-new/modules/design-system/packages/ui/README.md"
+   ]
+  }
+ ],
+ "notes": "Divider is the README walk-through example (ds-ui-selftest live section creates it in scratch): a real Divider needs the walk-through renamed first, a task owning README.md + scripts/tests/ds-ui-selftest.sh. Num needs a decision on ui -> format dependency."
+}

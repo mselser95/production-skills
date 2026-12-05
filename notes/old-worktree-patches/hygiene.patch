@@ -1,0 +1,339 @@
+diff --git a/_shared/probes/gate-hygiene-fitness-selftest.sh b/_shared/probes/gate-hygiene-fitness-selftest.sh
+index ef7f3de..1b37387 100755
+--- a/_shared/probes/gate-hygiene-fitness-selftest.sh
++++ b/_shared/probes/gate-hygiene-fitness-selftest.sh
+@@ -64,5 +64,173 @@ run d_no_pipefail 0 $'#!/usr/bin/env bash\nset -u\nproduce | grep -q x && echo f
+ # (e) the construct inside a quoted fixture string is data, not code.
+ run e_quoted_fixture_text 0 $'#!/usr/bin/env bash\nset -uo pipefail\ncheck FIRE "plain pipe" \'go doc ./p | grep -q Foo\''
+ 
++
++# ---------------------------------------------------------------------------
++# Cases for the one-pass `sed` read (the speed change) and what it must not break.
++# Each names the mutation it exists to catch. provenance: candidate -- from the
++# independent review of that change; ttl: 2027-06-01; pinning: true for the exact
++# line numbers and process counts, which are measured and not ratified properties.
++# ---------------------------------------------------------------------------
++echo "gate-hygiene-fitness selftest (one-pass strip: alignment, fallback, cleanup, speed)"
++
++pass() { printf '  ok    %-62s\n' "$1"; ok=$((ok+1)); }
++fail() { printf '  FAIL  %-62s %s\n' "$1" "$2"; failed=$((failed+1)); }
++
++# fx NAME -- make a fresh fixture dir "$work/NAME" with scripts/; echoes the dir.
++fx() { local d="$work/$1"; rm -rf "$d"; mkdir -p "$d/scripts"; printf '%s' "$d"; }
++
++# real tool paths, resolved before any wrapper dir exists.
++REAL_SED="$(command -v sed)"; REAL_GREP="$(command -v grep)"; REAL_AWK="$(command -v awk || true)"
++
++# LOCALES -- captured first: `locale -a | grep -q` is the very pipefail race this gate refuses.
++LOCALES="$(locale -a 2>/dev/null || true)"
++# loc_name WANT -- the installed spelling of a locale (Linux says C.utf8, macOS C.UTF-8), or fail.
++loc_name() {
++  local want l; want=$(printf '%s' "$1" | tr -d '-' | tr 'A-Z' 'a-z')
++  while IFS= read -r l; do
++    [[ "$(printf '%s' "$l" | tr -d '-' | tr 'A-Z' 'a-z')" == "$want" ]] && { printf '%s' "$l"; return 0; }
++  done <<<"$LOCALES"
++  return 1
++}
++
++# wrappers NAME -- a dir of counting sed/grep/awk; each appends its name to $HYG_COUNT then execs the real tool.
++wrappers() {
++  local wd="$work/$1"; mkdir -p "$wd"
++  local t real
++  for t in sed grep awk; do
++    case $t in sed) real=$REAL_SED;; grep) real=$REAL_GREP;; awk) real=$REAL_AWK;; esac
++    [[ -n "$real" ]] || continue
++    printf '#!/bin/sh\necho %s >> "$HYG_COUNT"\nexec %s "$@"\n' "$t" "$real" > "$wd/$t"; chmod +x "$wd/$t"
++  done
++  printf '%s' "$wd"
++}
++count_of() { "$REAL_GREP" -cx "$2" "$1" 2>/dev/null || true; }   # file, tool
++
++# --- lockstep: comment and blank lines must not shift the stripped text. -------
++# Catches: the fd-3 read moved after the comment `continue` (an off-by-one that
++# every other case here passes by accident, because line 1 is a shebang).
++d=$(fx lockstep_before)
++printf '%s\n' '#!/usr/bin/env bash' 'set -o pipefail' '# c1' '' '# c2' '   ' 'produce | grep -q x' 'echo ok' '# note' 'produce | grep -qF y' 'echo end' > "$d/scripts/fixture.sh"
++out=$( cd "$d" && bash "$SUBJECT" scripts 2>&1 ); rc=$?
++if (( rc == 1 )) && grep -qF 'fixture.sh:7 ' <<<"$out" && grep -qF 'fixture.sh:10 ' <<<"$out" && (( $(grep -c GREPQ <<<"$out") == 2 )); then
++  pass lockstep_comments_and_blanks_before_trigger; else fail lockstep_comments_and_blanks_before_trigger "rc=$rc: $(grep GREPQ <<<"$out" | tr '\n' '|')"; fi
++d=$(fx lockstep_between)
++printf '%s\n' 'set -o pipefail' 'produce | grep -q a' '# one' '# two' '# three' '' 'echo mid' 'produce | grep -q b' > "$d/scripts/fixture.sh"
++out=$( cd "$d" && bash "$SUBJECT" scripts 2>&1 ); rc=$?
++if (( rc == 1 )) && grep -qF 'fixture.sh:2 ' <<<"$out" && grep -qF 'fixture.sh:8 ' <<<"$out" && (( $(grep -c GREPQ <<<"$out") == 2 )); then
++  pass lockstep_comments_between_two_triggers; else fail lockstep_comments_between_two_triggers "rc=$rc: $(grep GREPQ <<<"$out" | tr '\n' '|')"; fi
++
++# --- R3: the last line of a file with no trailing newline is scanned. ----------
++# Catches: `while read` without `|| [[ -n $line ]]` (the pre-existing blind spot), on the source read AND on fd 3.
++d=$(fx nonl_source_rule); printf 'set -o pipefail\necho hi\npkill -x name' > "$d/scripts/fixture.sh"
++out=$( cd "$d" && bash "$SUBJECT" scripts 2>&1 ); rc=$?
++if (( rc == 1 )) && grep -qF 'fixture.sh:3 ' <<<"$out"; then pass final_line_without_newline_source_rule; else fail final_line_without_newline_source_rule "rc=$rc"; fi
++d=$(fx nonl_stripped_rule); printf 'set -o pipefail\necho hi\nproduce | grep -q x' > "$d/scripts/fixture.sh"
++out=$( cd "$d" && bash "$SUBJECT" scripts 2>&1 ); rc=$?
++if (( rc == 1 )) && grep -qF 'fixture.sh:3 ' <<<"$out"; then pass final_line_without_newline_stripped_rule; else fail final_line_without_newline_stripped_rule "rc=$rc"; fi
++
++# --- invalid bytes in the MIDDLE of a file, under a UTF-8 locale. --------------
++# Catches: the fallback removed. sed aborts at the bad line in a UTF-8 locale; the
++# later GREPQ line must still be judged on ITS OWN stripped text.
++d=$(fx badbytes); printf 'set -o pipefail\necho ok\nprintf \xff\xfe x\necho ok\nproduce | grep -q x\n' > "$d/scripts/fixture.sh"
++base=$( cd "$d" && LC_ALL=C bash "$SUBJECT" scripts 2>/dev/null ); baserc=$?
++skipped=0; tried=0
++for loc in en_US.UTF-8 C.UTF-8; do
++  if ! real_loc=$(loc_name "$loc"); then printf '  skip  %-62s locale %s not installed\n' "invalid_bytes_middle_$loc" "$loc"; skipped=$((skipped+1)); continue; fi
++  tried=$((tried+1))
++  got=$( cd "$d" && LC_ALL=$real_loc bash "$SUBJECT" scripts 2>/dev/null ); grc=$?
++  if (( grc == 1 )) && (( baserc == 1 )) && [[ "$got" == "$base" ]] && grep -qF 'fixture.sh:5 ' <<<"$got"; then pass "invalid_bytes_middle_$loc"; else fail "invalid_bytes_middle_$loc" "rc=$grc base=$baserc got=[$got] base=[$base]"; fi
++done
++(( tried > 0 )) || { printf '  skip  %-62s no UTF-8 locale installed: the fallback is not exercised here\n' invalid_bytes_middle_all_locales; skipped=$((skipped+1)); }
++
++# --- speed guard: external processes do not scale with lines. -------------------
++# Catches: a per-line fork coming back; the fallback decided once per RUN instead of per file.
++# N, plain case: one valid 3,000-line file costs 1 sed (the pass) + 2 grep (set -e / pipefail probes) = 3; allow 4 in all.
++wd=$(wrappers wrap_plain); cf="$work/count_plain"; : > "$cf"
++d=$(fx speed_plain); { echo 'set -uo pipefail'; i=0; while (( i < 3000 )); do echo "echo \"line $i\" 'x'"; i=$((i+1)); done; } > "$d/scripts/fixture.sh"
++out=$( cd "$d" && PATH="$wd:$PATH" HYG_COUNT="$cf" bash "$SUBJECT" scripts 2>&1 ); rc=$?
++tot=$("$REAL_GREP" -c . "$cf" || true)
++if (( rc == 0 )) && (( tot <= 4 )) && (( $(count_of "$cf" sed) <= 1 )); then pass "speed_3000_lines_total_${tot}_external_procs_le_4"; else fail speed_3000_lines_external_procs "rc=$rc total=$tot sed=$(count_of "$cf" sed)"; fi
++# Two files: invalid bytes (5 non-comment lines) then valid 3,000 lines. Bound for sed:
++# valid file 1 + invalid file (1 failed pass + 1 per NON-COMMENT line = 5) = 7. A per-run
++# fallback would pay ~3,000 for the second file.
++if two_loc=$(loc_name en_US.UTF-8 || loc_name C.UTF-8); then
++  wd=$(wrappers wrap_two); cf="$work/count_two"; : > "$cf"
++  d=$(fx speed_two); printf '# bad\nset -uo pipefail\necho a\nprintf \xff x\necho b\necho c\n' > "$d/scripts/a_bad.sh"
++  cp "$work/speed_plain/scripts/fixture.sh" "$d/scripts/b_valid.sh"
++  out=$( cd "$d" && LC_ALL=$two_loc PATH="$wd:$PATH" HYG_COUNT="$cf" bash "$SUBJECT" scripts 2>&1 ); rc=$?
++  nsed=$(count_of "$cf" sed)
++  if (( rc == 0 )) && (( nsed <= 7 )); then pass "fallback_is_per_file_sed_${nsed}_le_7"; else fail fallback_is_per_file "rc=$rc sed=$nsed (bound 7)"; fi
++else
++  printf '  skip  %-62s no UTF-8 locale installed\n' fallback_is_per_file; skipped=$((skipped+1))
++fi
++
++# --- R2: a sed that loses a line must not shift every later line. ---------------
++# Catches: the desync guard removed (the later line would be judged on the NEXT line's text).
++wd="$work/wrap_dropper"; mkdir -p "$wd"
++printf '#!/bin/sh\n%s "$@" | %s 2d\n' "$REAL_SED" "$REAL_SED" > "$wd/sed"; chmod +x "$wd/sed"
++d=$(fx desync); printf '%s\n' 'set -o pipefail' 'echo hi' 'produce | grep -q x' 'echo done' > "$d/scripts/fixture.sh"
++out=$( cd "$d" && PATH="$wd:$PATH" bash "$SUBJECT" scripts 2>&1 ); rc=$?
++if (( rc == 1 )) && grep -qF 'fixture.sh:3 ' <<<"$out" && (( $(grep -c GREPQ <<<"$out") == 1 )); then pass desync_guard_rescans_per_line; else fail desync_guard_rescans_per_line "rc=$rc: $out"; fi
++
++# --- R1 / M9: no temp file -> still scan, say so once, never report clean. -----
++# Catches: mktemp failure turned into "skip the file" (clean, rc 0), or into a bare exit.
++d=$(fx notmp); printf '%s\n' 'set -o pipefail' 'produce | grep -q x' > "$d/scripts/fixture.sh"
++out=$( cd "$d" && TMPDIR="/nonexistent-$$-$RANDOM" bash "$SUBJECT" scripts 2>&1 ); rc=$?
++if (( rc == 1 )) && grep -qF 'fixture.sh:2 ' <<<"$out" && ! grep -qF 'clean' <<<"$out" && (( $(grep -c 'cannot create a temp file' <<<"$out") == 1 )); then
++  pass no_temp_dir_still_scans_never_clean; else fail no_temp_dir_still_scans_never_clean "rc=$rc: $out"; fi
++ro="$work/readonly"; rm -rf "$ro"; mkdir -p "$ro"; chmod 0555 "$ro"
++if ( : > "$ro/probe" ) 2>/dev/null; then
++  printf '  skip  %-62s directory is writable despite 0555 (running as root)\n' no_temp_readonly_dir; skipped=$((skipped+1)); rm -f "$ro/probe"
++else
++  out=$( cd "$d" && TMPDIR="$ro" bash "$SUBJECT" scripts 2>&1 ); rc=$?
++  if (( rc == 1 )) && grep -qF 'fixture.sh:2 ' <<<"$out" && ! grep -qF 'clean' <<<"$out"; then pass no_temp_readonly_dir_still_scans; else fail no_temp_readonly_dir_still_scans "rc=$rc: $out"; fi
++fi
++chmod 0755 "$ro"
++
++# --- temp-file cleanup on every way out. ----------------------------------------
++# Catches: the per-file rm dropped (leak after normal end); the EXIT trap removed
++# (leak when killed mid-scan or on the early exit).
++tdir="$work/tmpd"; rm -rf "$tdir"; mkdir -p "$tdir"
++# two files: a leak per file shows up even though the EXIT trap removes the last one.
++d=$(fx cleanup_ok); printf '%s\n' 'set -uo pipefail' 'echo hi' > "$d/scripts/fixture.sh"; cp "$d/scripts/fixture.sh" "$d/scripts/second.sh"
++( cd "$d" && TMPDIR="$tdir" bash "$SUBJECT" scripts >/dev/null 2>&1 )
++if [[ -z "$(ls -A "$tdir")" ]]; then pass tmp_removed_after_normal_run; else fail tmp_removed_after_normal_run "left: $(ls "$tdir")"; fi
++rm -rf "$tdir"; mkdir -p "$tdir"
++d=$(fx cleanup_empty); rm -rf "$d/scripts"; mkdir -p "$d/scripts"
++( cd "$d" && TMPDIR="$tdir" bash "$SUBJECT" scripts >/dev/null 2>&1 ); rc=$?
++if (( rc == 2 )) && [[ -z "$(ls -A "$tdir")" ]]; then pass tmp_absent_after_early_exit_no_sources; else fail tmp_absent_after_early_exit_no_sources "rc=$rc left: $(ls "$tdir")"; fi
++
++# signals: start a scan of a large file, wait (bounded) until its temp file exists,
++# signal it, assert the dir is empty. If the scan finished first the case is
++# INCONCLUSIVE and FAILS. SIGINT is ignored by a background job of a
++# non-interactive shell, so it is started through perl which restores the default.
++d=$(fx cleanup_big); { echo 'set -uo pipefail'; i=0; while (( i < 40000 )); do echo "echo \"l $i\" 'x'"; i=$((i+1)); done; } > "$d/scripts/fixture.sh"
++sigcase() { # name signal bash
++  local name="$1" sig="$2" sh="$3" pid i rc left
++  rm -rf "$tdir"; mkdir -p "$tdir"
++  if [[ "$sig" == INT ]]; then
++    command -v perl >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1 || { printf '  skip  %-62s needs perl (restores SIGINT) and pgrep\n' "$name"; skipped=$((skipped+1)); return; }
++    ( cd "$d" && TMPDIR="$tdir" exec perl -e '$SIG{INT}="DEFAULT"; exec @ARGV' "$sh" "$SUBJECT" scripts >/dev/null 2>&1 ) & pid=$!
++  else
++    ( cd "$d" && TMPDIR="$tdir" exec "$sh" "$SUBJECT" scripts >/dev/null 2>&1 ) & pid=$!
++  fi
++  # Wait for the temp file AND for the one-pass sed child to be gone: bash swallows a
++  # SIGINT that arrives while a foreground child (the sed) runs and that child was not
++  # itself signalled, so a signal in that window would test nothing.
++  i=0; while { [[ -z "$(ls -A "$tdir")" ]] || pgrep -P "$pid" >/dev/null 2>&1; } && kill -0 "$pid" 2>/dev/null && (( i < 400 )); do sleep 0.05; i=$((i+1)); done
++  if ! kill -0 "$pid" 2>/dev/null || [[ -z "$(ls -A "$tdir")" ]]; then fail "$name" "inconclusive: scan ended or no temp file before the signal"; wait "$pid" 2>/dev/null; return; fi
++  kill -"$sig" "$pid"; wait "$pid" 2>/dev/null; rc=$?
++  left="$(ls -A "$tdir")"
++  if (( rc > 128 )) && [[ -z "$left" ]]; then pass "$name"; else fail "$name" "rc=$rc (want >128: killed mid-scan) left: $left"; fi
++}
++shells=("$(command -v bash)"); [[ -x /bin/bash && "$(/bin/bash -c 'echo $BASH_VERSION')" != "$("${shells[0]}" -c 'echo $BASH_VERSION')" ]] && shells+=(/bin/bash)
++for sh in "${shells[@]}"; do
++  v=$("$sh" -c 'echo ${BASH_VERSINFO[0]}')
++  sigcase "tmp_removed_on_TERM_mid_scan_bash$v" TERM "$sh"
++  sigcase "tmp_removed_on_INT_mid_scan_bash$v" INT "$sh"
++done
++(( skipped == 0 )) || echo "  note: $skipped case(s) skipped explicitly above"
++
+ echo "$ok ok, $failed failed"
+ (( failed == 0 )) || exit 1
+diff --git a/prod-new/TEMPLATE-DIGEST b/prod-new/TEMPLATE-DIGEST
+index 0607add..a42e9d3 100644
+--- a/prod-new/TEMPLATE-DIGEST
++++ b/prod-new/TEMPLATE-DIGEST
+@@ -7,8 +7,8 @@
+ # When this changes, EVERY repo scaffolded from an older template is behind.
+ # That is the point: the change has to be acknowledged in the commit that
+ # makes it, rather than discovered by whoever scaffolds next.
+-digest: 06cdcb2dee8d5b6e5c1f8e5c4b9ee6c9b170a67dc55531c660f6d633abbd0556
+-short: 06cdcb2dee8d
++digest: c65b9313415f44bdd232e6018df876c26b1d3632c93065290f5735e9c610d747
++short: c65b9313415f
+ files: 40
+ per_file:
+   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
+@@ -19,7 +19,7 @@ per_file:
+   scripts/check-template-drift.sh: 277411db2c3b54801c413e70e09d76a42b5f956023e7f62f818d8edb96e339be
+   scripts/coverage.sh: 9ca791aaa31b8ce26ea7ede20c81d2085dffac5fdca0409f971530f3c64a19cd
+   scripts/error-handling-fitness.sh: cfb96953c7727fa872db162123963cfe5aca65102eeb6168cb7d08c7c9dd1327
+-  scripts/gate-hygiene-fitness.sh: 19ba625dadf1af456715c4a3305e08ce252341e890fd6633df61ebd30375859f
++  scripts/gate-hygiene-fitness.sh: 1ded5cf6e47459e654427d4b1a18f9f13c252c42e8e5fbad0a51f37a0c97f831
+   scripts/gate-run.sh: 129bf396e14b711dd7e50fd2a0b50b806dac37e5fc2cf4b44099794efa66d5b0
+   scripts/kill-durability.sh: 494dd7a07342e9087aa4a08068ccf1c1c3d26d423bede409957f38475fde3652
+   scripts/no-unfilled-slots.sh: d175595ad719026b7d0e240bebe4b46620f5c33b53ecc1409c32105ebbe848e8
+diff --git a/prod-new/template/scripts/gate-hygiene-fitness.sh b/prod-new/template/scripts/gate-hygiene-fitness.sh
+index 92b0881..9f04155 100755
+--- a/prod-new/template/scripts/gate-hygiene-fitness.sh
++++ b/prod-new/template/scripts/gate-hygiene-fitness.sh
+@@ -52,6 +52,8 @@
+ #     correct code gets widened until it is gone.
+ #   * anything inside a heredoc or a single-quoted block, which this pass does
+ #     not tokenize.
++#   * under bash 3.2 `read` truncates a line at a NUL byte, so a line containing
++#     one is judged on its stripped-then-truncated form; bash 4+ and Linux are unaffected.
+ #
+ # It has no known false positives over this template, which is the other half
+ # of the bargain.
+@@ -111,40 +113,31 @@ findings=0
+ # (normal end, early exit, INT/TERM -- bash runs the EXIT trap for those).
+ strip_tmp=""
+ trap '[[ -n "$strip_tmp" ]] && rm -f "$strip_tmp"' EXIT
+-report() { printf '  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; findings=$((findings+1)); }
++# In one-pass mode a file's findings are held until the file is known to be in
++# lockstep with its stripped copy (see scan_file), so a rescan cannot report twice.
++report() {
++  if (( per_line )); then
++    printf '  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; findings=$((findings+1))
++  else
++    printf -v one '  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; file_out+="$one"; file_findings=$((file_findings+1))
++  fi
++}
++no_tmp=0; per_line=0; file_out=""; file_findings=0; one=""
+ 
+-for f in "${files[@]}"; do
+-  # This file documents the patterns it hunts, so scanning it finds its own
+-  # prose. Named explicitly rather than skipped by a wildcard, so a future
+-  # exclusion has to be argued for.
+-  [[ "$f" == */gate-hygiene-fitness.sh ]] && continue
+-  [[ "$f" == */gate-hygiene-fitness-selftest.sh ]] && continue
+-
+-  uses_set_e=0
+-  grep -qE '^[[:space:]]*set[[:space:]]+-[a-z]*e' "$f" && uses_set_e=1
+-  # pipefail, however it was spelled. The first version of this line required
+-  # `-o` as a separate token and therefore missed `set -euo pipefail`, which is
+-  # how almost every script in this repo spells it -- a rule that could not
+-  # fire, found by mutation and not by reading, for the third time in this
+-  # file. The lesson is in the pattern, not in the regex: a detector whose
+-  # trigger condition is itself a match must be mutated too, not only the
+-  # thing it detects.
+-  uses_pipefail=0
+-  grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$f" && uses_pipefail=1
+-
+-  n=0
+-  # The quote-stripped text of the WHOLE file, one sed process per file (not one
+-  # per line), read in lockstep with the source on fd 3. sed is line-for-line, so
+-  # line N there is line N here; it is read BEFORE the comment `continue` below so
+-  # a skipped line cannot shift the pairing. If sed refuses the file (an illegal
+-  # byte sequence aborts it mid-stream), the file is stripped line by line instead,
+-  # which is what this gate did before and reports the same.
+-  strip_tmp=$(mktemp "${TMPDIR:-/tmp}/hygiene-fitness.XXXXXX") || exit 2
+-  per_line=0
+-  sed "s/'[^']*'//g; s/\"[^\"]*\"//g" "$f" > "$strip_tmp" 2>/dev/null || per_line=1
+-  while IFS= read -r line; do
++# One file, scanned in lockstep with its quote-stripped copy on fd 3 (or, when
++# per_line is set, stripping each line itself). Returns 1 if the two went out of
++# step -- fd 3 short of the source, or lines left over at the end -- so the caller
++# can rescan that file per line instead of judging lines against the wrong text.
++scan_file() {
++  local n=0 line unquoted var rest
++  file_out=""; file_findings=0
++  {
++  while IFS= read -r line || [[ -n "$line" ]]; do
+     n=$((n+1))
+-    if (( ! per_line )); then IFS= read -r unquoted <&3 || unquoted=""; fi
++    if (( ! per_line )); then
++      # fd 3 ran dry before the source did: out of lockstep, rescan per line.
++      IFS= read -r unquoted <&3 || [[ -n "$unquoted" ]] || return 1
++    fi
+     [[ "$line" =~ ^[[:space:]]*# ]] && continue
+ 
+     # `-[a-zA-Z0-9]+`, not `-[a-zA-Z]+`: the first version of this rule could
+@@ -238,8 +231,57 @@ for f in "${files[@]}"; do
+     if [[ "$line" =~ (^|[\;\&\|\(]|if|then|\!)[[:space:]]*bash[[:space:]]+-n[[:space:]] ]]; then
+       report "$f" "$n" "BASH-N-AS-VALIDATION" "parses and executes nothing; run the gate, then break what it guards and watch it go red"
+     fi
+-  done < "$f" 3< "$strip_tmp"
+-  rm -f "$strip_tmp"
++  done
++  if (( ! per_line )) && IFS= read -r unquoted <&3; then return 1; fi
++  } < "$f" 3< "$fd3src"
++  return 0
++}
++
++for f in "${files[@]}"; do
++  # This file documents the patterns it hunts, so scanning it finds its own
++  # prose. Named explicitly rather than skipped by a wildcard, so a future
++  # exclusion has to be argued for.
++  [[ "$f" == */gate-hygiene-fitness.sh ]] && continue
++  [[ "$f" == */gate-hygiene-fitness-selftest.sh ]] && continue
++
++  uses_set_e=0
++  grep -qE '^[[:space:]]*set[[:space:]]+-[a-z]*e' "$f" && uses_set_e=1
++  # pipefail, however it was spelled. The first version of this line required
++  # `-o` as a separate token and therefore missed `set -euo pipefail`, which is
++  # how almost every script in this repo spells it -- a rule that could not
++  # fire, found by mutation and not by reading, for the third time in this
++  # file. The lesson is in the pattern, not in the regex: a detector whose
++  # trigger condition is itself a match must be mutated too, not only the
++  # thing it detects.
++  uses_pipefail=0
++  grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$f" && uses_pipefail=1
++
++  # The quote-stripped text of the WHOLE file, one sed process per file (not one
++  # per line), read in lockstep with the source on fd 3. sed is line-for-line, so
++  # line N there is line N here; it is read BEFORE the comment `continue` in
++  # scan_file so a skipped line cannot shift the pairing. If sed refuses the file
++  # (an illegal byte sequence aborts it mid-stream), or the two fall out of step,
++  # the file is stripped line by line instead, which is what this gate did before
++  # and reports the same. If no temp file can be made at all, EVERY file is: the
++  # gate must still scan on a read-only filesystem, and must never call a scan it
++  # could not do clean.
++  per_line=$no_tmp
++  fd3src=/dev/null
++  if (( ! no_tmp )); then
++    if strip_tmp=$(mktemp "${TMPDIR:-/tmp}/hygiene-fitness.XXXXXX" 2>/dev/null); then
++      if sed "s/'[^']*'//g; s/\"[^\"]*\"//g" "$f" > "$strip_tmp" 2>/dev/null; then
++        fd3src=$strip_tmp
++      else
++        per_line=1
++      fi
++    else
++      strip_tmp=""; no_tmp=1; per_line=1
++      printf 'gate-hygiene-fitness: note: cannot create a temp file under %s; scanning line by line (slower, same result).\n' "${TMPDIR:-/tmp}" >&2
++    fi
++  fi
++  if ! scan_file; then per_line=1; fd3src=/dev/null; scan_file; fi
++  printf '%s' "$file_out"; findings=$((findings+file_findings))
++  if [[ -n "$strip_tmp" ]]; then rm -f "$strip_tmp"; strip_tmp=""; fi
+ done
+ 
+ if (( findings )); then
