@@ -13,7 +13,7 @@ export type NumSignDisplay = (typeof NUM_SIGN_DISPLAYS)[number];
 /** What a value that cannot be formatted shows: an en dash. The raw value goes to `data-raw`. */
 const FALLBACK_TEXT = '–';
 
-/** A number is static text: only these caller attributes reach the DOM (plus lower-case `data-*`), and `title` only outside compact notation, where Num writes its own. No role, no aria-*, no tabIndex, no event handler, no style, no children, no markup injection. */
+/** A number is static text: only these caller attributes reach the DOM (plus lower-case `data-*`), and `title` only as a string and outside compact notation, where Num writes its own. No role, no aria-*, no tabIndex, no event handler, no style, no children, no markup injection. */
 const ALLOWED = ['id', 'title', 'lang', 'dir'] as const;
 
 type NumBase = Pick<ComponentPropsWithRef<'data'>, (typeof ALLOWED)[number] | 'className' | 'ref'> & {
@@ -41,20 +41,28 @@ function canFormat(value: unknown): boolean {
 }
 
 const DATA_ATTRIBUTE = /^data-[a-z0-9_.:-]+$/;
-const OWN = ['value', 'locale', 'format', 'currency', 'unit', 'minimumFractionDigits', 'maximumFractionDigits', 'signDisplay', 'notation', 'className', 'ref'];
+/** The data-* names Num writes itself; a caller's is dropped and reported, so it cannot pose as the component's marker. */
+const RESERVED_DATA = ['data-raw'];
+/** Pinned to the props types' keys by test/batch4-components-readme.test.tsx. */
+export const NUM_OWN_PROPS = ['value', 'locale', 'format', 'currency', 'unit', 'minimumFractionDigits', 'maximumFractionDigits', 'signDisplay', 'notation', 'className', 'ref'];
+const OWN: readonly string[] = NUM_OWN_PROPS;
 
-/** The DOM props from an allowlist, whatever the types said (keys are matched case-sensitively, so `ID` and `Title` are not `id` and `title`). `titleIgnored`: a caller title met compact notation. */
-function domProps(props: Record<string, unknown>, compact: boolean): { kept: Record<string, unknown>; dropped: string[]; titleIgnored: boolean } {
+/** The DOM props from an allowlist, whatever the types said (keys are matched case-sensitively, so `ID` and `Title` are not `id` and `title`). `titleIgnored`: a caller title met compact notation. `titleInvalid`: a caller title that is not a string. */
+function domProps(props: Record<string, unknown>, compact: boolean): { kept: Record<string, unknown>; dropped: string[]; titleIgnored: boolean; titleInvalid: boolean } {
   const kept: Record<string, unknown> = {};
   const dropped: string[] = [];
+  const reserved: string[] = [];
   let titleIgnored = false;
+  let titleInvalid = false;
   for (const [key, value] of Object.entries(props)) {
     if (value === undefined || OWN.includes(key)) continue;
     if (key === 'title' && compact) titleIgnored = true;
-    else if (ALLOWED.some((a) => a === key) || DATA_ATTRIBUTE.test(key)) kept[key] = value;
+    else if (key === 'title' && typeof value !== 'string') titleInvalid = true;
+    else if (!RESERVED_DATA.includes(key) && (ALLOWED.some((a) => a === key) || DATA_ATTRIBUTE.test(key))) kept[key] = value;
+    else if (RESERVED_DATA.includes(key)) reserved.push(key);
     else dropped.push(key);
   }
-  return { kept, dropped, titleIgnored };
+  return { kept, dropped: [...dropped, ...reserved], titleIgnored, titleInvalid };
 }
 
 type Formatted = { ok: true; text: string; full: string } | { ok: false; problem: string };
@@ -82,12 +90,13 @@ function formatNumber(props: NumProps): Formatted {
 export function Num(props: NumProps) {
   const { value, notation, className, ref } = props;
   const compact = notation === 'compact';
-  const { kept, dropped, titleIgnored } = domProps({ ...props }, compact);
+  const { kept, dropped, titleIgnored, titleInvalid } = domProps({ ...props }, compact);
   const result = formatNumber(props);
   const parts = [
     result.ok ? '' : `${result.problem}; an en dash is shown`,
     dropped.length > 0 ? `unsupported props dropped (${dropped.join(', ')})` : '',
-    titleIgnored ? 'title ignored in compact notation (the element carries the full number)' : '',
+    titleIgnored ? `title ignored in compact notation (${result.ok ? 'the element carries the full number' : 'the en dash carries no title'})` : '',
+    titleInvalid ? 'title dropped (it must be a string)' : '',
   ].filter(Boolean);
   useReportOnce(parts.length === 0 ? undefined : `Num: ${parts.join('; ')}`);
   const classes = cx('ds-num', className);

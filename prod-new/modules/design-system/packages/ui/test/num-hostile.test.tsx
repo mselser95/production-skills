@@ -65,3 +65,38 @@ describe('Num refuses what a number element does not need', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Num reserves what it writes itself, and keeps title a string', () => {
+  it('a caller data-raw is dropped and reported, so it cannot pose as the fallback marker', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = render(num({ 'data-raw': 'spoof', 'data-ok': '1' }));
+    expect(attrs(container.firstElementChild ?? container)).toEqual(['class=ds-num', 'data-ok=1', 'value=5']);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(String(spy.mock.calls[0]?.[0])).toContain('data-raw');
+  });
+
+  it('on the fallback the marker is the raw value, not the caller\'s', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = render(num({ value: Number.NaN, 'data-raw': 'spoof' }));
+    expect(container.firstElementChild?.getAttribute('data-raw')).toBe('NaN');
+  });
+
+  it('a non-string title is dropped and reported on both paths', () => {
+    for (const value of [5, Number.NaN]) {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { container } = render(num({ value, title: { a: 1 } }));
+      expect(container.firstElementChild?.hasAttribute('title'), String(value)).toBe(false);
+      expect(String(spy.mock.calls[0]?.[0]), String(value)).toContain('title dropped (it must be a string)');
+      spy.mockRestore();
+    }
+  });
+
+  it('compact plus an unformattable value words the report for the en dash, which carries no title', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = render(num({ value: Number.NaN, notation: 'compact', title: 'mine' }));
+    expect(container.firstElementChild?.hasAttribute('title')).toBe(false);
+    const msg = String(spy.mock.calls[0]?.[0]);
+    expect(msg).toContain('the en dash carries no title');
+    expect(msg).not.toContain('the element carries the full number');
+  });
+});

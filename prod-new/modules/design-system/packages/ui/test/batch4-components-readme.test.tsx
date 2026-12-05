@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DIVIDER_ORIENTATIONS, DIVIDER_SPACINGS, Divider, NUM_FORMATS, NUM_NOTATIONS, NUM_SIGN_DISPLAYS, Num } from '../src/index.ts';
+import { NUM_OWN_PROPS } from '../src/components/Num/Num.tsx';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readme = readFileSync(join(root, 'README.md'), 'utf8').replace(/```[\s\S]*?```/g, '');
@@ -50,11 +51,19 @@ function allowlist(name: string): string[] {
 }
 
 /** Every prop a props type declares, read from the component source: its own members, the allowlist and the `Pick` names. */
+/** The members of `NumProps = A & B`, read from the source. */
+function intersectionMembers(name: string, type: string): string[] {
+  const m = new RegExp(`type ${type} =([^;]+);`).exec(source(name));
+  if (!m) throw new Error(`type ${type} is not declared in the ${name} source`);
+  return (m[1] ?? '').split('&').map((x) => x.trim());
+}
+
 function typeProps(name: string, typeNames: string[]): string[] {
   const src = source(name);
   const keys = new Set<string>(allowlist(name));
   for (const t of typeNames) {
     const start = src.indexOf(`type ${t} =`);
+    if (start < 0) throw new Error(`type ${t} is not declared in the ${name} source`);
     const rest = src.slice(start);
     const block = rest.slice(0, rest.search(/;\n(?=\S|\n)/) + 1);
     for (const m of block.matchAll(/(?:^|[{;\n])\s*(\w+)\??\s*:/g)) keys.add(m[1] ?? '');
@@ -69,10 +78,15 @@ afterEach(() => {
 
 describe('README: Num', () => {
   it('the props table names exactly the props the type declares, and nothing it leaves out', () => {
-    const declared = typeProps('Num', ['NumBase', 'NumKind']);
+    const declared = typeProps('Num', intersectionMembers('Num', 'NumProps'));
     expect(declared.length, 'no prop was read from the Num types').toBeGreaterThan(8);
     expect(documentedProps('Num')).toEqual(declared);
     expect(rows('Num').some((r) => r.second.trim() === 'not props'), 'the "everything else" row is missing').toBe(true);
+  });
+
+  it('NUM_OWN_PROPS is exactly the props the types declare, less the DOM allowlist', () => {
+    const declared = typeProps('Num', intersectionMembers('Num', 'NumProps')).filter((k) => !allowlist('Num').includes(k));
+    expect([...NUM_OWN_PROPS].sort()).toEqual(declared);
   });
 
   it('the README lists exactly the exported format, notation and signDisplay values, and the allowlist', () => {

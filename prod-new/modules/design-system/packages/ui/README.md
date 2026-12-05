@@ -740,7 +740,7 @@ A number for reading in tables and summaries: a native `<data value="<String(val
 | `minimumFractionDigits`, `maximumFractionDigits` | `number` | `Intl`'s own | passed to `Intl.NumberFormat` |
 | `signDisplay` | `'auto' \| 'always' \| 'exceptZero' \| 'never' \| 'negative'` (`NumSignDisplay`, listed in `NUM_SIGN_DISPLAYS`) | `auto` | passed to `Intl.NumberFormat` |
 | `notation` | `'standard' \| 'compact'` (`NumNotation`, listed in `NUM_NOTATIONS`) | `standard` | `compact` writes `1.2K`; the element then carries a `title` with the full standard-notation number |
-| `id`, `title`, `lang`, `dir`, lower-case `data-*` | as on a `data` | none | the only caller attributes that reach the DOM; in compact notation `title` is not accepted (it is ignored and reported once), because Num writes its own |
+| `id`, `title`, `lang`, `dir`, lower-case `data-*` | as on a `data` | none | the only caller attributes that reach the DOM; in compact notation `title` is not accepted (it is ignored and reported once), because Num writes its own; a non-string `title` and a caller `data-raw` (Num writes that itself) are dropped and reported |
 | `className`, `ref` | as on a `data` | none | `ref` reaches the `<data>`; `className` is joined after the component's own |
 | everything else (`children`, `style`, `role`, `aria-*`, `tabIndex`, event handlers, upper-case keys, markup injection, the element's own `value` attribute) | not props | none | dropped at run time, whatever the types said, and reported once in development; `children` is the formatted number and `style` is left out so the Intl `style` option is spelled `format` |
 
@@ -750,7 +750,7 @@ A number for reading in tables and summaries: a native `<data value="<String(val
 <Num value={1_200_000} notation="compact" />
 ```
 
-It never throws. A `value` that is not a finite number or a bigint (NaN, an infinity, a string), a missing currency or unit, a bad locale, an invalid `format`, `signDisplay` or `notation` at run time, or bad digit options render an en dash with the raw value in `data-raw` and no `value` attribute. Each instance reports ONCE in development, naming what happened (the en dash, the dropped props, an ignored compact title).
+It never throws. A `value` that is not a finite number or a bigint (NaN, an infinity, a string), a missing currency or unit, a bad locale, an invalid `format`, `signDisplay` or `notation` at run time, or bad digit options render an en dash with the raw value in `data-raw` and no `value` attribute. Each instance reports ONCE in development, naming what happened (the en dash, the dropped props, an ignored compact title, a non-string title).
 
 - **States covered**: each format, currency, unit, a locale, fraction digits, each sign display, standard and compact notation, a bigint, a value that cannot be formatted, a caller class, a ref, an attribute that is not allowed, a compact title.
 - **Accessibility**: the formatted text is the accessible content; the `<data>` element adds no role. The en dash fallback carries no number, so the raw value is in `data-raw` for tooling, not for assistive technology.

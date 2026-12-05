@@ -1,10 +1,13 @@
 // provenance: candidate; ttl: 2027-06-30; subject: Num is a <data> element whose value attribute is the machine value and whose text is Intl.NumberFormat output; invalid input renders an en dash, never throws, and is reported once
 import { render } from '@testing-library/react';
-import { createRef } from 'react';
+import { StrictMode, createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NUM_NOTATIONS, NUM_SIGN_DISPLAYS, NUM_FORMATS, Num } from './Num.tsx';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 const numOf = (container: HTMLElement): HTMLElement => {
   const el = container.firstElementChild;
@@ -142,5 +145,24 @@ describe('Num compact title', () => {
     const { container } = render(<Num value={12345678901234567890n} locale="en-US" notation="compact" />);
     expect(numOf(container).getAttribute('title')).toBe('12,345,678,901,234,567,890');
     expect(numOf(container).getAttribute('value')).toBe('12345678901234567890');
+  });
+});
+
+describe('Num development report', () => {
+  it('reports once per instance under StrictMode and not again on re-render', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { rerender } = render(<StrictMode><Num value={Number.NaN} /></StrictMode>);
+    expect(spy).toHaveBeenCalledTimes(1);
+    rerender(<StrictMode><Num value={Number.NaN} /></StrictMode>);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('is silent in production and still renders the en dash', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = render(<Num value={Number.NaN} />);
+    expect(numOf(container).textContent).toBe('–');
+    expect(spy).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 });
