@@ -6,7 +6,7 @@
 # export, every component directory is complete, every test file has a provenance header, the README states what the
 # package can and cannot prove, and the catalog block in the README equals the catalog lines of the monorepo root's
 # pnpm-workspace.yaml.
-# DS_UI_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3 and the registry) adds the live
+# DS_UI_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3, ps (procps) and the registry) adds the live
 # section: copy the package and its theme/tokens siblings plus the root's workspace file to a scratch workspace,
 # `pnpm install --ignore-scripts`, typecheck + vitest, the README walk-through (the seven numbered steps of "Adding a
 # component" performed with the README's own ExampleWidget; the suite fails when the README's step list and the steps the walk
@@ -865,7 +865,7 @@ import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react';"
     let stop = false;" "    const container = true;
     let stop = false;"
     mutate "rendered interactivity: a marker passed as a prop to a component is not a finding" $RN "$IT" "the marker is refused where" "        if (has && !host) out.push(" "        if (has && !host && false) out.push("
-    mutate "rendered interactivity: the container set gains a component" $RN "$IT" "container components, the only ones" "export const CONTAINER_COMPONENTS: readonly string[] = ['Card'];" "export const CONTAINER_COMPONENTS: readonly string[] = ['Card', 'Button'];"
+    mutate "rendered interactivity: the container set gains a component" $RN "$IT" "container components, the only ones" "export const CONTAINER_COMPONENTS: readonly string[] = ['AppBar', 'Card', 'EmptyState'];" "export const CONTAINER_COMPONENTS: readonly string[] = ['AppBar', 'Card', 'EmptyState', 'Button'];"
     mutate "css: a universal :focus-visible target counts as a ring target" $CSSX "$IT" "a universal focus-visible rule is refused" "  return ringTargets(src).filter((t) => !isUniversal(t));" "  return ringTargets(src);"
     mutate "css: the :is() list is split on the whitespace inside its parentheses" $CSSX "$IT" "a universal focus-visible rule is refused" "    if (ch === '(' || ch === '[') depth += 1;" "    if (ch === '[') depth += 1;"
     mutate "css: a universal focus ring is not reported" $CSSX "$IT" "a universal focus-visible rule is refused" "isRing(d) && ringTargetsOf(d.selector).some(isUniversal)" "isRing(d) && false"
