@@ -1300,7 +1300,9 @@ CB = os.path.join(TMP, "countbin"); os.makedirs(CB); CLOG = os.path.join(TMP, "m
 real_make = shutil.which("make")
 open(os.path.join(CB, "make"), "w").write('#!/usr/bin/env bash\necho "$3 ${@: -1}" >> "%s"\nexec "%s" "$@"\n' % (CLOG, real_make))
 os.chmod(os.path.join(CB, "make"), 0o755)
-repo = os.environ["REPO_HERE"]; path1 = os.environ["PATH"]; os.environ["PATH"] = CB + os.pathsep + path1
+# two lines on purpose: the chunk filter keeps the pure assignment (part g reads repo and path1) and drops the PATH write
+repo = os.environ["REPO_HERE"]; path1 = os.environ["PATH"]
+os.environ["PATH"] = CB + os.pathsep + path1
 units3 = ("prod-new/template", "prod-new/modules/service-rust", "prod-new/modules/service-python/template")
 states = []
 for u in units3:
