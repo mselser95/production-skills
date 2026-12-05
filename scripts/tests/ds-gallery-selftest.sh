@@ -17,6 +17,41 @@
 # PKG_SRC=<dir> tests another copy of the gallery. Final line: `<N> ok, <M> failed[, K skipped]`. Exit: 0 all ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
 
+# ---- PARTS (case-level split, FLX batch 8: each part <= 15 s at 1 CPU). This file is part a; ds-gallery-{b,c,d,e}-selftest.sh are thin wrappers that
+# SOURCE it. The part is DERIVED FROM THE INVOKED FILE NAME ($0; a wrapper that tried to rewrite it, BASH_ARGV0 included, is what the in-suite identity case below exercises), never from the environment: the
+# main file run directly is part a, a wrapper runs as the letter in its own name, a file under any other name is refused (exit 2). Part a checks all of
+# this in-suite. The suite is cut into REGIONS: `core` (everything outside an `if run_region <name>` block: definitions, the cheap hermetic rules, run by
+# every part but COUNTED only by the part that owns `core`, so every later region sees the same state in every part) and the heavy ones, each wrapped in
+# `if run_region <name>; then ... end_region; fi` and executed ONLY by its owner. PART_TABLE says who owns what; PART_CASES pins ok + failed + skipped per
+# part (a skip on a missing tool replaces a pass: the count is host-invariant), and their sum is the unsplit suite's 221 plus the 2 checks of this block.
+unset DS_GALLERY_PART GALLERY_PART PART
+PART_TABLE="a:core,write b:hmut c:wrap1,term d:termmut e:sweep,live"
+ALL_REGIONS="core write hmut wrap1 term termmut sweep live"
+PART_CASES="a:148 b:60 c:5 d:1 e:9"
+PARTS_ORIGINAL_CASES=221; PARTS_NEW_CASES=2
+SELF="${BASH_SOURCE[0]}"
+case $SELF in */*) self_dir="$(cd "${SELF%/*}" && pwd)" ;; *) self_dir="$(pwd)" ;; esac
+if [ "$SELF" != "$0" ]; then
+  base="${0##*/}"
+  case $base in ds-gallery-[bcde]-selftest.sh) PART="${base#ds-gallery-}"; PART="${PART%%-*}" ;; *) echo "ds-gallery-selftest: sourced from '$0', which is not a part file (ds-gallery-{b,c,d,e}-selftest.sh)" >&2; exit 2 ;; esac
+  case $0 in */*) pdir="$(cd "${0%/*}" && pwd)" ;; *) pdir="$(pwd)" ;; esac
+  [ -f "$0" ] && [ "$pdir" = "$self_dir" ] || { echo "ds-gallery-selftest: part file '$0' is not beside this suite" >&2; exit 2; }
+elif [ "${SELF##*/}" = ds-gallery-selftest.sh ]; then PART=a
+else echo "ds-gallery-selftest: run as '${SELF##*/}': only ds-gallery-selftest.sh is part a" >&2; exit 2
+fi
+table_get() { local e; for e in $1; do [ "${e%%:*}" = "$2" ] && { echo "${e#*:}"; return 0; }; done; return 1; }
+own_regions() { table_get "$PART_TABLE" "$1" | tr , ' '; }
+part_owns() { [[ " $(own_regions "$PART") " == *" $1 "* ]]; }
+if [ "${1:-}" = --part-regions ]; then printf 'part=%s\nregions=%s\ncases=%s\n' "$PART" "$(own_regions "$PART")" "$(table_get "$PART_CASES" "$PART")"; exit 0; fi
+OWN=0
+end_region() { if part_owns core; then OWN=1; else OWN=0; fi; }
+run_region() { # <name>: 0 when this part owns the region (and counting is on for its cases); an unknown name is a bug of the suite
+  case " $ALL_REGIONS " in *" $1 "*) ;; *) echo "ds-gallery-selftest: unknown region '$1'" >&2; exit 2 ;; esac
+  part_owns "$1" || return 1
+  OWN=1
+}
+end_region
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 root_mod="$here/prod-new/modules/monorepo-root"
 ds_mod="$here/prod-new/modules/design-system"
@@ -66,10 +101,11 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-gallery.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 
-ok=0; bad=0; skipped=0
-pass() { ok=$((ok + 1)); echo "ok   $1"; }
-fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
-skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+ok=0; bad=0; skipped=0; extra_bad=0
+pass() { [[ $OWN -eq 1 ]] || return 0; ok=$((ok + 1)); echo "ok   $1"; }
+fail() { # a failure in core (OWN=0: every part but a runs core uncounted) still turns THIS part red, outside its case count
+  [[ $OWN -eq 1 ]] || extra_bad=$((extra_bad + 1)); bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
+skip() { [[ $OWN -eq 1 ]] || return 0; skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
 
 # THE SUITE'S WRAPPER HEADROOM, ONE NAMED CONSTANT. A piece of the live tier is `pnpm --dir apps/gallery run e2e ...` = `tsc -p e2e/tsconfig.json && playwright test`; the runner's own limit (the config's globalTimeout, derived) starts counting only after
 # the work BEFORE it, and the suite's wrapper must outlast that work too or a clean "limit exceeded" becomes an opaque kill. Worst case of those phases, from the code: the type check (unbounded in the script; the suite bounds the same command at TSC_S
@@ -132,6 +168,51 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
     esac
   done <<<"$1"
 }
+
+# ---- the parts themselves (part a): the table tiles the regions, the pins sum to the unsplit suite, every wrapper resolves to its OWN letter whatever the environment
+# says, a copy under another name is refused. An orphan region (one the table does not list, or a table row with no region) FAILS in every part that runs.
+parts_problem() { # prints the first problem, or nothing
+  local e l n src_regions r seen="" pins=0 labels=""
+  for e in $PART_TABLE; do labels="$labels${e%%:*}"; done
+  [[ "$labels" == abcde ]] || { echo "the part labels are '$labels', expected exactly a b c d e once each, in order"; return; }
+  for e in $PART_TABLE; do for r in $(tr , ' ' <<<"${e#*:}"); do
+    [[ " $seen " != *" $r "* ]] || { echo "region '$r' is owned by two parts"; return; }
+    seen="$seen $r"
+  done; done
+  src_regions="core $(grep -E '^if run_region [a-z0-9]+; then$' "$SELF" | sed -E 's/^if run_region ([a-z0-9]+); then$/\1/' | sort | tr '\n' ' ')"
+  [[ "$(tr ' ' '\n' <<<"$src_regions" | grep -v '^$' | sort | tr '\n' ' ')" == "$(tr ' ' '\n' <<<"$ALL_REGIONS" | sort | tr '\n' ' ')" ]] || { echo "the regions in the source ($src_regions) are not the declared ALL_REGIONS ($ALL_REGIONS): an orphan region"; return; }
+  [[ "$(tr ' ' '\n' <<<"$seen" | grep -v '^$' | sort | tr '\n' ' ')" == "$(tr ' ' '\n' <<<"$ALL_REGIONS" | sort | tr '\n' ' ')" ]] || { echo "the table owns '$seen' but the regions are '$ALL_REGIONS': a region with no owner or an owner of nothing"; return; }
+  for e in $PART_CASES; do case ${e#*:} in ''|*[!0-9]*) echo "malformed pin '$e'"; return ;; esac; pins=$((pins + ${e#*:})); done
+  [[ "$pins" -eq $((PARTS_ORIGINAL_CASES + PARTS_NEW_CASES)) ]] || { echo "the pins sum to $pins, the unsplit suite's $PARTS_ORIGINAL_CASES cases plus $PARTS_NEW_CASES new ones are $((PARTS_ORIGINAL_CASES + PARTS_NEW_CASES))"; return; }
+  for l in b c d e; do [[ -f "$self_dir/ds-gallery-$l-selftest.sh" ]] || { echo "part file ds-gallery-$l-selftest.sh is missing"; return; }; done
+}
+pp="$(parts_problem)"
+if [[ -n "$pp" ]]; then   # every part reports it (not as one of its cases): a broken table must not hide behind the part that does not own core
+  bad=$((bad + 1)); extra_bad=$((extra_bad + 1)); echo "FAIL parts: $pp"
+elif [[ "$PART" == a ]]; then pass "the parts tile the suite: regions owned exactly once ($ALL_REGIONS), pins sum to $((PARTS_ORIGINAL_CASES + PARTS_NEW_CASES)), the four part files exist"; fi
+if [[ "$PART" == a ]]; then
+  idd="$tmp/ident"; mkdir -p "$idd"; cp "$self_dir"/ds-gallery-selftest.sh "$self_dir"/ds-gallery-[bcde]-selftest.sh "$idd/"
+  part_of() { env -u PKG_SRC "${@:2}" "$BASH" "$1" --part-regions 2>/dev/null; }
+  want_of() { printf 'part=%s\nregions=%s\ncases=%s' "$1" "$(own_regions "$1")" "$(table_get "$PART_CASES" "$1")"; }
+  ident_bad=""
+  for l in a b c d e; do
+    f="$idd/ds-gallery-$l-selftest.sh"; [[ $l == a ]] && f="$idd/ds-gallery-selftest.sh"
+    for sel in "PART=a" "PART=e" "DS_GALLERY_PART=b" "GALLERY_PART=c"; do   # any selector exported never moves a part
+      out="$(part_of "$f" "$sel" DS_GALLERY_PART=${sel#*=} PART=${sel#*=})"
+      [[ "$out" == "$(want_of "$l")" ]] || ident_bad="$ident_bad; $l with $sel ran '$(tr '\n' ' ' <<<"$out")'"
+    done
+  done
+  sed 's|^\. |PART=b; DS_GALLERY_PART=b; . |' "$idd/ds-gallery-c-selftest.sh" >"$idd/ds-gallery-c-selftest.sh.new"; cmp -s "$idd/ds-gallery-c-selftest.sh" "$idd/ds-gallery-c-selftest.sh.new" && ident_bad="$ident_bad; the lying-wrapper fixture did not change the wrapper"
+  mv "$idd/ds-gallery-c-selftest.sh.new" "$idd/ds-gallery-c-selftest.sh"
+  [[ "$(part_of "$idd/ds-gallery-c-selftest.sh")" == "$(want_of c)" ]] || ident_bad="$ident_bad; a wrapper c that sets PART=b ran another part"
+  cp "$idd/ds-gallery-d-selftest.sh" "$idd/ds-gallery-x-selftest.sh"; cp "$idd/ds-gallery-d-selftest.sh" "$idd/other.sh"; cp "$idd/ds-gallery-selftest.sh" "$idd/ds-gallery-b-selftest.sh"
+  for f in ds-gallery-x-selftest.sh other.sh ds-gallery-b-selftest.sh; do env "$BASH" "$idd/$f" --part-regions >/dev/null 2>&1; [[ $? -eq 2 ]] || ident_bad="$ident_bad; '$f' was not refused (exit 2)"; done
+  letters="$(for l in b c d e; do part_of "$self_dir/ds-gallery-$l-selftest.sh" | head -1; done | sort -u | wc -l | tr -d ' ')"
+  [[ "$letters" == 4 ]] || ident_bad="$ident_bad; the four wrappers resolve to $letters distinct parts"
+  if [[ -z "$ident_bad" ]]; then pass "part identity: the letter in the file name, whatever PART / DS_GALLERY_PART / GALLERY_PART say; all four wrappers resolve to their own letter and region set; a wrapper that sets PART itself, a wrapper under another name and the main file under a part name are refused"
+  else fail "part identity" "${ident_bad#; }"; fi
+  rm -rf "$idd"
+fi
 
 # ---- ONE reader of the tier's shape (the checker below, the fixtures and the live run all use it): `tier_union.py`. It parses the gallery's spec table (constants.ts, SPEC_TABLE_JSON: which
 # projects run which spec, how many tests a spec makes per row and fixed) and the limit's constants (time-limit.ts) by strict rules, and from them: the file-set rule (every e2e/*.spec.ts is a key
@@ -1137,12 +1218,12 @@ tj_mut "the union checker is not called" 's/python3 -I -B "\$union_script" --con
 judge_wired() { # <text of the live section>: one tier_judge call, and it follows the sentinel that ends the mode branches
   local t="$1" n before
   n="$(grep -c 'tier_judge "\$' <<<"$t")"
-  before="${t%%'# ---- the judgment of the run'*}"
+  before="$(awk -v s='# ---- the judgment of the run' '(i = index($0, s)) {printf "%s", substr($0, 1, i - 1); exit} {print}' <<<"$t")"
   [[ "$n" == 1 && "$t" == *'# ---- the judgment of the run'* && "$before" != *'tier_judge "$'* ]]
 }
-self="$(cat "${BASH_SOURCE[0]}")"; live_mark=$'\n# ---- live'" section"$'\n'
-live_text="${self#*"$live_mark"}"
-if judge_wired "$live_text"; then pass "the live section judges a run through ONE call of tier_judge, after the mode branches (a whole run and a sharded one take the same path)"; else fail "the live section does not call tier_judge exactly once, after the mode branches"; fi
+live_text="$(python3 -I -B -c 'import sys; s = open(sys.argv[1], "rb").read().rstrip(b"\n"); m = b"\n# ---- live section\n"; i = s.find(m); sys.stdout.buffer.write(s[i + len(m):] if i >= 0 else s)' "${BASH_SOURCE[0]}")"; live_rc=$?   # text after the marker, the whole text when it is absent: what the old ${self#*marker} gave (which was quadratic: 8 s)
+if [[ $live_rc -ne 0 ]]; then fail "the live section text could not be read (python3 exited $live_rc)"
+elif judge_wired "$live_text"; then pass "the live section judges a run through ONE call of tier_judge, after the mode branches (a whole run and a sharded one take the same path)"; else fail "the live section does not call tier_judge exactly once, after the mode branches"; fi
 callline="$(grep '# JUDGE$' <<<"$live_text")"
 moved="${live_text/"$callline"/}"; moved="${moved/'# ---- the judgment of the run'/"$callline"$'\n''# ---- the judgment of the run'}"
 if ! judge_wired "$moved"; then pass "mutant: the judgment call moved before the sentinel (into a mode's branch) is RED"; else fail "mutant: a judgment call inside a mode branch was not told apart"; fi
@@ -1479,6 +1560,7 @@ if [[ -d "$gal/node_modules" || -d "$gal/.e2e-out" || -d "$gal/dist" ]] && [[ -z
 [[ -n "$(find "$gal/test" -name '*.test.ts' 2>/dev/null | head -n 1)" ]] && pass "the unit test script runs real test files (test/*.test.ts)" || fail "no unit test files"
 
 # ---- mutations of the hermetic rules: each on a scratch placement, the unmutated placement of the same function GREEN first
+if run_region hmut; then
 place() { # <name>: gallery, web, rows dir and module.json copied side by side under $tmp/m/<name>
   local d="$tmp/m/$1"; mkdir -p "$d/web/e2e/support" "$d/rows"
   cp -R "$gal" "$d/gal"; cp -R "$web/e2e/." "$d/web/e2e/"; cp "$ui_rows"/* "$d/rows/"; cp "$ds_mod/module.json" "$ds_mod/README.md" "$d/"
@@ -1598,6 +1680,7 @@ hmut "a product name in a code comment" "no product name" "gal/src/routes.ts" "/
 hmut "a listing is no longer answered before the limit is derived (the sharded listing would be refused past the ceiling)" "names a listing \(--list\) as its own mode" "gal/e2e/support/time-limit.ts" "if (sel.listOnly) {" "if (false) {"
 hmut "--list is no longer read as a listing" "names a listing \(--list\) as its own mode" "gal/e2e/support/time-limit.ts" "scan.options.some((o) => o.name === '--list')" "scan.options.some((o) => o.name === '--listx')"
 hmut "the README section is removed" "design-system README has its '## Gallery' section" "README.md" "## Gallery (\`apps/gallery\`)" "## Galleries"
+end_region; fi
 # the wrapper headroom (finding: per-piece wrapper headroom) and the wrapper's own kill message
 cfg_pre="$(sed -n "s/.*preflight\.ts', import\.meta\.url))\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
 cfg_man="$(sed -n "s/.*scripts\/manifest\.ts', import\.meta\.url)), MANIFEST_PATH\], { encoding: 'utf8', timeout: \([0-9_]*\) }.*/\1/p" "$gal/playwright.config.ts" | tr -d _)"
@@ -1608,6 +1691,7 @@ WRAP_MSG_NOLIMIT="the wrapper stopped the run; the runner's limit had NOT fired"
 WRAP_MSG_LIMIT="the runner's limit fired and the run did not exit afterwards; the wrapper stopped it"
 wcase_nolimit() { ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo "phase output"; sleep 5' ); }
 wcase_limit() { ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo "Error: Timed out waiting 360s for the entire test run"; sleep 5' ); }
+if run_region wrap1; then
 wo="$(wcase_nolimit)"; wrc=$?
 if [[ $wrc -eq 124 && "$wo" == *"$WRAP_MSG_NOLIMIT"* && "$wo" != *"$WRAP_MSG_LIMIT"* && "$wo" == "phase output"* ]]; then pass "wrapper kill: a command that outlives the wrapper with no runner timeout line is stopped with status 124 and says the runner's limit had NOT fired; its output is kept: $(tail -n 1 <<<"$wo" | head -c 130)..."
 else fail "wrapper kill: the suite's own timeout (runner's limit not fired) is not announced" "rc $wrc, output: $(head -c 300 <<<"$wo")"; fi
@@ -1624,24 +1708,29 @@ wmut_attr() { # <name> <sed expression over wrap_run>: the attribution mutant mu
 }
 wmut_attr "the attribution reversed" 's/if is_runner_limit_line "\$o"/if ! is_runner_limit_line "$o"/'
 wmut_attr "the recogniser not consulted" 's/if is_runner_limit_line "\$o"/if false/'
+end_region; fi
 # a child that IGNORES TERM (the ignore is inherited by what it execs): without -k the wrapper waits for it; with -k it is gone within limit + grace. The child would sleep 8 s; the wrapper's time is 2 s + grace 1 s, and the assertion is an upper bound of 7 s on a KILL (about 3 s in practice, 4 s of margin), never a wait for something to finish, so it cannot flake short of a host stalled for seconds; a child that survives is killed here
 wwait_pid() { # <pid file>: prints the pid once the file holds one (bounded wait, 15 s: a helper that is slow to start under load is waited for, never read as absent); status 1 when it never did
   local i; for i in $(seq 1 150); do [[ -s "$1" ]] && { cat "$1"; return 0; }; sleep 0.1; done; return 1
 }
-wcase_term() { # prints "<rc> <seconds> <alive|gone|nopid>"; the child sleeps 12 s and the wrapper's time is 2 s + grace 1 s: a KILL is back in about 3 s, the missing -k only after the child's 12 s, the bound (8 s, whole-second clock) sits between with 5 s of margin on the left
+wcase_term() { # prints "<rc> <seconds> <alive|gone|nopid>"; the child sleeps 9 s (a mutant without -k waits for all of it, a control is back in about 3, the bound is 8) and the wrapper's time is 2 s + grace 1 s: a KILL is back in about 3 s, the missing -k only after the child's 9 s, the bound (8 s, whole-second clock) sits between with 5 s of margin on the left
   local pf="$tmp/term-pid" t0=$SECONDS r pid alive=gone; rm -f "$pf"
-  ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo $$ >"$1"; trap "" TERM; exec sleep 12' _ "$pf" ) >/dev/null; r=$?
+  ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo $$ >"$1"; trap "" TERM; exec sleep 9' _ "$pf" ) >/dev/null; r=$?
   local s=$((SECONDS - t0))
   if pid="$(wwait_pid "$pf")"; then wrap_alive "$pid" && { alive=alive; kill -KILL "$pid" 2>/dev/null; }; else alive=nopid; fi
   echo "$r $s $alive"
 }
+if run_region term; then
 read -r t_rc t_s t_alive < <(wcase_term)
-if [[ "$t_rc" == 124 && "$t_alive" == gone && $t_s -lt 8 ]]; then pass "wrapper kill: a child that ignores TERM is killed after the grace (-k): status 124, gone, back in ${t_s} s with limit 2 + grace 1 (before: it kept the wrapper for the child's whole 12 s)"
+if [[ "$t_rc" == 124 && "$t_alive" == gone && $t_s -lt 8 ]]; then pass "wrapper kill: a child that ignores TERM is killed after the grace (-k): status 124, gone, back in ${t_s} s with limit 2 + grace 1 (before: it kept the wrapper for the child's whole 9 s)"
 else fail "wrapper kill: a TERM-ignoring child outlived the wrapper" "rc $t_rc, ${t_s} s, $t_alive"; fi
+end_region; fi
+if run_region termmut; then
 m="$(declare -f wrap_run | sed 's/ -k "\$WRAP_KILL_S"//')"
 if [[ "$m" != "$(declare -f wrap_run)" ]]; then read -r m_rc m_s m_alive < <(eval "$m"; wcase_term)
   if [[ "$m_alive" != nopid && ! ( "$m_rc" == 124 && "$m_alive" == gone && $m_s -lt 8 ) ]]; then pass "wrapper mutant 'timeout without -k' is RED (control above GREEN): rc $m_rc, ${m_s} s, $m_alive"; else fail "wrapper mutant 'timeout without -k' was not told apart" "rc $m_rc, ${m_s} s, $m_alive"; fi
 else fail "wrapper mutant 'timeout without -k' did not change wrap_run"; fi
+end_region; fi
 # a process in its OWN session (a browser, the preview server) is not in timeout's group: the sweep stops it, scoped to this run's scratch directory; a process outside the scratch directory is left alone
 # The helpers below are started BEFORE the wrapped command, in their own session, and the case waits (bounded, generous) for their pid file: a helper slow to start under load is waited for, never read as absent.
 wspawn_scratch() { # <pid file>: a detached process whose command line holds the scratch directory (the pid file path); its pid goes to the file
@@ -1672,6 +1761,7 @@ wcase_pv() { # <with|without: the preview-port argument> <working directory of t
   else st=nopid; fi
   echo "$st"
 }
+if run_region sweep; then
 read -r s_d s_b < <(wcase_sweep)
 if [[ "$s_d" == gone && "$s_b" == alive ]]; then pass "wrapper kill: a process in its own session whose command line holds the run's scratch directory is stopped by the wrapper-kill sweep, and an unrelated process is left alone"
 else fail "wrapper kill: the sweep" "detached $s_d, bystander $s_b"; fi
@@ -1705,6 +1795,7 @@ wo="$( wrap_run 5 echo fine )"; wrc=$?
 if [[ $wrc -eq 0 && "$wo" == "fine" ]]; then pass "wrapper kill: a command inside the limit passes through unchanged (status 0, output as is, no wrapper line)"
 else fail "wrapper kill: a fast command was altered" "rc $wrc, output: $(head -c 160 <<<"$wo")"; fi
 
+end_region; fi
 # ---- THE WRITE CHECK (the proof that nothing but the helpers writes), written once so the hermetic section proves it and the live section uses it
 # patch1/gpatch/wrows/theme_rebuild append the workspace-relative path they change to $wlog; after a mutant's setup and mutation, and before its test runs, the files
 # whose content differs from the baseline taken right after `restore` MUST EQUAL the logged set. The comparison covers every file of the workspace EXCEPT, by reason:
@@ -1814,6 +1905,7 @@ wf_all() { # the scenario set; prints one verdict token per line, so a mutant of
   local m rc
   for m in f_ok f_rawdist f_rawnew f_rawgal f_excluded f_rebuild f_rawthenrebuild; do wfx; rc=0; apply_mutant : "$m" || rc=$?; echo "$m $rc"; done
 }
+if run_region write; then
 WF_OK='\.'
 wf_expect "a declared change" f_ok accepted "$WF_OK"
 wf_expect "a raw write under packages/theme/dist (the file the tier reads)" f_rawdist refused "changed packages/theme/dist/theme.css outside the patch helpers"
@@ -1855,7 +1947,9 @@ if [[ "$wf_want" == *"f_rawdist 1"* && "$wf_want" == *"f_rawnew 1"* && "$wf_want
   wmut "the fail-closed branch of apply_mutant is removed" funcs 's/ \|\| \{ apply_err="the write check could not take its snapshot"; return 1; \}/ || true/'
 else fail "write check mutants: the control (the real check's verdicts) is not as expected" "$(tr '\n' ' ' <<<"$wf_want")"; fi
 unset ws; unset -f restore
+end_region; fi
 
+if run_region live; then
 # ---- live section
 if [[ -z "${GALLERY_LIVE:-}" ]]; then
   skip "live section (install, type check, unit tests, the tier, mutants)" "GALLERY_LIVE is not set; the default run is hermetic"
@@ -2379,5 +2473,13 @@ TSX
   fi
 fi
 
+end_region; fi
+
+# conservation: this part ran exactly the cases it pins (a dropped or double-owned case moves the count; a skip replaces a pass, never adds one)
+if [[ "$PART" != e || -z "${GALLERY_LIVE:-}" ]]; then
+  pin_want="$(table_get "$PART_CASES" "$PART")"
+  ran_cases=$((ok + bad - extra_bad + skipped))
+  [[ "$ran_cases" == "$pin_want" ]] || { bad=$((bad + 1)); echo "FAIL part $PART ran $ran_cases cases, its pin is $pin_want"; }
+fi
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"
-[[ $bad -eq 0 ]]
+if [[ $bad -eq 0 ]]; then exit 0; else exit 1; fi
