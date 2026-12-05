@@ -61,7 +61,7 @@ jobs:
 
   root:
     # The root gate: workspace and catalog rules (pnpm-workspace.yaml, package.json keys, lockfile,
-    # repo.yaml, unit targets). The same target `make check-fast` runs first; no pnpm, no network.
+    # repo.yaml, unit targets). The same target `make check-fast` runs first; no pnpm; the lockfile-edges step is the one network call.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -70,6 +70,21 @@ jobs:
           persist-credentials: false
       - name: root settings check
         run: make settings-check
+      - name: PyYAML for lock-verify (a venv first on PATH, hash-pinned)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lv-venv"
+          cat > "$RUNNER_TEMP/lv-req.txt" <<'REQ'
+          PyYAML==6.0.2 \
+              --hash=sha256:ec031d5d2feb36d1d1a24380e4db6d43695f3748343d99434e6f5f9156aaa2ed \
+              --hash=sha256:3ad2a3decf9aaba3d29c8f537ac4b243e36bef957511b4766cb0057d32b0be85 \
+              --hash=sha256:80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476 \
+              --hash=sha256:70b189594dbe54f75ab3a1acec5f1e3faa7e8cf2f1e08d9b561cb41b845f69d5 \
+              --hash=sha256:d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e
+          REQ
+          "$RUNNER_TEMP/lv-venv/bin/pip" install --disable-pip-version-check --quiet --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/lv-req.txt"
+          echo "$RUNNER_TEMP/lv-venv/bin" >> "$GITHUB_PATH"
+      - name: root lockfile edges (network, every locked edge and integrity and publish time against the registry)
+        run: make lock-verify
 
   units:
     needs: discover
@@ -136,6 +151,20 @@ jobs:
           pm="$(python3 -I -B -c 'import json; print(json.load(open("package.json"))["packageManager"])')"
           npm install --global "${pm%%+*}"
           pnpm install --frozen-lockfile --ignore-scripts
+      - name: PyYAML for lock-verify (a venv first on PATH, hash-pinned; the node unit's lock-check runs it)
+        if: matrix.language == 'node'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lv-venv"
+          cat > "$RUNNER_TEMP/lv-req.txt" <<'REQ'
+          PyYAML==6.0.2 \
+              --hash=sha256:ec031d5d2feb36d1d1a24380e4db6d43695f3748343d99434e6f5f9156aaa2ed \
+              --hash=sha256:3ad2a3decf9aaba3d29c8f537ac4b243e36bef957511b4766cb0057d32b0be85 \
+              --hash=sha256:80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476 \
+              --hash=sha256:70b189594dbe54f75ab3a1acec5f1e3faa7e8cf2f1e08d9b561cb41b845f69d5 \
+              --hash=sha256:d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e
+          REQ
+          "$RUNNER_TEMP/lv-venv/bin/pip" install --disable-pip-version-check --quiet --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/lv-req.txt"
+          echo "$RUNNER_TEMP/lv-venv/bin" >> "$GITHUB_PATH"
       - name: node toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
         if: matrix.language == 'node'
         run: docker version --format '{{.Server.Version}}'

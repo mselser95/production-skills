@@ -366,8 +366,11 @@ for j, job in d["jobs"].items():
 if [s.get("run") for s in disc["steps"] if s.get("id") == "matrix"] != ['python3 -I -B scripts/monorepo-ci-matrix.py . "$GITHUB_OUTPUT"']:
     bad.append("discover step matrix does not run the discovery script on the repository root")
 rsteps = [s.get("run") for s in d["jobs"].get("root", {}).get("steps", []) if "run" in s]
-if rsteps != ["make settings-check"]:
-    bad.append("job root does not run exactly `make settings-check`: %r" % (rsteps,))
+if len(rsteps) != 3 or rsteps[0] != "make settings-check" or rsteps[2] != "make lock-verify" or "PyYAML==6.0.2" not in rsteps[1] or "$GITHUB_PATH" not in rsteps[1] or "--require-hashes" not in rsteps[1] or "d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e" not in rsteps[1]:
+    bad.append("job root does not run `make settings-check`, a PyYAML==6.0.2 venv step, then `make lock-verify`: %r" % (rsteps,))
+uy = [st for st in d["jobs"].get("units", {}).get("steps", []) if "PyYAML==6.0.2" in (st.get("run") or "")]
+if len(uy) != 1 or uy[0].get("if") != "matrix.language == 'node'" or "--require-hashes" not in uy[0]["run"] or "d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e" not in uy[0]["run"]:
+    bad.append("job units: needs ONE node-only, hash-pinned (--require-hashes) PyYAML step for lock-verify")
 def walk(x, path):
     if isinstance(x, dict):
         for k, v in x.items():
@@ -1606,7 +1609,7 @@ mutn "go: .*run gosec" "go leg that never runs gosec" "$WF" '          gosec -ex
 mutn "go: stale exception run gitleaks detect --source \. --no-banner --redact --exit-code 1 \(ci.yaml job secret-scan .*\): the root leg runs it now" "go leg that now runs gitleaks while it is still an exception" "$WF" '          govulncheck ./...' '          govulncheck ./...
           bash scripts/retry.sh go install github.com/zricethezav/gitleaks/v8@v8.21.2
           gitleaks detect --source . --no-banner --redact --exit-code 1' parity "$PN"
-mutn "python: .*pip install -r ci/uv-requirements.txt" "python leg installs uv without --require-hashes" "$WF" '--require-hashes ' '' parity "$PN"
+mutn "python: .*pip install -r ci/uv-requirements.txt" "python leg installs uv without --require-hashes" "$WF" '--require-hashes --only-binary=:all: -r ci/uv-requirements.txt' '--only-binary=:all: -r ci/uv-requirements.txt' parity "$PN"
 mutn "rust: the root leg's toolchain setup" "rust leg hard-codes a toolchain version" "$WF" 'rustup toolchain install --profile minimal' 'rustup toolchain install 1.99.1 --profile minimal' parity "$PN"
 mutn "ts: the leg does not install pnpm at the root package.json packageManager" "ts leg pins pnpm by a literal" "$WF" 'npm install --global "${pm%%+*}"' 'npm install --global pnpm@9.0.0' parity "$PN"
 mutn "ts: the leg has no SHA-pinned actions/setup-node" "ts leg without node setup" "$WF" "      - name: ts node (the major .nvmrc pins, which monorepo_check keeps inside engines.node)

@@ -88,3 +88,4 @@ prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	6
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	6
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	8
+prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	6
