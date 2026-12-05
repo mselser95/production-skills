@@ -17,6 +17,56 @@
 # DS_UI_HARNESS_DEV=1: final line `SUBSET RUN (<pattern>): N ok, M failed — not a full run`; never a full pass, no gate may accept status 3).
 set -uo pipefail
 
+# ---- parts (batch 8, CI under 1 minute): this suite runs as three files, each <= 15 s at 1 CPU --------------------------
+# ds-ui-selftest.sh is part a; ds-ui-b-selftest.sh and ds-ui-c-selftest.sh are thin wrappers that SOURCE this file. The part is
+# DERIVED FROM THE INVOKED FILE NAME ($0, which no wrapper can set): this file run directly is a, a wrapper is the letter in its own
+# name, any other name is refused (exit 2). No environment variable selects a part (DS_UI_PART and PART are unset here). A part owns
+# whole REGIONS of this file (the static checks, the live tier, the lane-engine proofs, the content-cache proofs); every region has
+# exactly one owner, and each part pins its own ok + skipped (PART_PINS) so that no case is dropped or run twice.
+unset DS_UI_PART PART
+REGION_LIST="static live proofs cacheA cacheB"
+PART_OWNS="a:static+live b:proofs+cacheA c:cacheB"
+PART_PINS="a:233 b:25 c:13" # ok + skipped per part when the live tier did not run (the skip of a missing tool is a case)
+PART_ADDED=4                       # the cases of the part-identity proof (part a), not in the original suite
+ORIG_TOTAL=267                     # the original suite: 266 ok + 1 skipped
+shd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  pbase=${0##*/}
+  case $pbase in ds-ui-[bc]-selftest.sh) PART=${pbase#ds-ui-}; PART=${PART%%-*} ;; *) echo "ds-ui-selftest: sourced from '$0', which is not a part file (ds-ui-{b,c}-selftest.sh)" >&2; exit 2 ;; esac
+  case $0 in */*) pdir=$(cd "${0%/*}" && pwd) ;; *) pdir=$(pwd) ;; esac
+  [[ -f "$0" && "$pdir" = "$shd" ]] || { echo "ds-ui-selftest: part file '$0' is not beside this suite" >&2; exit 2; }
+elif [[ "${BASH_SOURCE[0]##*/}" = ds-ui-selftest.sh ]]; then PART=a
+else echo "ds-ui-selftest: '${BASH_SOURCE[0]##*/}' is neither the suite nor one of its part wrappers" >&2; exit 2; fi
+owns() { # <region>: does the running part own it? An unknown region is a bug in this file, never a silent skip
+  local r
+  [[ " $REGION_LIST " == *" $1 "* ]] || { echo "ds-ui-selftest: internal: unknown region '$1'" >&2; exit 2; }
+  for r in $PART_OWNS; do [[ "${r%%:*}" == "$PART" && "+${r#*:}+" == *"+$1+"* ]] && return 0; done
+  return 1
+}
+if [[ "${1:-}" == --part-cases ]]; then # what the part-identity proof reads: the part and the regions it owns
+  printf 'part=%s' "$PART"; for pg in $REGION_LIST; do ! owns "$pg" || printf ' %s' "$pg"; done; printf '\n'; exit 0
+fi
+parts_check() { # prints the problem, or nothing
+  local g r n p labels sum=0
+  labels=""; for r in $PART_OWNS; do labels+="${r%%:*}"; done
+  [[ "$labels" == abc ]] || { echo "the part labels are '$labels', expected exactly a b c once each, in order"; return; }
+  for g in $REGION_LIST; do
+    n=0; for r in $PART_OWNS; do [[ "+${r#*:}+" == *"+$g+"* ]] && n=$((n + 1)); done
+    [[ $n -eq 1 ]] || { echo "region '$g' is owned by $n parts, expected exactly 1"; return; }
+  done
+  for r in $PART_OWNS; do for g in $(tr + ' ' <<<"${r#*:}"); do [[ " $REGION_LIST " == *" $g "* ]] || { echo "part ${r%%:*} owns the unknown region '$g'"; return; }; done; done
+  for p in b c; do [[ -f "$shd/ds-ui-$p-selftest.sh" ]] || { echo "part file ds-ui-$p-selftest.sh is missing"; return; }; done
+  for r in $PART_PINS; do sum=$((sum + ${r#*:})); done
+  [[ $((sum - PART_ADDED)) -eq $ORIG_TOTAL ]] || { echo "the pins sum to $sum, minus the $PART_ADDED added cases that is $((sum - PART_ADDED)), not the original $ORIG_TOTAL (a case dropped or added without the pins)"; return; }
+}
+pins_check() { # FAIL-only (it adds no case): this part's ok + skipped equals its pin. Not asserted when the live tier ran (its case count is the host's) or in a subset run.
+  local r want=""
+  [[ -z "${DS_UI_SUBSET:-}" && $live_ran -eq 0 ]] || return 0
+  for r in $PART_PINS; do [[ "${r%%:*}" == "$PART" ]] && want=${r#*:}; done
+  [[ $((ok + skipped)) -eq ${want:--1} ]] || fail "parts: part $PART ran $((ok + skipped)) cases (ok + skipped), its pin is ${want:-none}"
+}
+live_ran=0
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 root_mod="$here/prod-new/modules/monorepo-root"
 ds_pkgs="$here/prod-new/modules/design-system/packages"
@@ -51,6 +101,7 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
   done <<<"$1"
 }
 
+parts_problem="$(parts_check)"; [[ -z "$parts_problem" ]] || fail "parts: $parts_problem"
 # BEGIN lane engine
 # ---- lanes: the queued cases run in N lanes, each lane with its OWN copy of the package (copied once, not per case). It is plain bash, defined here
 # (not inside the live section) so the engine's own proofs further down run it hermetically, on a scratch workspace, in the default run.
@@ -349,6 +400,7 @@ finish_summary() { # the final line and the exit status. A subset run is never a
 }
 # END lane engine
 
+if owns static; then
 # ---- manifest: allow-list and catalog rules, read from the monorepo-root module's own definitions
 py_out="$(python3 -I -B - "$pkg/package.json" "$root_mod" <<'PY'
 import ast, json, re, sys
@@ -618,13 +670,16 @@ report "$py_out"
 if [[ -x "$here/_shared/probes/brand-strings.sh" || -f "$here/_shared/probes/brand-strings.sh" ]] && [[ -f "$here/_shared/brand-denylist.example.txt" ]]; then
   bs="$(bash "$here/_shared/probes/brand-strings.sh" "$pkg" --denylist "$here/_shared/brand-denylist.example.txt" 2>&1)" && pass "brand-strings.sh finds nothing in the package (example denylist; the real list is the user's)" || fail "brand-strings.sh" "$(tail -n 2 <<<"$bs" | head -c 200)"
 else skip "brand-strings.sh run" "probe or example denylist not found"; fi
+fi
 
+if owns live; then
 # ---- live: scratch workspace, install, typecheck, vitest, README walk-through, mutations
 if [[ -z "${DS_UI_LIVE:-}" ]]; then
   skip "live section (install, typecheck, vitest, README walk-through, mutations)" "DS_UI_LIVE is not set; the default run is hermetic"
 elif ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
   skip "live section" "node or pnpm not found"
 else
+  live_ran=1
   ws="$tmp/ws"; mkdir -p "$ws/packages" "$tmp/pnpmhome"
   export PNPM_HOME="$tmp/pnpmhome" npm_config_cache="$tmp/cache" npm_config_store_dir="$tmp/store" CI=true
   # node's on-disk compile cache (keyed by file content, so never stale): every vitest start loads the same few MB of vite / jsdom / react
@@ -1932,7 +1987,9 @@ PY
     echo "mutants: $nred RED with green controls"
   fi
 fi
+fi
 
+if owns proofs || owns cacheA || owns cacheB; then
 # ---- the lane engine's own proofs (hermetic: the engine text is cut out of THIS file and run on a scratch workspace; each proof is judged on the
 # engine's real output, then the SAME proof is run against a copy of the engine with ONE guard removed and must go RED)
 self="${BASH_SOURCE[0]}"; eng_file="$tmp/engine.sh"; proof_n=0
@@ -1977,6 +2034,8 @@ j_shared() { has 'FAIL harness: queued case 1 (S) wrote into the shared tokens/t
 j_same() { hasx 'ok   same file A: only my change' && hasx 'ok   same file B: only my change' && hasx '2 ok, 0 failed' && hasx 'RC=0'; }
 j_lanes() { hasx 'LC none=2 v1one=1 v1half=1 v1two=2 v1unl=2 v1acct=1 v2one=1 v2max=2'; }
 j_read() { hasx 'RD g1=0:1,2,3,4 g2=2 g3=2 g4=1 g5=2 gone=1'; }
+fi
+if owns proofs; then
 S_DIED='dies() { fail "case $1 printed FAIL first"; echo "$undefined_var_for_the_proof"; }
 queue_job good A; queue_job dies B; queue_job good C; queue_job good D; flush_jobs'
 S_KILL='killed() { fail "case $1 printed FAIL first"; kill -9 "$BASHPID"; }
@@ -2030,6 +2089,8 @@ engine_proof "a write into the shared tokens/theme is caught after the case that
 engine_proof "two lanes that both hold a change on the same file at the same moment (file barrier, no sleep) do not see each other's" "$S_SAME" j_same 'lpk="$tmp/lane$1/packages/ui"' 'lpk="$tmp/lane0/packages/ui"'
 engine_proof "lane_count honours a cgroup v1 quota (cpu and cpu,cpuacct), -1 as none, and still the v2 cpu.max" "$S_LANES" j_lanes 'for f in "$root/cpu" "$root/cpu,cpuacct"; do' 'for f in; do'
 engine_proof "a result file is exactly one well-formed counts line (missing, empty, doubled, trailing blank, short: refused)" "$S_READ" j_read ']+)\n$'"'" ']+)\n'"'"
+fi
+if owns cacheA || owns cacheB; then
 # ---- the content cache's proofs (same method: a scenario run on the real engine must satisfy its judge, and the SAME scenario on the engine with ONE guard removed must not).
 # Each scenario makes several FRESH runs (a subshell, its own scratch) against one cache directory, on a scratch workspace that has a source, a test, tokens, theme and root manifests.
 CP='mkdir -p "$pk/test"; printf "t\n" >"$pk/test/y.test.txt"; printf "h\n" >"$d/harness.txt"; cdir="$d/cache"; export DS_UI_CACHE_DIR="$cdir"; TC=tc1
@@ -2076,6 +2137,7 @@ j_c_hbad() { hasx 'cache: 0 replayed from cache, 3 ran' && hasx '3 ok, 0 failed'
 j_c_unset() { hasx 'ENTRIES=0' && hasx 'DIR=0' && ! has 'cache:' && ! has '[cached]' && [[ "$(cnt '2 ok, 0 failed')" -eq 2 ]]; }
 j_c_subset() { hasx 'SUBSET_HITS=0' && hasx 'DEV_HITS=0' && hasx 'SUBSET_WROTE=0' && has 'cache: off' && [[ "$(cnt 'SUBSET RUN (^keep): 1 ok, 0 failed — not a full run')" -eq 2 && "$(cnt '2 ok, 0 failed')" -eq 2 ]]; }
 
+if owns cacheA; then
 engine_proof "a second run on identical content replays every cacheable case, runs none, and ends with the same counts as the first" "$S_CREPLAY" j_c_replay '[[ -e "$res/$i.hit" ]] || todo+=("$i"); done' 'todo+=("$i"); done'
 engine_proof "one byte changed in a source file: no case is replayed (the tree is in the key)" "$S_CSRC" j_c_rerun2 'dns[:] = sorted(d for d in dns if d != "node_modules")' 'dns[:] = sorted(d for d in dns if d not in ("node_modules", "src"))'
 engine_proof "one byte changed in a test file: no case is replayed" "$S_CTEST" j_c_rerun2 'dns[:] = sorted(d for d in dns if d != "node_modules")' 'dns[:] = sorted(d for d in dns if d not in ("node_modules", "test"))'
@@ -2087,6 +2149,8 @@ engine_proof "a changed harness text: no case is replayed (the whole script is i
 engine_proof "a changed toolchain text (node, pnpm, OS ...): no case is replayed" "$S_CTOOL" j_c_rerun2 'sha(open(envfile, "rb").read()), ' '"", '
 engine_proof "a different pnpm version (as cache_env_id reads it) is a different key, an equal one is the same key" "$S_CSTUB" j_c_tool "printf 'pnpm %s\n' \"\$(pnpm -v 2>&1)\"" "printf 'pnpm\n'"
 engine_proof "a different node version (as cache_env_id reads it) is a different key" "$S_CSTUB" j_c_tool "printf 'node %s\n' \"\$(node -p" "printf 'node %s\n' \"\$(true"
+fi
+if owns cacheB; then
 engine_proof "a changed replacement text re-runs that mutant only (the rest of the definition is the same)" "$S_CDEF" j_c_def 'key = sha(base.encode() + b"\0" + e); keys.append(key)' 'key = sha(base.encode()); keys.append(key)'
 engine_proof "a changed expected-RED pattern re-runs that mutant only" "$S_CPAT" j_c_def 'key = sha(base.encode() + b"\0" + e); keys.append(key)' 'key = sha(base.encode()); keys.append(key)'
 engine_proof "an entry moved under another key's name is a miss, never a pass" "$S_CSWAP" j_c_miss2 ' or ls[1] != "key " + key' ''
@@ -2102,12 +2166,38 @@ engine_proof "a subset run and a harness-development run neither read nor write 
 S_CGROUP="$CP"$'\nlane_n=2\nmutate_now() { pass "m $1 lane $in_lane"; }\nqueue_job mutate_now X1 f tX; queue_job mutate_now X2 f tX; queue_job mutate_now Y1 f tY; queue_job mutate_now X3 f tX; queue_job mutate_now Y2 f tY; queue_job mutate_now Y3 f tY; queue_job mutate_now X4 f tX; flush_jobs'
 j_group() { local x y; x="$(grep -o '^ok   m X[0-9] lane [0-9]' <<<"$pr_out" | awk '{print $5}' | sort -u | tr '\n' ',')"; y="$(grep -o '^ok   m Y[0-9] lane [0-9]' <<<"$pr_out" | awk '{print $5}' | sort -u | tr '\n' ',')"; [[ "$x" =~ ^[01],$ && "$y" =~ ^[01],$ && "$x" != "$y" ]] && hasx '7 ok, 0 failed'; }
 engine_proof "cases that share a test set run in one lane (so that set's control runs once), and different sets use different lanes" "$S_CGROUP" j_group 'grp="${queue_groups[${todo[k]}]}"; found=-1' 'grp="u${todo[k]}"; found=-1'
+fi
+fi
+if owns proofs; then
 # every queue_job call names its case (a subset selects on the name, a harness failure quotes it)
 nameless_calls() { grep -cE 'queue_job +[A-Za-z_][A-Za-z0-9_]*( *[;}]| *$)' "$1"; }
 printf '    ghost_rows() { queue_%s ghost_rows_now; }\n' job >"$tmp/nameless.txt"
 [[ "$(nameless_calls "$self")" -eq 0 && "$(nameless_calls "$tmp/nameless.txt")" -eq 1 ]] \
   && pass "harness proof: every queue_job call passes a name (control: a nameless call is counted, none in this file)" \
   || fail "harness proof: a queue_job call has no name" "$(grep -nE 'queue_job +[A-Za-z_][A-Za-z0-9_]*( *[;}]| *$)' "$self" | head -n 2 | head -c 200)"
+fi
+# ---- part identity: the part is the letter in the invoked file name; the environment never selects one; a misnamed copy is refused
+if owns static; then
+  pid="$tmp/pid"; mkdir -p "$pid"; cp "$shd"/ds-ui-selftest.sh "$shd"/ds-ui-[bc]-selftest.sh "$pid/"
+  want_of() { local g r s="part=$1"; for g in $REGION_LIST; do for r in $PART_OWNS; do [[ "${r%%:*}" == "$1" && "+${r#*:}+" == *"+$g+"* ]] && s+=" $g"; done; done; printf '%s' "$s"; }
+  part_of() { env DS_UI_PART="$2" PART="$2" bash "$1" --part-cases 2>/dev/null; }
+  pid_bad=""
+  [[ "$(part_of "$pid/ds-ui-selftest.sh" b)" == "$(want_of a)" && "$(part_of "$pid/ds-ui-selftest.sh" c)" == "$(want_of a)" ]] || pid_bad="main file with DS_UI_PART/PART exported did not run exactly part a"
+  [[ -z "$pid_bad" ]] && pass "part identity: this file run with another part's letter exported still runs exactly part a" || fail "part identity: $pid_bad"
+  pid_bad=""
+  for pl in b c; do [[ "$(part_of "$pid/ds-ui-$pl-selftest.sh" a)" == "$(want_of "$pl")" ]] || pid_bad="$pid_bad wrapper-$pl-with-a-exported"; done
+  [[ -z "$pid_bad" ]] && pass "part identity: every wrapper (b, c) with part a exported runs exactly its own letter" || fail "part identity: did not run its own part:$pid_bad"
+  sed 's|^\. |PART=b; . |' "$pid/ds-ui-c-selftest.sh" >"$pid/lie.new"
+  if cmp -s "$pid/ds-ui-c-selftest.sh" "$pid/lie.new"; then fail "part identity: the lying-wrapper fixture did not change the wrapper"
+  else mv "$pid/lie.new" "$pid/ds-ui-c-selftest.sh"
+    [[ "$(env bash "$pid/ds-ui-c-selftest.sh" --part-cases 2>/dev/null)" == "$(want_of c)" ]] && pass "part identity: a wrapper that sets PART=b itself still runs as c (the file name wins)" || fail "part identity: a wrapper c that sets PART=b ran something else than part c"; fi
+  pid_bad=""
+  cp "$shd/ds-ui-b-selftest.sh" "$pid/ds-ui-x-selftest.sh"; bash "$pid/ds-ui-x-selftest.sh" --part-cases >/dev/null 2>&1; [[ $? -eq 2 ]] || pid_bad="$pid_bad wrapper-as-x"
+  cp "$shd/ds-ui-b-selftest.sh" "$pid/other.sh"; bash "$pid/other.sh" --part-cases >/dev/null 2>&1; [[ $? -eq 2 ]] || pid_bad="$pid_bad wrapper-as-other.sh"
+  cp "$shd/ds-ui-selftest.sh" "$pid/ds-ui-b-selftest.sh"; bash "$pid/ds-ui-b-selftest.sh" --part-cases >/dev/null 2>&1; [[ $? -eq 2 ]] || pid_bad="$pid_bad main-as-b"
+  [[ -z "$pid_bad" ]] && pass "part identity: a wrapper under another name and the main file under a part's name are refused (exit 2)" || fail "part identity: not refused:$pid_bad"
+fi
 engine_finish
+pins_check
 finish_summary
 exit $?
