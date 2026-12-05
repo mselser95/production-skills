@@ -20,7 +20,7 @@
 #      must be green (else `FAIL mutant NAME: its control is not green`, the suite is red),
 #      its patch must change the file, and it must go RED. A meta-case proves a vacuous
 #      setup is reported as such.
-# Final line: `N ok, M failed[, K skipped]`. Exit 1 if any failed.
+# Final line: `N ok, M failed[, K skipped] (part=x)`. Exit 1 if any failed.
 # Needs python3 + PyYAML (the same dependency as parity-check.sh); without it the run
 # FAILS, it does not skip.
 set -uo pipefail
@@ -1594,5 +1594,8 @@ if ((bad == 0)); then
     done
   fi
 fi
-if ((skipped > 0)); then echo "$ok ok, $bad failed, $skipped skipped"; else echo "$ok ok, $bad failed"; fi
+# identity, checked in EVERY part with code independent of the derivation above: the letter the invoked file name spells, read by sed
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^db-observability-\([b-f]\)-selftest\.sh$/\1/p' -e 's/^db-observability-selftest\.sh$/a/p')"
+[[ -n $exp_part && $exp_part == "$PART" ]] || flunk "part identity: the invoked file '${0##*/}' spells part '${exp_part:-none}', this run is part '$PART'"
+if ((skipped > 0)); then echo "$ok ok, $bad failed, $skipped skipped (part=$PART)"; else echo "$ok ok, $bad failed (part=$PART)"; fi
 ((bad == 0))
