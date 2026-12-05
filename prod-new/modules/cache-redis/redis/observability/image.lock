@@ -1,0 +1,18 @@
+# redis/observability/image.lock - exporter and promtool images, pinned by INDEX digest.
+# Same line format as ../image.lock. Read by scripts/cache-check.sh.
+# Minimum release age 7 days: v1.99.0 was tagged 2026-11-24, verified 2026-12-04.
+#   docker buildx imagetools inspect oliver006/redis_exporter:v1.99.0-alpine
+# The prometheus entry is copied from the db-postgres module's lock (same tested tag),
+# used only for `promtool check rules` / `promtool test rules`.
+verified_utc = 2026-12-04
+
+exporter.image = oliver006/redis_exporter
+exporter.tag = v1.99.0-alpine
+exporter.released_utc = 2026-11-24
+exporter.digest = sha256:7c3fbd30b73ffa151654f092713ff7b39a98dcbf35266439c4e8f08ad93b005e
+exporter.digest.linux/amd64 = sha256:9f249106643b943aba624aec391ed7ef6da27be2d8233562c85cd328d74ee08c
+exporter.digest.linux/arm64 = sha256:769895cf75b25f725be8d987c9df6a619dc76a5ba22760691d5e992a2245e252
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

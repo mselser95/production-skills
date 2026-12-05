@@ -1,0 +1,20 @@
+{
+  "id": "cache-redis",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "cache",
+  "placement": {
+    "redis/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "redis",
+      "kind": "cache",
+      "language": "redis",
+      "path": "redis"
+    }
+  ]
+}

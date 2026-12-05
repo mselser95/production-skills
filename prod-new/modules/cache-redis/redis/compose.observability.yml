@@ -1,0 +1,47 @@
+# compose.observability.yml - ADDITIVE overlay: redis_exporter for the cache.
+#
+#   docker compose -f compose.yml -f compose.observability.yml up -d
+#
+# Image pinned by tag AND index digest, equal to observability/image.lock. Connects over
+# TLS with certificate verification (never --skip-tls-verification) as the `monitor` ACL
+# user. No host port is published: reach it on the compose network (service `exporter`,
+# port 9121). The contract is observability/required-metrics.txt; the denied flags are
+# observability/exporter-allowlist.txt.
+services:
+  exporter:
+    image: oliver006/redis_exporter:v1.99.0-alpine@sha256:7c3fbd30b73ffa151654f092713ff7b39a98dcbf35266439c4e8f08ad93b005e
+    # Observed with v1.99.0: --redis.password-file is a JSON map used only by the
+    # multi-target /scrape endpoint; the single-target /metrics ignores it (NOAUTH). An
+    # environment entry would sit in `docker inspect`. So a tiny wrapper reads the secret
+    # FILE into the exporter process' own environment: the password is in no container config.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        export REDIS_PASSWORD="$$(cat /run/secrets/monitor_password)";
+        exec /redis_exporter
+        --web.listen-address=:9121
+        --redis.addr=rediss://valkey:6379
+        --redis.user=monitor
+        --tls-ca-cert-file=/run/secrets/tls_ca
+    user: "${CACHE_UID:-65534}:${CACHE_GID:-65534}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
+    restart: unless-stopped
+    depends_on:
+      valkey:
+        condition: service_healthy
+    expose:
+      - "9121"
+    secrets:
+      - monitor_password
+      - tls_ca
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9121/metrics | grep -q '^redis_up 1'"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s

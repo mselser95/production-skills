@@ -1,0 +1,31 @@
+# compose.durable.yml - OPT-IN overlay: the cache keeps data across restarts.
+#
+#   docker compose -f compose.yml -f compose.durable.yml up -d
+#
+# AOF (everysec, loses about 1 s on a crash) plus periodic RDB, on a named volume.
+# `noeviction`: durable data must never be evicted. Mixing durable data with an
+# allkeys-* policy is a design error, so this overlay sets noeviction and the cache
+# profile keeps allkeys-lfu. Writes past maxmemory then fail with OOM instead of dropping
+# data: size maxmemory for the whole dataset. Backup: BGSAVE, then copy /data/dump.rdb.
+# The named volume must be writable by the container user: chown it to CACHE_UID:CACHE_GID
+# (scripts/cache-live.sh shows how) when that differs from the image default 999:1000.
+services:
+  valkey:
+    command:
+      - valkey-server
+      - /etc/valkey/valkey.conf
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --save
+      - "3600 1 300 100 60 10000"
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - type: volume
+        source: valkeydata
+        target: /data
+
+volumes:
+  valkeydata:

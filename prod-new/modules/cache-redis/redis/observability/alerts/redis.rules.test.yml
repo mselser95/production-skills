@@ -1,0 +1,140 @@
+# promtool test rules: each alert has one firing and one non-firing case.
+rule_files:
+  - redis.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    name: down fires, up does not
+    input_series:
+      - series: 'redis_up{instance="a"}'
+        values: '0x5'
+      - series: 'redis_up{instance="b"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CacheDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations:
+              summary: "The cache is down or the exporter cannot log in (a)"
+              runbook_anchor: "cachedown"
+
+  - interval: 1m
+    name: exporter absent fires only when the series is gone
+    input_series:
+      - series: 'redis_up{instance="a"}'
+        values: '1x4 _x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CacheExporterAbsent
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: CacheExporterAbsent
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No redis_up series: the exporter is not scraped"
+              runbook_anchor: "cacheexporterabsent"
+
+  - interval: 1m
+    name: evictions fire when sustained, not when flat
+    input_series:
+      - series: 'redis_evicted_keys_total{instance="a"}'
+        values: '0+60x30'
+      - series: 'redis_evicted_keys_total{instance="b"}'
+        values: '5x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CacheEvictions
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: "The cache evicts keys continuously (a): undersized or no TTL discipline"
+              runbook_anchor: "cacheevictions"
+
+  - interval: 1m
+    name: hit ratio low fires at 50%, not at 95%
+    input_series:
+      - series: 'redis_keyspace_hits_total{instance="a"}'
+        values: '0+50x30'
+      - series: 'redis_keyspace_misses_total{instance="a"}'
+        values: '0+50x30'
+      - series: 'redis_keyspace_hits_total{instance="b"}'
+        values: '0+95x30'
+      - series: 'redis_keyspace_misses_total{instance="b"}'
+        values: '0+5x30'
+      - series: 'redis_keyspace_hits_total{instance="c"}'
+        values: '7x30'
+      - series: 'redis_keyspace_misses_total{instance="c"}'
+        values: '3x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CacheHitRatioLow
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: "Cache hit ratio below 80% for 15m (a)"
+              runbook_anchor: "cachehitratiolow"
+
+  - interval: 1m
+    name: memory near max fires at 95%, not at 50%, ignores unlimited
+    input_series:
+      - series: 'redis_memory_used_bytes{instance="a"}'
+        values: '95x30'
+      - series: 'redis_memory_max_bytes{instance="a"}'
+        values: '100x30'
+      - series: 'redis_memory_used_bytes{instance="b"}'
+        values: '50x30'
+      - series: 'redis_memory_max_bytes{instance="b"}'
+        values: '100x30'
+      - series: 'redis_memory_used_bytes{instance="c"}'
+        values: '95x30'
+      - series: 'redis_memory_max_bytes{instance="c"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CacheMemoryNearMax
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: "Cache memory above 90% of maxmemory (a)"
+              runbook_anchor: "cachememorynearmax"
+
+  - interval: 1m
+    name: clients near max fires at 90%, not at 10%
+    input_series:
+      - series: 'redis_connected_clients{instance="a"}'
+        values: '9000x15'
+      - series: 'redis_config_maxclients{instance="a"}'
+        values: '10000x15'
+      - series: 'redis_connected_clients{instance="b"}'
+        values: '1000x15'
+      - series: 'redis_config_maxclients{instance="b"}'
+        values: '10000x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CacheClientsNearMax
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: "Connected clients above 80% of maxclients (a)"
+              runbook_anchor: "cacheclientsnearmax"
+
+  - interval: 1m
+    name: rejected connections fire on any increase, not when flat
+    input_series:
+      - series: 'redis_rejected_connections_total{instance="a"}'
+        values: '0 0 0 5 5 5 5 5 5 5'
+      - series: 'redis_rejected_connections_total{instance="b"}'
+        values: '3x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CacheRejectedConnections
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations:
+              summary: "The cache rejects connections (maxclients reached) (a)"
+              runbook_anchor: "cacherejectedconnections"
+      - eval_time: 9m
+        alertname: CacheRejectedConnections
+        exp_alerts: []

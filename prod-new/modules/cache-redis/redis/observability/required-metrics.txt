@@ -1,0 +1,19 @@
+# required-metrics.txt - the contract: every name here MUST be present in a REAL scrape of
+# redis_exporter v1.99.0 against the running cache (scripts/cache-live.sh fails on an
+# absent name). Format: `name   # why`.
+# A name an alert uses is required (or the alert could never fire and nobody would know);
+# scripts/cache-check.sh fails a metric used by an alert and missing here, and a name here
+# that no alert uses and whose comment lacks `dashboard-only`.
+# Every name below was seen in a live scrape on 2026-12-04.
+redis_up                                  # availability; alerts CacheDown, CacheExporterAbsent
+redis_memory_used_bytes                   # alert CacheMemoryNearMax (numerator)
+redis_memory_max_bytes                    # alert CacheMemoryNearMax (denominator, maxmemory)
+redis_evicted_keys_total                  # alert CacheEvictions (undersized cache)
+redis_keyspace_hits_total                 # alert CacheHitRatioLow
+redis_keyspace_misses_total               # alert CacheHitRatioLow
+redis_connected_clients                   # alert CacheClientsNearMax (numerator)
+redis_config_maxclients                   # alert CacheClientsNearMax (denominator)
+redis_rejected_connections_total          # alert CacheRejectedConnections
+redis_commands_processed_total            # dashboard-only: throughput
+redis_mem_fragmentation_ratio             # dashboard-only: fragmentation
+redis_blocked_clients                     # dashboard-only: blocked clients

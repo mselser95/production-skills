@@ -1,0 +1,59 @@
+# compose.yml - Valkey as a CACHE: TLS only, ACL users only, no persistence, bounded memory.
+#
+#   bash bootstrap/tls-init.sh && bash bootstrap/gen-acl.sh   # test certs + users.acl
+#   docker compose up -d
+#
+# No `ports:` on purpose: the cache is reachable only on the compose network (service
+# `valkey`, TLS port 6379). Publishing it is an explicit override of your own, bound to
+# 127.0.0.1, never 0.0.0.0. Secrets are FILES (see secrets/*.example); nothing secret is in
+# the environment or on a command line.
+# memory limit 384m = maxmemory 256 MiB + headroom (fork/copy-on-write, buffers and
+# replication/AOF buffers are not counted by maxmemory).
+services:
+  valkey:
+    image: valkey/valkey:9.2.1-alpine@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742
+    command: ["valkey-server", "/etc/valkey/valkey.conf"]
+    user: "${CACHE_UID:-999}:${CACHE_GID:-1000}"   # Linux: run as the uid that owns the 0600 secret files
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 384m
+    pids_limit: 128
+    restart: unless-stopped
+    volumes:
+      - ./conf/valkey.conf:/etc/valkey/valkey.conf:ro
+      # /data is memory-backed and empty after every restart (cache profile). The durable
+      # overlay replaces this mount (same target) with a named volume.
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 67108864
+    secrets:
+      - tls_cert
+      - tls_key
+      - tls_ca
+      - users_acl
+      - monitor_password
+    healthcheck:
+      # The password is read from the secret file inside the container, never put on a
+      # command line. VALKEYCLI_AUTH + VALKEYCLI_USER are set only for this one process.
+      test:
+        - CMD-SHELL
+        - 'VALKEYCLI_USER=monitor VALKEYCLI_AUTH="$$(cat /run/secrets/monitor_password)" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost ping | grep -q PONG'
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+secrets:
+  tls_cert:
+    file: ./secrets/tls_cert
+  tls_key:
+    file: ./secrets/tls_key
+  tls_ca:
+    file: ./secrets/tls_ca
+  users_acl:
+    file: ./secrets/users.acl
+  monitor_password:
+    file: ./secrets/monitor_password
