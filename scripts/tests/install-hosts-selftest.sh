@@ -862,5 +862,8 @@ else c_home_clean || { bad=$((bad+1)); echo "FAIL - HOME stayed empty except the
 
 pins_check
 echo "installer runs (without --verify): $installs"
-echo "$ok ok, $bad failed, $skipped skipped"
+# identity, checked in EVERY part with code independent of the derivation above: the letter the invoked file name spells, read by sed (FAIL-only, adds no case)
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^install-hosts-\([bcd]\)-selftest\.sh$/\1/p' -e 's/^install-hosts-selftest\.sh$/a/p')"
+[[ -n "$exp_part" && "$exp_part" == "$PART" ]] || { bad=$((bad+1)); echo "FAIL - part identity: the invoked file '${0##*/}' spells part '${exp_part:-none}', this run is part '$PART'"; }
+echo "$ok ok, $bad failed, $skipped skipped (part=$PART)"
 [[ $bad == 0 ]]
