@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib/integration-train-fixture.sh (run by integration-train-{a,b,c}-selftest.sh) -- hermetic proof of scripts/integration-train.py.
+# lib/integration-train-fixture.sh (SOURCED by integration-train-{a..g}-selftest.sh; the part is the invoked file's name) -- hermetic proof of scripts/integration-train.py.
 #
 # Scratch repositories only (built by `git fast-import`), a fake verify script, a fake git
 # on PATH that records and refuses. No network, no Docker. Every case asserts the summary
@@ -25,7 +25,17 @@
 #                       job should set it (the default run must stay under the repo's budget).
 set -uo pipefail
 
-HERE=$(cd "$(dirname "$0")" && pwd)
+LIBFILE=${BASH_SOURCE[0]}
+if [ "$LIBFILE" != "$0" ]; then
+    # sourced by a part file: nothing in the environment may change which cases run or a verdict. Every ITRAIN_* override below
+    # (they exist for the `driver` section's stub layouts, which run THIS file directly) is dropped, and so are the part selectors.
+    # KEPT, because they pick no case and no verdict: TRAIN_SCRIPT (the tool under test, mutation proofs), FAILFAST (stop at the first
+    # FAIL), SHOWOUT (debug print). ORC_N and TRAIN_ORACLE_FULL change how many cases run (measured: ORC_N=1 gave 89 on part b), so they
+    # are dropped too; a full oracle sweep is a direct run of the lib, not of a part.
+    unset ITRAIN_PART ITRAIN_RAW_FROM ITRAIN_SELF ITRAIN_ALL ITRAIN_NOFIX ITRAIN_PLATFORM ITRAIN_SKIP_ONLY_OK ITRAIN_UMBRELLA \
+        ITRAIN_JOBS ITRAIN_LANE_A ITRAIN_LANE_B ITRAIN_LANE_C ITRAIN_REC ITRAIN_GATE_CHILD ITRAIN_PART SECTIONS LANES ORC_N TRAIN_ORACLE_FULL
+fi # this file: sourced by an integration-train-<x>-selftest.sh part file, or run directly (the `driver` stubs)
+HERE=$(cd "$(dirname "$LIBFILE")" && pwd)
 SCRIPT=${TRAIN_SCRIPT:-$HERE/../../integration-train.py}
 REAL_GIT=$(command -v git)
 export REAL_GIT
@@ -58,12 +68,12 @@ export REAL_GIT
 #   lost). A section still open at the end (an `endsec` missing at run time) is a FAIL. The EXIT trap turns an exit
 #   with status 0 that never reached the summary line (an `exit 0` inside a block) into status 3 with a message.
 # The ITRAIN_* overrides exist for the `driver` section's stub layouts only.
-SUITE=$HERE/${0##*/}
+SUITE=$HERE/${LIBFILE##*/}
 SELF=${ITRAIN_SELF:-$SUITE}
-ALL_SECTIONS=${ITRAIN_ALL:-"base h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch driver"}
+ALL_SECTIONS=${ITRAIN_ALL:-"base h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch newchblk newchsw newchbud newchprod ident driver"}
 # the sections that get NO helper fixture (the fixture block below runs for every other section); each must be
 # in ALL_SECTIONS, which `layout_problems` checks, so a new section has the fixture unless it is listed here
-NOFIX=${ITRAIN_NOFIX-"base h oracle table driver"}
+NOFIX=${ITRAIN_NOFIX-"base h oracle table driver ident"}
 # sections that may legitimately record skips only on a platform (name:platform, platform = the $OSTYPE family):
 # fs probes whether the filesystem folds case or Unicode forms and has cases only where it does; on Linux the
 # filesystems keep both apart, so its one case there is the skip "this filesystem is case-sensitive...".
@@ -72,12 +82,12 @@ PLAT=${ITRAIN_PLATFORM:-${OSTYPE%%[-0-9.]*}}
 SKIP_ONLY_OK=${ITRAIN_SKIP_ONLY_OK-"fs:linux"}
 UMBRELLA=${ITRAIN_UMBRELLA-newc} # selects newcr+newcf+newch together: never a job's own section
 # the jobs, in the order their outputs are printed: name:sections (each defined section in exactly ONE job)
-JOBS=${ITRAIN_JOBS:-"early:base,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newch:newch sweep:sweep"}
+JOBS=${ITRAIN_JOBS:-"early:base,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newch:newch newchblk:newchblk newchsw:newchsw newchbud:newchbud newchprod:newchprod ident:ident sweep:sweep"}
 # the lanes: job names, run one after the other. measured alone: newch 45 s, newcf 17, oracle 11, early 7,
 # rest 6, newcr 7, sigmid 5 (lanes of about 50 s each). The sweep draws its signal instants from the duration
 # of a first run (a start-up on a QUIET host), so lane C runs alone, after A and B.
 LANE_A=${ITRAIN_LANE_A-"newch newcf sigmid"}
-LANE_B=${ITRAIN_LANE_B-"oracle early rest newcr"}
+LANE_B=${ITRAIN_LANE_B-"oracle early rest newcr newchblk newchsw newchbud newchprod ident"}
 LANE_C=${ITRAIN_LANE_C-"sweep"}
 
 # one pass over the file: D <name> = a recognised guard, S <name> = ... and it is a `subsec`, U/M = a finding
@@ -206,36 +216,56 @@ layout_problems() {
     for n in $(comm -13 <(printf '%s\n' "$want" | sort -u) <(printf '%s\n' "$got" | sort -u)); do echo "lane names job '$n' which JOBS does not define"; done
 }
 
-# THE PART this process owns (set by integration-train-{a,b,c}-selftest.sh; each of those is a suite of its own, run in
-# parallel by the selftest pool). A part is a SECTIONS run of this file: it keeps the run-time check that the sections
-# that counted a case equal the sections asked for, so a section owned by no part cannot hide. `raw` (the file's own
-# stub runs, below) keeps the old behaviour: SECTIONS unset = the driver, every job. Unset or unknown = exit 2.
-PART_A="newch"
+# THE PART this process owns. It is DERIVED FROM THE INVOKED FILE NAME: integration-train-<x>-selftest.sh sources this file and
+# $0 names <x>; the environment never selects a part (ITRAIN_PART, ITRAIN_RAW_FROM and SECTIONS are unset first) and a wrapper
+# passes none. Any other name sourcing this file exits 2. A part is a SECTIONS run of this file: it keeps the run-time check that
+# the sections that counted a case equal the sections asked for, so a section owned by no part cannot hide. A part owns its
+# sections ONCE; the umbrella newc stands for its sub-blocks.
+PART_A="newch,ident"
 PART_B="newcf,oracle,sigmid"
 PART_C="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"
-case "${ITRAIN_PART-}" in
-    a) SECTIONS=$PART_A; export ITRAIN_RAW_FROM=$$ ;;
-    b) SECTIONS=$PART_B; export ITRAIN_RAW_FROM=$$ ;;
-    c) SECTIONS=$PART_C; export ITRAIN_RAW_FROM=$$ ;;
-    # `raw` skips the ownership check, so it is for this file's own stub re-invocations ONLY: it needs ITRAIN_RAW_FROM
-    # to be the pid of a part run that is its parent or grandparent (a command substitution sits between). A wrapper
-    # sets its own ITRAIN_PART, and CI or a shell that sets ITRAIN_PART=raw carries no such pid.
-    raw)
-        _pp=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')
-        case "${ITRAIN_RAW_FROM-}" in ''|*[!0-9]*) _pp="" ; ITRAIN_RAW_FROM=x ;; esac
-        if [ "$PPID" != "$ITRAIN_RAW_FROM" ] && [ "$_pp" != "$ITRAIN_RAW_FROM" ]; then
-            echo "FAIL: ITRAIN_PART=raw is private to this file's own stub runs" >&2; exit 2
-        fi ;;
-    *) echo "FAIL: ITRAIN_PART must be a, b or c (this file is run by integration-train-{a,b,c}-selftest.sh)" >&2; exit 2 ;;
-esac
-# every defined section is owned by exactly ONE part (the umbrella newc stands for its three sub-blocks): a section no
+PART_D="newchblk"
+PART_E="newchsw"
+PART_F="newchbud"
+PART_G="newchprod"
+PARTS="a b c d e f g"
+part_sections() { case $1 in a) echo "$PART_A" ;; b) echo "$PART_B" ;; c) echo "$PART_C" ;; d) echo "$PART_D" ;; e) echo "$PART_E" ;; f) echo "$PART_F" ;; g) echo "$PART_G" ;; *) return 1 ;; esac; }
+if [ "$LIBFILE" != "$0" ]; then
+    # sourced: the file name decides, and nothing from the environment can
+    _pf=${0##*/}
+    case "$_pf" in
+        integration-train-?-selftest.sh) ITRAIN_PART=${_pf#integration-train-}; ITRAIN_PART=${ITRAIN_PART%%-*} ;;
+        *) echo "FAIL: $_pf is not a part file name (integration-train-<x>-selftest.sh, x one of: $PARTS)" >&2; exit 2 ;;
+    esac
+    SECTIONS=$(part_sections "$ITRAIN_PART") || { echo "FAIL: $_pf names no part (x must be one of: $PARTS)" >&2; exit 2; }
+else
+    # run directly, not sourced: only this file's own stub runs (the `driver` section) may, with the ARGUMENT `--raw=<pid>`, which
+    # skips the ownership check, so <pid> must be that of a part run that is this process's parent or grandparent (a command
+    # substitution sits between). The environment is not read: ITRAIN_PART and ITRAIN_RAW_FROM mean nothing here.
+    unset ITRAIN_PART ITRAIN_RAW_FROM
+    case "${1-}" in
+        --raw|--raw=*)
+            _rf=${1#--raw}; _rf=${_rf#=}
+            case "$_rf" in ''|*[!0-9]*) _pp=""; _rf=x ;; *) _pp=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ') ;; esac
+            if [ "$PPID" != "$_rf" ] && [ "$_pp" != "$_rf" ]; then
+                echo "FAIL: --raw is private to this file's own stub runs" >&2; exit 2
+            fi
+            ITRAIN_PART=raw ;;
+        *) echo "FAIL: run directly this file needs --raw=<pid>: a part is chosen by the name of the integration-train-<x>-selftest.sh that sources it" >&2; exit 2 ;;
+    esac
+fi
+# every defined section is owned by exactly ONE part (the umbrella newc stands for its sub-blocks): a section no
 # part names would run nowhere, and no part's own check could see it
 if [ "$ITRAIN_PART" != raw ]; then
-    _own=$(printf '%s,%s,%s\n' "$PART_A" "$PART_B" "$PART_C" | tr ',' '\n' | sort)
+    _own=$(for _x in $PARTS; do part_sections "$_x"; done | tr ',' '\n' | sort)
     _all=$(tr -s ' ' '\n' <<<"$ALL_SECTIONS" | sed '/^$/d' | grep -vx -- "$UMBRELLA" | sort)
     if [ "$_own" != "$_all" ]; then
         echo "FAIL: the parts do not own every section exactly once: owned=[${_own//$'\n'/ }] defined=[${_all//$'\n'/ }]" >&2
         exit 2
+    fi
+    # a probe of the part identity that runs no case (an argument, never the environment)
+    if [ "${1-}" = --print-part ]; then
+        echo "part=$ITRAIN_PART sections=$SECTIONS plat=$PLAT skipok=$SKIP_ONLY_OK umbrella=$UMBRELLA nofix=$NOFIX self=${SELF##*/} all=$ALL_SECTIONS jobs=$JOBS lanes=$LANE_A/$LANE_B/$LANE_C"; exit 0
     fi
 fi
 
@@ -2263,6 +2293,10 @@ if sec newc; then NCB=1; endsec; fi
 if sec newcr; then NCB=1; endsec; fi
 if sec newcf; then NCB=1; endsec; fi
 if sec newch; then NCB=1; endsec; fi
+if sec newchblk; then NCB=1; endsec; fi
+if sec newchsw; then NCB=1; endsec; fi
+if sec newchbud; then NCB=1; endsec; fi
+if sec newchprod; then NCB=1; endsec; fi
 if [ -n "$NCB" ]; then
 # ---- the later tool changes: a private-repo snapshot per run, uncheckoutable content, flags,
 # escaping, signals around delivery, item 0 (scratch repository NC, nothing planted) ----------
@@ -2613,11 +2647,15 @@ check "item 0: --no-recover leaves the red-alone member exactly as measured (no 
 
 endsec
 fi # newcr: (g)
-if subsec newch; then
-# (h) delivery is all-or-nothing AS OBSERVED, for a signal at any instant: at exit either the ref does not
-# exist and nothing names it, or it exists and the branch line and the JSON name it. Deterministic cases: a
-# test hook (TRAIN_SELFTEST only) pauses right after update-ref was spawned, before it is waited for; "complete"
-# lets it finish inside the pause, "kill" delays its start so a tool that kills it would leave no ref.
+NCHB=
+if sec newc; then NCHB=1; endsec; fi
+if sec newch; then NCHB=1; endsec; fi
+if sec newchblk; then NCHB=1; endsec; fi
+if sec newchsw; then NCHB=1; endsec; fi
+if sec newchbud; then NCHB=1; endsec; fi
+if sec newchprod; then NCHB=1; endsec; fi
+if [ -n "$NCHB" ]; then
+# the fixtures the three delivery regions (newch, newchblk, newchsw) share: the driver script and the git stand-ins
 cat >"$S/deliv.py" <<'PYEOF'
 import json, os, random, shutil, signal, subprocess, sys, time
 
@@ -2920,29 +2958,6 @@ else:  # the sweep: signals at random instants from the start of delivery
     print("runs=%d ref+line+json=%d no-ref+no-line+no-json=%d violations=%d" % (n, both, none, viol))
 PYEOF
 mkdir -p "$S/delivtmp"
-ident_begin "$NC"
-for sg in TERM INT HUP; do
-    case $sg in HUP) want=129 ;; INT) want=130 ;; TERM) want=143 ;; esac
-    for hk in complete kill; do
-        check "delivery: $sg while update-ref is in flight ($hk): exit $want, the branch exists, is named by the line and the JSON, equals the verified commit, says interrupted" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" "$hk" "$sg" -)" "rc=$want ref=1 line=1 json=1 same=1 flag=1"
-    done
-done
-check "delivery: an update-ref that outlives its hard timeout is exit 2, the ref is read back (absent), the JSON says so" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" kill none 0.3)" "rc=2 ref=0 line=0 json=0 derr=1"
-# BLOCKER 2: two different signals pending when delivery's mask lifts (the ref exists): exit 128+n of ONE of them, the
-# branch line and the JSON name the branch, interrupted_after_delivery is set (12/12 runs lost both before the guard)
-for pair in TERM+INT INT+TERM HUP+INT INT+HUP; do
-    check "delivery: $pair pending at mask restore: rc 128+n of one, ref exists, branch line + JSON + flag" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" complete "$pair" -)" "rc=ok ref=1 line=1 json=1 same=1 flag=1"
-done
-# M7: update-ref WROTE the ref, then outlives the hard timeout: the read-back must say the branch EXISTS and name it
-check "delivery: a timeout that fires AFTER update-ref wrote the ref says the branch exists and the JSON names it" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" slowexit none 1)" "rc=2 ref=1 line=1 json=1 dyes=1 derr=0 lock=0"
-# a stuck update-ref holding <ref>.lock, killed at the timeout: its own stale lock is removed
-check "delivery: a stuck update-ref's <ref>.lock is removed after the timeout kill (no ref, no lock left)" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" stuck none 1)" "rc=2 ref=0 line=0 json=0 dyes=0 derr=1 lock=0"
-# a lock that exists BEFORE delivery starts is another process's: delivery fails (exit 2, no ref) and the lock stays,
-# both when update-ref fails fast on it and when it is also stuck past the timeout (the guard is what keeps it)
-check "delivery: a lock that pre-exists on the ref: exit 2, no ref, the lock is NOT removed" eq "$(DELIV_PRELOCK=1 python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" none none -)" "rc=2 ref=0 line=0 json=0 dyes=0 derr=1 lock=1 lockc=1"
-check "delivery: a pre-existing lock survives, byte-identical, a stuck update-ref's timeout kill" eq "$(DELIV_PRELOCK=1 python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" stuck none 1)" "rc=2 ref=0 line=0 json=0 dyes=0 derr=1 lock=1 lockc=1"
-# BLOCKER 3: SIGKILL in the delivery pause: only what --help promises: HEAD, index, worktree and every existing ref
-# unchanged; the new train-* branch may or may not exist (update-ref runs in its own session): reported, not asserted
 mkdir -p "$S/hangbin"
 cat >"$S/hangbin/git" <<'XEOF'
 #!/bin/bash
@@ -2987,23 +3002,63 @@ esac
 exec "$REAL_GIT" "$@"
 XEOF
 chmod +x "$S/budgetbin/git"
+fi
+if subsec newch; then
+# (h) delivery is all-or-nothing AS OBSERVED, for a signal at any instant: at exit either the ref does not
+# exist and nothing names it, or it exists and the branch line and the JSON name it. Deterministic cases: a
+# test hook (TRAIN_SELFTEST only) pauses right after update-ref was spawned, before it is waited for; "complete"
+# lets it finish inside the pause, "kill" delays its start so a tool that kills it would leave no ref.
+ident_begin "$NC"
+for sg in TERM INT HUP; do
+    case $sg in HUP) want=129 ;; INT) want=130 ;; TERM) want=143 ;; esac
+    for hk in complete kill; do
+        check "delivery: $sg while update-ref is in flight ($hk): exit $want, the branch exists, is named by the line and the JSON, equals the verified commit, says interrupted" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" "$hk" "$sg" -)" "rc=$want ref=1 line=1 json=1 same=1 flag=1"
+    done
+done
+check "delivery: an update-ref that outlives its hard timeout is exit 2, the ref is read back (absent), the JSON says so" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" kill none 0.3)" "rc=2 ref=0 line=0 json=0 derr=1"
+# BLOCKER 2: two different signals pending when delivery's mask lifts (the ref exists): exit 128+n of ONE of them, the
+# branch line and the JSON name the branch, interrupted_after_delivery is set (12/12 runs lost both before the guard)
+for pair in TERM+INT INT+TERM HUP+INT INT+HUP; do
+    check "delivery: $pair pending at mask restore: rc 128+n of one, ref exists, branch line + JSON + flag" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" complete "$pair" -)" "rc=ok ref=1 line=1 json=1 same=1 flag=1"
+done
+# M7: update-ref WROTE the ref, then outlives the hard timeout: the read-back must say the branch EXISTS and name it
+check "delivery: a timeout that fires AFTER update-ref wrote the ref says the branch exists and the JSON names it" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" slowexit none 1)" "rc=2 ref=1 line=1 json=1 dyes=1 derr=0 lock=0"
+# a stuck update-ref holding <ref>.lock, killed at the timeout: its own stale lock is removed
+check "delivery: a stuck update-ref's <ref>.lock is removed after the timeout kill (no ref, no lock left)" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" stuck none 1)" "rc=2 ref=0 line=0 json=0 dyes=0 derr=1 lock=0"
+# a lock that exists BEFORE delivery starts is another process's: delivery fails (exit 2, no ref) and the lock stays,
+# both when update-ref fails fast on it and when it is also stuck past the timeout (the guard is what keeps it)
+check "delivery: a lock that pre-exists on the ref: exit 2, no ref, the lock is NOT removed" eq "$(DELIV_PRELOCK=1 python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" none none -)" "rc=2 ref=0 line=0 json=0 dyes=0 derr=1 lock=1 lockc=1"
+check "delivery: a pre-existing lock survives, byte-identical, a stuck update-ref's timeout kill" eq "$(DELIV_PRELOCK=1 python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" stuck none 1)" "rc=2 ref=0 line=0 json=0 dyes=0 derr=1 lock=1 lockc=1"
+ident_end "delivery signals (objects may differ)" "$NC" objects
+endsec
+fi # newch: (h)
+if subsec newchblk; then
+ident_begin "$NC"
 for sg in INT TERM HUP; do
     case $sg in HUP) want=129 ;; INT) want=130 ;; TERM) want=143 ;; esac
     check "blocked git: $sg while the exit path's look at the ref hangs: exit $want within the bound, state UNKNOWN naming the branch, no stderr marks, nothing left" eq "$(python3 -I -B "$S/deliv.py" hang "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" exit "$sg")" "rc=$want fast=1 unk=1 namedb=1 ref=0 left=0"
 done
 check "blocked git: a delivery read-back that hangs is exit 2 within the bound, 'could NOT be confirmed', naming the branch" eq "$(python3 -I -B "$S/deliv.py" hang "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" readback none)" "rc=2 fast=1 conf=1 namedb=1"
+ident_end "delivery signals (objects may differ), region newchblk" "$NC" objects
+endsec
+fi # newchblk: (h)
+if subsec newchbud; then
+ident_begin "$NC"
 check "budget: update-ref hangs, a slow read-back, the exit look hangs, a signal pending: exit 130 within budget + cleanup, state unknown" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" A)" "rc=130 within=1 unk=1"
 check "budget: the read-back answers inside the budget, the exit look gets only what is left: exit 130 within budget + cleanup" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" B)" "rc=130 within=1 unk=1"
 check "budget: read-back and exit look would both hang: the look is skipped (ONE rev-parse call, one limit)" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" two)" "rc=130 one=1 unk=1 calls=1"
 check "budget: hooks set without TRAIN_SELFTEST are ignored (production mode keeps the real bounds): delivered, rc 0" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" prod)" "rc=0 ref=1 line=1 json=1"
-# derived: contract clause "update-ref has a hard timeout" (the tool's comment at the delivery block); the 10 s is the
-# tool's own UPDATE_REF_TIMEOUT: without that bound only this driver's 25 s watchdog ends the run (rc DEADLINE)
-PRODUR=$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" produr)
-check "delivery, production mode: a hung update-ref is ended by the tool's own bound (exit 2, the bound's own message, no ref) well inside the 25 s watchdog (measured ${PRODUR##*elapsed=} s, must be < 20)" eq "${PRODUR% elapsed=*}" "rc=2 ownbound=1 absent=1 quick=1"
 check "message: an unknown branch state claims nothing ('delivery could NOT be confirmed', never 'NOT delivered')" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_unknown)" "rc=2 lead=1 claim=0"
 check "message: update-ref failed but the ref exists: 'update-ref did not report success but the branch DOES exist'" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_exists)" "rc=2 lead=1 claim=0"
 check "message: a known absent branch keeps 'verified but NOT delivered'" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" msg_absent)" "rc=2 lead=1 unk=0"
 check "blocked git: control, the stand-in without a hang delivers normally" eq "$(python3 -I -B "$S/deliv.py" hang "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" ctl none)" "rc=0 ref=1 line=1 json=1 same=1"
+ident_end "delivery signals (objects may differ), region newchbud" "$NC" objects
+endsec
+fi # newchbud: (h)
+if subsec newchsw; then
+ident_begin "$NC"
+# BLOCKER 3: SIGKILL in the delivery pause: only what --help promises: HEAD, index, worktree and every existing ref
+# unchanged; the new train-* branch may or may not exist (update-ref runs in its own session): reported, not asserted
 for sg in INT TERM HUP; do
     check "signal $sg while the verdict is being reported: the verdict's exit code (0), the branch and JSON complete and last, no stderr marks" eq "$(python3 -I -B "$S/deliv.py" report "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" "$sg")" "rc=0 ref=1 line=1 json=1 same=1 flag=0"
 done
@@ -3018,7 +3073,16 @@ check "delivery sweep: 60 signals, none leaves a ref without its line and JSON, 
 # the same side, on macOS both were hit. Both outcomes are PINNED by the deterministic cases above (complete -> the ref
 # with its line and JSON; the timeout case -> no ref), so the split is reported here, not asserted.
 echo "note: delivery sweep split on this host: $SWEEP_OUT"
-ident_end "delivery signals (objects may differ)" "$NC" objects
+ident_end "delivery signals (objects may differ), region newchsw" "$NC" objects
+endsec
+fi # newchsw: (h)
+if subsec newchprod; then
+ident_begin "$NC"
+# derived: contract clause "update-ref has a hard timeout" (the tool's comment at the delivery block); the 10 s is the
+# tool's own UPDATE_REF_TIMEOUT: without that bound only this driver's 25 s watchdog ends the run (rc DEADLINE)
+PRODUR=$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" produr)
+check "delivery, production mode: a hung update-ref is ended by the tool's own bound (exit 2, the bound's own message, no ref) well inside the 25 s watchdog (measured ${PRODUR##*elapsed=} s, must be < 20)" eq "${PRODUR% elapsed=*}" "rc=2 ownbound=1 absent=1 quick=1"
+ident_end "delivery signals (objects may differ), region newchprod" "$NC" objects
 # the contract that makes a verdict checkable: exit 0/1 prints the JSON as the LAST stdout line; an early-killed run
 # (CPython start-up, before the script's first line) has exit 1 or -2 and empty stdout: NOT a verdict
 EARLY_OUT=$(python3 -I -B "$S/deliv.py" early "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" 12 3 2>&1)
@@ -3027,9 +3091,8 @@ REPOARG=$NC trn n1
 check "verdict contract: exit 0 prints the JSON as the last stdout line" eq "$RC$(printf '%s' "$OUT" | tail -n 1 | python3 -I -B -c 'import json,sys; json.loads(sys.stdin.read()); print("J")')" 0J
 REPOARG=$NC V="exit 1" trn n1
 check "verdict contract: exit 1 prints the JSON as the last stdout line" eq "$RC$(printf '%s' "$OUT" | tail -n 1 | python3 -I -B -c 'import json,sys; json.loads(sys.stdin.read()); print("J")')" 1J
-
 endsec
-fi # newch: (h)
+fi # newchprod: (h)
 if subsec newcr; then
 # (i) the private repository's state channels a verify could use to carry a result from one run to the next.
 # Each verify below is RED the first time (it leaves a mark in the shared private git directory, which it reaches
@@ -3116,9 +3179,9 @@ STUBEOF
     cat "$DS/epi.sh" >>"$DS/stub.sh"
     mkstub() { { cat "$DS/pro.sh"; printf '%s\n' "${@:2}"; cat "$DS/epi.sh"; } >"$1"; }
     drv() { # env assignments for the driver; sets DOUT (output) and DRC (exit status)
-        DOUT=$(env -u SECTIONS -u FAILFAST -u LANES ITRAIN_PART=raw TMPDIR="$DS/tmp" ITRAIN_SELF="$DS/stub.sh" ITRAIN_UMBRELLA=none \
+        DOUT=$(env -u SECTIONS -u FAILFAST -u LANES TMPDIR="$DS/tmp" ITRAIN_SELF="$DS/stub.sh" ITRAIN_UMBRELLA=none \
             STUB_HELPERS="$DS/helpers.sh" ITRAIN_ALL="alpha beta gamma" ITRAIN_NOFIX= ITRAIN_JOBS="j1:alpha j2:beta,gamma" ITRAIN_LANE_A=j1 ITRAIN_LANE_B=j2 ITRAIN_LANE_C= \
-            "$@" bash "$SUITE" 2>&1)
+            "$@" bash "$SUITE" "--raw=$$" 2>&1)
         DRC=$?
     }
     nolanes() { [ -z "$(ls "$DS/tmp")" ]; }
@@ -3256,7 +3319,7 @@ STUBEOF
     SOUT=$(env STUB_HELPERS="$DS/helpers.sh" SECTIONS=alpha ITRAIN_REC="$DS/single2.rec" bash "$DS/stub.sh" 2>&1)
     SRC=$?
     check "driver: a process on its own that reaches its summary exits 0 without the early-exit message" eq "$SRC$(has "$SOUT" "exited before" && echo y)" 0
-    OUT=$(env -u FAILFAST -u LANES ITRAIN_PART=raw SECTIONS=nosuchsection bash "$SUITE" 2>&1)
+    OUT=$(env -u FAILFAST -u LANES SECTIONS=nosuchsection bash "$SUITE" "--raw=$$" 2>&1)
     RC=$?
     check "driver: an unknown name in SECTIONS exits non-zero (it would run nothing)" test "$RC" -ne 0
     check "driver: ... and names it" has "$OUT" "unknown section 'nosuchsection'"
@@ -3266,24 +3329,78 @@ STUBEOF
     if [ -z "${ITRAIN_GATE_CHILD-}" ]; then
     gate_run() { if command -v timeout >/dev/null 2>&1; then timeout -k 5 30 env "$@"; else env "$@"; fi; }
     # the part gate: `raw` skips the ownership check, so it refuses any caller that is not one of this file's own part runs
-    OUT=$(gate_run -u ITRAIN_RAW_FROM ITRAIN_PART=raw ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    OUT=$(gate_run ITRAIN_GATE_CHILD=1 bash "$SUITE" --raw 2>&1)
     RC=$?
-    check "part gate: ITRAIN_PART=raw without ITRAIN_RAW_FROM exits 2, refused as private" eq "$RC$(has "$OUT" "private to this file's own stub runs" && echo y)" 2y
-    OUT=$(gate_run ITRAIN_PART=raw ITRAIN_RAW_FROM=1 ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    check "part gate: --raw without a pid exits 2, refused as private" eq "$RC$(has "$OUT" "private to this file's own stub runs" && echo y)" 2y
+    OUT=$(gate_run ITRAIN_GATE_CHILD=1 bash "$SUITE" --raw=1 2>&1)
     RC=$?
-    check "part gate: ITRAIN_PART=raw with a pid that is not its parent exits 2, refused as private" eq "$RC$(has "$OUT" "private to this file's own stub runs" && echo y)" 2y
+    check "part gate: --raw with a pid that is not its parent exits 2, refused as private" eq "$RC$(has "$OUT" "private to this file's own stub runs" && echo y)" 2y
     OUT=$(gate_run -u ITRAIN_PART ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
     RC=$?
-    check "part gate: an unset ITRAIN_PART exits 2 and names the parts" eq "$RC$(has "$OUT" "ITRAIN_PART must be a, b or c" && echo y)" 2y
+    check "part gate: a direct run without --raw exits 2 and names the way a part is chosen" eq "$RC$(has "$OUT" "needs --raw=<pid>" && echo y)" 2y
     OUT=$(gate_run ITRAIN_PART=zzz ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
     RC=$?
-    check "part gate: an unknown ITRAIN_PART exits 2 and names the parts" eq "$RC$(has "$OUT" "ITRAIN_PART must be a, b or c" && echo y)" 2y
-    OUT=$(gate_run ITRAIN_PART=a ITRAIN_ALL="base zzzorphan" ITRAIN_GATE_CHILD=1 bash "$SUITE" 2>&1)
+    check "part gate: ITRAIN_PART=zzz in the environment is not read: a direct run without --raw exits 2" eq "$RC$(has "$OUT" "needs --raw=<pid>" && echo y)" 2y
+    mkdir -p "$S/orphan/lib"
+    sed 's/^ALL_SECTIONS=${ITRAIN_ALL:-"base /ALL_SECTIONS=${ITRAIN_ALL:-"zzzorphan base /' "$LIBFILE" >"$S/orphan/lib/integration-train-fixture.sh"
+    _oc=$(grep -c '^ALL_SECTIONS=${ITRAIN_ALL:-"zzzorphan base ' "$S/orphan/lib/integration-train-fixture.sh")
+    check "part gate: the orphan copy of this file really defines a section no part owns" eq "$_oc" 1
+    cp "$HERE/../integration-train-a-selftest.sh" "$S/orphan/integration-train-a-selftest.sh"
+    OUT=$(gate_run ITRAIN_GATE_CHILD=1 bash "$S/orphan/integration-train-a-selftest.sh" 2>&1)
     RC=$?
     check "part gate: a section owned by no part exits 2 before running anything" eq "$RC$(has "$OUT" "the parts do not own every section exactly once" && echo y)" 2y
     fi
 endsec
 fi # driver
+
+if sec ident; then
+# PART IDENTITY: the part is the invoked file's name, never the environment. Every part file is probed with every selector the
+# old wrappers used (ITRAIN_PART, ITRAIN_RAW_FROM) and SECTIONS exported to something else; `--print-part` resolves the identity
+# and runs no case (the ownership check runs before it, so an orphan region fails it too).
+PDIR=$HERE/..
+_files=$(cd "$PDIR" && for f in integration-train-?-selftest.sh; do f=${f#integration-train-}; echo "${f%%-*}"; done | tr '\n' ' ')
+check "part identity: the part files on disk are exactly the parts this file owns ($PARTS)" eq "${_files% }" "$PARTS"
+_clean() { env -i PATH="$PATH" HOME="${HOME:-/tmp}" bash "$@" --print-part 2>&1; }
+for _x in $PARTS; do
+    _want=$(_clean "$PDIR/integration-train-$_x-selftest.sh")
+    _got=$(env ITRAIN_PART=raw ITRAIN_RAW_FROM=$$ SECTIONS=oracle ITRAIN_ALL=zzz ITRAIN_NOFIX=zzz ITRAIN_PLATFORM=zzz ITRAIN_SKIP_ONLY_OK=zzz ITRAIN_UMBRELLA=zzz \
+        ITRAIN_JOBS=zzz ITRAIN_LANE_A=zzz ITRAIN_LANE_B=zzz ITRAIN_LANE_C=zzz ITRAIN_SELF=/nonexistent ITRAIN_REC=/nonexistent ITRAIN_GATE_CHILD=1 LANES=1 \
+        bash "$PDIR/integration-train-$_x-selftest.sh" --print-part 2>&1)
+    check "part identity: integration-train-$_x-selftest.sh with ITRAIN_PART, ITRAIN_RAW_FROM and SECTIONS exported is still exactly its own part" eq "$_got" "$_want"
+    check "part identity: integration-train-$_x-selftest.sh names part $_x and its sections, whatever the environment says" eq "${_want%% plat=*}" "part=$_x sections=$(part_sections "$_x")"
+done
+# a wrapper copied under another name is that other part (the name decides, the content does not), and one under no part's name is refused
+mkdir -p "$S/identcopy/lib"
+ln -s "$HERE/integration-train-fixture.sh" "$S/identcopy/lib/integration-train-fixture.sh"
+cp "$PDIR/integration-train-e-selftest.sh" "$S/identcopy/integration-train-b-selftest.sh"
+check "part identity: the part e wrapper copied as integration-train-b-selftest.sh runs part b" eq "$(_clean "$S/identcopy/integration-train-b-selftest.sh")" "$(_clean "$PDIR/integration-train-b-selftest.sh")"
+for _n in integration-train-q-selftest.sh integration-train-selftest.sh integration-train-aa-selftest.sh integration-train-a-selftest.sh.bak; do
+    cp "$PDIR/integration-train-a-selftest.sh" "$S/identcopy/$_n"
+    OUT=$(env ITRAIN_PART=a bash "$S/identcopy/$_n" --print-part 2>&1)
+    RC=$?
+    check "part identity: a wrapper named $_n exits 2 and runs nothing" eq "$RC$(has "$OUT" "FAIL: $_n" && echo y)" 2y
+done
+# THE END RECHECK ITSELF: a copy of this file with a part letter forced AFTER the derivation (g, running only the cheap fs section)
+# must be refused by the recheck at the end, with its exact message; a recheck that took its letter from ITRAIN_PART would call the
+# forced g consistent and stay green. The copy is built here and carries its own wrapper, named a.
+mkdir -p "$S/endchk/lib"
+awk '{ print } /^    SECTIONS=\$\(part_sections/ { print "    ITRAIN_PART=g; SECTIONS=fs" }' "$LIBFILE" >"$S/endchk/lib/integration-train-fixture.sh"
+_fc=$(grep -c '^    ITRAIN_PART=g; SECTIONS=fs$' "$S/endchk/lib/integration-train-fixture.sh")
+check "part identity: the forced-letter copy of this file really carries the forced line" eq "$_fc" 1
+cp "$PDIR/integration-train-a-selftest.sh" "$S/endchk/integration-train-a-selftest.sh"
+OUT=$(env TRAIN_SCRIPT="$SCRIPT" bash "$S/endchk/integration-train-a-selftest.sh" 2>&1)
+RC=$?
+check "part identity: a letter forced after the derivation is caught by the end recheck, with its message, exit 1" eq "$RC$(has "$OUT" "FAIL: part identity at the end: file a, ran part=g sections=fs (expected sections newch,ident)" && echo y)" 1y
+# the delivery regions (the old newch, split by wall time) keep every case: 25 check lines + 1 ident_end (2 checks) before the split, 7+2+8+4+4 + 5 ident_end after; a
+# dropped or moved case changes this pin (each region's two ident_end checks come from the helper, not from a check line here)
+_cnt=$(awk '/^if (sub)?sec / { cur = ""; n = $3; sub(/;$/, "", n); if (n ~ /^newch([a-z]+)?$/) cur = n; next }
+    /^fi # / { cur = "" }
+    cur != "" && /^[ \t]*check "/ { c[cur]++ }
+    cur != "" && /^ident_end / { c[cur] += 2 }
+    END { for (k in c) print k "=" c[k] }' "$LIBFILE" | sort | tr '\n' ' ')
+check "part identity: the five delivery regions hold 9+4+10+6+6 = 35 checks (check lines + 2 per ident_end), the old newch's 27" eq "${_cnt% }" "newch=9 newchblk=4 newchbud=10 newchprod=6 newchsw=6"
+endsec
+fi # ident
 
 _open_check
 # a process that is not a lane job (LANES=1, SECTIONS=..., FAILFAST) compares its own record
@@ -3296,9 +3413,30 @@ if [ -n "$SELFCHECK" ]; then
     done <<<"$(rec_problems "$_req" "$REC")"
 fi
 
+# the part that RAN, checked once more at the very end by code that does not share the derivation above: the letter comes from the
+# invoked file name again, and the sections and the case total must be that letter's. A constant assigned to ITRAIN_PART/SECTIONS after
+# the derivation, or a helper that no longer counts, is red in the part that ran it. (c's total depends on the host: pinned on linux.)
+if [ "$LIBFILE" != "$0" ]; then
+    _l=${0##*/}; _l=${_l#integration-train-}; _l=${_l%-selftest.sh}
+    case "$_l" in
+        a) _es="newch,ident"; _en=40 ;;
+        b) _es="newcf,oracle,sigmid"; _en=88 ;;
+        c) _es="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"; _en=; [ "$PLAT" != linux ] || _en=536 ;;
+        d) _es="newchblk"; _en=6 ;;
+        e) _es="newchsw"; _en=8 ;;
+        f) _es="newchbud"; _en=10 ;;
+        g) _es="newchprod"; _en=6 ;;
+        *) _es="?"; _en=0 ;;
+    esac
+    [ "$ITRAIN_PART" = "$_l" ] && [ "$SECTIONS" = "$_es" ] || bad "part identity at the end: file $_l, ran part=$ITRAIN_PART sections=$SECTIONS (expected sections $_es)"
+    [ -z "$_en" ] || [ "$((PASS + FAIL + SKIP))" = "$_en" ] || bad "part $_l ran $((PASS + FAIL + SKIP)) cases (ok+failed+skipped), pinned $_en"
+    _lt=$_l
+else
+    _lt=raw
+fi
 SUMMARY_DONE=1 # the EXIT trap forces a non-zero exit when this is unset
 # A skipped block replaces several checks on hosts where it cannot run (case-folding or
 # Unicode-normalising filesystem, sha256 git, root user, no chflags): the ok count therefore
 # differs by host, and every skip is named above and counted here.
-echo "integration-train selftest: $PASS ok, $FAIL failed, $SKIP skipped, $((SECONDS - T0)) s"
+echo "integration-train selftest: $PASS ok, $FAIL failed, $SKIP skipped, $((SECONDS - T0)) s, part=$_lt"
 [ "$FAIL" -eq 0 ]
