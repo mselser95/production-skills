@@ -20,7 +20,7 @@ here would be a threshold nobody derived.
 | `agents-budget-selftest.sh` | 16 |
 | `brand-strings-selftest.sh` | 32 |
 | `candidate-lane-selftest.sh` | 46 |
-| `changeset-check-selftest.sh` | 38 |
+| `changeset-check-selftest.sh` | 49 |
 | `check-registries-selftest.sh` | 65 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
@@ -84,8 +84,9 @@ here would be a threshold nobody derived.
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
 | `token-report-selftest.sh` | 20 |
+| `validate-demo-selftest.sh` | 6 |
 | `web-api-client-selftest.sh` | 131 |
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7057** |
+| **total** | **7074** |

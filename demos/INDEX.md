@@ -68,12 +68,13 @@ quiet one.
 | `validated` | runs green here, negative path proven to fail, re-run from a clean clone |
 | `vendored` | its mechanism ships in `prod-new/template/` |
 | `gated` | a row in `verify-standard.sh` scores it, with selftest coverage |
+| `in-tree` | lives in THIS repository, not a public repo: validated only by `validate-demo.sh --local` (in place, never a clean clone) and its run recorded here; it is not counted in `pushed`/`validated` until it has its own clean-clone run |
 | `queued` | on the list, not built |
 | `blocked` | attempted, could not be made honest on this stack — with the reason |
 | `superseded` | the gap it demonstrated has been CLOSED by the framework; the demo's own premise check now fails on purpose |
 
 **Where this table actually stands, counted from the rows below rather than
-remembered: 0 `pushed`, 33 `validated`, 1 `superseded`.** `pushed` was missing from this
+remembered: 0 `pushed`, 33 `validated`, 1 `superseded`, 1 `in-tree`.** `pushed` was missing from this
 vocabulary until 2026-08-29 — 27 of 34 rows carried a status the legend did not
 define, so a reader looking it up found nothing and would reasonably read it as
 a synonym for the one above it. It is not. The gap between the two is the whole
@@ -152,7 +153,8 @@ column says `pushed`.
 
 Promoting a row from `pushed` to `validated` means doing that work, not editing
 this cell. Nothing here should be described as "34 validated demos"; the honest
-sentence is "34 published, 7 validated".
+sentence is "34 published, 7 validated". (Row 35 is `in-tree`, not a public repo: those counts are of the 34 repos;
+its `validate-demo.sh --local` run is never a clean-clone result.)
 
 ## The demos
 
@@ -192,6 +194,7 @@ sentence is "34 published, 7 validated".
 | 32 | [slsa-provenance-demo](https://github.com/mselser95/slsa-provenance-demo) | a correctly SIGNED artifact built by hand is admitted by signature and refused by provenance — and the shipped probe row gives the SAME verdict to a sign-only and a with-provenance workflow | Torres-Arias et al., in-toto (USENIX Sec 2019); SLSA spec | `artifact_provenance` — **and finds the row vacuous** | [B] | `validated` |
 | 33 | [error-budget-freeze-demo](https://github.com/mselser95/error-budget-freeze-demo) | an SLI computed from the server's own success counter stays healthy through an outage the client sees, so the budget never burns and the freeze never fires | Beyer et al., SRE (2016) | `slo.exhaustion_policy: declared_and_enforced` | [A]+[B] | `superseded` |
 | 34 | [runbook-rehearsal-demo](https://github.com/mselser95/runbook-rehearsal-demo) | a runbook whose steps assert no postcondition: every command exits 0, the service is still broken, the rehearsal reports success | SRE (2016); §10's own citations-resolve line | `runbooks.exercise_cadence` | [A] | `validated` |
+| 35 | [prod-new-monorepo](prod-new-monorepo/README.md) | an assembled prod-new monorepo (design system, web app, Go service) is green on its OWN gate, and each batch-5 gate (story-coverage, foundations-contrast, spec-flows, changeset) goes RED when its mutation is applied | prod-new batch 5 | `compatibility.breaking_check` (the changeset gate); story-coverage, foundations-contrast and spec-flows have no tier-policy key yet | [A] | `in-tree` |
 
 `validated` above means I re-ran it myself from a clean clone of the pushed
 commit, watched the success path exit 0 AND every negative control exit

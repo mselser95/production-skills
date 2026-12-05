@@ -83,6 +83,8 @@ def problems(text):
         p.append("check-fast would run twice")
     if "make check-fast" not in runs("scaffold"):
         p.append("scaffold lost its own `make check-fast`")
+    if "make coverage" not in runs("scaffold"):
+        p.append("scaffold lost its own `make coverage` (a per-package floor breach in the generated service would pass CI)")
     if str(jobs["attest"].get("env", {}).get("EVIDENCE_PRE_MAIN_FROM_LINES")) != "1":
         p.append("attest lacks EVIDENCE_PRE_MAIN_FROM_LINES=1 (a missing check-fast line would be re-executed there)")
     if not any(u.startswith("actions/upload-artifact") and w.get("name") == "fast-lines" and w.get("include-hidden-files") is True
@@ -183,6 +185,7 @@ mutants = {
     "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() && false }}"),
     "attest loses if !cancelled()": mutate("needs: [selftests, fast]\n    if: ${{ !cancelled() }}", "needs: [selftests, fast]"),
     "scaffold loses its make check-fast": mutate("stamp-template-provenance.sh\n          make check-fast\n", "stamp-template-provenance.sh\n"),
+    "scaffold loses its make coverage": mutate("\n      - name: the scaffold's own coverage ratchet\n        working-directory: ${{ runner.temp }}/scaffold\n        run: make coverage\n", ""),
     "fast-lines upload loses include-hidden-files": mutate("path: .evidence/results.tsv\n          include-hidden-files: true", "path: .evidence/results.tsv"),
     "attest loses the strict split-mode env": mutate('EVIDENCE_PRE_MAIN_FROM_LINES: "1"', 'EVIDENCE_PRE_MAIN_FROM_LINES: "0"'),
     "selftests cache save runs on PRs": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success()\n        uses: actions/cache/save@v4"),

@@ -611,3 +611,11 @@ jobs:
           git -c user.email=ci@example.com -c user.name=ci commit -qm scaffold
           bash scripts/stamp-template-provenance.sh
           make check-fast
+
+      # The scaffold's own per-package coverage ratchet. check-fast does not run
+      # the suite, so a generated service that fails its own `make coverage`
+      # (pprofhttp sat at 64.71% against an 80% floor) passed this job green.
+      # No gcc/-race/extra tool: coverage.sh is plain `go test -coverpkg`.
+      - name: the scaffold's own coverage ratchet
+        working-directory: ${{ runner.temp }}/scaffold
+        run: make coverage
