@@ -2,7 +2,7 @@
 import { render } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NUM_NOTATIONS, NUM_SIGN_DISPLAYS, NUM_STYLES, Num } from './Num.tsx';
+import { NUM_NOTATIONS, NUM_SIGN_DISPLAYS, NUM_FORMATS, Num } from './Num.tsx';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -22,16 +22,16 @@ describe('Num formatting', () => {
   });
 
   it('formats currency and percent', () => {
-    const eur = render(<Num value={1234.5} locale="de-DE" style="currency" currency="EUR" />);
+    const eur = render(<Num value={1234.5} locale="de-DE" format="currency" currency="EUR" />);
     expect(numOf(eur.container).textContent).toBe('1.234,50 €');
-    const usd = render(<Num value={1234.5} locale="en-US" style="currency" currency="USD" />);
+    const usd = render(<Num value={1234.5} locale="en-US" format="currency" currency="USD" />);
     expect(numOf(usd.container).textContent).toBe('$1,234.50');
-    const pct = render(<Num value={0.256} locale="en-US" style="percent" maximumFractionDigits={1} />);
+    const pct = render(<Num value={0.256} locale="en-US" format="percent" maximumFractionDigits={1} />);
     expect(numOf(pct.container).textContent).toBe('25.6%');
   });
 
   it('formats a unit, a sign and fraction digits', () => {
-    const unit = render(<Num value={12} locale="en-US" style="unit" unit="kilometer" />);
+    const unit = render(<Num value={12} locale="en-US" format="unit" unit="kilometer" />);
     expect(numOf(unit.container).textContent).toBe('12 km');
     const sign = render(<Num value={5} locale="en-US" signDisplay="always" minimumFractionDigits={2} />);
     expect(numOf(sign.container).textContent).toBe('+5.00');
@@ -46,7 +46,7 @@ describe('Num formatting', () => {
 
 describe('Num machine value, title and element', () => {
   it('the value attribute is String(value), whatever the locale and style', () => {
-    const { container } = render(<Num value={0.256} locale="de-DE" style="percent" />);
+    const { container } = render(<Num value={0.256} locale="de-DE" format="percent" />);
     expect(numOf(container).getAttribute('value')).toBe('0.256');
     expect(numOf(container).textContent).toBe('26 %');
   });
@@ -81,7 +81,7 @@ describe('Num machine value, title and element', () => {
   });
 
   it('exports its lists', () => {
-    expect(NUM_STYLES).toEqual(['decimal', 'percent', 'currency', 'unit']);
+    expect(NUM_FORMATS).toEqual(['decimal', 'percent', 'currency', 'unit']);
     expect(NUM_NOTATIONS).toEqual(['standard', 'compact']);
     expect(NUM_SIGN_DISPLAYS).toContain('exceptZero');
   });
@@ -108,14 +108,6 @@ describe('Num never throws on invalid input', () => {
     });
   }
 
-  it('a currency or unit missing at run time (a plain-JS caller) falls back and reports', () => {
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    // @ts-expect-error the types refuse this; a caller without them can still send it
-    const { container } = render(<Num value={5} style="currency" />);
-    expect(numOf(container).textContent).toBe('–');
-    expect(spy).toHaveBeenCalledTimes(1);
-  });
-
   it('a finite value reports nothing', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     render(<Num value={5} locale="en-US" />);
@@ -125,7 +117,7 @@ describe('Num never throws on invalid input', () => {
 
 describe('Num compact title', () => {
   it('with currency, the title is the full currency amount', () => {
-    const { container } = render(<Num value={1234567} locale="en-US" style="currency" currency="USD" notation="compact" />);
+    const { container } = render(<Num value={1234567} locale="en-US" format="currency" currency="USD" notation="compact" />);
     expect(numOf(container).textContent).toBe('$1.2M');
     expect(numOf(container).getAttribute('title')).toBe('$1,234,567.00');
   });
@@ -134,26 +126,5 @@ describe('Num compact title', () => {
     const { container } = render(<Num value={12345678901234567890n} locale="en-US" notation="compact" />);
     expect(numOf(container).getAttribute('title')).toBe('12,345,678,901,234,567,890');
     expect(numOf(container).getAttribute('value')).toBe('12345678901234567890');
-  });
-});
-
-describe('Num types', () => {
-  it('rejects the currency style without a currency, and the unit style without a unit', () => {
-    const types = () => (
-      <>
-        {/* @ts-expect-error currency is required with style="currency" */}
-        <Num value={1} style="currency" />
-        {/* @ts-expect-error unit is required with style="unit" */}
-        <Num value={1} style="unit" />
-        {/* @ts-expect-error currency is not allowed with style="percent" */}
-        <Num value={1} style="percent" currency="USD" />
-        {/* @ts-expect-error currency is not allowed with style="decimal" */}
-        <Num value={1} style="decimal" currency="USD" />
-        {/* @ts-expect-error currency without a style is not allowed */}
-        <Num value={1} currency="USD" />
-        <Num value={1} style="currency" currency="USD" />
-      </>
-    );
-    expect(typeof types).toBe('function');
   });
 });

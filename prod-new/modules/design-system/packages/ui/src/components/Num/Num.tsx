@@ -3,8 +3,8 @@ import { cx } from '../../internal/cx.ts';
 import { useReportOnce } from '../../internal/devReport.ts';
 import './Num.css';
 
-export const NUM_STYLES = ['decimal', 'percent', 'currency', 'unit'] as const;
-export type NumStyle = (typeof NUM_STYLES)[number];
+export const NUM_FORMATS = ['decimal', 'percent', 'currency', 'unit'] as const;
+export type NumFormat = (typeof NUM_FORMATS)[number];
 export const NUM_NOTATIONS = ['standard', 'compact'] as const;
 export type NumNotation = (typeof NUM_NOTATIONS)[number];
 export const NUM_SIGN_DISPLAYS = ['auto', 'always', 'exceptZero', 'never', 'negative'] as const;
@@ -14,7 +14,7 @@ export type NumSignDisplay = (typeof NUM_SIGN_DISPLAYS)[number];
 const FALLBACK_TEXT = '–';
 
 /** The `<data>` element's own `value` (the machine value, written by the component) and `children` (the text is the formatted number) are not props; `value` is the number. */
-type NumBase = Omit<ComponentPropsWithRef<'data'>, 'children' | 'value'> & {
+type NumBase = Omit<ComponentPropsWithRef<'data'>, 'children' | 'value' | 'style'> & {
   /** The number. NaN and the infinities do not format: they render the fallback. */
   value: number | bigint;
   /** A BCP 47 tag (`de-DE`). Default: the runtime's locale. */
@@ -26,11 +26,11 @@ type NumBase = Omit<ComponentPropsWithRef<'data'>, 'children' | 'value'> & {
   notation?: NumNotation;
 };
 
-/** `currency` is required with the currency style and `unit` with the unit style, and neither is allowed with another style. */
+/** `format` is Intl.NumberFormat's `style` option, renamed so it does not shadow React's inline-CSS `style`. `currency` is required with the currency format and `unit` with the unit format, and neither is allowed with another format. */
 type NumKind =
-  | { style?: 'decimal' | 'percent'; currency?: undefined; unit?: undefined }
-  | { style: 'currency'; currency: string; unit?: undefined }
-  | { style: 'unit'; unit: string; currency?: undefined };
+  | { format?: 'decimal' | 'percent'; currency?: undefined; unit?: undefined }
+  | { format: 'currency'; currency: string; unit?: undefined }
+  | { format: 'unit'; unit: string; currency?: undefined };
 export type NumProps = NumBase & NumKind;
 
 /** The runtime check, apart from the types: a plain-JS caller can pass NaN, a string or no currency. */
@@ -40,11 +40,11 @@ function canFormat(value: unknown): boolean {
 
 type Formatted = { ok: true; text: string; full: string } | { ok: false; problem: string };
 
-function format(props: NumProps): Formatted {
-  const { value, locale, style = 'decimal', currency, unit, minimumFractionDigits, maximumFractionDigits, signDisplay, notation = 'standard' } = props;
+function formatNumber(props: NumProps): Formatted {
+  const { value, locale, format = 'decimal', currency, unit, minimumFractionDigits, maximumFractionDigits, signDisplay, notation = 'standard' } = props;
   if (!canFormat(value)) return { ok: false, problem: `value must be a finite number or a bigint (got ${String(value)})` };
   try {
-    const shared: Intl.NumberFormatOptions = { style, currency, unit, signDisplay };
+    const shared: Intl.NumberFormatOptions = { style: format, currency, unit, signDisplay };
     const text = new Intl.NumberFormat(locale, { ...shared, notation, minimumFractionDigits, maximumFractionDigits }).format(value);
     const full = notation === 'compact' ? new Intl.NumberFormat(locale, { ...shared, maximumFractionDigits: 20 }).format(value) : text;
     return { ok: true, text, full };
@@ -61,8 +61,8 @@ function format(props: NumProps): Formatted {
  * `data-raw` and no `value` attribute, and report ONCE in development (`useReportOnce`). `value` and `children` are owned.
  */
 export function Num(props: NumProps) {
-  const { value, locale: _locale, style: _style, currency: _currency, unit: _unit, minimumFractionDigits: _min, maximumFractionDigits: _max, signDisplay: _sign, notation, className, ref, ...rest } = props;
-  const result = format(props);
+  const { value, locale: _locale, format: _format, currency: _currency, unit: _unit, minimumFractionDigits: _min, maximumFractionDigits: _max, signDisplay: _sign, notation, className, ref, ...rest } = props;
+  const result = formatNumber(props);
   useReportOnce(result.ok ? undefined : `Num: ${result.problem}; an en dash is shown`);
   const classes = cx('ds-num', className);
   if (!result.ok) return <data {...rest} ref={ref} className={classes} data-raw={String(value)}>{FALLBACK_TEXT}</data>;
