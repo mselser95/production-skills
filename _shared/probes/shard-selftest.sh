@@ -33,8 +33,42 @@
 # The fixture is a tiny Go module in a throwaway git repo. Most rows FAIL there
 # (no spec, no CI, no registries) -- which is fine: the property under test is
 # that sharding reproduces the full run, row for row, whatever the verdicts.
+#
+# PARTS. This file is part a; shard-{b,c,d}-selftest.sh are thin wrappers that SOURCE it. A part is the
+# letter in the INVOKED file's name ($0; no letter -> a), never the environment (SHARD_PART / PART are
+# unset below) and never a wrapper's own say-so. Scenario ownership, each scenario owned by exactly ONE part:
+#   a: A B (the full run, every group, the merge)   b: C   c: D E   d: F G H
+# Pinned: the original suite held 41 cases (0 skipped: nothing here is skipped); the parts hold
+# 10 + 15 + 7 + 9. Part a also proves the partition, the pins and the part identity (scenario P).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+unset SHARD_PART PART PROBE
+SELF_NAME="shard-selftest.sh"
+PART_SCEN_a="A B P"; PART_SCEN_b="C"; PART_SCEN_c="D E"; PART_SCEN_d="F G H"
+PART_PIN_a=10; PART_PIN_b=15; PART_PIN_c=7; PART_PIN_d=9   # the ORIGINAL suite's cases, per part
+ALL_SCEN="A B C D E F G H P"; ORIG_CASES=41
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  base="${0##*/}"
+  case "$base" in
+    shard-[bcd]-selftest.sh) PART="${base#shard-}"; PART="${PART%%-*}" ;;
+    *) echo "shard-selftest: FAIL -- sourced from '$0', which is not a part file (shard-{b,c,d}-selftest.sh)" >&2; exit 2 ;;
+  esac
+  case "$0" in */*) pdir="$(cd "${0%/*}" && pwd)" ;; *) pdir="$(pwd)" ;; esac
+  [[ -f "$0" && "$pdir" == "$here" ]] || { echo "shard-selftest: FAIL -- part file '$0' is not beside the suite" >&2; exit 2; }
+elif [[ "${0##*/}" == "$SELF_NAME" ]]; then PART=a
+else echo "shard-selftest: FAIL -- run as '${0##*/}': only $SELF_NAME is part a" >&2; exit 2
+fi
+scen_of() { case "$1" in a) echo "$PART_SCEN_a" ;; b) echo "$PART_SCEN_b" ;; c) echo "$PART_SCEN_c" ;; d) echo "$PART_SCEN_d" ;; esac; }
+pin_of() { case "$1" in a) echo "$PART_PIN_a" ;; b) echo "$PART_PIN_b" ;; c) echo "$PART_PIN_c" ;; d) echo "$PART_PIN_d" ;; esac; }
+want_of() { echo "part=$1 scenarios=$(scen_of "$1") pin=$(pin_of "$1")"; }
+OWNED="$(scen_of "$PART")"; PIN="$(pin_of "$PART")"
+if [[ "${1:-}" == "--part-cases" ]]; then echo "part=$PART scenarios=$OWNED pin=$PIN"; exit 0; fi
+RAN=""
+own() { # own <scenario>: does this part own it? An id in no part's table is an orphan and FAILS.
+  case " $ALL_SCEN " in *" $1 "*) ;; *) echo "shard-selftest: FAIL -- scenario '$1' is in no part's table (orphan)" >&2; exit 1 ;; esac
+  case " $OWNED " in *" $1 "*) RAN="$RAN $1"; return 0 ;; esac
+  return 1
+}
 probe=""
 for c in "${here}/verify-standard.sh" "${here}/../verify-standard.sh"; do [[ -f "$c" ]] && { probe="$c"; break; }; done
 [[ -n "$probe" ]] || { echo "shard-selftest: FAIL -- cannot locate verify-standard.sh" >&2; exit 1; }
@@ -45,7 +79,13 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 fx="$work/fx"; mkdir -p "$fx/p" "$work/shim" "$work/res"
 cat > "$work/shim/go" <<'SH'
 #!/usr/bin/env bash
-if [[ "${1:-}" == test ]]; then echo "$*" >> "$GO_LOG"; fi
+# The -race flag is LOGGED (case B reads the log) but not run: the race build of the standard library is
+# the dominant cost at one CPU, and no case here depends on it (the fixture has no race).
+if [[ "${1:-}" == test ]]; then
+  echo "$*" >> "$GO_LOG"
+  a=(); for x in "$@"; do [[ "$x" == -race ]] || a+=("$x"); done
+  exec "$REAL_GO" "${a[@]}"
+fi
 exec "$REAL_GO" "$@"
 SH
 chmod +x "$work/shim/go"
@@ -60,32 +100,40 @@ export TMPDIR="$work/tmp"; mkdir -p "$TMPDIR"
   && printf 'tier: 2\nimplemented:\n  bounded_boot: ./p TestAdd\n' > production.yaml \
   && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init ) || { echo "shard-selftest: FAIL -- fixture" >&2; exit 1; }
 
-failures=0; CASES=0; SCEN=0
+failures=0; CASES=0; SCEN=0; META=0
 scenario() { SCEN=$((SCEN+1)); echo "$1"; }
 ok() { CASES=$((CASES+1)); echo "  ok   $1"; }
+okm() { META=$((META+1)); echo "  ok   $1"; }   # a case about the PARTS (part a only): not one of the original 41
 bad() { echo "  FAIL $1" >&2; failures=$((failures+1)); }
 runp() { ( cd "$fx" && PATH="$work/shim:$PATH" bash "${PROBE:-$probe}" "$@" ); }
 clear_records() { rm -rf "$fx/.prod/evidence"; }
 
-# --- produce: a full run, then every group ---------------------------------------
-: > "$GO_LOG"
-runp > "$work/full.out" 2>&1
-full_rec="$(ls -t "$fx"/.prod/evidence/*.json 2>/dev/null | head -1)"
-[[ -n "$full_rec" ]] || { echo "shard-selftest: FAIL -- the full run wrote no evidence record" >&2; tail -5 "$work/full.out" >&2; exit 1; }
-cp "$full_rec" "$work/full-record.json"
-# Removed so a merge that writes NO record cannot be mistaken for one that wrote
-# an identical one (a clean tree names both <sha>.json).
-clear_records
+# --- produce: a full run (part a), then every group (parts a, b, c; part d produces its own) -----
 groups="$(sed -n 's/^# @shard-groups //p' "$probe" | head -1)"
 [[ -n "$groups" ]] || { echo "shard-selftest: FAIL -- no '# @shard-groups' declaration in $probe" >&2; exit 1; }
-for g in $groups; do
+need_res=0; need_full=0
+for x in $OWNED; do case "$x" in A|B|C|D|E) need_res=1 ;; esac; case "$x" in A) need_full=1 ;; esac; done
+if (( need_full )); then
   : > "$GO_LOG"
-  runp --group "$g" --out "$work/res/$g.json" > "$work/g-$g.out" 2>&1
-  cp "$GO_LOG" "$work/gotest-$g.log"
-done
-for g in $groups; do [[ -s "$work/res/$g.json" ]] || { echo "shard-selftest: FAIL -- group '$g' wrote no results file" >&2; tail -5 "$work/g-$g.out" >&2; exit 1; }; done
+  runp > "$work/full.out" 2>&1
+  full_rec="$(ls -t "$fx"/.prod/evidence/*.json 2>/dev/null | head -1)"
+  [[ -n "$full_rec" ]] || { echo "shard-selftest: FAIL -- the full run wrote no evidence record" >&2; tail -5 "$work/full.out" >&2; exit 1; }
+  cp "$full_rec" "$work/full-record.json"
+  # Removed so a merge that writes NO record cannot be mistaken for one that wrote
+  # an identical one (a clean tree names both <sha>.json).
+  clear_records
+fi
+if (( need_res )); then
+  for g in $groups; do
+    : > "$GO_LOG"
+    runp --group "$g" --out "$work/res/$g.json" > "$work/g-$g.out" 2>&1
+    cp "$GO_LOG" "$work/gotest-$g.log"
+  done
+  for g in $groups; do [[ -s "$work/res/$g.json" ]] || { echo "shard-selftest: FAIL -- group '$g' wrote no results file" >&2; tail -5 "$work/g-$g.out" >&2; exit 1; }; done
+fi
 res_files() { for g in $groups; do echo "$work/res/$g.json"; done; }
 
+if own A; then
 scenario "A. full run == every group + merge (same rows, order, verdicts, totals)"
 clear_records
 # shellcheck disable=SC2046  # one argument per results file is the point
@@ -107,7 +155,9 @@ PY
 # The verdict line must agree too: same FAIL count means the same exit status.
 frc_line="$(grep -E '^VERDICT:' "$work/full.out" | cut -c1-22)"; mrc_line="$(grep -E '^VERDICT:' "$work/merge.out" | cut -c1-22)"
 if [[ -n "$frc_line" && "$frc_line" == "$mrc_line" ]]; then ok "A same verdict line as the full run ($mrc_line..., merge exit $mrc)"; else bad "A verdict lines differ: full '$frc_line' merge '$mrc_line'"; fi
+fi   # scenario A
 
+if own B; then
 scenario "B. a group run skips other groups' expensive work"
 for g in $groups; do
   n="$(grep -cE '^test \./\.\.\. .*-race' "$work/gotest-$g.log" 2>/dev/null || true)"; n="${n:-0}"
@@ -126,6 +176,7 @@ for g in $groups; do
     if (( n == 0 )); then ok "B group '$g' did NOT execute the implemented: test"; else bad "B group '$g' executed the implemented: test ($n time(s))"; fi
   fi
 done
+fi   # scenario B
 
 # --- C/D: crafted result sets -----------------------------------------------------
 mut() { # mut <name> <python-body operating on dict `docs` {group: doc}>  -> dir $work/m-<name>
@@ -147,6 +198,7 @@ refused() { # refused <label> <needle> <files...>
      && ! ls "$fx"/.prod/evidence/*.json >/dev/null 2>&1; then ok "$label"
   else bad "$label: rc=$rc, wanted a refusal naming '$needle' and no record (got: $(grep -m3 -E 'REFUSED|^  - ' <<<"$out" | tr '\n' ' '))"; fi
 }
+if own C; then
 scenario "C. the merge refuses, naming the cause"
 d="$work/m-missing"; rm -rf "$d"; mkdir -p "$d"; cp "$work"/res/*.json "$d/"; rm -f "$d/static.json"
 refused "C a missing group" "group 'static' is MISSING" "$d"/*.json
@@ -192,7 +244,9 @@ out="$(runp --merge $(res_files) 2>&1)"; rc=$?
 if (( rc != 0 )) && grep -qF "results from a different commit" <<<"$out" && ! grep -qF "results from a different tree" <<<"$out"; then ok "C (real) same tree, another commit: commit named, tree not"
 else bad "C (real) empty commit: rc=$rc ($(grep -m3 -E 'REFUSED|^  - ' <<<"$out" | tr '\n' ' '))"; fi
 git -C "$fx" reset -q --hard "$c1"
+fi   # scenario C
 
+if own D; then
 scenario "D. green only at zero FAIL"
 mut allpass 'for g in docs:
     for r in docs[g]["rows"]:
@@ -209,7 +263,9 @@ docs['$g']['rows'][0]['verdict']='FAIL'"
   out="$(runp --merge "$work/m-onefail-$g"/*.json 2>&1)"; rc=$?
   if (( rc == 1 )) && grep -q 'VERDICT: INCOMPLETE' <<<"$out" && grep -qE 'FAIL 1 ' <<<"$out"; then ok "D one FAIL in group '$g' -> INCOMPLETE, exit 1"; else bad "D one FAIL in '$g': rc=$rc ($(tail -2 <<<"$out" | tr '\n' ' '))"; fi
 done
+fi   # scenario D
 
+if own E; then
 scenario "E. non-vacuity is owned by dynamic, once; one checkout never runs two probes"
 owners_of_nv="$(python3 - "$work/res" "$groups" <<'PY'
 import json,sys
@@ -224,13 +280,17 @@ out="$(PROBE_LOCK_TRIES=1 runp --group static --out "$work/locked.json" 2>&1)"; 
 if (( rc == 2 )) && grep -qF "refusing to run beside it" <<<"$out" && [[ ! -e "$work/locked.json" ]] && [[ -d "$lock" ]]; then ok "E a held lock -> exit 2, nothing run, the holder's lock left in place"
 else bad "E held lock: rc=$rc, results written: $([[ -e "$work/locked.json" ]] && echo yes || echo no), lock still there: $([[ -d "$lock" ]] && echo yes || echo no)"; fi
 rmdir "$lock" 2>/dev/null
+fi   # scenario E
 
+if own F; then
 scenario "F. bad flags are refused"
 out="$(runp --group bogus 2>&1)"; rc=$?
 if (( rc == 2 )) && grep -q "unknown group 'bogus'" <<<"$out"; then ok "F --group bogus -> exit 2, names the known groups"; else bad "F --group bogus: rc=$rc"; fi
 out="$(runp --group suite --group static 2>&1)"; rc=$?
 if (( rc == 2 )) && grep -q "given twice" <<<"$out"; then ok "F --group twice -> exit 2 (one invocation runs ONE group)"; else bad "F --group twice: rc=$rc"; fi
+fi   # scenario F
 
+if own G; then
 scenario "G. contradictory ownership declarations refuse to shard"
 pdir="$work/probe-copy"; mkdir -p "$pdir"
 declared() { # declared <label> <needle> <python edit of `s`>
@@ -261,7 +321,9 @@ declared "G a @shard-rows id that is also literal" "literal AND declared" \
   "s=s.replace('# @shard-rows static cheap-gate','# @shard-rows static build cheap-gate',1)"
 declared "G a row literal only in a comment (derivation parity)" "differ from the full run" \
   "s=s.replace('# @shard-groups ','# a comment naming row \"comment-only-row\"\n# @shard-groups ',1)"
+fi   # scenario G
 
+if own H; then
 scenario "H. an undeclared row fails closed"
 python3 - "$probe" "$pdir/verify-standard.sh" <<'PY'
 import sys
@@ -278,6 +340,43 @@ clear_records
 out="$(PROBE="$pdir/verify-standard.sh" runp --merge "$work"/res-h/*.json 2>&1)"; rc=$?
 if (( rc != 0 )) && grep -qF "unknown row 'undeclared-x'" <<<"$out" && [[ "$n_in" -ge 1 ]]; then ok "H an undeclared variable-named row reaches $n_in shard(s) and the merge refuses it"
 else bad "H undeclared row: rc=$rc, in $n_in shard(s) ($(grep -m2 -E 'REFUSED|^  - ' <<<"$out" | tr '\n' ' '))"; fi
+fi   # scenario H
 
-if [[ "$failures" -ne 0 ]]; then echo "shard-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi
-echo "shard-selftest: PASS -- ${CASES} case(s) over ${SCEN} scenarios against the probe's real sharding"
+if own P; then
+scenario "P. the parts: conservation, ownership, identity"
+# Conservation: the parts' pins sum to the original suite's cases; every scenario id is owned by exactly one part.
+if (( PART_PIN_a + PART_PIN_b + PART_PIN_c + PART_PIN_d == ORIG_CASES )); then okm "P the four pins sum to the original $ORIG_CASES cases"; else bad "P pins sum to $((PART_PIN_a+PART_PIN_b+PART_PIN_c+PART_PIN_d)), the original suite had $ORIG_CASES"; fi
+owned_all="$(for l in a b c d; do scen_of "$l"; done | tr ' ' '\n' | sort | tr '\n' ' ')"
+if [[ "$owned_all" == "$(tr ' ' '\n' <<<"$ALL_SCEN" | sort | tr '\n' ' ')" ]]; then okm "P every scenario is owned by exactly one part ($owned_all)"; else bad "P ownership is not a partition: '$owned_all' vs '$ALL_SCEN'"; fi
+# The file itself: every `if own X; then` region is a known scenario, once (an orphan region fails at run time too).
+regions="$(sed -n 's/^if own \([A-Z]\); then$/\1/p' "${BASH_SOURCE[0]}" | sort | tr '\n' ' ')"
+if [[ "$regions" == "$(tr ' ' '\n' <<<"$ALL_SCEN" | sort | tr '\n' ' ')" ]]; then okm "P the file holds one region per scenario ($regions)"; else bad "P regions in the file: '$regions', scenarios: '$ALL_SCEN'"; fi
+# Identity: every wrapper, with a selector of ANY other part exported, runs exactly its own letter; misnamed copies are refused.
+idir="$work/ident"; mkdir -p "$idir"; cp "${BASH_SOURCE[0]}" "$idir/$SELF_NAME"
+for l in b c d; do
+  if [[ -f "$here/shard-$l-selftest.sh" ]]; then cp "$here/shard-$l-selftest.sh" "$idir/"; else bad "P wrapper shard-$l-selftest.sh is missing"; fi
+done
+want_a="$(want_of a)"
+out="$(SHARD_PART=d PART=c PROBE=/nonexistent bash "$idir/$SELF_NAME" --part-cases 2>&1)"
+if [[ "$out" == "$want_a" ]]; then okm "P the main file with SHARD_PART=d PART=c exported is still part a"; else bad "P main file ran as '$out'"; fi
+for l in b c d; do
+  want="$(want_of "$l")"
+  wbad=0
+  for sel in a b c d; do
+    out="$(SHARD_PART=$sel PART=$sel bash "$idir/shard-$l-selftest.sh" --part-cases 2>&1)"
+    [[ "$out" == "$want" ]] || { wbad=1; echo "  (selector $sel: ran '$out', wanted '$want')" >&2; }
+  done
+  if (( wbad )); then bad "P wrapper $l does not run exactly part $l whatever selector is exported"; else okm "P wrapper $l runs exactly part $l whatever selector is exported"; fi
+done
+cp "$idir/shard-c-selftest.sh" "$idir/shard-x-selftest.sh"; cp "$idir/$SELF_NAME" "$idir/other.sh"
+bash "$idir/shard-x-selftest.sh" --part-cases >/dev/null 2>&1; rc1=$?
+bash "$idir/other.sh" --part-cases >/dev/null 2>&1; rc2=$?
+if (( rc1 == 2 && rc2 == 2 )); then okm "P a wrapper under another letter and the main file under another name are refused (exit 2)"; else bad "P misnamed copies: rc $rc1 / $rc2, wanted 2 / 2"; fi
+fi   # scenario P
+
+# Every owned scenario ran, and the part's original case count matches its pin (nothing here is skipped: ok + skipped = ok).
+ran_sorted="$(tr ' ' '\n' <<<"$RAN" | sed '/^$/d' | sort | tr '\n' ' ')"; own_sorted="$(tr ' ' '\n' <<<"$OWNED" | sort | tr '\n' ' ')"
+[[ "$ran_sorted" == "$own_sorted" ]] || bad "part $PART owns '$own_sorted' but ran '$ran_sorted'"
+(( CASES == PIN )) || bad "part $PART ran $CASES of its pinned $PIN cases"
+if [[ "$failures" -ne 0 ]]; then echo "shard-selftest: FAIL -- ${failures} assertion(s) failed (part $PART)" >&2; exit 1; fi
+echo "shard-selftest: PASS -- part ${PART}: $((CASES+META)) case(s) over ${SCEN} scenarios against the probe's real sharding"
