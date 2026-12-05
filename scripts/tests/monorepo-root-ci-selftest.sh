@@ -1520,7 +1520,7 @@ vrcf_mutated_for() { local victim="$1" v="$tmp/vmods" f; local -a files=(service
   sed -e 's/^verify: check-fast/verify:/' "$v/$victim" >"$v/t" && mv "$v/t" "$v/$victim"; cmp -s "$v/$victim" "$mods/$victim" && return 2
   vrcf_pin "$2" "$v"; }
 is "VERIFY_RUNS_CHECK_FAST is pinned against the real unit Makefiles (every listed language's verify depends on check-fast)" 0 vrcf_pin "$R" "$mods"
-nw_mutant_unit() { local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
+nw_mutant_unit() { ((dry)) && return 0; local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
   "$py" -I -B - "$a" "$old" "$new" <<'E' || { fail "unit mutant: $name" "the edit changed nothing"; return; }
 import sys
 p, old, new = sys.argv[1:4]; s = open(p).read()
