@@ -87,3 +87,9 @@ the three lists there. Its tests render its pages directly.
 - A split never drops a case: the families' summed case count equals the original suite's count, checked by a test.
 - Timing claims are medians of 3 runs in ps-ci at the stated --cpus; never one run, never the host.
 - Nothing moves to a weekly tier unless the plan says so for that suite, with its reason.
+- A split's part identity is DERIVED FROM THE INVOKED FILE NAME (<suite>-<x>-selftest.sh → x; no letter → a), by construction.
+  The environment never selects a part (unset any selector at the top), and wrappers pass no part. In-suite cases prove both:
+  the selector exported while running part a still runs exactly part a; a wrapper copied under another letter is refused.
+  Four splits shipped wrapper-chosen parts: c's wrapper running part b passed every check and c's cases ran nowhere (2026-12-05).
+- Pin ok + skipped TOGETHER per part, decided by the same probe that decides the case; every chunk/region is owned by exactly
+  one part (an unowned one FAILS). A host tool on PATH or not must never change a part's count (db-observability, mr-ci, 2026-12-05).
