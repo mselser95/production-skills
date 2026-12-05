@@ -1,0 +1,158 @@
+{
+ "batch": 5,
+ "base": "master 1c4f646",
+ "notes": "Rest of phase 1. Rationale in batch-5.md (same dir). DOCS: the gallery (apps/gallery) becomes the docs site; Storybook is NOT adopted (dependency tree, esbuild postinstall vs onlyBuiltDependencies: [], minimumReleaseAge on a fast-moving tree, build time vs the 15 s check budget). The 22 rows files (packages/ui/test/rows/*.rows.tsx) ARE the stories: one per component already, discovered by glob. Docs pages are DISCOVERED too (import.meta.glob over src/docs/{foundations,patterns}/*.page.tsx), so the section tasks never edit a shared registry. FLOWS: no flow notion in any spec format; flows live only in web-react apps/web/e2e/flows.yaml, closed against @flow:<id> tags by e2e/support/flow-coverage.ts. This batch adds an optional `flows:` block to the acceptance spec (_shared/formats/acceptance-spec.md) and a gate crossing spec flows <-> flows.yaml <-> tagged Playwright tests. DEMO: demos/ holds only INDEX.md + validate-demo.sh; every demo is an external repo. Planned in-tree (demos/prod-new-monorepo/), validated through validate-demo.sh's clone-source override; an external public repo instead is an owner call. Shared registries (benchmarks/selftest-weights.tsv, benchmarks/mutation-baseline.md, Makefile, design-system README, ui README sections, demos/INDEX.md) belong only to the wiring tasks T-ds-wire-batch5 and T-demo-index.",
+ "tasks": [
+  {
+   "id": "T-num-followups",
+   "estimate": 1,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Num/Num.tsx",
+    "prod-new/modules/design-system/packages/ui/test/num-reserved-data.test.tsx"
+   ]
+  },
+  {
+   "id": "T-story-coverage",
+   "estimate": 1,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/test/story-coverage.test.ts"
+   ]
+  },
+  {
+   "id": "T-docs-shell",
+   "estimate": 2,
+   "files": [
+    "prod-new/modules/design-system/apps/gallery/src/routes.ts",
+    "prod-new/modules/design-system/apps/gallery/src/main.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/gallery.css",
+    "prod-new/modules/design-system/apps/gallery/src/docs/Layout.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/docs/pages.ts",
+    "prod-new/modules/design-system/apps/gallery/test/routes.test.ts",
+    "prod-new/modules/design-system/apps/gallery/test/docs-pages.test.ts"
+   ]
+  },
+  {
+   "id": "T-flow-format",
+   "estimate": 2,
+   "files": [
+    "_shared/formats/acceptance-spec.md",
+    "_shared/probes/acceptance-coverage.sh",
+    "_shared/probes/acceptance-coverage-selftest.sh"
+   ]
+  },
+  {
+   "id": "T-changesets",
+   "estimate": 2,
+   "files": [
+    "prod-new/modules/monorepo-root/.changeset/config.json",
+    "prod-new/modules/monorepo-root/.changeset/README.md",
+    "prod-new/modules/monorepo-root/scripts/changeset-check.mjs",
+    "prod-new/modules/monorepo-root/module.json",
+    "prod-new/modules/monorepo-root/Makefile",
+    "prod-new/modules/monorepo-root/.github/workflows/ci.yml",
+    "scripts/tests/changeset-check-selftest.sh"
+   ]
+  },
+  {
+   "id": "T-docs-foundations",
+   "estimate": 2,
+   "depends_on": ["T-docs-shell"],
+   "files": [
+    "prod-new/modules/design-system/apps/gallery/src/docs/foundations/Color.page.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/docs/foundations/Type.page.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/docs/foundations/Spacing.page.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/docs/foundations/Tokens.page.tsx",
+    "prod-new/modules/design-system/apps/gallery/package.json",
+    "prod-new/modules/design-system/apps/gallery/test/foundations.test.tsx",
+    "prod-new/modules/design-system/apps/gallery/test/foundations-contrast.test.ts"
+   ]
+  },
+  {
+   "id": "T-docs-components",
+   "estimate": 1,
+   "depends_on": ["T-docs-shell"],
+   "files": [
+    "prod-new/modules/design-system/apps/gallery/src/docs/components/ComponentPage.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/docs/components/ComponentIndex.tsx",
+    "prod-new/modules/design-system/apps/gallery/test/component-pages.test.tsx"
+   ]
+  },
+  {
+   "id": "T-docs-patterns",
+   "estimate": 2,
+   "depends_on": ["T-docs-shell"],
+   "files": [
+    "prod-new/modules/design-system/apps/gallery/src/docs/patterns/Form.page.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/docs/patterns/DataList.page.tsx",
+    "prod-new/modules/design-system/apps/gallery/src/docs/patterns/AppShell.page.tsx",
+    "prod-new/modules/design-system/apps/gallery/test/patterns.test.tsx"
+   ]
+  },
+  {
+   "id": "T-flow-gate-web",
+   "estimate": 2,
+   "depends_on": ["T-flow-format"],
+   "files": [
+    "prod-new/modules/web-react/apps/web/acceptance/account-summary.yaml",
+    "prod-new/modules/web-react/apps/web/e2e/support/spec-flow-coverage.ts",
+    "prod-new/modules/web-react/apps/web/test/spec-flow-coverage.test.ts",
+    "prod-new/modules/web-react/apps/web/package.json"
+   ]
+  },
+  {
+   "id": "T-flow-gate-selftest",
+   "estimate": 1,
+   "depends_on": ["T-flow-gate-web"],
+   "files": [
+    "scripts/tests/web-e2e-selftest.sh",
+    "prod-new/modules/web-react/apps/web/README.md"
+   ]
+  },
+  {
+   "id": "T-docs-e2e",
+   "estimate": 2,
+   "depends_on": ["T-docs-foundations", "T-docs-components", "T-docs-patterns"],
+   "files": [
+    "prod-new/modules/design-system/apps/gallery/e2e/docs.spec.ts",
+    "prod-new/modules/design-system/apps/gallery/e2e/support/constants.ts",
+    "prod-new/modules/design-system/apps/gallery/e2e/support/manifest.ts",
+    "prod-new/modules/design-system/apps/gallery/scripts/manifest.ts",
+    "prod-new/modules/design-system/apps/gallery/playwright.config.ts"
+   ]
+  },
+  {
+   "id": "T-ds-wire-batch5",
+   "estimate": 2,
+   "depends_on": ["T-num-followups", "T-story-coverage", "T-docs-e2e", "T-changesets", "T-flow-gate-selftest"],
+   "files": [
+    "scripts/tests/ds-gallery-selftest.sh",
+    "scripts/tests/ds-ui-selftest.sh",
+    "prod-new/modules/design-system/README.md",
+    "prod-new/modules/design-system/packages/ui/README.md#sections",
+    "benchmarks/selftest-weights.tsv",
+    "benchmarks/mutation-baseline.md",
+    "Makefile"
+   ]
+  },
+  {
+   "id": "T-demo-e2e",
+   "estimate": 3,
+   "depends_on": ["T-ds-wire-batch5"],
+   "files": [
+    "demos/prod-new-monorepo/run-demo.sh",
+    "demos/prod-new-monorepo/teardown.sh",
+    "demos/prod-new-monorepo/README.md",
+    "demos/prod-new-monorepo/controls/mutate.sh"
+   ]
+  },
+  {
+   "id": "T-demo-index",
+   "estimate": 1,
+   "depends_on": ["T-demo-e2e"],
+   "files": [
+    "demos/INDEX.md",
+    "demos/validate-demo.sh"
+   ]
+  }
+ ]
+}
