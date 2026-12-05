@@ -1,0 +1,38 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: example-dev
+resources:
+  - namespace.yaml
+  - default-deny.yaml
+  - ../../base/example
+images:
+  - name: example
+    newName: registry.example.com/example
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+patches:
+  # dev runs ONE replica; the reason is written on the object, prod keeps the check.
+  - target:
+      kind: Deployment
+      name: example
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: add
+        path: /metadata/annotations
+        value:
+          ignore-check.kube-linter.io/minimum-three-replicas: "dev runs one replica; the prod overlay sets three"
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: example
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          ignore-check.kube-linter.io/hpa-minimum-three-replicas: "dev runs one replica; the prod overlay sets three"
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2

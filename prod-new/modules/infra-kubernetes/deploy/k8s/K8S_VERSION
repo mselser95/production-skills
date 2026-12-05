@@ -1,0 +1,6 @@
+# The ONE place the Kubernetes minor lives. The Makefile feeds `version` to kubeconform
+# (-kubernetes-version) and the schema directory name; the static check refuses drift.
+# eol: kubernetes.io/releases (1.36 patch line, EOL 2027-06-28). The check FAILS when the
+# EOL is within 60 days: bump version + vendored schemas + eol together (README: HOW TO BUMP).
+version = 1.36.0
+eol = 2027-06-28

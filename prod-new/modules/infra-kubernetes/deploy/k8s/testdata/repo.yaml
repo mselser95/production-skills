@@ -1,0 +1,6 @@
+# Fixture for the module-local run: no service unit, so only the `example` template base exists.
+version: v2
+repo:
+  name: repo-name
+  layout: monorepo
+units: []

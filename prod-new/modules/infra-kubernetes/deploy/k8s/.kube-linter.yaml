@@ -1,0 +1,18 @@
+# kube-linter v0.8.3: every builtin check on, minus the ids below. Each id needs a
+# `# <id>: <reason>` line (the static check enforces it). Nothing is excluded silently.
+#
+# dnsconfig-options: the cluster default (ndots 5) is kept; tuning it is a per-cluster decision.
+# no-anti-affinity: spreading is done by topologySpreadConstraints (zone + hostname) in the Deployment.
+# no-node-affinity: no node pinning by default; a workload that needs it adds it in its overlay.
+# required-annotation-email: an org-specific convention; ownership lives in CODEOWNERS.
+# required-label-owner: an org-specific convention; ownership lives in CODEOWNERS.
+# schema-validation: it downloads schemas at run time; kubeconform (-strict, vendored, offline) owns schema validation.
+checks:
+  addAllBuiltIn: true
+  exclude:
+    - dnsconfig-options
+    - no-anti-affinity
+    - no-node-affinity
+    - required-annotation-email
+    - required-label-owner
+    - schema-validation
