@@ -1,0 +1,123 @@
+{
+  "batch": 8,
+  "base": "master 6fcd94b9",
+  "notes": "CI phase: every check <= 15 s, PR CI < 60 s wall, results cached by content. Rationale, cost model, checks and mutants per task in batch-8-ci.md (same dir). Interface contracts fixed here so wave-1 tasks stay path-disjoint: (a) benchmarks/suite-inputs.tsv = `<check id>\\t<pathspec>[\\t<pathspec>...]`, owned by T-inputs-trace, read by evidence-record.sh (T-cache-ci-mode); (b) shard weights = benchmarks/selftest-weights.tsv PLUS benchmarks/selftest-weights.d/*.tsv (a duplicate row refuses), reader owned by T-cache-ci-mode, fragments by the split tasks; (c) ci/tools.lock + scripts/ci-tools.sh install every pinned tool into one dir whose actions/cache key is the lock's sha256 (T-ci-tools). Only T-wire-ci edits .github/workflows/pr.yaml and Makefile.",
+  "tasks": [
+    {
+      "id": "T-budget",
+      "estimate": 1,
+      "files": [
+        "scripts/selftest-budget.sh",
+        "scripts/tests/selftest-budget-selftest.sh",
+        "benchmarks/selftest-over-budget.tsv"
+      ]
+    },
+    {
+      "id": "T-cache-ci-mode",
+      "estimate": 2,
+      "files": [
+        "scripts/evidence-record.sh",
+        "scripts/gate-run-cached.sh",
+        "scripts/tests/gate-run-cached-selftest.sh",
+        "scripts/tests/evidence-cache-ci-selftest.sh"
+      ]
+    },
+    {
+      "id": "T-inputs-trace",
+      "estimate": 2,
+      "files": [
+        "scripts/suite-inputs-check.sh",
+        "scripts/tests/suite-inputs-check-selftest.sh",
+        "benchmarks/suite-inputs.tsv"
+      ]
+    },
+    {
+      "id": "T-ci-tools",
+      "estimate": 1,
+      "files": [
+        "ci/tools.lock",
+        "scripts/ci-tools.sh",
+        "scripts/tests/ci-tools-selftest.sh"
+      ]
+    },
+    {
+      "id": "T-eval-legs",
+      "estimate": 1,
+      "files": [
+        "benchmarks/eval/selftest.sh",
+        "benchmarks/eval/legs.tsv"
+      ]
+    },
+    {
+      "id": "T-split-monorepo-root",
+      "estimate": 3,
+      "depends_on": ["T-cache-ci-mode", "T-budget"],
+      "files": [
+        "scripts/tests/monorepo-root-ci-selftest.sh",
+        "scripts/tests/monorepo-root-matrix-selftest.sh",
+        "scripts/tests/monorepo-root-rules-selftest.sh",
+        "scripts/tests/monorepo-root-tail-selftest.sh",
+        "scripts/tests/monorepo-root-{ci,matrix,rules,tail}-{b,c,d,e,f,g,h}-selftest.sh",
+        "scripts/tests/lib/monorepo-root-common.sh",
+        "benchmarks/selftest-weights.d/monorepo-root.tsv"
+      ]
+    },
+    {
+      "id": "T-split-modules",
+      "estimate": 2,
+      "depends_on": ["T-cache-ci-mode", "T-budget"],
+      "files": [
+        "prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh",
+        "prod-new/modules/db-postgres/scripts/tests/db-observability-{b,c,d,e,f}-selftest.sh",
+        "prod-new/modules/db-postgres/scripts/tests/lib/db-observability-common.sh",
+        "scripts/tests/ds-gallery-selftest.sh",
+        "scripts/tests/ds-gallery-{b,c,d,e}-selftest.sh",
+        "scripts/tests/ds-ui-selftest.sh",
+        "scripts/tests/ds-ui-{b,c}-selftest.sh",
+        "scripts/tests/lib/ds-common.sh",
+        "benchmarks/selftest-weights.d/modules.tsv"
+      ]
+    },
+    {
+      "id": "T-split-scripts",
+      "estimate": 3,
+      "depends_on": ["T-cache-ci-mode", "T-budget"],
+      "files": [
+        "scripts/tests/integration-train-{a,b,c}-selftest.sh",
+        "scripts/tests/integration-train-{d,e,f}-selftest.sh",
+        "scripts/tests/lint-parallel-selftest.sh",
+        "scripts/tests/lint-parallel-{b,c,d}-selftest.sh",
+        "_shared/probes/acceptance-audit-selftest.sh",
+        "_shared/probes/acceptance-audit-{b,c,d}-selftest.sh",
+        "scripts/tests/install-hosts-selftest.sh",
+        "scripts/tests/install-hosts-{b,c}-selftest.sh",
+        "scripts/tests/install-hosts-smoke-selftest.sh",
+        "_shared/probes/shard-selftest.sh",
+        "_shared/probes/shard-{b,c}-selftest.sh",
+        "benchmarks/selftest-weights.d/scripts.tsv"
+      ]
+    },
+    {
+      "id": "T-wire-ci",
+      "estimate": 3,
+      "depends_on": ["T-budget", "T-cache-ci-mode", "T-inputs-trace", "T-ci-tools", "T-eval-legs", "T-split-monorepo-root", "T-split-modules", "T-split-scripts"],
+      "files": [
+        ".github/workflows/pr.yaml",
+        "Makefile",
+        "benchmarks/selftest-weights.tsv",
+        "benchmarks/selftest-weights.d/monorepo-root.tsv",
+        "benchmarks/selftest-weights.d/modules.tsv",
+        "benchmarks/selftest-weights.d/scripts.tsv"
+      ]
+    },
+    {
+      "id": "T-proof-run",
+      "estimate": 1,
+      "depends_on": ["T-wire-ci"],
+      "files": [
+        "notes/ci-profile-batch-8.md",
+        "benchmarks/gate-runtime.md"
+      ]
+    }
+  ]
+}

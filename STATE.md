@@ -2935,3 +2935,4 @@ DS batches 3/4 keep going in parallel (batch-3 train running).
      SMOKE_LIVE=1 make host-live-smoke HOST=claude OUT=/tmp/smoke-claude.txt
      SMOKE_LIVE=1 make host-live-smoke HOST=codex  OUT=/tmp/smoke-codex.txt
   Next for me after that: commit the results, then the CI phase (each check < 15 s, total < 1 min; known: eval legs 38/24/42 s, install-hosts 17-18 s, scaffold coverage 19 s, eval selftest.sh shellcheck ~5 GB).
+- 10:09 — Continuing after needs input (goal: 'needs input y seguir con lo demás'): CI PHASE. Measured PR #78 run: wall 331 s; shards 286/137/133/113/109/109/87/80; fast gates 94; eval 67/66/42/18; scaffold 58; attest 33. Opus planner → notes/plans/batch-8-ci.{json,md} (plan-dag validated).
