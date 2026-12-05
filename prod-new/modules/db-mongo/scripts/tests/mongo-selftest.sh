@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# mongo-selftest.sh - hermetic: drives scripts/mongo-check.sh over a scratch copy of the real module,
+# ONE MUTATION PER RULE, each must turn exactly its rule RED; the unmutated control must be green.
+# Needs bash, python3 and coreutils only. Run it in the pinned CI image, never needs docker.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+MOD=$(cd "$HERE/../.." && pwd)
+CHECK=$MOD/scripts/mongo-check.sh
+T=$(mktemp -d "${TMPDIR:-/tmp}/mongo-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+pass=0; total=0; bad=0
+# sub FILE OLD NEW [all]: literal replace; refuses to run when OLD is absent (a vacuous mutation).
+sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
+  [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
+  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  printf '%s\n' "$s" > "$f"; }
+fresh() { rm -rf "$T/m"; mkdir -p "$T/m"; cp -R "$MOD/." "$T/m/"; }
+out=$(bash "$CHECK" --root "$MOD" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q '^FAIL 0$'; then echo "PASS control: real module is green"; else echo "FAIL control: $out" | head -n 8; bad=1; fi
+mut() { # mut RULE 'shell mutation'
+  total=$((total+1)); fresh
+  if ! (cd "$T/m" && eval "$2") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
+  o=$(bash "$CHECK" --root "$T/m" 2>&1)
+  if echo "$o" | grep -q "^FAIL $1:"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
+}
+mut MODULE-JSON    'sub module.json "\"language\": \"mongodb\"" "\"language\": \"sql\""'
+mut PIN-LOCK       'sub mongo/image.lock "mongo.tag = 8.0.34" "mongo.tag = latest"'
+mut PIN-LOCK       'sub mongo/image.lock "mongo.digest = sha256:b992" "mongo.digest = sha256:zz"'
+mut PIN-COMPOSE    'sub mongo/compose.yml "8.0.34@" "8.0.33@"'
+mut STALE          'sub mongo/image.lock "verified_utc = 2026-12-04" "verified_utc = 2020-01-01"'
+mut CONF-AUTH      'sub mongo/conf/mongod.conf "authorization: enabled" "authorization: disabled"'
+mut CONF-TLS       'sub mongo/conf/mongod.conf "mode: requireTLS" "mode: allowTLS"'
+mut CONF-NOSCRIPT  'sub mongo/conf/mongod.conf "javascriptEnabled: false" "javascriptEnabled: true"'
+mut CONF-KEYFILE   'sub mongo/conf/mongod.conf "  keyFile:" "  #keyFile:"'
+mut NO-PORTS       'sub mongo/compose.yml "  mongo-init:" "    ports: [\"27017:27017\"]
+  mongo-init:"'
+mut HEALTHCHECK    'sub mongo/compose.yml isWritablePrimary ok all'
+mut HARDENING      'sub mongo/compose.yml "read_only: true" "read_only: false" all'
+mut SECRET-ENV     'sub mongo/compose.yml "      HOME: /tmp" "      HOME: /tmp
+      MONGO_PASSWORD: hunter2x"'
+mut SECRET-TREE    'printf "mongodb://app:s3cretpw@host/app\n" > mongo/leak.txt'
+mut ROLES-SET      'sub mongo/bootstrap/10-roles.js "[\"readonly\"," "[\"readonlyx\","'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "\"remove\"]" "\"remove\", \"createIndex\"]"'
+mut ROLES-MIGRATOR 'sub mongo/bootstrap/10-roles.js "\"listIndexes\"]," "\"listIndexes\", \"dropDatabase\"],"'
+mut SCHEMA         'sub mongo/schemas/items.json "\"additionalProperties\": false" "\"additionalProperties\": true"'
+mut SCHEMA         'sub mongo/schemas/items.json "\"bsonType\": \"int\", \"minimum\": 0" "\"bsonType\": \"int\", \"minimum\": 0, \"\$ref\": \"x\""'
+mut QUERIES        'sub mongo/queries/items.json "\"maxExaminedPerReturned\": 10" "\"maxExaminedPerReturned\": 5000"'
+mut QUERIES        'sub mongo/gates/explain-check.js COLLSCAN COLLSCN all'
+mut MIGRATION-NAME 'mv mongo/migrations/0001_items.js mongo/migrations/1_items.js'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "[{ role: \"appRW\", db: \"admin\" }]" "[{ role: \"appRW\", db: \"admin\" }, { role: \"root\", db: \"admin\" }]"'
+mut QUERIES        'printf "{\"maxExaminedPerReturned\":10,\"queries\":[]}" > mongo/queries/items.json'
+mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "w=majority&readConcernLevel" "w=1&readConcernLevel"'
+mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "w=majority" "w=1" all'
+mut UNKNOWN-METRIC 'sub mongo/observability/alerts/mongo.rules.yml "expr: mongodb_up == 0" "expr: mongodb_bogus_total == 0"'
+mut ORPHAN-METRIC  'printf "mongodb_orphan_x   # nobody uses me\n" >> mongo/observability/required-metrics.txt'
+mut NO-FIRING-TEST 'sub mongo/observability/alerts/mongo.rules.test.yml "alertname: MongoDown" "alertname: MongoDownX" all'
+mut NO-QUIET-TEST  'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_alerts: [{}]" all'
+mut ANNOTATION     'sub mongo/observability/alerts/mongo.rules.yml "summary:" "sumary:"'
+mut RUNBOOK-ANCHOR 'sub mongo/observability/RUNBOOK.md "## MongoDown" "## MongoDownn"'
+mut RUNBOOK-BACKUP 'sub mongo/observability/RUNBOOK.md "--oplog" "--nope" all'
+mut EXPORTER-PIN   'sub mongo/compose.observability.yml "sha256:9703" "sha256:9704"'
+mut EXPORTER-HARDENING 'sub mongo/compose.observability.yml "    user: \"65534:65534\"" ""'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "[\"app\", process.env.APP_PW, [{ role: \"appRW\", db: \"admin\" }]]" "[\"app\", String(process.env.APP_PW), [{ role: \"appRW\", db: \"admin\" }, { role: \"root\", db: \"admin\" }]]"'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "createRole({ role: name, privileges, roles: [] })" "createRole({ role: name, privileges, roles: [{ role: \"readWriteAnyDatabase\", db: \"admin\" }] })"'
+mut ROLES-APP      'printf "admin.grantRolesToUser(\"app\", [{ role: \"root\", db: \"admin\" }]);\n" >> mongo/bootstrap/10-roles.js'
+mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "&w=majority&" "&W=1&"'
+mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "timeoutMS=5000&server" "timeoutMS=0&server"'
+mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "&retryReads=true" "&w=majority"'
+mut QUERIES        'sub mongo/queries/items.json "\"name\": \"recent-by-qty\"" "\"name\": \"by-sku\""'
+mut QUERIES        'sub mongo/indexes/items.json "\"name\": \"qty_1_createdAt_-1\"" "\"name\": \"sku_1\""'
+mut QUERIES        'sub mongo/indexes/items.json "\"key\": { \"qty\": 1, \"createdAt\": -1 }" "\"key\": { \"sku\": 1 }"'
+echo "selftest: $pass/$total mutations RED"
+[ "$bad" = 0 ] && [ "$pass" = "$total" ]

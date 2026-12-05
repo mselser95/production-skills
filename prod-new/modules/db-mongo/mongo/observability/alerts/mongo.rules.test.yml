@@ -1,0 +1,178 @@
+rule_files:
+  - mongo.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_up{instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "MongoDB is not reachable by its exporter"
+              description: "mongodb_up has been 0 for 1m: the exporter cannot log in or mongod is down."
+              runbook: "mongo/observability/RUNBOOK.md#mongodown"
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_up{instance="a"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_up{instance="b"}'
+        values: '_x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoExporterAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No mongodb_up series: the exporter is dead or unscraped"
+              description: "absent() of mongodb_up has been true for 5m. TUNABLE: add a job matcher to scope it to your exporter."
+              runbook: "mongo/observability/RUNBOOK.md#mongoexporterabsent"
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_up{instance="a"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoExporterAbsent
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_members_state{rs_nm="rs0",member_idx="m1"}'
+        values: '2x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoNoPrimary
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              rs_nm: rs0
+            exp_annotations:
+              summary: "The replica set has no primary"
+              description: "No member has reported state 1 (PRIMARY) for 1m: writes fail."
+              runbook: "mongo/observability/RUNBOOK.md#mongonoprimary"
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_members_state{rs_nm="rs0",member_idx="m1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoNoPrimary
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_members_state{rs_nm="rs0",member_idx="m1"}'
+        values: '3x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoMemberNotHealthy
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              rs_nm: rs0
+              member_idx: m1
+            exp_annotations:
+              summary: "A replica set member is unhealthy"
+              description: "A member has health != 1 or a state above SECONDARY for 2m (STARTUP, RECOVERING, DOWN, ROLLBACK)."
+              runbook: "mongo/observability/RUNBOOK.md#mongomembernothealthy"
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_members_state{rs_nm="rs0",member_idx="m1"}'
+        values: '2x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoMemberNotHealthy
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_members_optimeDate{rs_nm="rs0",member_idx="p"}'
+        values: '1000000020000+60000x20'
+      - series: 'mongodb_rs_members_optimeDate{rs_nm="rs0",member_idx="s"}'
+        values: '1000000000000+0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoReplicationLag
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              member_idx: s
+              rs_nm: rs0
+            exp_annotations:
+              summary: "A secondary lags the primary by more than 10 s"
+              description: "optimeDate of a member is more than 10 s behind the newest member for 5m. TUNABLE: compare with the oplog window."
+              runbook: "mongo/observability/RUNBOOK.md#mongoreplicationlag"
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_members_optimeDate{rs_nm="rs0",member_idx="p"}'
+        values: '1000000000000+60000x20'
+      - series: 'mongodb_rs_members_optimeDate{rs_nm="rs0",member_idx="s"}'
+        values: '1000000000000+60000x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoReplicationLag
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_ss_connections{instance="a",conn_type="current"}'
+        values: '90x20'
+      - series: 'mongodb_ss_connections{instance="a",conn_type="available"}'
+        values: '10x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoConnectionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "More than 80 percent of the connections are in use"
+              description: "current / (current + available) connections has been above 0.8 for 5m. TUNABLE."
+              runbook: "mongo/observability/RUNBOOK.md#mongoconnectionshigh"
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_ss_connections{instance="a",conn_type="current"}'
+        values: '10x20'
+      - series: 'mongodb_ss_connections{instance="a",conn_type="available"}'
+        values: '90x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoConnectionsHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_ss_wt_cache_bytes_currently_in_the_cache{instance="a"}'
+        values: '98x30'
+      - series: 'mongodb_ss_wt_cache_maximum_bytes_configured{instance="a"}'
+        values: '100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MongoCacheFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "The WiredTiger cache is above 95 percent of its maximum"
+              description: "Cache usage has been above 95 percent for 15m: evictions throttle the workload. TUNABLE."
+              runbook: "mongo/observability/RUNBOOK.md#mongocachefull"
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_ss_wt_cache_bytes_currently_in_the_cache{instance="a"}'
+        values: '50x30'
+      - series: 'mongodb_ss_wt_cache_maximum_bytes_configured{instance="a"}'
+        values: '100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MongoCacheFull
+        exp_alerts: []

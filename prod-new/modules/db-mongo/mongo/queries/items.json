@@ -1,0 +1,7 @@
+{
+  "maxExaminedPerReturned": 10,
+  "queries": [
+    { "name": "by-sku", "collection": "items", "filter": { "sku": "sku-42" } },
+    { "name": "recent-by-qty", "collection": "items", "filter": { "qty": 5 }, "sort": { "createdAt": -1 }, "limit": 20 }
+  ]
+}

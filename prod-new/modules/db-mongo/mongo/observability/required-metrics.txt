@@ -1,0 +1,16 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of the exporter against a freshly
+# bootstrapped database (scripts/mongo-live.sh fails on an absent name). Format: `name   # why`. A name no alert uses
+# MUST say `dashboard-only` (mongo-check.sh fails an orphan); a name an alert uses is required, or it could never fire.
+# Names verified in a real scrape of percona/mongodb_exporter 0.55.0 against mongod 8.0.34 (2026-12-04).
+mongodb_up                                          # availability; alert MongoDown, absent() drives MongoExporterAbsent
+mongodb_rs_members_state                            # rs state per member; alerts MongoNoPrimary, MongoMemberNotHealthy
+mongodb_rs_members_health                           # member health; alert MongoMemberNotHealthy
+mongodb_rs_members_optimeDate                       # per-member optime in ms; alert MongoReplicationLag
+mongodb_ss_connections                              # current / available; alert MongoConnectionsHigh
+mongodb_ss_wt_cache_bytes_currently_in_the_cache    # alert MongoCacheFull
+mongodb_ss_wt_cache_maximum_bytes_configured        # alert MongoCacheFull
+mongodb_ss_uptime                                   # dashboard-only: restart detection
+mongodb_ss_opcounters                               # dashboard-only: operation rate
+mongodb_ss_asserts                                  # dashboard-only: assert rate
+mongodb_ss_wt_log_log_bytes_written                 # dashboard-only: journal write volume
+mongodb_dbstats_dataSize                            # dashboard-only: data growth

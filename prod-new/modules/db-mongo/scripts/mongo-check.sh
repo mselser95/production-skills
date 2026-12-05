@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# mongo-check.sh - hermetic static gate for the db-mongo module. No docker, no network, seconds.
+#   mongo-check.sh [--root MODULE_DIR]     (MODULE_DIR holds module.json and mongo/)
+# One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`.
+# Rules: MODULE-JSON PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
+# HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME
+# CLIENT-DEFAULTS UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR
+# RUNBOOK-BACKUP EXPORTER-PIN EXPORTER-HARDENING.
+set -uo pipefail
+R=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$#" -eq 2 ] && [ "$1" = "--root" ]; then R=$(cd "$2" && pwd)
+elif [ "$#" -ne 0 ]; then echo "usage: mongo-check.sh [--root MODULE_DIR]" >&2; exit 2; fi
+exec python3 -I - "$R" <<'PY'
+import json, os, re, sys, datetime
+R = sys.argv[1]; M = R + "/mongo"; O = M + "/observability"
+fails = []
+def fail(rule, msg): fails.append("FAIL %s: %s" % (rule, msg))
+def rd(p):
+    try: return open(p, encoding="utf-8").read()
+    except OSError: fail("MISSING", p[len(R)+1:]); return ""
+def lock(p):
+    d = {}
+    for l in rd(p).splitlines():
+        if l.strip() and not l.lstrip().startswith("#") and " = " in l:
+            k, v = l.split(" = ", 1); d[k.strip()] = v.strip()
+    return d
+DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+# MODULE-JSON
+try:
+    mj = json.loads(rd(R + "/module.json")); u = mj["units"][0]
+    if (mj.get("unit_kind"), u.get("kind"), u.get("language"), u.get("path")) != ("database", "database", "mongodb", "mongo"):
+        fail("MODULE-JSON", "unit must be database/database/mongodb path mongo")
+except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
+
+# PIN-LOCK / STALE
+il = lock(M + "/image.lock"); ol = lock(O + "/image.lock")
+if not re.match(r"^8\.0\.\d+$", il.get("mongo.tag", "")): fail("PIN-LOCK", "mongo.tag must be an exact 8.0.x patch, got %r" % il.get("mongo.tag"))
+for lk, name in ((il, "mongo"), (ol, "exporter"), (ol, "prometheus")):
+    if not DIG.match(lk.get(name + ".digest", "")): fail("PIN-LOCK", "%s.digest missing or not sha256:<64 hex>" % name)
+    if lk.get(name + ".tag", "") in ("", "latest"): fail("PIN-LOCK", "%s.tag missing or latest" % name)
+for lk, nm in ((il, "image.lock"), (ol, "observability/image.lock")):
+    try:
+        age = (datetime.date.today() - datetime.date.fromisoformat(lk["verified_utc"])).days
+        if age > 365: fail("STALE", "%s verified_utc is %d days old" % (nm, age))
+    except Exception: fail("STALE", "%s has no valid verified_utc" % nm)
+
+compose = rd(M + "/compose.yml"); ov = rd(M + "/compose.observability.yml")
+refs = re.findall(r"^\s*image:\s*(\S+)", compose, re.M)
+for r in refs:
+    if "@" not in r or r.split("@", 1)[1] != il.get("mongo.digest") or r.split("@")[0] != "%s:%s" % (il.get("mongo.image"), il.get("mongo.tag")):
+        fail("PIN-COMPOSE", "compose.yml image %s differs from image.lock (tag:digest)" % r)
+if not refs: fail("PIN-COMPOSE", "compose.yml has no image")
+er = re.findall(r"^\s*image:\s*(\S+)", ov, re.M)
+if er != ["%s:%s@%s" % (ol.get("exporter.image"), ol.get("exporter.tag"), ol.get("exporter.digest"))]:
+    fail("EXPORTER-PIN", "overlay exporter image must equal observability/image.lock exactly, got %s" % er)
+
+# CONF
+conf = rd(M + "/conf/mongod.conf")
+if not re.search(r"^\s*authorization:\s*enabled\s*(#.*)?$", conf, re.M): fail("CONF-AUTH", "security.authorization must be enabled")
+if not re.search(r"^\s*mode:\s*requireTLS\b", conf, re.M): fail("CONF-TLS", "net.tls.mode must be requireTLS")
+if not re.search(r"^\s*javascriptEnabled:\s*false\b", conf, re.M): fail("CONF-NOSCRIPT", "security.javascriptEnabled must be false")
+if not re.search(r"^\s*keyFile:\s*\S+", conf, re.M): fail("CONF-KEYFILE", "replica set needs security.keyFile")
+
+# COMPOSE hardening
+if re.search(r"^\s*ports:", compose + ov, re.M): fail("NO-PORTS", "no service may publish a port")
+if "healthcheck:" not in compose or "isWritablePrimary" not in compose: fail("HEALTHCHECK", "mongo needs a healthcheck on isWritablePrimary (ping passes before rs.initiate)")
+for nm, txt, n in (("compose.yml", compose, 2), ("compose.observability.yml", ov, 1)):
+    for k, pat in (("cap_drop", r"cap_drop:\s*\[ALL\]"), ("read_only", r"read_only:\s*true"), ("no-new-privileges", r"no-new-privileges:true")):
+        if len(re.findall(pat, txt)) < n: fail("HARDENING", "%s: every service needs %s" % (nm, k))
+    if len(re.findall(r"^\s*cpus:", txt, re.M)) < n or len(re.findall(r"^\s*mem_limit:", txt, re.M)) < n: fail("HARDENING", "%s: cpus and mem_limit on every service" % nm)
+if "user:" not in ov: fail("EXPORTER-HARDENING", "exporter must run as a non-root user")
+
+# SECRETS
+for nm, txt in (("compose.yml", compose), ("compose.observability.yml", ov)):
+    for l in txt.splitlines():
+        if re.search(r"(PASSWORD|PASSWD|SECRET|TOKEN)\w*\s*[:=]\s*\S", l) and "_FILE" not in l and not l.strip().startswith("mongo_") and "file:" not in l and not l.strip().startswith("#"):
+            fail("SECRET-ENV", "%s: inline secret-like variable: %s" % (nm, l.strip()[:60]))
+for dp, dn, fn in os.walk(R):
+    for f in fn:
+        p = os.path.join(dp, f)
+        if "/scripts/tests/" in p or f.endswith(".example"): continue
+        try: t = open(p, encoding="utf-8").read()
+        except Exception: continue
+        if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", t) or re.search(r"mongodb(\+srv)?://[^/\s:@$<]+:[^@\s$<]{3,}@", t):
+            fail("SECRET-TREE", "secret material in %s" % p[len(R)+1:])
+
+# ROLES
+roles = rd(M + "/bootstrap/10-roles.js")
+for u in ("app", "readonly", "migrator", "monitor"):
+    if not re.search(r'\["%s",' % u, roles): fail("ROLES-SET", "user %s not created" % u)
+m = re.search(r"appRW:\s*\[(.*?)\]\s*\}\s*\]", roles, re.S)
+if not m: fail("ROLES-APP", "appRW role not found")
+else:
+    acts = set(re.findall(r'"(\w+)"', m.group(1))) - {"resource"}
+    extra = acts - {"find", "insert", "update", "remove"}
+    if extra: fail("ROLES-APP", "appRW actions are an ALLOWLIST (find, insert, update, remove); extra: %s" % ",".join(sorted(extra)))
+GRANTS = {"app": {("appRW", "admin")}, "readonly": {("read", "APPDB")}, "migrator": {("migratorRole", "admin")}, "monitor": {("clusterMonitor", "admin"), ("read", "local")}}
+found = {}
+for u, body in re.findall(r'\["(\w+)",\s*process\.env\.\w+,\s*\[(.*?)\]\],', roles, re.S):
+    found[u] = set(re.findall(r'role:\s*"(\w+)",\s*db:\s*(?:"(\w+)"|(\w+))', body))
+    found[u] = set((r, d or d2) for r, d, d2 in found[u])
+for u, want in GRANTS.items():
+    if u not in found: fail("ROLES-APP", "user %s is not parseable in the exact allowlisted shape (fail closed)" % u)
+    elif found[u] != want: fail("ROLES-APP", "user %s grants %s; the allowlist is %s" % (u, sorted(found[u]), sorted(want)))
+SHAPES = ["admin.createRole({ role: name, privileges, roles: [] })", "admin.updateRole(name, { privileges, roles: [] })",
+          "admin.createUser({ user, pwd, roles: grants })", "admin.updateUser(user, { pwd, roles: grants })"]
+CALLS = re.compile(r"\b(createUser|updateUser|grantRolesToUser|createRole|updateRole|grantRolesToRole|grantPrivilegesToRole|grantPrivilegesToUser)\s*\(")
+left = roles
+for sh in SHAPES:
+    if left.count(sh) != 1: fail("ROLES-APP", "10-roles.js must contain exactly once: %s" % sh)
+    left = left.replace(sh, "")
+if CALLS.search(left): fail("ROLES-APP", "10-roles.js has a user/role call outside the allowlisted shapes")
+ini = rd(M + "/bootstrap/init.sh").replace('a.createUser({user: "root", pwd: process.env.ROOT_PW, roles: ["root"]})', "")
+if CALLS.search(ini): fail("ROLES-APP", "init.sh has a user/role call besides the root bootstrap")
+if "dropDatabase" in roles or re.search(r'role:\s*"(dbOwner|dbAdmin)"', roles): fail("ROLES-MIGRATOR", "migrator must not hold dropDatabase / dbOwner / dbAdmin")
+if "collMod" not in roles or "createIndex" not in roles: fail("ROLES-MIGRATOR", "migrator must hold createIndex and collMod")
+
+# SCHEMA / INDEX / QUERIES
+ALLOWED = {"bsonType", "required", "properties", "additionalProperties", "description", "enum", "minimum", "maximum", "minLength", "maxLength", "pattern", "items", "minItems", "maxItems", "uniqueItems", "title", "multipleOf", "exclusiveMinimum", "exclusiveMaximum", "allOf", "anyOf", "oneOf", "not", "minProperties", "maxProperties", "patternProperties", "dependencies", "additionalItems"}
+def walk(n, path):
+    if isinstance(n, dict):
+        for k, v in n.items():
+            if path.endswith("properties") and not path.endswith("additionalProperties"): walk(v, path + "." + k); continue
+            if k not in ALLOWED: fail("SCHEMA", "unsupported $jsonSchema keyword %r at %s" % (k, path))
+            walk(v, path + "." + k)
+    elif isinstance(n, list):
+        for i in n: walk(i, path)
+schemas = sorted(f for f in os.listdir(M + "/schemas") if f.endswith(".json")) if os.path.isdir(M + "/schemas") else []
+if not schemas: fail("SCHEMA", "no schemas/*.json")
+cols = set()
+for f in schemas:
+    try: s = json.loads(rd(M + "/schemas/" + f)); js = s["validator"]["$jsonSchema"]; cols.add(s["collection"])
+    except Exception as e: fail("SCHEMA", "%s unreadable: %s" % (f, e)); continue
+    if js.get("bsonType") != "object" or not js.get("required") or js.get("additionalProperties") is not False: fail("SCHEMA", "%s: top level needs bsonType object, required, additionalProperties:false" % f)
+    if (s.get("validationLevel"), s.get("validationAction")) != ("strict", "error"): fail("SCHEMA", "%s: validationLevel strict and validationAction error" % f)
+    for k, v in js.get("properties", {}).items():
+        if isinstance(v, dict) and v.get("bsonType") == "object" and v.get("additionalProperties") is not False: fail("SCHEMA", "%s: nested object %s needs additionalProperties:false" % (f, k))
+    walk(js, "$jsonSchema")
+idx = {}
+for f in sorted(os.listdir(M + "/indexes")) if os.path.isdir(M + "/indexes") else []:
+    for i in json.loads(rd(M + "/indexes/" + f)):
+        for o in idx.get(i["collection"], []):
+            if o["name"] == i["name"] or o["key"] == i["key"]: fail("QUERIES", "duplicate index name or key: %s" % i["name"])
+        idx.setdefault(i["collection"], []).append(i)
+for f in sorted(os.listdir(M + "/queries")) if os.path.isdir(M + "/queries") else []:
+    q = json.loads(rd(M + "/queries/" + f))
+    if not isinstance(q.get("maxExaminedPerReturned"), int) or q["maxExaminedPerReturned"] > 50: fail("QUERIES", "%s: maxExaminedPerReturned must be an int <= 50" % f)
+    if not q.get("queries"): fail("QUERIES", "%s: needs at least one query" % f)
+    qn = [x.get("name") for x in q.get("queries", [])]
+    if len(qn) != len(set(qn)): fail("QUERIES", "%s: duplicate query names" % f)
+    for x in q.get("queries", []):
+        if x.get("collection") not in cols: fail("QUERIES", "%s: query %s names an undeclared collection" % (f, x.get("name")))
+        elif len(idx.get(x["collection"], [])) < 2: fail("QUERIES", "%s: collection %s needs declared indexes" % (f, x["collection"]))
+eg = rd(M + "/gates/explain-check.js")
+for tok in ("COLLSCAN", '"SORT"', "totalDocsExamined"):
+    if tok not in eg: fail("QUERIES", "gates/explain-check.js lost its %s check" % tok)
+mig = sorted(os.listdir(M + "/migrations")) if os.path.isdir(M + "/migrations") else []
+js = [f for f in mig if f.endswith(".js")]
+if not js: fail("MIGRATION-NAME", "no migrations")
+for i, f in enumerate(js):
+    if not re.match(r"^\d{4}_[a-z0-9_]+\.js$", f) or int(f[:4]) != i + 1: fail("MIGRATION-NAME", "%s: expected NNNN_snake.js numbered 0001.." % f)
+
+# CLIENT
+cl = rd(M + "/CLIENT.md")
+um = re.search(r"mongodb://\S+", cl)
+pairs = [kv.split("=", 1) for kv in um.group(0).split("?", 1)[1].split("&") if "=" in kv] if um and "?" in um.group(0) else []
+keys = [k.lower() for k, _ in pairs]
+for k in set(keys):
+    if keys.count(k) > 1: fail("CLIENT-DEFAULTS", "duplicate URI key %s" % k)
+q = {k.lower(): v for k, v in pairs}
+for k, v in (("w", "majority"), ("readconcernlevel", "majority")):
+    if q.get(k) != v: fail("CLIENT-DEFAULTS", "the documented URI must carry %s=%s" % (k, v))
+if "wtimeoutms" in q or not q.get("timeoutms", "").isdigit() or int(q["timeoutms"]) <= 0: fail("CLIENT-DEFAULTS", "the documented URI needs timeoutMS > 0 and no wtimeoutMS")
+if "serverselectiontimeoutms" not in q: fail("CLIENT-DEFAULTS", "the documented URI needs serverSelectionTimeoutMS")
+
+# ALERTS / PARITY
+rules = rd(O + "/alerts/mongo.rules.yml"); tests = rd(O + "/alerts/mongo.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")
+req = {}
+for l in rd(O + "/required-metrics.txt").splitlines():
+    if l.strip() and not l.lstrip().startswith("#"):
+        nm = l.split("#")[0].split()[0]; req[nm] = "dashboard-only" in l
+blocks = re.split(r"^\s*-\s*alert:\s*", rules, flags=re.M)[1:]
+anchors = set(re.sub(r"[^a-z0-9 -]", "", h.strip().lower()).replace(" ", "-") for h in re.findall(r"^#+\s+(.*)$", rb, re.M))
+used = set(); names = []
+for b in blocks:
+    name = b.split()[0]; names.append(name)
+    ex = re.findall(r"^\s*expr:\s*(.*)$", b, re.M)
+    if len(ex) != 1 or ex[0].strip() in ("", "|", ">"): fail("UNKNOWN-METRIC", "%s: expr must be one line" % name); continue
+    for mt in re.findall(r"\bmongodb_[A-Za-z0-9_]+", ex[0]):
+        used.add(mt)
+        if mt not in req: fail("UNKNOWN-METRIC", "%s uses %s which is not in required-metrics.txt" % (name, mt))
+    for a in ("severity", "summary", "description", "runbook"):
+        if not re.search(r"^\s*%s:\s*\S" % a, b, re.M): fail("ANNOTATION", "%s lacks %s" % (name, a))
+    rbk = re.search(r"runbook:\s*\"?[^\"#\s]*#([a-z0-9-]+)", b)
+    if not rbk or rbk.group(1) not in anchors: fail("RUNBOOK-ANCHOR", "%s: runbook anchor not a heading of RUNBOOK.md" % name)
+for mt, dash in req.items():
+    if mt not in used and not dash: fail("ORPHAN-METRIC", "%s is used by no alert and is not marked dashboard-only" % mt)
+cases = [(re.search(r"alertname:\s*(\w+)", c).group(1), "exp_alerts: []" in c) for c in re.split(r"^\s*-\s*eval_time:", tests, flags=re.M)[1:] if re.search(r"alertname:\s*(\w+)", c)]
+for n in names:
+    if not any(a == n and not q for a, q in cases): fail("NO-FIRING-TEST", "%s has no test where it fires" % n)
+    if not any(a == n and q for a, q in cases): fail("NO-QUIET-TEST", "%s has no test where it stays quiet" % n)
+
+# RUNBOOK
+if not re.search(r"mongodump[^\n]*--oplog", rb) or "mongorestore" not in rb: fail("RUNBOOK-BACKUP", "RUNBOOK.md must document mongodump --oplog and mongorestore")
+
+print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1 if fails else 0)
+PY
