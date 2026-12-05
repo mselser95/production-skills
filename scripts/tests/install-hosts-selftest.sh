@@ -20,15 +20,68 @@
 # the lock case, waited for.
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REAL_HOME="${HOME:-}"
-T="$(mktemp -d "${TMPDIR:-/tmp}/install-hosts.XXXXXX")" || exit 1
-trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT      # only the directory this run created
-case "$T" in "$REAL_HOME"/*) echo "refusing: temp dir $T is under the real home" >&2; exit 1 ;; esac
+# ---- parts (batch 8, CI under 1 minute): this suite runs as four files, each <= 15 s at 1 CPU --------------------------------
+# install-hosts-selftest.sh is part a; install-hosts-{b,c,d}-selftest.sh are thin wrappers that SOURCE this file. The part is DERIVED
+# FROM THE INVOKED FILE NAME ($0, which no wrapper can set): this file run directly is a, a wrapper is the letter in its own name, any
+# other name is refused (exit 2). No environment variable selects a part (INSTALL_HOSTS_PART and PART are unset here). A part owns whole
+# REGIONS of this file; every region has exactly one owner (an unowned or doubly owned one FAILS), and each part pins its own ok +
+# skipped (PART_PINS) so that no case is dropped or run twice. The HOME-clean case is counted once (part a); the other parts run it as
+# a FAIL-only guard over their own homes.
+unset INSTALL_HOSTS_PART PART
+REGION_LIST="full verify guardrows lock workdir signals replaced allornothing modes source home"
+PART_OWNS="a:full+home b:verify+guardrows c:lock+signals d:workdir+replaced+allornothing+modes+source"
+PART_PINS="a:7 b:24 c:8 d:17" # ok + skipped per part (a missing tomllib turns one ok into a skip, never changes the sum)
+PART_ADDED=4                             # the cases of the part-identity proof (part a), not in the original suite
+ORIG_TOTAL=52                            # the original suite: 52 ok + 0 skipped
+shd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  pbase=${0##*/}
+  case $pbase in install-hosts-[bcd]-selftest.sh) PART=${pbase#install-hosts-}; PART=${PART%%-*} ;; *) echo "install-hosts-selftest: sourced from '$0', which is not a part file (install-hosts-{b,c,d}-selftest.sh)" >&2; exit 2 ;; esac
+  case $0 in */*) pdir=$(cd "${0%/*}" && pwd) ;; *) pdir=$(pwd) ;; esac
+  [[ -f "$0" && "$pdir" = "$shd" ]] || { echo "install-hosts-selftest: part file '$0' is not beside this suite" >&2; exit 2; }
+elif [[ "${BASH_SOURCE[0]##*/}" = install-hosts-selftest.sh ]]; then PART=a
+else echo "install-hosts-selftest: '${BASH_SOURCE[0]##*/}' is neither the suite nor one of its part wrappers" >&2; exit 2; fi
+owns() { # <region>: does the running part own it? An unknown region is a bug in this file, never a silent skip
+  local r
+  [[ " $REGION_LIST " == *" $1 "* ]] || { echo "install-hosts-selftest: internal: unknown region '$1'" >&2; exit 2; }
+  for r in $PART_OWNS; do [[ "${r%%:*}" == "$PART" && "+${r#*:}+" == *"+$1+"* ]] && return 0; done
+  return 1
+}
+if [[ "${1:-}" == --part-cases ]]; then # what the part-identity proof reads: the part and the regions it owns
+  printf 'part=%s' "$PART"; for pg in $REGION_LIST; do ! owns "$pg" || printf ' %s' "$pg"; done; printf '\n'; exit 0
+fi
+parts_check() { # prints the problem, or nothing
+  local g r n p labels sum=0
+  labels=""; for r in $PART_OWNS; do labels+="${r%%:*}"; done
+  [[ "$labels" == abcd ]] || { echo "the part labels are '$labels', expected exactly a b c d once each, in order"; return; }
+  for g in $REGION_LIST; do
+    n=0; for r in $PART_OWNS; do [[ "+${r#*:}+" == *"+$g+"* ]] && n=$((n + 1)); done
+    [[ $n -eq 1 ]] || { echo "region '$g' is owned by $n parts, expected exactly 1"; return; }
+  done
+  for r in $PART_OWNS; do for g in $(tr + ' ' <<<"${r#*:}"); do [[ " $REGION_LIST " == *" $g "* ]] || { echo "part ${r%%:*} owns the unknown region '$g'"; return; }; done; done
+  for p in b c d; do [[ -f "$shd/install-hosts-$p-selftest.sh" ]] || { echo "part file install-hosts-$p-selftest.sh is missing"; return; }; done
+  for r in $PART_PINS; do sum=$((sum + ${r#*:})); done
+  [[ $((sum - PART_ADDED)) -eq $ORIG_TOTAL ]] || { echo "the pins sum to $sum, minus the $PART_ADDED added cases that is $((sum - PART_ADDED)), not the original $ORIG_TOTAL (a case dropped or added without the pins)"; return; }
+}
+pins_check() { # FAIL-only (it adds no case): this part's ok + skipped equals its pin
+  local r want=""
+  for r in $PART_PINS; do [[ "${r%%:*}" == "$PART" ]] && want=${r#*:}; done
+  [[ $((ok + skipped)) -eq ${want:--1} ]] || { bad=$((bad+1)); echo "FAIL - parts: part $PART ran $((ok + skipped)) cases (ok + skipped), its pin is ${want:-none}"; }
+}
+# A private run dir holds BOTH the scratch tree and a private HOME (a sibling of it, so the tree is never under that HOME). The suite used to
+# take HOME from the invoker and refuse when the temp dir was under it: with HOME=/tmp (CI's container) and TMPDIR=/tmp every run exited 1.
+PRIV="$(mktemp -d "${TMPDIR:-/tmp}/install-hosts.XXXXXX")" || exit 1
+mkdir "$PRIV/home" "$PRIV/t" || exit 1
+export HOME="$PRIV/home"; REAL_HOME="$HOME"; T="$PRIV/t"
+trap 'chmod -R u+w "$PRIV" 2>/dev/null; rm -rf "$PRIV"' EXIT      # only the directory this run created
+# (cannot fire with the layout above; it guards the invariant if the layout ever changes)
+case "$T" in "$REAL_HOME"/*) echo "refusing: temp dir $T is under the home" >&2; exit 1 ;; esac
 command -v python3 >/dev/null || { echo "python3 required" >&2; exit 1; }
 REALPY="$(command -v python3)"
 
 GREEN=" "; HAVE_TOML=0; python3 -I -c 'import tomllib' 2>/dev/null && HAVE_TOML=1
 ok=0; bad=0; skipped=0
+parts_problem="$(parts_check)"; [[ -z "$parts_problem" ]] || { bad=$((bad+1)); echo "FAIL - parts: $parts_problem"; }
 check() { # check <name> <fn> ; fn returns 0 when the property holds
   if "$2"; then ok=$((ok+1)); GREEN=" $GREEN$2 "; echo "ok   - $1 [${SECONDS}s]"; else bad=$((bad+1)); echo "FAIL - $1 [${SECONDS}s]"; fi
 }
@@ -174,13 +227,15 @@ tamper_file() { chmod u+w "$1"; echo tamper >> "$1"; chmod a-w "$1"; }
 host_cfg() { [[ $1 == claude ]] && echo "$CL" || echo "$CX"; }
 
 # --- scratch FULL tree (the one full-tree case) + the frozen baseline installer ----------------------
+if owns full; then  # the full-tree copy is only the full-tree case
 S="$T/src"; mkdir -p "$S"
 if command -v rsync >/dev/null 2>&1; then rsync -a --exclude .git --exclude .wt "$root"/ "$S"/ || exit 1
 else ( cd "$root" && tar --exclude=./.git --exclude=./.wt -cf - . ) | ( cd "$S" && tar -xf - ) || exit 1; fi
+  cp "$root/scripts/tests/fixtures/install.base.sh.txt" "$S/install.orig.sh" || exit 1
+  cp "$root/install.sh" "$S/install.sh"
+  NEW="$S/install.sh"; ORIG="$S/install.orig.sh"
+fi
 FIXTURE="$root/scripts/tests/fixtures/install.base.sh.txt"
-cp "$FIXTURE" "$S/install.orig.sh" || exit 1
-cp "$root/install.sh" "$S/install.sh"
-NEW="$S/install.sh"; ORIG="$S/install.orig.sh"
 
 # --- shared installed bases: built ONCE; every read-only case works on a cp -R COPY ------------------
 newhomes; BASE_C="$CL"; BASE_X="$CX"; run "$MNEW" --host both; BASE_RC=$RC
@@ -204,6 +259,7 @@ only_ours() { # nothing but our own names in a healthy tree: no .prod-* work/loc
   [[ -z "$(find "$c/skills" -mindepth 1 -maxdepth 1 ! -name 'prod-*')" && -z "$(find "$c/agents" -mindepth 1 -maxdepth 1 ! -name 'prod-*')" ]]
 }
 
+if owns full; then
 # --- 1. default == original: the ONE full-tree case ---------------------------
 c_default_identical() {
   newhomes; run "$ORIG"; local rc1=$RC; norm "$T/out" > "$T/o1"; norm "$T/err" > "$T/e1"; local H1="$H" CL1="$CL"
@@ -234,7 +290,9 @@ flow_transcript() { # flow_transcript <script> <out>: install, verify, drift 1, 
 }
 p_flows() { flow_transcript "$MORIG" "$T/flow.base"; flow_transcript "$MNEW" "$T/flow.new"; cmp -s "$T/flow.base" "$T/flow.new"; }
 check "healthy default flows (install, verify, drift 1, writable 3, stale 2, re-install via an unknown flag and --help): transcript + trees identical to the baseline" p_flows
+fi
 
+if owns verify; then
 # --- per-host verify failures, on COPIES of the pre-built installs --------------------------
 hostfail() { # hostfail <host> <drift|stale|writable>
   newhomes; putbase "$1"; local c; c="$(host_cfg "$1")"
@@ -342,7 +400,9 @@ c_default_roots() { # no CODEX_HOME / CLAUDE_CONFIG_DIR: roots fall back to $HOM
   [[ "$(listing "$CL")" == "." && "$(listing "$CX")" == "." ]]
 }
 check "default roots are \$HOME/.codex and \$HOME/.claude (temp HOME); the env-named dirs stay empty" c_default_roots
+fi
 
+if owns guardrows; then
 # --- baseline fixture guard ---------------------------------------------------------------------------
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/install-baseline-guard.sh"   # guard_baseline, baseline_matches
 c_baseline() { guard_baseline "$FIXTURE"; }
@@ -429,7 +489,9 @@ p_verify_paths() { local h c pr
   chmod -R u+w "$T"/w"$mk".* 2>/dev/null; return 0
 }
 check "verify is RED for a file at the wrong path (right hash), an extra path in a skill dir, a missing role, an extra role -- both hosts, manifest consistent with the tree" p_verify_paths
+fi
 
+if owns lock; then
 # --- lock ----------------------------------------------------------------------------------------
 p_lock() { local pa r1 r2 ra
   newhomes; mkmini
@@ -484,7 +546,9 @@ p_work_create() {
   [[ -z "$(find "$CL" -mindepth 1)" ]]                                                    # lock and dirs removed again
 }
 check "mktemp failing for the private work directory: exit 7 with its message; nothing left behind" p_work_create
+fi
 
+if owns workdir; then
 # --- the private work directory: nothing predictable, nothing planted is ever followed -------------
 p_planted() { local b
   newhomes; mkcanary; mkmini; putbase claude; putbase codex
@@ -515,7 +579,9 @@ p_stale_work() { local n1
   local r=$?; chmod -R u+w "$CX/.prod-work.OLD"; return $r
 }
 check "a .prod-work.OLD left by a killed run: one stderr line names it, it is not touched, ours is gone" p_stale_work
+fi
 
+if owns signals; then
 # --- signals: all-or-nothing at the Nth rename ------------------------------------------------------
 UNITS=$(( 9 + $(find "$M/agents" -name '*.md' | wc -l | tr -d ' ') ))
 sigcase() { # sigcase <host> <TERM|INT|HUP> <N>: reinstall with a changed source; signal the installer at its Nth mv
@@ -541,7 +607,9 @@ check "SIGTERM at the 1st, middle and last rename (codex): rolled back (143) or 
 check "SIGINT at the 1st, middle and last rename (codex): rolled back (130) or committed (0); the old install is intact and verifies" p_sig_int
 check "SIGHUP at the 1st, middle and last rename (codex): rolled back (129) or committed (0); the old install is intact and verifies" p_sig_hup
 check "SIGTERM in the middle of the commit (claude): rolled back (143), tree identical, verifies" p_sig_claude
+fi
 
+if owns replaced; then
 # --- the replaced copies and the nested copy --------------------------------------------------------
 p_nested() { local h c
   for h in claude codex; do
@@ -558,7 +626,9 @@ c_nested_base() { # the scenario is real: the baseline installer nests under the
   PATH="$SHIM/rm:$PATH" FAIL_TOOL=rm FAIL_PAT='*prod-ops*' FAIL_ALWAYS=1 FAIL_MARK="$T/fmb" run "$MORIG"; [[ -e "$CL/skills/prod-ops/prod-ops" ]]
 }
 check "control: the baseline installer DOES nest prod-ops/prod-ops under that fault (the case is not vacuous)" c_nested_base
+fi
 
+if owns allornothing; then
 # --- all-or-nothing per host ------------------------------------------------------------------------
 p_inject() { local h kind tool pat b c kinds
   for h in claude codex; do
@@ -594,7 +664,9 @@ p_trash_fail() { # the new install is complete and recorded; only the removal of
   run "$MIS" --verify --host claude; local r=$RC; chmod -R u+w "$CL" 2>/dev/null; [[ $r == 0 ]]
 }
 check "the replaced copies cannot be removed: exit 7 says the new install is complete, and it verifies" p_trash_fail
+fi
 
+if owns modes; then
 # --- explicit modes ---------------------------------------------------------------------------------
 p_modes() { local um; um="$(umask)"
   newhomes; mkmini; rmdir "$CX"; umask 000; run "$MIS" --host codex; umask "$um"        # $CODEX_HOME does not exist yet: the installer creates it
@@ -604,7 +676,9 @@ p_modes() { local um; um="$(umask)"
      && "$(python3 -I -c 'import os,sys;print("%o"%(os.stat(sys.argv[1]).st_mode&0o777))' "$CX/agents")" == 755 ]]
 }
 check "codex under umask 000 with a CODEX_HOME that does not exist: it, skills/ and agents/ are 0755 (created before anything else), nothing group/world-writable, manifest 0444" p_modes
+fi
 
+if owns source; then
 # --- source-side refusals ---------------------------------------------------------------------------
 c_dangling() {
   newhomes; mkmini; ln -s /nonexistent/target "$MI/prod-ops/references/dangling"
@@ -750,13 +824,43 @@ check "a name that differs from the file name, or has a NUL, is refused (exit 1)
 check "a frontmatter name with / or .., or upper case, is refused before any path is built; no stage file is left" p_name_traversal
 check "invalid UTF-8 (a stray byte, a surrogate, an overlong) in a role is refused, with AND without tomllib; nothing written" p_toml_utf8
 check "a 2.3 MB role body installs (texts travel in files, not argv) and parses back" p_toml_big
+fi
+
+# --- part identity: the part is the letter in the invoked file name; the environment never selects one; a misnamed copy is refused ---
+if owns full; then
+  pid="$T/pid"; mkdir -p "$pid"; cp "$shd"/install-hosts-selftest.sh "$shd"/install-hosts-[bcd]-selftest.sh "$pid/"
+  want_of() { local g r s="part=$1"; for g in $REGION_LIST; do for r in $PART_OWNS; do [[ "${r%%:*}" == "$1" && "+${r#*:}+" == *"+$g+"* ]] && s+=" $g"; done; done; printf '%s' "$s"; }
+  part_of() { env INSTALL_HOSTS_PART="$2" PART="$2" bash "$1" --part-cases 2>/dev/null; }
+  c_pid_main() { local pl; for pl in b c d; do [[ "$(part_of "$pid/install-hosts-selftest.sh" "$pl")" == "$(want_of a)" ]] || return 1; done; }
+  c_pid_wrappers() { local pl ex; for pl in b c d; do for ex in a b c d; do [[ "$(part_of "$pid/install-hosts-$pl-selftest.sh" "$ex")" == "$(want_of "$pl")" ]] || return 1; done; done; }
+  c_pid_lying() { local pl lie; for pl in b c d; do
+      case $pl in b) lie=c ;; *) lie=b ;; esac
+      sed "s|^\\. |PART=$lie; . |" "$pid/install-hosts-$pl-selftest.sh" > "$pid/lie.new"
+      cmp -s "$pid/install-hosts-$pl-selftest.sh" "$pid/lie.new" && return 1   # the fixture must change the wrapper
+      cp "$pid/lie.new" "$pid/lie-$pl.sh"; cp "$pid/lie.new" "$pid/install-hosts-$pl-selftest.sh"
+      [[ "$(env bash "$pid/install-hosts-$pl-selftest.sh" --part-cases 2>/dev/null)" == "$(want_of "$pl")" ]] || return 1
+    done; }
+  c_pid_refused() { local pl rc
+    for pl in b c d; do
+      cp "$shd/install-hosts-$pl-selftest.sh" "$pid/install-hosts-x-selftest.sh"; bash "$pid/install-hosts-x-selftest.sh" --part-cases >/dev/null 2>&1; rc=$?; [[ $rc -eq 2 ]] || return 1
+      cp "$shd/install-hosts-$pl-selftest.sh" "$pid/other.sh"; bash "$pid/other.sh" --part-cases >/dev/null 2>&1; rc=$?; [[ $rc -eq 2 ]] || return 1
+      cp "$shd/install-hosts-selftest.sh" "$pid/install-hosts-$pl-selftest.sh"; bash "$pid/install-hosts-$pl-selftest.sh" --part-cases >/dev/null 2>&1; rc=$?; [[ $rc -eq 2 ]] || return 1
+    done; }
+  check "part identity: this file run with another part's letter exported (PART, INSTALL_HOSTS_PART) still runs exactly part a" c_pid_main
+  check "part identity: every wrapper (b, c, d) with any letter exported runs exactly its own part" c_pid_wrappers
+  check "part identity: a wrapper that sets PART itself to another letter still runs as its own file name's part (b, c, d)" c_pid_lying
+  check "part identity: a wrapper under another name, and the main file under a part's name, are refused (exit 2)" c_pid_refused
+fi
 
 # --- nothing escaped to the real home ---------------------------------------------------------------
 c_home_clean() { # every run had HOME under $T; the only things ever created there are the default-root case's
-  [[ -z "$(find "$T"/h*/home -mindepth 1 -not -path '*/.codex*' -not -path '*/.claude*' 2>/dev/null)" ]]
+  [[ -z "$(find "$T"/h*/home -mindepth 1 -not -path '*/.codex*' -not -path '*/.claude*' 2>/dev/null)" ]] || return 1
+  [[ -z "$(find "$HOME" -mindepth 1 2>/dev/null)" ]]   # the suite's own private HOME stays empty too
 }
-check "HOME stayed empty except the default-roots case's .codex/.claude" c_home_clean
+if owns home; then check "HOME stayed empty except the default-roots case's .codex/.claude" c_home_clean
+else c_home_clean || { bad=$((bad+1)); echo "FAIL - HOME stayed empty except the default-roots case's .codex/.claude"; }; fi  # this part's own homes: a FAIL-only guard, the counted case is part a's
 
+pins_check
 echo "installer runs (without --verify): $installs"
 echo "$ok ok, $bad failed, $skipped skipped"
 [[ $bad == 0 ]]
