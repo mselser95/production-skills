@@ -28,6 +28,7 @@ MR_CI_PART=a   # never read from the environment: the part is derived from the i
 dry=0; MR_CI_OWN=" "
 mr_ci_init() { # <invoked file ($0)> [--part all]: the part is the NAME of the file that was run, never the environment
   local inv derived row p n f r found=0; inv="$(basename -- "$1")"; shift
+  unset FK_RC PARITY_TABLE   # env that would change a verdict (stub exit code, parity-table source): the suite sets FK_RC only inline per command
   if [[ "$inv" == "$MR_CI_MAIN" ]]; then derived=a
   elif [[ "$inv" =~ ^monorepo-root-ci-([b-z])-selftest\.sh$ ]]; then derived="${BASH_REMATCH[1]}"
   else echo "FAIL: run as monorepo-root-ci-selftest.sh or monorepo-root-ci-<b..h>-selftest.sh, not as $inv" >&2; exit 2; fi
@@ -72,6 +73,9 @@ mr_ci_conserve() {
   ids="$(grep -o '^region [A-Za-z0-9]*' "$here/scripts/tests/$MR_CI_MAIN" | cut -d' ' -f2 | sort)"
   dup="$(for row in "${MR_CI_TABLE[@]}"; do IFS='|' read -r p c f r <<<"$row"; tr ' ' '\n' <<<"$r"; done | grep . | sort | diff - <(printf '%s\n' "$ids") 2>&1 | head -n 3 | tr '\n' ' ')"
   [[ -z "$dup" ]] || msg+="regions are not owned exactly once ($dup); "
-  if [[ -z "$msg" ]]; then echo "ok   conservation: part $MR_CI_PART ran $n of $MR_CI_TOTAL cases, every part file present, every region owned once"
+  # identity, checked in EVERY part with code independent of mr_ci_init: the letter the invoked file name ($0) spells, read by sed (FAIL-only, adds no case)
+  exp="$(printf '%s' "${0##*/}" | sed -n -e 's/^monorepo-root-ci-\([b-z]\)-selftest\.sh$/\1/p' -e 's/^monorepo-root-ci-selftest\.sh$/a/p')"
+  [[ -n "$exp" && ( "$exp" == "$MR_CI_PART" || ( "$exp" == a && "$MR_CI_PART" == all ) ) ]] || msg+="part identity: the invoked file '${0##*/}' spells part '${exp:-none}', this run is part '$MR_CI_PART'; "
+  if [[ -z "$msg" ]]; then echo "ok   conservation: part=$MR_CI_PART ran $n of $MR_CI_TOTAL cases, every part file present, every region owned once"
   else echo "FAIL conservation -- $msg"; bad=$((bad + 1)); fi
 }
