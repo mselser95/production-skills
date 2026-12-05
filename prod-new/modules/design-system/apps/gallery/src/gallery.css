@@ -19,3 +19,84 @@ main {
   min-inline-size: var(--ds-control-height-sm);
   color: var(--ds-color-text-primary);
 }
+
+/* The docs shell: a skip link that shows on focus, a navigation column, the page. The layout wraps by itself (no media query: the theme has no
+   breakpoint variable, see the ui README). */
+.docs-shell {
+  display: flex;
+  flex-wrap: wrap;
+  min-block-size: 100%;
+}
+.docs-skip {
+  position: absolute;
+  inset-inline-start: var(--ds-space-inset-lg);
+  inset-block-start: 0;
+  z-index: var(--ds-z-index-raised);
+  background: var(--ds-color-surface-page);
+}
+.docs-skip:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+.docs-banner {
+  flex: 1 1 100%;
+  padding: var(--ds-space-inset-lg);
+}
+.docs-nav {
+  flex: 1 1 calc(var(--ds-control-height-xl) * 4);
+  padding: var(--ds-space-inset-lg);
+}
+.docs-nav-title {
+  margin: 0;
+  font-weight: var(--ds-font-weight-semibold);
+}
+.docs-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.docs-nav .ds-link[aria-current='page'] {
+  text-decoration: underline;
+  border-inline-start: var(--ds-border-width-thick) solid var(--ds-color-border-focus);
+  padding-inline-start: var(--ds-space-inline-sm);
+}
+@media (forced-colors: active) {
+  .docs-nav .ds-link[aria-current='page'] {
+    border-inline-start-color: Highlight;
+  }
+}
+/* min-inline-size 0: a wide table inside must scroll in its own region, not stretch the column past the viewport. */
+.docs-main {
+  flex: 999 1 calc(var(--ds-control-height-xl) * 8);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+/* A docs table reflows instead of scrolling: it takes the column's width and its long names (token paths, CSS variables, values) break anywhere, so no
+   cell sets a minimum wider than the viewport. */
+.docs-main table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+.docs-main th,
+.docs-main td,
+.docs-main code {
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+/* The error summary's links are the targets a failed submit sends the person to: each is a full-size touch target. */
+.docs-error-summary a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ds-control-height-sm);
+  min-inline-size: var(--ds-control-height-sm);
+}
+
+/* A component example sits in the column: the figure drops the browser's side margins and the example never asks for more than the column. */
+.docs-component figure {
+  margin-inline: 0;
+  min-inline-size: 0;
+}
+.docs-example {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}

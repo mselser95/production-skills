@@ -288,3 +288,14 @@ describe('Pagination validation (the component never throws)', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+describe('Pagination previous and next (WCAG 2.5.3 Label in Name)', () => {
+  it('the arrow is a graphic with no text, so there is no visible text for the name to contradict', () => {
+    render(<Pagination aria-label="Results pages" page={2} pageCount={5} onPageChange={() => undefined} />);
+    for (const name of ['Previous page', 'Next page']) {
+      const button = screen.getByRole('button', { name });
+      expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+      expect(button.textContent).toBe('');
+    }
+  });
+});

@@ -29,6 +29,8 @@ pinned_exceptions=0 # the number of entries of EXCEPTIONS in e2e/support/a11y-po
 image_tag="v1.65.1-noble"
 orig_home="$HOME"
 
+# WEB_E2E_ONLY=flows runs ONLY the spec-flow gate section below (the CLI cases); any other non-empty value is refused, never a silent green
+case "${WEB_E2E_ONLY:-}" in ""|flows) ;; *) echo "FAIL: unknown WEB_E2E_ONLY value (the only section is: flows)" >&2; exit 2;; esac
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
 [[ -f "$pkg/package.json" ]] || { echo "FAIL: no app at $pkg" >&2; exit 2; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/web-e2e.XXXXXX")" || exit 2
@@ -59,6 +61,142 @@ report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
     esac
   done <<<"$1"
 }
+
+# ---- the spec <-> flows.yaml <-> tag gate (e2e/support/spec-flow-coverage.ts), run as the real CLI under node over the real spec and manifest.
+# The list on stdin is built from the `@flow:` / `@support` tags the real spec files carry, in every project constants.ts declares (what the
+# runner's `--list --reporter=json` would print), so no browser is needed. Needs node (the CLI runs as TypeScript); SKIPs, visibly, without it.
+# The probe cases also need python3 with PyYAML in the SAME image as node (the probe is python): they SKIP, visibly, without it.
+probe_sh="$here/_shared/probes/acceptance-coverage.sh"
+fg_list() { # <dir of a copy of the app> -> a runner list on stdout
+  python3 -I -B - "$1" <<'PY'
+import json, os, re, sys
+app = sys.argv[1]
+projects = re.findall(r"name: '([a-z-]+)', width:", open(app + "/e2e/support/constants.ts").read())
+specs = []
+for f in sorted(os.listdir(app + "/e2e")):
+    if not f.endswith(".spec.ts"): continue
+    for m in re.finditer(r"@(flow:[A-Za-z0-9_-]+|support)", open(app + "/e2e/" + f).read()):
+        specs.append({"title": "test " + m.group(1), "tags": [m.group(1)], "tests": [{"projectName": p} for p in projects]})
+print(json.dumps({"config": {"projects": [{"name": p} for p in projects]}, "errors": [], "suites": [{"specs": specs}]}))
+PY
+}
+fg_copy() { # <name> -> a scratch copy of the files the CLI reads (the CLI finds flow-coverage.ts beside itself)
+  local d="$tmp/fg/$1"; mkdir -p "$d/acceptance"
+  cp "$pkg/acceptance/account-summary.yaml" "$d/acceptance/"; cp -R "$pkg/e2e" "$d/e2e"
+  echo "$d"
+}
+fg_patch() { # <dir> <file> <python expression over s (the text)>: rewrite one file of a copy; fails if the text did not change
+  python3 -I -B - "$1/$2" "$3" <<'PY'
+import re, sys
+p, expr = sys.argv[1], sys.argv[2]
+s = open(p).read(); t = eval(expr)
+if t == s: sys.exit(1)
+open(p, "w").write(t)
+PY
+}
+fg_run() { # <dir> [probe] -> output in $o, status in $rc
+  local d="$1" args=(acceptance/account-summary.yaml e2e/flows.yaml); [[ -n "${2:-}" ]] && args+=(--probe "$2")
+  o="$(fg_list "$d" | (cd "$d" && env -u PROD_UNIT_ROOT timeout 30 node e2e/support/spec-flow-coverage.ts "${args[@]}" 2>&1))"; rc=$?
+}
+fg_expect() { # <case> <dir> <want rc> <substring of the output> [probe]
+  local o rc; fg_run "$2" "${5:-}"
+  if [[ $rc -eq $3 && "$o" == *"$4"* ]]; then pass "$1"; else fail "$1" "rc=$rc (want $3), want output containing: $4; got: $(head -c 240 <<<"$o")"; fi
+}
+# The node gate itself, proven by running THIS script's flows section as a child (FG_NESTED=1 keeps the child from doing it again) with a node
+# that is too old (a fake first on PATH) or absent (a PATH of symlinks to the other tools only): under CI the child must FAIL and say why,
+# without CI it must SKIP. The same two CI cases run against a copy whose CI branch is replaced by `false`: they must then go RED.
+fg_child() { # <script> <fake|none> <ci|noci> -> $o, $rc
+  local sc="$1" mode="$2" ci="$3" farm="$tmp/fgfarm" bin="$tmp/fgbin" t
+  if [[ ! -d "$farm" ]]; then
+    mkdir -p "$farm" "$bin"
+    for t in bash sh python3 env mktemp cp mkdir rm chmod dirname grep head sed cat timeout date tr sort ls diff cut uname basename tee; do
+      command -v "$t" >/dev/null 2>&1 && ln -sf "$(command -v "$t")" "$farm/$t"
+    done
+    printf '#!/bin/sh\necho 20.0.0\n' >"$bin/node"; chmod +x "$bin/node"
+  fi
+  local path="$farm"; [[ "$mode" == fake ]] && path="$bin:$farm"
+  if [[ "$ci" == ci ]]; then
+    o="$(env -i PATH="$path" HOME="$tmp/home" TMPDIR="$tmp" CI=true FG_NESTED=1 WEB_E2E_ONLY=flows PKG_SRC="$pkg" bash "$sc" 2>&1)"; rc=$?
+  else
+    o="$(env -i PATH="$path" HOME="$tmp/home" TMPDIR="$tmp" FG_NESTED=1 WEB_E2E_ONLY=flows PKG_SRC="$pkg" bash "$sc" 2>&1)"; rc=$?
+  fi
+}
+fg_ci_holds() { # <script> -> 0 when both CI cases fail with their reason
+  fg_child "$1" fake ci; [[ $rc -ne 0 && "$o" == *"FAIL spec-flow gate"*"under CI: node 20.0.0 cannot run TypeScript"* ]] || return 1
+  fg_child "$1" none ci; [[ $rc -ne 0 && "$o" == *"FAIL spec-flow gate"*"under CI: node is not on PATH cannot run TypeScript"* ]] || return 1
+}
+if [[ -z "${FG_NESTED:-}" ]]; then
+  fg_child "$0" fake ci
+  if [[ $rc -ne 0 && "$o" == *"FAIL spec-flow gate"*"under CI: node 20.0.0 cannot run TypeScript (needs >= 22.18)"* ]]; then pass "node gate: under CI a node 20 on PATH FAILS the spec-flow section (non-zero, with the reason)"; else fail "node gate: CI with an old node" "rc=$rc $(head -c 200 <<<"$o")"; fi
+  fg_child "$0" none ci
+  if [[ $rc -ne 0 && "$o" == *"FAIL spec-flow gate"*"under CI: node is not on PATH cannot run TypeScript"* ]]; then pass "node gate: under CI no node on PATH FAILS the spec-flow section (non-zero, with the reason)"; else fail "node gate: CI with no node" "rc=$rc $(head -c 200 <<<"$o")"; fi
+  fg_child "$0" fake noci
+  if [[ $rc -eq 0 && "$o" == *"SKIP spec-flow gate"*"node 20.0.0 cannot run TypeScript"* && "$o" != *"FAIL "* ]]; then pass "node gate control: without CI the same old node is a visible SKIP, exit 0"; else fail "node gate control: no CI with an old node" "rc=$rc $(head -c 200 <<<"$o")"; fi
+  mkdir -p "$tmp/fgm/scripts/tests"
+  if python3 -I -B - "$0" "$tmp/fgm/scripts/tests/web-e2e-selftest.sh" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+t, n = re.subn(r'if \[\[ -n "\$\{CI:-\}" \]\]; then fail "spec-flow gate: the real', 'if false; then fail "spec-flow gate: the real', s)
+if n != 1: sys.exit(1)
+open(sys.argv[2], "w").write(t)
+PY
+  then
+    if grep -q '^  if false; then fail "spec-flow gate: the real' "$tmp/fgm/scripts/tests/web-e2e-selftest.sh" && ! fg_ci_holds "$tmp/fgm/scripts/tests/web-e2e-selftest.sh"; then pass "node gate mutant: the CI branch replaced by false makes the under-CI cases RED (the section no longer fails)"; else fail "node gate mutant: with the CI branch off the under-CI cases still held"; fi
+  else fail "node gate mutant: the CI branch patch did not apply"; fi
+fi
+# the CLI is TypeScript run by node's type stripping: node >= 22.18 (flag-free). Under CI a missing or older node is a FAIL, never a skip.
+node_ok=""
+if command -v node >/dev/null 2>&1; then
+  nv="$(node -p 'process.versions.node' 2>/dev/null)"; nmaj="${nv%%.*}"; nrest="${nv#*.}"; nmin="${nrest%%.*}"
+  [[ "$nmaj" =~ ^[0-9]+$ && "$nmin" =~ ^[0-9]+$ ]] && { [[ $nmaj -gt 22 ]] || { [[ $nmaj -eq 22 && $nmin -ge 18 ]]; }; } && node_ok=1
+fi
+if [[ -z "$node_ok" ]]; then
+  nwhy="node ${nv:-is not on PATH} cannot run TypeScript (needs >= 22.18)"
+  if [[ -n "${CI:-}" ]]; then fail "spec-flow gate: the real CLI over the real spec and manifest, and seven mutants" "under CI: $nwhy"
+  else skip "spec-flow gate: the real CLI over the real spec and manifest, and seven mutants" "$nwhy"; fi
+else
+  fgc="$(fg_copy control)"
+  fg_expect "spec-flow gate: the real CLI is green over the real spec, flows.yaml and the real spec files' tags (exit 0)" "$fgc" 0 "ok: the spec, flows.yaml and the tagged tests agree"
+  fg_mut() { # <name> <file> <expr> <want substring>
+    local d; d="$(fg_copy "$1")"
+    if ! fg_patch "$d" "$2" "$3"; then fail "spec-flow gate mutant $1: the patch did not apply"; return; fi
+    fg_expect "spec-flow gate mutant: $1 is RED (exit 1)" "$d" 1 "$4"
+  }
+  fg_mut "a flow dropped from flows.yaml" e2e/flows.yaml 're.sub(r"  - id: F6\n(?:    .*\n)+", "", s)' "FAIL flow F6 is in the spec and not in flows.yaml"
+  fg_mut "a duplicate flow id in flows.yaml" e2e/flows.yaml 's.rstrip("\n") + "\n" + re.search(r"  - id: F1\n(?:    .*\n)+", s).group(0)' "FAIL flows.yaml: flow id F1 appears 2 times"
+  fg_mut "a duplicate flow id in the spec" acceptance/account-summary.yaml 's.rstrip("\n") + "\n" + re.search(r"  - id: F1\n(?:    .*\n)+", s).group(0)' "FAIL account-summary.yaml: flow id F1 appears 2 times"
+  fg_mut "a @flow tag removed from the spec file" e2e/account-summary.spec.ts 's.replace("{ tag: \x27@flow:F5\x27 }, async", "async", 1)' "FAIL flow F5 has no test in project narrow"
+  fg_mut "a screen changed in flows.yaml" e2e/flows.yaml 's.replace("screen: startup error page, route /", "screen: elsewhere", 1)' "FAIL flow F6: screen differs"
+  fg_mut "an empty flows block in flows.yaml" e2e/flows.yaml 're.sub(r"^flows:\n(?:  .*\n?)+", "flows:\n", s, flags=re.M)' "FAIL flows.yaml: the flows block lists no flow"
+  fg_mut "an empty flows block in the spec" acceptance/account-summary.yaml 're.sub(r"^flows:\n(?:  .*\n?)+", "flows:\n", s, flags=re.M)' "FAIL account-summary.yaml: the flows block lists no flow"
+  o="$(cd "$fgc" && node e2e/support/spec-flow-coverage.ts </dev/null 2>&1)"; rc=$?
+  if [[ $rc -eq 2 && "$o" == *"usage: spec-flow-coverage.ts"* ]]; then pass "spec-flow gate: the CLI with no path argument exits 2 with its usage line"; else fail "spec-flow gate: the CLI with no argument" "rc=$rc $(head -c 160 <<<"$o")"; fi
+  # the package script runs the same CLI the same way and passes the probe from the environment alone
+  pj="$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["scripts"]["flows:check"])' "$pkg/package.json")"
+  want='case "${FLOWS_PROBE:-}" in -*) echo "flows:check: FLOWS_PROBE must not start with a dash" >&2; exit 2;; esac; playwright test --list --reporter=json | node e2e/support/spec-flow-coverage.ts acceptance/account-summary.yaml e2e/flows.yaml ${FLOWS_PROBE:+--probe "$FLOWS_PROBE"}'
+  if [[ "$pj" == "$want" ]]; then pass "spec-flow gate: the flows:check script is the CLI fed by the runner's list, with the probe from FLOWS_PROBE as one quoted word only when set"; else fail "spec-flow gate: the flows:check script differs" "$pj"; fi
+  # a FLOWS_PROBE starting with `-` is refused by the script with a message (exit 2), before the runner or bash sees it (it would read as an option)
+  o="$(cd "$fgc" && FLOWS_PROBE=-x sh -c "$pj" </dev/null 2>&1)"; rc=$?
+  if [[ $rc -eq 2 && "$o" == "flows:check: FLOWS_PROBE must not start with a dash" ]]; then pass "spec-flow gate: a FLOWS_PROBE starting with - is refused by the flows:check script (exit 2) before anything runs"; else fail "spec-flow gate: a FLOWS_PROBE starting with - was not refused" "rc=$rc $(head -c 160 <<<"$o")"; fi
+  # the probe: needs python3 + PyYAML next to node
+  if ! python3 -I -c 'import yaml' 2>/dev/null; then
+    skip "spec-flow gate: the CLI with --probe (green, and a lane emptied is RED)" "python3 has no PyYAML in this image (the probe needs node AND python3+PyYAML together)"
+  elif [[ ! -f "$probe_sh" ]]; then
+    skip "spec-flow gate: the CLI with --probe (green, and a lane emptied is RED)" "$probe_sh is not in this tree"
+  else
+    fg_expect "spec-flow gate: the CLI with --probe _shared/probes/acceptance-coverage.sh is green over the real spec (exit 0)" "$fgc" 0 "ok: the spec, flows.yaml and the tagged tests agree" "$probe_sh"
+    d="$(fg_copy lane)"
+    if fg_patch "$d" acceptance/account-summary.yaml 's.replace("lane: held_out", "lane: visible")'; then
+      fg_expect "spec-flow gate: without --probe a spec whose held_out lane is emptied stays GREEN (the probe is what looks at lanes)" "$d" 0 "ok: the spec, flows.yaml and the tagged tests agree"
+      fg_expect "spec-flow gate mutant: the held_out lane emptied is RED through --probe (exit 1)" "$d" 1 "FAIL acceptance-coverage.sh --spec-only exited" "$probe_sh"
+    else fail "spec-flow gate mutant: the held_out lane patch did not apply"; fi
+    fg_expect "spec-flow gate: a --probe naming a script that is not there is RED, not skipped" "$fgc" 1 "FAIL acceptance-coverage.sh --spec-only exited" "$tmp/no-such-probe.sh"
+  fi
+fi
+if [[ "${WEB_E2E_ONLY:-}" == flows ]]; then
+  if [[ $skipped -gt 0 ]]; then echo "$ok ok, $bad failed, $skipped skipped"; else echo "$ok ok, $bad failed"; fi
+  [[ $bad -eq 0 ]]; exit
+fi
 
 # ---- hermetic rules, written once as a python checker that reads ONE app directory (so a mutated copy can be checked the same way)
 checker="$tmp/check.py"

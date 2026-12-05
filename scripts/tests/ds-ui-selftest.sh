@@ -6,6 +6,7 @@
 # export, every component directory is complete, every test file has a provenance header, the README states what the
 # package can and cannot prove, and the catalog block in the README equals the catalog lines of the monorepo root's
 # pnpm-workspace.yaml.
+# Needs python3 and ps (procps) in every run (the harness proofs of the hermetic section use ps).
 # DS_UI_LIVE=1 (a human, or the opt-in container job that has node >=24, pnpm 10.34.3, ps (procps) and the registry) adds the live
 # section: copy the package and its theme/tokens siblings plus the root's workspace file to a scratch workspace,
 # `pnpm install --ignore-scripts`, typecheck + vitest, the README walk-through (the seven numbered steps of "Adding a
@@ -21,7 +22,12 @@ root_mod="$here/prod-new/modules/monorepo-root"
 ds_pkgs="$here/prod-new/modules/design-system/packages"
 pkg="${PKG_SRC:-$ds_pkgs/ui}"
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
+command -v ps >/dev/null 2>&1 || { echo "FAIL: ps (procps) not found" >&2; exit 2; }
 [[ -f "$pkg/package.json" ]] || { echo "FAIL: no package at $pkg" >&2; exit 2; }
+# the live section needs node and pnpm: asked for under CI=true without them it is a FAILURE (decided here, before any work), never a silent skip
+if [[ -n "${DS_UI_LIVE:-}" && "${CI:-}" == true ]] && { ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; }; then
+  echo "FAIL: DS_UI_LIVE is set under CI=true but node or pnpm is not on PATH"; echo "0 ok, 1 failed"; exit 1
+fi
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-ui.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
@@ -559,6 +565,20 @@ cp "$pkg/test/rows/Switch.rows.tsx" "$tmp/pkg-mut/test/rows/Switch.rows.tsx"
 sed 's/^## Input$/## Inpot/' "$pkg/README.md" > "$tmp/pkg-mut/README.md"
 [[ -n "$(docs "$tmp/pkg-mut")" ]] && pass "docs mutant: a component with no README section is caught (text scan)" || fail "docs mutant: a missing README section went unnoticed"
 rm -rf "$tmp/pkg-mut"
+# the story-coverage test is the live mirror of the rows-file rule above: present, and it names the rule it enforces (a deleted or emptied test would leave the text scan alone)
+sc_ok() { [[ -f "$1/test/story-coverage.test.ts" ]] && grep -q 'storyGaps' "$1/test/story-coverage.test.ts" && grep -q "the real package has no gap" "$1/test/story-coverage.test.ts"; }
+sc_ok "$pkg" && pass "test/story-coverage.test.ts exists and pins 'the real package has no gap' (every component has a rows file)" || fail "test/story-coverage.test.ts is missing or no longer pins the gap rule"
+rm -rf "$tmp/sc-mut"; mkdir -p "$tmp/sc-mut/test"; sed 's/the real package has no gap/x/' "$pkg/test/story-coverage.test.ts" > "$tmp/sc-mut/test/story-coverage.test.ts" 2>/dev/null
+sc_ok "$tmp/sc-mut" && fail "story-coverage mutant: a renamed gap case went unnoticed" || pass "story-coverage mutant: a test that no longer pins the gap rule is caught"
+rm -rf "$tmp/sc-mut"
+# the live prerequisite rule, run for real: a PATH holding every tool but node and pnpm, DS_UI_LIVE set. Under CI=true that is a FAIL; outside CI it is not (the live section skips)
+if [[ -z "${DS_UI_NESTED:-}" ]]; then
+nb="$tmp/nonode"; mkdir -p "$nb"
+IFS=: read -ra pdirs <<<"$PATH"
+for d in "${pdirs[@]}"; do for f in "$d"/*; do b="${f##*/}"; case "$b" in node|pnpm|npm|npx|corepack) continue;; esac; [[ -x "$f" && ! -e "$nb/$b" ]] && ln -s "$f" "$nb/$b"; done; done
+out="$(env PATH="$nb" CI=true DS_UI_LIVE=1 DS_UI_NESTED=1 PKG_SRC="$pkg" bash "${BASH_SOURCE[0]}" 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FAIL: DS_UI_LIVE is set under CI=true but node or pnpm is not on PATH"* ]] && pass "live prerequisite: no node under CI=true with DS_UI_LIVE set fails (exit 1), never a silent skip" || fail "live prerequisite: no node under CI=true (exit $rc)" "$(tail -n 2 <<<"$out" | head -c 200)"
+fi
 
 # ---- README claims that can be checked by text; the README's catalog block is the list this suite injects
 py_out="$(python3 -I -B - "$pkg/README.md" "$root_mod/pnpm-workspace.yaml" <<'PY'
@@ -611,6 +631,8 @@ else
   export NODE_COMPILE_CACHE="$tmp/node-compile-cache"
   cp "$root_mod/package.json" "$root_mod/tsconfig.base.json" "$root_mod/pnpm-workspace.yaml" "$ws/"
   cp -R "$ds_pkgs/tokens" "$ws/packages/tokens"; cp -R "$ds_pkgs/theme" "$ws/packages/theme"; cp -R "$pkg" "$ws/packages/ui"; pk="$ws/packages/ui"
+  # test/gallery-css.test.ts reads the gallery's stylesheets at ../../apps/gallery/src (the docs pages live there): the same relative place in the scratch workspace
+  mkdir -p "$ws/apps/gallery"; cp -R "$ds_pkgs/../apps/gallery/src" "$ws/apps/gallery/src"
   ins="$(cd "$ws" && NODE_OPTIONS="--dns-result-order=ipv4first --no-network-family-autoselection" timeout 200 pnpm install --ignore-scripts 2>&1 | tail -n 3)"
   if [[ ! -d "$pk/node_modules" ]]; then fail "live: pnpm install" "$(tr '\n' ' ' <<<"$ins" | head -c 240)"
   else
@@ -1821,6 +1843,16 @@ PY
     }
     rows_gone() { queue_job rows_gone_now "a component whose rows file is gone"; }
     rows_gone
+    # the story-coverage test alone (every exported component has a rows file): a rows file moved away must turn IT red, not only the rendered suite
+    story_gone_now() {
+      local m mrc SC=test/story-coverage.test.ts
+      control_ok "$SC" || { fail "mutant a component whose rows file is gone (story coverage): control (unmutated) is not green"; return; }
+      mv "$pk/test/rows/Switch.rows.tsx" "$tmp/Switch.rows.story"
+      m="$(pm vitest run "$SC")"; mrc=$?
+      mv "$tmp/Switch.rows.story" "$pk/test/rows/Switch.rows.tsx"
+      verdict "a component whose rows file is gone (story coverage)" "$mrc" "$m" "the real package has no gap"
+    }
+    queue_job story_gone_now "a component whose rows file is gone (story coverage)"
     # a component directory added by hand: files written, control GREEN first, removed afterwards
     ghost_now() { # <name> <files...> : a Ghost component exported from index.ts
       local name="$1" f d="$pk/src/components/Ghost" idx_bak="$tmp/idx.bak" c m mrc; shift

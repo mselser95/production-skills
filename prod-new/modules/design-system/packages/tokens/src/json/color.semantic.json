@@ -295,6 +295,42 @@
         "bg": "color.surface.raised",
         "min": 3,
         "kind": "ui"
+      },
+      {
+        "fg": "color.border.control",
+        "bg": "color.surface.page",
+        "min": 3,
+        "kind": "ui"
+      },
+      {
+        "fg": "color.feedback.negative.border",
+        "bg": "color.surface.page",
+        "min": 3,
+        "kind": "ui"
+      },
+      {
+        "fg": "color.border.focus",
+        "bg": "color.surface.sunken",
+        "min": 3,
+        "kind": "ui"
+      },
+      {
+        "fg": "color.surface.page",
+        "bg": "color.border.strong",
+        "min": 3,
+        "kind": "ui"
+      },
+      {
+        "fg": "color.border.control",
+        "bg": "color.surface.raised",
+        "min": 3,
+        "kind": "ui"
+      },
+      {
+        "fg": "color.border.control",
+        "bg": "color.surface.sunken",
+        "min": 3,
+        "kind": "ui"
       }
     ]
   },
@@ -372,8 +408,11 @@
         "default": {
           "$value": "{palette.neutral.300}"
         },
-        "strong": {
+        "control": {
           "$value": "{palette.neutral.500}"
+        },
+        "strong": {
+          "$value": "{palette.neutral.600}"
         },
         "focus": {
           "$value": "{palette.accent.600}"
@@ -454,7 +493,7 @@
             "$value": "{palette.negative.50}"
           },
           "border": {
-            "$value": "{palette.negative.300}"
+            "$value": "{palette.negative.400}"
           },
           "text": {
             "$value": "{palette.negative.800}"
@@ -553,8 +592,11 @@
         "default": {
           "$value": "{palette.neutral.700}"
         },
-        "strong": {
+        "control": {
           "$value": "{palette.neutral.500}"
+        },
+        "strong": {
+          "$value": "{palette.neutral.400}"
         },
         "focus": {
           "$value": "{palette.accent.400}"
@@ -635,7 +677,7 @@
             "$value": "{palette.negative.900}"
           },
           "border": {
-            "$value": "{palette.negative.600}"
+            "$value": "{palette.negative.500}"
           },
           "text": {
             "$value": "{palette.negative.200}"

@@ -1,4 +1,4 @@
-// provenance: candidate (ttl 2027-03-01); no ratified clause behind it yet. pinning: true for the numbers of today's tier (931 tests, 116 rows): they are the
+// provenance: candidate (ttl 2027-03-01); no ratified clause behind it yet. pinning: true for the numbers of today's tier (940 tests, 116 rows): they are the
 // measured size of the tier at the time of writing, not a property of the design. The derivation itself (a limit that follows the size, a ceiling, an environment
 // value that may only lower it) is what the cases below hold.
 import { readdirSync } from 'node:fs';
@@ -14,17 +14,17 @@ describe('the derived limit', () => {
     expect(limitFor(0, undefined)).toEqual({ ms: BASE_MS, derivedMs: BASE_MS });
   });
   it('follows the size: base + tests x per-test budget / workers', () => {
-    expect(limitFor(931, undefined).derivedMs).toBe(Math.ceil(BASE_MS + (931 * PER_TEST_MS) / WORKERS));
-    expect(derive(932)).toBeGreaterThan(derive(931));
+    expect(limitFor(940, undefined).derivedMs).toBe(Math.ceil(BASE_MS + (940 * PER_TEST_MS) / WORKERS));
+    expect(derive(941)).toBeGreaterThan(derive(940));
     expect(derive(2000) - derive(1000)).toBe((1000 * PER_TEST_MS) / WORKERS);
   });
-  it("holds today's 931 tests (116 rows) in one run, under the ceiling", () => {
-    expect(fitsOneRun(931)).toBe(true);
-    expect(limitFor(931, undefined).ms).toBeLessThan(CEILING_MS);
+  it("holds today's 940 tests (116 rows) in one run, under the ceiling", () => {
+    expect(fitsOneRun(940)).toBe(true);
+    expect(limitFor(940, undefined).ms).toBeLessThan(CEILING_MS);
   });
   it('trips at the first count past the ceiling and not before: the tier refuses to start and says it must be sharded', () => {
     const last = largestSingleRunTests();
-    expect(last).toBeGreaterThan(931);
+    expect(last).toBeGreaterThan(940);
     expect(derive(last)).toBeLessThanOrEqual(CEILING_MS);
     expect(derive(last + 1)).toBeGreaterThan(CEILING_MS);
     expect(() => limitFor(last, undefined)).not.toThrow();
@@ -37,16 +37,16 @@ describe('the derived limit', () => {
     for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => limitFor(bad, undefined)).toThrow(/not a non-negative integer/);
   });
   it('lets the environment lower the limit, never raise it', () => {
-    const d = derive(931);
-    expect(limitFor(931, '60000').ms).toBe(60_000);
-    expect(limitFor(931, String(d - 1)).ms).toBe(d - 1);
-    expect(limitFor(931, String(d + 1)).ms).toBe(d);
-    expect(limitFor(931, '99999999').ms).toBe(d);
+    const d = derive(940);
+    expect(limitFor(940, '60000').ms).toBe(60_000);
+    expect(limitFor(940, String(d - 1)).ms).toBe(d - 1);
+    expect(limitFor(940, String(d + 1)).ms).toBe(d);
+    expect(limitFor(940, '99999999').ms).toBe(d);
   });
   it('ignores an environment value that is not a positive number', () => {
-    const d = derive(931);
-    for (const bad of ['', '  ', 'soon', 'NaN', 'Infinity', '-5', '0', '12abc']) expect(limitFor(931, bad).ms, JSON.stringify(bad)).toBe(d);
-    expect(limitFor(931, undefined).ms).toBe(d);
+    const d = derive(940);
+    for (const bad of ['', '  ', 'soon', 'NaN', 'Infinity', '-5', '0', '12abc']) expect(limitFor(940, bad).ms, JSON.stringify(bad)).toBe(d);
+    expect(limitFor(940, undefined).ms).toBe(d);
   });
   it('keeps the environment from lifting the ceiling too: a refused size is refused whatever the environment says', () => {
     expect(() => limitFor(largestSingleRunTests() + 1, '1000')).toThrow(/outgrown one run/);
@@ -55,19 +55,19 @@ describe('the derived limit', () => {
 
 describe('the number of tests of a selection', () => {
   const rows = 116;
-  it("is 8 per row and 3 for the whole tier: today's 931", () => {
-    expect(testsFor(rows, names, SPEC_PROJECTS)).toBe(931);
-    expect(testsFor(0, names, SPEC_PROJECTS)).toBe(3);
+  it("is 8 per row and 12 for the whole tier: today's 940", () => {
+    expect(testsFor(rows, names, SPEC_PROJECTS)).toBe(940);
+    expect(testsFor(0, names, SPEC_PROJECTS)).toBe(12);
   });
   it('is the sum of its projects, so the pieces of a sharded run add up to the tier', () => {
     const parts = names.map((n) => testsFor(rows, names, SPEC_PROJECTS, [n]));
-    expect(parts).toEqual([4 * rows + 3, rows, rows, 2 * rows]);
+    expect(parts).toEqual([4 * rows + 12, rows, rows, 2 * rows]);
     expect(parts.reduce((a, b) => a + b, 0)).toBe(testsFor(rows, names, SPEC_PROJECTS));
   });
   it('counts a spec that lists projects only in those, and every project when asked for none or for all', () => {
-    // per project: rows 10 + focus 10 + media 11 + index 2 = 33, twice; the rtl spec (10) only in 'a'
-    expect(testsFor(10, ['a', 'b'], { 'rtl.spec.ts': ['a'] })).toBe(2 * 33 + 10);
-    expect(testsFor(rows, names, SPEC_PROJECTS, names)).toBe(931);
+    // per project: rows 10 + focus 10 + media 11 + index 2 + docs 9 = 42, twice; the rtl spec (10) only in 'a'
+    expect(testsFor(10, ['a', 'b'], { 'rtl.spec.ts': ['a'] })).toBe(2 * 42 + 10);
+    expect(testsFor(rows, names, SPEC_PROJECTS, names)).toBe(940);
   });
   it('refuses an unknown project and a bad row count', () => {
     expect(() => testsFor(rows, names, SPEC_PROJECTS, ['narrow', 'huge'])).toThrow(/unknown project\(s\) "huge"/);
@@ -90,7 +90,7 @@ describe('the one table of the specs', () => {
     expect(Object.keys(SPEC_TABLE).sort()).toEqual(readdirSync(dir).filter((f) => f.endsWith('.spec.ts')).sort());
   });
   it('is the one source of the config\'s per-project ignore list: SPEC_PROJECTS is derived from it', () => {
-    expect(SPEC_PROJECTS).toEqual({ 'focus.spec.ts': ['narrow', 'narrow-dark'], 'rtl.spec.ts': ['narrow'], 'media.spec.ts': ['narrow'], 'index.spec.ts': ['narrow'] });
+    expect(SPEC_PROJECTS).toEqual({ 'focus.spec.ts': ['narrow', 'narrow-dark'], 'rtl.spec.ts': ['narrow'], 'media.spec.ts': ['narrow'], 'index.spec.ts': ['narrow'], 'docs.spec.ts': ['narrow'] });
     expect(parseSpecTable(SPEC_TABLE_JSON, names)).toEqual(SPEC_TABLE);
   });
   it('refuses a table that is not strictly shaped', () => {
@@ -145,31 +145,31 @@ describe('the projects a command line selects (the runner matches case-insensiti
   });
 });
 
-describe('the limit the config applies, per command line (116 rows: 931 tests)', () => {
+describe('the limit the config applies, per command line (116 rows: 940 tests)', () => {
   const rows = 116;
   const plan = (...argv: string[]) => planFor(rows, names, SPEC_PROJECTS, argv, undefined);
-  const whole = derive(931);
+  const whole = derive(940);
   it('is the size\'s own limit for the whole tier and for a piece, however the project is written', () => {
-    expect(plan()).toMatchObject({ tests: 931, ms: whole, mode: 'derived' });
-    expect(plan('--project=narrow')).toMatchObject({ tests: 467, ms: derive(467), mode: 'derived' });
-    expect(plan('--project', 'narrow')).toMatchObject({ tests: 467, ms: derive(467) });
-    expect(plan('--project=Narrow')).toMatchObject({ tests: 467, ms: derive(467) });
-    expect(plan('--project=narrow*')).toMatchObject({ tests: 699, ms: derive(699) });
+    expect(plan()).toMatchObject({ tests: 940, ms: whole, mode: 'derived' });
+    expect(plan('--project=narrow')).toMatchObject({ tests: 476, ms: derive(476), mode: 'derived' });
+    expect(plan('--project', 'narrow')).toMatchObject({ tests: 476, ms: derive(476) });
+    expect(plan('--project=Narrow')).toMatchObject({ tests: 476, ms: derive(476) });
+    expect(plan('--project=narrow*')).toMatchObject({ tests: 708, ms: derive(708) });
     expect(plan('--project=wide', '--project=medium')).toMatchObject({ tests: 232, ms: derive(232) });
     expect(plan('--project', 'wide', 'medium')).toMatchObject({ tests: 232 });
-    expect(plan('-p', 'NARROW-DARK')).toMatchObject({ tests: 931, ms: whole }); // no `-p` in the runner: never a smaller count than what would run
-    expect(plan('--project=*')).toMatchObject({ tests: 931, ms: whole });
+    expect(plan('-p', 'NARROW-DARK')).toMatchObject({ tests: 940, ms: whole }); // no `-p` in the runner: never a smaller count than what would run
+    expect(plan('--project=*')).toMatchObject({ tests: 940, ms: whole });
   });
   it('falls back to the whole tier\'s limit for a selection it cannot resolve, never refuses it', () => {
-    expect(plan('--project=ghost')).toMatchObject({ tests: 931, ms: whole, mode: 'derived' });
-    expect(plan('--project=wide', '--project=ghost')).toMatchObject({ tests: 931, ms: whole });
+    expect(plan('--project=ghost')).toMatchObject({ tests: 940, ms: whole, mode: 'derived' });
+    expect(plan('--project=wide', '--project=ghost')).toMatchObject({ tests: 940, ms: whole });
   });
   it('counts fewer workers and repeats; held to the ceiling, not refused (a person\'s run is not the CI tier)', () => {
     expect(plan('--workers=1', '--project=wide')).toMatchObject({ tests: 116, ms: derive(116, 1), mode: 'scaled' });
     expect(plan('--repeat-each=3', '--project=wide')).toMatchObject({ tests: 348, ms: derive(348), mode: 'scaled' });
-    expect(plan('--workers=1')).toMatchObject({ tests: 931, derivedMs: derive(931, 1), ms: CEILING_MS, mode: 'scaled' });
+    expect(plan('--workers=1')).toMatchObject({ tests: 940, derivedMs: derive(940, 1), ms: CEILING_MS, mode: 'scaled' });
     expect(plan('--workers=4')).toMatchObject({ ms: whole, mode: 'derived' });
-    for (const a of [['-j1'], ['-j', '1'], ['--workers', '1']]) expect(plan(...a), a.join(' ')).toMatchObject({ tests: 931, ms: CEILING_MS, derivedMs: derive(931, 1), mode: 'scaled' });
+    for (const a of [['-j1'], ['-j', '1'], ['--workers', '1']]) expect(plan(...a), a.join(' ')).toMatchObject({ tests: 940, ms: CEILING_MS, derivedMs: derive(940, 1), mode: 'scaled' });
     expect(plan('-j1', '--project=wide')).toMatchObject({ tests: 116, ms: derive(116, 1), mode: 'scaled' });
   });
   it('gives an interactive run the ceiling: the derived limit is disabled', () => {
@@ -216,7 +216,7 @@ describe('the limit the config applies, per command line (116 rows: 931 tests)',
       const lines: string[] = [];
       expect(planFor(big, names, SPEC_PROJECTS, ['--list', '--workers=1'], undefined, undefined, (l) => lines.push(l))).toMatchObject({ mode: 'listing', ms: CEILING_MS });
       expect(plan('--list', '--workers=1', '--project=wide')).toMatchObject({ mode: 'listing', tests: 116, derivedMs: derive(116, 1) });
-      expect(plan('--list', '--headed')).toMatchObject({ mode: 'listing', ms: CEILING_MS, tests: 931 });
+      expect(plan('--list', '--headed')).toMatchObject({ mode: 'listing', ms: CEILING_MS, tests: 940 });
       expect(lines).toEqual([]);
     });
     it('does NOT list when a UI option pre-empts it (the runner enters UI mode before it reads --list): the line is the interactive run it is, never refused', () => {
@@ -276,7 +276,7 @@ describe('the leftovers of the review: odd command lines, PWDEBUG as the runner 
   const plan = (...argv: string[]) => planFor(rows, names, SPEC_PROJECTS, argv, undefined, undefined, () => undefined);
   it('takes a spec path after --project for a project name it cannot resolve: the whole tier, never a smaller run', () => {
     expect(selectionFromArgv(['--project', 'narrow', 'wide', 'rows.spec.ts'], names)).toMatchObject({ selected: [], resolved: false });
-    expect(plan('--project', 'narrow', 'wide', 'rows.spec.ts')).toMatchObject({ tests: 931, ms: derive(931), mode: 'derived' });
+    expect(plan('--project', 'narrow', 'wide', 'rows.spec.ts')).toMatchObject({ tests: 940, ms: derive(940), mode: 'derived' });
   });
   it('gives zero workers the ceiling (not a count of workers)', () => {
     expect(selectionFromArgv(['-j0'], names).unmodelled).toMatch(/--workers/);
@@ -299,9 +299,9 @@ describe('the leftovers of the review: odd command lines, PWDEBUG as the runner 
   it('warns once, in plain words, when a scaled run derives more than the ceiling it gets: not refused, the ceiling not raised', () => {
     const lines: string[] = [];
     const p = planFor(rows, names, SPEC_PROJECTS, ['-j1'], undefined, undefined, (l) => lines.push(l));
-    expect(p).toMatchObject({ mode: 'scaled', ms: CEILING_MS, derivedMs: derive(931, 1) });
+    expect(p).toMatchObject({ mode: 'scaled', ms: CEILING_MS, derivedMs: derive(940, 1) });
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(`${Math.round(derive(931, 1) / 1000)} s`);
+    expect(lines[0]).toContain(`${Math.round(derive(940, 1) / 1000)} s`);
     expect(lines[0]).toContain(`${CEILING_MS / 1000} s`);
     expect(lines[0]).toMatch(/likely to time out/);
     expect(lines[0]).toMatch(/--project=<name>/);

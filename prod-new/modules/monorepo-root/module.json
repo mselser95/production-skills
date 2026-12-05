@@ -25,6 +25,9 @@
     "scripts/monorepo_check.py": "root",
     "scripts/lock-verify.py": "root",
     "scripts/monorepo-ci-matrix.py": "root",
+    "scripts/changeset-check.mjs": "root",
+    ".changeset/config.json": "root",
+    ".changeset/README.md": "root",
     ".github/workflows/monorepo-ci.yml": "root"
   },
   "root_merge": {

@@ -14,12 +14,13 @@ here would be a threshold nobody derived.
 | selftest | cases |
 |---|---|
 | `acceptance-audit-selftest.sh` | 140 |
-| `acceptance-coverage-selftest.sh` | 25 |
+| `acceptance-coverage-selftest.sh` | 40 |
 | `acceptance-gap-selftest.sh` | 9 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
 | `brand-strings-selftest.sh` | 32 |
 | `candidate-lane-selftest.sh` | 46 |
+| `changeset-check-selftest.sh` | 38 |
 | `check-registries-selftest.sh` | 65 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
@@ -87,4 +88,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7000** |
+| **total** | **7053** |

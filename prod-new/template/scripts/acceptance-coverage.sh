@@ -126,6 +126,43 @@ for r in ROWS:
 for u in sorted(idset - referenced, key=lambda s: int(s[3:])):
     fail(f"{u} is in no matrix row -- a case outside the matrix is coverage nobody can audit")
 
+# FLOWS (optional). A flow is a user journey the browser tier covers: `id`, `title`,
+# `covers` (AC ids it exercises); `screen` and `states` are optional descriptive keys.
+# Absent block = nothing checked here (older specs pass unchanged). Strict: unknown keys fail.
+FLOW_KEYS = {"id", "title", "covers", "screen", "states"}
+nflows = 0
+if "flows" in d:
+    fl = d["flows"]
+    if not isinstance(fl, list) or not fl:
+        fail("flows is present but not a non-empty list -- drop the key or list the flows")
+    else:
+        seen = set()
+        for i, f in enumerate(fl):
+            if not isinstance(f, dict):
+                fail(f"flows[{i}] is not a mapping"); continue
+            fid = str(f.get("id") or "")
+            for k in sorted(set(f) - FLOW_KEYS, key=str):
+                fail(f"flow '{fid or i}' has unknown key '{k}' -- allowed: {sorted(FLOW_KEYS)}")
+            if not re.fullmatch(r"F[1-9][0-9]*", fid, re.ASCII):
+                fail(f"flows[{i}] id '{fid}' is missing or not F<N> (no leading zeros)"); continue
+            n = int(fid[1:])
+            if n in seen: fail(f"flow {fid} is duplicated")
+            seen.add(n)
+            if not str(f.get("title") or "").strip():
+                fail(f"flow {fid} has no title")
+            if "screen" in f and not (isinstance(f["screen"], str) and f["screen"].strip()):
+                fail(f"flow {fid} screen must be a non-empty string")
+            if "states" in f and not (isinstance(f["states"], list) and f["states"] and all(isinstance(x, str) and x.strip() for x in f["states"])):
+                fail(f"flow {fid} states must be a non-empty list of strings")
+            cv = f.get("covers")
+            if not isinstance(cv, list) or not cv:
+                fail(f"flow {fid} covers no cases -- list the AC ids it exercises"); continue
+            if len(set(map(str, cv))) != len(cv):
+                fail(f"flow {fid} covers a case more than once")
+            for x in cv:
+                if str(x) not in idset: fail(f"flow {fid} covers {x}, which is not a case")
+        nflows = len(seen)
+
 tested = {}
 if not spec_only and feature:
     pat = re.compile(r"acceptance:" + re.escape(feature) + r"/(AC-\d+)")
@@ -151,5 +188,5 @@ if fails:
     print(f"acceptance-coverage: {len(fails)} failure(s) in {feature or spec}", file=sys.stderr); sys.exit(1)
 na = sum(1 for r in ROWS if isinstance(m.get(r), dict))
 mode = "spec only" if spec_only else f"{len(tested)} case(s) traced to tests"
-print(f"acceptance-coverage: ok -- {feature}: {len(ids)} case(s), {len(ROWS) - na}/{len(ROWS)} matrix rows covered ({na} na), lanes visible={lanes['visible']} held_out={lanes['held_out']}, {mode}, approved_by={approved}")
+print(f"acceptance-coverage: ok -- {feature}: {len(ids)} case(s), {len(ROWS) - na}/{len(ROWS)} matrix rows covered ({na} na), lanes visible={lanes['visible']} held_out={lanes['held_out']}, {mode}, approved_by={approved}" + (f", {nflows} flow(s)" if nflows else ""))
 PY

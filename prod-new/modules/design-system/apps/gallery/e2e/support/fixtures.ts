@@ -4,6 +4,7 @@ import { APP_ORIGIN, STATES } from './constants.ts';
 import type { StateLabel } from './constants.ts';
 import { assertAccessible } from './a11y.ts';
 import { GUARD_ANNOTATION } from './guard-policy.ts';
+import { consoleProblems } from './console-allowance.ts';
 import { assertNoOverflow } from './overflow.ts';
 
 // The ONE shared fixture of the specs: every spec imports `test` from here, and the `page` it receives is already guarded. It is the web app's
@@ -13,6 +14,9 @@ import { assertNoOverflow } from './overflow.ts';
 // gallery's own origin, (c) no state was checked with `settled(page, label)` (each call runs assertNoOverflow and the accessibility scan), or
 // (d) the test skipped itself. Teardown also runs assertNoOverflow and the scan ONCE MORE on every page of the context still open.
 // The handshake (GUARD_ANNOTATION) and the refusal of `browser.newContext()` / `browser.newPage()` are the web fixture's, unchanged.
+
+/** The annotation type with which one test names the console error it forces on purpose. */
+export const EXPECTED_CONSOLE_ERROR = 'expected-console-error';
 
 const settledLabels = new WeakMap<Page, string[]>();
 
@@ -95,7 +99,9 @@ export const test = base.extend<{ guard: void }, { browser: Browser }>({
         throw new Error(`final state of ${p === page ? 'the page' : `a second page (${p.url()})`} at ${p.viewportSize()?.width ?? '?'} px (after the last settled): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
       }
     }
-    expect(consoleErrors, 'console errors').toEqual([]);
+    // A test that FORCES a failure names the one console message it expects, as an annotation (`expected-console-error`, the message text). Each annotation lets through EXACTLY ONE
+    // matching message and the test fails when none happened (the failure the test forces did not occur) or when a second one did; nothing else is let through, and no test gets it by default.
+    expect(consoleProblems(consoleErrors, testInfo.annotations.filter((n) => n.type === EXPECTED_CONSOLE_ERROR).map((n) => n.description ?? '')), 'console errors').toEqual([]);
     expect(pageErrors, 'uncaught page errors').toEqual([]);
     const foreign = urls.filter((u) => {
       const p = new URL(u);

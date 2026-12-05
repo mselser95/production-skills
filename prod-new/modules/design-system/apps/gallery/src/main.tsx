@@ -3,6 +3,8 @@ import './gallery.css';
 import { createRoot } from 'react-dom/client';
 import { discover } from './discover.ts';
 import { parseRoute, rowUrl } from './routes.ts';
+import { DocsRoute } from './docs/Layout.tsx';
+import { findPage, PAGES } from './docs/pages.ts';
 
 // The entry point. `/` lists every (component, row) as a link; `/?c=..&row=..&dir=..` renders ONE row alone on the page, under the
 // requested text direction, so the browser tier can measure it. Tests do not import this file (it touches the document).
@@ -50,6 +52,10 @@ if (route.kind === 'row') {
   const row = rows.find((r) => r.component === route.component && r.id === route.id);
   document.title = `${route.component}: ${row?.state ?? route.id}`;
   createRoot(host).render(row === undefined ? <Problem text={`No row ${route.component}/${route.id}.`} /> : <main data-gallery-row="">{row.render()}</main>);
+} else if (route.kind === 'page') {
+  const page = findPage(route.section, route.slug);
+  document.title = page === undefined ? 'Not a page' : `${page.title} - ${route.section}`;
+  createRoot(host).render(<DocsRoute pages={PAGES} section={route.section} slug={route.slug} />);
 } else {
   createRoot(host).render(route.kind === 'index' ? <Index /> : <Problem text={route.why} />);
 }

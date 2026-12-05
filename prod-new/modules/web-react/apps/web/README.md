@@ -713,6 +713,34 @@ Not here yet: other browser engines, visual comparison, adversarial data (very
 long names, huge amounts, right-to-left text), and a first run of the declared CI job on the hosting platform (it needs the official image,
 so it is its own job).
 
+## Flows
+
+One list of user flows is kept in three places, and a gate fails when they drift apart:
+
+- `acceptance/account-summary.yaml`, the acceptance spec, has a top-level `flows:` block. Each flow is a block of plain scalars: `id`, `title`, `covers` (the case ids it exercises), `screen` and `states`.
+- `e2e/flows.yaml` is the manifest the browser tier reads: the same flows, with `id`, `title`, `screen` and `states`.
+- Each flow has at least one test in `e2e/*.spec.ts` carrying the tag `@flow:<id>`, in EVERY viewport project. A test of the tier itself carries `@support` instead.
+
+The gate, `e2e/support/spec-flow-coverage.ts`, checks four things and prints one `FAIL ...` line per problem (exit 1; exit 2 on a usage error):
+
+1. every flow of the spec is in `e2e/flows.yaml` with the same id, title, screen and states;
+2. every flow of `e2e/flows.yaml` is in the spec;
+3. the tag check of `e2e/support/flow-coverage.ts` over the runner's own test list: every flow tagged in every project, every `@flow:` tag naming a flow;
+4. with `--probe`, the spec passes `acceptance-coverage.sh --spec-only` (lanes, matrix rows, flows). The probe is not part of this app, so the caller names it.
+
+A duplicate id in either file fails, and so does an empty `flows:` block or a missing one: a gate over a list must not pass on an empty list.
+
+The command, from the app directory:
+
+```
+pnpm run flows:check
+FLOWS_PROBE=/path/to/acceptance-coverage.sh pnpm run flows:check
+```
+
+The script first refuses (exit 2, with a message) a `FLOWS_PROBE` that starts with `-`, which a later program would read as an option. Then it is `playwright test --list --reporter=json | node e2e/support/spec-flow-coverage.ts acceptance/account-summary.yaml e2e/flows.yaml`, plus `--probe "$FLOWS_PROBE"` only when the environment variable `FLOWS_PROBE` is set and not empty. The value reaches the CLI as ONE quoted argument; no shell command is built from a file of the repository. The probe is python and needs python3 with PyYAML on the same machine as node.
+
+To add a flow: add its block to the spec and to `e2e/flows.yaml` (same four fields), tag its test `@flow:<id>`, add its row to the table of the Browser tests section, and run the command. The selftest `scripts/tests/web-e2e-selftest.sh` runs this CLI over the real files and over mutants of them (a flow dropped, a duplicate id, a tag removed, a screen changed, an empty block, an emptied lane through the probe); `WEB_E2E_ONLY=flows` runs only that section.
+
 ## Decisions (checked against the package registry on 2026-11-29)
 
 | Question | Choice | Why |

@@ -134,8 +134,55 @@ run_case "all visible, <=3 cases, no waiver fails" 1 "every case is visible" "$(
 r=$(mk badlane);   sed -i.bak 's/lane: held_out/lane: hidden/' "$(S "$r")"
 run_case "an invalid lane value fails naming it" 1 "lane 'hidden'" "$(S "$r")" "$r"
 
+# flows (optional block)
+addflows() { # repo -> appends a valid flows block
+  cat >> "$(S "$1")" <<'EOF'
+flows:
+  - id: F1
+    title: the user sends a transfer
+    covers: [AC-01, AC-02]
+    screen: transfer form
+    states: [ready]
+  - id: F2
+    title: the user retries
+    covers: [AC-02]
+EOF
+}
+r=$(mk flok);      addflows "$r"
+run_case "a valid flows block passes and is counted" 0 "2 flow(s)" "$(S "$r")" "$r"
+r=$(mk flnone)
+run_case "a spec without flows is unchanged (no flow suffix)" 0 "approved_by=mati" "$(S "$r")" "$r"
+r=$(mk fldup);     addflows "$r"; perl -0pi -e 's/id: F2/id: F1/' "$(S "$r")"
+run_case "a duplicated flow id fails" 1 "flow F1 is duplicated" "$(S "$r")" "$r"
+r=$(mk flunk);     addflows "$r"; perl -0pi -e 's/covers: \[AC-02\]\n\z/covers: [AC-02, AC-09]\n/' "$(S "$r")"
+run_case "a flow covering a non-case fails" 1 "flow F2 covers AC-09, which is not a case" "$(S "$r")" "$r"
+r=$(mk flkey);     addflows "$r"; sed -i.bak 's/^    screen: transfer form/    screen: transfer form\n    bogus: 1/' "$(S "$r")"
+run_case "a flow with an unknown key fails" 1 "unknown key 'bogus'" "$(S "$r")" "$r"
+r=$(mk flnocov);   addflows "$r"; perl -0pi -e 's/covers: \[AC-02\]\n\z/covers: []\n/' "$(S "$r")"
+run_case "a flow covering nothing fails" 1 "flow F2 covers no cases" "$(S "$r")" "$r"
+r=$(mk flempty);   printf 'flows: []\n' >> "$(S "$r")"
+run_case "an empty flows list fails" 1 "flows is present but not a non-empty list" "$(S "$r")" "$r"
+
+r=$(mk fltitle);   addflows "$r"; perl -0pi -e 's/    title: the user retries\n//' "$(S "$r")"
+run_case "a flow with no title fails" 1 "flow F2 has no title" "$(S "$r")" "$r"
+r=$(mk flzero);    addflows "$r"; perl -0pi -e 's/id: F2/id: F02/' "$(S "$r")"
+run_case "a leading-zero flow id fails" 1 "id 'F02' is missing or not F<N>" "$(S "$r")" "$r"
+r=$(mk fluni);     addflows "$r"; perl -CSD -0pi -e 's/id: F2/id: F\x{0662}/' "$(S "$r")"
+run_case "a Unicode-digit flow id fails" 1 "is missing or not F<N>" "$(S "$r")" "$r"
+r=$(mk flmap);     addflows "$r"; printf '  - just a string\n' >> "$(S "$r")"
+run_case "a flow that is not a mapping fails" 1 "flows[2] is not a mapping" "$(S "$r")" "$r"
+r=$(mk flscr);     addflows "$r"; sed -i.bak 's/^    screen: transfer form/    screen: [a, b]/' "$(S "$r")"
+run_case "a non-string screen fails" 1 "screen must be a non-empty string" "$(S "$r")" "$r"
+r=$(mk flsta);     addflows "$r"; sed -i.bak 's/^    states: \[ready\]/    states: ready/' "$(S "$r")"
+run_case "a non-list states fails" 1 "states must be a non-empty list of strings" "$(S "$r")" "$r"
+r=$(mk flcdup);    addflows "$r"; sed -i.bak 's/covers: \[AC-01, AC-02\]/covers: [AC-01, AC-01]/' "$(S "$r")"
+run_case "a duplicate AC in covers fails" 1 "flow F1 covers a case more than once" "$(S "$r")" "$r"
+r=$(mk flnone2)
+out="$(bash "$probe" "$(S "$r")" "$r" 2>&1)"
+if [[ "$out" == *flow* ]]; then echo "FAIL [no flows -> no flow text]: $out"; bad=$((bad + 1)); else pass=$((pass + 1)); fi
+
 run_case "no spec at all is not a pass" 2 "nothing checked is not a pass"
 
 if (( pass == 0 )); then echo "acceptance-coverage selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "acceptance-coverage selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
-echo "acceptance-coverage selftest: ok -- $pass case(s)"
+echo "acceptance-coverage selftest: $pass ok"

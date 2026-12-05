@@ -393,8 +393,9 @@ describe('src/ and the files around it', () => {
     expect(Object.keys(pkg.devDependencies).filter((d) => d !== '@playwright/test' && d !== '@axe-core/playwright' && /router|query|swr|redux|zustand|tailwind|styled|emotion|eslint|playwright|cypress|puppeteer|selenium|webdriver/.test(d))).toEqual([]);
     expect(Object.keys(pkg.dependencies).filter((d) => /playwright|cypress|puppeteer|selenium|webdriver|axe|a11y|accessib|pa11y|lighthouse/.test(d))).toEqual([]);
     expect(Object.keys(pkg.devDependencies).filter((d) => /axe|a11y|accessib|pa11y|lighthouse/.test(d))).toEqual(['@axe-core/playwright']);
-    expect(Object.keys(pkg.scripts).sort()).toEqual(['build', 'dev', 'e2e', 'e2e:prepare', 'test', 'typecheck']);
+    expect(Object.keys(pkg.scripts).sort()).toEqual(['build', 'dev', 'e2e', 'e2e:prepare', 'flows:check', 'test', 'typecheck']);
     expect(pkg.scripts['e2e:prepare']).toBe('pnpm --filter @ds-scope/theme run build');
+    expect(pkg.scripts['flows:check']).toBe('case "${FLOWS_PROBE:-}" in -*) echo "flows:check: FLOWS_PROBE must not start with a dash" >&2; exit 2;; esac; playwright test --list --reporter=json | node e2e/support/spec-flow-coverage.ts acceptance/account-summary.yaml e2e/flows.yaml ${FLOWS_PROBE:+--probe "$FLOWS_PROBE"}');
     expect(pkg.scripts['e2e']).toBe('tsc -p e2e/tsconfig.json && playwright test');
     expect(pkg.scripts['typecheck']).toBe('tsc -p tsconfig.json');
     expect(pkg.scripts['test']).toBe('vitest run');

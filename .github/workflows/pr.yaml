@@ -71,6 +71,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      # the web-e2e selftest runs `node *.ts` (type stripping): the runner's own node is not that, so pin one
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
       - name: the matrix and EVIDENCE_SHARDS agree
         run: |
           if [ "${{ strategy.job-total }}" != "$EVIDENCE_SHARDS" ]; then

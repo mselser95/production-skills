@@ -82,7 +82,11 @@ function ordered<Row extends object>(rows: readonly Row[], column: DataTableColu
   return [...rows].sort(order);
 }
 
-const GLYPH = { ascending: '▲', descending: '▼' } as const;
+/** The sort arrow: a decorative triangle drawn as a graphic (no text, so no text-contrast rule applies; the th's `aria-sort` is the state). It paints with the button's text colour. */
+const GLYPH = {
+  ascending: <path fill="currentColor" d="M4 0 8 8H0z" />,
+  descending: <path fill="currentColor" d="M0 0h8L4 8z" />,
+} as const;
 
 /**
  * A data table on a native `<table>` (the W3C APG "Sortable Table" pattern): a `<caption>`, `<th scope="col">` headers, and for a sortable column a
@@ -135,7 +139,11 @@ export function DataTable<Row extends object>({
                 <button type="button" className="ds-data-table__sort" onClick={() => click(column.key)}>
                   {column.header}
                   <span className="ds-data-table__glyph" aria-hidden="true">
-                    {direction === undefined ? '' : GLYPH[direction]}
+                    {direction === undefined ? null : (
+                      <svg className="ds-data-table__arrow" viewBox="0 0 8 8" focusable="false" aria-hidden="true">
+                        {GLYPH[direction]}
+                      </svg>
+                    )}
                   </span>
                 </button>
               </th>

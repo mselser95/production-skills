@@ -40,6 +40,7 @@ _shared/probes/template-digest-selftest.sh	3
 _shared/probes/tests/probe-self-gate-selftest.sh	1
 scripts/tests/assemble-multi-unit-selftest.sh	8
 scripts/tests/assemble-parity-selftest.sh	22
+scripts/tests/changeset-check-selftest.sh	2
 scripts/tests/ds-gallery-selftest.sh	58
 scripts/tests/ds-ui-selftest.sh	23
 scripts/tests/evidence-record-selftest.sh	10

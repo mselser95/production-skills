@@ -104,6 +104,17 @@ def problems(text):
     si = idx(lambda s: use(s).startswith("actions/cache/save@"))
     if idx(lambda s: use(s).startswith("actions/cache@")):
         p.append("selftests: plain actions/cache@ saves from PR runs; use cache/restore + a gated cache/save")
+    # the web-e2e selftest runs `node *.ts` on the runner: exactly one setup-node, pinned by a full SHA, node-version >= 24
+    sn = [x for x in st if use(x).startswith("actions/setup-node@")]
+    if len(sn) != 1:
+        p.append("selftests: needs exactly one actions/setup-node step (the web-e2e selftest runs node *.ts)")
+    else:
+        _ref = use(sn[0]).split("@", 1)[1]
+        _nv = str((sn[0].get("with") or {}).get("node-version", ""))
+        if not re.fullmatch(r"[0-9a-f]{40}", _ref):
+            p.append("selftests: actions/setup-node is not pinned by a 40-hex commit SHA: %r" % _ref)
+        if not (re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", _nv) and int(_nv.split(".")[0]) >= 24):
+            p.append("selftests: setup-node node-version %r is not a number >= 24" % _nv)
     if len(ri) != 1 or len(si) != 1:
         p.append("selftests: needs exactly one actions/cache/restore and one actions/cache/save step")
         return p
@@ -190,6 +201,9 @@ mutants = {
     "selftests uses the PR-saving actions/cache": mutate("uses: actions/cache/restore@v4", "uses: actions/cache@v4"),
     "selftests setup-go turns its own cache on": mutate("go-version-file: prod-new/template/go.mod\n          cache: false\n\n      - name: Go build cache path", "go-version-file: prod-new/template/go.mod\n          cache: true\n\n      - name: Go build cache path"),
     "scaffold setup-go keeps the default cache": mutate("      - uses: actions/setup-go@v5\n        with:\n          go-version-file: prod-new/template/go.mod\n          cache: false\n", "      - uses: actions/setup-go@v5\n        with:\n          go-version-file: prod-new/template/go.mod\n"),
+    "selftests loses its setup-node step": mutate("uses: actions/setup-node@", "uses: actions/checkout@"),
+    "selftests setup-node pinned by a tag": mutate("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "actions/setup-node@v7"),
+    "selftests setup-node on node 22": mutate('node-version: "24"', 'node-version: "22"'),
     "fast stops running check-fast": mutate("          make check-fast\n", "          true\n"),
     "fast stops uploading its lines": mutate("name: fast-lines\n          path: .evidence/results.tsv", "name: fast-lines-x\n          path: .evidence/results.tsv"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),

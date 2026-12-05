@@ -1,0 +1,124 @@
+# The web app's acceptance spec: what a person sees at route / in a browser. The flows block is the user-journey view of the same
+# cases; e2e/flows.yaml must carry the same F1-F6 (id, title, screen, states): e2e/support/spec-flow-coverage.ts checks that.
+feature: account-summary
+intent: One account screen over the typed api-client answer shows the account, or says plainly why it cannot.
+approved_by: pending
+approved_at: pending
+surface:
+  - browser route / (the account summary, built for production, served with its API address)
+  - browser route / (the same build served without its API address)
+
+matrix:
+  happy_path: [AC-01]
+  input_classes: [AC-02]
+  declared_errors: [AC-03, AC-05, AC-06, AC-07, AC-09]
+  authorization:
+    na: the screen reads one fixed account and sends no credential of its own; sign-in and forbidden answers map to wording in ErrorNotice but no browser flow produces them yet
+  idempotency_retry: [AC-04]
+  state_transitions: [AC-08]
+  ordering_concurrency:
+    na: one request per screen load; the screen starts no second request, so there is no order for a user to observe
+  durability_restart:
+    na: the screen keeps no state across a reload; every load asks the server again
+  compatibility:
+    na: one build talks to one API version; the recorded answers are the contract fixtures, and the schema-invalid case covers an answer from another version
+  feature_interaction:
+    na: the account screen is the only screen of the app, so there is no neighbour to interact with
+  observability: [AC-07, AC-09]
+
+cases:
+  - id: AC-01
+    given: the API answers the recorded 200 for the account (EUR, 1234567.8900, name Operating account)
+    when: the user opens /
+    then: the heading "Account summary" is the only h1, there is one main landmark, and the summary lists "Operating account" and "€1,234,567.89"
+    observe: readback
+    lane: visible
+    mutation: format the balance without thousands separators in the format package call of the account screen
+  - id: AC-02
+    given: the API answers an account with a zero EUR balance, a negative USD balance (-0.05), or a zero-decimal JPY balance (0)
+    when: the user opens /
+    then: the balance reads "€0.00", "-$0.05" and "¥0" respectively, beside the name as the API gave it
+    observe: readback
+    lane: visible
+    mutation: render the amount with a fixed two decimals whatever the currency
+  - id: AC-03
+    given: the connection to the API drops
+    when: the user opens /
+    then: an alert titled "Cannot reach the server" with the detail "Check your connection and try again." is shown, with one Try again button and none of the account
+    observe: readback
+    lane: visible
+    mutation: map a network failure to the not-found wording
+  - id: AC-04
+    given: the offline view is showing, and the API now answers the recorded 200
+    when: the user presses Tab until Try again has focus, then Enter
+    then: the alert is gone and the summary shows "Operating account" and "€1,234,567.89"; the API served exactly two answers, the dropped one and the 200
+    observe: readback
+    lane: held_out
+    mutation: make the Try again button ignore the keyboard activation
+  - id: AC-05
+    given: the API answers the recorded 404
+    when: the user opens /
+    then: an alert titled "Account not found" with the detail "There is no account with that number." is shown, with no Try again button, after exactly one request
+    observe: readback
+    lane: visible
+    mutation: offer the retry for a 404 as for a 5xx
+  - id: AC-06
+    given: the API answers the recorded 502 with an HTML gateway page
+    when: the user opens /
+    then: an alert titled "The service is not available right now" with the detail "This is on our side. Try again in a moment." is shown with one Try again button, and the text "Bad Gateway" appears nowhere in the page
+    observe: readback
+    lane: held_out
+    mutation: show the response body of a failed request in the error notice
+  - id: AC-07
+    given: the API answers a 200 whose body breaks the account schema
+    when: the user opens /
+    then: an alert titled "The response was not understood" is shown with no Try again button, and no piece of the raw body (name, amount, date, field names) is anywhere in the document text
+    observe: readback
+    lane: visible
+    mutation: render the unparsed body as a fallback when the schema check fails
+  - id: AC-08
+    given: the API answers the recorded 200 after a 2 second delay
+    when: the user opens /
+    then: one polite live region reads "Loading the account." with aria-busy true, and when the answer arrives the same node (still connected) holds the account with aria-busy false and no loading text
+    observe: readback
+    lane: held_out
+    mutation: replace the live region with a new node when the answer arrives
+  - id: AC-09
+    given: the build was made without VITE_API_BASE_URL
+    when: the user opens /
+    then: the h1 reads "The app cannot start" and one alert reads "The build has no API address. Set VITE_API_BASE_URL and build again."; one main landmark exists and no request goes to the API
+    observe: readback
+    lane: visible
+    mutation: fall back to a default API address when the variable is missing
+
+flows:
+  - id: F1
+    title: The account summary renders the name and the exact formatted balance
+    covers: [AC-01, AC-02]
+    screen: account summary, route /
+    states: [ready]
+  - id: F2
+    title: A network failure shows the error view; retry (keyboard) after the server recovers shows the account
+    covers: [AC-03, AC-04]
+    screen: account summary, route /
+    states: [offline, recovered]
+  - id: F3
+    title: HTTP 404 and 5xx show their own messages; a retry is offered only for the 5xx
+    covers: [AC-05, AC-06]
+    screen: account summary, route /
+    states: [not-found, server-unavailable]
+  - id: F4
+    title: A body that violates the schema shows the not-understood message and none of the body
+    covers: [AC-07]
+    screen: account summary, route /
+    states: [unexpected-data]
+  - id: F5
+    title: Loading is visible while the answer is slow and one live region announces the result
+    covers: [AC-08]
+    screen: account summary, route /
+    states: [loading, ready]
+  - id: F6
+    title: A build without its API address shows the startup error and makes no request
+    covers: [AC-09]
+    screen: startup error page, route /
+    states: [startup-error]

@@ -35,6 +35,7 @@ export const contractShape = {
     border: {
       subtle: null,
       default: null,
+      control: null,
       strong: null,
       focus: null,
       disabled: null,
