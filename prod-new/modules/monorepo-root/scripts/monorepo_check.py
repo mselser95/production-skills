@@ -1146,10 +1146,220 @@ def node_unit_dirs(root):
             if u["kind"] == "service" and u["language"] == "node"}
 
 
+# The node unit's own pnpm-workspace.yaml: parsed with the strict loader (duplicate keys refused), an exact key allowlist
+# (so overrides, packageExtensions, patchedDependencies, pnpmfile(Path), hooks, storeDir and every other key are refused by
+# name of the allowlist), `packages` absent or only entries inside the unit, minimumReleaseAge >= the root's, no install script.
+NODE_WS_KEYS = frozenset(("packages", "engineStrict", "strictPeerDependencies", "strictDepBuilds", "onlyBuiltDependencies",
+                          "blockExoticSubdeps", "minimumReleaseAge", "trustPolicy"))
+NODE_WS_REQUIRED = {"engineStrict": True, "strictPeerDependencies": True, "strictDepBuilds": True,
+                    "blockExoticSubdeps": True, "trustPolicy": "no-downgrade"}
+
+
+def check_node_workspace(root, d, f):
+    rel = os.path.relpath(os.path.join(d, "pnpm-workspace.yaml"), root)
+    path = os.path.join(d, "pnpm-workspace.yaml")
+    if not os.path.isfile(path):
+        return
+    ws, err = load_yaml(path)
+    if err or not isinstance(ws, dict):
+        f.append((rel, 1, "node-workspace", err or "must be a mapping"))
+        return
+    for k in sorted(ws, key=str):
+        if k not in NODE_WS_KEYS:
+            f.append((rel, 1, "node-workspace", "key %r is not allowed; a node unit accepts only %s" % (
+                k, ", ".join(sorted(NODE_WS_KEYS)))))
+    for k, want in NODE_WS_REQUIRED.items():
+        if ws.get(k) != want or type(ws.get(k)) is not type(want):
+            f.append((rel, 1, "node-workspace", "%s must be %r (found %r)" % (k, want, ws.get(k))))
+    floor = MIN_RELEASE_AGE
+    rws, rerr = load_yaml(os.path.join(root, "pnpm-workspace.yaml"))
+    if not rerr and isinstance(rws, dict) and isinstance(rws.get("minimumReleaseAge"), int) \
+            and not isinstance(rws.get("minimumReleaseAge"), bool):
+        floor = max(floor, rws["minimumReleaseAge"])
+    mra = ws.get("minimumReleaseAge")
+    if not isinstance(mra, int) or isinstance(mra, bool) or mra < floor:
+        f.append((rel, 1, "node-workspace", "minimumReleaseAge must be an integer >= %d minutes (the root's)" % floor))
+    if ws.get("onlyBuiltDependencies") != []:
+        f.append((rel, 1, "node-workspace", "onlyBuiltDependencies must be [] (no install script runs in a node unit)"))
+    if "packages" in ws:
+        pk = ws["packages"]
+        if not isinstance(pk, list) or not all(isinstance(x, str) and x for x in pk):
+            f.append((rel, 1, "node-workspace", "packages must be a list of non-empty strings"))
+        else:
+            for x in pk:
+                body = x[1:] if x.startswith("!") else x
+                if body.startswith(("/", "~")) or re.match(r"[A-Za-z]:", body) or ".." in body.replace("\\", "/").split("/") \
+                        or "\\" in body:
+                    f.append((rel, 1, "node-workspace", "packages entry %r leaves the unit (absolute, ~, or a .. segment)" % x))
+
+
+# The node unit's own package.json and pnpm-lock.yaml (the root reads them like the workspace file above: parsed, never
+# exempted unread). package.json: strict JSON (duplicate keys refused), an exact top-level key allowlist (so pnpm, overrides,
+# resolutions, bundled dependencies and every other install-policy field are refused), no install-time script hooks, every
+# dependency an exact version or an npm: alias to one. Lockfile: only the five pnpm sections; every package entry registry-only
+# (`resolution: {integrity: sha512-...}` and nothing else), no URL / git / file / link / workspace source anywhere.
+NODE_PKG_KEYS = frozenset(("name", "version", "private", "type", "packageManager", "engines", "imports", "scripts",
+                           "dependencies", "devDependencies"))
+NODE_HOOK_RX = re.compile(r"(?:pre|post)?(?:install|uninstall|prepare|pack|publish)|prepublishOnly|prepublish|pnpm:.*")
+# an npm: alias must point at the dependency's own name, except the one alias the template needs (the TypeScript 7 type gate)
+NODE_ALIASES = {"typescript-native": "typescript"}
+NODE_DEP_RX = re.compile(r"(?:npm:(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+NODE_LOCK_KEYS = frozenset(("lockfileVersion", "settings", "importers", "packages", "snapshots"))
+NODE_LOCK_ENTRY_RX = re.compile(r"(?:@[a-z0-9._-]+/)?[a-z0-9._-]+@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
+NODE_LOCK_INTEGRITY_RX = re.compile(r"sha512-[A-Za-z0-9+/]+={0,2}")
+NODE_LOCK_SOURCE_RX = re.compile(r"://|git\+|(?:^|[\s:'\"(])(?:link|file|github|git|workspace):")
+
+
+def check_node_package(root, d, f):
+    path = os.path.join(d, "package.json")
+    rel = os.path.relpath(path, root)
+    if not os.path.isfile(path):
+        return
+    data, text, err = read_json(path)
+    if err or not isinstance(data, dict):
+        f.append((rel, 1, "node-package", err or "package.json must be an object"))
+        return
+    def _nodup(pairs):
+        keys = [a for a, _ in pairs]
+        if len(keys) != len(set(keys)):
+            raise ValueError("duplicate key %r" % [a for a in keys if keys.count(a) > 1][0])
+        return dict(pairs)
+    try:
+        json.loads(text, object_pairs_hook=_nodup)
+    except ValueError as e:
+        f.append((rel, 1, "node-package", "%s (pnpm takes the last): refused" % e))
+        return
+    for k in data:
+        if k in REFUSED_PKG_FIELDS:
+            f.append((rel, line_of(text, k, k), "node-package", "the `%s` field is refused: it writes versions or install policy" % k))
+        elif k not in NODE_PKG_KEYS:
+            f.append((rel, line_of(text, k, k), "node-package", "key %r is not allowed; a node unit accepts only %s" % (
+                k, ", ".join(sorted(NODE_PKG_KEYS)))))
+    sc = data.get("scripts", {})
+    if not isinstance(sc, dict):
+        f.append((rel, 1, "node-package", "scripts must be an object"))
+    else:
+        for name in sc:
+            if NODE_HOOK_RX.fullmatch(name):
+                f.append((rel, line_of(text, "scripts", name), "node-package", "script %r is an install-time hook: refused" % name))
+    for fld in ("dependencies", "devDependencies"):
+        deps = data.get(fld, {})
+        if not isinstance(deps, dict):
+            f.append((rel, 1, "node-package", "%s must be an object" % fld))
+            continue
+        for name, ver in deps.items():
+            if not isinstance(ver, str) or not NODE_DEP_RX.fullmatch(ver):
+                f.append((rel, line_of(text, fld, name), "node-package", "%s %s: %r is not an exact version or npm: alias to one" % (fld, name, ver)))
+            elif ver.startswith("npm:") and ver[4:].rsplit("@", 1)[0] not in (name, NODE_ALIASES.get(name)):
+                f.append((rel, line_of(text, fld, name), "node-package", "%s %s: the alias %r points at a different package" % (fld, name, ver)))
+
+
+def _lock_strings(node, path=()):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _lock_strings(v, path + (str(k),))
+    elif isinstance(node, list):
+        for v in node:
+            yield from _lock_strings(v, path)
+    elif isinstance(node, str):
+        yield path, node
+
+
+def _lock_base(v):
+    return v.split("(", 1)[0]
+
+
+def check_node_lock_graph(rel, lk, pkgpath, f):
+    """The lockfile says what package.json says: the importer's dependencies are exactly package.json's, each specifier is
+    its value there, each version is the specifier's own (an alias's exact version), and the package graph reachable from
+    the importer is the whole of `packages` and `snapshots` (no extra, no missing)."""
+    pj, _t, perr = read_json(pkgpath)
+    if perr or not isinstance(pj, dict):
+        return  # check_node_package reports it
+    imps = lk.get("importers")
+    if not isinstance(imps, dict) or set(imps) != {"."}:
+        f.append((rel, 1, "node-lock", "importers must be exactly the root importer `.`"))
+        return
+    sec = imps["."] if isinstance(imps["."], dict) else {}
+    if set(sec) - {"dependencies", "devDependencies"}:
+        f.append((rel, 1, "node-lock", "importer keys outside dependencies / devDependencies: %s" % sorted(set(sec) - {"dependencies", "devDependencies"})))
+    roots = []
+    for fld in ("dependencies", "devDependencies"):
+        have, want = sec.get(fld) or {}, pj.get(fld) or {}
+        if not isinstance(have, dict) or not isinstance(want, dict):
+            f.append((rel, 1, "node-lock", "importer %s is not a mapping" % fld)); continue
+        if set(have) != set(want):
+            f.append((rel, 1, "node-lock", "importer %s names %s differ from package.json's %s" % (fld, sorted(have), sorted(want))))
+        for name, ent in have.items():
+            if not isinstance(ent, dict) or set(ent) != {"specifier", "version"} or not all(isinstance(x, str) for x in ent.values()):
+                f.append((rel, 1, "node-lock", "importer %s %s must be {specifier, version} strings" % (fld, name))); continue
+            spec, ver = ent["specifier"], ent["version"]
+            if name in want and spec != want[name]:
+                f.append((rel, 1, "node-lock", "importer %s %s: specifier %r is not package.json's %r" % (fld, name, spec, want[name])))
+            exp = spec[4:] if spec.startswith("npm:") else name + "@" + spec
+            key = ver if spec.startswith("npm:") else name + "@" + ver
+            if _lock_base(key) != exp:
+                f.append((rel, 1, "node-lock", "importer %s %s: version %r is not the specifier's own %r" % (fld, name, ver, exp)))
+            roots.append(key)
+    snaps, pk = lk.get("snapshots"), lk.get("packages")
+    if not isinstance(snaps, dict) or not isinstance(pk, dict):
+        return
+    seen, todo = set(), list(roots)
+    while todo:
+        k = todo.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        if k not in snaps:
+            f.append((rel, 1, "node-lock", "snapshot %r is referenced but missing" % k)); continue
+        ent = snaps[k] if isinstance(snaps[k], dict) else {}
+        for sub in ("dependencies", "optionalDependencies"):
+            for dn, dv in (ent.get(sub) or {}).items():
+                todo.append("%s@%s" % (dn, dv) if str(dv)[:1].isdigit() else str(dv))
+    if set(snaps) != seen:
+        f.append((rel, 1, "node-lock", "snapshots not reachable from the importer: %s" % sorted(set(snaps) - seen)[:3]))
+    if set(pk) != {_lock_base(k) for k in seen}:
+        f.append((rel, 1, "node-lock", "packages and the reachable snapshots differ: %s" % sorted(set(pk) ^ {_lock_base(k) for k in seen})[:3]))
+
+
+def check_node_lock(root, d, f):
+    path = os.path.join(d, "pnpm-lock.yaml")
+    rel = os.path.relpath(path, root)
+    if not os.path.isfile(path):
+        return
+    lk, err = load_yaml(path)
+    if err or not isinstance(lk, dict):
+        f.append((rel, 1, "node-lock", err or "must be a mapping"))
+        return
+    for k in lk:
+        if k not in NODE_LOCK_KEYS:
+            f.append((rel, 1, "node-lock", "top-level key %r is not allowed (overrides, patchedDependencies, pnpmfileChecksum and the like are refused)" % (k,)))
+    pk = lk.get("packages")
+    if not isinstance(pk, dict) or not pk:
+        f.append((rel, 1, "node-lock", "packages must be a non-empty mapping"))
+        pk = {}
+    for name, ent in pk.items():
+        res = ent.get("resolution") if isinstance(ent, dict) else None
+        if not isinstance(name, str) or not NODE_LOCK_ENTRY_RX.fullmatch(name):
+            f.append((rel, 1, "node-lock", "package key %r is not name@exact-version (a git, url, file or link source)" % (name,)))
+        if not isinstance(res, dict) or set(res) != {"integrity"} or not isinstance(res["integrity"], str) \
+                or not NODE_LOCK_INTEGRITY_RX.fullmatch(res["integrity"]):
+            f.append((rel, 1, "node-lock", "package %s: resolution must be exactly {integrity: sha512-...} (registry only)" % (name,)))
+    check_node_lock_graph(rel, lk, os.path.join(d, "package.json"), f)
+    for p, v in _lock_strings(lk):
+        if NODE_LOCK_SOURCE_RX.search(v):
+            f.append((rel, 1, "node-lock", "%s: %r is a non-registry source" % (".".join(p), v)))
+
+
+
 def check_files(root, pkg_dirs, f):
     """Existence rules by file name, over every file below root (only node_modules/ and .git/ are skipped).
     A package.json outside the root and the workspace packages is `stray-package-json`."""
     own = node_unit_dirs(root)
+    for od in sorted(own):
+        check_node_workspace(root, od, f)
+        check_node_package(root, od, f)
+        check_node_lock(root, od, f)
     for cur, dirs, files in os.walk(root):
         dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
         for name in sorted(files):

@@ -37,8 +37,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import monorepo_check as mc  # noqa: E402
 
 ORDER = ("check-fast", "verify", "test")
-# service languages whose template Makefile has `verify: check-fast ...` (pinned by monorepo-root-ci-selftest.sh)
-# (nats: its verify does NOT run check-fast, and terraform: its Makefile is in the tree and runs check-fast first, so it is IN the list; node: service-node's `verify: check-fast ...`; the cache/broker/infra languages: each unit Makefile's `verify` lists check-fast first)
+# Languages whose unit Makefile has `verify: check-fast ...` (pinned against the real Makefiles by monorepo-root-ci-selftest.sh, section 3d,
+# and the three service templates in section 2). Left out ON PURPOSE: nats (its verify script does not run check-fast, so both run).
 VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "mongodb", "redis", "memcached", "kafka", "sqs", "ansible", "kubernetes", "terraform")
 
 

@@ -1301,7 +1301,7 @@ inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in jso
 want = {"api": ("service","node","services/api","verify"), "mongo": ("database","mongodb","mongo","verify test"),
         "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
         "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"),
-        "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","check-fast verify"),
+        "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","verify"),
         "ansible": ("infra","ansible","infra/ansible","verify"), "k8s": ("infra","kubernetes","deploy/k8s","verify")}
 sys.exit(0 if inc == want else 1)' "$out"; }
 # d_nk_unknown <module> <kind> <language> <path>: a unit of an unregistered language under a registered kind is refused by name
@@ -1366,6 +1366,138 @@ def tab(p, name):
 a, b = tab(sys.argv[1], "FIXED_PATHS"), tab(sys.argv[2], "FIXED_PATHS")
 sys.exit(0 if a == b and len(a) == 10 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
 is "the assembler's FIXED_PATHS and monorepo_check's are the same ten rows" 0 fixed_equal
+
+# ---- 3d. a node unit's own pnpm-workspace.yaml (root layer: monorepo_check; unit layer: service-node-check.sh), the
+# VERIFY_RUNS_CHECK_FAST pin against the real unit Makefiles, and the exemption staying root-only
+nwtree="$tmp/nwtree"
+A --dest "$nwtree" --layout monorepo --module monorepo-root --unit service-node:api --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 || fail "assemble the node-unit tree"
+nx_edit() { "$py" -I -B -c 'import sys
+p, o, n = sys.argv[1:4]; s = open(p).read()
+if o not in s: sys.exit(3)
+open(p, "w").write(s.replace(o, n, 1))' "$@"; }
+nx_resub() { "$py" -I -B -c 'import re, sys
+p, o, n = sys.argv[1:4]; s = open(p).read(); r, k = re.subn(o, lambda m: n, s, count=1)
+if k != 1: sys.exit(3)
+open(p, "w").write(r)' "$@"; }
+nx_lk() { "$py" -I -B -c 'import sys
+p, op = sys.argv[1:3]; s = open(p).read()
+blk = "      zod:\n        specifier: 4.6.7\n        version: 4.6.7"
+def rep(a, b, must=True):
+    global s
+    if a not in s:
+        if must: sys.exit(3)
+        return
+    s = s.replace(a, b)
+if op == "ver-bump":
+    rep("zod@4.6.7", "zod@4.6.8"); rep(blk, blk.replace("version: 4.6.7", "version: 4.6.8")); rep("      zod: 4.6.7", "      zod: 4.6.8", False)
+elif op == "version-other-name":
+    rep("zod@4.6.7", "evil-zod@1.0.0"); rep(blk, blk.replace("version: 4.6.7", "version: evil-zod@1.0.0")); rep("      zod: 4.6.7", "      zod: evil-zod@1.0.0", False)
+elif op == "alias-other-name":
+    rep("zod@4.6.7", "evil-zod@1.0.0"); rep(blk, "      zod:\n        specifier: npm:evil-zod@1.0.0\n        version: evil-zod@1.0.0"); rep("      zod: 4.6.7", "      zod: evil-zod@1.0.0", False)
+elif op == "extra-package":
+    rep("\npackages:\n", "\npackages:\n\n  evil@1.0.0:\n    resolution: {integrity: sha512-AAAA}\n")
+elif op == "extra-snapshot":
+    rep("\nsnapshots:\n", "\nsnapshots:\n\n  evil@1.0.0: {}\n")
+elif op == "missing-importer":
+    rep("      pino:\n        specifier: 10.4.0\n        version: 10.4.0\n", "")
+else:
+    sys.exit(4)
+open(p, "w").write(s)' "$@"; }
+# nw_apply <unit dir> <variant>
+nw_apply() { local w="$1/pnpm-workspace.yaml"; case "$2" in
+  none) ;;
+  quoted-overrides) printf '"overrides": {zod: "npm:evil@1.0.0"}\n' >>"$w";;
+  packages-dotdot) printf '"packages": ["../../packages/*"]\n' >>"$w";;
+  packages-abs) printf 'packages: ["/etc/evil"]\n' >>"$w";;
+  dup-key) printf 'trustPolicy: no-downgrade\n' >>"$w";;
+  storedir) printf 'storeDir: /tmp/shared-store\n' >>"$w";;
+  low-age) sed -e 's/^minimumReleaseAge: 10080$/minimumReleaseAge: 1440/' "$w" >"$w.t" && mv "$w.t" "$w";;
+  pkg-resolutions) nx_edit "$1/package.json" '"private": true,' '"private": true, "resolutions": {"zod": "1.0.0"},';;
+  pkg-pnpm-overrides) nx_edit "$1/package.json" '"private": true,' '"private": true, "pnpm": {"overrides": {"zod": "npm:evil@1.0.0"}},';;
+  pkg-pnpm-spaced-ext) nx_edit "$1/package.json" '"private": true,' '"private": true, "pnpm" : {"packageExtensions": {}},';;
+  pkg-pnpm-patched) nx_edit "$1/package.json" '"private": true,' '"private": true, "pnpm" : {"patchedDependencies": {}},';;
+  pkg-dupkey) nx_edit "$1/package.json" '"type": "module",' '"type": "module", "type": "commonjs",';;
+  pkg-postinstall) nx_edit "$1/package.json" '"start": "node src/main.ts",' '"postinstall": "node x.js", "start": "node src/main.ts",';;
+  pkg-extra-key) nx_edit "$1/package.json" '"private": true,' '"private": true, "publishConfig": {},';;
+  lock-tarball) nx_resub "$1/pnpm-lock.yaml" 'resolution: \{integrity: [^}]*\}' 'resolution: {tarball: https://evil.example/x.tgz}';;
+  lock-git) nx_resub "$1/pnpm-lock.yaml" 'resolution: \{integrity: [^}]*\}' 'resolution: {type: git, repo: https://evil.example/x.git, commit: abc}';;
+  lock-noint) nx_resub "$1/pnpm-lock.yaml" 'resolution: \{integrity: [^}]*\}' 'resolution: {}';;
+  lock-overrides) nx_edit "$1/pnpm-lock.yaml" "lockfileVersion: '9.0'" $'lockfileVersion: \'9.0\'\noverrides:\n  zod: npm:evil@1.0.0';;
+  lk-settings-url) nx_edit "$1/pnpm-lock.yaml" '  autoInstallPeers: true' $'  autoInstallPeers: true\n  registry: https://evil.example/';;
+  lk-ver-bump) nx_lk "$1/pnpm-lock.yaml" ver-bump;;
+  lk-version-other-name) nx_lk "$1/pnpm-lock.yaml" version-other-name;;
+  lk-spec-mismatch) nx_edit "$1/package.json" '"zod": "4.6.7"' '"zod": "4.6.8"';;
+  lk-extra-importer) nx_edit "$1/package.json" '    "fast-check": "4.10.3",
+' '';;
+  lk-missing-importer) nx_lk "$1/pnpm-lock.yaml" missing-importer;;
+  lk-extra-package) nx_lk "$1/pnpm-lock.yaml" extra-package;;
+  lk-extra-snapshot) nx_lk "$1/pnpm-lock.yaml" extra-snapshot;;
+  alias-other-name) nx_edit "$1/package.json" '"zod": "4.6.7"' '"zod": "npm:evil-zod@1.0.0"'; nx_lk "$1/pnpm-lock.yaml" alias-other-name;;
+  pkg-devpreinstall) nx_edit "$1/package.json" '"start": "node src/main.ts",' '"pnpm:devPreinstall": "node x.js", "start": "node src/main.ts",';;
+  lock-link) nx_edit "$1/pnpm-lock.yaml" '        version: 10.4.0' '        version: link:../evil';;
+esac; }
+NWV="quoted-overrides packages-dotdot packages-abs dup-key storedir low-age pkg-resolutions pkg-pnpm-overrides pkg-pnpm-spaced-ext pkg-pnpm-patched pkg-dupkey pkg-postinstall pkg-extra-key lock-tarball lock-git lock-noint lock-overrides lock-link lk-ver-bump lk-version-other-name lk-spec-mismatch lk-extra-importer lk-missing-importer lk-extra-package lk-extra-snapshot alias-other-name pkg-devpreinstall lk-settings-url"
+# nw_root <module-root> <variant>: the ROOT check refuses (rule node-workspace); `none` must pass
+nw_root() { local d="$tmp/nwr-$2" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; nw_apply "$d/services/api" "$2"
+  out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?
+  if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'node-(workspace|package|lock)' <<<"$out"; fi; }
+nw_root_all() { local v; nw_root "$1" none || return 1; for v in $NWV; do nw_root "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+# nw_unit <service-node-check.sh> <variant>: the UNIT gate refuses; `none` must pass
+nw_unit() { local d="$tmp/nwu-$2" rc; rm -rf "$d"; mkdir -p "$d"; (cd "$mods/service-node/template" && tar --exclude=node_modules -cf - .) | (cd "$d" && tar -xf -)
+  nw_apply "$d" "$2"; "$py" -I -B -c 'pass'; bash "$1" "$d" >"$tmp/nwu.out" 2>&1; rc=$?
+  if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'FAIL (workspace-keys|release-age|exact-pins|json-duplicate-keys|lock-sources)' "$tmp/nwu.out"; fi; }
+nw_unit_all() { local v; nw_unit "$1" none || return 1; for v in $NWV; do nw_unit "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+is "node unit workspace/package.json/lockfile, ROOT layer: 28 variants (quoted overrides, packages escapes, dup keys, storeDir, low age, resolutions, pnpm.{overrides,packageExtensions,patchedDependencies} incl. a spaced colon, postinstall, an extra key, lock tarball/git/no-integrity/overrides/link) are each refused; the shipped file passes" 0 nw_root_all "$R"
+is "node unit workspace/package.json/lockfile, UNIT layer (service-node-check.sh): the same 28 are each refused; the shipped file passes" 0 nw_unit_all "$mods/service-node/scripts/service-node-check.sh"
+# the exemption is root-only: a package.json / pnpm-lock.yaml / pnpm-workspace.yaml in a SUBDIRECTORY of a node unit is still flagged
+nested_flagged() { local d="$tmp/nested" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; mkdir -p "$d/services/api/sub"
+  printf '{"name":"x"}\n' >"$d/services/api/sub/package.json"; : >"$d/services/api/sub/pnpm-lock.yaml"; printf 'engineStrict: true\n' >"$d/services/api/sub/pnpm-workspace.yaml"
+  out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?; [[ $rc -ne 0 ]] && grep -q 'sub/package.json.*stray-package-json' <<<"$out" \
+    && grep -q 'sub/pnpm-lock.yaml.*second-lockfile' <<<"$out" && grep -q 'sub/pnpm-workspace.yaml.*supply-override' <<<"$out"; }
+is "node unit exemption is root-only: a nested package.json, pnpm-lock.yaml and pnpm-workspace.yaml are still flagged" 0 nested_flagged "$R"
+# VERIFY_RUNS_CHECK_FAST against the real unit Makefiles: every listed language's `verify` has check-fast as a prerequisite
+vrcf_pin() { "$py" -I -B - "$1" "$2" <<'E'
+import os, re, sys
+sys.path.insert(0, sys.argv[1] + "/scripts"); sys.dont_write_bytecode = True
+import importlib.util
+sp = importlib.util.spec_from_file_location("mcm", sys.argv[1] + "/scripts/monorepo-ci-matrix.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+mk = {"node": "service-node/template/Makefile", "mongodb": "db-mongo/mongo/Makefile", "redis": "cache-redis/redis/Makefile",
+      "memcached": "cache-memcached/memcached/Makefile", "kafka": "broker-kafka/kafka/Makefile", "sqs": "broker-sqs/sqs/Makefile",
+      "ansible": "infra-ansible/infra/ansible/Makefile", "kubernetes": "infra-kubernetes/deploy/k8s/Makefile",
+      "terraform": "infra-terraform/infra/terraform/Makefile"}
+bad = []
+for lang in m.VERIFY_RUNS_CHECK_FAST:
+    if lang in ("go", "rust", "python"):
+        continue  # pinned against the three templates in section 2
+    if lang not in mk:
+        bad.append("%s is listed but has no Makefile pinned here" % lang); continue
+    t = open(os.path.join(sys.argv[2], mk[lang])).read()
+    r = re.search(r"(?m)^verify:[ \t]*([^\n#]*)", t)
+    if not r or "check-fast" not in r.group(1).split():
+        bad.append("%s: verify does not depend on check-fast in %s" % (lang, mk[lang]))
+for b in bad: print(b)
+sys.exit(1 if bad else 0)
+E
+}
+vrcf_mutated() { vrcf_mutated_for cache-redis/redis/Makefile "$1"; }
+vrcf_mutated_tf() { vrcf_mutated_for infra-terraform/infra/terraform/Makefile "$1"; }
+vrcf_mutated_for() { local victim="$1" v="$tmp/vmods" f; local -a files=(service-node/template/Makefile db-mongo/mongo/Makefile cache-redis/redis/Makefile
+    cache-memcached/memcached/Makefile broker-kafka/kafka/Makefile broker-sqs/sqs/Makefile infra-ansible/infra/ansible/Makefile
+    infra-kubernetes/deploy/k8s/Makefile infra-terraform/infra/terraform/Makefile)
+  rm -rf "$v"; mkdir -p "$v"
+  for f in "${files[@]}"; do mkdir -p "$v/$(dirname "$f")"; cp "$mods/$f" "$v/$f"; done
+  sed -e 's/^verify: check-fast/verify:/' "$v/$victim" >"$v/t" && mv "$v/t" "$v/$victim"; cmp -s "$v/$victim" "$mods/$victim" && return 2
+  vrcf_pin "$2" "$v"; }
+is "VERIFY_RUNS_CHECK_FAST is pinned against the real unit Makefiles (every listed language's verify depends on check-fast)" 0 vrcf_pin "$R" "$mods"
+nw_mutant_unit() { local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
+  "$py" -I -B - "$a" "$old" "$new" <<'E' || { fail "unit mutant: $name" "the edit changed nothing"; return; }
+import sys
+p, old, new = sys.argv[1:4]; s = open(p).read()
+if old not in s: sys.exit(3)
+open(p, "w").write(s.replace(old, new, 1))
+E
+  if nw_unit_all "$a" >/dev/null 2>&1; then fail "unit mutant: $name" "still GREEN"; else pass "unit mutant: $name -> RED (control GREEN)"; fi; }
+vrcf_pin_real() { vrcf_pin "$1" "$mods"; }
 
 # ---- 4. discovery on broken inventories: non-zero, message names the unit
 brk() { # brk <name> <pattern> <root>
@@ -2130,6 +2262,47 @@ amut "database accepts couchdb" '("database", "mongodb"): "mongo",' '("database"
 amut "cache accepts valkey" '("cache", "redis"): "redis",' '("cache", "redis"): "redis", ("cache", "valkey"): "redis",' asm_unknown cache valkey redis
 amut "broker accepts rabbitmq" '("broker", "kafka"): "kafka",' '("broker", "kafka"): "kafka", ("broker", "rabbitmq"): "kafka",' asm_unknown broker rabbitmq kafka
 amut "infra accepts pulumi" '("infra", "ansible"): "infra/ansible",' '("infra", "ansible"): "infra/ansible", ("infra", "pulumi"): "infra/pulumi",' asm_unknown infra pulumi infra/pulumi
+
+# ---- 3d mutants
+mut "node workspace: the whole check removed from the root -> RED" "$CK" '        check_node_workspace(root, od, f)' '        pass' nw_root_all
+mut "node workspace: the key allowlist removed -> RED" "$CK" 'if k not in NODE_WS_KEYS:' 'if False:' nw_root_all
+mut "node workspace: the packages-leaves-the-unit test removed -> RED" "$CK" 'or ".." in body.replace' 'or False and ".." in body.replace' nw_root_all
+mut "node workspace: the release-age floor lowered to 1 -> RED" "$CK" 'mra < floor' 'mra < 1' nw_root_all
+mut "node workspace: the duplicate-key refusal removed (loader) -> RED" "$CK" '            raise yaml.YAMLError("duplicate key' '            pass  # raise yaml.YAMLError("duplicate key' nw_root_all
+mut "node exemption widened to subdirectories -> RED" "$CK" 'if cur in own and name in NODE_UNIT_FILES:' 'if any(cur == o or cur.startswith(o + "/") for o in own) and name in NODE_UNIT_FILES:' nested_flagged
+nw_mutant_unit "an out-of-allowlist key no longer reported" 'bad.append("key %s is outside the allowlist" % k); continue' 'continue'
+nw_mutant_unit "a line that is not a bare key no longer reported (quoted keys pass)" 'bad.append("line %d is not a bare `key: value`" % n); continue' 'continue'
+mut "node package: the check removed from the root -> RED" "$CK" '        check_node_package(root, od, f)' '        pass' nw_root_all
+mut "node lock: the check removed from the root -> RED" "$CK" '        check_node_lock(root, od, f)' '        pass' nw_root_all
+mut "node package: the key allowlist removed -> RED" "$CK" 'elif k not in NODE_PKG_KEYS:' 'elif False:' nw_root_all
+mut "node package: install hooks allowed -> RED" "$CK" 'if NODE_HOOK_RX.fullmatch(name):' 'if False:' nw_root_all
+mut "node lock: top-level keys unchecked -> RED" "$CK" 'if k not in NODE_LOCK_KEYS:' 'if False:' nw_root_all
+mut "node lock: the registry-only resolution rule removed -> RED" "$CK" '        if not isinstance(res, dict) or set(res) != {"integrity"} or not isinstance(res["integrity"], str) \
+                or not NODE_LOCK_INTEGRITY_RX.fullmatch(res["integrity"]):' '        if False:' nw_root_all
+mut "node lock: the non-registry source scan removed -> RED" "$CK" 'if NODE_LOCK_SOURCE_RX.search(v):' 'if False:' nw_root_all
+nw_mutant_unit "package.json key allowlist unchecked" 'for k in d if k not in KEYS]' 'for k in d if False]'
+nw_mutant_unit "install hook scripts allowed" 'if HOOK.fullmatch(k)]' 'if False]'
+nw_mutant_unit "lock top-level sections unchecked" 'if not m or m.group(1) not in TOP or m.group(1) in seen:' 'if not m:'
+nw_mutant_unit "lock resolution shape unchecked" 'if RES.fullmatch(line): res += 1' 'if True: res += 1'
+nw_mutant_unit "lock source scan removed" 'if SRC.search(line):' 'if False:'
+mut "node lock graph: the whole importer/graph check removed -> RED" "$CK" '    check_node_lock_graph(rel, lk, os.path.join(d, "package.json"), f)' '    pass' nw_root_all
+mut "node lock graph: version = specifier unchecked -> RED" "$CK" 'if _lock_base(key) != exp:' 'if False:' nw_root_all
+mut "node lock graph: specifier = package.json unchecked -> RED" "$CK" 'if name in want and spec != want[name]:' 'if False:' nw_root_all
+mut "node lock graph: importer names = package.json names unchecked -> RED" "$CK" 'if set(have) != set(want):' 'if False:' nw_root_all
+mut "node lock graph: unreachable snapshots allowed -> RED" "$CK" 'if set(snaps) != seen:' 'if False:' nw_root_all
+mut "node lock graph: extra packages entry allowed -> RED" "$CK" 'if set(pk) != {_lock_base(k) for k in seen}:' 'if False:' nw_root_all
+mut "node package: an alias to a different package allowed -> RED" "$CK" 'elif ver.startswith("npm:") and ver[4:].rsplit("@", 1)[0] not in (name, NODE_ALIASES.get(name)):' 'elif False:' nw_root_all
+mut "node package: pnpm:* lifecycle scripts allowed -> RED" "$CK" '|prepublish|pnpm:.*")' '|prepublish")' nw_root_all
+nw_mutant_unit "lock: version = specifier unchecked" 'if base(key) != exp:' 'if False:'
+nw_mutant_unit "lock: specifier = package.json unchecked" 'if nm in want and spec != want[nm]:' 'if False:'
+nw_mutant_unit "lock: importer names = package.json names unchecked" 'if set(have) != set(want):' 'if False:'
+nw_mutant_unit "lock: unreachable snapshots allowed" 'if set(snap) != reach:' 'if False:'
+nw_mutant_unit "lock: extra packages entry allowed" 'if pkgkeys != {base(k) for k in reach}:' 'if False:'
+nw_mutant_unit "package.json: an alias to a different package allowed" 'v[4:].rsplit("@", 1)[0] not in (n, ALIAS.get(n))]' 'False]'
+nw_mutant_unit "package.json: pnpm:* lifecycle scripts allowed" '|prepublish|pnpm:.*")' '|prepublish")'
+is "VERIFY_RUNS_CHECK_FAST pin: redis verify without check-fast is RED" 1 vrcf_mutated "$R"
+is "VERIFY_RUNS_CHECK_FAST pin: terraform verify without check-fast is RED" 1 vrcf_mutated_tf "$R"
+mut "VERIFY_RUNS_CHECK_FAST: a language listed whose Makefile is not pinned here -> RED" "$DISC" '"python", "node", "mongodb"' '"python", "node", "mongodb", "zig"' vrcf_pin_real
 
 echo
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"

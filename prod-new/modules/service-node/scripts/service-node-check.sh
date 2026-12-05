@@ -18,7 +18,42 @@ if need package.json; then
     | grep -vE '": "(npm:[^"@]+@)?[0-9]+\.[0-9]+\.[0-9]+"' || true)"
   ndeps="$(awk '/"(dependencies|devDependencies)"/{on=1;next} on&&/^  }/{on=0} on&&/^ +"[^"]+": "/' "$d/package.json" | wc -l | tr -d ' ')"
   [ "$ndeps" -ge 10 ] || fail exact-pins "only $ndeps dependencies found (an empty or unparsed list proves nothing)"
-  grep -qE '"(overrides|resolutions)"|"pnpm": \{' "$d/package.json" && fail exact-pins "overrides/resolutions bypass the pins"
+  # the manifest is PARSED (a grep for "overrides" missed `"pnpm" : {...}` and `"resolutions"` spellings): exact top-level
+  # key allowlist (pnpm, overrides, resolutions, bundled dependencies and every other field are refused), no install-time hook
+  # script, every dependency an exact version or an npm: alias to one; duplicate keys are refused by the check below
+  pkgbad="$(python3 -I -B - "$d/package.json" <<'PYPKG'
+import json, re, sys
+KEYS = {"name", "version", "private", "type", "packageManager", "engines", "imports", "scripts", "dependencies", "devDependencies"}
+HOOK = re.compile(r"(?:pre|post)?(?:install|uninstall|prepare|pack|publish)|prepublishOnly|prepublish|pnpm:.*")
+ALIAS = {"typescript-native": "typescript"}
+DEP = re.compile(r"(?:npm:(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+def h(p):
+    k = [a for a, _ in p]
+    if len(k) != len(set(k)):
+        raise ValueError("duplicate key")
+    return dict(p)
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"), object_pairs_hook=h)
+except ValueError as e:
+    print("unparseable: %s" % e); sys.exit(0)
+bad = []
+if not isinstance(d, dict):
+    bad.append("not an object")
+else:
+    bad += ["key %s is outside the allowlist" % k for k in d if k not in KEYS]
+    sc = d.get("scripts", {})
+    bad += ["install hook script %s" % k for k in (sc if isinstance(sc, dict) else {}) if HOOK.fullmatch(k)]
+    for fld in ("dependencies", "devDependencies"):
+        deps = d.get(fld, {})
+        if not isinstance(deps, dict):
+            bad.append("%s is not an object" % fld); continue
+        bad += ["%s %s is not an exact version" % (fld, n) for n, v in deps.items() if not isinstance(v, str) or not DEP.fullmatch(v)]
+        bad += ["%s %s aliases a different package" % (fld, n) for n, v in deps.items()
+                if isinstance(v, str) and v.startswith("npm:") and v[4:].rsplit("@", 1)[0] not in (n, ALIAS.get(n))]
+print("; ".join(bad))
+PYPKG
+)" || pkgbad="the package.json parse did not run"
+  [ -z "$pkgbad" ] || fail exact-pins "package.json: $pkgbad"
   [ -z "$bad" ] || fail exact-pins "non-exact version: $(echo "$bad" | tr -s ' \n' ' ')"
   python3 -c 'import json,sys
 def h(p):
@@ -51,12 +86,149 @@ if need pnpm-workspace.yaml; then
   one "$w" '^blockExoticSubdeps: true$' || fail exotic-subdeps "blockExoticSubdeps is not true"
 fi
 if [ -f "$d/pnpm-workspace.yaml" ]; then
-  extra="$(grep -E '^[A-Za-z]' "$d/pnpm-workspace.yaml" | cut -d: -f1 | sort -u \
-    | grep -vxE 'engineStrict|strictPeerDependencies|strictDepBuilds|onlyBuiltDependencies|blockExoticSubdeps|minimumReleaseAge|trustPolicy' || true)"
-  [ -z "$extra" ] || fail workspace-keys "key outside the allowlist: $(echo "$extra" | tr '\n' ' ')"
+  # a STRICT flat parse (stdlib only): every line is a comment, blank, or `key: value` with a bare key; quoted keys,
+  # indentation, flow maps, anchors, duplicate keys and any key outside the allowlist are refused (a grep for ^[A-Za-z] let
+  # `"overrides": {...}` and `"packages": [...]` through)
+  wsbad="$(python3 -I -B - "$d/pnpm-workspace.yaml" <<'PYWS'
+import re, sys
+ALLOW = {"engineStrict": "true", "strictPeerDependencies": "true", "strictDepBuilds": "true", "blockExoticSubdeps": "true",
+         "trustPolicy": "no-downgrade", "onlyBuiltDependencies": "[]", "minimumReleaseAge": None}
+seen, bad = set(), []
+for n, line in enumerate(open(sys.argv[1], encoding="utf-8").read().split("\n"), 1):
+    if line.strip() == "" or line.startswith("#"):
+        continue
+    m = re.fullmatch(r"([A-Za-z][A-Za-z0-9]*): (\S+)", line)
+    if not m:
+        bad.append("line %d is not a bare `key: value`" % n); continue
+    k, v = m.groups()
+    if k not in ALLOW:
+        bad.append("key %s is outside the allowlist" % k); continue
+    if k in seen:
+        bad.append("duplicate key %s" % k)
+    seen.add(k)
+    if k == "minimumReleaseAge":
+        if not re.fullmatch(r"[0-9]+", v) or int(v) < 10080:
+            bad.append("minimumReleaseAge is below 10080")
+    elif v != ALLOW[k]:
+        bad.append("%s is not %s" % (k, ALLOW[k]))
+print("; ".join(bad))
+PYWS
+)" || wsbad="the workspace parse did not run"
+  [ -z "$wsbad" ] || fail workspace-keys "pnpm-workspace.yaml: $wsbad"
   one "$d/pnpm-workspace.yaml" '^strictDepBuilds: true$' || fail strict-builds "strictDepBuilds is not true (once)"
 fi
-need pnpm-lock.yaml >/dev/null || true
+if need pnpm-lock.yaml >/dev/null; then
+  # STDLIB-only strict read of the lockfile (no YAML library here): only the five pnpm sections at column 0; every package
+  # entry has exactly one `resolution: {integrity: sha512-...}` line and nothing else; no URL / git / file / link / workspace
+  # source on any line. What this cannot parse it refuses.
+  lockbad="$(python3 -I -B - "$d/pnpm-lock.yaml" "$d/package.json" <<'PYLOCK'
+import json, re, sys
+TOP = {"lockfileVersion", "settings", "importers", "packages", "snapshots"}
+ENTRY = re.compile(r"  '?(?:@[a-z0-9._-]+/)?[a-z0-9._-]+@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?'?:")
+RES = re.compile(r"    resolution: \{integrity: sha512-[A-Za-z0-9+/]+={0,2}\}")
+SRC = re.compile(r"://|git\+|(?:^|[\s:'\"(])(?:link|file|github|git):")
+def unq(s):
+    s = s.strip()
+    return s[1:-1] if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"" else s
+def base(v):
+    return v.split("(", 1)[0]
+bad, seen, sec, entries, res = [], set(), None, 0, 0
+imp, snap, pkgkeys = {}, {}, set()
+fld = name = cur = sub = None
+for n, line in enumerate(open(sys.argv[1], encoding="utf-8").read().split("\n"), 1):
+    if line.strip() == "" or line.startswith("#"):
+        continue
+    if not line.startswith(" "):
+        m = re.fullmatch(r"([A-Za-z]+):(?: .*)?", line)
+        if not m or m.group(1) not in TOP or m.group(1) in seen:
+            bad.append("line %d: top-level `%s` is not a unique pnpm section" % (n, line[:40])); continue
+        sec = m.group(1); seen.add(sec); continue
+    if SRC.search(line):
+        bad.append("line %d: a non-registry source" % n)
+    if sec == "packages":
+        if re.match(r"  [^ ]", line):
+            if not ENTRY.fullmatch(line):
+                bad.append("line %d: package key is not name@exact-version" % n)
+            pkgkeys.add(unq(line.strip()[:-1]))
+            entries += 1
+        elif re.match(r"    resolution:", line):
+            if RES.fullmatch(line): res += 1
+            else: bad.append("line %d: resolution is not exactly {integrity: sha512-...}" % n)
+    elif sec == "importers":
+        if line == "  .:":
+            continue
+        m = re.fullmatch(r"    (dependencies|devDependencies):", line)
+        if m:
+            fld = m.group(1); name = None; continue
+        m = re.fullmatch(r"      ('?)([^ '\"]+)\1:", line)
+        if m and fld:
+            name = m.group(2); imp[(fld, name)] = {}; continue
+        m = re.fullmatch(r"        (specifier|version): (.+)", line)
+        if m and fld and name:
+            imp[(fld, name)][m.group(1)] = unq(m.group(2)); continue
+        bad.append("line %d: unparsed importers line" % n)
+    elif sec == "snapshots":
+        m = re.fullmatch(r"  ('?)([^ '\"]+)\1:(?: \{\})?", line)
+        if m:
+            cur = m.group(2); snap[cur] = []; sub = None; continue
+        if cur is None:
+            bad.append("line %d: unparsed snapshots line" % n); continue
+        if re.fullmatch(r"    (dependencies|optionalDependencies):", line):
+            sub = "dep"; continue
+        if re.fullmatch(r"    (optional: true|transitivePeerDependencies:)", line):
+            sub = "other"; continue
+        m = re.fullmatch(r"      ('?)([^ '\"]+)\1: '?([^ '\"]+)'?", line)
+        if sub == "dep" and m:
+            snap[cur].append("%s@%s" % (m.group(2), m.group(3)) if m.group(3)[:1].isdigit() else m.group(3)); continue
+        if sub == "other" and line.startswith("      - "):
+            continue
+        bad.append("line %d: unparsed snapshots line" % n)
+if "packages" not in seen or entries == 0:
+    bad.append("no packages section")
+if entries != res:
+    bad.append("%d package entries but %d registry resolutions" % (entries, res))
+try:
+    pj = json.load(open(sys.argv[2], encoding="utf-8"))
+except ValueError:
+    pj = None
+roots = []
+if isinstance(pj, dict):
+    for f_ in ("dependencies", "devDependencies"):
+        want = pj.get(f_) or {}
+        have = {k[1]: v for k, v in imp.items() if k[0] == f_}
+        if set(have) != set(want):
+            bad.append("importer %s names differ from package.json" % f_)
+        for nm, ent in have.items():
+            spec, ver = ent.get("specifier"), ent.get("version")
+            if set(ent) != {"specifier", "version"}:
+                bad.append("importer %s %s is not {specifier, version}" % (f_, nm)); continue
+            if nm in want and spec != want[nm]:
+                bad.append("importer %s specifier differs from package.json" % nm)
+            key = ver if spec.startswith("npm:") else nm + "@" + ver
+            exp = spec[4:] if spec.startswith("npm:") else nm + "@" + spec
+            if base(key) != exp:
+                bad.append("importer %s version is not the specifier's own" % nm)
+            roots.append(key)
+else:
+    bad.append("package.json unreadable for the lock comparison")
+reach, todo = set(), list(roots)
+while todo:
+    k = todo.pop()
+    if k in reach:
+        continue
+    reach.add(k)
+    if k not in snap:
+        bad.append("snapshot %s is referenced but missing" % k); continue
+    todo += snap[k]
+if set(snap) != reach:
+    bad.append("snapshots not reachable from the importer")
+if pkgkeys != {base(k) for k in reach}:
+    bad.append("packages and the reachable snapshots differ")
+print("; ".join(bad[:5]))
+PYLOCK
+)" || lockbad="the lockfile parse did not run"
+  [ -z "$lockbad" ] || fail lock-sources "pnpm-lock.yaml: $lockbad"
+fi
 
 # strict TypeScript, stripping-compatible
 if need tsconfig.json; then
