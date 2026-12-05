@@ -33,43 +33,43 @@ echo "== non-vacuity: each container gate goes RED on a broken input"
 # conftest: an unencrypted queue in the plan JSON
 CT="$(sed -n 's/^conftest.image = //p' image.lock)"
 sed 's/"sqs_managed_sse_enabled": *true/"sqs_managed_sse_enabled": false/g' .cache/plan.json > .cache/plan-bad.json
-docker run --rm --init --cpus 1 --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$U":/work -w /work "$CT" test -p policy .cache/plan-bad.json > /dev/null 2>&1
-[[ $? -ne 0 ]]; res $? "conftest RED on a plan with an unencrypted queue"
+docker run --rm --init --cpus 1 --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$U":/work -w /work "$CT" test -p policy .cache/plan-bad.json > /dev/null 2>&1 && r=1 || r=0
+res "$r" "conftest RED on a plan with an unencrypted queue"
 # conftest verify: delete the unencrypted-queue rule, its rego unit test must go RED
 stash policy/plan.rego
 sed 's/not kms_set(rc.change.after)/false/' policy/plan.rego > policy/plan.rego.new && mv policy/plan.rego.new policy/plan.rego
-docker run --rm --init --cpus 1 --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$U":/work -w /work "$CT" verify -p policy > /dev/null 2>&1
-[[ $? -ne 0 ]]; res $? "conftest verify RED when the encryption rule is disabled"
+docker run --rm --init --cpus 1 --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$U":/work -w /work "$CT" verify -p policy > /dev/null 2>&1 && r=1 || r=0
+res "$r" "conftest verify RED when the encryption rule is disabled"
 restore
 # tofu test: drop the TLS deny from the module, the mock_provider test must go RED
 stash modules/sqs-queue/main.tf
 sed 's/"aws:SecureTransport" = "false"/"aws:SecureTransport" = "true"/' modules/sqs-queue/main.tf > modules/sqs-queue/main.tf.new && mv modules/sqs-queue/main.tf.new modules/sqs-queue/main.tf
-make test > "$logs/test-mut.log" 2>&1
-[[ $? -ne 0 ]]; res $? "tofu test RED when the TLS deny condition is flipped"
+make test > "$logs/test-mut.log" 2>&1 && r=1 || r=0
+res "$r" "tofu test RED when the TLS deny condition is flipped"
 restore
 # trivy: a public bucket ACL-less policy is not enough, make the public access block off
 stash modules/state-backend/main.tf
 sed 's/block_public_policy     = true/block_public_policy     = false/' modules/state-backend/main.tf > modules/state-backend/main.tf.new && mv modules/state-backend/main.tf.new modules/state-backend/main.tf
-make trivy > "$logs/trivy-mut.log" 2>&1
-[[ $? -ne 0 ]]; res $? "trivy config RED when the public access block is weakened"
+make trivy > "$logs/trivy-mut.log" 2>&1 && r=1 || r=0
+res "$r" "trivy config RED when the public access block is weakened"
 restore
 # fmt
 stash modules/sqs-queue/outputs.tf
 printf 'output   "x"   {\nvalue=1\n}\n' >> modules/sqs-queue/outputs.tf
-make check-fast > "$logs/fmt-mut.log" 2>&1
-[[ $? -ne 0 ]]; res $? "fmt -check RED on a misformatted file"
+make check-fast > "$logs/fmt-mut.log" 2>&1 && r=1 || r=0
+res "$r" "fmt -check RED on a misformatted file"
 restore
 # terraform-docs: add a variable without regenerating
 stash modules/state-backend/variables.tf
 printf 'variable "extra" {\n  description = "x"\n  type        = string\n  default     = ""\n}\n' >> modules/state-backend/variables.tf
-make docs > "$logs/docs-mut.log" 2>&1
-[[ $? -ne 0 ]]; res $? "terraform-docs --output-check RED on a stale README"
+make docs > "$logs/docs-mut.log" 2>&1 && r=1 || r=0
+res "$r" "terraform-docs --output-check RED on a stale README"
 restore
 # tflint: unused declaration
 stash modules/state-backend/variables.tf
 printf 'variable "unused_thing" {\n  description = "x"\n  type        = string\n  default     = ""\n}\n' >> modules/state-backend/variables.tf
-make lint > "$logs/lint-mut.log" 2>&1
-[[ $? -ne 0 ]]; res $? "tflint RED on an unused variable"
+make lint > "$logs/lint-mut.log" 2>&1 && r=1 || r=0
+res "$r" "tflint RED on an unused variable"
 restore
 
 # effective-policy equality: three ways to sneak a wildcard into the ONE queue policy must turn `tofu test` RED
@@ -83,8 +83,8 @@ for mutant in \
   sed "$mutant" modules/sqs-queue/main.tf > modules/sqs-queue/main.tf.new
   if cmp -s modules/sqs-queue/main.tf.new modules/sqs-queue/main.tf; then echo "FAIL equality mutant $i changed nothing"; bad=$((bad + 1)); continue; fi
   mv modules/sqs-queue/main.tf.new modules/sqs-queue/main.tf
-  make test > "$logs/eq-$i.log" 2>&1
-  [[ $? -ne 0 ]]; res $? "tofu test RED on queue-policy mutant $i (wildcard principal / extra action / extra statement)"
+  make test > "$logs/eq-$i.log" 2>&1 && r=1 || r=0
+  res "$r" "tofu test RED on queue-policy mutant $i (wildcard principal / extra action / extra statement)"
   restore
 done
 echo "$ok ok, $bad failed"
