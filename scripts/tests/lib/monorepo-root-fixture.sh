@@ -2172,6 +2172,9 @@ lbl=zz9; printf '  if enter %s; then :\nfi\n' "$lbl" >> "$orp/scripts/tests/lib/
 got="$(bash "$orp/scripts/tests/monorepo-root-rules-selftest.sh" --identity 2>&1)"; rc=$?
 [[ $rc -eq 2 && "$got" == *"chunk zz9 is an orphan"* ]] || { echo "FAIL conservation: an orphan chunk label was not refused (rc $rc: $got)"; cons_bad=1; }
 bad=$((bad + cons_bad))
-summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
+# identity, checked in EVERY part with code independent of the derivation above: the family and letter the invoking file's name spells, read by sed (FAIL-only, adds no case)
+exp_id="$(printf '%s' "$(basename "${BASH_SOURCE[1]:-none}")" | sed -n -E 's/^monorepo-root-(rules|matrix|tail)-([a-z])-selftest\.sh$/\1\/\2/p; s/^monorepo-root-(rules|matrix|tail)-selftest\.sh$/\1\/a/p')"
+[[ -n "$exp_id" && "$exp_id" == "$MR_PART/$MR_SUB" ]] || { bad=$((bad + 1)); echo "FAIL - part identity: the invoking file '$(basename "${BASH_SOURCE[1]:-none}")' spells part '${exp_id:-none}', this run is part '$MR_PART/$MR_SUB'"; }
+summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; summary+=" (part=$MR_PART/$MR_SUB)"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
 [[ $bad -eq 0 ]]
