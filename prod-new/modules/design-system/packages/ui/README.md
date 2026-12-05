@@ -1075,7 +1075,7 @@ Other guard rules over `src/`: `dangerous-html` (`dangerouslySetInnerHTML`, `inn
 `insertAdjacentHTML`), `module-scope-global` (`document`, `window`, `navigator`, ... read while the module loads, so an
 import is safe on a server), `default-export`, `react-fc` (`FC`, `FunctionComponent`), `any`, `type-assertion` (`as`
 except `as const` and import/export renames), `non-null` (postfix `!`), `ts-directive` (`@ts-ignore`, `@ts-expect-error`,
-`@ts-nocheck`), `inline-style` (a `style` prop or key), `server-directive` (`use client`, `use server`,
+`@ts-nocheck`), `inline-style` (a `style` prop or key; exempt only the `style:` option of an object literal passed directly to `Intl.<Name>(`), `intl-rebind` (`Intl` written as anything but `Intl.<Name>`: the string `Intl`, `.Intl`, `{ Intl: x }`, `namespace Intl`), `server-directive` (`use client`, `use server`,
 `react-server-dom`), `unterminated-string`.
 
 Structure rules: `component-files` (the three files exist, PascalCase directory), `component-not-exported` (an entry in

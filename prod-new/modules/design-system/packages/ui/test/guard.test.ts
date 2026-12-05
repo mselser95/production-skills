@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HAIRLINE_PROPS, KEYWORDS, UNITLESS_OK, valueFindings } from './css.ts';
-import { RULES, cssFindings, indexExports, lex, structureFindings, tsFindings, walk } from './rules.ts';
+import { RULES, cssFindings, indexExports, lex, structureFindings, tsFindings, tsFindingsIn, walk } from './rules.ts';
 import type { Finding, Rule } from './rules.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -46,11 +46,19 @@ describe('the guard has something to guard', () => {
 
 describe('every finding in src', () => {
   it('no TypeScript source has a finding', () => {
-    const found: string[] = [];
-    for (const f of walk(srcDir).filter((x) => /\.tsx?$/.test(x))) {
-      for (const x of tsFindings(readFileSync(join(srcDir, f), 'utf8'), f, KNOWN)) found.push(`${x.file}:${x.line} ${x.rule} ${x.text}`);
-    }
+    const found = tsFindingsIn(srcDir, KNOWN).map((x) => `${x.file}:${x.line} ${x.rule} ${x.text}`);
     expect(found).toEqual([]);
+  });
+
+  it('the source scan reads .mts and .cts files too', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ds-scan-'));
+    try {
+      writeFileSync(join(dir, 'bad.mts'), 'export const x: any = 1;\n');
+      writeFileSync(join(dir, 'bad.cts'), 'export const y: any = 1;\n');
+      expect(tsFindingsIn(dir).map((x) => `${x.file} ${x.rule}`).sort()).toEqual(['bad.cts any', 'bad.mts any']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('no stylesheet has a finding (raw colour, length, duration, or a variable the contract does not offer)', () => {
@@ -159,6 +167,30 @@ const CASES: readonly Case[] = [
   { rule: 'ts-directive', kind: 'ts', bad: '// @ts-ignore\nconst a: number = "x";', good: '// a plain comment\nconst a = 1;' },
   { rule: 'inline-style', kind: 'ts', bad: 'const x = <p style={{ margin: 0 }} />;', good: 'const x = <p className="a" />;\nconst s = el.style;' },
   { rule: 'inline-style', kind: 'ts', bad: 'interface P { style?: object }', good: 'interface P { styled: object }' },
+  // ---- `style:` in an object literal that is a DIRECT argument of `Intl.<Name>(` is the ECMA-402 option, not CSS; nothing else is exempt
+  { rule: 'inline-style', kind: 'ts', bad: "const o = { style: { margin: 0 } };", good: "const f = new Intl.NumberFormat('en', { style: 'percent' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "fn({ style: 'x' });", good: 'const f = Intl.NumberFormat(l, { minimumFractionDigits: 2, style: f });' },
+  { rule: 'inline-style', kind: 'ts', bad: "new Intl.NumberFormat(l, { nested: { style: 'x' } });", good: "new Intl.NumberFormat(\n  locale,\n  {\n    style: 'currency',\n    currency,\n  },\n);" },
+  { rule: 'inline-style', kind: 'ts', bad: "const opts = { style: 'currency' };\nnew Intl.NumberFormat(l, opts);", good: "new Intl.DateTimeFormat(l, { dateStyle: 'short' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "Intl2.NumberFormat(l, { style: 'x' });", good: "new Intl.NumberFormat(l, { style: 'unit' }).format(n);" },
+  { rule: 'inline-style', kind: 'ts', bad: "x.Intl.NumberFormat(l, { style: 'x' });", good: "Intl.NumberFormat(l, { style: 'x' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "new Intl.NumberFormat(l, [{ style: 'x' }]);", good: "new Intl.NumberFormat(l, { style: 'x' });" },
+  // ---- fail closed: a shadowed or re-bound `Intl`, and JSX text that merely looks like an Intl call, exempt nothing
+  { rule: 'inline-style', kind: 'ts', bad: "const Intl = { NumberFormat: (a, o) => o };\nconst x = <p {...Intl.NumberFormat(0, { style: { margin: 'var(--s)' } })} />;", good: "new Intl.NumberFormat(l, { style: 'x' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "import * as Intl from './x';\nIntl.NumberFormat(l, { style: 'x' });", good: "new Intl.NumberFormat(l, { style: 'x' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "const { Intl } = g;\nIntl.NumberFormat(l, { style: 'x' });", good: "new Intl.NumberFormat(l, { style: 'x' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "function f(Intl) { return Intl.NumberFormat(l, { style: 'x' }); }", good: "new Intl.NumberFormat(l, { style: 'x' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "const a = [<p>see Intl.NumberFormat(</p>, { style: 'x' }];", good: "new Intl.NumberFormat(l, { style: 'x' });" },
+  { rule: 'inline-style', kind: 'ts', bad: "const a = <p>Intl.NumberFormat(</p>;\nconst b = cloneElement(e, { style: { margin: 0 } });", good: "new Intl.NumberFormat(l, { style: 'x' });" },
+  // ---- `Intl` may only be read as `Intl.<Name>`: any rebind is a finding in its own right
+  { rule: 'intl-rebind', kind: 'ts', bad: "Object.defineProperty(globalThis, 'Intl', { value: {} });", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
+  { rule: 'intl-rebind', kind: 'ts', bad: "globalThis.Intl = x;", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
+  { rule: 'intl-rebind', kind: 'ts', bad: "const y = window['Intl'];", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
+  { rule: 'intl-rebind', kind: 'ts', bad: "const o = { Intl: x };", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
+  { rule: 'intl-rebind', kind: 'ts', bad: "namespace Intl.Fmt {}", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
+  { rule: 'intl-rebind', kind: 'ts', bad: "module Intl {}", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
+  { rule: 'intl-rebind', kind: 'ts', bad: "Object.defineProperty(globalThis, `Intl`, x);", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
+  { rule: 'intl-rebind', kind: 'ts', bad: "globalThis[`Intl`] = f;", good: "const f = new Intl.NumberFormat(l, { style: 'x' });\n// Intl is the namespace" },
   { rule: 'server-directive', kind: 'ts', bad: "'use client';\nexport const a = 1;", good: "const note = 'use the client';" },
   { rule: 'server-directive', kind: 'ts', bad: "import x from 'react-server-dom-webpack/client';", good: "import { x } from 'react';" },
   { rule: 'unterminated-string', kind: 'ts', bad: "const x = <p>Don't</p>;", good: 'const x = <p>Do not</p>;' },
@@ -169,7 +201,7 @@ describe('each rule fires on a bad fixture and stays quiet on a good one', () =>
     const structural: Rule[] = ['component-files', 'export-without-test', 'component-not-exported', 'css-not-imported', 'accessible-name-call'];
     const covered = new Set(CASES.map((c) => c.rule));
     expect(RULES.filter((r) => !covered.has(r) && !structural.includes(r))).toEqual([]);
-    expect(RULES).toHaveLength(23);
+    expect(RULES).toHaveLength(24);
   });
 
   for (const [n, c] of CASES.entries()) {
