@@ -415,7 +415,7 @@ for j, job in d["jobs"].items():
         bad.append("job %s has a job-level if (%r): only `required` (always()) and `e2e` (has_e2e == 'true') may" % (j, job["if"]))
     for s in job.get("steps", []):
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
-        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"]))):
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
 for j, job in d["jobs"].items():
@@ -1284,6 +1284,221 @@ is "discovery refuses: a database whose Makefile is a catch-all (message names t
 is "discovery refuses: a database whose Makefile make cannot read (message names the unit)" 0 d_db_broken "$R"
 is "discovery: a missing OPTIONAL target is a visible skip (notice on stderr), not a failure" 0 d_skip_visible "$R"
 
+# ---- 3c. the kinds cache / broker / infra, the languages node and mongodb: each is registered, discovered and assembled,
+# and an UNKNOWN language under each of them is refused. Every case below is mutated once per kind (its registry entry removed -> RED).
+NKU='api service node services/api|mongo database mongodb mongo|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
+# fx_nk: one unit of EACH new kind/language, each with a Makefile that has check-fast, verify and test
+fx_nk() { local r lines=() u id k l p ua
+  IFS='|' read -r -a ua <<<"$NKU"
+  for u in "${ua[@]}"; do read -r id k l p <<<"$u"; lines+=("{ id: \"$id\", kind: \"$k\", language: \"$l\", path: \"$p\" }"); done
+  r="$(mkinv nk "${lines[@]}")"
+  for u in "${ua[@]}"; do read -r id k l p <<<"$u"; mkunit "$r" "$p" $'.PHONY: check-fast verify test\ncheck-fast verify test:\n\t@echo ok'; done
+  echo "$r"; }
+# d_nk <module>: discovery lists all ten with the expected targets (verify alone where the unit's verify runs check-fast: VERIFY_RUNS_CHECK_FAST)
+d_nk() { local r out; r="$(fx_nk)"; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
+  "$py" -I -B -c 'import json,sys
+inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
+want = {"api": ("service","node","services/api","verify"), "mongo": ("database","mongodb","mongo","verify test"),
+        "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
+        "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"),
+        "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","verify"),
+        "ansible": ("infra","ansible","infra/ansible","verify"), "k8s": ("infra","kubernetes","deploy/k8s","verify")}
+sys.exit(0 if inc == want else 1)' "$out"; }
+# d_nk_unknown <module> <kind> <language> <path>: a unit of an unregistered language under a registered kind is refused by name
+d_nk_unknown() { local r out rc; r="$(mkinv "nku-$2" "{ id: \"x\", kind: \"$2\", language: \"$3\", path: \"$4\" }")"
+  mkunit "$r" "$4" $'.PHONY: check-fast verify\ncheck-fast verify:\n\t@echo ok'
+  out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
+  [[ $rc -ne 0 ]] && grep -q "language '$3' not allowed for kind $2" <<<"$out"; }
+# d_nk_path <module>: a registered language at the WRONG path is refused (the fixed-path rule)
+d_nk_path() { local r out rc; r="$(mkinv nkpath "{ id: \"x\", kind: \"cache\", language: \"redis\", path: \"cache/redis\" }")"
+  mkunit "$r" cache/redis $'.PHONY: check-fast verify\ncheck-fast verify:\n\t@echo ok'
+  out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
+  [[ $rc -ne 0 ]] && grep -q "path 'cache/redis' must be redis" <<<"$out"; }
+is "kinds: one unit of each new kind/language (node, mongodb, redis, memcached, kafka, nats, sqs, terraform, ansible, kubernetes) is discovered with its targets" 0 d_nk "$R"
+is "kinds: a registered language at the wrong path is refused (cache redis at cache/redis)" 0 d_nk_path "$R"
+for nu in "service bun services/x" "database couchdb mongo" "cache valkey redis" "broker rabbitmq kafka" "infra pulumi infra/pulumi"; do
+  read -r nk nl np <<<"$nu"
+  is "kinds: an unknown language under kind $nk ($nl) is refused" 0 d_nk_unknown "$R" "$nk" "$nl" "$np"
+done
+CK="scripts/monorepo_check.py"
+# the CI workflow: every new language has a toolchain step, a run branch and an allowed `if` (langtable above), and the unit-path step takes every fixed path
+pathok() { local p; for p in db mongo redis memcached kafka nats sqs infra/terraform infra/ansible deploy/k8s; do
+  "$py" -I -B -c 'import re,sys,yaml
+steps = yaml.safe_load(open(sys.argv[1] + "/.github/workflows/monorepo-ci.yml"))["jobs"]["units"]["steps"]
+run = next(s["run"] for s in steps if "validate the unit path" in s.get("name", ""))
+rx = re.search(r"=~ (\S+) \]\]", run).group(1)
+sys.exit(0 if re.fullmatch(rx, sys.argv[2]) else 1)' "$1" "$p" || return 1; done; }
+is "workflow: the unit-path step accepts every fixed unit path" 0 pathok "$R"
+# the assembler: one unit of each new kind assembles (db-postgres beside db-mongo: one database unit PER LANGUAGE) and passes monorepo_check
+asm_nk() { local a="$1" d="$tmp/nk-asm"; rm -rf "$d"
+  "$py" -I -B "$a" --modules-dir "$mods" --dest "$d" --layout monorepo --module monorepo-root \
+    --unit service-node:api --module db-postgres --module db-mongo --module cache-redis --module cache-memcached --module broker-kafka --module broker-nats \
+    --module broker-sqs --module infra-ansible --module infra-kubernetes --slot REPO=demo-repo --slot OWNER=demo-owner >"$tmp/nk-asm.out" 2>&1 || { cat "$tmp/nk-asm.out"; return 1; }
+  [[ "$(grep -c '^  - {' "$d/repo.yaml")" -ge 10 ]] || return 1
+  "$py" -I -B "$d/scripts/monorepo_check.py" check "$d"; }
+nkn=0; asmv() { nkn=$((nkn + 1)); local c="$tmp/asm-m$nkn"; mkdir -p "$c"; cp "$asm" "$c/assemble.py"; echo "$c/assemble.py"; }
+is "assembler: one unit of each new kind (node service, mongodb beside sql, redis, memcached, kafka, nats, sqs, ansible, kubernetes) assembles and monorepo_check passes" 0 asm_nk "$asm"
+# asm_unknown <assemble.py> <kind> <language> <path>: a module declaring an unregistered language under a fixed-path kind is refused
+asm_unknown() { local x="$tmp/xm-$2" d="$tmp/xm-dest-$2"; rm -rf "$x" "$d"; mkdir -p "$x/xmod/$4"; : >"$x/xmod/$4/f.txt"
+  printf '{"id":"xmod","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"%s","placement":{"%s/**":"root"},"units":[{"id":"x","kind":"%s","language":"%s","path":"%s"}]}\n' "$2" "${4%%/*}" "$2" "$3" "$4" >"$x/xmod/module.json"
+  local out rc; out="$("$py" -I -B "$1" --modules-dir "$x" --dest "$d" --layout monorepo --module xmod 2>&1)"; rc=$?
+  [[ $rc -ne 0 ]] && grep -q "language '$3' is not registered for kind $2" <<<"$out"; }
+for nu in "database couchdb mongo" "cache valkey redis" "broker rabbitmq kafka" "infra pulumi infra/pulumi"; do
+  read -r nk nl np <<<"$nu"
+  is "assembler: an unknown language under kind $nk ($nl) is refused (exit non-zero, named)" 0 asm_unknown "$asm" "$nk" "$nl" "$np"
+done
+amut() { local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
+  if ! "$chk" "$asm" "$@" >/dev/null 2>&1; then fail "control for assembler mutant: $name" "the unmutated assembler fails the check"; return; fi
+  if ! "$py" -I -B - "$a" "$old" "$new" <<'E'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+if old not in s:
+    sys.exit(3)
+open(p, "w").write(s.replace(old, new, 1))
+E
+  then fail "assembler mutant: $name" "the edit changed nothing"; return; fi
+  if "$chk" "$a" "$@" >/dev/null 2>&1; then fail "assembler mutant: $name" "still GREEN after the edit"; else pass "assembler mutant: $name -> RED (control GREEN)"; fi; }
+# the two path tables are one table
+fixed_equal() { "$py" -I -B -c 'import re,sys
+def tab(p, name):
+    s = open(p).read(); m = re.search(name + r" = \{(.*?)\}", s, re.S); return sorted(re.findall(r"\(\"(\w+)\", \"(\w+)\"\): \"([\w/]+)\"", m.group(1)))
+a, b = tab(sys.argv[1], "FIXED_PATHS"), tab(sys.argv[2], "FIXED_PATHS")
+sys.exit(0 if a == b and len(a) == 10 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
+is "the assembler's FIXED_PATHS and monorepo_check's are the same ten rows" 0 fixed_equal
+
+# ---- 3d. a node unit's own pnpm-workspace.yaml (root layer: monorepo_check; unit layer: service-node-check.sh), the
+# VERIFY_RUNS_CHECK_FAST pin against the real unit Makefiles, and the exemption staying root-only
+nwtree="$tmp/nwtree"
+A --dest "$nwtree" --layout monorepo --module monorepo-root --unit service-node:api --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 || fail "assemble the node-unit tree"
+nx_edit() { "$py" -I -B -c 'import sys
+p, o, n = sys.argv[1:4]; s = open(p).read()
+if o not in s: sys.exit(3)
+open(p, "w").write(s.replace(o, n, 1))' "$@"; }
+nx_resub() { "$py" -I -B -c 'import re, sys
+p, o, n = sys.argv[1:4]; s = open(p).read(); r, k = re.subn(o, lambda m: n, s, count=1)
+if k != 1: sys.exit(3)
+open(p, "w").write(r)' "$@"; }
+nx_lk() { "$py" -I -B -c 'import sys
+p, op = sys.argv[1:3]; s = open(p).read()
+blk = "      zod:\n        specifier: 4.6.7\n        version: 4.6.7"
+def rep(a, b, must=True):
+    global s
+    if a not in s:
+        if must: sys.exit(3)
+        return
+    s = s.replace(a, b)
+if op == "ver-bump":
+    rep("zod@4.6.7", "zod@4.6.8"); rep(blk, blk.replace("version: 4.6.7", "version: 4.6.8")); rep("      zod: 4.6.7", "      zod: 4.6.8", False)
+elif op == "version-other-name":
+    rep("zod@4.6.7", "evil-zod@1.0.0"); rep(blk, blk.replace("version: 4.6.7", "version: evil-zod@1.0.0")); rep("      zod: 4.6.7", "      zod: evil-zod@1.0.0", False)
+elif op == "alias-other-name":
+    rep("zod@4.6.7", "evil-zod@1.0.0"); rep(blk, "      zod:\n        specifier: npm:evil-zod@1.0.0\n        version: evil-zod@1.0.0"); rep("      zod: 4.6.7", "      zod: evil-zod@1.0.0", False)
+elif op == "extra-package":
+    rep("\npackages:\n", "\npackages:\n\n  evil@1.0.0:\n    resolution: {integrity: sha512-AAAA}\n")
+elif op == "extra-snapshot":
+    rep("\nsnapshots:\n", "\nsnapshots:\n\n  evil@1.0.0: {}\n")
+elif op == "missing-importer":
+    rep("      pino:\n        specifier: 10.4.0\n        version: 10.4.0\n", "")
+else:
+    sys.exit(4)
+open(p, "w").write(s)' "$@"; }
+# nw_apply <unit dir> <variant>
+nw_apply() { local w="$1/pnpm-workspace.yaml"; case "$2" in
+  none) ;;
+  quoted-overrides) printf '"overrides": {zod: "npm:evil@1.0.0"}\n' >>"$w";;
+  packages-dotdot) printf '"packages": ["../../packages/*"]\n' >>"$w";;
+  packages-abs) printf 'packages: ["/etc/evil"]\n' >>"$w";;
+  dup-key) printf 'trustPolicy: no-downgrade\n' >>"$w";;
+  storedir) printf 'storeDir: /tmp/shared-store\n' >>"$w";;
+  low-age) sed -e 's/^minimumReleaseAge: 10080$/minimumReleaseAge: 1440/' "$w" >"$w.t" && mv "$w.t" "$w";;
+  pkg-resolutions) nx_edit "$1/package.json" '"private": true,' '"private": true, "resolutions": {"zod": "1.0.0"},';;
+  pkg-pnpm-overrides) nx_edit "$1/package.json" '"private": true,' '"private": true, "pnpm": {"overrides": {"zod": "npm:evil@1.0.0"}},';;
+  pkg-pnpm-spaced-ext) nx_edit "$1/package.json" '"private": true,' '"private": true, "pnpm" : {"packageExtensions": {}},';;
+  pkg-pnpm-patched) nx_edit "$1/package.json" '"private": true,' '"private": true, "pnpm" : {"patchedDependencies": {}},';;
+  pkg-dupkey) nx_edit "$1/package.json" '"type": "module",' '"type": "module", "type": "commonjs",';;
+  pkg-postinstall) nx_edit "$1/package.json" '"start": "node src/main.ts",' '"postinstall": "node x.js", "start": "node src/main.ts",';;
+  pkg-extra-key) nx_edit "$1/package.json" '"private": true,' '"private": true, "publishConfig": {},';;
+  lock-tarball) nx_resub "$1/pnpm-lock.yaml" 'resolution: \{integrity: [^}]*\}' 'resolution: {tarball: https://evil.example/x.tgz}';;
+  lock-git) nx_resub "$1/pnpm-lock.yaml" 'resolution: \{integrity: [^}]*\}' 'resolution: {type: git, repo: https://evil.example/x.git, commit: abc}';;
+  lock-noint) nx_resub "$1/pnpm-lock.yaml" 'resolution: \{integrity: [^}]*\}' 'resolution: {}';;
+  lock-overrides) nx_edit "$1/pnpm-lock.yaml" "lockfileVersion: '9.0'" $'lockfileVersion: \'9.0\'\noverrides:\n  zod: npm:evil@1.0.0';;
+  lk-settings-url) nx_edit "$1/pnpm-lock.yaml" '  autoInstallPeers: true' $'  autoInstallPeers: true\n  registry: https://evil.example/';;
+  lk-ver-bump) nx_lk "$1/pnpm-lock.yaml" ver-bump;;
+  lk-version-other-name) nx_lk "$1/pnpm-lock.yaml" version-other-name;;
+  lk-spec-mismatch) nx_edit "$1/package.json" '"zod": "4.6.7"' '"zod": "4.6.8"';;
+  lk-extra-importer) nx_edit "$1/package.json" '    "fast-check": "4.10.3",
+' '';;
+  lk-missing-importer) nx_lk "$1/pnpm-lock.yaml" missing-importer;;
+  lk-extra-package) nx_lk "$1/pnpm-lock.yaml" extra-package;;
+  lk-extra-snapshot) nx_lk "$1/pnpm-lock.yaml" extra-snapshot;;
+  alias-other-name) nx_edit "$1/package.json" '"zod": "4.6.7"' '"zod": "npm:evil-zod@1.0.0"'; nx_lk "$1/pnpm-lock.yaml" alias-other-name;;
+  pkg-devpreinstall) nx_edit "$1/package.json" '"start": "node src/main.ts",' '"pnpm:devPreinstall": "node x.js", "start": "node src/main.ts",';;
+  lock-link) nx_edit "$1/pnpm-lock.yaml" '        version: 10.4.0' '        version: link:../evil';;
+esac; }
+NWV="quoted-overrides packages-dotdot packages-abs dup-key storedir low-age pkg-resolutions pkg-pnpm-overrides pkg-pnpm-spaced-ext pkg-pnpm-patched pkg-dupkey pkg-postinstall pkg-extra-key lock-tarball lock-git lock-noint lock-overrides lock-link lk-ver-bump lk-version-other-name lk-spec-mismatch lk-extra-importer lk-missing-importer lk-extra-package lk-extra-snapshot alias-other-name pkg-devpreinstall lk-settings-url"
+# nw_root <module-root> <variant>: the ROOT check refuses (rule node-workspace); `none` must pass
+nw_root() { local d="$tmp/nwr-$2" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; nw_apply "$d/services/api" "$2"
+  out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?
+  if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'node-(workspace|package|lock)' <<<"$out"; fi; }
+nw_root_all() { local v; nw_root "$1" none || return 1; for v in $NWV; do nw_root "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+# nw_unit <service-node-check.sh> <variant>: the UNIT gate refuses; `none` must pass
+nw_unit() { local d="$tmp/nwu-$2" rc; rm -rf "$d"; mkdir -p "$d"; (cd "$mods/service-node/template" && tar --exclude=node_modules -cf - .) | (cd "$d" && tar -xf -)
+  nw_apply "$d" "$2"; "$py" -I -B -c 'pass'; bash "$1" "$d" >"$tmp/nwu.out" 2>&1; rc=$?
+  if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'FAIL (workspace-keys|release-age|exact-pins|json-duplicate-keys|lock-sources)' "$tmp/nwu.out"; fi; }
+nw_unit_all() { local v; nw_unit "$1" none || return 1; for v in $NWV; do nw_unit "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+is "node unit workspace/package.json/lockfile, ROOT layer: 28 variants (quoted overrides, packages escapes, dup keys, storeDir, low age, resolutions, pnpm.{overrides,packageExtensions,patchedDependencies} incl. a spaced colon, postinstall, an extra key, lock tarball/git/no-integrity/overrides/link) are each refused; the shipped file passes" 0 nw_root_all "$R"
+is "node unit workspace/package.json/lockfile, UNIT layer (service-node-check.sh): the same 28 are each refused; the shipped file passes" 0 nw_unit_all "$mods/service-node/scripts/service-node-check.sh"
+# the exemption is root-only: a package.json / pnpm-lock.yaml / pnpm-workspace.yaml in a SUBDIRECTORY of a node unit is still flagged
+nested_flagged() { local d="$tmp/nested" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; mkdir -p "$d/services/api/sub"
+  printf '{"name":"x"}\n' >"$d/services/api/sub/package.json"; : >"$d/services/api/sub/pnpm-lock.yaml"; printf 'engineStrict: true\n' >"$d/services/api/sub/pnpm-workspace.yaml"
+  out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?; [[ $rc -ne 0 ]] && grep -q 'sub/package.json.*stray-package-json' <<<"$out" \
+    && grep -q 'sub/pnpm-lock.yaml.*second-lockfile' <<<"$out" && grep -q 'sub/pnpm-workspace.yaml.*supply-override' <<<"$out"; }
+is "node unit exemption is root-only: a nested package.json, pnpm-lock.yaml and pnpm-workspace.yaml are still flagged" 0 nested_flagged "$R"
+# VERIFY_RUNS_CHECK_FAST against the real unit Makefiles: every listed language's `verify` has check-fast as a prerequisite
+vrcf_pin() { "$py" -I -B - "$1" "$2" <<'E'
+import os, re, sys
+sys.path.insert(0, sys.argv[1] + "/scripts"); sys.dont_write_bytecode = True
+import importlib.util
+sp = importlib.util.spec_from_file_location("mcm", sys.argv[1] + "/scripts/monorepo-ci-matrix.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+mk = {"node": "service-node/template/Makefile", "mongodb": "db-mongo/mongo/Makefile", "redis": "cache-redis/redis/Makefile",
+      "memcached": "cache-memcached/memcached/Makefile", "kafka": "broker-kafka/kafka/Makefile", "sqs": "broker-sqs/sqs/Makefile",
+      "ansible": "infra-ansible/infra/ansible/Makefile", "kubernetes": "infra-kubernetes/deploy/k8s/Makefile",
+      "terraform": "infra-terraform/infra/terraform/Makefile"}
+bad = []
+for lang in m.VERIFY_RUNS_CHECK_FAST:
+    if lang in ("go", "rust", "python"):
+        continue  # pinned against the three templates in section 2
+    if lang not in mk:
+        bad.append("%s is listed but has no Makefile pinned here" % lang); continue
+    t = open(os.path.join(sys.argv[2], mk[lang])).read()
+    r = re.search(r"(?m)^verify:[ \t]*([^\n#]*)", t)
+    if not r or "check-fast" not in r.group(1).split():
+        bad.append("%s: verify does not depend on check-fast in %s" % (lang, mk[lang]))
+for b in bad: print(b)
+sys.exit(1 if bad else 0)
+E
+}
+vrcf_mutated() { vrcf_mutated_for cache-redis/redis/Makefile "$1"; }
+vrcf_mutated_tf() { vrcf_mutated_for infra-terraform/infra/terraform/Makefile "$1"; }
+vrcf_mutated_for() { local victim="$1" v="$tmp/vmods" f; local -a files=(service-node/template/Makefile db-mongo/mongo/Makefile cache-redis/redis/Makefile
+    cache-memcached/memcached/Makefile broker-kafka/kafka/Makefile broker-sqs/sqs/Makefile infra-ansible/infra/ansible/Makefile
+    infra-kubernetes/deploy/k8s/Makefile infra-terraform/infra/terraform/Makefile)
+  rm -rf "$v"; mkdir -p "$v"
+  for f in "${files[@]}"; do mkdir -p "$v/$(dirname "$f")"; cp "$mods/$f" "$v/$f"; done
+  sed -e 's/^verify: check-fast/verify:/' "$v/$victim" >"$v/t" && mv "$v/t" "$v/$victim"; cmp -s "$v/$victim" "$mods/$victim" && return 2
+  vrcf_pin "$2" "$v"; }
+is "VERIFY_RUNS_CHECK_FAST is pinned against the real unit Makefiles (every listed language's verify depends on check-fast)" 0 vrcf_pin "$R" "$mods"
+nw_mutant_unit() { local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
+  "$py" -I -B - "$a" "$old" "$new" <<'E' || { fail "unit mutant: $name" "the edit changed nothing"; return; }
+import sys
+p, old, new = sys.argv[1:4]; s = open(p).read()
+if old not in s: sys.exit(3)
+open(p, "w").write(s.replace(old, new, 1))
+E
+  if nw_unit_all "$a" >/dev/null 2>&1; then fail "unit mutant: $name" "still GREEN"; else pass "unit mutant: $name -> RED (control GREEN)"; fi; }
+vrcf_pin_real() { vrcf_pin "$1" "$mods"; }
+
 # ---- 4. discovery on broken inventories: non-zero, message names the unit
 brk() { # brk <name> <pattern> <root>
   local out rc; out="$(disc "$R" "$3" 2>&1 >/dev/null)"; rc=$?
@@ -1334,7 +1549,7 @@ mut "discovery returns an empty matrix on a missing file" "$DISC" "    bad = mc.
 mut "discovery accepts an inventory with zero units" "$DISC" "    if not data[\"units\"]:" "    if False:" d_empty
 mut "discovery: directory check removed" "$DISC" 'if pp is None and not os.path.isdir(os.path.join(root, u["path"])):' "if False:" d_nodir
 mut "discovery: symlink / outside-root check removed" "$DISC" 'pp = mc.path_problem(root, u["path"])' "pp = None" d_link
-mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] ||' "" pathstep
+mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|mongo|redis|memcached|kafka|nats|sqs|infra/terraform|infra/ansible|deploy/k8s)$ ]] ||' "" pathstep
 CHK_REF="$(grep -o 'actions/checkout@[0-9a-f]\{40\}' "$modsrc/$WF" | head -n 1)"
 CHK_SHA="${CHK_REF#actions/checkout@}"
 CHK_USES="$(grep -o -m1 "actions/checkout@$CHK_SHA # [^ ]*" "$modsrc/$WF" | head -n 1)"
@@ -1508,7 +1723,7 @@ mut "the run step reads LANGUAGE without declaring it (static rule)" "$WF" "    
 " "" static
 # discovery runs verify only for a service (check-fast is a prerequisite of verify): behaviour on the assembled mixed tree
 m_mixed() { matches "$mixed" "$1"; }
-mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
+mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] in mc.MAKE_KINDS and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
 # step-level and job-level conditions
 mut "a step-level if never on the run-the-targets step" "$WF" "      - name: run the unit's targets
         env:" "      - name: run the unit's targets
@@ -1558,7 +1773,7 @@ mut "persist-credentials removed from the root job checkout" "$WF" "          pe
 mut "root job runs the wrong target" "$WF" "run: make settings-check" "run: make check-fast" static
 mut "pnpm install without --ignore-scripts" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" static
 mut "pnpm install without --ignore-scripts (behaviour: the fake pnpm sees the arguments)" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" tsstep
-mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql) make -C "$UNIT_PATH" "$t" || true;;' runfail
+mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
 mut "run step: || true on the go verify make" "$WF" 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"' 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base" || true' runfail
 mut "run step: the ts leg skips the type check (typecheck)" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) [ "$t" = typecheck ] || pnpm --dir "$UNIT_PATH" run "$t";;' runstep
 mut "run step: || true on the ts pnpm run" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) pnpm --dir "$UNIT_PATH" run "$t" || true;;' runfail
@@ -1573,7 +1788,7 @@ mut "discovery: optional targets are not detected (only the mandatory ones)" "$D
 mut "discovery: a ts package's matrix entries drop the type check (typecheck)" "$DISC" 'for sc in mc.ts_steps(t)]' 'for sc in mc.ts_steps(t) if sc != "typecheck"]' d_optional
 mut "discovery: a ts package also asks verify (the type check and the tests would run twice)" "$DISC" '[t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS' 'list(ORDER) if u["kind"] in mc.TS_KINDS' d_optional
 mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
-mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python")' '("go", "rust", "python", "zig")' langtable
+mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python", "node")' '("go", "rust", "python", "node", "zig")' langtable
 
 # ---- 6. the browser tier: discovery's e2e and has_e2e outputs, the old matrix output unchanged, and the workflow's e2e rules
 DG="$(printf 'a%.0s' $(seq 64))"
@@ -2012,6 +2227,82 @@ if [[ -n "$al" && "$sc_probe" == *SC2015* ]]; then
   [[ -s "$tmp/al_mod.out" ]] && sed 's/^/     al_mod: /' "$tmp/al_mod.out"
 else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 for the old guard line [ ] && [ ] || { echo; exit 1; } (0.9.0 does, 0.11.0 does not), or no actionlint: the recogniser mutants above are the cover"; fi
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
+
+# ---- 3c mutants (they need mut(), defined above)
+CK="scripts/monorepo_check.py"
+mut "kind registry: service loses node -> RED" "$CK" '("go", "rust", "python", "node")' '("go", "rust", "python")' d_nk
+mut "kind registry: database loses mongodb -> RED" "$CK" '("sql", "mongodb")' '("sql",)' d_nk
+mut "kind registry: cache removed -> RED" "$CK" '"cache": (None, ("redis", "memcached")),' '' d_nk
+mut "kind registry: broker removed -> RED" "$CK" '"broker": (None, ("kafka", "nats", "sqs")),' '' d_nk
+mut "kind registry: infra removed -> RED" "$CK" '"infra": (None, ("terraform", "ansible", "kubernetes"))}' '"database": (None, ("sql", "mongodb"))}' d_nk
+mut "make-driven kinds: cache dropped from MAKE_KINDS (it would fall into pnpm) -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "broker", "infra")' d_nk
+mut "make-driven kinds: broker dropped from MAKE_KINDS -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "cache", "infra")' d_nk
+mut "make-driven kinds: infra dropped from MAKE_KINDS -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "cache", "broker")' d_nk
+mut "fixed path: mongodb moved off mongo -> RED" "$CK" '("database", "mongodb"): "mongo"' '("database", "mongodb"): "mongo2"' d_nk
+mut "fixed path: cache redis moved -> RED" "$CK" '("cache", "redis"): "redis"' '("cache", "redis"): "cache/redis2"' d_nk
+mut "fixed path: broker sqs moved -> RED" "$CK" '("broker", "sqs"): "sqs"' '("broker", "sqs"): "sqs2"' d_nk
+mut "fixed path: infra kubernetes moved -> RED" "$CK" '("infra", "kubernetes"): "deploy/k8s"' '("infra", "kubernetes"): "k8s"' d_nk
+mut "discovery: node left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "mongodb"' '"python", "mongodb"' d_nk
+mut "unknown language: service accepts bun -> RED" "$CK" '("go", "rust", "python", "node")' '("go", "rust", "python", "node", "bun")' d_nk_unknown service bun services/x
+mut "unknown language: database accepts couchdb -> RED" "$CK" '("sql", "mongodb")' '("sql", "mongodb", "couchdb")' d_nk_unknown database couchdb mongo
+mut "unknown language: cache accepts valkey -> RED" "$CK" '("redis", "memcached")' '("redis", "memcached", "valkey")' d_nk_unknown cache valkey redis
+mut "unknown language: broker accepts rabbitmq -> RED" "$CK" '("kafka", "nats", "sqs")' '("kafka", "nats", "sqs", "rabbitmq")' d_nk_unknown broker rabbitmq kafka
+mut "unknown language: infra accepts pulumi -> RED" "$CK" '("terraform", "ansible", "kubernetes")' '("terraform", "ansible", "kubernetes", "pulumi")' d_nk_unknown infra pulumi infra/pulumi
+mut "workflow: the unit-path step loses deploy/k8s -> RED" "$WF" 'infra/ansible|deploy/k8s)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or one' 'infra/ansible)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or one' pathok
+amut "cache removed from UNIT_DIRS" '"cache": None,' '' asm_nk
+amut "broker removed from UNIT_DIRS" '"broker": None,' '' asm_nk
+amut "infra removed from UNIT_DIRS" ', "infra": None}' '}' asm_nk
+amut "mongodb removed from FIXED_PATHS" '("database", "mongodb"): "mongo",' '' asm_nk
+amut "cache redis/memcached removed from FIXED_PATHS" '("cache", "redis"): "redis", ("cache", "memcached"): "memcached",' '' asm_nk
+amut "broker kafka/nats/sqs removed from FIXED_PATHS" '("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs",' '' asm_nk
+amut "infra paths removed from FIXED_PATHS" '("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",' '' asm_nk
+amut "database accepts couchdb" '("database", "mongodb"): "mongo",' '("database", "mongodb"): "mongo", ("database", "couchdb"): "mongo",' asm_unknown database couchdb mongo
+amut "cache accepts valkey" '("cache", "redis"): "redis",' '("cache", "redis"): "redis", ("cache", "valkey"): "redis",' asm_unknown cache valkey redis
+amut "broker accepts rabbitmq" '("broker", "kafka"): "kafka",' '("broker", "kafka"): "kafka", ("broker", "rabbitmq"): "kafka",' asm_unknown broker rabbitmq kafka
+amut "infra accepts pulumi" '("infra", "ansible"): "infra/ansible",' '("infra", "ansible"): "infra/ansible", ("infra", "pulumi"): "infra/pulumi",' asm_unknown infra pulumi infra/pulumi
+
+# ---- 3d mutants
+mut "node workspace: the whole check removed from the root -> RED" "$CK" '        check_node_workspace(root, od, f)' '        pass' nw_root_all
+mut "node workspace: the key allowlist removed -> RED" "$CK" 'if k not in NODE_WS_KEYS:' 'if False:' nw_root_all
+mut "node workspace: the packages-leaves-the-unit test removed -> RED" "$CK" 'or ".." in body.replace' 'or False and ".." in body.replace' nw_root_all
+mut "node workspace: the release-age floor lowered to 1 -> RED" "$CK" 'mra < floor' 'mra < 1' nw_root_all
+mut "node workspace: the duplicate-key refusal removed (loader) -> RED" "$CK" '            raise yaml.YAMLError("duplicate key' '            pass  # raise yaml.YAMLError("duplicate key' nw_root_all
+mut "node exemption widened to subdirectories -> RED" "$CK" 'if cur in own and name in NODE_UNIT_FILES:' 'if any(cur == o or cur.startswith(o + "/") for o in own) and name in NODE_UNIT_FILES:' nested_flagged
+nw_mutant_unit "an out-of-allowlist key no longer reported" 'bad.append("key %s is outside the allowlist" % k); continue' 'continue'
+nw_mutant_unit "a line that is not a bare key no longer reported (quoted keys pass)" 'bad.append("line %d is not a bare `key: value`" % n); continue' 'continue'
+mut "node package: the check removed from the root -> RED" "$CK" '        check_node_package(root, od, f)' '        pass' nw_root_all
+mut "node lock: the check removed from the root -> RED" "$CK" '        check_node_lock(root, od, f)' '        pass' nw_root_all
+mut "node package: the key allowlist removed -> RED" "$CK" 'elif k not in NODE_PKG_KEYS:' 'elif False:' nw_root_all
+mut "node package: install hooks allowed -> RED" "$CK" 'if NODE_HOOK_RX.fullmatch(name):' 'if False:' nw_root_all
+mut "node lock: top-level keys unchecked -> RED" "$CK" 'if k not in NODE_LOCK_KEYS:' 'if False:' nw_root_all
+mut "node lock: the registry-only resolution rule removed -> RED" "$CK" '        if not isinstance(res, dict) or set(res) != {"integrity"} or not isinstance(res["integrity"], str) \
+                or not NODE_LOCK_INTEGRITY_RX.fullmatch(res["integrity"]):' '        if False:' nw_root_all
+mut "node lock: the non-registry source scan removed -> RED" "$CK" 'if NODE_LOCK_SOURCE_RX.search(v):' 'if False:' nw_root_all
+nw_mutant_unit "package.json key allowlist unchecked" 'for k in d if k not in KEYS]' 'for k in d if False]'
+nw_mutant_unit "install hook scripts allowed" 'if HOOK.fullmatch(k)]' 'if False]'
+nw_mutant_unit "lock top-level sections unchecked" 'if not m or m.group(1) not in TOP or m.group(1) in seen:' 'if not m:'
+nw_mutant_unit "lock resolution shape unchecked" 'if RES.fullmatch(line): res += 1' 'if True: res += 1'
+nw_mutant_unit "lock source scan removed" 'if SRC.search(line):' 'if False:'
+mut "node lock graph: the whole importer/graph check removed -> RED" "$CK" '    check_node_lock_graph(rel, lk, os.path.join(d, "package.json"), f)' '    pass' nw_root_all
+mut "node lock graph: version = specifier unchecked -> RED" "$CK" 'if _lock_base(key) != exp:' 'if False:' nw_root_all
+mut "node lock graph: specifier = package.json unchecked -> RED" "$CK" 'if name in want and spec != want[name]:' 'if False:' nw_root_all
+mut "node lock graph: importer names = package.json names unchecked -> RED" "$CK" 'if set(have) != set(want):' 'if False:' nw_root_all
+mut "node lock graph: unreachable snapshots allowed -> RED" "$CK" 'if set(snaps) != seen:' 'if False:' nw_root_all
+mut "node lock graph: extra packages entry allowed -> RED" "$CK" 'if set(pk) != {_lock_base(k) for k in seen}:' 'if False:' nw_root_all
+mut "node package: an alias to a different package allowed -> RED" "$CK" 'elif ver.startswith("npm:") and ver[4:].rsplit("@", 1)[0] not in (name, NODE_ALIASES.get(name)):' 'elif False:' nw_root_all
+mut "node package: pnpm:* lifecycle scripts allowed -> RED" "$CK" '|prepublish|pnpm:.*")' '|prepublish")' nw_root_all
+nw_mutant_unit "lock: version = specifier unchecked" 'if base(key) != exp:' 'if False:'
+nw_mutant_unit "lock: specifier = package.json unchecked" 'if nm in want and spec != want[nm]:' 'if False:'
+nw_mutant_unit "lock: importer names = package.json names unchecked" 'if set(have) != set(want):' 'if False:'
+nw_mutant_unit "lock: unreachable snapshots allowed" 'if set(snap) != reach:' 'if False:'
+nw_mutant_unit "lock: extra packages entry allowed" 'if pkgkeys != {base(k) for k in reach}:' 'if False:'
+nw_mutant_unit "package.json: an alias to a different package allowed" 'v[4:].rsplit("@", 1)[0] not in (n, ALIAS.get(n))]' 'False]'
+nw_mutant_unit "package.json: pnpm:* lifecycle scripts allowed" '|prepublish|pnpm:.*")' '|prepublish")'
+is "VERIFY_RUNS_CHECK_FAST pin: redis verify without check-fast is RED" 1 vrcf_mutated "$R"
+is "VERIFY_RUNS_CHECK_FAST pin: terraform verify without check-fast is RED" 1 vrcf_mutated_tf "$R"
+mut "VERIFY_RUNS_CHECK_FAST: a language listed whose Makefile is not pinned here -> RED" "$DISC" '"python", "node", "mongodb"' '"python", "node", "mongodb", "zig"' vrcf_pin_real
 
 echo
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"

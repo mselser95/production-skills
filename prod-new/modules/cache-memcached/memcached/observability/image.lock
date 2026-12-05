@@ -1,0 +1,17 @@
+# memcached/observability/image.lock - pinned images of the monitoring overlay. Same format as ../image.lock.
+# Never `latest`; the INDEX digest only. Reproduce:
+#   docker buildx imagetools inspect quay.io/prometheus/memcached-exporter:v0.18.0
+# memcached-exporter v0.18.0 was published 2026-10-22 (>= 7 days). The promtool image is the one db-postgres
+# uses for its rule tests (quay.io/prometheus/prometheus v3.16.0, pushed 2026-11-05; entrypoint overridden).
+
+verified_utc = 2026-12-04
+
+exporter.image = quay.io/prometheus/memcached-exporter
+exporter.tag = v0.18.0
+exporter.digest = sha256:1458b31d4cae1a6618e85c8d31ecc49c4ebdcee3c8530be8d80d93e8792c4a58
+exporter.digest.linux/amd64 = sha256:183d13ef6872e09df47a5e30058ae2b86fab93ced574d04042c02198a3ad351d
+exporter.digest.linux/arm64 = sha256:b15277ac8c8f9e97f9e47a9854918b75e2cbd987cf483553026027be47e89476
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

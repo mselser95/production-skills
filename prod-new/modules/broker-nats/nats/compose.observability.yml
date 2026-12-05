@@ -1,0 +1,23 @@
+# compose.observability.yml - ADDITIVE overlay: prometheus-nats-exporter.
+#
+# The exporter joins the server's network namespace, so it reads the monitoring port on
+# 127.0.0.1:8222 (which is NOT reachable from anywhere else) and serves /metrics on 7777
+# inside that namespace. No host port is published; to scrape from the host, opt in with an
+# override file of your own that publishes 127.0.0.1:7777 on the `nats` service.
+# The contract is observability/required-metrics.txt; the proof is scripts/nats-live.sh.
+services:
+  exporter:
+    image: natsio/prometheus-nats-exporter:0.20.3@sha256:4b8ddc1c86fec360b5cd3d5e1fbc6fb52bdafd5805bba3901cc52926538af255
+    command: ["-port", "7777", "-varz", "-jsz=all", "-healthz", "http://127.0.0.1:8222"]
+    network_mode: "service:nats"
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    cpus: 0.5
+    mem_limit: 256m
+    depends_on:
+      nats:
+        condition: service_healthy
+    restart: unless-stopped

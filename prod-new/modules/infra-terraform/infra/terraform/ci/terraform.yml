@@ -1,0 +1,117 @@
+# Example workflow. Lives inside the module; the wiring decides where (and whether) it is installed as
+# .github/workflows/terraform.yml. Keyless: GitHub OIDC to an AWS role. There are no AWS secrets in this file.
+name: terraform
+on:
+  pull_request:
+    paths: ["infra/terraform/**"]
+  push:
+    branches: [main]
+    paths: ["infra/terraform/**"]
+  workflow_dispatch:
+    inputs:
+      drift:
+        description: "Run the drift plan (exit code 2 = drift)"
+        type: boolean
+        default: true
+# Drift runs by hand only. To schedule it, add a schedule trigger here on purpose and review the cost.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "1"
+  WORKDIR: infra/terraform
+  ENV_DIR: envs/example
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make -C "$WORKDIR" verify test
+
+  plan:
+    if: github.event_name == 'pull_request'
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write # OIDC token for the READ-ONLY plan role
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.10
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.TF_PLAN_ROLE_ARN }} # trust: repo pull_request only; policy: read-only
+          aws-region: eu-west-1
+      - run: |
+          cd "$WORKDIR/$ENV_DIR"
+          tofu init -input=false -lockfile=readonly
+          tofu plan -input=false -lock=false -out=plan.tfplan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan
+          path: ${{ env.WORKDIR }}/${{ env.ENV_DIR }}/plan.tfplan
+          retention-days: 7
+  # The PR plan is evidence for the reviewer. It is NOT what main applies.
+
+  apply:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: prod # required reviewers gate the apply
+    permissions:
+      id-token: write # OIDC token for the apply role
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.10
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }} # trust: ref:refs/heads/main and environment:prod only
+          aws-region: eu-west-1
+      - run: |
+          cd "$WORKDIR/$ENV_DIR"
+          tofu init -input=false -lockfile=readonly
+          tofu plan -input=false -out=apply.tfplan
+          tofu apply -input=false apply.tfplan
+
+  drift:
+    if: github.event_name == 'workflow_dispatch' && inputs.drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.10
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.TF_PLAN_ROLE_ARN }}
+          aws-region: eu-west-1
+      - run: |
+          cd "$WORKDIR/$ENV_DIR"
+          tofu init -input=false -lockfile=readonly
+          tofu plan -input=false -lock=false -detailed-exitcode

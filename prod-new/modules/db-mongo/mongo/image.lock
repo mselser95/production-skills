@@ -1,0 +1,16 @@
+# mongo/image.lock - the ONE tested MongoDB image. Line oriented `key = value`, `#` comments.
+# Read by scripts/mongo-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
+#
+# Policy: MongoDB 8.0 (long-support major, end of life 2029-10-31 per the vendor lifecycle page),
+# the newest 8.0.x patch that is at least 7 days old when pinned. NOT 8.2 (end of life 2026-07-31).
+# Re-evaluate 9.0 once a 9.0.x patch exists and the exporter lists it.
+# Resolved 2026-12-04 from the registry: 8.0.38 was published 2026-12-02 (too young), so 8.0.34
+# (2026-10-27) is the pin. Digest = `docker buildx imagetools inspect mongo:8.0.34`.
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-04
+
+mongo.image = mongo
+mongo.tag = 8.0.34
+mongo.digest = sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142
+mongo.server_version = 8.0.34

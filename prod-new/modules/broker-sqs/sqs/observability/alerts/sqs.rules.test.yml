@@ -1,0 +1,93 @@
+rule_files:
+  - sqs.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: age warning fires, healthy queue does not
+    interval: 1m
+    input_series:
+      - series: 'aws_sqs_approximate_age_of_oldest_message_maximum{dimension_QueueName="orders.fifo"}'
+        values: '400+0x20'
+      - series: 'aws_sqs_approximate_age_of_oldest_message_maximum{dimension_QueueName="events"}'
+        values: '10+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SqsOldestMessageAgeHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, dimension_QueueName: orders.fifo}
+            exp_annotations:
+              summary: "SQS queue orders.fifo: oldest message older than 300 s"
+              runbook: "sqs/observability/RUNBOOK.md#sqsoldestmessageagehigh"
+      - eval_time: 15m
+        alertname: SqsOldestMessageAgeCritical
+        exp_alerts: []
+  - name: age critical fires above 900
+    interval: 1m
+    input_series:
+      - series: 'aws_sqs_approximate_age_of_oldest_message_maximum{dimension_QueueName="events"}'
+        values: '1000+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SqsOldestMessageAgeCritical
+        exp_alerts:
+          - exp_labels: {severity: page, dimension_QueueName: events}
+            exp_annotations:
+              summary: "SQS queue events: oldest message older than 900 s"
+              runbook: "sqs/observability/RUNBOOK.md#sqsoldestmessageagecritical"
+  - name: a DLQ with a message pages, an empty DLQ does not
+    interval: 1m
+    input_series:
+      - series: 'aws_sqs_approximate_number_of_messages_visible_maximum{dimension_QueueName="events-dlq"}'
+        values: '3+0x20'
+      - series: 'aws_sqs_approximate_number_of_messages_visible_maximum{dimension_QueueName="orders-dlq.fifo"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SqsDlqNotEmpty
+        exp_alerts:
+          - exp_labels: {severity: page, dimension_QueueName: events-dlq}
+            exp_annotations:
+              summary: "SQS dead-letter queue events-dlq holds messages"
+              runbook: "sqs/observability/RUNBOOK.md#sqsdlqnotempty"
+  - name: stalled consumers
+    interval: 1m
+    input_series:
+      - series: 'aws_sqs_number_of_messages_sent_sum{dimension_QueueName="events"}'
+        values: '5+0x25'
+      - series: 'aws_sqs_number_of_messages_deleted_sum{dimension_QueueName="events"}'
+        values: '0+0x25'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqsConsumersStalled
+        exp_alerts:
+          - exp_labels: {severity: page, dimension_QueueName: events}
+            exp_annotations:
+              summary: "SQS queue events: messages sent, none deleted"
+              runbook: "sqs/observability/RUNBOOK.md#sqsconsumersstalled"
+  - name: redelivery churn
+    interval: 1m
+    input_series:
+      - series: 'aws_sqs_number_of_messages_received_sum{dimension_QueueName="events"}'
+        values: '30+0x25'
+      - series: 'aws_sqs_number_of_messages_deleted_sum{dimension_QueueName="events"}'
+        values: '10+0x25'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqsRedeliveryChurn
+        exp_alerts:
+          - exp_labels: {severity: warning, dimension_QueueName: events}
+            exp_annotations:
+              summary: "SQS queue events: received/deleted ratio above 2 (visibility too short or poison messages)"
+              runbook: "sqs/observability/RUNBOOK.md#sqsredeliverychurn"
+  - name: absent metrics
+    interval: 1m
+    input_series:
+      - series: 'up{job="x"}'
+        values: '1+0x25'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqsMetricsAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "No SQS metrics: exporter down, credentials broken or no queue tagged monitor=true"
+              runbook: "sqs/observability/RUNBOOK.md#sqsmetricsabsent"

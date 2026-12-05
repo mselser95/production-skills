@@ -1,0 +1,20 @@
+{
+  "id": "infra-kubernetes",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "infra",
+  "placement": {
+    "deploy/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "k8s",
+      "kind": "infra",
+      "language": "kubernetes",
+      "path": "deploy/k8s"
+    }
+  ]
+}

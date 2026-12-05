@@ -1,0 +1,66 @@
+# Dev / CI topology: a SINGLE-NODE replica set (transactions and change streams need one),
+# keyFile + SCRAM-SHA-256 + TLS only. No published port. Secrets are files, never env.
+# Prod is a 3-member data-bearing set (never 2 + arbiter: the implicit write concern drops to w:1).
+name: dbmongo
+services:
+  mongo:
+    image: mongo:8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142
+    entrypoint: ["sh", "-c", "install -m 0400 /run/secrets/mongo_keyfile /tmp/mongo.key && exec mongod --config /etc/mongod.conf"]
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 800
+    environment:
+      HOME: /tmp
+    tmpfs: ["/tmp"]
+    volumes:
+      - mongo-data:/data/db
+      - ./conf/mongod.conf:/etc/mongod.conf:ro
+    secrets: [mongo_keyfile, mongo_server_pem, mongo_ca]
+    healthcheck:
+      # ping passes before the set is initiated; isWritablePrimary does not.
+      test: ["CMD-SHELL", "mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+  mongo-init:
+    # One-shot: shares the mongod network namespace so the localhost exception applies.
+    image: mongo:8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142
+    entrypoint: ["bash", "/bootstrap/init.sh"]
+    network_mode: "service:mongo"
+    depends_on: [mongo]
+    restart: "no"
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 800
+    environment:
+      HOME: /tmp
+      MIGRATIONS_DIR: /migrations
+      SCHEMAS_DIR: /schemas
+      INDEXES_DIR: /indexes
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+      - ./schemas:/schemas:ro
+      - ./indexes:/indexes:ro
+    secrets: [mongo_ca, mongo_root_password, mongo_app_password, mongo_readonly_password, mongo_migrator_password, mongo_monitor_password]
+volumes:
+  mongo-data: {}
+secrets:
+  mongo_keyfile:          { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_keyfile" }
+  mongo_server_pem:       { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_server_pem" }
+  mongo_ca:               { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_ca" }
+  mongo_root_password:    { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_root_password" }
+  mongo_app_password:     { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_app_password" }
+  mongo_readonly_password: { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_readonly_password" }
+  mongo_migrator_password: { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_migrator_password" }
+  mongo_monitor_password: { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_monitor_password" }

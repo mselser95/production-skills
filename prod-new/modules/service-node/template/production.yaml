@@ -1,0 +1,94 @@
+# production.yaml -- this unit's production contract (Node.js / TypeScript service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <OWNER>/<SERVICE> are slots prod-new substitutes at
+# scaffold time. Same schema as the Python service template (service.language is `node`).
+#
+# Test ids below are `file::title` of a vitest test, relative to this directory. The named-test
+# runner that cashes them is a later task; until it exists the probe does not execute them. What IS
+# checked today, in every scaffolded repo, by tests/unit/provenance.test.ts: each id names a test
+# file and a title that exist and cite the clause, and every test file opens with a `// verifies:`
+# header.
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: node
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness
+    invariants). A real service replaces this with its own ratified answer to prod-new's
+    Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+# Ratified invariants resolve to verification/ratified/. None are ratified yet for this scaffold,
+# so no test header may be `ratified`. Every shipped test is `derived`: its `// verifies:` line names
+# a clause declared below (`units_ledger/<key under verified>`).
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory event log behind the EventStore port; process lifetime only)
+    package: src/domain, src/app
+    verified:
+      conservation: tests/unit/ledgerProperties.test.ts::any sequence conserves and never goes negative
+      idempotency: tests/unit/ledgerProperties.test.ts::reapplying an admitted event changes nothing
+      no_overdraft: tests/unit/ledger.test.ts::an uncovered withdrawal raises and leaves the state alone
+      amount_exactness: tests/unit/ledgerProperties.test.ts::format then parse is the identity
+      recovery_rebuild_from_log: tests/unit/ledgerProperties.test.ts::replaying the admitted log rebuilds the state
+      journal_before_state: tests/unit/ledgerService.test.ts::a failing journal leaves the state unchanged
+      write_authn: tests/unit/httpApi.test.ts::writes without the exact bearer token are refused and do nothing
+      http_surface: tests/unit/httpApi.test.ts::deposit then read the balance
+      event_validity: tests/unit/ledger.test.ts::an event needs a bounded non-empty id
+      single_writer: tests/unit/ledgerService.test.ts::rebuilds its state from the log on construction
+
+implemented:
+  gates_exist: tests/unit/provenance.test.ts::every gate production.yaml names is a real make target with a recipe
+  provenance_headers: tests/unit/provenance.test.ts::every cited clause is declared in production.yaml
+  zones_enforced: tests/architecture/boundaries.test.ts::dependency-cruiser finds no violation in src/
+  domain_is_pure: tests/architecture/boundaries.test.ts::the domain and app are pure
+  no_float_money: tests/architecture/boundaries.test.ts::no float in the domain or app
+  config_in_one_place: tests/architecture/boundaries.test.ts::only platform/config.ts reads the process environment
+  strip_compatible_syntax: tests/architecture/boundaries.test.ts::no TypeScript syntax that Node type stripping rejects
+  observability_contract: tests/contract/observability.test.ts::a real /metrics scrape exposes exactly the declared series and labels
+  composition_wiring: tests/unit/main.test.ts::build wires the service and emits build info
+  clean_shutdown: tests/unit/main.test.ts::a built server serves, then releases the port when closed
+  graceful_drain: tests/unit/shutdown.test.ts::flips readiness first, closes once, closes pools after the server, exits 0
+  refuses_bad_config: tests/unit/config.test.ts::the error names the variable and never the rejected value
+  platform_config: tests/unit/platform.test.ts::config defaults and overrides
+  platform_clock_ids: tests/unit/platform.test.ts::clocks and id generators
+  http_hardening: tests/unit/httpHardening.test.ts::slowloris
+  audit_waivers: tests/unit/waivers.test.ts::refuses a duplicate id
+
+driven:
+  composition_root: src/main.ts#build
+  config: src/platform/config.ts#load
+  metrics: src/platform/observability.ts#MetricsRecorder
+  shutdown: src/platform/shutdown.ts#createShutdown
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes
+      wiring) does. The decline lapses the moment a manifest is added.
+
+scalability:
+  # fsync_per_event | group_commit | no_durable_writes.
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  # The in-memory log is lost on restart: recovery is "start again empty", bounded by boot.
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands (tests/unit/provenance.test.ts
+# checks it). `make verify` includes lock-check, test-lanes-cover, the native type-stripping load and a
+# dependency audit (osv-scanner through gates/audit.sh, network, fails closed, expiring waivers).
+# Coverage thresholds and mutation testing are not claimed.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"

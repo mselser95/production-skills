@@ -1,0 +1,71 @@
+# Alert rules for the cache (redis_exporter metric names; see ../required-metrics.txt).
+# Thresholds are conventions, not sourced: tune them per service. Each alert has a
+# runbook_anchor that resolves to a heading in ../RUNBOOK.md (checked by scripts/cache-check.sh).
+groups:
+  - name: cache
+    rules:
+      - alert: CacheDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The cache is down or the exporter cannot log in ({{ $labels.instance }})"
+          runbook_anchor: "cachedown"
+
+      - alert: CacheExporterAbsent
+        expr: absent(redis_up)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No redis_up series: the exporter is not scraped"
+          runbook_anchor: "cacheexporterabsent"
+
+      - alert: CacheEvictions
+        expr: rate(redis_evicted_keys_total[5m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The cache evicts keys continuously ({{ $labels.instance }}): undersized or no TTL discipline"
+          runbook_anchor: "cacheevictions"
+
+      - alert: CacheHitRatioLow
+        expr: |
+          (
+            rate(redis_keyspace_hits_total[5m])
+            / (rate(redis_keyspace_hits_total[5m]) + rate(redis_keyspace_misses_total[5m]))
+          ) < 0.8
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cache hit ratio below 80% for 15m ({{ $labels.instance }})"
+          runbook_anchor: "cachehitratiolow"
+
+      - alert: CacheMemoryNearMax
+        expr: (redis_memory_used_bytes / (redis_memory_max_bytes > 0)) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cache memory above 90% of maxmemory ({{ $labels.instance }})"
+          runbook_anchor: "cachememorynearmax"
+
+      - alert: CacheClientsNearMax
+        expr: (redis_connected_clients / redis_config_maxclients) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Connected clients above 80% of maxclients ({{ $labels.instance }})"
+          runbook_anchor: "cacheclientsnearmax"
+
+      - alert: CacheRejectedConnections
+        expr: increase(redis_rejected_connections_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "The cache rejects connections (maxclients reached) ({{ $labels.instance }})"
+          runbook_anchor: "cacherejectedconnections"

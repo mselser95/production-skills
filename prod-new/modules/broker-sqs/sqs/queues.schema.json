@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "queues.schema.json",
+  "title": "SQS queue definitions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["queues"],
+  "properties": {
+    "queues": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "fifo", "content_based_deduplication", "visibility_timeout_seconds", "processing_p99_seconds", "message_retention_seconds", "dlq_message_retention_seconds", "receive_wait_time_seconds", "max_receive_count", "sse"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,70}$"},
+          "fifo": {"type": "boolean"},
+          "content_based_deduplication": {"type": "boolean"},
+          "visibility_timeout_seconds": {"type": "integer", "minimum": 0, "maximum": 43200},
+          "processing_p99_seconds": {"type": "integer", "minimum": 1},
+          "message_retention_seconds": {"type": "integer", "minimum": 60, "maximum": 1209600},
+          "dlq_message_retention_seconds": {"type": "integer", "minimum": 60, "maximum": 1209600},
+          "receive_wait_time_seconds": {"const": 20},
+          "max_receive_count": {"type": "integer", "minimum": 1, "maximum": 1000},
+          "sse": {"enum": ["sqs"], "description": "kms is refused until the key ARN and kms IAM statements exist"}
+        }
+      }
+    }
+  }
+}

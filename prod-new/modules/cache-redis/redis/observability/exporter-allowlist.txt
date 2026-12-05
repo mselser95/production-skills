@@ -1,0 +1,9 @@
+# exporter-allowlist.txt - what the exporter overlay must NEVER contain.
+# Read by scripts/cache-check.sh against compose.observability.yml. One extended regex per
+# line: `deny <ERE>  # why`.
+deny --skip-tls-verification   # turns certificate verification off: a man in the middle gets the monitor password
+deny --redis\.password=        # a password on the command line is visible in `ps` and `docker inspect`
+deny REDIS_PASSWORD=[^"]       # a literal password in the environment (the wrapper's REDIS_PASSWORD="$(cat file)" is the only form allowed)
+deny redis://                  # plaintext scheme: the cache is TLS-only, use rediss://
+deny --include-system-metrics  # needs more ACL than the monitor user has; widen the ACL on purpose, not by accident
+deny --check-keys              # SCAN over application keys: needs key reads and puts key names in labels

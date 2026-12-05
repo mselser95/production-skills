@@ -1,0 +1,19 @@
+# infra/terraform/image.lock — the ONE set of tool images, by digest. Line oriented `key = value`.
+# Read by the Makefile and by scripts/infra-terraform-check.sh. Never `latest`, never a tag without a digest.
+# Every release below was >= 7 days old on 2026-12-04 (newer releases exist and are deliberately NOT used).
+# Reproduce a digest: docker buildx imagetools inspect <repo>:<tag>   (multi-arch INDEX digest).
+verified_utc = 2026-12-04
+tofu.version = 1.13.10
+tofu.image = ghcr.io/opentofu/opentofu:1.13.10@sha256:f89e790760542e8ca6c168301e7ab7fb0885ea9a4856fb810e75ee02b40ae727
+terraform.version = 1.17.2
+terraform.image = hashicorp/terraform:1.17.2@sha256:6e9c1e647c31a960dc9b59e13272f9111d90010c10b717f77ffb324767660475
+aws_provider.version = 6.74.0
+tflint.version = 0.66.0
+tflint.image = ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc
+tflint_ruleset_aws.version = 0.50.0
+trivy.version = 0.76.2
+trivy.image = ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+terraform_docs.version = 0.25.1
+terraform_docs.image = quay.io/terraform-docs/terraform-docs:0.25.1@sha256:7b2a74a2b9a9e6af41200335da47b73a64c39a0edd5afb91bc921f0a77eae681
+conftest.version = 0.71.1
+conftest.image = openpolicyagent/conftest:v0.71.1@sha256:0e77cdf7c1fcde035f3c579e4aaa6664ee2a8be5777eaa9af9f520cdd02280c0

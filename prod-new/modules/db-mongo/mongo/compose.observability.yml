@@ -1,0 +1,22 @@
+# Overlay: the exporter, the only service added. Credentials come from secrets/exporter.env
+# (written by tls-init.sh, gitignored), never from this file.
+services:
+  exporter:
+    image: percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a
+    command:
+      - --web.listen-address=:9216
+      - --collector.diagnosticdata
+      - --collector.replicasetstatus
+      - --collector.dbstats
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 200
+    env_file: ["${MONGO_SECRETS_DIR:-./secrets}/exporter.env"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    secrets: [mongo_ca]

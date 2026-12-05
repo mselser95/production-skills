@@ -1,0 +1,38 @@
+{
+  "name": "<SERVICE>",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.3",
+  "engines": {
+    "node": ">=24 <27",
+    "pnpm": ">=10.34.3 <13"
+  },
+  "imports": {},
+  "scripts": {
+    "start": "node src/main.ts",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "node node_modules/typescript-native/bin/tsc -p tsconfig.json",
+    "test": "vitest run",
+    "architecture": "depcruise src --config .dependency-cruiser.cjs",
+    "check": "pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run architecture && pnpm run test"
+  },
+  "dependencies": {
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.6",
+    "dependency-cruiser": "18.9.0",
+    "eslint": "10.15.0",
+    "fast-check": "4.10.3",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "typescript-native": "npm:typescript@7.0.2",
+    "vitest": "5.1.1"
+  }
+}

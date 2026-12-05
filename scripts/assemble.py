@@ -22,7 +22,7 @@ the unit slot itself is exit 2, a K the module does not declare is exit 2). The 
 appear in several --unit with different ids; --module and --unit may be mixed. Every instance is
 built into the ONE temp tree and renamed once. Unit directory of an instance (layout monorepo):
 by manifest `unit.kind` (default service): service services/<id>, app apps/<id>, package
-packages/<id>, database db; layout single: the root. A unit instance is refused (exit 2, before
+packages/<id>, database/cache/broker/infra: the fixed path of its language (FIXED_PATHS); layout single: the root. A unit instance is refused (exit 2, before
 anything is written) when its id repeats another --unit id (compared NFC + case-folded, so ids
 differing only by case are the same id) or its unit directory is equal to / nested in /
 containing another instance's (the check needs one side to be a --unit: several plain --module
@@ -180,7 +180,7 @@ MANIFEST KEYS (MANIFEST_KEYS below is the one list; unknown key -> exit 2):
   unit_kind     optional string (informational).
   unit_slot     optional slot name (default SERVICE) that a --unit id fills; must be declared in
                 `slots` when given.
-  unit          optional {"kind": service|app|package|database, "language": str}: the inventory
+  unit          optional {"kind": service|app|package|database|cache|broker|infra, "language": str}: the inventory
                 entry (repo.yaml) and, for kind, the unit directory. Both keys required when present.
   units         optional list of fixed units {id, kind, language, path} (see DECLARED UNITS).
   exclude       [globs] never placed, never reported unplaced; a glob containing
@@ -255,7 +255,15 @@ DIGITS = "0123456789"
 SPECIAL = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
 SIGNALS = tuple(getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT") if hasattr(signal, n))
 LAYOUTS = ("single", "monorepo")
-UNIT_DIRS = {"service": "services", "app": "apps", "package": "packages", "database": None}
+UNIT_DIRS = {"service": "services", "app": "apps", "package": "packages", "database": None, "cache": None,
+             "broker": None, "infra": None}
+# A kind whose UNIT_DIRS entry is None has one FIXED unit path per language (monorepo_check.py FIXED_PATHS is the same
+# table; a selftest pins the two equal): at most one unit per (kind, language) in a repository.
+FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
+               ("cache", "redis"): "redis", ("cache", "memcached"): "memcached",
+               ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs",
+               ("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",
+               ("infra", "kubernetes"): "deploy/k8s"}
 UNITS_LINE = "units: []"
 INV_ID = re.compile(r"[a-z][a-z0-9-]*")
 _SC = r'(?:[A-Za-z0-9][A-Za-z0-9._-]*|"[^"\\]*")'
@@ -670,6 +678,9 @@ def load_manifest(mid, mdir):
             bad("unit kind %r is not one of %s" % (u["kind"], ", ".join(sorted(UNIT_DIRS))))
         if not re.fullmatch(r"[a-z][a-z0-9]*", u["language"]):
             bad("unit language %r must match [a-z][a-z0-9]*" % u["language"])
+        if UNIT_DIRS.get(u["kind"], "") is None and (u["kind"], u["language"]) not in FIXED_PATHS:
+            bad("unit language %r is not registered for kind %s (%s)" % (u["language"], u["kind"], ", ".join(
+                sorted(l for k, l in FIXED_PATHS if k == u["kind"]))))
     if "units" in m:
         if "unit" in m:
             bad("keys 'unit' and 'units' are mutually exclusive")
@@ -690,7 +701,9 @@ def load_manifest(mid, mdir):
             if not re.fullmatch(r"[a-z][a-z0-9]*", d["language"]):
                 bad("units entry %r: language %r must match [a-z][a-z0-9]*" % (d["id"], d["language"]))
             base = UNIT_DIRS[d["kind"]]
-            want = "db" if base is None else base + "/" + d["id"]
+            want = FIXED_PATHS.get((d["kind"], d["language"])) if base is None else base + "/" + d["id"]
+            if want is None:
+                bad("units entry %r: language %r is not registered for kind %s" % (d["id"], d["language"], d["kind"]))
             if d["path"] != want:
                 bad("units entry %r: path %r must be %r (the unit directory of kind %s)"
                     % (d["id"], d["path"], want, d["kind"]))
@@ -1054,7 +1067,10 @@ def run():
             continue
         base = UNIT_DIRS[m.get("unit", {}).get("kind", "service")]
         if base is None:
-            i["dir"] = "db"
+            kd = m.get("unit", {}).get("kind", "service")
+            i["dir"] = FIXED_PATHS.get((kd, m.get("unit", {}).get("language", "sql" if kd == "database" else "")))
+            if i["dir"] is None:
+                i["dir_err"] = "module %s: no fixed unit path for its kind %s and language" % (i["mid"], kd)
         elif us not in m.get("slots", {}):
             i["dir_err"] = ("module %s places files as `unit` but does not declare the %s slot "
                             "(required by layout monorepo)" % (i["mid"], us))
@@ -1066,10 +1082,12 @@ def run():
         if i["dir"] is not None:
             uall.append({"label": i["label"], "dir": i["dir"], "id": i["uid"], "mid": i["mid"],
                          "explicit": i["explicit"], "inst": i, "decl": False,
-                         "kind": i["m"].get("unit", {}).get("kind", "service")})
+                         "kind": i["m"].get("unit", {}).get("kind", "service"),
+                         "lang": i["m"].get("unit", {}).get("language", "sql")})
         for d in i["decl"]:
             uall.append({"label": "%s[%s]" % (i["mid"], d["id"]), "dir": d["path"], "id": d["id"],
-                         "mid": i["mid"], "explicit": True, "inst": i, "decl": True, "kind": d["kind"]})
+                         "mid": i["mid"], "explicit": True, "inst": i, "decl": True, "kind": d["kind"],
+                         "lang": d["language"]})
     seen = {}
     for x in (x for x in uall if x["explicit"]):
         k = fold(x["id"])
@@ -1088,10 +1106,13 @@ def run():
                 die(2, "unit %s and unit %s would share the unit directory %r (equal or nested); "
                     "nothing written" % (x["label"], y["label"], x["dir"] or ".") +
                     ("" if x["dir"] == y["dir"] else " vs %r" % (y["dir"] or ".")))
-    dbs = [x for x in uall if x["kind"] == "database"]
-    if len(dbs) > 1:
-        die(2, "unit %s and unit %s are both database units; a repository has at most one database "
-            "unit; nothing written" % (dbs[0]["label"], dbs[1]["label"]))
+    for fk in sorted({x["kind"] for x in uall if UNIT_DIRS.get(x["kind"], "") is None}):
+        firsts = {}
+        for x in (x for x in uall if x["kind"] == fk):
+            if x["lang"] in firsts:
+                die(2, "unit %s and unit %s are both %s units of language %s; a repository has at most one %s unit "
+                    "per language; nothing written" % (firsts[x["lang"]]["label"], x["label"], fk, x["lang"], fk))
+            firsts[x["lang"]] = x
 
     dest = a.dest
     if os.path.islink(dest):

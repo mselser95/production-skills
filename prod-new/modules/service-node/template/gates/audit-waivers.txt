@@ -1,0 +1,13 @@
+# Dependency-audit waivers. One per line, four fields separated by whitespace:
+#   <advisory id>  <expiry YYYY-MM-DD>  <owner>  <reason, free text>
+# An entry is honoured until its expiry date (inclusive) and is a FAILURE after it, so a waiver can
+# never become permanent by neglect. A malformed line, a missing owner or reason, a duplicate id and
+# an expiry more than 180 days ahead are failures too (gates/waivers.ts, tested in
+# tests/unit/waivers.test.ts). Not checked: a STALE waiver (an id matching no current finding);
+# osv-scanner reports unused ignores itself.
+#
+# cross-spawn 7.0.6 (dev only, via eslint) is vulnerable; 7.1.0, 7.1.1 and 7.1.2 fix both advisories but
+# were published 2026-11-28/29, so the 7-day minimumReleaseAge refuses them until 2026-12-05T18:48Z (7.1.0).
+# Fix = re-lock after that (`pnpm update cross-spawn`, no override: the settings policy forbids one) and delete these lines.
+GHSA-ghv9-86vm-4v8m 2026-12-12 unit-maintainers cross-spawn 7.0.6 (eslint, dev only); fix 7.1.0 is inside the 7-day release-age window
+GHSA-m6qr-m48x-3xhh 2026-12-12 unit-maintainers cross-spawn 7.0.6 (eslint, dev only); fix 7.1.0 is inside the 7-day release-age window

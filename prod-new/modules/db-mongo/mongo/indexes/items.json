@@ -1,0 +1,4 @@
+[
+  { "collection": "items", "name": "sku_1", "key": { "sku": 1 }, "unique": true },
+  { "collection": "items", "name": "qty_1_createdAt_-1", "key": { "qty": 1, "createdAt": -1 } }
+]

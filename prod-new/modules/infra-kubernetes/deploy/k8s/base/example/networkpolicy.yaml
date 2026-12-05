@@ -1,0 +1,40 @@
+# Allows on top of the namespace default-deny (overlays/<env>/default-deny.yaml):
+# ingress from the gateway namespace, egress to cluster DNS. Add one egress rule per
+# `depends_on` entry of the unit in repo.yaml (database, cache, broker).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: example
+  labels:
+    app.kubernetes.io/name: example
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/part-of: example
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: example
+      app.kubernetes.io/instance: example
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

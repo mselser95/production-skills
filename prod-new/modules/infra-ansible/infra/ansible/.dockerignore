@@ -1,0 +1,4 @@
+*
+!ci/uv-requirements.txt
+!pyproject.toml
+!uv.lock

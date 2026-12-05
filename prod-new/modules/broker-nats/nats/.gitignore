@@ -1,0 +1,5 @@
+# Rendered secrets and local state never enter the tree.
+.env
+secrets/*
+!secrets/.gitignore
+!secrets/auth.example.conf

@@ -1,0 +1,6 @@
+# trivy config . --config .trivy.yaml
+severity:
+  - HIGH
+  - CRITICAL
+exit-code: 1
+skip-check-update: true

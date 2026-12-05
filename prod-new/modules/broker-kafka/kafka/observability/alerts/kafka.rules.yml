@@ -1,0 +1,83 @@
+# kafka.rules.yml - alert rules. Scrape jobs: kafka-jmx (port 9404 of each broker/controller) and kafka-exporter (9308).
+# Thresholds: standard Kafka monitoring practice; the lag and p99 numbers are PLACEHOLDERS to set per topic SLO.
+# Disk-free is not here: it needs node_exporter / cAdvisor, which the compose dev stack does not have.
+groups:
+  - name: kafka
+    rules:
+      - alert: KafkaUnderReplicatedPartitions
+        expr: sum(kafka_server_under_replicated_partitions) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Partitions are under-replicated for 5 minutes. See RUNBOOK.md."
+      - alert: KafkaUnderReplicatedPartitionsPersistent
+        expr: sum(kafka_server_under_replicated_partitions) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Partitions are under-replicated for 15 minutes. See RUNBOOK.md."
+      - alert: KafkaOfflinePartitions
+        expr: sum(kafka_controller_offline_partitions) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Partitions have no leader: unavailable. See RUNBOOK.md."
+      - alert: KafkaNoSingleActiveController
+        expr: sum(kafka_controller_active_controller_count) != 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The cluster does not have exactly one active controller. See RUNBOOK.md."
+      - alert: KafkaUnderMinIsr
+        expr: sum(kafka_server_under_min_isr_partitions) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Partitions are below min.insync.replicas: acks=all producers fail. See RUNBOOK.md."
+      - alert: KafkaUncleanLeaderElection
+        expr: increase(kafka_controller_unclean_leader_elections_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "An unclean leader election happened: data may be lost. See RUNBOOK.md."
+      - alert: KafkaConsumerLagGrowing
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag) > 1000 and sum by (consumergroup, topic) (kafka_consumergroup_lag) > sum by (consumergroup, topic) (kafka_consumergroup_lag offset 10m)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer lag is above 1000 and still growing. See RUNBOOK.md."
+      - alert: KafkaProduceLatencyHigh
+        expr: max(kafka_network_request_total_time_ms_p99{request="Produce"}) > 500
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Produce p99 latency is above 500 ms. See RUNBOOK.md."
+      - alert: KafkaIsrShrinkWithoutExpand
+        expr: increase(kafka_server_isr_shrinks_total[10m]) > increase(kafka_server_isr_expands_total[10m])
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ISR shrinks without matching expands. See RUNBOOK.md."
+      - alert: KafkaBrokerDown
+        expr: up{job="kafka-jmx"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A broker JMX target is down. See RUNBOOK.md."
+      - alert: KafkaExporterDown
+        expr: up{job="kafka-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the Kafka exporter is down. See RUNBOOK.md."

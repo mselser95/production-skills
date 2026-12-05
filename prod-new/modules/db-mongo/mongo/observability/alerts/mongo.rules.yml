@@ -1,0 +1,76 @@
+# Prometheus alert rules for MongoDB. Metric names come from a real scrape of percona/mongodb_exporter 0.55.0.
+# Thresholds marked TUNABLE are starting points. Every alert: severity, summary, description, runbook
+# (a heading of ../RUNBOOK.md) and one firing plus one quiet case in mongo.rules.test.yml. Descriptions carry no
+# templates on purpose: the rule tests compare annotations literally. Single-line expr (the parity gate reads one).
+groups:
+  - name: mongodb
+    rules:
+      - alert: MongoDown
+        expr: mongodb_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MongoDB is not reachable by its exporter"
+          description: "mongodb_up has been 0 for 1m: the exporter cannot log in or mongod is down."
+          runbook: "mongo/observability/RUNBOOK.md#mongodown"
+
+      - alert: MongoExporterAbsent
+        expr: absent(mongodb_up)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No mongodb_up series: the exporter is dead or unscraped"
+          description: "absent() of mongodb_up has been true for 5m. TUNABLE: add a job matcher to scope it to your exporter."
+          runbook: "mongo/observability/RUNBOOK.md#mongoexporterabsent"
+
+      - alert: MongoNoPrimary
+        expr: sum by (rs_nm) (mongodb_rs_members_state == bool 1) == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The replica set has no primary"
+          description: "No member has reported state 1 (PRIMARY) for 1m: writes fail."
+          runbook: "mongo/observability/RUNBOOK.md#mongonoprimary"
+
+      - alert: MongoMemberNotHealthy
+        expr: mongodb_rs_members_health != 1 or mongodb_rs_members_state > 2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A replica set member is unhealthy"
+          description: "A member has health != 1 or a state above SECONDARY for 2m (STARTUP, RECOVERING, DOWN, ROLLBACK)."
+          runbook: "mongo/observability/RUNBOOK.md#mongomembernothealthy"
+
+      - alert: MongoReplicationLag
+        expr: (max by (rs_nm) (mongodb_rs_members_optimeDate) - on (rs_nm) group_right () mongodb_rs_members_optimeDate) / 1000 > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A secondary lags the primary by more than 10 s"
+          description: "optimeDate of a member is more than 10 s behind the newest member for 5m. TUNABLE: compare with the oplog window."
+          runbook: "mongo/observability/RUNBOOK.md#mongoreplicationlag"
+
+      - alert: MongoConnectionsHigh
+        expr: mongodb_ss_connections{conn_type="current"} / ignoring (conn_type) (mongodb_ss_connections{conn_type="current"} + ignoring (conn_type) mongodb_ss_connections{conn_type="available"}) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 80 percent of the connections are in use"
+          description: "current / (current + available) connections has been above 0.8 for 5m. TUNABLE."
+          runbook: "mongo/observability/RUNBOOK.md#mongoconnectionshigh"
+
+      - alert: MongoCacheFull
+        expr: mongodb_ss_wt_cache_bytes_currently_in_the_cache / mongodb_ss_wt_cache_maximum_bytes_configured > 0.95
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The WiredTiger cache is above 95 percent of its maximum"
+          description: "Cache usage has been above 95 percent for 15m: evictions throttle the workload. TUNABLE."
+          runbook: "mongo/observability/RUNBOOK.md#mongocachefull"

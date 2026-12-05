@@ -1,0 +1,7 @@
+---
+# The test run provisions a dummy token through the environment so the no_log path is exercised.
+base_hardening_api_token: "{{ lookup('ansible.builtin.env', 'IA_API_TOKEN') }}"
+# The control image has no sshd and no service manager: validation and reloads are off HERE ONLY. Their effect is
+# therefore not exercised by the container test (see README and RUNBOOK).
+base_hardening_sshd_validate_cmd: ""
+base_hardening_manage_services: false

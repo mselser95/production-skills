@@ -1,0 +1,19 @@
+{
+  "collection": "items",
+  "validationLevel": "strict",
+  "validationAction": "error",
+  "validator": {
+    "$jsonSchema": {
+      "bsonType": "object",
+      "required": ["sku", "qty", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "_id": { "bsonType": "objectId" },
+        "sku": { "bsonType": "string", "minLength": 1, "maxLength": 64 },
+        "qty": { "bsonType": "int", "minimum": 0 },
+        "note": { "bsonType": "string", "maxLength": 256 },
+        "createdAt": { "bsonType": "date" }
+      }
+    }
+  }
+}

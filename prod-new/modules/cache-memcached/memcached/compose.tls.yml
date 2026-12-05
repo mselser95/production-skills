@@ -1,0 +1,28 @@
+# compose.tls.yml - PROD overlay: TLS required, client certificate required (the identity), TLS >= 1.2.
+# ssl_verify_mode=2 requires a client certificate. ssl_min_version takes a NUMBER (verified against the 1.6.45
+# binary: 0 tlsv1.0, 1 tlsv1.1, 2 tlsv1.2, 3 tlsv1.3; the name "tlsv1.2" is refused at startup).
+# memcached has no real auth story (SASL needs the deprecated binary protocol; the ascii auth file is
+# experimental and sent in clear), so mutual TLS is the identity and the network is the boundary.
+# Use: docker compose -f compose.yml -f compose.tls.yml up   (certificates from $MC_TLS_DIR, see tls/tls-init.sh)
+services:
+  memcached:
+    image: memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+    command: ["-U", "0", "-B", "ascii", "-l", "0.0.0.0", "-p", "11211", "-m", "64", "-c", "1024", "-t", "4", "-I", "1m", "-Z", "-o", "ssl_chain_cert=/run/secrets/mc_server_cert,ssl_key=/run/secrets/mc_server_key,ssl_ca_cert=/run/secrets/mc_ca_cert,ssl_verify_mode=2,ssl_min_version=2"]
+    # The server key is 0600, owned by the uid that ran tls-init.sh (or your own secret store): run as that uid.
+    # Default is the image uid 11211. On a Linux host set MEMCACHED_UID / MEMCACHED_GID to the key owner.
+    user: "${MEMCACHED_UID:-11211}:${MEMCACHED_GID:-11211}"
+    secrets: [mc_server_cert, mc_server_key, mc_ca_cert]
+    healthcheck:
+      # The image has no openssl: this is a TCP-level liveness check; memcached_up from the exporter is the protocol-level one.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 11211"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+secrets:
+  mc_server_cert:
+    file: ${MC_TLS_DIR:-./secrets/tls}/server.crt
+  mc_server_key:
+    file: ${MC_TLS_DIR:-./secrets/tls}/server.key
+  mc_ca_cert:
+    file: ${MC_TLS_DIR:-./secrets/tls}/ca.crt

@@ -1,0 +1,12 @@
+# mongo/observability/image.lock - exporter and rule-test images, pinned by index digest.
+# percona/mongodb_exporter v0.55.0 was released 2026-11-26 (>= 7 days before 2026-12-04).
+# The prometheus pin is the one db-postgres already verified (promtool check/test rules).
+verified_utc = 2026-12-04
+
+exporter.image = percona/mongodb_exporter
+exporter.tag = 0.55.0
+exporter.digest = sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

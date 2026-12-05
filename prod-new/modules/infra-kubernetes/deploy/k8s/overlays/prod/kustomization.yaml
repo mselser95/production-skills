@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: example-prod
+resources:
+  - namespace.yaml
+  - default-deny.yaml
+  - ../../base/example
+# The digest is written by the release pipeline (never a tag). The all-zero value is a
+# PLACEHOLDER that no registry resolves: replace it before the first deploy.
+images:
+  - name: example
+    newName: registry.example.com/example
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+patches:
+  - target:
+      kind: Deployment
+      name: example
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: example
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 10

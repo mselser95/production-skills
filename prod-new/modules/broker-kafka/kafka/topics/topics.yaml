@@ -1,0 +1,42 @@
+# topics.yaml - topics AS CODE. The only way a topic exists (auto.create.topics.enable=false).
+# Checked statically by scripts/kafka_topics.py check; applied by bootstrap/apply.sh; compared with the
+# live cluster by `kafka_topics.py drift`. Profile "dev" (one broker) replaces RF with 1 and min ISR with 1 at
+# apply time only; the spec below is the prod truth and must satisfy the prod rules.
+topics:
+  - name: orders.created.v1
+    owner: team-orders
+    partitions: 3
+    replication_factor: 3
+    min_insync_replicas: 2
+    cleanup_policy: delete
+    retention_ms: 604800000
+    max_message_bytes: 1048576
+    schema: orders.v1.OrderCreated
+    producers: [svc-orders]
+    consumers: [svc-billing]
+    dlq: orders.created.v1.dlq
+  - name: orders.created.v1.dlq
+    owner: team-orders
+    partitions: 1
+    replication_factor: 3
+    min_insync_replicas: 2
+    cleanup_policy: delete
+    retention_ms: 1209600000
+    max_message_bytes: 1048576
+    dlq_for: orders.created.v1
+    producers: [svc-billing]
+    consumers: [svc-dlq-reader]
+    no_dlq: "a DLQ is the end of the line; its lag has its own alert"
+  - name: customers.state.v1
+    owner: team-customers
+    partitions: 3
+    replication_factor: 3
+    min_insync_replicas: 2
+    cleanup_policy: compact
+    retention_ms: -1
+    unbounded: true
+    max_message_bytes: 1048576
+    schema: customers.v1.CustomerState
+    producers: [svc-customers]
+    consumers: [svc-billing]
+    no_dlq: "compacted state, consumers rebuild from the log; poison keys are fixed at the producer"

@@ -37,14 +37,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import monorepo_check as mc  # noqa: E402
 
 ORDER = ("check-fast", "verify", "test")
-# service languages whose template Makefile has `verify: check-fast ...` (pinned by monorepo-root-ci-selftest.sh)
-VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python")
+# Languages whose unit Makefile has `verify: check-fast ...` (pinned against the real Makefiles by monorepo-root-ci-selftest.sh, section 3d,
+# and the three service templates in section 2). Left out ON PURPOSE: nats (its verify script does not run check-fast, so both run).
+VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "mongodb", "redis", "memcached", "kafka", "sqs", "ansible", "kubernetes", "terraform")
 
 
 def state(root, u, target):
     """The checker's own verdict: 'present' | 'idle' | 'norule' | 'catch-all' | 'error' (+ why)."""
     p = os.path.join(root, u["path"])
-    if u["kind"] in ("service", "database"):
+    if u["kind"] in mc.MAKE_KINDS:
         st = mc.make_target_state(p, target)
         return st, (mc.unit_why(p) or "") if st == "error" else ""
     return ("present" if mc.unit_has(root, u, target) else "norule"), ""
@@ -55,7 +56,7 @@ def targets(root, u, errors):
     mandatory = mc.MANDATORY[u["kind"]]
     # a service asks its mandatory targets; a TS unit asks check-fast (the type check) and test and NOT verify (verify
     # is those two, derived: emitting it as well would run both twice); a database asks every target of ORDER
-    asked = ([t for t in ORDER if t in mandatory] if u["kind"] == "service" else
+    asked = ([t for t in ORDER if t in mandatory] if u["kind"] in mc.MAKE_KINDS and mc.MANDATORY[u["kind"]] else
              [t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS else list(ORDER))
     out = []
     for t in asked:
@@ -75,7 +76,7 @@ def targets(root, u, errors):
         # the entries a TS leg runs are the package.json SCRIPT names behind the targets (monorepo_check.ts_steps, the one
         # table): `typecheck` then `test`, so the workflow's `pnpm run <entry>` needs no mapping of its own
         out = [sc for t in out for sc in mc.ts_steps(t)]
-    if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:
+    if u["kind"] in mc.MAKE_KINDS and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:
         out = [t for t in out if t != "check-fast"]
     return out
 

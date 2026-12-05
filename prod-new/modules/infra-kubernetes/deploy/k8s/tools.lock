@@ -1,0 +1,10 @@
+# tools.lock - the pinned tool images, makefile-includable (KEY = value) and grep-able.
+# Every image is tag@index-digest, resolved with 'docker buildx imagetools inspect' on
+# 2026-12-04. Never 'latest', never a tag alone. Every release was >= 7 days old when pinned.
+# trivy 0.77.0 (2026-12-01) is too young: 0.76.2 (2026-11-05) is the newest old enough.
+# kustomize: the published image is linux/amd64 only (runs emulated on arm64 hosts).
+KUSTOMIZE_IMAGE = registry.k8s.io/kustomize/kustomize:v5.8.3@sha256:429eda4a1c76a7de458d0c4ca3ded9b5d764899ff6bdaeccc1d98b1b6ee873e4
+KUBECONFORM_IMAGE = ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+KUBE_LINTER_IMAGE = stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54ca291ac38cf7d01ef591ff3f9
+CONFTEST_IMAGE = openpolicyagent/conftest:v0.71.1@sha256:0e77cdf7c1fcde035f3c579e4aaa6664ee2a8be5777eaa9af9f520cdd02280c0
+TRIVY_IMAGE = ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb

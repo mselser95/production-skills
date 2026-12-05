@@ -1,0 +1,94 @@
+# Alert rules for memcached-exporter v0.18.0 metrics. Thresholds are conventions, not from a source; tune per service.
+# `promtool test rules` over memcached.rules.test.yml gives each rule one firing and one quiet case.
+groups:
+  - name: memcached
+    rules:
+      - alert: MemcachedDown
+        expr: memcached_up == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "memcached {{ $labels.instance }} is down or unreachable"
+          description: "The exporter cannot talk to memcached. A restarted memcached is a COLD cache: expect an origin stampede."
+          runbook: "RUNBOOK.md#memcacheddown"
+      - alert: MemcachedNotAcceptingConnections
+        expr: memcached_accepting_connections == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "memcached {{ $labels.instance }} stopped accepting connections"
+          description: "The listener is disabled because the -c limit was reached."
+          runbook: "RUNBOOK.md#connection-limit"
+      - alert: MemcachedLowHitRatio
+        expr: |
+          (
+            sum by (instance) (rate(memcached_commands_total{command="get",status="hit"}[10m]))
+            / sum by (instance) (rate(memcached_commands_total{command="get"}[10m]))
+          ) < 0.8
+          and sum by (instance) (rate(memcached_commands_total{command="get"}[10m])) > 10
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "memcached {{ $labels.instance }} get hit ratio is below 80% under load"
+          description: "Only fires above 10 gets/s: a cold or idle cache is not an incident."
+          runbook: "RUNBOOK.md#low-hit-ratio"
+      - alert: MemcachedEvictions
+        expr: |
+          rate(memcached_items_evicted_total[15m]) > 0
+          and (memcached_current_bytes / memcached_limit_bytes) > 0.9
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "memcached {{ $labels.instance }} is evicting items with memory above 90%"
+          description: "Capacity pressure: the working set does not fit in -m."
+          runbook: "RUNBOOK.md#evictions"
+      - alert: MemcachedEvictingHotItems
+        expr: rate(memcached_items_evicted_active_total[15m]) > 0
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: "memcached {{ $labels.instance }} is evicting items that were still hot"
+          description: "Evicted items were recently active: the hit ratio will fall and the origin will take the load."
+          runbook: "RUNBOOK.md#evictions"
+      - alert: MemcachedMemoryNearLimit
+        expr: (memcached_current_bytes / memcached_limit_bytes) > 0.95
+        for: 1h
+        labels: {severity: info}
+        annotations:
+          summary: "memcached {{ $labels.instance }} item memory is above 95% of limit_maxbytes"
+          description: "Normal for a cache that has filled; it matters together with MemcachedEvictions."
+          runbook: "RUNBOOK.md#evictions"
+      - alert: MemcachedConnectionsNearLimit
+        expr: (memcached_current_connections / memcached_max_connections) > 0.8
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "memcached {{ $labels.instance }} has used over 80% of -c connections"
+          description: "At the limit memcached stops accepting connections (listen_disabled_num)."
+          runbook: "RUNBOOK.md#connection-limit"
+      - alert: MemcachedConnectionsRejected
+        expr: |
+          rate(memcached_connections_rejected_total[5m]) > 0
+          or rate(memcached_connections_listener_disabled_total[5m]) > 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "memcached {{ $labels.instance }} is rejecting connections"
+          description: "Clients are being refused: raise -c or shrink client pools."
+          runbook: "RUNBOOK.md#connection-limit"
+      - alert: MemcachedSetsFailing
+        expr: rate(memcached_item_no_memory_total[5m]) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "memcached {{ $labels.instance }} sets are failing for lack of memory"
+          description: "A set found no memory and could not evict: raise -m or shrink values."
+          runbook: "RUNBOOK.md#evictions"
+      - alert: MemcachedItemTooLarge
+        expr: rate(memcached_item_too_large_total[5m]) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "memcached {{ $labels.instance }} refuses values larger than -I"
+          description: "A client stores values over the item size limit; the writes fail every time."
+          runbook: "RUNBOOK.md#item-too-large"

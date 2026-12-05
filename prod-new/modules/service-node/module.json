@@ -1,0 +1,64 @@
+{
+  "id": "service-node",
+  "requires": [],
+  "conflicts": [],
+  "source": "template",
+  "slots": {
+    "SERVICE": {
+      "description": "service name, lowercase kebab-case (the package name); replaced literally in file contents and in paths",
+      "charset": "lower-digits-dash",
+      "max_len": 40
+    },
+    "OWNER": {
+      "description": "GitHub owner (user or org) of the repository; replaced literally",
+      "max_len": 39
+    }
+  },
+  "unit_kind": "service",
+  "unit": {
+    "kind": "service",
+    "language": "node"
+  },
+  "placement": {
+    ".github/workflows/node-unit.yml": "root",
+    ".github/**": "unit",
+    "CODEOWNERS": "unit",
+    "AGENTS.md": "unit",
+    "registries/**": "unit",
+    ".prod/**": "unit",
+    "docs/**": "unit",
+    "scripts/**": "unit",
+    "production.yaml": "unit",
+    "Makefile": "unit",
+    "unit.mk": "unit",
+    "package.json": "unit",
+    "pnpm-lock.yaml": "unit",
+    "pnpm-workspace.yaml": "unit",
+    "tsconfig.json": "unit",
+    "eslint.config.mjs": "unit",
+    "vitest.config.ts": "unit",
+    ".dependency-cruiser.cjs": "unit",
+    ".prettierrc.json": "unit",
+    ".prettierignore": "unit",
+    ".editorconfig": "unit",
+    ".nvmrc": "unit",
+    ".gitignore": "unit",
+    "image.lock": "unit",
+    "Dockerfile": "unit",
+    "README.md": "unit",
+    "src/**": "unit",
+    "tests/**": "unit",
+    "observability/**": "unit",
+    "verification/**": "unit",
+    "regressions/**": "unit",
+    "benchmarks/**": "unit",
+    "ci/**": "unit",
+    "gates/**": "unit"
+  },
+  "exclude": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/.vitest/**"
+  ]
+}

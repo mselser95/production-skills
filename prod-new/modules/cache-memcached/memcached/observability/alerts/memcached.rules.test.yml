@@ -1,0 +1,321 @@
+# promtool unit tests for memcached.rules.yml: every rule has a firing and a quiet case.
+rule_files:
+- memcached.rules.yml
+evaluation_interval: 1m
+tests:
+- name: down-fires
+  interval: 1m
+  input_series:
+  - series: memcached_up{instance="mc:9150"}
+    values: 1 1 1 0x10
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: MemcachedDown
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 is down or unreachable
+        description: 'The exporter cannot talk to memcached. A restarted memcached is a COLD cache: expect an origin stampede.'
+        runbook: RUNBOOK.md#memcacheddown
+- name: down-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_up{instance="mc:9150"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: MemcachedDown
+    exp_alerts: []
+- name: notaccepting-fires
+  interval: 1m
+  input_series:
+  - series: memcached_accepting_connections{instance="mc:9150"}
+    values: 1 1 1 0x10
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: MemcachedNotAcceptingConnections
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 stopped accepting connections
+        description: The listener is disabled because the -c limit was reached.
+        runbook: RUNBOOK.md#connection-limit
+- name: notaccepting-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_accepting_connections{instance="mc:9150"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: MemcachedNotAcceptingConnections
+    exp_alerts: []
+- name: hitratio-fires
+  interval: 1m
+  input_series:
+  - series: memcached_commands_total{instance="mc:9150",command="get",status="hit"}
+    values: 0+300x60
+  - series: memcached_commands_total{instance="mc:9150",command="get",status="miss"}
+    values: 0+600x60
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: MemcachedLowHitRatio
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 get hit ratio is below 80% under load
+        description: 'Only fires above 10 gets/s: a cold or idle cache is not an incident.'
+        runbook: RUNBOOK.md#low-hit-ratio
+- name: hitratio-quiet-healthy
+  interval: 1m
+  input_series:
+  - series: memcached_commands_total{instance="mc:9150",command="get",status="hit"}
+    values: 0+900x60
+  - series: memcached_commands_total{instance="mc:9150",command="get",status="miss"}
+    values: 0+60x60
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: MemcachedLowHitRatio
+    exp_alerts: []
+- name: hitratio-quiet-low-traffic
+  interval: 1m
+  input_series:
+  - series: memcached_commands_total{instance="mc:9150",command="get",status="hit"}
+    values: 0+1x60
+  - series: memcached_commands_total{instance="mc:9150",command="get",status="miss"}
+    values: 0+5x60
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: MemcachedLowHitRatio
+    exp_alerts: []
+- name: evictions-fires
+  interval: 1m
+  input_series:
+  - series: memcached_items_evicted_total{instance="mc:9150"}
+    values: 0+10x60
+  - series: memcached_current_bytes{instance="mc:9150"}
+    values: 95x60
+  - series: memcached_limit_bytes{instance="mc:9150"}
+    values: 100x60
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: MemcachedEvictions
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 is evicting items with memory above 90%
+        description: 'Capacity pressure: the working set does not fit in -m.'
+        runbook: RUNBOOK.md#evictions
+- name: evictions-quiet-no-evictions
+  interval: 1m
+  input_series:
+  - series: memcached_items_evicted_total{instance="mc:9150"}
+    values: '0x60'
+  - series: memcached_current_bytes{instance="mc:9150"}
+    values: 95x60
+  - series: memcached_limit_bytes{instance="mc:9150"}
+    values: 100x60
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: MemcachedEvictions
+    exp_alerts: []
+- name: evictions-quiet-memory-low
+  interval: 1m
+  input_series:
+  - series: memcached_items_evicted_total{instance="mc:9150"}
+    values: 0+10x60
+  - series: memcached_current_bytes{instance="mc:9150"}
+    values: 50x60
+  - series: memcached_limit_bytes{instance="mc:9150"}
+    values: 100x60
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: MemcachedEvictions
+    exp_alerts: []
+- name: evictinghot-fires
+  interval: 1m
+  input_series:
+  - series: memcached_items_evicted_active_total{instance="mc:9150"}
+    values: 0+5x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: MemcachedEvictingHotItems
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 is evicting items that were still hot
+        description: 'Evicted items were recently active: the hit ratio will fall and the origin will take the load.'
+        runbook: RUNBOOK.md#evictions
+- name: evictinghot-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_items_evicted_active_total{instance="mc:9150"}
+    values: '0x40'
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: MemcachedEvictingHotItems
+    exp_alerts: []
+- name: memnear-fires
+  interval: 1m
+  input_series:
+  - series: memcached_current_bytes{instance="mc:9150"}
+    values: 99x100
+  - series: memcached_limit_bytes{instance="mc:9150"}
+    values: 100x100
+  alert_rule_test:
+  - eval_time: 90m
+    alertname: MemcachedMemoryNearLimit
+    exp_alerts:
+    - exp_labels:
+        severity: info
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 item memory is above 95% of limit_maxbytes
+        description: Normal for a cache that has filled; it matters together with MemcachedEvictions.
+        runbook: RUNBOOK.md#evictions
+- name: memnear-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_current_bytes{instance="mc:9150"}
+    values: 80x100
+  - series: memcached_limit_bytes{instance="mc:9150"}
+    values: 100x100
+  alert_rule_test:
+  - eval_time: 90m
+    alertname: MemcachedMemoryNearLimit
+    exp_alerts: []
+- name: connnear-fires
+  interval: 1m
+  input_series:
+  - series: memcached_current_connections{instance="mc:9150"}
+    values: 900x20
+  - series: memcached_max_connections{instance="mc:9150"}
+    values: 1000x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: MemcachedConnectionsNearLimit
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 has used over 80% of -c connections
+        description: At the limit memcached stops accepting connections (listen_disabled_num).
+        runbook: RUNBOOK.md#connection-limit
+- name: connnear-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_current_connections{instance="mc:9150"}
+    values: 100x20
+  - series: memcached_max_connections{instance="mc:9150"}
+    values: 1000x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: MemcachedConnectionsNearLimit
+    exp_alerts: []
+- name: rejected-fires
+  interval: 1m
+  input_series:
+  - series: memcached_connections_rejected_total{instance="mc:9150"}
+    values: 0+3x30
+  - series: memcached_connections_listener_disabled_total{instance="mc:9150"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MemcachedConnectionsRejected
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 is rejecting connections
+        description: 'Clients are being refused: raise -c or shrink client pools.'
+        runbook: RUNBOOK.md#connection-limit
+- name: rejected-fires-listener-disabled
+  interval: 1m
+  input_series:
+  - series: memcached_connections_rejected_total{instance="mc:9150"}
+    values: '0x30'
+  - series: memcached_connections_listener_disabled_total{instance="mc:9150"}
+    values: 0+1x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MemcachedConnectionsRejected
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 is rejecting connections
+        description: 'Clients are being refused: raise -c or shrink client pools.'
+        runbook: RUNBOOK.md#connection-limit
+- name: rejected-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_connections_rejected_total{instance="mc:9150"}
+    values: '0x30'
+  - series: memcached_connections_listener_disabled_total{instance="mc:9150"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MemcachedConnectionsRejected
+    exp_alerts: []
+- name: setsfailing-fires
+  interval: 1m
+  input_series:
+  - series: memcached_item_no_memory_total{instance="mc:9150"}
+    values: 0+2x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MemcachedSetsFailing
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 sets are failing for lack of memory
+        description: 'A set found no memory and could not evict: raise -m or shrink values.'
+        runbook: RUNBOOK.md#evictions
+- name: setsfailing-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_item_no_memory_total{instance="mc:9150"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MemcachedSetsFailing
+    exp_alerts: []
+- name: toolarge-fires
+  interval: 1m
+  input_series:
+  - series: memcached_item_too_large_total{instance="mc:9150"}
+    values: 0+2x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MemcachedItemTooLarge
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: mc:9150
+      exp_annotations:
+        summary: memcached mc:9150 refuses values larger than -I
+        description: A client stores values over the item size limit; the writes fail every time.
+        runbook: RUNBOOK.md#item-too-large
+- name: toolarge-quiet
+  interval: 1m
+  input_series:
+  - series: memcached_item_too_large_total{instance="mc:9150"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: MemcachedItemTooLarge
+    exp_alerts: []

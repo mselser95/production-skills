@@ -1,0 +1,19 @@
+# Checked-in manifest of every tracing span this service emits.
+#
+# Contract: tests/contract/observability.test.ts compares this file with the span(...) call sites
+# in src/, in both directions, and checks that `emitted_by` names a file that really contains
+# the span name. Same schema and names as the other service templates.
+#
+# No exporter is wired yet: call sites and this manifest are contract-checked, export is a
+# later step (an OpenTelemetry adapter behind the same Recorder port).
+
+- name: svc.deposit
+  emitted_by: src/app/ledgerService.ts (LedgerService.deposit)
+  attrs: [event_type]
+  note: >
+    Wraps the full deposit command: parse, decide, journal, advance the state.
+
+- name: svc.withdraw
+  emitted_by: src/app/ledgerService.ts (LedgerService.withdraw)
+  attrs: [event_type]
+  note: Same pipeline as svc.deposit, for the withdrawal command.

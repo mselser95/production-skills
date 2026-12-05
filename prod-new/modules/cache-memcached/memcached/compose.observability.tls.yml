@@ -1,0 +1,16 @@
+# compose.observability.tls.yml - the exporter talks mutual TLS to the server (prod overlay). Use together with
+# compose.yml + compose.tls.yml + compose.observability.yml. Needs the client certificate in $MC_TLS_DIR.
+services:
+  exporter:
+    image: quay.io/prometheus/memcached-exporter:v0.18.0@sha256:1458b31d4cae1a6618e85c8d31ecc49c4ebdcee3c8530be8d80d93e8792c4a58
+    command: ["--memcached.address=memcached:11211", "--memcached.timeout=1s", "--web.listen-address=:9150", "--no-collector.slab", "--memcached.tls.enable", "--memcached.tls.ca-file=/run/secrets/mc_ca_cert", "--memcached.tls.cert-file=/run/secrets/mc_client_cert", "--memcached.tls.key-file=/run/secrets/mc_client_key", "--memcached.tls.server-name=memcached"]
+    # client.key is 0600: the exporter runs as the same uid as the key owner (see compose.tls.yml).
+    user: "${MEMCACHED_UID:-65534}:${MEMCACHED_GID:-65534}"
+    secrets: [mc_ca_cert, mc_client_cert, mc_client_key]
+secrets:
+  mc_ca_cert:
+    file: ${MC_TLS_DIR:-./secrets/tls}/ca.crt
+  mc_client_cert:
+    file: ${MC_TLS_DIR:-./secrets/tls}/client.crt
+  mc_client_key:
+    file: ${MC_TLS_DIR:-./secrets/tls}/client.key

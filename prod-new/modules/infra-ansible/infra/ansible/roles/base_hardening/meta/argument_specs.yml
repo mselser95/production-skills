@@ -1,0 +1,42 @@
+---
+argument_specs:
+  main:
+    short_description: Baseline host hardening
+    options:
+      base_hardening_ssh_permit_root_login:
+        type: str
+        default: "no"
+        choices: ["no", "prohibit-password", "forced-commands-only"]
+      base_hardening_ssh_password_authentication:
+        type: str
+        default: "no"
+        choices: ["no", "yes"]
+      base_hardening_ssh_max_auth_tries:
+        type: int
+        default: 3
+      base_hardening_ssh_x11_forwarding:
+        type: str
+        default: "no"
+        choices: ["no", "yes"]
+      base_hardening_sysctl:
+        type: dict
+        default: {}
+      base_hardening_sshd_validate_cmd:
+        type: str
+        default: /usr/sbin/sshd -t -f %s
+      base_hardening_sshd_service:
+        type: str
+        default: ssh
+      base_hardening_manage_services:
+        type: bool
+        default: true
+      base_hardening_admin_user:
+        type: str
+        default: ops
+      base_hardening_config_dir:
+        type: path
+        default: /etc/base-hardening
+      base_hardening_api_token:
+        type: str
+        default: ""
+        no_log: true

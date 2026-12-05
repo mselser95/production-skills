@@ -1,0 +1,46 @@
+# compose.yml - DEV Kafka: ONE combined KRaft node. SASL_SSL (SCRAM) on the client port, ACLs default-deny,
+# no topic auto-creation. The prod shape (3 controllers + 3 brokers, RF 3, min ISR 2) is conf/server.broker.properties
+# + conf/server.controller.properties and README.md: it is documented and statically checked, not run here.
+# Prepare once: bootstrap/init.sh (secrets, dev CA, jmx jar). Start: scripts/kafka-up.sh (or see the Makefile).
+name: ${KAFKA_PROJECT:-pskafka}
+
+services:
+  kafka:
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    container_name: ${KAFKA_PROJECT:-pskafka}-kafka
+    hostname: kafka
+    user: "${KAFKA_UID:-1000}:${KAFKA_GID:-1000}"   # the uid that ran bootstrap/init.sh (its files are 0600)
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}
+      KAFKA_HEAP_OPTS: "-Xms384m -Xmx384m"
+      LOG_DIR: /tmp/logs
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - ./conf:/etc/kafka/conf:ro
+      - ./tls:/etc/kafka/tls:ro
+      - ./bootstrap/entrypoint.sh:/entrypoint.sh:ro
+    secrets: [kafka_admin_password, kafka_tls_password, kafka_exporter_password]
+    read_only: true
+    tmpfs: ["/tmp", "/var/lib/kafka/data:uid=${KAFKA_UID:-1000},gid=${KAFKA_GID:-1000},mode=0700,size=512m"]   # dev data is disposable
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 800
+    cpus: 1
+    mem_limit: 1g
+    healthcheck:
+      # An authenticated metadata call, not a TCP probe: the port opens before the metadata is loaded.
+      test: ["CMD-SHELL", "KAFKA_OPTS= KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 --command-config /etc/kafka/conf/client-admin.properties >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 20s
+      retries: 12
+      start_period: 20s
+
+secrets:
+  kafka_admin_password:
+    file: ./secrets/kafka_admin_password
+  kafka_tls_password:
+    file: ./secrets/kafka_tls_password
+  kafka_exporter_password:
+    file: ./secrets/kafka_exporter_password

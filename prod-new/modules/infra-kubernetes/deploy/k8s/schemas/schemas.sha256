@@ -1,0 +1,7 @@
+3725782fb01e3f27d8be2da565e2d653d7b78bf6debe5440804cea993c87b8f9  v1.36.0-standalone-strict/deployment-apps-v1.json
+dae451f66e51f43b9c54255f4ed6684c22afc2e429b587d476bd057f1170e5e6  v1.36.0-standalone-strict/horizontalpodautoscaler-autoscaling-v2.json
+324fae677b98d1a6d54340db0c334d053e8ffbafceb3f73326e41de2610d5843  v1.36.0-standalone-strict/namespace-v1.json
+f6324cc464f62228b0418f438d167208e4f86c7e3677ba30f608e79a8b26ba79  v1.36.0-standalone-strict/networkpolicy-networking-v1.json
+92b2b2cf7c193b9d10943e7785ebe6eefce439d9e1e34e5fd9e820155a657137  v1.36.0-standalone-strict/poddisruptionbudget-policy-v1.json
+8bf019854daed511e7c174896a898173fa65d88ec5937c687a37303d4cc9351b  v1.36.0-standalone-strict/service-v1.json
+8193d6c3561475c6d3d5c44e1faedb1df53905373d904bc17015694326d659cf  v1.36.0-standalone-strict/serviceaccount-v1.json

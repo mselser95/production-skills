@@ -1,0 +1,43 @@
+# jmx-exporter.yml - ALLOWLIST rules for the jmx_prometheus_javaagent on the broker (port 9404).
+# Only the MBeans named here are queried (includeObjectNames) and only the rules below emit: bounded cardinality,
+# literal metric names that scripts/kafka-check.sh matches against required-metrics.txt. The bean names were MEASURED
+# on apache/kafka:4.4.0 with a catch-all rule on 2026-12-04 (ReplicaManager, KafkaController, ControllerStats,
+# RequestMetrics all exist with these exact names).
+startDelaySeconds: 0
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+includeObjectNames:
+  - "kafka.server:type=ReplicaManager,name=*"
+  - "kafka.controller:type=KafkaController,name=*"
+  - "kafka.controller:type=ControllerStats,name=UncleanLeaderElectionsPerSec"
+  - "kafka.network:type=RequestMetrics,name=TotalTimeMs,request=*"
+rules:
+  - pattern: 'kafka.server<type=ReplicaManager, name=UnderReplicatedPartitions><>Value'
+    name: kafka_server_under_replicated_partitions
+    type: GAUGE
+  - pattern: 'kafka.server<type=ReplicaManager, name=UnderMinIsrPartitionCount><>Value'
+    name: kafka_server_under_min_isr_partitions
+    type: GAUGE
+  - pattern: 'kafka.server<type=ReplicaManager, name=AtMinIsrPartitionCount><>Value'
+    name: kafka_server_at_min_isr_partitions
+    type: GAUGE
+  - pattern: 'kafka.server<type=ReplicaManager, name=IsrShrinksPerSec><>Count'
+    name: kafka_server_isr_shrinks_total
+    type: COUNTER
+  - pattern: 'kafka.server<type=ReplicaManager, name=IsrExpandsPerSec><>Count'
+    name: kafka_server_isr_expands_total
+    type: COUNTER
+  - pattern: 'kafka.controller<type=KafkaController, name=OfflinePartitionsCount><>Value'
+    name: kafka_controller_offline_partitions
+    type: GAUGE
+  - pattern: 'kafka.controller<type=KafkaController, name=ActiveControllerCount><>Value'
+    name: kafka_controller_active_controller_count
+    type: GAUGE
+  - pattern: 'kafka.controller<type=ControllerStats, name=UncleanLeaderElectionsPerSec><>Count'
+    name: kafka_controller_unclean_leader_elections_total
+    type: COUNTER
+  - pattern: 'kafka.network<type=RequestMetrics, name=TotalTimeMs, request=(Produce|FetchConsumer)><>99thPercentile'
+    name: kafka_network_request_total_time_ms_p99
+    type: GAUGE
+    labels:
+      request: "$1"

@@ -1,0 +1,21 @@
+---
+# Every variable carries the role name as prefix; `__` marks an internal one.
+base_hardening_ssh_permit_root_login: "no"
+base_hardening_ssh_password_authentication: "no"
+base_hardening_ssh_max_auth_tries: 3
+base_hardening_ssh_x11_forwarding: "no"
+base_hardening_sysctl:
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.tcp_syncookies: 1
+  kernel.randomize_va_space: 2
+  fs.suid_dumpable: 0
+# Validation of the sshd drop-in before it lands (%s is the temp file). Empty disables it: only for a target without sshd.
+base_hardening_sshd_validate_cmd: /usr/sbin/sshd -t -f %s
+base_hardening_sshd_service: ssh
+# Reload sshd / apply sysctl through handlers. Off only where there is no service manager (the container test).
+base_hardening_manage_services: true
+base_hardening_admin_user: ops
+base_hardening_config_dir: /etc/base-hardening
+# Secret: empty means "not provisioned". Supply it from a vault file or a lookup, never inline.
+base_hardening_api_token: ""

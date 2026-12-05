@@ -1,0 +1,30 @@
+# redis/image.lock - the ONE tested cache image.
+#
+# ENGINE: Valkey (BSD-3-Clause, Linux Foundation), not Redis. The module id stays
+# `cache-redis` because "Redis" names the protocol and the ecosystem (RESP, redis_exporter,
+# go-redis, redis-py): nobody should hunt for a Redis image. Redis moved to RSALv2/SSPLv1 in
+# 2024 and added AGPLv3 in Redis 8; Valkey stays BSD. Not legal advice.
+#
+# Line oriented: `key = value`, `#` comments. Read by scripts/cache-check.sh.
+# Never `latest`; never a tag without the digest. The compose files reference
+# `repo:tag@sha256:<digest>` with the multi-arch INDEX digest below (a per-platform digest
+# is refused by the gate: it would pin one CPU architecture).
+#
+# MINIMUM RELEASE AGE: the pinned release must be at least 7 days old when verified
+# (released_utc + 7 days <= verified_utc). 9.2.1 was released 2026-11-26 and verified
+# 2026-12-04 (8 days).
+#
+# Staleness: verified_utc older than 180 days -> WARN (exit 0); older than 365 -> FAIL.
+#
+# Reproduce:
+#   docker buildx imagetools inspect valkey/valkey:9.2.1-alpine
+# (the `Digest:` line is the index digest; the per-platform manifests are listed under it).
+verified_utc = 2026-12-04
+
+valkey.image = valkey/valkey
+valkey.tag = 9.2.1-alpine
+valkey.version = 9.2.1
+valkey.released_utc = 2026-11-26
+valkey.digest = sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742
+valkey.digest.linux/amd64 = sha256:ca8d8948b0cba1138480c813db24b6bdcad15d6e72a506c09905028d200a1ad0
+valkey.digest.linux/arm64 = sha256:de0c881360ce778b0a21b03da419d57d13cb5450a36571c7a482e5fe45d5d403

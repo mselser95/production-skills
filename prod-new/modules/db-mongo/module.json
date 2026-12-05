@@ -1,0 +1,20 @@
+{
+  "id": "db-mongo",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "database",
+  "placement": {
+    "mongo/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "mongo",
+      "kind": "database",
+      "language": "mongodb",
+      "path": "mongo"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "sqs:*",
+      "Resource": "${QUEUE_ARN}",
+      "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+    },
+    {
+      "Sid": "AllowProducerRole",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${PRODUCER_ROLE_ARN}"},
+      "Action": ["sqs:SendMessage", "sqs:GetQueueUrl"],
+      "Resource": "${QUEUE_ARN}"
+    },
+    {
+      "Sid": "AllowConsumerRole",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${CONSUMER_ROLE_ARN}"},
+      "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"],
+      "Resource": "${QUEUE_ARN}"
+    }
+  ]
+}
