@@ -68,7 +68,7 @@ expect "mutant: duplicated package is RED" "$w" 1 "@x/ui listed twice"
 w="$tmp/m6"; mk "$w"; printf -- '---\n"@x/ui": minor\n"@x/tokens": patch\n---\n\n   \n' >"$w/.changeset/a.md"
 expect "mutant: empty summary is RED" "$w" 1 "empty summary"
 
-w="$tmp/c2"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"ignore":["@x/ui","@x/tokens"]}\n' >"$w/.changeset/config.json"
+w="$tmp/c2"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"ignore":["@x/ui"]}\n' >"$w/.changeset/config.json"; printf 'packages/ui/src/button.tsx\n' >"$w/changed.txt"
 expect "control: ignored packages need no changeset" "$w" 0 "ok"
 w="$tmp/c3"; mk "$w"; printf 'packages/ui/README.md\n' >"$w/changed.txt"; rm "$w/.changeset/a.md"
 expect "control: a change outside src/ needs no changeset" "$w" 0 "ok"
@@ -148,11 +148,33 @@ expect "control: packages/ui/test/x.test.js needs no changeset" "$w" 0 "ok"
 out="$(node "$chk" --root "$w" --base '' 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "not a plain git ref"; then pass "mutant: an empty --base is an error, never ok"; else fail "empty base (exit $rc; $out)"; fi
 
-# private packages are skipped
+# private packages are checked like any other; the only opt-out is an explicit `ignore` entry
 w="$tmp/p1"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"name":"@x/ui","private":true}\n' >"$w/packages/ui/package.json"; printf 'packages/ui/src/button.tsx\n' >"$w/changed.txt"
-expect "control: a private package needs no changeset" "$w" 0 "ok"
-w="$tmp/p2"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"name":"@x/ui","private":false}\n' >"$w/packages/ui/package.json"; printf 'packages/ui/src/button.tsx\n' >"$w/changed.txt"
-expect "mutant: private:false still needs a changeset" "$w" 1 "package @x/ui"
+expect "mutant: a private package without a changeset is RED" "$w" 1 "package @x/ui"
+w="$tmp/p2"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"name":"@x/ui","private":true}\n' >"$w/packages/ui/package.json"; printf 'packages/ui/src/button.tsx\n' >"$w/changed.txt"
+printf '{"ignore":["@x/ui"]}\n' >"$w/.changeset/config.json"
+expect "control: a private package listed in ignore is skipped and named" "$w" 0 "skipped @x/ui"
+w="$tmp/p3"; mk "$w"; printf '{"ignore":["@x/ghost"]}\n' >"$w/.changeset/config.json"
+expect "mutant: an ignore entry naming no workspace package is RED (stale opt-out)" "$w" 1 "@x/ghost, which matches no workspace package"
+w="$tmp/p4"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"ignore":["@x/ui"]}\n' >"$w/.changeset/config.json"; printf 'packages/ui/src/a.ts\npackages/tokens/src/c.ts\n' >"$w/changed.txt"
+expect "mutant: ignoring one package does not skip another changed package (RED)" "$w" 1 "package @x/tokens"
+expect "skip names are printed on the failure path too" "$w" 1 "skipped @x/ui"
+w="$tmp/g1"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"ignore":["@x/t*"]}\n' >"$w/.changeset/config.json"; printf 'packages/tokens/src/c.ts\n' >"$w/changed.txt"
+expect "control: an ignore glob skips every matching package and names them" "$w" 0 "skipped @x/tokens"
+w="$tmp/g2"; mk "$w"; printf '{"ignore":["@y/*"]}\n' >"$w/.changeset/config.json"
+expect "mutant: an ignore glob matching no package is RED (stale)" "$w" 1 "@y/*, which matches no workspace package"
+w="$tmp/n1"; mk "$w"; printf '{"private":true}\n' >"$w/packages/ui/package.json"
+expect "mutant: a package.json without a name is RED" "$w" 1 "packages/ui/package.json: no \"name\""
+w="$tmp/n2"; mk "$w"; printf '{"name":"@x/ui"}\n' >"$w/packages/tokens/package.json"
+expect "mutant: two packages with the same name is RED" "$w" 1 "package name @x/ui is used twice"
+w="$tmp/n3"; mk "$w"; printf 'packages:\n  - packages/**\n' >"$w/pnpm-workspace.yaml"
+expect "mutant: a workspace that discovers zero packages is RED" "$w" 1 "0 packages is not a check"
+w="$tmp/n4"; mk "$w"; out="$(node "$chk" --root "$w" --changed-file "$w/changed.txt" 2>&1)"; rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "unknown argument"; then pass "mutant: an unknown flag is a usage error (exit 2)"; else fail "unknown flag (exit $rc; $out)"; fi
+w="$tmp/a1"; mk "$w"; printf '{"ignore":["*"]}\n' >"$w/.changeset/config.json"
+expect "mutant: an ignore list that skips every package is RED" "$w" 1 "none is left to check"
+w="$tmp/a2"; mk "$w"; printf '{"ignore":[123]}\n' >"$w/.changeset/config.json"
+expect "mutant: a non-string ignore entry is a clean usage error (exit 2)" "$w" 2 "ignore must be an array of strings"
 
 # the CI checkout, simulated: a PR merge commit (first parent = base tip) cloned shallow at the workflow's fetch-depth, base ref NOT fetched
 depth="$(sed -n 's/^ *fetch-depth: *\([0-9][0-9]*\) *$/\1/p' "$mod/.github/workflows/monorepo-ci.yml" | sed -n 1p)"

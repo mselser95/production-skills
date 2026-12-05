@@ -36,17 +36,33 @@
 #   #   USL_CONTROL=short-range  ./...      exits 1  (...)
 #
 # Usage:  validate-demo.sh <demo-repo-name> [github-owner]
+#         validate-demo.sh --local <dir>     an IN-TREE demo (its run-demo.sh is at <dir>); no clone, runs in place
+#                                            (the flag is the only way in: no env var switches the source)
 # Exit:   0 validated · 1 a run disagreed with the contract · 2 could not run
 set -uo pipefail
 
-demo="${1:-}"
-owner="${2:-mselser95}"
-[[ -n "$demo" ]] || { echo "usage: validate-demo.sh <demo-repo-name> [owner]" >&2; exit 2; }
+local_dir=""
+if [[ "${1:-}" == "--local" ]]; then
+  local_dir="${2:-}"
+  [[ -n "$local_dir" && -d "$local_dir" ]] || { echo "usage: validate-demo.sh --local <dir-with-run-demo.sh>" >&2; exit 2; }
+  [[ $# -eq 2 ]] || { echo "usage: validate-demo.sh --local <dir> (no further arguments)" >&2; exit 2; }
+  demo="$(basename "$(cd "$local_dir" && pwd)")"
+else
+  demo="${1:-}"
+  owner="${2:-mselser95}"
+  [[ -n "$demo" ]] || { echo "usage: validate-demo.sh <demo-repo-name> [owner] | --local <dir>" >&2; exit 2; }
+fi
 
 work="$(mktemp -d)" || exit 2
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 clone="$work/$demo"
 
+if [[ -n "$local_dir" ]]; then
+  # LOCAL SOURCE: the demo lives inside a larger tree (its runner reads ../..), so it cannot be copied alone and is run
+  # IN PLACE. The clean-clone clause (1) does NOT hold here, and the verdict below says so: a local pass never promotes a row.
+  clone="$(cd "$local_dir" && pwd)"
+  echo "== $demo: LOCAL source $clone (clean-clone clause NOT applied)"
+else
 # DEMO_REPO_URL exists so this script can be shown FAILING. A validator nobody
 # has watched reject anything is indistinguishable from one that always says
 # yes, and that is the exact shape it was written to catch in the demos. It
@@ -58,6 +74,7 @@ git clone -q --depth 1 "$_src" "$clone" 2>/dev/null || {
   echo "  CANNOT VALIDATE: clone failed -- the repo is not reachable, which is itself a finding about a demo the index links to" >&2
   exit 2
 }
+fi
 
 runner="$clone/run-demo.sh"
 [[ -x "$runner" || -r "$runner" ]] || {
@@ -205,6 +222,11 @@ fi
 if (( fails > 0 )); then
   echo "$demo: NOT validated -- ${fails} run(s) disagreed with the contract the runner publishes." >&2
   exit 1
+fi
+if [[ -n "$local_dir" ]]; then
+  echo "$demo: VALIDATED (local) -- happy path exit 0 and all ${#controls[@]} control(s) exit 1, run in place."
+  echo "  NOT a clean-clone result: do not promote the INDEX row on this."
+  exit 0
 fi
 echo "$demo: VALIDATED -- happy path exit 0 and all ${#controls[@]} control(s) exit 1, from a clean clone."
 echo "  Promote its row in demos/INDEX.md and recount the legend."
