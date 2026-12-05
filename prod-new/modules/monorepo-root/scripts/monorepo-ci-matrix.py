@@ -38,8 +38,8 @@ import monorepo_check as mc  # noqa: E402
 
 ORDER = ("check-fast", "verify", "test")
 # service languages whose template Makefile has `verify: check-fast ...` (pinned by monorepo-root-ci-selftest.sh)
-# (nats: its verify does NOT run check-fast, and terraform: its Makefile is not in the tree yet, so both are left out; node: service-node's `verify: check-fast ...`; the cache/broker/infra languages: each unit Makefile's `verify` lists check-fast first)
-VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "mongodb", "redis", "memcached", "kafka", "sqs", "ansible", "kubernetes")
+# (nats: its verify does NOT run check-fast, and terraform: its Makefile is in the tree and runs check-fast first, so it is IN the list; node: service-node's `verify: check-fast ...`; the cache/broker/infra languages: each unit Makefile's `verify` lists check-fast first)
+VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "mongodb", "redis", "memcached", "kafka", "sqs", "ansible", "kubernetes", "terraform")
 
 
 def state(root, u, target):

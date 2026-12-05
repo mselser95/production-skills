@@ -212,6 +212,8 @@ declare -A EXCEPT=(
   [prod-new/modules/infra-kubernetes/scripts/infra-kubernetes-live.sh]="opt-in live run, needs Docker and the pinned images (the hermetic gate is the module's check script); a human or the module's CI runs it, not this repo's Makefile; its hermetic parts are proven by infra-kubernetes-selftest.sh"
   [prod-new/modules/service-node/scripts/service-node-check.sh]="gate of the files a scaffold of the service-node module generates; run in scaffolded repos by the unit's own Makefile; this repo has no such unit; proven here by service-node-selftest.sh"
   [prod-new/modules/service-node/scripts/service-node-live.sh]="opt-in live run, needs Docker and the pinned images (the hermetic gate is the module's check script); a human or the module's CI runs it, not this repo's Makefile; its hermetic parts are proven by service-node-selftest.sh"
+  [prod-new/modules/infra-terraform/scripts/infra-terraform-check.sh]="gate of the files a scaffold of the infra-terraform module generates; run in scaffolded repos by the unit's own Makefile; this repo has no such unit; proven here by infra-terraform-selftest.sh"
+  [prod-new/modules/infra-terraform/scripts/infra-terraform-live.sh]="opt-in live run, needs Docker and the pinned images (the hermetic gate is the module's check script); a human or the module's CI runs it, not this repo's Makefile; its hermetic parts are proven by infra-terraform-selftest.sh"
 )
 # A backtick inside a double-quoted reason is COMMAND SUBSTITUTION, not prose:
 # on 2026-10-02 one reason said (`make acceptance`, ...) and every load of this
