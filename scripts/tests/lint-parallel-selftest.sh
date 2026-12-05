@@ -11,7 +11,7 @@
 #                  Without shellcheck they are SKIPPED, the line says why and the final
 #                  line counts skips apart from ok.
 # Every subject run is guarded: a hang is a FAIL line, never a stuck selftest.
-# One line per case, then "N ok, M failed, K skipped (R runs of the subject)".
+# One line per case, then "N ok, M failed, K skipped (R runs of the subject, part=x)".
 # Exit 0 all ok, 1 any failure, 2 none ran.
 #
 # Usage: lint-parallel-selftest.sh [--mutations]
@@ -836,7 +836,11 @@ run_cases() {
   done
   line=$(leak_check)
   if [ -n "$line" ]; then bad=$((bad + 1)); printf 'FAIL leftover_processes: still alive:%s\n' "$line"; reap_all; fi
-  printf '%s ok, %s failed, %s skipped (%s runs of the subject)\n' "$ok" "$bad" "$skipped" "$(wc -c < "$T/runs" | tr -d ' ')"
+  if [ -z "${LINT_SELFTEST_ONLY:-}" ]; then # identity, checked in EVERY part with code independent of the derivation: the letter the invoked file name spells
+    exp_part=$(printf '%s' "${0##*/}" | sed -n -e 's/^lint-parallel-\([bcd]\)-selftest\.sh$/\1/p' -e 's/^lint-parallel-selftest\.sh$/a/p')
+    if [ -z "$exp_part" ] || [ "$exp_part" != "$PART" ]; then bad=$((bad + 1)); printf "FAIL part identity: the invoked file '%s' spells part '%s', this run is part '%s'\n" "${0##*/}" "${exp_part:-none}" "$PART"; fi
+  fi
+  printf '%s ok, %s failed, %s skipped (%s runs of the subject, part=%s)\n' "$ok" "$bad" "$skipped" "$(wc -c < "$T/runs" | tr -d ' ')" "$PART"
   [ "$total" -gt 0 ] || { echo "no case ran" >&2; exit 2; }
   [ "$bad" -eq 0 ]
 }
