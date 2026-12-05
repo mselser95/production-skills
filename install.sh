@@ -507,6 +507,9 @@ mirrors=(
   "prod-new/template/scripts/acceptance-coverage.sh:_shared/probes/acceptance-coverage.sh"
   "prod-new/template/scripts/tests/acceptance-coverage-selftest.sh:_shared/probes/acceptance-coverage-selftest.sh"
   "prod-new/template/scripts/tests/acceptance-audit-selftest.sh:_shared/probes/acceptance-audit-selftest.sh"
+  "prod-new/template/scripts/tests/acceptance-audit-b-selftest.sh:_shared/probes/acceptance-audit-b-selftest.sh"
+  "prod-new/template/scripts/tests/acceptance-audit-c-selftest.sh:_shared/probes/acceptance-audit-c-selftest.sh"
+  "prod-new/template/scripts/tests/acceptance-audit-d-selftest.sh:_shared/probes/acceptance-audit-d-selftest.sh"
   # Added 2026-10-02: acceptance-gap (visible vs held-out pass-rate gap, the
   # build-to-the-test detector), vendored so scaffolded repos' orchestrators
   # have it beside acceptance-coverage.

@@ -330,9 +330,12 @@ probe-selftests:
 # registries/contract-debt.yaml records the customisation -- an entry whose evidence (or path) field
 # names scripts/changed-line-coverage.sh -- so a skip is a dated, owned, expiring liability
 # (check-registries.sh enforces the expiry), never a silent pass.
+# The suite is four parts (a = the named file, b/c/d = its siblings acceptance-audit-{b,c,d}-selftest.sh); every part runs.
+# A FAIL (1, 2) from any part wins over a SKIP (3); an override that is not the suite's own name (a stub) runs alone.
 ACCEPTANCE_AUDIT_SELFTEST ?= scripts/tests/acceptance-audit-selftest.sh
+ACCEPTANCE_AUDIT_PARTS = $(ACCEPTANCE_AUDIT_SELFTEST) $(if $(filter %acceptance-audit-selftest.sh,$(ACCEPTANCE_AUDIT_SELFTEST)),$(foreach p,b c d,$(patsubst %acceptance-audit-selftest.sh,%acceptance-audit-$(p)-selftest.sh,$(ACCEPTANCE_AUDIT_SELFTEST))))
 acceptance-audit-selftest-run:
-	@rc=0; bash "$(ACCEPTANCE_AUDIT_SELFTEST)" || rc=$$?; \
+	@rc=0; $(foreach f,$(ACCEPTANCE_AUDIT_PARTS),bash "$(f)"; r=$$?; if [ "$$r" -ne 0 ] && [ "$$r" -ne 3 ]; then rc=$$r; elif [ "$$r" -eq 3 ] && [ "$$rc" -eq 0 ]; then rc=3; fi;) \
 	  [ "$$rc" -ne 0 ] || exit 0; \
 	  if [ "$$rc" -ne 3 ]; then echo "probe-selftests: FAIL -- acceptance-audit selftest exited $$rc"; exit 1; fi; \
 	  id=""; [ ! -f registries/contract-debt.yaml ] || id=$$(awk 'function flush() { if (!done && inent && hit && eid != "") { done = 1; print eid; exit } } \

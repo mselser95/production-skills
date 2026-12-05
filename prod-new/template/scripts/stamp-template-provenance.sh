@@ -52,6 +52,9 @@ VENDORED=(
   scripts/acceptance-coverage.sh
   scripts/tests/acceptance-coverage-selftest.sh
   scripts/tests/acceptance-audit-selftest.sh
+  scripts/tests/acceptance-audit-b-selftest.sh
+  scripts/tests/acceptance-audit-c-selftest.sh
+  scripts/tests/acceptance-audit-d-selftest.sh
   scripts/tests/changed-line-coverage-selftest.sh
   scripts/tests/changed-line-coverage-golden/base-missing.golden
   scripts/tests/changed-line-coverage-golden/empty-diff.golden

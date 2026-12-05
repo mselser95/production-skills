@@ -3,9 +3,44 @@
 # `acceptance-audit` target on a scratch repo with a stub `go` and a stub
 # changed-line-coverage.sh, so every branch of the floor logic is shown
 # firing: 0 specs, no profile, 0/0 over a real diff, below/at floor.
+#
+# PARTS. This file is part a; acceptance-audit-{b,c,d}-selftest.sh are thin wrappers that SOURCE it. A part is
+# the letter in the INVOKED file's name ($0; no letter -> a), never the environment (ACCEPTANCE_AUDIT_PART and
+# PART are unset below) and never a wrapper's own say-so. Region ownership, each region owned by exactly ONE part:
+#   a: A P N   b: B C D I   c: E F G J   d: H K   (N = the 8 nested replays of part a; H = the watchdog cases;
+#   I/J/K = part b/c/d replays ITS OWN regions in a repo-shaped copy: the own=1 path every generated repo takes)
+# Pinned: the original suite held 140 cases (0 skipped); the parts hold 16 + 45 + 77 + 2 of THOSE (pin = ok + skipped,
+# the pair one probe decides per case) -- part a also runs the meta cases of region P, which are not among the 140.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+unset ACCEPTANCE_AUDIT_PART PART
+SELF_NAME="acceptance-audit-selftest.sh"
+PART_REG_a="A P N"; PART_REG_b="B C D I"; PART_REG_c="E F G J"; PART_REG_d="H K"
+PART_PIN_a=16; PART_PIN_b=45; PART_PIN_c=77; PART_PIN_d=2   # the ORIGINAL suite's cases, per part
+ALL_REG="A B C D E F G H I J K N P"; ORIG_CASES=140; NESTED_CASES=8
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  base="${0##*/}"
+  case "$base" in
+    acceptance-audit-[bcd]-selftest.sh) PART="${base#acceptance-audit-}"; PART="${PART%%-*}" ;;
+    *) echo "acceptance-audit selftest: FAIL -- sourced from '$0', which is not a part file (acceptance-audit-{b,c,d}-selftest.sh)" >&2; exit 2 ;;
+  esac
+  case "$0" in */*) pdir="$(cd "${0%/*}" && pwd)" ;; *) pdir="$(pwd)" ;; esac
+  [[ -f "$0" && "$pdir" == "$here" ]] || { echo "acceptance-audit selftest: FAIL -- part file '$0' is not beside the suite" >&2; exit 2; }
+elif [[ "${0##*/}" == "$SELF_NAME" ]]; then PART=a
+else echo "acceptance-audit selftest: FAIL -- run as '${0##*/}': only $SELF_NAME is part a" >&2; exit 2
+fi
+reg_of() { case "$1" in a) echo "$PART_REG_a" ;; b) echo "$PART_REG_b" ;; c) echo "$PART_REG_c" ;; d) echo "$PART_REG_d" ;; esac; }
+pin_of() { case "$1" in a) echo "$PART_PIN_a" ;; b) echo "$PART_PIN_b" ;; c) echo "$PART_PIN_c" ;; d) echo "$PART_PIN_d" ;; esac; }
+want_of() { echo "part=$1 regions=$(reg_of "$1") pin=$(pin_of "$1")"; }
+OWNED="$(reg_of "$PART")"; PIN="$(pin_of "$PART")"
+if [[ "${1:-}" == "--part-cases" ]]; then echo "part=$PART regions=$OWNED pin=$PIN"; exit 0; fi
+RAN=""
+own() { # own <region>: does this part own it? An id in no part's table is an orphan and FAILS.
+  case " $ALL_REG " in *" $1 "*) ;; *) echo "acceptance-audit selftest: FAIL -- region '$1' is in no part's table (orphan)" >&2; exit 1 ;; esac
+  case " $OWNED " in *" $1 "*) RAN="$RAN $1"; return 0 ;; esac
+  return 1
+}
 mk="$here/../../Makefile"; own=1
 if ! { [[ -f "$mk" ]] && grep -q "^acceptance-audit:" "$mk"; }; then mk="$here/../../prod-new/template/Makefile"; own=0; fi
 grep -q '^acceptance-audit:' "$mk" || { echo "acceptance-audit selftest: Makefile with the target not found"; exit 1; }
@@ -59,7 +94,8 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/acceptance-audit-selftest.XXXXXX")" || { echo 
 # Never build paths from, or rm -rf, an empty/missing scratch root: "$tmp/src" would be "/src".
 [[ -n "$tmp" && -d "$tmp" ]] || { echo "acceptance-audit selftest: no scratch directory" >&2; exit 1; }
 trap '[[ -n "$tmp" && -d "$tmp" ]] && rm -rf "$tmp"' EXIT
-pass=0 bad=0 skipped=0
+pass=0 bad=0 skipped=0 meta=0
+okm() { pass=$((pass+1)); meta=$((meta+1)); echo "  ok   $1"; }   # a case about the PARTS (region P): not one of the original 140
 
 # src: the root mkrepo copies scripts/ and .github/ci-tools.txt from. It carries a
 # contract wrapper and a ci-tools file so those two copies are observable by cases.
@@ -160,6 +196,18 @@ runmk() {
   else bad=$((bad+1)); echo "  FAIL $name (rc=$rc want $wrc, wanted '$want')"; echo "$out" | sed 's/^/       /'; fi
 }
 
+# State and helpers the regions below share (a region may run in a part that does not run the one that defined them).
+AUD_EXC=':(exclude,glob)test/** :(exclude,glob)**/*test/**'
+# W1: the values are DATA. A marker file must never appear whatever the value holds.
+nomarker() { # nomarker <name> <marker>
+  if [[ ! -e "$2" ]]; then pass=$((pass+1)); echo "  ok   $1"; else bad=$((bad+1)); echo "  FAIL $1 (marker file was created: shell ran the value)"; rm -f "$2"; fi
+}
+# chk <name> <rc>: asserts on what a case recorded.
+chk() { if [[ "$2" -eq 0 ]]; then pass=$((pass+1)); echo "  ok   $1"; else bad=$((bad+1)); echo "  FAIL $1"; fi; }
+BPROF='mode: set\nexample.test/svc/cmd/svc/main.go:3.1,5.2 2 1\nexample.test/svc/internal/e2e/h.go:3.1,5.2 2 1\n'
+BENVS=(ACCEPTANCE_AUDIT_BINARY_COVER_ENV=SVC_COVDIR STUB_ENVNAME=SVC_COVDIR)
+
+if own A; then
 r="$(mkrepo nospecs 0)"
 run "0 specs says so, rc0" 0 "0 specs -- nothing to audit yet" "$r" STUB_OUT="0% (0/0"
 
@@ -182,10 +230,11 @@ run "0/0 with a non-test .go AND a test file changed still fails" 2 "unmeasurabl
 r="$(mkrepo testonlynobase 1)"; echo "package a // t" > "$r/a_test.go"; ( cd "$r" && git add a_test.go )
 run "0/0 test-only diff with base missing still fails closed" 2 "unmeasurable" "$r" STUB_OUT="0% (0/0" CHANGED_LINE_COVERAGE_BASE=nosuchbase
 
+fi   # region A
+if own B; then
 # ACCEPTANCE_AUDIT_EXCLUDES: extra pathspec exclusions for the measured set. The recipe hands
 # them to changed-line-coverage.sh as CHANGED_LINE_EXTRA_EXCLUDES, and a 0/0 whose only
 # non-test Go changes are excluded files is said, not failed; every other 0/0 still fails.
-AUD_EXC=':(exclude,glob)test/** :(exclude,glob)**/*test/**'
 r="$(mkrepo exclpass 1)"
 printf '#!/bin/sh\necho "excludes-seen=[$CHANGED_LINE_EXTRA_EXCLUDES]"\necho "changed-line coverage: $STUB_OUT lines)"\n' > "$r/scripts/changed-line-coverage.sh"
 echo "package a // c" > "$r/a.go"
@@ -213,9 +262,6 @@ r="$(mkrepo excllow 1)"; mkdir -p "$r/test"; echo "package h" > "$r/test/h.go"; 
 run "exclusions set, delivered code still below the floor fails" 2 "50.0% of changed lines executed by the acceptance run < 80% floor" "$r" STUB_OUT="50.0% (5/10" ACCEPTANCE_AUDIT_EXCLUDES="$AUD_EXC"
 
 # W1: the values are DATA. A marker file must never appear whatever the value holds.
-nomarker() { # nomarker <name> <marker>
-  if [[ ! -e "$2" ]]; then pass=$((pass+1)); echo "  ok   $1"; else bad=$((bad+1)); echo "  FAIL $1 (marker file was created: shell ran the value)"; rm -f "$2"; fi
-}
 r="$(mkrepo inject 1)"; cp "$root/scripts/changed-line-coverage.sh" "$r/scripts/changed-line-coverage.sh"; echo "package a // c" > "$r/a.go"
 run "quote-breaking exclusion value is refused, fails closed" 2 "refusing CHANGED_LINE_EXTRA_EXCLUDES entry" "$r" ACCEPTANCE_AUDIT_EXCLUDES=":!x';touch $r/PWNED;'"
 nomarker "quote-breaking exclusion value executed nothing" "$r/PWNED"
@@ -229,6 +275,8 @@ run "backtick in a value reaches the script literally" 0 'excludes-seen=[:!`>'"$
 nomarker "backtick in a value executed nothing" "$r/M2"
 run '$HOME in a value is not expanded' 0 'excludes-seen=[:!$HOME/x]' "$r" STUB_OUT="90.0% (9/10" ACCEPTANCE_AUDIT_EXCLUDES=':!$HOME/x'
 run "a glob in a value is not shell-expanded: the literal *.go reached git as a pathspec and swallowed everything (catch-all refusal)" 2 "ACCEPTANCE_AUDIT_EXCLUDES excludes every delivered Go file; nothing would be measured" "$r" STUB_OUT="90.0% (9/10" ACCEPTANCE_AUDIT_EXCLUDES=':(exclude,glob)*.go'
+fi   # region B
+if own C; then
 # PS-6: EVERY entry is checked up front, not only those starting with `:`. A bare `*.go` used to
 # pass the Makefile guard, run the whole integration suite, and only then be refused by
 # changed-line-coverage.sh. The stub log proves `go test` never started.
@@ -264,6 +312,8 @@ run "70 at floor 60 passes" 0 ">= 60% floor" "$r" STUB_OUT="70.0% (7/10" ACCEPTA
 run "79.9 fails" 2 "79.9% of changed lines" "$r" STUB_OUT="79.9% (799/1000"
 run "90 passes" 0 ">= 80% floor" "$r" STUB_OUT="90.0% (9/10"
 
+fi   # region C
+if own D; then
 r="$(mkrepo covscript 1)"
 # Override changed-line-coverage.sh to exit 3 while outputting valid format
 printf '#!/bin/sh\necho "changed-line coverage: 90.0%% (9/10 lines)"\nexit 3\n' > "$r/scripts/changed-line-coverage.sh"
@@ -300,6 +350,8 @@ else
   run "recipe reading .github/ci-tools.txt (copied) passes" 0 "ci-tool=fixture-tool" "$r" STUB_OUT="90.0% (9/10"
 fi
 
+fi   # region D
+if own E; then
 # The documented ways to set ACCEPTANCE_AUDIT_EXCLUDES are a line in the downstream Makefile and
 # a make command-line assignment, NOT the environment every case above uses. Both must reach
 # changed-line-coverage.sh (dropping the variable from the Makefile's `export` left every
@@ -342,11 +394,10 @@ if [[ "$out" != *"excludes every delivered Go file"* ]]; then pass=$((pass+1)); 
 r="$(mkrepo dirty00 1)"; echo "package a // dirty" > "$r/a.go"
 run "0/0 with only UNCOMMITTED non-test Go changes still fails closed" 2 "unmeasurable" "$r" STUB_OUT="0% (0/0"
 
+fi   # region E
+if own F; then
 # BINARY COVERAGE MODE (ACCEPTANCE_AUDIT_BINARY_COVER_ENV) and ACCEPTANCE_AUDIT_TIMEOUT. The stub
 # records its argv in $r/stub.log; chk <name> <rc> asserts on what it recorded.
-chk() { if [[ "$2" -eq 0 ]]; then pass=$((pass+1)); echo "  ok   $1"; else bad=$((bad+1)); echo "  FAIL $1"; fi; }
-BPROF='mode: set\nexample.test/svc/cmd/svc/main.go:3.1,5.2 2 1\nexample.test/svc/internal/e2e/h.go:3.1,5.2 2 1\n'
-BENVS=(ACCEPTANCE_AUDIT_BINARY_COVER_ENV=SVC_COVDIR STUB_ENVNAME=SVC_COVDIR)
 r="$(mkrepo bin-ok 1)"; echo "package a // c" > "$r/a.go"
 run "binary mode: counters + a service file in the profile passes with the floor line" 0 "acceptance-audit: 90.0% >= 80% floor over 1 spec(s)" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_COVDATA_PROFILE="$BPROF" STUB_OUT="90.0% (9/10"
 grep -qE '^go test .*-tags=integration .*\./internal/e2e/\.\.\.$' "$r/stub.log" && [[ "$(grep -E '^go test ' "$r/stub.log")" != *-coverprofile* && "$(grep -E '^go test ' "$r/stub.log")" != *-coverpkg* ]]; crc=$?; chk "binary mode: go test got no -coverprofile and no -coverpkg" "$crc"
@@ -395,6 +446,8 @@ grep -qxF 'go test -count=1 -tags=integration -coverpkg=./... -coverprofile=.pro
 grep -q covdata "$r/stub.log"; crc=$?; chk "default mode: go tool covdata is never called" $((crc == 0))
 crc=1; [[ ! -e "$r/.prod/coverage/binary" ]] && crc=0; chk "default mode: no binary coverage directory is created" "$crc"
 
+fi   # region F
+if own G; then
 # A repo that ADOPTS the mode sets the variables in its Makefile, with `:=` (beats the
 # environment) or `?=`. The selftest must be right for it as for a repo leaving them empty: the
 # mode is passed on the make command line, so the repo's own value must not leak into any case.
@@ -412,6 +465,7 @@ for op in ':=' '?='; do
   mkvariant=""
 done
 
+fi   # region G
 # n/a branches: only drivable from a repo-shaped root (own=1); in-repo (own=0) the
 # root is the template, so build a scratch repo from it. Skipped where own=1 already.
 # kill_tree <pid> [sig]: signal <pid> and every descendant (portable: walks `pgrep -P`; macOS has
@@ -436,11 +490,12 @@ guard_wait() {
 nested() { # nested <name> <want-rc> <want-substr> <TEMPLATE_DIR>
   local name="$1" wrc="$2" want="$3" td="$4" out rc pid wd
   out="$tmp/nested.out"
-  ( cd "$tmp/nrepo" && TEMPLATE_DIR="$td" HOME="$tmp/nhome" bash scripts/tests/acceptance-audit-selftest.sh > "$out" 2>&1 ) & pid=$!
+  ( cd "$tmp/nrepo" && TEMPLATE_DIR="$td" HOME="$tmp/nhome" bash "scripts/tests/${nested_file:-acceptance-audit-selftest.sh}" > "$out" 2>&1 ) & pid=$!
   guard_wait "$pid" "${ACCEPTANCE_AUDIT_SELFTEST_WATCHDOG:-300}"; rc=$?
   if [[ "$rc" -eq "$wrc" && "$(cat "$out")" == *"$want"* ]]; then pass=$((pass+1)); echo "  ok   $name"
   else bad=$((bad+1)); echo "  FAIL $name (rc=$rc want $wrc, wanted '$want')"; sed 's/^/       /' "$out"; fi
 }
+if own H; then
 # the watchdog still kills a genuine hang (short bound; the fixture would otherwise run 120s)
 sleep 120 & hpid=$!
 hs=$SECONDS; guard_wait "$hpid" 1; hrc=$?; hel=$((SECONDS-hs))
@@ -452,6 +507,39 @@ mk="aa-selftest-marker-$$-$RANDOM"
 sleep 1; guard_wait "$gpid" 1; grc=$?; sleep 1
 if [[ -z "$(pgrep -f "$mk" 2>/dev/null)" ]]; then pass=$((pass+1)); echo "  ok   watchdog leaves no descendant of a hung child"
 else bad=$((bad+1)); echo "  FAIL watchdog leaves no descendant of a hung child (rc=$grc)"; pkill -f "$mk" 2>/dev/null; fi
+fi   # region H
+if own P; then
+# Conservation: the parts' pins sum to the original suite's cases; every region id is owned by exactly one part.
+if (( PART_PIN_a + PART_PIN_b + PART_PIN_c + PART_PIN_d == ORIG_CASES )); then okm "P the four pins sum to the original $ORIG_CASES cases"; else bad=$((bad+1)); echo "  FAIL P pins sum to $((PART_PIN_a+PART_PIN_b+PART_PIN_c+PART_PIN_d)), the original suite had $ORIG_CASES"; fi
+owned_all="$(for l in a b c d; do reg_of "$l"; done | tr ' ' '\n' | sort | tr '\n' ' ')"
+if [[ "$owned_all" == "$(tr ' ' '\n' <<<"$ALL_REG" | sort | tr '\n' ' ')" ]]; then okm "P every region is owned by exactly one part ($owned_all)"; else bad=$((bad+1)); echo "  FAIL P ownership is not a partition: '$owned_all' vs '$ALL_REG'"; fi
+# The file itself: every `if own X; then` region is a known region, once (an orphan region fails at run time too).
+regions="$(sed -n 's/^if own \([A-Z]\); then$/\1/p' "${BASH_SOURCE[0]}" | sort | tr '\n' ' ')"
+if [[ "$regions" == "$(tr ' ' '\n' <<<"$ALL_REG" | sort | tr '\n' ' ')" ]]; then okm "P the file holds one region per id ($regions)"; else bad=$((bad+1)); echo "  FAIL P regions in the file: '$regions', ids: '$ALL_REG'"; fi
+# Identity: every wrapper, with a selector of ANY other part exported, runs exactly its own letter; misnamed copies are refused.
+idir="$tmp/ident"; mkdir -p "$idir"; cp "${BASH_SOURCE[0]}" "$idir/$SELF_NAME"
+for l in b c d; do
+  if [[ -f "$here/acceptance-audit-$l-selftest.sh" ]]; then cp "$here/acceptance-audit-$l-selftest.sh" "$idir/"; else bad=$((bad+1)); echo "  FAIL P wrapper acceptance-audit-$l-selftest.sh is missing"; fi
+done
+want_a="$(want_of a)"
+out="$(ACCEPTANCE_AUDIT_PART=d PART=c bash "$idir/$SELF_NAME" --part-cases 2>&1)"
+if [[ "$out" == "$want_a" ]]; then okm "P the main file with ACCEPTANCE_AUDIT_PART=d PART=c exported is still part a"; else bad=$((bad+1)); echo "  FAIL P main file ran as '$out'"; fi
+for l in b c d; do
+  want="$(want_of "$l")"
+  wbad=0
+  for sel in a b c d; do
+    out="$(ACCEPTANCE_AUDIT_PART=$sel PART=$sel bash "$idir/acceptance-audit-$l-selftest.sh" --part-cases 2>&1)"
+    [[ "$out" == "$want" ]] || { wbad=1; echo "  (selector $sel: ran '$out', wanted '$want')" >&2; }
+  done
+  if (( wbad )); then bad=$((bad+1)); echo "  FAIL P wrapper $l does not run exactly part $l whatever selector is exported"; else okm "P wrapper $l runs exactly part $l whatever selector is exported"; fi
+done
+cp "$idir/acceptance-audit-c-selftest.sh" "$idir/acceptance-audit-x-selftest.sh" 2>/dev/null; cp "$idir/$SELF_NAME" "$idir/other.sh"
+bash "$idir/acceptance-audit-x-selftest.sh" --part-cases >/dev/null 2>&1; rc1=$?
+bash "$idir/other.sh" --part-cases >/dev/null 2>&1; rc2=$?
+if (( rc1 == 2 && rc2 == 2 )); then okm "P a wrapper under another letter and the main file under another name are refused (exit 2)"; else bad=$((bad+1)); echo "  FAIL P misnamed copies: rc $rc1 / $rc2, wanted 2 / 2"; fi
+fi   # region P
+
+if own N; then
 if [[ "$own" = 0 ]]; then
   ncases=$pass   # the nested copy runs exactly the cases above (it skips this block)
   mkdir -p "$tmp/nrepo"; cp -R "$root/." "$tmp/nrepo/"; mkdir -p "$tmp/nrepo/scripts/tests"
@@ -478,10 +566,47 @@ if [[ "$own" = 0 ]]; then
   cp "$root/scripts/changed-line-coverage.sh" "$nclc"
   nested "unstamped + stock matching the installed template: the cases run" 0 "ok -- $ncases case(s)" "$root"
 fi
+fi   # region N
 
+# Parts b, c, d replay THEIR OWN regions in a repo-shaped copy (own=1: the path a generated repo runs, where the Makefile
+# is the repo's own). The replay is one case per part, stamped-stock and template-less, counted as a meta case (okm), so
+# the pins stay the original suite's 16/45/77/2; in the replay itself (own=1) it is skipped, like region N.
+replay_own() { # replay_own <part letter>
+  ncases=$pass
+  nested_file="acceptance-audit-$1-selftest.sh"
+  mkdir -p "$tmp/nrepo"; cp -R "$root/." "$tmp/nrepo/"; mkdir -p "$tmp/nrepo/scripts/tests" "$tmp/nhome" "$tmp/nrepo/.prod"
+  cp "${BASH_SOURCE[0]}" "$tmp/nrepo/scripts/tests/$SELF_NAME"; cp "$0" "$tmp/nrepo/scripts/tests/$nested_file"
+  printf 'stamped_from: production-skills@abc123def456\nfiles:\n  - path: scripts/changed-line-coverage.sh\n    sha256: x\n    template_sha256: %s\n' \
+    "$(shasum -a 256 "$tmp/nrepo/scripts/changed-line-coverage.sh" | awk '{print $1}')" > "$tmp/nrepo/.prod/template-provenance.yaml"
+  local b0=$pass; nested "part $1 replays its own regions in a repo-shaped copy" 0 "ok -- $ncases case(s) part=$1" "/nonexistent"
+  (( pass > b0 )) && meta=$((meta+1))   # a passed replay is a meta case; a failed one is already a bad
+  nested_file=""
+}
+if own I; then
+  if [[ "$own" = 0 ]]; then replay_own b; fi
+fi   # region I
+if own J; then
+  if [[ "$own" = 0 ]]; then replay_own c; fi
+fi   # region J
+if own K; then
+  if [[ "$own" = 0 ]]; then replay_own d; fi
+fi   # region K
+
+# Every owned region ran, and the part's original case count (ok + skipped, the pair one probe decides) matches its pin.
+ran_sorted="$(tr ' ' '\n' <<<"$RAN" | sed '/^$/d' | sort | tr '\n' ' ')"; own_sorted="$(tr ' ' '\n' <<<"$OWNED" | sort | tr '\n' ' ')"
+[[ "$ran_sorted" == "$own_sorted" ]] || { bad=$((bad+1)); echo "  FAIL part $PART owns '$own_sorted' but ran '$ran_sorted'"; }
+# The 8 nested replays (region N) run only where the root is the template (own=0); in the replay itself (own=1) they are
+# skipped by design, so the same pin is read less those 8.
+want_n="$PIN"; case " $OWNED " in *" N "*) [[ "$own" = 1 ]] && want_n=$((PIN - NESTED_CASES)) ;; esac
+(( pass - meta + skipped == want_n )) || { bad=$((bad+1)); echo "  FAIL part $PART ran $((pass - meta + skipped)) of its pinned $want_n cases (ok + skipped)"; }
+
+# Identity, recomputed at the END of every part from the invoked file's name by code independent of the derivation at the
+# top: a letter forced after the derivation (or a wrong one) makes THIS part fail, whichever part it is.
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^acceptance-audit-selftest\.sh$/a/p' -e 's/^acceptance-audit-\([bcd]\)-selftest\.sh$/\1/p')"
+[[ -n "$exp_part" && "$exp_part" == "$PART" ]] || { bad=$((bad+1)); echo "  FAIL part identity: invoked as '${0##*/}' (letter '$exp_part') but ran as part '$PART'"; }
 # "N case(s)" is the shape scripts/mutation-baseline.sh reads the count from;
 # "N passed, M failed" was invisible to it (found when the baseline refused).
 if (( pass == 0 && skipped > 0 )); then echo "acceptance-audit selftest: nothing was measured -- 0 case(s) run, $skipped skipped"; exit 2; fi
 if (( pass == 0 )); then echo "acceptance-audit selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "acceptance-audit selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
-echo "acceptance-audit selftest: ok -- $pass case(s)$( (( skipped > 0 )) && echo " ($skipped skipped)")"
+echo "acceptance-audit selftest: ok -- $pass case(s)$( (( skipped > 0 )) && echo " ($skipped skipped)") part=$PART"

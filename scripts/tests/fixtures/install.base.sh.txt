@@ -3,7 +3,12 @@
 # Byte-copy of install.sh at commit bcca5049811c0b6e3a4a8a32a1113cb1859b3542 (merge-base of mod/hosts-codex with master),
 # minus these marker lines. install-hosts-selftest.sh runs it beside the new install.sh to prove the
 # default (no --host) behaviour is unchanged. Do not edit; do not regenerate from HEAD.
+# NOTE on the second RENAMED line below: it is an INSERTION, not a rename. The guard applies each replacement with awk -v,
+# which expands "\n", so a "\n" in a replacement inserts lines. These three lines are the mirror pairs install.sh gained for
+# the acceptance-audit parts (acceptance-audit-{b,c,d}-selftest.sh): the fixture must list the same mirrors as the script
+# under test, or the installer's "source consistency: N mirrored file(s)" line differs and the default-run case fails.
 # RENAMED _shared/probes/single-suite-run-selftest.sh -> _shared/probes/single-suite-run-core.sh
+# RENAMED "prod-new/template/scripts/tests/acceptance-audit-selftest.sh:_shared/probes/acceptance-audit-selftest.sh" -> "prod-new/template/scripts/tests/acceptance-audit-selftest.sh:_shared/probes/acceptance-audit-selftest.sh"\n  "prod-new/template/scripts/tests/acceptance-audit-b-selftest.sh:_shared/probes/acceptance-audit-b-selftest.sh"\n  "prod-new/template/scripts/tests/acceptance-audit-c-selftest.sh:_shared/probes/acceptance-audit-c-selftest.sh"\n  "prod-new/template/scripts/tests/acceptance-audit-d-selftest.sh:_shared/probes/acceptance-audit-d-selftest.sh"
 # BASELINE-FIXTURE-END
 # install.sh — install the prod-* skills as a HASH-VERIFIED COPY, not a symlink.
 #
@@ -287,6 +292,9 @@ mirrors=(
   "prod-new/template/scripts/acceptance-coverage.sh:_shared/probes/acceptance-coverage.sh"
   "prod-new/template/scripts/tests/acceptance-coverage-selftest.sh:_shared/probes/acceptance-coverage-selftest.sh"
   "prod-new/template/scripts/tests/acceptance-audit-selftest.sh:_shared/probes/acceptance-audit-selftest.sh"
+  "prod-new/template/scripts/tests/acceptance-audit-b-selftest.sh:_shared/probes/acceptance-audit-b-selftest.sh"
+  "prod-new/template/scripts/tests/acceptance-audit-c-selftest.sh:_shared/probes/acceptance-audit-c-selftest.sh"
+  "prod-new/template/scripts/tests/acceptance-audit-d-selftest.sh:_shared/probes/acceptance-audit-d-selftest.sh"
   # Added 2026-10-02: acceptance-gap (visible vs held-out pass-rate gap, the
   # build-to-the-test detector), vendored so scaffolded repos' orchestrators
   # have it beside acceptance-coverage.
