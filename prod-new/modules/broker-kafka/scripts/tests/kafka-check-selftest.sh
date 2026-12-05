@@ -67,5 +67,5 @@ mut COMPOSE-F Makefile 'config -q' '-f evil.yml config -q'
 ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: shared tree not restored exactly: ${ctl:0:200}"; fail=$((fail + 1)); }
 py="$(python3 -I -B "$here/kafka_selftest.py" "$root" "$t" 2>&1)"; echo "$py" | grep -vE '^kafka_selftest'
 pp="$(grep -c '^RED   ' <<<"$py")"; pass=$((pass + pp)); grep -q '^kafka_selftest.py: .* 0 failed' <<<"$py" || fail=$((fail + 1))
-echo "kafka-check-selftest: $pass RED with green controls, $fail failed"
+echo "kafka-check-selftest: $pass ok (RED with green controls), $fail failed"
 ((fail == 0))

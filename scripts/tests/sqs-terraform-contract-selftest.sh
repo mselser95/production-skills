@@ -21,9 +21,9 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/sqs-contract.XXXXXX")" || exit 2
 trap 'rm -rf "$tmp"' EXIT
 command -v python3 >/dev/null || { echo "sqs-contract: python3 is required"; exit 2; }
 [[ -f "$gen" && -f "$sqs/sqs/queues.yaml" && -f "$fix" ]] || { echo "sqs-contract: generator, queues.yaml or fixture missing"; exit 2; }
-fail=0
-ok() { echo "ok   $1"; }
-ko() { echo "FAIL $1"; fail=1; }
+fail=0; n_ok=0; n_ko=0
+ok() { echo "ok   $1"; n_ok=$((n_ok + 1)); }
+ko() { echo "FAIL $1"; fail=1; n_ko=$((n_ko + 1)); }
 render() { # $1 = queues.yaml -> $2 = output dir
   mkdir -p "$2/terraform" && cp "$1" "$2/queues.yaml" && python3 -I "$gen" --root "$2" >/dev/null 2>"$2/err"
 }
@@ -40,4 +40,5 @@ cmp -s "$tmp/mut.yaml" "$sqs/sqs/queues.yaml" && { echo "sqs-contract: mutation 
 if render "$tmp/mut.yaml" "$tmp/mut" && ! cmp -s "$tmp/mut/terraform/queues.auto.tfvars.json" "$fix"; then
   ok "mutant (visibility_timeout_seconds changed) renders differently from the fixture: compare goes RED"
 else ko "mutant output still equals the fixture: the compare is vacuous"; fi
+echo "sqs-terraform-contract selftest: $n_ok ok, $n_ko failed"
 exit "$fail"

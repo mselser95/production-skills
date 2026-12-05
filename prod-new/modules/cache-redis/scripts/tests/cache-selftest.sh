@@ -171,5 +171,5 @@ mut "module.json unit path wrong"      MANIFEST        m_unitkind
 
 n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" "$D" 2>&1)"; rc=$?
 if [ $rc -eq 2 ]; then red=$((red+1)); echo "RED      unknown CACHE_CHECK_ONLY=bogus -> rc 2"; else bad=$((bad+1)); echo "NOT-RED  unknown CACHE_CHECK_ONLY (rc=$rc)"; fi
-echo "cache-selftest: mutations RED $red/$n, not-red/vacuous $bad"
+echo "cache-selftest: $red ok (mutations RED of $n), not-red/vacuous $bad"
 [ "$bad" = 0 ] && [ "$red" = "$n" ]
