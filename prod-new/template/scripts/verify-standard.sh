@@ -292,7 +292,15 @@ fi
 # and its EXIT trap then deleted the lock it never held.
 LOCK="${TMPDIR:-/tmp}/prod-probe-$(pwd -P | shasum | cut -c1-12).lock"
 _locked=0
-for _ in $(seq 1 "${PROBE_LOCK_TRIES:-120}"); do mkdir "$LOCK" 2>/dev/null && { _locked=1; break; }; sleep 5; done
+# One try means NO sleep: the wait is BETWEEN tries, never after the last one.
+_lock_tries="${PROBE_LOCK_TRIES:-120}"
+# A non-numeric value never takes the lock (zero tries), so it ends in the same
+# refusal below, exit 2 -- not an arithmetic "unbound variable" crash.
+[[ "$_lock_tries" =~ ^[0-9]+$ ]] && _lock_tries=$((10#$_lock_tries)) || _lock_tries=0
+for ((_i = 1; _i <= _lock_tries; _i++)); do
+  mkdir "$LOCK" 2>/dev/null && { _locked=1; break; }
+  (( _i < _lock_tries )) && sleep 5
+done
 if (( ! _locked )); then
   echo "verify-standard: another probe holds $LOCK on this checkout; refusing to run beside it (a non-vacuity row may be mutating source). Remove the directory if no probe is running." >&2
   exit 2
@@ -832,6 +840,28 @@ shard_write_record() {
     record=".prod/evidence/$sha.json"
   fi
   mkdir -p .prod/evidence
+  # ONE python3 for every row. It used to start two per row (dimension and
+  # evidence), ~130 interpreter startups at ~65 rows: seconds of a --merge
+  # that does nothing else. The per-row semantics are kept byte for byte:
+  # `read -r d v e <<<"$r"` saw only the FIRST line of a row, split it on `|`
+  # into three fields (the last takes the rest) and dropped ONE trailing `|`
+  # from that last field when it was the only `|` in it; so does this. It runs
+  # BEFORE the record file is opened: a crash must fail the probe and leave no
+  # record, never a valid-looking one with an empty "probes" array.
+  probes_json=""
+  if (( ${#ROWS[@]} )); then
+    probes_json=$(printf '%s\0' "${ROWS[@]}" | python3 -c '
+import json, sys
+rows = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0")[:-1]
+out = []
+for r in rows:
+    d, v, e = (r.split("\n", 1)[0].split("|", 2) + ["", ""])[:3]
+    if e.endswith("|") and "|" not in e[:-1]:
+        e = e[:-1]
+    out.append("    { \"dimension\": %s, \"verdict\": \"%s\", \"evidence\": %s }" % (json.dumps(d), v, json.dumps(e)))
+sys.stdout.write(",\n".join(out))
+') || { echo "verify-standard: evidence record: could not encode the rows as JSON (python3 failed); no record written" >&2; exit 1; }
+  fi
   {
     printf '{\n  "commit": "%s",\n' "$sha"
     printf '  "tree_clean": %s,\n' "$tree_clean"
@@ -840,13 +870,7 @@ shard_write_record() {
     printf '  "tier": "%s",\n' "$(grep -m1 -E '^[[:space:]]*tier:' "$SPEC" 2>/dev/null | tr -d ' ' | cut -d: -f2)"
     printf '  "totals": { "pass": %d, "fail": %d, "na": %d },\n' "$passes" "$fails" "$nas"
     printf '  "probes": [\n'
-    first=1
-    for r in "${ROWS[@]}"; do IFS='|' read -r d v e <<<"$r"
-      [[ $first -eq 1 ]] || printf ',\n'; first=0
-      printf '    { "dimension": %s, "verdict": "%s", "evidence": %s }' \
-        "$(printf '%s' "$d" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')" "$v" \
-        "$(printf '%s' "$e" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')"
-    done
+    [[ -z "$probes_json" ]] || printf '%s' "$probes_json"
     printf '\n  ]\n}\n'
   } > "$record"
   echo "evidence record: $record${tree_clean:+}"
