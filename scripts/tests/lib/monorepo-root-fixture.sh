@@ -10,14 +10,55 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-: "${MR_PART:?this file is sourced by monorepo-root-{rules,matrix,tail}-selftest.sh, never run directly}"
-case "$MR_PART" in rules|matrix|tail) ;; *) echo "FAIL: MR_PART must be rules, matrix or tail" >&2; exit 2 ;; esac
-# The suite is split in three parts that the selftest pool runs side by side. Every part assembles the same fixture and
-# builds the same helpers; a case is OWNED by exactly one part: rules = every case before the in-process matrix, matrix =
-# the python in-process matrix (the longest region), tail = the manifest rules, the pnpm live section, the browser tier
-# and the mutants. A part that does not own the lines it passes runs them DRY (dry=1): pass/fail/skip/expect and the slow
-# case helpers return at once, so only the fixture-building lines execute (they feed the matrix and the tail).
-dry=0; [[ "$MR_PART" == rules ]] || dry=1
+# Part identity comes from the INVOKED FILE NAME and from nothing else: the environment never selects a part, so MR_PART, MR_SUB and
+# every MR_* below are unset first. monorepo-root-<family>[-<letter>]-selftest.sh (no letter = a). The wrappers set nothing.
+unset MR_PART MR_SUB MR_OWN MR_EXPECT MR_STATE MR_TIMES MR_TABLE MR_FAMILY_TOTAL MR_STATE_ALL
+mr_file="$(basename "${BASH_SOURCE[1]:-none}")"
+if [[ "$mr_file" =~ ^monorepo-root-(rules|matrix|tail)(-([a-z]))?-selftest\.sh$ ]]; then MR_PART="${BASH_REMATCH[1]}"; MR_SUB="${BASH_REMATCH[3]:-a}"
+else echo "FAIL: '$mr_file' is not monorepo-root-{rules,matrix,tail}[-<letter>]-selftest.sh; this file is sourced by those wrappers, never run directly" >&2; exit 2; fi
+# ---- the conservation table: "family sub file total chunks", total = ok + skipped TOGETHER: whether a case runs or is skipped (a host tool, MONOREPO_STORM, MONOREPO_LIVE) moves one into the other and never changes the sum. Chunks: r*/s* (bash, rules), m* (python
+# matrix), t* (tail). A part runs ONLY the chunks it owns; the state chunks it needs run DRY (MR_STATE: pass/fail/expect
+# are silent, so only the fixture-building lines execute). Per-family sums are pinned below: a case moved or dropped is RED.
+MR_TABLE=(
+  "rules a monorepo-root-rules-selftest.sh 63 r0,sB,r7"
+  "rules b monorepo-root-rules-b-selftest.sh 113 r1,sT4,r4,r5a,r5c,r5,r5d,r6"
+  "rules c monorepo-root-rules-c-selftest.sh 70 r2,r3,r3b"
+  "rules d monorepo-root-rules-d-selftest.sh 42 r5b,r5e"
+  "matrix a monorepo-root-matrix-selftest.sh 214 m1,m2,m3,m4,m5,m6,m7,m8,m8b,m9,m9b,m9c"
+  "tail a monorepo-root-tail-selftest.sh 97 t1,t2"
+  "tail b monorepo-root-tail-b-selftest.sh 126 t3,t3c,t4"
+)
+MR_FAMILY_TOTAL=( "rules 288" "matrix 214" "tail 223" )
+# state each family needs from chunks it does not own (set by measurement: a missing one dies on an unbound variable)
+case "$MR_PART" in rules) MR_STATE="r0 sTP sB sRULE sT2 sT4 sT6 sCFR" ;; matrix) MR_STATE="r0 sTP sB sRULE sT2 sT4 sT6 sCFR r7" ;; tail) MR_STATE="r0 sTP sE2" ;; esac
+MR_STATE_ALL="r0 sTP sB sRULE sT2 sT4 sT6 sCFR r7 sE2"
+MR_OWN=""; MR_EXPECT=""
+for row in "${MR_TABLE[@]}"; do read -r r_fam r_sub r_file r_n r_ch <<<"$row"
+  [[ "$r_fam" == "$MR_PART" && "$r_sub" == "$MR_SUB" && "$r_file" == "$mr_file" ]] && { MR_OWN="$r_ch"; MR_EXPECT="$r_n"; }
+done
+[[ -n "$MR_OWN" ]] || { echo "FAIL: no row of the conservation table names file $mr_file as part $MR_PART/$MR_SUB" >&2; exit 2; }
+# every chunk label in this file (ANY call of the chunk gate with a label, whatever its indentation or form, or a python chunk marker) is owned by EXACTLY ONE row or is a state chunk; every row names real labels
+mr_label_bad=0
+mr_labels="$(grep -oE '(^|[^A-Za-z0-9_])enter [A-Za-z0-9_]+|^#@@ [A-Za-z0-9_]+' "${BASH_SOURCE[0]}" | awk '{print $NF}' | sort -u)"
+for lb in $mr_labels; do
+  n_own=0; for row in "${MR_TABLE[@]}"; do read -r _ _ _ _ r_ch <<<"$row"; [[ ",$r_ch," == *",$lb,"* ]] && n_own=$((n_own + 1)); done
+  case " $MR_STATE_ALL " in *" $lb "*) n_st=1 ;; *) n_st=0 ;; esac
+  if (( n_own + n_st == 0 )); then echo "FAIL: chunk $lb is an orphan (no row owns it, it is no state chunk): its cases would run nowhere" >&2; mr_label_bad=1; fi
+  if (( n_own > 1 )); then echo "FAIL: chunk $lb is owned by $n_own rows" >&2; mr_label_bad=1; fi
+done
+for row in "${MR_TABLE[@]}"; do read -r _ _ _ _ r_ch <<<"$row"; for lb in ${r_ch//,/ }; do
+  grep -qx -- "$lb" <<<"$mr_labels" || { echo "FAIL: a row names chunk $lb, which this file does not have" >&2; mr_label_bad=1; }; done; done
+[[ $mr_label_bad -eq 0 ]] || exit 2
+# the explicit probe (an ARGUMENT, never the environment): print which part and chunks this file runs, run nothing
+if [[ "${1:-}" == --identity ]]; then echo "part=$MR_PART/$MR_SUB chunks=$MR_OWN"; exit 0; fi
+dry=0
+cur=""; cur_ok=0; cur_t=0
+flush() { [[ -n "$MR_TIMES" && -n "$cur" ]] && echo "CHUNK $cur ok=$((ok - cur_ok)) secs=$(( ${EPOCHSECONDS:-0} - cur_t ))" >&2; return 0; }
+enter() { flush; cur="$1"; cur_ok=$ok; cur_t=${EPOCHSECONDS:-0}
+  if [[ ",$MR_OWN," == *",$1,"* ]]; then dry=0; return 0; fi
+  case " $MR_STATE " in *" $1 "*) dry=1; return 0 ;; esac
+  return 1; }
+MR_TIMES=""
 mods="$here/prod-new/modules"
 modsrc="${MOD_SRC:-$mods/monorepo-root}"
 asm="$here/scripts/assemble.py"
@@ -54,6 +95,7 @@ jedit() { "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));exec(sys.
 fresh() { cp -R "$D" "$tmp/c-$1" && echo "$tmp/c-$1"; }
 lineno() { grep -n -F -- "$2" "$1" | head -1 | cut -d: -f1; }
 
+if enter r0; then :
 # ---- scratch module directory: the real module under test + design-system + service-python
 S="$tmp/mods"; mkdir -p "$S"
 cp -R "$modsrc" "$S/monorepo-root"
@@ -95,7 +137,9 @@ A --dest "$tmp/ig" --layout monorepo --module monorepo-root --module ign --slot 
 # exactly one finding, `lockfile-missing`. The hermetic cases below write a minimal pnpm-lock.yaml by hand (minlock):
 # the check only tests that the file EXISTS, it never parses it (no rule reads a lockfile), so these cases prove the
 # rule's presence test and NOT that pnpm accepts the file (make lock-check does, in the assembly selftest, with network).
+fi
 minlock() { printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$1/pnpm-lock.yaml"; }
+if enter r0; then :
 expect "a fresh scaffold (JS packages, no pnpm-lock.yaml) is RED: lockfile-missing, naming make lock" 1 "^pnpm-lock.yaml:1: lockfile-missing .*make lock" check "$D"
 expect "a fresh scaffold has exactly ONE finding (lockfile-missing)" 1 "FAIL monorepo-settings-check: 1 finding\(s\)" check "$D"
 minlock "$D"
@@ -232,6 +276,8 @@ out="$(make -s -C "$F" check-fast 2>&1)"; [[ "$out" == *"$want"* && "$out" == *"
 expect "the settings-check target runs the check (the fake tree is valid)" 0 "^OK monorepo-settings-check" make -s -C "$F" settings-check
 
 # ---- the allow-lists (review B1/B2): a base tree with two packages, one of them named dist
+fi
+if enter sB; then :
 B="$tmp/base"; cp -R "$alone" "$B"
 for p in a dist; do
   mkdir -p "$B/packages/$p"
@@ -241,12 +287,16 @@ sed -i.b 's|^units: \[\]|units:\n  - { id: pkg-a, kind: package, language: ts, p
 minlock "$B"
 expect "allow-list base tree (two packages, one named dist) is clean" 0 "^OK" check "$B"
 W="$tmp/work"; cp -R "$B" "$W"
+fi
 red() { local out rc; out="$(check "$2" 2>&1)"; rc=$?; if [[ $rc -eq 1 ]] && grep -Eq -- "$3" <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi; }
+if enter r1; then :
 # wcase <label> <key> <text appended to the workspace file>: RED naming the key at its real line
+fi
 wcase() {
   local ws="$W/pnpm-workspace.yaml" n; cp "$ws" "$tmp/ws.bak"; n=$(( $(wc -l < "$ws") + 1 )); printf '%s\n' "$3" >> "$ws"
   red "workspace key $2 is refused ($1), at line $n" "$W" "^pnpm-workspace.yaml:$n: root-settings key '$2' is not allowed"; cp "$tmp/ws.bak" "$ws"
 }
+if enter r1; then :
 wcase reviewer-B1 overrides $'overrides:\n  typescript: 5.0.0'
 wcase reviewer-B2 minimumReleaseAgeExclude "minimumReleaseAgeExclude: ['*']"
 wcase "" trustPolicyExclude "trustPolicyExclude: ['*']"
@@ -261,10 +311,12 @@ wcase invented madeUpSetting "madeUpSetting: 1"
 wcase invented anotherUnknownKey "anotherUnknownKey: [a, b]"
 wcase "" ignoredBuiltDependencies "ignoredBuiltDependencies: [esbuild]"
 # a setting present with a weak or wrong-typed value is RED at the key's own line
+fi
 wset() { # <label> <sed expression> <key> <egrep tail>
   local ws="$W/pnpm-workspace.yaml" n; cp "$ws" "$tmp/ws.bak"; sed -i.b "$2" "$ws"; mv "$ws.b" "$tmp/ws.sedbak"; n="$(lineno "$ws" "$3:")"
   red "$1, at line $n" "$W" "^pnpm-workspace.yaml:$n: root-settings $3 $4"; cp "$tmp/ws.bak" "$ws"
 }
+if enter r1; then :
 wset "minimumReleaseAge below the floor is RED" 's/^minimumReleaseAge: .*/minimumReleaseAge: 1439/' minimumReleaseAge "must be an integer"
 wset "minimumReleaseAge as a string is RED" 's/^minimumReleaseAge: .*/minimumReleaseAge: "10080"/' minimumReleaseAge "must be an integer"
 wset "engineStrict: 1 (an int, not true) is RED" 's/^engineStrict: true/engineStrict: 1/' engineStrict "must be True"
@@ -288,11 +340,13 @@ expect "a workspace glob outside apps/* and packages/* is RED" 1 "workspace-glob
 
 # ---- files refused by existence anywhere: at the root, in a unit, in a unit named packages/dist
 # fcase <relpath> <rule> [content]
+fi
 fcase() {
   local rel="$1" out rc; mkdir -p "$W/$(dirname "$rel")"; printf '%s' "${3:-}" > "$W/$rel"
   out="$(check "$W" 2>&1)"; rc=$?; mv "$W/$rel" "$tmp/fcase.gone"
   if [[ $rc -eq 1 ]] && grep -Eq -- "^$rel:1: $2 " <<<"$out"; then pass "refused by name: $rel"; else fail "refused by name: $rel" "exit $rc: $(head -c 300 <<<"$out")"; fi
 }
+if enter r1; then :
 for place in "" packages/a/ packages/dist/; do
   for name in .npmrc .pnpmfile.cjs .pnpmfile.mjs pnpmfile.cjs pnpmfile.mjs package.yaml package.json5; do fcase "$place$name" supply-override; done
   for name in package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb deno.lock; do fcase "$place$name" second-lockfile; done
@@ -308,11 +362,15 @@ expect "the one root pnpm-lock.yaml is allowed" 0 "^OK" check "$W"
 mkdir -p "$W/node_modules/x"; : > "$W/node_modules/x/.npmrc"
 expect "node_modules/ is the one place not walked" 0 "^OK" check "$W"; mv "$W/node_modules" "$tmp/nm.gone"
 
+fi
+if enter r2; then :
 # ---- package.json: refused fields, and the only dependency spec forms
 # pcase <label> <file> <python edit of the parsed package.json> <egrep>
+fi
 pcase() {
   local f="$W/$2"; cp "$f" "$tmp/pk.bak"; jedit "$f" "$3"; red "$1" "$W" "$4"; cp "$tmp/pk.bak" "$f"
 }
+if enter r2; then :
 for file in package.json packages/a/package.json; do
   pcase "$file: resolutions is refused" "$file" 'd["resolutions"]={"typescript":"5.0.0"}' "^$file:[0-9]+: supply-override the .resolutions"
   pcase "$file: overrides is refused" "$file" 'd["overrides"]={"typescript":"5.0.0"}' "^$file:[0-9]+: supply-override the .overrides"
@@ -373,6 +431,7 @@ mkdir -p "$W/db"; red "a db/ directory that repo.yaml does not list is RED" "$W"
 mkdir -p "$tmp/empty"; expect "no pnpm-workspace.yaml + repo.yaml pair (not a monorepo root) is refused first" 1 "no pnpm-workspace.yaml \+ repo.yaml pair" bash "$D/scripts/monorepo-settings-check.sh" "$tmp/empty"
 
 # ---- review B3: the root Makefile RUNS the settings check, and the runner fails (never skips) a missing mandatory target
+fi
 mkfake() { # <dir>: a minimal valid monorepo root (the shipped scripts, Makefile and pins) with no units
   mkdir -p "$1/scripts"; cp "$D/Makefile" "$D/package.json" "$D/pnpm-workspace.yaml" "$D/.nvmrc" "$1/"
   cp "$D/scripts/monorepo-run.sh" "$D/scripts/monorepo-settings-check.sh" "$D/scripts/monorepo_check.py" "$1/scripts/"
@@ -386,11 +445,17 @@ repo_yaml() { # <dir> <id:path>...
     for u in "$@"; do printf '  - { id: %s, kind: service, language: go, path: %s }\n' "${u%%:*}" "${u#*:}"; done; } > "$d/repo.yaml"
 }
 logis() { [[ "$(tr '\n' ',' < "$LOG")" == "$1" ]]; }
+if enter r2; then :
 
+fi
+if enter r3; then :
 # ---- a TypeScript unit's type check: mandatory, run by check-fast and verify, not by test (vitest does not type-check)
 # `check-fast` for a TS unit is its `typecheck` script, `test` its `test` script, `verify` both in that order, once each
 # (monorepo_check.py TS_STEPS is the one table). A fake pnpm logs its calls and fails `run typecheck` when FAIL_TC is set.
+fi
+if enter sTP; then :
 TP="$(cd "$tmp" && pwd -P)"
+fi
 tsroot() { # <dir>: a root with one package unit, pkg-p, whose scripts are typecheck and test
   local d="$1"; mkfake "$d"; mkdir -p "$d/packages/p"
   printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"typecheck":"tsc -p tsconfig.json","test":"vitest run"}}\n' > "$d/packages/p/package.json"
@@ -416,12 +481,14 @@ ts_fail() { local d="$1" t out rc
   done; }
 tsn=0
 tsok() { local name="$1"; shift; tsn=$((tsn + 1)); local d="$TP/ts-$tsn"; tsroot "$d"; if "$@" "$d"; then pass "TS unit: $name"; else fail "TS unit: $name"; fi; }
+if enter r3b; then :
 tsok "no typecheck script: the settings check is RED naming the unit and the script" ts_missing
 tsok "units check-fast / verify / test list pkg-p with the target present and mandatory (scripts typecheck / typecheck,test / test)" ts_units
 tsok "make check-fast runs pnpm run typecheck, once" ts_checkfast
 tsok "make verify runs the type check then the tests, once each" ts_verify
 tsok "make test runs the tests only (the type check is check-fast's)" ts_test
 tsok "a failing type check fails check-fast and verify, names the unit and the script, and verify does not go on to the tests" ts_fail
+fi
 tsi=0
 tsmut() { # <name> <file in the root> <old> <new> <check>: the check is GREEN on an unmutated copy placed the same way, RED after the edit
   local name="$1" f="$2" old="$3" new="$4" chk="$5"; tsi=$((tsi + 1)); local c="$TP/tsm$tsi-ctl" m="$TP/tsm$tsi"
@@ -433,6 +500,7 @@ s = open(p).read()
 sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
   if "$chk" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
 }
+if enter r3b; then :
 tsmut "the mandatory rule for the type check removed" scripts/monorepo_check.py '"app": ("check-fast", "test"), "package": ("check-fast", "test"),' '"app": ("test",), "package": ("test",),' ts_missing
 tsmut "the runner skips check-fast for a TS unit" scripts/monorepo-run.sh 'if [[ "$has" != "1" ]]; then echo "$target $id: skip (no $target)"; continue; fi' 'if [[ "$has" != "1" || ( "$kind" == package && "$target" == check-fast ) ]]; then echo "$target $id: skip (no $target)"; continue; fi' ts_checkfast
 tsmut "verify of a TS unit leaves the type check out" scripts/monorepo_check.py '"verify": ("typecheck", "test")' '"verify": ("test",)' ts_verify
@@ -483,6 +551,8 @@ out="$(bash "$M6/scripts/monorepo-run.sh" check-fast 2>&1)"; rc=$?
 out="$(make -s -C "$M6" verify 2>&1)"; rc=$?
 [[ $rc -ne 0 && "$out" == *"unit-path"*"symlink"* && ! -e "$MARKER" ]] && pass "the settings check names the symlinked unit path (unit-path), nothing executed" || fail "symlink check" "rc=$rc $(head -c 300 <<<"$out")"
 
+fi
+if enter r4; then :
 # ---- review 2, B1: package.json top-level keys are an ALLOW-list (root and workspace packages apart)
 # One case through the CLI (the reviewer's devEngines manifest); the key matrix below runs in-process (one python
 # start for all of it: a process per case is what made this suite slow).
@@ -548,17 +618,27 @@ sed -i.b 's|^units: \[\]|units:\n  - { id: pkg-tokens, kind: package, language: 
 minlock "$DS"
 expect "the shipped root package.json and the two design-system manifests (verbatim) are accepted" 0 "^OK" check "$DS"
 
+fi
+if enter r5a; then :
 # ---- review 2, B2: "has target T" is make's own verdict, not "make printed something"
+fi
+if enter sRULE; then :
 RULE='check-fast verify:\n\t@echo "x $@" >> "$(LOG)"\n'
+fi
 mk2() { local d="$tmp/b2-$1"; mkfake "$d"; mkdir -p "$d/services/x"; printf -- "$2" > "$d/services/x/Makefile"; repo_yaml "$d" svc-x:services/x; echo "$d"; }
 b2red() { # <label> <tree> <egrep over the output>: root make verify exits non-zero, matches, and no recipe ran
   local out rc; : > "$LOG"; out="$(make -s -C "$2" verify 2>&1)"; rc=$?
   if [[ $rc -ne 0 && ! -s "$LOG" && "$out" != *"verify svc-x: ok"* ]] && grep -Eq -- "$3" <<<"$out"; then pass "$1"; else fail "$1" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"; fi
 }
 b2ok() { local out rc; : > "$LOG"; out="$(make -s -C "$2" verify 2>&1)"; rc=$?; if [[ $rc -eq 0 && "$out" == *"verify svc-x: ok"* ]] && logis "x verify,"; then pass "$1"; else fail "$1" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"; fi; }
+if enter r5c; then :
 T1="$(mk2 info 'check-fast:\n\t@echo "x $@" >> "$(LOG)"\n$(info building orders)\n.PHONY: check-fast verify\n')"
 b2red "a \$(info) banner + .PHONY and no verify rule: root make verify is RED, no unit recipe ran" "$T1" "svc-x: Makefile has no verify target"
+fi
+if enter sT2; then :
 T2="$(mk2 phony 'check-fast:\n\t@echo "x $@" >> "$(LOG)"\n.PHONY: check-fast verify\n')"
+fi
+if enter r5; then :
 # review 3, B1: a Makefile that silences make's own verdict (-s / .SILENT) and has no verify RULE is still RED
 T1s="$(mk2 silent 'MAKEFLAGS += -s\n$(info building orders)\ncheck-fast:\n\t@echo "x $@" >> "$(LOG)"\n.PHONY: check-fast verify\n')"
 b2red "round 3: MAKEFLAGS += -s + \$(info) + .PHONY and no verify rule: root make verify is RED" "$T1s" "svc-x: Makefile has no verify target"
@@ -577,9 +657,12 @@ U="$TM/services/x"
   || fail "inspection markers" "rc=$rc parse=$([[ -e $U/PARSEMARK ]] && echo yes) plus=$([[ -e $U/PLUSMARK ]] && echo yes) sub=$([[ -e $U/SUBMARK ]] && echo yes) $(head -c 200 <<<"$out")"
 T3="$(mk2 real "$RULE"'$(info building orders)\n.PHONY: check-fast verify\n')"
 b2ok "the same Makefile with a real verify rule (banner, .PHONY): present, runs (control)" "$T3"
+fi
+if enter r5b; then :
 # BUILD STATE (real make, so it runs on whichever GNU make the host has): the root's verdict about a unit's target does not depend on
 # whether what the unit builds is fresh. The ROOT `make verify` is run three times in a row on a unit whose verify builds a file: green both
 # times (the later runs find the output up to date, where `make -q` alone answers 0).
+fi
 bs_root() { ((dry)) && return 0 #<label> <unit Makefile text>: a root with one unit that builds services/x/build from src.c; verify three times
   local d out rc n; d="$(mk2 "bs-$1" "$2")"; echo src > "$d/services/x/src.c"
   for n in first second third; do
@@ -588,11 +671,13 @@ bs_root() { ((dry)) && return 0 #<label> <unit Makefile text>: a root with one u
     else fail "build state, $1: root make verify, $n run" "rc=$rc $(head -c 300 <<<"$out")"; fi
   done
 }
+if enter r5b; then :
 bs_root "verify runs \$(MAKE) build of a real file" '.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify:\n\t$(MAKE) build\nbuild: src.c\n\tcp src.c build\n'
 bs_root "verify: build with build a file target" '.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 # an included makefile that has a rule is remade by GNU make 3.81 under `-q -B` (4.3 does not): the -B look pins every makefile make has
 # read, so the verdict is about the target's own rule graph. The two include shapes have NO rule that runs anything for verify: RED three
 # times in a row; shapes A (`$(MAKE) build`) and B (`verify: build`) in a unit that ALSO has a remade include stay green three times.
+fi
 bs_red() { ((dry)) && return 0 #<label> <unit Makefile text>: a root whose unit has no verify rule that runs anything: RED three times in a row, no recipe ran
   local d out rc n; d="$(mk2 "bsr-$1" "$2")"; echo src > "$d/services/x/src.c"
   for n in first second third; do
@@ -601,7 +686,10 @@ bs_red() { ((dry)) && return 0 #<label> <unit Makefile text>: a root whose unit 
     else fail "build state, $1: root make verify, $n run" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"; fi
   done
 }
+if enter sCFR; then :
 CFR='check-fast:\n\t@echo "x $@" >> "$(LOG)"\n'
+fi
+if enter r5e; then :
 bs_red "include of a generated makefile, PHONY verify without a recipe" "$CFR"'-include gen.mk\n.PHONY: check-fast verify\ngen.mk:\n\techo "# gen" > gen.mk\n'
 bs_red "include deps.mk built from src.c, PHONY verify without a recipe" "$CFR"'include deps.mk\n.PHONY: check-fast verify\ndeps.mk: src.c\n\ttouch deps.mk\n'
 bs_red "verify depends on gen.mk, an included makefile with a rule" "$CFR"'-include gen.mk\nverify: gen.mk\ngen.mk:\n\techo "# gen" > gen.mk\n'
@@ -609,6 +697,7 @@ GENINC='-include gen.mk\ngen.mk:\n\techo "# gen" > gen.mk\n'
 bs_root "shape A, MAKE build, plus a remade include" "$GENINC"'.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify:\n\t$(MAKE) build\nbuild: src.c\n\tcp src.c build\n'
 bs_root "shape B, verify depends on build, plus a remade include" "$GENINC"'.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 # review: the double-colon makefile-rule shapes (see the `five` cases): RED three times with nothing that runs for verify, green three times with a real verify
+fi
 bsxn=0
 bsx() { ((dry)) && return 0 #<red|green> <label> <unit Makefile text>: like bs_root / bs_red, with gen.in and Makefile.in beside src.c
   local d out rc n
@@ -622,6 +711,7 @@ bsx() { ((dry)) && return 0 #<red|green> <label> <unit Makefile text>: like bs_r
     else fail "double-colon, $2: root make verify, $n run" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"; fi
   done
 }
+if enter r5e; then :
 GENDCI='-include gen.mk\ngen.mk:: gen.in\n\techo "# gen" > gen.mk\n'
 bsx red "gen.mk:: gen.in, PHONY verify without a recipe" "$CFR""$GENDCI"'.PHONY: check-fast verify\n'
 bsx red "gen.mk:: ;cmd, PHONY verify without a recipe" "$CFR"'-include gen.mk\ngen.mk:: ;echo "# gen" > gen.mk\n.PHONY: check-fast verify\n'
@@ -633,6 +723,8 @@ bsx green "auto-B, Makefile: Makefile.in + verify: build" "$CFR"'.PHONY: check-f
 # the environment scrub on the REAL make: MAKEFILES names an extra makefile that gives verify a recipe (the root's own makefile overrides its
 # own verify, the unit's .PHONY-only verify would become present); the scrub keeps the verdict RED and no recipe runs. Control: a make
 # that is not scrubbed sees verify as present with the same variable.
+fi
+if enter r5d; then :
 EVM="$tmp/evil.mk"; printf 'verify:\n\t@echo evil >> "$(LOG)"\n' > "$EVM"
 TEV="$(mk2 evilmk "$CFR"'.PHONY: check-fast verify\n')"
 [[ "$(MAKEFILES="$EVM" make -C "$TEV/services/x" -q -- verify >/dev/null 2>&1; echo $?)" == 1 ]] \
@@ -655,10 +747,16 @@ for fl in -k -B -s -i; do
 done
 : > "$LOG"; out="$(make -n -C "$TF" verify 2>&1)"; rc=$?
 [[ $rc -eq 0 && ! -s "$LOG" && "$out" != *"evil"* ]] && pass "root make -n verify: prints, runs no unit recipe line (nothing to compare: the settings check is a recipe line of the root)" || fail "root make -n" "rc=$rc $(head -c 200 <<<"$out")"
+fi
+if enter sT4; then :
 T4="$(mk2 file "$RULE")"
 T5="$(mk2 catchall '%%:\n\t@echo "fwd $@" >> "$(LOG)"\n')"
 b2red "a catch-all %: rule is RED (targets cannot be verified), no recipe ran" "$T5" "unit-target unit svc-x: Makefile answers for any target name .*: targets cannot be verified"
+fi
+if enter sT6; then :
 T6="$(mk2 default '.DEFAULT:\n\t@echo "fwd $@" >> "$(LOG)"\n')"
+fi
+if enter r6; then :
 : > "$LOG"; out="$(bash "$T5/scripts/monorepo-run.sh" verify 2>&1)"; rc=$?
 [[ $rc -eq 2 && "$out" == *"answers for any target name"* && ! -s "$LOG" ]] && pass "the runner alone refuses a catch-all unit, no recipe ran" || fail "runner catch-all" "rc=$rc $(head -c 200 <<<"$out")"
 # the probe runs FIRST and a catch-all unit is asked nothing else (test hook MONOREPO_QUESTION_LOG: one line per question actually asked)
@@ -667,7 +765,9 @@ QL="$tmp/questions.log"; : > "$QL"; MONOREPO_QUESTION_LOG="$QL" bash "$T5/script
   || fail "probe first" "$(head -c 300 "$QL")"
 # a question that times out leaves nothing running: every question is its own process group, killed on timeout and afterwards.
 # MONOREPO_QUESTION_TIMEOUT=1 is the test hook (default 20 s). Markers: `sleep 3737.<pid>` / `sleep 3738.<pid>` / `MARK=storm<pid>`.
+fi
 leftover() { pgrep -f -- "$1\$" > /dev/null 2>&1; } # end-anchored: parts run side by side, and pid 123 must not match pid 1234's marker
+if enter r6; then :
 LKM="3737.$$"; BGM="3738.$$"
 TLK="$(mk2 leak "$CFR"'verify: build\nbuild:\n\t+$(MAKE) -f sub.mk t\n')"; printf 't:\n\t+sleep %s\n' "$LKM" > "$TLK/services/x/sub.mk"; : > "$TLK/services/x/build"
 SECONDS=0; : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=1 make -s -C "$TLK" verify 2>&1)"; rc=$?; el=$SECONDS
@@ -685,6 +785,7 @@ leftover "sleep $BGM" && pkill -f -- "sleep $BGM\$"
 # exits 128+n; the bash wrapper runs the checker as a background child and forwards TERM. Each case: a unit whose question blocks on
 # `+sleep 43.<unique>` (MONOREPO_QUESTION_TIMEOUT=300), the target started in a NEW session with its own TMPDIR, the signal sent,
 # and within 2 s no process matches the marker and the TMPDIR is empty (the private dir and the wrapper's temp file are gone).
+fi
 sign=0
 sigcase() { ((dry)) && return 0 #<label> <check|wrapper|make> <signal name> <expected exit status or -> [q1|b]: where the question blocks (q1: the first question; b: the -B look, after the list pass made the private dir)
   local label="$1" kind="$2" sig="$3" want="$4" stage="${5:-q1}" n=$((++sign)) u td d pid rc=- left_p left_t
@@ -712,6 +813,7 @@ sigcase() { ((dry)) && return 0 #<label> <check|wrapper|make> <signal name> <exp
   [[ -n "$left_p" ]] && pkill -f -- "sleep $u\$"; [[ "$kind" == make ]] && kill -KILL -- "-$pid" 2>/dev/null
   return 0
 }
+if enter r6; then :
 sigcase "TERM to the checker (blocked in the first question) kills the question's group" check TERM 143
 sigcase "TERM to the checker (blocked in the -B look, private temp dir made) kills the group and removes the private temp dir" check TERM 143 b
 sigcase "HUP to the checker (blocked in the -B look) kills the group and removes the private temp dir" check HUP 129 b
@@ -781,6 +883,8 @@ else skip "forwarding catch-all storm" "MONOREPO_STORM is not set (run it where 
 # These modes pin the TWO-QUESTION mechanics and are the same on every GNU make; the real-make rows pin only what holds on 3.81 and 4.3.
 # all1 (answers 1 to EVERY name, the probe included). Every call prints a FORGED rule data base and a verdict-looking banner:
 # the root must read neither. It answers 2 to the probe name, unless in all1 mode.
+fi
+if enter r7; then :
 FB="$tmp/fakebin"; mkdir -p "$FB"
 cat > "$FB/make" <<'E'
 #!/usr/bin/env bash
@@ -825,9 +929,40 @@ M7="$tmp/b3g"; mkfake "$M7"; svc_make "$M7/services/a" a "check-fast verify"; ln
 # git: a tracked node_modules/
 G="$tmp/gt"; cp -R "$B" "$G"; mkdir -p "$G/node_modules/x"; printf '{}' > "$G/node_modules/x/package.json"; git -C "$G" init -q 2>/dev/null
 # the in-process matrix (module under test = the assembled copy of it): owned by the matrix part, the longest region
+fi
 if [[ "$MR_PART" == matrix ]]; then
 dry=0
-"$py" -B - "$D/scripts/monorepo_check.py" "$W" "$T2" "$T4" "$T6" "$FB" "$M7" "$G" "$tmp" <<'P' > "$tmp/matrix.out" 2>&1
+IFS= read -r -d '' MR_PYFILTER <<'F' || true
+import ast, sys
+own = set(sys.argv[1].split(",")); src = sys.stdin.read(); lines = src.split("\n")
+marks = [(i + 1, l.split()[1]) for i, l in enumerate(lines) if l.startswith("#@@ ")]
+def chunk_of(n):
+    c = None
+    for ln, nm in marks:
+        if ln <= n: c = nm
+    return c
+def pure(v):
+    for n in ast.walk(v):
+        if isinstance(n, ast.Call):
+            f = n.func
+            if ast.unparse(f) in ("os.path.join", "shutil.which"): continue
+            return False
+    return True
+keep = set()
+for st in ast.parse(src).body:
+    c = chunk_of(st.lineno)
+    shared = (c is None or isinstance(st, (ast.FunctionDef, ast.Import, ast.ImportFrom))
+              or (isinstance(st, ast.Assign) and pure(st.value) and not isinstance(st.targets[0], ast.Subscript))
+              or (isinstance(st, ast.Expr) and isinstance(st.value, ast.Call) and ast.unparse(st.value.func) == "os.makedirs"))
+    if shared or c in own: keep.update(range(st.lineno, st.end_lineno + 1))
+out = []
+for i, l in enumerate(lines, 1):
+    if l.startswith("#@@ "):
+        if l.split()[1] in own: out.append('print("#CHUNK %s " + str(int(time.time())))' % l.split()[1])
+    elif i in keep: out.append(l)
+print("\n".join(out))
+F
+IFS= read -r -d '' msrc <<'P' || true
 import importlib.util, json, os, re, shutil, subprocess, sys, time
 mod, W, T2, T4, T6, FB, M7, G, TMP = sys.argv[1:10]
 spec = importlib.util.spec_from_file_location("mc", mod); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -842,6 +977,7 @@ def edit(rel, fn, root=W):
     open(p, "w").write(json.dumps(d, indent=2)); return p, old
 def restore(p, old): open(p, "w").write(old)
 assert run(W) == [], run(W)
+#@@ m1
 # workspace and root: every key outside the allow-list is a pkg-key finding naming the key and the file
 WS = "packages/a/package.json"; RT = "package.json"
 bad = [(WS, "devEngines", {"runtime": {"name": "node", "version": "22.11.0", "onFail": "download"}}), (WS, "workspaces", ["x"]),
@@ -881,6 +1017,7 @@ say(has(out, r"svc-x: Makefile has no verify target.*file named verify beside a 
 os.remove(os.path.join(T4, "services/x/verify"))
 out = run(T6)
 say(has(out, "unit-target unit svc-x: Makefile answers for any target name .*targets cannot be verified"), "a .DEFAULT: rule is RED too", "\n".join(out))
+#@@ m2
 # "unit has target T" is make's own verdict by EXIT STATUS (`make -q T`, output discarded), never what make prints.
 # One scenario table: Makefile shape -> make's exit status for `verify` -> the state the root judges. Exit status 1 =
 # make would run something (present), 0 = nothing to do (idle = missing), 2 = no rule / error (norule = missing).
@@ -963,6 +1100,7 @@ for k, (name, text) in enumerate((("verify: +false (a failing + line)", "verify:
     real = subprocess.run(["make", "-C", os.path.join(UD, "vd%d" % k), "verify"], capture_output=True).returncode
     say(got in ("present", "norule") and not (got == "present" and real == 0) and real != 0,
         "root verify is never green: %s (judged %s here: -q %s, -n %s; real run exits %s)" % (name, got, rc, rn, real), "got %s, real %s" % (got, real))
+#@@ m3
 # the same function through the check, with a FAKE make on PATH answering by exit status only (and printing forged text)
 path0 = os.environ["PATH"]; os.environ["PATH"] = FB + os.pathsep + path0
 tmo = m.MAKE_TIMEOUT; m.MAKE_TIMEOUT = 0.3
@@ -1045,6 +1183,7 @@ for mode, want in (("q0b1", "\t1\t1"), ("q0b0", "\t0\t1")):
     r = subprocess.run([sys.executable, "-B", mod, "units", T2, "verify"], capture_output=True, text=True)
     say(r.returncode == 0 and want in r.stdout, "the runner's `units` over a fake make in mode %s: row ends %r" % (mode, want), r.stdout + r.stderr)
 os.environ["PATH"] = path0; os.environ.pop("FAKE_MAKE_MODE")
+#@@ m4
 # root make flags must not change the verdict: the scrub. A MAKEFLAGS the root make would hand to the check is injected;
 # the answer for the forged tree, the file-named-verify tree and the real tree must be what it is without flags.
 for fl in ("n", "B", "i", "k", "s", "t", "-j2 --warn-undefined-variables"):
@@ -1056,6 +1195,7 @@ for fl in ("n", "B", "i", "k", "s", "t", "-j2 --warn-undefined-variables"):
         res.append(got == want)
     say(all(res), "inherited MAKEFLAGS=%r: forged .PHONY tree and file-named-verify tree still missing, real rule still present" % fl, str(res))
 os.environ.pop("MAKEFLAGS"); os.environ.pop("MFLAGS")
+#@@ m5
 # what inspection executes (the same on GNU make 3.81 and 4.3, measured on both; README limits). Each case pins ONE fact with a marker file.
 def marker(name, text, claim_ran, claim_notran, target="verify", extra=None):
     d = os.path.join(UD, "mk-" + name); os.makedirs(d)
@@ -1125,6 +1265,7 @@ for k, (txt, fl) in {"a non-phony verify FILE target with a recipe": ("verify:\n
     nm = "bf-" + str(len(k)); before = state(nm, txt, fl)[0]; d = os.path.join(UD, nm)
     real = subprocess.run(["make", "-C", d, "verify"], capture_output=True).returncode; m._rc_cache.clear()
     say(before == "idle" and real == 0 and m.make_target_state(d, "verify") == "idle", "build state, %s: idle before and after a real `make verify` (up to date, nothing runs)" % k, "before %s real %s" % (before, real))
+#@@ m6
 # `make -q -B`: the same classes of lines as `-q`, but more of them, since nothing counts as up to date; the markers are the same on 3.81 and 4.3.
 def marker_b(label, text, claim_ran, claim_notran, ctl, extra=None):
     ran = {}
@@ -1142,6 +1283,7 @@ marker_b("an up-to-date included file that has a rule is NOT remade (pinned: nei
 marker_b("a plain recipe line still does not run", ".PHONY: verify\nverify:\n\ttouch PLAIN\n", [], ["PLAIN"], [])
 marker_b("a `+` line after a plain line of the target's recipe still does not run", ".PHONY: verify\nverify:\n\ttouch PLAIN\n\t+touch AFTER\n", [], ["PLAIN", "AFTER"], [])
 marker_b("a parse-time $(shell) runs", "X := $(shell touch PARSE)\nverify:\n\t@echo v\n", ["PARSE"], [], [])
+#@@ m7
 # the second question is asked ONLY when the first answers 2: over the three shipped service Makefiles (-q answers 1 for
 # their check-fast and verify) a counting make on PATH sees no `-n` for any real target; the only -n is the probe's
 CB = os.path.join(TMP, "countbin"); os.makedirs(CB); CLOG = os.path.join(TMP, "make-calls.log")
@@ -1186,6 +1328,7 @@ for label, raw in (("a trailing comma", '{"name":"a","version":"1.0.0","scripts"
     open(pj, "w", encoding="utf-8").write(raw); out = run(W); open(pj, "w", encoding="utf-8").write(old)
     mine = [l for l in out if l.startswith("packages/a/package.json:")]
     say(len(mine) == 1 and "pkg-parse" in mine[0] and len(out) == 1, "package.json with %s: exactly ONE finding (pkg-parse), no stray / no-test-script follow-ups" % label, "\n".join(out))
+#@@ m8
 # review: -B look is pinned (GNU make 3.81 remakes an included makefile under -B). Judged at five points: fresh, after a real run, again,
 # after touching a source, after another real run; the verdict must be the same at every point.
 GEN = "-include gen.mk\ngen.mk:\n\techo '# gen' > gen.mk\n"
@@ -1214,6 +1357,7 @@ five("shape B (verify: build) + a remade include", GEN + ".PHONY: verify\nverify
 five("shape B without include (control)", ".PHONY: verify\nverify: build\nbuild: src.c\n\tcp src.c build\n", "present", SRC)
 five(".PHONY only, no include (control)", ".PHONY: verify\n", "idle")
 five("stamp design (verify: .stamp, .stamp: src.c)", ".PHONY: verify\nverify: .stamp\n.stamp: src.c\n\ttouch .stamp\n", "present", SRC)
+#@@ m8b
 # review: the -B look must not add rules to the unit's rule base. An eval'd pin rule for a makefile collides with a DOUBLE-COLON rule for the same
 # makefile ("both : and :: entries": exit 2, then `-n` 0 judged a rule-less unit present). The look names the makefiles with -o instead. Same
 # five points, both makes: the double-colon shapes with nothing that runs for verify are idle; with a REAL verify they stay present.
@@ -1234,6 +1378,7 @@ five("auto-B: single-colon Makefile: Makefile.in + a real verify", ".PHONY: veri
 five("pattern rule + a real verify (verify: x.out, %.out: %.in)", ".PHONY: verify\n%.out: %.in\n\tcp $< $@\nverify: x.out\n", "present", {"x.in": "x"})
 five("deferred MAKEFILE_LIST + .SECONDEXPANSION + a real verify", ".SECONDEXPANSION:\nROOT = $(dir $(lastword $(MAKEFILE_LIST)))\n.PHONY: verify\nverify: $$(ROOT)build\nbuild: src.c\n\tcp src.c build\n", "present", SRC)
 five("build recipe starts with $(MAKE) (-q 0 when up to date, -q -B 2, -n 0): present", ".PHONY: verify\nverify: build\nbuild: src.c\n\t$(MAKE) -f Makefile copy\ncopy:\n\tcp src.c build\n", "present", SRC)
+#@@ m9
 # PINNED LIMIT (see the measured note below): a makefile rule whose recipe leaves its prerequisite NEWER than the makefile (here `Makefile:: Makefile.in` with `@true`,
 # Makefile.in newer). Under `-o Makefile` the control question loops on GNU make 3.81, 4.3 and 4.4.1 (measured on all three) and plain `make verify` does not.
 d = os.path.join(UD, "never-converges"); os.makedirs(d)
@@ -1252,6 +1397,7 @@ if is381:  # GNU make 3.81: the control with no -o answers non-zero too (measure
     say(st_nc == "error" and st_nc2 == "error" and why_nc == "timeout" and el_nc < 30, "pinned limit (3.81): `Makefile:: Makefile.in` with @true, prerequisite newer: error / timed out, one timeout for two targets", "state %s %s why %s after %.1fs" % (st_nc, st_nc2, why_nc, el_nc))
 else:
     say(st_nc == "present" and st_nc2 == "norule" and why_nc is None and el_nc < 30, "pinned limit (4.3, 4.4+): `Makefile:: Makefile.in` with @true, prerequisite newer: -o loops, plain make ends: judged on its target (present / norule, no timeout)", "state %s %s why %s after %.1fs" % (st_nc, st_nc2, why_nc, el_nc))
+#@@ m9b
 # a unit that really never converges for plain make (the recipe changes Makefile every time and leaves Makefile.in newer): error / timeout on every make, one timeout per unit (4.3, 4.4.1: both controls time out, 15 s; 3.81: the control with -o times out, the one without answers 1, the first timeout stands, 5.2 s)
 d = os.path.join(UD, "never-converges-plain"); os.makedirs(d)
 open(os.path.join(d, "Makefile"), "w").write(".PHONY: verify\nMakefile:: Makefile.in\n\t@echo '# $$$$' >> Makefile; touch -t 203001010000 Makefile.in\nverify: build\nbuild: src.c\n\tcp src.c build\n")
@@ -1260,6 +1406,7 @@ os.utime(os.path.join(d, "Makefile"), (946684800, 946684800)); os.utime(os.path.
 m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0; fresh_state(); t0 = time.time(); st_np = m.make_target_state(d, "verify"); st_np2 = m.make_target_state(d, "check-fast"); el_np = time.time() - t0
 why_np = m.unit_why(d); m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
 say(st_np == "error" and st_np2 == "error" and why_np == "timeout" and el_np < 30, "a makefile rule that never converges for plain make is error / timed out (not present, not catch-all), one timeout for two targets", "state %s %s why %s after %.1fs" % (st_np, st_np2, why_np, el_np))
+#@@ m9c
 # THE DANGEROUS DIRECTION of the fallback control (one case, every make version): a unit that COMBINES a double-colon makefile rule whose prerequisite is newer
 # (`Makefile:: Makefile.in`, recipe `@true`) with a FORCE'd `-include version.mk` whose recipe writes it, and a `verify` that does nothing (`.PHONY` only, and `verify: ;`).
 # Whatever the version, such a unit must never be judged "present" (nothing would run, and a root verify must not call it verified). What each version answers is MEASURED:
@@ -1445,16 +1592,23 @@ for rel in ("services/s", "packages/a/sub"):
     say(has(out, "^%s/package.json:1: stray-package-json" % re.escape(rel)), "a package.json at %s is RED (stray-package-json)" % rel, "\n".join(out))
 os.rmdir(os.path.join(W, "services")) if os.path.isdir(os.path.join(W, "services")) else None
 P
-while IFS= read -r l; do case "$l" in "ok   "*) pass "${l#ok   }";; "FAIL "*) fail "${l#FAIL }";; *) fail "matrix output" "$l";; esac; done < "$tmp/matrix.out"
+# only the python chunks this part owns reach the interpreter (a `#@@ mN` comment starts a chunk; the text before the first one is shared)
+"$py" -I -B -c "$MR_PYFILTER" "$MR_OWN" <<<"$msrc" > "$tmp/matrix.py"
+"$py" -B "$tmp/matrix.py" "$D/scripts/monorepo_check.py" "$W" "$T2" "$T4" "$T6" "$FB" "$M7" "$G" "$tmp" > "$tmp/matrix.out" 2>&1
+mpc=""; mpo=0; mpt=0
+while IFS= read -r l; do case "$l" in
+  "#CHUNK "*) [[ -n "$MR_TIMES" && -n "$mpc" ]] && echo "CHUNK $mpc ok=$((ok - mpo)) secs=$(( ${l##* } - mpt ))" >&2; read -r _ mpc mpt <<<"$l"; mpo=$ok ;;
+  "ok   "*) pass "${l#ok   }";; "FAIL "*) fail "${l#FAIL }";; *) fail "matrix output" "$l";; esac; done < "$tmp/matrix.out"
+[[ -n "$MR_TIMES" && -n "$mpc" ]] && echo "CHUNK $mpc ok=$((ok - mpo))" >&2
 [[ -s "$tmp/matrix.out" ]] || fail "matrix produced no output"
 fi # matrix part
 
 # Everything below is owned by the tail part (the other two parts stop here).
-if [[ "$MR_PART" == tail ]]; then
-dry=0
 
+if enter t1; then :
 # ---- the manifest rules `ts-typecheck`, `ts-test` (a script that cannot fail is no gate) and `pkg-name` (one valid name each)
 # candidate fixtures: a root with TS package units whose `scripts` / `name` are written as RAW JSON, then checked.
+fi
 vr() { # <dir> <name> <typecheck json> <test json> [<pkg dir name>]: the package at packages/<dir name> (default p), appended to repo.yaml
   local d="$1" pd="${5:-p}"; mkdir -p "$d/packages/$pd"
   printf '{"name":%s,"version":"1.0.0","private":true,"scripts":{"typecheck":%s,"test":%s}}\n' "$2" "$3" "$4" > "$d/packages/$pd/package.json"
@@ -1469,6 +1623,7 @@ vcase() { # <label> <rule> <typecheck json> <test json>: RED naming the rule and
   if [[ $rc -eq 1 ]] && grep -Eq "^packages/p/package.json:[0-9]+: $2 unit pkg-p: scripts\.${2#ts-} " <<<"$out" && [[ "$(grep -c ': ts-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
 }
 vgood() { local out rc; vnew; vr "$VR" "${VGN:-\"p\"}" "$2" "$3"; out="$(check "$VR" 2>&1)"; rc=$?; [[ $rc -eq 0 ]] && grep -q '^OK' <<<"$out" && pass "$1" || fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; }
+if enter t1; then :
 for v in '""' '"true"' '"exit 0"' '"echo skip"' 'null' '7' '"tsc -p tsconfig.json || true"' '"tsc -p ../other/tsconfig.json"' '"echo ok && tsc -p tsconfig.json"' '"tsc -p tsconfig.json; true"' '"tsc -p tsconfig.json | cat"' '"tsc -p $(echo x)"'; do
   vcase "ts-typecheck: typecheck = $v is RED" ts-typecheck "$v" '"vitest run"'
 done
@@ -1493,10 +1648,12 @@ for v in '"vitest run --coverage"' '"tsc -p tsconfig.json && vitest run"' '"node
   vgood "ts-test: test = $v is accepted (quotes hide the operators; weak is not refused)" '"tsc -p tsconfig.json"' "$v"
 done
 # pkg-name: duplicates (between two packages, and with the root), and invalid names
+fi
 ncase() { # <label> <name json> <egrep for the finding>
   local out rc; vnew; vr "$VR" "$2" '"tsc -p tsconfig.json"' '"vitest run"'; out="$(check "$VR" 2>&1)"; rc=$?
   if [[ $rc -eq 1 ]] && grep -Eq -- "$3" <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
 }
+if enter t1; then :
 vnew; vr "$VR" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' a; vr "$VR" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' b
 out="$(check "$VR" 2>&1)"; rc=$?
 if [[ $rc -eq 1 ]] && grep -Eq "^packages/a/package.json:1: pkg-name name '@acme/format' is also the name of packages/b/package.json" <<<"$out" \
@@ -1516,10 +1673,12 @@ ncase "pkg-name: a name over 214 characters is RED" "\"$(printf 'a%.0s' $(seq 1 
 ncase "pkg-name: a name that is not a string is RED" '7' "^packages/p/package.json:1: pkg-name .*must be a non-empty string"
 vnew; vr "$VR" '"p"' '"tsc -p tsconfig.json"' '"vitest run"'; "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["name"];json.dump(d,open(p,"w"),indent=2)' "$VR/packages/p/package.json"
 out="$(check "$VR" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^packages/p/package.json:1: pkg-name .*must be a non-empty string" <<<"$out" && pass "pkg-name: a manifest with no name is RED" || fail "pkg-name: missing name" "exit $rc: $(head -c 300 <<<"$out")"
+fi
 fx_nl() { # a manifest whose nested "name" (line 4) precedes the top-level invalid one (line 8)
   mkfake "$1"; mkdir -p "$1/packages/p"; printf '{\n  "version": "1.0.0",\n  "x": {\n    "name": "nested"\n  },\n  "private": true,\n  "scripts": {"typecheck": "tsc -p tsconfig.json", "test": "vitest run"},\n  "name": "Bad Name"\n}\n' > "$1/packages/p/package.json"
   printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: pkg-p, kind: package, language: ts, path: packages/p }\n' > "$1/repo.yaml"; minlock "$1"
 }
+if enter t1; then :
 ncase "pkg-name: a name with a leading dash is RED" '"-p"' "pkg-name .*'-p' is not a valid"
 ncase "pkg-name: a name with a tilde is RED" '"p~q"' "pkg-name .*'p~q' is not a valid"
 ncase "pkg-name: a name with a leading tilde is RED" '"~p"' "pkg-name .*'~p' is not a valid"
@@ -1530,6 +1689,7 @@ VGN='"@acme/p.q_r-t"' vgood "pkg-name: a scoped name with dot, underscore, dash 
 vnew; fx_nl "$VR"
 out="$(check "$VR" 2>&1)"; grep -Eq "^packages/p/package.json:8: pkg-name .*'Bad Name'" <<<"$out" && pass "pkg-name: the finding is at the top-level name line (8), not the nested one (4)" || fail "pkg-name: top-level line" "$(head -c 300 <<<"$out")"
 # mutants: the rule removed -> the bad fixture passes; each has a control (the unmutated copy, placed the same way, must be RED)
+fi
 vmi=0
 vmut() { # <name> <old> <new> <fixture fn>: the fixture function prints a bad tree's check output for the copy in $1; control must contain "pkg-name|ts-" lines, mutant none
   local name="$1" old="$2" new="$3" fx="$4" pat="$5"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
@@ -1545,6 +1705,7 @@ fx_tc() { mkfake "$1"; vr "$1" '"p"' '"true"' '"vitest run"'; }
 fx_te() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"exit 0"'; }
 fx_dup() { mkfake "$1"; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' a; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' b; }
 fx_inv() { mkfake "$1"; vr "$1" '"Acme P"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+if enter t1; then :
 vmut "ts-typecheck removed" 'for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):' 'for sname, prob in (("test", test_problem),):' fx_tc "ts-typecheck"
 vmut "ts-typecheck accepts any non-empty string" 'if not isinstance(cmd, str) or not cmd.strip():
         return "must be a non-empty string"
@@ -1553,11 +1714,13 @@ vmut "ts-typecheck accepts any non-empty string" 'if not isinstance(cmd, str) or
     return None
     toks' fx_tc "ts-typecheck"
 vmut "ts-test removed" 'for sname, prob in (("typecheck", typecheck_problem), ("test", test_problem)):' 'for sname, prob in (("typecheck", typecheck_problem),):' fx_te "ts-test"
+fi
 fx_tt() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run || exit 0"'; }
 fx_tb() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run && true"'; }
 fx_tb2() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"vitest run; echo done"'; }
 fx_rs() { mkfake "$1"; vr "$1" '"node_modules"' '"tsc -p tsconfig.json"' '"vitest run"'; }
 fx_tl() { mkfake "$1"; vr "$1" '"p~q"' '"tsc -p tsconfig.json"' '"vitest run"'; }
+if enter t1; then :
 vmut "ts-test: the top-level operator rule removed" '    if ops:
         return (' '    if False:
         return (' fx_tt "ts-test"
@@ -1567,8 +1730,11 @@ vmut "ts-test: the top-level operator rule removed (;)" '    if ops:
 vmut "ts-test: the no-op tail rule removed" '    if NOOP_RX.fullmatch(last):' '    if False:' fx_tb "ts-test"
 vmut "pkg-name: reserved names allowed" '    if name in NPM_RESERVED:' '    if False:' fx_rs "pkg-name .*reserves"
 vmut "pkg-name: tilde allowed" 'NPM_NAME_PART = r"[a-z0-9][a-z0-9._-]*"' 'NPM_NAME_PART = r"[a-z0-9][a-z0-9._~-]*"' fx_tl "pkg-name .*not a valid"
+fi
 fx_gb() { mkfake "$1"; vr "$1" '"p"' '"tsc -b"' '"vitest run"'; }
+if enter t1; then :
 # over-tightening mutants: a good form must turn RED when the grammar loses a branch (control: the unmutated copy is GREEN)
+fi
 vgmut() { # <name> <old> <new> <typecheck json>
   local name="$1" old="$2" new="$3" tc="$4"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
   mkfake "$c"; vr "$c" '"p"' "$tc" '"vitest run"'; mkfake "$m"; vr "$m" '"p"' "$tc" '"vitest run"'
@@ -1579,6 +1745,7 @@ s=open(p).read()
 sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/scripts/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
   if check "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
 }
+if enter t1; then :
 vgmut "ts-typecheck: -b refused" 'elif r and r[0] in ("-b", "--build")' 'elif False and r[0] in ("-b", "--build")' '"tsc -b"'
 vgmut "ts-typecheck: --project refused" 'flag = ("-p", "--project")' 'flag = ("-p",)' '"tsc --project ./src/tsconfig.json --noEmit"'
 vgmut "ts-typecheck: --noEmit --project order refused" 'elif len(r) == 3 and r[0] == "--noEmit" and r[1] in flag' 'elif False and r[0] == "--noEmit" and r[1] in flag' '"tsc --noEmit --project ./src/tsconfig.json"'
@@ -1589,6 +1756,8 @@ vmut "pkg-name validity removed" '        why = name_problem(data.get("name"))' 
 vmut "pkg-name check not called" '    check_names(root, pkgs, f)
 ' '' fx_dup "pkg-name"
 
+fi
+if enter t2; then :
 # ---- pnpm: the assembled root really installs (offline, zero third-party dependencies); live section, MONOREPO_LIVE=1
 have_pm="$(pnpm -v 2>/dev/null | tail -1)"
 want_pm="$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["packageManager"].split("@")[1])' "$alone/package.json")"
@@ -1636,11 +1805,14 @@ P
   else skip "B1 live install of a devEngines construct" "no lockfile written (network unreachable?): $(tr '\n' ' ' <<<"$lo" | head -c 160)"; fi
 fi
 
+fi
+if enter t3; then :
 # ---- the browser tier: rules `e2e-image` and `e2e-script`, the discovery outputs, and `make e2e` (never part of check-fast/verify/test)
 # A TS unit of kind app has a browser tier iff its package.json has an `e2e` script; it then needs e2e/runner-image, ONE line
 # `<registry>/<path>:<tag>@sha256:<64 hex>`. Fixtures: one unit `web` at apps/web (kind app unless told) with raw-JSON scripts.
 E2D="$(printf 'a%.0s' $(seq 64))"
 E2IMG="reg.example.com/team/runner:v1.2-noble@sha256:$E2D"
+fi
 e2eroot() { # <dir> <image file printf format, or -> <e2e script json, or -> <prepare script json, or -> [kind: app|package]
   local d="$1" k="${5:-app}" sc='"typecheck":"tsc --noEmit","test":"vitest run"' pd="apps"; [[ "$k" == package ]] && pd="packages"
   mkfake "$d"; mkdir -p "$d/$pd/web/e2e"
@@ -1651,7 +1823,9 @@ e2eroot() { # <dir> <image file printf format, or -> <e2e script json, or -> <pr
   minlock "$d"
   printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\ncase "$*" in *"${FAIL_ON:-NEVERMATCH}"*) exit 4;; esac\nexit 0\n' > "$d/fakepnpm"; chmod +x "$d/fakepnpm"
 }
+if enter sE2; then :
 E2GOOD='reg.example.com/team/runner:v1.2-noble@sha256:%s\n'
+fi
 e2n=0
 e2red() { # <label> <rule> <file:line prefix pattern> <image fmt|-> <e2e json|-> <prepare json|-> [kind]: RED naming the rule and the file, exactly one e2e finding
   local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$4" "$5" "$6" "${7:-app}"; out="$(check "$d" 2>&1)"; rc=$?
@@ -1659,6 +1833,7 @@ e2red() { # <label> <rule> <file:line prefix pattern> <image fmt|-> <e2e json|->
 }
 e2ok() { local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$2" "$3" "$4" "${5:-app}"; out="$(check "$d" 2>&1)"; rc=$?
   if [[ $rc -eq 0 ]] && grep -q '^OK' <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi; }
+if enter t3c; then :
 IMGF='apps/web/e2e/runner-image:1'
 e2ok "e2e: an app with an e2e script and a pinned runner-image (trailing newline) is clean (control)" "$E2GOOD" '"run-tier"' -
 e2ok "e2e: the same image with no trailing newline is clean" 'reg.example.com/team/runner:v1.2-noble@sha256:%s' '"run-tier"' -
@@ -1694,7 +1869,9 @@ e2red "e2e-script: e2e:prepare with a no-op tail is RED" e2e-script 'apps/web/pa
 e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2eroot "$d" "$E2GOOD" '"run-tier"' -; mv "$d/apps/web/e2e/runner-image" "$d/real-image"; ln -s ../../../real-image "$d/apps/web/e2e/runner-image"
 out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a symlinked runner-image is RED" || fail "e2e-image: symlinked runner-image" "exit $rc: $(head -c 300 <<<"$out")"
 # a linked `e2e` DIRECTORY (the file itself is a regular file inside it) is refused too; control: the same tree with a real directory is clean
+fi
 e2e_dirlink() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e" "$1/real-e2e"; ln -s ../../real-e2e "$1/apps/web/e2e"; }
+if enter t3c; then :
 e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2e_dirlink "$d"
 out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a linked e2e directory is RED" || fail "e2e-image: linked e2e directory" "exit $rc: $(head -c 300 <<<"$out")"
 e2ok "e2e: a registry port at the top of the range (65535) is clean" 'localhost:65535/a/runner:v1@sha256:%s\n' '"run-tier"' -
@@ -1702,12 +1879,14 @@ e2red "e2e-image: registry port 0 is RED" e2e-image "$IMGF" 'localhost:0/a/runne
 e2red "e2e-image: registry port 0099 (leading zeros) is RED" e2e-image "$IMGF" 'localhost:0099/a/runner:v1@sha256:%s\n' '"run-tier"' -
 e2red "e2e-image: registry port 99999 is RED" e2e-image "$IMGF" 'localhost:99999/a/runner:v1@sha256:%s\n' '"run-tier"' -
 # rule `e2e-shards`: the optional e2e/shards file (one shard name per line, 2 to 8, no blank, no comment, no duplicate)
+fi
 e2sh() { local d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$E2GOOD" '"run-tier"' -; [[ "$1" != - ]] && printf "$1" > "$d/apps/web/e2e/shards"; echo "$d"; }
 e2shok() { local d out rc; d="$(e2sh "$2")"; out="$(check "$d" 2>&1)"; rc=$?; if [[ $rc -eq 0 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi; }
 e2shred() { # <label> <line> <shards printf format> [<reason pattern>]: RED, exactly one e2e finding, at apps/web/e2e/shards:<line>, naming the unit and the line
   local d out rc; d="$(e2sh "$3")"; out="$(check "$d" 2>&1)"; rc=$?
   if [[ $rc -eq 1 ]] && grep -Eq -- "^apps/web/e2e/shards:$2: e2e-shards unit web: line $2 of e2e/shards ${4:-}" <<<"$out" && [[ "$(grep -c ': e2e-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
 }
+if enter t3c; then :
 e2shok "e2e-shards: no shards file is clean (one run, as before) (control)" -
 e2shok "e2e-shards: two shards are clean" 'chromium\nfirefox\n'
 e2shok "e2e-shards: two shards without a trailing newline are clean" 'chromium\nfirefox'
@@ -1740,6 +1919,7 @@ out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^apps/web/e2e/shar
 e2n=$((e2n + 1)); d="$(e2sh 'a\nb\n')"; mv "$d/apps/web/e2e/shards" "$d/real-shards"; ln -s ../../../real-shards "$d/apps/web/e2e/shards"
 out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^apps/web/e2e/shards:1: e2e-shards unit web: line 1 of e2e/shards is not a regular file" <<<"$out" && pass "e2e-shards: a symlinked shards file is RED" || fail "e2e-shards: symlink" "exit $rc: $(head -c 300 <<<"$out")"
 # mutants: each guarded branch removed, the bad fixture must stop being RED (control: the unmutated copy reports the finding)
+fi
 fx_e2e_nodig() { e2eroot "$1" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -; }
 fx_e2e_latest() { e2eroot "$1" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; }
 fx_e2e_meta() { e2eroot "$1" 'reg.example.com/team/runner:v1@sha256:%s;id\n' '"run-tier"' -; }
@@ -1763,6 +1943,7 @@ fx_sh_long() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'aaaaaaaaaaaaaaaaaa
 fx_sh_upper2() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb;id\n' > "$1/apps/web/e2e/shards"; }
 fx_sh_dead() { e2eroot "$1" - - -; printf 'a\nb\n' > "$1/apps/web/e2e/shards"; }
 fx_sh_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb\n' > "$1/real-shards"; ln -s ../../../real-shards "$1/apps/web/e2e/shards"; }
+if enter t3c; then :
 vmut "e2e-shards: the rule is not called" '            _, bad = read_shards(pkgdir)' '            bad = None' fx_sh_one "e2e-shards"
 vmut "e2e-shards: the minimum of two lines is not enforced" '    if not E2E_SHARDS_MIN <= len(names) <= E2E_SHARDS_MAX:' '    if not 0 <= len(names) <= E2E_SHARDS_MAX:' fx_sh_one "e2e-shards"
 vmut "e2e-shards: the maximum of eight lines is not enforced" '    if not E2E_SHARDS_MIN <= len(names) <= E2E_SHARDS_MAX:' '    if not E2E_SHARDS_MIN <= len(names) <= 99:' fx_sh_nine "e2e-shards"
@@ -1797,7 +1978,9 @@ vmut "e2e-image: an e2e script on a package is accepted" '    if has and u["kind
 vmut "e2e-script: the e2e script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e:prepare",):' fx_e2e_bad "e2e-script"
 vmut "e2e-script: the e2e:prepare script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e",):' fx_e2e_badprep "e2e-script"
 # the discovery outputs on the same fixtures (the CI suite pins them with mutants; here: the real root's script, both shapes)
+fi
 e2out() { local d="$1"; : > "$tmp/e2gh"; "$py" -I -B "$d/scripts/monorepo-ci-matrix.py" "$d" "$tmp/e2gh" > "$tmp/e2so" 2>/dev/null; }
+if enter t3c; then :
 e2eroot "$TP/e2m0" - - -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m0/scripts/"
 if e2out "$TP/e2m0" && [[ "$(cat "$tmp/e2gh")" == "matrix=$(cat "$tmp/e2so")"$'\ne2e={"include":[]}\nhas_e2e=false\ne2e_legs=0' ]] && grep -q '"targets":"typecheck test"}\]}$' "$tmp/e2so"; then
   pass "e2e outputs: a monorepo with no tier -> has_e2e=false, an empty list, and the matrix line is exactly the stdout matrix"; else fail "e2e outputs: no tier" "$(head -c 300 "$tmp/e2gh")"; fi
@@ -1809,6 +1992,7 @@ assert json.loads(l[1][4:]) == {"include": [{"id": "web", "path": "apps/web", "i
 e2eroot "$TP/e2m2" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m2/scripts/"
 e2out "$TP/e2m2" && fail "e2e outputs: a latest-tagged image reaches the matrix" || pass "e2e outputs: a latest-tagged runner-image stops discovery (exit 1) before the matrix"
 # `make e2e`: the tier of every unit that has one, prepare before e2e, never part of check-fast / verify / test
+fi
 e2e_make() { local d="$1" want="$2"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" e2e >/dev/null 2>&1 || return 1; [[ "$(cat "$LOG")" == "$want" ]]; }
 fx_e2m_prep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build"'; }
 fx_e2m_noprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; }
@@ -1836,6 +2020,7 @@ s = open(p).read()
 sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
   if "$ck" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
 }
+if enter t3c; then :
 e2mok "a tier with e2e:prepare runs prepare, then e2e, from the unit by --dir" fx_e2m_prep ck_prep
 e2mok "a tier without e2e:prepare runs e2e only" fx_e2m_noprep ck_noprep
 e2mok "a failing prepare stops before e2e, exits non-zero and names the script" fx_e2m_prep ck_prepfail
@@ -1851,6 +2036,7 @@ e2mmut "make e2e: a service is asked for its make target e2e" scripts/monorepo_c
 e2mmut "make verify also runs e2e (the tier is in the gate)" Makefile 'check-fast verify: settings-check' 'check-fast verify: settings-check e2e' fx_e2m_prep ck_notverify
 
 # sharded tier: prepare ONCE, then e2e per shard in file order as `run e2e --project=<shard>`, every shard even after a failure, the unit fails when any did
+fi
 fx_e2m_sh() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build"'; printf 'beta\nalpha\ngamma\n' > "$1/apps/web/e2e/shards"; }
 fx_e2m_shnp() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'beta\nalpha\n' > "$1/apps/web/e2e/shards"; }
 fx_e2m_shbad() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'beta\n\nalpha\n' > "$1/apps/web/e2e/shards"; }
@@ -1865,11 +2051,14 @@ ck_shprepfail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='e2e:prepare' 
   [[ $rc -ne 0 && "$(cat "$LOG")" == "pnpm --dir $d/apps/web run e2e:prepare" ]]; }
 ck_shbad() { local d="$1" out rc; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?; [[ $rc -ne 0 && ! -s "$LOG" && "$out" == *"e2e/shards line 2 is blank"* ]]; }
 ck_shok_out() { local d="$1" out; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)" && [[ "$out" == *"e2e web: shard beta ok"* && "$out" == *"e2e web: ok"* && "$out" == *"will run in 1 of 1"* ]]; }
+if enter t3c; then :
 e2mok "a sharded tier runs prepare once, then every shard in file order as run e2e --project=<shard>" fx_e2m_sh ck_sh
 e2mok "a sharded tier without e2e:prepare runs only the shards" fx_e2m_shnp ck_shnp
 e2mok "a failing first shard does not stop the other shards, and the unit fails naming the shard" fx_e2m_sh ck_shfail
+fi
 ck_shfail_all() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='run e2e --project=' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?   # every shard fails: the summary names all of them
   [[ $rc -ne 0 && "$out" == *"failed shard(s): beta,alpha,gamma (every shard still ran)"* ]]; }
+if enter t3c; then :
 e2mok "every failing shard is named in the unit's summary line and the exit is non-zero" fx_e2m_sh ck_shfail_all
 e2mmut "make e2e: the summary names only the last failed shard" scripts/monorepo-run.sh 'bad_shards+="${bad_shards:+,}$sh"' 'bad_shards="$sh"' fx_e2m_sh ck_shfail_all
 e2mok "a failing last shard fails the unit" fx_e2m_sh ck_shfail_last
@@ -1886,6 +2075,8 @@ e2mmut "make e2e: the shards column is not printed" scripts/monorepo_check.py '"
 e2mmut "make e2e: a malformed shards file is not refused" scripts/monorepo_check.py '            if bad:
                 print("monorepo-run: unit' '            if False:
                 print("monorepo-run: unit' fx_e2m_shbad ck_shbad
+fi
+if enter t4; then :
 e2mmut "make e2e: a failing prepare does not stop the shards" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; break; fi' 'if [[ $rc -ne 0 ]]; then [[ -n "$failed" ]] || failed=" in script $sc"; fi' fx_e2m_sh ck_shprepfail
 
 # mutants of the make-question path on the module's OWN script (the matrix above runs against $D and cannot be run against a patched copy case by
@@ -1919,6 +2110,7 @@ elif kind == "slow":  # the first parse of the unit takes 3 s, once: the list pa
 m._rc_cache.clear(); m._timed_out.clear()
 print(m.make_target_state(wd, "verify"))
 P
+fi
 mmi=0
 mcm() { # <name> <old> <new> <kind> <state of the control> <state of the mutant>
   local name="$1" old="$2" new="$3" kind="$4" wc="$5" wm="$6"; mmi=$((mmi + 1)); local c="$tmp/mm/$mmi-ctl" m="$tmp/mm/$mmi-mut" sc sm
@@ -1932,6 +2124,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
   sm="$("$py" -I -B "$tmp/mm/probe.py" "$m/monorepo_check.py" "$kind" "$m/unit" 2>&1 | tail -n 1)"
   if [[ "$sm" == "$wm" ]]; then pass "mutant: $name -> RED (control GREEN: '$sc', mutant: '$sm')"; else fail "mutant: $name" "the mutant judged '$sm', want '$wm' (control '$sc')"; fi
 }
+if enter t4; then :
 mcm "the retry without -o removed: the double-colon include rule is no longer idle, the unit is an error" \
   'if rc is None and _rc_cache.get(("timeout", unitdir)):
                 # GNU make 4.4 restarts' 'if False:
@@ -1947,8 +2140,38 @@ def has_make_target' plain error idle
 mcm "SETTLE_TIMEOUT ignored in make_ask: a list pass that takes 3 s is cut at PROBE_TIMEOUT" \
   'timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT' 'timeout = PROBE_TIMEOUT' slow idle error
 
-fi # tail part
+fi
+flush
 
+# ---- conservation: this part's own total, every part file present, per-family sums. No environment variable reaches this block.
+cons_bad=0
+[[ $((ok + skipped)) == "$MR_EXPECT" ]] || { echo "FAIL conservation: part $MR_PART/$MR_SUB ran $ok ok + $skipped skipped = $((ok + skipped)), the table says $MR_EXPECT"; cons_bad=1; }
+declare -A fam_n=()
+for row in "${MR_TABLE[@]}"; do read -r r_fam r_sub r_file r_n r_ch <<<"$row"
+  [[ -f "$here/scripts/tests/$r_file" ]] || { echo "FAIL conservation: part file scripts/tests/$r_file is listed and missing"; cons_bad=1; }
+  fam_n[$r_fam]=$(( ${fam_n[$r_fam]:-0} + r_n ))
+done
+for row in "${MR_FAMILY_TOTAL[@]}"; do read -r r_fam r_n <<<"$row"
+  [[ "${fam_n[$r_fam]:-0}" == "$r_n" ]] || { echo "FAIL conservation: family $r_fam sums to ${fam_n[$r_fam]:-0}, the original suite had $r_n"; cons_bad=1; }
+done
+# identity guards (run on every part, outside the case count): the file name alone decides the part, whatever the environment says;
+# a name no row lists is refused; a wrapper copied under another name is that other part; an orphan chunk label is refused
+idt="$tmp/idt"; mkdir -p "$idt/scripts/tests"; ln -s "$here/scripts/tests/lib" "$idt/scripts/tests/lib"
+for row in "${MR_TABLE[@]}"; do read -r r_fam r_sub r_file r_n r_ch <<<"$row"
+  got="$(MR_PART=tail MR_SUB=d MR_OWN=x MR_STATE=x MR_CHUNKS=x bash "$here/scripts/tests/$r_file" --identity 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$got" == "part=$r_fam/$r_sub chunks=$r_ch" ]] || { echo "FAIL conservation: $r_file, run with MR_SUB=d MR_PART=tail exported, said '$got' (rc $rc), want part=$r_fam/$r_sub chunks=$r_ch"; cons_bad=1; }
+done
+cp "$here/scripts/tests/monorepo-root-rules-c-selftest.sh" "$idt/scripts/tests/monorepo-root-rules-z-selftest.sh"
+got="$(bash "$idt/scripts/tests/monorepo-root-rules-z-selftest.sh" --identity 2>&1)"; rc=$?
+[[ $rc -eq 2 && "$got" == *"names file monorepo-root-rules-z-selftest.sh"* ]] || { echo "FAIL conservation: a wrapper under a name no row lists was not refused (rc $rc: $got)"; cons_bad=1; }
+cp "$here/scripts/tests/monorepo-root-rules-c-selftest.sh" "$idt/scripts/tests/monorepo-root-rules-d-selftest.sh"
+got="$(bash "$idt/scripts/tests/monorepo-root-rules-d-selftest.sh" --identity 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$got" == "part=rules/d chunks=r5b,r5e" ]] || { echo "FAIL conservation: rules-c's wrapper under the name of part d did not become part d (rc $rc: $got)"; cons_bad=1; }
+orp="$tmp/orp"; mkdir -p "$orp/scripts/tests/lib"; cp "$here/scripts/tests/lib/monorepo-root-fixture.sh" "$orp/scripts/tests/lib/"; cp "$here/scripts/tests/monorepo-root-rules-selftest.sh" "$orp/scripts/tests/"
+lbl=zz9; printf '  if enter %s; then :\nfi\n' "$lbl" >> "$orp/scripts/tests/lib/monorepo-root-fixture.sh"
+got="$(bash "$orp/scripts/tests/monorepo-root-rules-selftest.sh" --identity 2>&1)"; rc=$?
+[[ $rc -eq 2 && "$got" == *"chunk zz9 is an orphan"* ]] || { echo "FAIL conservation: an orphan chunk label was not refused (rc $rc: $got)"; cons_bad=1; }
+bad=$((bad + cons_bad))
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
 [[ $bad -eq 0 ]]
