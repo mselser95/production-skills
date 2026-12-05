@@ -63,7 +63,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/observability/RUNBOOK.md` | one section per alert: what it means and the first three checks |
 | `db/observability/parity-check.sh` | offline gate: alerts, contract, tests, runbook anchors and the exporter overlay agree (PyYAML) |
 | `scripts/db-scrape-test.sh` | Docker test (add to make db-test): starts db + exporter in a throwaway project, scrapes, asserts pg_up and every required metric; --mutate revoke-monitor must go RED |
-| `scripts/tests/db-observability-selftest.sh` | hermetic selftest and mutation proof of the parity check, the overlay rules and the scrape test with a fake docker (make selftests) |
+| `scripts/tests/db-observability{,-b,-c,-d,-e,-f}-selftest.sh` (six parts, one shared lib) | hermetic selftest and mutation proof of the parity check, the overlay rules and the scrape test with a fake docker (make selftests) |
 
 Assembly (`scripts/assemble.py`, manifest `unit` = database / sql): `db/**` and `scripts/**` are placed at the
 repository root in BOTH layouts, so `db/image.lock` and `scripts/db-pin-check.sh` keep the `$here/../db` relationship
@@ -226,7 +226,7 @@ rules with tests, and a scrape test. All of it lives under `db/observability/` p
   The real scrape runs `compose.yml` + `compose.observability.yml` only. The documented Timescale combination
   (`compose.yml` + `compose.timescale.yml` + the overlay) is held by `parity-check.sh` alone (the closed list, and
   no other file may touch the exporter); no second real-container variant runs, because it would double the CI time.
-- `bash scripts/tests/db-observability-selftest.sh` - hermetic selftest and mutation proof of all of the above
+- `bash scripts/tests/db-observability-selftest.sh` (part a; parts b-f are `db-observability-<x>-selftest.sh`) - hermetic selftest and mutation proof of all of the above
   (fake `docker`); runs `promtool test rules` locally when a `promtool` is on PATH, else prints a SKIP. Every
   mutant is paired with an unmutated control that must be green first, else `its control is not green`; a mutant
   that dies of a shell error (`unbound variable`, `command not found`, a signal) is reported as crashed, not RED.
