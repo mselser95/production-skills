@@ -67,6 +67,7 @@ scripts/tests/pr-workflow-graph-selftest.sh	1
 scripts/tests/run-once-fail-lines-selftest.sh	6
 scripts/tests/run-once-selftest.sh	7
 scripts/tests/selftest-pool-selftest.sh	16
+scripts/tests/selftest-budget-selftest.sh	2
 scripts/tests/service-python-gates-selftest.sh	25
 scripts/tests/template-vendored-list-selftest.sh	1
 scripts/tests/template-workflow-pins-selftest.sh	23
