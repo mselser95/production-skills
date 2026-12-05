@@ -44,7 +44,8 @@ bash "$here/bootstrap/gen-auth.sh" "$tmp/secrets" >/dev/null || { echo "FAIL  ge
 NATS_PASSWORD=$(cat "$tmp/secrets/app_password"); export NATS_PASSWORD
 ADMIN_PASSWORD=$(cat "$tmp/secrets/admin_password")
 cd "$here" || exit 1
-export NATS_SECRETS_DIR=$tmp/secrets NATS_HOST_PORT=0 COMPOSE_PROJECT_NAME=$proj NATS_UID=$(id -u) NATS_GID=$(id -g)
+NATS_UID=$(id -u); NATS_GID=$(id -g)
+export NATS_SECRETS_DIR=$tmp/secrets NATS_HOST_PORT=0 COMPOSE_PROJECT_NAME=$proj NATS_UID NATS_GID
 timeout 240 docker compose -p $proj -f compose.yml -f compose.observability.yml up -d --wait >"$tmp/up.log" 2>&1 \
   || { tail -n 20 "$tmp/up.log"; echo "FAIL  compose up"; exit 1; }
 ok "server healthy (compose --wait, /healthz via busybox wget)"
@@ -82,13 +83,13 @@ for u in $tu; do
 done
 # effective server values (not the config text): fsync policy and monitor bind
 jsz=$(docker exec ${proj}-nats-1 wget -q -O- 'http://127.0.0.1:8222/jsz?config=1' 2>&1)
-echo "$jsz" | grep -Eq '"sync_always": ?true' && ok "effective config: JetStream sync_always=true (/jsz?config=1)" || bad "sync_always not true: $(echo "$jsz" | grep -o 'sync[a-z_]*": *[^,]*' | head -n2 | tr '\n' ' ')"
+grep -Eq '"sync_always": ?true' <<<"$jsz" && ok "effective config: JetStream sync_always=true (/jsz?config=1)" || bad "sync_always not true: $(echo "$jsz" | grep -o 'sync[a-z_]*": *[^,]*' | head -n2 | tr '\n' ' ')"
 varz=$(docker exec ${proj}-nats-1 wget -q -O- http://127.0.0.1:8222/varz 2>&1)
-echo "$varz" | grep -Eq '"http_host": ?"127\.0\.0\.1"' && ok "effective config: monitor bound to 127.0.0.1 (/varz http_host)" || bad "monitor host: $(echo "$varz" | grep -o 'http_host[^,]*')"
+grep -Eq '"http_host": ?"127\.0\.0\.1"' <<<"$varz" && ok "effective config: monitor bound to 127.0.0.1 (/varz http_host)" || bad "monitor host: $(echo "$varz" | grep -o 'http_host[^,]*')"
 
 # 1. refusals
 out=$(anon nats pub orders.created x 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qi 'authorization violation' && ok "anonymous connection refused" || bad "anonymous accepted (rc=$rc): $out"
+[ $rc -ne 0 ] && grep -qi 'authorization violation' <<<"$out" && ok "anonymous connection refused" || bad "anonymous accepted (rc=$rc): $out"
 out=$(docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 -e NATS_URL=nats://nats:4222 \
       -e NATS_USER=app -e NATS_PASSWORD=wrong "$cli_img" nats pub orders.created x 2>&1); rc=$?
 [ $rc -ne 0 ] && ok "wrong password refused" || bad "wrong password accepted"
@@ -120,7 +121,7 @@ echo "      fetch attempts: $tries, deliveries with the body seen by the client:
 [ "$bodies" -ge 1 ] && ok "pull consumer as app received the message BODY ({\"id\":1})" || bad "message body never received: $(head -c 200 "$tmp/next.1")"
 [ "$d" -ge 1 ] 2>/dev/null && ok "MAX_DELIVERIES advisory captured in DLQ ($d)" || bad "DLQ empty after $tries attempts"
 adv=$(adm nats stream get DLQ 1 2>&1)
-echo "$adv" | grep -q 'io.nats.jetstream.advisory.v1.max_deliver' && echo "$adv" | grep -Eq '"deliveries": ?3' \
+grep -q 'io.nats.jetstream.advisory.v1.max_deliver' <<<"$adv" && grep -Eq '"deliveries": ?3' <<<"$adv" \
   && ok "DLQ message is the max_deliver advisory with deliveries=3 (server truth)" || bad "advisory: $(echo "$adv" | head -c 300)"
 ci=$(adm nats consumer info ORDERS orders-worker -j | jq -r '"\(.config.max_deliver) \(.config.ack_policy)"')
 [ "$ci" = "3 explicit" ] && ok "consumer on the server: max_deliver 3, explicit ack" || bad "consumer config: $ci"
@@ -134,10 +135,10 @@ adm nats consumer info ORDERS orders-worker >/dev/null 2>&1 && [ $rc -ne 0 ] && 
 cli nats consumer add ORDERS rogue --pull --defaults >/dev/null 2>&1; rc=$?
 adm nats consumer info ORDERS rogue >/dev/null 2>&1 && bad "app CREATED a consumer" || { [ $rc -ne 0 ] && ok "app cannot create a consumer (refused, none created)" || bad "consumer add rc=0"; }
 out=$(cli nats pub unrelated.subject x 2>&1); rc=$?
-{ [ $rc -ne 0 ] || echo "$out" | grep -qi 'permissions violation'; } && ok "app publish to an unrelated subject refused" || bad "unrelated publish accepted: $out"
+{ [ $rc -ne 0 ] || grep -qi 'permissions violation' <<<"$out"; } && ok "app publish to an unrelated subject refused" || bad "unrelated publish accepted: $out"
 out=$(cli nats pub '$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.ORDERS.forged' '{"forged":true}' 2>&1); rc=$?
 d2=$(adm nats stream info DLQ -j | jq -r '.state.messages')
-{ [ $rc -ne 0 ] || echo "$out" | grep -qi 'permissions violation'; } && [ "$d2" = "$d" ] && ok "app cannot forge a DLQ advisory (refused, DLQ still $d2)" || bad "forged advisory: DLQ $d -> $d2, $out"
+{ [ $rc -ne 0 ] || grep -qi 'permissions violation' <<<"$out"; } && [ "$d2" = "$d" ] && ok "app cannot forge a DLQ advisory (refused, DLQ still $d2)" || bad "forged advisory: DLQ $d -> $d2, $out"
 
 # 5. scrape
 cli curl -s http://nats:7777/metrics >"$tmp/metrics.txt" 2>/dev/null
@@ -146,7 +147,7 @@ if [ -n "${NATS_DUMP_METRICS:-}" ]; then cp "$tmp/metrics.txt" "$NATS_DUMP_METRI
 miss=0
 while IFS= read -r m; do
   case $m in ''|'#'*) continue;; esac
-  grep -q "^$m[{ ]" "$tmp/metrics.txt" || { echo "      missing metric: $m"; miss=$((miss+1)); }
+  grep -q "^${m}[{ ]" "$tmp/metrics.txt" || { echo "      missing metric: $m"; miss=$((miss+1)); }
 done < "$here/observability/required-metrics.txt"
 [ $miss -eq 0 ] && ok "scrape contains every required metric" || bad "$miss required metrics missing from the scrape"
 

@@ -14,7 +14,7 @@ fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
 
 # has <file> <ERE>: some whole line matches. No fork (bash builtin regex); hasi is the case-insensitive variant.
 nl=$'\n'
-has() { [[ -f $1 ]] || return 1; local c=$nl$(<"$1")$nl; [[ $c =~ $nl$2$nl ]]; }
+has() { [[ -f $1 ]] || return 1; local c; c=$nl$(<"$1")$nl; [[ $c =~ $nl$2$nl ]]; }
 hasi() { local r; shopt -s nocasematch; has "$@"; r=$?; shopt -u nocasematch; return $r; }
 
 # 1. ansible.cfg secure settings

@@ -104,12 +104,12 @@ modes="$(docker run --rm -u 0 "${vol[@]}" "$cli" sh -c 'stat -c "%a %n" /c /c/se
 [ "$modes" = "700 /c 600 /c/server.key 600 /c/client.key 644 /c/server.crt " ] && echo "PASS modes: dir 700, keys 600, cert 644" || { echo "FAIL modes: $modes"; fail=1; }
 docker run --rm -u 11211:11211 "${vol[@]}" "$cli" test -r /c/server.key && echo "PASS control: the owner uid reads server.key" || { echo "FAIL owner uid cannot read server.key"; fail=1; }
 if docker run --rm -u 1000:1000 "${vol[@]}" "$cli" sh -c 'cat /c/server.key >/dev/null 2>&1 || test -r /c/server.key'; then echo "FAIL another uid reads server.key"; fail=1; else echo "PASS another uid (1000) is refused"; fi
-kargs=(-U 0 -B ascii -m 8 -Z -o ssl_chain_cert=/c/server.crt,ssl_key=/c/server.key,ssl_ca_cert=/c/ca.crt,ssl_verify_mode=2,ssl_min_version=2)
+kargs=(-U 0 -B ascii -m 8 -Z -o "ssl_chain_cert=/c/server.crt,ssl_key=/c/server.key,ssl_ca_cert=/c/ca.crt,ssl_verify_mode=2,ssl_min_version=2")
 docker run -d --name "${p}-kperm" --network "${p}_mc" --network-alias kperm "${vol[@]}" --user 11211:11211 "$img" "${kargs[@]}" >/dev/null
 sleep 2
 hs="$(timeout 60 docker run --rm --init -u 11211:11211 --network "${p}_mc" "${vol[@]}" "$cli" sh -c \
   'openssl s_client -connect kperm:11211 -servername memcached -cert /c/client.crt -key /c/client.key -CAfile /c/ca.crt </dev/null 2>&1' || true)"
-echo "$hs" | grep -q 'Verification: OK\|Verify return code: 0' && echo "PASS TLS server runs with the 0600 key at uid 11211 (handshake ok)" || { echo "FAIL TLS with 0600 key at the owner uid"; fail=1; }
+grep -q 'Verification: OK\|Verify return code: 0' <<<"$hs" && echo "PASS TLS server runs with the 0600 key at uid 11211 (handshake ok)" || { echo "FAIL TLS with 0600 key at the owner uid"; fail=1; }
 docker run -d --name "${p}-kperm-bad" --network "${p}_mc" "${vol[@]}" --user 1000:1000 "$img" "${kargs[@]}" >/dev/null
 sleep 2
 [ "$(docker inspect -f '{{.State.Running}}' "${p}-kperm-bad")" = false ] && echo "PASS the same server at uid 1000 cannot start (key unreadable)" || { echo "FAIL server at uid 1000 started"; fail=1; }

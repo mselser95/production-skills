@@ -28,7 +28,7 @@ chmod 644 "$tmp/good/"* "$tmp/bad/"*
 out=$(run --user 10001:10001 -v "$tmp/good:/etc/nats:ro" "$srv" -t -c /etc/nats/server.conf 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "nats-server -t -c server.conf: exit $rc ($(echo "$out" | tail -n1 | cut -c1-80))" || { echo "$out" | tail -n 5; bad "nats-server -t rejected the shipped config (exit $rc)"; }
 out=$(run --user 10001:10001 -v "$tmp/bad:/etc/nats:ro" "$srv" -t -c /etc/nats/server.conf 2>&1); rc=$?
-if [ $rc -ne 0 ] && echo "$out" | grep -q 'unknown field "bogus_key"'; then ok "negative control: -t exits $rc on an unknown field"
+if [ $rc -ne 0 ] && grep -q 'unknown field "bogus_key"' <<<"$out"; then ok "negative control: -t exits $rc on an unknown field"
 else bad "negative control: -t exit $rc, output: $(echo "$out" | tail -n 2)"; fi
 
 run --entrypoint promtool -v "$here/observability/alerts:/a:ro" "$prom" check rules /a/nats.rules.yml >"$tmp/pt1.log" 2>&1 \

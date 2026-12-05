@@ -108,7 +108,11 @@ grn ok-rotation "vf 'secret_rotation_days: 90'"
 grn ok-enabled "vf 'ssh_password_authentication_enabled: false'"
 grn ok-helper "vf 'credential_helper: store'"
 grn ok-mode "vf 'workdir_pwd_mode: \"0750\"'"
-grn ok-template "vf 'Authorization: \"Bearer {{ lookup(\\"ansible.builtin.env\\", \\"X\\") }}\"'"
+# The value is a real Jinja lookup (an expression, not a literal); the control below swaps it for a literal and must go RED.
+f_tmpl_ok() { vf "Authorization: \"Bearer {{ lookup('ansible.builtin.env', 'X') }}\""; }
+f_tmpl_lit() { vf 'Authorization: "Bearer hunter2"'; }
+grn ok-template f_tmpl_ok
+mut template-literal "holds a literal value" f_tmpl_lit
 mut default-lookup-literal "holds a literal value" f_defl
 mut default-var-literal "holds a literal value" f_defv
 mut ternary-literal "holds a literal value" f_tern

@@ -7,7 +7,7 @@ set -uo pipefail
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
 here="$(cd "${src%/*}" && pwd)"; mod="$(cd "$here/../.." && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-ok=0; bad=0; n=0
+ok=0; bad=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 failc() { bad=$((bad + 1)); echo "FAIL $1 $2"; }
 

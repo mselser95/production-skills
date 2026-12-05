@@ -12,7 +12,7 @@ real="$(cd "$here/../../deploy/k8s" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp"
-ok=0; bad=0; n=0
+ok=0; bad=0
 
 # The vendored schemas are SYMLINKED (read-only by convention), everything else is copied; a mutant that
 # edits a schema first calls detach_schemas so it never writes through the link into the real tree.
@@ -30,7 +30,7 @@ sedf() { sed "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }   # sedf file expr
 
 # mut <name> <expected-substring> <env-assignments|-> <mutation-function>
 mut() {
-  local name="$1" want="$2" envs="$3" fn="$4" a b before out rc
+  local name="$1" want="$2" envs="$3" fn="$4" a b out rc
   local -a e=(); [[ $envs == - ]] || e=(env "$envs")
   a="$(fresh)"
   out="$(bash "$script" "$a" 2>&1)"; rc=$?   # the control never carries the env override

@@ -21,14 +21,15 @@ PY
 run() { bash "$work/m/scripts/cache-memcached-check.sh" "$work/m" 2>&1; }
 expect_red() { # rule label
   local out; out="$(run)"; total=$((total + 1))
-  if echo "$out" | grep -q "^FAIL $1:"; then pass=$((pass + 1)); echo "RED   $1  ($2)"
+  if grep -q "^FAIL $1:" <<<"$out"; then pass=$((pass + 1)); echo "RED   $1  ($2)"
   else bad=$((bad + 1)); echo "NOT-RED $1  ($2)"; echo "$out" | tail -3; fi
 }
 mut() { reset; rep "$3" "$4" "$5"; expect_red "$1" "$2"; } # rule label file old new
 
 reset
 out="$(run)"; total=$((total + 1))
-if echo "$out" | tail -1 | grep -q ": OK$"; then pass=$((pass + 1)); echo "GREEN control"; else bad=$((bad + 1)); echo "NOT-GREEN control"; echo "$out" | tail -5; fi
+last=$(echo "$out" | tail -1)
+if grep -q ": OK$" <<<"$last"; then pass=$((pass + 1)); echo "GREEN control"; else bad=$((bad + 1)); echo "NOT-GREEN control"; echo "$out" | tail -5; fi
 
 C=memcached/compose.yml T=memcached/compose.tls.yml O=memcached/compose.observability.yml OT=memcached/compose.observability.tls.yml
 D=memcached/observability

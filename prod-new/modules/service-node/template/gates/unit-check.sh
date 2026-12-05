@@ -136,7 +136,8 @@ fi
 # manifest names follow the shared svc_ / svc. convention
 if [ -f "$d/observability/emitted-metrics.yaml" ]; then
   [ "$(grep -cE '^- name: ' "$d/observability/emitted-metrics.yaml")" -ge 3 ] || fail metric-names "fewer than 3 metrics declared"
-  grep -E '^- name: ' "$d/observability/emitted-metrics.yaml" | grep -qvE '^- name: svc_[a-z_]+$' \
+  mnames=$(grep -E '^- name: ' "$d/observability/emitted-metrics.yaml")
+  grep -qvE '^- name: svc_[a-z_]+$' <<<"$mnames" \
     && fail metric-names "a metric name does not match svc_[a-z_]+"
 fi
 [ -f "$d/observability/spans.yaml" ] || fail files "missing observability/spans.yaml"

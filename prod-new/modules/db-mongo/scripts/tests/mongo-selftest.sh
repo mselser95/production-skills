@@ -15,12 +15,12 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   printf '%s\n' "$s" > "$f"; }
 fresh() { rm -rf "$T/m"; mkdir -p "$T/m"; cp -R "$MOD/." "$T/m/"; }
 out=$(bash "$CHECK" --root "$MOD" 2>&1); rc=$?
-if [ "$rc" = 0 ] && echo "$out" | grep -q '^FAIL 0$'; then echo "PASS control: real module is green"; else echo "FAIL control: $out" | head -n 8; bad=1; fi
+if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; else echo "FAIL control: $out" | head -n 8; bad=1; fi
 mut() { # mut RULE 'shell mutation'
   total=$((total+1)); fresh
   if ! (cd "$T/m" && eval "$2") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
   o=$(bash "$CHECK" --root "$T/m" 2>&1)
-  if echo "$o" | grep -q "^FAIL $1:"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
+  if grep -q "^FAIL $1:" <<<"$o"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
 }
 mut MODULE-JSON    'sub module.json "\"language\": \"mongodb\"" "\"language\": \"sql\""'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.tag = 8.0.34" "mongo.tag = latest"'

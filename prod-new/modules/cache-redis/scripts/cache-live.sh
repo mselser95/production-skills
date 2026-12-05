@@ -83,8 +83,8 @@ expect "app: UNLINK works" '^1' "$(vc app UNLINK app:k1)"
 # before the ACL is consulted, and the ACL (-@dangerous) would answer NOPERM. Either proves it.
 for c in "FLUSHALL" "FLUSHDB" "KEYS app:*" "CONFIG GET maxmemory" "DEBUG SLEEP 0" "SHUTDOWN NOSAVE" "SET other:k1 v" "SCAN 0 MATCH other:* COUNT 100" "RANDOMKEY" "DBSIZE" "EVAL return\ 1 0" "EVALSHA 0000000000000000000000000000000000000000 0"; do
   pat='NOPERM'; case "$c" in DEBUG*) pat='NOPERM|DEBUG command not allowed';; esac
-  # shellcheck disable=SC2086
-  expect "app: $c -> refused" "$pat" "$(vc app $c)"
+  read -ra cmd <<<"$c"
+  expect "app: $c -> refused" "$pat" "$(vc app "${cmd[@]}")"
 done
 # CLIENT TRACKING must not leak other services' key names. CONTROL: admin, same probe, DOES receive the invalidation.
 vcs() { local u="$1"; shift; printf '%s\n' "$@" | docker exec -i -e VALKEYCLI_USER="$u" -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/${u}_password")" "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1; }
