@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package customers.v1;
+
+// CustomerState is the value of the compacted topic customers.state.v1, keyed by customer_id.
+message CustomerState {
+  string customer_id = 1;
+  string status = 2;
+}

@@ -1,0 +1,20 @@
+{
+  "id": "broker-kafka",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "broker",
+  "placement": {
+    "kafka/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "kafka",
+      "kind": "broker",
+      "language": "kafka",
+      "path": "kafka"
+    }
+  ]
+}

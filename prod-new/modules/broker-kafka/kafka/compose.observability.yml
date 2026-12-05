@@ -1,0 +1,40 @@
+# compose.observability.yml - overlay: the jmx_exporter javaagent on the broker (9404) and kafka_exporter (9308).
+# docker compose -f compose.yml -f compose.observability.yml up. Both ports are published on 127.0.0.1 only.
+# kafka_exporter connects as the SCRAM user "exporter", which holds only DESCRIBE ACLs (bootstrap/apply.sh):
+# it has no file flag for the password, so scripts/kafka-up.sh passes it through KAFKA_EXPORTER_PASSWORD.
+services:
+  kafka:
+    environment:
+      KAFKA_OPTS: "-javaagent:/opt/jmx/jmx_prometheus_javaagent.jar=0.0.0.0:9404:/opt/jmx/jmx-exporter.yml"
+    ports:
+      - "127.0.0.1:9404:9404"
+    volumes:
+      - ./observability/jmx:/opt/jmx:ro
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.11.0@sha256:54d4296c5b8ce01232f6762e06cbc3eec25887c0b5c5940ccb9e891ac7fc51d8
+    container_name: ${KAFKA_PROJECT:-pskafka}-exporter
+    user: "65534:65534"
+    command:
+      - --kafka.server=kafka:9092
+      - --sasl.enabled
+      - --sasl.mechanism=scram-sha512
+      - --sasl.username=exporter
+      - --sasl.password=${KAFKA_EXPORTER_PASSWORD:?run scripts/kafka-up.sh}
+      - --tls.enabled
+      - --tls.ca-file=/tls/ca.crt
+      - --tls.server-name=kafka
+      - --web.listen-address=:9308
+    ports:
+      - "127.0.0.1:9308:9308"
+    volumes:
+      - ./tls/ca.crt:/tls/ca.crt:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    cpus: 0.5
+    mem_limit: 256m

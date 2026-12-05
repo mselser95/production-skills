@@ -1,0 +1,15 @@
+# required-metrics.txt - metrics the live scrape MUST contain. `<source> <name>`; source = jmx (port 9404) or
+# exporter (kafka_exporter, port 9308). Every jmx name must be a literal `name:` in jmx/jmx-exporter.yml and every
+# kafka_* name an alert uses must be listed here (scripts/kafka-check.sh). Names verified live 2026-12-04.
+jmx kafka_server_under_replicated_partitions
+jmx kafka_server_under_min_isr_partitions
+jmx kafka_server_isr_shrinks_total
+jmx kafka_server_isr_expands_total
+jmx kafka_controller_offline_partitions
+jmx kafka_controller_active_controller_count
+jmx kafka_controller_unclean_leader_elections_total
+jmx kafka_network_request_total_time_ms_p99
+exporter kafka_brokers
+exporter kafka_consumergroup_lag
+exporter kafka_topic_partition_current_offset
+exporter kafka_topic_partition_under_replicated_partition

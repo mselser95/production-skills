@@ -1,0 +1,43 @@
+# kafka/image.lock - the pinned images and the one downloaded jar of the Kafka unit.
+#
+# Line oriented: `key = value`, `#` comments. Read by scripts/kafka-check.sh and by the
+# Makefile. Never `latest`; never a tag without the multi-arch INDEX digest. Compose files
+# reference `repo:tag@sha256:<index digest>`; scripts/kafka-check.sh compares them.
+#
+# Resolved 2026-12-04 with `docker buildx imagetools inspect <repo>:<tag>`:
+#   apache/kafka:4.4.0                released 2026-10-22
+#   danielqsj/kafka-exporter:v1.11.0  released 2026-10-23 (v1.12.0 is 1 day old: under the 7-day minimum release age)
+#   bufbuild/buf:1.75.0               released 2026-10-22 (1.76.0 is 1 day old: same rule)
+#   quay.io/prometheus/prometheus:v3.16.0 (promtool only; same pin as db-postgres)
+# jmx_prometheus_javaagent 1.7.0 (2026-10-05) is NOT on the Maven Central index this machine
+# reaches (it lists up to 1.0.1), so the jar comes from the project's GitHub release and is
+# verified by sha256 in bootstrap/fetch-jmx-agent.sh. Re-verify before every bump.
+#
+# MEASURED (2026-12-04, linux/arm64 host, scripts/kafka-live.sh): container user is
+# appuser uid 1000; `kafka-storage.sh format --add-scram` accepts
+# 'SCRAM-SHA-512=[name=..,password=..]'; the image is Alpine and has wget, keytool, openssl.
+
+verified_utc = 2026-12-04
+
+kafka.image = apache/kafka
+kafka.tag = 4.4.0
+kafka.digest = sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+kafka.digest.linux/amd64 = sha256:76af3d0116abbb33b4cd964af410d4921c33d1f663e7a95d5453a9c35a84869b
+kafka.digest.linux/arm64 = sha256:77b56ddfb7104fc5814a3d0127fcff49983220c7c7ad9bfc1f0af4d439228329
+kafka.uid = 1000
+
+exporter.image = danielqsj/kafka-exporter
+exporter.tag = v1.11.0
+exporter.digest = sha256:54d4296c5b8ce01232f6762e06cbc3eec25887c0b5c5940ccb9e891ac7fc51d8
+
+buf.image = bufbuild/buf
+buf.tag = 1.75.0
+buf.digest = sha256:adf82c7170be6629ec81dc907921ac1699407cd11c4f7fd7521b13c74152f849
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
+
+jmx.version = 1.7.0
+jmx.url = https://github.com/prometheus/jmx_exporter/releases/download/1.7.0/jmx_prometheus_javaagent-1.7.0.jar
+jmx.sha256 = 0ad843261c567d1924a017d542e14c40f2afff523d940c25ee000742fde4b3a9

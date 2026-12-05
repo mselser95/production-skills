@@ -1,0 +1,7 @@
+topics:
+- name: orders.created.v1
+  partitions: 3
+- name: orders.created.v1.dlq
+  partitions: 1
+- name: customers.state.v1
+  partitions: 3

@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package orders.v1;
+
+// OrderCreated is the value of every record on topic orders.created.v1.
+// Wire format: plain protobuf bytes, no registry. Identity travels in the record header
+// `proto-message=orders.v1.OrderCreated`. buf breaking blocks incompatible edits in CI.
+message OrderCreated {
+  string order_id = 1;
+  string customer_id = 2;
+  // Decimal string (no floats on the wire), e.g. "12.50".
+  string amount = 3;
+  string currency = 4;
+}
