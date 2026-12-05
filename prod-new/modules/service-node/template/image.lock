@@ -1,0 +1,6 @@
+# Container images the gates run in, pinned by manifest-list digest (resolved with
+# `docker buildx imagetools inspect`). gates/in-node.sh and the Dockerfile read NODE_IMAGE
+# from here; scripts/service-node-check.sh refuses a tag without a digest.
+# Node 26 "Lithium": LTS since 2026-10-28, end of life 2029-04-30.
+NODE_IMAGE=node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde

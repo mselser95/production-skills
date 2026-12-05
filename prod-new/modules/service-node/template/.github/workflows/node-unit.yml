@@ -1,0 +1,146 @@
+# node-unit.yml -- CI for this Node.js (TypeScript) unit: the ONE copy of the workflow, placed at the
+# repository root by the assembler (the only place GitHub runs a workflow from). It never names a
+# unit, so it is byte-identical for every unit and works in the single layout (the unit IS the root)
+# and the monorepo layout. In a monorepo the ROOT workflow (monorepo-ci.yml) runs each unit's own
+# `make check-fast` and `make verify` in a matrix leg of its own; nothing calls the `workflow_call`
+# entry below there. This file's own triggers still fire at a monorepo root when a listed path
+# changes, but the guard step (right after checkout) finds no Node unit at the root and every later
+# step is skipped. A job-level `if` cannot do this: it sees no workspace (hashFiles is step-level)
+# and the `inputs` context is empty on the workflow's own triggers.
+# Every gate runs through gates/in-node.sh in the Node image pinned by digest in image.lock (docker
+# is preinstalled on the runner). No secrets are used or referenced.
+name: node-unit
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "gates/**"
+      - "observability/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "image.lock"
+      - "Dockerfile"
+      - "Makefile"
+      - "unit.mk"
+      - ".github/workflows/node-unit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "gates/**"
+      - "observability/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "image.lock"
+      - "Dockerfile"
+      - "Makefile"
+      - "unit.mk"
+      - ".github/workflows/node-unit.yml"
+  schedule:
+    # Nightly: new advisories appear without any code change.
+    - cron: "17 3 * * *"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  # Per unit and per this workflow: two units calling it in one run never cancel each other.
+  group: node-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-fast:
+    # Required check: the cheap presubmit.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard (is this directory a Node unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f package.json ] && [ -f pnpm-workspace.yaml ] && [ -f image.lock ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This repository is a monorepo: its root is not a Node unit, so node-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Node unit's gates itself."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make check-fast
+
+  verify:
+    # Everything gated: check-fast + lock consistency + lanes + native type stripping + audit (network, fails closed).
+    if: github.event_name != 'schedule'
+    needs: check-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard (is this directory a Node unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f package.json ] && [ -f pnpm-workspace.yaml ] && [ -f image.lock ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This repository is a monorepo: its root is not a Node unit, so node-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Node unit's gates itself."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify
+
+  nightly:
+    # Scheduled: the audit alone against today's advisory database.
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard (is this directory a Node unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f package.json ] && [ -f pnpm-workspace.yaml ] && [ -f image.lock ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This repository is a monorepo: its root is not a Node unit, so node-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Node unit's gates itself."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make audit

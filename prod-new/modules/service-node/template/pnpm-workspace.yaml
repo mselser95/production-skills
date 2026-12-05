@@ -1,0 +1,11 @@
+# This unit is a STANDALONE pnpm project: this file makes it its own workspace root, so pnpm never
+# walks up into a parent workspace, and carries the same install policy as the monorepo root.
+# Exact versions live in package.json (no catalog: the lint toolchain needs TypeScript 6 and the type
+# gate TypeScript 7, and a catalog entry must be an exact version, not an npm: alias).
+engineStrict: true
+strictPeerDependencies: true
+strictDepBuilds: true
+onlyBuiltDependencies: []
+blockExoticSubdeps: true
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade

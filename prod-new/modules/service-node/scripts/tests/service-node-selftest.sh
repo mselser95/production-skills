@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# service-node-selftest.sh: drives service-node-check.sh against the real template (green control) and
+# against one mutation per rule (each must go RED with that rule's name). Hermetic, seconds.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+check="$here/scripts/service-node-check.sh"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+pass=0; fail=0
+ok() { pass=$((pass + 1)); echo "ok   $1"; }
+bad() { fail=$((fail + 1)); echo "FAIL $1"; }
+
+fresh() { rm -rf "$work/u"; mkdir "$work/u"; (cd "$here/template" && tar --exclude=node_modules -cf - .) | (cd "$work/u" && tar -xf -); }
+sub() { sed -e "$2" "$work/u/$1" >"$work/u/.t" && mv "$work/u/.t" "$work/u/$1"; }
+
+fresh
+out="$("$check" "$work/u")"; rc=$?
+if [ $rc -eq 0 ] && [ "$out" = "service-node-check: ok" ]; then ok "control: the template is green"; else bad "control: $out"; fi
+
+mutant() { # name rule file sed-expression
+  fresh; sub "$3" "$4"
+  out="$("$check" "$work/u" || true)"
+  if grep -q "^FAIL $2" <<<"$out"; then ok "$1 -> RED ($2)"; else bad "$1 stayed green: $out"; fi
+}
+mutant "caret range"            exact-pins      package.json '/"zod"/s/4\.6\.7/^4.6.7/'
+mutant "latest tag"             exact-pins      package.json '/"pino"/s/10\.4\.0/latest/'
+mutant "floating image"         image-digest    image.lock   's/@sha256:[0-9a-f]*//'
+mutant "release age 0"          release-age     pnpm-workspace.yaml 's/^minimumReleaseAge: 10080/minimumReleaseAge: 0/'
+mutant "peer deps loose"        strict-peers    pnpm-workspace.yaml 's/^strictPeerDependencies: true/strictPeerDependencies: false/'
+mutant "install scripts on"     install-scripts pnpm-workspace.yaml 's/^onlyBuiltDependencies: \[\]/onlyBuiltDependencies: [esbuild]/'
+mutant "strict off"             tsconfig        tsconfig.json 's/"strict": true/"strict": false/'
+mutant "erasable off"           tsconfig        tsconfig.json 's/"erasableSyntaxOnly": true/"erasableSyntaxOnly": false/'
+mutant "lint preset dropped"    lint-preset     eslint.config.mjs 's/strictTypeChecked/recommended/g'
+mutant "root container"         dockerfile      Dockerfile 's/^USER node$/USER root/'
+mutant "second env reader"      env-one-place   src/platform/clock.ts 's/now(): Date {/now(): Date { void process.env["X"];/'
+mutant "undocumented key"       config-keys     README.md 's/SVC_REVISION/SVC_REVISION, SVC_GHOST/'
+mutant "bad metric name"        metric-names    observability/emitted-metrics.yaml 's/^- name: svc_build_info/- name: build_info/'
+mutant "duplicate key overrides" release-age    pnpm-workspace.yaml '$a\
+minimumReleaseAge: 0'
+mutant "smuggled workspace key" workspace-keys  pnpm-workspace.yaml '$a\
+minimumReleaseAgeExclude: [zod]'
+mutant "overrides block"        exact-pins      package.json 's/"devDependencies": {/"overrides": {"zod": "1.0.0"},\
+  "devDependencies": {/'
+mutant "dependencies emptied"   exact-pins      package.json '/"zod": /d;/"pino": /d;/"vitest": /d;/"eslint": /d;/"prettier": /d;/"fast-check": /d'
+mutant "second FROM floating"   dockerfile      Dockerfile '$a\
+FROM node:latest'
+mutant "USER root last"         dockerfile      Dockerfile '$a\
+USER root'
+mutant "preset only in comment" lint-preset     eslint.config.mjs 's/^\(  *\)tseslint\.configs\.strictTypeChecked,/\1\/\/ tseslint.configs.strictTypeChecked,/'
+mutant "install without lock"   dockerfile-lock Dockerfile 's/ --frozen-lockfile//'
+mutant "install with dev deps"  dockerfile-lock Dockerfile 's/ --prod//'
+mutant "pnpm version drift"     dockerfile-pnpm Dockerfile 's/pnpm@10\.34\.3/pnpm@10.0.0/'
+mutant "pnpm@latest"            dockerfile-pnpm Dockerfile 's/pnpm@10\.34\.3/pnpm@latest/'
+mutant "no-frozen later on line" dockerfile-lock Dockerfile 's/--frozen-lockfile --prod --ignore-scripts/--frozen-lockfile --prod --no-frozen-lockfile --ignore-scripts/'
+mutant "frozen=false"           dockerfile-lock Dockerfile 's/--frozen-lockfile --prod/--frozen-lockfile=false --prod/'
+mutant "--dev"                  dockerfile-lock Dockerfile 's/--prod --ignore-scripts/--dev --ignore-scripts/'
+mutant "prod overridden later"  dockerfile-lock Dockerfile 's/--prod --ignore-scripts/--prod --ignore-scripts --prod=false/'
+mutant "NODE_ENV development"   dockerfile-env  Dockerfile 's/^ENV NODE_ENV=production$/ENV NODE_ENV=development/'
+mutant "NODE_ENV later override" dockerfile-env Dockerfile 's/^EXPOSE 8080$/EXPOSE 8080\nENV NODE_ENV=development/'
+fresh; printf 'module.exports = {};\n' >"$work/u/.pnpmfile.cjs"; out="$("$check" "$work/u" || true)"
+if grep -q '^FAIL pnpm-hooks' <<<"$out"; then ok ".pnpmfile.cjs present -> RED (pnpm-hooks)"; else bad ".pnpmfile.cjs stayed green"; fi
+fresh; printf 'export default {};\n' >"$work/u/.pnpmfile.mjs"; out="$("$check" "$work/u" || true)"
+if grep -q '^FAIL pnpm-hooks' <<<"$out"; then ok ".pnpmfile.mjs present -> RED (pnpm-hooks)"; else bad ".pnpmfile.mjs stayed green"; fi
+fresh; printf 'registry=https://example.invalid/\n' >"$work/u/.npmrc"; out="$("$check" "$work/u" || true)"
+if grep -q '^FAIL pnpm-hooks' <<<"$out"; then ok ".npmrc present -> RED (pnpm-hooks)"; else bad ".npmrc stayed green"; fi
+mutant "unit.mk install keeps pnpmfile" install-flags unit.mk 's/ --ignore-pnpmfile//'
+mutant "Dockerfile install keeps pnpmfile" install-flags Dockerfile 's/ --ignore-pnpmfile//'
+mutant "Makefile install runs scripts" install-flags Makefile 's/ --ignore-scripts//'
+mutant "payload in packageManager" pnpm-pin package.json 's/"packageManager": "pnpm@10.34.3"/"packageManager": "pnpm@10.34.3 >\/dev\/null; touch \/tmp\/x; true "/'
+mutant "payload in image.lock"  image-digest    image.lock   's/^NODE_IMAGE=node:/NODE_IMAGE=x;touch$IFS\/tmp\/x;node:/'
+mutant "gate sources image.lock" repo-data-sourced gates/audit.sh '$a\
+. "$unit/image.lock"'
+mutant "wrong node"             node-version    .nvmrc 's/26/22/'
+fresh; printf '%s%s\n' '-----BEGIN RSA PRIVA' 'TE KEY-----' >"$work/u/src/key.txt"
+out="$("$check" "$work/u" || true)"
+if grep -q '^FAIL secrets' <<<"$out"; then ok "secret in tree -> RED (secrets)"; else bad "secret stayed green"; fi
+
+lanes() { (cd "$work/u" && gates/lanes-cover.sh >/dev/null 2>&1); }
+fresh; if lanes; then ok "control: every test is in a lane"; else bad "lanes control red"; fi
+fresh; printf 'x\n' >"$work/u/tests/stray.test.ts"
+if lanes; then bad "a stray test outside the lanes stayed green"; else ok "stray test outside the lanes -> RED (lanes-cover)"; fi
+fresh; rm -rf "$work/u/tests/contract"
+if lanes; then bad "an empty lane stayed green"; else ok "empty lane -> RED (lanes-cover)"; fi
+
+# in-node.sh: NODE_NATIVE is exactly unset, 0 or 1; the validation runs before any docker call
+innode="$here/template/gates/in-node.sh"
+for v in yes true 2 01 " 1"; do
+  NODE_NATIVE="$v" IN_NODE_DRY=1 "$innode" true >/dev/null 2>&1; rc=$?
+  if [ $rc -eq 2 ]; then ok "NODE_NATIVE='$v' -> exit 2"; else bad "NODE_NATIVE='$v' exited $rc"; fi
+done
+for v in 0 1; do
+  NODE_NATIVE="$v" IN_NODE_DRY=1 "$innode" true >/dev/null 2>&1 && ok "control: NODE_NATIVE=$v accepted" || bad "NODE_NATIVE=$v refused"
+done
+(unset NODE_NATIVE; IN_NODE_DRY=1 "$innode" true >/dev/null 2>&1) && ok "control: NODE_NATIVE unset accepted" || bad "unset refused"
+IN_NODE_WRITABLE=yes IN_NODE_DRY=1 "$innode" true >/dev/null 2>&1; [ $? -eq 2 ] && ok "IN_NODE_WRITABLE=yes -> exit 2" || bad "bad IN_NODE_WRITABLE accepted"
+IN_NODE_WRITEBACK=src IN_NODE_DRY=1 "$innode" true >/dev/null 2>&1; [ $? -eq 2 ] && ok "IN_NODE_WRITEBACK without WRITABLE -> exit 2" || bad "writeback without writable accepted"
+IN_NODE_WRITEBACK=src IN_NODE_WRITABLE=1 IN_NODE_DRY=1 "$innode" true >/dev/null 2>&1 && ok "control: WRITEBACK with WRITABLE=1 accepted" || bad "writable writeback refused"
+
+# in-node.sh must refuse a hostile packageManager / image.lock BEFORE running anything (rc 2, nothing written)
+inj() { # name file sed-expr extra-env
+  fresh; sub "$2" "$3"; rm -f "$work/PWNED"
+  env $4 IN_NODE_DRY=1 "$work/u/gates/in-node.sh" true >/dev/null 2>&1; rc=$?
+  if [ $rc -eq 2 ] && [ ! -e "$work/PWNED" ]; then ok "$1 -> exit 2, nothing written"; else bad "$1: rc=$rc written=$([ -e "$work/PWNED" ] && echo yes || echo no)"; fi
+}
+for native in 0 1; do
+  inj "packageManager payload (NODE_NATIVE=$native)" package.json "s#\"pnpm@10.34.3\"#\"pnpm@10.34.3 >/dev/null; echo pm > $work/PWNED; true \"#" "NODE_NATIVE=$native"
+done
+inj "packageManager with a bad sha suffix" package.json 's#"pnpm@10.34.3"#"pnpm@10.34.3+sha512.zz;id"#' "NODE_NATIVE=0"
+inj "duplicate packageManager (first is valid, last is a payload)" package.json 's#^\( *\)"packageManager": "pnpm@10.34.3",#\1"packageManager": "pnpm@10.34.3",\n\1"packageManager": "pnpm@10.34.3 >/dev/null; echo > '"$work"'/PWNED; true ",#' "NODE_NATIVE=0"
+inj "duplicate dependency key" package.json 's#^\( *\)"zod": "4.6.7"\(,*\)$#\1"zod": "4.6.7",\n\1"zod": "4.6.7"\2#' "NODE_NATIVE=0"
+mutant "duplicate key in package.json" json-duplicate-keys package.json 's#^\( *\)"zod": "4.6.7"\(,*\)$#\1"zod": "4.6.7",\n\1"zod": "4.6.7"\2#'
+inj "packageManager not semver" package.json 's#"pnpm@10.34.3"#"pnpm@latest"#' "NODE_NATIVE=0"
+inj "image.lock payload" image.lock "s#^NODE_IMAGE=node:#NODE_IMAGE=x;echo > $work/PWNED;node:#" "NODE_NATIVE=0"
+fresh; sub package.json 's#"pnpm@10.34.3"#"pnpm@10.34.3+sha512.0a1b2c"#'
+IN_NODE_DRY=1 "$work/u/gates/in-node.sh" true >/dev/null 2>&1 && ok "control: a valid packageManager with a +sha512 suffix is accepted" || bad "valid suffix refused"
+fresh; IN_NODE_DRY=1 "$work/u/gates/in-node.sh" true >/dev/null 2>&1 && ok "control: the real template is accepted" || bad "real template refused by in-node.sh"
+cmp -s "$here/scripts/service-node-check.sh" "$here/template/gates/unit-check.sh" && ok "gates/unit-check.sh is a byte copy of service-node-check.sh" || bad "unit-check.sh drifted from service-node-check.sh"
+
+echo "service-node-selftest: $pass ok, $fail failed"
+[ "$fail" -eq 0 ]
