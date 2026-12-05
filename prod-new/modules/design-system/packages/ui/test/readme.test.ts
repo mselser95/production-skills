@@ -36,10 +36,10 @@ describe('README claims that can be checked by text', () => {
   it('labels each file of the worked example and the index line to append, each with the step it performs', () => {
     const labels = [...readme.matchAll(/<!-- (file|append|insert): (\S+) step: (\d+) -->\n```\w*\n/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''} ${m[3] ?? ''}`);
     expect(labels).toEqual([
-      'file src/components/Divider/Divider.tsx 1',
-      'file src/components/Divider/Divider.css 2',
-      'file src/components/Divider/Divider.test.tsx 3',
-      'file test/rows/Divider.rows.tsx 4',
+      'file src/components/ExampleWidget/ExampleWidget.tsx 1',
+      'file src/components/ExampleWidget/ExampleWidget.css 2',
+      'file src/components/ExampleWidget/ExampleWidget.test.tsx 3',
+      'file test/rows/ExampleWidget.rows.tsx 4',
       'append src/index.ts 5',
       'insert README.md 6',
       'append README.md 6',

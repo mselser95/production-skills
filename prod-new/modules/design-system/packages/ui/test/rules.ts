@@ -42,6 +42,7 @@ export const RULES = [
   'non-null',
   'ts-directive',
   'inline-style',
+  'intl-rebind',
   'server-directive',
   'unterminated-string',
   'component-files',
@@ -378,6 +379,32 @@ export function tsFindings(src: string, file: string, known: ReadonlySet<string>
   let lazy = false;
   let alias: 'none' | 'import' | 'export-braces' | 'export-star' = 'none';
   let aliasDepth = 0;
+  // `style:` is the ECMA-402 option (decimal | percent | currency | unit), not CSS, ONLY as a key of an object literal that is the
+  // first plain argument of `Intl.<Name>(` / `new Intl.<Name>(`. Fail closed: (1) per file, every `Intl` token must be a bare namespace
+  // read (followed by `.`, not preceded by `.`), else a shadowed or re-bound `Intl` could be a look-alike and nothing is exempt; (2) per
+  // call, only plain argument tokens (identifier, string, number, `.`, `,`, a balanced `(...)`) may sit between the `(` and the `{`.
+  const intlTrusted = t.every((x, i) => x.kind !== 'id' || x.text !== 'Intl' || (t[i + 1]?.text === '.' && t[i - 1]?.text !== '.'));
+  const plainArg = (x: Token): boolean => x.kind === 'id' || x.kind === 'str' || x.kind === 'num' || x.text === '.' || x.text === ',';
+  const intlOptionBraces = new Set<number>();
+  if (intlTrusted) {
+    for (let k = 0; k < t.length; k++) {
+      if (t[k]?.text !== '(' || t[k - 1]?.kind !== 'id' || t[k - 2]?.text !== '.' || t[k - 3]?.text !== 'Intl') continue;
+      let nest = 0;
+      for (let m = k + 1; m < t.length; m++) {
+        const x = t[m];
+        if (x === undefined) break;
+        if (x.text === '(' && x.kind === 'punct') nest++;
+        else if (x.text === ')' && x.kind === 'punct') {
+          if (nest === 0) break;
+          nest--;
+        } else if (x.text === '{' && x.kind === 'punct') {
+          if (nest === 0 && (t[m - 1]?.text === '(' || t[m - 1]?.text === ',')) intlOptionBraces.add(m);
+          break;
+        } else if (!plainArg(x)) break;
+      }
+    }
+  }
+  const brackets: boolean[] = [];
   for (let k = 0; k < t.length; k++) {
     const tok = t[k];
     if (tok === undefined) continue;
@@ -390,6 +417,7 @@ export function tsFindings(src: string, file: string, known: ReadonlySet<string>
       if (tok.kind === 'str' && /^use (?:client|server)$/.test(text)) add('server-directive', tok.line, `'${text}'`);
       if (text.includes('react-server-dom')) add('server-directive', tok.line, text);
       if (HTML_SINKS.has(text)) add('dangerous-html', tok.line, text);
+      if ((tok.kind === 'str' || tok.opens !== true) && text === 'Intl') add('intl-rebind', tok.line, "'Intl'");
       if (alias === 'import' || alias === 'export-star') alias = 'none';
     }
     if (tok.kind === 'punct' && tok.text === '=' && prev?.kind === 'id') {
@@ -414,7 +442,10 @@ export function tsFindings(src: string, file: string, known: ReadonlySet<string>
       if (FC_NAMES.has(tok.text)) add('react-fc', tok.line, tok.text);
       if (tok.text === 'default' && prev?.text === 'export') add('default-export', tok.line, 'export default');
       if (tok.text === 'default' && prev?.text === 'as') add('default-export', tok.line, 'export { x as default }');
-      if (tok.text === 'style' && prev?.text !== '.' && (next?.text === '=' || next?.text === ':' || next?.text === '?')) add('inline-style', tok.line, 'style');
+      const intlOption = next?.text === ':' && (prev?.text === '{' || prev?.text === ',') && brackets[brackets.length - 1] === true;
+      if (tok.text === 'style' && prev?.text !== '.' && !intlOption && (next?.text === '=' || next?.text === ':' || next?.text === '?')) add('inline-style', tok.line, 'style');
+      // `Intl` is only ever read as `Intl.<Name>`: a rebind (`globalThis.Intl = x`, `{ Intl: x }`, `namespace Intl`, `'Intl'` as a key) would let a look-alike pass the inline-style exemption from another file.
+      if (tok.text === 'Intl' && (next?.text !== '.' || prev?.text === '.' || prev?.text === 'namespace' || prev?.text === 'module')) add('intl-rebind', tok.line, 'Intl');
       if (tok.text === 'import') alias = 'import';
       if (tok.text === 'export') {
         const after = next?.text === 'type' ? t[k + 2] : next;
@@ -428,6 +459,9 @@ export function tsFindings(src: string, file: string, known: ReadonlySet<string>
       if (tok.text === 'function' || tok.text === 'class') lazy = true;
     }
     if (tok.kind === 'punct') {
+      if (tok.text === '(' || tok.text === '[' || tok.text === '{') {
+        brackets.push(intlOptionBraces.has(k));
+      } else if (tok.text === ')' || tok.text === ']' || tok.text === '}') brackets.pop();
       if (tok.text === '=>') lazy = true;
       if (tok.text === ';') lazy = false;
       if (tok.text === '{') {
@@ -528,4 +562,11 @@ export function walk(dir: string, rel = ''): string[] {
     else out.push(r);
   }
   return out.sort();
+}
+
+/** TypeScript findings for every `.ts`, `.tsx`, `.mts` and `.cts` source under `dir` (declaration files included: they are sources too). */
+export function tsFindingsIn(dir: string, known: ReadonlySet<string> = new Set()): Finding[] {
+  const out: Finding[] = [];
+  for (const f of walk(dir).filter((x) => /\.(?:ts|tsx|mts|cts)$/.test(x))) out.push(...tsFindings(readFileSync(join(dir, f), 'utf8'), f, known));
+  return out;
 }

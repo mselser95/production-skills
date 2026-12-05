@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`, `NameContent`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `Skeleton`, `SKELETON_SHAPES`, `Pagination`, `paginationWindow`, `EmptyState`, `EMPTY_STATE_HEADING_LEVELS` and the types `SkeletonProps`, `SkeletonShape`, `PaginationProps`, `PaginationItem`, `EmptyStateProps`, `EmptyStateHeadingLevel`. Also `Progress`, `PROGRESS_DEFAULT_MAX`, `AppBar`, `APP_BAR_HEADING_LEVELS`, `APP_BAR_POSITIONS`, `DataTable`, `DATA_TABLE_ALIGNS`, `DATA_TABLE_SORT_DIRECTIONS`, `Tabs`, `TABS_ORIENTATIONS`, `TABS_ACTIVATIONS`, `Menu` and the types `ProgressProps`, `AppBarProps`, `AppBarHeadingLevel`, `AppBarPosition`, `DataTableProps`, `DataTableColumn`, `DataTableSort`, `DataTableSortDirection`, `DataTableSortValue`, `DataTableAlign`, `TabsProps`, `TabItem`, `TabsOrientation`, `TabsActivation`, `MenuProps`, `MenuItem`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `Skeleton`, `SKELETON_SHAPES`, `Pagination`, `paginationWindow`, `EmptyState`, `EMPTY_STATE_HEADING_LEVELS` and the types `SkeletonProps`, `SkeletonShape`, `PaginationProps`, `PaginationItem`, `EmptyStateProps`, `EmptyStateHeadingLevel`. Also `Progress`, `PROGRESS_DEFAULT_MAX`, `AppBar`, `APP_BAR_HEADING_LEVELS`, `APP_BAR_POSITIONS`, `DataTable`, `DATA_TABLE_ALIGNS`, `DATA_TABLE_SORT_DIRECTIONS`, `Tabs`, `TABS_ORIENTATIONS`, `TABS_ACTIVATIONS`, `Menu` and the types `ProgressProps`, `AppBarProps`, `AppBarHeadingLevel`, `AppBarPosition`, `DataTableProps`, `DataTableColumn`, `DataTableSort`, `DataTableSortDirection`, `DataTableSortValue`, `DataTableAlign`, `TabsProps`, `TabItem`, `TabsOrientation`, `TabsActivation`, `MenuProps`, `MenuItem`. Also `Num`, `NUM_FORMATS`, `NUM_NOTATIONS`, `NUM_SIGN_DISPLAYS`, `Divider`, `DIVIDER_ORIENTATIONS`, `DIVIDER_SPACINGS` and the types `NumProps`, `NumFormat`, `NumNotation`, `NumSignDisplay`, `DividerProps`, `DividerOrientation`, `DividerSpacing`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -726,6 +726,59 @@ Keys. On the trigger: Enter and Space (the native click) open on the first item;
 - **Accessibility**: `aria-expanded` follows the state; the menu is named by its trigger; the current item is the focused one, shown by a background and, in forced colours, an outline (`:focus`, so it also covers focus that arrives by the first press, not only by keyboard); the open trigger gets a thicker border and a disabled item the system disabled-text colour in forced colours.
 - **Not checked here**: how a screen reader announces the menu and its items; placement near the edge of the viewport (the list does not flip); a menu inside an `overflow` clip (it is clipped); the stacking order against other overlays (the list takes `--ds-z-index-dropdown` and nothing more); a very long label (the list does not wrap).
 
+## Num
+
+A number for reading in tables and summaries: a native `<data value="<String(value)>">` whose text is the number formatted by `Intl.NumberFormat`. The text is the whole accessible content (no `aria-label`, and a caller's is dropped). Digits are tabular (`font-variant-numeric: tabular-nums`), so a column lines up where the engine supports it.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `value` | `number \| bigint` | required | NaN and the infinities do not format: they render the fallback |
+| `format` | `'decimal' \| 'percent' \| 'currency' \| 'unit'` (`NumFormat`, listed in `NUM_FORMATS`) | `decimal` | `Intl.NumberFormat`'s `style` option, renamed so it does not shadow React's inline-CSS `style` |
+| `currency` | `string` (an ISO 4217 code) | none | required with `format="currency"` and not allowed with any other format; `NumProps` is a union, so the types refuse the mismatch |
+| `unit` | `string` (an `Intl` unit identifier) | none | required with `format="unit"` and not allowed with any other format |
+| `locale` | `string` (a BCP 47 tag, `de-DE`) | the runtime's locale | passed to `Intl.NumberFormat` |
+| `minimumFractionDigits`, `maximumFractionDigits` | `number` | `Intl`'s own | passed to `Intl.NumberFormat` |
+| `signDisplay` | `'auto' \| 'always' \| 'exceptZero' \| 'never' \| 'negative'` (`NumSignDisplay`, listed in `NUM_SIGN_DISPLAYS`) | `auto` | passed to `Intl.NumberFormat` |
+| `notation` | `'standard' \| 'compact'` (`NumNotation`, listed in `NUM_NOTATIONS`) | `standard` | `compact` writes `1.2K`; the element then carries a `title` with the full standard-notation number |
+| `id`, `title`, `lang`, `dir`, lower-case `data-*` | as on a `data` | none | the only caller attributes that reach the DOM; in compact notation `title` is not accepted (it is ignored and reported once), because Num writes its own; a non-string `title` and a caller `data-raw` (Num writes that itself) are dropped and reported |
+| `className`, `ref` | as on a `data` | none | `ref` reaches the `<data>`; `className` is joined after the component's own |
+| everything else (`children`, `style`, `role`, `aria-*`, `tabIndex`, event handlers, upper-case keys, markup injection, the element's own `value` attribute) | not props | none | dropped at run time, whatever the types said, and reported once in development; `children` is the formatted number and `style` is left out so the Intl `style` option is spelled `format` |
+
+```tsx
+<Num value={1234.5} format="currency" currency="EUR" locale="de-DE" />
+<Num value={0.256} format="percent" maximumFractionDigits={1} />
+<Num value={1_200_000} notation="compact" />
+```
+
+It never throws. A `value` that is not a finite number or a bigint (NaN, an infinity, a string), a missing currency or unit, a bad locale, an invalid `format`, `signDisplay` or `notation` at run time, or bad digit options render an en dash with the raw value in `data-raw` and no `value` attribute. Each instance reports ONCE in development, naming what happened (the en dash, the dropped props, an ignored compact title, a non-string title).
+
+- **States covered**: each format, currency, unit, a locale, fraction digits, each sign display, standard and compact notation, a bigint, a value that cannot be formatted, a caller class, a ref, an attribute that is not allowed, a compact title.
+- **Accessibility**: the formatted text is the accessible content; the `<data>` element adds no role. The en dash fallback carries no number, so the raw value is in `data-raw` for tooling, not for assistive technology.
+- **Not checked here**: how a screen reader reads the formatted text in each locale; the shapes `Intl` gives in an engine without full locale data; whether tabular digits are supported (without them the digits are proportional: legible, not aligned).
+
+## Divider
+
+A static separator (WAI-ARIA `separator`, not focusable): an `<hr>` by default, which carries the implicit separator role. Vertical renders a `div` with `role="separator"` and `aria-orientation="vertical"`; horizontal omits `aria-orientation`, it being the default. The rule is drawn with the subtle border token and stays visible in forced-colours mode.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `orientation` | `'horizontal' \| 'vertical'` (`DividerOrientation`, listed in `DIVIDER_ORIENTATIONS`) | `horizontal` | an invalid value at run time falls back to `horizontal` and is reported once in development |
+| `decorative` | `boolean` | `false` | a purely visual rule inside a group: a `div` with `role="none"`, no `aria-*`, and the `title` is dropped (a title on the none role would make it an unknown in real browsers) |
+| `spacing` | `'none' \| 'sm' \| 'md' \| 'lg'` (`DividerSpacing`, listed in `DIVIDER_SPACINGS`) | `none` | the margin across the rule, from the stack (horizontal) or inline (vertical) spacing tokens; an invalid value falls back to `none` and is reported once |
+| `id`, `title`, `lang`, `dir`, lower-case `data-*` | as on an `hr` | none | the only caller attributes that reach the DOM; `title` is dropped when `decorative` |
+| `className`, `ref` | as on an `hr` (`ref` is a `Ref<HTMLElement>`) | none | `className` is joined after the component's own; `ref` reaches the element |
+| everything else (`role`, `aria-*`, `tabIndex`, event handlers, `children`, `style`, markup injection) | not props | none | dropped at run time, whatever the types said, and reported once in development |
+
+```tsx
+<Divider />
+<Divider orientation="vertical" spacing="md" />
+<Divider decorative />
+```
+
+- **States covered**: horizontal and vertical, decorative, each spacing, an invalid orientation or spacing, an attribute that is not allowed, a data attribute, a title (kept, and dropped when decorative), a caller class, a ref.
+- **Accessibility**: a horizontal rule is an `hr` with the implicit separator role; a vertical one is a `div` with the separator role and `aria-orientation="vertical"`; a decorative one has the none role and no separator semantics. A separator is static and has no accessible name, so none is asked for.
+- **Not checked here**: how a screen reader announces a separator; the rule's height or width against a real layout (a vertical rule stretches only inside a flex or grid container with a cross size); contrast of the subtle border colour on the page.
+
 ## Form-control rules the stylesheets follow
 
 - Logical properties only (`inline-size`, `margin-inline-start`, `padding-inline`, `inset-inline-start`, `text-align: start`),
@@ -796,10 +849,10 @@ Keys. On the trigger: Enter and Space (the native click) open on the first item;
 
 ## Adding a component
 
-The repository suite (`scripts/tests/ds-ui-selftest.sh`, live section) follows these seven steps literally, with the `Divider`
+The repository suite (`scripts/tests/ds-ui-selftest.sh`, live section) follows these seven steps literally, with the `ExampleWidget`
 below, in a scratch copy, and requires the result to be green. Every step is tagged with how it is checked, the suite
 fails when the README's numbered steps and the steps the walk-through performs are not the same set, and it proves the walk
-bites by breaking a block. Replace `Divider` by your name.
+bites by breaking a block. Replace `ExampleWidget` by your name.
 
 1. `src/components/<Name>/<Name>.tsx` (PascalCase directory): start from the native element, use a named export (never
    `export default`), import `./<Name>.css`, name classes `ds-<name>` with `--modifier` suffixes, assemble them with `cx`
@@ -858,22 +911,22 @@ bites by breaking a block. Replace `Divider` by your name.
 
 The worked example, one labelled block per file (the label names the step it performs):
 
-<!-- file: src/components/Divider/Divider.tsx step: 1 -->
+<!-- file: src/components/ExampleWidget/ExampleWidget.tsx step: 1 -->
 ```tsx
 import type { ComponentPropsWithRef } from 'react';
 import { cx } from '../../internal/cx.ts';
-import './Divider.css';
+import './ExampleWidget.css';
 
-export type DividerProps = ComponentPropsWithRef<'hr'>;
+export type ExampleWidgetProps = ComponentPropsWithRef<'hr'>;
 
-export function Divider({ className, ref, ...rest }: DividerProps) {
-  return <hr {...rest} ref={ref} className={cx('ds-divider', className)} />;
+export function ExampleWidget({ className, ref, ...rest }: ExampleWidgetProps) {
+  return <hr {...rest} ref={ref} className={cx('ds-example-widget', className)} />;
 }
 ```
 
-<!-- file: src/components/Divider/Divider.css step: 2 -->
+<!-- file: src/components/ExampleWidget/ExampleWidget.css step: 2 -->
 ```css
-.ds-divider {
+.ds-example-widget {
   margin-block: var(--ds-space-stack-sm);
   margin-inline: 0;
   border: 0;
@@ -881,70 +934,70 @@ export function Divider({ className, ref, ...rest }: DividerProps) {
 }
 ```
 
-<!-- file: src/components/Divider/Divider.test.tsx step: 3 -->
+<!-- file: src/components/ExampleWidget/ExampleWidget.test.tsx step: 3 -->
 ```tsx
-// provenance: candidate; ttl: 2027-06-30; subject: Divider renders a native hr with the separator role and its class contract
+// provenance: candidate; ttl: 2027-06-30; subject: ExampleWidget renders a native hr with the separator role and its class contract
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { Divider } from './Divider.tsx';
+import { ExampleWidget } from './ExampleWidget.tsx';
 
-describe('Divider', () => {
+describe('ExampleWidget', () => {
   it('renders a native <hr> with the separator role and the class contract', () => {
-    render(<Divider className="extra" />);
+    render(<ExampleWidget className="extra" />);
     const rule = screen.getByRole('separator');
     expect(rule.tagName).toBe('HR');
-    expect(rule.className).toBe('ds-divider extra');
+    expect(rule.className).toBe('ds-example-widget extra');
   });
 
   it('is not interactive: a click leaves it as it was', async () => {
     const user = userEvent.setup();
-    render(<Divider />);
+    render(<ExampleWidget />);
     const rule = screen.getByRole('separator');
     await user.click(rule);
-    expect(rule.className).toBe('ds-divider');
+    expect(rule.className).toBe('ds-example-widget');
   });
 });
 ```
 
-<!-- file: test/rows/Divider.rows.tsx step: 4 -->
+<!-- file: test/rows/ExampleWidget.rows.tsx step: 4 -->
 ```tsx
 import type { ComponentPropsWithRef } from 'react';
-import { Divider } from '../../src/index.ts';
-import type { DividerProps } from '../../src/index.ts';
+import { ExampleWidget } from '../../src/index.ts';
+import type { ExampleWidgetProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 
 // An <hr> declares no callback of its own, so there is nothing to list, and a caller may override none of its attributes.
-export const callbacks = declareCallbacks<DividerProps, ComponentPropsWithRef<'hr'>>()([]);
+export const callbacks = declareCallbacks<ExampleWidgetProps, ComponentPropsWithRef<'hr'>>()([]);
 export const overridable: Overridable = {};
 
 export const rows: readonly Row[] = [
-  { component: 'Divider', state: 'default', render: () => <Divider /> },
-  { component: 'Divider', state: 'with a caller class', render: () => <Divider className="extra" /> },
+  { component: 'ExampleWidget', state: 'default', render: () => <ExampleWidget /> },
+  { component: 'ExampleWidget', state: 'with a caller class', render: () => <ExampleWidget className="extra" /> },
 ];
 ```
 
 <!-- append: src/index.ts step: 5 -->
 ```ts
-export { Divider } from './components/Divider/Divider.tsx';
-export type { DividerProps } from './components/Divider/Divider.tsx';
+export { ExampleWidget } from './components/ExampleWidget/ExampleWidget.tsx';
+export type { ExampleWidgetProps } from './components/ExampleWidget/ExampleWidget.tsx';
 ```
 
 <!-- insert: README.md step: 6 -->
 ```md
-Also `Divider` and its type `DividerProps`.
+Also `ExampleWidget` and its type `ExampleWidgetProps`.
 ```
 
 <!-- append: README.md step: 6 -->
 ```md
-## Divider
+## ExampleWidget
 
 A native `<hr>`: a thematic break with the `separator` role, drawn as a thin rule from the theme's subtle border colour.
 
 | Prop | Type | Default | Notes |
 |---|---|---|---|
-| `className` | `string` | none | joined after `ds-divider` |
+| `className` | `string` | none | joined after `ds-example-widget` |
 
 - **States covered**: default, with a caller class.
 - **Accessibility**: the native `<hr>` is announced as a separator; it takes no focus and no handler.
@@ -1023,7 +1076,7 @@ Other guard rules over `src/`: `dangerous-html` (`dangerouslySetInnerHTML`, `inn
 `insertAdjacentHTML`), `module-scope-global` (`document`, `window`, `navigator`, ... read while the module loads, so an
 import is safe on a server), `default-export`, `react-fc` (`FC`, `FunctionComponent`), `any`, `type-assertion` (`as`
 except `as const` and import/export renames), `non-null` (postfix `!`), `ts-directive` (`@ts-ignore`, `@ts-expect-error`,
-`@ts-nocheck`), `inline-style` (a `style` prop or key), `server-directive` (`use client`, `use server`,
+`@ts-nocheck`), `inline-style` (a `style` prop or key; exempt only the `style:` option of an object literal passed directly to `Intl.<Name>(`), `intl-rebind` (`Intl` written as anything but `Intl.<Name>`: the string `Intl`, `.Intl`, `{ Intl: x }`, `namespace Intl`), `server-directive` (`use client`, `use server`,
 `react-server-dom`), `unterminated-string`.
 
 Structure rules: `component-files` (the three files exist, PascalCase directory), `component-not-exported` (an entry in

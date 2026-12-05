@@ -40,3 +40,7 @@ export { TABS_ACTIVATIONS, TABS_ORIENTATIONS, Tabs } from './components/Tabs/Tab
 export type { TabItem, TabsActivation, TabsOrientation, TabsProps } from './components/Tabs/Tabs.tsx';
 export { Menu } from './components/Menu/Menu.tsx';
 export type { MenuItem, MenuProps } from './components/Menu/Menu.tsx';
+export { NUM_FORMATS, NUM_NOTATIONS, NUM_SIGN_DISPLAYS, Num } from './components/Num/Num.tsx';
+export type { NumFormat, NumNotation, NumProps, NumSignDisplay } from './components/Num/Num.tsx';
+export { DIVIDER_ORIENTATIONS, DIVIDER_SPACINGS, Divider } from './components/Divider/Divider.tsx';
+export type { DividerOrientation, DividerProps, DividerSpacing } from './components/Divider/Divider.tsx';
