@@ -1,0 +1,30 @@
+# compose.yml - memcached, development profile: plaintext on an INTERNAL network, no published port.
+# The prod overlay compose.tls.yml replaces `command` with the TLS one. The flag list is the contract that
+# scripts/cache-memcached-check.sh and scripts/cache-memcached-live.sh compare with the running server.
+name: memcached
+services:
+  memcached:
+    image: memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+    # -U 0 UDP off (explicit; reflection DDoS history)   -B ascii text + meta only, binary refused
+    # -m item memory MB   -c max connections   -t worker threads   -I max item size
+    command: ["-U", "0", "-B", "ascii", "-l", "0.0.0.0", "-p", "11211", "-m", "64", "-c", "1024", "-t", "4", "-I", "1m"]
+    user: "11211:11211"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=16m,noexec,nosuid"]
+    pids_limit: 128
+    cpus: 2
+    # -m 64 x 1.25 + 64 MB headroom (hash table, connection buffers, slab overhead): a rule of thumb, not an official number.
+    mem_limit: 144m
+    restart: unless-stopped
+    networks: [mc]
+    healthcheck:
+      test: ["CMD-SHELL", "printf 'mn\\r\\n' | nc -w1 127.0.0.1 11211 | grep -q '^MN'"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+networks:
+  mc:
+    internal: true

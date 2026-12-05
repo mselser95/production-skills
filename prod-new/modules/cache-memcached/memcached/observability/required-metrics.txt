@@ -1,0 +1,23 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of memcached-exporter v0.18.0
+# against a running memcached (scripts/cache-memcached-live.sh fails on an absent name). Format: `name   # why`.
+# A name no alert uses MUST say `dashboard-only` in its comment (the check fails an orphan); a name an alert uses
+# is required, or the alert could never fire and nobody would know. The names were read off a REAL scrape.
+memcached_up                                   # 1 when the exporter can talk to memcached
+memcached_accepting_connections                # 0 when the listener is disabled at -c
+memcached_commands_total                       # labels command, status: hit ratio = get hit / (hit + miss)
+memcached_items_evicted_total                  # capacity pressure
+memcached_items_evicted_active_total           # evicting items that were still hot: real damage
+memcached_current_bytes                        # item memory in use
+memcached_limit_bytes                          # -m in bytes (limit_maxbytes)
+memcached_current_connections                  # open connections
+memcached_max_connections                      # -c
+memcached_connections_rejected_total           # connections refused
+memcached_connections_listener_disabled_total  # the -c limit was hit
+memcached_item_no_memory_total                 # sets that failed for lack of memory
+memcached_item_too_large_total                 # sets over -I
+memcached_current_items                        # dashboard-only
+memcached_uptime_seconds                       # dashboard-only: a restart is a cold cache
+memcached_read_bytes_total                     # dashboard-only
+memcached_written_bytes_total                  # dashboard-only
+memcached_process_user_cpu_seconds_total       # dashboard-only: saturation
+memcached_process_system_cpu_seconds_total     # dashboard-only: saturation

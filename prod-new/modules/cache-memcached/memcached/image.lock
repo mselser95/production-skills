@@ -1,0 +1,24 @@
+# memcached/image.lock - the ONE tested memcached image.
+#
+# Line oriented: `key = value`, `#` comments. Read by scripts/cache-memcached-check.sh.
+# Compose references `repo:tag@sha256:<digest>` with the multi-arch INDEX digest below; a per-platform
+# digest or a tag without a digest is refused by the gate. Never `latest`.
+#
+# VERSION CHOICE: 1.6.46 was released 2026-11-28, less than the 7-day minimum release age on 2026-12-04, so
+# 1.6.45 (git tag dated 2026-07-10) is the newest eligible. Bump to the newest 1.6.x that is >= 7 days old.
+# memcached has no LTS: 1.6.x is the only maintained line, so the policy is "track the latest 1.6 patch by PR".
+# Reproduce the digests:
+#   docker buildx imagetools inspect memcached:1.6.45-alpine
+# Observed on linux/arm64 (the local image: user `memcache`, uid 11211, TLS compiled in). amd64 digest recorded
+# from the index only; re-run scripts/cache-memcached-live.sh on the platform you deploy.
+# Staleness: verified_utc older than 180 days -> WARN, 365 -> FAIL.
+
+verified_utc = 2026-12-04
+
+memcached.image = memcached
+memcached.tag = 1.6.45-alpine
+memcached.version = 1.6.45
+memcached.digest = sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+memcached.digest.linux/amd64 = sha256:4c212724c5f8a4db867cf61626dff2d4447a0474d5a103093fe61d663e535f64
+memcached.digest.linux/arm64 = sha256:b69954b3d77517d1091141b8a8f9c0abfe8f40dc1cad1390f368eddc64d84523
+memcached.uid = 11211

@@ -1,0 +1,11 @@
+{
+  "_comment": "The ONE ring definition every client of every language loads. Same node order, same hash, same weights, or clients miss each other's keys. Changing `nodes` remaps about 1/N of the keys (ketama).",
+  "version": 1,
+  "hash": "ketama-md5",
+  "virtual_points_per_weight": 160,
+  "key_prefix": "app:v1:",
+  "timeouts_ms": { "connect": 50, "read": 30, "write": 30 },
+  "nodes": [
+    { "address": "memcached:11211", "weight": 1 }
+  ]
+}
