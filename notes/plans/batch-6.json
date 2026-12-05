@@ -1,0 +1,95 @@
+{
+ "batch": 6,
+ "base": "origin/master 1c4f646",
+ "notes": "Phase 4: neutral core + host-vocabulary probe + per-host smoke. See batch-6.md.",
+ "tasks": [
+  {
+   "id": "T-hosts-vocab",
+   "estimate": 1,
+   "files": [
+    "_shared/hosts.md"
+   ]
+  },
+  {
+   "id": "T-neutral-dispatch",
+   "estimate": 1,
+   "files": [
+    "_shared/dispatch.md",
+    "_shared/formats/dispatch-message.md",
+    "_shared/agents-template.md"
+   ]
+  },
+  {
+   "id": "T-neutral-agents",
+   "estimate": 1,
+   "files": [
+    "agents/prod-acceptance-author.md",
+    "agents/prod-implementer.md",
+    "agents/prod-mechanic.md",
+    "agents/prod-scout.md",
+    "agents/prod-validator.md"
+   ]
+  },
+  {
+   "id": "T-neutral-skills",
+   "estimate": 1,
+   "files": [
+    "prod-bootstrap/SKILL.md",
+    "prod-curate/SKILL.md",
+    "prod-implement/SKILL.md",
+    "prod-incident/SKILL.md",
+    "prod-new/SKILL.md",
+    "prod-ops/SKILL.md",
+    "prod-review/SKILL.md",
+    "prod-spec/SKILL.md",
+    "prod-test-synth/SKILL.md"
+   ]
+  },
+  {
+   "id": "T-install-smoke",
+   "estimate": 1,
+   "files": [
+    "scripts/tests/install-hosts-smoke-selftest.sh"
+   ]
+  },
+  {
+   "id": "T-live-smoke",
+   "estimate": 1,
+   "files": [
+    "scripts/host-live-smoke.sh",
+    "scripts/tests/host-live-smoke-selftest.sh"
+   ]
+  },
+  {
+   "id": "T-vocab-probe",
+   "estimate": 1,
+   "depends_on": [
+    "T-hosts-vocab",
+    "T-neutral-dispatch",
+    "T-neutral-agents",
+    "T-neutral-skills"
+   ],
+   "files": [
+    "_shared/probes/host-vocabulary.sh",
+    "_shared/probes/host-vocabulary-selftest.sh"
+   ]
+  },
+  {
+   "id": "T-wire-batch6",
+   "estimate": 1,
+   "depends_on": [
+    "T-vocab-probe",
+    "T-install-smoke",
+    "T-live-smoke"
+   ],
+   "files": [
+    "benchmarks/selftest-weights.tsv",
+    "benchmarks/mutation-baseline.md",
+    "Makefile",
+    "README.md",
+    "install.sh",
+    "prod-new/TEMPLATE-DIGEST"
+   ]
+  }
+ ]
+}

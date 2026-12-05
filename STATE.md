@@ -395,3 +395,2471 @@ Process lessons added today:
   reviewer every time: replace them with construction (no_std crate, lint real files, prefix
   rule) instead of adding patterns.
 - Never run a command a subagent was refused; surface it to the owner.
+
+## Checkpoint 2026-11-27 20:50 (uncommitted: the goal worktree's pre-commit runs check-fast; commit it via the container)
+
+Stack PR #37 (`stack/all` at b10ad73): 2 of 9 pieces have an Opus OK and are merged in.
+
+| PR | Branch | Head | Opus | State |
+|---|---|---|---|---|
+| 20 | mod/assemble | cf8daa3 | OK (round 5) | merged into stack |
+| 19 | ci/gate-cache | 294da73 | OK (round 7) | merged into stack |
+| 31 | mod/service-python | 1b56194 | round 3 running | app allow-list fix |
+| 30 | mod/service-rust | 9bc46e6 | round 3 running | no-std target check; cfg/feature evasion is the open question |
+| 28 | mod/hosts-codex | 4577f29 | round 3 running | one mktemp work dir |
+| 27 | eval/sandbox-allowlist | 0f5b2c2 | round 3 running | holder scrub, grader refusal; Linux green |
+| 34 | ops/plan-dag | e38b779 | round 3 CHANGES REQUIRED | fix running: literal = safe ASCII only |
+| 35 | ci/evidence-attest | b4363ed (+5 staged) | round 2 CHANGES REQUIRED | redesign running: the recorder runs the gates, env -i, no Makefile parsing; probe-wiring reads the runner's lists (option A) |
+| 36 | ops/integration-train | 74b2a63 | round 2 CHANGES REQUIRED | redesign running: private temp repo with alternates, plumbing delivery |
+
+Container script now starts with `--init` (PID 1 = sleep never reaped; the lint selftest counted zombies as alive).
+Deferred warnings (after the stack lands): assembler temp-root check on a shared TMPDIR, wrapper through a symlink, colon message; lint selftest foreign.pids re-kill, zombies as alive.
+Incident: an eval-fix agent ran a sweep mutant (prefix check removed) once against the real TMPDIR; unknown whether any temp dir was removed. Rule added to brief-machine-rules.md.
+Orphans for the owner to kill: 21836 27177 27181 27184 27185.
+
+## Checkpoint 2026-11-27 23:10 (uncommitted; commit via the container)
+
+The owner merged the first stack himself at 21:55 (#37 → master d020897, all nine pieces at their
+latest heads; five had an Opus OK). Individual PRs #19–#36 closed. Directives that night: do not stop
+until the whole plan is done and the recursive phase is reached; every PR stacked; review the
+"100x engineer skill" repo before Phase 2 (done: notes/review-100x-engineer-skill.md).
+
+Second stack: PR #38 (draft), branch `fix/after-stack`, worktree `.wt/after`, head 9f6d077:
+assemble selftest SIGQUIT mutant skipped on macOS (it raised "Python quit unexpectedly" dialogs),
+mutation baseline regenerated twice, lint-parallel watchdog fix (passed on the hosted runner once),
+evidence runner with the honest trust model (accident guard, clean start), T21 Python gates + follow-up.
+CI on it: lint now passes on the runner; then integration-train selftest failed (signal 46 ms after
+start killed the process before handlers) — fixed in the train worktree, tests in progress.
+
+| Work | Branch / worktree | Head | Review | State |
+|---|---|---|---|---|
+| T21 Python gates + follow-up | mod/python-gates (.wt/t21) | fcc3d51 | OK (first commit) | merged into #38 |
+| T23 db observability | mod/db-observability (.wt/t23) | 65fde10 | round 2 running | real containers: 32/32, revoke mutation exit 1 |
+| T28 monorepo-root | mod/monorepo-root (.wt/t28) | 4aa9e9f | round 2 running | allow-list settings check, wired |
+| T28b DS + services assemble | mod/monorepo-assembles (.wt/t28b) | 1ba2a63 | CHANGES REQUIRED | folded into T28d |
+| T28c assembler --unit + repo.yaml | mod/assemble-multi-unit (.wt/t28c) | f9150be | round 1 running | |
+| T28d real multi-unit monorepo | mod/monorepo-units (.wt/t28d) | 231d25f + work | — | implementing (manifests, db-postgres manifest, catalog ages, lockfile) |
+| integration train fix | ops/integration-train (.wt/train) | eab9ec8 + staged | round 3 CHANGES REQUIRED | tool fixed; tests in progress |
+| eval sandbox | eval/sandbox-allowlist (.wt/eval-sandbox) | 0f5b2c2 + staged S1–S3 | round 3 CHANGES REQUIRED | S4 parsers running; S5/S6 pending; verify real codex vs new seatbelt profile (case 14u2) |
+| service-rust | mod/service-rust | c564779 (on master) | round 4 running | |
+
+Pending after these: T19 (Rust gates/CI) once Rust is OK; T24 migrations (after T23); monorepo root
+workflow caller for unit workflows; T29a/b web app + format package; T30/T31 DS components; T34
+Playwright; selftest speed (make selftests 513 s in the container: installer, train, eval);
+`make selftests` used to retry a failing suite silently (gone with the runner: keep it gone);
+eval grader precision (blind "flag every line" passes 16/18); then Phase 2 with the 100x ideas
+(controls in the eval first, then a model-checker PoC for prod-test-synth).
+
+Conduct incidents to remember: an agent overwrote the owner's clipboard (pbcopy probe) and started
+the real codex once; rules added to notes/brief-machine-rules.md. Orphans to kill by the owner:
+21836 27177 27181 27184 27185.
+
+## Checkpoint 2026-11-28 00:15
+
+Stack PR #38 (`fix/after-stack`, `.wt/after`) still waits on the train fix to regenerate the mutation baseline.
+Branch tips (all pushed, Linux-verified in the container unless noted):
+- `mod/go-unit-root` b7fe65b — Opus **OK** (warnings → follow-up agent running: unit-root marker, behavioural cases).
+- `mod/db-observability` 47b53b5 — Opus r3 CHANGES REQUIRED (`${…}` interpolation in exporter env; a mutant RED by crash). Fix agent running (exact NAME=VALUE allow-list, refuse `$`, `.env`, crash-signature rule).
+- `eval/sandbox-allowlist` 846074e — Linux 275/275; macOS half (47 cases) needs the OWNER to run it; no Opus pass on S1–S5 yet.
+- `mod/assemble-multi-unit` 26f72c9 — Opus r3 running.
+- `mod/monorepo-root` 9b57b73 — Opus r4 CHANGES REQUIRED (`define` forges the printed data base; prerequisite-only `verify` judged absent = false RED on real service-go/rust). SUPERSEDED: the fix is being done in `.wt/t28d` (exit status of `make -q T`, parse nothing).
+- `mod/monorepo-units` 3fc2758 (local merges of the two above, not pushed) + staged: service+db single cases, `lockfile-missing` rule, and the `make -q` rewrite in progress. This branch is now the monorepo branch; review it as a whole.
+- `ops/integration-train` — early-signal fix (spawn registry, kill groups before cleanup) committing now; Opus r4 was reviewing 03c63ac.
+- `mod/rust-r5` (`.wt/rust5`, from master) — Rust r4 fix (gate compiles with `-F unsafe_code` on the no-std target; flood test by property) committing now; needs Opus r5.
+Lesson recorded again: every gate that READ text lost (make output ×4, Cargo/Makefile text ×4). Ask the tool for its verdict (exit status, compiler) instead.
+Scratch left by agents whose `rm -rf` was refused (owner may delete): /tmp/t28d.WdHo /tmp/t28d.scratch /tmp/t23v /tmp/claude-t23-dockerbefore.txt
+Next after these land: merge approved branches into `fix/after-stack`, regenerate baseline (`--mutation-baseline`), watch #38 CI; then root workflow caller, T29 web app, T30/31 DS components, T34 Playwright; then Phase 2.
+
+## Checkpoint 2026-11-28 02:00
+
+Opus OK so far: `mod/go-unit-root` (108dbad, T28e) and `mod/assemble-multi-unit` (7b91aa3, T28c). Everything else is still in a review → fix cycle.
+Branch tips (pushed; Linux-verified in the container unless noted):
+- `fix/after-stack` 98ef4a6 = PR #38, CI green on that head. Contains the train at 5bd1e59 (old). Plan: merge the train + T28e + T28c in ONE batch once the train has an Opus OK; regenerating the baseline needs a staged change (container-commit.sh has no baseline-only mode: add one).
+- `ops/integration-train`: r5 fix verified in a Linux container by a fresh agent (566 cases ×3, sections 5/5, 6 mutants); commit + 5× clean-env run in progress. Needs Opus r6.
+- `mod/rust-r5` (`.wt/rust5`): r8 fix in (fixtures per checkout under the target dir, per-case build dir, per-case file lock). Opus r9 running under the stated TRUST MODEL (guard against mistakes, not a deliberate adversary; reviewers must not build compiler wrappers).
+- `mod/db-observability` 3b654c1 + staged r6 fix (allow-lists for CI keys and documented compose commands), validated on real containers; commit queued. Needs Opus r7. Known cost: `docker compose logs -f x` in docs is refused.
+- `mod/monorepo-units` f5c935b (root by exit status, two questions, both makes). Opus found NO bypass; blocker = verdict flips with build state. Fix in progress: second look `make -q -B` when Q1=0. Mutants must run on 4.3 too.
+- `mod/web-format` 8215e1a (T29b format package): Linux LIVE run 60 ok (node 26.13.1, ICU 78.3). Opus r2: money OK (207k calls), blockers = percent grouping in 5 Indic locales + guard not flagging a value passed to Intl. Fix in progress.
+- `eval/sandbox-allowlist` 846074e: Linux 275/275; macOS half needs the OWNER; no Opus pass yet.
+Not started: T29a web app (`.wt/t29a`, branch `mod/web-app` exists, empty), root workflow caller, T30/31 DS components, T34 Playwright; `fast-check` catalog line in monorepo-root (do it with both suites).
+Method notes: see `notes/brief-machine-rules.md` "Added 2026-11-28". A safety check refuses shell strings that contain a removal (`trap 'docker rm …'`, `rm` inside `bash -c`): use `docker run --rm` + `docker stop`, fresh directory names; never work around a refusal.
+Scratch left where a removal was refused (owner may delete): /tmp/t28d.WdHo /tmp/t28d.scratch /tmp/t23v /tmp/claude-t23-dockerbefore.txt /tmp/t28e-run.mJVNbo /tmp/t28e-files.txt /tmp/t23v4-scratch /tmp/claude-t23v5 /tmp/claude-t23v5-docker-before.txt
+
+## Checkpoint 2026-11-28 03:45
+
+Opus OK (4): `mod/go-unit-root` 108dbad (T28e) · `mod/assemble-multi-unit` 7b91aa3 (T28c) · `mod/rust-r5` d14dc3c (Rust, r10; follow-up notes committed, not re-reviewed) · `mod/db-observability` 2e8210b (T23, r10; follow-up agent closing notes: oversize indented scan, message hint, >64 MiB case).
+In fix after a narrow Opus finding:
+- `ops/integration-train` d59b14f (5/5 on Linux, 568 cases): r8 blocker = git calls without timeout while signals are blocked (exit path rev-parse ~:1603, delivery read-back ~:1348). Fix agent running. Then Opus r9.
+- `mod/web-format` 65b8cb8 (live selftest green on Linux, 114 cases): r6 blocker = unary +/- first inside `${…}` not flagged by the guard lexer. Fix agent running; it must run the FULL live selftest; I run it on Linux on the STAGED tree before committing (mount the worktree, not a clone). Then Opus r7.
+- `mod/monorepo-units` 203dd00: Opus found (1) the eval pin `$(f): ;` collides with double-colon makefile rules → rule-less unit judged present, (2) SIGTERM leaves question processes + temp dir. Fix agent running (`-o FILE` from a module-written list instead of eval'd rules; TERM/HUP handlers). If it does not converge: NARROW THE SCOPE — document that mandatory targets must be `.PHONY` with work of their own, treat Q1=0 as idle, drop the second look.
+Still owed: stack `fix/after-stack` 98ef4a6 (CI green) ← merge train + T28e + T28c + Rust + T23 in one batch once the train has its OK; needs a baseline-only mode in container-commit.sh. `fast-check` catalog line in monorepo-root. Eval: macOS half (owner) + an Opus pass. Not started: T29a web app, root workflow caller, T30/31, T34; then Phase 2.
+Method that made pieces close (use from the first brief): state the TRUST MODEL (guard against mistakes, not a crafted adversary) and judge within it; allow-lists instead of recognisers; ask the tool (exit status, compiler, compose render) instead of reading its text; run each module once the way a user would; suites with signals ×5 on Linux in the clean env; live/slow selftests on the STAGED tree before committing; reviewers render/measure rather than reason.
+
+## Checkpoint 2026-11-28 04:50
+
+Opus OK (5): T28e 108dbad · T28c 7b91aa3 · Rust d14dc3c · T23 2e8210b (+ notes closure 05d0fc9, not re-reviewed) · web-format d0417f1 (r7) (+ notes closure d33f36c, not re-reviewed; live selftest green on Linux, 132 cases).
+- Train `ops/integration-train` 50f6215 (576 cases, 5/5 Linux): r9 blocker = `--help` bound "25 s after a signal" false (28.9 s measured: update-ref 10 + slow read-back 9.3 + exit look 10). Fix agent running: ONE shared budget (20 s) for every call made with signals blocked; reword "NOT delivered" in the unknown state; tests for the skip, the hook gate, the budget. Then Opus r10.
+  Lesson: a test control that shares a scaled-down timeout with the hang cases flakes under load (fixed by me: control keeps the real bound).
+- Monorepo root `mod/monorepo-units` c6a694f: Opus found on make 3.81 an out-of-date included makefile makes `make -q` answer 1 → rule-less verify judged present (root green, nothing ran); two false sentences; a selftest case RED on macOS (full suite never ran on the Mac). Agent put the list pass first and `-o` on every question (fixes the FORCE'd version.mk shape) and BAILED per my stop rule: 4 shapes still wrong on 3.81 (an ABSENT included makefile whose rule does not create it + recipe-less verify; it is not in MAKEFILE_LIST so nothing to pass to `-o`). My decision, sent to the same agent: ONE measured attempt at a control question (`.PHONY: <random>` in list.mk, asked with `-o`; non-zero → state error "makefiles do not settle"), else FALLBACK = document the 3.81 limit (CI is 4.3). A timed-out question = state error "timed out", one timeout per unit. No further mechanisms after this round.
+Next: when the train has its OK → merge train + T28e + T28c + Rust + T23 + web-format (+ monorepo root if OK) into `fix/after-stack` (PR #38) in ONE batch, regenerate the mutation baseline in the container, CI on the new head, ONE Opus pass on the joined tree covering the two notes closures, then tell the owner. Owner still owes: eval selftest on the Mac; monorepo-root full selftest on the Mac after its fix.
+
+## Checkpoint 2026-11-28 06:05
+
+STACK `fix/after-stack` = PR #38 now at 664a4df (pushed): real merges of train 1254e37 (Opus OK r10), T28e 108dbad, T28c 7f4c8d8, Rust d14dc3c, T23 05d0fc9 + frozen assembler digests re-recorded on the joined tree (c46d243) + mutation baseline (49 suites, 3979 cases). In the container on the joined tree: check-fast green, 10 touched suites green. CI run 46128490907 on that head: watching.
+Tooling (job tmp): `container-merge.sh <stack-wt> <branch>...` (merges in the container, optional MERGE_FIXUP/MERGE_FIXUP_MSG, checks, baseline, ff + push); `container-commit.sh` now also runs sibling suites `<name>-*-selftest.sh`.
+NOT re-reviewed by Opus, all in the stack now: T23 notes closure 05d0fc9; T28c parity-suite fix 7f4c8d8 (test only); Rust notes closure. Train debts (Opus r10 warnings): "NOT delivered" message on two post-write failures a real git should not produce; cleanup of a 30k-file tree 3.5 s vs "3 s" in --help; unused EXIT_BOUND; selftest reads ${BASE:-main} from the environment.
+Still out of the stack: web-format d33f36c (Opus OK r7 + notes closure; its branch sits on an OLD monorepo-units, so it joins together with it) and monorepo root 1070704 (Opus reviewing the 0.5 s early cut of the list pass: slow generated makefiles are the risk). Eval 846074e (macOS half = owner; no Opus pass).
+Next: CI green on 664a4df → one Opus pass on the joined tree's unreviewed bits → tell the owner (merge cmd). Then second batch: monorepo-units + web-format. Then T29a web app, root workflow caller, T30/31, T34; then Phase 2.
+
+## Checkpoint 2026-11-28 06:35
+
+PR #38 (`fix/after-stack`) at 664a4df: CI run 46128490907 GREEN on that head (gates, scaffold, db) + Opus pass on the four post-approval changes = OK (no blocker). So the first batch (train, T28e, T28c, Rust, T23) is reviewed and green. NOT validated by Opus: the Rust closure's tests (no cargo in its container).
+Debts from that pass (do in a later small commit on the stack, none blocks):
+- T23 `parity-check.sh:848`: oversize file whose first 64 KiB are comments only AND that fails PyYAML for a non-tab reason (impossible date) is skipped while compose merges it → fail closed or scan to the first code line. `:884` message says "over 64 MiB" under the hook; hook not in README; no test pins that the hook needs `PARITY_SELFTEST=1` (mutant green); README:89 `.properties` clause only partly true.
+- Fixture header `assemble-golden-d020897.txt:1` now untrue → "re-recorded at c46d243 on the joined tree…".
+- `service-rust/README.md:111` stray paragraph.
+Open: monorepo root (fix agent removing the 0.5 s early cut of the list pass; then Opus) → second batch = monorepo-units + web-format into the same stack. Eval (owner's Mac run + Opus). Then T29a etc.
+
+## Checkpoint 2026-11-28 07:30
+
+PR #38 (`fix/after-stack`) at 9602de2: CI run 46133090692 GREEN on that head. Contains batch 1 (train, T28e, T28c, Rust, T23; Opus OK) + the review-notes commit (not Opus-reviewed: T23 key_line window from the first code line — validated by me with a real compose render —, hook-needs-flag case, README/fixture-header/Rust README text, two service-rust digests re-recorded).
+Monorepo root `mod/monorepo-units` 1ba38da: Opus OK (final; 7 rounds). Mechanism as settled: list pass first (waits for make, 5 s limit, atomic list file, a timed-out pass with a complete list uses it) → control question (random .PHONY name, must answer 0) → `-o <each listed makefile>` on every question; timeouts = error "timed out" with the limit applied, one per unit. Two ideas of MINE were tried and removed (early cut 0.5 s after the list appears; SIGTERM before the kill): both broke healthy units. Residual warning: Limits says "about 5 s per inspection" for the FORCE'd-writing unit on 4.3; measured median 0.55 s, max 5.0 s (17 of 60 at 5 s).
+Batch 2 in progress: worktree `.wt/batch2`, branch `merge/batch2` from 9602de2; agent resolving 3 conflicts of `mod/monorepo-units` (db-postgres/module.json, service-python/template/README.md, golden fixture → ours) then merging `mod/web-format` d33f36c; commits locally with --no-verify, no push. THEN: `MERGE_FIXUP=fixup-golden.sh MERGE_FIXUP_MSG=fixup-golden-msg.txt bash tmp/container-merge.sh .wt/after merge/batch2` (merges that branch into the stack in the container, regenerates digests, check-fast, touched suites, baseline, push) → CI → ONE Opus pass on the joined tree (conflict resolutions + the notes commit + web-format notes closure d33f36c) → tell the owner.
+Tooling fixes today: container-commit.sh accepts an unchanged baseline; never use `ls` in this shell to locate paths (alias broken: use find).
+
+## Checkpoint 2026-11-28 08:45 — PR #38 HEAD IS RED
+
+`fix/after-stack` = 0f59807 (pushed): batch 2 merged (`merge/batch2`: monorepo-units 1ba38da + web-format d33f36c + reconciliation aeebd5e + 4922847) + digests + baseline (52 suites, 4642 cases). In my container (golang:1.27-bookworm, make 4.3): check-fast green, 7 touched suites green. CI run 46139637004 on that head: db OK, scaffold OK, **gates FAILED**: `monorepo-root-selftest.sh` 471 ok / 16 failed.
+CAUSE (reproduced by me on ubuntu:26.04): the CI image has GNU make **4.4.1**; the module was measured only on 3.81 and 4.3. On 4.4.1 the four double-colon-makefile-rule shapes time out ("a question did not answer in 5 s") → error; plus `.gitignore merge` fails there (Python 3.14 / newer git?). Last GREEN head: 9602de2 (batch 1 + notes).
+Fix agent running in `.wt/after` (measure plain make 4.4.1 on those shapes first; if make itself loops → per-version expectations + docs; if only our questions loop → smallest change within the mechanism, else STOP with tables). It also runs, on the CI image, every suite `make selftests` would run AFTER monorepo-root (never run there on the joined tree).
+LESSON (add to rules): my verification container must be the CI IMAGE (ubuntu-26.04: make 4.4.1, Python 3.14), not golang:bookworm (make 4.3, Python 3.11). `container-commit.sh`/`container-merge.sh` use golang:1.27-bookworm → switch the base image (it needs go for actionlint: install go or a pinned actionlint binary on ubuntu:26.04) before the next commit; check `runs-on`/image in the CI log, not assumed.
+After the fix: commit via container (on the CI image), CI green on the new head, ONE Opus pass on the joined tree (conflict resolutions, Python workflow at root, db manifest, the four suites' changed expectations, SBASE_PY, notes commit 9602de2, the 4.4.1 change), then tell the owner.
+
+## Checkpoint 2026-11-28 10:10
+
+Make 4.4.1 fix (monorepo root: a second control without `-o` when the pinned control times out; 10 lines) staged in `.wt/after`; chain `bw1lgp5xi`: make 4.3 on the final tree = 488 ok / 0 failed (done) → container-commit on the CI image `ps-ci:26.04` with --mutation-baseline → push → CI watch. Until that CI is green PR #38 is RED at 0f59807.
+Tooling: local image `ps-ci:26.04` (Dockerfile in job tmp `ci-image/`: ubuntu:26.04 + go 1.27 + gcc + PyYAML 6.0.2 + actionlint 1.7.7 + shellcheck 0.11); container-commit/merge/suite-repro use it. Full stack on that image at 0f59807: 49 of 52 suites green; only monorepo-root truly red (two others were harness artifacts: no gcc for `go test -race`; `su` umask 002 vs a mode-comparing parity case).
+Eval on the owner's Mac (`.wt/eval-sandbox` 846074e): 325/326; one FAIL `14u2` (real codex under the generated profile, home under /var/folders): empty output, no "Operation not permitted"; the /tmp variant passed. Hypothesis: 20 s start timer under host load (my containers were running). Owner to rerun when the host is idle; if it fails again → real defect, blocker for the eval. Eval Linux half 275/275. Then Opus pass.
+Next after CI green: ONE Opus pass on the joined tree (list in the previous checkpoint + the 4.4.1 change + host 3.81 full selftest, which has not run on the final tree).
+
+## Checkpoint 2026-11-28 11:35
+
+PR #38 `fix/after-stack` 6fa04ef: CI GREEN (ubuntu-26.04, make 4.4.1) but Opus review of the JOIN = CHANGES REQUIRED (2 blockers): (1) the Python reusable workflow, placed at a monorepo root, fails on its own triggers (nightly); (2) a Limits clause false on make 3.81. Plus: missing test for the fallback's status check (hole only on 3.81; CI cannot see it), a 1-in-4 timing flake (limit 7 s over a 5 s design), three doc warnings. Opus CONFIRMED: approved pieces intact; no do-nothing verify judged present in 54 combined units; no suite expectation weakened.
+Fixes STAGED in `.wt/after` (not committed), one agent per task: Python workflow guard step (109 cases, 5 mutants, actionlint clean; NOT run on GitHub) · db-postgres README (sentence measured: 8 assemblies exit 0; table 17 → 37 rows = 41 files) · my SKIP-per-module edit in monorepo-assembly-selftest. STILL RUNNING: monorepo-root agent (Limits clause per version, combined-unit case for every version, time bounds). DEFERRED to the "root workflow caller" task: Go README sentence about inert workflows in a monorepo (service-go has no README outside the pinned template).
+Then: regenerate frozen digests (service-python template changed) → ONE commit on the stack via container-commit.sh on `ps-ci:26.04` with --mutation-baseline → CI → short Opus pass on these fixes.
+EVAL `eval/sandbox-allowlist` be93d86 (pushed): Opus OK. `--allow-managed-prefs` (Codex host only): read-data on `apple.cfprefs.(daemon|<uid>)v1` + explicit preference-write deny; owner ran real Codex 0.172.0: starts with the option, fails as before without. Doc corrections staged there (global domain wording; the counter-page signal), commit pending (`tmp/eval-doc-msg.txt`), then merge eval into the stack (mb with stack is old: expect conflicts in benchmarks/ only).
+Owner may delete: /tmp/diag-u2.* and the two /var/folders/.../tmp.* dirs from the diagnostic.
+
+## Checkpoint 2026-11-28 12:00 — PR #38 MERGED by the owner
+
+master = c97e125 (squash of PR #38 at 6fa04ef): train, T28e, T28c, Rust, T23, web-format, monorepo root + the join. Merged BEFORE the join-review fixes landed, so master carries: Python workflow without the guard step (red nightly in an ASSEMBLED Python monorepo; no effect in this repo), the false 3.81 Limits clause, no test for the fallback's status check, tight time bounds (1-in-4 flake under load).
+Fix commit being made by chain `boz9abq60` on the OLD branch `fix/after-stack` (now stale). NEXT: new branch `fix/join-review` from origin/master; cherry-pick that commit (+ its baseline commit) — master's tree equals 6fa04ef's tree, so it applies cleanly; then merge `eval/sandbox-allowlist` (be93d86 + doc commit; Opus OK) into it; container-commit/merge on `ps-ci:26.04`; push; open draft PR; CI; ONE short Opus pass (guard step, monorepo-root notes, db README, eval doc wording; reconcile the combined-unit states the agent measured (error/timeout on all three) with the reviewer's table); tell the owner.
+Old worktrees/branches merged into master and now obsolete: .wt/after (after the cherry-pick), .wt/batch2, .wt/t28c, .wt/t28d, .wt/t28e, .wt/t23, .wt/t29b, .wt/rust5, .wt/train. Do not delete without need; new work branches from origin/master.
+
+## Checkpoint 2026-11-28 12:55
+
+master c97e125 (PR #38 merged by the owner). PR #39 `fix/join-review` (worktree `.wt/next`): ec12253 join-review fixes + c66f08c baseline + 5b8ffb3 eval (benchmarks/eval = eval tip fa5b3ba + master's `language` line) → CI GREEN at 5b8ffb3. Opus pass: both original blockers CLOSED (guard step; 3.81 clause); ONE new blocker: the combined-unit case's strict equality failed 1 of 3 runs on 4.4.1 (`idle` instead of error/timeout: timing-dependent restarts). Fixed by me (exact on 3.81; "error by timeout, or idle" on 4.x), chain `btgxqga42`: container-commit on ps-ci:26.04 + suite ×4. Then CI on the new head → tell the owner (merge cmd for #39). Opus notes left: nothing detects removal of "one timeout per unit" (pre-existing); README:117/124 name only 3.81 and 4.3 (true as written).
+NEXT WAVE started from master: `mod/web-api-client` (`.wt/apic`), T29a-1 `packages/api-client` STAGED (28 paths; zod 4.6.7; 102 tests; 25 mutants RED; live selftest 125 ok on macOS). TODO: live run on Linux (node:26-bookworm recipe as for web-format; suite `scripts/tests/web-api-client-selftest.sh`, env `WEB_API_CLIENT_LIVE=1`) on the STAGED tree → container-commit → Opus. Pending catalog lines for monorepo-root `pnpm-workspace.yaml`: `zod: 4.6.7`, `fast-check: 4.10.3` (one later task wires both packages into the workspace + CI). ESLint selectors documented, not validated (no ESLint pinned yet).
+Then: T29a-2 the web app (depends on api-client + format); DS `packages/ui` scaffold before T30/T31; root workflow caller (also: Go README inert workflows); T34 Playwright.
+
+## Checkpoint 2026-11-28 13:25
+
+PR #39 `fix/join-review` at 3563e53: CI GREEN on that head (scaffold, gates, db); combined-unit case fixed (exact on 3.81; "error by timeout, or idle" on 4.x), monorepo-root selftest 5 runs of 5 green on ps-ci:26.04. Owner has the merge command. Contents: join-review fixes + baseline + eval at its reviewed tip + the case fix.
+api-client `mod/web-api-client` c8ec1e7 (pushed; live selftest green on Linux node 26: 125 ok): Opus r1 = CHANGES REQUIRED. Blockers: (1) `Number.parseFloat` / `Number.parseInt` / `.map(Number)` pass tsc + guard + suite; (2) a non-string path parameter (`['..']`) escapes the path prefix. Warnings: baseUrl not validated; timeoutMs ≥ 2^31 fires at 1 ms; timeout depends on fetch honouring the signal; body readable by other roads; lax zod members pass; decimal seam with packages/format (>128 chars); page cross-field checks; ESLint selectors miss window/self.fetch; replay counts not pinned. Confirmed by Opus: parseResponse never throws/lies (3,008 bodies, 40 hostile responses); 397 errors with no response values. Fix agent running: ALLOW-lists (Number members, zod members, body reads), typeof rule + final origin/prefix invariant on the built URL, timeout raced against its own timer. Then: Linux live run on the staged tree → container-commit → Opus r2.
+
+## Checkpoint 2026-11-28 14:30
+
+PR #39 `fix/join-review` 3563e53: CI green, ready; owner has the merge command (still open at this checkpoint).
+api-client `mod/web-api-client` (`.wt/apic`): c8ec1e7 → 49b5782 (r1 fixes; Opus r2 OK) → 8cf6591 (r2 notes; live selftest 173 ok ×2 on Linux). Opus r3 = CHANGES REQUIRED: (A) guard layer 3 (member NAMES outside src/schemas) exempted `trim`/`toLowerCase`, both zod overwrite methods → inline `schema: CurrencyCode.toLowerCase()` returns a coerced value with tsc 0 + guard green + walk green (inline schemas are not exported); (B) README "Adding an endpoint" followed literally turns the suite red (walk pins exported names). Layer 3 also over-blocked ordinary code (`promise.catch`, `result.value`, 21 plausible field names).
+MY DESIGN ERROR: layer 3 was a rule on member names; it cannot tell a schema from a string or a promise. REDESIGN dispatched (agent running): remove layer 3; R1 zod imported type-only outside src/schemas; R2 a name imported from src/schemas may appear only whole (value of `schema:`, argument of `pageOf(`, re-export, type position); R3 `schema:` must syntactically be such a name or `pageOf(name)`; the runtime walk discovers every file under src/schemas and walks every export; the README's steps are followed by a live-selftest case; 204 empty = zero bytes.
+Then: Linux live ×2 on the staged tree → container-commit → Opus r4 (narrow: R1–R3 bypass hunt, over-blocking gone, walk discovery).
+LESSON for briefs (add to rules): a guard rule keyed on member NAMES is a recogniser of text; prefer rules on WHERE a thing may be constructed and in what syntactic position it may appear, backed by a runtime check of the built object.
+
+## Checkpoint 2026-11-28 15:15
+
+PR #39 `fix/join-review` 3563e53: CI green, ready, still OPEN (owner has the command).
+api-client `mod/web-api-client` (`.wt/apic`): fefe676 pushed (redesign: R1 zod type-only outside src/schemas; R2 a schema binding appears only whole; R3 `schema:` must be a binding or pageOf(binding); walk discovers src/schemas/**; README's seven steps followed by a selftest case). Live selftest 206 ok ×2 on Linux. Opus r4 = CHANGES REQUIRED on ONE blocker: README says the steps keep the suite green, but a POST fixture recorded as 201 fails (`replay.test.ts` pins status 200). Design confirmed: all inline relaxations and forwarder edits are findings; reviewer's own Invoice resource went in with the documented edits only; 12 mutants RED.
+Closure agent running: 2xx fixtures; R3 scoped to the literal spec argument of `request(` (it fired on any `schema:` token); schema files may import only zod + schema files and may not assign to members; output-equals-input test for good fixtures (runtime backstop against a rewriting refinement); every barrel schema needs a TARGETS row; stale ALLOWED entry fails; boolean/literal/enum as strict leaves in guard + walk; NO_CONTENT_GOOD a list; walk control independent of shipped schemas.
+Then: Linux live ×2 on the staged tree → container-commit → Opus r5 (expected final). Then the catalog lines + workspace/CI wiring (one task: monorepo-root `pnpm-workspace.yaml` gets `zod: 4.6.7`, `fast-check: 4.10.3`; both web packages enter the workspace; after PR #39 merges, since it touches monorepo-root).
+Debt noted for packages/format: its guard is a deny-list for `Number` (lets `.map(Number)` through); align it with the api-client's allow-list.
+
+## Checkpoint 2026-11-28 18:40 — wave after #39: one draft stack PR (#40)
+
+- master = 9c5c6d4 (PR #39). Open: **PR #40 (draft), branch `stack/3`, worktree `.wt/stack3`**, head b2cbf25.
+  CI on GitHub was green on the previous head 82109ee; read the run that matches the current head.
+- Task branches merged into stack/3 with `tmp/container-merge.sh` (real merges; re-merge after each new commit):
+  - `mod/root-workflow-caller` a83da8b — root CI workflow + changed-line-coverage `--relative` fix. **Opus OK (round 4).** In stack.
+  - `mod/web-format-guard` 4b89976 — allow-lists, options checked by the compiler. No open blocker (round 4). In stack.
+  - `mod/ds-ui-scaffold` e82d3bc in stack; README correction staged/queued (round 4: one false sentence, fixed). No open blocker after it.
+  - `mod/web-api-client` a3ec8d6 in stack; round-7 closure STAGED in `.wt/apic` (src-content rule, pass-through probe, union of
+    fixtures, optional keys refused). Needs Linux live run + commit, then a verification-only round 8.
+  - `ops/monorepo-root-selftest-speed` b196f3f — 278 s → ~100 s. In stack. No Opus review (stress 5/5 under contention).
+  - `ops/train-selftest-speed` 8155347 in stack; round-2 closure STAGED in `.wt/trspeed` (unrecognised guard forms refused; 623 cases).
+- Blocker definition used from round 3 on (keeps rounds converging): not-closed item / false sentence / ordinary code refused with
+  no documented path / mistake-class hole in something promised. Everything else = warning for a follow-up.
+- Process fixes made in tmp scripts: a change under `prod-new/modules/<m>/` also runs `scripts/tests/<m>*-selftest.sh`;
+  `live-chain.sh <wt> <LIVE_VAR> <suite> <msg> x` = Linux live run then commit; queue scripts wait with pgrep on
+  `container-(commit|merge).sh` (never put the waited-for name in the waiter's own argv: it matches itself).
+  Template tests under `prod-new/template/scripts/tests/` are NOT run by container-commit (excluded on purpose): run them by hand.
+- Follow-ups noted, not started: root CI suite speed (batch mutants); train suite needs new hooks in the tool to go faster;
+  api-client optional keys; DS menu-button and tooltip idioms; `fast-check`/`zod` catalog lines + wiring web-react packages into
+  an assembled monorepo; content cache for suites (see notes/selftest-cost-and-cache-recon.md); root workflow never run on GitHub.
+- Next after this wave: web React app (needs api-client + format), DS components, browser e2e tier, then Phase 2.
+- 18:55 — api-client `20e53c0`: **Opus OK (round 8)**. Follow-ups (warnings, not started): the endpoint-reference rule matches by
+  NAME and over-blocks (an endpoint named `search`, `query`, `params`, `path`, `url`, `config`, `options`, `id`, `value` … fails
+  on shipped files; fix: flag only calls/uses as a value, skip locally declared names, document "name endpoints `<verb><Resource>`");
+  README "may not call an endpoint" is narrower than the rule; pass-through probe skips strings with `.max()` < 18 (add a short
+  marker); request.ts exempt from src-content; no selftest mutant for the reference branch nor for union→per-fixture.
+- `mod/ds-ui-scaffold` 24f551d and `ops/train-selftest-speed` 4519511 committed; third stack join running; train round 3 (verify) running.
+- 19:55 — stack/3 head eeda6ed (PR #40 draft): every piece has a verdict. Train selftest b0a371f **Opus OK (round 4)**; warnings
+  as follow-ups: `exit 0` inside a block skips the single-process self-check (set a flag before the summary, EXIT trap forces
+  rc 1); a section whose only activity is skips passes (`fs` on Linux); `CUR` not reset at block end / after the fixture loop;
+  nested guards only caught at run time; counts from a subshell are lost (latent).
+- Next stack (branches off stack/3, committed, NOT reviewed by Opus yet): `mod/web-react-wiring` 2967fe5 (module.json, catalog
+  fast-check+zod, assembly suite 131 cases); `mod/api-client-ref-rule` (reference rule by imports, marker ladder, export pins).
+  Third piece to build: tsc as a gate for TS package units in an assembled monorepo (today only `test` runs).
+- Leftover scratch not removed (an agent's rm was refused; do not remove on its behalf): /tmp/webwire.tjhoWw, /tmp/ww-*, /tmp/trs4_*.
+- 20:05 — PR #40 green on GitHub at eeda6ed (all three jobs); left as draft for the owner to ready+merge.
+- Next stack: `mod/web-react-wiring` 2967fe5 **Opus OK (round 1)**; warnings: `requires: []` hides the dependency on monorepo-root
+  for both package modules (honest fix: `requires: ["monorepo-root"]` + the suite's alone-loop adds the root); stale "seven-unit"
+  label in the assembly suite (:217,:222,:3); README lists only zod/fast-check as third-party; unused catalog entries in an
+  assembly without web-react undocumented; settings check accepts two packages with the same name (pre-existing).
+  `mod/ts-typecheck-gate` (based on the wiring branch) in progress. `mod/api-client-ref-rule` committed, Opus review launched.
+- 20:46 — **PR #41 (draft), branch `stack/4`, worktree `.wt/stack4`, head 6d67e6a, base `stack/3`** (stacked on #40): wiring
+  2967fe5 (Opus OK), ts-typecheck-gate d157a43 + wording fix (no open blocker), api-client-ref-rule d31f4ee + wording fix (no
+  open blocker). Container: 55 suites, 5123 cases green. GitHub CI does not run on a PR whose base is not master: after the
+  owner squash-merges #40, retarget #41 to master, merge master into stack/4, re-verify, read CI.
+- Follow-up wave launched off stack/4 (three agents, disjoint files): train selftest exit-flag/skip-only/CUR reset
+  (`.wt/trexit`); `requires: ["monorepo-root"]` for design-system and web-react (`.wt/modreq`); settings rules: vacuous
+  `typecheck` script and duplicate package names (`.wt/setrules`).
+- 21:10 — stack-5 wave (branches off stack/4): `mod/package-modules-require-root` 9128141 **Opus OK**; `mod/settings-rules-ts`
+  73f17bd (rules ts-typecheck / ts-test / pkg-name; root suite 548 cases) Opus review running; `ops/train-selftest-exit`
+  (exit flag, skip-only list, endsec stack; 655 cases) committing, then Opus review.
+  Follow-ups from the require-root review: the assembler should refuse monorepo-root (and so package modules) in the `single`
+  layout — today it writes the root + packages with `units: []` and only the settings check objects (my commit message for
+  9128141 describes this wrongly: say it right in the PR body); `requires` naming an unknown module gives "not selected", not
+  "unknown module" (assemble.py:651-654, 1015-1017); `--unit monorepo-root:x` satisfies `requires`; negative case only covers
+  the monorepo layout.
+- Leftover host scratch from agents (not removed): /tmp/webwire.tjhoWw, /tmp/ww-*, /tmp/trs4_*, /tmp/sr_*, /tmp/trs-*.
+- 21:28 — `ops/train-selftest-exit` e751420 **Opus OK**; follow-ups: nothing pins the suite's OWN exit trap (removing
+  `_exit_check` from line ~302 leaves the suite green; add a layout/grep case; the one-process exit0 case should check rc == 3);
+  `exec` inside a block ends a single process with 0 (bash runs no EXIT trap on exec; pre-existing); `_exit_check` is defined
+  ~40 lines after the trap that calls it; the "section still open" message lacks the section name in one-process mode.
+  `mod/settings-rules-ts` e2fe533 in Opus round 2 (verify). Stack 5 (`.wt/stack5`, branch `stack/5`, off stack/4) being joined.
+- 22:10 — **PR #42 (draft), `stack/5`, head 99e09ce, base `stack/4`**: require-root 9128141 (Opus OK), settings rules
+  73f17bd+e2fe533+wording (no open blocker after round 2), train exit e751420 (Opus OK). Container: 55 suites, 5249 cases.
+  Three stacked drafts wait for the owner: #40 (green on GitHub) ← #41 ← #42.
+- Next block started off stack/5: `mod/web-react-app` f93dfbf (`apps/web`, vite 8.3.8 + plugin-react 6.3.0, 194 tests,
+  live 150 ok on Linux, 28 mutants) — Opus review running; `mod/web-app-wiring` (`.wt/appwire`, on top of the app + stack/5):
+  unit `web`, placement `apps/**`, catalog lines, `requires` design-system, eleven units — agent running. Open design
+  question the wiring agent must report: does the app's typecheck/test need the theme package BUILT first.
+- 22:46 — `stack/6` (`.wt/stack6`, off stack/5) pushed at 0a17aec, NO PR yet: holds `mod/web-app-wiring` (app f93dfbf +
+  wiring 1caf03e + round-1 fixes 67c8e40). Container: 56 suites, 5393 cases green. The app ALONE (branch `mod/web-react-app`)
+  fails the assembly suite: never merge it without the wiring; all further app work happens in `.wt/appwire`.
+  App Opus round 2: round-1 closed; two blockers (ambient-global flags JSX prose; numeric helpers refused with no path) —
+  fix agent running in `.wt/appwire` (JSX tokeniser in the copied lexer; one counted ALLOW mechanism; pinned lists;
+  `appPath` helper). Then: live run on Linux + commit, re-join stack/6, Opus round 3 (verify), open the stack-6 PR on #42.
+- Commit scripts now also run the assembly suite for any change under `prod-new/modules/`.
+- Known gap (no rule): a `workspace:*` dependency whose target package is absent from the workspace.
+- 23:55 — **PR #43 (draft), `stack/6`, head ba2b9da, base `stack/5`**: app + wiring, tip `mod/web-app-wiring` 7dbb086.
+  App: **Opus OK (round 4)**; wiring: reviewed, wording fixed, no open blocker. Container: 56 suites, 5395 cases.
+  Four stacked drafts wait for the owner: #40 (green on GitHub) ← #41 ← #42 ← #43.
+  App follow-ups (warnings): statement-recovery fires on multi-line UI copy that starts like a statement ("import contacts
+  from a CSV file."): workaround `{'…'}` is in the lexer header and the rule text, NOT in the README, and its message wrongly
+  says "a `<` was read as an element that never closes"; a generic arrow WITH a return type is a false unterminated-jsx;
+  a mismatched closing tag gives no finding; no test pins that keyword-word prose ("type your name below") stays clean
+  (a mutant reducing the pattern to bare keywords passed all 403 tests).
+- Next in the plan: more design-system components (T30/T31), the browser test tier (T34), then Phase 2.
+- 2026-11-29 00:50 — `stack/7` (`.wt/stack7`, off stack/6) pushed at 2a75d6e, NO PR yet: `mod/web-app-followups` 8cb3b1c
+  (guard: prose no longer read as statements; mismatched tags; 478 tests) + `mod/web-e2e` 906357b (browser tier: 33 tests in
+  real Chromium against the production build + fake API serving recorded fixtures; runner 1.65.1, image
+  mcr.microsoft.com/playwright:v1.65.1-noble, user pwuser; catalog line added; app suite follows). Container: 57 suites,
+  5465 cases; live on the joined tree: app 249 ok, e2e 67 ok.
+  Browser tier Opus round 1: flows real (11 mutants RED), stable 8 runs; two blockers (state change after the last
+  `settled` unchecked; a spec importing the runner directly bypasses every guard) — fix agent running in `.wt/e2e`
+  (teardown re-check; run-time handshake + quote-agnostic scan; port pre-flight; visually-hidden idiom; more money cases).
+  Guard follow-ups: Opus review running.
+  Recipe for the e2e live section: `tmp/e2e-chain.sh` (browser image as pwuser, then app live, then commit).
+  Lesson: an agent that adds a dependency to a package must run THAT package's unit tests, not only its own new suite
+  (the app's guard test pinned the dependency set; caught by my chain before commit).
+- 2026-11-29 01:12 — PR #44 opened (draft, `stack/7` → base `stack/6`), head 05824f8: 57 suites, 5483 cases in the
+  container; live: e2e 103 ok, app 246 ok. Guard follow-ups 8cb3b1c: Opus OK. Browser tier round-1 fixes 24275a2
+  (teardown final-state check; handshake reporter + config-load scan; port pre-flight; 54 tests): Opus round 2
+  (verification) running. Chain used: `tmp/e2e2-chain.sh` (e2e live → app live → commit → join).
+- 2026-11-29 02:03 — browser tier round 2 closed in df89a50 (mark set by the guarded page; context-level listeners +
+  per-page teardown; browser proxy; pinned origins; hermetic 80, live 136, 54 tests). stack/7 = 8289c83, 57 suites,
+  5497 cases, pushed (PR #44). Opus round 3 (verification) running. Chain: `tmp/e2e3-chain.sh`.
+  Next after OK: wire the browser tier into the monorepo gates/CI (runner image + theme build).
+- 2026-11-29 02:25 — browser tier Opus round 3: no code blocker; two false README sentences fixed by me in fa46943
+  (wording; not re-reviewed). stack/7 = 39778fe (57 suites, 5497 cases; live e2e 136, app 246). PR #44 body updated.
+  Follow-ups: live cases for a test's own `page.route` and for `page.context().browser()`; message hint for inline
+  `import('…').Page`. NEXT: wire the browser tier into monorepo gates/CI (stack/8).
+- 2026-11-29 02:40 — stack/8 in progress: wire the browser tier into the monorepo root. CONTRACT: a TS app has a
+  tier iff package.json has script `e2e`; then `e2e/runner-image` (one line, `<registry>/<path>:<tag>@sha256:<64hex>`)
+  is mandatory; optional script `e2e:prepare` runs first; root runs `pnpm --dir <unit> run e2e` after a frozen
+  install, in that image, as uid 1001 with host IPC; root sets no runner-specific variable.
+  Two agents in parallel, disjoint files: `.wt/e2eci-root` (mod/e2e-ci-root: workflow job `e2e` inside
+  monorepo-ci.yml, matrix outputs `e2e`/`has_e2e`, rules `e2e-image`/`e2e-script`, `make e2e`, both root suites) and
+  `.wt/e2eci-web` (mod/e2e-ci-web: image file, `e2e:prepare`, READMEs, e2e/app suites; proves the tier as uid 1001).
+  Image digest on this machine: sha256:1507cbfc…5579. Then: join both in stack/8 off stack/7, assembly suite, Opus.
+- 2026-11-29 03:08 — stack/8 = d1b8d3b pushed, PR opened (draft, base stack/7): mod/e2e-ci-web = 1c5fa77 (app side)
+  + 743f8dd (root side; applied as a patch from `.wt/e2eci-root`, whose staged copy is now stale — ignore that
+  worktree). Opus round 1: e2e path proven on an assembled 11-unit monorepo (54 passed), injection probes refused;
+  2 blockers (step-level `if` with the language selector skips the tier step unnoticed; READMEs said `make e2e`
+  runs in the image) — fix agent running in `.wt/e2eci-web`. Then: container-commit there, container-merge into
+  stack8, Opus round 2.
+  Lesson: a new make target appended to a `.PHONY` list broke an assembly-suite mutant anchored on end of line;
+  agents cannot run the Linux-only suites, so "no change needed in suite X" from an agent is unverified.
+- 2026-11-29 03:36 — PR #45 (stack/8 → stack/7) head 4afa36d: 57 suites, 5638 cases. Round-1 fixes f41b452 on
+  mod/e2e-ci-web (step `if` only in `units`; exact key sets for job `e2e`; one link check; port bound). Opus round 2
+  running. Lessons: (1) the suite's `vmut` helper replaces the FIRST occurrence only — a mutant's `old` text must be
+  unique in the script (two mutants hit another function and were vacuous); (2) an agent that cannot run a suite
+  must reproduce a mutant WITH THE SUITE'S OWN HELPER, not by hand.
+- 2026-11-29 04:10 — PR #45 head fed3198 (57 suites, 5649 cases). Round-2 fixes d82bc46 (env values + step list of
+  job `e2e` pinned; checkout mutant reads the workflow; leading-zero ports). Opus round 3 running.
+- 2026-11-29 04:20 — PR #45 (stack/8, head fed3198, 5649 cases): Opus round 3 = OK, no blocker. Follow-ups: require
+  step 0 of job `e2e` to be the checkout with `with == {persist-credentials: false}` by RULE (+2 mutants); README to
+  name where the suite pins the job shape (E2E_STEPS table, timeout, mutant anchors); root suite's new vmut anchors
+  verified only in my container. In progress: `.wt/a11y` (mod/web-e2e-a11y off stack/8): accessibility scan in the
+  browser tier's shared fixture → stack/9.
+- 2026-11-29 05:05 — stack/9 in progress (`tmp/q10.sh` running: a11y chain → commit → join into `.wt/stack9`):
+  mod/e2e-ci-followups f59a375 (every checkout step's `with` pinned exactly; CI suite 200 cases; NOT Opus-reviewed)
+  + mod/web-e2e-a11y (`.wt/a11y`, staged): accessibility scan in `settled()` + teardown, tags wcag2a/aa, 21a/aa,
+  22aa, scanner pinned 4.14.0 (4.14.1 younger than minimumReleaseAge), violations AND incompletes fail, exception
+  table empty, app clean; 70 tests ~23 s (cap 25 s: borderline), live suite 351 s (too slow: follow-up).
+  After join: open PR (base stack/8), Opus review of both pieces.
+- 2026-11-29 05:32 — PR #46 opened (stack/9 → stack/8), head 56c582e: 57 suites, 5706 cases; live e2e 208, app 259.
+  Checkout piece: Opus r1 blocker (checkout replaceable in 3 jobs) fixed in c7540fb (step 0 of each listed job must
+  be the pinned checkout; CI suite 208 cases); Opus r2 running. A11y piece (1ce4768): Opus r1 = 2 blockers — the
+  result memo keyed on page SOURCE returns clean for 6 undeclared state kinds (checked, invalid value, dark scheme,
+  hover, shadow root, iframe); README exception steps not green (count pinned twice). Fix agent in `.wt/a11y`:
+  DECISION: measure no-memo / shipped / rendered-result key (screenshot hash + aria snapshot); delete the memo if
+  no-memo ≤ 30 s, else ship the rendered key with the six cases as self-tests; + dark-scheme project, exact engine
+  pin, end-of-run stale check, live suite builds once. Then: chain (tmp/a11y-chain.sh pattern), join both into
+  stack9, Opus r2 on a11y.
+- 2026-11-29 06:20 — PR #46 head 9cf106a: 57 suites, 5729 cases; live e2e 231, app 259. Checkout piece c7540fb:
+  Opus r2 OK. A11y piece 1dddd5f (memo deleted; `narrow-dark` project; end-of-run stale check; one count owner;
+  88 tests): Opus r2 running. Open decision for the owner (not blocking): exact pin of the scanner ENGINE needs the
+  root's `supply-override` rule widened for one package; today the assembled repo's lockfile fixes it.
+  Infra note: container-commit hit "ABORT: tool install" once (apt/network flake); a plain retry passed.
+- 2026-11-29 06:45 — A11y Opus r2: blocker 1 closed (every state scanned); 3 new problems in what was added for the
+  warnings: end-of-run stale check misjudges "whole run" (CLI grep never reaches config.grep; `--list` and
+  `--grep-invert` fail with a matched entry); two hermetic mutants anchored on the EMPTY table `= [];`; a vacuous
+  mutant on dead code. DECISION: no whole-run detection — remove the end-of-run check; validate each exception's
+  states/widths/schemes STATICALLY at config load against settled() labels and configured projects. Fix agent in
+  `.wt/a11y`. Tier wall measured by Opus: 30-33 s idle (4 projects), 47-72 s loaded: my 25 s cap is not met;
+  README to state real numbers. Then: e2e chain + commit + join (tmp/q10.sh pattern) and Opus r3.
+- 2026-11-29 07:25 — PR #46 head 35674c5: 57 suites, 5738 cases; live e2e 250, app 259. A11y r2 fixes 4866f3a
+  (static validation of exception coordinates at config load; end-of-run check removed; 96 tests). Opus r3 running.
+  Lesson: agents' "shellcheck clean" claims are not reliable (5 SC1007 warnings reached my container: `CI= cmd`);
+  the container's check-fast is the gate — keep it before every commit.
+- 2026-11-29 08:12 — PR #46 head 709bf08: 57 suites, 5746 cases; live e2e 260 (313 s), app 259. A11y r3 fix 3fc6fff
+  ((width, scheme) pair rule; aliased `settled` import refused; `lex` scanner instead of a comment regex; hermetic
+  174). Opus r4 running (asked to attack `lex` with regex literals). One unexplained live failure seen once by the
+  implementer under load ("a filtered run that leaves the entry's state out is not green"); my rerun green.
+  FOLLOW-UP #1 after this PR: the live e2e suite takes 5-8 min and is load-sensitive.
+- 2026-11-29 08:30 — A11y Opus r4: pair rule closed; new blocker: hand-written `lex` breaks on regex literals (a
+  `/*` in a URL regex swallows the file → a legitimate exception refused). My first decision (use the TS parser) was
+  based on a FALSE fact: the app's `typescript` is 7.0.2 (native port), no in-process `createSourceFile`; the agent
+  bailed correctly. NEW DECISION: no source scanning at all — a declared `as const` STATES list in
+  e2e/support/constants.ts, `settled(page, label: StateLabel)` (type check in `pnpm e2e` + a run-time membership
+  check), exceptions validated against the list; delete findSettledLabels/lex/alias+wrapper+non-literal refusals;
+  one hermetic text check that each listed label appears in a flow spec. Agent running in `.wt/a11y` (HEAD 3fc6fff).
+  Lessons: verify a dependency's API before designing on it; three rounds of holes in source-scraping machinery →
+  replace scraping with a declared list + the type system.
+- 2026-11-29 09:05 — PR #46 head 0f9455a: 57 suites, 5754 cases; live e2e 274 (408 s), app 259. A11y redesign
+  fdef3b2 (declared STATES list + typed `settled`; scanner deleted; hermetic 182). Opus r5 running.
+- 2026-11-29 09:25 — PR #46 head f8a0458 (stack/9): 57 suites, 5754 cases. A11y: Opus r5 = design holds; one
+  point (mutant anchored on the END of STATES) fixed by me in 54e3492, verified with PKG_SRC on a copy with a ninth
+  state (182 ok); not re-reviewed. Both pieces of #46 closed. NEXT (stack/10, `.wt/e2espeed`,
+  mod/web-e2e-live-speed): the live section of web-e2e-selftest.sh takes 5-8 min (≈ 40 tier runs) and is
+  load-sensitive — cut it.
+- 2026-11-29 10:08 — stack/10 in progress (`tmp/q14.sh` then `tmp/q15.sh` running: e2e-speed chain → ds live+commit →
+  join into `.wt/stack10`): mod/web-e2e-live-speed (`.wt/e2espeed`, staged: live suite 286 s → 166-216 s, target 150
+  NOT met; narrowed mutant selections; ONE shared control for preview-only mutants — agent's judgement call, ask
+  Opus; first-render wait bound 30 s in fixtures) + mod/ds-ui-form-controls (`.wt/dsform`, staged: Input, Checkbox,
+  Switch; hermetic 147, live 287 / 129 mutants; README "adding a component" gaps reported: nothing enforces
+  logical-only CSS properties, focus-ring placement text-matched only; no control-size token).
+  After join: open PR (base stack/9); Opus reviews of both. Old `.wt/dsui` (mod/ds-ui-scaffold) is a stale merged
+  worktree — leave it.
+- 2026-11-29 10:25 — PR #47 opened (stack/10 → stack/9), head 96d3b5e: 57 suites, 5788 cases. Pieces:
+  mod/ds-ui-form-controls 9e3705e (Input, Checkbox, Switch; ds live 287 / 129 mutants) and mod/web-e2e-live-speed
+  709a772 (live e2e 277 ok, 256 s in my run). Two Opus reviews running (DS: a11y decisions were cited from memory —
+  asked to check; speed: asked whether a narrowed `--grep` can select ZERO tests and read as RED = vacuous, and to
+  judge the shared control).
+- 2026-11-29 10:50 — #47 pieces: e2e-speed Opus r1 = no proof weakened, shared control judged sound, one false
+  comment fixed by me (first-render wait throws at its 30 s bound; cost stated: the tier no longer notices a slow
+  first render). DS form controls: Opus r1 = 2 blockers (controlled Checkbox loses mixed state without a re-render;
+  README-section exemption by NAME lets a real Divider skip docs) — fix agent in `.wt/dsform` (also: logical-only
+  CSS refusal in the grammar, name required by types, role owned, Input type list). A11y decisions VERIFIED against
+  fetched W3C text (ARIA in HTML: switch allowed on input checkbox, MUST NOT aria-checked there; HTML-AAM 3.5.59:
+  indeterminate → mixed, working draft; APG switch: Space toggles, Enter optional).
+- 2026-11-29 11:05 — PR #47 head dfd79f4: 57 suites, 5792 cases. DS r1 fixes 2c70799 (ds live 314 ok; hermetic
+  151; vitest 486); e2e-speed d9280a6 (comment fix). Opus r2 on DS running.
+- 2026-11-29 11:36 — PR #47 head 1b9c4d1: 57 suites, 5792 cases. DS r2 fixes 29b29cc (DistributiveOmit exported;
+  try/finally write-back; whole-directory exemption; asymmetric shorthands refused; ds live 325 ok). Opus r3
+  running. Note: the implementer's second live run was refused by the permission system; my own pre-commit gate ran
+  the live suite (surfaced to the owner). It caught a stale mutant anchor, fixed by me.
+- 2026-11-29 11:45 — PR #47 (stack/10, head 1b9c4d1, 5792 cases): DS form controls Opus r3 = OK; e2e-speed closed.
+  Both pieces done. DS follow-ups: radius check splits `/` inside calc(); `filesOf` EISDIR on a sub-directory;
+  doc comment of `Named` displaced by `DistributiveOmit`; throw test lacks the propagation assert.
+  EIGHT stacked draft PRs (#40..#47) complete; #40 still awaits the owner's merge.
+  NEXT candidates: DS components batch 2 (IconButton, Select, Badge, Card, Callout, Divider); rendered (real layout
+  engine) checks for the DS; parallel lanes to bring the e2e live suite under 150 s; then Phase 2.
+- 2026-11-29 12:05 — stack/11 in progress, two agents, disjoint files:
+  `.wt/dsb2` mod/ds-ui-batch2 (IconButton, Badge, Card, Callout in packages/ui; STOP rule on missing tone tokens);
+  `.wt/e2ekit` mod/ds-gallery (a gallery APP in design-system/apps/gallery on the existing browser tier: rows
+  discovered from packages/ui/test/rows; support files COPIED from the web app with a byte-identity drift check;
+  checks: focus ring, RTL mirroring, target size, forced colours, reduced motion; known-failure list for findings).
+  Decision note: notes/ds-rendered-checks-options.md (option B chosen; story tool refused by release-age rule, TS 7
+  docgen incompatibility and vitest 3/5 skew). Extraction of a shared e2e kit = later task.
+- 2026-11-29 12:25 — stack/11: mod/ds-ui-batch2 committed 6a54838 (IconButton, Badge, Card, Callout; ds live 374 ok;
+  vitest 647; hermetic 177); Opus r1 running. A11y facts fetched: 1.4.1, 2.5.8 (24×24, AA), live-region container must
+  pre-exist (ARIA22/ARIA19), section-with-name = region landmark vs article not a landmark — CONFIRMED; "the
+  authoring practices ask for few landmarks" NOT FOUND on the landmark page → README Card paragraph (~:203-205) to
+  reword after the review; "span has no role" → it has the generic role (wording). mod/ds-gallery (`.wt/e2ekit`):
+  agent running. ds live suite now ~310-370 s (needs the same diet as the e2e one).
+- 2026-11-29 12:45 — stack/11: mod/ds-gallery committed c3d9b3f (gallery app; live 71 ok in 186 s; 271 browser tests;
+  assembly suite green with 12 units); Opus r1 running. REAL FINDING: Switch `on` thumb not mirrored under
+  dir=rtl with an LTR lang — the production build lowers `.thumb:dir(rtl)` to a `:lang(...)` list; 2 entries in the
+  gallery's KNOWN_FAILURES. Fix to dispatch AFTER the batch-2 fix agent releases packages/ui (candidates: raise the
+  apps' CSS build target, or make Switch not need a direction selector — prefer the component-side fix; then delete
+  the known-failure entries). mod/ds-ui-batch2: Opus r1 = 1 blocker (README four-parts promise checked only for
+  hand lists; Button section has none) + recogniser blind spots; fix agent running in `.wt/dsb2`.
+- 2026-11-29 13:10 — stack/11, three agents running, disjoint files:
+  (1) `.wt/dsb2` mod/ds-ui-batch2 @54077db (r1 fixes committed; ds live 390 ok): Opus r2 running.
+  (2) `.wt/e2ekit` mod/ds-gallery @c3d9b3f: Opus r1 = 2 blockers (KNOWN_FAILURES entry excuses ANY problem in its
+      row; README sentence about refused helper imports false — a helper import bundles the test runner); fix agent
+      running (entries carry a `match`; plugin refuses test imports; browser-normalised colours; forced-colours probe).
+  (3) `.wt/swfix` mod/ds-switch-rtl (off 54077db): fix the Switch RTL defect in the COMPONENT (no direction
+      selector, no x-axis translate) + scan refuses `:dir(` and x-axis translate; proof against a read-only gallery
+      snapshot at tmp/galsnap (commit c3d9b3f). After it lands the gallery's two KNOWN_FAILURES entries must be
+      deleted (they will report stale) — do that when joining stack/11.
+  Join order for stack/11: batch2 → switch-rtl (descends from batch2) → gallery (+ delete the two entries).
+- 2026-11-29 13:20 — batch2 Opus r2: r1 blocker closed (four parts for all; Button section correct); NEW blocker:
+  a component whose rows are ALL disabled is classified non-interactive (rendersFocusable reuses
+  keyboardFocusable) → escapes the focus-ring and name rules. Also: `data-row-content` marker usable by anyone;
+  a bare/`*` `:focus-visible` target would let every component pass; `tone-cue: text` exemption not pinned to a
+  list. Fix to dispatch ON TOP of the Switch agent's branch (`.wt/swfix`) once it hands back (same files:
+  test/css.ts, test/support/rendered.ts, selftest) — do not run both at once.
+- 2026-11-29 13:40 — Switch RTL fix committed 631c1cc on mod/ds-switch-rtl (`.wt/swfix`, descends from batch2
+  54077db): logical inset instead of x translate + `:dir(rtl)`; scan refuses `:dir(` and x-axis movement; browser
+  proof ±12 px inside the track; ds live 392 ok. NEW FINDING from running the gallery with the newer package: 14
+  IconButton rows fail at 360 px (6 overflow, 8 scan). Agent running in `.wt/swfix`: PART A diagnose+fix IconButton
+  with proof against tmp/galsnap2 (gallery @1ed26cc); PART B batch2 Opus r2 blocker (disabled-only rows escape the
+  rules) + marker/universal-target/exemption pins. Gallery: Opus r2 = 1 small blocker (stub shape rule matched by
+  import spelling) — fix agent resumed in `.wt/e2ekit`.
+  JOIN PLAN for stack/11: mod/ds-switch-rtl (carries batch2) + mod/ds-gallery, then delete the two Switch entries
+  of the gallery's known-failures (pinned count 2 → 0 in ds-gallery-selftest.sh) in a follow-up commit, run the
+  gallery live suite on the JOINED tree before opening the PR.
+- 2026-11-29 14:05 — Gallery (mod/ds-gallery @70059ab): Opus r3 = OK, no blocker. Follow-ups: a template-literal
+  `import()` without substitutions is not judged; the pattern-breadth rule is bypassable by a leading `^.*`; the
+  `m` flag accepted; probes' in-page changes have live cases only. Remaining for stack/11: the IconButton + batch2
+  r2 fix agent in `.wt/swfix` (then commit, Opus on switch fix + that fix), join, delete the two stale entries.
+- 2026-11-29 14:30 — OWNER MERGED THE WHOLE STACK: PR #47 retargeted to master and squash-merged (4955ccf), CI on
+  GitHub green (db, gates 16 min, scaffold); master tree == stack/10 tree; #40–#46 closed by the owner (content
+  landed in #47). No open PR. stack/11 must now be cut from origin/master (not stacked): join mod/ds-switch-rtl
+  (carries batch2 + IconButton fix, commit gate running) + mod/ds-gallery @70059ab (Opus r3 OK), then delete the two
+  stale Switch entries in the gallery's known-failures (pin 2 → 0), run the gallery live on the JOINED tree, open the
+  PR against master, Opus on the unreviewed parts (switch fix, IconButton + interactivity fix).
+  What is left of the plan (checked by file presence on master): DS components second half + docs; e2e adversarial +
+  visual; prod-spec greenfield + prod-new module selection; frontend agents; demo in CI; db migrations + typed
+  queries + db-timescale module; de-Go of other skills + Rust/Python adapters; eval corpora prod-spec/prod-new;
+  dimensions 28–32; Phase 2 (papers loop) not started.
+- 2026-11-29 14:40 — stack/11 join first attempt CONFLICTED (task branches descend from the unsquashed stack; master
+  holds its squash). Fixed without content change: `git merge -s ours origin/master` in mod/ds-switch-rtl (6a45103)
+  and mod/ds-gallery (acf53e7), trees verified unchanged; join relaunched. LESSON: after the owner squash-merges a
+  stack, record master as merged (-s ours, only when master tree == the stack tip the branch descends from) before
+  joining. LESSON 2: the validator refuses a multi-commit dispatch (one task per dispatch) — one commit per review.
+  Switch fix 631c1cc: Opus = OK (browser: ±12 px inside the track for ltr/rtl × en/ar, dir on an ancestor, an ltr
+  island; 19 `:lang(` before, 0 now; scan rule accepts/refuses as documented). FOLLOW-UP of weight: the fix holds
+  only for build targets that support logical insets natively (an old target lowers `inset-inline-start` to
+  left/right under the same language list): declare a browser floor in the DS README (and in the apps' build config).
+  Other follow-ups: README silent on `[dir=rtl]` attribute selectors; indirection through a custom property and
+  box-shadow x offsets not seen by the scan; a README sentence points at the gallery (true once joined).
+- 2026-11-29 14:50 — stack/11 JOINED on master: `.wt/stack11` @e66d6eb (144 ahead of master), 58 suites, 5883 cases,
+  pushed; NO PR yet. Icon/interactivity commit fdfb9ab: Opus = changes required (README: glyph-in-name rule missing;
+  step 4 out of date) + real defects (an <img> icon spills out; Button's own icon slot unsized: 312×160; loading not
+  square) + browser floor to declare. Two agents running, disjoint files:
+  `.wt/swfix` (packages/ui: those fixes; proof vs tmp/galsnap2) and `.wt/stack11` (gallery only: delete the two
+  stale Switch entries, containment on both axes, target size for every interactive row, fit the bigger tier in
+  its timeout). Then: commit each (gallery via a chain on stack11; ui via q18), merge mod/ds-switch-rtl into
+  stack11 again, run the gallery live on the final joined tree, open the PR against master, Opus on the deltas.
+- 2026-11-29 15:10 — `.wt/swfix`: ui fixes for the icon/interactivity review staged and in my commit gate (Button owns
+  its icon slots; img icons; loading keeps size; README glyph-in-name + step 4; ring ownership; browser floor). Browser
+  floor VERIFIED from the compatibility data: package floor Chrome/Edge 89, Firefox 85 (NOT 78 as the README says —
+  fix after the commit lands, drop the "to verify" marker), Safari 15.4; `:dir()` only since Chrome 120.
+  `.wt/stack11` gallery agent still running (stale entries, containment both axes, target size for every interactive
+  row, tier time). After both: merge mod/ds-switch-rtl into stack11 again, gallery live on the final tree, PR.
+- 2026-11-29 15:25 — ui commits 0123ea1 + e875a5c (mine: floor sentence) on mod/ds-switch-rtl: Opus = CHANGES REQUIRED.
+  MY sentence was false: it said the floor is limited by logical corner radii, which no shipped stylesheet uses
+  (I trusted the implementer's feature list), and omitted `accent-color` (Checkbox). DECISION: the floor becomes a
+  TEST — a feature table (feature → versions, role required/enhancement), every CSS feature used must be in the
+  table or a pinned universal list, the floor is computed, the README numbers are compared with it; I verify each
+  table row against the compatibility data after the agent hands back. Also in that fix: size the svg/img not the
+  slot (text glyphs got 24 px boxes), icon-only Button loading size jump, glyphNameFinding (svg title; word
+  boundaries), Card row with an unstyled 54.5×21 button (the gallery's single known failure). Agent in `.wt/swfix`.
+  `tmp/q19.sh` running: gallery live + commit on stack11 → merge mod/ds-switch-rtl → gallery live on the joined
+  tree. After the ui fix lands: merge again, delete the gallery's Card known-failure (pin 1 → 0), gallery live, PR.
+  LESSON: never state a derived fact (a floor, a count) in prose from an agent's list; make it computed and tested.
+- 2026-11-29 15:45 — mod/ds-switch-rtl @298b475 (floor as a test: computed Chrome/Edge 88, Firefox 85, Safari 15.4;
+  svg/img sized not the slot; loading keeps size; glyph visible words; Card row uses Button + pinned
+  CONTENT_COMPONENTS; ds live 436 ok). Table rows verified from the compatibility data; my correction staged and in
+  the commit gate (5 rows verified; accent-color Safari 26.2; forced-colors Safari 16). The 52-entry universal list
+  is still unverified (5 sampled: below the floor). stack/11 @6be455f lacks 298b475+: gallery live on it gave 99/101
+  (two gallery mutants anchor on IconButton.css text that moved to Button.css).
+  NEXT: after the gate → container-merge mod/ds-switch-rtl into stack11 → gallery follow-up agent on stack11
+  (re-anchor the two mutants on stable text or fail clearly when the package moved it; delete the Card known failure,
+  pin 1 → 0) → gallery live on the final tree → open the PR against master → Opus on the unreviewed deltas
+  (298b475 + the table correction; gallery 8d39423 + follow-up).
+- 2026-11-29 16:00 — PAUSED BY THE HARNESS: my commit gate (design-system live suite in a container) was stopped
+  because the machine was critically low on memory; the note says not to restart it unless the owner asks. I
+  stopped my own leftover container (ps-live-49999). Nothing of mine is running.
+  State to resume from: `.wt/swfix` (mod/ds-switch-rtl @298b475) has STAGED, uncommitted: test/browser-floor.ts
+  (5 rows verified; accent-color Safari 26.2; forced-colors Safari 16) and test/browser-floor.test.ts (the null-floor
+  test makes its own missing version — my first attempt broke that test, caught by the gate). Commit message:
+  tmp/swfix-msg.txt; gate: `bash tmp/q18.sh`.
+  Then: container-merge mod/ds-switch-rtl into `.wt/stack11` (@6be455f) → gallery follow-up agent (re-anchor the two
+  mutants that point at IconButton.css text now in Button.css; delete the Card known failure, pin 1 → 0) → gallery
+  live on the final tree → PR against master → Opus on 298b475 + table correction and on gallery 8d39423 + follow-up.
+- 2026-11-30 00:00 — RESUMED (owner: clean up and resume the loop). Cleanup: job scratch 377 → 37 dirs; 14 dead
+  worktrees removed (3 review checkouts + 11 whose content is in master) and 13 dead records pruned; chain scripts
+  now stop their own container on exit/kill. No container of mine was left; the 8 `agent-guard-*` containers are
+  another project's and untouched. RULE while memory is tight: ONE container at a time; no agent with a container
+  while a chain of mine runs.
+  Table correction committed bcbe7e4 on mod/ds-switch-rtl (ds live 436 ok) after two self-inflicted failures (a test
+  that used the corrected row as its example; a mutant anchored on the corrected line). container-merge of
+  mod/ds-switch-rtl into stack11 running. Next: gallery follow-up agent on stack11 (re-anchor 2 mutants; delete the
+  Card known failure, pin 1 → 0) → gallery live → PR against master → Opus (298b475+bcbe7e4; gallery 8d39423+).
+- 2026-11-30 00:30 — stack/11 @528d630 = master + final package (bcbe7e4) + gallery; pushed, 58 suites / 5890 cases.
+  Gallery follow-up STAGED, uncommitted, in `.wt/stack11` (README, known-failures.ts → empty list, ds-gallery-selftest:
+  EXTERNAL ANCHORS block of 11 + hermetic check_anchors; hermetic 69 ok; live 102 ok / 1 failed).
+  The 1 failure is a NEW PACKAGE DEFECT the gallery found: Button "leading and trailing icons, loading" — the 16 px
+  spinner sticks out of a text-glyph icon slot (~9.6 px). Fix dispatched to Sonnet on `.wt/swfix`: the slot's minimum
+  size = the spinner's size, always, from one source.
+  NEXT: gate + commit the fix in swfix (`bash tmp/q18.sh` after rewriting tmp/swfix-msg.txt) → stack11 must be clean
+  for container-merge: save the staged gallery diff as a patch (`git diff --cached > tmp/gal-fu.patch`), reset, merge
+  mod/ds-switch-rtl, re-apply + stage → `bash tmp/gallery11-chain.sh` (gallery live on the final tree, then commit
+  with tmp/gallery-msg.txt, to rewrite) → PR against master → Opus.
+- 2026-11-30 00:40 — Button fix committed e48304c on mod/ds-switch-rtl (ds live 438 ok): `--_spinner-size` on
+  .ds-button, read by the spinner's sizes and the icon slot's two minimums. Running `tmp/q20.sh`: stash the staged
+  gallery follow-up (also saved as tmp/gal-fu.patch) → container-merge mod/ds-switch-rtl into stack11 → stash pop +
+  stage → gallery hermetic → `gallery11-chain.sh` (gallery live on the final tree, commit with tmp/gallery-msg.txt).
+  If the command was cut at 10 min: check `git -C .wt/stack11 stash list` and resume at the step that is missing.
+  NEXT: PR for stack/11 against master (draft) → Opus, one commit per dispatch: package 298b475..e48304c deltas,
+  gallery 8d39423 + follow-up.
+- 2026-11-30 01:05 — PR #48 OPEN (draft): stack/11 @f32efb4 against master. Joined tree green: check-fast, touched
+  suites, baseline 58 suites / 5893 cases; gallery live 103 ok on the final tree (tier 57 rows, 459 tests); ds live
+  438 ok. Gallery follow-up committed 8e095f6 (known failures empty; EXTERNAL ANCHORS + check_anchors).
+  Opus review of the package batch (diff e875a5c..e48304c, checkout .wt/rv-pkg) dispatched. NEXT, one at a time:
+  act on its verdict; then Opus on the gallery deltas (70059ab..8e095f6 under apps/gallery + ds-gallery-selftest);
+  read CI on #48; hand the owner the merge one-liner only when both are OK. Body file: tmp/pr-stack11.md.
+- 2026-11-30 01:15 — Opus on the package batch (e875a5c..e48304c): CHANGES REQUIRED. Blockers: (1) nesting without
+  `&` and at-rules nested in a style rule are invisible to the floor collector; (2) media-query syntax (`or`, ranges)
+  invisible, and the reduced-motion guard accepts it; (3) README still says the slot has no minimum. Warnings: floor
+  sentence checked with toContain (a second contradicting one passes); `has(children)` counts false/''. Missing test:
+  same-source pin only reads the exact selector. GOOD: the test narrowing in e48304c is honest; versions spot-checked.
+  Fix dispatched to Sonnet on `.wt/swfix` (decision: REFUSE nested rules and any media prelude outside an allow-listed
+  grammar, rather than collect them). NEXT: my gate (`tmp/q18.sh`, rewrite tmp/swfix-msg.txt) → container-merge into
+  stack11 → gallery hermetic (anchors) + gallery live → Opus re-review of that one commit → Opus on gallery deltas.
+  Review checkout `.wt/rv-pkg` (detached e48304c) can be removed/re-created at the new head.
+- 2026-11-30 01:45 — Review fixes committed f61bbbf on mod/ds-switch-rtl (ds live 456 ok): nested rules refused;
+  media prelude read by one allow-list function (parseMedia), other at-rules refused; reduced-motion guard through
+  it; README corrected; floor sentence exactly once; `has` = isPresent; spinner-size pin across all sheets. PR #48 CI
+  was green on f32efb4 (db, scaffold, gates 17 min). Running `tmp/q21.sh`: container-merge into stack11 → gallery
+  hermetic → gallery live (gallery11-chain; nothing staged, so its commit step is expected to say nothing to commit).
+  NEXT, one container at a time: Opus re-review of f61bbbf (diff e48304c..f61bbbf, checkout .wt/rv-pkg2; 9 files,
+  +342 −19) → Opus on gallery deltas (70059ab..8e095f6) → update PR body (tmp/pr48-live.md) → merge one-liner.
+- 2026-11-30 02:00 — stack/11 @7e255a1 (pushed): review fixes joined; baseline 5893 unchanged; gallery hermetic 68 ok,
+  gallery live 103 ok on the final tree. OPUS OK on the package (round 4, f61bbbf): no blockers; warnings (contrived):
+  reduced-motion off-switch ignores media type / enclosing @media; VERSION_CLAIM misses wide table cells and
+  number-first wording; spinner sized via a selector that does not name it; [] / empty fragment count as present.
+  Missing tests: `:is()` spinner subject mutant green; `none` floor-claim mutant green; refused at-rules have one
+  generic branch. → follow-up batch for stack 12, not blockers. PR body updated (tmp/pr48-live.md).
+  Opus on the gallery deltas dispatched (checkout .wt/rv-gal @7e255a1). NEXT: its verdict → if OK and CI green on
+  7e255a1: mark-ready one-liner to the owner; then stack 12 = DS components second half + the review follow-ups.
+- 2026-11-30 02:10 — OPUS OK on the gallery follow-ups (7e255a1): no blocker, no coverage lost. Warnings → stack 12:
+  the known-failure pin counts one-line entries only (count inside the brackets instead); nothing hermetic forces live
+  mutants to use the anchor block; no hermetic mutant for `judgeTargets([])`. EVERY PIECE OF STACK 11 NOW HAS AN OPUS
+  OK. PR #48 body updated. Waiting only on CI `gates` for head 7e255a1 → then hand the owner the merge one-liner.
+  STACK 12 PLAN (after #48 merges; cut from master, `git merge -s ours` not needed if cut fresh): (a) review
+  follow-ups: package warnings + gallery warnings above; (b) DS components second half + docs; then the remaining
+  plan list in the 15:25 checkpoint (e2e adversarial/visual, prod-spec greenfield, frontend agents, db-timescale…).
+- 2026-11-30 02:15 — Merge one-liner for #48 handed to the owner (ready + watch checks + squash). STACK 12 started,
+  stacked on stack/11: `.wt/dsfu` branch `mod/ds-review-followups` (from 7e255a1), Sonnet closing the package review
+  warnings (off-switch type/enclosing query; browser names outside the floor sentence refused; spinner :is() test +
+  rendered check if jsdom allows; isPresent for arrays/fragments; table-driven refused at-rules). Gate for it:
+  live-chain on .wt/dsfu (copy tmp/q18.sh with W=dsfu) . Then: gallery warnings (pin counts inside the brackets;
+  hermetic rule that live mutants take anchors from the block; hermetic mutant for judgeTargets([])) on a second
+  branch, ONE container at a time. When #48 is squash-merged: cut `stack/12` from master and bring the task branches
+  with `git merge -s ours origin/master` only if master's tree == 7e255a1's tree.
+- 2026-11-30 02:25 — #48 OPEN, mergeable, CI green on 7e255a1, every piece Opus OK; one-liner given to the owner.
+  Stack 12 task branches (both from stack/11 @7e255a1):
+  · mod/ds-review-followups (.wt/dsfu) @d107c95, pushed (ds live 469 ok): 4 of 5 package warnings closed. The 5th
+    (second floor claim) re-dispatched with a narrower rule: per README paragraph, a browser name + a version claim
+    may not co-occur outside the computed sentence (agent runs unit tests only; my gate `tmp/q22.sh` with a new
+    tmp/dsfu-msg.txt runs the live suite).
+  · mod/ds-gallery-followups (.wt/galfu): Sonnet on the 3 gallery warnings, hermetic only (no container). My gate:
+    gallery live on the joined tree after merging both branches into a `stack/12` cut from stack/11 (or from master
+    once #48 is merged).
+  Two agents in parallel is fine here: only ONE of them uses a container.
+- 2026-11-30 02:40 — Stack 12 task branches both committed and pushed: mod/ds-review-followups @ca7d37e (ds live
+  471 ok; all 5 package warnings closed; floor-claim rule is per README paragraph) and mod/ds-gallery-followups
+  @62b537a (gallery live green on its branch; hermetic 81 ok). `.wt/stack12` branch `stack/12` cut from stack/11;
+  `tmp/q23.sh` running: container-merge of both → gallery hermetic → gallery live (tmp/gallery12-chain.sh). If the
+  10-minute limit cut it: check `git -C .wt/stack12 log -1`; rerun only the missing step.
+  NEXT: open draft PR for stack/12 with base stack/11 (retarget to master after #48 merges) → Opus, one diff each:
+  package 7e255a1..ca7d37e (paths packages/ui + ds-ui-selftest), gallery 7e255a1..62b537a.
+  THEN (stack 12 continues, one container at a time): DS components second half. Proposed batch 3, native-first, each
+  with rows + gallery coverage for free: Textarea, Radio group, Select (native), Link. Batch 4: Dialog (native
+  <dialog>), Tabs, Tooltip — research the accessibility patterns before briefing (W3C APG), as done for Switch.
+- 2026-11-30 02:50 — stack/12 @446dc0b pushed: both follow-up branches joined; baseline 58 suites / 5908 cases;
+  gallery hermetic 81 ok; gallery live 116 ok on the joined tree. PR #49 OPEN (draft, base stack/11; body
+  tmp/pr-stack12.md). Opus on the package follow-ups dispatched (diff 7e255a1..ca7d37e, checkout .wt/rv-fu).
+  NEXT: its verdict → Opus on gallery follow-ups (diff 7e255a1..62b537a, scripts/tests/ds-gallery-selftest.sh only)
+  → DS components batch 3 (Textarea, Radio group, native Select, Link): research accessibility patterns first.
+  #48 still waiting for the owner's merge (one-liner given twice).
+- 2026-11-30 03:00 — Opus on package follow-ups (ca7d37e): CHANGES REQUIRED, one blocker: the per-paragraph floor
+  claim rule misses `Chrome v88`, `M88`, `88-120` and a nested list (name and version in separate blocks). Warnings
+  1,3,4,5 CLOSED (screen is honest; rendered check reads the real sheets, 3 mutants RED; isPresent fine). Fix
+  dispatched to Sonnet on .wt/dsfu: a version = ANY digit after the excluded shapes; a top-level list item owns its
+  nested items. NEXT: my gate `tmp/q22.sh` (rewrite tmp/dsfu-msg.txt) → merge into stack12 (tmp/q23.sh merges both
+  branches; fine to rerun, gallery branch is already in) → Opus re-review of that one commit. Gallery follow-up
+  review: checkout .wt/rv-galfu @62b537a ready; dispatch when no other container user is running (it is hermetic:
+  can run in parallel).
+- 2026-11-30 03:10 — mod/ds-review-followups @07cb88c pushed (ds live 473 ok): floor claim = any digit beside a
+  browser name; top-level list item owns nested items. Not yet joined into stack12; Opus re-review of that one commit
+  pending (checkout .wt/rv-fu2, diff ca7d37e..07cb88c) — hermetic-ish, dispatch when the container is free.
+  Opus on gallery follow-ups (62b537a): CHANGES REQUIRED — entries() counts 0 for call entries and for a header
+  comment naming the array. Decision: run-time pin at config load is the proof (KNOWN_FAILURES_PINNED); shell scanner
+  fails closed on anything but object literals; anchor-use self-check widened to an allow-list of how the live section
+  may write into the workspace. Sonnet dispatched on .wt/galfu (uses the ONE container at the end).
+  NEXT: its hand-back → my gate tmp/galfu-chain.sh (rewrite tmp/galfu-msg.txt) → tmp/q23.sh (merge both branches
+  into stack12 + gallery on the joined tree) → Opus re-reviews (package 07cb88c; gallery new commit).
+- 2026-11-30 03:20 — OPUS OK on the package follow-ups (round 2, 07cb88c): no blocker. Warnings (not blockers):
+  lead-in line/heading + next block splits a claim; quantity/date shapes can hide a number; names outside the list;
+  an engine bug-tracker URL is flagged. PR #49 body updated. 07cb88c is NOT yet joined into stack12 (q23 after the
+  gallery fix lands). Gallery fix (run-time pin + fail-closed scanner + wider anchor-use check) still with Sonnet.
+- 2026-11-30 03:25 — mod/ds-gallery-followups @fb3eb56 pushed (gallery hermetic 110 ok; gallery live 147 ok):
+  run-time pin (KNOWN_FAILURES_PINNED + validateKnownFailures at config load), fail-closed scanner, allow-list
+  anchor-use self-check. `tmp/q23.sh` running: merge both task branches (07cb88c, fb3eb56) into stack12 → gallery
+  hermetic + live on the joined tree. Opus re-review of fb3eb56 dispatched (checkout .wt/rv-galfu2, no container).
+  NEXT: verdict + joined tree green → update PR #49 body (tmp/pr-stack12.md: figures, review state) → DS components
+  batch 3 (Textarea, Radio group, native Select, Link) on stack 12: research the accessibility patterns first.
+- 2026-11-30 03:35 — Opus on gallery fix fb3eb56: original blocker CLOSED (run-time pin reachable on every start; real
+  list; patternFault at load). NEW blocker in part C: the write self-check is a ban list over shell text, not an
+  allow-list — a helper defined before the marker, or `sed -E -i`, writes outside the gallery and the check prints ok;
+  the comment claims otherwise. DECISION: replace it with a RUN-TIME check: patch helpers log the files they touch;
+  after each live mutant is applied, diff the scratch workspace against the pristine copy — changed files must equal
+  the logged set (plus the one allowed scratch rows file). Text self-check keeps only the anchor-pairing rule, worded
+  as an early warning. Also: after the list's closing `]` accept only `;`, `as`, `satisfies` (else fail closed).
+  Warnings for later: validator does not check component/row/projects exist; TEST_WORKER_INDEX in the parent env
+  skips preflight (pre-existing). Dispatch to Sonnet on .wt/galfu when tmp/q23.sh (stack12 join) has finished.
+- 2026-11-30 03:40 — stack/12 @f567849 pushed: both branches joined (07cb88c, fb3eb56); gallery hermetic 110 ok,
+  gallery live 147 ok on the joined tree. PR #49 body updated. Sonnet dispatched on .wt/galfu for the run-time write
+  check (patch helpers log files; workspace diff vs pristine must equal the log; patch1 enforces declared pairs;
+  text ban list deleted; scanner tail fail-closed). NEXT: my gate tmp/galfu-chain.sh (rewrite tmp/galfu-msg.txt) →
+  tmp/q23.sh → Opus round 3 on that one commit → DS components batch 3.
+- 2026-11-30 03:50 — mod/ds-gallery-followups @d465e5d pushed (gallery hermetic 100 ok; gallery live 143 ok): run-time
+  write check (helpers log; workspace diff vs pristine == log; patch1 enforces declared pairs), ban list deleted,
+  scanner tail fail-closed. `tmp/q23.sh` running (join into stack12 + gallery on the joined tree). Opus round 3 on
+  d465e5d dispatched (checkout .wt/rv-galfu3, no container, harness on the host).
+  Surfaced to the owner: the agent left /tmp/galscratch.jhNp2U (its removal was refused by the safety check; not
+  removed by me either).
+  NEXT: verdict + joined tree green → PR #49 body → DS components batch 3 on stack 12.
+- 2026-11-30 04:00 — Opus round 3 on d465e5d: CHANGES REQUIRED, one blocker: the write check's snapshot excludes any
+  `dist`, but the tier reads packages/theme/dist/theme.css → a raw edit there is accepted (the deleted ban caught it).
+  GOOD: both earlier reproducers refused; new/deleted/chmod files refused; pair check reads the same table; no other
+  driver. Fix dispatched to Sonnet on .wt/galfu: exclusions path-anchored and only for output-only paths; one
+  sanctioned theme-rebuild helper that logs dist changes; snapshot failure fails closed; proofs. Known limits kept:
+  log forgery by hand, node_modules, no-semicolon list tail.
+  NEXT: my gate tmp/galfu-chain.sh (rewrite tmp/galfu-msg.txt) → tmp/q23.sh → Opus round 4 on that commit.
+- 2026-11-30 04:10 — stack/12 @e463bc0 had d465e5d joined (gallery live 143 ok). mod/ds-gallery-followups @d743d1a
+  pushed (gallery hermetic 115 ok; gallery live 162 ok): exclusions path-anchored (node_modules, apps/gallery/.e2e-out,
+  apps/gallery/.e2e-report); packages/theme/dist compared; theme_rebuild helper; snapshot sentinel, fail closed.
+  `tmp/q23.sh` running (join d743d1a + gallery on the joined tree). Opus round 4 dispatched (checkout .wt/rv-galfu4).
+  NEXT: verdict → PR #49 body (tmp/pr-stack12.md) → DS components batch 3 on stack 12 (research a11y patterns first).
+- 2026-11-30 04:20 — Opus round 4 on d743d1a: write check CORRECT (reproducer refused; excluded dirs never reach the
+  browser; theme_rebuild cannot launder; fails closed). Only blocker: a stale comment (~:441) naming three helpers and
+  "three mutants". Fixed by me (wording): names four helpers, no count. Comment-only commit going through
+  container-commit after q23 (join of d743d1a) finishes. NEXT: join that commit (tmp/q23.sh again) → ask Opus to
+  confirm the comment (short read, no container) → PR #49 body: gallery row = OK → DS components batch 3.
+  Round-4 warnings (stated limits): log forgery by hand; node_modules; theme_rebuild logs files the build deleted.
+- 2026-11-30 04:50 — DEADLOCK found and cleared: my comment-commit waiter (its command line contained
+  "container-commit.sh") and q23's gallery chain (waits while pgrep sees container-commit/merge) waited on each other
+  for ~25 min. RULE: never launch a second chain with a wait loop; launch it when the first one's notification
+  arrives. Then: gallery live on the joined tree (with d743d1a) 162 ok; comment commit 0456464 pushed on
+  mod/ds-gallery-followups (check-fast + hermetic suite in the container). Running: container-merge of 0456464 into
+  stack12 (no browser rerun: comment only). Opus asked to confirm the comment (reads `git show`, no container).
+  NEXT: OK → PR #49 body: gallery row = OK (rounds: 5), figures (hermetic 115, live 162) → DS components batch 3.
+- 2026-11-30 04:55 — OPUS OK on the gallery suite (round 5, 0456464). BOTH PIECES OF STACK 12 SO FAR HAVE AN OPUS OK.
+  PR #49 body updated. Join of 0456464 into stack12 running (container-merge). Follow-up nit (not a blocker): the
+  refusal message at selftest ~:744 says "patch1/gpatch" and omits wrows/theme_rebuild.
+  NEXT: DS components batch 3 on stack 12 — Textarea, Radio group, native Select, Link. Research first (W3C APG /
+  HTML-AAM: radio group naming + arrow keys are native for input[type=radio] sharing a name; select: native only, no
+  custom listbox; textarea: label, describedby, resize on the block axis only; link: underline not colour alone
+  1.4.1, visited state, external-link affordance without icon set). One agent per component, disjoint files
+  (src/components/<Name>/**, test/rows/<Name>.rows.tsx) — shared files (index.ts exports, README, ds-ui-selftest.sh,
+  CONTAINER/CONTENT lists) are the conflict points: let ONE integration agent own them after the four land, or run
+  the four sequentially. Container is one-at-a-time → sequential anyway; brief each from the Input/Checkbox pattern.
+- 2026-11-30 05:10 — stack/12 @4372d26 pushed (0456464 joined; baseline 58 suites / 5942 cases, unchanged file).
+  PR #49: both pieces Opus OK; CI running on the new head. #48 still open, waiting for the owner.
+  DS BATCH 3 started: `.wt/dsb3` branch `mod/ds-ui-batch3` (from stack/12). Sonnet on Textarea (model: Input; native
+  textarea; block-axis resize only; no counter, no auto-grow in v1; floor must not move). Then, same branch, one at a
+  time: Radio group, native Select, Link. My gate per component: live-chain on .wt/dsb3 (copy tmp/q22.sh with W=dsb3,
+  new message) → after the four: join into stack12 + gallery live on the joined tree (new rows!) → Opus per component.
+- 2026-11-30 05:25 — Textarea committed c687bd8 on mod/ds-ui-batch3 (ds live 493 ok; hermetic 188). VERIFIED against
+  the published compatibility data (browser-compat-data css.properties.resize, fetched today): `resize` itself
+  Chrome 1 / Firefox 4 / Safari 3 (Edge mirrors Chrome); the logical values `block`/`inline` Chrome 118 / Firefox 63 /
+  Safari 16 → they WOULD raise the floor (88 / 85 / 15.4), so the physical `vertical` decision stands. TODO (small,
+  mine, when the worktree is free): mark the universal `resize` row as verified 2026-11-30 if the list has a source
+  field, and add a refused-table row for `resize: block|inline` so someone "fixing" it gets told why.
+  Sonnet now on the Radio group (same worktree .wt/dsb3; fieldset/legend, native radios sharing a name, no key
+  handlers). Then native Select, Link. Gate per component: `bash tmp/q24.sh` with tmp/dsb3-msg.txt rewritten.
+- 2026-11-30 05:55 — RadioGroup committed e8754ca on mod/ds-ui-batch3 (ds live 538 ok in 444 s; hermetic 193).
+  Procedure findings to fold into the README's "Adding a component": (1) a directory exporting two components must
+  prefix every class with the directory's name; (2) an extra export needs rows of its own; (3) a new test-support
+  helper is allowed (Textarea). 
+  The ds live suite grew 346 s → 444 s with one component → paused the component batch to FIX THE SUITE'S SPEED first
+  (owner's rule: a check that takes minutes is badly built): Sonnet on .wt/dsb3, ds-ui-selftest.sh only: measure,
+  then lanes (one scratch copy per lane), per-file restore with an end-of-lane pristine check, cached identical
+  controls; target < 180 s on 2 CPUs with identical result lines; proofs for leak/lane isolation.
+  THEN: native Select, Link (same worktree) → my small fixes (resize row verified + refused logical values; README
+  procedure findings) → join into stack12 + gallery on the joined tree → Opus per component.
+  Note: background commands are NOT killed at 10 min (the deadlocked chain lived 25 min) — the limit is not a hard
+  blocker, the speed rule is the reason.
+- 2026-11-30 06:45 — Live-suite speed committed ef49822 on mod/ds-ui-batch3: mutants in two lanes (own copy per lane,
+  pristine diff after every case, results replayed in written order); 439 s → 224–247 s (my gate incl. install:
+  314 s); identical result lines, deterministic; 542 ok. NOT at the 180 s target: floor ≈ 175 s start-up / 2 CPUs +
+  60 s serial. FOLLOW-UPS: share identical controls across lanes (~30 s); a content cache for mutant results (the
+  owner's "cache by content" rule) is the only way under a minute — own task, needs a sound key (mutant line + the
+  files its test command can read). Also fixed: a mutant name with backticks that the shell executed.
+  Sonnet now on native Select (same worktree). Then Link → my small fixes (resize row verified + refused logical
+  values; README "Adding a component": 4 findings) → join into stack12 + gallery on the joined tree → Opus.
+- 2026-11-30 07:10 — Select committed 7a96232 on mod/ds-ui-batch3 (ds live 588 ok in 322 s incl. install; hermetic
+  198): native select, single only (multiple/size/array/role refused by type), native indicator, pinned against
+  Input. Procedure findings now SIX (helper allowed; extra export needs rows; class prefix = directory name;
+  type-refusal check outside src + tsc mutant; anchors unique per file; README browser+digit rule).
+  Sonnet now on Link (href required, underline on inline, target=_blank needs rel + a mandatory cue, javascript:
+  refused, no disabled). AFTER Link: (1) my small fixes: resize row verified + refused logical values; README
+  "Adding a component" six findings (the walk-through is executed as a test: careful with its mutants);
+  (2) join mod/ds-ui-batch3 into stack12 (tmp/q23.sh edited for this branch) + gallery live on the joined tree — FIRST
+  browser run of ~60 new rows: expect findings; (3) Opus per component (4 reviews) + one for the lanes change.
+- 2026-11-30 07:45 — Link committed 5443fae on mod/ds-ui-batch3 (ds live 660 ok in 317 s; hermetic 203). BATCH 3 DONE
+  on the task branch: Textarea c687bd8, RadioGroup e8754ca, lanes ef49822, Select 7a96232, Link 5443fae.
+  `tmp/q25.sh` running: container-merge mod/ds-ui-batch3 into stack12 → gallery hermetic → gallery live on the joined
+  tree (FIRST browser run of ~75 new rows; tier may exceed its 360 s global timeout: (57+75)*8+3 tests).
+  Open questions for Opus/gallery: Link's inline padding relies on the caller's relaxed line-height; RadioGroup
+  describedby on the fieldset; Select placeholder not hidden; Textarea `resize: vertical` (verified necessary).
+  Procedure findings to fold into README "Adding a component": TEN (6 earlier + mutant names must contain the
+  component name for DS_UI_SUBSET; README-prose tests should normalise whitespace; rows may need a style prop;
+  no recipe for the container run).
+  NEXT: read gallery findings → fixes (Sonnet, per component) → my small fixes → Opus per component.
+- 2026-11-30 08:05 — stack/12 @9280a78 pushed with batch 3 joined (check-fast, touched suites, baseline 5959 green;
+  gallery hermetic 115 ok) BUT the gallery's browser tier is RED on the new rows: wants 899 passed; first error:
+  `focus RadioGroup/unselected-with-every-callback-a-caller-can-pass` (rest truncated; suite live line 161 ok, 1
+  failed). NOTE: stack/12 on the remote therefore carries a red gallery tier (CI does not run it) — PR #49 must say so
+  and is NOT mergeable until fixed. Sonnet dispatched on .wt/dsb3: truth table of every failure, fixes in the package
+  only (gallery is the judge, read-only; no known-failure entries), whole tier green, then ds live.
+  NEXT: my gate (tmp/q24.sh) → tmp/q25.sh (join + gallery on the joined tree) → PR #49 body → Opus per component.
+  Harness gap to fix later: the gallery suite prints only the first tier error; my chain should save the full tier log.
+- 2026-11-30 08:20 — TRUTH TABLE of the gallery tier on batch 3 (863/899; wall 285 s of 360): 36 failures, two root
+  causes, BOTH in the gallery's checks (the agent fixed nothing, correctly):
+  A) focus.spec × 13 RadioGroup rows × 2 projects: focusPlan counts every input as a Tab stop; a native radio group
+     is ONE stop (arrows inside). RULING: plan counts a radio group once AND walks the group with the arrow key,
+     judging the ring on every radio.
+  B) media.spec forced colours × 10 Link rows: probe demands a border/outline on every a[href]. RULING: a text link's
+     shape in forced colours is its underline (or a border/outline); icon-only keeps border/outline; the package's
+     `standalone` Link (no underline at rest) must ADD the underline under forced-colors — package task, after.
+  Sonnet dispatched on `.wt/galb3` (branch mod/ds-gallery-batch3 from stack/12 @9280a78): gallery only; also make the
+  suite list every failing tier test. Expected end state: only Link standalone/icon-only forced-colours rows red.
+  NEXT: (1) gate+commit the gallery fix (tmp/galfu-chain.sh copy with W=galb3 — its live gate will be red on those
+  rows: commit via container-commit only, state it); (2) Sonnet on .wt/dsb3: Link.css forced-colours underline for
+  standalone (+ icon-only if red) with guard; (3) join both into stack12, gallery live must be fully green;
+  (4) my small fixes; (5) Opus per component + gallery change.
+- 2026-11-30 09:00 — Gallery check corrections DONE by Sonnet on `.wt/galb3` (mod/ds-gallery-batch3), report received
+  on request: planStops (probes.ts:63) counts a radio group once; focus.spec walks every enabled radio with
+  ArrowDown and judges each ring, wraps back; text-link criterion (drawsText, underlineVisible, judgeBoundaries);
+  suite lists failing tier titles + saves the full output. Tier 893/899; gallery live 168 ok / 1 failed (the tier
+  case: 6 Link rows red ON PURPOSE: 4 standalone = no underline at rest in forced colours; 2 icon-only = no
+  border/outline). Hermetic 117 ok. Commit via container-commit only (browser gate deferred to the joined tree; the
+  message says so) — running. New external anchors: A_LINK_RULE (first line of `.ds-link:any-link`), A_RG_RING.
+  Sonnet dispatched on `.wt/dsb3` for the Link fix: standalone underlined under forced-colors; icon-only gets a
+  transparent token-width border (modifier class); must not change the first line of the `.ds-link:any-link` rule.
+  NEXT: my gate for the Link fix (tmp/q24.sh, new message) → join mod/ds-ui-batch3 AND mod/ds-gallery-batch3 into
+  stack12 (edit tmp/q25.sh to merge both) → gallery live must be 899/899 → PR #49 body → Opus reviews.
+- 2026-11-30 09:10 — GREEN ON THE JOINED TREE: stack/12 @89ac237 pushed = batch 3 (Textarea, RadioGroup, lanes,
+  Select, Link + Link forced-colours fix 6c66489) + gallery check corrections 7e51899. check-fast, touched suites,
+  baseline 58 suites / 5961 cases; gallery hermetic 117 ok; gallery live 169 ok / 0 failed (tier 899/899; 371 s —
+  slow, follow-up). PR #49 body updated (six new rows, all "not reviewed yet").
+  Opus reviews dispatched IN PARALLEL (two, small containers): Textarea c687bd8, RadioGroup e8754ca (key question:
+  does role=radiogroup on fieldset break naming from legend?). Shared read-only checkout .wt/rv-b3 @89ac237.
+  QUEUE of reviews: Select 7a96232; Link 5443fae+6c66489; lanes ef49822; gallery checks 7e51899.
+  Then: my small fixes (resize row verified + refused logical values; README "Adding a component": 10 findings).
+- 2026-11-30 09:20 — OPUS OK on Textarea (c687bd8), no blocker. Warnings → follow-up batch: `id ?? generated`
+  treats id="" as a caller id (Input has the same line: fix both with `id || generated`, test it); README resize
+  sentence incomplete for vertical writing (the block axis cannot be resized at all there; inline can be dragged past
+  the container) and its 1.4.10 citation is a stretch; commit-message counts off (34 tests in two files, 14 rows
+  declared). Opus on Select dispatched (same checkout). RadioGroup review still running. Queue: Link, lanes, gallery.
+- 2026-11-30 09:30 — OPUS OK on RadioGroup (e8754ca), no blocker. KEY ANSWER: role=radiogroup on fieldset keeps the
+  name from legend (HTML-AAM's fieldset/legend rule and accname 2E are tied to the element; ARIA in HTML allows the
+  role). Warnings → follow-up batch: uncontrolled group hands defaultValue to each option as defaultChecked, so a
+  remounted option takes the selection back (keep group state); RadioProps should exclude aria-invalid/aria-required;
+  README cites the HTML standard for the name rule (it is HTML-AAM); missing tests: option onChange-first order,
+  role=alert on the hint, the remount case. Opus on Link dispatched (security first). Select review running.
+  Queue: lanes ef49822, gallery checks 7e51899.
+- 2026-11-30 09:40 — Opus on Select (7a96232): CHANGES REQUIRED — one blocker shared with Input and Textarea:
+  `id ?? generated` takes id="" as a caller id → unnamed field. Warnings: my commit message says an array value is
+  dropped at run time (false; only the type refuses it; README is right); README placeholder + text-spacing sentences;
+  wrapper has no min-inline-size:0 in a flex row (browser needed); select-css pin does not pin each permitted
+  difference. ONE Sonnet task dispatched on .wt/dsb3 for all form-control follow-ups (Select blocker + Textarea and
+  RadioGroup warnings): shared useFieldId helper; RadioGroup own uncontrolled state; RadioProps exclusions; missing
+  tests; pins strengthened; flex-row row; README corrections. Link is OUT of that task (its review is running).
+  Reviews so far: Textarea OK, RadioGroup OK, Select changes required. Running: Link. Queue: lanes, gallery checks.
+  LESSON (mine): two commit messages carried counts/claims copied from agents' reports that a reviewer found wrong —
+  do not put a number or a behavioural claim in a commit message unless I verified it.
+- 2026-11-30 09:55 — Opus on Link (5443fae+6c66489): CHANGES REQUIRED.
+  BLOCKER: README says a link with neither children nor a name does not compile — false: `Named` accepts
+  children={undefined|null|''} and aria-label="" → nameless link from an optional CMS title. (Named is shared:
+  src/internal/name.ts, also Button/IconButton.)
+  WARNINGS: a prop spelled `HREF` (spread attrs map) bypasses the javascript: check (client and server render);
+  target via cast `_BLANK`/` _blank`/named context passes untouched (no words, rel not merged); README "not
+  focusable, not clickable" false with caller onClick/tabIndex; THE INLINE 24 px TARGET is built for the gallery
+  check, overflows a normal line, reviewer would not ship it → give the gallery the 2.5.8 inline exception and drop
+  the padding; standalone in running text only documented (contrast 1.89:1 vs 3:1); data:/vbscript:/blob: pass
+  (documented). Missing tests: `\r` case; a missing space before the new-window words.
+  GOOD: javascript: refusal matches the URL parser on 14 values; labelledby composition; rel normalisation.
+  DISPATCHED: Sonnet on .wt/galb3 — the target check's inline exception (anchor+href, display inline, in a block
+  with other drawn non-target text, draws text itself; floor; messages say why not exempt).
+  PENDING (after the form-controls agent frees .wt/dsb3; it owns src/internal/**): Sonnet Link fix — Named excludes
+  null/undefined/boolean children and empty labels (package-wide, tests for Button/IconButton too) + run-time
+  handling; drop rest keys matching href/xlink:href case-insensitively; normalise target, refuse non-keywords; when
+  href is refused also drop onClick/tabIndex; remove the inline padding and the rows' line-height style; README
+  (inline exception; standalone-in-text warning with the contrast figure worded without tripping the browser rule);
+  tests `\r`, space. Reviews queue: lanes ef49822, gallery checks 7e51899 (+ the exception commit).
+- 2026-11-30 12:30 — #48 MERGED by the owner (squash 01a521c; master tree == stack/11 tip). stack/12: recorded with
+  `git merge -s ours origin/master` (c789a07, tree unchanged, pushed); PR #49 retargeted to master (51 files,
+  mergeable); body updated. Task branches (mod/ds-ui-batch3, mod/ds-gallery-batch3) descend from stack/12 before
+  that merge commit: joining them later is a normal merge (no conflict expected: master adds nothing new).
+  #49 CI: `gates` failed once in lint-parallel-selftest (`term_removes_the_temp_dir: processes of this run outlived
+  the case`) — a suite this stack does not touch; re-run requested; if it repeats, treat as a real flake to fix.
+  Owner asked "can I start using the factory as it is?" — answered from what is on master.
+  Running: Sonnet form-controls fixes (.wt/dsb3), Sonnet gallery inline exception (.wt/galb3), Opus on lanes ef49822,
+  Opus on gallery checks 7e51899. Pending: Link fixes (after the form-controls agent frees .wt/dsb3).
+- 2026-11-30 12:50 — Opus on lanes (ef49822): CHANGES REQUIRED — the lane engine FAILS OPEN: a case subshell that dies
+  before its `@counts` line prints FAIL but is not counted (3 ok, 0 failed, exit 0); a lane that dies loses all its
+  cases (`wait` with no args returns 0; a missing result file is only a stderr message). FIX: a result without
+  exactly one @counts line = failure; wait per lane PID; missing result = failure; end-of-script flush; cases for
+  each death. Warnings to include: subset run prints a normal final line (mark it); leak check skips the lane's own
+  packages/ui/node_modules; probe_same_file passes without overlap; stray "@counts" in output counted; leak's count
+  line has no mutant; cgroup v1 not read.
+  Opus on gallery checks (7e51899): CHANGES REQUIRED — (1) radio `checkedBase` is captured by setting r.checked from
+  code (no change event), so a component that styles the SELECTED state from JS state shows a "ring" on ArrowDown that
+  is only its selected style → passes with no focus ring (not our RadioGroup today; plain CSS). FIX: take the base in
+  the radio's real state (real click / blur-read-refocus). (2) underline read on the anchor's computed style, but a
+  decoration does not propagate into atomic inlines / out-of-flow descendants: `<a><span style=display:inline-block>`
+  passes with no visible underline; coverage lost. FIX: every drawing text holder must sit in the anchor's inline
+  flow and intersect its rect. Warnings: "0 failing test(s)" when the tier dies before its summary + first error
+  dropped from the FAIL line; commit message "ends where it started" (false when nothing was checked).
+  QUEUES (one task at a time per worktree):
+  · .wt/dsb3: form-controls fixes (running) → lanes fail-closed → Link fixes (Named, HREF case, target, drop padding…)
+  · .wt/galb3: inline exception (running) → gallery review fixes (the two blockers + lister on crash)
+  Reviews: Textarea OK, RadioGroup OK; Select, Link, lanes, gallery checks = changes required.
+- 2026-11-30 13:45 — Form-control fixes committed 1482328 on mod/ds-ui-batch3 (ds live 691 ok in 410 s; hermetic
+  203): useFieldId (Input/Textarea/Select; RadioGroup empty name), RadioGroup own uncontrolled state, RadioProps
+  exclusions, missing tests, pins by name, flex-row rows, README. KNOWN GAP introduced: native form reset no longer
+  restores an uncontrolled RadioGroup (state) → fix with the Link task or right after (listen to the form's reset).
+  Gallery inline exception committed d2772a1 on mod/ds-gallery-batch3 (hermetic 120 ok; browser gate deferred).
+  DISPATCHED (two Sonnet agents, disjoint worktrees; the lanes one proves on the host, the gallery one needs the
+  browser): lanes fail-closed on .wt/dsb3 (a–j); gallery review blockers on .wt/galb3 (radio base in real state;
+  underline must reach the drawn text; tier "did not finish" message).
+  THEN on .wt/dsb3: Link fixes (Named tightened package-wide; HREF/xlink:href any case dropped; target normalised and
+  non-keywords refused; refused href also drops onClick/tabIndex; inline padding and rows' line-height removed;
+  README; tests `\r`, space) + RadioGroup form reset. THEN: join both branches into stack12, gallery on the joined
+  tree (ONE container), Opus re-reviews (Select/forms, Link, lanes, gallery).
+- 2026-11-30 14:35 — Gallery probe fixes committed 8b80063 on mod/ds-gallery-batch3 (hermetic 128 ok; both review
+  findings REPRODUCED in a real browser before fixing; live 191 ok / 1 = tier time limit + six known Link rows).
+  Lanes fail-closed committed 51d4c16 on mod/ds-ui-batch3 (hermetic 217; MY gate: ds live 705 ok, exit 0, 436 s).
+  The agent's 704 vs expected 705 was its container's read-only mount skipping one git case: my case-by-case diff
+  against the previous run shows 0 cases lost and exactly the 14 harness proofs added.
+  Sonnet dispatched on .wt/dsb3: Link review fixes (Named tightened package-wide + dev report; owned attrs
+  case-insensitive; target normalised; refused href drops handlers/tabIndex; inline padding removed (gallery now has
+  the inline exception); standalone-in-text documented; tests). It may change the two Link.css lines the gallery
+  suite anchors on → update those anchors in mod/ds-gallery-batch3 if so.
+  THEN: RadioGroup native form reset (small, Sonnet, .wt/dsb3) → join mod/ds-ui-batch3 + mod/ds-gallery-batch3 into
+  stack12 (tmp/q26.sh) with ONE container → gallery tier must be green on the joined tree → Opus round 2:
+  forms 1482328, Link fix, lanes 51d4c16, gallery d2772a1+8b80063.
+- 2026-11-30 16:15 — Link review fixes committed efa140d on mod/ds-ui-batch3 (hermetic 217; MY gate: ds live 753 ok,
+  exit 0, **595 s**). Named tightened (Link, Checkbox, Switch, Radio, IconButton; Button does not use it) + dev-only
+  console.error once for a run-time empty name (new NODE_ENV convention); owned attrs dropped in any case (client +
+  server render tests); target normalised to 4 keywords; refused href drops tabIndex + activation handlers; inline
+  padding removed, icon-only has its own 24×24 minimum; rows no longer set line-height; the two Link.css lines the
+  gallery anchors on are UNCHANGED (checked). CI on #49: green on 89ac237-era head; re-check after next push.
+  SPEED REGRESSION to fix right after this round: ds live suite 436 s → 595 s with +48 cases (many are tsc type
+  mutants, serial) — the "minutes = badly built" rule: next harness task = share controls across lanes + run tsc
+  mutants in lanes/incremental + content cache.
+  Sonnet dispatched on .wt/dsb3: RadioGroup native form reset (no full live run; I gate it).
+  THEN: tmp/q26.sh (join mod/ds-ui-batch3 + mod/ds-gallery-batch3 into stack12, ONE container) → gallery tier green
+  on the joined tree → Opus round 2 (forms 1482328+reset, Link efa140d, lanes 51d4c16, gallery d2772a1+8b80063).
+- 2026-11-30 17:15 — RadioGroup form reset committed d43887c on mod/ds-ui-batch3 (MY gate: ds live 757 ok, exit 0,
+  937 s on a HEAVILY LOADED machine: load average 12–28, mostly unrelated work incl. the owner's quantization-lab
+  python). stack/12 @83affe7 pushed: both branches joined (check-fast, touched suites, baseline 5986).
+  Gallery on the joined tree: hermetic 128 ok; LIVE 191 ok / 1 failed = the tier DID NOT FINISH (360 s limit; 679 of
+  931 ran) with 6 real failures so far, ALL the same new row: `Input: a long value as a flex item of a narrow row`
+  (rows ltr ×3 projects, rtl, focus, forced colours). Opus's flex-row suspicion CONFIRMED by the browser.
+  The new "tier did not finish" message + failing-title list worked (first real use).
+  Sonnet dispatched on .wt/dsb3: reproduce with --grep, fix the wrappers (flex item min size), guards.
+  OPEN: the tier's 360 s limit vs 931 tests: at normal load ≈ 210 s (fits), under this load it does not. Do not
+  raise the limit blindly; re-run when the machine is quieter; real fix = tier speed (workers/sharding) — follow-up
+  together with the ds live suite speed (595 s unloaded).
+  NEXT: gate the flex fix → join → gallery (needs a quiet machine) → Opus round 2 (can start NOW on the committed
+  pieces: forms 1482328+d43887c, Link efa140d, lanes 51d4c16, gallery d2772a1+8b80063 — no container needed).
+- 2026-11-30 17:40 — OPUS OK on the lane engine (round 2, 51d4c16): both round-1 blockers fixed, reproducers now
+  fail and count (unbound var, kill -9, lane SIGKILL/SIGTERM); callers treat exit 3 as failure (mutation-baseline.sh,
+  run-once.sh; no workflow runs the suite). Warnings → harness follow-up (with the speed work): a case can forge a
+  result file ($res/$i visible to the body); flush_jobs called inside a case double-counts; a case with COUNTS 0 0 0 0
+  is accepted; node_modules check blind spots (write through a symlink into the shared store; tolerated prefixes; deep
+  changes); same-file barrier waits up to 30 s then carries on (must fail on timeout); first capture probe does not
+  assert cap_bad / no harness FAIL; an unterminated last output line is not replayed.
+  Reviews round 2: lanes OK. Running: gallery (d2772a1+8b80063). Pending: forms (1482328+d43887c+flex fix), Link
+  (efa140d) — after the flex fix lands.
+- 2026-11-30 17:55 — OPUS OK on the gallery (round 2, d2772a1+8b80063): no blocker. Warnings → gallery follow-up:
+  the `sentence` walk counts text in nested blocks and separators/badges between links (nav with "/" separators,
+  pagination are exempt) — tighten: skip non-inline descendants and require a shared line box; `label` text excluded
+  so a real sentence inside a label is judged at 24×24 (drop label from the exclusion); the 12 px floor is the font's
+  content area (policy, not the criterion); no unit test of the in-page sentence computation; underline on an
+  inline-block child is a loud false RED. I corrected the README sentence + one comment that the review found
+  false (wording only; commit running through container-commit).
+  ROUND 2 SO FAR: lanes OK, gallery OK. Pending: forms + Link (after the flex-row fix lands on .wt/dsb3).
+- 2026-11-30 18:40 — Flex-row fix by Sonnet (staged on .wt/dsb3, in my gate chain q24 → q26): the gallery had caught
+  the INPUT ELEMENT's own scroll (long value), not the wrapper; the wrapper defect was also real but invisible to the
+  row. Fix: wrappers `min-inline-size: 0`; label/hint/error `overflow-wrap: anywhere`; rows carry an unbroken word;
+  the Input row marks its input `data-scrollable` (existing idiom of the shared fixture) — ask Opus about that.
+  Opus round 2 on Link (efa140d): CHANGES REQUIRED, one small blocker: name.ts:54 and README:142 say the dev report
+  fires once per mounted instance; under StrictMode it fires twice. All seven fixes hold (reproducers, mutations).
+  Warnings: wrappers with `children: ReactNode` no longer compile (ways out exist but undocumented; NameContent not
+  exported); dangerouslySetInnerHTML still in the Link props type (render throws); refused link keeps
+  contentEditable/accessKey/draggable; src ships raw TS using process.env (TS2580 for a consumer without node types);
+  icon-only inline link may grow a line box (not in README).
+  NEXT (after the chain frees .wt/dsb3): Sonnet small fix — useRef once-flag + StrictMode test in all five
+  components' reports; README sentence for the `children: ReactNode` wrapper case + export NameContent; omit
+  dangerouslySetInnerHTML from Link's type; README note on the icon-only inline line box → gate → Opus confirm.
+  Then Opus on forms (1482328 + d43887c + flex fix).
+- 2026-11-30 19:10 — Flex-row fix committed 29150f2 on mod/ds-ui-batch3 (my gate green). The JOIN into stack12
+  ABORTED: `mutation-baseline` failed because integration-train-selftest.sh failed (rc=1) under a machine load
+  average of 20–31 (other sessions: go test binaries, node, an mlx python, another job's container rv876-pg — none
+  mine). stack/12 stays @83affe7 (clean). The join is retried AFTER the Link round-2 fix lands, to do it once.
+  If integration-train-selftest fails again on a quiet machine, it is a real timing flake to fix (not this stack's).
+  DISPATCHED: Sonnet on .wt/dsb3 — Link/naming round-2 fix (report once under StrictMode via ref; export NameContent
+  + README "wrapping a named control" with type tests; dangerouslySetInnerHTML refused; icon-only line note).
+  Opus round 2 on forms (1482328 + d43887c + 29150f2), small container allowed.
+  ROUND 2: lanes OK, gallery OK, Link 1 small blocker (fix in progress), forms in review.
+- 2026-11-30 19:30 — Opus round 2 on forms (1482328 + d43887c + 29150f2): CHANGES REQUIRED, one blocker in the
+  RadioGroup reset: React writes a radio's default checkedness only at mount; the native reset restores THAT; the
+  timer's `setSelected(defaultValue)` is skipped when state already equals defaultValue → DOM and state disagree
+  (A: default arrives after mount → FormData null while the group believes 'pro'; B: remounted option → FormData pro,
+  expected free). FIX VERIFIED BY THE REVIEWER: in Radio, a layout effect sets `input.defaultChecked =
+  group.defaultValue === value` when uncontrolled (defaultValue through context) → the native reset is right
+  synchronously, the listener only syncs state, no gap. Needs tests for A and B, for defaultValue changing then
+  reset (mutant M15 green today), and the microtask reason is untestable in jsdom (say so).
+  Warnings: invalid caller id replaced silently (use the dev-report convention); controlled→uncontrolled switch jumps
+  to stale state with no warning; `overflow-wrap: anywhere` + `min-inline-size: 0` in a shrink-to-fit parent (no
+  reproducer). GOOD: useFieldId, every stylesheet pin RED, `data-scrollable` honest (exempts only that leaf input).
+  NEXT on .wt/dsb3 (after the Link round-2 fix agent): Sonnet — RadioGroup reset via defaultChecked + tests + dev
+  report for a replaced id + warning on controlled/uncontrolled switch.
+  ROUND 2: lanes OK, gallery OK; Link small blocker (fix running); forms one blocker (fix queued).
+- 2026-11-30 19:55 — Round-2 fixes committed d251b8b on mod/ds-ui-batch3 (MY gate: ds live 785 ok, exit 0, 724 s
+  under load). JOIN LANDED: stack/12 @9089e54 pushed (both branches; check-fast, touched suites, baseline 58 suites /
+  5987 cases — the integration-train suite passed this time). Gallery on the joined tree: hermetic 128 ok; LIVE: the
+  tier DID NOT FINISH again (360 s limit; 614 of 931 ran, **0 failed** among them; 317 did not run). Machine load
+  average 33–77 from unrelated work (nothing of mine was running). The tier's limit is hard-capped at 360 s in
+  playwright.config.ts (env can only lower it).
+  Opus confirmation of d251b8b dispatched (small container allowed).
+  TO CLOSE #49: (1) Opus OK on d251b8b; (2) a COMPLETE green gallery tier on stack/12 @9089e54 — re-run
+  `bash tmp/gallery12-chain.sh` when the load average is back under ~6, or run the tier per project (4 runs) so
+  each fits the limit; (3) PR body (tmp/pr-stack12.md) rewritten with final review states + figures; (4) CI green
+  on the pushed head; then hand the owner the merge one-liner.
+  FOLLOW-UP TASKS recorded so far (stack 13): ds live suite speed (785 cases, ~600 s unloaded) + lane-engine
+  warnings; gallery tier speed/limit vs row count + sentence rule tightening + label exclusion; raw-markup prop on the
+  other four named controls; merge the two production checks; README "Adding a component" ten findings; resize row
+  verified + refused logical values; Batch 4 components (Dialog, Tabs, Tooltip).
+- 2026-11-30 20:20 — OPUS OK on d251b8b (round 3 on Link/naming and forms): both blockers closed (StrictMode count 1;
+  reproducers A and B give the default; dirty-checkedness reasoning confirmed in React 19's source). ALL PIECES OF
+  #49 NOW HAVE AN OPUS OK. Warnings → stack 13: a reset whose own onReset handler changes defaultValue is lost (the
+  effect cleanup clears the pending timer); JSON.stringify(id) throws on a cast BigInt id.
+  #49: head 9089e54, CI green (db, scaffold, gates 15m46s), mergeable, body rewritten with final review states.
+  ONLY THING MISSING: a complete green gallery tier on this head. Sonnet dispatched as a MEASUREMENT (no file
+  changes): the tier partitioned per project/spec so each piece fits the 360 s limit under load; union must be 931.
+  If the union is 931 passed → update the PR body's "Verified" line and give the owner the merge one-liner.
+- 2026-11-30 20:45 — GALLERY TIER MEASURED on stack/12 @9089e54, one project at a time (no config/limit change):
+  --list 931; narrow 466 passed + 1 timed out (media.spec reduced motion: 30 s test time-out, not an assertion;
+  passed twice alone: 9.9 s, 8.8 s); medium 116; wide 116; narrow-dark 232; union 931. Walls 321/100/95/132 s.
+  #49: every piece Opus OK; CI green on 9089e54; mergeable; body final. MERGE ONE-LINER GIVEN TO THE OWNER.
+  AFTER THE OWNER MERGES #49: cut stack/13 from master. First tasks, in this order: (1) SPEED — ds live suite
+  (785 cases ≈ 600 s) and the gallery tier (931 tests; does not fit 360 s whole even moderately loaded): lanes for tsc
+  mutants, shared controls, content cache; tier sharding or a limit derived from the manifest; (2) the review
+  warnings listed in the PR body; (3) README "Adding a component" ten findings + resize row; (4) components batch 4.
+- 2026-11-30 21:50 — #49 MERGED by the owner (squash a0d3145; master tree == stack/12 tip). No open PR.
+  STACK 13 started from master: `.wt/stack13` (branch stack/13), task branches `ops/ds-ui-live-speed`
+  (.wt/uispeed) and `ops/ds-gallery-tier-speed` (.wt/galspeed), all from a0d3145.
+  DISPATCHED: Sonnet on .wt/uispeed — ds live suite speed: measure in CPU-seconds (machine is loaded), lanes for tsc
+  mutants, CONTENT CACHE with a conservative key (whole package tree + manifests + toolchain + harness text), off by
+  default, never caches failures/subsets; harness proofs for hit/miss/tamper/kill.
+  NEXT (one container-heavy task at a time while the machine is loaded): gallery tier speed (.wt/galspeed): the
+  tier's 360 s limit vs 931 tests — shard by project in the suite and in CI, or derive the limit from the manifest;
+  then the review warnings (list in PR #49's body), README "Adding a component" ten findings, components batch 4.
+  Owner context: asked whether the factory can be used as is — answered yes for existing repos and for the seven
+  greenfield modules on master; offered an end-to-end greenfield trial run (not yet requested).
+- 2026-11-30 23:50 — ds live suite speed committed a285d11 on ops/ds-ui-live-speed (pushed; MY gate: hermetic 242 ok,
+  cold live 809 ok, exit 0, 565 s). Content cache (DS_UI_CACHE_DIR, off by default; key = whole script text +
+  toolchain + whole workspace tree minus node_modules + install identity + mutant definition; stores only
+  green-as-expected verdicts at the end of a clean run), test-set grouping (controls once), tsc mutants in lanes.
+  Measured by the agent: cold 1457 → 1170 CPU-s; warm on identical content 95 CPU-s / 83 s (530 replayed, 0 ran).
+  LIMIT: any source change invalidates everything (conservative key) → the first run after a change is still ~10 min.
+  NEXT IDEA (only after Opus's verdict): a finer key per mutant is risky (false green); alternative that is safe:
+  cache the CONTROL runs too, and/or key per test set on the files that test set's module graph can load (the runner
+  can report the graph) — needs care.
+  DISPATCHED: Opus review of a285d11 (the one question: can it replay a false green?); Sonnet on .wt/galspeed —
+  gallery tier limit derived from the manifest with a ceiling tripwire + sharded mode with a union check + cheap
+  speed-ups; root-module/CI changes are to be described, not made.
+  My gate should start using the cache: point DS_UI_CACHE_DIR at a persistent directory in tmp/live-chain.sh once
+  Opus says the cache is sound.
+- 2026-12-01 00:10 — OPUS OK on the content cache (a285d11): no way found to replay a false green; key cannot
+  collide; taken over the pristine workspace before any lane; stored verdict needs its own control green; no caller
+  enables it (inert in every gate today). Follow-ups (missing proofs, not blockers): vary NODE_ENV/TZ/LANG/… in a
+  proof (a mutant dropping NODE_ENV from the env id stays green today); the live section's `cache_controls_ok=0`
+  sites; exec bit/symlink/empty dir in tree_digest; a timing-induced RED becomes permanent once cached.
+  The reviewer noted it ran `node -p`/`pnpm -v` (version prints) on the host twice against the rules — harmless,
+  surfaced to the owner.
+  MY GATE NOW USES THE CACHE: tmp/live-chain.sh mounts tmp/dsui-cache at /cache and sets DS_UI_CACHE_DIR (only the
+  ds-ui suite reads it). First run on a tree is cold; repeats are ~90 s.
+  Running: Sonnet on .wt/galspeed (tier limit + sharding).
+- 2026-12-01 01:10 — Gallery tier limit + sharding by Sonnet on .wt/galspeed (staged; my gate tmp/galspeed-chain.sh
+  running): e2e/support/time-limit.ts — limit = 30 s + tests × 1.25 s / 2 workers, ceiling 720 s (trips at 1105 tests
+  ≈ 138 rows; today 931 tests / 116 rows → 612 s); the suite runs the tier whole when it fits, else per project with a
+  union check (tier_union.py); measured 931/931 in both modes. No speed-up made (build 65 ms, start 3 CPU-s).
+  The security warning on that agent = a blocked `sleep 80; docker exec … cat` wait; not redone another way; closed.
+  NEEDED BEFORE MORE COMPONENTS (22 rows of headroom): monorepo-root CI e2e job → a matrix over browser projects per
+  unit (discovery gives the project list; legs run `pnpm --dir <unit> run e2e --project=<name>`; merge of reports) —
+  root module task (prod-new/modules/monorepo-root + its selftests; careful: assembly suites are Linux-only).
+  THEN: Opus on the tier change; join uispeed + galspeed into stack13; open PR for stack 13.
+- 2026-12-01 01:40 — Gallery tier limit committed 0a6fab4 on ops/ds-gallery-tier-speed (pushed; MY gate on a loaded
+  machine: gallery live 210 ok, 0 failed, exit 0, 532 s — the first whole-suite green since the new rows; hermetic
+  138). DISPATCHED in parallel: Opus on 0a6fab4 (no container); Sonnet on `.wt/e2ematrix` (branch mod/root-e2e-matrix)
+  — root CI: opt-in `e2e/shards` file per unit, rule e2e-shards, discovery emits one leg per (unit, shard), workflow
+  matrix + completeness guard, `make e2e` shards; apps' opt-in files described, not added (follow-up: gallery adds
+  e2e/shards with its 4 project names).
+  STACK 13 so far: ops/ds-ui-live-speed a285d11 (Opus OK), ops/ds-gallery-tier-speed 0a6fab4 (in review),
+  mod/root-e2e-matrix (in progress). Join into `.wt/stack13` with tmp/container-merge.sh once each has an OK.
+- 2026-12-01 02:20 — Opus on the tier limit (0a6fab4): CHANGES REQUIRED — the union check ran only in sharded mode
+  while the suite comment and README claimed both; warnings: expected count encoded in 4 places (an extra spec file
+  left the hermetic suite green; drift understates the ceiling); slow creep invisible (612 s vs ~205 s needed);
+  refusal message does not say how to shard; `--project` case/wildcard refused instead of failing safe; no live check
+  of the applied per-project limit. Sonnet dispatched on .wt/galspeed for all six.
+  Root CI matrix agent (.wt/e2ematrix) BAILED early believing it had to hand back; told to continue (container
+  e2ematrix-run is its own). Its design so far: `e2e/shards` (2–8 names, strict grammar, rule e2e-shards);
+  discovery emits one leg per (unit, shard) + `e2e_legs`; run step `pnpm --dir "$UNIT_PATH" run e2e
+  "--project=$SHARD"` (no `--`; pnpm appends to the last command of an && chain — probed with pnpm 10.34.3);
+  completeness guard in `required` via `gh api …/jobs` needing `actions: read`; `make e2e` runs all shards.
+  The suite that pins the workflow is scripts/tests/monorepo-root-ci-selftest.sh. One failing case to diagnose.
+  Follow-up for the gallery: add apps/gallery/e2e/shards (narrow, medium, wide, narrow-dark).
+- 2026-12-01 02:55 — Root CI shard support by Sonnet (staged on .wt/e2ematrix; agent's container runs: root-ci 249
+  ok, root 720 ok, assembly 156 ok). MY commit gate attempt 1 ABORTED: monorepo-root-selftest 719 ok / 1 failed —
+  the pre-existing timing case "-B look pinned, double-colon include rule … judged idle at all five points"
+  (points: idle, idle, error, idle, idle), unrelated to the change, on a loaded machine. Retry running
+  (tmp/container-commit.sh, message tmp/e2ematrix-msg.txt). If it fails again in that case → fix that case as a real
+  flake (monorepo-root-selftest.sh) before anything else.
+  Running too: Sonnet on .wt/galspeed (tier-limit review fixes).
+  AFTER: Opus on the CI shard commit (attention: `actions: read` on `required`, `gh api` job listing, what the guard
+  cannot see) and on the tier-limit fix; gallery opts in with apps/gallery/e2e/shards; join the three branches into
+  .wt/stack13; PR for stack 13.
+- 2026-12-01 03:25 — Root CI shard support committed dabe1d5 on mod/root-e2e-matrix (2nd gate attempt green: root-ci,
+  root, assembly). The 1st attempt's failure = a load-sensitive pre-existing case in monorepo-root-selftest.sh
+  ("-B look pinned, double-colon include rule … judged idle at all five points") → FOLLOW-UP: make that case robust.
+  OPUS OK on dabe1d5: no injection (shard name validated in discovery and again in the job; no ${{ }} in run bodies),
+  `required` runs only inline script, token only in the guard step. Warnings: guard compares a COUNT, so an extra job
+  named `e2e …` can stand in for a missing leg (reproduced with a fake gh); partial re-runs unverified (fail-closed);
+  README states the partition as a fact, not a duty. Sonnet dispatched on .wt/e2ematrix for the three.
+  Still running: Sonnet on .wt/galspeed (tier-limit review fixes).
+  THEN: gallery opts in (apps/gallery/e2e/shards: narrow, medium, wide, narrow-dark) — after galspeed's fix lands, on
+  that branch; join ops/ds-ui-live-speed + ops/ds-gallery-tier-speed + mod/root-e2e-matrix into .wt/stack13; PR.
+- 2026-12-01 04:15 — Tier-limit review fixes by Sonnet (staged on .wt/galspeed): one judgement for whole and sharded
+  (tier_judge); single table SPEC_TABLE_JSON in e2e/support/constants.ts (config, limit, suite derive; spec files ==
+  keys); refusal text says how to shard; early warning at ≥90% of the trip count; speed: prints mean test duration and
+  share of the limit, WARN > 0.92 s, FAIL > 1.83 s (0.61 s quiet, 1.17 s loaded: one threshold cannot separate);
+  --project resolved case-insensitively with wildcards, unresolvable → full limit; workers/repeat scale; interactive →
+  ceiling; applied limit written and asserted. Agent: hermetic 168 ok, live 256 ok exit 0 (0.89 s mean, 70% of limit).
+  MY chain running: whole (commit if green) then the same suite with GALLERY_TIER_SHARDED=1 as verification only.
+  Also running: Sonnet on .wt/e2ematrix (guard compares names).
+  NEXT: Opus confirm on both follow-up commits; gallery `e2e/shards` opt-in; flaky root case; join → stack13 → PR.
+- 2026-12-01 05:10 — Committed + pushed: b27fed0 on ops/ds-gallery-tier-speed (tier-limit review fixes; my whole-mode
+  gate 256 ok, 513 s) and f62da94 on mod/root-e2e-matrix (guard compares leg names; three root suites green).
+  Sharded verification of b27fed0: 1st run RED — piece narrow-dark hit its 175 s limit (210 of 232 ran), no test
+  failed an assertion; load average 30+. Retry running (tmp/galspeed-sharded.sh, verification only). If a piece times
+  out again: do NOT raise limits for this machine; record as not validated here, tell Opus, and check the README does
+  not promise that sharding makes a slow machine merely slower.
+  Opus confirming f62da94. STILL OWED: Opus re-review of b27fed0 (dispatch when the sharded retry is read).
+- 2026-12-01 05:25 — OPUS OK on f62da94 (guard compares whole names, fails closed on every malformed input; inline
+  Python safe; token confined). Leftovers for mod/root-e2e-matrix (small, batch into one Sonnet task with the flaky
+  root case): stale comment monorepo-ci-matrix.py:24 ("counts legs by it"); add suite cases for one expected label
+  being a prefix of another (`web` + `web/a`, `a` + `a-b`: by hand both fail correctly); NOT VALIDATED: GitHub's name
+  for a matrix job with `name:` set (guard fails closed if it differs), re-runs, gawk/mawk on a runner.
+- 2026-12-01 05:55 — MY ERROR (third time, same class): the sharded retry never started. tmp/galspeed-sharded.sh has
+  `while pgrep -f "container-(commit|merge)\.sh"` and I launched it from a shell whose COMMAND LINE contained that
+  text, so it waited on its own ancestor for 46 minutes. RULE: launch a chain script from a short command line that
+  contains nothing but the script path; never inline other text next to it. Killed my script, relaunched alone.
+  Opus re-review of b27fed0 dispatched (told about the sharded red run under load 30; asked whether the formula
+  under-budgets small pieces).
+- 2026-12-01 06:10 — OPUS on b27fed0: CHANGES REQUIRED. All six earlier findings fixed. BLOCKER: suite comment ~:1481
+  still says sharding makes a slow machine "slower, never red for time alone" (disproved by the sharded red run).
+  Warnings: README restates derived numbers unchecked (612 s, 1104 tests, 137 rows, 931); `-j1` not parsed (limit
+  halved → false red), --trace / PWDEBUG unmodelled; `-p` treated as --project unverified; speed FAIL 1.83 s can never
+  fire on a green run; "1.17 s under load" is wall×workers/finished of a timed-out run. Opus arithmetic: formula does
+  NOT short-change small pieces (narrow-dark tolerates ~3.3× its quiet mean, whole tier ~2.1×); the red run was load
+  getting worse; on a dedicated 2-CPU runner: whole ~300 s of 612, narrow-dark ~75 s of 175. No formula change.
+  Sonnet dispatched on .wt/galspeed for all of it (no live tier in the agent). My sharded verification run (alone) is
+  running on b27fed0.
+- 2026-12-01 06:45 — Sonnet handed back the second-review fixes (staged on .wt/galspeed; README is
+  prod-new/modules/design-system/README.md): false promise corrected; README numbers removed + digit rule; workers
+  forms parsed, unmodelled → ceiling; `-p` removed (runner: "unknown option '-p'"); speed FAIL removed, WARN kept.
+  Agent: vitest 123, hermetic 171 ok. Message ready: tmp/galspeed-msg.txt. NEXT, when my sharded run (bik2j0py6, on
+  b27fed0) ends: `bash "$T/galspeed-chain.sh"` ALONE on its own command line → commit → Opus confirm.
+  NOTE: the agent tried one `docker exec` against MY container ps-gal-19740; the permission system refused it.
+- 2026-12-01 07:10 — Sharded verification of b27fed0: GREEN (255 ok, 0 failed, 1209 s, load 50-150).
+  MY ERROR: tmp/galspeed-sharded.sh was a sed copy of the COMMIT chain, so on green it ran container-commit on the
+  worktree — which by then held the agent's staged second-review fixes. Result: c2017e1 committed AND PUSHED to
+  ops/ds-gallery-tier-speed with hermetic + check-fast green but WITHOUT the browser tier having run on that tree
+  (the container had copied b27fed0). No PR, feature branch only. Fixed the scripts: galspeed-verify.sh and
+  galspeed-sharded.sh no longer have a commit step. Running galspeed-verify.sh on c2017e1 now (whole mode).
+  If RED: fix forward on the branch (never force-push). Opus confirm of c2017e1 only after this run is read.
+- 2026-12-01 07:35 — Live verification of c2017e1 (whole mode): RED, 261 ok / 2 failed, 736 s — two live mutants
+  ("--workers is not counted", "--repeat-each is not counted") anchored on text c2017e1 removed from time-limit.ts
+  ("anchor occurs 0 times"). Everything else green. So the early commit DID carry a defect my gate would have caught.
+  Sonnet dispatched on .wt/galspeed (suite only): re-anchor both, audit every mutant anchor against HEAD.
+  Then: `bash "$T/galspeed-chain.sh"` alone (this one commits) → Opus confirm of c2017e1 + the fix together.
+  Also running: Sonnet on .wt/e2ematrix (flaky root case, prefix cases, stale comment).
+- 2026-12-01 08:25 — 6056202 committed + pushed on ops/ds-gallery-tier-speed through the proper chain: whole-mode
+  live 263 ok, 0 failed, 749 s (two live mutants re-anchored; 21 mutant anchors audited = 1 each). Opus confirming
+  b27fed0..6056202. Sharded mode not re-run on 6056202 (green on b27fed0).
+  Sonnet on .wt/e2ematrix still running (flaky root case + prefix cases + comment).
+  NEXT: gallery opt-in `apps/gallery/e2e/shards` (narrow, medium, wide, narrow-dark) on the gallery branch AFTER the
+  Opus OK; then join the three branches into .wt/stack13 (container-merge.sh), gallery live on the joined tree, PR.
+- 2026-12-01 08:50 — Sonnet on .wt/e2ematrix handed back (staged): flaky root case CAUSE = the case's
+  PROBE_TIMEOUT=1.0 also applied to questions meant to answer at once (monorepo_check.py make_ask); fix = new
+  SETTLE_TIMEOUT (default None = unchanged shipped behaviour), case sets it to 10. Agent: 3 failures in 70 before
+  (busy loops in its container), 0 of 60 after; mutant of that case not re-run separately. + prefix cases with a
+  mutant, + stale comment. Suites (agent): root 720, root-ci 252, assembly 156. MY gate running (bbx0804tk,
+  tmp/e2ematrix-msg.txt). THEN: Opus confirm of that commit (ask: is SETTLE_TIMEOUT a test-only knob in shipped
+  code — acceptable? does the mutant of the case still bite?).
+  Opus round 3 on gallery b27fed0..6056202 running.
+- 2026-12-01 09:10 — OPUS OK on gallery b27fed0..6056202 (tier limit, round 3): all five done, 15 anchors = 1 each,
+  resolver safe on every argv shape walked. Warnings → folded into the next task: scaled mode silently capped at the
+  ceiling (-j1 whole tier: derived ~1194 s, gets 720 s → predictable false red; warn), PWDEBUG=0 treated as set,
+  4 missing unit cases, README digit rule dodged by code spans.
+  2e36ea1 committed + pushed on mod/root-e2e-matrix (my gate: three root suites green): flaky case fix + prefix cases
+  + comment. Opus confirming 2e36ea1.
+  Sonnet dispatched on .wt/galspeed: gallery opts in (`apps/gallery/e2e/shards`, hermetic rule shards == projects,
+  README) + the four leftovers. THEN: my chain (galspeed-chain.sh, alone) → Opus → join 3 branches → stack13 PR.
+- 2026-12-01 09:30 — OPUS on 2e36ea1: CHANGES REQUIRED, one BLOCKER = a false COMMENT in shipped code
+  (monorepo_check.py ~495: "retry without -o is expected to answer at once… load, not a loop" — the retry and the
+  list pass can loop too). Shipped behaviour confirmed identical with SETTLE=None; prefix cases + mutant confirmed
+  with a fake gh. I rewrote the comment (staged on .wt/e2ematrix, comment only, with the default's trade-off).
+  MISSING TEST: no mutant flips the five() cases → Sonnet dispatched (suite file only).
+  THEN: container-commit (message: comment corrected + mutants) → Opus confirm.
+  Running too: Sonnet on .wt/galspeed (gallery opts in to shards + 4 leftovers).
+- 2026-12-01 09:55 — 8c8a619 committed + pushed on mod/root-e2e-matrix (my gate green): comment corrected + three
+  mutants for the judged-idle cases (retry removed; judge error→idle; SETTLE ignored). Opus confirming.
+  Gallery (.wt/galspeed, staged): shards opt-in + 4 leftovers by Sonnet (vitest 130, hermetic 180). My run bbwyvoaet:
+  whole + commit, then sharded verify-only. THEN Opus on that commit.
+  When both are OK: container-merge.sh .wt/stack13 with ops/ds-ui-live-speed, ops/ds-gallery-tier-speed,
+  mod/root-e2e-matrix → gallery live on the joined tree → draft PR stack 13.
+- 2026-12-01 10:40 — 97fc904 committed + pushed on ops/ds-gallery-tier-speed (gallery declares its shards + 4
+  leftovers): my chain whole 274 ok (815 s), sharded 273 ok (569 s). 3ee1c4f on mod/root-e2e-matrix (comment only).
+  OPUS on 8c8a619: OK. OPUS on 97fc904: CHANGES REQUIRED — BLOCKER: README :48 still says the root workflow "does not
+  have yet" a matrix over projects while :50 (Shards) says CI runs it. Warnings: config-projects rule is a substring
+  test (a project added beside PROJECT_DEFS.map stays hermetic-green and never runs in CI) + missing mutant; local
+  shards check follows symlinks (root refuses); live sharded loop runs `playwright test --project` not CI's
+  `pnpm run e2e "--project=X"`; a second list of the four names (~:533). Contract fit confirmed (root's read_shards on
+  the gallery file; 20k fuzz). Sonnet dispatched on .wt/galspeed for all five.
+  JOIN running (b0or52bqs): container-merge.sh .wt/stack13 with the three branches at a285d11 / 97fc904 / 3ee1c4f.
+  The gallery fix gets merged into stack13 afterwards (second container-merge with the same branch).
+- 2026-12-01 11:20 — JOIN DONE: stack/13 @ 0f1473b pushed (merges of ops/ds-ui-live-speed a285d11,
+  ops/ds-gallery-tier-speed 97fc904, mod/root-e2e-matrix 3ee1c4f; 5 touched suites green; mutation baseline
+  re-recorded: 58 suites, 6166 cases).
+  Gallery review fixes by Sonnet staged on .wt/galspeed (README contradiction; exact projects rule; symlink refusal;
+  sharded loop uses the CI command; pin comment; hermetic 186). My chain bminghot9 running: whole + commit, then
+  sharded verify. THEN: Opus confirm of that commit; second container-merge of ops/ds-gallery-tier-speed into
+  .wt/stack13; gallery live + ds-ui live on the joined tree; draft PR stack 13 (body: tmp/pr-stack13.md to write).
+- 2026-12-01 12:10 — 74506f5 committed + pushed on ops/ds-gallery-tier-speed: my chain whole 280 ok (837 s), sharded
+  279 ok (575 s, CI command). OPUS OK on 74506f5 — ALL FIVE PIECES OF STACK 13 NOW HAVE AN OPUS OK.
+  Follow-ups from that review (stack 14, not blocking): pin the import source of PROJECT_DEFS in the config rule
+  (bypass via another module: hermetic 186 ok) + mutant; Object.assign(config, IMPORTED) bypass; the pin starts at the
+  `use:` line so a new `use:` option is RED with a misleading message; symlinked unit dir passes locally (root
+  refuses); per-piece wrapper headroom 150 s is reasoned not measured (tsc unbounded, whole-run wrapper only 90 s).
+  Second merge into .wt/stack13 running (bibyb7qwy). THEN: check the joined tree's gallery/ds-ui files are identical
+  to the branch tips (then the live results carry over), open the DRAFT PR with tmp/pr-stack13.md, watch CI.
+- 2026-12-01 12:40 — stack/13 @ b039ef4 pushed (second merge of ops/ds-gallery-tier-speed 74506f5; touched suites
+  green; baseline re-recorded). Joined tree's gallery / ds-ui / root files are IDENTICAL to the branch tips (git diff
+  empty) → the live results of the tips carry over. DRAFT PR #50 opened (stack/13 → master, body tmp/pr-stack13.md).
+  NEXT: CI on b039ef4 green → give the owner the one-liner `! gh pr ready 50 … && gh pr merge 50 … --squash`.
+  After merge: stack 14 = gallery config-rule follow-ups (import source pin, Object.assign bypass, misleading
+  message, per-piece wrapper headroom), earlier recorded follow-ups, components batch 4, then Phase 2.
+- 2026-12-01 13:05 — PR #50 CI on b039ef4: `db` pass, `scaffold` pass, `gates` FAIL — monorepo-root-ci-selftest.sh
+  251 ok / 1 failed on ubuntu-latest (run 46579352018); the failing line is not in the log (runner prints the last
+  ~20 lines). Green in ps-ci:26.04 (252 ok) → environment difference (suspects: ambient GITHUB_* variables leaking
+  into extracted-step cases; real gh/jq on PATH; Python 3.12; gawk; make 4.3). First REAL-RUNNER signal for this
+  module — exactly the "not validated" item. Sonnet dispatched on .wt/e2ematrix: reproduce in ubuntu:24.04-like
+  container, fix the cause, add a hostile-environment case. THEN: my gate → Opus → merge into stack13 → CI again.
+  FOLLOW-UP for the repo: `make selftests` should print the FAIL lines of a failing suite, not only its tail.
+- 2026-12-01 14:00 — CI red on PR #50 CAUSE (Sonnet, reproduced in ubuntu:24.04-like container): the runner's
+  actionlint has shellcheck beside it → SC2015 on the guard's zero-legs line (`A && B || C`); ps-ci:26.04 has
+  actionlint but NO shellcheck. Fix 13d4079 on mod/root-e2e-matrix (line is an `if`; suite refuses the construct by
+  itself + mutant; old mutant re-pointed). My gate green. OPUS OK on 13d4079 (28 combinations identical old vs new;
+  17 run scripts clean under actionlint's shellcheck settings — but host shellcheck is 0.11, weaker evidence).
+  Merge into .wt/stack13 running (bn0sjbu38) → push → CI on #50 re-runs.
+  STACK 14 follow-ups from this: (1) add shellcheck to the gate image ps-ci (or make the suite FAIL when actionlint
+  is present without shellcheck); (2) the new `if` fails OPEN if `[` errors (unreachable today: earlier lines
+  validate) — use `if ! { [ … ] && [ … ]; }; then`; (3) the SC2015 recogniser is narrower than shellcheck (misses
+  multi-line / inside $( ); false positives on `a && b; c || d`, `[[ a && b ]] || c`) — the commit message
+  overclaimed "any run step"; (4) `make selftests` should print a failing suite's FAIL lines, not only its tail.
+- 2026-12-01 14:55 — stack/13 @ 0c4a139 (workflow fix merged, baseline re-recorded). PR #50 CI on 0c4a139: db pass,
+  scaffold pass, gates PASS → the SC2015 diagnosis is confirmed on the real runner. All pieces Opus OK.
+  One-liner given to the owner: `! gh pr ready 50 --repo mselser95/production-skills && gh pr merge 50 --repo
+  mselser95/production-skills --squash`. I do NOT mark ready or merge.
+  NEXT (stack 14, branch from master AFTER #50 merges): shellcheck in the gate image; fail-closed form of the
+  zero-legs line; SC2015 recogniser scope; `make selftests` prints FAIL lines; gallery config-rule import pin;
+  earlier follow-ups; components batch 4; then Phase 2.
+- 2026-12-01 15:15 — CORRECTION (mine): ps-ci:26.04 DOES have shellcheck (0.11.0-2, see tmp/ci-image/Dockerfile);
+  the runner (ubuntu-latest = 24.04) has an older one that reports SC2015 on `[ ] && [ ] || { }`; 0.11 does not.
+  The agent's "no shellcheck in the gate image" was wrong and I copied it into commit 13d4079's message and into my
+  reports. Corrected in PR #50's body. Also the image's header says the runner is ubuntu-26.04 while pr.yaml says
+  ubuntu-latest. STACK 14 item (1) becomes: make the gate image lint with the RUNNER's shellcheck version too (pin
+  the 24.04 version beside the current one, run actionlint under both), not "add shellcheck".
+  PR #50 still OPEN, draft, CI green on 0c4a139; waiting for the owner.
+- 2026-12-01 15:30 — GATE IMAGE FIXED (my tooling, tmp/ci-image/Dockerfile): ps-ci:26.04 now carries shellcheck
+  0.9.0 (the runner's); the previous image is kept as ps-ci:26.04-sc011. PROOF by mutation: actionlint on the old
+  workflow (3ee1c4f) → 0 findings under 0.11, 1 finding (SC2015 at :298) under 0.9.0; on the fixed workflow
+  (13d4079) → 0 under both. Stack-14 item (1) done at the tooling level; remaining: the suite's own guard that the
+  lint is not silently weaker (e.g. the suite states which shellcheck version it linted with and FAILS if older
+  findings classes are not reported — or simply documents the runner's version).
+- 2026-12-01 15:50 — PR #50 still OPEN (draft, CI green on 0c4a139), waiting for the owner. STACK 14 STARTED from the
+  stack-13 tip (its tree = master after the squash; later `git merge origin/master` is a no-op on content):
+  worktrees .wt/root14 (s14/root14), .wt/gal14 (s14/gal14), .wt/run14 (s14/run14). Three Sonnet agents, disjoint:
+  root14 = fail-closed zero-legs line + SC2015 recogniser decision + actionlint-without-shellcheck must FAIL;
+  gal14 = config rule (import source pin, Object.assign, narrower pin + honest messages), symlinked unit dir,
+          wrapper headroom constant + distinct kill message;
+  run14 = Makefile selftests loops: run once, print every FAIL line + tail (new hermetic suite).
+  Each: my container gate → Opus → join into a stack/14 worktree (create .wt/stack14 from the stack-13 tip).
+- 2026-12-01 16:55 — STACK 14: run14 → 435a3ea committed + pushed on s14/run14 (my gate: check-fast + 2 suites
+  green): run-once.sh prints FAIL lines + tail on a quiet failure; `invariants` recipe runs once. (Took three agents:
+  my first brief named the wrong files — I had read the stale main checkout; the second was refused a python-patch
+  Bash command by the permission system and stopped; the third used Edit/Write.) Opus reviewing 435a3ea.
+  gal14 → Sonnet handed back (suite only; hermetic 199 ok): import pin, Object.assign, narrower pin + reasons,
+  unit-dir symlink, WRAP_HEADROOM_S=230 + distinct wrapper-kill message. My chain bhbt42708 running
+  (tmp/gal14-chain.sh then tmp/gal14-sharded.sh; message tmp/gal14-msg.txt). NOTE: the agent reported one of its own
+  hermetic runs possibly still alive and a `pkill` denied — I did not kill it (it ends by itself).
+  root14 → Sonnet still running.
+- 2026-12-01 17:15 — OPUS on 435a3ea (run14): CHANGES REQUIRED. BLOCKERS: (1) the new suite fails when NESTED under
+  `run-once.sh --quiet` (as `make selftests` runs it): its "no capture left behind" check searches the shared TMPDIR
+  and finds the OUTER capture — 27 ok / 1 failed nested, 28 ok direct; MY GATE MISSED IT because container-commit
+  runs touched suites directly, not through run-once → FOLLOW-UP for my tooling: container-commit must run touched
+  suites the way `make selftests` does (nested). (2) the filter `^FAIL` misses the indented `  FAIL` lines most
+  suites print. Warnings: mktemp/awk failure paths in the recipe; two hand mutants GREEN (rm on success, tail).
+  Sonnet dispatched on .wt/run14 (Edit/Write only).
+- 2026-12-01 17:55 — MY GATE now runs touched suites NESTED under run-once.sh --quiet (tmp/container-commit.sh),
+  proven on 435a3ea (direct 28 ok; nested rc=1 naming the case). run14: review fixes by Sonnet → 624058c committed +
+  pushed (gate green nested); Opus confirming.
+  root14: Sonnet handed back (fail-closed line `if ! { [ … ] && [ … ]; }`, recogniser rewritten and calibrated on
+  shellcheck 0.9.0, actionlint-without-shellcheck FAILS; root-ci 262 ok; 6 OLD non-unique mutant anchors reported,
+  untouched). My gate ABORTED twice on check-fast `shell-correctness` — real findings of shellcheck 0.9.0 in the suite
+  the agent wrote: SC1072/1073 (a comment line beginning with the checker's name = a directive) and SC2123 (PATH
+  assigned in a subshell). I fixed both (comment reflowed; `# shellcheck disable=SC2123` with the reason). Third gate
+  attempt running (by79wnwhz). NOTE: `make lint` under `--memory 3g` gets shellcheck OOM-killed (exit 137, reported
+  as a tool error) — the gate container has no memory cap; do not cap lint runs at 3g.
+  gal14: my chain bhbt42708 (whole + commit, then sharded) still running.
+  FOLLOW-UP: 6 non-unique anchors in monorepo-root-ci-selftest.sh (fail-fast: false ×2; UNIT_PATH pattern ×2;
+  `[ "$HAS_E2E" = false ]` ×2; pnpm install line ×2; actions/checkout@sha ×4; go-version-file ×11 in pr.yaml).
+- 2026-12-01 18:30 — STACK 14 commits: s14/run14 624058c (OPUS OK; warnings: `|| true` in run-once.sh is a no-op —
+  my commit message's "a failing filter no longer suppresses the tail" is true only for the recipe; lint-parallel
+  suite prints `ERROR …` lines the filter does not lift; stale header → fixed by me, comment-only commit pending),
+  s14/gal14 d79a30d (my gate whole 293 ok; sharded verify running; Opus reviewing),
+  s14/root14 3a346fc (my gate green at 3rd attempt; Opus reviewing).
+  NEXT: join the three into .wt/stack14 (create from origin/stack/13; branch stack/14), PR after #50 merges (or
+  retarget: if #50 is still open when stack 14 is ready, open the PR against master anyway — it will contain stack
+  13's commits until #50 merges; say so in the body).
+- 2026-12-01 18:45 — OPUS on d79a30d (gal14): CHANGES REQUIRED. Rule: no natural edit stays green (8 variants RED);
+  deliberate indirections stay green (side-effect import; table mutated inside constants.ts with unchanged text) —
+  cannot be closed hermetically; README must name the live backstop; the SHARDED mode does not catch the side-effect
+  import (sums only shard projects). BLOCKER: wrap_run prints "the runner's limit line is NOT in this output" on any
+  124, false if the runner's limit fired and teardown hung. Warnings: `timeout` without -k / process groups; comment
+  at ~645 overstates; 38 anchors all unique. Sonnet dispatched on .wt/gal14 (Edit/Write only).
+- 2026-12-01 19:00 — s14/run14 closed at 14587fe (comment-only; OPUS OK on 624058c).
+  OPUS on 3a346fc (root14): CHANGES REQUIRED — everything measured holds (guard line = original on 18 values; whole
+  step 28/28 identical; recogniser flags the original line; lint case fails with shellcheck hidden; the 6 repeated
+  anchors all hit the intended place) but FALSE STATEMENTS: "shellcheck 0.11 no longer reports SC2015" (suite ~:75,
+  ~:1995, commit message) — 0.11 still reports the plain forms; it skips when B is a `[ ]` test or C is
+  true/echo/exit. Also sc_probe tests another shape than the mutant; header wrong about here-docs/backticks (they
+  ARE flagged: false alarms); "17/18" vs 19/19. Sonnet dispatched on .wt/root14 (measure both versions, exact text).
+  My own earlier statements to the owner said "the newer version no longer reports THAT LINE" — accurate.
+- 2026-12-01 19:40 — Sharded verify of d79a30d (gal14): RED 290 ok / 5 failed — three pieces hit their derived
+  limits (narrow 402/467 at 321.9 s; medium 44/116 at 102.5 s; wide 115/116), union short by 133; no assertion
+  failed except "1 failed so far" in medium (unknown which: log was in the container). CAUSE most likely MY OWN
+  CONCURRENCY: during that run I ran three container-commit gates + agents' containers (load 70-80). RULE (again):
+  while a gallery live run is in progress, start NO other container of mine. Not a verdict on the code.
+  Sonnet's review fixes for gal14 staged (wrap_run attribution by evidence, -k + wrap_sweep, README runner-config
+  paragraph, sharded --list total check; hermetic 206). My chain bvh5xmzbu running NOW (whole + commit, then
+  sharded) — nothing else of mine may run until it ends; root14's fix agent has its own container (cannot help).
+- 2026-12-01 20:05 — root14 review fixes by Sonnet STAGED on .wt/root14 (suite only): measured matrix 0.9.0 vs
+  0.11.0 in the header (0.9.0: all shapes except C=echo/exit; 0.11.0: only when B is a command and C not
+  true/:/echo/exit); probe tests the mutant's own line (OLDGUARD); here-doc/backtick false alarms pinned; counts
+  printed. Agent: root-ci 262 (0.9.0) / 261 + 1 skip (0.11); nested exit 0. Message ready tmp/root14-msg.txt.
+  HOLD: commit it only AFTER the gallery chain bvh5xmzbu ends (no second container during a browser run).
+- 2026-12-01 20:30 — gal14 chain (review fixes): whole-mode LIVE 300 ok, 0 failed — but container-commit ABORTED:
+  the hermetic suite, nested, on Linux: `FAIL wrapper kill: the sweep -- detached alive, bystander alive`
+  (205 ok / 1 failed); macOS had 206 ok. wrap_sweep does not stop the detached process on Linux (suspects: procps
+  truncation without -ww, setsid forking, no wait between TERM/KILL, nested env, no ps). NOT committed. Sonnet
+  dispatched on .wt/gal14 (one --cpus 1 container). Sharded verify of the staged tree is running (ps-gal-49294).
+  root14 commit still HELD until the browser run ends.
+- 2026-12-01 21:10 — root14: f20d60d committed + pushed (my gate green). OPUS OK on f20d60d: 0.11.0 half of the
+  matrix re-measured, all 28 cells match the header; recogniser ⊇ 0.11.0's set. Two warnings TO FIX before the join
+  (small Sonnet task on .wt/root14, dispatch AFTER the gallery browser run ends — it needs a container):
+  (1) backticks are labelled "known false alarm" but shellcheck itself reports SC2015 inside backticks: move that
+  fixture to RED, keep FALSE_ALARM for the here-document only; (2) `al_mod` (~:2000) checks only actionlint's exit
+  code: make the real-shellcheck mutant's RED require SC2015 in the output (my commit message claimed the mutant
+  cannot fail for another reason — not enforced).
+  gal14: cause of the Linux failure = the TEST's liveness check (`kill -0` answers for a zombie; in the gate
+  container the dead process stays defunct), not the sweep. Fixed by Sonnet (wrap_alive; sweep: ps -ww, /proc
+  fallback, warning, ancestor chain excluded, bounded waits). Linux direct 206 / nested exit 0; macOS 206. My chain
+  b9nlsaanr running (whole + commit).
+- 2026-12-01 21:45 — gal14: 1ff05e0 committed + pushed (chain: whole live 300 ok; nested hermetic green in the gate
+  image; check-fast green). Opus confirming d79a30d..1ff05e0 — told to audit wrap_sweep's SAFETY first (it kills
+  processes selected from the process list on a shared machine) and not to run it if not satisfied.
+  root14: Sonnet on the two leftovers (backtick fixture → RED; al_mod must require SC2015 in the output).
+  THEN: commit root14 leftover → (Opus quick confirm or fold into the join review) → create .wt/stack14 from
+  origin/stack/13, branch stack/14, container-merge the three s14/* branches, gallery live on the joined tree
+  (or prove identical trees), PR (if #50 still open: PR against master carrying stack 13 too; say so).
+- 2026-12-01 22:20 — root14: d35358a committed + pushed (backtick fixture → RED; al_mod requires SC2015; a mutant
+  title with backticks inside double quotes executed `e2e …` on every run → plain quotes) — NOT yet reviewed by Opus
+  on its own: include in the review of the joined stack. Created .wt/stack14 (branch stack/14 from origin/stack/13);
+  join of s14/run14 (14587fe) + s14/root14 (d35358a) running (bupnzk20z). gal14 (1ff05e0): Opus confirming; then a
+  second container-merge of s14/gal14; then PR.
+- 2026-12-01 22:40 — OPUS on 1ff05e0 (gal14): CHANGES REQUIRED, serious. B1: wrap_sweep's PORT clause is active in the
+  HERMETIC wrapper cases (WRAP_PORT=4183 read at load): running the hermetic suite on a shared host can kill any
+  same-uid `vite preview --port 4183` (another session's gallery). Reviewer reproduced selection with a decoy.
+  → DO NOT RUN ds-gallery-selftest.sh FROM 1ff05e0 ON THE HOST (agents and the reviewer did, 5×; no evidence anything
+  foreign was hit — I cannot prove it either way). B2: the new sharded `--list` check uses the whole-tier listing,
+  which the config REFUSES past the ceiling → sharded mode always red exactly when needed. B3: README sentence false.
+  1ff05e0 is pushed on s14/gal14 (feature branch, not in any stack, no PR). Sonnet dispatched with a safety rule
+  (wrapper cases only inside its own container until fixed). Do NOT merge s14/gal14 into stack/14 until fixed + OK.
+- 2026-12-01 23:15 — stack/14 @ 2ae764e pushed: merges of s14/run14 (14587fe) + s14/root14 (d35358a); touched suites
+  green; baseline re-recorded: 59 suites, 6236 cases. gal14: Sonnet's scope fix staged (wrap_sweep: `$tmp/` in args,
+  or port named by a LIVE caller AND cwd under $tmp; decoy cases + 2 mutants; sharded check lists with
+  `--list --headed` (never refused; hermetic rule pins planFor's order); README; hermetic 213 container / 212 host).
+  My chain bb213rop6 running (whole + commit, then sharded). Then Opus on d79a30d..HEAD of s14/gal14 + d35358a,
+  second merge into .wt/stack14, PR.
+  DEBT: ds-gallery-selftest.sh hermetic part takes 68 s in the container (3:50 on the loaded host) — far over the
+  15 s per-check target; needs the content cache / splitting.
+- 2026-12-01 23:45 — OPUS OK on d35358a (root14 leftovers): al_mod sound (control must be clean; mutated copy RED
+  only with SC2015); no other executed backticks in titles (quote-state scan); cosmetic warnings only (diagnostic
+  shows 2 lines; no quoted-delimiter here-doc fixture). → root14 + run14 fully reviewed and already in stack/14.
+  Remaining for stack 14: gal14 (my chain bb213rop6 running) → Opus → second merge → PR.
+- 2026-12-02 00:10 — gal14 chain: whole-mode live RED by TIME only: tier hit its derived limit (611.9 s), ran 796 of
+  931, no assertion failed; suite 305 ok / 2 failed; NOT committed. I ran no other container (the join had ended;
+  one read-only Opus). Ambient load from other sessions. Sharded verify running now (ps-gal-8106). PLAN: when it
+  ends, retry the whole-mode chain once; if the whole tier times out again under ambient load, commit path = the
+  sharded mode is the supported way on a loaded machine: add to my chain `GALLERY_TIER_SHARDED=1` as the commit gate
+  (it is what CI runs) and say so in the commit message. Do not raise limits.
+  OBSERVATION for the product: the whole tier sits at ~84 %+ of its derived limit on a quiet 2-CPU container and
+  needs only ~1.2× slowdown to fail; CI runs it sharded, so the whole mode is a local convenience. Consider making
+  the default local run sharded too (stack 15 idea), or widening the per-test budget WITH measurement on a real runner.
+- 2026-12-02 00:55 — gal14: sharded live on the scope fix GREEN (307 ok, 839 s, load ~50; first real run of
+  `--list --headed`). Committed through container-commit (hermetic nested 69 s green, check-fast green): a79bde7,
+  pushed. Message states whole mode timed out by time under load. Opus confirming a79bde7 (safety first).
+  THEN: container-merge s14/gal14 into .wt/stack14 → PR for stack 14 (if #50 still open: base master, body says it
+  carries stack 13 until #50 merges; or base stack/13? — a PR based on stack/13 would show only stack 14's diff:
+  PREFER base = stack/13 while #50 is open, retarget to master after it merges).
+- 2026-12-02 01:30 — OPUS OK on a79bde7 (gal14): no input selects a process outside the run (read + simulation with
+  kill→echo); sharded cannot be refused past the ceiling; no later check reads the listing's leftover file; anchors
+  fresh; whole-mode timeout = thin margin under load (≈2.4× quiet speed vs 2.05× budget), not this commit.
+  Wording warning fixed by me (staged, comment + README only): "a tier that needs sharding is past the ceiling".
+  STACK 15 follow-ups from this review: a named "listing only" switch in time-limit.ts instead of borrowing
+  --headed; mutants m1/m2 select by test port 47183 (two concurrent copies of the suite on one host would hit each
+  other's look-alikes); comment at :102 omits pid reuse and "any same-user command line naming $tmp/"; fixed
+  `sleep 0.3` before reading the look-alike's cmdline (poll instead); whole-mode margin thin → default local run
+  sharded?; hermetic gallery suite 69 s vs the 15 s target.
+- 2026-12-02 02:15 — stack/14 @ 266cd19 pushed (gal14 e9ac0ef merged; touched suites green; baseline re-recorded).
+  Joined tree identical to the three branch tips in their files (diff empty). DRAFT PR opened: stack/14 → stack/13
+  (body tmp/pr-stack14.md; retarget to master after #50 merges: `gh pr edit <n> --base master`). ALL pieces of
+  stack 14 have an Opus OK. NEXT: watch CI on the PR head; then stack 15 (see follow-ups above) and Phase 2.
+- 2026-12-02 02:50 — PR #51 (stack/14 → stack/13) CI on 266cd19: scaffold, db, gates ALL PASS at the first run
+  (the gate image now matches the runner: shellcheck 0.9.0 + suites nested). #50 still OPEN (draft, green).
+  Owner's order: merge #50 first; then I retarget #51 to master (`gh pr edit 51 --base master`), wait for CI on the
+  retargeted PR, give its one-liner. NEXT WORK (stack 15, branch from stack/14 tip): named "listing only" switch in
+  time-limit.ts; default local gallery run sharded / whole-mode margin; gallery hermetic suite speed (69 s);
+  wrapper test nits (poll instead of sleep 0.3; m1/m2 port isolation); 6 repeated anchors; then components batch 4
+  and Phase 2.
+- 2026-12-02 03:10 — #50 and #51 both OPEN, draft, CI green; waiting for the owner (merge #50 first; then
+  `gh pr edit 51 --base master`, CI, one-liner). STACK 15 STARTED from the stack-14 tip: .wt/s15listing
+  (branch s15/listing) — Sonnet: a named LISTING mode in time-limit.ts (`--list` never refused, decided before any
+  derivation), remove the `--list --headed` trick from the suite, logic tests instead of the two-strings rule,
+  README, anchor audit. Then my gallery chain (copy gal14-chain.sh / gal14-sharded.sh with the new worktree and a
+  new message file) → Opus → stack/15.
+- 2026-12-02 03:55 — s15/listing: Sonnet handed back (staged): `--list` = mode 'listing' in time-limit.ts (never
+  refused, decided before derivation, plan keeps the selection's size); suite lists plainly; logic unit tests +
+  mutants; `--list` limit assertions moved to the --plan helper (LOST live: derived ms applied to oddly shaped RUNS —
+  unit tests only; tell Opus). vitest 135; hermetic 213; 35 anchors unique. My chain bzl5hdo51: whole verify-only
+  (tmp/s15-whole-verify.sh), then sharded + commit (tmp/s15-sharded-commit.sh, message tmp/s15listing-msg.txt)
+  unless whole shows failures other than the time limit.
+- 2026-12-02 04:30 — s15/listing whole-mode live (verify-only): 311 ok / 2 failed, all 931 browser tests green; the
+  two failures are NEW live cases on their first real run: (1) "past the ceiling, a plain whole-tier --list is
+  refused or prints no total" although the listing printed tests (suspect: head/truncation or Total: pattern);
+  (2) live mutant "the config stops passing its command line to the limit" not told apart: applied 'none' vs '116'
+  (applied-limit.json absent/unreadable). NOT committed (my chain stopped: failures other than the time limit).
+  Sonnet dispatched on .wt/s15listing to reproduce those blocks by hand in a browser-image container (list-only,
+  no full tier) and to hand-run every other never-run live block (shape loop, sharded lst_all, 4 tlmutants).
+  THEN: bash tmp/s15-whole-verify.sh → tmp/s15-sharded-commit.sh (as one background command; nothing else running).
+- 2026-12-02 05:05 — s15/listing: the two live failures were SUITE bugs (case 1 kept `head -c 6000` of an 80 KB
+  listing whose total is the last line; case 2's reader matched only mode listing). Fixed by Sonnet (suite only),
+  staged. Other new live blocks hand-run in a container: OK. My chain b905mda4v running: whole verify-only, then
+  sharded + commit.
+- 2026-12-02 06:05 — s15/listing: whole live GREEN (313 ok, 917 s); sharded live RED by time only (3 pieces at their
+  limits, host load > 280 from another session's e2e binaries; listing/shape/past-ceiling cases passed inside it).
+  Committed through the gate: 68caa26, pushed (message says the sharded mode is not shown green on this tree).
+  Opus reviewing 68caa26 (key question: any argv that RUNS tests but is planned as a listing = refusal bypass).
+  TODO before joining stack 15: re-run tmp/s15-sharded-commit.sh's sharded part on a quieter machine (verify-only:
+  make a copy without the commit line).
+- 2026-12-02 06:40 — OPUS on 68caa26 (s15/listing): CHANGES REQUIRED. BLOCKER 1 = the refusal bypass I asked about:
+  `--list` (and the older INTERACTIVE flags) are detected in ANY token, including as the VALUE of a value-taking
+  option (`--output --list`, `-g --list`…): a real run planned as a listing → never refused past the ceiling.
+  BLOCKER 2 = README sentence false (the ms applied to listed shapes is asserted nowhere; the pass line only prints
+  it). Warnings: --plan helper omits the env override + PWDEBUG the config passes. Sonnet dispatched: one
+  option-arity-aware scanner built from the runner's real `--help`, fail-safe "unsure = run", drift checks (unit
+  fixture + live), shapes' plan asserted against an independent computation, README exact.
+  68caa26 is pushed on s15/listing only (no stack, no PR).
+- 2026-12-02 07:40 — OWNER MERGED #50 (stack 13) → master c53a18c (tree identical to stack/13). #51 retargeted to
+  master; stack/14 got a `-s ours` merge of origin/master (582347c; tree unchanged, verified by tree hash; diff vs
+  master == old diff vs stack/13) so it applies cleanly: MERGEABLE. PR body updated. CI re-running on 582347c →
+  then one-liner for #51. s15/listing: scanner fix staged, hermetic 216 ok (my clean container run), my live chain
+  bh297qx6r running. After #51 merges: stack 15 needs the same `-s ours` treatment or a rebase-free merge of master.
+- 2026-12-02 08:20 — PR #51 (stack/14 → master) CI on 582347c: scaffold, db, gates ALL PASS. One-liner given to the
+  owner. After it merges: master tree == stack/14 tree; stack 15 branches (s15/listing, from stack/14) then need
+  `git merge -s ours origin/master` in their stack worktree before the PR, as done for stack 14.
+- 2026-12-02 08:55 — OWNER MERGED #51 (stack 14) → master 2286855; master tree == stack/14 tree (diff empty). No open
+  PR. STACK 15 in progress: s15/listing (from stack/14 = master's content): 68caa26 committed; scanner fix staged;
+  whole live on it = 321 ok / 2 failed by TIME only (886 of 931; load ~58), all new live blocks passed in situ;
+  sharded + commit running (bh297qx6r). Then Opus on 68caa26..HEAD, .wt/stack15 from origin/master, PR.
+  Old worktrees to clean when convenient (mine): galspeed, e2ematrix, uispeed, stack13, root14, gal14, run14, stack14
+  (branches merged).
+- 2026-12-02 09:40 — s15/listing scanner fix: sharded live RED by time again (narrow 109/467 at its limit with
+  "1 failed so far" — which test is UNKNOWN: the piece log died with the container; medium 109/116); host load
+  100-165 from other sessions. NOT committed. My chain scripts now copy /tmp/ds-gallery-tier-*.log out of the
+  container before stopping it (s15-whole-verify.sh, s15-sharded-commit.sh; new s15-sharded-verify.sh).
+  Evidence so far on this staged tree: hermetic 216 ok (clean container run); whole live 321 ok with only the time
+  limit failing; every new live block passed in situ. DECISION: commit through container-commit now (hermetic nested +
+  check-fast) with the message stating exactly that; get Opus on it; re-run the sharded mode when the machine is
+  quiet (tmp/s15-sharded-verify.sh) and read the saved piece log if a test fails.
+- 2026-12-02 10:15 — s15/listing: a9310c2 committed + pushed through the gate (hermetic nested green, check-fast
+  green); message says neither live mode is shown green on this tree and one test failed unidentified.
+  Opus confirming a9310c2 (asked to hunt the bypass again class by class, check tables vs the help fixture, and say
+  whether 68caa26..a9310c2 can make a browser TEST fail at all).
+  OWED before any join: `bash tmp/s15-sharded-verify.sh` green on a quiet machine (piece logs are now saved in
+  tmp/gallive.<pid>/). Branch is [ahead 2, behind 2] of origin/stack/14: stack 15's base will be origin/master
+  (tree == stack/14 + the -s ours merge); create .wt/stack15 from origin/master and container-merge s15/listing.
+- 2026-12-02 10:45 — OPUS on a9310c2: CHANGES REQUIRED (two blockers, both small). The scanner matches the runner's
+  parser on every class asked (tables == help fixture: 47 flags, arity, aliases; 40 anchors unique; nothing in
+  68caa26..a9310c2 can fail a browser test). B1: listing is decided BEFORE interactive, so `--ui --list`,
+  `--ui-port 0 --list`, `--ui-host h --list` are planned `listing` while the runner (read in 1.62.1 source) starts
+  UI mode before looking at --list. Not a refusal bypass of a derived shape; pre-existing precedence. Fix:
+  listOnly only when not UI mode + tests. B2: README :48 "the next word of an option that takes a value is its
+  value" is false for the five optional-value options ("requires a value"); "A listing (`--list`, which runs no
+  test)" false for `--ui --list`. Missing tests: SHORT_TO_LONG vs fixture aliases; help-drift does not check
+  variadic-ness or aliases.
+  DISPATCH the Sonnet fix AFTER the sharded verify run bkmwvs4l8 ends (no second container during a browser run).
+  NOTE: the reviewer read runner source from another project's node_modules on this machine (read-only).
+- 2026-12-02 11:30 — Sharded verify of a9310c2 (bkmwvs4l8): RED by time again (medium 46/116, wide 81/116 at their
+  102.5 s limits; passed=534 failed=0); load 25 → 90 during the run. Piece logs saved in tmp/gallive.50474/.
+  THE MACHINE CANNOT GIVE A QUIET 15 MINUTES: three sharded attempts on the stack-15 tree all timed out by time
+  only; whole mode was green once (313 ok, on 68caa26's staged tree) and time-only red twice. This blocks the "green
+  live run before joining" rule for reasons outside the code. Options to raise with the owner if it persists:
+  (a) run the browser tier on a real CI runner (a manual workflow in this repo), (b) accept "every test passed in
+  some run + no assertion failure ever + hermetic/unit green" as the bar on this machine, (c) wait for quiet hours.
+  Sonnet dispatched on .wt/s15listing: UI options pre-empt --list (fact to establish on 1.65.1), README sentences,
+  alias + variadic drift checks.
+- 2026-12-02 12:15 — s15/listing: Sonnet's precedence fix staged (UI options pre-empt --list: read in runner 1.65.1
+  testActions.js + real probes; README exact; alias/variadic pinned; 47 anchors unique; unit file 52/52; hermetic
+  216 in its container). My chain bsnaq49k7 running: whole verify → sharded + commit (message tmp/s15listing-msg.txt).
+- 2026-12-02 12:55 — chain bsnaq49k7: whole verify was KILLED BY MY OWN OUTER TIMEOUT (rc=124 after 1775 s; no
+  summary line) with the host at load 180-230; my check "failures other than the time limit: 0" was then VACUOUS (no
+  FAIL lines because nothing finished) and the chain went on to sharded + commit. I stopped my own script and its
+  container (load 200: it could only time out). FIX OWED in my chain logic: treat a whole run with no
+  "N ok, M failed" summary line / rc=124 as NOT verified (stop), never as "no failures".
+  State of s15/listing: a9310c2 committed; precedence fix STAGED, uncommitted, unverified live.
+  The machine has been at load 50-280 for hours (other sessions' e2e + builds). Browser verification here is not
+  workable right now. Decision needed from the owner (asked twice): run the browser tier on a real CI runner.
+- 2026-12-02 13:25 — CLEAN-UP on the owner's order ("estás llenando el disco"): removed 69 finished worktrees (clean +
+  tip on the remote; branches kept), ~930 MB of my agents' scratch under /private/tmp, old gate output folders,
+  three image tags. Disk 1.7 → 15 GB free. Kept: goal, s15listing, and six OLD dirty worktrees to inspect before
+  touching (ci-attest, mod-assemble, e2eci-root, hygiene, gatecache, eval). Docker's 21 GB build cache / 25 GB
+  volumes are all sessions': not touched, commands given to the owner. RULE saved in memory: clean as I go; every
+  agent brief must say "remove your scratch"; reviewers too.
+  s15/listing: SHARDED LIVE GREEN on the precedence fix (326 ok, load ~10-20) → 9f3677c committed + pushed. Opus
+  confirming. The commit message's "browser tier was not run on this tree" is stale (it ran, sharded, green).
+  NEXT: on Opus OK → .wt/stack15 from origin/master, container-merge s15/listing, PR.
+- 2026-12-02 13:50 — OPUS on 9f3677c: code precedence right in every traced case; 43 anchors unique; help-drift
+  load-bearing. ONE blocker = README wording ("a line with a UI option is … never a listing" is false for an EMPTY
+  --ui-host/--ui-port value, which the code — matching the runner's truthiness — keeps a listing). I rewrote the
+  sentence and added two scope limits (interactive lines are never refused; env-driven runner modes not modelled) —
+  staged. Missing tests (empty UI values; `--project a --ui --list`; `--list -- --ui`) + a mutant for the
+  `o.value !== ''` guard → Sonnet dispatched (must probe the real runner for empty values, run the WHOLE unit set,
+  delete its scratch). THEN: container-commit (suite + README touched; live not needed again unless time-limit.ts
+  changes) → quick Opus confirm → .wt/stack15 from origin/master → container-merge → PR.
+- 2026-12-02 14:05 — The six old DIRTY worktrees (2026-11-27..29), compared with master: ci-attest 5/6 files already
+  identical to master (1 differs); mod-assemble 1 differs; e2eci-root 8/9 differ (older root e2e CI attempt —
+  superseded by stack 13? verify before discarding); hygiene 2 differ; gatecache: 2 identical + 2 files ABSENT
+  from master (`scripts/gate-run-cached.sh` + its selftest = an unlanded content cache for gates — relevant to the
+  "cache by content" goal: TRIAGE, do not delete); eval 4 differ (eval harness, Phase 0). KEPT untouched (60 MB in
+  all). TODO: one read-only triage (Explore/prod-scout) to say for each: landed elsewhere / superseded / unlanded
+  work worth a branch.
+- 2026-12-02 14:50 — s15/listing: b834480 committed (tests for empty UI values + README sentence), then dfd607b =
+  `-s ours` merge of origin/master (tree unchanged). OPUS OK on b834480 (46 anchors unique; README true; one edge
+  warning: `--headed` + unknown option is not "interactive"). All rounds of this piece now have an Opus OK.
+  Join into .wt/stack15 (branch stack/15 from origin/master) running (bid3q88ex). PR body ready: tmp/pr-stack15.md.
+  NEXT: open the draft PR stack/15 → master; watch CI; one-liner. Then: triage of the six old dirty worktrees
+  (gatecache = unlanded content cache for gates), whole-mode margin / default sharded, gallery hermetic suite speed.
+- 2026-12-02 15:10 — stack/15 @ a36ed43 pushed (merge of s15/listing; touched suites green; baseline re-recorded;
+  gallery files identical to the branch tip; diff vs master = 5 files). DRAFT PR opened stack/15 → master. Watch CI.
+- 2026-12-02 15:40 — Triage of the six old dirty worktrees (prod-scout, read-only): five SUPERSEDED by master
+  (ci-attest, mod-assemble, e2eci-root, hygiene, eval) — their uncommitted diffs saved as patches in
+  notes/old-worktree-patches/ and the worktrees removed. gatecache = UNLANDED-VALUABLE: `scripts/gate-run-cached.sh`
+  (330 lines: content-keyed cache for a gate; key = name, argv, inputs' paths/modes/content, tool versions, script
+  hash, epoch; modes on/off/readonly/verify; "CACHE LIE" exit 3) + its suite (34 cases, 11 mutation markers) —
+  committed as WIP on ci/gate-cache (30bebf6, pushed; NOT run, NOT reviewed, not wired). The staged lint files in
+  that worktree were identical to master. THIS IS THE STARTING POINT for the goal's "every check < 15 s, cache by
+  content": next stack = review it (Opus), run its suite in the gate image, wire the slow suites through it.
+  Remaining worktrees: goal, s15listing, stack15.
+- 2026-12-02 16:00 — PR #52 (stack/15 → master) CI on a36ed43: db, scaffold, gates ALL PASS (first run). One-liner
+  given to the owner. NEXT STACK (16), from origin/master after #52 merges (or from stack/15 tip): the rescued
+  content cache for gates (branch ci/gate-cache @30bebf6: bring the two files onto a fresh branch, run the suite in
+  the gate image, Opus review, then wire the slowest suites: ds-gallery hermetic 60 s, monorepo-root 2-3 min).
+- 2026-12-02 16:35 — OWNER MERGED #52 (stack 15) → master ecae759; master tree == stack/15 tree (diff empty). No
+  open PR. Removed worktrees s15listing and stack15 (clean, pushed). STACK 16 in progress on .wt/s16cache (branch
+  s16/gate-cache, from the stack-15 tip = master's content): the rescued `scripts/gate-run-cached.sh` + suite,
+  first real run in the gate image: suite 34 ok (14 s), mutation mode 11 RED / 0 not RED (9 s), shellcheck 0.9.0
+  clean. Commit through the gate running (bx39bcflu). THEN: Opus review (how can this cache say "passed" for
+  something that did not run and would have failed?), then wiring of the slow gates with verify mode in CI.
+- 2026-12-02 16:55 — s16/gate-cache: my commit gate ABORTED, correctly: the repo's own gate `gates-are-driven-scripts`
+  refuses a script nothing invokes ("orphaned: scripts/gate-run-cached.sh … an unwired probe is worse than an
+  absent one"). So the cache cannot land unwired: review FIRST (Opus dispatched, on 30bebf6's two files, adversarial:
+  when does it say success for a gate that did not run and would fail; TTL dates; ignored files; env; cache
+  poisoning in CI; evidence falsification through run-once/evidence-record; macOS portability; fit with the
+  Makefile's "NO CACHE" note), THEN one change that wires at least one gate through it with verify mode in CI.
+  The two files stay STAGED, uncommitted, in .wt/s16cache.
+- 2026-12-02 17:20 — OPUS on the rescued gate cache (30bebf6): CHANGES REQUIRED BEFORE WIRING. Portable (macOS bash
+  3.2 and 5: 34 ok, 11 RED). BLOCKERS: (1) a symlink to a DIRECTORY is keyed by target path only (shasum fails,
+  error hidden) → cached PASS after the target's content changed; (2) a SUBMODULE bump is not in the key;
+  (3) `.cache/` is not git-ignored on master → an entry can be COMMITTED and replayed in a clone (forged PASS
+  reproduced), and hits.log inside the tree makes run-once/evidence see a dirty tree; (4) under run-once a HIT would
+  FALSIFY evidence (a record line means "this argv was executed on this tree in the allowlisted env"; reproducer:
+  SKIP=1 run stored, then env -i run → cached PASS; GATE_CACHE* not in run-once's ALLOW; a HIT has no "N ok" line
+  so --count is empty, which mutation-baseline reads). WARNINGS: env and clock not in the key (check-registries
+  compares `expires:` to today → never cache it); the command's own script is not an input; --tool = version string
+  only; exit codes 2/3 collide with a gate's own; --explain exits 0; HIT line hidden by run-once --quiet; trust
+  model of the cache dir; unreadable file silently dropped; CI: only push-to-master may write, PRs readonly/off.
+  FIT: not the shellcheck-cache mistake; sound only for hermetic suites; honest payoff = docs-only PRs (a
+  selftest's inputs are most of what it exercises).
+  PLAN (stack 16), two tasks in sequence (same files → not parallel):
+   A. script-level soundness (Sonnet, scripts/gate-run-cached.sh + its suite only): fail closed on anything it
+      cannot hash; submodules; argv scripts as inputs; `--env NAME` in the key; exit-code scheme; cache dir outside
+      the work tree by default and refused inside unless ignored; cases + mutations for all, incl. key sections
+      without one.
+   B. integration (after Opus OK on A): run-once/evidence: a HIT is recorded as ATTESTED, never as executed; ENV_SIG
+      in the key; counts preserved from the stored entry; wire ONE hermetic suite; CI: verify mode on master pushes.
+- 2026-12-02 19:10 — s16 task A (Sonnet, a100894…): code written (script 512 lines, suite 646) but the agent sat
+  for ~55 min on a HUNG run it had started on the macOS host: the suite under /bin/bash 3.2, case `fk`, a subshell of
+  gate-run-cached.sh that never exits (the reviewed baseline ran under 3.2 in 40 s). I killed that process tree (my
+  agent's own processes) and told the agent: find the cause, fix it, every run under a hard cap and stdin from
+  /dev/null, delete /tmp/s16scratch, then ONE hand-back. LESSON for briefs: "every run under a hard timeout, stdin
+  from /dev/null" — macOS has no `timeout` binary; agents must bring their own cap.
+- 2026-12-02 19:45 — s16 task A handed back (staged, uncommitted in .wt/s16cache): hang cause = quadratic
+  `${s//$NL/}` line counter under bash 3.2 (now a while-read loop). All nine points done: refuse what cannot be
+  hashed (117), refuse submodules, cache dir outside the tree by default (+ in-tree/ignored/symlink/permission
+  rules), implicit inputs from argv, --env, --volatile-daily, exit codes 117/118/119, mutations for every key
+  section, greppable HIT/log format. MY verification in the gate image on the final tree: suite 52 ok (9 s),
+  mutations 33 RED / 0 not RED (19 s), shellcheck 0.9.0 clean. Opus re-review dispatched (reads the INDEX; capped
+  runs; 5,000-file test under bash 3.2). Cannot be committed alone (repo gate: orphan script) → after Opus OK, task
+  B = integration + first wiring, committed together.
+- 2026-12-02 20:25 — OPUS re-review of the staged gate cache: CHANGES REQUIRED, three cheap blockers. (1) a typo'd
+  `--inputs` matching nothing is caught only if NOTHING is hashed; with implicit inputs present it slips → cached
+  PASS after src changed (reproduced). (2) an argv path inside a submodule (or ignored) is silently dropped from the
+  key → the submodule-bump bug back through implicit inputs. (3) header false + hole: GATE_CACHE_DIR through a
+  symlink whose deeper parent does not exist yet creates a dir in the tree. Plus: the hash-line COUNT check is NOT
+  redundant (needs its own mutation — reviewer proved a HIT with only it removed); several guards without
+  mutation; negation ignore rules; wrapper waits on stragglers holding stdout; seams invisible in the log; suite
+  harness judges a case by its first line. Earlier reproducers all fixed; bash 3.2: 52 ok 27 s, 33 RED 54 s,
+  5,000 files MISS 2.2 s / HIT 3.8 s. Sonnet dispatched (.wt/s16cache; rules: hard cap on every run, stdin
+  /dev/null, one scratch dir deleted).
+  For task B the reviewer's three musts: a HIT is recorded as ATTESTED never executed; 117/118/119 = "did not run",
+  fail closed; unwrapped or GATE_CACHE=verify on the default branch or a schedule so missing inputs surface as LIE.
+- 2026-12-02 21:20 — s16 round-2 fixes handed back (script 608 lines, suite 841; staged). MY Linux verification:
+  suite 61 ok (32 s), mutations 56 RED / 0 not RED (70 s), shellcheck 0.9.0 clean. Agent had NOT run macOS/3.2.
+  MY capped run under /bin/bash 3.2: the selftest DOES NOT PARSE (line 789, `*) : ;;` in the mutation table inside
+  a command substitution → rc=2 in 0 s). Sent back to the same agent: fix, `bash -n`, all six runs + 5,000-file
+  timing. Straggler wait (gate leaves a daemon) documented as a limit, not fixed. Suite now 32 s > 15 s target:
+  split/cheapen before wiring. Scratch /private/tmp/s16v.* deleted.
+- 2026-12-02 22:10 — s16: 3.2 parse bug fixed (mutation table was a heredoc inside $( ); now `read -r -d ''`).
+  MY verification on the final staged tree: /bin/bash 3.2 -n ok; Linux suite 61 ok (30 s), mutations 56 RED (55 s),
+  shellcheck 0.9.0 clean. Agent on loaded macOS: 3.2 suite 61 ok 164 s, mutations 56 RED 380 s; default-bash
+  mutation run killed by cap (unverified). OPUS third review dispatched (targeted reproducers only on host; argv
+  false refusals vs the Makefile's real invocations; straggler limit; cost 30 s vs 15 s rule).
+- 2026-12-02 22:50 — OPUS third review of the gate cache: CHANGES REQUIRED again. Round-2 reproducers all refused,
+  but three NEW false passes, all in the argv rule added last round: B1 an `--inputs` exclusion drops an argv-named
+  script from the key; B2 an outside symlink to an in-tree directory is not keyed; B3 newline-joined "listed"
+  check. Two false header sentences (constant process count; "every pathspec must match"). Also: directory
+  refusals make five of the repo's own gate commands unusable; straggler fix EXISTS (files + polling readers);
+  suite 30 s vs 15 s rule. Fresh Sonnet dispatched with a SIMPLER fail-closed argv rule (physical resolution; must
+  be in the final keyed list or refuse; directory accepted only if fully covered by --inputs), the reader design,
+  missing mutations, suite ≤ 15 s. DECISION RULE (mine, told to the owner): if the FOURTH review still finds a
+  false pass, stop adding surface — drop implicit argv inputs entirely or shelve the cache (payoff is only
+  docs-only changes) and move to Phase 2.
+- 2026-12-03 00:20 — s16 round-4 handed back (script 696 lines, suite 1020, key v4; staged). ONE argv rule
+  (physical resolution; in final list or refuse; dir only if fully covered), file-based output relay with polling
+  readers (GATE_CACHE_POLL), tools section delimited, many mutations. MY Linux verification (host loaded):
+  3.2 -n ok; suite 75 ok (32 s — target 15 s NOT met; agent saw 15-17 s quiet); shellcheck clean; mutations
+  THREE runs: 89 RED + 1 NOT RED, then 90 RED ×2 → one timing-dependent mutant (not captured which) = flaky,
+  must be made deterministic before wiring. OPUS fourth (decision) review dispatched; asked for ONE
+  recommendation: wire one suite with verify on master, or cut the argv feature.
+- 2026-12-03 01:10 — OPUS fourth (decision) review: CHANGES REQUIRED. One reproduced false HIT in the argv rule
+  (`cd -P -- -` goes to $OLDPWD: a `-` directory word keys the wrong dir). Third-review reproducers all fixed.
+  Warnings: file relay LOSES output when a gate reopens /dev/stderr with truncation (emulated on macOS; real on
+  Linux to be confirmed); TERM orphans the gate; timing mutations named (reader_exact lastcat/waitreaders,
+  readers_end) = my 1-in-3 NOT RED. Opus recommendation = my stop rule: CUT the argv feature (explicit --inputs
+  only; refuse any existing argv word not exactly in the hashed list; no resolution, no adding).
+  APPLIED: fresh Sonnet dispatched: the cut (key v5), pipe + END-marker relay (no polling, no truncation loss),
+  deterministic mutations (×3 runs), suite ≤ 15 s. Wrappability map from Opus (for task B): as-is db-image-pin,
+  db-test-ci-wired; script-only gates need --inputs for what the probe reads; dir-arg gates via sh -c; NOT
+  wrappable: tcb-integrity ($HOME), mutation-trend, make aggregates → wrap suites individually.
+- 2026-12-03 02:40 — s16 CUT handed back (script 661 lines, suite 1071, key v5; staged). argv: no resolution,
+  refuse any existing word not textually one hashed file (tested from the repo ROOT; re-run after the gate).
+  Relay: FIFOs + perl byte relay + random END marker (no polling; reopen-truncation loss reproduced in the
+  container before, fixed after); TERM kills the gate's group; closed stdout → not stored; GATE_CACHE_POLL gone;
+  sha256sum preferred. MY Linux verification: 3.2 -n ok; suite 84 ok in 9 s (≤ 15 s met here); mutations ×2:
+  93 RED / 0 not RED both (119-130 s); shellcheck clean. Open: an unexplained macOS observation (a straggler's
+  late write surfacing on an unrelated fifo; removed from the test, not root-caused) → asked Opus to chase it.
+  OPUS fifth review dispatched.
+- 2026-12-03 03:20 — OPUS fifth review (after the cut): CHANGES REQUIRED but converged — argv rule and relay
+  HELD against every false-success attack; four reproducers refused (117); the macOS oddity is a /bin/sh 3.2
+  EPIPE-buffer artefact, not a script defect (gate inherits only 0/1/2 + caller fds). Remaining: (1) STDIN passed
+  to the gate but not keyed → false HIT (fix: stdin from /dev/null whenever the cache is active); three false
+  header sentences (hash tool order; symlink "target string only"; "pipes rather than a tty"); warnings: set -m
+  + /dev/tty gate → SIGTTIN hang in hooks; stale .run.* after SIGKILL; notice text; fds 61/62; missing cases
+  (no perl/mkfifo). Sonnet dispatched (small task). NEXT after Opus OK: task B integration — wrapper invoked with
+  </dev/null, run-once records `^gate-cache: HIT ` as attested-not-executed, 117/118/119 fail closed, ONE
+  hermetic suite wired, GATE_CACHE=verify on the default branch.
+- 2026-12-03 04:30 — s16 fifth-review fixes handed back (staged): stdin from /dev/null when the cache is active;
+  header sentences corrected (list in the hand-back); `set -m` dropped (TERM forwarded to the gate pid only;
+  tty_gate case under util-linux `script`); stale .run.* sweep; notice names the cause; fds 61/62 reserved →
+  fallback; no-perl/no-mkfifo case. Agent's container numbers: suite 89 ok 38 s; mutations ×2 105 RED / 0 not RED
+  (268 s, 337 s); shellcheck clean; 3.2 host suite 89 ok. NOT yet verified by me (host load > 100).
+  HOLE the agent flagged (my brief's fault): off/--no-cache pass stdin through AND store → sent back: stdin is
+  /dev/null in every run that can store or serve; passthrough only on the uncached fallback.
+  Recon for task B saved in notes/s16-gate-cache-integration-recon.md (CI has no actions/cache → no CI payoff
+  yet; Makefile :62 says an earlier verdict cache was REMOVED: read why before wiring; local payoff = pre-commit).
+  Suite time regressed again (38 s loaded; mutations ~5 min): measure on a quiet host before wiring.
+- 2026-12-03 05:40 — MY Linux verification of the staged cache (host loaded): 3.2 -n ok; suite 90 ok ×2 (44 s,
+  23 s — target 15 s unconfirmed under load; agent saw 9 s quiet); mutations 104 RED / 0 not RED (165 s);
+  shellcheck clean. OPUS sixth (closing) review: CHANGES REQUIRED but ONE wording blocker (header "logs every
+  outcome" false for TERM/INT) → then OK AS A BASE. Stdin, sweep, signals, fd check, header pass all held.
+  Warnings: Ctrl-C does not reach the gate's descendants (bg job has SIGINT ignored) → start gate via perl exec
+  resetting INT/QUIT; forward on every path; dangling MUT:stdin marker; missing INT case.
+  DISPATCHED IN PARALLEL (same worktree, disjoint files): (A) Sonnet closing fixes on the two cache files;
+  (B) Sonnet first wiring, LOCAL ONLY: evidence-record.sh CACHED_SUITES with ONE suite (the cache's own
+  selftest; inputs = suite + subject + run-once + evidence-record), wrapper OUTSIDE run-once, used only when
+  EVIDENCE_RUN_ID unset and not CI and GATE_CACHE != off → evidence schema untouched, CI stays the executed
+  oracle; summary counts `cached` separately; 117/118/119 fail closed; new suite gate-cache-wiring-selftest.sh;
+  cold/warm measured. After both: my container gate, Opus review of the wiring diff, container-commit, PR.
+- 2026-12-03 08:10 — s16 both agents handed back; four files staged in .wt/s16cache (evidence-record.sh M;
+  gate-run-cached.sh, its selftest, gate-cache-wiring-selftest.sh A). Closing fixes: INTERRUPTED logged, gate via
+  perl exec resetting INT/QUIT, same signal forwarded on 4 paths, markers self-check. Wiring: CACHED_SUITES (one
+  suite), local only (no run id, not CI, GATE_CACHE != off), `cached` counted apart, 117-119 fail closed,
+  ALLOW_EXTRA=(GATE_CACHE) for the recorder's clean start. I fixed two shellcheck warnings by hand (SC2100 label
+  quoted; SC2034 directive with reason). MY Linux verification: shellcheck -x clean ×4 files; probe-wiring ok
+  37/37; wiring suite 28 ok + 7 RED/0; evidence-record 85; run-once 172; fail-lines 55; mutation-baseline 31;
+  cache suite 97 ok (15 s). NOT measured: cold/warm saving (whole selftests timed out at 500 s ×3 under load
+  150-250; first attempt broke on my own `su` losing PATH). Wiring agent bailed before docs paragraph +
+  measurement → still owed. OPUS review of the wiring + closing fixes dispatched (reading-first, ≤ 5 repros).
+  Follow-ups owed before/after merge: split the cache suite (15 s quiet / 54 s loaded), two signal mutations RED
+  by 12 s cap, docs paragraph, payoff measurement in a quiet window, mutation-baseline --write for 2 new suites.
+- 2026-12-03 09:00 — OPUS review of the wiring: CHANGES REQUIRED — reproduced: a LOCAL `make evidence` with no run
+  id runs probe-selftests = `run-once … -- make selftests`; the nested recorder sees no run id / no CI → the
+  cached suite can HIT → the JSON records probe-selftests `source: executed`. (And GATE_CACHE=off is stripped by
+  run-once's env -i before the nested recorder.) Everything else held (no results.tsv line from a HIT; ALLOW_EXTRA
+  sound; nesting fds fine). MY DECISION: cache becomes OPT-IN (GATE_CACHE=on|readonly|verify explicit); since
+  GATE_CACHE is not in ALLOW, a recorder nested under any recorded gate can never see the opt-in → fail closed by
+  construction, no ALLOW/ENV_SIG change. Sonnet dispatched: rule + cases (default never cached; nesting
+  reproducer; attest if modelable; garbage; CI=1; readonly) + run-once.sh:151 comment + 117-119 wording + $ent
+  cleanup + docs paragraph. Mergeable-with-follow-up per Opus: suite runtime 15/54 s, two hang-RED mutations.
+- 2026-12-03 10:30 — opt-in fix written by Sonnet but its container never started (load 160-250). MY container
+  run on the staged tree (5 files; run-once.sh comment line M): shellcheck -x clean; probe-wiring ok 37/37;
+  evidence-record 85; run-once 172; fail-lines 55; mutation-baseline 31; gate-run-cached 97 ok (10 s);
+  WIRING SUITE 50 ok, 1 FAILED (`readonly, a miss: nothing was stored expected=0 actual=1`) → its --mutations
+  refuses (baseline red). Sent back to the same agent: diagnose (assertion counting the log vs a real readonly
+  write), fix, run suite + mutations. Stopped my own obsolete container (trusting_torvalds, confirmed mine).
+  Still owed: Opus re-review of the opt-in rule (ask it: nothing proves by mutation that run-once excludes
+  GATE_CACHE from a gate's env — the base of the fix), payoff measurement, suite split.
+- 2026-12-03 11:10 — readonly failure = wrong assertion (entries() counted the cache dir; plus newcase reused a
+  case dir in the mutation baseline); fixed in the wiring suite only. MY verification: wiring suite 51 ok (3 s),
+  mutations 9 RED / 0 not RED, evidence-record 85 ok, shellcheck clean. Earlier same tree: probe-wiring 37/37,
+  run-once 172, fail-lines 55, mutation-baseline 31, cache suite 97 (10 s). OPUS re-review of the opt-in rule
+  dispatched (asked: a recorded command that itself sets GATE_CACHE=on; is "ALLOW_EXTRA never reaches a gate"
+  pinned by a test). If OK → container-commit.sh on .wt/s16cache (branch s16/gate-cache; re-record mutation
+  baseline for 2 new suites), PR, CI, one-liner to the owner.
+- 2026-12-03 12:00 — OPUS re-review of the opt-in wiring: OK TO COMMIT, no blockers. Residual (unreachable
+  today): a RECORDED command that itself sets GATE_CACHE=on would let the nested recorder serve from the cache
+  while the JSON says executed (reproduced with a hand-made GATES entry). Guard wanted: run-once marks every
+  gate's env (EVIDENCE_IN_GATE=1 in CENV + ALLOW → ENV_SIG changes) and cache_allowed refuses when set + a wiring
+  case. Also: `ent` uninitialised in the wrapper's cleanup (inherited `ent` → deletes that file on a direct
+  readonly call: one line `ent=""`); no test pins "an ALLOW_EXTRA name never reaches a gate". I fixed three
+  comments by hand (verify wording; opt-in wording; nesting sentence with its condition). Secret scan clean.
+  container-commit.sh running on .wt/s16cache with --mutation-baseline (background). AFTER it lands:
+  `git merge -s ours origin/master` (branch is 43 ahead / 1 behind; tree equal to master before this change),
+  then Sonnet follow-up (in-gate marker + ent + ALLOW_EXTRA test) on the same branch, Opus, then PR.
+- 2026-12-03 13:00 — COMMITTED + PUSHED branch s16/gate-cache: 10643b7 (gate cache wrapper + opt-in wiring),
+  3bca4e5 (mutation baseline: 61 suites, 6414 cases; +gate-cache-wiring 51, +gate-run-cached 97), 6ba8559
+  (merge -s ours origin/master, tree unchanged; now 46 ahead / 0 behind; diff vs master = 6 files, +2385/-5).
+  Container gate: check-fast rc=0 (141 s), touched suites ok (evidence-record 8 s, wiring 4 s, gate-run-cached
+  47 s (!), fail-lines 2 s, run-once 11 s), mutation-baseline 1361 s. NO PR yet. Sonnet follow-up dispatched on
+  the same branch: EVIDENCE_IN_GATE marker (ALLOW + build_env; cache_allowed refuses), `ent` init, ALLOW_EXTRA
+  never-reaches-a-gate test. Then Opus on that diff, container-commit, PR. Still owed: split the cache suite
+  (47 s under load in the gate), payoff measurement.
+- 2026-12-03 14:10 — in-gate guard handed back (6 files staged on s16/gate-cache over 6ba8559):
+  EVIDENCE_IN_GATE in ALLOW + set in the gate-running function (not in build_env: clean_start reuses it);
+  cache_allowed refuses when set; ent="" ; ALLOW_EXTRA-never-reaches-a-gate case. Agent saw `unreadable` red in
+  ITS container (environment). MY container run: shellcheck clean; probe-wiring ok; wiring 61 ok + 10 RED/0;
+  evidence-record 85; run-once 179; fail-lines 55; mutation-baseline 31; gate-run-cached 98 ok (47 s) + 112 RED
+  / 0 not RED (336 s). OPUS narrow review dispatched. If OK: gitleaks → container-commit (--mutation-baseline)
+  → PR (stack 16) → CI → one-liner to the owner.
+- 2026-12-03 15:00 — OPUS on the in-gate marker: OK TO COMMIT AND OPEN THE PR, no blockers. Reproducer closed
+  (ran=2, entries=0, JSON executed ×2); direct positive control cached; ENV_SIG names-only, no attest asymmetry;
+  only run-once-selftest pins ALLOW. container-commit.sh running (background) with --mutation-baseline.
+  FOLLOW-UPS for stack 17 (recorded, not blocking): (1) silent refusal when a stale EVIDENCE_IN_GATE is exported
+  → one stderr line; (2) TSNOW inherited from env (cosmetic) → init; (3) run-once.sh header :30 mention the
+  marker; (4) the two run-once mutant cases pass on "differs" → assert the exact expected mutant output;
+  (5) static probe: fail on a GATE_CACHE / EVIDENCE_IN_GATE assignment or `env -u` in Makefile/GATES/workflows/
+  _shared/probes (deliberate circumvention is out of scope but the probe is cheap); (6) SPLIT the cache suite
+  (47 s under load vs 15 s rule) and make the two 12 s-cap signal mutations fail fast; (7) measure cold/warm
+  payoff in a quiet window; (8) stray .entry on signal has no test.
+- 2026-12-03 16:40 — s16 follow-up COMMITTED + PUSHED: 6f228ae (in-gate marker), b4f986a (mutation baseline: 61
+  suites, 6432 cases). Container gate: check-fast rc=0 (71 s); touched suites ok — cache suite 10 s this time
+  (quiet). DRAFT PR #53 opened (s16/gate-cache → master, head b4f986a, 48 ahead / 0 behind), body =
+  $T/pr-stack16.md. Next: CI on b4f986a; then one-liner to the owner. Stack 17 = the follow-up list above.
+- 2026-12-03 17:20 — PR #53 CI GREEN on b4f986a: db pass, scaffold pass, gates pass (3/3). Draft; owner merges:
+  `! gh pr ready 53 --repo mselser95/production-skills && gh pr merge 53 --repo mselser95/production-skills --squash`.
+  After the squash: branch from origin/master for stack 17 (follow-up list above); remove .wt/s16cache once merged.
+- 2026-12-02 (owner) — PR #53 MERGED by the owner → master dfeb996 (stack 16). OWNER DECISION right after:
+  "Solo se usa si lo pedís con GATE_CACHE=on. tiene que ser el default" → the cache must be ON BY DEFAULT.
+  Sound now because the EVIDENCE_IN_GATE marker (not the opt-in) is what keeps it out of recorded gates.
+  Removed .wt/s16cache; new worktree .wt/s17 (branch s17/cache-default-on from dfeb996).
+- 2026-12-02 (stack 17) — default-on handed back by Sonnet (2 files staged in .wt/s17: evidence-record.sh, wiring
+  suite). OPUS: OK TO COMMIT, no blockers; with nothing set: attest ×2 → suite ran 2, entries 0, JSON executed;
+  direct ×2 → cached + hint; off honoured; run id never cached; no in-repo consumer changes. WARNING to fix in
+  THIS PR (it is the default now): HOME unset / relative (or XDG in-tree) → wrapper 117 → the step FAILS by
+  default, and the message's fix (GATE_CACHE_DIR) is stripped by the recorder's clean start → default mode must
+  degrade to uncached with a notice; explicit on/readonly/verify stays fail-closed. Also stale comments:
+  Makefile:179 and scripts/mutation-baseline.sh:14 ("executes each suite once").
+  MY container run so far: shellcheck clean; wiring 85 ok (6 s) + 15 RED/0; evidence-record 85; run-once 179;
+  gate-run-cached 98 ok (11 s). Real `--run selftests` ×3 (cold/warm) + run-id run still in progress.
+  NEXT: when my run ends → dispatch Sonnet for the degrade fix + comments → verify → Opus narrow → commit → PR.
+- 2026-12-02 (stack 17, later) — degrade fix handed back; MY container run on 5 staged files: shellcheck clean,
+  probe-wiring ok, wiring 92 ok + 19 RED/0, evidence-record 85, run-once 179, fail-lines 55, mutation-baseline 31.
+  Real path seen earlier: `--run selftests` run 1 → suite `ok`, run 2 → `cached` (whole runs cut at 900 s under
+  load 150: no whole-set timing). OPUS on the degrade: OK TO COMMIT, but a real gap (my own question B): the
+  degrade swallows EVERY 117, so a broken CACHED_SUITES entry silently disables the cache forever and CI cannot
+  notice; no test runs the REAL table. MY DECISION: do it properly in this PR — wrapper exit 116 = "no usable
+  cache location"; recorder degrades only on 116 in default mode; default + 117 fails; a real-table case
+  (`--explain` over the real entry must exit 119). Sonnet dispatched. Then: my container run (cache suite
+  mutations too) → Opus narrow → gitleaks → container-commit --mutation-baseline → PR → CI.
+- 2026-12-02 (stack 17, 116) — Sonnet's partial hand-back completed by its own container (all steps rc 0 except a
+  pre-fix shellcheck); I deleted its scratch (/tmp/s17impl.*), staged its 4 files. MY container run on the 7
+  staged files: shellcheck clean; probe-wiring ok; wiring 102 ok (6 s) + 24 RED/0; gate-run-cached 98 ok (11 s) +
+  113 RED/0 (268 s); evidence-record 85; run-once 179; fail-lines 55; mutation-baseline 31; `--list cached`
+  prints the real entry. OPUS narrow review (116 sites, degrade only on 116, real_table) dispatched. If OK:
+  gitleaks → container-commit --mutation-baseline → PR #54 → CI.
+- 2026-12-02 (stack 17, review of 116) — OPUS: CHANGES REQUIRED. The 116 sites are all cache-location (good),
+  typo → FAILS (good), real_table catches typo/uncovered argv/renamed suite/empty table (good). BLOCKER: the
+  recorder recognised a wrapper refusal by "rc 116 + a stderr line `gate-run-cached: `", but the wrapper prints
+  such a line on its run-uncached FALLBACK too and then runs the suite → with an uncreatable cache dir and a suite
+  exiting 116 the suite is re-run; flaky 116-then-0 → reported ok: a hidden failure (reproduced). FIX dispatched
+  (fresh Sonnet): no text matching — on 116 in default mode ask the wrapper with `--explain` (same args): 116 →
+  degrade; anything else → the suite's own 116 → FAIL, no re-run. And GATE_CACHE_DIR set → never degrade.
+- 2026-12-02 (stack 17, degrade round 3) — OPUS again CHANGES REQUIRED: the post-run `--explain` oracle can
+  disagree with what happened: the wrapper's post-create re-check falls back and RUNS the suite, then the
+  directory exists and `--explain` says 116 → second run → 116-then-0 reported passed (reproduced with a mkdir
+  shim; real on default-ACL / remapped-owner filesystems). MY DECISION (stop adding oracles): PRE-FLIGHT — in
+  default mode ask `--explain` BEFORE; 116 → unwrapped once; 119 → wrapped once; else fail; a suite is NEVER run
+  twice in one step, any wrapped non-zero is final. Sent to the same Sonnet agent. My own container verification
+  of the previous tree is running (will be superseded).
+- 2026-12-02 (stack 17, pre-flight) — Sonnet delivered the redesign (ask `--explain` BEFORE; a suite never runs
+  twice in a step): wiring 122 ok, 26 RED/0; shim reproducer rc=1 count=1. OPUS: OK TO COMMIT AND OPEN THE PR, no
+  blockers (three start sites mutually exclusive; every unexpected pre-flight code → rc=1 count=0; under
+  CI/run id/in-gate the wrapper is never called and the command equals HEAD's byte for byte). Warnings → follow-ups:
+  ef=/dev/null fallback hides the wrapper notice; wiring header imprecise about which 116s degrade; the ≤1
+  invariant only in the degrade cases. I tightened one wrapper header sentence (:254) by hand. My container
+  verification of the redesigned tree is running; then gitleaks → container-commit --mutation-baseline → PR → CI.
+- 2026-12-02 (stack 17, commit) — MY container run on the final staged tree: shellcheck clean; probe-wiring ok;
+  wiring 122 ok (5 s) + 26 RED/0; gate-run-cached 98 ok (9 s) + 113 RED/0 (186 s); evidence-record 85; run-once
+  179; fail-lines 55; mutation-baseline 31; real suite through the wrapper with the real table args: run 1
+  executed, run 2 HIT. gitleaks clean. container-commit.sh running (background, --mutation-baseline).
+  PR body ready: $T/pr-stack17.md. Next: push → draft PR → CI monitor → one-liner to the owner.
+- 2026-12-02 (stack 17, PR) — COMMITTED + PUSHED s17/cache-default-on: 39c5076 (on by default; exit 116;
+  pre-flight; real-table check), f93c546 (mutation baseline: 61 suites, 6493 cases). Container gate: check-fast
+  ok; six touched suites ok (cache suite 23 s). Draft PR opened; CI monitor armed.
+- 2026-12-02 (stack 17, CI) — PR #54 CI GREEN on f93c546: gates, db, scaffold pass (3/3). Draft; owner merges:
+  `! gh pr ready 54 --repo mselser95/production-skills && gh pr merge 54 --repo mselser95/production-skills --squash`.
+  After the merge: remove .wt/s17; stack 18 = remaining follow-ups (split the cache suite / 15 s rule; payoff
+  measurement in a quiet window; stale EVIDENCE_IN_GATE message; TSNOW init; static probe for GATE_CACHE /
+  EVIDENCE_IN_GATE assignments; ef=/dev/null notice loss; ≤1-execution invariant everywhere) — then Phase 2.
+- 2026-12-02 (MEASURED, quiet machine load ~6-19, ps-ci container 2 CPUs) — whole `evidence-record.sh --run
+  selftests`, no run id, default env: run 1 (cold) 675 s, `67 passed`; run 2 (warm) 608 s, `66 ok, 1 cached`.
+  So the cache saves ~67 s here (one suite) and THE WHOLE SET TAKES ~10 MIN. CI on PR #54 (run of f93c546):
+  job `gates` 1381 s; step "make selftests + make check-fast" 1110 s; eval harness 178 s; db job 164 s.
+  The owner's rule is each check ≤ 15 s and the set < 1 minute (and "nothing longer than 2 minutes").
+  => The cache as wired (1 of 67 suites, never in CI) does not move that. NEXT (stack 18+): get per-suite
+  durations (CI evidence artifact has duration_ms), rank, and attack the top offenders: cache MORE suites
+  locally is secondary; the real lever is suite runtime + CI (parallel shards / actions/cache with verify on
+  master). Worktree .wt/s18 (branch s18/split-cache-suite on top of s17) exists, empty so far.
+- 2026-12-02 (MEASURED, complete) — whole selftests in ps-ci (2 CPUs): 675 s cold, 608 / 630 s warm (1 cached),
+  717 s with GATE_CACHE=off, 665 s with a run id → the cache's saving (~9-10 s, one suite) is BELOW the run-to-run
+  noise (20-50 s). I told the owner "~67 s" too early and corrected it. Suites run SEQUENTIALLY: sum of per-suite
+  durations 663 s = wall. PER-SUITE (s): monorepo-root 114, integration-train 75, single-suite-run 67,
+  db-observability 59, ds-gallery 46, lint-parallel 35, shard 34, fuzz-row 29, acceptance-audit 28,
+  monorepo-root-ci 23, install-hosts 21, assemble-parity 11, ds-ui 11, install-hosts-mutations 9,
+  gate-run-cached 9, … (67 suites). Top 11 = 530 s. CI (PR #54): gate probe-selftests 1055 s, shell-correctness
+  40 s, everything else < 6 s; job gates 1381 s.
+  DIRECTION for stack 18 (repurposed .wt/s18): the lever is (a) parallel suite execution / (b) CI shards /
+  (c) cheaper top suites — NOT more cache. prod-scout recon dispatched (how suites run and record, existing
+  shard machinery, why each of the 11 is slow, parallel-safety hazards, CI structure, what pins the suite list,
+  where the time budget is written/enforced).
+- 2026-12-02 (stack 18, pool) — Sonnet wrote the worker pool in evidence-record.sh (SELFTEST_JOBS, default
+  min(4, CPUs); ordered output; verdict files; exactly-once guard; GIT_OPTIONAL_LOCKS=0 in run-once; record
+  length guard) + scripts/tests/selftest-pool-selftest.sh (44 cases, 14 mutations RED). BAILED on an existing
+  test (evidence-record-selftest.sh:295 pins stop-at-first-failure; default pool runs a 4th suite) → MY DECISION:
+  (b) that case pins SELFTEST_JOBS=1; the pool rule gets its own assertion. Its real runs all stopped at that
+  failing suite (39 of 67 suites): seq 280 s, par 225 / 187 s on 2 CPUs → SMALL gain, and suites slow down
+  under contention (single-suite-run 71→107/88, acceptance-audit 27→61/59, shard 30→57/38). Agent resumed:
+  test fix, re-verify, COMPLETE real runs (seq ×1, par ×2 on 2 CPUs, par ×1 on 4 CPUs), 12-suite table,
+  parallel-only failures verbatim. I deleted its scratch. If the 4-CPU number is also weak: the lever is CI
+  shards + cheaper top suites, not the local pool.
+- 2026-12-02 (stack 18, measured by the agent, complete runs) — sequential (SELFTEST_JOBS=1, 2 CPUs): rc 0,
+  719 s, 68 passed. Default pool on 4 CPUs: rc 0, 281 s, 68 passed, cpu_jobs=4. Default pool on 2 CPUs: rc 1
+  twice (182 s / 148 s, 36 suites) — PARALLEL-ONLY FAILURE: assemble-parity-selftest "temp root polluted"
+  (it asserts $TMPDIR has nothing new; other suites share TMPDIR). Under contention suites slow down
+  (single-suite-run 65→95/78, acceptance-audit 32→79/63). MY DECISION: private TMPDIR per worker in the pool
+  path; agent resumed to implement + case + mutation and re-measure (2 CPUs ×2, 4 CPUs ×2).
+  Test conflict resolved as (b): evidence-record-selftest.sh:294-301 (SELFTEST_JOBS=1 for the old case + a pool
+  invariant case). Verified by the agent: evidence-record 86 ok, pool suite 44 cases + 14 RED, run-once 179,
+  wiring 122, shellcheck clean, probe-wiring 38/38.
+- 2026-12-02 (stack 18, re-measured after private TMPDIR per worker) — complete runs, 0 `+unstable`:
+  sequential 719 s (earlier run); pool 2 CPUs: 581 s and 433 s (both 68 passed); pool 4 CPUs: 299 s (68 passed)
+  and one FAILED run (351 s): gate-run-cached-selftest `relay_int` — wrapper rc 142 (kept waiting until the
+  12 s cap), no INTERRUPTED line, run dir left: the wrapper did not act on INT under contention (1 of 4 runs).
+  assemble-parity no longer fails. Per suite everything slows down under contention (monorepo-root 134→161/168,
+  single-suite-run 65→84-129, acceptance-audit 32→53-95).
+  NOT ACCEPTABLE to ship a flaky default → fresh Sonnet dispatched to REPRODUCE under CPU hogs and ROOT-CAUSE
+  relay_int (H1 wrapper trap window / non-interruptible wait; H2 test handshake; H3 launcher not yet reset INT),
+  fix the cause, 300 stressed iterations with zero failures. Pool work stays staged in .wt/s18 (5 files);
+  after the root cause: decide default jobs (maybe a serial lane for timing suites), my container verification,
+  Opus review, commit, PR (stacked on #54 or after its merge).
+- 2026-12-02 (stack 18, relay_int) — first root-cause agent BAILED honestly: REPRODUCED (relay_int with 4 CPU
+  hogs: 7/100, 5/300, 4/106; 0/40 without). Not a test problem: the INT trap runs, cleanup does `kill -INT gpid`
+  then a blocking `wait gpid` on a gate the group's INT already killed → hangs to the cap. A guarded wait
+  reduced it; remaining hangs: cleanup ran with gsig EMPTY (no INTERRUPTED line) and still hit the cap. Its
+  SIGSTOP-based case was flaky → to discard. Unstaged edits left in the two cache files.
+  => REAL WRAPPER DEFECT (a user's Ctrl-C under load can hang the wrapper). MY DECISION: structural rule, no
+  narrow patch — no blocking wait on any signal/cleanup path (bounded kill -0 polling, grace 2 s, then KILL);
+  the signal recorded FIRST in one variable, cleanup idempotent; main flow never re-enters a blocking wait after
+  an interrupted one. Fresh Sonnet dispatched with stress proof (600 + 200×N iterations with hogs, zero
+  failures; whole suite ×10 with hogs). Pool work stays staged (5 files) until this lands.
+- 2026-12-02 (owner) — PR #54 MERGED by the owner (stack 17: cache on by default). Removed .wt/s17. Stack 18
+  branch (s18/split-cache-suite) was cut from the s17 tip: before its PR do `git merge -s ours origin/master`
+  (tree unchanged) once its own commits exist.
+- 2026-12-03 — structural signal fix (staged in .wt/s18, 2 cache files): stop_pids bounded polling, once-only
+  cleanup, gsig recorded first, gate_wait re-checks gsig; case signal_ignored + mutation signal-path-waits-forever.
+  STRESS: relay_int HEAD 8/150 → after 0/600. BUT 8-case signal set ×200: 5 failed (printed: signal_verify INT,
+  rc 142, no INTERRUPTED); whole suite ×10 with hogs: 3 failed (one: rm "Directory not empty" in suite cleanup →
+  likely a straggler). Not caught under set -x. Agent bailed as instructed. Owner said "dale pa" → fresh Sonnet
+  dispatched: read the verify re-run path vs the fixed relay path, reproduce with cheap ps-at-cap evidence, fix,
+  prove 400 + 8×200 + suite×10 with hogs at zero. Owner merged #54 (master 903966d). Session model now Opus 5.5.
+- 2026-12-03 — verify-path agent: NO difference found (verify re-run uses gate_arm/perl &/gate_wait like the relay
+  path); could NOT reproduce on the staged code: signal_verify ×400 0 fail, 8-case set ×200 0 fail, whole cache
+  suite ×10 with hogs 0 fail; no hogs 99 ok 12 s; --mutations 114 RED/0; shellcheck clean. No change made.
+  Earlier 5/1600 + 3/10 failures unexplained (maybe pre-fix state or needs real parallel load). MY CHECK: the
+  real context — whole selftests through the pool, cpus 4 ×3 and cpus 2 ×2, with a run id (background).
+  If 5/5 green with 68 lines each and 0 unstable → Opus review of the whole s18 diff → commit → PR.
+- 2026-12-03 — MY real-context check of stack 18 (pool + signal fix), whole selftests with a run id: cpus 4 →
+  525 / 256 / 239 s; cpus 2 → 455 / 607 s; all 5 runs rc 0, `68 passed`, 68 lines, 0 unstable. (sequential 719 s
+  on 2 CPUs.) Opus review of the whole s18 staged diff dispatched (pool correctness, signals, GIT_OPTIONAL_LOCKS
+  vs stat-dirty index, 3000-char record guard, any blocking wait left, straggler via pid-only KILL).
+- 2026-12-03 — OPUS on stack 18: CHANGES REQUIRED. BLOCKER: pool_sig does the shutdown INSIDE the trap while the
+  scheduler is in `read -t 1`; on bash 3.2 the read timeout aborts the handler → rc 1 after 0.93 s instead of 130
+  (4/4), fragile on 5.3 too; fails closed (no orphans, dir removed) but header false. Warnings: 1 s grace kills
+  the cache wrapper mid-shutdown (needs ~3 s) → stray .run.* in the real cache dir; unbounded `{ wait PID; }`;
+  header says 665 s (719). Missing: pool suite can't run on 3.2 (set -u + empty arrays in its fixture), TERM/HUP
+  untested, no mutation for the dead-worker scan, guard branch, t_bound timing margin. GOOD: GIT_OPTIONAL_LOCKS
+  does not change tree ids (+clean with touched files); record guard margin huge (382 max vs 3000); evidence
+  lines per suite correct on 3.2 and 5.3. The 5/1600 earlier hangs: still unexplained by reading.
+  Sonnet dispatched: trap records only, shutdown in the scheduler loop, 5 s grace, bounded polls, tests T1-T5 on
+  3.2 + 5, gate-runtime.md selftests rows with measured numbers, one whole pool run at 4 CPUs.
+- 2026-12-03 — pool signal fix delivered (trap records only; pool_halt outside the trap; 5 s grace; bounded
+  polls; empty-array expansions fixed for bash 3.2; pool suite 58/58 on 3.2 and 5; --mutations 21 RED/0;
+  gate-runtime.md selftests rows updated with measured numbers). Agent's whole 4-CPU pool run: rc 1, 986 s,
+  ONE failure lint-parallel-selftest ("processes of this run outlived the case"). MY check: lint-parallel
+  alone, master 903966d vs s18 tree, container 2 CPUs: both 43 ok / 0 failed in 42 s → not our regression;
+  load-sensitive suite. (A command of mine with needless `rm` was blocked by the safety check — rewrote it
+  without rm.) Dispatched in parallel: Opus narrow review of the pool shutdown (read-only, host 3.2 repros);
+  Sonnet: make lint-parallel-selftest deterministic under contention (bounded polls / relative bounds, prove
+  20×0 with hogs).
+- 2026-12-03 — OPUS on the pool shutdown: OK TO COMMIT, no blockers. Every signal path (INT/TERM/HUP, during
+  read -t, double signal, before start, after last suite) exits 130/143/129 within ~6.3 s on bash 3.2 and 5, no
+  worker left, no pool dir left, no stopped suite counted as passed; only read after a signal is read -t on an
+  fd the scheduler holds <> (cannot block); empty-array idiom correct on both. WARNINGS to fold in before the
+  PR (after the lint agent, one container at a time): (1) wrapper worst-case shutdown measured 4.41 s (bound 6 s)
+  but comments say ~3 s and POOL_GRACE=50 → raise to 70 and fix the three comments (evidence-record.sh:473,:137;
+  selftest-pool-selftest.sh:292); (2) two tiny signal windows leak st.* — set traps BEFORE mktemp (:598-599) and
+  call pool_exit BEFORE `trap -` (:636-637); (3) gate-runtime.md:43 "verify roughly a minute" and :53 evidence
+  62 s are false now; 2-CPU pool row should state jobs; the "68 suites" count (65 index files + template entries).
+- 2026-12-03 — lint-parallel flake ROOT CAUSE (agent, reproduced): the suite's leak_check counted a finished-but-
+  unreaped helper (ZOMBIE) as alive via `kill -0`; in a container whose pid 1 is not an init, orphans are never
+  reaped → "processes of this run outlived the case" and every later case fails on the same pids (45 failed).
+  Fix in the selftest only: alive() = kill -0 AND ps state not Z (:48-51, used :63); new case
+  a_finished_unreaped_helper_is_not_a_leak + mutation zombie-counted-as-alive (RED, control green); MUTATIONS /
+  SMUTATIONS heredocs moved out of $( ) so bash 3.2 parses the file (HEAD did NOT parse under 3.2). With the
+  fix, 4 hogs, no init: 2/2 ok (167 s, 381 s). Not run: 0.9.0 shellcheck, ×20, unloaded time → MY run now
+  (container with and without --init). Then: the three Opus warnings (grace 70, trap order, gate-runtime rows),
+  full verification, Opus narrow review, commit, PR.
+- 2026-12-03 — MY verification of the lint-parallel fix (container 2 CPUs): with --init: suite 44 ok / 0 failed
+  (36 s), mutations 33 RED / 0 (74 s); WITHOUT init: 44 ok (42 s), 33 RED (79 s); shellcheck 0.9.0 clean; bash 3.2
+  -n ok. (Files under /private/tmp named *lint* are other sessions' — left alone.) Dispatched: the three Opus
+  warnings (POOL_GRACE 70 + comments; trap windows; gate-runtime stale rows). Then: my whole verification (all
+  touched suites + one whole pool run), Opus narrow on the last two diffs, gitleaks, container-commit, PR.
+- 2026-12-03 — OPUS on the last two diffs: OK TO COMMIT. Found a PRE-EXISTING macOS problem (follow-up #1 of
+  stack 19): lint-parallel-selftest case hang_guard_kills_the_whole_group KILLs the CALLER's process group on
+  macOS /bin/bash 3.2 (killed the reviewer's zsh once); reproduced with and without change 1; HEAD could not even
+  parse under 3.2. MY full verification, 4 CPUs: shellcheck clean, probe-wiring ok, pool 58, evidence-record 86,
+  run-once 179, wiring 122, gate-run-cached 99, lint-parallel 44 ok, mutation-baseline 31; WHOLE pool 330 s,
+  68 passed, 68 lines, 0 unstable. gitleaks clean. container-commit running (background).
+- 2026-12-03 — container-commit ABORTED (nothing committed/pushed; staged tree intact): check-fast ok (54 s),
+  6 touched suites ok, commit made in-container, then `mutation-baseline.sh --write` failed: lint-parallel-
+  selftest FAILED rc=1 (output discarded by the script). MY repro of the same `out=$(bash suite 2>&1)` form ×2 +
+  a plain run: all 44 ok (43-47 s) → still intermittent. Suspect the suite's wall-time guards (:373/:411/:431/
+  :478, HARD=40) under load. Sonnet dispatched: classify and make those guards load-robust (keep properties,
+  mutations RED), and make mutation-baseline print a failing suite's tail. Then retry container-commit.
+- 2026-12-03 — wall-time agent: edits staged (lint-parallel-selftest: class-i hang bounds widened to 25-30 s
+  under HARD 40; two signal cases now wait for a `wait_napping` handshake instead of `sleep 1`, nap 30 s so an
+  unstopped run overshoots; FAKE_HANG 60 s; new mutations watchdog-never-signals, signals-do-not-stop-the-workers;
+  mutation-baseline.sh prints the failing suite's last 30 lines + 3 cases). But NOTHING verified: its container
+  hung on its own bug (`H=$(hog)` with a backgrounded hog keeps the $( ) pipe open). Lesson: never start a
+  background process inside $( ). MY verification running: shellcheck, mutation-baseline selftest, lint quiet +
+  --mutations, lint ×6 with 2 hogs.
+- 2026-12-03 — MY verification of the wall-time changes (Linux, 2 CPUs): shellcheck clean; mutation-baseline
+  selftest 34 passed; lint quiet 44 ok (39 s); lint --mutations 35 RED / 0 (371 s, was 74 s); lint ×6 with 2
+  CPU hogs → 6/6 green (34-37 s). Opus narrow review dispatched; then gitleaks → container-commit
+  --mutation-baseline (retry) → merge -s ours origin/master → PR.
+- 2026-12-03 — OPUS on the wall-time changes: OK TO COMMIT; warnings: the widened bounds are now caught by the
+  per-case hang guards rather than their own `<N` lines (still the right RED class); one comment fixed by me
+  (:510). Follow-up: give hang cases a per-case LIM ~20 s with ~45 s naps to make --mutations cheaper (371 s).
+  Retry of container-commit running (background); PR body updated.
+- 2026-12-03 — STACK 18 COMMITTED + PUSHED: f9ca09b (pool + hang fixes + lint fixes), 197188a (mutation baseline:
+  62 suites, 6557 cases), 4ecb987 (merge -s ours origin/master, tree unchanged; diff vs master 12 files). Gate:
+  check-fast ok, 7 touched suites ok, mutation-baseline 749 s ok. Draft PR opened; CI monitor next.
+- 2026-12-03 — PR #55 CI GREEN on 4ecb987 (gates, db, scaffold). MEASURED IN CI: job gates 528 s (was 1381 s on
+  PR #54) — step "make selftests + make check-fast" 341 s (was 1110 s); eval harness 124 s; db 137 s. Draft;
+  owner merges: `! gh pr ready 55 --repo mselser95/production-skills && gh pr merge 55 --repo
+  mselser95/production-skills --squash`. Stack 19 first item: lint-parallel-selftest hang_guard case kills the
+  caller's process group on macOS bash 3.2. Then: CI shards / cheaper top suites (monorepo-root 134 s,
+  integration-train 75, db-observability 76, single-suite-run 65) toward the 1-minute target.
+- 2026-12-03 — STACK 19 started while PR #55 waits for the owner: worktree .wt/s19 (branch s19/macos-hang-guard
+  from s18 tip 4ecb987). Sonnet dispatched on the macOS caller-group kill in lint-parallel-selftest's guarded()
+  (set -m + group KILL); also checks whether scripts/lint-parallel.sh has the same defect (make lint on macOS).
+  Strict safety brief: every host repro via POSIX::setsid + perl alarm. After #55 merges: rebase s19 onto master
+  (merge -s ours trick if needed).
+- 2026-12-03 — STACK 19 finding: the macOS caller kill is NOT set -m (hypothesis tested false: child pgid ==
+  pid). The suite's reap_all ran `kill -KILL` on words "1", "ok,", "0" — the NESTED run's summary line ended up
+  in a pid list; `kill -KILL 0` = the caller's whole group. Source of the contamination NOT found (timing-
+  dependent). Fix in the test only (seatbelt): safe_kill/group_kill/spawn_group (refuse non-numeric/0/1/$$/own
+  pgid; group signal only if pgid==pid). Subject untouched. MY Linux check: shellcheck 0.9.0 clean, suite ×3 45
+  ok. Opus review dispatched with the main job of FINDING the contamination source (shared pid file between
+  outer and nested run?), plus the `candidate` provenance header question.
+- 2026-12-03 — OPUS FOUND THE SOURCE (reproduced 6/6, macOS bash 3.2): nested() = `bash $SELF | head -1`; head
+  exits, the nested run's summary printf hits SIGPIPE, bash 3.2 still runs `trap cleanup EXIT` → reap_all with the
+  summary bytes still in its unflushed stdout buffer; the fork for `$(pgrep -f "$T")` flushes them into the
+  substitution → `kill -KILL 0` = caller's group. Seatbelt still sees 24 refused words per run → contamination
+  live. GENERAL LESSON (bash 3.2): a process killed by SIGPIPE can flush its stale stdout buffer into the next
+  command substitution forked from its EXIT trap — never pipe a live writer into `head`. Sonnet dispatched:
+  nested() to a file; reap_all validates numeric + own run; perl prerequisite; provenance format; a case asserting
+  no refused words + mutation restoring `| head -1`.
+- 2026-12-03 — stack 19 fix (nested() to a file; reap_word validates numeric + $T; perl prerequisite; refusal log
+  case + mutation nested-run-piped-into-head). MY macOS 3.2 isolated ×2: 47 ok / 0 failed, my shell alive. OPUS:
+  only a false comment (raw kills on `$!` exist) — fixed by me with "unflushed" wording; reproducer 5/5
+  refusals=0; restored pipe still leaks but nothing signalled; no other live-writer pipes in file or subject.
+  Warnings left: numeric words failing the $T check are not logged; group_kill refusals not logged.
+  Linux verification still running; then commit on s19 after #55 merges (or stacked).
+- 2026-12-03 — stack 19 comments fixed by me (two lines). MY Linux check: shellcheck 0.9.0 clean, suite ×2 46 ok /
+  1 skipped, --mutations 38 RED / 0. gitleaks clean. container-commit running on .wt/s19 (branch
+  s19/macos-hang-guard, stacked on #55's branch). PR for 19 after #55 merges (merge -s ours origin/master then).
+- 2026-12-03 19:16 — stack 19 COMMITTED + PUSHED: s19/macos-hang-guard e6ae8f5 (fix) + 1b5387c (mutation baseline
+  62 suites, 6559 cases). Container gate: check-fast ok 71 s, lint-parallel selftest ok 38 s. PR opens after #55
+  merges (then merge -s ours origin/master, tree unchanged, and open draft PR against master).
+- 2026-12-03 — TIME TARGET recon (scout, read-only): note timings monorepo-root 114 s, integration-train 75,
+  single-suite-run 67, db-observability 59 (sequential, 2 CPUs). CI never uses the content cache (evidence attest
+  needs one `ok` line per suite from the same run). MY MEASUREMENT single-suite-run (container): default cache 77/68
+  s, explicit cold GOCACHE 96 s, warm 78 s → the GOCACHE lever is ~0 (already warm via HOME); its cost is real
+  `go test -race` per scenario (23 scenarios, 106 cases). REFUTED lever recorded.
+  Floor math: ~719 s sequential CPU work / 4 CPUs ≈ 180 s → the 1-min target needs CI shards and/or less total
+  work, not just splitting. Dispatched: Sonnet s20 (.wt/s20 from s19) = measure then split monorepo-root only if
+  it pays. Next: design CI shards that keep evidence attest valid.
+- 2026-12-03 — s20 MY container check: shellcheck 0.9.0 clean (0 findings); rules 53 s 287 ok, matrix 65 s 214
+  ok, tail 35 s 222 ok, all 0 failed (sum 723 = old). My "three in parallel" line was VACUOUS (0 s: my quoting
+  broke the xargs invocation) — the 100 s parallel figure is the implementer's only. Opus review pending.
+- 2026-12-03 — s20 OPUS: NO-OK. Blocker: probe-wiring gate (evidence-record.sh:215) rc=1 — the sourced lib file is
+  "invoked by NOTHING" (HEAD rc=0). Warning: inline signal cases still run in dry parts; `pkill -f "sleep 3737.$$"`
+  can prefix-match another part's PID now that three run together. Vacuity guards OK (MR_PART :? + exit 2;
+  mutation-baseline FELL per row). Implementer resumed: general fix in _shared probe (sourced-by-driven counts as
+  driven, + case/mutation) and anchored pgrep/pkill markers; verify the three parts IN PARALLEL ×2.
+- 2026-12-03 — s20 MY container check after fixes: shellcheck 0.9.0 clean; probe-wiring rc=0 41/41; its selftest
+  30 ok; three parts truly in parallel 83 s (rules 287, matrix 214, tail 222 ok) vs 140 s whole. OPUS re-review:
+  pkill anchoring OK (every marker is the last argv word; BSD checked). NEW BLOCKERS in the probe's sourced rule:
+  basename-only match (other/x.sh counted driven by a source of lib/x.sh, even dangling) and heredoc/multi-line
+  string `source` lines counted. Implementer resumed: resolve paths relative to the sourcing file (fail closed),
+  strip heredocs/quoted text, 5 more cases.
+- 2026-12-03 20:30 — s20 OPUS FINAL: OK TO COMMIT after 4 passes on probe-wiring's sourced rule (now BASH_SOURCE
+  forms only; $0, plain relative, `..`, heredoc/comment/multi-line-string drive nothing; selftest 43 ok; tree
+  totals unchanged: scripts 41/41, `.` 133 orphans). gitleaks clean. container-commit running on .wt/s20 (branch
+  s20/split-monorepo-root, stacked on s19 → on #55's branch). PRs for 19 and 20 after #55 merges.
+- 2026-12-03 20:50 — s20 COMMITTED + PUSHED: s20/split-monorepo-root 204ef96 (split + probe-wiring) + 34b1be8
+  (baseline 64 suites, 6577 cases; regeneration matched the hand-edited 287/214/222 rows, only probe-wiring 25→43
+  changed). Container: check-fast 52 s; touched suites ok: rules 53 s, matrix 76, tail 52, ci 23, assembly 9.
+  Next: recon for CI sharding (matrix of shard jobs + attest job verifying union of records, no vacuous pass).
+- 2026-12-03 — CI SHARDING recon done (scout): single workflow pr.yaml, jobs gates/db/scaffold, NO required checks
+  (no branch protection, decided 08-31). Evidence: run-once TSV lines per suite; attest trusts lines by HEAD/run
+  id/env/runner hash, not host → concatenated shard TSVs verify; GAPS: duplicate lines with equal exit pass;
+  missing suite → attest silently EXECUTES all selftests (green but slow). MY measurement of the #55 CI run steps:
+  checkout 7 s, PyYAML 16, eval 124 (serial in gates!), secret scan 21, selftests+check-fast 341, evidence 3;
+  db job 120; scaffold ~43. Setup per shard job ≈ 30 s. Plan s21 (.wt/s21 from s20): A) evidence-record.sh
+  --list suites, --run selftests --shard i/N (LPT over a committed weight table), attest hardening (dup FAIL;
+  in CI missing suite FAIL, no executing fallback; shard manifests 0..N-1 exactly once); B) pr.yaml: matrix
+  shard jobs + eval as own job + final aggregator job named `gates`, timeouts.
+- 2026-12-03 — s21 part B (pr.yaml) done: selftests matrix 0..5 (15 min) + eval job (10 min) in parallel; final
+  `gates` (needs both, if: always(), first step fails unless every needs.*.result == success; downloads shard-*
+  artifacts and merges results.tsv + manifests; check-fast, secret scan, install e2e, make evidence last). eval
+  writes no run-once lines (nothing to merge). include-hidden-files for .evidence/. actionlint 1.7.7 clean;
+  skill-weight 169 ok; db-ci-wired ok after moving env to jobs. NOT validated: real CI run, artifact path layout
+  (upload strips to the common ancestor .evidence/ → files at artifact root; to check on the first CI run).
+  Waiting on part A (evidence-record shard + attest hardening).
+- 2026-12-03 — s21 part A done: --list suites, --shard-plan N (LPT, weights tsv, default 5), --run selftests
+  --shard i/N (manifest written before running), attest_shard_checks (strict when manifests or CI+run id;
+  duplicates fail with a run id; no fallback when rejected). New evidence-shard-selftest 69 cases / 12 mutants.
+  E2E container N=3: 123/159/204 s, attest PASS; drop → FAIL; dup → FAIL. Weight table only 17 of 71 suites →
+  poor balance (follow-up: generate from run-once duration_ms). Opus review of A+B dispatched.
+- 2026-12-03 — s21 OPUS: no fail-open found (3 own mutants RED; union/indices/run id/HEAD checked; check-fast
+  writes gate: lines so no dup). BLOCKER: evidence-shard-selftest:42 awk ternary in print → macOS awk syntax
+  error → red on Mac. Warnings: re-run failed jobs always fails closed (run id carries attempt); stale local
+  manifests make local attest strict with no hint; gates `if: always()` runs after cancel; weights 17/71.
+  I edited pr.yaml myself: `if: ${{ !cancelled() }}` + comment "Re-run all jobs" (actionlint ok in image).
+  Part A agent resumed: awk fix (host + container), stale-manifest cleanup + hint, re-run case, weight generator
+  scripts/selftest-weights.sh + every-suite-has-a-row check + regenerated table, mutant on strict trigger.
+- 2026-12-03 — s21 fixes done (agent, 70 min: one host run hung 32 min on bash 3.2 `${s/pat/rep}` over a 60 KB
+  string — same quadratic-substitution lesson as before; mutate() now awk): awk ternary fixed (host 85 ok);
+  stale manifests of other run ids deleted + named in the error; re-run case "re-run ALL jobs"; missing weight
+  row REFUSES; generator scripts/selftest-weights.sh; table regenerated from a real 71-suite run (pool of 2, 551
+  s); N=6 estimate 182/181 balanced; strict-trigger mutant RED. Opus re-review dispatched. Plan after OK:
+  container-commit, push, open a DRAFT PR s21 → base s20 branch so the real sharded CI runs (validates artifact
+  layout + attest on GitHub) without merging anything.
+- 2026-12-03 22:27 — s21 OPUS: OK TO COMMIT (host shard selftest 85 ok / 17 mutants; stale deletion only on the
+  shard path, gates never calls --shard; refusal only on shard path; generator atomic). Follow-up warning: adding
+  a suite needs a full recorded run to weigh it → generator merge mode (keep rows, add from a partial run).
+  gitleaks clean; container-commit running on .wt/s21.
+- 2026-12-04 01:42Z — OWNER MERGED #55 (deccc7c). master tree == s18 tip (0 files diff). s19: merge -s ours
+  origin/master (tree unchanged, 2 files vs master), pushed 3a58ad3, DRAFT PR #56 vs master. .wt/s18 removed.
+  s20 and s21 still stacked on s19 (s21 container-commit running); their PRs after #56 merges (or as stacked
+  drafts). Owner merge cmd for #56: gh pr ready 56 && gh pr merge 56 --squash.
+- 2026-12-04 — s21 COMMITTED + PUSHED: 8cf3de8 (sharding + attest) + c2c0477 (baseline 65 suites, 6662 cases).
+  First container try aborted on probe-wiring (scripts/selftest-weights.sh unwired) → I added `make
+  selftest-weights RESULTS=...` (refuses without input); probe 43/43. STACKED DRAFT PR #57 (base
+  s20/split-monorepo-root) opened only to run the sharded CI for real; retarget to master after #56 + s20.
+  Monitor armed on #56 + #57 checks.
+- 2026-12-04 — SHARDED CI PROVEN ON GITHUB (PR #57, run 47245954527): all green; gates log "merged 6 shards, 71
+  lines" + "probe-selftests PASS attested 71 suites, each with its own passing line of this run" (no fallback).
+  Shards 151/105/130/83/180/112 s, eval 142, db 152, scaffold 53, gates 95 after shards. WALL 277 s vs 528 s for
+  #55's gates job alone. Next levers: weights from real-runner durations (shard artifacts), gates job 95 s
+  (check-fast + install e2e + evidence) → run check-fast in parallel; shard setup overhead.
+- 2026-12-04 — PR #56 (s19) CI GREEN on 3a58ad3: gates 9m51s (old serial layout), db, scaffold; MERGEABLE/CLEAN,
+  0 comments. Waiting for the owner's merge; then s20 → merge -s ours master, PR vs master; retarget #57.
+- 2026-12-04 — s21: weights re-recorded from the real CI run's 6 shard results.tsv (downloaded; 71 suites) →
+  plan 225-226 per shard. Committed 4cceb62 via container (check-fast ok), pushed; monitoring #57's new run to
+  measure the balanced wall time.
+- 2026-12-04 — #57 re-run with real-runner weights (run 47247585211): shards 131/128/151/149/105/119 s — max 151
+  (was 180), but shard 0 FAILED: service-python-gates → template test_shutdown.py::test_sighup_drains...
+  "the listener stayed open after the signal" (sleep-based sync; passed in the previous run; now shares a shard
+  with heavy suites → contention). gates failed in 4 s on the needs check = FAIL CLOSED works for real.
+  Stack 22 (.wt/s22 from master, independent PR): Sonnet reproduces under CPU hogs, fixes the race with explicit
+  sync, mutation. PR #57 stays red until then (pre-existing flake, not a sharding bug).
+- 2026-12-04 — s22 agent BAILED honestly: could not reproduce (0/20 alone, 0/40 with 8 hogs); handlers installed
+  before the "serving on" readiness line (so no signal-before-handler race); hypothesis only: main thread in
+  stop.wait() + starved serve thread → close after wait_refused's 2 s. No change made. I am now reproducing with
+  CI's exact shard-0 slice ×4 in the container (2 CPUs). Notes: ps-ci has no uv → pip install from
+  ci/uv-requirements.txt with hashes.
+- 2026-12-04 — s22 repro: CI's exact shard-0 slice ×4 in container (2 CPUs): 0/4 flake (83-113 s each).
+  Not reproduced locally. Re-ran ALL jobs of #57's run 47247585211 to measure recurrence on real runners.
+  Hypothesis to evaluate if it recurs: SIGHUP delivered to a non-main thread while main blocks in an untimed
+  stop.wait() → the Python handler waits for main to wake (product hardening: `while not stop.wait(0.2)`).
+- 2026-12-04 — #57 re-run (attempt 2): shard 0 FAILED AGAIN in service-python-gates, different symptom: a
+  ResourceWarning ("Enable tracemalloc...") failed the assembled check-fast; the selftest keeps only the tail,
+  so the failing test is unknown. Flake RECURS on GitHub (2/2 with this shard layout), not locally (0/4).
+  Sonnet dispatched on s22: (1) diagnosability — print failing test + warning; (2) unclosed resources in
+  test_shutdown/module, proven with -X tracemalloc -W error::ResourceWarning; (3) product hardening: bounded
+  main-thread wait so a signal delivered to a non-main thread is handled, with a test + mutation.
+- 2026-12-04 — s22 agent REPRODUCED (3/50 under 8 hogs; stall > 30 s; SIGHUP test) + fixed leaks (with-blocks,
+  run_in_thread cleanup), diagnosability (selftest prints FAILED/Warning + last 40 lines), bounded main wait +
+  other-thread SIGHUP test (mutation RED). Flake NOT fixed by those. MY HYPOTHESIS from reading __main__.py:115:
+  handler `lambda: stop.set()` runs in main thread while main is inside stop.wait() holding the Event's
+  non-reentrant Condition lock → self-deadlock (bounded wait makes windows MORE frequent). Agent resumed: prove
+  with faulthandler stack of a stalled child, fix = lock-free handler (flag/self-pipe) + main loop sleeps and
+  calls stop.set() itself; mutation restores the lambda → stress fails.
+- 2026-12-04 — s22 ROOT CAUSE PROVEN (faulthandler on a stalled child: main in run → Event.wait → handler lambda
+  → Event.set → __enter__ = self-deadlock). Fix: handler stores a flag; main loop sleeps 0.05 polling
+  stop.is_set()/interrupted() and calls stop.set() itself. Stress 60/60 clean under 8 hogs; mutation stalled at
+  run 19. check-fast ×3 green; selftest 120 ok. Opus review dispatched (incl. template digest + same hazard in
+  other templates). LESSON for memory: never call Event/Lock-taking code from a Python signal handler.
+- 2026-12-04 — s22 OPUS: OK TO COMMIT (no signal lost; semantics unchanged; template digest covers only
+  prod-new/template → unaffected; no same hazard elsewhere: other Python handlers take no lock, Rust AtomicBool,
+  Go NotifyContext). I fixed the warnings myself: stale docstrings (module + run, ≤100 cols) and test_main now
+  restores SIGHUP too. Memory saved (python-signal-handler-event-set-deadlocks). container-commit running on s22;
+  then draft PR vs master (independent of the stack chain).
+- 2026-12-04 — s22 commit #1 ABORTED at mutation-baseline: assemble-multi-unit-selftest case 4 (frozen
+  service-python digests, scripts/tests/fixtures/assemble-golden-d020897.txt) — caused by the template change
+  (master green, staged red, in container). Re-recorded the two python rows (staged green). GAPS: (a) Opus checked
+  only scripts/template-digest.sh and said "no digest"; (b) container-commit's touched-suite selection did not
+  pick assemble-multi-unit for a module-file change — only the full baseline caught it. Follow-up: make the
+  touched-suite map include suites that hash module files. Commit #2 running.
+- 2026-12-04 — PR #58 (s22, draft vs master, f766918) CI GREEN: gates/db/scaffold pass; service-python-gates ran
+  in CI (68 selftests passed, Python on the CI image). Waiting for owner merge of #56 then #58; after #58 lands,
+  rebase/merge master into s20 and s21 so #57's shard 0 runs with the fix.
+- 2026-12-04 — job tooling: container-commit.sh now also runs assemble-multi-unit-selftest (frozen module
+  digests) for any prod-new/modules/* change (the only suite that hashes module files, per git grep). #56 and #58
+  still OPEN/draft, CI green, waiting for owner merge.
+- 2026-12-04 — OWNER MERGED #56 (8327eeb). s20: s19 tip tree == master verified, merge -s ours (tree unchanged),
+  pushed; PR #59 draft vs master opened (body $T/pr-stack20.md). #57 still based on s20 branch. #58 still open.
+- 2026-12-04 — OWNER MERGED #58 (6bccb00). Merged master into s20 (0c16447) and s20 into s21 (107b084), clean,
+  only the 5 s22 files arrive; pushed. CI re-running on #59 and #57 — #57's shard 0 is the real test of the fix.
+- 2026-12-04 — #57 (s21, head 107b084, run 47334022826) ALL GREEN, 10/10 checks; shard 0 (12 suites) passed
+  with service-python-gates ok — first green of the rebalanced shard 0 on GitHub (was 0/2 before the s22 fix).
+  #59 gates still pending.
+- 2026-12-04 — #59 (s20, head 0c16447) CI GREEN 3/3, MERGEABLE/CLEAN. Waiting owner merge; then s21: merge -s ours master (verify tree), retarget #57 to master.
+- 2026-12-04 — OWNER MERGED #59 (a323cb0). s21: s20 tip tree == master verified, merge -s ours (tree unchanged) 23481cc, pushed; #57 retargeted to master, body updated. CI running on the new head.
+- 2026-12-04 — #57 (s21, head 23481cc, run 47340920726) GREEN 10/10 on master base, MERGEABLE/CLEAN; 2nd consecutive green sharded run. Waiting owner merge. After: next lever per follow-ups (weights merge mode, gates job 95 s after shards, shard setup ~30 s).
+- 2026-12-04 — OWNER MERGED #57 (878262e). STACK CHAIN CLOSED (#48-#59 all merged). Next lever, s23
+  (.wt/s23, branch s23/ci-gates-parallel from 878262e): CI wall 246 s; critical path = eval 168 s (> every shard
+  119-136 s) + gates 76 s (check-fast 34, secret scan 16, python 10). Sonnet dispatched: split/speed eval, move
+  evidence-independent gates steps to a parallel job, aggregator thin; target ≤ 170 s; mutation on the needs wiring.
+- 2026-12-04 — s23 implementer handed back (staged): new jobs `fast` (t=0: secret scan, actionlint, skill-weight,
+  check-fast; uploads fast-lines) and `attest` (needs selftests+fast; merge + install e2e + --verify mutation +
+  make evidence); `gates` = needs-check only. Est. wall ~175 s (eval 168 s is the floor). New wiring selftest
+  pr-workflow-graph-selftest.sh (12 ok, 10 mutants RED). EVAL finding: benchmarks/eval/selftest.sh = 209 s of
+  make eval in container (2631 lines, 29 sections) → sharding it is the next lever (~60 s). Open: check-fast red
+  in agent's container (lint timeout on eval selftest.sh at 60 s) — my container-commit had check-fast green
+  before; will see. Opus review dispatched.
+- 2026-12-04 — s23 OPUS: CHANGES REQUIRED. Blocker: scaffold job's `make check-fast` line deleted (coverage
+  loss). Warning: attest re-EXECUTES a pre/main gate with no matching fast line (evidence-record.sh:933-940), with
+  unpinned tools → make it refuse under an attest-only env. Missing mutants (scaffold check-fast, attest
+  !cancelled, include-hidden-files, exact !cancelled()). Fail-closed graph, artifact paths, line identity,
+  provenance OK. Also: LINT_FILE_TIMEOUT is not in run-once.sh ALLOW list (pre-existing; separate follow-up).
+  Implementer resumed with all fixes.
+- 2026-12-04 — s23 fixes handed back (scaffold check-fast restored; EVIDENCE_PRE_MAIN_FROM_LINES=1 strict attest + 6 cases + mutation; graph selftest 17 cases; check-fast rc=0 in container 49-77 s). Opus re-review dispatched.
+- 2026-12-04 — s23 OPUS re-review: OK TO COMMIT (strict attest holds: rejected → fails → VERDICT INCOMPLETE exit 1; var never reaches a gate; mutants meaningful). I fixed the stale run-once.sh:152 comment. Warning kept: only value '1' enables split mode (pinned by a mutant). container-commit running.
+- 2026-12-04 — s23 committed f0eff7a + baseline 6efb0c6 (66 suites, 6686 cases), pushed; PR #60 draft vs master. CI running = first real proof of attest merge + wall time.
+- 2026-12-04 — PR #60 (s23, 6efb0c6, run 47351223927) GREEN 12/12. MEASURED wall 180 s (was 246 s, −27 %);
+  attest: VERDICT COMPLETE 24/24 (21 attested, 3 post executed) — split mode works with real artifacts.
+  Floor now eval 169 s; shards 99-150 s. Next: s24 (.wt/s24, branch s24/eval-shards stacked on s23) — Sonnet
+  dispatched to shard benchmarks/eval/selftest.sh (monorepo-root fixture pattern), eval → matrix, target ≤ 110 s.
+- 2026-12-04 — s24 implementer handed back (staged, 104 tool calls vs ~55 cap): eval selftest split into 3 parts
+  (adapters/core/rows) + extras leg; container: slowest leg ~65-81 s (was ~210-242 s unsharded), make eval 84 s;
+  inventory multiset equal (280 ok incl. +2 `17` +3 `17p`; 54 skipped); mutation drop g25 → 17p RED; graph
+  selftest 21 ok. OPEN: silent case loss inside a group not caught (only by manual multiset diff); ~16 new SC2086;
+  darwin lists unrun; host `sed -i` deviation by agent. Opus review dispatched.
+- 2026-12-04 — s24 OPUS: OK TO COMMIT (original never failed closed on lost cases either — total==0 / pass==total only; no cross-part dependency found; shellcheck -S warning silent; darwin lists match; 17p/13i non-vacuous). Warnings sent back: case 20 (__pycache__) only in rows → run in every part; add command_not_found_handle + final cnf case (fail closed); stale comment :79.
+- 2026-12-04 — s24 fixes done (case 20 every part; 17c command_not_found fail-closed, mutation RED; comment). make eval green 131 s, 285 ok / 54 skipped. container-commit running (log $T/s24-commit.log).
+- 2026-12-04 — s24 committed 5b54c3e + baseline df7fb21 (66 suites, 6690 cases), pushed; PR #61 draft stacked on s23 (#60 still open). My container-commit now runs make eval for benchmarks/eval/selftest.sh (needs a part since s24). CI running = first GitHub measurement of eval legs.
+- 2026-12-04 — PR #61 (s24, df7fb21, run 47363660496) GREEN 15/15. Eval legs on GitHub: adapters 65 s, core 53,
+  rows 40, extras 13 (was one 169 s job) — target met; legs' counts 100/75/110 ok, 34/18/2 skipped. BUT wall 218 s
+  (vs 180 s on #60): shard 2 job 182 s with steps 143 s and db 187 s with steps 159 s → ~30-40 s of runner
+  overhead OUTSIDE steps this run (db is unchanged code). Floor is now the slowest selftest shard (~120-140 s of
+  steps). Need ≥2 more runs before claiming the wall number. Next lever: shard count 6→8 or rebalance weights.
+- 2026-12-04 — OWNER MERGED #60 (e488a62). s24: s23 tip tree == master, merge -s ours d58b899 (tree unchanged), pushed; #61 retargeted to master, stacked note removed. CI re-running = 2nd wall measurement.
+- 2026-12-04 — #61 on master base (d58b899, run 47365153946) GREEN 15/15, MERGEABLE/CLEAN. 2nd wall 198 s (1st 218 s); slowest: db 156, shard 2 141, shard 3 138. Floor now db + selftest shards; eval no longer on it. Waiting owner merge. Next lever: db job (156 s) and shards 6→8.
+- 2026-12-04 — OWNER MERGED #61 (59e4aad). Eval off the floor. db job 156 s = make db-test 136 s (plain then
+  timescale, sequential). s25 (.wt/s25, branch s25/ci-db-shards from 59e4aad): Sonnet dispatched — db 2-leg
+  matrix + selftest shards 6→8; target wall ≤ ~130 s; cap 50 calls, Edit/Write only.
+- 2026-12-04 — s25 handed back (54 calls vs cap 50): db 2-leg matrix via DB_VARIANT in Makefile db-test (plain: parity+bootstrap+promtool; timescale: parity+bootstrap+revoke-monitor), db-ci-wired allows pinned strategy/env; shards 8 (plan 169/shard vs 225); graph selftest 28 ok. Est. wall 135-145 s. Not run: real db legs; db-observability-selftest summary unread. No required checks on master (verified) → db check rename safe. Opus review dispatched.
+- 2026-12-04 — s25 OPUS: OK TO COMMIT (coverage per leg correct via stubs; scrape checks use plain DB before and after; gates has no db need as before; shards plan 8×169; vended module unaffected). Sent back: pin DB_VARIANT case selectors (3 mutants stayed GREEN = gap), pre-pull plain postgres in both legs (cold pull vs 45 s cap in timescale leg), cosmetic.
+- 2026-12-04 — s25 fixes done (selector pins + 5 mutants RED; pre-pull postgres from db/image.lock + db-ci-wired refusal mutant; cosmetic). db-observability 563 ok/0 failed/2 skipped; graph 28 ok; actionlint/shellcheck clean. container-commit running.
+- 2026-12-04 — s25 commit #1 ABORTED at mutation-baseline: lint-parallel-selftest
+  t_watchdog_outcome_is_deterministic_at_the_boundary (:528) — 20 concurrent runs × LINT_JOBS=4 vs a 40 s
+  KILL guard; ALL 20 were killed by the guard (accounted_for 0, r.* files missing, processes outlived the case)
+  → load-sensitive bound, not a wrong outcome. Unrelated to s25 (no lint-parallel change). FINDING for a later
+  stack: make that case's load independent (fewer concurrent runs / guard scaled, or assert outcomes of the runs
+  that finished + count guard kills separately). Re-running the commit.
+- 2026-12-04 — s25 commit #2 green: f845485 + baseline bc9efd7 (6697 cases), pushed; PR #62 draft vs master; CI running (first real db legs + wall).
+- 2026-12-04 — PR #62 (s25, bc9efd7, run 47375314533) GREEN 18/18. Real db legs: plain bootstrap 58 s, timescale
+  74 s (db jobs ≤ 103 s, was 156). Wall 178 s (vs 198/218 on #61, 180 on #60). Shards NOT balanced: 102-138 s of
+  steps despite equal planned weights (169) → weights in benchmarks/selftest-weights.tsv are stale/inaccurate.
+  Critical path now = slowest shard 141 + attest ~30. Next: (1) regenerate weights from this run's per-suite
+  durations (expect max shard ≈ mean ≈ 115 s → wall ~150 s); (2) lint-parallel watchdog boundary case load fix.
+- 2026-12-04 — Shard imbalance root cause (from #62 run artifacts, 72 suite lines): not weights — single long
+  suites floor their shard: single-suite-run 103 s, monorepo-root-matrix 101, integration-train 87,
+  monorepo-root-rules 80, ds-gallery 71, db-observability 65 (+ ~25 s shard setup). Regenerating weights
+  alone ~no gain. Dispatched 2 Sonnet in parallel (disjoint): s26 (.wt/s26, s26/split-single-suite-run) and s27
+  (.wt/s27, s27/split-integration-train), both on s25; measure first, remove waste and/or split with the
+  monorepo-root pattern; inventory proof + mutation. Later: rebalance monorepo-root parts (matrix 101 vs rules 80).
+- 2026-12-04 — s26 handback: single-suite-run split into core + a/b/c (27/26/28 s in container vs 88 whole); 106=106 ok-line inventory; owner-table mutants RED; template mirror + TEMPLATE-DIGEST updated. Sent back: evidence-shard-selftest:43 names the old path (vacuous heaviest-suites check) → derive from table + mutant.
+- 2026-12-04 — s26 heavy check fixed (heavy_verdict = top 3 of weights; ok/packed/missing/few; evidence-shard 89 ok/0 failed). Opus review of s26 dispatched.
+- 2026-12-04 — s27 handback: integration-train → lib/integration-train-fixture.sh + parts a(newch)/b(newcf+oracle+sigmid)/c(rest); container 62/34/25 s (old 88; part a >40, newch one 415-line block); inventory 657=657; ownership mutant RED; weights 34/20/15. Risks: sweep section 'wants a quiet host' now in parallel pool; mutation-baseline old row (commit script re-records). Opus review queued AFTER s26's review (one container at a time).
+- 2026-12-04 — s26 OPUS: NO-OK. Blockers: install.base.sh.txt:279 fixture mirrors old path (install-hosts 49/3, mutations setup fails) → sent back; mutation-baseline stale row → commit script re-records. Warnings: R skipped in stale-id check; heavy_verdict N=4 only → sent back. 106 ids identical, part gate fail-closed, mirror byte-identical. s27 review still queued (one container at a time).
+- 2026-12-04 — PR #62 MERGED (b3cc37a); master tree == bc9efd7. s27 re-based by moving HEAD to origin/master (trees equal, staged diff unchanged). s26 to do the same after its agent hands back.
+- 2026-12-04 — s26 round 3: fixture mirror line → core (install-hosts 52 ok, mutations 38 ok), R in stale-id check (+2 mutants), heavy check N=4 and N=8 (evidence-shard 90 ok). s26 HEAD moved to origin/master (staged diff unchanged). Now: Opus review of s27; then s26 commit.
+- 2026-12-04 — s27 OPUS: NO-OK. Blocker: probe-wiring.sh scripts rc=1 (lib orphaned: wrappers use exec bash, probe-wiring counts only source/.). Missing test: raw unreachable not pinned. Warn: evidence-shard:43 old path (s26 replaces line 43 with table-derived heavy_verdict → s27 must stack on s26), SC info, baseline rows a=39 b=88 c=528. GOOD: 657 ids equal, 3/3 concurrent rounds clean, fail-closed mutants. s26 commit launched; s27 fix dispatched AFTER it (one container).
+- 2026-12-04 — s26 commit #1 ABORTED: install-hosts 51/1 + mutations 37/1 — baseline fixture guard compares to install.sh@bcca504 when reachable; agent's/Opus's copies had no git history → guard skipped (VACUOUS PASS in review). Sent back: declared RENAMED lines applied by a shared guard, strict otherwise; verify in a real clone. LESSON: briefs must say 'full git clone' for history-dependent guards.
+- 2026-12-04 — s26 round 4: shared guard scripts/tests/lib/install-baseline-guard.sh; fixture byte-copy + declared RENAMED; verified in a real clone with bcca504 reachable: install-hosts 52 ok, mutations 41 ok (+3 control/RED cases), real-clone mutant RED. Commit #2 running.
+- 2026-12-04 — s26 commit #2 ABORTED at mutation-baseline: assemble-multi-unit frozen service-go digests moved (template mirror is in service-go output). Re-recorded the 2 service-go rows (container --print-golden; only those 2 differ), staged. container-commit now also runs assemble-multi-unit on prod-new/template/* changes. Commit #3 running.
+- 2026-12-04 — s26 commit #3 GREEN: f9b9d69 + baseline d570e75 (6705), pushed; PR #63 draft vs master. s27 restacked onto s26 (staged patch re-applied cleanly, 5 files) ; fix dispatched (probe-wiring orphan: teach exec-bash edge or source; pin raw; SC info) — full-clone verification required in brief.
+- 2026-12-04 — PR #63 (s26, d570e75, run 47390465633) GREEN 18/18, CLEAN. Wall 176 s (178 before): ~no gain.
+  Why: single-suite-run parts take 55-64 s EACH on CI (whole was 103) — the time is `go test -race` compile,
+  which each part pays cold on its own runner (no shared GOCACHE); db-observability 95 s (65 before),
+  monorepo-root-matrix 95 s. Shards 2/1/0 = 255/214/157 s of suites (2 at a time on 4 vCPU).
+  NEXT LEVER (finding): cache the Go build cache in the selftests jobs (actions/cache keyed by content of the
+  Go fixtures / go.sum; setup-go cache) so race builds are warm; only then do split parts stop re-paying the
+  compile. Also split monorepo-root-matrix/rules rebalance. s27 (integration-train: real waits) still useful.
+- 2026-12-04 — s27 round 2: probe-wiring counts [exec] bash "<BASH_SOURCE>/x" as driven (selftest 52 ok, +9 cases), raw guarded by ITRAIN_RAW_FROM=PPID/grandparent (hand-proved mutant only), SC cleanups; parts 655+2 unchanged. Opus re-review dispatched (gate loosening: hunt false-driven).
+- 2026-12-04 — s27 OPUS round 2: OK (bash rule as strict as source; adversarial cases stay orphan; all gates green in full clone). Sent back MISSING TESTS: raw refusal in-suite cases, echo-bash case, header name, doc continuation-line limit. Pre-existing finding: probe-wiring line-based (continuation, if false, after exit, shadowed bash) — documented limit.
+- 2026-12-04 — s27 round 3: agent's container s27fix-three ran away (291 self-reinvoking fixture processes, 59 min, 100% CPU, no staged edits) → I removed it (mine). Agent told to redo with timeouts on every self-invocation + wall cap on docker run. LESSON for brief-machine-rules: cases that invoke the suite itself need a timeout and must hit the refusal before any re-invocation.
+- 2026-12-04 — s27 round 3 done: raw/part/ownership refusals pinned in-suite (one level deep, timeout), echo-bash case, headers. part c 533+2, probe-wiring-selftest 54. Loop cause: unguarded self-invocation re-entered when refusal disabled. Commit running.
+- 2026-12-04 — s27 commit GREEN: e097efc + baseline 26b5a54 (6721), pushed; PR #64 draft, base s26 (stacked on #63).
+- 2026-12-04 — s28 dispatched (.wt/s28, s28/ci-go-build-cache on s27): content-keyed Go build cache in selftests (restore on PR, save only on master push; pinned go version; graph-selftest mutants). GOCACHE is default in single-suite-run (not isolated) and run-once passes it → cache helps.
+- 2026-12-04 — s28 handback: setup-go pinned (cache:false) + cache/restore per shard keyed os/go/shard/hash, save only on master push success no-hit; graph selftest 35 ok (+7 mutants); actionlint clean. Gaps: cache-hit guard unpinned, key covers template go.mod/go.sum + probe scripts only. Opus review dispatched.
+- 2026-12-04 — PR #64 (s27, 26b5a54, run 47408283655) GREEN 18/18; wall 188 s (runner noise vs 176/178); shards 110-137 s. Splits alone don't move the wall: the floor is shard setup (~25-30 s) + cold Go builds + monorepo-root-matrix 95 s. s28 (Go cache) is the lever; Opus review running.
+- 2026-12-04 — s28 OPUS: OK (triggers only pull_request + push master; cold 60 s → warm 18 s on single-suite-run-a; GOCACHE 145 MB/34 MB tgz). Sent back: exact if: pin + 6 more mutants (all stayed GREEN), one shared key (go.mod/go.sum only, one writer shard 0), scaffold cache:false, comment fix.
+- 2026-12-04 — s28 round 2: exact if pin + 16 cache mutants (graph 44 ok), one shared key on **/go.mod+go.sum, shard 0 sole writer, scaffold cache:false. Risk: shards 1-7 warm only for shared objects (stdlib). Commit running. FOLLOW-UP if gain small: per-shard writers under the shared restore prefix.
+- 2026-12-04 — s28 commit GREEN: 1821955 + baseline 2b12770 (6737), pushed; PR opened (base s27). Cache effect provable only after the chain merges to master (first master push seeds).
+- 2026-12-04 — PR #65 (s28, 2b12770, run 47411930709) GREEN 18/18, wall 189 s (cold: no master cache yet). Shard 0: restore success (miss), both save steps SKIPPED on the PR = the PR-never-writes rule holds on GitHub. Warm effect needs the chain on master + one push.
+- 2026-12-04 — PRs #63/#64/#65 all green, waiting on owner merges in order. s29 dispatched (.wt/s29, on s28): make lint-parallel watchdog-boundary case load-independent (reproduce under hogs, keep proof, mutants, 10× under load).
+- 2026-12-04 — s29 handback: 8 runs (was 20), guard 120 s, 'guarded' outcome counted apart, ≥4/8 must finish; 10/10 green under 8 hogs; existing 137 mutant RED. Agent's repro was pid exhaustion from my --pids-limit 400 (a brief artifact), not the original guard kill. Opus review dispatched (is it weaker? can guarded hide a hang?).
+- 2026-12-04 — s29 OPUS: NO-OK — 'guarded' outcome passes a 50% hang (~64%); g=0 in all healthy runs → require guarded==0. Race mutants equally RED at 8 vs 20 runs (5/5). Sent back.
+- 2026-12-04 — s29 round 2: expect guarded 0 (half-hang mutant RED 2/2, control 5/5 under hogs, selftest 46 ok). Commit running.
+- 2026-12-04 — s29 commit GREEN d89210a (baseline unchanged, 6737), pushed; PR opened (base s28).
+- 2026-12-04 — PR #66 (s29) GREEN 18/18. Chain #63→#64→#65→#66 all green, waiting on owner. Holding further CI splits (monorepo-root-matrix 95 s) until the Go cache effect is measured on master: it may be compile-bound too.
+- 2026-12-04 — #63 MERGED (8375a3a). s27 merged master -s ours (tree unchanged), pushed, PR #64 retargeted to master, body updated.
+- 2026-12-04 — PR #64 green on master base (18/18).
+- 2026-12-04 — #64 MERGED (6e02690). s28 merged master -s ours (tree unchanged), PR #65 retargeted to master.
+- 2026-12-04 — #65 green on master base (18/18), waiting on owner merge.
+## SWITCH TO THE NEW FRAMEWORK — 2026-12-04 (owner: "hacé esto ya mismo")
+I had kept adding CI work (s25-s29) instead of switching after the open PRs; corrected now.
+Batch 1 plan: notes/plans/batch-1.json; plan-dag OK (4 tasks, 1 wave, width 4, no file conflicts).
+Tasks (worktrees .wt/b1-*, branches b1/*, from master 6e02690): T-weights-merge, T-runonce-lint-timeout,
+T-probe-wiring-continuations, T-ssr-scenario-r-scaffold. Dispatched 4 Sonnet in parallel; scoped inner
+check only (~15 s budget). Next: per-change Opus review in parallel on each diff → commit each (no
+per-change full gate) → integration-train.py joins them and runs the FULL suite ONCE in the container →
+land the batch as one PR, one commit per task. Measure: full-suite runs per landed change, share of agent
+time in gates, mean concurrency, batch p/flake.
+- 2026-12-04 — b1 T-probe-wiring-continuations implemented (awk joins \-continued lines; selftest 60 ok, +5 cases, join-off mutant RED; 4 real-tree runs ok; inner check 19 s incl. container start; 6 calls, 65 s). Per-change Opus review dispatched.
+- 2026-12-04 — b1 T-runonce-lint-timeout implemented (LINT_FILE_TIMEOUT + LINT_JOBS allowed, LINT_SEVERITY excluded on purpose; run-once-selftest 183 ok; MUT:linttmo RED; inner check 9 s; 9 calls, 83 s). Review dispatched.
+- 2026-12-04 — b1 T-weights-merge implemented (--merge; evidence-shard 98 ok, 21 mutants; inner 9 s; 14 calls, 100 s; one host sed -i, .bak removed). Review dispatched.
+- 2026-12-04 — #65 MERGED (9c14614): master push run 47425104030 will SEED the Go cache (shard 0). #66 retargeted to master (tree unchanged). b1 reviews: runonce OK (+LINT_JOBS mutant asked), probe-wiring OK (+END block, dq test asked).
+- 2026-12-04 — b1 runonce committed f16c3f1 on b1/runonce-lint-timeout (--no-verify: the train is the gate; gitleaks clean; run-once-selftest 186 ok). b1 weights review OK → staleness note + 4 pins asked.
+- 2026-12-04 — b1 probe-wiring committed (selftest 64 ok; END flush + dq mutants RED; real tree ok).
+- 2026-12-04 — b1 weights committed (107 ok, 25 mutants; inner 26 s).
+- 2026-12-04 — master push run 47425104030 GREEN; Go cache SAVED (key gobuild-Linux-go1.26.6-924ec9…). #66 RED on a pre-existing load race: lint-parallel term_removes_the_temp_dir leak_check saw live pids (case runs BEFORE the s29-touched case). Not re-run for green: Sonnet fixing in #66 (reproduce 40x under load first).
+- 2026-12-04 — b1 T-ssr-scenario-r-scaffold EJECTED before the train: NOT REPRODUCED (whole suite in a real assemble.py service-go scaffold, SSR_PART unset and =c, network on/none: R passes, 110 cases PASS). Candidate go list -e hardening reverted as unproven. Follow-up needs the original failing log (which package, env). Batch 1 goes to the train with 3 candidates once the #66 load-repro container is done (one heavy container at a time).
+- 2026-12-04 — owner: 'lanzá la tanda siguiente stackeada'. stack/b1 (.wt/stack-b1) = join of the 3 batch-1 candidates (91f6756). Batch 2 plan notes/plans/batch-2.json: plan-dag OK, 2 waves (4 DS components: Skeleton, Progress, EmptyState, Pagination; then T-ds-wire-batch owning index.ts + README). Worktrees .wt/b2-*, branches b2/ds-* off stack/b1. Shared brief tmp/b2-brief.md. 4 Sonnet dispatched. Batch 1 train still waits for the #66 load-repro container.
+- 2026-12-04 — /loop replaced by /goal (owner). Storybook/docs (T32) NOT on master (0 stories files): own batch later. Batch 3 plan notes/plans/batch-3.json: Tabs, AppBar, Menu, DataTable + wire (plan-dag OK, 2 waves). Divider deferred (it is the README walk-through example); Num deferred (ui->format dependency decision). b2 EmptyState + Skeleton implemented → Opus reviews running; export/README drafts collected in tmp/b2-wire.md.
+- 2026-12-04 — owner: 'mirá el PR 67, abstraé y GENERALIZÁ, mergealo y cerrá el 67'. #67 (preamble §8, lessons from a release) is RED: preamble is EAGER for every skill, +3.4 KB → skill-weight fails in 9 skills (prod-spec +11.2 %). Sonnet generalizing into an on-demand _shared reference + 2-3-line pointer, carrying the skills-static PyYAML fix with a selftest + mutant (.wt/owners, branch shared/working-with-owners). Then Opus → PR → owner merge command; close #67 pointing at it. b2 Progress implemented (12/12, clamp mutant RED) → Opus review running.
+- 2026-12-04 — b2 reviews: Pagination OK (702 ref cases, warnings sent: no throw on pageCount 0, docstring, wider loop); Skeleton NO-OK (type-assertion cast trips guard.test) → fixing; Progress NO-OK (forced-colors) → fixed with currentcolor, Opus round 2 verifying it survives forced colours. Cleanup: removed .wt/s19-s28 + branches (PRs merged), 62 job-tmp run outputs; images were pruned by someone else meanwhile; 716 MB day-old go-build dirs of unknown owner left, reported.
+- 2026-12-04 — #66 race fixed (cause a, subject bug: TERM between bg fork and wd=$! leaked a job; abort now KILLs every `jobs -p` group; 40x under 12 burners: before 1-2/40, after 0/40 ×2; suite 46 ok). Staged in .wt/s29, NOT committed: needs Opus review + a mutant of the new line. BATCH 1 TRAIN STARTED (train-run.sh, base origin/master, 3 candidates, verify = make check-fast && make selftests).
+- 2026-12-04 — b2 Skeleton Opus OK (round 2) → committed on b2/ds-skeleton. Opus saw a sibling's rendered a11y row (Card, Badge) go RED once per FULL vitest run under contention, green alone: possible flake for the train; reproduce under load if the train hits it.
+- 2026-12-04 — b2 Progress round 2 NO-OK, MEASURED in real Chromium (forced colours emulated): currentcolor fill is forced to Canvas → bar empty (255 on 255); Firefox OK. Fix sent: forced-color-adjust:none on fill pseudo-elements + indeterminate bar only, proven with a Chromium pixel probe. Lesson: a CSS-text test is not a rendering test; DS colour/contrast claims need a browser probe (gallery e2e has forced-colors? check for T32/batch 3).
+- 2026-12-04 — b2 Pagination Opus OK (round 3) → committed on b2/ds-pagination.
+- 2026-12-04 — b2 EmptyState Opus OK (round 2, 710/710 with scratch wiring) → committed. Wire task also owns test/interactive.test.tsx (hard-coded container list).
+- 2026-12-04 — #67-generalized Opus OK (check-fast, skill-weight 9 ok, 169/169, install-hosts 52 ok, TCB verify 839 files). Sent back: Storybook wording, 3 weakened rules restored, NEW probe: files the preamble names must exist as references/ links in every skill (mutant: delete a link → RED), REACHABLE blind spot.
+- 2026-12-04 — Progress EJECTED from batch 2 → batch 3 (Opus r3: Chromium fixed 6.35/6.77:1, but Firefox dark forced 1.23:1, indeterminate <3:1 from opacity). Right fix needs the guard to allow system colours inside forced-colors only: new task T-ds-guard-system-colours (.wt/b3-guard) dispatched; T-ds-progress depends on it. Batch 2 = Skeleton, Pagination, EmptyState + wire: .wt/b2-wire (b2/ds-wire = stack/b1 + 3 components, e54ac24), wire agent dispatched. #67-gen round 2 NO-OK: shipped-beside rule vacuous on reword + misses wrapped names → fix sent (paragraph join + ≥1 guard + selftest). Plans 2/3 re-checked by plan-dag (OK).
+- 2026-12-04 — #67-gen round-2 fix in (paragraph-joined rule, 0-match FAIL, count, 27 selftest cases; one python edit by the agent against Edit-only, noted). Opus round 3 asked incl. the conditional-reference question + check-fast final verdict. Guard task (b3) wired into rules.ts, end to end 380/380, mutant RED → adversarial Opus review running.
+- 2026-12-04 — b2 wire: tsc 0, vitest 49 files / 1502 tests green, ds-ui hermetic 244 ok 1 FAIL: ds-ui-selftest.sh:499-500 text-greps component .tsx for 'role=' and matches a DOC COMMENT in Skeleton.tsx → 'Skeleton is interactive'. Wire task rewords the comment (mask +Skeleton.tsx, later wave). BACKLOG: ds-ui-selftest's role= grep should skip comments (false positive class).
+- 2026-12-04 19:16 — **BATCH 1 THROUGH THE TRAIN: GREEN ON THE FIRST RUN.** train-run.sh (fixed: base resolved to origin/master's sha 9c14614, remote refs fetched into the clone): 1 run of `make check-fast && make selftests`, 1086 s, 3 landed, 0 ejected, branch landed/batch-1 6ed603c (a543a7e, 7af4012, 6ed603c; one commit per task). **Metric: 0.33 full-suite runs per landed change (target < 1; old model > 5.8).** Agent inner checks: 7-26 s. Pushed as batch/1-train → **PR #68 (draft)**. Removed .wt/b1-* worktrees (branches kept).
+- 2026-12-04 — guard committed b3/ds-guard-system-colours 25d7cb9 (Opus OK, no hole in 20+ smuggling routes; M7 test fixed; 386 trio). Progress's staged work moved to .wt/b3-progress (branch b3/ds-progress off the guard); .wt/b2-progress removed.
+- 2026-12-04 — b2 wire Opus NO-OK: README said Pagination throws RangeError (false: never throws; only paginationWindow throws) + 3 warnings; no README-semantics test → new test/batch2-readme.test.ts (mask +1). #67-gen r3 fix in (required-form count, N=18, 28 cases, check-fast rc 0) → Opus r4 verify. Progress (b3) agent dispatched with pixel probe Chromium+Firefox × light/dark × det/indet.
+- 2026-12-04 — PR #68 (batch 1) CI 18/18 pass on head 6ed603c → merge command handed to Matías.
+- 2026-12-04 — b2 wire fix: README Pagination now true; new test/batch2-components-readme.test.tsx (batch2-readme.test.ts already existed), 9 tests, false-throw mutant RED; ui vitest 50 files/1511, ds-ui 246 ok. → Opus r2.
+- 2026-12-04 — **PR #68 MERGED** (4e1a144, batch 1). **Matías authorized (explicit, 12-04): merge my PRs to master as admin or push directly** — overrides the goal's 'never merge' rule; I use `gh pr merge --squash --admin` once CI green + CLEAN + Opus OK. b2 component branches rebased on origin/master (a731292, 7d7d617, f7195bd).
+- 2026-12-04 19:30 — generalized #67 committed 6249ef7 (rebased on 4e1a144), pushed shared/working-with-owners → **PR #69**; **#67 CLOSED** with a pointer to #69. Opus review of #66's staged lint-parallel fix dispatched (jobs -p / process groups / bash 3.2 / mutant under load).
+- 2026-12-04 19:33 — b2 wire committed (5faccc5; Opus OK r2 + 3 gaps closed: 12-test README semantics, 6 mutants RED; ui 1514 tests, ds-ui 246 ok). Candidates rebuilt on 4e1a144: b2/ds-{skeleton,pagination,emptystate} (1 commit each) + b2/ds-wire-c (cherry-picks + wire 3089028). **Batch-2 train started.** Worktrees b2-* removed (branches kept). Progress (b3): CanvasText instead of Highlight (FF Highlight 2.94:1), 21:1 in all 8 pixel cells; browser-floor rows being added (mask +browser-floor.ts).
+- 2026-12-04 — **PR #69 MERGED by me (admin)** after CI 18/18 on 6249ef7 + CLEAN + Opus OK (4 rounds). #67 closed. .wt/owners + branch removed.
+- 2026-12-04 19:40 — Progress Opus r4 **OK** (independent pixel probe: 21:1 in 8 forced cells; implementer's numbers exact; forced-color-adjust removal still 21:1 → texts claiming 'repainted to Canvas' corrected; pulse limit on inverse/pressed noted). Guard rebased on master (234ff00). **Batch-3 wave 1 dispatched (4 agents: Tabs, AppBar, Menu, DataTable)** off the guard, with b3-addendum.md (guard trio mandatory, browser-floor rows reported not edited, forced-colours indicator, README only what code does). Window 5 after batch-1 green.
+- 2026-12-04 — #66 Opus: fix OK (mechanism proven bash 3.2+5.3 with injected TERM after fork) BUT the claimed 1-2/40 load repro did NOT reproduce (mutant 40/40 green with 3 and 12 burners) → no test guards it, and the cause of #66's red CI is unconfirmed. Implementer dispatched: read the failing CI logs first, then a deterministic selftest (mutant RED 20/20). AppBar implemented (container; border-block-end row; 748/750 with 2 expected wiring fails) → Opus review with a real a11y-tree + forced-colours probe.
+- 2026-12-04 — AppBar Opus NO-OK: zIndex.sticky token exists (bar drawn under content, measured both engines), title prop collides with native title, rows import index → tsc 1. Fix sent; addendum updated for Menu/later. Banner exposure + forced-colours border measured OK. #66: cause confirmed from CI log (run 47425152547, head 36d85d6: 'processes of this run outlived the case' in term_removes_the_temp_dir); deterministic seam case 20/20 RED/GREEN; vacuity under make found by me → fix sent.
+- 2026-12-04 — Tabs Opus NO-OK: forced-colours specificity bug (every tab draws a line; selected vs unselected 1.35-2.41; FF Highlight vs page 2.94) measured in pixels; keyboard/RTL/focus OK both engines; Highlight survives forcing (non-vacuity shown). Fix sent with re-measure.
+- 2026-12-04 — Menu implemented (26 tests, 779/780 scoped; :focus floor row; Escape-focus mutant RED) → Opus review.
+- 2026-12-04 — DataTable Opus NO-OK: getRowKey test vacuous (key={i} mutant green); null/undefined first when descending; localeCompare not numeric; caption clip without clip-path. Measured OK: hidden caption names the table (Chromium AX + FF), forced-colours borders, asc/desc cycle. Fix sent. Lesson for the brief: a test that 'proves the key' must check node identity after reorder.
+- 2026-12-04 — AppBar Opus r2 OK (bar on top after scroll in both engines; heading typing; 18 failures all wiring) → committed on b3/ds-appbar.
+- 2026-12-04 19:51 — #66 committed c9cfb82 (fix + test seam refused under make with exit 64, marker proves the fork; under MAKELEVEL=1: 48 ok, mutant RED 20/20, control GREEN 20/20; I re-ran the final script myself: 48 ok 0 failed). Merged master, pushed 99dfb3e; CI running; Opus narrow review of the seam running.
+- 2026-12-04 — Menu Opus NO-OK: no z-index → open menu under a later positioned sibling (both engines; zIndex.dropdown=200 token exists); global vitest matcher augmentation; 'as const' in rows; hostile-props gaps. All keyboard/mouse flows pass in Chromium+FF; focus→trigger then onSelect works with a dialog. Fix sent. LESSON: every overlay/sticky component needs a stacking check (AppBar, Menu both missed the z-index token).
+- 2026-12-04 19:56 — #66: Opus seam review OK; its warning fixed by me: MUT markers on the jobs-p loop and the exit-64 refusal + mutation-table entries; --mutations under MAKELEVEL=1: 2 RED / 0 not RED; full 48 ok. Pushed f594ac3 (CI restarts). DataTable Opus r2 OK (its key={i} mutant RED; null last both ways + numeric strings in both engines) → committed d49c83f. Tabs fix in (unselected Canvas, selected CanvasText 21:1; FF dark 'artefact' to settle) → Opus r2.
+- 2026-12-04 19:58 — **Batch-2 train RED by construction (my mistake):** each DS component alone fails the full suite (ds-ui-selftest 'X is not exported'/'no README section') because the export+README are the WIRE task; train ejected all 3 (5 runs) and deferred wire-c (overlap). LESSON: a DS component and its wiring are NOT independently landable — for DS batches the train candidate is the joined branch (components + wire), one candidate; the PR keeps one commit per task (push the verified branch whose tree == the train's). Re-running with the single candidate b2/ds-wire-c.
+- 2026-12-04 — Tabs Opus r2 OK (real tokens: 21:1 both engines; FF 1.23 came from stub tokens; FF emulation ignores colorScheme) → committed. Wiring must also cover rendered.test owns-win rows (unproven until export).
+- 2026-12-04 20:00 — **PR #66 MERGED by me (admin)** b6e4cb6: CI 18/18 on f594ac3 + CLEAN + Opus OK. Worktree .wt/s29 + branch removed (local+remote). NOTE: batch-2 train is running on base 9438084; master is now b6e4cb6 — the PR will need master merged in (lint-parallel only; no overlap with DS).
+- 2026-12-04 20:02 — Menu Opus r2 OK (built token --ds-z-index-dropdown:200; on top in both engines, mutant → under; forced outline proven needed for mouse focus) → committed. **All 6 batch-3 tasks committed.** Wiring branch b3/ds-wire = b2/ds-wire-c + guard + 5 component tips (stacked on batch 2); wire agent dispatched (index, README from code, containers, floor rows from MDN BCD, batch3 README-semantics test). b3 component worktrees removed (branches kept).
+- 2026-12-04 20:07 — **Batch-2 train GREEN** (single joined candidate, 1 run, 531 s). Pushed b2/ds-wire-c as batch/2-train (tree == train's verified tree) → PR opened.
+- 2026-12-04 20:10 — b3 wire implemented: 5 exports (+PROGRESS_DEFAULT_MAX), README from code (corrected 2 facts: Progress children / Tabs onChange type-only), containers AppBar+Card+EmptyState, 8 floor rows from BCD 8.1.12 (none below floor), batch3 README test 23 tests; full ui 56 files/1766, ds-ui 252 ok; 5 mutants RED. LESSON: tar from macOS into a container carries AppleDouble ._* files (36 false failures) — use git bundle. → Opus review.
+- 2026-12-04 20:12 — **PR #70 (batch 2) MERGED by me (admin)** 7c52293: CI 18/18 on 99508f0 + CLEAN + Opus OK per change. Branches/worktree cleaned. Metric batch 2: 1 green train run for 4 changes (+1 red run by my wrong candidate structure).
+- 2026-12-04 20:16 — Batch-4 plan (notes/plans/batch-4.json, plan-dag OK 3 waves): Num, walk-through rename → Divider, wire. Num decision without blocking: Intl.NumberFormat inside ui, no dep on format package (ui stays dependency-free) — NOTED for the owner. Num dispatched on b4/ds-num (off b3/ds-wire committed). Phase-4 already largely on master (_shared/hosts.md, install.sh --host); flows gate: flow-coverage.ts already checks flows.yaml vs @flow tags — scope 'spec flows vs Playwright' before planning.
+- 2026-12-04 — Num implemented (17 tests, NaN mutant RED; no numeric token → tabular-nums) → Opus review.
+- 2026-12-04 — Num Opus OK (bigint exact; Node 26 = Chromium 159 = Firefox 159 output; union enforced) + 3 test groups → committed on b4/ds-num. Not validated: ICU strings on Node 24 (engines >=24).
+- 2026-12-04 20:20 — b3 wire fixes in (Tabs onChange asserted, mutant RED; Menu strips *InnerHTML at run time via withoutRawMarkup; full ui 1766, ds-ui 252 ok) → committed 40efcc8; batch 3 rebased onto master 7c52293 (7 commits). **Batch-3 train started** (single joined candidate).
+- 2026-12-04 20:30 — **Batch-3 train RED (real finding):** ds-gallery-selftest headroom gate: 153 rows → 1227 gallery tests > single-run ceiling 1104 (5 new components' rows). Not a flake; reproduced in a container on b3/ds-wire. Task T-gallery-headroom dispatched (.wt/b3-headroom): use the existing sharding / workers, do not raise the ceiling without measurement; leave room for batch 4.
+- 2026-12-04 — gallery headroom: implementer says tier already sharded in CI (e2e/shards: 4 projects; largest piece narrow 615 tests → 414 s < 720 s); rule now judges the largest piece (--by-piece), constants untouched; 217 ok; revert → original FAIL. Opus adversarial review dispatched (does any path still run the whole tier as one run?).
+- 2026-12-04 20:42 — headroom fix committed 0092d67 (Opus OK; OVER/WARN fixture cases + 3 in-selftest mutants RED; 220 ok) and cherry-picked onto b3/ds-wire. **Batch-3 train re-started** (log tmp/train-b3.log).
+
+## 2026-12-04 21:00 — NEW SCOPE from Matías: stack expansion, all in parallel
+Request: "agregá soporte para node/ts; NoSQL (mongo); cache (redis, memcached); kafka, nats, sqs; terraform, ansible, kubernetes. TODO en paralelo. Papers, investigación, buenas prácticas desde sus docs, estándares, linters y formatters."
+Plan (notes/research/BRIEF.md holds the fixed taxonomy):
+- Wave R: 10 research notes in parallel (notes/research/<module>.md) + 1 scout of the kind/language registry wiring.
+- Wave I: 10 module implementers in parallel, each in its own module dir with its own selftests; Opus review per module.
+- Wave W: one wiring task (monorepo_check KINDS, CI matrix, SKILL.md, assembly selftests), then a train.
+Modules: service-node, db-mongo, cache-redis, cache-memcached, broker-kafka, broker-nats, broker-sqs, infra-terraform, infra-ansible, infra-kubernetes.
+DS batches 3/4 keep going in parallel (batch-3 train running).
+- 21:10 — registry wiring map saved (notes/research/WIRING-MAP.md); module selftests go module-local (globbed); weights rows + kinds are the wiring task's.
+- 21:25 — Batch 3 train GREEN (686 s, 1 run, 0 ejected); tree = landed; PR #71 opened (draft), CI monitored.
+- 21:25 — Research wave DONE: 10 notes in notes/research/. Key decisions:
+  - Valkey over Redis (license).
+  - OpenTofu default with portable HCL.
+  - Kustomize + kubeconform/kube-linter/conftest.
+  - ElasticMQ for SQS (LocalStack needs an account); queues.yaml → tfvars interface to infra-terraform's sqs-queue module.
+  - Kafka 4.4 KRaft SASL_SSL, no registry (buf), Node via @confluentinc/kafka-javascript (KafkaJS dead).
+  - NATS sync_interval: always (Jepsen 2.12.1, 2025-12).
+  - memcached -U 0, -B ascii.
+  - Mongo 8.0 RS with no arbiter, w=majority.
+  - Ansible production profile + molecule.
+  - Node 26 with node:http + zod + pino; TS conflict (typescript-eslint needs TS ≤ 6.0) → lint via a TS 6.0.3 alias, tsc 7 as the type gate.
+  Premise corrections: no Jepsen Kafka 2022 (only Redpanda 2022 and Kafka 0.8 2013).
+- 21:25 — Implementation wave: all 10 implementers dispatched in parallel (worktrees .wt/m-<id>, branches mod/<id>).
+- 20:57 — **PR #71 MERGED** (e1a1f95; 18/18 green, CLEAN). Worktree b3-wire + landed/batch-3 removed; b4/ds-num rebased onto master. b3/ds-wire branch kept until the rename branch is restacked.
+- 21:50 — Module reviews (Opus):
+  - infra-kubernetes NO-OK. BLOCKER: default-deny/PSS only checked on overlays that ship a Namespace object (a new staging overlay passed). WARNINGS: zero digest accepted, nested base dodge, volume-type allowlist missing. Sent back.
+  - broker-nats NO-OK. BLOCKER: app user had no permissions (Opus deleted the ORDERS stream as app, live). WARNINGS: the check matches lines and not effective values (duplicate keys), selftest 34 s. Sent back.
+  Implemented, under review: infra-ansible, broker-sqs, cache-memcached, db-mongo. Still building: terraform, kafka, redis, node.
+- 22:05 — Opus: 6/6 reviewed modules NO-OK (nats app user unscoped; k8s overlay w/o Namespace unchecked; ansible secret gate 7/10 leaks; sqs 12 policy dodges + tf contract mismatch → frozen on infra-terraform's variables.tf; memcached TLS probe vacuous + ring drift; mongo root slips role gate + vacuous SORT live). Lessons added to IMPL-BRIEF.md for the remaining implementers. Correction: Valkey 9.2.1 was 8 days old (my dispatch wrongly said <7).
+- 21:26 — cache-memcached: Opus re-review OK (8 ring mutants RED, TLS min=2/min=3 pair RED on mutant, selftest+check+shellcheck 6.9 s at --cpus 1). Committed on mod/cache-memcached. Open warning: check.sh:204 hard-codes the service name.
+- 21:27 — broker-sqs fixes in (policy allowlist, tfvars = infra-terraform contract checked with tofu plan, kms refused, selftest 2.2 s) → Opus re-review. The sqs agent tried a blanket rm of the SHARED job tmp (refused; verified gitleaks + train-run.sh intact); rule added to IMPL-BRIEF. service-node implemented → Opus review.
+- 21:29 — infra-kubernetes: Opus re-review OK + 2 small gaps closed (namespace-missing, exactly-one volume source; selftest 6 s at --cpus 1). Committed on mod/infra-kubernetes; out*/ and .placeholder-data/ left untracked (agent's rm was refused; awaiting Matías).
+- 21:30 — broker-sqs: last blocker (SQS_ONLY vacuous) fixed; verified myself in ps-ci (default 0 FAIL rc0, bogus rc2, POLICY rc0, Makefile env -u). Committed on mod/broker-sqs. tfvars contract proven by Opus with tofu test vs the real sqs-queue module.
+- 21:39 — infra-ansible: round-4 fixes (default()/ternary literals, README heuristic sentence) verified myself in ps-ci (README line 23; selftest 67 ok in 7 s at --cpus 1; default-literal probe rc 1, plain-var control rc 0). Committed on mod/infra-ansible after 4 Opus rounds.
+- 21:41 — cache-redis 2nd review NO-OK (CLIENT TRACKING key-name leak; CACHE_CHECK_ONLY vacuous) → fixes sent. db-mongo fixes delivered (live 33/0, selftest 3 s) → re-review sent. IMPL-BRIEF: env-filter + uid-readability lessons.
+- 21:48 — service-node 2nd review NO-OK: the shared ps-node-store cache (MY suggestion) is poisonable (Opus reproduced a planted zod via mtime reset). Fix sent: install-only writer with --ignore-scripts, RO elsewhere, per-unit+lockfile-hash key, CI none. db-mongo: Opus OK; static fail-open warnings being closed before commit. WIRING-MAP += VERIFY_RUNS_CHECK_FAST node.
+- 21:54 — cache-redis: Opus round-3 blocker (case-sensitive ACL) fixed; verified myself in ps-ci: 6 upper-case/pubsub grants on app rc 1, control rc 0, selftest 62/62 RED (17 s at host load ~90; 9.2 s reported at lower load: the train will measure). Committed on mod/cache-redis.
+- 21:55 — service-node round 3 (store per unit+lockfile hash, pnpm fetch primer, :ro elsewhere, CI none; cache-proof script) → 3rd Opus review. infra-terraform built (check 79 ok; 31 mutants; tofu test mock 11/11; conftest on real offline plan; selftest 55 s wall = over budget; final make verify not re-run) → Opus review launched.
+- 22:02 — broker-nats 4th review NO-OK: parser/server differential on '#' (app deleted ORDERS live) + server.conf line-based. Decision: generate auth.conf+server.conf from yaml in canonical form, byte-compare. Lesson added to IMPL-BRIEF.
+- 22:06 — b4 rename committed on b4/ds-walkthrough-rename (hermetic 252 ok / 3 failed = same 3 as base: Num not yet exported/documented, by design until T-ds-wire). Live walk-through: 111 failed on new AND on base (Input-with-error/RadioGroup vitest line red) → root-cause in the batch-4 train on the joined tree; must be green there. Branch still needs restack onto the new b4/ds-num.
+- 22:09 — service-node 4th review NO-OK: packageManager injected into sh -c in the primer (also on host w/ NODE_NATIVE=1). DECISION: store cache removed entirely (my idea; 4 rounds). Fix sent: validate version + argv, check-fast first. kafka 1st review NO-OK: spaced/colon .properties override → svc-billing became super user live; topics → sh -s injection. Fix: generate+byte-compare, argv. Brief += 2 lessons.
+- 22:10 — broker-nats: Opus OK (5th) + warnings closed (positive numeric limits, CR refused, make up fresh-check); verified myself in ps-ci: selftest 64/0 in 2 s, max_connections 0 rc1, CR-in-comment rc1, control rc0. Committed on mod/broker-nats. Agent left /tmp/pskl-nats-patch.py (its rm was refused) → surfaced to Matías.
+- 22:17 — service-node committed on mod/service-node after 6 rounds (cache removed; injection fixed; dup-key JSON parse). Verified myself: selftest 67/0 in 4 s; dup packageManager payload rc 2, no file; check rc 0. cross-spawn waivers expire 2026-12-12: TODO after 2026-12-05 18:48Z run pnpm update cross-spawn + drop waivers (follow-up before the PR if timing allows).
+- 22:22 — broker-kafka 2nd review NO-OK: generator fixed round-1, but compose entrypoint --override made svc-billing super user live. Fix sent: pin services by value, env allowlist by value, voter normalisation, JAAS pin. Brief += run-surface lesson.
+- 22:39 — broker-kafka committed on mod/broker-kafka after 5 rounds. Verified myself in ps-ci: selftest 83 RED/0 in 2 s; appending to each of the 7 pinned run-surface files → rc 1; new bootstrap file → rc 1; control rc 0 (a YAML comment in values.yaml/compose.yml stays rc 0, correct: value-checked). Opus OK not given on the final round; my mutation sweep covered its last blocker class. Scratch /Users/matiasselser/.claude-bloxroute/jobs/d1e79d60/tmp/v-kafka{,2} left (rm refused by safety check).
+- 22:40 — Security review (post-commit) flagged kafka init.sh umask 022 → world-readable secrets/CA key. Sweep of all modules: same class in memcached tls-init.sh:22 (keys 0644) and nats gen-auth.sh:28 (auth.conf 0644). Fixes sent to all three (0600/0700 + container uid aligned + mutant); will amend the 3 branch commits. Brief += secret-perms lesson. Kafka final Opus confirmation pending.
+- 22:41 — broker-kafka: Opus final OK on c1641e7 (warnings: kafka-live.sh default project + down -v → sent with the perms fix; CODEOWNERS on PINNED blocks → WIRING-MAP).
+- 22:43 — secret-perms fixes verified myself in ps-ci and amended: cache-memcached 04fe60f (selftest 50/50 7 s; umask 022 rc1, keys 0644 rc1, control rc0); broker-nats (68/0; umask 022 rc1, auth.conf 644 rc1). NATS selftest measured 15 s under load (agent: 3 s) → train re-measures. Agent left /tmp/pskl-nats-patch{,2}.py (rm blocked) → Matías.
+- 22:53 — broker-kafka secret-perms + live-project fix verified myself (86/0 in 3 s; umask 022 rc1; live project reverted rc1; control rc0) and amended. Design change: dev broker data is now a tmpfs owned by KAFKA_UID (disposable dev data; prod configs unchanged) — mention in PR.
+- 00:15 — db-mongo committed on mod/db-mongo (Opus OK round 2 + static gaps closed + plaintext probe with TLS control). Verified myself: selftest 44/44 in 2 s; control FAIL 0; unknown arg rc 2; W=1 in CLIENT.md rc 1.
+- 00:17 — infra-terraform 2nd review NO-OK: an extra.tf with a 2nd aws_sqs_queue_policy (Allow AWS=["*"]) passed every gate → fix sent (file-set allowlist + resource inventory by type + effective tofu test assertions; kms_key_arn format; force_destroy=false). Built stack/modules = origin/master e1a1f95 + 9 module commits (only module dirs touched). Wiring agent launched on wire/modules (WIRING-MAP; weights measured; mutation per new kind; terraform registered ahead; SQS fixture TODO for me).
+- 00:27 — infra-terraform 3rd review NO-OK: extra Allow {AWS:"*"} statement inside the one policy passed all gates → fix: tofu test asserts full statement-list equality on every queue/DLQ/IAM policy. Brief += equality lesson.
+- 00:36 — wiring committed e9ba80f on wire/modules (on stack/modules): 9 registry files, 30 mutants RED, 9 weight rows, assembly of all kinds OK; node is make-driven; NODE EXEMPTION added in monorepo_check (unit-root package.json/lock/workspace) → Opus review launched (focus: exemption abuse, VERIFY_RUNS_CHECK_FAST truth). Root make check-fast RED on shellcheck in 7 module files (module gates never ran root shellcheck) → fix agent launched on wire/modules (separate commit). No CODEOWNERS in repo → noted, not created.
+- 00:37 — infra-terraform committed on mod/infra-terraform (Opus OK round 4). Verified myself: selftest 51/0 (13 s under load), control 105 ok, extra.tf rc1, force_destroy true rc1. Opus note: expected docs in sqs.tftest.hcl not pinned (the test is the gate; CODEOWNERS question to Matías).
+- 00:45 — wiring review NO-OK: node exemption leaves unit pnpm-workspace.yaml to a grep that misses quoted keys (overrides→npm:evil and packages ../.. passed). Fix sent to the wiring agent in a separate worktree wire/fix-node-ws (YAML parse at root + unit, exact keys; VERIFY_RUNS_CHECK_FAST pinned to real Makefiles; root-only exemption mutant). Shellcheck agent widened to 13 gate-hygiene GREPQ findings + ansible ok-template quoting bug.
+- 00:48 — wire/modules: 2b9c9ff (shellcheck + 13 grep-q-under-pipefail + ansible ok-template real) and probe-wiring commit (22 exception entries, module scripts run by their selftests). Root make check-fast GREEN: 20/20 gates (agent, ps-ci --cpus 2). Pending: wiring node-workspace fix (wire/fix-node-ws), terraform join + SQS fixture, then train.
+- 00:52 — wire/modules: terraform cherry-picked (e1491c7) + wiring commit (VERIFY_RUNS_CHECK_FAST terraform, weights, probe entries, SQS→TF contract selftest byte-compare; fixture had drifted at line 3). Root check-fast green (agent). Waiting: node-workspace fix on wire/fix-node-ws.
+- 00:55 — node-ws fix committed c0e5346 (wire/fix-node-ws, base e9ba80f). Cherry-pick onto wire/modules 8a52f46: conflict in ci-matrix (resolved keeping terraform) BUT joined tree RED: CI selftest 306/14 FAIL (kinds discovery + registry controls) and check-fast shell-correctness. Aborted; author rebases in wire-fix and finds root cause.
+- 01:03 — node-ws fix rebased 64edd10 (cause of 14 fails: own d_nk expectation; SC2046 in helper). wire/modules ff → 64edd10 (13 commits on origin/master e1a1f95, 362 files). Train launched (train-run.sh origin/master train/modules-landed wire/modules, log tmp/train-modules.log) + Opus review of 64edd10 (focus: .npmrc/.pnpmfile/package.json pnpm.overrides channels, YAML alias/tag bypasses).
+- 01:08 — node fix review NO-OK: workspace HOLDS; package.json (resolutions, pnpm.overrides/packageExtensions/patchedDependencies via spaced colon) and unit pnpm-lock.yaml (tarball resolution) unchecked at both layers → round 3 sent (parse JSON + reuse root lockfile rules; amend 64edd10). Train on wire/modules keeps running (validates everything else).
+- 01:12 — TRAIN GREEN: master e1a1f95 + wire/modules 64edd10, full suite (check-fast && selftests) 486 s, 1 run, landed dd29410 (train/modules-landed). Only the node-fix amend remains → re-train the final tree after it.
+- 01:17 — node fix round 3 = 26d6eea (package.json strict parse + allowlist + no hooks + exact versions; lockfile content rules new at root+unit; 18 variants, 13 mutants; joined CI selftest 333 ok, check-fast rc0). Final train launched on wire/fix-node-ws (log tmp/train-modules-final.log) + Opus re-review.
+- 01:22 — node fix 26d6eea review NO-OK: lockfile importer version≠specifier (evil-zod@1.0.0) passes both layers → round 4 (version==specifier==package.json, importer set == deps, no alias to other name, pnpm:* hooks). Final train on 26d6eea will be stale; re-run after.
+- 01:34 — train on 26d6eea green 705 s (stale). Round 4 = 8013c09 (importer graph == package.json, version==specifier, reachability, no alias to other name except template's typescript-native→typescript, pnpm:* hooks; 28 variants, 15 mutants; CI selftest 348). Final train + Opus re-review launched.
+- 01:38 — node fix 8013c09 review NO-OK: transitive snapshot edge rename (atomic-sleep→evil@1.0.0) + transitive bump pass both layers (static can't tie edges to registry). Asked Opus: pre-existing at root lockfile on master? Fix agent launched on fix/lockfile-edges (.wt/lock-edges): networked registry-manifest verification of every edge/integrity/publish age for unit AND root lockfiles, offline fixture registry for selftests.
+- 01:38 — Opus scope check: snapshot-edge hole PRE-EXISTING (master never reads root lockfile content: monorepo_check.py:1183-1186,:1128; lock-check offline frozen; CI ts leg same) → node unit strictly stronger than master. DECISION: modules PR proceeds on green train with the gap named; fix/lockfile-edges follow-up PR for root+unit.
+- 01:45 — FINAL TRAIN GREEN 616 s on 8013c09 (landed tree == branch). gitleaks over range clean. Pushed as stack/modules-10, draft PR #72. Watching CI on 8013c09. Merge rule: CI green on head + CLEAN → ready + squash --admin. Follow-up fix/lockfile-edges running.
+- 01:54 — PR #72 CI head 8013c09: fast gates RED (shell-correctness: SC2319 infra-terraform-live.sh:37; CI shellcheck v0.10.0 vs ps-ci 0.9.0). Fixed 8 sites → ceb0644 pushed; check-fast with v0.10.0 green, control RED. train-run.sh now installs CI-pinned shellcheck (verified 0.10.0). attest+gates red were aggregators. Watching CI on ceb0644.
+- 02:02 — PR #72 CI ceb0644: attest RED (mutation-trend: no case count in sqs-terraform-contract-selftest; gate stops at first → kafka/redis/mongo summaries also unreadable). Fixed 4 summaries to 'N ok' (counts 4/86/62/44, check-fast v0.10.0 green); new suites have no baseline rows → regenerating benchmarks/mutation-baseline.md with --write in container (bg). lockfile-edges a2f2f3d done → Opus review launched.
+- 02:12 — lockfile-edges a2f2f3d review NO-OK: 4 bypasses proven with REAL pnpm (quoted/commented snapshots header, 8-space optional block, peer-suffix key collapse) → round 2: PyYAML SafeLoader + exact schema + full keys + fail on empty + env registry only in selftest. Note: CI selftest 134 s (over 2-min budget) — flagged by Opus.
+- 02:27 — lock-verify bb7b983: Opus OK (bypasses + YAML differentials FAIL). Sent 3 warnings for amend: complex-key traceback, PyYAML --require-hashes, units job PyYAML step. CI selftest 148 s (over budget) noted. Mutation baseline --write done: 71 suites, 6885 cases (1081 s); check mode running.
+- 02:30 — c2b533c pushed to #72: 4 selftest summaries 'N ok' + baseline re-recorded (71 suites, 6888; assembly kept at master's 159: local container skips 3 tool cases). Watching CI.
+- 02:35 — **PR #72 MERGED** (admin squash a9f596f on master, 2026-12-05 05:35Z): 10 modules (service-node, db-mongo, cache-redis, cache-memcached, broker-kafka/nats/sqs, infra-terraform/ansible/kubernetes) + registry wiring + node unit package/lockfile/workspace validation + SQS→TF contract. CI 18/18 on c2b533c. Worktrees removed (12); kept .wt/m-infra-kubernetes (untracked build dirs, Matías decides) and .wt/lock-edges (follow-up in progress). NEXT: lock-edges amend → rebase on a9f596f → train → PR → CI → admin merge. Open debts: CI selftest 148 s (> budget), cross-spawn waivers expire 2026-12-12, CODEOWNERS question.
+- 02:38 — lock-edges: warnings closed (46173bd); PyYAML hashes verified against PyPI JSON (5/5 per workflow); rebased --onto origin/master a9f596f → amended with weight row (lock-verify-selftest 6 s measured 5.4 s) = a798b2e. Train launched (first train with CI-pinned shellcheck v0.10.0), log tmp/train-lock.log.
+- 02:53 — lock-edges train GREEN 822 s (CI-pinned shellcheck), tree == branch, gitleaks clean. Pushed fix/lockfile-edges a798b2e → draft PR #73. Watching CI.
+- 02:59 — **PR #73 MERGED** (admin squash on master): lock-verify against the registry for node unit + root lockfiles. CI 18/18 on a798b2e. Worktree lock-edges removed. Stack-expansion request (10 modules + supply-chain follow-up) DONE.
+
+## 2026-12-05 03:00 — BACK ON THE GOAL: batch 4 (phase 1)
+- Tandas 1-3 already merged (#68, #70, #71); the hook text is stale on that.
+- b4/ds-num rebased onto master c66ae7f → 1871ccb; b4/ds-walkthrough-rename restacked onto it → 15ab94f (clean).
+- T-ds-divider dispatched (Sonnet, .wt/b4-divider on 15ab94f; mask = Divider/* + Divider.rows.tsx).
+- Investigation dispatched: live walk-through 111 red on base (DS_UI_LIVE=1); root cause + whether CI runs it.
+- Next: Opus reviews Divider + rename; T-ds-wire-batch4 (index.ts, README sections, browser-floor, batch4 readme test); train; PR.
+- 03:02 — rename 15ab94f: Opus OK (guard RED on real dir / no step-1 / Num; 3 expected Num failures same as parent). Nits left: helper names divider_*, 'a ExampleWidget' grammar (cosmetic).
+- 03:22 — Divider staged (12 tests, mutant 4 RED, tsc 0, ds-ui 253/3 expected). FINDING: guard.test.ts flags @ts-expect-error in Num.test.tsx (Num Opus-approved, defect) → to fix in wiring task. Opus review of Divider launched.
+- 03:27 — Divider Opus NO-OK (case-variant spread → focusable role=button hr; contentEditable; dangerouslySetInnerHTML throws on hr) → round 2: allowlist props, full-attribute equality tests. Num defects confirmed (approved commit): @ts-expect-error ×6 + prop named 'style' (clashes with React inline style; guard right) → T-num-guard on .wt/b4-numguard (rename style→format, repo's negative-type mechanism). Lesson: reviewers must run the package's guard test, not just the component's tests.
+- 03:31 — Num: rename style→format + test/num-types.test.tsx (mask extended by me); import bug → re-run sent. Guard rules.ts:417 too broad → T-guard-style (.wt/b4-guardstyle): exempt only object literal passed directly to Intl.*(; 3 mutants. Divider r2: allowlist + equality tests + 2 mutants RED; sent back: drop 'style' from allowlist, no scan evasion (follow Menu's mechanism). Rejected 2 evasion patterns this hour (computed key, split name) → brief.
+- 03:33 — Live walk-through diagnosis: 111 NOT reproduced on master (817 ok / 2 failed): stale mutant pattern ds-ui-selftest.sh (CONTAINER_COMPONENTS now AppBar,Card,EmptyState) + slim image lacks ps. FINDING: CI never runs the DS_UI_LIVE tier (stale silently). Fix on b4/walk-mutant (1-line + header lists ps); subset verify running (fix vs base). Guard-style staged (7 cases, 3 mutants, 23→23 findings) → Opus review. Num-guard under Opus review. Divider r3 running. TODO: decide how the live tier runs regularly (weekly/opt-in job) without breaking the <1 min budget.
+- 03:34 — Divider r3 staged (allowlist w/o style; hostile cases in test/divider-hostile.test.tsx like link-types; 15 tests; 2 mutants RED; tsc 0) → Opus re-review.
+- 03:36 — walk-mutant committed on b4/walk-mutant (subset: fix → ok control GREEN mutant RED; base → 'patch did not apply'; other 19 fails identical in both = subset-mode).
+- 03:36 — Divider: Opus OK (probes exact, 4 mutants RED, 2 equivalent survivors). Closing 2 warnings (title off when decorative; undefined props not reported) before commit.
+- 03:37 — guard-style Opus NO-OK: (1) trusts name Intl (shadow/import passes CSS), (2) JSX-text 'Intl.NumberFormat(' desyncs the stack → round 2: per-file fail-closed (every Intl token must be Intl.), per-call plain-args-only. 7 guard.test failures identical on base (pre-existing: component dir rules + 'no TS source has a finding' = Num/unwired). Divider Opus OK, 2 warnings being closed.
+- 03:37 — Num-guard: Opus OK (guard src findings base 22 → 0; 7 failing guard tests identical to base; 2 'unexplained' = fixtures copy unexported Num). Closing: 3 surviving union mutants (unit+currency, currency w/ unit format, unit w/ decimal/percent) + rename NUM_STYLES/NumStyle → NUM_FORMATS/NumFormat. WARNING kept: JSX spread of style still compiles (TS doesn't check spread keys; cross-component follow-up).
+- 03:39 — Num-guard committed (tsc 0, 20/20 re-verified by me after rename). guard-style r2 (per-file Intl trust + per-call plain-args) → Opus re-review.
+- 03:39 — Divider committed (tsc 0, 17/17, guard Divider = only not-exported; verified by me).
+- 03:40 — b4/stack (.wt/b4-stack) = 15ab94f + num-guard 295d25b + divider 3d10b13 + walk-mutant 8113a35. Wiring agent dispatched on b4/stack. Guard-style r2 under Opus; cherry-pick when OK, then train → PR.
+- 03:41 — guard-style Opus r2 NO-OK: cross-file globalThis 'Intl' redefinition + namespace Intl.X → r3: new rule intl-rebind (string 'Intl', .Intl, Intl not followed by '.', namespace/module Intl). Other round-1 escapes closed (Opus confirmed).
+- 03:43 — guard-style Opus r3 OK (cross-file defineProperty, Reflect.set, declare global, Object.assign all flagged). Closing 2 warnings: no-substitution template `Intl`; scan .mts/.cts. Out of scope noted: 'In'+'tl', unicode escapes.
+- 03:44 — guard-style committed on b4/guard-style (warnings closed: tpl Intl, .mts/.cts scan; mutants RED). Cherry-pick onto b4/stack after wiring hands back.
+- 03:46 — b4/stack: wiring 54644b4 (Opus OK), guard-style fcd1e47, Num inline opts a897774 → full ui vitest 1880/1880, tsc 0 (verified by me). Last round: Num hostile-prop allowlist (dangerouslySetInnerHTML/aria-label leak) + doc fixes + batch4 test pins prop names (agent on b4/stack). Then train → PR.
+- 03:59 — b4/stack complete: 9 commits (…b447667 Num allowlist + docs pinned). Verified by me: tsc 0, ui vitest 1892/1892, allowlist mutant RED. Train launched (origin/master → b4/landed); Opus reviewing b447667 in parallel.
+- 04:00 — Opus OK on b447667 (no blockers; nothing reaches DOM). 5 warnings → b4/num-warn agent (data-raw spoof, false compact report, title consistency, OWN pinned, intersection members read from source) + StrictMode/production tests. Train on b4/stack running; re-train once with num-warn appended.
+- 04:08 — num-warn 79cdc41 committed; b4/stack ff to it (10 commits). First train stopped (stale candidate) → single train relaunched on b4/stack@79cdc41. Opus reviewing 79cdc41 read-only.
+- 04:09 — Opus OK on 79cdc41. FOLLOW-UP (batch 5): NUM_OWN_PROPS as const/readonly (Num.tsx:47); test tying RESERVED_DATA to data-* written in Num JSX. Also follow-ups: schedule the DS_UI_LIVE tier; style spread on older components; cross-spawn waivers expire 2026-12-12; lock-verify for web-react lockfile; CI selftest 148s > budget.
+- 04:18 — Train b4: GREEN 563s, 1 run, landed tree == b4/stack@79cdc41. gitleaks range clean. PR #74 (draft) opened; CI monitor armed. Merge plan: CI green on 79cdc41 + CLEAN → gh pr ready 74 && gh pr merge 74 --squash --admin.
+- 04:24 — PR #74 MERGED (squash 1c4f646): 18/18 CI on 79cdc41, CLEAN, Opus OK all commits. Batch 4 done; DS components Divider/Menu/DataTable/AppBar/Num complete. Worktrees/branches/images cleaned.
+- 04:28 — Batch-5 plan (plan-dag OK 14 tasks/6 waves). Decisions w/o blocking: gallery = docs site (no Storybook: dep tree, esbuild exception, >15s builds); demo in-tree demos/prod-new-monorepo; changesets = format + dep-free checker. Wave 1 dispatched: num-followups, story-coverage, docs-shell, flow-format, changesets.
+- 04:30 — b5: flow-format staged (32 ok, 4 mutants) → Opus. changesets staged (10 ok) but broke monorepo-root-ci-selftest.sh:369 (exact 3 steps) → sent back with that file added to mask + real git-diff path test. Lesson: a change lands with what it breaks; implementers must grep+run every selftest reading the files they touch.
+- 04:30 — docs-shell staged (160 tests, 2 mutants) → sent back: Layout render tests + run gallery selftests. Brief updated: run every selftest that reads touched files; render tests for UI.
+- 04:34 — b5: num-followups Opus OK → closing: DOM-based data-* check (render both paths), RESERVED_DATA readonly guard, comment strip. story-coverage + flow-format in Opus; changesets + docs-shell finishing.
+- 04:35 — changesets: root-ci selftest pinned exactly + real-git cases (13 ok); root-ci selftest >8 min at 1 CPU under load, final line NOT yet seen (its own bg run active, 3 ps-ci containers on its scratch — left alone). Added a narrow exemption to the step-level-if rule → Opus must scrutinize. DEBT: monorepo-root-ci-selftest runtime (>8 min under load) vs 15 s budget.
+- 04:36 — T-num-followups committed on b5/num-followups (1904/1904, DOM check + spread mutant RED).
+- 04:37 — docs-shell Opus NO-OK: gallery.css raw values + NO gate checks gallery CSS (token rule only reads packages/ui) → r3: tokens + gallery-css.test.ts reusing ui token checker + aria-current style/forced-colors + strict query parsing + heading order + routing tests. Routing safe (probed).
+- 04:38 — story-coverage Opus OK (1907 ui, 3 mutants) → closing: runtime export list (import * as ui + rendered filter) instead of regex; SUB_PARTS pinned to {Radio} + no exempt part with own rows.
+- 04:39 — changesets proven: root-ci 348=348 ok, XBASE mutant 93 RED; changeset-check 13 ok. → Opus (focus: step-if exemption narrowness, BASE_REF injection/option injection, re-run actionlint/shellcheck/assembly).
+- 04:40 — T-story-coverage committed (1910 ui, runtime exports, SUB_PARTS pinned, mutants RED). changesets agent stopped (repeat-report loop; work staged + in Opus).
+- 04:41 — flow-format Opus NO-OK: template mirrors (install.sh:62-63) + TEMPLATE-DIGEST not updated; F01/Unicode ids, screen/states types, dup covers; 4 unkilled rules → r2 with mirrors+digest+baseline row in mask.
+- 04:41 — changesets Opus NO-OK: shallow checkout → no merge base on every PR; Makefile BASE shell injection (proven); git option injection --base '--output=...' (proven). Exemption narrow OK. New fix agent on .wt/b5-changesets.
+- 04:42 — docs-shell r3: CSS tokens-only, aria-current visual + forced-colors, strict query, no heading/landmark issues, not-found in layout; 172 gallery tests. CSS gate blocked by gallery rows-support stub (correctly not bypassed) → r4: gate lives in packages/ui/test/gallery-css.test.ts applying cssFindings to apps/gallery CSS; re-run stale mutants.
+- 04:42 — flow-format r2 staged (mirrors synced, digest b58d50722c3e in step, 40 ok, strict ids/types, spec doc) → Opus re-review.
+- 04:44 — T-flow-format committed (40 ok, mirrors+digest b58d50722c3e, baseline total 6903 fixed by me with the gate's own awk). 3/5 wave 1 committed.
+- 04:44 — docs-shell r4 staged: CSS gate in packages/ui/test/gallery-css.test.ts (0 findings, raw mutant RED), 4 gallery mutants RED w/ 172 running → Opus re-review. WIRING NOTE: ds-ui-selftest live workspace must copy apps/gallery/src (line ~613).
+- 04:48 — T-docs-shell committed (Opus OK r4; nit toContain→exact by me, mutant applied=1 RED). 4/5 wave 1. Wave 2 docs pages unblocked. Lesson (mine): my first mutant was vacuous (sed pattern didn't match) — always assert the mutation applied.
+- 04:48 — wave 2 docs: foundations/components/patterns dispatched on b5/docs-shell; each exports pages from src/docs/<section>/index.ts, T-docs-e2e registers them in pages.ts (keeps files disjoint).
+- 04:52 — flow-gate-web staged (12 tests, 10 mutants RED, probe 9 cases/6 flows) → Opus (focus: implementer-authored held_out ACs, ACs true to code, CLI green path never run, full vitest).
+- 04:54 — changesets Opus r2 OK (exploits closed, HEAD^1 right, actionlint 1.7.7 clean). Closing: recursive make export ran $(shell) + empty base → 'ok' (fail-open!) → := $(value BASE) + empty=error; exclusion regex anchored at package root. Brief: make vars from users = := $(value X).
+- 04:55 — flow-gate-web Opus NO-OK: duplicate flow ids collapse in Map (passes). ACs all true to code; CLI green path proven by Opus (exit 0, drop tag → 1); held_out kept (spec author writes both lanes) but mirror public tests — approver should note. → fix round.
+- 04:55 — changesets: MY re-run on final tree (pre-make-fix): root-ci 350 ok/0 failed/0 skipped, assembly 156 ok/0 failed (4 skips = bundle history, as master). Ambiguity resolved. Waiting on make := + anchor fix.
+- 04:57 — changesets Opus r3 NO-OK: unexport gated on ifeq MAKECMDGOALS==changeset-check → multi-goal (make lock-check changeset-check BASE='$(shell…)') still ran it. Fix: filter. Everything else clean (env BASE, make -e, MAKEFLAGS, $$, CI vars still reach recipe, HEAD^1 literal works).
+- 04:58 — COMMITTED changesets (3 Opus rounds; my run: selftest 36 ok, ifeq mutant applied=1 → 2 FAIL) and docs-patterns (Opus OK + warnings closed, 17 tests, 7 mutants). flow-gate-web dup fix done → Opus r2; its package.json script deferred to wiring (guard.test.ts:396 + web-app-selftest.sh:73,120 pin the script set).
+- 04:58 — docs-components Opus OK (skip diff: host artefact, 220/1 on both in ps-ci). Closing: README in main bundle (148 KB), global ImportMeta overload, fence/table parser edges, tests that reuse parser logic.
+- 04:59 — docs-foundations Opus OK. Closing: contrast asserts floor not declared min; 4 ui CSS pairs undeclared (input border, invalid border, focus on sunken, switch thumb/track) → declare + measure, fix tokens if any fails.
+- 05:00 — COMMITTED flow-gate-web (Opus r2 OK; 7 gate mutants RED on final tree; vitest 493). Wiring MUST: add the CLI script to web package.json + update guard.test.ts:396 and web-app-selftest.sh:73,120 pins in the same change; run CLI+--probe in ONE process in an image with node+python3. Wave 2: 3/4 committed. Wave 3 needs docs-components+foundations; flow-gate-selftest is unblocked now.
+- 05:02 — foundations r2 NO-OK: border.default moved to = border.strong in light → Input/Textarea/Select hover cue gone + decorative borders heavier. Fix: revert default, new border.control token (≥3:1) for control boundaries, strong one step darker, test control!=strong. Lesson: a token value change must grep every consumer and state pair (hover/focus) first.
+- 05:05 — components r2 NO-OK (lazy path untested, no error boundary) → fixing with prerender + boundary. flow-gate-selftest staged (web-e2e 199 ok, 6+1 mutants) → Opus (focus: CI image may skip node/python cases forever). foundations r3 OK + fixing dark control on raised (2.73). Wiring: unexport WEB_E2E_ONLY, web-e2e weight.
+- 05:07 — COMMITTED docs-foundations ecaf30d (4 Opus rounds; 3 real WCAG 1.4.11 fixes via new border.control; my selftests on final: gallery 220, ui 261, assembly 156, multi-unit 155, 0 failed). 8/14. Waiting: components (lazy+boundary), flow-gate-selftest (Opus).
+- 05:08 — flow-gate-selftest Opus NO-OK: CI selftests run on ubuntu-latest without setup-node → node20 would RED the .ts cases; fixing (setup-node SHA-pinned 24 + FAIL-not-skip when CI=true). components blockers closed → Opus r3. PHASE 4 started in parallel: master already has hosts.md, install.sh --host, eval codex host; missing = host-vocabulary probe, neutral core, per-host smoke. Opus planner writing batch-6 plan (live codex smoke = owner-run, needs input).
+- 05:09 — COMMITTED docs-components 724260e (3 Opus rounds). 9/14. b5/docs-e2e = docs-shell + merges of the 3 docs branches (clean); T-docs-e2e dispatched (registers pages, boundary key, Playwright for real incl. interactions + forced README failure).
