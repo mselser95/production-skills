@@ -93,3 +93,5 @@ the three lists there. Its tests render its pages directly.
   Four splits shipped wrapper-chosen parts: c's wrapper running part b passed every check and c's cases ran nowhere (2026-12-05).
 - Pin ok + skipped TOGETHER per part, decided by the same probe that decides the case; every chunk/region is owned by exactly
   one part (an unowned one FAILS). A host tool on PATH or not must never change a part's count (db-observability, mr-ci, 2026-12-05).
+- Identity is checked TWICE in every part, not only in part a: at the end of its run each part recomputes its letter from basename "$0" with code independent of the derivation and FAILS on a mismatch, printing `part=<x>` in its summary. A letter forced constant after the derivation redirected part a's own file to another part, green, because the identity cases only ran inside part a (integration-train, 2026-12-05).
+- Every env override a suite reads that changes WHICH cases run or a verdict is unset in part runs; a stub or raw mode is an argument, never env (integration-train, 2026-12-05).
