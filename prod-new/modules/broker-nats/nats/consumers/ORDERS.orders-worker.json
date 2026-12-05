@@ -1,0 +1,13 @@
+{
+  "durable_name": "orders-worker",
+  "description": "pull consumer, explicit ack, finite redelivery; ack_wait equals backoff[0] because the server does that and refuses an edit otherwise",
+  "ack_policy": "explicit",
+  "ack_wait": 5000000000,
+  "max_deliver": 3,
+  "backoff": [5000000000, 30000000000],
+  "max_ack_pending": 1000,
+  "deliver_policy": "all",
+  "replay_policy": "instant",
+  "filter_subject": "orders.created",
+  "inactive_threshold": 0
+}

@@ -1,0 +1,59 @@
+# compose.yml - one NATS server with JetStream, hardened.
+#
+#   bash bootstrap/gen-auth.sh secrets      # once: renders secrets/auth.conf + password files
+#   docker compose up -d
+#   docker compose -f compose.yml -f compose.observability.yml up -d    # + exporter
+#
+# The image ref must equal image.lock (scripts/nats-check.sh). The official image runs as
+# root by default; `user:` below overrides it. The root filesystem is read-only; the only
+# writable paths are /tmp (tmpfs) and the /data volume. Monitoring is bound to loopback in
+# conf/server.conf, so the only published port is the client port on 127.0.0.1.
+name: ${COMPOSE_PROJECT_NAME:-nats}
+
+services:
+  volume-init:
+    # One-shot: a fresh named volume is root-owned and the server is not root.
+    image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+    user: "0:0"
+    entrypoint: ["chown", "${NATS_UID:-10001}:${NATS_GID:-10001}", "/data"]
+    volumes:
+      - nats-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  nats:
+    image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+    command: ["-c", "/etc/nats/server.conf"]
+    # Same uid as the host owner of secrets/ (files are 0600): Linux operators set NATS_UID/NATS_GID
+    # to `id -u` / `id -g`; the 10001 default suits Docker Desktop, which maps ownership.
+    user: "${NATS_UID:-10001}:${NATS_GID:-10001}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 800
+    cpus: 1
+    mem_limit: 1g
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:${NATS_HOST_PORT:-4222}:4222"
+    volumes:
+      - nats-data:/data
+      - ./conf/server.conf:/etc/nats/server.conf:ro
+      - ${NATS_SECRETS_DIR:-./secrets}/auth.conf:/etc/nats/auth.conf:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # busybox wget exists in the alpine image; there is no curl. /healthz is on loopback.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  nats-data:

@@ -1,0 +1,12 @@
+{
+  "name": "DLQ",
+  "subjects": ["$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.>"],
+  "retention": "limits",
+  "storage": "file",
+  "num_replicas": 1,
+  "max_age": 259200000000000,
+  "max_bytes": 268435456,
+  "max_msgs": -1,
+  "discard": "old",
+  "duplicate_window": 120000000000
+}

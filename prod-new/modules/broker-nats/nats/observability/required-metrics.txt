@@ -1,0 +1,19 @@
+# Names a scrape of the exporter MUST contain (checked live by scripts/nats-live.sh against a
+# real server with ORDERS/DLQ streams and a consumer). Stream/consumer series exist only once a
+# stream exists. Names come from an actual scrape (exporter 0.20.3, nats-server 2.15.3).
+gnatsd_healthz_status_value
+gnatsd_varz_connections
+gnatsd_varz_max_connections
+gnatsd_varz_slow_consumers
+gnatsd_varz_jetstream_stats_api_errors
+gnatsd_varz_jetstream_stats_api_total
+gnatsd_varz_jetstream_stats_ha_assets
+jetstream_server_max_storage
+jetstream_server_total_message_bytes
+jetstream_server_total_streams
+jetstream_stream_total_messages
+jetstream_stream_total_bytes
+jetstream_stream_limit_bytes
+jetstream_consumer_num_pending
+jetstream_consumer_num_ack_pending
+jetstream_consumer_num_redelivered
