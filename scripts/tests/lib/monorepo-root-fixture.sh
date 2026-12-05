@@ -24,7 +24,13 @@ MR_TABLE=(
   "rules b monorepo-root-rules-b-selftest.sh 113 r1,sT4,r4,r5a,r5c,r5,r5d,r6"
   "rules c monorepo-root-rules-c-selftest.sh 70 r2,r3,r3b"
   "rules d monorepo-root-rules-d-selftest.sh 42 r5b,r5e"
-  "matrix a monorepo-root-matrix-selftest.sh 214 m1,m2,m3,m4,m5,m6,m7,m8,m8b,m9,m9b,m9c"
+  "matrix a monorepo-root-matrix-selftest.sh 155 m1,m2,m3,m4,m5,m6,m7,m8,m9"
+  "matrix b monorepo-root-matrix-b-selftest.sh 7 m8b"
+  "matrix c monorepo-root-matrix-c-selftest.sh 7 m8c"
+  "matrix d monorepo-root-matrix-d-selftest.sh 3 m9b,m9c"
+  "matrix e monorepo-root-matrix-e-selftest.sh 18 m9d"
+  "matrix f monorepo-root-matrix-f-selftest.sh 8 m9e"
+  "matrix g monorepo-root-matrix-g-selftest.sh 16 m9h,m9g,m9f"
   "tail a monorepo-root-tail-selftest.sh 97 t1,t2"
   "tail b monorepo-root-tail-b-selftest.sh 126 t3,t3c,t4"
 )
@@ -948,13 +954,17 @@ def pure(v):
             if ast.unparse(f) in ("os.path.join", "shutil.which"): continue
             return False
     return True
-keep = set()
+keep = set(); drop = set(); undef = set()
 for st in ast.parse(src).body:
     c = chunk_of(st.lineno)
     shared = (c is None or isinstance(st, (ast.FunctionDef, ast.Import, ast.ImportFrom))
               or (isinstance(st, ast.Assign) and pure(st.value) and not isinstance(st.targets[0], ast.Subscript))
               or (isinstance(st, ast.Expr) and isinstance(st.value, ast.Call) and ast.unparse(st.value.func) == "os.makedirs"))
-    if shared or c in own: keep.update(range(st.lineno, st.end_lineno + 1))
+    stored = {n.id for n in ast.walk(st) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    if shared and c is not None and isinstance(st, ast.Assign) and any(isinstance(n, ast.Name) and n.id in undef for n in ast.walk(st) if not isinstance(n.ctx if hasattr(n, "ctx") else None, ast.Store)): shared = False  # a "pure" assignment that reads a name only a dropped statement defines
+    if shared or c in own: keep.update(range(st.lineno, st.end_lineno + 1)); undef -= stored
+    else: undef |= stored; drop.update(range(st.lineno, st.end_lineno + 1))  # `a = 1; b = f()` is ONE physical line: a line holding any statement this part does not run is dropped whole
+keep -= drop
 out = []
 for i, l in enumerate(lines, 1):
     if l.startswith("#@@ "):
@@ -1370,6 +1380,7 @@ five("double-colon rule for the unit's own makefile (Makefile:: ;@true) + .PHONY
 five("deferred ROOT = $(dir $(lastword $(MAKEFILE_LIST))) + .SECONDEXPANSION, nothing runs", ".SECONDEXPANSION:\nROOT = $(dir $(lastword $(MAKEFILE_LIST)))\n.PHONY: verify\nverify: $$(ROOT)Makefile\n", "idle")
 five("verify: FORCE (FORCE has no rule)", "verify: FORCE\nFORCE:\n", "idle")
 five("verify: dep with a double-colon dep:: and no recipe", "verify: dep\ndep::\n", "idle")
+#@@ m8c
 B_ = ".PHONY: verify\nverify: build\nbuild: src.c\n\tcp src.c build\n"
 five("dcp-B: double-colon Makefile rule + a real verify (verify: build)", ".PHONY: verify\nMakefile:: Makefile.in\n\t@true\nverify: build\nbuild: src.c\n\tcp src.c build\n", "present", SRC2)
 five("mkdc-B: double-colon include rule + a real verify", GENDC + B_, "present", SRC2)
@@ -1432,6 +1443,7 @@ if comb_381:
     say(comb_state == {"phony": ("error", "timeout"), "semi": ("error", "timeout")}, "the same two units on GNU make 3.81: error / timed out, nothing is asked of them beyond the controls", "%s" % comb_state)
 else:
     say(all(v == ("error", "timeout") or v[0] == "idle" for v in comb_state.values()), "the same two units on GNU make 4.x: error / timed out, or idle when make settles (timing-dependent restarts of the FORCE'd include); never anything else", "%s" % comb_state)
+#@@ m9d
 # the review's shapes: an included makefile that make REMAKES (a FORCE'd `-include version.mk`) or that is MISSING and whose rule does not create it. Before the
 # list-first order GNU make 3.81 answered `-q` 1 to every target for them: `.PHONY: verify` or `verify: ;` was judged present with nothing to run.
 mk_ver = subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]; is381 = "3.81" in mk_ver
@@ -1468,6 +1480,7 @@ m.MAKE_TIMEOUT = 1.0; m.PROBE_TIMEOUT = 1.0
 st_h = shape("hang-%s" % len(os.listdir(UD)), "%:\n\t+@sleep 5\n", ""); st_h2 = m.make_target_state(os.path.join(UD, "inc-" + [n for n in os.listdir(UD) if n.startswith("inc-hang-")][0][4:]), "check-fast")
 say(st_h == "error" and st_h2 == "error", "a unit on which the probe hangs is `error` (timed out), not a catch-all, for both targets", "states %s %s" % (st_h, st_h2))
 m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
+#@@ m9e
 # BEGIN list-pass block
 # The list pass (first question) judged on its own: (i) it times out with NO list, (ii) make cannot read the Makefile, (iii) the list
 # names something that is not a path, (b) it times out WITH a complete list (used), (c) it is waited for up to its limit, and the
@@ -1527,8 +1540,10 @@ out, el, ls = f2("nhang")
 say(len(out) == 2 and all("timed out listing the unit's makefiles (no list after 1 s" in l for l in out), "a fake list pass that hangs before writing: the timed-out-listing finding, 1 s", "\n".join(out))
 os.environ["PATH"] = pathf; os.environ.pop("F2")
 m.MAKE_TIMEOUT = 20.0; m.PROBE_TIMEOUT = 5.0
+#@@ m9g
 # 4.x only: a FORCE'd include whose recipe WRITES it makes make 4.x restart during the list pass; the pass runs to its 5 s limit and the complete list it wrote is used:
 # with a real verify the unit is present every time, at about 5 s per inspection (3 inspections here, each within 30 s: bounded, not fast. The list pass alone takes up to 5 s by design and a loaded shared runner stretched it past a 7 s bound once in 4 runs; what the case is for is `present every time`, the bound only catches a hang)
+mk_ver = subprocess.run(["make", "--version"], capture_output=True, text=True).stdout.split("\n")[0]  # this chunk may run alone: it builds what it reads
 if "GNU Make 4" in mk_ver:
     FW = lproot("force", "-include version.mk\nversion.mk: FORCE\n\t@echo V=1 > version.mk\nFORCE:\n.PHONY: verify check-fast FORCE\nverify:\n\t@echo ok\ncheck-fast:\n\t@echo ok\n")
     n_ok, worst = 0, 0.0
@@ -1537,6 +1552,7 @@ if "GNU Make 4" in mk_ver:
         t = time.time(); o = lpun(FW); d = time.time() - t; worst = max(worst, d); n_ok += o == []
     m.PROBE_TIMEOUT = 5.0
     say(n_ok == 3 and worst <= 30, "make 4.x: a FORCE'd `-include version.mk` whose recipe writes it, with a real verify: present %d of 3 inspections (slowest %.1fs, limit 30 s)" % (n_ok, worst), "%d ok of 3, slowest %.1fs" % (n_ok, worst))
+#@@ m9h
 # a GENERATED makefile (an include with a rule that writes it through a redirect, slower than a blink): the list pass waits for make, so on a fresh clone
 # the unit carrying the target is present, the generated file is complete and the user's own make still works; the generation ran under the list pass only
 GLOG = os.path.join(TMP, "gen.log"); open(GLOG, "w").close()
@@ -1553,6 +1569,7 @@ out = lpun(gen2); gu2 = os.path.join(gen2, "services/x"); gtxt = open(os.path.jo
 rq = subprocess.run(["make", "-C", gu2, "-q", "verify"], capture_output=True).returncode
 say(out == [] and gtxt == "verify: ; @echo real\n" and rq == 1, "the two-step generation (printf > gen.mk, then >> gen.mk) is complete, not a partial file, and the unit is present", "%s | %r | -q %s" % (out, gtxt, rq))
 # END list-pass block
+#@@ m9f
 # the -B question carries the unit's makefile and the makefiles it read (-o); a unit without a makefile is never asked -B
 CB3 = os.path.join(TMP, "countbin3"); os.makedirs(CB3); CLOG3 = os.path.join(TMP, "make-args3.log")
 open(os.path.join(CB3, "make"), "w").write('#!/usr/bin/env bash\necho "$*" >> "%s"\nexec "%s" "$@"\n' % (CLOG3, real_make)); os.chmod(os.path.join(CB3, "make"), 0o755)
