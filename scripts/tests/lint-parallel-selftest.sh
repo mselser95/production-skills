@@ -722,6 +722,42 @@ t_skips_are_counted_separately_from_ok() {
 
 CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
 
+# ---- parts: this suite runs as four files (case-level split, FLX batch 8: each part <= 15 s at 1 CPU) ---------------
+# lint-parallel-selftest.sh is part a (no LINT_PART = a); -b/-c/-d are thin wrappers that set LINT_PART and exec this
+# file. A part owns a CONTIGUOUS range of the CASES list below, by position. LINT_SELFTEST_ONLY (the nested runs and
+# --mutations) bypasses the parts. Every part checks, before it runs, that the ranges tile the list with no gap or
+# overlap, that the list still holds EXPECT_CASES cases, and that the three wrapper files exist: a case dropped from the
+# list, a range edited apart from its neighbour, or a deleted part file is a FAIL in every part that still runs.
+EXPECT_CASES=49
+PART_RANGES="a:1-24 b:25-33 c:34-38 d:39-49"
+part_has() { # part_has <index>: does the running part own the case at this position?
+  local r lo hi
+  for r in $PART_RANGES; do
+    [ "${r%%:*}" = "${LINT_PART:-a}" ] || continue
+    lo=${r#*:}; hi=${lo#*-}; lo=${lo%-*}
+    [ "$1" -ge "$lo" ] && [ "$1" -le "$hi" ]; return
+  done
+  return 1
+}
+parts_check() { # prints the problem, or nothing
+  local n=0 c r next=1 lo hi p labels
+  for c in $CASES; do n=$((n + 1)); done
+  [ "$n" -eq "$EXPECT_CASES" ] || { echo "the case list holds $n cases, the split was made for $EXPECT_CASES (a case dropped or added without the ranges)"; return; }
+  labels=""
+  for r in $PART_RANGES; do labels="$labels${r%%:*}"; done
+  [ "$labels" = abcd ] || { echo "the part labels are '$labels', expected exactly a b c d once each, in order"; return; }
+  for r in $PART_RANGES; do
+    lo=${r#*:}; hi=${lo#*-}; lo=${lo%-*}
+    case $lo$hi in ''|*[!0-9]*) echo "part ${r%%:*} has a malformed range '${r#*:}'"; return ;; esac
+    [ "$hi" -ge "$lo" ] || { echo "part ${r%%:*} has an empty or reversed range $lo-$hi"; return; }
+    [ "$lo" -eq "$next" ] || { echo "part ${r%%:*} starts at $lo, expected $next (gap or overlap)"; return; }
+    next=$((hi + 1))
+  done
+  [ "$next" -eq $((EXPECT_CASES + 1)) ] || { echo "the ranges end at $((next - 1)), not $EXPECT_CASES"; return; }
+  for p in b c d; do [ -f "$here/lint-parallel-$p-selftest.sh" ] || { echo "part file lint-parallel-$p-selftest.sh is missing"; return; }; done
+  [[ " a b c d " == *" ${LINT_PART:-a} "* ]] || { echo "unknown LINT_PART '${LINT_PART:-}'"; return; }
+}
+
 one_case() {
   local n=$1 want="" lk
   newcase "$n"; FAILS=""; INFO=""; SKIP=""
@@ -732,10 +768,15 @@ one_case() {
   elif [ -z "$FAILS" ]; then printf 'ok   %s%s\n' "$n" "$want"; else printf 'FAIL %s:%s\n' "$n" "$FAILS"; fi
 }
 run_cases() {
-  local n ok=0 bad=0 skipped=0 line total=0 r0 r1
+  local n ok=0 bad=0 skipped=0 line total=0 r0 r1 idx parts_problem
   : > "$T/runs"
+  parts_problem=""; [ -n "${LINT_SELFTEST_ONLY:-}" ] || parts_problem=$(parts_check)
+  if [ -n "$parts_problem" ]; then bad=$((bad + 1)); printf 'FAIL parts: %s\n' "$parts_problem"; fi
+  idx=0
   for n in $CASES; do
-    if [ -n "${LINT_SELFTEST_ONLY:-}" ]; then case " $LINT_SELFTEST_ONLY " in *" $n "*) ;; *) continue ;; esac; fi
+    idx=$((idx + 1))
+    if [ -n "${LINT_SELFTEST_ONLY:-}" ]; then case " $LINT_SELFTEST_ONLY " in *" $n "*) ;; *) continue ;; esac
+    else part_has "$idx" || continue; fi
     total=$((total + 1))
     r0=$(wc -c < "$T/runs"); line=$(one_case "$n" 2>&1); r1=$(wc -c < "$T/runs")
     [ -z "${LINT_SELFTEST_RUNS:-}" ] || line="$line [runs $((r1 - r0))]"
