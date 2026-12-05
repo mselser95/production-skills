@@ -378,5 +378,8 @@ fi   # scenario P
 ran_sorted="$(tr ' ' '\n' <<<"$RAN" | sed '/^$/d' | sort | tr '\n' ' ')"; own_sorted="$(tr ' ' '\n' <<<"$OWNED" | sort | tr '\n' ' ')"
 [[ "$ran_sorted" == "$own_sorted" ]] || bad "part $PART owns '$own_sorted' but ran '$ran_sorted'"
 (( CASES == PIN )) || bad "part $PART ran $CASES of its pinned $PIN cases"
+# Identity, checked in EVERY part at the end with code independent of the derivation above: the letter the invoked file's name spells, read by sed.
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^shard-\([bcd]\)-selftest\.sh$/\1/p' -e 's/^shard-selftest\.sh$/a/p')"
+[[ -n $exp_part && $exp_part == "$PART" ]] || bad "part identity: the invoked file '${0##*/}' spells part '${exp_part:-none}', this run is part '$PART'"
 if [[ "$failures" -ne 0 ]]; then echo "shard-selftest: FAIL -- ${failures} assertion(s) failed (part $PART)" >&2; exit 1; fi
-echo "shard-selftest: PASS -- part ${PART}: $((CASES+META)) case(s) over ${SCEN} scenarios against the probe's real sharding"
+echo "shard-selftest: PASS -- part=${PART}: $((CASES+META)) case(s) over ${SCEN} scenarios against the probe's real sharding"
