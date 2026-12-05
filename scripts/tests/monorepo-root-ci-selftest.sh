@@ -415,7 +415,7 @@ for j, job in d["jobs"].items():
         bad.append("job %s has a job-level if (%r): only `required` (always()) and `e2e` (has_e2e == 'true') may" % (j, job["if"]))
     for s in job.get("steps", []):
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
-        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"]))):
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
 for j, job in d["jobs"].items():
@@ -1284,6 +1284,89 @@ is "discovery refuses: a database whose Makefile is a catch-all (message names t
 is "discovery refuses: a database whose Makefile make cannot read (message names the unit)" 0 d_db_broken "$R"
 is "discovery: a missing OPTIONAL target is a visible skip (notice on stderr), not a failure" 0 d_skip_visible "$R"
 
+# ---- 3c. the kinds cache / broker / infra, the languages node and mongodb: each is registered, discovered and assembled,
+# and an UNKNOWN language under each of them is refused. Every case below is mutated once per kind (its registry entry removed -> RED).
+NKU='api service node services/api|mongo database mongodb mongo|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
+# fx_nk: one unit of EACH new kind/language, each with a Makefile that has check-fast, verify and test
+fx_nk() { local r lines=() u id k l p ua
+  IFS='|' read -r -a ua <<<"$NKU"
+  for u in "${ua[@]}"; do read -r id k l p <<<"$u"; lines+=("{ id: \"$id\", kind: \"$k\", language: \"$l\", path: \"$p\" }"); done
+  r="$(mkinv nk "${lines[@]}")"
+  for u in "${ua[@]}"; do read -r id k l p <<<"$u"; mkunit "$r" "$p" $'.PHONY: check-fast verify test\ncheck-fast verify test:\n\t@echo ok'; done
+  echo "$r"; }
+# d_nk <module>: discovery lists all ten with the expected targets (verify alone where the unit's verify runs check-fast: VERIFY_RUNS_CHECK_FAST)
+d_nk() { local r out; r="$(fx_nk)"; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
+  "$py" -I -B -c 'import json,sys
+inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
+want = {"api": ("service","node","services/api","verify"), "mongo": ("database","mongodb","mongo","verify test"),
+        "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
+        "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"),
+        "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","check-fast verify"),
+        "ansible": ("infra","ansible","infra/ansible","verify"), "k8s": ("infra","kubernetes","deploy/k8s","verify")}
+sys.exit(0 if inc == want else 1)' "$out"; }
+# d_nk_unknown <module> <kind> <language> <path>: a unit of an unregistered language under a registered kind is refused by name
+d_nk_unknown() { local r out rc; r="$(mkinv "nku-$2" "{ id: \"x\", kind: \"$2\", language: \"$3\", path: \"$4\" }")"
+  mkunit "$r" "$4" $'.PHONY: check-fast verify\ncheck-fast verify:\n\t@echo ok'
+  out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
+  [[ $rc -ne 0 ]] && grep -q "language '$3' not allowed for kind $2" <<<"$out"; }
+# d_nk_path <module>: a registered language at the WRONG path is refused (the fixed-path rule)
+d_nk_path() { local r out rc; r="$(mkinv nkpath "{ id: \"x\", kind: \"cache\", language: \"redis\", path: \"cache/redis\" }")"
+  mkunit "$r" cache/redis $'.PHONY: check-fast verify\ncheck-fast verify:\n\t@echo ok'
+  out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
+  [[ $rc -ne 0 ]] && grep -q "path 'cache/redis' must be redis" <<<"$out"; }
+is "kinds: one unit of each new kind/language (node, mongodb, redis, memcached, kafka, nats, sqs, terraform, ansible, kubernetes) is discovered with its targets" 0 d_nk "$R"
+is "kinds: a registered language at the wrong path is refused (cache redis at cache/redis)" 0 d_nk_path "$R"
+for nu in "service bun services/x" "database couchdb mongo" "cache valkey redis" "broker rabbitmq kafka" "infra pulumi infra/pulumi"; do
+  read -r nk nl np <<<"$nu"
+  is "kinds: an unknown language under kind $nk ($nl) is refused" 0 d_nk_unknown "$R" "$nk" "$nl" "$np"
+done
+CK="scripts/monorepo_check.py"
+# the CI workflow: every new language has a toolchain step, a run branch and an allowed `if` (langtable above), and the unit-path step takes every fixed path
+pathok() { local p; for p in db mongo redis memcached kafka nats sqs infra/terraform infra/ansible deploy/k8s; do
+  "$py" -I -B -c 'import re,sys,yaml
+steps = yaml.safe_load(open(sys.argv[1] + "/.github/workflows/monorepo-ci.yml"))["jobs"]["units"]["steps"]
+run = next(s["run"] for s in steps if "validate the unit path" in s.get("name", ""))
+rx = re.search(r"=~ (\S+) \]\]", run).group(1)
+sys.exit(0 if re.fullmatch(rx, sys.argv[2]) else 1)' "$1" "$p" || return 1; done; }
+is "workflow: the unit-path step accepts every fixed unit path" 0 pathok "$R"
+# the assembler: one unit of each new kind assembles (db-postgres beside db-mongo: one database unit PER LANGUAGE) and passes monorepo_check
+asm_nk() { local a="$1" d="$tmp/nk-asm"; rm -rf "$d"
+  "$py" -I -B "$a" --modules-dir "$mods" --dest "$d" --layout monorepo --module monorepo-root \
+    --unit service-node:api --module db-postgres --module db-mongo --module cache-redis --module cache-memcached --module broker-kafka --module broker-nats \
+    --module broker-sqs --module infra-ansible --module infra-kubernetes --slot REPO=demo-repo --slot OWNER=demo-owner >"$tmp/nk-asm.out" 2>&1 || { cat "$tmp/nk-asm.out"; return 1; }
+  [[ "$(grep -c '^  - {' "$d/repo.yaml")" -ge 10 ]] || return 1
+  "$py" -I -B "$d/scripts/monorepo_check.py" check "$d"; }
+nkn=0; asmv() { nkn=$((nkn + 1)); local c="$tmp/asm-m$nkn"; mkdir -p "$c"; cp "$asm" "$c/assemble.py"; echo "$c/assemble.py"; }
+is "assembler: one unit of each new kind (node service, mongodb beside sql, redis, memcached, kafka, nats, sqs, ansible, kubernetes) assembles and monorepo_check passes" 0 asm_nk "$asm"
+# asm_unknown <assemble.py> <kind> <language> <path>: a module declaring an unregistered language under a fixed-path kind is refused
+asm_unknown() { local x="$tmp/xm-$2" d="$tmp/xm-dest-$2"; rm -rf "$x" "$d"; mkdir -p "$x/xmod/$4"; : >"$x/xmod/$4/f.txt"
+  printf '{"id":"xmod","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"%s","placement":{"%s/**":"root"},"units":[{"id":"x","kind":"%s","language":"%s","path":"%s"}]}\n' "$2" "${4%%/*}" "$2" "$3" "$4" >"$x/xmod/module.json"
+  local out rc; out="$("$py" -I -B "$1" --modules-dir "$x" --dest "$d" --layout monorepo --module xmod 2>&1)"; rc=$?
+  [[ $rc -ne 0 ]] && grep -q "language '$3' is not registered for kind $2" <<<"$out"; }
+for nu in "database couchdb mongo" "cache valkey redis" "broker rabbitmq kafka" "infra pulumi infra/pulumi"; do
+  read -r nk nl np <<<"$nu"
+  is "assembler: an unknown language under kind $nk ($nl) is refused (exit non-zero, named)" 0 asm_unknown "$asm" "$nk" "$nl" "$np"
+done
+amut() { local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
+  if ! "$chk" "$asm" "$@" >/dev/null 2>&1; then fail "control for assembler mutant: $name" "the unmutated assembler fails the check"; return; fi
+  if ! "$py" -I -B - "$a" "$old" "$new" <<'E'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+if old not in s:
+    sys.exit(3)
+open(p, "w").write(s.replace(old, new, 1))
+E
+  then fail "assembler mutant: $name" "the edit changed nothing"; return; fi
+  if "$chk" "$a" "$@" >/dev/null 2>&1; then fail "assembler mutant: $name" "still GREEN after the edit"; else pass "assembler mutant: $name -> RED (control GREEN)"; fi; }
+# the two path tables are one table
+fixed_equal() { "$py" -I -B -c 'import re,sys
+def tab(p, name):
+    s = open(p).read(); m = re.search(name + r" = \{(.*?)\}", s, re.S); return sorted(re.findall(r"\(\"(\w+)\", \"(\w+)\"\): \"([\w/]+)\"", m.group(1)))
+a, b = tab(sys.argv[1], "FIXED_PATHS"), tab(sys.argv[2], "FIXED_PATHS")
+sys.exit(0 if a == b and len(a) == 10 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
+is "the assembler's FIXED_PATHS and monorepo_check's are the same ten rows" 0 fixed_equal
+
 # ---- 4. discovery on broken inventories: non-zero, message names the unit
 brk() { # brk <name> <pattern> <root>
   local out rc; out="$(disc "$R" "$3" 2>&1 >/dev/null)"; rc=$?
@@ -1334,7 +1417,7 @@ mut "discovery returns an empty matrix on a missing file" "$DISC" "    bad = mc.
 mut "discovery accepts an inventory with zero units" "$DISC" "    if not data[\"units\"]:" "    if False:" d_empty
 mut "discovery: directory check removed" "$DISC" 'if pp is None and not os.path.isdir(os.path.join(root, u["path"])):' "if False:" d_nodir
 mut "discovery: symlink / outside-root check removed" "$DISC" 'pp = mc.path_problem(root, u["path"])' "pp = None" d_link
-mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] ||' "" pathstep
+mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|mongo|redis|memcached|kafka|nats|sqs|infra/terraform|infra/ansible|deploy/k8s)$ ]] ||' "" pathstep
 CHK_REF="$(grep -o 'actions/checkout@[0-9a-f]\{40\}' "$modsrc/$WF" | head -n 1)"
 CHK_SHA="${CHK_REF#actions/checkout@}"
 CHK_USES="$(grep -o -m1 "actions/checkout@$CHK_SHA # [^ ]*" "$modsrc/$WF" | head -n 1)"
@@ -1508,7 +1591,7 @@ mut "the run step reads LANGUAGE without declaring it (static rule)" "$WF" "    
 " "" static
 # discovery runs verify only for a service (check-fast is a prerequisite of verify): behaviour on the assembled mixed tree
 m_mixed() { matches "$mixed" "$1"; }
-mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] == "service" and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
+mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] in mc.MAKE_KINDS and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
 # step-level and job-level conditions
 mut "a step-level if never on the run-the-targets step" "$WF" "      - name: run the unit's targets
         env:" "      - name: run the unit's targets
@@ -1558,7 +1641,7 @@ mut "persist-credentials removed from the root job checkout" "$WF" "          pe
 mut "root job runs the wrong target" "$WF" "run: make settings-check" "run: make check-fast" static
 mut "pnpm install without --ignore-scripts" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" static
 mut "pnpm install without --ignore-scripts (behaviour: the fake pnpm sees the arguments)" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" tsstep
-mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql) make -C "$UNIT_PATH" "$t" || true;;' runfail
+mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
 mut "run step: || true on the go verify make" "$WF" 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"' 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base" || true' runfail
 mut "run step: the ts leg skips the type check (typecheck)" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) [ "$t" = typecheck ] || pnpm --dir "$UNIT_PATH" run "$t";;' runstep
 mut "run step: || true on the ts pnpm run" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) pnpm --dir "$UNIT_PATH" run "$t" || true;;' runfail
@@ -1573,7 +1656,7 @@ mut "discovery: optional targets are not detected (only the mandatory ones)" "$D
 mut "discovery: a ts package's matrix entries drop the type check (typecheck)" "$DISC" 'for sc in mc.ts_steps(t)]' 'for sc in mc.ts_steps(t) if sc != "typecheck"]' d_optional
 mut "discovery: a ts package also asks verify (the type check and the tests would run twice)" "$DISC" '[t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS' 'list(ORDER) if u["kind"] in mc.TS_KINDS' d_optional
 mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
-mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python")' '("go", "rust", "python", "zig")' langtable
+mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python", "node")' '("go", "rust", "python", "node", "zig")' langtable
 
 # ---- 6. the browser tier: discovery's e2e and has_e2e outputs, the old matrix output unchanged, and the workflow's e2e rules
 DG="$(printf 'a%.0s' $(seq 64))"
@@ -2012,6 +2095,41 @@ if [[ -n "$al" && "$sc_probe" == *SC2015* ]]; then
   [[ -s "$tmp/al_mod.out" ]] && sed 's/^/     al_mod: /' "$tmp/al_mod.out"
 else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 for the old guard line [ ] && [ ] || { echo; exit 1; } (0.9.0 does, 0.11.0 does not), or no actionlint: the recogniser mutants above are the cover"; fi
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
+
+# ---- 3c mutants (they need mut(), defined above)
+CK="scripts/monorepo_check.py"
+mut "kind registry: service loses node -> RED" "$CK" '("go", "rust", "python", "node")' '("go", "rust", "python")' d_nk
+mut "kind registry: database loses mongodb -> RED" "$CK" '("sql", "mongodb")' '("sql",)' d_nk
+mut "kind registry: cache removed -> RED" "$CK" '"cache": (None, ("redis", "memcached")),' '' d_nk
+mut "kind registry: broker removed -> RED" "$CK" '"broker": (None, ("kafka", "nats", "sqs")),' '' d_nk
+mut "kind registry: infra removed -> RED" "$CK" '"infra": (None, ("terraform", "ansible", "kubernetes"))}' '"database": (None, ("sql", "mongodb"))}' d_nk
+mut "make-driven kinds: cache dropped from MAKE_KINDS (it would fall into pnpm) -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "broker", "infra")' d_nk
+mut "make-driven kinds: broker dropped from MAKE_KINDS -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "cache", "infra")' d_nk
+mut "make-driven kinds: infra dropped from MAKE_KINDS -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "cache", "broker")' d_nk
+mut "fixed path: mongodb moved off mongo -> RED" "$CK" '("database", "mongodb"): "mongo"' '("database", "mongodb"): "mongo2"' d_nk
+mut "fixed path: cache redis moved -> RED" "$CK" '("cache", "redis"): "redis"' '("cache", "redis"): "cache/redis2"' d_nk
+mut "fixed path: broker sqs moved -> RED" "$CK" '("broker", "sqs"): "sqs"' '("broker", "sqs"): "sqs2"' d_nk
+mut "fixed path: infra kubernetes moved -> RED" "$CK" '("infra", "kubernetes"): "deploy/k8s"' '("infra", "kubernetes"): "k8s"' d_nk
+mut "discovery: node left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "mongodb"' '"python", "mongodb"' d_nk
+mut "unknown language: service accepts bun -> RED" "$CK" '("go", "rust", "python", "node")' '("go", "rust", "python", "node", "bun")' d_nk_unknown service bun services/x
+mut "unknown language: database accepts couchdb -> RED" "$CK" '("sql", "mongodb")' '("sql", "mongodb", "couchdb")' d_nk_unknown database couchdb mongo
+mut "unknown language: cache accepts valkey -> RED" "$CK" '("redis", "memcached")' '("redis", "memcached", "valkey")' d_nk_unknown cache valkey redis
+mut "unknown language: broker accepts rabbitmq -> RED" "$CK" '("kafka", "nats", "sqs")' '("kafka", "nats", "sqs", "rabbitmq")' d_nk_unknown broker rabbitmq kafka
+mut "unknown language: infra accepts pulumi -> RED" "$CK" '("terraform", "ansible", "kubernetes")' '("terraform", "ansible", "kubernetes", "pulumi")' d_nk_unknown infra pulumi infra/pulumi
+mut "workflow: the unit-path step loses deploy/k8s -> RED" "$WF" 'infra/ansible|deploy/k8s)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or one' 'infra/ansible)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or one' pathok
+amut "cache removed from UNIT_DIRS" '"cache": None,' '' asm_nk
+amut "broker removed from UNIT_DIRS" '"broker": None,' '' asm_nk
+amut "infra removed from UNIT_DIRS" ', "infra": None}' '}' asm_nk
+amut "mongodb removed from FIXED_PATHS" '("database", "mongodb"): "mongo",' '' asm_nk
+amut "cache redis/memcached removed from FIXED_PATHS" '("cache", "redis"): "redis", ("cache", "memcached"): "memcached",' '' asm_nk
+amut "broker kafka/nats/sqs removed from FIXED_PATHS" '("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs",' '' asm_nk
+amut "infra paths removed from FIXED_PATHS" '("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",' '' asm_nk
+amut "database accepts couchdb" '("database", "mongodb"): "mongo",' '("database", "mongodb"): "mongo", ("database", "couchdb"): "mongo",' asm_unknown database couchdb mongo
+amut "cache accepts valkey" '("cache", "redis"): "redis",' '("cache", "redis"): "redis", ("cache", "valkey"): "redis",' asm_unknown cache valkey redis
+amut "broker accepts rabbitmq" '("broker", "kafka"): "kafka",' '("broker", "kafka"): "kafka", ("broker", "rabbitmq"): "kafka",' asm_unknown broker rabbitmq kafka
+amut "infra accepts pulumi" '("infra", "ansible"): "infra/ansible",' '("infra", "ansible"): "infra/ansible", ("infra", "pulumi"): "infra/pulumi",' asm_unknown infra pulumi infra/pulumi
 
 echo
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"

@@ -93,7 +93,7 @@ ran=0
 for row in ${rows[@]+"${rows[@]}"}; do
   IFS=$'\t' read -r id kind path has _must steps shards <<<"$row"
   if [[ "$has" != "1" ]]; then echo "$target $id: skip (no $target)"; continue; fi
-  if [[ "$kind" == "service" || "$kind" == "database" ]]; then
+  if [[ "$kind" == "service" || "$kind" == "database" || "$kind" == "cache" || "$kind" == "broker" || "$kind" == "infra" ]]; then
     run_child make -C "$root/$path" "$target" </dev/null
     rc=$?
   else

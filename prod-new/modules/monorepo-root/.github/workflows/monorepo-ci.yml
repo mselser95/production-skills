@@ -88,8 +88,8 @@ jobs:
         env:
           UNIT_PATH: ${{ matrix.path }}
         run: |
-          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
-            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
+          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|mongo|redis|memcached|kafka|nats|sqs|infra/terraform|infra/ansible|deploy/k8s)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or one of the fixed unit paths (db, mongo, redis, memcached, kafka, nats, sqs, infra/terraform, infra/ansible, deploy/k8s)"
             exit 1
           fi
       - name: go setup (actions/setup-go as the Go template's workflows use it, cache keyed per unit)
@@ -136,6 +136,36 @@ jobs:
           pm="$(python3 -I -B -c 'import json; print(json.load(open("package.json"))["packageManager"])')"
           npm install --global "${pm%%+*}"
           pnpm install --frozen-lockfile --ignore-scripts
+      - name: node toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'node'
+        run: docker version --format '{{.Server.Version}}'
+      - name: mongodb toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'mongodb'
+        run: docker version --format '{{.Server.Version}}'
+      - name: redis toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'redis'
+        run: docker version --format '{{.Server.Version}}'
+      - name: memcached toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'memcached'
+        run: docker version --format '{{.Server.Version}}'
+      - name: kafka toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'kafka'
+        run: docker version --format '{{.Server.Version}}'
+      - name: nats toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'nats'
+        run: docker version --format '{{.Server.Version}}'
+      - name: sqs toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'sqs'
+        run: docker version --format '{{.Server.Version}}'
+      - name: terraform toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'terraform'
+        run: docker version --format '{{.Server.Version}}'
+      - name: ansible toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'ansible'
+        run: docker version --format '{{.Server.Version}}'
+      - name: kubernetes toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'kubernetes'
+        run: docker version --format '{{.Server.Version}}'
       - name: run the unit's targets
         env:
           UNIT_PATH: ${{ matrix.path }}
@@ -164,7 +194,7 @@ jobs:
                 else
                   make -C "$UNIT_PATH" "$t"
                 fi;;
-              rust|python|sql) make -C "$UNIT_PATH" "$t";;
+              rust|python|sql|node|mongodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;
               ts) pnpm --dir "$UNIT_PATH" run "$t";;
               *) echo "::error::unit $UNIT_PATH: language '$LANGUAGE' has no branch in this workflow"; exit 1;;
             esac

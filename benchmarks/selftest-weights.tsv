@@ -77,3 +77,12 @@ prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	4
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	1
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	13
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
+prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	4
+prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	5
+prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh	2
+prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	4
+prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	4
+prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	4
+prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4
+prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	6
+prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	8

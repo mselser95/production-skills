@@ -30,10 +30,22 @@ except ImportError:
           "so nothing is proven")
     sys.exit(2)
 
-KINDS = {"service": ("services", ("go", "rust", "python")),
+KINDS = {"service": ("services", ("go", "rust", "python", "node")),
          "app": ("apps", ("ts",)),
          "package": ("packages", ("ts",)),
-         "database": (None, ("sql",))}
+         "database": (None, ("sql", "mongodb")),
+         "cache": (None, ("redis", "memcached")),
+         "broker": (None, ("kafka", "nats", "sqs")),
+         "infra": (None, ("terraform", "ansible", "kubernetes"))}
+# A kind whose top is None has FIXED unit paths: one per (kind, language), at most one unit per pair (the assembler keeps
+# the same table, scripts/assemble.py FIXED_PATHS; the selftest pins the two equal).
+FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
+               ("cache", "redis"): "redis", ("cache", "memcached"): "memcached",
+               ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs",
+               ("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",
+               ("infra", "kubernetes"): "deploy/k8s"}
+# The kinds whose unit is driven by `make <target>` (everything else is a pnpm unit, TS_KINDS).
+MAKE_KINDS = ("service", "database", "cache", "broker", "infra")
 ID_RX = re.compile(r"[a-z][a-z0-9-]*")
 NAME_RX = re.compile(r"[a-z0-9][a-z0-9._-]*")
 # ---- the allow-lists. Everything the root accepts is listed here; anything else is a finding.
@@ -75,7 +87,8 @@ PNPMFILE_RX = re.compile(r"\.?pnpmfile\..*")
 SKIP_DIRS = frozenset(("node_modules", ".git"))
 # The targets a unit of each kind MUST have; the runner fails (never skips) when one is missing.
 MANDATORY = {"service": ("check-fast", "verify"), "app": ("check-fast", "test"), "package": ("check-fast", "test"),
-             "database": ()}
+             "database": (), "cache": ("check-fast", "verify"), "broker": ("check-fast", "verify"),
+             "infra": ("check-fast", "verify")}
 # The ONE place that says what a TypeScript (app/package) unit runs for each target of the vocabulary: the package.json
 # SCRIPTS behind it, in run order. `check-fast` is the type check (`tsc`; vitest does not type-check), `test` is the
 # tests, `verify` is both, type check first, each once. The scripts keep their own names (`typecheck`, `test`) because
@@ -175,9 +188,12 @@ def validate_repo(data, lines):
             continue
         top = KINDS[kind][0]
         parts = path.split("/")
-        ok = (path == "db") if top is None else (len(parts) == 2 and parts[0] == top and NAME_RX.fullmatch(parts[1]) is not None)
+        want = FIXED_PATHS.get((kind, lang))
+        ok = (path == want) if top is None else (len(parts) == 2 and parts[0] == top and NAME_RX.fullmatch(parts[1]) is not None)
+        if top is None and want is None:
+            continue  # the unknown language is already a finding above
         if not ok:
-            out.append((ln, "unit %r path %r must be %s" % (uid, path, "db" if top is None else top + "/<name>")))
+            out.append((ln, "unit %r path %r must be %s" % (uid, path, want if top is None else top + "/<name>")))
         elif path in paths:
             out.append((ln, "duplicate unit path %r" % path))
         paths.add(path)
@@ -641,7 +657,7 @@ def has_script(pkgdir, target):
 
 def unit_has(root, unit, target):
     p = os.path.join(root, unit["path"])
-    if unit["kind"] in ("service", "database"):
+    if unit["kind"] in MAKE_KINDS:
         return has_make_target(p, target)
     return all(has_script(p, st) for st in ts_steps(target))
 
@@ -1113,15 +1129,35 @@ def check_tracked_node_modules(root, f):
                           "nobody pinned; `git rm -r --cached` it and ignore it" % top))
 
 
+# A `node` service (kind service, language node) is a self-contained pnpm project driven by its own Makefile inside a
+# pinned container: its OWN package.json, pnpm-lock.yaml and pnpm-workspace.yaml sit at the unit root and nowhere else.
+# Those three names, at that one directory, are not strays; its own gates (lock-check, audit, frozen install) own them.
+# Every other refused name (npm/yarn lockfiles, .npmrc, pnpmfile) and every deeper copy stays refused.
+NODE_UNIT_FILES = frozenset(("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"))
+
+
+def node_unit_dirs(root):
+    """The absolute directories of the repo.yaml units that are node services (only from a repo.yaml that validates)."""
+    ryaml = os.path.join(root, "repo.yaml")
+    data, err = load_yaml(ryaml)
+    if err or validate_repo(data, unit_lines(ryaml)):
+        return set()
+    return {os.path.join(root, *u["path"].split("/")) for u in data["units"]
+            if u["kind"] == "service" and u["language"] == "node"}
+
+
 def check_files(root, pkg_dirs, f):
     """Existence rules by file name, over every file below root (only node_modules/ and .git/ are skipped).
     A package.json outside the root and the workspace packages is `stray-package-json`."""
+    own = node_unit_dirs(root)
     for cur, dirs, files in os.walk(root):
         dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
         for name in sorted(files):
             p = os.path.join(cur, name)
             isroot = cur == root
             low = name.lower()
+            if cur in own and name in NODE_UNIT_FILES:
+                continue
             if low == "package.json" and cur not in pkg_dirs:
                 f.append((os.path.relpath(p, root), 1, "stray-package-json",
                           "a package.json outside apps/* and packages/* is not checked: make it a workspace package deliberately"))
@@ -1305,8 +1341,10 @@ def check(root):
                 for name in sorted(os.listdir(base)):
                     if os.path.isdir(os.path.join(base, name)) and "%s/%s" % (top, name) not in listed:
                         f.append(("repo.yaml", 1, "unit-unlisted", "%s/%s is not a unit in repo.yaml" % (top, name)))
-        if os.path.isdir(os.path.join(root, "db")) and "db" not in listed:
-            f.append(("repo.yaml", 1, "unit-unlisted", "db is not a unit in repo.yaml (kind database, path db)"))
+        for (fk, fl), fp in FIXED_PATHS.items():
+            if os.path.isdir(os.path.join(root, fp)) and fp not in listed:
+                f.append(("repo.yaml", 1, "unit-unlisted", "%s is not a unit in repo.yaml (kind %s, language %s, path %s)"
+                          % (fp, fk, fl, fp)))
     return f
 
 
@@ -1356,7 +1394,7 @@ def cmd_units(root, target):
         return 2
     has = {}
     for u in data["units"]:
-        if u["kind"] in ("service", "database"):
+        if u["kind"] in MAKE_KINDS:
             st = make_target_state(os.path.join(root, u["path"]), target)
             if st == "catch-all":
                 print("monorepo-run: unit %s: Makefile answers for any target name: targets cannot be verified; refusing to run anything" % u["id"], file=sys.stderr)
