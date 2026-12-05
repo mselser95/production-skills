@@ -62,7 +62,7 @@ Decision rules (these override everything else):
   re-dispatch a FRESH agent with it as overlay. A run that loops is cheaper to
   restart than to continue (2608.03222).
 - **NO-POLLING:** never wait in a `sleep` / `until` loop; run tests in the
-  foreground or with Bash `run_in_background`.
+  foreground, or run the command in the background with the host's background-shell mode (see hosts.md, 'run a command in the background') and let its exit notify you; on a host without one, run it in the foreground with a timeout.
 - **BOUNDED-OUTPUT:** applies to COMMAND, gate and log output (source files are
   FOCUSED-READ's). A tool result over 500 characters never enters context
   whole: run gates through `gate-run.sh` (vendored in the target repo's
@@ -75,7 +75,7 @@ Decision rules (these override everything else):
 - **FOCUSED-READ:** governs SOURCE files (command output is BOUNDED-OUTPUT's).
   Before reading a file, state the question you need answered; locate with
   `grep -n`, read with `sed -n A,Bp` (<=120 lines), never the whole file.
-  `Read` of a whole file is allowed only under 200 lines, or when the dispatch
+  A whole-file read is allowed only under 200 lines, or when the dispatch
   lists it under `files:` as yours to edit.
   The acceptance spec and the public contract files named in the dispatch are
   read whole; they are your oracle. (SWE-Pruner

@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test
+.PHONY: help check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
 
 help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
@@ -268,3 +268,19 @@ eval-leg:
 N ?= 3
 eval-live:
 	@N=$(N) bash benchmarks/eval/lib/live.sh
+
+# host-live-smoke: OWNER-ONLY. Runs one headless skill-triggering prompt against a REAL host
+# CLI (it spends tokens and needs the owner's login), so CI and agents never run it; the
+# script itself refuses unless SMOKE_LIVE=1. HOST and OUT are taken with $(value ...) so make
+# never expands them, reach the shell only quoted, and an empty value is an error.
+#   SMOKE_LIVE=1 make host-live-smoke HOST=claude OUT=/tmp/smoke-claude.txt
+# Command-line variables are exported to recipes EXPANDED (a $(shell ...) in HOST would run):
+# unexport them whenever this target is a goal, so only the $(value ...) copies reach the shell.
+ifneq ($(filter host-live-smoke,$(MAKECMDGOALS)),)
+unexport HOST OUT
+endif
+host-live-smoke: export HLS_HOST := $(value HOST)
+host-live-smoke: export HLS_OUT := $(value OUT)
+host-live-smoke:
+	@[ -n "$$HLS_HOST" ] && [ -n "$$HLS_OUT" ] || { echo "usage: SMOKE_LIVE=1 make host-live-smoke HOST=claude|codex OUT=<file>" >&2; exit 2; }
+	@bash scripts/host-live-smoke.sh --host "$$HLS_HOST" --out "$$HLS_OUT"

@@ -14,6 +14,7 @@ _shared/probes/diagnostic-evidence-selftest.sh	1
 _shared/probes/fuzz-row-selftest.sh	52
 _shared/probes/gate-hygiene-fitness-selftest.sh	5
 _shared/probes/gate-run-selftest.sh	1
+_shared/probes/host-vocabulary-selftest.sh	6
 _shared/probes/integration-lane-selftest.sh	9
 _shared/probes/load-rows-selftest.sh	3
 _shared/probes/memory-index-check-selftest.sh	2
@@ -46,8 +47,10 @@ scripts/tests/evidence-shard-selftest.sh	7
 scripts/tests/gate-cache-wiring-selftest.sh	18
 scripts/tests/gate-run-cached-selftest.sh	35
 scripts/tests/go-unit-root-selftest.sh	29
+scripts/tests/host-live-smoke-selftest.sh	12
 scripts/tests/install-hosts-mutations-selftest.sh	31
 scripts/tests/install-hosts-selftest.sh	47
+scripts/tests/install-hosts-smoke-selftest.sh	19
 scripts/tests/integration-train-a-selftest.sh	34
 scripts/tests/integration-train-b-selftest.sh	20
 scripts/tests/integration-train-c-selftest.sh	15

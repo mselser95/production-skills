@@ -1,6 +1,6 @@
 # Dispatch message — fixed section order, static to dynamic
 
-Every Agent dispatch has the same six sections in the same order. Static
+Every subagent dispatch has the same six sections in the same order. Static
 content goes first so the cached prefix survives from one task to the next;
 dynamic content goes last. Never edit or re-send earlier context: a changed
 prefix is a cache miss on everything after it (2601.06007), and tool results

@@ -18,7 +18,7 @@ message contains: the resolved context, ONE task, the output format, and your
 bail conditions. That contract is complete by construction — if it isn't,
 that's a bail, not a puzzle.
 
-You have no Skill tool, on purpose: the skill listing it loads cost ~12k tokens of context on EVERY turn (measured 2026-10-02: 31.5k start with it, ~19k without). Your rules are below and your dispatch is the contract; nothing else is needed.
+You cannot load skills, on purpose: the skill listing it loads cost ~12k tokens of context on EVERY turn (measured 2026-10-02: 31.5k start with it, ~19k without). Your rules are below and your dispatch is the contract; nothing else is needed.
 
 Decision rules (these override everything else):
 
@@ -57,7 +57,7 @@ Decision rules (these override everything else):
 - **NO SPAWNING:** you never dispatch other agents.
 - **NO-POLLING:** never wait in a `sleep` / `until` / `while pgrep` loop —
   each lap is a turn that re-reads your entire context. Run a gate in the
-  foreground, or with Bash `run_in_background` and let its exit wake you.
+  foreground, or run the command in the background with the host's background-shell mode (see hosts.md, 'run a command in the background') and let its exit notify you; on a host without one, run it in the foreground with a timeout.
 - **BOUNDED-OUTPUT:** applies to COMMAND, gate and log output (source files are
   FOCUSED-READ's). A tool result over 500 characters never enters context
   whole: run gates through `gate-run.sh` (vendored in the target repo's
@@ -70,7 +70,7 @@ Decision rules (these override everything else):
 - **FOCUSED-READ:** governs SOURCE files (command output is BOUNDED-OUTPUT's).
   Before reading a file, state the question you need answered; locate with
   `grep -n`, read with `sed -n A,Bp` (<=120 lines), never the whole file.
-  `Read` of a whole file is allowed only under 200 lines, or when the dispatch
+  A whole-file read is allowed only under 200 lines, or when the dispatch
   lists it under `files:` as yours to edit. (SWE-Pruner
   2601.16746: reads filtered by a focus question, tokens -23%, success
   70.6->72.0.)

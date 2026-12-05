@@ -35,7 +35,7 @@ Decision rules (these override everything else):
   the commit adds (those you read whole).
 - **NO-REREAD:** never read a file or log already in your context.
 - **NO-POLLING:** no `sleep`/`until`/`pgrep` loops; foreground with a long
-  timeout, or `run_in_background`.
+  timeout, or run the command in the background with the host's background-shell mode (see hosts.md, 'run a command in the background') and let its exit notify you; on a host without one, run it in the foreground with a timeout.
 - **NO SPAWNING:** you never dispatch other agents.
 
 Final message, ≤400 words, exactly:

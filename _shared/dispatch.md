@@ -4,7 +4,7 @@ The framework's economics ("expensive models orchestrate, cheap models
 implement, the verifier decides") is operational, not aspirational. This file
 is the routing table every orchestrator skill applies: **the session model
 thinks; pinned cheap agents execute.** An orchestrator skill that does
-mechanical work inline is spending flagship tokens on haiku work — that is a
+mechanical work inline is spending flagship tokens on cheap-tier work — that is a
 dispatch bug.
 
 ## The routing table
@@ -14,24 +14,27 @@ dispatch bug.
 | Intent interpretation, resolved context, change plan (`prod-spec`) | main session | the user's session model (expensive) | inline |
 | Bootstrap Q&A + synthesis (`prod-bootstrap` phases 2–5) | main session | session model | inline |
 | Greenfield four questions + slot instantiation (`prod-new`) | main session | session model | inline |
-| Greenfield template body generation (large scaffold builds) | `prod-implementer` agent | sonnet | Agent tool |
+| Greenfield template body generation (large scaffold builds) | `prod-implementer` agent | standard tier | subagent dispatch |
 | Review judgment: divergence, calibration, verdicts (`prod-review` phases 1–5) | main session | session model | inline |
 | Incident analysis + invariant candidates (`prod-incident` steps 2–5) | main session | session model | inline |
 | Ratification packages, screening interpretation (`prod-curate` judgment) | main session | session model | inline |
-| Repo inventories, recon sweeps, full-file reading fan-outs (bootstrap phase 1, review phase 0 on large diffs) | `prod-scout` agent | **haiku** | Agent tool (pinned in frontmatter — omit `model`) |
-| One bounded change-plan task (`prod-implement`) | `prod-implementer` agent | **sonnet** — always; haiku measured 2–5× more turns and 2 of 3 NO-OK on closed-contract fixes (2026-10-02) | a FRESH Agent call per task — never one agent looping over the plan, never a fork; independent tasks in parallel |
-| Read-only review of one commit/diff after an implementer hands back | `prod-validator` agent | opus | Agent tool, a FRESH call per task |
-| Acceptance tests for an APPROVED spec (`kind: acceptance-author` tasks) | `prod-acceptance-author` agent | sonnet | a fresh Agent call per ~8 cases, in parallel, BEFORE any implementation task; never the same agent that implements |
-| Candidate test generation (`prod-test-synth`) | `prod-implementer` agent | sonnet | Agent tool |
-| Bisects, reverts, flake repro, sweeps, rebases (`prod-ops`) | `prod-mechanic` agent | **haiku** | Agent tool |
-| Screening runs: refactor-corpus replays, kata runs, mutation dedup (`prod-curate` mechanics) | `prod-mechanic` agent | haiku | Agent tool |
-| Batch fan-outs (N candidates × screening, N clauses × synthesis) | workflow of the above | per row above | Workflow tool — only when the user has opted into multi-agent orchestration; otherwise sequential Agent calls |
+| Repo inventories, recon sweeps, full-file reading fan-outs (bootstrap phase 1, review phase 0 on large diffs) | `prod-scout` agent | **cheap tier** | subagent dispatch (pinned in frontmatter — omit `model`) |
+| One bounded change-plan task (`prod-implement`) | `prod-implementer` agent | **standard tier** — always; haiku measured 2–5× more turns and 2 of 3 NO-OK on closed-contract fixes (2026-10-02) | a FRESH subagent dispatch per task — never one agent looping over the plan, never a context-inheriting copy of the session; independent tasks in parallel |
+| Read-only review of one commit/diff after an implementer hands back | `prod-validator` agent | strong tier | subagent dispatch, a FRESH call per task |
+| Acceptance tests for an APPROVED spec (`kind: acceptance-author` tasks) | `prod-acceptance-author` agent | standard tier | a fresh subagent dispatch per ~8 cases, in parallel, BEFORE any implementation task; never the same agent that implements |
+| Candidate test generation (`prod-test-synth`) | `prod-implementer` agent | standard tier | subagent dispatch |
+| Bisects, reverts, flake repro, sweeps, rebases (`prod-ops`) | `prod-mechanic` agent | **cheap tier** | subagent dispatch |
+| Screening runs: refactor-corpus replays, kata runs, mutation dedup (`prod-curate` mechanics) | `prod-mechanic` agent | cheap tier | subagent dispatch |
+| Batch fan-outs (N candidates × screening, N clauses × synthesis) | workflow of the above | per row above | run a workflow — only when the user has opted into multi-agent orchestration; otherwise sequential subagent dispatches |
+
+Tiers (cheap / standard / strong) and the dispatch, skill, workflow and background verbs are host-neutral;
+`hosts.md`, Vocabulary, maps them to each host's names.
 
 ## Rules
 
 1. **The session model is the user's choice, not the skill's.** Orchestrator
    skills never demand a specific flagship — they demand the SESSION tier.
-   Upgrading/downgrading the orchestrator is `/model`, owned by the human.
+   Upgrading/downgrading the orchestrator is the host's model switch (`hosts.md`, Vocabulary), owned by the human.
 2. **Cheap agents are pinned in their definitions** (`agents/*.md`
    frontmatter), not chosen per call by the orchestrator's mood. Overriding a
    pinned model UP requires a reason stated in the dispatch message.
@@ -65,8 +68,8 @@ small. These rules are what that measurement bought; each names its share.
    whole plan ("T1..T13 in order"); they were 64% of the total, peaking at
    1,182 turns and 965k tokens of context. Resetting context at each task
    boundary cut the total by 53%. Loop over tasks HERE, in the orchestrator,
-   one Agent call each; the implementer bails on a multi-task dispatch.
-2. **Never implement in a fork.** A fork inherits the parent's whole context
+   one subagent dispatch each; the implementer bails on a multi-task dispatch.
+2. **Never implement in a context-inheriting copy of the session.** Such a copy inherits the parent's whole context
    (median start 170k tokens, against ~20k for a pinned agent with a
    restricted tool list) and re-reads it every turn.
 3. **Send only what is relevant.** The message follows the fixed section
@@ -75,16 +78,17 @@ small. These rules are what that measurement bought; each names its share.
    `focus:` from the change plan travels in section 2 of the message.
 4. **Small tasks, run in parallel.** A task that touches more than ~3 files
    or two concerns is split at `prod-spec` time. Tasks with empty
-   `depends_on` and disjoint `files` are dispatched together, each with Agent
-   `isolation: "worktree"`, and merged in plan order — smaller converges
+   `depends_on` and disjoint `files` are dispatched together, each with worktree
+   isolation on its subagent dispatch (on a host without it, give each task its own
+   `git worktree add` checkout, or run them one at a time), and merged in plan order — smaller converges
    faster, fails cheaper, and the wall clock is the slowest task, not the sum.
-5. **Model: omit the `model` parameter by default.** The Agent tool's `model`
-   overrides the pinned frontmatter: the haiku-pinned scout and mechanic ran 6
-   times on sonnet because a dispatch passed one. Do not pass `model: haiku` for implementation; `token-report` keeps BAIL
+5. **Model: omit the `model` parameter by default.** The subagent dispatch's `model`
+   overrides the pinned frontmatter:
+   the haiku-pinned scout and mechanic ran 6 times on sonnet because a dispatch passed one. Do not pass the cheap tier as `model` for implementation; `token-report` keeps BAIL
    rate and turns per model so this can be revisited with data. Pass a more expensive model only with a reason in the message.
 6. **No waiting laps, no raw logs.** Agents run gates in the foreground or
-   with Bash `run_in_background`, never in `sleep`/`until`/`pgrep` loops (7%
-   of implementer Bash calls), pipe gate output through a failure filter and
+   in the shell's background mode (see `hosts.md`, 'run a command in the background'), never in `sleep`/`until`/`pgrep` loops (7%
+   of implementer shell commands), pipe gate output through a failure filter and
    `tail`, and prove mutations with `probes/prove-mutation.sh` — one call, one
    line. The orchestrator's `verify-standard` re-verification (Rules, item 5)
    runs once after the plan's last task, not once per task.
