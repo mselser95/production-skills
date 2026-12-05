@@ -1,10 +1,10 @@
-// provenance: candidate; ttl: 2027-06-30; subject: the README sections of Num and Divider state what the code does (Num's "not props" row lists exactly the keys its props type omits; the claims about run-time behaviour are run: Num formats through Intl by format, requires currency and unit with their formats at run time, and renders an en dash with data-raw for what it cannot format; Divider's allowlist, decorative none role without a title, and vertical separator are as stated); the four parts every section has are checked in test/components-readme.test.ts
+// provenance: candidate; ttl: 2027-06-30; subject: the README sections of Num and Divider state what the code does (each props table's first column is exactly the props type's keys, read from the component source, and the exported value lists and allowlists are the README's; the claims about run-time behaviour are run: Num formats through Intl by format, requires currency and unit with their formats at run time, and renders an en dash with data-raw for what it cannot format; Divider's allowlist, decorative none role without a title, and vertical separator are as stated); the four parts every section has are checked in test/components-readme.test.ts
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DIVIDER_ORIENTATIONS, DIVIDER_SPACINGS, Divider, NUM_FORMATS, Num } from '../src/index.ts';
+import { DIVIDER_ORIENTATIONS, DIVIDER_SPACINGS, Divider, NUM_FORMATS, NUM_NOTATIONS, NUM_SIGN_DISPLAYS, Num } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readme = readFileSync(join(root, 'README.md'), 'utf8').replace(/```[\s\S]*?```/g, '');
@@ -15,18 +15,52 @@ function section(name: string): string {
 }
 const flat = (name: string): string => section(name).replace(/\s+/g, ' ');
 
-/** The keys of the README row whose second cell is `not props`. */
-function notProps(name: string): string[] {
-  const row = section(name).split('\n').find((line) => /\|\s*not props\s*\|/.test(line)) ?? '';
-  const first = row.split(/(?<!\\)\|/)[1] ?? '';
-  return [...first.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? '').sort();
+const SPLIT = /(?<!\\)\|/;
+type Row = { first: string; second: string };
+
+/** The README props table of a section: every row after the header, as its first and second cells. */
+function rows(name: string): Row[] {
+  return section(name)
+    .split('\n')
+    .filter((line) => line.startsWith('| ') && !/^\|[-| ]+\|$/.test(line))
+    .map((line) => ({ first: line.split(SPLIT)[1] ?? '', second: line.split(SPLIT)[2] ?? '' }))
+    .filter((r) => r.first.trim() !== 'Prop');
 }
 
-/** The string keys a props type removes with `Omit<..., 'a' | 'b'>`, read from the component source. */
-function omitted(name: string, typeName: string): string[] {
-  const src = readFileSync(join(root, 'src', 'components', name, `${name}.tsx`), 'utf8');
-  const decl = new RegExp(`type ${typeName}(?:<.*?>)?\\s*=\\s*Omit<[^,]+,\\s*([^>]+)>`).exec(src)?.[1] ?? '';
-  return [...decl.matchAll(/'([^']+)'/g)].map((m) => m[1] ?? '').sort();
+/** The prop names the README documents: the identifiers in each first cell, but not the rows that say `not props` (`data-*` is a pattern, not a prop). */
+function documentedProps(name: string): string[] {
+  return rows(name)
+    .filter((r) => r.second.trim() !== 'not props')
+    .flatMap((r) => [...r.first.matchAll(/`([A-Za-z]\w*)`/g)].map((m) => m[1] ?? ''))
+    .sort();
+}
+
+/** The quoted values in the Type cell of one prop's row. */
+function documentedValues(name: string, prop: string): string[] {
+  const row = rows(name).find((r) => r.first.includes(`\`${prop}\``));
+  return [...(row?.second ?? '').matchAll(/'(\w+)'/g)].map((m) => m[1] ?? '').sort();
+}
+
+const source = (name: string): string => readFileSync(join(root, 'src', 'components', name, `${name}.tsx`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+/** The attribute allowlist (`const ALLOWED = [...]`) read from the component source. */
+function allowlist(name: string): string[] {
+  const body = /const ALLOWED = \[([^\]]*)\]/.exec(source(name))?.[1] ?? '';
+  return [...body.matchAll(/'([^']+)'/g)].map((m) => m[1] ?? '').sort();
+}
+
+/** Every prop a props type declares, read from the component source: its own members, the allowlist and the `Pick` names. */
+function typeProps(name: string, typeNames: string[]): string[] {
+  const src = source(name);
+  const keys = new Set<string>(allowlist(name));
+  for (const t of typeNames) {
+    const start = src.indexOf(`type ${t} =`);
+    const rest = src.slice(start);
+    const block = rest.slice(0, rest.search(/;\n(?=\S|\n)/) + 1);
+    for (const m of block.matchAll(/(?:^|[{;\n])\s*(\w+)\??\s*:/g)) keys.add(m[1] ?? '');
+    for (const m of (/Pick<\s*ComponentPropsWithRef<'\w+'>\s*,\s*([^>]*)>/.exec(block)?.[1] ?? '').matchAll(/'(\w+)'/g)) keys.add(m[1] ?? '');
+  }
+  return [...keys].sort();
 }
 
 afterEach(() => {
@@ -34,11 +68,20 @@ afterEach(() => {
 });
 
 describe('README: Num', () => {
-  it('the "not props" row lists exactly the keys the props type omits and does not declare again', () => {
-    const inType = omitted('Num', 'NumBase').filter((k) => k !== 'value');
-    expect(notProps('Num').length, 'the README "not props" row was not found or lists nothing').toBeGreaterThan(0);
-    expect(inType.length, 'no omitted key was read from NumBase').toBeGreaterThan(0);
-    expect(notProps('Num')).toEqual(inType.sort());
+  it('the props table names exactly the props the type declares, and nothing it leaves out', () => {
+    const declared = typeProps('Num', ['NumBase', 'NumKind']);
+    expect(declared.length, 'no prop was read from the Num types').toBeGreaterThan(8);
+    expect(documentedProps('Num')).toEqual(declared);
+    expect(rows('Num').some((r) => r.second.trim() === 'not props'), 'the "everything else" row is missing').toBe(true);
+  });
+
+  it('the README lists exactly the exported format, notation and signDisplay values, and the allowlist', () => {
+    expect(documentedValues('Num', 'format')).toEqual([...NUM_FORMATS].sort());
+    expect(documentedValues('Num', 'notation')).toEqual([...NUM_NOTATIONS].sort());
+    expect(documentedValues('Num', 'signDisplay')).toEqual([...NUM_SIGN_DISPLAYS].sort());
+    expect(allowlist('Num')).toEqual(['dir', 'id', 'lang', 'title']);
+    const row = rows('Num').find((r) => r.first.includes('lower-case `data-*`'));
+    expect([...(row?.first ?? '').matchAll(/`([a-z]+)`/g)].map((m) => m[1]).sort()).toEqual(allowlist('Num'));
   });
 
   it('each format is Intl.NumberFormat\'s style, and the README lists them all', () => {
@@ -75,6 +118,10 @@ describe('README: Num', () => {
     }
     expect(err).toHaveBeenCalled();
     expect(flat('Num')).toContain('render an en dash with the raw value in `data-raw` and no `value` attribute');
+    for (const cause of ['not a finite number or a bigint', 'a missing currency or unit', 'a bad locale', 'an invalid `format`, `signDisplay` or `notation` at run time', 'bad digit options']) expect(flat('Num'), cause).toContain(cause);
+    for (const props of [{ value: 5, format: 'bogus' }, { value: 5, signDisplay: 'bogus' }, { value: 5, notation: 'bogus' }, { value: '5' }]) {
+      expect(render(<Num {...(props as unknown as Parameters<typeof Num>[0])} />).container.querySelector('data')?.textContent, JSON.stringify(props)).toBe('–');
+    }
   });
 });
 
@@ -82,6 +129,18 @@ describe('README: Divider', () => {
   it('lists every orientation and spacing the component exports', () => {
     const text = flat('Divider');
     for (const v of [...DIVIDER_ORIENTATIONS, ...DIVIDER_SPACINGS]) expect(text, `${v} is named`).toContain(`'${v}'`);
+  });
+
+  it('the props table names exactly the props the type declares; orientation and spacing values and the allowlist match the exports', () => {
+    const declared = typeProps('Divider', ['DividerProps']);
+    expect(declared.length, 'no prop was read from the Divider type').toBeGreaterThan(6);
+    expect(documentedProps('Divider')).toEqual(declared);
+    expect(declared).toContain('decorative');
+    expect(documentedValues('Divider', 'orientation')).toEqual([...DIVIDER_ORIENTATIONS].sort());
+    expect(documentedValues('Divider', 'spacing')).toEqual([...DIVIDER_SPACINGS].sort());
+    expect(allowlist('Divider')).toEqual(['dir', 'id', 'lang', 'title']);
+    const row = rows('Divider').find((r) => r.first.includes('lower-case `data-*`'));
+    expect([...(row?.first ?? '').matchAll(/`([a-z]+)`/g)].map((m) => m[1]).sort()).toEqual(allowlist('Divider'));
   });
 
   it('is an hr by default; vertical is a separator div with aria-orientation; decorative is role none without a title', () => {

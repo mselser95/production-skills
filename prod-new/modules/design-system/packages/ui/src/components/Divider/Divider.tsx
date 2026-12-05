@@ -75,7 +75,8 @@ export function Divider(props: DividerProps) {
   const orientation = pick(o, DIVIDER_ORIENTATIONS, 'horizontal');
   const spacing = pick(s, DIVIDER_SPACINGS, 'none');
   const problems = [orientation.bad ? `invalid orientation "${String(o)}"` : '', spacing.bad ? `invalid spacing "${String(s)}"` : '', dropped.length > 0 ? `unsupported props dropped (${dropped.join(', ')})` : ''].filter(Boolean);
-  useReportOnce(problems.length === 0 ? undefined : `Divider: ${problems.join('; ')}; defaults are horizontal and none`);
+  const fallbacks = [orientation.bad ? 'orientation horizontal' : '', spacing.bad ? 'spacing none' : ''].filter(Boolean);
+  useReportOnce(problems.length === 0 ? undefined : `Divider: ${problems.join('; ')}${fallbacks.length > 0 ? `; falls back to ${fallbacks.join(' and ')}` : ''}`);
   const classes = cx('ds-divider', `ds-divider--${orientation.value}`, `ds-divider--spacing-${spacing.value}`, className);
   if (decorative) return <div {...withoutTitle(kept)} {...DECORATIVE} ref={setRef} className={classes} />;
   if (orientation.value === 'vertical') return <div {...kept} ref={setRef} {...VERTICAL} className={classes} />;

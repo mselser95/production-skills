@@ -64,12 +64,21 @@ describe('Num machine value, title and element', () => {
     expect(numOf(own.container).getAttribute('title')).toBe('Hint');
   });
 
+  it('compact notation does not accept a caller title: Num writes its own, and says so once', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = render(<Num value={1200} locale="en-US" notation="compact" title="Hint" />);
+    expect(numOf(container).getAttribute('title')).toBe('1,200');
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(String(spy.mock.calls[0]?.[0])).toBe('Num: title ignored in compact notation (the element carries the full number)');
+  });
+
   it('writes no aria-label: the text is the accessible content', () => {
     const { container } = render(<Num value={5} locale="en-US" notation="compact" />);
     expect(numOf(container).hasAttribute('aria-label')).toBe(false);
   });
 
   it('forwards ref, class and native attributes; children are not accepted at run time', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const ref = createRef<HTMLDataElement>();
     const stray: Record<string, string> = { children: 'ignored' };
     const { container } = render(<Num ref={ref} value={7} locale="en-US" id="n1" className="extra" data-probe="yes" {...stray} />);
@@ -87,6 +96,9 @@ describe('Num machine value, title and element', () => {
   });
 });
 
+/** What a plain-JS caller can pass: values the types refuse. */
+const loose = (o: Record<string, string>): Record<string, string> => o;
+
 describe('Num never throws on invalid input', () => {
   const cases: ReadonlyArray<readonly [string, () => React.ReactElement, string]> = [
     ['NaN', () => <Num value={Number.NaN} />, 'NaN'],
@@ -94,6 +106,10 @@ describe('Num never throws on invalid input', () => {
     ['-Infinity', () => <Num value={Number.NEGATIVE_INFINITY} />, '-Infinity'],
     ['minimumFractionDigits above maximumFractionDigits', () => <Num value={5} locale="en-US" minimumFractionDigits={5} maximumFractionDigits={2} />, '5'],
     ['a bad locale', () => <Num value={5} locale="en_US" />, '5'],
+    ['an invalid format at run time', () => <Num value={5} {...loose({ format: 'bogus' })} />, '5'],
+    ['an invalid signDisplay at run time', () => <Num value={5} {...loose({ signDisplay: 'bogus' })} />, '5'],
+    ['an invalid notation at run time', () => <Num value={5} {...loose({ notation: 'bogus' })} />, '5'],
+    ['a string value at run time', () => <Num value={5} {...loose({ value: '5' })} />, '5'],
   ];
   for (const [name, element, raw] of cases) {
     it(`${name}: an en dash, the raw value in data-raw, no value attribute, reported once across re-renders`, () => {

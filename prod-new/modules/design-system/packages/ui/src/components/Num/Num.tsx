@@ -13,8 +13,10 @@ export type NumSignDisplay = (typeof NUM_SIGN_DISPLAYS)[number];
 /** What a value that cannot be formatted shows: an en dash. The raw value goes to `data-raw`. */
 const FALLBACK_TEXT = '–';
 
-/** The `<data>` element's own `value` (the machine value, written by the component) and `children` (the text is the formatted number) are not props; `value` is the number. */
-type NumBase = Omit<ComponentPropsWithRef<'data'>, 'children' | 'value' | 'style'> & {
+/** A number is static text: only these caller attributes reach the DOM (plus lower-case `data-*`), and `title` only outside compact notation, where Num writes its own. No role, no aria-*, no tabIndex, no event handler, no style, no children, no markup injection. */
+const ALLOWED = ['id', 'title', 'lang', 'dir'] as const;
+
+type NumBase = Pick<ComponentPropsWithRef<'data'>, (typeof ALLOWED)[number] | 'className' | 'ref'> & {
   /** The number. NaN and the infinities do not format: they render the fallback. */
   value: number | bigint;
   /** A BCP 47 tag (`de-DE`). Default: the runtime's locale. */
@@ -22,7 +24,7 @@ type NumBase = Omit<ComponentPropsWithRef<'data'>, 'children' | 'value' | 'style
   minimumFractionDigits?: number;
   maximumFractionDigits?: number;
   signDisplay?: NumSignDisplay;
-  /** `compact` writes `1.2K`; the element then carries a `title` with the full standard-notation number. */
+  /** `compact` writes `1.2K`; the element then carries a `title` with the full standard-notation number, and a caller `title` is not accepted. */
   notation?: NumNotation;
 };
 
@@ -36,6 +38,23 @@ export type NumProps = NumBase & NumKind;
 /** The runtime check, apart from the types: a plain-JS caller can pass NaN, a string or no currency. */
 function canFormat(value: unknown): boolean {
   return typeof value === 'bigint' || Number.isFinite(value);
+}
+
+const DATA_ATTRIBUTE = /^data-[a-z0-9_.:-]+$/;
+const OWN = ['value', 'locale', 'format', 'currency', 'unit', 'minimumFractionDigits', 'maximumFractionDigits', 'signDisplay', 'notation', 'className', 'ref'];
+
+/** The DOM props from an allowlist, whatever the types said (keys are matched case-sensitively, so `ID` and `Title` are not `id` and `title`). `titleIgnored`: a caller title met compact notation. */
+function domProps(props: Record<string, unknown>, compact: boolean): { kept: Record<string, unknown>; dropped: string[]; titleIgnored: boolean } {
+  const kept: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  let titleIgnored = false;
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || OWN.includes(key)) continue;
+    if (key === 'title' && compact) titleIgnored = true;
+    else if (ALLOWED.some((a) => a === key) || DATA_ATTRIBUTE.test(key)) kept[key] = value;
+    else dropped.push(key);
+  }
+  return { kept, dropped, titleIgnored };
 }
 
 type Formatted = { ok: true; text: string; full: string } | { ok: false; problem: string };
@@ -55,18 +74,26 @@ function formatNumber(props: NumProps): Formatted {
 /**
  * A number for reading in tables and summaries: a `<data value="<String(value)>">` whose text is the number formatted by `Intl.NumberFormat`.
  * The text is the whole accessible content (no `aria-label`). With `notation="compact"` the element gets a `title` with the full
- * standard-notation number, written after the rest props. Digits are tabular (`font-variant-numeric`).
- * It never throws. NaN, an infinity, a missing currency or unit, a bad locale or bad digit options render an en dash with the raw value in
- * `data-raw` and no `value` attribute, and report ONCE in development (`useReportOnce`). `value` and `children` are owned.
+ * standard-notation number; a caller `title` is not accepted then. Digits are tabular (`font-variant-numeric`).
+ * Only `id`, `title`, `lang`, `dir` and lower-case `data-*` reach the DOM; everything else is dropped at run time, whatever the types said.
+ * It never throws. A value that is not a finite number or a bigint, a missing currency or unit, a bad locale, format, signDisplay, notation or digit options
+ * render an en dash with the raw value in `data-raw` and no `value` attribute. Each instance reports ONCE in development (`useReportOnce`), naming what happened.
  */
 export function Num(props: NumProps) {
-  const { value, locale: _locale, format: _format, currency: _currency, unit: _unit, minimumFractionDigits: _min, maximumFractionDigits: _max, signDisplay: _sign, notation, className, ref, ...rest } = props;
+  const { value, notation, className, ref } = props;
+  const compact = notation === 'compact';
+  const { kept, dropped, titleIgnored } = domProps({ ...props }, compact);
   const result = formatNumber(props);
-  useReportOnce(result.ok ? undefined : `Num: ${result.problem}; an en dash is shown`);
+  const parts = [
+    result.ok ? '' : `${result.problem}; an en dash is shown`,
+    dropped.length > 0 ? `unsupported props dropped (${dropped.join(', ')})` : '',
+    titleIgnored ? 'title ignored in compact notation (the element carries the full number)' : '',
+  ].filter(Boolean);
+  useReportOnce(parts.length === 0 ? undefined : `Num: ${parts.join('; ')}`);
   const classes = cx('ds-num', className);
-  if (!result.ok) return <data {...rest} ref={ref} className={classes} data-raw={String(value)}>{FALLBACK_TEXT}</data>;
+  if (!result.ok) return <data {...kept} ref={ref} className={classes} data-raw={String(value)}>{FALLBACK_TEXT}</data>;
   return (
-    <data {...rest} ref={ref} className={classes} value={String(value)} title={notation === 'compact' ? result.full : rest.title}>
+    <data {...kept} ref={ref} className={classes} value={String(value)} title={compact ? result.full : (typeof kept.title === 'string' ? kept.title : undefined)}>
       {result.text}
     </data>
   );
