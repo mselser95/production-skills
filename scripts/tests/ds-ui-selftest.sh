@@ -394,7 +394,7 @@ finish_summary() { # the final line and the exit status. A subset run is never a
     [[ $bad -eq 0 ]] && return 3
     return 1
   fi
-  echo "$summary"
+  echo "$summary${show_part:+ (part=$PART)}"
   [[ $((ok + bad)) -gt 0 ]] || return 2
   [[ $bad -eq 0 ]]
 }
@@ -2199,5 +2199,9 @@ if owns static; then
 fi
 engine_finish
 pins_check
+# identity, checked in EVERY part with code independent of the derivation above: the letter the invoked file name spells, read by sed (FAIL-only, adds no case)
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^ds-ui-\([bc]\)-selftest\.sh$/\1/p' -e 's/^ds-ui-selftest\.sh$/a/p')"
+[[ -n "$exp_part" && "$exp_part" == "$PART" ]] || fail "part identity: the invoked file '${0##*/}' spells part '${exp_part:-none}', this run is part '$PART'"
+show_part=1
 finish_summary
 exit $?
