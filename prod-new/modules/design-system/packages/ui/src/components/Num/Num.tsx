@@ -44,9 +44,8 @@ function formatNumber(props: NumProps): Formatted {
   const { value, locale, format = 'decimal', currency, unit, minimumFractionDigits, maximumFractionDigits, signDisplay, notation = 'standard' } = props;
   if (!canFormat(value)) return { ok: false, problem: `value must be a finite number or a bigint (got ${String(value)})` };
   try {
-    const shared: Intl.NumberFormatOptions = { style: format, currency, unit, signDisplay };
-    const text = new Intl.NumberFormat(locale, { ...shared, notation, minimumFractionDigits, maximumFractionDigits }).format(value);
-    const full = notation === 'compact' ? new Intl.NumberFormat(locale, { ...shared, maximumFractionDigits: 20 }).format(value) : text;
+    const text = new Intl.NumberFormat(locale, { style: format, currency, unit, signDisplay, notation, minimumFractionDigits, maximumFractionDigits }).format(value);
+    const full = notation === 'compact' ? new Intl.NumberFormat(locale, { style: format, currency, unit, signDisplay, maximumFractionDigits: 20 }).format(value) : text;
     return { ok: true, text, full };
   } catch (error) {
     return { ok: false, problem: `cannot format ${String(value)}: ${error instanceof Error ? error.message : String(error)}` };
