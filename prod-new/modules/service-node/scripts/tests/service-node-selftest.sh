@@ -114,6 +114,11 @@ fresh; sub package.json 's#"pnpm@10.34.3"#"pnpm@10.34.3+sha512.0a1b2c"#'
 IN_NODE_DRY=1 "$work/u/gates/in-node.sh" true >/dev/null 2>&1 && ok "control: a valid packageManager with a +sha512 suffix is accepted" || bad "valid suffix refused"
 fresh; IN_NODE_DRY=1 "$work/u/gates/in-node.sh" true >/dev/null 2>&1 && ok "control: the real template is accepted" || bad "real template refused by in-node.sh"
 cmp -s "$here/scripts/service-node-check.sh" "$here/template/gates/unit-check.sh" && ok "gates/unit-check.sh is a byte copy of service-node-check.sh" || bad "unit-check.sh drifted from service-node-check.sh"
+cmp -s "$here/scripts/lock-verify.py" "$here/template/gates/lock-verify.py" && ok "gates/lock-verify.py is a byte copy of scripts/lock-verify.py" || bad "lock-verify.py drifted from the template copy"
+cmp -s "$here/scripts/lock-verify.py" "$here/../monorepo-root/scripts/lock-verify.py" && ok "monorepo-root/scripts/lock-verify.py is a byte copy" || bad "lock-verify.py drifted from the monorepo-root copy"
+fresh; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py .*pnpm-lock.yaml .*pnpm-workspace.yaml' <<<"$dry" && ok "control: unit.mk lock-check runs lock-verify.py on the lock" || bad "unit.mk lock-check does not run lock-verify.py"
+fresh; sed -i.b '/gates\/lock-verify.py/d' "$work/u/unit.mk"; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py' <<<"$dry" && bad "mutant: lock-verify dropped from lock-check stayed detectable as present" || ok "mutant: dropping lock-verify from lock-check is visible to the wiring probe (RED)"
+bash "$here/scripts/tests/lock-verify-selftest.sh" >"$work/lv.out" 2>&1 && ok "lock-verify selftest ($(tail -1 "$work/lv.out"))" || { bad "lock-verify selftest failed"; tail -20 "$work/lv.out"; }
 
 echo "service-node-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]

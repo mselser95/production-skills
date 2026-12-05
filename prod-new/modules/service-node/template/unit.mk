@@ -47,8 +47,12 @@ native-run:
 
 # The lock is current: a frozen install fails on any drift between package.json and pnpm-lock.yaml
 # (pnpm never re-resolves with --frozen-lockfile), and the Dockerfile must install from the same lock.
+# pnpm TRUSTS the lockfile's transitive edges (pino -> atomic-sleep can be rewritten to another package) and
+# never re-checks release age, so gates/lock-verify.py proves every locked name@version, edge, integrity and
+# publish time against the registry's own manifests (network; fails closed; no re-resolution, no drift).
 lock-check:
 	$(IN) sh -c 'pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --reporter=silent'
+	python3 -I -B $(UNIT_DIR)gates/lock-verify.py $(UNIT_DIR)pnpm-lock.yaml $(UNIT_DIR)pnpm-workspace.yaml
 	@grep -q -- '--frozen-lockfile' $(UNIT_DIR)Dockerfile
 	@echo "lock-check: ok"
 

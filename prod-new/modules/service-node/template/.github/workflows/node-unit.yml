@@ -114,6 +114,20 @@ jobs:
             echo "::notice::This repository is a monorepo: its root is not a Node unit, so node-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Node unit's gates itself."
             echo "unit=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: PyYAML for lock-verify (a venv first on PATH, hash-pinned)
+        if: steps.guard.outputs.unit == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lv-venv"
+          cat > "$RUNNER_TEMP/lv-req.txt" <<'REQ'
+          PyYAML==6.0.2 \
+              --hash=sha256:ec031d5d2feb36d1d1a24380e4db6d43695f3748343d99434e6f5f9156aaa2ed \
+              --hash=sha256:3ad2a3decf9aaba3d29c8f537ac4b243e36bef957511b4766cb0057d32b0be85 \
+              --hash=sha256:80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476 \
+              --hash=sha256:70b189594dbe54f75ab3a1acec5f1e3faa7e8cf2f1e08d9b561cb41b845f69d5 \
+              --hash=sha256:d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e
+          REQ
+          "$RUNNER_TEMP/lv-venv/bin/pip" install --disable-pip-version-check --quiet --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/lv-req.txt"
+          echo "$RUNNER_TEMP/lv-venv/bin" >> "$GITHUB_PATH"
       - if: steps.guard.outputs.unit == 'true'
         run: make verify
 

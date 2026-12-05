@@ -23,6 +23,7 @@
     "scripts/monorepo-settings-check.sh": "root",
     "scripts/monorepo-run.sh": "root",
     "scripts/monorepo_check.py": "root",
+    "scripts/lock-verify.py": "root",
     "scripts/monorepo-ci-matrix.py": "root",
     ".github/workflows/monorepo-ci.yml": "root"
   },
