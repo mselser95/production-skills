@@ -8,6 +8,51 @@
 # under a temp dir this run created; the only deletion is that one directory. The mini source
 # tree, shims and runner are the behaviour file's (kept in step by hand: both are short).
 set -uo pipefail
+
+# ---- parts (batch 8, CI under 1 minute): this suite runs as three files, each <= 15 s at 1 CPU --------------------------------
+# This file is part a; install-hosts-mutations-b-selftest.sh and -c-selftest.sh are thin wrappers that SOURCE it. The part is DERIVED
+# FROM THE INVOKED FILE NAME ($0, which no wrapper can set): this file run directly is a, a wrapper is the letter in its own name, any
+# other name is refused (exit 2). No environment variable selects a part (IH_MUT_PART and PART are unset here). A part owns whole
+# REGIONS of the cases below; every region has exactly one owner and each part pins its own ok + skipped (PART_PINS).
+unset IH_MUT_PART PART
+# the shims read these from the environment: a caller's export must not fail or stall a case (each case sets what it needs inline)
+unset FAIL_TOOL FAIL_PAT FAIL_ALWAYS FAIL_MARK SLOW_MARK SIG_AT SIG_NAME SIG_CNT RACE_DEST
+REGION_LIST="early baseline modes planted late identity"
+PART_OWNS="a:early+baseline+identity b:modes+planted c:late"
+PART_PINS="a:26 b:12 c:9"   # ok + skipped per part (each part's own HOME-clean case included; the two TOML mutations are ok or skipped, never neither)
+PART_ADDED=6                # the 4 part-identity cases (part a) and the 2 HOME-clean cases of parts b and c, not in the original suite
+ORIG_TOTAL=41               # the original suite: 41 ok, 0 skipped (39 ok + 2 skipped without tomllib)
+shd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  pbase=${0##*/}
+  case $pbase in install-hosts-mutations-[bc]-selftest.sh) PART=${pbase#install-hosts-mutations-}; PART=${PART%%-*} ;; *) echo "install-hosts-mutations: sourced from '$0', which is not a part file (install-hosts-mutations-{b,c}-selftest.sh)" >&2; exit 2 ;; esac
+  case $0 in */*) pdir=$(cd "${0%/*}" && pwd) ;; *) pdir=$(pwd) ;; esac
+  [[ -f "$0" && "$pdir" = "$shd" ]] || { echo "install-hosts-mutations: part file '$0' is not beside this suite" >&2; exit 2; }
+elif [[ "${BASH_SOURCE[0]##*/}" = install-hosts-mutations-selftest.sh ]]; then PART=a
+else echo "install-hosts-mutations: '${BASH_SOURCE[0]##*/}' is neither the suite nor one of its part wrappers" >&2; exit 2; fi
+owns() { # <region>: does the running part own it? An unknown region is a bug in this file, never a silent skip
+  local r
+  [[ " $REGION_LIST " == *" $1 "* ]] || { echo "install-hosts-mutations: internal: unknown region '$1'" >&2; exit 2; }
+  for r in $PART_OWNS; do [[ "${r%%:*}" == "$PART" && "+${r#*:}+" == *"+$1+"* ]] && return 0; done
+  return 1
+}
+if [[ "${1:-}" == --part-cases ]]; then # what the part-identity proof reads: the part and the regions it owns
+  printf 'part=%s' "$PART"; for pg in $REGION_LIST; do ! owns "$pg" || printf ' %s' "$pg"; done; printf '\n'; exit 0
+fi
+parts_check() { # prints the problem, or nothing
+  local g r n p labels sum=0
+  labels=""; for r in $PART_OWNS; do labels+="${r%%:*}"; done
+  [[ "$labels" == abc ]] || { echo "the part labels are '$labels', expected exactly a b c once each, in order"; return; }
+  for g in $REGION_LIST; do
+    n=0; for r in $PART_OWNS; do [[ "+${r#*:}+" == *"+$g+"* ]] && n=$((n + 1)); done
+    [[ $n -eq 1 ]] || { echo "region '$g' is owned by $n parts, expected exactly 1"; return; }
+  done
+  for r in $PART_OWNS; do for g in $(tr + ' ' <<<"${r#*:}"); do [[ " $REGION_LIST " == *" $g "* ]] || { echo "part ${r%%:*} owns the unknown region '$g'"; return; }; done; done
+  for p in b c; do [[ -f "$shd/install-hosts-mutations-$p-selftest.sh" ]] || { echo "part file install-hosts-mutations-$p-selftest.sh is missing"; return; }; done
+  for r in $PART_PINS; do sum=$((sum + ${r#*:})); done
+  [[ $((sum - PART_ADDED)) -eq $ORIG_TOTAL ]] || { echo "the pins sum to $sum, minus the $PART_ADDED added cases that is $((sum - PART_ADDED)), not the original $ORIG_TOTAL (a case dropped or added without the pins)"; return; }
+}
+parts_problem="$(parts_check)"; [[ -z "$parts_problem" ]] || { echo "FAIL - parts: $parts_problem" >&2; exit 1; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REAL_HOME="${HOME:-}"
 T="$(mktemp -d "${TMPDIR:-/tmp}/install-hosts-mut.XXXXXX")" || exit 1
@@ -273,6 +318,7 @@ FIXTURE="$root/scripts/tests/fixtures/install.base.sh.txt"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/install-baseline-guard.sh"   # guard_baseline, baseline_matches
 
 # --- the 21 mutations of the previous round (patterns updated to the work-directory code) ------------
+if owns early; then
 red "codex manifest not written" probe_manifest \
   'mv -f "$mf" "$manifest" || fail_step "cannot move the manifest into place"' \
   'if [[ "$cur_host" == claude ]]; then mv -f "$mf" "$manifest" || fail_step "cannot move the manifest into place"; fi'
@@ -299,6 +345,8 @@ red "manifest written before the copy finished" probe_first_fail \
   '|| fail_step "cannot create $cfg/skills and $cfg/agents"' '|| fail_step "cannot create $cfg/skills and $cfg/agents"
 echo premature > "$manifest"'
 red "lock removed" probe_lock_live 'for h in "${hosts[@]}"; do set_host "$h"; lock_host; done' ':'
+fi
+if owns baseline; then
 # the RENAMED mechanism, on synthetic inputs (no git history needed): control green, then two mutants RED
 bg_f="$T/bg.fixture"; bg_s="$T/bg.src"; printf 'a OLD b\nc\n' > "$bg_s"
 bg_mk() { printf '# BASELINE-FIXTURE-BEGIN\n# %s\n# BASELINE-FIXTURE-END\n%s' "$1" "$2" > "$bg_f"; }
@@ -311,6 +359,8 @@ if ! baseline_matches "$bg_f" "$bg_s"; then ok=$((ok+1)); echo "ok   - mutation 
 if guard_baseline "$FIXTURE"; then ok=$((ok+1)); echo "ok   - baseline fixture guard accepts the real fixture"; else bad=$((bad+1)); echo "FAIL - fixture guard rejects the real fixture"; fi
 c_baseline_mutant() { ! guard_baseline "$root/install.sh"; }   # the fixture replaced by the current script (what HEAD:install.sh is once committed)
 if c_baseline_mutant; then ok=$((ok+1)); echo "ok   - mutation baseline fixture replaced by HEAD: RED"; else bad=$((bad+1)); echo "FAIL - mutation baseline fixture replaced by HEAD: GREEN"; fi
+fi
+if owns modes; then
 red "explicit modes removed (umask AND the explicit chmods)" probe_modes \
   'host_umask() { if [[ "$cur_host" == codex ]]; then umask 022; else umask "$orig_umask"; fi; }' 'host_umask() { :; }' \
   'made_dirs+=("$cfg"); [[ "$cur_host" == codex ]] && chmod 0755 "$cfg"' 'made_dirs+=("$cfg")' \
@@ -325,8 +375,10 @@ if (( HAVE_TOML )); then
   holds "TOML escaper broken ALONE (quotes unescaped): the parse check refuses the role, nothing written (the second layer holds)" probe_toml_refused \
     'else if (ch == "\"") o = o "\\\""; else if (ch in c)' 'else if (ch in c)'
 else skipped=$((skipped+2)); echo "skip - TOML parse-check mutations: python3 has no tomllib here"; fi
+fi
 
 # --- the new mutations of this round -------------------------------------------------------------------
+if owns planted; then
 red "work dir created with a PREDICTABLE name (.prod-work.<pid>, mkdir)" probe_planted \
   'work="$(mktemp -d "$cfg/.prod-work.XXXXXXXX" 2>&1)" ||' 'work="$cfg/.prod-work.$$"; mkdir "$work" 2>&1 ||'
 red "stage created OUTSIDE the work dir (predictable .prod-stage.<pid>.<name>, cp -R)" probe_planted \
@@ -341,6 +393,8 @@ red "cleanup globs .prod-work.* (deletes a leftover it did not create)" probe_st
 red "rename into an existing destination without the free-name re-check" probe_race \
   '  [[ ! -e "$d" && ! -L "$d" ]] || fail_step "$d appeared while installing; not moving anything into it"' ':'
 red "signal handler exits immediately (between move-aside and move-in)" probe_sig "trap 'sig=143' TERM" "trap 'exit 143' TERM"
+fi
+if owns late; then
 red "lock stolen when its owner is dead" probe_lock_dead \
   'echo "install: stale lock $lk$old: its owner, pid $pid, is not running. Not stealing it: remove it with:  rm -rf '"'"'$lk'"'"'" >&2; exit 6' \
   'rm -rf "$lk"; mkdir "$lk"; return 0'
@@ -359,11 +413,42 @@ red "host-two pre-check moved after host one's commit" probe_twohost \
   'for h in "${hosts[@]}"; do set_host "$h"; precheck_host; done' ':' \
   '  install_host; r=$?' '  precheck_host; (( refuse_foreign )) && exit 5; install_host; r=$?'
 red "chmod a-w of the skills skipped" probe_chmod 'chmod -R a-w "${sp[@]}" || fail_step "cannot make the skills under $cfg/skills read-only"' ':'
+fi
 
 # --- nothing escaped to the real home ---------------------------------------------------------------
-c_home_clean() { [[ -z "$(find "$T"/h*/home -mindepth 1 2>/dev/null)" ]]; }
-if c_home_clean; then ok=$((ok+1)); echo "ok   - HOME stayed empty in every run"; else bad=$((bad+1)); echo "FAIL - something was written under a temp HOME"; fi
+c_home_clean() { [[ -z "$(find "$T"/h*/home -mindepth 1 2>/dev/null)" ]]; }   # every part scans ITS OWN private homes
+hname="HOME stayed empty in every run"; [[ $PART == a ]] || hname="$hname (part $PART)"
+if c_home_clean; then ok=$((ok+1)); echo "ok   - $hname"; else bad=$((bad+1)); echo "FAIL - something was written under a HOME (part $PART)"; fi
 
+# ---- part identity: the part is the letter in the invoked file name; the environment never selects one; a misnamed copy is refused
+if owns identity; then
+  pid="$T/pid"; mkdir -p "$pid"; cp "$shd"/install-hosts-mutations-selftest.sh "$shd"/install-hosts-mutations-[bc]-selftest.sh "$pid/"
+  mkdir -p "$pid/lib" "$pid/fixtures"; cp "$shd"/lib/install-baseline-guard.sh "$pid/lib/"
+  want_of() { local g r s="part=$1"; for g in $REGION_LIST; do for r in $PART_OWNS; do [[ "${r%%:*}" == "$1" && "+${r#*:}+" == *"+$g+"* ]] && s+=" $g"; done; done; printf '%s' "$s"; }
+  part_of() { env IH_MUT_PART="$2" PART="$2" bash "$1" --part-cases 2>/dev/null; }
+  pid_bad=""
+  [[ "$(part_of "$pid/install-hosts-mutations-selftest.sh" b)" == "$(want_of a)" && "$(part_of "$pid/install-hosts-mutations-selftest.sh" c)" == "$(want_of a)" ]] || pid_bad="main file with IH_MUT_PART/PART exported did not run exactly part a"
+  if [[ -z "$pid_bad" ]]; then ok=$((ok+1)); echo "ok   - part identity: this file run with another part's letter exported still runs exactly part a"; else bad=$((bad+1)); echo "FAIL - part identity: $pid_bad"; fi
+  pid_bad=""
+  for pl in b c; do [[ "$(part_of "$pid/install-hosts-mutations-$pl-selftest.sh" a)" == "$(want_of "$pl")" ]] || pid_bad="$pid_bad wrapper-$pl-with-a-exported"; done
+  if [[ -z "$pid_bad" ]]; then ok=$((ok+1)); echo "ok   - part identity: every wrapper (b, c) with part a exported runs exactly its own letter"; else bad=$((bad+1)); echo "FAIL - part identity: did not run its own part:$pid_bad"; fi
+  sed 's|^\. |PART=b; . |' "$pid/install-hosts-mutations-c-selftest.sh" >"$pid/lie.new"
+  if cmp -s "$pid/install-hosts-mutations-c-selftest.sh" "$pid/lie.new"; then bad=$((bad+1)); echo "FAIL - part identity: the lying-wrapper fixture did not change the wrapper"
+  else mv "$pid/lie.new" "$pid/install-hosts-mutations-c-selftest.sh"
+    if [[ "$(env bash "$pid/install-hosts-mutations-c-selftest.sh" --part-cases 2>/dev/null)" == "$(want_of c)" ]]; then ok=$((ok+1)); echo "ok   - part identity: a wrapper that sets PART=b itself still runs as c (the file name wins)"; else bad=$((bad+1)); echo "FAIL - part identity: a wrapper c that sets PART=b ran something else than part c"; fi; fi
+  pid_bad=""
+  cp "$shd/install-hosts-mutations-b-selftest.sh" "$pid/install-hosts-mutations-x-selftest.sh"; bash "$pid/install-hosts-mutations-x-selftest.sh" --part-cases >/dev/null 2>&1; [[ $? -eq 2 ]] || pid_bad="$pid_bad wrapper-as-x"
+  cp "$shd/install-hosts-mutations-b-selftest.sh" "$pid/other.sh"; bash "$pid/other.sh" --part-cases >/dev/null 2>&1; [[ $? -eq 2 ]] || pid_bad="$pid_bad wrapper-as-other.sh"
+  cp "$shd/install-hosts-mutations-selftest.sh" "$pid/install-hosts-mutations-b-selftest.sh"; bash "$pid/install-hosts-mutations-b-selftest.sh" --part-cases >/dev/null 2>&1; [[ $? -eq 2 ]] || pid_bad="$pid_bad main-as-b"
+  if [[ -z "$pid_bad" ]]; then ok=$((ok+1)); echo "ok   - part identity: a wrapper under another name and the main file under a part's name are refused (exit 2)"; else bad=$((bad+1)); echo "FAIL - part identity: not refused:$pid_bad"; fi
+fi
+# FAIL-only (adds no case): this part's ok + skipped equals its pin, the same whether tomllib exists or not (the skip of a missing tool is a case)
+want=""; for r in $PART_PINS; do [[ "${r%%:*}" == "$PART" ]] && want=${r#*:}; done
+[[ $((ok + skipped)) -eq ${want:--1} ]] || { bad=$((bad+1)); echo "FAIL - parts: part $PART ran $((ok + skipped)) cases (ok + skipped), its pin is ${want:-none}"; }
+
+# identity, checked in EVERY part with code independent of the derivation above: the letter the invoked file name spells, read by sed
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^install-hosts-mutations-\([bc]\)-selftest\.sh$/\1/p' -e 's/^install-hosts-mutations-selftest\.sh$/a/p')"
+[[ -n "$exp_part" && "$exp_part" == "$PART" ]] || { bad=$((bad+1)); echo "FAIL - part identity: the invoked file '${0##*/}' spells part '${exp_part:-none}', this run is part '$PART'"; }
 echo "installer runs (without --verify): $installs"
-echo "$ok ok, $bad failed, $skipped skipped"
+echo "$ok ok, $bad failed, $skipped skipped (part=$PART)"
 [[ $bad == 0 ]]
