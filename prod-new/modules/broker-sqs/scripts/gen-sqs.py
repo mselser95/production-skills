@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""gen-sqs.py - render sqs/elasticmq.conf and sqs/terraform/queues.auto.tfvars.json
+from sqs/queues.yaml. Python stdlib only; run it with `python3 -I`.
+
+  gen-sqs.py [--root DIR]            write the generated files
+  gen-sqs.py [--root DIR] --check    write nothing; exit 1 if a file differs (diff-clean gate)
+
+Exit: 0 ok, 1 stale/invalid definitions. Errors are `RULE: message` lines on stderr.
+"""
+import json
+import os
+import re
+import sys
+
+FIELDS = {  # key -> type
+    "name": str, "fifo": bool, "content_based_deduplication": bool,
+    "visibility_timeout_seconds": int, "processing_p99_seconds": int,
+    "message_retention_seconds": int, "dlq_message_retention_seconds": int,
+    "receive_wait_time_seconds": int, "max_receive_count": int, "sse": str,
+}
+NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,70}$")  # the logical name; .fifo is added from `fifo`
+
+
+class Bad(Exception):
+    pass
+
+
+def scalar(raw, where):
+    raw = raw.strip()
+    if raw in ("true", "false"):
+        return raw == "true"
+    if re.fullmatch(r"-?[0-9]+", raw):
+        if not re.fullmatch(r"0|-?[1-9][0-9]*", raw):
+            raise Bad("YAML-SUBSET: %s: integer %r has a leading zero or is -0" % (where, raw))
+        return int(raw)
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", raw):
+        return raw
+    raise Bad("YAML-SUBSET: %s: unsupported value %r" % (where, raw))
+
+
+def parse(text):
+    queues, cur, seen_head = [], None, False
+    for n, line in enumerate(text.splitlines(), 1):
+        line = re.sub(r"(^|\s)#.*$", "", line).rstrip()
+        if not line.strip():
+            continue
+        where = "line %d" % n
+        if line == "queues:":
+            if seen_head:
+                raise Bad("YAML-SUBSET: %s: duplicate `queues:` header" % where)
+            seen_head = True
+            continue
+        m = re.fullmatch(r"(  - |    )([a-z0-9_]+): (.+)", line)
+        if not seen_head or not m:
+            raise Bad("YAML-SUBSET: %s: expected `queues:` then `  - key: v` / `    key: v`" % where)
+        if m.group(1) == "  - ":
+            cur = {}
+            queues.append(cur)
+        elif cur is None:
+            raise Bad("YAML-SUBSET: %s: key before the first `- `" % where)
+        if m.group(2) in cur:
+            raise Bad("YAML-SUBSET: %s: duplicate key %s" % (where, m.group(2)))
+        cur[m.group(2)] = scalar(m.group(3), where)
+    if not queues:
+        raise Bad("SCHEMA: no queues")
+    return queues
+
+
+def validate(queues):
+    names = set()
+    for q in queues:
+        nm = q.get("name", "?")
+        for k, t in FIELDS.items():
+            if k not in q:
+                raise Bad("SCHEMA: %s: missing %s" % (nm, k))
+            if type(q[k]) is not t:
+                raise Bad("SCHEMA: %s: %s must be %s" % (nm, k, t.__name__))
+        extra = set(q) - set(FIELDS)
+        if extra:
+            raise Bad("SCHEMA: %s: unknown keys %s" % (nm, sorted(extra)))
+        if not NAME_RE.match(nm):
+            raise Bad("NAME: %s: bad queue name (letters, digits, - _ ; no .fifo suffix, it comes from `fifo`)" % nm)
+        if q["content_based_deduplication"] and not q["fifo"]:
+            raise Bad("DEDUP: %s: content_based_deduplication needs a FIFO queue" % nm)
+        if q["receive_wait_time_seconds"] != 20:
+            raise Bad("LONG-POLL: %s: receive_wait_time_seconds must be 20" % nm)
+        if not 1 <= q["max_receive_count"] <= 1000:
+            raise Bad("REDRIVE: %s: max_receive_count must be 1..1000" % nm)
+        if not 0 <= q["visibility_timeout_seconds"] <= 43200:
+            raise Bad("VISIBILITY: %s: visibility_timeout_seconds must be 0..43200" % nm)
+        if q["visibility_timeout_seconds"] < 6 * q["processing_p99_seconds"]:
+            raise Bad("VISIBILITY: %s: visibility_timeout_seconds must be >= 6 x processing_p99_seconds" % nm)
+        for k in ("message_retention_seconds", "dlq_message_retention_seconds"):
+            if not 60 <= q[k] <= 1209600:
+                raise Bad("RETENTION: %s: %s must be 60..1209600" % (nm, k))
+        if q["dlq_message_retention_seconds"] <= q["message_retention_seconds"]:
+            raise Bad("RETENTION: %s: DLQ retention must exceed the source retention" % nm)
+        if q["sse"] != "sqs":
+            raise Bad("SSE: %s: only sse: sqs is supported (kms needs a key ARN and kms IAM statements, not built yet)" % nm)
+        for n2 in (nm, nm + "-dlq"):
+            if n2 in names:
+                raise Bad("DUPLICATE: queue name %s declared twice" % n2)
+            names.add(n2)
+
+
+def phys(nm, fifo):
+    return nm + ".fifo" if fifo else nm
+
+
+def expand(queues):
+    """Physical queues for the emulator: every source followed by its same-type DLQ."""
+    out = []
+    for q in queues:
+        base = {"fifo": q["fifo"], "visibility_timeout_seconds": q["visibility_timeout_seconds"],
+                "receive_wait_time_seconds": q["receive_wait_time_seconds"],
+                "content_based_deduplication": q["content_based_deduplication"]}
+        dlq = phys(q["name"] + "-dlq", q["fifo"])
+        out.append(dict(base, name=phys(q["name"], q["fifo"]), dlq_name=dlq, max_receive_count=q["max_receive_count"]))
+        out.append(dict(base, name=dlq, dlq_name=None, max_receive_count=None))
+    return out
+
+
+def render_hocon(recs):
+    o = ["# GENERATED by scripts/gen-sqs.py from sqs/queues.yaml. Do not edit.",
+         "# ElasticMQ has no retention, SSE or redrive-allow setting: those are real-SQS only (terraform/).",
+         'include classpath("application.conf")', "",
+         "node-address {", '  protocol = http', '  host = localhost', '  port = 9324', '  context-path = ""', "}", "",
+         "rest-sqs {", "  enabled = true", '  bind-port = 9324', '  bind-hostname = "0.0.0.0"', '  sqs-limits = strict', "}", "",
+         "queues {"]
+    for r in recs:
+        o.append('  "%s" {' % r["name"])
+        o.append("    defaultVisibilityTimeout = %d seconds" % r["visibility_timeout_seconds"])
+        o.append("    receiveMessageWait = %d seconds" % r["receive_wait_time_seconds"])
+        if r["fifo"]:
+            o.append("    fifo = true")
+            o.append("    contentBasedDeduplication = %s" % str(r["content_based_deduplication"]).lower())
+        if r["dlq_name"]:
+            o.append("    deadLettersQueue {")
+            o.append('      name = "%s"' % r["dlq_name"])
+            o.append("      maxReceiveCount = %d" % r["max_receive_count"])
+            o.append("    }")
+        o.append("  }")
+    o.append("}")
+    return "\n".join(o) + "\n"
+
+
+def render_tfvars(queues):
+    """The shape of infra-terraform's modules/sqs-queue variable `queues` (frozen contract): keyed by the
+    logical name (no .fifo, no DLQ entries: the module builds `<name>-dlq` itself)."""
+    return json.dumps({"queues": {q["name"]: {
+        "fifo": q["fifo"],
+        "content_based_deduplication": q["content_based_deduplication"],
+        "visibility_timeout_seconds": q["visibility_timeout_seconds"],
+        "receive_wait_time_seconds": q["receive_wait_time_seconds"],
+        "message_retention_seconds": q["message_retention_seconds"],
+        "max_receive_count": q["max_receive_count"],
+        "dlq_message_retention_seconds": q["dlq_message_retention_seconds"],
+        "sse": {"mode": q["sse"], "data_key_reuse_seconds": 300},
+        "tags": {"monitor": "true"},
+    } for q in queues}}, indent=2, sort_keys=True) + "\n"
+
+
+def main(argv):
+    root, check = None, False
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a == "--check":
+            check = True
+        elif a == "--root" and args:
+            root = args.pop(0)
+        else:
+            sys.stderr.write("usage: gen-sqs.py [--root DIR] [--check]\n")
+            return 2
+    root = root or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sqs")
+    try:
+        with open(os.path.join(root, "queues.yaml"), encoding="utf-8") as f:
+            queues = parse(f.read())
+        validate(queues)
+    except (Bad, OSError) as e:
+        sys.stderr.write("%s\n" % e)
+        return 1
+    recs = expand(queues)
+    outs = {"elasticmq.conf": render_hocon(recs),
+            os.path.join("terraform", "queues.auto.tfvars.json"): render_tfvars(queues)}
+    rc = 0
+    for rel, want in outs.items():
+        p = os.path.join(root, rel)
+        have = None
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as f:
+                have = f.read()
+        if check:
+            if have != want:
+                sys.stderr.write("STALE: %s differs from what queues.yaml renders (run: make -C sqs gen)\n" % rel)
+                rc = 1
+        elif have != want:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(want)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

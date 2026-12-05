@@ -1,0 +1,33 @@
+# sqs/queues.yaml - the ONE source of truth for the queues.
+#
+# Restricted YAML (the generator has no YAML library, only the stdlib): a top-level
+# `queues:` list of flat `key: value` maps, `#` comments, scalars only. Anything else
+# is refused by scripts/gen-sqs.py. Schema: queues.schema.json.
+# Edit this file, then run `make -C sqs gen`; never hand-edit the generated files
+# (elasticmq.conf, terraform/queues.auto.tfvars.json): `make check-fast` diffs them.
+#
+# `name` is the LOGICAL name (no .fifo; the physical name adds it when fifo: true).
+# Only SOURCE queues are declared. Every one gets a dead-letter queue of the SAME type
+# (`<name>-dlq`, FIFO stays FIFO, `.fifo` suffix last). sse: only `sqs` for now with a redrive policy and a
+# redrive-allow policy limited to that source. DLQ retention must exceed the source's.
+queues:
+  - name: orders
+    fifo: true
+    content_based_deduplication: false
+    visibility_timeout_seconds: 60
+    processing_p99_seconds: 10
+    message_retention_seconds: 345600
+    dlq_message_retention_seconds: 1209600
+    receive_wait_time_seconds: 20
+    max_receive_count: 5
+    sse: sqs
+  - name: events
+    fifo: false
+    content_based_deduplication: false
+    visibility_timeout_seconds: 120
+    processing_p99_seconds: 20
+    message_retention_seconds: 345600
+    dlq_message_retention_seconds: 1209600
+    receive_wait_time_seconds: 20
+    max_receive_count: 3
+    sse: sqs

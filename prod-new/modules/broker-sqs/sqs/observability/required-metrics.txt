@@ -1,0 +1,7 @@
+# Metrics the alert rules depend on; yace.yml must export each (CloudWatch name) and
+# alerts/sqs.rules.yml must use each (Prometheus name). Format: <CloudWatchName> <prometheus_name>
+ApproximateAgeOfOldestMessage aws_sqs_approximate_age_of_oldest_message_maximum
+ApproximateNumberOfMessagesVisible aws_sqs_approximate_number_of_messages_visible_maximum
+NumberOfMessagesSent aws_sqs_number_of_messages_sent_sum
+NumberOfMessagesReceived aws_sqs_number_of_messages_received_sum
+NumberOfMessagesDeleted aws_sqs_number_of_messages_deleted_sum

@@ -1,0 +1,45 @@
+groups:
+  - name: sqs
+    rules:
+      - alert: SqsOldestMessageAgeHigh
+        expr: max by (dimension_QueueName) (aws_sqs_approximate_age_of_oldest_message_maximum{dimension_QueueName!~".*-dlq(\\.fifo)?"}) > 300
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "SQS queue {{ $labels.dimension_QueueName }}: oldest message older than 300 s"
+          runbook: "sqs/observability/RUNBOOK.md#sqsoldestmessageagehigh"
+      - alert: SqsOldestMessageAgeCritical
+        expr: max by (dimension_QueueName) (aws_sqs_approximate_age_of_oldest_message_maximum{dimension_QueueName!~".*-dlq(\\.fifo)?"}) > 900
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "SQS queue {{ $labels.dimension_QueueName }}: oldest message older than 900 s"
+          runbook: "sqs/observability/RUNBOOK.md#sqsoldestmessageagecritical"
+      - alert: SqsDlqNotEmpty
+        expr: max by (dimension_QueueName) (aws_sqs_approximate_number_of_messages_visible_maximum{dimension_QueueName=~".*-dlq(\\.fifo)?"}) > 0
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "SQS dead-letter queue {{ $labels.dimension_QueueName }} holds messages"
+          runbook: "sqs/observability/RUNBOOK.md#sqsdlqnotempty"
+      - alert: SqsConsumersStalled
+        expr: sum by (dimension_QueueName) (aws_sqs_number_of_messages_sent_sum) > 0 and sum by (dimension_QueueName) (aws_sqs_number_of_messages_deleted_sum) == 0
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: "SQS queue {{ $labels.dimension_QueueName }}: messages sent, none deleted"
+          runbook: "sqs/observability/RUNBOOK.md#sqsconsumersstalled"
+      - alert: SqsRedeliveryChurn
+        expr: sum by (dimension_QueueName) (aws_sqs_number_of_messages_received_sum) / sum by (dimension_QueueName) (aws_sqs_number_of_messages_deleted_sum) > 2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "SQS queue {{ $labels.dimension_QueueName }}: received/deleted ratio above 2 (visibility too short or poison messages)"
+          runbook: "sqs/observability/RUNBOOK.md#sqsredeliverychurn"
+      - alert: SqsMetricsAbsent
+        expr: absent(aws_sqs_approximate_age_of_oldest_message_maximum)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "No SQS metrics: exporter down, credentials broken or no queue tagged monitor=true"
+          runbook: "sqs/observability/RUNBOOK.md#sqsmetricsabsent"

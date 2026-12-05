@@ -1,0 +1,4 @@
+# pip pins for the IAM and schema lint (resolved 2026-12-04). parliament needs pkg_resources, so setuptools < 81.
+parliament==1.6.4
+setuptools==80.10.2
+jsonschema==4.26.0

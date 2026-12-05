@@ -1,0 +1,33 @@
+# sqs/image.lock - the pinned images of this module. Line format `key = value`, `#` comments.
+# Read by scripts/sqs-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
+# Reproduce (checked 2026-12-04):
+#   docker buildx imagetools inspect softwaremill/elasticmq-native:1.7.1
+#   docker buildx imagetools inspect amazon/aws-cli:2.42.4
+#   docker buildx imagetools inspect quay.io/prometheus/prometheus:v3.16.0
+#   docker buildx imagetools inspect quay.io/prometheuscommunity/yet-another-cloudwatch-exporter:v0.68.0
+# ElasticMQ 2.0.0-rc1 is NOT used: release candidate. Revisit when 2.0.0 ships.
+# aws-cli 2.42.4 was pushed 2026-11-25 (>= 7 days old on the verification date); newer tags are younger.
+
+verified_utc = 2026-12-04
+
+elasticmq.image = softwaremill/elasticmq-native
+elasticmq.tag = 1.7.1
+elasticmq.digest = sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+
+awscli.image = amazon/aws-cli
+awscli.tag = 2.42.4
+awscli.digest = sha256:4a1a668837d5f97ced202e03827da1bc0b48cda946be89909cd7a02023f62921
+
+promtool.image = quay.io/prometheus/prometheus
+promtool.tag = v3.16.0
+promtool.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
+
+yace.image = quay.io/prometheuscommunity/yet-another-cloudwatch-exporter
+yace.tag = v0.68.0
+yace.digest = sha256:651b4041d9c3289f7766fac755127fe610ed7857c6dec687dc66015b7ac987be
+
+# parliament is a pip package, run in a pinned python image with no network after install.
+parliament.version = 1.6.4
+python.image = python
+python.tag = 3.14.4-slim
+python.digest = sha256:2ca02f32b4d9d893863367ce07ec1972819f476dd38d8612f2a9cb6a41cbb727
