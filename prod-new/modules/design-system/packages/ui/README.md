@@ -5,7 +5,7 @@ theme custom properties, no CSS-in-JS runtime, no utility framework, no React Se
 `use server` directive anywhere, no `react-server-dom-*`).
 
 Public surface (`src/index.ts`): `Button`, `BUTTON_VARIANTS`, `BUTTON_SIZES`, `Checkbox`, `Input`, `INPUT_TYPES`, `Switch` and the types `DistributiveOmit`, `NameContent`,
-`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `Skeleton`, `SKELETON_SHAPES`, `Pagination`, `paginationWindow`, `EmptyState`, `EMPTY_STATE_HEADING_LEVELS` and the types `SkeletonProps`, `SkeletonShape`, `PaginationProps`, `PaginationItem`, `EmptyStateProps`, `EmptyStateHeadingLevel`. Also `Progress`, `PROGRESS_DEFAULT_MAX`, `AppBar`, `APP_BAR_HEADING_LEVELS`, `APP_BAR_POSITIONS`, `DataTable`, `DATA_TABLE_ALIGNS`, `DATA_TABLE_SORT_DIRECTIONS`, `Tabs`, `TABS_ORIENTATIONS`, `TABS_ACTIVATIONS`, `Menu` and the types `ProgressProps`, `AppBarProps`, `AppBarHeadingLevel`, `AppBarPosition`, `DataTableProps`, `DataTableColumn`, `DataTableSort`, `DataTableSortDirection`, `DataTableSortValue`, `DataTableAlign`, `TabsProps`, `TabItem`, `TabsOrientation`, `TabsActivation`, `MenuProps`, `MenuItem`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
+`ButtonProps`, `ButtonVariant`, `ButtonSize`, `CheckboxProps`, `InputProps`, `InputType`, `SwitchProps`. Also `Textarea`, `TEXTAREA_DEFAULT_ROWS` and its type `TextareaProps`, `IconButton`, `Badge`, `BADGE_TONES`, `Card`, `CARD_HEADING_LEVELS`, `Callout`, `CALLOUT_TONES`, `CALLOUT_ROLES` and the types `IconButtonProps`, `NamedByAttribute`, `BadgeProps`, `BadgeTone`, `CardProps`, `CardHeadingLevel`, `CalloutProps`, `CalloutTone`, `CalloutRole`. Also `Skeleton`, `SKELETON_SHAPES`, `Pagination`, `paginationWindow`, `EmptyState`, `EMPTY_STATE_HEADING_LEVELS` and the types `SkeletonProps`, `SkeletonShape`, `PaginationProps`, `PaginationItem`, `EmptyStateProps`, `EmptyStateHeadingLevel`. Also `Progress`, `PROGRESS_DEFAULT_MAX`, `AppBar`, `APP_BAR_HEADING_LEVELS`, `APP_BAR_POSITIONS`, `DataTable`, `DATA_TABLE_ALIGNS`, `DATA_TABLE_SORT_DIRECTIONS`, `Tabs`, `TABS_ORIENTATIONS`, `TABS_ACTIVATIONS`, `Menu` and the types `ProgressProps`, `AppBarProps`, `AppBarHeadingLevel`, `AppBarPosition`, `DataTableProps`, `DataTableColumn`, `DataTableSort`, `DataTableSortDirection`, `DataTableSortValue`, `DataTableAlign`, `TabsProps`, `TabItem`, `TabsOrientation`, `TabsActivation`, `MenuProps`, `MenuItem`. Also `Num`, `NUM_FORMATS`, `NUM_NOTATIONS`, `NUM_SIGN_DISPLAYS`, `Divider`, `DIVIDER_ORIENTATIONS`, `DIVIDER_SPACINGS` and the types `NumProps`, `NumFormat`, `NumNotation`, `NumSignDisplay`, `DividerProps`, `DividerOrientation`, `DividerSpacing`. Also `RadioGroup`, `Radio`, `RADIO_GROUP_ORIENTATIONS` and the types `RadioGroupProps`, `RadioProps`, `RadioGroupOrientation`. Also `Select` and its type `SelectProps`. Also `Link`, `LINK_VARIANTS` and the types `LinkProps`, `LinkVariant`. No default exports.
 
 ## Decisions (public sources; checked 2026-11-28 against the registry)
 
@@ -725,6 +725,58 @@ Keys. On the trigger: Enter and Space (the native click) open on the first item;
 - **States covered**: closed, open by each key, an empty list, a disabled item, type-ahead, Escape, Tab, a press outside, a caller handler that cancels, a caller class, a ref, an own `id`.
 - **Accessibility**: `aria-expanded` follows the state; the menu is named by its trigger; the current item is the focused one, shown by a background and, in forced colours, an outline (`:focus`, so it also covers focus that arrives by the first press, not only by keyboard); the open trigger gets a thicker border and a disabled item the system disabled-text colour in forced colours.
 - **Not checked here**: how a screen reader announces the menu and its items; placement near the edge of the viewport (the list does not flip); a menu inside an `overflow` clip (it is clipped); the stacking order against other overlays (the list takes `--ds-z-index-dropdown` and nothing more); a very long label (the list does not wrap).
+
+## Num
+
+A number for reading in tables and summaries: a native `<data value="<String(value)>">` whose text is the number formatted by `Intl.NumberFormat`. The text is the whole accessible content (no `aria-label`). Digits are tabular (`font-variant-numeric: tabular-nums`), so a column lines up where the engine supports it.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `value` | `number \| bigint` | required | NaN and the infinities do not format: they render the fallback |
+| `format` | `'decimal' \| 'percent' \| 'currency' \| 'unit'` (`NumFormat`, listed in `NUM_FORMATS`) | `decimal` | `Intl.NumberFormat`'s `style` option, renamed so it does not shadow React's inline-CSS `style` |
+| `currency` | `string` (an ISO 4217 code) | none | required with `format="currency"` and not allowed with any other format; `NumProps` is a union, so the types refuse the mismatch |
+| `unit` | `string` (an `Intl` unit identifier) | none | required with `format="unit"` and not allowed with any other format |
+| `locale` | `string` (a BCP 47 tag, `de-DE`) | the runtime's locale | passed to `Intl.NumberFormat` |
+| `minimumFractionDigits`, `maximumFractionDigits` | `number` | `Intl`'s own | passed to `Intl.NumberFormat` |
+| `signDisplay` | `'auto' \| 'always' \| 'exceptZero' \| 'never' \| 'negative'` (`NumSignDisplay`, listed in `NUM_SIGN_DISPLAYS`) | `auto` | passed to `Intl.NumberFormat` |
+| `notation` | `'standard' \| 'compact'` (`NumNotation`, listed in `NUM_NOTATIONS`) | `standard` | `compact` writes `1.2K`; the element then carries a `title` with the full standard-notation number, written after the rest props |
+| `children`, `style` | not props | none | omitted by the type: the text is the formatted number, and `style` is left out so the Intl `style` option is spelled `format`. The `<data>` element's own `value` attribute is written by the component from the `value` prop |
+| `className`, `ref`, native `data` attributes | as on a `data` | none | the rest props land on the `<data>`; `ref` reaches it; `className` is joined after the component's own |
+
+```tsx
+<Num value={1234.5} format="currency" currency="EUR" locale="de-DE" />
+<Num value={0.256} format="percent" maximumFractionDigits={1} />
+<Num value={1_200_000} notation="compact" />
+```
+
+It never throws. NaN, an infinity, a missing currency or unit, a bad locale or bad digit options render an en dash with the raw value in `data-raw` and no `value` attribute, and report ONCE in development.
+
+- **States covered**: each format, currency, unit, a locale, fraction digits, each sign display, standard and compact notation, a bigint, a value that cannot be formatted, a caller class, a ref.
+- **Accessibility**: the formatted text is the accessible content; the `<data>` element adds no role. The en dash fallback carries no number, so the raw value is in `data-raw` for tooling, not for assistive technology.
+- **Not checked here**: how a screen reader reads the formatted text in each locale; the shapes `Intl` gives in an engine without full locale data; whether tabular digits are supported (without them the digits are proportional: legible, not aligned).
+
+## Divider
+
+A static separator (WAI-ARIA `separator`, not focusable): an `<hr>` by default, which carries the implicit separator role. Vertical renders a `div` with `role="separator"` and `aria-orientation="vertical"`; horizontal omits `aria-orientation`, it being the default. The rule is drawn with the subtle border token and stays visible in forced-colours mode.
+
+| Prop | Type | Default | Notes |
+|---|---|---|---|
+| `orientation` | `'horizontal' \| 'vertical'` (`DividerOrientation`, listed in `DIVIDER_ORIENTATIONS`) | `horizontal` | an invalid value at run time falls back to `horizontal` and is reported once in development |
+| `decorative` | `boolean` | `false` | a purely visual rule inside a group: a `div` with `role="none"`, no `aria-*`, and the `title` is dropped (a title on the none role would make it an unknown in real browsers) |
+| `spacing` | `'none' \| 'sm' \| 'md' \| 'lg'` (`DividerSpacing`, listed in `DIVIDER_SPACINGS`) | `none` | the margin across the rule, from the stack (horizontal) or inline (vertical) spacing tokens; an invalid value falls back to `none` and is reported once |
+| `id`, `title`, `lang`, `dir`, lower-case `data-*` | as on an `hr` | none | the only caller attributes that reach the DOM; `title` is dropped when `decorative` |
+| `className`, `ref` | as on an `hr` (`ref` is a `Ref<HTMLElement>`) | none | `className` is joined after the component's own; `ref` reaches the element |
+| everything else (`role`, `aria-*`, `tabIndex`, event handlers, `children`, `style`, markup injection) | not props | none | dropped at run time, whatever the types said, and reported once in development |
+
+```tsx
+<Divider />
+<Divider orientation="vertical" spacing="md" />
+<Divider decorative />
+```
+
+- **States covered**: horizontal and vertical, decorative, each spacing, an invalid orientation or spacing, an attribute that is not allowed, a data attribute, a title (kept, and dropped when decorative), a caller class, a ref.
+- **Accessibility**: a horizontal rule is an `hr` with the implicit separator role; a vertical one is a `div` with the separator role and `aria-orientation="vertical"`; a decorative one has the none role and no separator semantics. A separator is static and has no accessible name, so none is asked for.
+- **Not checked here**: how a screen reader announces a separator; the rule's height or width against a real layout (a vertical rule stretches only inside a flex or grid container with a cross size); contrast of the subtle border colour on the page.
 
 ## Form-control rules the stylesheets follow
 

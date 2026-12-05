@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { Num } from '../../src/components/Num/Num.tsx';
-import type { NumProps } from '../../src/components/Num/Num.tsx';
+import { Num } from '../../src/index.ts';
+import type { NumProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 

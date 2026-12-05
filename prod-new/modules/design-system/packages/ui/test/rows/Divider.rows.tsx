@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from 'react';
-import { Divider } from '../../src/components/Divider/Divider.tsx';
-import type { DividerProps } from '../../src/components/Divider/Divider.tsx';
+import { Divider } from '../../src/index.ts';
+import type { DividerProps } from '../../src/index.ts';
 import { declareCallbacks } from '../support/rendered.ts';
 import type { Overridable, Row } from '../support/rendered.ts';
 
