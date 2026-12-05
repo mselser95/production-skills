@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# live.sh -- the paid run behind `make eval-live`: every corpus task x both
-# hosts x both arms x N reps, one row each, then the report beside the results.
+# live.sh -- the paid run behind `make eval-live`: every corpus task (of the SPLIT) x both
+# hosts x the three arms x N reps, one row each, then the report beside the results.
 # It spends real money, so it refuses to run unless EVAL_LIVE=1 and always
 # prints the plan first.
 #   N=3                      reps per cell
 #   EVAL_MODEL_CLAUDE / EVAL_MODEL_CODEX   optional model per host
 #   EVAL_HOSTS="claude codex"              hosts to run
+#   SPLIT=dev|heldout|all                  which tasks (task.json "split"); default all; anything else exits 2
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,14 +14,26 @@ repo="$(cd "$here/../.." && pwd)"
 n="${N:-3}" hosts="${EVAL_HOSTS:-claude codex}"
 tasks=()
 corpus="${EVAL_CORPUS:-$here/corpus}"   # a PATH, never evaluated
-for t in "$corpus"/*/*/; do [[ -f "$t/task.json" ]] && tasks+=("${t%/}"); done
+split="${SPLIT:-all}"
+case "$split" in dev|heldout|all) ;; *) echo "eval-live: SPLIT must be dev|heldout|all (got '$split')" >&2; exit 2 ;; esac
+# a paid run on the stub host is meaningless: refused, unless the corpus is a throwaway one (the selftest's own live.sh cases)
+if [[ "${EVAL_LIVE:-0}" == 1 && " $hosts " == *" stub "* && "$(cd "$corpus" 2>/dev/null && pwd -P)" == "$(cd "$here/corpus" && pwd -P)" ]]; then
+  echo "eval-live: REFUSING -- EVAL_HOSTS includes the stub host: a paid run on a fake host measures nothing" >&2; exit 2
+fi
+for t in "$corpus"/*/*/; do
+  [[ -f "$t/task.json" ]] || continue
+  if [[ "$split" != all ]]; then
+    [[ "$(python3 -I -B "$here/lib/jget.py" "$t/task.json" split 2>/dev/null)" == "$split" ]] || continue
+  fi
+  tasks+=("${t%/}")
+done
 sha="$(cd "$repo" && git log -1 --format=%h -- benchmarks/eval 2>/dev/null)"; sha="${sha:-unknown}"
 seed="${EVAL_SEED:-$(date -u +%s)}"
 # one file per live run (UTC date AND time): a same-day rerun cannot append duplicate reps
 res="${EVAL_RESULTS_DIR:-$here/results}/$(date -u +%Y-%m-%dT%H%M%SZ)-$sha.jsonl"
 mkdir -p "$(dirname "$res")"
-cells=$(( ${#tasks[@]} * $(wc -w <<<"$hosts") * 2 * n ))
-echo "eval-live plan: ${#tasks[@]} task(s) x hosts [$hosts] x arms [skill bare] x $n rep(s) = $cells cell(s)"
+cells=$(( ${#tasks[@]} * $(wc -w <<<"$hosts") * 3 * n ))
+echo "eval-live plan: split $split, ${#tasks[@]} task(s) x hosts [$hosts] x arms [skill bare sabotaged] x $n rep(s) = $cells cell(s)"
 echo "  results: $res (+ .md beside it)"
 echo "  arm-order seed: $seed (stored in every row as order_seed)"
 if [[ "${EVAL_LIVE:-0}" != 1 ]]; then

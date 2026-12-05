@@ -12,7 +12,7 @@
 #
 # Row also carries kind and language (task.json) and output_valid (null without a schema, else: did the agent's
 #   output parse as a JSON object).
-# Usage: run.sh --task <task-dir> --arm skill|bare --host claude|codex|stub
+# Usage: run.sh --task <task-dir> --arm skill|bare|sabotaged --host claude|codex|stub
 #               --rep N --out <results.jsonl> [--model M]
 # Env:   EVAL_KEEP=1          keep the cell's `work` and the harness's own captures/logs (printed to stderr). The agent-writable
 #                             areas (home, gocache, celltmp, sbx.*) are removed as in any run, and `work` is scanned first: a file
@@ -63,7 +63,7 @@ while [[ $# -gt 0 ]]; do
 done
 die() { echo "run.sh: $*" >&2; exit 2; }
 [[ -d "$task" && -f "$task/task.json" ]] || die "--task must be a task dir with task.json"
-[[ "$arm" == skill || "$arm" == bare ]] || die "--arm must be skill|bare"
+[[ "$arm" == skill || "$arm" == bare || "$arm" == sabotaged ]] || die "--arm must be skill|bare|sabotaged"
 # HOSTS ARE AN EXPLICIT LIST, never a lookup of whatever file the name happens to reach (`--host ../lib/live` is a path; `CODEX` is
 # hosts/codex.sh on a case-insensitive filesystem): the shape is checked first, then membership. Nothing has run or been created yet.
 HOSTS="stub codex claude"
@@ -192,7 +192,7 @@ scrub_cell() {
   local o keepwork=()
   [[ "${EVAL_KEEP:-0}" == 1 ]] && keepwork=(--keep work)
   o="$(python3 -I -B "$here/lib/scrub.py" rmcell "$tmp" --keep prompt.txt --keep agent-output.txt --keep usage.json --keep host.log \
-    --keep grade.out --keep grade.err --keep cell-tampered --keep .eval-keep --keep .eval-live --keep .secrets --keep cred-paths.txt ${keepwork[@]+"${keepwork[@]}"} 2>&1)" \
+    --keep grade.out --keep grade.err --keep cell-tampered --keep .eval-keep --keep .eval-live --keep .secrets --keep cred-paths.txt --keep stub-record.txt --keep stub-skills ${keepwork[@]+"${keepwork[@]}"} 2>&1)" \
     || scrub_fail="${scrub_fail:-$tmp}"
   scrub_note "$o"
   if [[ -n "$scrub_fail" ]]; then echo "run.sh: SCRUB FAILED: $scrub_fail is still on disk and may hold a copy of the credential; remove $tmp by hand (error: scrub-failed)" >&2; fi
@@ -254,6 +254,16 @@ else
       printf '\nUse the %s skill for this.\n' "$skill" >>"$promptf"
     else
       err="skill dir $skill/SKILL.md not found under $skills_root"
+    fi
+  elif [[ "$arm" == sabotaged ]]; then
+    # same install path as skill, but the installed copy is the sabotaged one (lib/sabotage.py: the real frontmatter + sabotage/<skill>.md,
+    # references/ dropped); a skill without a committed sabotage text is an error row, never a silent real skill
+    if [[ -f "$skills_root/$skill/SKILL.md" && -f "$here/sabotage/$skill.md" ]]; then
+      mkdir -p "$home/skills"
+      python3 -I -B "$here/lib/sabotage.py" "$skills_root/$skill" "$here/sabotage/$skill.md" "$home/skills/$skill" || err="cannot build the sabotaged skill"
+      printf '\nUse the %s skill for this.\n' "$skill" >>"$promptf"
+    else
+      err="skill dir $skill/SKILL.md or sabotage/$skill.md not found"
     fi
   fi
   if [[ -z "$err" ]]; then

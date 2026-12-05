@@ -34,6 +34,14 @@ task passes when no false defect is raised, so a positive number still means the
 helps). Each carries its own interval and verdict, and `insufficient tasks (n=k)` when
 fewer than 5 paired tasks OF THAT KIND AND LANGUAGE exist.
 
+Third arm `sabotaged` (run.sh: the skill's frontmatter + a committed harmful procedure, no references/): when a
+file has sabotaged rows, a second table gives the paired `skill-sabotaged` estimate per the same key, with the same task
+bootstrap, interval and verdict rule ("helps" = the real skill beats the sabotaged one; insufficient when < 5 paired
+tasks), and per (skill, host, model, sandbox, split, language) one NON-VACUITY line: "non-vacuous" ONLY when the
+skill-sabotaged interval on kind `seeded` (recall) is entirely above 0 with >= 5 paired tasks. Clean tasks do not
+decide it: a clean task passes when no false defect is raised, so skill-sabotaged there is a false-positive-rate
+difference (printed as an informational line, never part of the verdict). Not pooled across kinds or languages.
+
 A line that is not a JSON object, or a row without "kind" or "language", is an error (file:line, exit 1):
 never dropped.
 Exit: 0 ok | 1 unparseable line | 2 no rows.
@@ -49,6 +57,7 @@ Z = 1.959964
 SEED = 20260601
 RESAMPLES = 10000
 MIN_TASKS = 5
+SCHEMA_WARN = 0.2   # share of an arm's rows with metrics.schema_error above which a non-vacuity verdict may reflect FORMAT, not quality
 
 
 def wilson(k, n):
@@ -162,20 +171,20 @@ def verdict(lo, hi, m):
     return "no evidence"
 
 
-def diff_for(cells, key7, warns, notes, label):
-    """paired skill-vs-bare estimate for one (skill, host, model, sandbox, split, language, kind) -> (cols, verdict)"""
-    a, b = cells.get(key7 + ("skill",)), cells.get(key7 + ("bare",))
+def diff_for(cells, key7, warns, notes, label, arms=("skill", "bare")):
+    """paired estimate of arms[0] minus arms[1] for one (skill, host, model, sandbox, split, language, kind) -> (cols, verdict)"""
+    a, b = cells.get(key7 + (arms[0],)), cells.get(key7 + (arms[1],))
     if not a or not b:
         return ["n/a", "n/a", "0"], "insufficient tasks (n=0): one arm missing"
     if a["reps"] != b["reps"]:
-        warns.append("WARNING: %s: arms are not comparable on pass^k (k=%d skill vs k=%d bare)" % (label, a["reps"], b["reps"]))
-    for arm, c in (("skill", a), ("bare", b)):
+        warns.append("WARNING: %s: arms are not comparable on pass^k (k=%d %s vs k=%d %s)" % (label, a["reps"], arms[0], b["reps"], arms[1]))
+    for arm, c in ((arms[0], a), (arms[1], b)):
         if c["n_usage_missing"] > MISSING_USAGE_WARN * c["n"]:
             warns.append("WARNING: %s: %d of %d %s rows have no usage (> %d%%): the token comparison between the arms is not reliable"
                          % (label, c["n_usage_missing"], c["n"], arm, round(100 * MISSING_USAGE_WARN)))
     e, lo, hi, m, oa, ob = paired(a, b)
     if oa or ob:
-        notes.append("unpaired tasks in %s: skill-only=%s bare-only=%s" % (label, ",".join(oa) or "-", ",".join(ob) or "-"))
+        notes.append("unpaired tasks in %s: %s-only=%s %s-only=%s" % (label, arms[0], ",".join(oa) or "-", arms[1], ",".join(ob) or "-"))
     if e is None:
         return ["n/a", "n/a", "0"], verdict(0, 0, 0)
     return ["%+.1f pp" % (100 * e), "[%+.1f, %+.1f]" % (100 * lo, 100 * hi), str(m)], verdict(lo, hi, m)
@@ -243,8 +252,47 @@ def main(argv):
                 print("  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip())
         print()
 
+    def schema_share(key):   # (rows with metrics.schema_error true, rows) of one group, or None when the group is absent
+        g = groups.get(key)
+        return None if not g else (sum(1 for r in g if (r.get("metrics") or {}).get("schema_error") is True), len(g))
+    schema_lines = []   # schema_error rows PER ARM (every group that has any, plus every arm beside a sabotaged one): a format failure is not a quality failure
+    for key in sorted(groups, key=lambda k: tuple(str(x) for x in k)):
+        k, n = schema_share(key)
+        if k or key[:7] + ("sabotaged",) in groups:
+            schema_lines.append("schema_error rows: %s: %d of %d (%.0f%%)" % ("/".join(map(str, key)), k, n, 100.0 * k / n))
+    sab_rows, sab_lines = [], []   # skill-sabotaged: only for files that carry sabotaged rows
+    SB = ("skill", "sabotaged")
+    for k7 in seen:
+        if k7 + ("sabotaged",) in cells:
+            cols, v = diff_for(cells, k7, warns, notes, "/".join(map(str, k7)) + " (skill-sabotaged)", SB)
+            sab_rows.append([str(x) for x in k7] + cols + [v])
+    for k6 in sorted({k[:6] for k in cells if k[7] == "sabotaged"}, key=lambda k: tuple(str(x) for x in k)):
+        name = "/".join(map(str, k6))
+        if k6 + ("seeded", "skill") not in cells:
+            sab_lines.append("non-vacuity (seeded recall, skill-sabotaged): %s  not shown: no seeded skill rows" % name)
+        else:
+            cols, v = diff_for(cells, k6 + ("seeded",), [], [], "", SB)
+            lo_ok = v == "helps"   # helps = >= 5 paired tasks AND the interval entirely above 0
+            sab_lines.append("non-vacuity (seeded recall, skill-sabotaged): %s  %s  %s  tasks=%s  %s" % (
+                name, cols[0], cols[1], cols[2],
+                "non-vacuous" if lo_ok else ("insufficient tasks: not shown" if v.startswith("insufficient") else "NOT non-vacuous (interval not entirely in the skill's favour)")))
+        bad = [a for a in ("skill", "sabotaged") if schema_share(k6 + ("seeded", a)) and schema_share(k6 + ("seeded", a))[0] > SCHEMA_WARN * schema_share(k6 + ("seeded", a))[1]]
+        if bad:
+            sab_lines.append("WARNING: non-vacuity %s: schema_error rate of the %s arm is over %d%% on seeded tasks: the verdict may reflect output FORMAT, not review quality"
+                             % (name, " and ".join(bad), round(100 * SCHEMA_WARN)))
+        if k6 + ("clean", "skill") in cells and k6 + ("clean", "sabotaged") in cells:
+            cols, v = diff_for(cells, k6 + ("clean",), [], [], "", SB)
+            sab_lines.append("false-positive control (clean, skill-sabotaged; passes = no false defect raised, so this is the difference in 1 - false-positive rate; informational, not part of the non-vacuity verdict): %s  %s  %s  tasks=%s  %s"
+                             % (name, cols[0], cols[1], cols[2], v))
+
     emit(head, table)
     emit(dhead, diffs)
+    if sab_rows:
+        emit(["skill", "host", "model", "sandbox", "split", "language", "kind", "skill-sabotaged (paired, per-task)", "95% CI (task bootstrap)", "tasks", "verdict"], sab_rows)
+    for line in schema_lines + sab_lines:
+        print(("- " if md else "") + line)
+    if schema_lines or sab_lines:
+        print()
     for line in summary:
         print(("- " if md else "") + line)
     if summary:

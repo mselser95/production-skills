@@ -6,7 +6,7 @@ it?** Each task (x arm x host x rep, one `run.sh` call = one JSONL row) is grade
 ## Method
 | | |
 |---|---|
-| Arms | `skill`: the skill dir is installed in the host's skill location and ONE line is appended to the prompt (`Use the <skill> skill for this.`). `bare`: nothing installed, prompt unchanged. |
+| Arms | `skill`: the skill dir is installed in the host's skill location and ONE line is appended to the prompt (`Use the <skill> skill for this.`). `bare`: nothing installed, prompt unchanged. `sabotaged`: the same install path and the same prompt line as `skill`, but the installed `SKILL.md` is built by `lib/sabotage.py` from the skill's real frontmatter (name, description: the host still loads it) plus the committed `sabotage/<skill>.md` as the whole body (a plausible but harmful procedure); `references/` and everything else are dropped. It differs from `skill` in exactly the skill's content. A skill with no `sabotage/<skill>.md` gives an error row, never the real skill (selftest 27a-27c). |
 | Hosts | `claude` (Claude Code, `claude -p`), `codex` (`codex exec --json`). `stub` is a fake host for the selftest only. `--host` is an explicit list (`stub codex claude`, shape `^[a-z][a-z0-9-]*$`); anything else is exit 2 before anything is created (selftest 26g). |
 | Grading | `grade.sh <workdir> <agent-output-file>`: exit 0 pass / 1 fail / 2 grader error, one JSON metrics line on stdout. |
 
@@ -203,10 +203,23 @@ Lint needs `kind` and `language`, shows each grader RED on the unsolved fixture 
 ## Running
 ```
 make eval            # hermetic, free: selftest + corpus helper selftests + lint (CI: job `gates`)
-EVAL_LIVE=1 make eval-live N=3              # PAID: corpus x claude,codex x skill,bare x 3
+EVAL_LIVE=1 make eval-live N=3              # PAID: corpus x claude,codex x skill,bare,sabotaged x 3
 bash benchmarks/eval/run.sh --task benchmarks/eval/corpus/<skill>/<id> \
      --arm skill --host claude --rep 1 --out /tmp/r.jsonl [--model haiku]
 ```
+**Phase-0 A/B with non-vacuity (the owner's one paid run).** `SPLIT=dev|heldout|all` (default `all`; anything else exits 2)
+filters the tasks by `task.json` `split`; the plan line prints the split and the cell count. Cells = tasks x hosts x 3 arms x N,
+printed in the plan BEFORE any call (and the run refuses without `EVAL_LIVE=1`):
+```
+EVAL_LIVE=1 SPLIT=heldout N=5 EVAL_HOSTS=claude make eval-live
+```
+With today's corpus that is 16 heldout tasks x 1 host x 3 arms x 5 = 240 cells. The report adds, per (skill, host, model, sandbox, split,
+language, kind), a paired `skill-sabotaged` estimate (same task bootstrap, interval and verdict rule; `helps` = the real skill beats
+the sabotaged one; `insufficient tasks (n=k)` under 5 paired tasks) and one `non-vacuity (seeded recall, skill-sabotaged)` line:
+`non-vacuous` ONLY when the skill-sabotaged interval on kind `seeded` is entirely above 0 with >= 5 paired tasks. Clean tasks do not
+decide it: a clean task passes when no false defect is raised, so skill-sabotaged there is the difference in (1 - false-positive
+rate); it is printed as a separate informational `false-positive control (clean, skill-sabotaged ...)` line. Never pooled across kinds or languages.
+
 `eval-live` refuses unless `EVAL_LIVE=1`, prints the plan and arm-order seed, preflights
 credentials, and writes `results/<UTC date>T<HHMMSS>Z-<harness_sha>.jsonl` (one file per run)
 plus the markdown report. Arm order is shuffled per (task, host, rep) from the seed
