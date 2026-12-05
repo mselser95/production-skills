@@ -1,0 +1,27 @@
+# ci/tools.lock -- the CI tool pins, read by scripts/ci-tools.sh. One row per artifact, whitespace
+# separated, '#' starts a comment. Every sha256 is of the DOWNLOADED artifact (the release asset or
+# wheel), computed from the bytes themselves and cross-checked against the publisher's list.
+# The tools-cache key is sha256 of THIS FILE (scripts/ci-tools.sh key): a bump of any row is a new key.
+#
+#   arch    ARCH                           a CPU arch (uname -m) the archive rows below are built for;
+#                                          any other arch is refused with exit 2
+#   archive NAME URL SHA256 MEMBER BIN     tarball; MEMBER (a regular file inside) is installed as bin/BIN
+#   wheel   NAME PYTAG URL SHA256          pip-installed (no index, no deps) into the interpreter whose tag is PYTAG
+#   pipreq  NAME RELPATH SHA256            a --require-hashes requirements file in this repo (its own
+#                                          sha256 is pinned here; pip enforces the wheel hashes inside it)
+#
+# To bump a tool: change the row, recompute the sha256 of the new artifact from the publisher's
+# checksum list AND the bytes, run scripts/tests/ci-tools-selftest.sh.
+
+arch x86_64
+
+archive shellcheck https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87 shellcheck-v0.10.0/shellcheck shellcheck
+archive actionlint https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757 actionlint actionlint
+archive gitleaks https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz 5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba gitleaks gitleaks
+
+wheel PyYAML cp310 https://files.pythonhosted.org/packages/6b/4e/1523cb902fd98355e2e9ea5e5eb237cbc5f3ad5f3075fa65087aa0ecb669/PyYAML-6.0.2-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl ec031d5d2feb36d1d1a24380e4db6d43695f3748343d99434e6f5f9156aaa2ed
+wheel PyYAML cp311 https://files.pythonhosted.org/packages/75/e4/2c27590dfc9992f73aabbeb9241ae20220bd9452df27483b6e56d3975cc5/PyYAML-6.0.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl 3ad2a3decf9aaba3d29c8f537ac4b243e36bef957511b4766cb0057d32b0be85
+wheel PyYAML cp312 https://files.pythonhosted.org/packages/b9/2b/614b4752f2e127db5cc206abc23a8c19678e92b23c3db30fc86ab731d3bd/PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl 80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476
+wheel PyYAML cp313 https://files.pythonhosted.org/packages/04/24/b7721e4845c2f162d26f50521b825fb061bc0a5afcf9a386840f23ea19fa/PyYAML-6.0.2-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl 70b189594dbe54f75ab3a1acec5f1e3faa7e8cf2f1e08d9b561cb41b845f69d5
+
+pipreq uv prod-new/modules/service-python/template/ci/uv-requirements.txt 9cb8723ca40531750c7036d1c511672ea763b3acdfe67c50da0bbf4ae278e8ab
