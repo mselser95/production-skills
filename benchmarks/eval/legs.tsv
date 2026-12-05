@@ -1,0 +1,12 @@
+# leg	groups	cases  (selftest.sh <leg> runs these groups; the ONE owner map. cases = the leg's own cases (total + skipped - the 9 every leg runs).
+# Case 17p fails every leg when the legs do not partition ALL_GROUPS; case 17q fails when a leg's own count differs from this column or the column's sum differs from the full suite's (FULL_OWN_CASES).
+# The CI eval matrix and the Makefile EVAL_PARTS must list exactly these legs plus extras.
+l-g23	g23	22
+l-g26	g26	50
+l-g16	g16	12
+l-g21	g21	21
+l-g1	g1	49
+l-g22	g22 g14q g14q2	42
+l-g27	g27 g15 g24 g18	49
+l-g19	g19 g14 g15p	78
+l-g25	g25	24

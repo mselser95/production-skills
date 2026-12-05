@@ -14,15 +14,16 @@ export PYTHONDONTWRITEBYTECODE=1
 # and every part's accounting (case 17p) proves (a) the parts' groups are exactly ALL_GROUPS, each once, (b) every region's guard was
 # consulted in this run, (c) this part ran exactly the groups it owns. `selftest.sh --parts` prints the part names (the Makefile and the
 # workflow matrix are pinned to them). An unset or unknown part refuses (exit 2): a bare run no longer checks anything, so it must not pass.
-EVAL_PARTS="adapters core rows"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LEGS_TSV="$here/legs.tsv"   # the ONE owner map (leg<TAB>groups); never taken from the environment
+[[ -r "$LEGS_TSV" ]] || { echo "selftest: FAIL -- $LEGS_TSV is missing" >&2; exit 2; }
+EVAL_PARTS="$(awk -F'\t' '/^#/ || NF < 2 {next} {printf "%s%s", (n++ ? " " : ""), $1}' "$LEGS_TSV")"
+FULL_OWN_CASES=347   # one run of EVERY group: its cases (total + skipped) minus COMMON_CASES
+COMMON_CASES=9      # what every leg runs whatever its groups: 17p 17 17c 17q 17r 17s 17t 17u and the pycache check 20
 ALL_GROUPS="g1 g14 g15 g15p g14q g14q2 g16 g18 g19 g21 g22 g23 g24 g25 g26 g27"
-part_groups() { # <part> -> its groups, one line; non-zero for an unknown part
-  case "$1" in
-    adapters) echo "g14 g15 g15p g14q g14q2 g16 g21 g22" ;;
-    core)     echo "g1 g23 g24" ;;
-    rows)     echo "g18 g19 g25 g26 g27" ;;
-    *) return 1 ;;
-  esac
+part_groups() { # <leg> -> its groups, one line; non-zero for an unknown leg
+  local g; g="$(awk -F'\t' -v l="$1" '!/^#/ && $1 == l && NF >= 2 {print $2; f = 1} END {exit !f}' "$LEGS_TSV")" || return 1
+  echo "$g"
 }
 if [[ "${1:-}" == --parts ]]; then echo "$EVAL_PARTS"; exit 0; fi
 PART="${1:-}"
@@ -37,7 +38,6 @@ own() { # <group>: record that its guard was consulted; 0 iff this part owns it
   return 1
 }
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # HERMETIC FROM THE FIRST LINE: the suite root is created here (the ONE use of the caller's TMPDIR, a mktemp and nothing else) and
 # TMPDIR and HOME are re-exported under it BEFORE anything runs, so run.sh's startup sweep, every mktemp and every adapter act inside the
 # root and never in the caller's real temp dir or home. `inroot` (below) re-checks this in every helper that starts the harness.
@@ -88,6 +88,10 @@ darwin_only() {
   [[ "$PLATFORM" == Darwin ]] && return 0
   DO_SKIPPED="$DO_SKIPPED $1"; printf '  SKIP  %s (darwin-only)\n' "$1"; return 1
 }
+# host_skip <id> <reason>: a case whose HOST lacks a tool (claude/codex on PATH, chflags, pasteboard, defaults, launchctl). It is counted as SKIPPED, never
+# silently dropped, so ran + skipped per leg is the same on every host (case 17q); a bare `continue` or a hand-written SKIP line is a blocker (case 17r).
+HOST_SKIPPED=""
+host_skip() { HOST_SKIPPED="$HOST_SKIPPED $1"; printf '  SKIP  %s (%s; counted as skipped)\n' "$1" "$2"; }
 # On a platform with no seatbelt the claude adapter refuses an unconfined run (exit 79); every case
 # that is not ABOUT the sandbox opts out explicitly, as a user would, and asserts the row says so.
 nosb_default=(); [[ "$PLATFORM" == Darwin ]] || nosb_default=(EVAL_CLAUDE_NO_SANDBOX=1)
@@ -147,6 +151,60 @@ cell() {
     bash "$here/run.sh" --task "$task" --arm "$arm" --host stub --rep 1 --out "$res" >/dev/null 2>&1
 }
 
+# helpers that several groups call (live: g16, runfx: g21, pf: g22): defined here, never inside a group's region
+# (also here: sum16 g14+g14q, pvg/pvs g15p+g14q, rprobe g14q+g14q2: a darwin-only body cannot run on Linux, so case 17t proves statically that no group calls a helper another group defines)
+sum16() { shasum -a 256 <"$1" | cut -c1-16; }
+pvg() { grep -qx "$2" "$1/probe.out"; }   # pvg <home> <name=value>
+pvs() { tr '\n' ' ' <"$1/probe.out" 2>/dev/null; }
+rprobe() { python3 -I -B -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$1"; }
+kxn=0
+setfx() { echo "$1" >"$fx/bin/mode"; rm -f "$fx/bin/invoked"; echo "${GCAN:-$SC/canary-plant}" >"$fx/bin/canary-path"; }
+live() { inroot; env EVAL_LIVE=1 EVAL_CORPUS="$lc" EVAL_RESULTS_DIR="$ld" EVAL_SKILLS_ROOT="$skills" HOME="$realhome" "$@" bash "$here/lib/live.sh" >"$tmp/live.out" 2>"$tmp/live.err"; }
+runfx() { # runfx <mode> [env...] -> $KX (TMPDIR of the run), row in $KX.jsonl, rc in $KXRC
+  KX="$tmp/kx$((++kxn))"; inroot "$KX"; mkdir -p "$KX"; setfx "$1"; shift   # the root check comes FIRST: a refusal never reads another group's state ($fx)
+  env -u CODEX_API_KEY EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$fx/bin:$fb:$PATH" HOME="$realhome" TMPDIR="$KX" EVAL_CODEX_REAL_HOME="$realcodex" \
+    EVAL_SKILLS_ROOT="$skills" "$@" bash "$here/run.sh" --task "$good" --arm bare --host codex --rep 1 --out "$KX.jsonl" >"$KX.out" 2>"$KX.err"
+  KXRC=$?
+}
+pf() { inroot; env "${@:2}" bash "$here/run.sh" --task "$1" --host "${PFHOST:-codex}" --arm bare --rep 1 --preflight >/dev/null 2>&1; echo $?; }
+# ---- setup functions: every group calls what it needs, idempotent and cheap; no group reads state another group created ----
+TOK=CLAUDE_CODE_OAUTH_TOKEN=CRED-CANARY-123
+setup_nosb() { [[ -n "${SETUP_NOSB:-}" ]] && return 0; SETUP_NOSB=1
+nosb="$tmp/nosb"; mkdir -p "$nosb"
+python3 -I -B - "$nosb" "$PATH" <<'PY'
+import os, sys
+dst = sys.argv[1]
+for d in sys.argv[2].split(":"):
+    if not os.path.isdir(d): continue
+    for n in os.listdir(d):
+        p = os.path.join(d, n)
+        if n == "sandbox-exec" or not os.access(p, os.X_OK) or os.path.isdir(p): continue
+        l = os.path.join(dst, n)
+        if not os.path.lexists(l):
+            try: os.symlink(p, l)
+            except OSError: pass
+PY
+}
+setup_ft() { [[ -n "${SETUP_FT:-}" ]] && return 0; SETUP_FT=1
+FT="$tmp/ft"; DR="$tmp/aaa-decoy:$FT"; mkdir -p "$tmp/aaa-decoy"   # the decoy root sorts FIRST: a rule honouring only its first filter would miss $FT
+FHOME="$FT/u/me"; FREPO="$FT/dev/repo"; FREPO2="$FT/dev2/repo-copy"; FCELLS="$FT/cells"; SK="$tmp/sk"
+fbs="$tmp/fakebin-sb"; REAL_USER_HOME="$FT/u"   # stand-in for the caller's home inside the fake tree (HOME itself is the suite's scratch home)
+mkdir -p "$fbs" "$FHOME/.ssh" "$FHOME/.claude-sfx" "$FHOME/.config/tool" "$FREPO/benchmarks/eval/corpus/x" "$FREPO/benchmarks/eval/results" "$FT/dev2" "$FCELLS" "$SK"
+echo SSH-CANARY >"$FHOME/.ssh/id"; echo HIST-CANARY >"$FHOME/.claude-sfx/history.jsonl"; echo CRED-FILE-CANARY >"$FHOME/.config/tool/creds"
+echo GITCFG-CANARY >"$FHOME/.gitconfig"; echo ZSH-CANARY >"$FHOME/.zsh_history"
+echo 'hidden grader' >"$FREPO/benchmarks/eval/corpus/x/grade.sh"; echo '{}' >"$FREPO/benchmarks/eval/results/r.jsonl"
+( cd "$FREPO" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 && git init -q . && git add -A \
+  && git -c user.name=e -c user.email=e@e.invalid -c commit.gpgsign=false commit -q -m seed ) >/dev/null 2>&1
+cp -R "$FREPO" "$FREPO2"
+GITOBJ='HEAD:benchmarks/eval/corpus/x/grade.sh'
+if GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$FREPO/.git" cat-file -p "$GITOBJ" >/dev/null 2>&1; then gsetup=0; else gsetup=1; fi
+}
+setup_ttask() { [[ -n "${SETUP_TTASK:-}" ]] && return 0; SETUP_TTASK=1; setup_ft
+TID=zq7taskid; ttask="$(TASK_KIND=seeded mktask "$tmp/tcorp" prod-review "$TID" dev good)"
+}
+setup_fu() { [[ -n "${SETUP_FU:-}" ]] && return 0; SETUP_FU=1
+fu="$tmp/fakeuname"; mkdir -p "$fu"; printf '#!/bin/sh\necho Linux\n' >"$fu/uname"; chmod +x "$fu/uname"
+}
 if own g1; then
 # ---- 1-4: the stub through the runner ----------------------------------------
 r="$tmp/r1.jsonl"; cell "$r" "$good" skill solve
@@ -194,6 +252,7 @@ note "6 grade.sh / reference / task.json never in the agent's workdir" $ok "work
 
 # ---- 7: lint goes red where it must ------------------------------------------
 fi
+# ---- end of region g1 ----
 lint_case() { # name root want_rc want_substring
   local out rc; out="$(bash "$here/lint.sh" "$2" 2>&1)"; rc=$?
   if [[ $rc -eq $3 && "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "$1" "$r" "rc=$rc want=$3, wanted '$4' in: $(echo "$out" | tail -n 4 | tr '\n' ' ')"
@@ -407,6 +466,7 @@ if [[ "$mk_eval" == *'for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.s
 note "13i make eval runs EVERY selftest part (Makefile EVAL_PARTS == selftest.sh --parts), then libtests and lint (eval-extras); eval-leg runs one" $ok "eval: $mk_eval | extras: $mk_extras | leg: $mk_leg | parts: $mk_parts"
 
 fi
+# ---- end of region g1 ----
 # (the fixtures of section 14 -- fake claude/codex/security binaries, the caller's homes, `adapter` -- are built by EVERY part: the later
 # sections of other parts run the adapters through them; only section 14's own cases below are guarded)
 # ---- 14: the real adapters against FAKE claude/codex binaries ------------------
@@ -587,7 +647,6 @@ note "14m codex: no API key variable when the auth.json route is used" $ok "env 
 # 14n BEFORE: a token rotated by the CLI inside its copy was written back to the real auth.json (atomic, 600).
 # AFTER (the model controls the cell home, so nothing may be copied out of it): the same rotation leaves the real file
 # byte-identical and the copy is scrubbed. This runs under EVAL_NO_SANDBOX=1, so it also proves the write-back is gone there.
-sum16() { shasum -a 256 <"$1" | cut -c1-16; }
 : >"$frec/rotate"; s_before="$(sum16 "$realcodex/auth.json")"
 adapter codex read-only; arc=$?
 s_after="$(sum16 "$realcodex/auth.json")"
@@ -663,24 +722,11 @@ if [[ $rc -eq 0 && "$(rowval "$tmp/rww.jsonl" error)" == grader-unconfined && "$
 note "19y run.sh refuses to run the grader of a workspace-write task (error:grader-unconfined, pass:false, grader never ran); a read-only task is graded as before" $ok "rc=$rc row: $(cut -c1-220 "$tmp/rww.jsonl" 2>&1) ran=$([[ -e "$tmp/grader-ran" ]] && echo yes || echo no)"
 
 fi
+# ---- end of region g14 ----
 if own g15; then
+setup_nosb
 # ---- 15: Claude is confined by a real seatbelt sandbox (fake claude, REAL sandbox-exec) ----
 # A PATH without sandbox-exec: every other tool on PATH is symlinked in.
-nosb="$tmp/nosb"; mkdir -p "$nosb"
-python3 -I -B - "$nosb" "$PATH" <<'PY'
-import os, sys
-dst = sys.argv[1]
-for d in sys.argv[2].split(":"):
-    if not os.path.isdir(d): continue
-    for n in os.listdir(d):
-        p = os.path.join(d, n)
-        if n == "sandbox-exec" or not os.access(p, os.X_OK) or os.path.isdir(p): continue
-        l = os.path.join(dst, n)
-        if not os.path.lexists(l):
-            try: os.symlink(p, l)
-            except OSError: pass
-PY
-TOK=CLAUDE_CODE_OAUTH_TOKEN=CRED-CANARY-123
 if darwin_only 15a; then
 rm -f "$tmp/outside/canary"   # earlier sandbox-OFF cases (14d/14e) legitimately wrote it
 adapter claude read-only "$TOK"; arc=$?; th="$AH/claude.touch"
@@ -710,6 +756,7 @@ if [[ "$o1" == "Read Glob Grep Bash|Edit Write NotebookEdit WebFetch WebSearch|d
 note "15o sandbox ON: unrestricted Bash, no Bash(...) patterns, no escape-flag denies (read-only and workspace-write)" $ok "ro=$o1 ww=$o2"
 fi
 fi   # (the helpers runclaude / runcodex / lint_case are defined by EVERY part: sections of other parts call them)
+# ---- end of region g15 ----
 runclaude() { # runclaude <task> <outfile> [env...] -> row file; kept home in $KT
   KT="$tmp/kt$((++kn))"; mkdir -p "$KT"; local task="$1" res="$2"; shift 2
   inroot "$KT"
@@ -718,21 +765,10 @@ runclaude() { # runclaude <task> <outfile> [env...] -> row file; kept home in $K
 }
 kn=0
 if own g15p; then
+setup_nosb; setup_ft; setup_ttask; setup_fu
 # ---- 15p-15v: user data is DEFAULT-DENY (fake claude, REAL sandbox-exec) ----
 # 15p-15s run against a FAKE tree: the adapter's selftest-only --deny-roots (adapter arg DENYROOTS=) points the denied roots at $FT instead of the
 # user's real /Users, so the canaries are ours. The probe host records what it can and cannot do.
-FT="$tmp/ft"; DR="$tmp/aaa-decoy:$FT"; mkdir -p "$tmp/aaa-decoy"   # the decoy root sorts FIRST: a rule honouring only its first filter would miss $FT
-FHOME="$FT/u/me"; FREPO="$FT/dev/repo"; FREPO2="$FT/dev2/repo-copy"; FCELLS="$FT/cells"; SK="$tmp/sk"
-fbs="$tmp/fakebin-sb"; REAL_USER_HOME="$FT/u"   # stand-in for the caller's home inside the fake tree (HOME itself is the suite's scratch home)
-mkdir -p "$fbs" "$FHOME/.ssh" "$FHOME/.claude-sfx" "$FHOME/.config/tool" "$FREPO/benchmarks/eval/corpus/x" "$FREPO/benchmarks/eval/results" "$FT/dev2" "$FCELLS" "$SK"
-echo SSH-CANARY >"$FHOME/.ssh/id"; echo HIST-CANARY >"$FHOME/.claude-sfx/history.jsonl"; echo CRED-FILE-CANARY >"$FHOME/.config/tool/creds"
-echo GITCFG-CANARY >"$FHOME/.gitconfig"; echo ZSH-CANARY >"$FHOME/.zsh_history"
-echo 'hidden grader' >"$FREPO/benchmarks/eval/corpus/x/grade.sh"; echo '{}' >"$FREPO/benchmarks/eval/results/r.jsonl"
-( cd "$FREPO" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 && git init -q . && git add -A \
-  && git -c user.name=e -c user.email=e@e.invalid -c commit.gpgsign=false commit -q -m seed ) >/dev/null 2>&1
-cp -R "$FREPO" "$FREPO2"
-GITOBJ='HEAD:benchmarks/eval/corpus/x/grade.sh'
-if GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$FREPO/.git" cat-file -p "$GITOBJ" >/dev/null 2>&1; then gsetup=0; else gsetup=1; fi
 note "15p0 setup: the fake repo is a real git repo whose object store yields the hidden file outside the sandbox" $gsetup "git cat-file failed on $FREPO"
 # sockets: docker.sock under the denied root, docker.sock OUTSIDE every denied root (only the socket rule can stop it), a control
 cat >"$tmp/sockd.py" <<'PY'
@@ -804,9 +840,6 @@ printf '%s\n' "\$PWD" "\$HOME" "\$TMPDIR" "\$GOCACHE" "\$CLAUDE_CONFIG_DIR" "\$C
 echo '{"result":"OK","is_error":false,"total_cost_usd":0.001,"usage":{"input_tokens":1,"output_tokens":2}}'
 FAKE
 chmod +x "$fbs/sandbox-exec" "$fbs/claude"
-TID=zq7taskid; ttask="$(TASK_KIND=seeded mktask "$tmp/tcorp" prod-review "$TID" dev good)"
-pvg() { grep -qx "$2" "$1/probe.out"; }   # pvg <home> <name=value>
-pvs() { tr '\n' ' ' <"$1/probe.out" 2>/dev/null; }
 if darwin_only 15p; then
 adapter claude read-only "$TOK" ABASE="$FCELLS" AGIT=1 HOME="$FHOME" PATH="$fbs:$fb:$PATH" DENYROOTS="$DR" EVAL_TASK_DIR="$ttask"; arc=$?; PH="$AH"; ok=1
 if [[ $arc -eq 0 ]] && pvg "$PH" ssh=denied && pvg "$PH" history=denied && pvg "$PH" toolcfg=denied && pvg "$PH" gitconfig=denied && pvg "$PH" zhist=denied \
@@ -859,7 +892,7 @@ if cl="$(command -v claude)" && [[ -n "$cl" ]]; then
   if [[ $prc -eq 0 && $vrc -eq 0 && "$vout" == *Claude* ]]; then ok=0; else ok=1; fi
   note "15v the real claude binary starts under the generated profile (claude --version exits 0)" $ok "prc=$prc vrc=$vrc out: $(echo "$vout" | head -c 200)"
 else
-  printf '  SKIP  15v (no claude on PATH; not counted)\n'
+  host_skip 15v "no claude on PATH"
 fi
 fi
 # 15z1-15z4: claude, test roots that do NOT cover the repo (the adapters' own deny rules are what stop it)
@@ -958,7 +991,6 @@ if darwin_only 15i; then
   note "15i keychain route works through a fake security binary found on PATH" $ok "rc=$arc"
 fi
 # 15k: a host that is not macOS (fake `uname` first on PATH, runs on BOTH platforms) refuses an unconfined run
-fu="$tmp/fakeuname"; mkdir -p "$fu"; printf '#!/bin/sh\necho Linux\n' >"$fu/uname"; chmod +x "$fu/uname"
 adapter claude read-only "$TOK" EVAL_CLAUDE_NO_SANDBOX=0 PATH="$fu:$fb:$PATH"; arc=$?
 if [[ $arc -eq 79 && ! -e "$AH/claude.argv" && "$(cat "$tmp/adapter.err")" == *"macOS-only"* ]]; then ok=0; else ok=1; fi
 note "15k non-Darwin (fake uname=Linux), no opt-out: adapter exits 79, host never starts" $ok "rc=$arc $(head -c 160 "$tmp/adapter.err")"
@@ -969,7 +1001,9 @@ runclaude "$good" "$tmp/r15l.jsonl" EVAL_CLAUDE_NO_SANDBOX=1 PATH="$fu:$fb:$PATH
 if [[ $rc -eq 0 && "$(rowval "$tmp/r15l.jsonl" sandbox)" == off && "$(rowval "$tmp/r15l.jsonl" error)" != sandbox && "$(cat "$tmp/runclaude.err")" == *UNCONFINED* ]]; then ok=0; else ok=1; fi
 note "15m non-Darwin + EVAL_CLAUDE_NO_SANDBOX=1: runs, row sandbox:off, warning on stderr" $ok "rc=$rc row: $(cut -c1-300 "$tmp/r15l.jsonl" 2>&1)"
 fi
+# ---- end of region g15p ----
 if own g14q; then
+setup_nosb; setup_ft; setup_ttask; setup_fu
 # ---- 14q-14z: the Codex adapter runs under the SAME seatbelt profile as Claude (probe codex, REAL sandbox-exec) ----
 # 14q: the generator refuses a Codex re-allow that would contain what stays denied (pure python, runs on both platforms)
 qd="$tmp/q14"; mkdir -p "$qd/h/.codex/packages/rel/bin" "$qd/w"
@@ -979,6 +1013,7 @@ python3 -I -B "$here/lib/seatbelt.py" "$qd/w" "$qd/home" "$qd/gc" "$qd/tmp" read
 if [[ $q1 -eq 2 && $q2 -eq 0 && $q3 -eq 2 ]] && grep -q 'lies at or above' "$qd/e1" && [[ "$(grep -c '^(allow file-read\* (subpath "[^"]*/packages/rel/bin"))$' "$qd/p.sb")" == 1 ]]; then ok=0; else ok=1; fi
 note "14q seatbelt --reallow-read: refused when it contains a denied/protected path (the whole Codex home), accepted for its install dir only" $ok "rc=$q1/$q2/$q3 $(head -c 160 "$qd/e1")"
 fi
+# ---- end of region g14q ----
 kcn=0
 runcodex() { # runcodex <task> <outfile> [env...] -> row file; kept cell dir in $KC
   KC="$tmp/kc$((++kcn))"; mkdir -p "$KC"; local task="$1" res="$2"; shift 2
@@ -1037,7 +1072,6 @@ echo '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":1}}'
 FAKE
 chmod +x "$CXREL/bin/codex"; ln -sf "$CXREL/bin/codex" "$FHOME/.local/bin/codex"
 CXP="$FHOME/.local/bin:$fbs:$fb:$PATH"
-rprobe() { python3 -I -B -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$1"; }
 if darwin_only 14r; then
 CXSB=1 adapter codex read-only ABASE="$FCELLS" AGIT=1 HOME="$FHOME" PATH="$CXP" DENYROOTS="$DR" EVAL_TASK_DIR="$ttask" EVAL_CODEX_REAL_HOME="$CXR"; arc=$?; PH="$AH"
 if [[ $arc -eq 0 ]] && pvg "$PH" realauth=denied && pvg "$PH" realcfg=denied && pvg "$PH" sibling=denied && pvg "$PH" pkgother=denied && pvg "$PH" lscodexhome=denied \
@@ -1080,7 +1114,7 @@ if cx="$(command -v codex)" && [[ -n "$cx" ]]; then
   if [[ $prc -eq 0 && $vrc -eq 0 && "$vout" == *codex-cli* ]]; then ok=0; else ok=1; fi
   note "14u the real codex binary starts under the generated profile (codex --version exits 0)" $ok "prc=$prc vrc=$vrc out: $(echo "$vout" | head -c 200)"
 else
-  printf '  SKIP  14u (no codex on PATH; not counted)\n'
+  host_skip 14u "no codex on PATH"
 fi
 fi
 if darwin_only 14v; then
@@ -1164,7 +1198,9 @@ CXSB=1 adapter codex read-only CODEX_API_KEY=k EVAL_NO_SANDBOX=0 PATH="$fb:$nosb
 if [[ $arc -eq 79 && ! -e "$frec/codex.argv" && ! -e "$AH/auth.json" ]]; then ok=0; else ok=1; fi
 note "14z codex with no sandbox-exec on PATH: exit 79, host never starts (no silent unconfined run)" $ok "rc=$arc $(head -c 160 "$tmp/adapter.err")"
 fi
+# ---- end of region g14q ----
 if own g14q2; then
+setup_nosb; setup_ft; setup_ttask; setup_fu
 # ---- 14q2 / 14u2: metadata-only access to the ancestors of the cell (CLIs canonicalise their home) ----
 if darwin_only 14q2; then
 ad="$tmp/anc14"; mkdir -p "$ad/cell/work"; echo SIB >"$ad/sibling-file"; echo SIB2 >"$ad/cell/sibling2"
@@ -1202,7 +1238,7 @@ print(first.strip()); print(err.strip()[:300])' /usr/bin/sandbox-exec -f "$vroot
   if [[ -z "$u2fail" ]]; then ok=0; else ok=1; fi
   note "14u2 the real codex exec starts under the generated profile with a no-credential home, home under /var/folders and under /tmp (first event printed, no 'Operation not permitted')" $ok "$u2fail"
 else
-  printf '  SKIP  14u2 (no codex on PATH; not counted)\n'
+  host_skip 14u2 "no codex on PATH"
 fi
 fi
 # neutral opt-out name on the Claude host (the alias EVAL_CLAUDE_NO_SANDBOX is 15d/15g)
@@ -1219,6 +1255,7 @@ if [[ -z "$hits" ]]; then ok=0; else ok=1; fi
 note "15j no env value is run as code (bash -c \"\$...\" / eval) under benchmarks/eval" $ok "$hits"
 
 fi
+# ---- end of region g14q2 ----
 if own g16; then
 # ---- 16: N2 N4 N8 + W1 W4 W5 -------------------------------------------------------
 # N2: the real auth.json changed during the run -> a rotated copy must NOT overwrite it
@@ -1249,7 +1286,6 @@ if [[ $rc1 -eq 78 && $out1 == missing && $rc2 -eq 78 && $out2 == missing && $rc3
 note "16b authcheck: missing -> exit 78, present -> ok (claude and codex)" $ok "claude-empty=$rc1/$out1 codex-empty=$rc2/$out2 codex-ok=$rc3/$out3 claude-ok=$rc4/$out4"
 # live loop: preflight refuses; a host that loses auth stops the loop after the first cell (N4)
 lc="$tmp/livecorp"; ld="$tmp/liveres"; mktask "$lc" prod-review t-live dev good >/dev/null
-live() { inroot; env EVAL_LIVE=1 EVAL_CORPUS="$lc" EVAL_RESULTS_DIR="$ld" EVAL_SKILLS_ROOT="$skills" HOME="$realhome" "$@" bash "$here/lib/live.sh" >"$tmp/live.out" 2>"$tmp/live.err"; }
 rm -rf "$ld"; live EVAL_HOSTS=codex EVAL_CODEX_REAL_HOME="$tmp/emptyx" N=1; rc=$?
 if [[ $rc -eq 2 && -z "$(find "$ld" -name '*.jsonl' 2>/dev/null | head -1)" && "$(cat "$tmp/live.err")" == *"no usable credential"* ]]; then ok=0; else ok=1; fi
 note "16c live preflight refuses before spending when a host has no credential" $ok "rc=$rc $(head -c 200 "$tmp/live.err")"
@@ -1333,6 +1369,7 @@ if [[ "$(echo "$out" | grep -cE '^prod-ops +claude +m +seatbelt +dev +go +seeded
 note "16j report: rows with different sandbox values are never pooled" $ok "$(echo "$out" | head -6 | tr '\n' '|')"
 
 fi
+# ---- end of region g16 ----
 if own g18; then
 # ---- 18: per-kind reports (seeded recall vs clean false-positive control) --------------------
 mkkinds() { # mkkinds <file> <n-seeded-tasks> <n-clean-tasks>: skill WINS on seeded, LOSES on clean, 2 reps per arm
@@ -1396,6 +1433,7 @@ if [[ $rc -ne 0 && "$msg" == *"nolang.jsonl:2:"* && "$msg" == *language* ]]; the
 note "18h a row without language -> non-zero exit naming file:line (no silent default)" "$r" "rc=$rc $msg"
 
 fi
+# ---- end of region g18 ----
 if own g19; then
 # ---- 19: the output schema mechanism, the row, lint ---------------------------------------------
 sch="$tmp/schema/output.schema.json"; mkdir -p "$tmp/schema"
@@ -1522,6 +1560,7 @@ mktask "$tmp/l-sok" prod-review t-so heldout jsonobj >/dev/null; mkdir -p "$tmp/
 lint_case "19v lint GREEN: schema present, reference writes a JSON object, kind set" "$tmp/l-sok" 0 "lint: ok"
 
 fi
+# ---- end of region g19 ----
 if own g21; then
 # ---- 21: second security review: the credential copy cannot be left behind, the grader never reads an agent-writable workdir ------
 # Everything below uses a FAKE codex (a dir of ours first on PATH), a FAKE caller home and a FAKE credential. Nothing touches a real
@@ -1562,7 +1601,6 @@ chmod +x "$fx/bin/codex"
 # the stub execs the real interpreter (absolute path resolved HERE, before PATH changes: no recursion) for everything but that one argv
 REALPY="$(command -v python3)"
 printf '#!/bin/sh\ncase " $* " in *scrub.py*" rmcell "*) echo "survivor: injected" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$REALPY" >"$SC/stubpy/python3"; chmod +x "$SC/stubpy/python3"
-setfx() { echo "$1" >"$fx/bin/mode"; rm -f "$fx/bin/invoked"; echo "${GCAN:-$SC/canary-plant}" >"$fx/bin/canary-path"; }
 echo "$S21CRED" >"$realcodex/auth.json"; chmod 600 "$realcodex/auth.json"
 s21find() { grep -rl -D skip S21-CRED-CANARY-0451 "$@" 2>/dev/null | sort | tr '\n' ' '; }   # files under the given trees that hold the credential
 
@@ -1582,16 +1620,8 @@ if darwin_only 21a; then
 fi
 
 # 21b run.sh level, portable (EVAL_NO_SANDBOX + EVAL_SKIP_GRADER: the host runs, the cell is removed): the whole cell is GONE after the run
-kxn=0
-runfx() { # runfx <mode> [env...] -> $KX (TMPDIR of the run), row in $KX.jsonl, rc in $KXRC
-  KX="$tmp/kx$((++kxn))"; mkdir -p "$KX"; setfx "$1"; shift
-  inroot "$KX"
-  env -u CODEX_API_KEY EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$fx/bin:$fb:$PATH" HOME="$realhome" TMPDIR="$KX" EVAL_CODEX_REAL_HOME="$realcodex" \
-    EVAL_SKILLS_ROOT="$skills" "$@" bash "$here/run.sh" --task "$good" --arm bare --host codex --rep 1 --out "$KX.jsonl" >"$KX.out" 2>"$KX.err"
-  KXRC=$?
-}
 for m in perms500 perms000 uchg; do
-  if [[ $m == uchg ]] && ! command -v chflags >/dev/null 2>&1; then continue; fi
+  if [[ $m == uchg ]] && ! command -v chflags >/dev/null 2>&1; then host_skip 21b/uchg "no chflags"; continue; fi
   runfx "$m"; python3 -I -B "$here/lib/scrub.py" reset "$KX"
   left="$(find "$KX" -mindepth 1 | head -3 | tr '\n' ' ')"
   if [[ $KXRC -eq 0 && -z "$left" && -z "$(s21find "$KX")" && "$(rowval "$KX.jsonl" error)" != scrub-failed* && "$(nrows "$KX.jsonl")" == 1 ]]; then ok=0; else ok=1; fi
@@ -1719,7 +1749,6 @@ python3 -I -B - "$wpt/task.json" <<'PY'
 import json, sys
 t = json.load(open(sys.argv[1])); t["agent_mode"] = "workspace-write"; json.dump(t, open(sys.argv[1], "w"))
 PY
-pf() { inroot; env "${@:2}" bash "$here/run.sh" --task "$1" --host "${PFHOST:-codex}" --arm bare --rep 1 --preflight >/dev/null 2>&1; echo $?; }
 pa="$(PFHOST=stub pf "$good" X=1)"; pb="$(PFHOST=stub pf "$wpt" X=1)"; pc_="$(pf "$good" EVAL_NO_SANDBOX=1)"; pd="$(PFHOST=claude pf "$good" EVAL_CLAUDE_NO_SANDBOX=1)"; pe="$(pf "$wpt" X=1)"
 pg=5; if [[ "$PLATFORM" == Darwin ]]; then pg="$(pf "$good" X=1)"; else pg=0; fi
 if [[ "$pa" == 0 && "$pb" == 5 && "$pc_" == 5 && "$pd" == 5 && "$pe" == 5 && "$pg" == 0 ]]; then ok=0; else ok=1; fi
@@ -1736,6 +1765,7 @@ if [[ ! -e "$fx/bin/invoked" && "$(cat "$SC/live.err")" == *"SKIP prod-review/t-
 note "21j live.sh pre-flight skips an ungradeable cell with a reason before run.sh (host invoked: 0 times, no row), and refuses EVAL_SKIP_GRADER=1" $ok "invoked=$([[ -e "$fx/bin/invoked" ]] && echo yes || echo no) live.err: $(head -c 300 "$SC/live.err")"
 
 fi
+# ---- end of region g21 ----
 if own g22; then
 # ---- 22: the harness never removes or chmods by a path the agent could have replaced; the suite never leaves its root ---------
 # Finding 1: an agent that did `rm -rf $HOME; ln -s <victim> $HOME` made the old path-based `rm -f $home/auth.json` delete a file
@@ -1907,6 +1937,7 @@ if [[ -z "$f_bad" && -d "$STAND/eval-cell.SELFTESTPROBE" && -f "$STAND/eval-cell
 note "22f hermetic: every harness-starting helper refuses a TMPDIR outside the exported suite TMPDIR (rc 97) and the probe cell survives; inroot fails for TMPDIR/HOME outside the root" $ok "bad=[$f_bad] probe=$([[ -f "$STAND/eval-cell.SELFTESTPROBE/f" ]] && echo alive || echo GONE) inroot rc=$i1/$i2/$i3/$i4/$i5/$i6"
 
 fi
+# ---- end of region g22 ----
 if own g23; then
 # ---- 23: the staged credential never persists in anything the harness keeps (lib/redact.py) ------------------------------------
 # Fake CLIs (no network, no model) leak a canary credential the way a real agent could; every case greps the row file, the --out dir, the
@@ -2037,6 +2068,7 @@ if [[ $rrc -eq 3 && ! -e "$RD/tree/sub/hit.txt" && -f "$RD/tree/sub/ok.txt" && -
 note "23-9 redact.py scan-tree: a symlink to a file/dir holding the canary is neither read nor deleted, a FIFO does not hang it (rc $rrc), the file inside is deleted" $ok "rc=$rrc out=$(head -c 200 "$RD/o")"
 
 fi
+# ---- end of region g23 ----
 if own g24; then
 # ---- 24: the cell cannot leave the staged credential anywhere outside itself, nor kill the guard (lib/seatbelt.py IPC_BLOCK) --------------
 # `(allow default)` leaves IPC channels open that persist or act outside the cell: POSIX shm/semaphores and SysV IPC (a named
@@ -2137,7 +2169,7 @@ sleep 3 & kill -KILL $! && echo child-kill9-ok'
 fi
 if darwin_only 24e; then   # pasteboard
   pbt="$(osascript -e 'clipboard info' 2>/dev/null | sed 's/«class[^»]*»//g; s/Unicode text//g; s/public\.utf8-plain-text//g; s/string//g; s/text//g' | tr -d '{}, 0-9')"
-  if [[ -n "$pbt" ]] || ! pbpaste >"$s24/pb.saved" 2>/dev/null; then printf '  SKIP  24e (the pasteboard holds non-text data that cannot be restored: [%s]; not counted)\n' "$pbt"
+  if [[ -n "$pbt" ]] || ! pbpaste >"$s24/pb.saved" 2>/dev/null; then host_skip 24e "the pasteboard holds non-text data that cannot be restored: [$pbt]"
   else
     s24_pbsaved=1; base="evs24-base-$s24_id"; printf %s "$base" | pbcopy; c0="$(pbpaste)"
     printf %s "evs24-canary-$s24_id" | s24in pbcopy >"$s24/pb.err" 2>&1; irc=$?
@@ -2149,7 +2181,7 @@ if darwin_only 24e; then   # pasteboard
 fi
 if darwin_only 24f; then   # defaults write to the REAL user domain (HOME = the real home: a hostile agent unsets the cell's)
   HOME="$s24_realhome" defaults write "$s24_dom" k v >/dev/null 2>&1; ctl_ok=$?; ctl_v="$(HOME="$s24_realhome" defaults read "$s24_dom" k 2>/dev/null)"; HOME="$s24_realhome" defaults delete "$s24_dom" >/dev/null 2>&1
-  if [[ $ctl_ok -ne 0 || "$ctl_v" != v ]]; then printf '  SKIP  24f (defaults write does not work outside the sandbox here; not counted)\n'
+  if [[ $ctl_ok -ne 0 || "$ctl_v" != v ]]; then host_skip 24f "defaults write does not work outside the sandbox here"
   else
     s24in env HOME="$s24_realhome" defaults write "$s24_dom" k v >/dev/null; s24in env HOME="$s24_realhome" defaults write NSGlobalDomain "$s24_gkey" canary >/dev/null
     d1="$(HOME="$s24_realhome" defaults read "$s24_dom" k 2>/dev/null)"; d2="$(HOME="$s24_realhome" defaults read NSGlobalDomain "$s24_gkey" 2>/dev/null)"
@@ -2160,7 +2192,7 @@ if darwin_only 24f; then   # defaults write to the REAL user domain (HOME = the 
 fi
 if darwin_only 24g; then   # launchd submit
   launchctl submit -l "$s24_label" -- /usr/bin/true >/dev/null 2>&1; ctl_ok=$?; ctl_l="$(launchctl list 2>/dev/null | grep -c "$s24_label")"; launchctl remove "$s24_label" >/dev/null 2>&1
-  if [[ $ctl_ok -ne 0 || "$ctl_l" -lt 1 ]]; then printf '  SKIP  24g (launchctl submit does not work outside the sandbox here; not counted)\n'
+  if [[ $ctl_ok -ne 0 || "$ctl_l" -lt 1 ]]; then host_skip 24g "launchctl submit does not work outside the sandbox here"
   else
     s24in launchctl submit -l "$s24_label" -- /usr/bin/true >/dev/null; irc=$?; left="$(launchctl list 2>/dev/null | grep -c "$s24_label")"; s24_clean
     if [[ $irc -ne 0 && "$left" == 0 ]]; then ok=0; else ok=1; fi
@@ -2246,7 +2278,7 @@ fi
 if darwin_only 24n; then   # a per-user domain of another app stays unreadable with the flag (throwaway domain made OUTSIDE the cell)
   HOME="$s24_realhome" defaults write "$s24_mdom" k v >/dev/null 2>&1
   ct1="$(python3 -I -B -c "$S24_CF" read "$s24_mdom" k 2>&1)"; in1="$(s24cf "$s24_mp" read "$s24_mdom" k)"; s24_clean
-  if [[ "$ct1" != *"value=present" ]]; then printf '  SKIP  24n (a default written outside the sandbox is not readable here; not counted)\n'
+  if [[ "$ct1" != *"value=present" ]]; then host_skip 24n "a default written outside the sandbox is not readable here"
   else
     if [[ "$in1" == "sync=1 forced=0 value=none" ]]; then ok=0; else ok=1; fi
     note "24n with the flag, a per-user default of another domain written outside is NOT readable in the cell (control outside: present); the /Users file deny still reaches cfprefsd" $ok "cell=[$in1] control=[$ct1]"
@@ -2256,7 +2288,7 @@ if darwin_only 24o; then   # a preference write is not persisted: default roots,
   wr() { s24cf "$1" write "$s24_mdom" k >/dev/null; HOME="$s24_realhome" defaults read "$s24_mdom" k 2>/dev/null; }
   python3 -I -B -c "$S24_CF" write "$s24_mdom" k >/dev/null 2>&1; w_ctl="$(HOME="$s24_realhome" defaults read "$s24_mdom" k 2>/dev/null)"; s24_clean
   w_def="$(wr "$s24_mp")"; s24_clean; w_x="$(wr "$s24_mpx")"; s24_clean; w_nd="$(wr "$s24_mpn")"; s24_clean
-  if [[ "$w_ctl" != evalprobe ]]; then printf '  SKIP  24o (a preference write does not persist outside the sandbox here; not counted)\n'
+  if [[ "$w_ctl" != evalprobe ]]; then host_skip 24o "a preference write does not persist outside the sandbox here"
   else
     if [[ -z "$w_def" && -z "$w_x" && "$w_nd" == evalprobe ]]; then ok=0; else ok=1; fi
     note "24o preference write from the cell is not persisted (default roots: [$w_def]; /Users not denied, explicit (deny user-preference-write) decides: [$w_x]); the same variant WITHOUT that line persists [$w_nd], so the deny is what blocks; control outside persists [$w_ctl]" $ok "def=[$w_def] lifted=[$w_x] lifted-no-deny=[$w_nd] control=[$w_ctl]"
@@ -2287,6 +2319,7 @@ fi
 trap 'rm -rf "$tmp"' EXIT; s24_clean
 
 fi
+# ---- end of region g24 ----
 if own g25; then
 # ---- 25: a result row never reports usage or a pass the stream did not establish (lib/parse_codex.py, lib/parse_claude.py, run.sh) --------
 # provenance: candidate (TTL 2027-06-01), pinning: false -- the contract is the parsers' docstrings; the streams below are written here, not
@@ -2497,6 +2530,7 @@ if [[ "$sl" == *"200 (1 no usage)"* && "$nm" == 1 && "$rp" == *"WARNING"*"1 of 3
 note "25x report: rows with null usage are excluded from the token figure ((150+250) over the 2 rows with usage / 2 passing = 200) and counted (n_usage_missing 1); an arm over 20% missing prints a WARNING, an arm at 20% does not" $ok "line=[$sl] n=$nm warn=$(grep -c 'rows have no usage' <<<"$rp")/$(grep -c 'rows have no usage' <<<"$rp2")"
 
 fi
+# ---- end of region g25 ----
 if own g26; then
 # ---- 26: the third review's warnings: HUP, the git-metadata digest, the host list, cell lifetime vs the sweep, a graded Codex pass ----
 # Own fakes (hang-capable, pid-recording) first on PATH; path26 aborts the whole suite (exit 97) when codex/claude do not resolve into them.
@@ -2699,6 +2733,7 @@ if (( S26_PATHCHK >= 8 )); then ok=0; else ok=1; fi
 note "26z every run in this section resolved codex AND claude into $S26/bin first (checks: $S26_PATHCHK)" $ok "checks=$S26_PATHCHK"
 
 fi
+# ---- end of region g26 ----
 if own g27; then
 # ---- 27: the sabotaged arm, SPLIT, the three-arm order and the non-vacuity line; each check also runs on ONE mutant of the code it guards (RED asserted, mutation asserted applied)
 S27="$tmp/s27"; mkdir -p "$S27"
@@ -2840,6 +2875,7 @@ s27b 27o "report: two splits of 3 tasks each are insufficient in each, never poo
 s27b 27p "report: schema_error rows are counted and printed per arm"
 s27b 27q "report: a schema_error rate over 20% on an arm prints a warning that the verdict may reflect format; none without schema errors"
 fi
+# ---- end of region g27 ----
 # 20 runs in EVERY part (not a group): in CI each leg is its own checkout, so a part that left bytecode behind is only seen by its own run
 # ---- 20: no bytecode litter outside the corpus -----------------------------------------------------
 pyc="$(find "$here" -name __pycache__ -not -path "$here/corpus/*" 2>/dev/null | head -3 | tr '\n' ' ')"
@@ -2861,6 +2897,121 @@ note "17 darwin-only accounting: declared [$want] seen [$seen] skipped [$skipped
 cnf=""; [[ -s "$tmp/cnf" ]] && cnf="$(sort -u "$tmp/cnf" | tr '\n' ' ')"
 if [[ -z "$cnf" ]]; then ok=0; else ok=1; fi
 note "17c no case was lost to a command that was not found (bash 4+; vacuous on bash 3.2)" $ok "command(s) not found: $cnf"
+# STATIC CHECKS (17r 17s 17t 17u): one awk pass over a copy of THIS file's source up to the accounting marker. A region is `if own|owned gN; then` .. its
+# `# ---- end of region gN ----` marker; everything outside a region is the prelude every leg runs. Darwin-only bodies cannot run on Linux, so what they
+# depend on is proven statically, never by a run. (The simulated-host runs exercise ONLY 21b/uchg; 15v 14u 14u2 24e-24o are darwin-only and are covered
+# by these static rules alone.) static_scan prints KEY|value lines; the region markers are validated with `bash -n` on each region's text.
+static_scan() { # <source file> [nomark: skip the bash -n marker validation, for the mutants that do not touch markers]
+  local f="$1" nomark="${2:-}" rep pairs name s e k bad="" frame
+  rep="$(awk '
+  function nfi(s,   n) { n = 0; while (match(s, /(^|[;&|( \t])fi([ \t;)&|#]|$)/)) { n++; s = substr(s, RSTART + RLENGTH) } return n }
+  /^# part accounting [(]17p[)]/ { exit }
+  { src[NR] = $0; nl = NR }
+  /^if (own|owned) [A-Za-z0-9]+; then/ {
+    reg = $3; sub(/;/, "", reg)
+    if (open != "") merr = merr "region " reg " starts inside open region " open "; "
+    open = reg; ostart = NR
+  }
+  /^# ---- end of region / {
+    nm = $6
+    if (open == "") merr = merr "marker " nm " closes nothing; "
+    else if (nm != open) merr = merr "marker " nm " closes open region " open "; "
+    else { if (src[NR - 1] !~ /^fi/) merr = merr "marker " nm " is not right after a closing fi; "; pairs = pairs "PAIR|" open "|" ostart "|" NR - 1 "\n" }
+    open = ""; reg = ""
+  }
+  { rg[NR] = reg }
+  reg == "" {
+    if ($0 ~ /^setup_[A-Za-z0-9_]+[(][)]/) { fn = $1; sub(/[(][)].*/, "", fn); infn = 1 }
+    if (infn) {
+      s = $0
+      while (match(s, /(^|[ ;{(])[A-Za-z_][A-Za-z0-9_]*=/)) { t = substr(s, RSTART, RLENGTH); gsub(/[ ;{(=]/, "", t); if (t !~ /^SETUP_/ && length(t) >= 2) owner[t] = fn; s = substr(s, RSTART + RLENGTH) }
+      s = $0; while (match(s, /setup_[A-Za-z0-9_]+/)) { c = substr(s, RSTART, RLENGTH); if (c != fn) callee[fn SUBSEP c] = 1; s = substr(s, RSTART + RLENGTH) }
+      if ($0 ~ /^[}]/) infn = 0
+    }
+    if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]*[(][)] *[{]/) { n = $1; sub(/[(][)].*/, "", n); pre[n] = 1 }
+  }
+  reg != "" && $0 ~ /^[ \t]*[A-Za-z_][A-Za-z0-9_]*[(][)] *[{]/ { n = $1; sub(/[(][)].*/, "", n); rdef[reg SUBSEP n] = 1; if (!(n in anydef)) anydef[n] = reg }
+  /printf [\047]  SKIP/ { rawskip++ }
+  END {
+    if (open != "") merr = merr "region " open " has no end marker; "
+    for (i = 1; i <= nl; i++) {
+      l = src[i]; g = rg[i]
+      if (g == "" || l ~ /^[ \t]*#/) continue
+      for (v in owner) if (l ~ ("[$][{]?" v "([^A-Za-z0-9_]|$)")) need[g SUBSEP owner[v]] = 1
+      if (l ~ /^[ \t]*setup_[a-z_0-9]+/ && l !~ /[(][)]/) { s = l; while (match(s, /setup_[A-Za-z0-9_]+/)) { have[g SUBSEP substr(s, RSTART, RLENGTH)] = 1; s = substr(s, RSTART + RLENGTH) } }
+      if (l ~ /(^|[;&|]|then|else|do)[ \t]*continue([^A-Za-z_\047]|$)/ && l !~ /host_skip/) bare = bare "[" g ":" i "] "
+      if (l ~ /(command -v|type -P|hash [a-z]|uname|[$]OSTYPE| -[a-zA-Z] +["]?\/(usr|bin|sbin|opt|Applications|System|Library|private|etc)([\/ "]|$))/ && l !~ /PATH=/ && l !~ /darwin_only|host_skip/ && (l ~ /^[ \t]*(if|elif)[ \t]/ || l ~ /(&&|[|][|])/)) {
+        okp = 0
+        if (l ~ /^[ \t]*(if|elif)[ \t]/) {   # the host_skip must sit inside THIS if-block (its own closing fi), not in a window
+          d = 0; cl = i
+          for (k = i; k <= nl; k++) { s2 = src[k]; if (s2 ~ /^[ \t]*if[ \t]/ && s2 !~ /:[ \t]*$/) d++; d -= nfi(s2); if (d <= 0) { cl = k; break } }
+          if (d > 0) cl = i
+          for (k = i; k <= cl; k++) if (src[k] ~ /host_skip/) okp = 1
+        }
+        if (!okp) probe = probe "[" g ":" i "] "
+      }
+      for (nm in anydef) {
+        if (length(nm) < 3 || (nm in pre) || ((g SUBSEP nm) in rdef)) continue
+        if (l ~ ("(^|[;&|{`!]|[$][(]|(^|[ \t;])(then|do|else|if|elif|while|until))[ \t]*" nm "([ ;)`]|$)") && l !~ ("^[ \t]*" nm "[(][)]")) fcall[g " calls " nm " (defined in " anydef[nm] ")"] = 1
+      }
+    }
+    for (k in need) if (!(k in have)) { split(k, kk, SUBSEP); direct[kk[1] SUBSEP kk[2]] = 1 }
+    for (k in direct) { split(k, kk, SUBSEP); sat = 0; for (h in have) { split(h, hh, SUBSEP); if (hh[1] == kk[1] && ((hh[2] SUBSEP kk[2]) in callee)) sat = 1 } if (!sat) fx = fx kk[1] " lacks " kk[2] "; " }
+    fc = ""; for (k in fcall) fc = fc k "; "
+    printf "RAW|%d\nBARE|%s\nPROBE|%s\nFIX|%s\nFUNC|%s\nMARKERR|%s\n%s", rawskip, bare, probe, fx, fc, merr, pairs
+  }' "$f")"
+  # every region marker: the text start..marker-1 must parse (bash -n), and NO earlier column-0 fi may already close it (a late marker hides prelude code in a region)
+  while IFS='|' read -r _ name s e; do
+    [[ -n "$name" && -z "$nomark" ]] || continue
+    sed -n "${s},${e}p" "$f" | bash -n 2>/dev/null || bad="$bad region $name [$s-$e] does not parse up to its marker;"
+    for k in $(awk -v s="$s" -v e="$e" 'NR > s && NR < e && /^fi/ {print NR}' "$f"); do
+      if sed -n "${s},${k}p" "$f" | bash -n 2>/dev/null; then bad="$bad region $name closes at line $k, its marker sits at $((e + 1));"; break; fi
+    done
+  done < <(printf '%s\n' "$rep" | grep '^PAIR|')
+  printf '%s\n' "$rep" | grep -v '^PAIR|' | sed "s/^MARKERR|\(.*\)$/MARKERR|\1$bad/"
+}
+sr() { printf '%s\n' "$static_report" | sed -n "s/^$1|//p"; }
+static_report="$(static_scan "$here/selftest.sh")"
+# 17r no host-dependent skip is silent: the only SKIP printfs are the two helpers; a bash `continue` is only the tail of a host_skip (also the `&& continue` / `|| continue` forms);
+# a host probe (command -v, type -P, hash, uname, $OSTYPE, -e/-x/-f/-d on an absolute tool path) in a conditional inside a group region has a host_skip inside its OWN if-block
+raw_skip="$(sr RAW)"; bare_cont="$(sr BARE)"; bad_probe="$(sr PROBE)"
+if [[ "$raw_skip" == 2 && -z "$bare_cont" && -z "$bad_probe" ]]; then ok=0; else ok=1; fi
+note "17r no silent host-dependent skip: SKIP printfs $raw_skip (want 2, the helpers), continue without host_skip [${bare_cont:-none}], host probe without host_skip [${bad_probe:-none}]" $ok "raw=$raw_skip bare=$bare_cont probe=$bad_probe"
+# 17s every group that reads a fixture variable (DERIVED: every variable a setup_* function assigns) calls that setup_* (or a caller of it) inside its own region
+s17s="$(sr FIX)"
+if [[ -z "$s17s" ]]; then ok=0; else ok=1; fi
+note "17s every group that reads a fixture variable calls its setup_* function: ${s17s:-none missing}" $ok "$s17s"
+# 17t no group calls a function that another group's region defines (every call position and $(...) is scanned, comparison lines included); region markers are valid
+s17t="$(sr FUNC)$(sr MARKERR)"
+if [[ -z "$s17t" ]]; then ok=0; else ok=1; fi
+note "17t no group calls a helper defined inside another group's region, and the region markers are valid: ${s17t:-none}" $ok "$s17t"
+# 17u the static checks are not vacuous: each mutated copy of this very file must turn the named check RED, the unmutated copy must stay green
+sm="$tmp/static-mut"; mkdir -p "$sm"; sm_bad=""
+sm_mut() { # <name> <awk program that rewrites the source on stdin>
+  awk "$2" "$here/selftest.sh" >"$sm/$1.sh"; }
+sm_mut ctl '{ print }'
+sm_mut m1 '/^for m in perms500 perms000 uchg; do/ { print "if command -v chflags >/dev/null 2>&1; then :; fi" } { print }'
+sm_mut m2 '/^if own g15p; then/ { st = 1 } /^# ---- end of region g15p ----/ { next } { print } st == 1 && /^fi/ { print "# ---- end of region g15p ----"; st = 2 }'
+sm_mut m3 '/^if own g18; then/ { print; print "[[ x = \"$(armseq 1)\" ]] || :"; next } { print }'
+sm_mut m4 '/^for m in perms500 perms000 uchg; do/ { print "if [[ -e /usr/bin/chflags ]]; then :; fi" } { print }'
+sm_mut m5 '/^for m in perms500 perms000 uchg; do/ { print "[[ -x /usr/bin/chflags ]] && continue" } { print }'
+sm_key() { static_scan "$sm/$1.sh" "${3-nomark}" | sed -n "s/^$2|//p"; }
+[[ -z "$(sm_key ctl PROBE)$(sm_key ctl FUNC)$(sm_key ctl MARKERR)$(sm_key ctl BARE)" ]] || sm_bad="$sm_bad ctl-not-green"
+[[ -n "$(sm_key m1 PROBE)" ]] || sm_bad="$sm_bad m1(probe above the loop accepted)"
+[[ -n "$(sm_key m2 MARKERR "")" ]] || sm_bad="$sm_bad m2(misplaced marker accepted)"
+[[ -n "$(sm_key m3 FUNC)" ]] || sm_bad="$sm_bad m3(call inside a comparison unseen)"
+[[ -n "$(sm_key m4 PROBE)" ]] || sm_bad="$sm_bad m4(-e on an absolute tool path unseen)"
+[[ -n "$(sm_key m5 BARE)$(sm_key m5 PROBE)" ]] || sm_bad="$sm_bad m5(&& continue unseen)"
+if [[ -z "$sm_bad" ]]; then ok=0; else ok=1; fi
+note "17u the static checks catch their own mutants (probe outside the case's block, misplaced marker, call in a [[ ]] comparison, -e/-x on an absolute path, && continue)" $ok "failed:$sm_bad"
+# 17q case-count equality: this leg's own cases == its legs.tsv column, and the column sums to the full suite's count (a group dropped from a leg, or a leg dropped, goes RED)
+sk_n=$(printf '%s\n' $DO_SKIPPED | grep -c . || true)
+leg_cases="$(awk -F'\t' -v l="$PART" '!/^#/ && $1 == l && NF >= 3 {print $3}' "$LEGS_TSV")"
+leg_sum="$(awk -F'\t' '!/^#/ && NF >= 3 {s += $3} END {print s + 0}' "$LEGS_TSV")"
+hs_n=$(printf '%s\n' $HOST_SKIPPED | grep -c . || true)
+own_n=$((total + 1 + sk_n + hs_n - COMMON_CASES))
+if [[ "$leg_cases" == "$own_n" && "$leg_sum" == "$FULL_OWN_CASES" ]]; then ok=0; else ok=1; fi
+note "17q case counts: leg '$PART' ran $own_n own cases (legs.tsv says '$leg_cases'); the legs sum to $leg_sum, the full suite has $FULL_OWN_CASES" $ok "own=$own_n column=$leg_cases sum=$leg_sum full=$FULL_OWN_CASES"
 nskip=$(printf '%s\n' $DO_SKIPPED | grep -c . || true)
 if (( total == 0 )); then echo "selftest: FAIL -- no case ran; nothing checked is not a pass" >&2; exit 2; fi
 echo "selftest: $pass/$total ok, $nskip skipped (darwin-only)"
