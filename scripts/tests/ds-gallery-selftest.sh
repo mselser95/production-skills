@@ -24,7 +24,7 @@ set -uo pipefail
 # every part but COUNTED only by the part that owns `core`, so every later region sees the same state in every part) and the heavy ones, each wrapped in
 # `if run_region <name>; then ... end_region; fi` and executed ONLY by its owner. PART_TABLE says who owns what; PART_CASES pins ok + failed + skipped per
 # part (a skip on a missing tool replaces a pass: the count is host-invariant), and their sum is the unsplit suite's 221 plus the 2 checks of this block.
-unset DS_GALLERY_PART GALLERY_PART PART
+unset DS_GALLERY_PART GALLERY_PART PART PL_MANIFEST SP_SCRIPT E2E_GLOBAL_TIMEOUT_MS PWDEBUG FAKE_BUILD   # env that would change which cases run or a verdict: every use sets it inline; PKG_SRC (documented target) and GALLERY_LIVE (live section) stay
 PART_TABLE="a:core,write b:hmut c:wrap1,term d:termmut e:sweep,live"
 ALL_REGIONS="core write hmut wrap1 term termmut sweep live"
 PART_CASES="a:148 b:60 c:5 d:1 e:9"
@@ -2481,5 +2481,8 @@ if [[ "$PART" != e || -z "${GALLERY_LIVE:-}" ]]; then
   ran_cases=$((ok + bad - extra_bad + skipped))
   [[ "$ran_cases" == "$pin_want" ]] || { bad=$((bad + 1)); echo "FAIL part $PART ran $ran_cases cases, its pin is $pin_want"; }
 fi
-echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"
+# identity, checked in EVERY part with code independent of the derivation above: the letter the invoked file name spells, read by sed (FAIL-only, adds no case)
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^ds-gallery-\([bcde]\)-selftest\.sh$/\1/p' -e 's/^ds-gallery-selftest\.sh$/a/p')"
+[[ -n "$exp_part" && "$exp_part" == "$PART" ]] || { bad=$((bad + 1)); echo "FAIL part identity: the invoked file '${0##*/}' spells part '${exp_part:-none}', this run is part '$PART'"; }
+echo "$ok ok, $bad failed${skipped:+, $skipped skipped} (part=$PART)"
 if [[ $bad -eq 0 ]]; then exit 0; else exit 1; fi
