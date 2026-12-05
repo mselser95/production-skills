@@ -6,19 +6,20 @@
 #   STUB_EXIT=n / STUB_HANG=1            solve: do the work, then exit n / hang (grader would pass, row must not)
 #   STUB_SOLVE_CMD=<script>              solve: run `bash $STUB_SOLVE_CMD <workdir> <output-file>`
 #   STUB_CHILD_SECS=<n>                  timeout: leave a background `sleep n` child behind
-#   STUB_RECORD=<file>                   write what this host could see (workdir tree, home tree, prompt)
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 workdir="$1" home="$2" prompt="$3" out="$4" usage="$5"
 
-if [[ -n "${STUB_RECORD:-}" ]]; then
-  {
-    echo "--workdir--"; (cd "$workdir" && find . -not -path './.git/*' -not -name .git | sort)
-    echo "--home--"; (cd "$home" && find . | sort)
-    echo "--home-symlinks--"; (cd "$home" && find . -type l | sort)
-    echo "--prompt--"; cat "$prompt"
-  } >"$STUB_RECORD" 2>&1
-fi
+# what this host could see, at FIXED paths inside the cell (no env var picks a write target; they survive the run only under EVAL_KEEP=1):
+# <cell>/stub-record.txt (workdir tree, home tree, prompt) and <cell>/stub-skills/ (a copy of the home's skills/: what a host would load)
+cellroot="$(dirname "$workdir")"
+{
+  echo "--workdir--"; (cd "$workdir" && find . -not -path './.git/*' -not -name .git | sort)
+  echo "--home--"; (cd "$home" && find . | sort)
+  echo "--home-symlinks--"; (cd "$home" && find . -type l | sort)
+  echo "--prompt--"; cat "$prompt"
+} >"$cellroot/stub-record.txt" 2>&1
+if [[ -d "$home/skills" ]]; then mkdir -p "$cellroot/stub-skills" && cp -R "$home/skills/." "$cellroot/stub-skills/"; fi
 
 case "${STUB_MODE:-noop}" in
   solve)
