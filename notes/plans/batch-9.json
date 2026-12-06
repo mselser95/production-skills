@@ -1,30 +1,253 @@
-{"batch":9,"base":"master after b8 PR (T-wire-ci+T-proof-run landed)","notes":"3 trains/PRs: 9a=wave1, 9b=wave2, 9c=wave3+wire. Contracts: benchmarks/suite-inputs.d/*.tsv (same row format, a duplicate row refuses); module.json key ci_inputs:[pathspec]; selection.json schema in _shared/formats.",
-"tasks":[
-{"id":"T9-inputs-cwd","estimate":1,"files":["scripts/suite-inputs-check.sh","scripts/tests/suite-inputs-check-selftest.sh"],
- "check":"bash scripts/tests/suite-inputs-check-selftest.sh (fixture mode, no strace) <=15s","mutant":"count a getdents/stat of the repo root as a read -> narrowed fixture row must go red; treat open() of a root FILE as listing -> must stay red","risk":"M"},
-{"id":"T9-cache-fragments","estimate":2,"files":["scripts/evidence-record.sh","scripts/gate-run-cached.sh","scripts/tests/evidence-cache-ci-selftest.sh","scripts/tests/gate-run-cached-selftest.sh"],
- "check":"both selftests, PART=a <=15s","mutant":"key omits one pathspec of a row -> changed module still served 'attested' -> red; duplicate row across .d fragments accepted -> red; tool version dropped from key -> red","risk":"H (soundness)"},
-{"id":"T9-gap-matrix","estimate":2,"files":["scripts/capability-matrix.py","scripts/tests/capability-matrix-selftest.sh","benchmarks/capability-rules.tsv","benchmarks/capability-gaps.tsv","benchmarks/capability-matrix.tsv"],
- "check":"python3 -I -B scripts/capability-matrix.py --check; selftest <=10s","mutant":"fixture copy without db-mongo required-metrics.txt -> red; ledger row for a satisfied cell -> red (stale); expired ledger row -> red; committed matrix != regenerated -> red","risk":"M"},
-{"id":"T9-skill-audit","estimate":1,"files":["scripts/skill-audit.py","scripts/tests/skill-audit-selftest.sh","benchmarks/skill-audit-ledger.tsv"],
- "check":"selftest <=5s","mutant":"SKILL.md links a missing references/x.md -> red; two skills share a trigger phrase -> red; agents/*.md without name/description -> red; a skill dir missing from install.sh skills=() -> red","risk":"L"},
-{"id":"T9-card-schema","estimate":1,"files":["prod-architect/cards/SCHEMA.md","scripts/card-lint.py","scripts/tests/card-lint-selftest.sh"],
- "check":"selftest <=5s","mutant":"rule without chapter/section cite -> red; tool names a module id not in prod-new/modules -> red; quoted span >25 words -> red; missing 'when/choose/avoid' fields -> red","risk":"L"},
-{"id":"T9-module-inputs","estimate":2,"depends_on":["T9-inputs-cwd","T9-cache-fragments"],"files":["scripts/module-inputs.py","scripts/tests/module-inputs-selftest.sh","benchmarks/suite-inputs.d/modules.tsv","prod-new/modules/"],
- "check":"module-inputs.py --check (rows == generated; no '.' for a module suite) <=5s","mutant":"ci_inputs entry dropped while the strace fixture shows the read -> red; module.json itself not in key -> red","registers":"ci_inputs in each module.json (shared libs, _shared/probes it calls)","risk":"H"},
-{"id":"T9-arch-skill","estimate":2,"depends_on":["T9-card-schema"],"files":["prod-architect/SKILL.md","prod-architect/references/"],
- "check":"bash _shared/probes/skills-static.sh --root prod-architect; skill-weight.py on it","mutant":"empty description -> red (existing probe)","risk":"M (scope creep into prod-spec)"},
-{"id":"T9-selection","estimate":1,"files":["scripts/selection-to-assemble.py","scripts/tests/selection-to-assemble-selftest.sh","_shared/formats/module-selection.schema.json"],
- "check":"selftest <=5s (dry-run assemble into tmp)","mutant":"selection with a conflicts pair accepted -> red; unknown module id -> red; missing requires not added/refused -> red","risk":"L"},
-{"id":"T9-card-coverage","estimate":1,"depends_on":["T9-card-schema"],"files":["scripts/card-coverage.sh","scripts/tests/card-coverage-selftest.sh","prod-architect/cards/coverage-ledger.tsv"],
- "check":"selftest <=5s","mutant":"index row without card -> red unless ledgered; expired ledger row -> red; a module used as a tool by zero cards -> red; DDIA chapter without card -> red","risk":"L"},
-{"id":"T9-ddia-cards","estimate":3,"depends_on":["T9-card-schema","T9-arch-skill"],"files":["prod-architect/cards/ddia/"],
- "check":"card-lint.py prod-architect/cards/ddia","mutant":"n/a (content); Opus checks summaries are own words","risk":"H (copyright)"},
-{"id":"T9-papers-1","estimate":3,"depends_on":["T9-card-schema"],"files":["prod-architect/cards/papers/"],
- "check":"card-lint.py prod-architect/cards/papers","mutant":"n/a; index.tsv: 100 rows id,title,authors,year,venue,doi,area(monolith|distributed); 25 cards, rest ledgered","risk":"M"},
-{"id":"T9-arch-eval","estimate":2,"depends_on":["T9-arch-skill"],"files":["benchmarks/eval/corpus/prod-architect/","benchmarks/eval/heldout.sha256"],
- "check":"bash benchmarks/eval/lint.sh corpus/prod-architect <=5s","mutant":"rubric item without scoring criterion -> red; heldout question text grep-found under prod-architect/ -> red (leak); hash drift -> red","risk":"M"},
-{"id":"T9-wire","estimate":3,"depends_on":["T9-module-inputs","T9-gap-matrix","T9-skill-audit","T9-selection","T9-card-coverage","T9-ddia-cards","T9-papers-1","T9-arch-eval"],
- "files":[".github/workflows/pr.yaml","Makefile","install.sh","_shared/probes/skills-static.sh","_shared/probes/probe-wiring.sh","benchmarks/selftest-weights.d/b9.tsv","benchmarks/suite-inputs.d/b9.tsv","benchmarks/mutation-baseline.md","benchmarks/skill-weight-baseline.md","benchmarks/eval/legs.tsv","scripts/tests/fixtures/install.base.sh.txt","scripts/tests/pr-cache-policy-selftest.sh","prod-new/SKILL.md","README.md","notes/ci-profile-batch-9.md"],
- "check":"actionlint + pr-cache-policy-selftest <=10s; full suite once in train","mutant":"cache save step allowed on pull_request -> pr-cache-policy red; skill list derived from prod-*/ dirs, a dir removed -> skills-static red",
- "registers":"actions/cache restore of GATE_CACHE_DIR (save only on a green master push); fast job runs capability-matrix --check, skill-audit, card-lint, card-coverage; prod-architect in install.sh/skills-static (list derived, not 'nine'); prod-new Phase 0 accepts selection.json; weights/inputs/mutation rows","risk":"H"}]}
+{
+ "batch": 9,
+ "base": "master after b8 PR (T-wire-ci+T-proof-run landed)",
+ "notes": "3 trains/PRs: 9a=wave1, 9b=wave2, 9c=wave3+wire. Contracts: benchmarks/suite-inputs.d/*.tsv (same row format, a duplicate row refuses); module.json key ci_inputs:[pathspec]; selection.json schema in _shared/formats.",
+ "tasks": [
+  {
+   "id": "T9-inputs-cwd",
+   "estimate": 1,
+   "files": [
+    "scripts/suite-inputs-check.sh",
+    "scripts/tests/suite-inputs-check-selftest.sh"
+   ],
+   "check": "bash scripts/tests/suite-inputs-check-selftest.sh (fixture mode, no strace) <=15s",
+   "mutant": "count a getdents/stat of the repo root as a read -> narrowed fixture row must go red; treat open() of a root FILE as listing -> must stay red",
+   "risk": "M"
+  },
+  {
+   "id": "T9-cache-fragments",
+   "estimate": 2,
+   "files": [
+    "scripts/evidence-record.sh",
+    "scripts/gate-run-cached.sh",
+    "scripts/tests/evidence-cache-ci-selftest.sh",
+    "scripts/tests/gate-run-cached-selftest.sh"
+   ],
+   "check": "both selftests, PART=a <=15s",
+   "mutant": "key omits one pathspec of a row -> changed module still served 'attested' -> red; duplicate row across .d fragments accepted -> red; tool version dropped from key -> red",
+   "risk": "H (soundness)"
+  },
+  {
+   "id": "T9-gap-matrix",
+   "estimate": 2,
+   "files": [
+    "scripts/capability-matrix.py",
+    "scripts/tests/capability-matrix-selftest.sh",
+    "benchmarks/capability-rules.tsv",
+    "benchmarks/capability-gaps.tsv",
+    "benchmarks/capability-matrix.tsv"
+   ],
+   "check": "python3 -I -B scripts/capability-matrix.py --check; selftest <=10s",
+   "mutant": "fixture copy without db-mongo required-metrics.txt -> red; ledger row for a satisfied cell -> red (stale); expired ledger row -> red; committed matrix != regenerated -> red",
+   "risk": "M"
+  },
+  {
+   "id": "T9-skill-audit",
+   "estimate": 1,
+   "files": [
+    "scripts/skill-audit.py",
+    "scripts/tests/skill-audit-selftest.sh",
+    "benchmarks/skill-audit-ledger.tsv"
+   ],
+   "check": "selftest <=5s",
+   "mutant": "SKILL.md links a missing references/x.md -> red; two skills share a trigger phrase -> red; agents/*.md without name/description -> red; a skill dir missing from install.sh skills=() -> red",
+   "risk": "L"
+  },
+  {
+   "id": "T9-card-schema",
+   "estimate": 1,
+   "files": [
+    "prod-architect/cards/SCHEMA.md",
+    "scripts/card-lint.py",
+    "scripts/tests/card-lint-selftest.sh"
+   ],
+   "check": "selftest <=5s",
+   "mutant": "rule without chapter/section cite -> red; tool names a module id not in prod-new/modules -> red; quoted span >25 words -> red; missing 'when/choose/avoid' fields -> red",
+   "risk": "L"
+  },
+  {
+   "id": "T9-module-inputs",
+   "estimate": 2,
+   "depends_on": [
+    "T9-inputs-cwd",
+    "T9-cache-fragments"
+   ],
+   "files": [
+    "scripts/module-inputs.py",
+    "scripts/tests/module-inputs-selftest.sh",
+    "benchmarks/suite-inputs.d/modules.tsv",
+    "prod-new/modules/"
+   ],
+   "check": "module-inputs.py --check (rows == generated; no '.' for a module suite) <=5s",
+   "mutant": "ci_inputs entry dropped while the strace fixture shows the read -> red; module.json itself not in key -> red",
+   "registers": "ci_inputs in each module.json (shared libs, _shared/probes it calls)",
+   "risk": "H"
+  },
+  {
+   "id": "T9-arch-skill",
+   "estimate": 2,
+   "depends_on": [
+    "T9-card-schema"
+   ],
+   "files": [
+    "prod-architect/SKILL.md",
+    "prod-architect/references/"
+   ],
+   "check": "bash _shared/probes/skills-static.sh --root prod-architect; skill-weight.py on it",
+   "mutant": "empty description -> red (existing probe)",
+   "risk": "M (scope creep into prod-spec)"
+  },
+  {
+   "id": "T9-selection",
+   "estimate": 1,
+   "files": [
+    "scripts/selection-to-assemble.py",
+    "scripts/tests/selection-to-assemble-selftest.sh",
+    "_shared/formats/module-selection.schema.json"
+   ],
+   "check": "selftest <=5s (dry-run assemble into tmp)",
+   "mutant": "selection with a conflicts pair accepted -> red; unknown module id -> red; missing requires not added/refused -> red",
+   "risk": "L"
+  },
+  {
+   "id": "T9-card-coverage",
+   "estimate": 1,
+   "depends_on": [
+    "T9-card-schema"
+   ],
+   "files": [
+    "scripts/card-coverage.sh",
+    "scripts/tests/card-coverage-selftest.sh",
+    "prod-architect/cards/coverage-ledger.tsv"
+   ],
+   "check": "selftest <=5s",
+   "mutant": "index row without card -> red unless ledgered; expired ledger row -> red; a module used as a tool by zero cards -> red; DDIA chapter without card -> red",
+   "risk": "L"
+  },
+  {
+   "id": "T9-ddia-cards",
+   "estimate": 3,
+   "depends_on": [
+    "T9-card-schema",
+    "T9-arch-skill"
+   ],
+   "files": [
+    "prod-architect/cards/ddia/"
+   ],
+   "check": "card-lint.py prod-architect/cards/ddia",
+   "mutant": "n/a (content); Opus checks summaries are own words",
+   "risk": "H (copyright)"
+  },
+  {
+   "id": "T9-papers-1",
+   "estimate": 3,
+   "depends_on": [
+    "T9-card-schema"
+   ],
+   "files": [
+    "prod-architect/cards/papers/"
+   ],
+   "check": "card-lint.py prod-architect/cards/papers",
+   "mutant": "n/a; index.tsv: 100 rows id,title,authors,year,venue,doi,area(monolith|distributed); 25 cards, rest ledgered",
+   "risk": "M"
+  },
+  {
+   "id": "T9-arch-eval",
+   "estimate": 2,
+   "depends_on": [
+    "T9-arch-skill"
+   ],
+   "files": [
+    "benchmarks/eval/corpus/prod-architect/",
+    "benchmarks/eval/heldout.sha256"
+   ],
+   "check": "bash benchmarks/eval/lint.sh corpus/prod-architect <=5s",
+   "mutant": "rubric item without scoring criterion -> red; heldout question text grep-found under prod-architect/ -> red (leak); hash drift -> red",
+   "risk": "M"
+  },
+  {
+   "id": "T9-wire",
+   "estimate": 3,
+   "depends_on": [
+    "T9-module-inputs",
+    "T9-gap-matrix",
+    "T9-skill-audit",
+    "T9-selection",
+    "T9-card-coverage",
+    "T9-ddia-cards",
+    "T9-papers-1",
+    "T9-arch-eval",
+    "T9-ledger-pins",
+    "T9-mutation-suites",
+    "T9-skill-fixes"
+   ],
+   "files": [
+    ".github/workflows/pr.yaml",
+    "Makefile",
+    "install.sh",
+    "_shared/probes/skills-static.sh",
+    "_shared/probes/probe-wiring.sh",
+    "benchmarks/selftest-weights.d/b9.tsv",
+    "benchmarks/suite-inputs.d/b9.tsv",
+    "benchmarks/mutation-baseline.md",
+    "benchmarks/skill-weight-baseline.md",
+    "benchmarks/eval/legs.tsv",
+    "scripts/tests/fixtures/install.base.sh.txt",
+    "scripts/tests/pr-cache-policy-selftest.sh",
+    "prod-new/SKILL.md",
+    "README.md",
+    "notes/ci-profile-batch-9.md"
+   ],
+   "check": "actionlint + pr-cache-policy-selftest <=10s; full suite once in train",
+   "mutant": "cache save step allowed on pull_request -> pr-cache-policy red; skill list derived from prod-*/ dirs, a dir removed -> skills-static red",
+   "registers": "actions/cache restore of GATE_CACHE_DIR (save only on a green master push); fast job runs capability-matrix --check, skill-audit, card-lint, card-coverage; prod-architect in install.sh/skills-static (list derived, not 'nine'); prod-new Phase 0 accepts selection.json; weights/inputs/mutation rows",
+   "risk": "H"
+  },
+  {
+   "id": "T9-ledger-pins",
+   "estimate": 1,
+   "files": [
+    "scripts/ledger-pin-check.sh",
+    "scripts/tests/ledger-pin-check-selftest.sh"
+   ],
+   "check": "selftest <=5s (private git repos as fixtures)",
+   "mutant": "max-rows raised vs the base ref -> red; a NEW ledger file with a pin is allowed; a removed pin -> red; base ref missing -> red (never a silent pass); ref passed after --end-of-options",
+   "risk": "M (shallow checkout in CI)"
+  },
+  {
+   "id": "T9-mutation-suites",
+   "estimate": 1,
+   "files": [
+    "scripts/mutation-baseline.sh",
+    "scripts/tests/mutation-baseline-selftest.sh"
+   ],
+   "check": "its selftest <=15s",
+   "mutant": "a module selftest under prod-new/modules/*/scripts/tests not picked up -> red",
+   "risk": "M (baseline totals change: T9-wire regenerates)"
+  },
+  {
+   "id": "T9-skill-fixes",
+   "estimate": 2,
+   "depends_on": [
+    "T9-skill-audit"
+   ],
+   "files": [
+    "prod-bootstrap/SKILL.md",
+    "prod-curate/SKILL.md",
+    "prod-implement/SKILL.md",
+    "prod-incident/SKILL.md",
+    "prod-new/SKILL.md",
+    "prod-ops/SKILL.md",
+    "prod-review/SKILL.md",
+    "prod-test-synth/SKILL.md",
+    "prod-implement/references/",
+    "prod-new/references/",
+    "prod-test-synth/references/",
+    "benchmarks/skill-audit-ledger.tsv"
+   ],
+   "check": "python3 -I -B scripts/skill-audit.py -> 0 ledgered; skill-weight within baseline",
+   "mutant": "n/a (content): ledger shrinks to 0 rows, pin 0",
+   "risk": "M (descriptions drive routing: eval before/after)"
+  }
+ ]
+}
