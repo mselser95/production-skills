@@ -19,7 +19,8 @@
 #                carrying a `# MUT:<id>` marker) or of this selftest, run the cases that
 #                guard it, and require RED. Prints RED/GREEN per mutation; exit 1 on any GREEN.
 # Env:   LINT_PARALLEL_SUBJECT   script under test (default ../lint-parallel.sh)
-#        LINT_SELFTEST_ONLY      space-separated case names (used by --mutations)
+#        LINT_SELFTEST_ONLY      space-separated case names (used by --mutations and the nested runs; while it is set the two test-mode
+#                                switches below survive, otherwise a top-level run unsets them)
 #        LINT_MUT_ONLY           space-separated mutation ids: run only those
 #        LINT_SELFTEST_KILLLOG   file: every word refused as a signal target is appended to it (test mode)
 #        LINT_SELFTEST_RUNS      set: append the number of subject runs to each case line
@@ -38,7 +39,7 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 unset LINT_PART PART
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   base=${0##*/}
-  case $base in lint-parallel-[bcd]-selftest.sh) PART=${base#lint-parallel-}; PART=${PART%%-*} ;; *) echo "lint-parallel-selftest: sourced from '$0', which is not a part file (lint-parallel-{b,c,d}-selftest.sh)" >&2; exit 2 ;; esac
+  case $base in lint-parallel-[bcde]-selftest.sh) PART=${base#lint-parallel-}; PART=${PART%%-*} ;; *) echo "lint-parallel-selftest: sourced from '$0', which is not a part file (lint-parallel-{b,c,d,e}-selftest.sh)" >&2; exit 2 ;; esac
   case $0 in */*) pdir=$(cd "${0%/*}" && pwd) ;; *) pdir=$(pwd) ;; esac
   [ -f "$0" ] && [ "$pdir" = "$here" ] || { echo "lint-parallel-selftest: part file '$0' is not beside this suite" >&2; exit 2; }
 elif [ "${SELF##*/}" = "lint-parallel-selftest.sh" ]; then PART=a
@@ -48,6 +49,10 @@ fi
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+# The test-mode switches change which cases run or a verdict, so a TOP-LEVEL run (LINT_SELFTEST_ONLY empty) drops them.
+# The suite's own nested runs always set LINT_SELFTEST_ONLY and pass these switches on purpose (the kill log, the forced
+# rcfile probe), so under LINT_SELFTEST_ONLY they are kept: LINT_SELFTEST_ONLY itself must stay, it is that mechanism.
+[ -n "${LINT_SELFTEST_ONLY:-}" ] || unset LINT_SELFTEST_KILLLOG LINT_SELFTEST_FORCE_RCF
 unset LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN XDG_CONFIG_HOME
 SD="SCRIPT""DIR" # the directory-relative source-path keyword, for the real fixtures
 
@@ -737,19 +742,19 @@ t_skips_are_counted_separately_from_ok() {
 t_part_identity_is_the_file_name() {
   # the part is the letter in the invoked file's name; the environment never selects one, and a wrapper cannot claim another
   local d="$C/pid" out want
-  mkdir -p "$d"; cp "$here"/lint-parallel-selftest.sh "$here"/lint-parallel-[bcd]-selftest.sh "$d/"
+  mkdir -p "$d"; cp "$here"/lint-parallel-selftest.sh "$here"/lint-parallel-[bcde]-selftest.sh "$d/"
   local -a all
   read -r -a all <<< "$CASES"
   names_of() { local j; for ((j = $1 - 1; j < $2; j++)); do printf '%s\n' "${all[j]}"; done; }
   part_of() { env -u LINT_SELFTEST_ONLY LINT_PARALLEL_SUBJECT="$subject" "${@:2}" "$BASH_BIN" "$1" --part-cases 2> /dev/null; }
-  want=$(printf 'part=a\n%s' "$(names_of 1 25)")
+  want=$(printf 'part=a\n%s' "$(names_of 1 13)")
   out=$(part_of "$d/lint-parallel-selftest.sh" LINT_PART=b DBOBS_PART=b)
-  [ "$out" = "$want" ] || fail "main file with LINT_PART=b exported did not run exactly part a (1-25): $out"
+  [ "$out" = "$want" ] || fail "main file with LINT_PART=b exported did not run exactly part a (1-13): $out"
   out=$(part_of "$d/lint-parallel-selftest.sh" LINT_PART=d)
   [ "$out" = "$want" ] || fail "main file with LINT_PART=d exported did not run exactly part a: $out"
   # every wrapper, with another part's letter exported, runs exactly its own letter's range of PART_RANGES
   local pl r rng
-  for pl in b c d; do
+  for pl in b c d e; do
     for r in $PART_RANGES; do [ "${r%%:*}" = "$pl" ] && rng=${r#*:}; done
     want=$(printf 'part=%s\n%s' "$pl" "$(names_of "${rng%-*}" "${rng#*-}")")
     out=$(part_of "$d/lint-parallel-$pl-selftest.sh" LINT_PART=a PART=a)
@@ -773,14 +778,14 @@ t_part_identity_is_the_file_name() {
 
 CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group part_identity_is_the_file_name signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
 
-# ---- parts: this suite runs as four files (case-level split, FLX batch 8: each part <= 15 s at 1 CPU) ---------------
-# lint-parallel-selftest.sh is part a; -b/-c/-d are thin wrappers that SOURCE this file (the part is the
+# ---- parts: this suite runs as five files (case-level split, FLX batch 8: each part <= 15 s at 1 CPU) ---------------
+# lint-parallel-selftest.sh is part a; -e/-b/-c/-d are thin wrappers that SOURCE this file (the part is the
 # letter in the invoked file name, $0, see PART above). A part owns a CONTIGUOUS range of the CASES list below, by position. LINT_SELFTEST_ONLY (the nested runs and
 # --mutations) bypasses the parts. Every part checks, before it runs, that the ranges tile the list with no gap or
 # overlap, that the list still holds EXPECT_CASES cases, and that the three wrapper files exist: a case dropped from the
 # list, a range edited apart from its neighbour, or a deleted part file is a FAIL in every part that still runs.
 EXPECT_CASES=50
-PART_RANGES="a:1-25 b:26-34 c:35-39 d:40-50"
+PART_RANGES="a:1-13 e:14-25 b:26-34 c:35-39 d:40-50"
 part_has() { # part_has <index>: does the running part own the case at this position?
   local r lo hi
   for r in $PART_RANGES; do
@@ -796,7 +801,7 @@ parts_check() { # prints the problem, or nothing
   [ "$n" -eq "$EXPECT_CASES" ] || { echo "the case list holds $n cases, the split was made for $EXPECT_CASES (a case dropped or added without the ranges)"; return; }
   labels=""
   for r in $PART_RANGES; do labels="$labels${r%%:*}"; done
-  [ "$labels" = abcd ] || { echo "the part labels are '$labels', expected exactly a b c d once each, in order"; return; }
+  [ "$labels" = aebcd ] || { echo "the part labels are '$labels', expected exactly a e b c d once each, in order"; return; }
   for r in $PART_RANGES; do
     lo=${r#*:}; hi=${lo#*-}; lo=${lo%-*}
     case $lo$hi in ''|*[!0-9]*) echo "part ${r%%:*} has a malformed range '${r#*:}'"; return ;; esac
@@ -805,8 +810,8 @@ parts_check() { # prints the problem, or nothing
     next=$((hi + 1))
   done
   [ "$next" -eq $((EXPECT_CASES + 1)) ] || { echo "the ranges end at $((next - 1)), not $EXPECT_CASES"; return; }
-  for p in b c d; do [ -f "$here/lint-parallel-$p-selftest.sh" ] || { echo "part file lint-parallel-$p-selftest.sh is missing"; return; }; done
-  [[ " a b c d " == *" $PART "* ]] || { echo "unknown part '$PART'"; return; }
+  for p in b c d e; do [ -f "$here/lint-parallel-$p-selftest.sh" ] || { echo "part file lint-parallel-$p-selftest.sh is missing"; return; }; done
+  [[ " a b c d e " == *" $PART "* ]] || { echo "unknown part '$PART'"; return; }
 }
 
 one_case() {
@@ -837,7 +842,7 @@ run_cases() {
   line=$(leak_check)
   if [ -n "$line" ]; then bad=$((bad + 1)); printf 'FAIL leftover_processes: still alive:%s\n' "$line"; reap_all; fi
   if [ -z "${LINT_SELFTEST_ONLY:-}" ]; then # identity, checked in EVERY part with code independent of the derivation: the letter the invoked file name spells
-    exp_part=$(printf '%s' "${0##*/}" | sed -n -e 's/^lint-parallel-\([bcd]\)-selftest\.sh$/\1/p' -e 's/^lint-parallel-selftest\.sh$/a/p')
+    exp_part=$(printf '%s' "${0##*/}" | sed -n -e 's/^lint-parallel-\([bcde]\)-selftest\.sh$/\1/p' -e 's/^lint-parallel-selftest\.sh$/a/p')
     if [ -z "$exp_part" ] || [ "$exp_part" != "$PART" ]; then bad=$((bad + 1)); printf "FAIL part identity: the invoked file '%s' spells part '%s', this run is part '%s'\n" "${0##*/}" "${exp_part:-none}" "$PART"; fi
   fi
   printf '%s ok, %s failed, %s skipped (%s runs of the subject, part=%s)\n' "$ok" "$bad" "$skipped" "$(wc -c < "$T/runs" | tr -d ' ')" "$PART"
