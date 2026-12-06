@@ -1470,12 +1470,18 @@ NWV="quoted-overrides packages-dotdot packages-abs dup-key storedir low-age pkg-
 nw_root() { mk_nw; local d="$tmp/nwr-$2" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; nw_apply "$d/services/api" "$2"
   out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?
   if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'node-(workspace|package|lock)' <<<"$out"; fi; }
-nw_root_all() { local v; nw_root "$1" none || return 1; for v in $NWV; do nw_root "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+# NW_FIRST (a caller-local, never the environment: unset here) names the variant tried right after `none`; the rest follow
+# in NWV order. Only the ORDER changes: the verdict is still the conjunction over the same set. nw_ran counts variants run.
+unset NW_FIRST; nw_ran=0
+nw_order() { local v; echo "${NW_FIRST:-}"; for v in $NWV; do [[ "$v" == "${NW_FIRST:-}" ]] || echo "$v"; done; }
+nw_root_all() { local v; nw_root "$1" none || return 1; nw_ran=0; for v in $(nw_order); do [[ -n "$v" ]] || continue; nw_ran=$((nw_ran + 1)); nw_root "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+# mutf <first-variant> <mut args...>: mut with that variant tried first (a local of the call; the control's memo key is untouched)
+mutf() { local NW_FIRST="$1"; shift; mut "$@"; }
 # nw_unit <service-node-check.sh> <variant>: the UNIT gate refuses; `none` must pass
 nw_unit() { local d="$tmp/nwu-$2" rc; rm -rf "$d"; mkdir -p "$d"; (cd "$mods/service-node/template" && tar --exclude=node_modules -cf - .) | (cd "$d" && tar -xf -)
   nw_apply "$d" "$2"; "$py" -I -B -c 'pass'; bash "$1" "$d" >"$tmp/nwu.out" 2>&1; rc=$?
   if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'FAIL (workspace-keys|release-age|exact-pins|json-duplicate-keys|lock-sources)' "$tmp/nwu.out"; fi; }
-nw_unit_all() { local v; nw_unit "$1" none || return 1; for v in $NWV; do nw_unit "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+nw_unit_all() { local v; nw_unit "$1" none || return 1; nw_ran=0; for v in $(nw_order); do [[ -n "$v" ]] || continue; nw_ran=$((nw_ran + 1)); nw_unit "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
 is "node unit workspace/package.json/lockfile, ROOT layer: 28 variants (quoted overrides, packages escapes, dup keys, storeDir, low age, resolutions, pnpm.{overrides,packageExtensions,patchedDependencies} incl. a spaced colon, postinstall, an extra key, lock tarball/git/no-integrity/overrides/link) are each refused; the shipped file passes" 0 nw_root_all "$R"
 region s3d2
 is "node unit workspace/package.json/lockfile, UNIT layer (service-node-check.sh): the same 28 are each refused; the shipped file passes" 0 nw_unit_all "$mods/service-node/scripts/service-node-check.sh"
@@ -1520,7 +1526,7 @@ vrcf_mutated_for() { local victim="$1" v="$tmp/vmods" f; local -a files=(service
   sed -e 's/^verify: check-fast/verify:/' "$v/$victim" >"$v/t" && mv "$v/t" "$v/$victim"; cmp -s "$v/$victim" "$mods/$victim" && return 2
   vrcf_pin "$2" "$v"; }
 is "VERIFY_RUNS_CHECK_FAST is pinned against the real unit Makefiles (every listed language's verify depends on check-fast)" 0 vrcf_pin "$R" "$mods"
-nw_mutant_unit() { ((dry)) && return 0; local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
+nw_mutant_unit() { ((dry)) && return 0; local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh" NW_FIRST="${4:-}"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
   "$py" -I -B - "$a" "$old" "$new" <<'E' || { fail "unit mutant: $name" "the edit changed nothing"; return; }
 import sys
 p, old, new = sys.argv[1:4]; s = open(p).read()
@@ -2331,22 +2337,22 @@ nw_mutant_unit "install hook scripts allowed" 'if HOOK.fullmatch(k)]' 'if False]
 nw_mutant_unit "lock top-level sections unchecked" 'if not m or m.group(1) not in TOP or m.group(1) in seen:' 'if not m:'
 nw_mutant_unit "lock resolution shape unchecked" 'if RES.fullmatch(line): res += 1' 'if True: res += 1'
 nw_mutant_unit "lock source scan removed" 'if SRC.search(line):' 'if False:'
-mut "node lock graph: the whole importer/graph check removed -> RED" "$CK" '    check_node_lock_graph(rel, lk, os.path.join(d, "package.json"), f)' '    pass' nw_root_all
-mut "node lock graph: version = specifier unchecked -> RED" "$CK" 'if _lock_base(key) != exp:' 'if False:' nw_root_all
-mut "node lock graph: specifier = package.json unchecked -> RED" "$CK" 'if name in want and spec != want[name]:' 'if False:' nw_root_all
-mut "node lock graph: importer names = package.json names unchecked -> RED" "$CK" 'if set(have) != set(want):' 'if False:' nw_root_all
-mut "node lock graph: unreachable snapshots allowed -> RED" "$CK" 'if set(snaps) != seen:' 'if False:' nw_root_all
-mut "node lock graph: extra packages entry allowed -> RED" "$CK" 'if set(pk) != {_lock_base(k) for k in seen}:' 'if False:' nw_root_all
-mut "node package: an alias to a different package allowed -> RED" "$CK" 'elif ver.startswith("npm:") and ver[4:].rsplit("@", 1)[0] not in (name, NODE_ALIASES.get(name)):' 'elif False:' nw_root_all
+mutf lk-ver-bump "node lock graph: the whole importer/graph check removed -> RED" "$CK" '    check_node_lock_graph(rel, lk, os.path.join(d, "package.json"), f)' '    pass' nw_root_all
+mutf lk-ver-bump "node lock graph: version = specifier unchecked -> RED" "$CK" 'if _lock_base(key) != exp:' 'if False:' nw_root_all
+mutf lk-spec-mismatch "node lock graph: specifier = package.json unchecked -> RED" "$CK" 'if name in want and spec != want[name]:' 'if False:' nw_root_all
+mutf lk-extra-importer "node lock graph: importer names = package.json names unchecked -> RED" "$CK" 'if set(have) != set(want):' 'if False:' nw_root_all
+mutf lk-extra-snapshot "node lock graph: unreachable snapshots allowed -> RED" "$CK" 'if set(snaps) != seen:' 'if False:' nw_root_all
+mutf lk-extra-package "node lock graph: extra packages entry allowed -> RED" "$CK" 'if set(pk) != {_lock_base(k) for k in seen}:' 'if False:' nw_root_all
+mutf alias-other-name "node package: an alias to a different package allowed -> RED" "$CK" 'elif ver.startswith("npm:") and ver[4:].rsplit("@", 1)[0] not in (name, NODE_ALIASES.get(name)):' 'elif False:' nw_root_all
 region m3d3
-mut "node package: pnpm:* lifecycle scripts allowed -> RED" "$CK" '|prepublish|pnpm:.*")' '|prepublish")' nw_root_all
-nw_mutant_unit "lock: version = specifier unchecked" 'if base(key) != exp:' 'if False:'
-nw_mutant_unit "lock: specifier = package.json unchecked" 'if nm in want and spec != want[nm]:' 'if False:'
-nw_mutant_unit "lock: importer names = package.json names unchecked" 'if set(have) != set(want):' 'if False:'
-nw_mutant_unit "lock: unreachable snapshots allowed" 'if set(snap) != reach:' 'if False:'
-nw_mutant_unit "lock: extra packages entry allowed" 'if pkgkeys != {base(k) for k in reach}:' 'if False:'
-nw_mutant_unit "package.json: an alias to a different package allowed" 'v[4:].rsplit("@", 1)[0] not in (n, ALIAS.get(n))]' 'False]'
-nw_mutant_unit "package.json: pnpm:* lifecycle scripts allowed" '|prepublish|pnpm:.*")' '|prepublish")'
+mutf pkg-devpreinstall "node package: pnpm:* lifecycle scripts allowed -> RED" "$CK" '|prepublish|pnpm:.*")' '|prepublish")' nw_root_all
+nw_mutant_unit "lock: version = specifier unchecked" 'if base(key) != exp:' 'if False:' lk-ver-bump
+nw_mutant_unit "lock: specifier = package.json unchecked" 'if nm in want and spec != want[nm]:' 'if False:' lk-spec-mismatch
+nw_mutant_unit "lock: importer names = package.json names unchecked" 'if set(have) != set(want):' 'if False:' lk-extra-importer
+nw_mutant_unit "lock: unreachable snapshots allowed" 'if set(snap) != reach:' 'if False:' lk-extra-snapshot
+nw_mutant_unit "lock: extra packages entry allowed" 'if pkgkeys != {base(k) for k in reach}:' 'if False:' lk-extra-package
+nw_mutant_unit "package.json: an alias to a different package allowed" 'v[4:].rsplit("@", 1)[0] not in (n, ALIAS.get(n))]' 'False]' alias-other-name
+nw_mutant_unit "package.json: pnpm:* lifecycle scripts allowed" '|prepublish|pnpm:.*")' '|prepublish")' pkg-devpreinstall
 is "VERIFY_RUNS_CHECK_FAST pin: redis verify without check-fast is RED" 1 vrcf_mutated "$R"
 is "VERIFY_RUNS_CHECK_FAST pin: terraform verify without check-fast is RED" 1 vrcf_mutated_tf "$R"
 mut "VERIFY_RUNS_CHECK_FAST: a language listed whose Makefile is not pinned here -> RED" "$DISC" '"python", "node", "mongodb"' '"python", "node", "mongodb", "zig"' vrcf_pin_real
