@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib/integration-train-fixture.sh (SOURCED by integration-train-{a..g}-selftest.sh; the part is the invoked file's name) -- hermetic proof of scripts/integration-train.py.
+# lib/integration-train-fixture.sh (SOURCED by integration-train-{a..i}-selftest.sh; the part is the invoked file's name) -- hermetic proof of scripts/integration-train.py.
 #
 # Scratch repositories only (built by `git fast-import`), a fake verify script, a fake git
 # on PATH that records and refuses. No network, no Docker. Every case asserts the summary
@@ -17,7 +17,7 @@
 #   SHOWOUT=1           after each FAIL line print the last train run's output (debugging)
 #   SECTIONS=a,b        run only these sections (base h oracle table allcfg callers sigmid sweep
 #                       iso rm state unrel fs newc); unset = all. Mutation proofs use it.
-#   SECTIONS=...,newcr,newcf,newch   newc is the union of these three (blocks of one section run by the lanes)
+#   SECTIONS=...,newcr,newcf,newcg,newch   newc is the union of these four (blocks of one section run by the lanes)
 #   LANES=1             run everything in this process (the default FULL run is a driver: see "two lanes")
 #   ORC_N=n             generated oracle scenarios (default 8, candidates <= 4)
 #   TRAIN_ORACLE_FULL=1 the full sweep: 60 oracle scenarios of up to 6 candidates, the whole
@@ -70,7 +70,7 @@ export REAL_GIT
 # The ITRAIN_* overrides exist for the `driver` section's stub layouts only.
 SUITE=$HERE/${LIBFILE##*/}
 SELF=${ITRAIN_SELF:-$SUITE}
-ALL_SECTIONS=${ITRAIN_ALL:-"base h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch newchblk newchsw newchbud newchprod ident driver"}
+ALL_SECTIONS=${ITRAIN_ALL:-"base h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newcg newch newchblk newchsw newchbud newchprod ident driver"}
 # the sections that get NO helper fixture (the fixture block below runs for every other section); each must be
 # in ALL_SECTIONS, which `layout_problems` checks, so a new section has the fixture unless it is listed here
 NOFIX=${ITRAIN_NOFIX-"base h oracle table driver ident"}
@@ -82,11 +82,11 @@ PLAT=${ITRAIN_PLATFORM:-${OSTYPE%%[-0-9.]*}}
 SKIP_ONLY_OK=${ITRAIN_SKIP_ONLY_OK-"fs:linux"}
 UMBRELLA=${ITRAIN_UMBRELLA-newc} # selects newcr+newcf+newch together: never a job's own section
 # the jobs, in the order their outputs are printed: name:sections (each defined section in exactly ONE job)
-JOBS=${ITRAIN_JOBS:-"early:base,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newch:newch newchblk:newchblk newchsw:newchsw newchbud:newchbud newchprod:newchprod ident:ident sweep:sweep"}
+JOBS=${ITRAIN_JOBS:-"early:base,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newcg:newcg newch:newch newchblk:newchblk newchsw:newchsw newchbud:newchbud newchprod:newchprod ident:ident sweep:sweep"}
 # the lanes: job names, run one after the other. measured alone: newch 45 s, newcf 17, oracle 11, early 7,
 # rest 6, newcr 7, sigmid 5 (lanes of about 50 s each). The sweep draws its signal instants from the duration
 # of a first run (a start-up on a QUIET host), so lane C runs alone, after A and B.
-LANE_A=${ITRAIN_LANE_A-"newch newcf sigmid"}
+LANE_A=${ITRAIN_LANE_A-"newch newcf newcg sigmid"}
 LANE_B=${ITRAIN_LANE_B-"oracle early rest newcr newchblk newchsw newchbud newchprod ident"}
 LANE_C=${ITRAIN_LANE_C-"sweep"}
 
@@ -222,14 +222,16 @@ layout_problems() {
 # the sections that counted a case equal the sections asked for, so a section owned by no part cannot hide. A part owns its
 # sections ONCE; the umbrella newc stands for its sub-blocks.
 PART_A="newch,ident"
-PART_B="newcf,oracle,sigmid"
-PART_C="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"
+PART_B="newcf,sigmid"
+PART_C="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,sweep"
 PART_D="newchblk"
-PART_E="newchsw"
+PART_E="newchsw,newcr"
 PART_F="newchbud"
 PART_G="newchprod"
-PARTS="a b c d e f g"
-part_sections() { case $1 in a) echo "$PART_A" ;; b) echo "$PART_B" ;; c) echo "$PART_C" ;; d) echo "$PART_D" ;; e) echo "$PART_E" ;; f) echo "$PART_F" ;; g) echo "$PART_G" ;; *) return 1 ;; esac; }
+PART_H="oracle"
+PART_I="newcg"
+PARTS="a b c d e f g h i"
+part_sections() { case $1 in a) echo "$PART_A" ;; b) echo "$PART_B" ;; c) echo "$PART_C" ;; d) echo "$PART_D" ;; e) echo "$PART_E" ;; f) echo "$PART_F" ;; g) echo "$PART_G" ;; h) echo "$PART_H" ;; i) echo "$PART_I" ;; *) return 1 ;; esac; }
 if [ "$LIBFILE" != "$0" ]; then
     # sourced: the file name decides, and nothing from the environment can
     _pf=${0##*/}
@@ -2292,6 +2294,7 @@ NCB=
 if sec newc; then NCB=1; endsec; fi
 if sec newcr; then NCB=1; endsec; fi
 if sec newcf; then NCB=1; endsec; fi
+if sec newcg; then NCB=1; endsec; fi
 if sec newch; then NCB=1; endsec; fi
 if sec newchblk; then NCB=1; endsec; fi
 if sec newchsw; then NCB=1; endsec; fi
@@ -2456,10 +2459,10 @@ def bad_stderr(text):
     return [m for m in MARKS if m in text]
 PYEOF
 
-if subsec newcf; then
-# (f) EARLY signals, deterministic: the tool pauses right after its handlers are installed and writes the
-# ready file first; a signal sent once it exists must end in a NORMAL exit 128+n (handler), never death by
-# the signal (the shell's $? hides that difference, so a python driver reads the real returncode)
+# the two drivers the signal regions share, written once for every region that needs them (newcf runs (f) with early.py; newcg runs
+# (f2) with hold.py and BLOCKER 2 with both): a region never depends on another having run first
+# (f) early.py: the tool pauses right after its handlers are installed and writes the ready file first; a signal sent once it exists
+# must end in a NORMAL exit 128+n (handler), never death by the signal (the shell's $? hides that, so a python driver reads the real returncode)
 cat >"$S/early.py" <<'PYEOF'
 import os, signal, subprocess, sys, time
 
@@ -2494,6 +2497,42 @@ if bad_stderr(out):
 else:
     print("ok" if rc in [int(x) for x in want.split(",")] else "rc %s, wanted a normal exit %s" % (rc, want))
 PYEOF
+# (f2) hold.py: the tool pauses right after it started its first WRITING git child (`git init`; the hook makes that child write into the
+# private root 0.8 s later, as a slow git child does after an early cleanup) and before the child is registered; the signal must end in exit
+# 128+n, kill that child, and leave no itrain-* (settled 1.3 s)
+cat >"$S/hold.py" <<'PYEOF'
+import os, signal, subprocess, sys, time
+
+script, repo, hold, sig, tmpdir, wt = sys.argv[1:7]
+env = dict(os.environ, TRAIN_SELFTEST="1", TRAIN_TEST_HOLD_FILE=hold, TMPDIR=tmpdir)
+p = subprocess.Popen([sys.executable, "-I", "-B", script, "--base", "main", "--repo", repo, "--verify", "true",
+                      "--log-dir", os.path.join(os.path.dirname(hold), "logs"), "n1", "n2"], cwd=wt,
+                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+for _ in range(400):
+    if os.path.exists(hold):
+        break
+    time.sleep(0.025)
+else:
+    p.kill()
+    print("no hold file")
+    sys.exit(0)
+for one in sig.split("+"):
+    p.send_signal(getattr(signal, "SIG" + one))
+try:
+    rc = p.wait(timeout=20)
+except subprocess.TimeoutExpired:
+    p.kill()
+    rc = "hang"
+if "+" in sig:  # several different signals: 128+n of one of them
+    rc = "ok" if rc in [{"TERM": 143, "INT": 130, "HUP": 129}[x] for x in sig.split("+")] else "BAD%s" % rc
+time.sleep(1.3)
+print("rc=%s left=%d" % (rc, len([x for x in os.listdir(tmpdir) if x.startswith("itrain-")])))
+PYEOF
+
+if subsec newcf; then
+# (f) EARLY signals, deterministic: the tool pauses right after its handlers are installed and writes the
+# ready file first; a signal sent once it exists must end in a NORMAL exit 128+n (handler), never death by
+# the signal (the shell's $? hides that difference, so a python driver reads the real returncode)
 for sg in HUP TERM INT; do
     case $sg in HUP) want=129 ;; TERM) want=143 ;; INT) want=130 ;; esac
     rm -f "$S/ready"
@@ -2564,38 +2603,10 @@ EARLY2=$(python3 -I -B "$S/early2.py" "$SCRIPT" "$S/early2ready" "$S/early2tmp" 
 echo "$(<"$S/early2.err")"
 check "early: two different signals 1 ms apart (4 orders x 5): every run exits 128+n of one of them, never killed by the second ($EARLY2)" eq "$EARLY2" ok
 
-# (f2) a signal INSIDE Popen/just after it, deterministic: the tool pauses right after it started its first
-# WRITING git child (`git init`; the hook makes that child write into the private root 0.8 s later, as a
-# slow git child does after an early cleanup) and before the child
-# is registered; the signal must end in exit 128+n, kill that child, and leave no itrain-* (settled 1.3 s).
-cat >"$S/hold.py" <<'PYEOF'
-import os, signal, subprocess, sys, time
-
-script, repo, hold, sig, tmpdir, wt = sys.argv[1:7]
-env = dict(os.environ, TRAIN_SELFTEST="1", TRAIN_TEST_HOLD_FILE=hold, TMPDIR=tmpdir)
-p = subprocess.Popen([sys.executable, "-I", "-B", script, "--base", "main", "--repo", repo, "--verify", "true",
-                      "--log-dir", os.path.join(os.path.dirname(hold), "logs"), "n1", "n2"], cwd=wt,
-                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
-for _ in range(400):
-    if os.path.exists(hold):
-        break
-    time.sleep(0.025)
-else:
-    p.kill()
-    print("no hold file")
-    sys.exit(0)
-for one in sig.split("+"):
-    p.send_signal(getattr(signal, "SIG" + one))
-try:
-    rc = p.wait(timeout=20)
-except subprocess.TimeoutExpired:
-    p.kill()
-    rc = "hang"
-if "+" in sig:  # several different signals: 128+n of one of them
-    rc = "ok" if rc in [{"TERM": 143, "INT": 130, "HUP": 129}[x] for x in sig.split("+")] else "BAD%s" % rc
-time.sleep(1.3)
-print("rc=%s left=%d" % (rc, len([x for x in os.listdir(tmpdir) if x.startswith("itrain-")])))
-PYEOF
+endsec
+fi # newcf: (f), (f1)
+if subsec newcg; then
+# (f2) a signal INSIDE Popen/just after it, deterministic (hold.py, written with the shared drivers above)
 for sg in HUP TERM; do
     case $sg in HUP) want=129 ;; TERM) want=143 ;; esac
     rm -f "$S/hold"
@@ -2624,7 +2635,7 @@ for pair in TERM+INT INT+TERM HUP+INT INT+HUP; do
 done
 
 endsec
-fi # newcf: (f)
+fi # newcg: (f2), BLOCKER 2
 if subsec newcr; then
 # (g) item 0: a member red ALONE is retried once against the final landed set
 V_FIX='if grep -rq POISON . ; then echo FAIL poison; exit 1; fi; if [ -f n1.txt ] && [ ! -f n3.txt ]; then echo FAIL n1 needs n3; exit 1; fi; echo ok'
@@ -3419,13 +3430,15 @@ fi
 if [ "$LIBFILE" != "$0" ]; then
     _l=${0##*/}; _l=${_l#integration-train-}; _l=${_l%-selftest.sh}
     case "$_l" in
-        a) _es="newch,ident"; _en=40 ;;
-        b) _es="newcf,oracle,sigmid"; _en=88 ;;
-        c) _es="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"; _en=; [ "$PLAT" != linux ] || _en=536 ;;
+        a) _es="newch,ident"; _en=44 ;;
+        b) _es="newcf,sigmid"; _en=31 ;;
+        c) _es="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,sweep"; _en=; [ "$PLAT" != linux ] || _en=449 ;;
         d) _es="newchblk"; _en=6 ;;
-        e) _es="newchsw"; _en=8 ;;
+        e) _es="newchsw,newcr"; _en=; [ "$PLAT" != linux ] || _en=95 ;;
         f) _es="newchbud"; _en=10 ;;
         g) _es="newchprod"; _en=6 ;;
+        h) _es="oracle"; _en=39 ;;
+        i) _es="newcg"; _en=18 ;;
         *) _es="?"; _en=0 ;;
     esac
     [ "$ITRAIN_PART" = "$_l" ] && [ "$SECTIONS" = "$_es" ] || bad "part identity at the end: file $_l, ran part=$ITRAIN_PART sections=$SECTIONS (expected sections $_es)"
