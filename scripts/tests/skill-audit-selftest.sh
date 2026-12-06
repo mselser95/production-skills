@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# skill-audit-selftest.sh -- hermetic fixtures for scripts/skill-audit.py. One violation per rule must be RED, the
+# clean tree GREEN, and a copy of the script with that rule switched off must go GREEN on the same fixture
+# (proves the rule is what turns it red). Ends with "N ok".
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="$here/../skill-audit.py"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+ok=0 bad=0
+today=2026-12-06
+pass() { ok=$((ok + 1)); }
+fail() { printf 'FAIL %s\n' "$1"; bad=$((bad + 1)); }
+run() { python3 -I -B "$1" --root "$2" --ledger "${3:-$2/ledger.tsv}" --today "$today" 2>&1; }
+
+mk() { # mk DIR : a clean two-skill, one-agent tree
+  local d="$1"; mkdir -p "$d/prod-a/references" "$d/prod-b" "$d/agents" "$d/benchmarks"
+  printf '%s\n' '---' 'name: prod-a' 'description: >' '  Audits widgets. Use when the user asks to audit a widget.' '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
+  printf '# R\n' > "$d/prod-a/references/r.md"
+  printf '%s\n' '---' 'name: prod-b' 'description: >' '  Builds gadgets. Use when the user asks to build a gadget.' '---' '# B' > "$d/prod-b/SKILL.md"
+  printf '%s\n' '---' 'name: prod-x' 'description: Scouts things.' 'model: haiku' 'tools: Read, Grep' '---' 'body' > "$d/agents/prod-x.md"
+  printf 'skills=(prod-a prod-b)\n' > "$d/install.sh"
+  printf '# max-rows: 0\n' > "$d/ledger.tsv"
+}
+case_rule() { # case_rule RULE 'mutation shell snippet run with $d'
+  local rule="$1" mut="$2" d="$tmp/$1" out
+  mk "$d"; (cd "$d" && eval "$mut")
+  out="$(run "$script" "$d")"; rc=$?
+  if [[ $rc -eq 1 && "$out" == *"[$rule]"* ]]; then pass; else fail "$rule: expected rc1 with [$rule], rc=$rc"; fi
+  local m="$tmp/mut-$rule.py"
+  sed "s/\"$rule\"/\"_off\"/g" "$script" > "$m"
+  if cmp -s "$script" "$m"; then fail "$rule: script mutation not applied"; return; fi
+  out="$(run "$m" "$d")"; rc=$?
+  if [[ "$out" != *"[$rule]"* ]]; then pass; else fail "$rule: still red with the rule switched off"; fi
+}
+
+mk "$tmp/clean"
+out="$(run "$script" "$tmp/clean")"; rc=$?
+if [[ $rc -eq 0 && "$out" == *"skill(s) ok"* ]]; then pass; else fail "clean tree not green: rc=$rc $out"; fi
+
+case_rule link-missing 'echo "See [x](references/x.md)" >> prod-a/SKILL.md'
+case_rule orphan-ref 'echo hi > prod-a/references/orphan.md'
+case_rule ref-depth 'mkdir -p prod-a/references/p/q; echo hi > prod-a/references/p/q/z.md; echo "references/p/ " >> prod-a/SKILL.md'
+case_rule desc-xml 'sed -i.bak "s/Audits widgets\\./Audits <b>widgets<\/b>./" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule skill-nested 'mkdir -p grp/deep; cp prod-b/SKILL.md grp/deep/SKILL.md'
+case_rule trigger-dup 'sed -i.bak "s/audit a widget/build a gadget/" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule desc-missing 'sed -i.bak "/description:/,/Use when/d" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule desc-len 'sed -i.bak "s/Audits widgets\\./Audits widgets. $(printf "x%.0s" $(seq 1 1100))/" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule desc-when 'sed -i.bak "s/ Use when the user asks to audit a widget\\.//" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule body-lines 'seq 1 520 >> prod-a/SKILL.md'
+case_rule name-format 'sed -i.bak "s/^name: prod-a/name: Prod_A/" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule skill-md-missing 'rm prod-b/SKILL.md'
+case_rule agent-field 'sed -i.bak "/^name:/d" agents/prod-x.md; rm agents/prod-x.md.bak'
+case_rule agent-model 'sed -i.bak "s/model: haiku/model: gpt/" agents/prod-x.md; rm agents/prod-x.md.bak'
+case_rule install-missing 'mkdir prod-c; cp prod-b/SKILL.md prod-c/SKILL.md; sed -i.bak "s/prod-b/prod-c/;s/gadget/sprocket/g" prod-c/SKILL.md; rm prod-c/SKILL.md.bak'
+case_rule install-extra 'printf "skills=(prod-a prod-b prod-z)\n" > install.sh'
+# agents/*.md lacking description (the task's third mutant, distinct from name)
+d="$tmp/nodesc"; mk "$d"; sed -i.bak '/^description:/d' "$d/agents/prod-x.md"
+out="$(run "$script" "$d")"; rc=$?
+if [[ $rc -eq 1 && "$out" == *"[agent-field]"*"description"* ]]; then pass; else fail "agent without description not red"; fi
+
+# negated cues are not WHEN cues; a BOM is not a missing description
+d="$tmp/neg"; mk "$d"; sed -i.bak 's/ Use when the user asks to audit a widget\./ Do not trigger for gadgets./' "$d/prod-a/SKILL.md"
+out="$(run "$script" "$d")"; [[ "$out" == *"[desc-when]"* ]] && pass || fail "negated trigger counted as a WHEN cue"
+d="$tmp/bom"; mk "$d"; printf '\xef\xbb\xbf' | cat - "$d/prod-b/SKILL.md" > "$d/b.tmp"; mv "$d/b.tmp" "$d/prod-b/SKILL.md"
+out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "BOM gave a false finding: $out"
+# a reference reached only from install.sh is not an orphan
+d="$tmp/inst"; mk "$d"; echo hi > "$d/prod-a/references/viainstall.md"; echo '# prod-a/references/viainstall.md' >> "$d/install.sh"
+out="$(run "$script" "$d")"; [[ "$out" != *"[orphan-ref]"* ]] && pass || fail "install.sh mention not counted"
+
+# ledger. Fixture: one orphan finding; LEDGER(owner, expires) writes the matching row under a pin of 1.
+msg='not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent'
+row() { printf 'prod-a/references/orphan.md\torphan-ref\t%s\t%s\tkept on purpose\t%s\n' "${3:-$msg}" "$1" "$2"; }
+case_ledger() { # case_ledger TAG CONTENT [extra-shell]
+  local tag="$1" d="$tmp/L-$1" out m
+  mk "$d"; echo hi > "$d/prod-a/references/orphan.md"; printf '%b' "$2" > "$d/ledger.tsv"
+  [[ -n "${3:-}" ]] && (cd "$d" && eval "$3")
+  out="$(run "$script" "$d")"; rc=$?
+  if [[ $rc -eq 1 && "$out" == *"[$tag]"* ]]; then pass; else fail "$tag: expected rc1 with [$tag], rc=$rc $out"; fi
+  m="$tmp/mutL-$tag.py"; sed "s/\"$tag\"/\"_off\"/g" "$script" > "$m"
+  if cmp -s "$script" "$m"; then fail "$tag: mutation not applied"; return; fi
+  out="$(run "$m" "$d")"; [[ "$out" != *"[$tag]"* ]] && pass || fail "$tag: still red with the check off"
+}
+good="# max-rows: 1\n$(row mselser 2027-01-01)\n"
+d="$tmp/lgood"; mk "$d"; echo hi > "$d/prod-a/references/orphan.md"; printf '%b' "$good" > "$d/ledger.tsv"
+out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "ledgered finding not accepted: $out"
+# a SECOND finding of the same rule in the same file is not hidden by the first row
+d="$tmp/lsecond"; mk "$d"; echo hi > "$d/prod-a/references/orphan.md"; printf '%b' "$good" > "$d/ledger.tsv"
+echo hi > "$d/prod-a/references/orphan2.md"; sed -i.bak 's/max-rows: 1/max-rows: 2/' "$d/ledger.tsv"
+out="$(run "$script" "$d")"; [[ $? -eq 1 && "$out" == *"orphan2.md"* ]] && pass || fail "second finding hidden by a ledger row"
+case_ledger ledger-expired "# max-rows: 1\n$(row mselser 2026-12-01)\n"
+case_ledger ledger-stale "# max-rows: 2\n$(row mselser 2027-01-01)\n$(row mselser 2027-01-01 'some other message')\n"
+case_ledger ledger-cols "# max-rows: 1\n$(row mselser 2027-01-01 | sed 's/kept on purpose/ /')\n"
+case_ledger ledger-owner "# max-rows: 1\n$(row unassigned 2027-01-01)\n"
+case_ledger ledger-date "# max-rows: 1\n$(row mselser 2027-13-45)\n"
+case_ledger ledger-horizon "# max-rows: 1\n$(row mselser 2099-01-01)\n"
+case_ledger ledger-max "# max-rows: 0\n$(row mselser 2027-01-01)\n"
+case_ledger ledger-max "$(row mselser 2027-01-01)\n"
+# reachability is a WALK from SKILL.md: a 2-cycle of orphans is red, a chain from SKILL.md is green
+d="$tmp/cycle"; mk "$d"; echo "see b.md" > "$d/prod-a/references/a.md"; echo "see a.md" > "$d/prod-a/references/b.md"
+out="$(run "$script" "$d")"; [[ "$out" == *"references/a.md [orphan-ref]"* && "$out" == *"references/b.md [orphan-ref]"* ]] && pass || fail "2-cycle of orphans not red for both: $out"
+d="$tmp/chain"; mk "$d"; echo "see c1.md" >> "$d/prod-a/references/r.md"; echo "see c2.md" > "$d/prod-a/references/c1.md"; echo x > "$d/prod-a/references/c2.md"
+out="$(run "$script" "$d")"; [[ $? -eq 0 ]] && pass || fail "chain SKILL.md -> r -> c1 -> c2 not green: $out"
+# an agent naming ANOTHER skill's file does not clear this skill's orphan; naming this skill's own path does
+d="$tmp/xskill"; mk "$d"; echo hi > "$d/prod-a/references/dispatch.md"; echo "read prod-q/references/dispatch.md" >> "$d/agents/prod-x.md"
+out="$(run "$script" "$d")"; [[ "$out" == *"prod-a/references/dispatch.md [orphan-ref]"* ]] && pass || fail "cross-skill mention cleared an orphan"
+echo "read prod-a/references/dispatch.md" >> "$d/agents/prod-x.md"
+out="$(run "$script" "$d")"; [[ "$out" != *"[orphan-ref]"* ]] && pass || fail "own-path agent mention did not clear"
+# a bare word 'trigger' is not a when-cue
+d="$tmp/trigword"; mk "$d"; sed -i.bak 's/ Use when the user asks to audit a widget\./ Not for trigger happy people./' "$d/prod-a/SKILL.md"
+out="$(run "$script" "$d")"; [[ "$out" == *"[desc-when]"* ]] && pass || fail "'trigger happy' counted as a when-cue"
+# expiry horizon boundary computed from today: +90 green, +91 red; MAX_DAYS 90->900 must flip +91
+d="$tmp/hz"; mk "$d"; echo hi > "$d/prod-a/references/orphan.md"
+e90="$(python3 -I -B -c "import datetime as d;print(d.date.fromisoformat('$today')+d.timedelta(days=90))")"
+e91="$(python3 -I -B -c "import datetime as d;print(d.date.fromisoformat('$today')+d.timedelta(days=91))")"
+printf '# max-rows: 1\n%s\n' "$(row mselser "$e90")" > "$d/ledger.tsv"; out="$(run "$script" "$d")"; [[ $? -eq 0 ]] && pass || fail "+90 days not green: $out"
+printf '# max-rows: 1\n%s\n' "$(row mselser "$e91")" > "$d/ledger.tsv"; out="$(run "$script" "$d")"; [[ "$out" == *"[ledger-horizon]"* ]] && pass || fail "+91 days not red"
+sed 's/500, 90$/500, 900/' "$script" > "$tmp/mut-days.py"
+cmp -s "$script" "$tmp/mut-days.py" && fail "MAX_DAYS mutation not applied"
+out="$(run "$tmp/mut-days.py" "$d")"; [[ "$out" != *"[ledger-horizon]"* ]] && pass || fail "MAX_DAYS 900 still red at +91"
+# empty tree is never a pass
+mkdir "$tmp/empty"; run "$script" "$tmp/empty" >/dev/null; [[ $? -ne 0 ]] && pass || fail "empty tree passed"
+
+(( bad == 0 )) || { echo "skill-audit-selftest: $bad FAIL, $ok ok"; exit 1; }
+echo "skill-audit-selftest: $ok ok"
