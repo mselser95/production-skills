@@ -1,16 +1,2 @@
 # skill-audit ledger: path, rule, finding (exact message), owner, reason, expires (<= 90 days out). May only shrink.
-# max-rows: 14
-prod-bootstrap/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-curate/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-implement/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-implement/references/acceptance-spec.md	orphan-ref	not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent	mselser	reference file is reachable from nowhere; link it from SKILL.md or delete it	2027-03-01
-prod-incident/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-new/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-new/references/acceptance.md	orphan-ref	not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent	mselser	reference file is reachable from nowhere; link it from SKILL.md or delete it	2027-03-01
-prod-new/references/formats/acceptance-spec.md	orphan-ref	not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent	mselser	reference file is reachable from nowhere; link it from SKILL.md or delete it	2027-03-01
-prod-new/references/formats/change-plan.md	orphan-ref	not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent	mselser	reference file is reachable from nowhere; link it from SKILL.md or delete it	2027-03-01
-prod-new/references/formats/incident-fixture.md	orphan-ref	not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent	mselser	reference file is reachable from nowhere; link it from SKILL.md or delete it	2027-03-01
-prod-ops/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-review/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-test-synth/SKILL.md	desc-when	description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)	mselser	description lacks a WHEN cue; add a Use when clause (SKILL.md description edit is outside T9)	2027-03-01
-prod-test-synth/references/chaos-load-framework.md	orphan-ref	not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent	mselser	reference file is reachable from nowhere; link it from SKILL.md or delete it	2027-03-01
+# max-rows: 0

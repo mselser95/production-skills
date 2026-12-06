@@ -1,9 +1,11 @@
 ---
 name: prod-implement
 description: >
-  Execute ONE bounded task from a change plan inside its resolved context,
-  iterating against the cheap presubmit gate under a write-mask. Convergence,
-  not judgment; bounded iterations, honest bail with state.
+  Executes ONE bounded task from an approved change plan inside its resolved
+  context, iterating against the cheap presubmit gate under a write-mask, with
+  an honest bail. Use when a change plan task is approved and its code must be
+  written ("implement task T3", "make these acceptance cases green"); not for
+  planning, review, or test generation.
 ---
 ## When to use
 
