@@ -18,3 +18,5 @@ Batch 9 additions:
   real name (never "unassigned"), an expiry is ≤ 90 days out, and a pinned maximum row count makes "the ledger only shrinks" a check.
 - A rule imported from outside (a vendor guide, a paper) is adopted only with evidence that it holds in THIS repo; otherwise drop it
   instead of ledgering its findings (skill-audit ledgered 75 rows of two rules with no basis here, 2026-12-06).
+- A converter/validator in front of another tool must AGREE with it, proven end to end over every real input class generated from the
+  tree (never accept-then-fail): selection-to-assemble accepted selections that assemble.py refused, and its selftest pinned the bug (2026-12-06).
