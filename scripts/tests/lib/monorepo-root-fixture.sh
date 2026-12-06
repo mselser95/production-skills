@@ -23,7 +23,10 @@ MR_TABLE=(
   "rules a monorepo-root-rules-selftest.sh 63 r0,sB,r7"
   "rules b monorepo-root-rules-b-selftest.sh 113 r1,sT4,r4,r5a,r5c,r5,r5d,r6"
   "rules c monorepo-root-rules-c-selftest.sh 70 r2,r3,r3b"
-  "rules d monorepo-root-rules-d-selftest.sh 42 r5b,r5e"
+  "rules d monorepo-root-rules-d-selftest.sh 24 r5b,r5e,r5h"
+  "rules e monorepo-root-rules-e-selftest.sh 12 r5f"
+  "rules f monorepo-root-rules-f-selftest.sh 3 r5g"
+  "rules g monorepo-root-rules-g-selftest.sh 3 r5i"
   "matrix a monorepo-root-matrix-selftest.sh 155 m1,m2,m3,m4,m5,m6,m7,m8,m9"
   "matrix b monorepo-root-matrix-b-selftest.sh 7 m8b"
   "matrix c monorepo-root-matrix-c-selftest.sh 7 m8c"
@@ -32,12 +35,14 @@ MR_TABLE=(
   "matrix f monorepo-root-matrix-f-selftest.sh 8 m9e"
   "matrix g monorepo-root-matrix-g-selftest.sh 16 m9h,m9g,m9f"
   "tail a monorepo-root-tail-selftest.sh 97 t1,t2"
-  "tail b monorepo-root-tail-b-selftest.sh 126 t3,t3c,t4"
+  "tail b monorepo-root-tail-b-selftest.sh 67 t3c"
+  "tail c monorepo-root-tail-c-selftest.sh 4 t4"
+  "tail d monorepo-root-tail-d-selftest.sh 55 t3d"
 )
 MR_FAMILY_TOTAL=( "rules 288" "matrix 214" "tail 223" )
 # state each family needs from chunks it does not own (set by measurement: a missing one dies on an unbound variable)
-case "$MR_PART" in rules) MR_STATE="r0 sTP sB sRULE sT2 sT4 sT6 sCFR" ;; matrix) MR_STATE="r0 sTP sB sRULE sT2 sT4 sT6 sCFR r7" ;; tail) MR_STATE="r0 sTP sE2" ;; esac
-MR_STATE_ALL="r0 sTP sB sRULE sT2 sT4 sT6 sCFR r7 sE2"
+case "$MR_PART" in rules) MR_STATE="r0 sTP sB sRULE sT2 sT4 sT6 sCFR" ;; matrix) MR_STATE="r0 sTP sB sRULE sT2 sT4 sT6 sCFR r7" ;; tail) MR_STATE="r0 sTP sE2 t3" ;; esac
+MR_STATE_ALL="r0 sTP sB sRULE sT2 sT4 sT6 sCFR r7 sE2 t3"
 MR_OWN=""; MR_EXPECT=""
 for row in "${MR_TABLE[@]}"; do read -r r_fam r_sub r_file r_n r_ch <<<"$row"
   [[ "$r_fam" == "$MR_PART" && "$r_sub" == "$MR_SUB" && "$r_file" == "$mr_file" ]] && { MR_OWN="$r_ch"; MR_EXPECT="$r_n"; }
@@ -717,14 +722,22 @@ bsx() { ((dry)) && return 0 #<red|green> <label> <unit Makefile text>: like bs_r
     else fail "double-colon, $2: root make verify, $n run" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"; fi
   done
 }
-if enter r5e; then :
+if enter r5f; then :
 GENDCI='-include gen.mk\ngen.mk:: gen.in\n\techo "# gen" > gen.mk\n'
 bsx red "gen.mk:: gen.in, PHONY verify without a recipe" "$CFR""$GENDCI"'.PHONY: check-fast verify\n'
 bsx red "gen.mk:: ;cmd, PHONY verify without a recipe" "$CFR"'-include gen.mk\ngen.mk:: ;echo "# gen" > gen.mk\n.PHONY: check-fast verify\n'
 bsx red "Makefile:: Makefile.in, PHONY verify without a recipe" "$CFR"'.PHONY: check-fast verify\nMakefile:: Makefile.in\n\t@true\n'
 bsx red "Makefile:: ;@true, PHONY verify without a recipe" "$CFR"'.PHONY: check-fast verify\nMakefile:: ;@true\n'
+fi
+if enter r5g; then :
+GENDCI='-include gen.mk\ngen.mk:: gen.in\n\techo "# gen" > gen.mk\n'
 bsx green "dcp-B, double-colon Makefile rule + verify: build" "$CFR"'.PHONY: check-fast verify\nMakefile:: Makefile.in\n\t@true\nverify: build\nbuild: src.c\n\tcp src.c build\n'
+fi
+if enter r5i; then :
+GENDCI='-include gen.mk\ngen.mk:: gen.in\n\techo "# gen" > gen.mk\n'
 bsx green "mkdc-B, double-colon include rule + verify: build" "$CFR""$GENDCI"'.PHONY: check-fast verify\nverify: build\nbuild: src.c\n\tcp src.c build\n'
+fi
+if enter r5h; then :
 bsx green "auto-B, Makefile: Makefile.in + verify: build" "$CFR"'.PHONY: check-fast verify\nMakefile: Makefile.in\n\ttouch Makefile\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 # the environment scrub on the REAL make: MAKEFILES names an extra makefile that gives verify a recipe (the root's own makefile overrides its
 # own verify, the unit's .PHONY-only verify would become present); the scrub keeps the verdict RED and no recipe runs. Control: a make
@@ -1962,7 +1975,7 @@ fx_sh_long() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'aaaaaaaaaaaaaaaaaa
 fx_sh_upper2() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb;id\n' > "$1/apps/web/e2e/shards"; }
 fx_sh_dead() { e2eroot "$1" - - -; printf 'a\nb\n' > "$1/apps/web/e2e/shards"; }
 fx_sh_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; printf 'a\nb\n' > "$1/real-shards"; ln -s ../../../real-shards "$1/apps/web/e2e/shards"; }
-if enter t3c; then :
+if enter t3d; then :
 vmut "e2e-shards: the rule is not called" '            _, bad = read_shards(pkgdir)' '            bad = None' fx_sh_one "e2e-shards"
 vmut "e2e-shards: the minimum of two lines is not enforced" '    if not E2E_SHARDS_MIN <= len(names) <= E2E_SHARDS_MAX:' '    if not 0 <= len(names) <= E2E_SHARDS_MAX:' fx_sh_one "e2e-shards"
 vmut "e2e-shards: the maximum of eight lines is not enforced" '    if not E2E_SHARDS_MIN <= len(names) <= E2E_SHARDS_MAX:' '    if not E2E_SHARDS_MIN <= len(names) <= 99:' fx_sh_nine "e2e-shards"
@@ -2039,7 +2052,7 @@ s = open(p).read()
 sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
   if "$ck" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
 }
-if enter t3c; then :
+if enter t3d; then :
 e2mok "a tier with e2e:prepare runs prepare, then e2e, from the unit by --dir" fx_e2m_prep ck_prep
 e2mok "a tier without e2e:prepare runs e2e only" fx_e2m_noprep ck_noprep
 e2mok "a failing prepare stops before e2e, exits non-zero and names the script" fx_e2m_prep ck_prepfail
@@ -2070,14 +2083,14 @@ ck_shprepfail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='e2e:prepare' 
   [[ $rc -ne 0 && "$(cat "$LOG")" == "pnpm --dir $d/apps/web run e2e:prepare" ]]; }
 ck_shbad() { local d="$1" out rc; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?; [[ $rc -ne 0 && ! -s "$LOG" && "$out" == *"e2e/shards line 2 is blank"* ]]; }
 ck_shok_out() { local d="$1" out; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)" && [[ "$out" == *"e2e web: shard beta ok"* && "$out" == *"e2e web: ok"* && "$out" == *"will run in 1 of 1"* ]]; }
-if enter t3c; then :
+if enter t3d; then :
 e2mok "a sharded tier runs prepare once, then every shard in file order as run e2e --project=<shard>" fx_e2m_sh ck_sh
 e2mok "a sharded tier without e2e:prepare runs only the shards" fx_e2m_shnp ck_shnp
 e2mok "a failing first shard does not stop the other shards, and the unit fails naming the shard" fx_e2m_sh ck_shfail
 fi
 ck_shfail_all() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='run e2e --project=' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?   # every shard fails: the summary names all of them
   [[ $rc -ne 0 && "$out" == *"failed shard(s): beta,alpha,gamma (every shard still ran)"* ]]; }
-if enter t3c; then :
+if enter t3d; then :
 e2mok "every failing shard is named in the unit's summary line and the exit is non-zero" fx_e2m_sh ck_shfail_all
 e2mmut "make e2e: the summary names only the last failed shard" scripts/monorepo-run.sh 'bad_shards+="${bad_shards:+,}$sh"' 'bad_shards="$sh"' fx_e2m_sh ck_shfail_all
 e2mok "a failing last shard fails the unit" fx_e2m_sh ck_shfail_last
@@ -2185,7 +2198,7 @@ got="$(bash "$idt/scripts/tests/monorepo-root-rules-z-selftest.sh" --identity 2>
 [[ $rc -eq 2 && "$got" == *"names file monorepo-root-rules-z-selftest.sh"* ]] || { echo "FAIL conservation: a wrapper under a name no row lists was not refused (rc $rc: $got)"; cons_bad=1; }
 cp "$here/scripts/tests/monorepo-root-rules-c-selftest.sh" "$idt/scripts/tests/monorepo-root-rules-d-selftest.sh"
 got="$(bash "$idt/scripts/tests/monorepo-root-rules-d-selftest.sh" --identity 2>&1)"; rc=$?
-[[ $rc -eq 0 && "$got" == "part=rules/d chunks=r5b,r5e" ]] || { echo "FAIL conservation: rules-c's wrapper under the name of part d did not become part d (rc $rc: $got)"; cons_bad=1; }
+[[ $rc -eq 0 && "$got" == "part=rules/d chunks=r5b,r5e,r5h" ]] || { echo "FAIL conservation: rules-c's wrapper under the name of part d did not become part d (rc $rc: $got)"; cons_bad=1; }
 orp="$tmp/orp"; mkdir -p "$orp/scripts/tests/lib"; cp "$here/scripts/tests/lib/monorepo-root-fixture.sh" "$orp/scripts/tests/lib/"; cp "$here/scripts/tests/monorepo-root-rules-selftest.sh" "$orp/scripts/tests/"
 lbl=zz9; printf '  if enter %s; then :\nfi\n' "$lbl" >> "$orp/scripts/tests/lib/monorepo-root-fixture.sh"
 got="$(bash "$orp/scripts/tests/monorepo-root-rules-selftest.sh" --identity 2>&1)"; rc=$?
