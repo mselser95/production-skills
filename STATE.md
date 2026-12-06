@@ -3057,3 +3057,4 @@ DS batches 3/4 keep going in parallel (batch-3 train running).
   OK now (≤15 s warm): all shard parts 1.8-3.1 s; mr-ci a-e 2.4-12.8 s; ci-tools 6.9; ds-gallery b 6.5; ds-ui b 6.6; db-obs a 8.2, f 5.7; lint-par c 13.3, d 14.0; train d 14.5. → most "over 15 s" from pass 1 was the cold-GOCACHE harness bias + the two real fixes.
   STILL OVER: integration-train b 30.0, db-obs e 29.2, mr-ci g 29.2, lint-parallel a 27.4, mr-ci h 25.0, rules-d 22.7, tail-b 21.1, mr-ci f 16.8, train c 15.5.
   BLOCKED: Docker Desktop is down (not started by me: shared with others' containers). Need it up for: confirming medians of 3, the next split/cost fixes, T-wire-ci, the train.
+- 04:26 — Docker still down. Wrote notes/plans/batch-8-wire-rows.md: every part file's count + warm weight for T-wire-ci, and the 9 parts still over 15 s. Nothing else is runnable: lint-pinned and check-fast both run in Docker.
