@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+# card-lint-selftest.sh -- scripts/card-lint.py against two good fixture cards and one RED case per rule.
+# Hermetic (private temp dir, no network). Optional $1 = another copy of card-lint.py (mutation proofs).
+# Final line: "<N> ok" (exit 0), else "<M> failed" and exit 1.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+lint="${1:-$here/scripts/card-lint.py}"
+fxd="$here/scripts/tests/fixtures/card-lint"
+fx="$fxd/ok"; idx="$fxd/index.tsv"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+ok=0; bad=0
+run() { python3 -I -B "$lint" "$@" 2>&1; }
+pass() { echo P > "$tmp/res.$BASHPID.$RANDOM"; }
+fail() { echo "F $1" > "$tmp/res.$BASHPID.$RANDOM"; }
+a=replication-lag-reads.md; b=cache-aside-invalidation.md
+
+# Cases are queued and run in ONE python process at the end (the interpreter start dominated the run time).
+Q="$tmp/queue"; : > "$Q"
+enq() { local x; for x in "$@"; do printf '%s\037' "$x"; done >> "$Q"; printf '\n' >> "$Q"; }
+# expect NAME WANT DIR [lint args]: rc != 0, WANT in the output, and the summary line present
+expect() { local name="$1" want="$2" d="$3"; shift 3; enq neg "$name" "$want" "$d" "$@"; }
+# accepts NAME DIR [lint args]: rc == 0
+accepts() { local name="$1" d="$2"; shift 2; enq pos "$name" "" "$d" "$@"; }
+# exact NAME WANT DIR [lint args]: rc == 0 and the output is exactly WANT
+exact() { local name="$1" want="$2" d="$3"; shift 3; enq exact "$name" "$want" "$d" "$@"; }
+fresh() { rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1"; cp "$fx"/*.md "$tmp/$1"/; }
+# mutant NAME FILE SED-EXPR WANT: one card mutated by sed (asserted applied)
+mutant() {
+  local name="$1" file="$2" expr="$3" want="$4"
+  fresh "$name"; local d="$tmp/$name"
+  sed -i.bak "$expr" "$d/$file" && rm -f "$d/$file.bak"
+  if cmp -s "$d/$file" "$fx/$file"; then fail "$name: mutation not applied"; return; fi
+  expect "$name" "$want" "$d" --index "$idx"
+}
+
+exact control "card-lint: 2 ok" "$fx" --index "$idx"
+accepts "control --no-index" "$fx" --no-index
+expect no-index-flag "no cite index" "$fx"
+expect index-unreadable "unreadable" "$fx" --index "$tmp/none.tsv"
+printf 'paper:other\tx\n' > "$tmp/idx2.tsv"
+expect cite-not-in-index2 "is not a row of the index" "$fx" --index "$tmp/idx2.tsv"
+
+mutant missing-cite $a '/^cite:/d' 'malformed cite'
+mutant missing-decision $a '/^decision:/d' 'missing field decision'
+mutant unknown-module $a 's/^tools: .*/tools: db-postgres, db-nonexistent/' 'unknown module id db-nonexistent'
+mutant bullet-unknown-module $a 's/\[tools: db-postgres\]/[tools: db-nope]/' 'unknown module id db-nope'
+mutant broken-related $a 's/^related: .*/related: no-such-card/' 'broken related link no-such-card'
+mutant broken-superseded $a 's/^related: .*/&\nsuperseded_by: no-such-card/' 'broken superseded_by link no-such-card'
+mutant id-vs-filename $a 's/^id: .*/id: something-else/' 'differs from file name'
+mutant repeated-key $a 's/^decision: .*/&\ndecision: again/' 'repeated key decision'
+mutant unknown-key $a 's/^related: .*/&\nmood: calm/' 'unknown key mood'
+mutant bad-evidence $a 's/^evidence: .*/evidence: certain/' 'evidence'
+mutant missing-edition $a '/^edition:/d' 'missing field edition'
+mutant wrong-edition $a 's/^edition: .*/edition: 1e/' 'does not match cite'
+mutant no-when $a '/^## When/d' "section 'When'"
+mutant empty-avoid $a '/^- Serving/d;/^- Sizing/d' "section 'Avoid'"
+mutant no-alternatives $a '/^## Alternatives/,$d' "section 'Alternatives'"
+mutant alt-without-module $a 's/, built with db-postgres//' 'names no module id'
+mutant no-preconditions $a '/^Preconditions:/d' "'Preconditions:'"
+mutant na-without-reason $b 's/^Scale: .*/Scale: n\/a/' 'needs a reason'
+mutant choose-bullet-no-cite $a '/^- Route/s/ \[cite: .*$//' 'Choose bullet without [cite'
+mutant bullet-cite-not-in-index $a '/^- Route/s/ddia2:ch05.2/ddia2:ch09/' 'bullet cite ddia2:ch09'
+mutant fenced-heading $a 's/^## Avoid/```\n## Avoid\n```/' "section 'Avoid'"
+
+L="one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix"
+P='^Preconditions:.*'
+mutant long-quote $a "s/$P/Preconditions: the text says \"$L\" here./" 'quoted span of 26 words'
+mutant long-curly $a "s/$P/Preconditions: the text says \xe2\x80\x9c$L\xe2\x80\x9d here./" 'quoted span of 26 words'
+mutant long-single $a "s/$P/Preconditions: the text says '$L' here./" 'quoted span of 26 words'
+mutant long-backtick $a "s/$P/Preconditions: the text says \`$L\` here./" 'quoted span of 26 words'
+mutant long-italic $a "s/$P/Preconditions: the text says *$L* here./" 'quoted span of 26 words'
+mutant long-underscore $a "s/$P/Preconditions: the text says _${L}_ here./" 'quoted span of 26 words'
+mutant long-blockquote $a "s/$P/Preconditions: ok\n\n> $L/" 'quoted span of 26 words'
+h1="${L% thirteen*}"; h2="thirteen${L#*thirteen}"
+mutant long-multiline $a "s/$P/Preconditions: ok \"$h1\n$h2\"/" 'quoted span of 26 words'
+mutant long-blank-split-blockquote $a "s/$P/Preconditions: ok\n\n> $h1\n\n> $h2/" 'quoted span of 26 words'
+mutant long-fence $a "s/$P/Preconditions: ok\n\`\`\`\n$L\n\`\`\`/" 'quoted span of'
+
+# --- placeholders, applicability, structure, code fences, supersession, alternatives, nested bullets
+mutant placeholder-na $b 's/^Scale: .*/Scale: n\/a\./' 'needs a reason of 5+ words'
+mutant placeholder-short-reason $b 's/^Scale: .*/Scale: n\/a - too small/' 'needs a reason of 5+ words'
+mutant scale-no-number $b 's/^Scale: .*/Scale: Pays off when the system is quite big overall./' "no number or comparison word"
+mutant two-choose $a '/^- Pin reads/d' "section 'Choose' needs at least 3"
+mutant one-avoid $a '/^- Sizing/d' "section 'Avoid' needs at least 2"
+mutant prose-in-choose $a 's/^## Choose/&\nAlways pick the leader for every read./' 'Choose line outside a bullet'
+mutant subbullet-no-cite $a '/^- Cap follower/s/$/\n  - a nested rule without its own cite/' 'Choose bullet without [cite'
+mutant indented-prose-after-blank $a '/^- Cap follower/s/$/\n\n  indented prose after a blank line/' 'Choose line outside a bullet'
+fresh dlink; mkdir "$tmp/dlink-real"; cp "$fx/$b" "$tmp/dlink-real/"; ln -s "$tmp/dlink-real" "$tmp/dlink/sub"
+expect symlink-dir 'sub: symlink' "$tmp/dlink" --index "$idx"
+fresh subok; sed -i.bak '/^- Cap follower/s/$/\n  - a nested rule [cite: ddia2:ch05.2]/' "$tmp/subok/$a" && rm -f "$tmp"/subok/*.bak
+accepts "nested bullet with cite refused" "$tmp/subok" --index "$idx"
+fresh naok; sed -i.bak 's/^Scale: .*/Scale: n\/a - holds at any size with no tuning/' "$tmp/naok/$b" && rm -f "$tmp"/naok/*.bak
+accepts "n/a with reason refused" "$tmp/naok" --index "$idx"
+mutant superseded-self $a 's/^related: .*/&\nsuperseded_by: replication-lag-reads/' 'superseded_by is itself or forms a cycle'
+fresh cyc; sed -i.bak 's/^related: .*/&\nsuperseded_by: cache-aside-invalidation/' "$tmp/cyc/$a"; sed -i.bak 's/^related: .*/&\nsuperseded_by: replication-lag-reads/' "$tmp/cyc/$b"; rm -f "$tmp"/cyc/*.bak
+expect superseded-cycle 'forms a cycle' "$tmp/cyc" --index "$idx"
+mutant alt-no-real-module $a '/^- Synchronous/s/.*/- Synchronous replication to one follower; none in tree./;/^- Session pinning/d' 'names no existing module id'
+mutant alt-none-short $a 's/^related: .*/&\nalternatives: none/;/^- Synchronous/d;/^- Session/d;/^- Quorum/d;s/^## Alternatives/&\nToo short./' 'needs a 10+ word explanation'
+mutant alt-header-bad $a 's/^related: .*/&\nalternatives: maybe/' "must be 'none' or absent"
+fresh altnone; sed -i.bak -e 's/^related: .*/&\nalternatives: none/' -e '/^- /{/built with\|none in tree/d;}' "$tmp/altnone/$a"; rm -f "$tmp"/altnone/*.bak
+sed -i.bak 's/^## Alternatives/&\nNothing else fits here because the store offers only this one replication mode today./' "$tmp/altnone/$a"; rm -f "$tmp"/altnone/*.bak
+accepts "alternatives none with explanation refused" "$tmp/altnone" --index "$idx"
+
+BT='```'
+code41="$(printf 'k: 1\\n%.0s' $(seq 41))"; code41="${code41%\\n}"
+prose='this is a plain sentence of prose that has no code punctuation in it at all'
+mutant fence-untagged $a "s/^## Trade-offs/${BT}\n$L\n${BT}\n&/" 'quoted span of'
+mutant fence-tilde $a "s/^## Trade-offs/~~~yaml\n$L\n~~~\n&/" 'quoted span of'
+mutant fence-too-long $a "s/^## Trade-offs/${BT}yaml\n$code41\n${BT}\n&/" 'code fence of 41 lines'
+mutant fence-prose-line $a "s/^## Trade-offs/${BT}yaml\n$prose\n${BT}\n&/" 'max 10 in one'
+mutant indented-block $a "s/^## Trade-offs/\n    $h1\n\n    $h2\n&/" 'quoted span of'
+mutant html-comment $a "s/^## Trade-offs/<!-- $L -->\n&/" 'quoted span of'
+
+
+# --- thresholds / own marker
+mutant no-thresholds $a '/^thresholds:/d' 'missing field thresholds'
+mutant bad-thresholds $a 's/^thresholds: .*/thresholds: guessed/' 'thresholds'
+mutant derived-numbers-no-own $a '/^- Route/s/ \[own: [^]]*\]//' 'has numbers but no [own'
+mutant own-too-short $a '/^- Route/s/\[own: [^]]*\]/[own: ours]/' 'reason under 5 words'
+fresh statedok; sed -i.bak 's/^thresholds: .*/thresholds: stated/;/^- Route/s/ \[own: [^]]*\]//' "$tmp/statedok/$a" && rm -f "$tmp"/statedok/*.bak
+accepts "stated thresholds with numbers refused" "$tmp/statedok" --index "$idx"
+fresh ownonly; sed -i.bak '/^- Route/s/ \[cite: [^]]*\]//' "$tmp/ownonly/$a" && rm -f "$tmp"/ownonly/*.bak
+accepts "own-only bullet refused" "$tmp/ownonly" --index "$idx"
+
+# --- prose smuggled into a tagged fence (each bypass RED, real configs GREEN)
+w11="alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"
+mutant fence-wrapped-prose $a "s/^## Trade-offs/${BT}yaml\n$w11\n$w11\n$w11\n${BT}\n&/" 'max 10 in one'
+mutant fence-go-slash-prose $a "s/^## Trade-offs/${BT}go\n\/\/ $w11\n\/\/ $w11\n\/\/ $w11\n${BT}\n&/" 'max 10 in one'
+mutant fence-sql-dash-prose $a "s/^## Trade-offs/${BT}sql\n-- $w11\n-- $w11\n-- $w11\n${BT}\n&/" 'max 10 in one'
+mutant fence-block-comment-prose $a "s/^## Trade-offs/${BT}sql\n\/* $w11 $w11 $w11 *\/\n${BT}\n&/" 'max 10 in one'
+fresh yml12; y12="$(printf 'k%s: %s\\n' 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12)"
+sed -i.bak "s/^## Trade-offs/${BT}yaml\n# window in seconds\n$y12\n# lease in seconds\nz: 1 # eject bound\n${BT}\n&/" "$tmp/yml12/$a" && rm -f "$tmp"/yml12/*.bak
+accepts "12-line yaml with short comments refused" "$tmp/yml12" --index "$idx"
+fresh sql30; q30="$(printf 'SELECT c%s, d%s FROM t%s WHERE id = %s;\\n' 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 6 6 6 6 7 7 7 7 8 8 8 8 9 9 9 9 10 10 10 10 11 11 11 11 12 12 12 12 13 13 13 13 14 14 14 14 15 15 15 15 16 16 16 16 17 17 17 17 18 18 18 18 19 19 19 19 20 20 20 20 21 21 21 21 22 22 22 22 23 23 23 23 24 24 24 24 25 25 25 25 26 26 26 26 27 27 27 27 28 28 28 28 29 29 29 29 30 30 30 30)"
+sed -i.bak "s/^## Trade-offs/${BT}sql\n$q30\n${BT}\n&/" "$tmp/sql30/$a" && rm -f "$tmp"/sql30/*.bak
+accepts "30-line sql refused" "$tmp/sql30" --index "$idx"
+
+
+# --- natural-language bound in tagged fences (comments, literals, values; whatever punctuation the line holds)
+w9="alpha beta gamma delta epsilon zeta eta theta iota"; w12="$w11 mu"
+mutant fence-semicolon-prose $a "s/^## Trade-offs/${BT}yaml\n$w11;\n$w11;\n${BT}\n&/" 'max 10 in one'
+mutant fence-value-paren $a "s/^## Trade-offs/${BT}yaml\ntext: $w11 more words (x)\n${BT}\n&/" 'max 10 in one'
+mutant fence-sql-literal-30 $a "s/^## Trade-offs/${BT}sql\nSELECT '$w11 $w11 kappa lambda mu nu xi omicron pi rho';\n${BT}\n&/" 'max 10 in one'
+mutant fence-sql-literals-split $a "s/^## Trade-offs/${BT}sql\nSELECT '$w9', '$w9', '$w9', '$w9', '$w9', '$w9', '$w9';\n${BT}\n&/" 'natural-language words'
+mutant fence-sql-dollar $a "s/^## Trade-offs/${BT}sql\nDO \$\$ $w11 more \$\$;\n${BT}\n&/" 'max 10 in one'
+mutant fence-sh-heredoc $a "s/^## Trade-offs/${BT}sh\ncat <<EOF\n$w11 more\nEOF\n${BT}\n&/" 'max 10 in one'
+mutant fence-comment-12 $a "s/^## Trade-offs/${BT}yaml\n# $w12\n${BT}\n&/" 'max 10 in one'
+mutant fence-comments-61 $a "s/^## Trade-offs/${BT}yaml\n# $w9\n# $w9\n# $w9\n# $w9\n# $w9\n# $w9\n# $w9\n${BT}\n&/" 'natural-language words'
+mutant derived-when-numbers $a '/^Scale:/s/ \[own: [^]]*\]//' "has numbers but no [own"
+mutant when-own-short $a '/^Preconditions:/s/\[own: [^]]*\]/[own: ours]/' 'reason under 5 words'
+{ echo "${BT}ini"; for i in $(seq 1 25); do if [ $i -le 11 ]; then echo "setting_$i = $i   # keep the value very low"; else echo "setting_$i = $i"; fi; done; echo "${BT}"; } > "$tmp/ini.snip"
+cat > "$tmp/k8s.snip" <<'K8S'
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: read-router
+  labels:
+    app: read-router
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: read-router
+  template:
+    metadata:
+      labels:
+        app: read-router
+    spec:
+      containers:
+        - name: router
+          image: registry.example/read-router:1.4.2
+          ports:
+            - containerPort: 8080
+          env:
+            - name: MAX_REPLICA_LAG_S
+              value: "2"
+            - name: EJECT_LAG_S
+              value: "10"
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+```
+K8S
+for g in ini k8s; do fresh $g; sed -i.bak "/^## Trade-offs/r $tmp/$g.snip" "$tmp/$g/$a" && rm -f "$tmp/$g"/*.bak
+  accepts "real $g config refused" "$tmp/$g" --index "$idx"; done
+
+
+mutant empty-decision $a 's/^decision: .*/decision:/' 'missing decision'
+mutant fence-unclosed-quote $a "s/^## Trade-offs/${BT}yaml\nnote: don't $w11 more\n${BT}\n&/" 'max 10 in one'
+mutant fence-double-quoted $a "s/^## Trade-offs/${BT}go\nx := \"$w11 more\"\n${BT}\n&/" 'max 10 in one'
+mutant fence-backtick-literal $a "s/^## Trade-offs/${BT}go\nx := \`$w11 more\`\n${BT}\n&/" 'max 10 in one'
+mutant scale-own-supplies-number $b 's/^Scale: .*/Scale: Pays off when the system is quite big overall. [own: the 10 times bound is our guess here]/' 'no number or comparison word'
+fresh hashmid; sed -i.bak "s/^## Trade-offs/${BT}sh\necho a#$w11 mu\n${BT}\n&/" "$tmp/hashmid/$a" && rm -f "$tmp"/hashmid/*.bak
+accepts "mid-token hash treated as comment" "$tmp/hashmid" --index "$idx"
+
+
+# --- rule: prose lines (function words), value counting, per-card caps
+rl() { local n=$1 i; shift; for ((i = 0; i < n; i++)); do printf '%s\n' "$*"; done; }
+mkfence() { { echo "${BT}$2"; cat; echo "${BT}"; } > "$tmp/$1.snip"; }
+# withsnips NAME DROP SNIP...: fresh card, DROP=1 removes its own fence, then each snippet goes under Trade-offs
+withsnips() { local name="$1" drop="$2" f; shift 2; fresh "$name"
+  [ "$drop" = 1 ] && sed -i.bak "/^${BT}yaml/,/^${BT}\$/d" "$tmp/$name/$a"
+  for f in "$@"; do sed -i.bak "/^## Trade-offs/r $tmp/$f.snip" "$tmp/$name/$a"; done; rm -f "$tmp/$name"/*.bak; }
+P12="the data of to alpha beta gamma delta epsilon zeta eta theta"
+rl 5 "$P12" | mkfence p5 sql;  withsnips prose-60 1 p5;  accepts prose-lines-60-ok "$tmp/prose-60" --index "$idx"
+{ rl 5 "$P12"; echo "-- one"; } | mkfence p61 sql; withsnips prose-61 1 p61; expect prose-lines-61 'natural-language words' "$tmp/prose-61" --index "$idx"
+rl 10 "the the the of alpha beta gamma delta epsilon zeta" | mkfence p2 sql; withsnips prose-2d 1 p2; accepts two-distinct-function-words-ok "$tmp/prose-2d" --index "$idx"
+rl 7 "the_old_cat_you_mat_to_all_now_ok_so" | mkfence pu sql; withsnips prose-us 1 pu; expect prose-underscore-split 'natural-language words' "$tmp/prose-us" --index "$idx"
+rl 6 "$P12" | mkfence pg go; withsnips prose-go 1 pg; expect prose-lines-go 'natural-language words' "$tmp/prose-go" --index "$idx"
+rl 30 "k: alpha beta" | mkfence v30 yaml; withsnips val-30 1 v30; accepts values-60-ok "$tmp/val-30" --index "$idx"
+rl 31 "k: alpha beta" | mkfence v31 yaml; withsnips val-31 1 v31; expect values-62 'natural-language words' "$tmp/val-31" --index "$idx"
+rl 40 "k: alpha ab" | mkfence v1q yaml; withsnips val-1q 1 v1q; accepts one-qualifying-word-ok "$tmp/val-1q" --index "$idx"
+{ rl 20 "image: postgres"; rl 20 "enabled: true"; } | mkfence vimg yaml; withsnips val-img 1 vimg; accepts single-word-values-ok "$tmp/val-img" --index "$idx"
+rl 31 "k: abc def" | mkfence v3 yaml; withsnips val-3l 1 v3; expect three-letter-values-62 'natural-language words' "$tmp/val-3l" --index "$idx"
+{ echo "# one two three four five six seven eight nine ten"; echo "k: one two three four five six seven eight nine ten"; } | mkfence u10 yaml; withsnips unit-10 1 u10; accepts unit-of-10-words-ok "$tmp/unit-10" --index "$idx"
+rl 15 "k: alpha beta ab cd" | mkfence v15 yaml; withsnips val-15 1 v15; accepts values-all-words-60-ok "$tmp/val-15" --index "$idx"
+rl 16 "k: alpha beta ab cd" | mkfence v16 yaml; withsnips val-16 1 v16; expect values-all-words-64 'natural-language words' "$tmp/val-16" --index "$idx"
+rl 1 "k: v" | mkfence f1 yaml; withsnips fences-3 0 f1 f1; accepts three-fences-ok "$tmp/fences-3" --index "$idx"
+withsnips fences-4 0 f1 f1 f1; expect four-fences 'card has 4 fences' "$tmp/fences-4" --index "$idx"
+{ rl 20 "k: alpha beta"; } | mkfence w40 yaml; { rl 20 "k: alpha beta"; echo "# one"; } | mkfence w41 yaml
+withsnips words-120 1 w40 w40 w40; accepts card-words-120-ok "$tmp/words-120" --index "$idx"
+withsnips words-121 1 w40 w40 w41; expect card-words-121 'card fences hold 121' "$tmp/words-121" --index "$idx"
+
+# 25 words is allowed
+fresh boundary; sed -i.bak "s/$P/Preconditions: the text says \"${L% twentysix}\" here./" "$tmp/boundary/$a" && rm -f "$tmp"/boundary/*.bak
+accepts "boundary 25 words" "$tmp/boundary" --index "$idx"
+
+fresh dup; sed -i.bak 's/^id: .*/id: replication-lag-reads/' "$tmp/dup/$b" && rm -f "$tmp"/dup/*.bak
+expect duplicate-id 'duplicate id replication-lag-reads' "$tmp/dup" --index "$idx"
+fresh stray; : > "$tmp/stray/notes.txt"
+expect stray-file 'notes.txt: not a card' "$tmp/stray" --index "$idx"
+fresh upper; cp "$fx/$b" "$tmp/upper/x.MD"
+expect upper-ext 'x.MD: not a card' "$tmp/upper" --index "$idx"
+fresh link; ln -s "$fx/$b" "$tmp/link/lnk.md"
+expect symlink 'lnk.md: symlink' "$tmp/link" --index "$idx"
+fresh sub; mkdir "$tmp/sub/papers"; cp "$fx/$b" "$tmp/sub/papers/"; rm "$tmp/sub/$b"
+exact subdir-walked "card-lint: 2 ok" "$tmp/sub" --index "$idx"
+fresh utf8; printf '\xff\xfe\n' > "$tmp/utf8/bad.md"
+expect invalid-utf8 'bad.md: invalid UTF-8' "$tmp/utf8" --index "$idx"
+fresh mods; mkdir -p "$tmp/m/only-one" "$tmp/m/noid"; printf '{"id": "only-one"}\n' > "$tmp/m/only-one/module.json"
+expect module-ids-from-tree 'unknown module id db-postgres' "$tmp/mods" --index "$idx" --modules "$tmp/m"
+wait
+printf '{"name": "x"}\n' > "$tmp/m/noid/module.json"
+expect module-json-without-id 'module.json unreadable or without id' "$tmp/mods" --index "$idx" --modules "$tmp/m"
+mkdir -p "$tmp/empty"; expect empty-dir 'no cards' "$tmp/empty" --index "$idx"
+
+wait
+res="$(python3 -I -B - "$lint" "$Q" <<'PY'
+import importlib.util, io, contextlib, sys
+spec = importlib.util.spec_from_file_location("card_lint", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ok = 0
+for rec in open(sys.argv[2], encoding="utf-8").read().split("\n"):
+    if not rec:
+        continue
+    kind, name, want, d, *args = rec.split("\x1f")[:-1]
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = m.main([d] + args)
+    out = buf.getvalue().strip()
+    good = {"neg": rc != 0 and want in out and "card-lint: " in out,
+            "pos": rc == 0, "exact": rc == 0 and out == want}[kind]
+    if good:
+        ok += 1
+    else:
+        print("FAIL: %s: rc=%s want %r got: %s" % (name, rc, want, out[:200].replace("\n", " | ")))
+print("PASS", ok)
+PY
+)"
+okq="$(grep -c '^PASS' <<<"$res")"; okn="$(sed -n 's/^PASS //p' <<<"$res")"
+ok=$(( ${okn:-0} + $(cat "$tmp"/res.* 2>/dev/null | grep -c "^P$") ))
+bad=$(( $(grep -c '^FAIL' <<<"$res") + $(cat "$tmp"/res.* 2>/dev/null | grep -c "^F ") ))
+grep '^FAIL' <<<"$res"; cat "$tmp"/res.* 2>/dev/null | grep "^F " | sed "s/^F /FAIL: /"
+if [ "$bad" -ne 0 ] || [ "$okq" -eq 0 ]; then echo "$bad failed"; exit 1; fi
+echo "$ok ok"

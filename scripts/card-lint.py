@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""card-lint.py -- lint a decision-card tree against prod-architect/cards/SCHEMA.md.
+
+usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also DIR]... [--modules DIR]
+  --index TSV    cite index; first column = id (ddia2:ch03, paper:<id>); every cite must be a row
+  --no-index     explicit opt-out of the index check (without one of the two the lint FAILS)
+  --also DIR     extra cards dir whose ids satisfy related/superseded_by links (repeatable)
+  --modules DIR  module tree (default: <repo>/prod-new/modules); ids are read from each module.json
+Always prints one summary line ("card-lint: N ok" / "card-lint: N findings"); exit 0 only with no finding.
+"""
+import json, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+CITE_RE = re.compile(r"^(ddia(\d):ch\d{2}(\.[A-Za-z0-9-]+)?|paper:[a-z0-9][a-z0-9-]*)$")
+KEYS_REQ = ["id", "cite", "evidence", "thresholds", "decision", "tools", "related"]
+THRESHOLDS = {"stated", "derived"}
+KEYS_OPT = ["edition", "superseded_by", "alternatives"]
+EVIDENCE = {"strong", "moderate", "anecdotal", "contested"}
+SECTIONS = ["When", "Choose", "Avoid", "Trade-offs", "Failure modes", "Alternatives"]
+ALLOWED_NON_CARDS = {"SCHEMA.md", "index.tsv"}
+MAX_QUOTE_WORDS = 25
+# A ``` fence tagged with one of LANGS is CODE: at most MAX_CODE_LINES lines, and it may carry only a bounded amount
+# of natural language: alphabetic tokens of 2+ letters found in (a) comments, (b) string literals ('', "", ``, sql
+# $$..$$, sh/ruby heredocs) and (c) yaml/ini/toml scalar VALUES of 4+ such words, whatever punctuation the line holds.
+# At most MAX_UNIT_WORDS in one comment line / literal / value and MAX_FENCE_WORDS in the fence. Keys, identifiers and
+# keywords are not counted. The lint bounds the prose a fence can carry; originality stays a review duty.
+# Every other fence (untagged, text, unknown tag, ~~~), indented code block and HTML comment is a quoted span.
+LANGS = {"yaml", "json", "toml", "sql", "sh", "bash", "go", "rust", "python", "js", "ts", "java", "kotlin", "cs",
+         "php", "ruby", "elixir", "cpp", "scala", "promql", "hcl", "proto", "dockerfile", "ini"}
+MAX_CODE_LINES, MAX_UNIT_WORDS, MAX_FENCE_WORDS = 40, 10, 60
+LINE_COMMENT = {"#": {"yaml", "toml", "sh", "bash", "python", "ruby", "elixir", "hcl", "dockerfile", "ini", "promql"},
+                "//": {"go", "rust", "js", "ts", "java", "kotlin", "cs", "php", "cpp", "scala", "proto", "hcl"},
+                "--": {"sql"}, ";": {"ini"}}
+BLOCK_COMMENT = {"go", "rust", "js", "ts", "java", "kotlin", "cs", "php", "cpp", "scala", "proto", "hcl", "sql"}
+HEREDOC_LANGS = {"sh", "bash", "ruby"}
+VALUE_LANGS = {"yaml", "ini", "toml"}
+WORD_RE = re.compile(r"[A-Za-z]{2,}")
+# A line outside comments and literals with >= PROSE_DISTINCT distinct words of FUNCTION_WORDS is a prose line: all its
+# words count toward the fence total. The list leaves out and/or/in/on/as/by/is/with/not/if/when (code keywords).
+FUNCTION_WORDS = set("the a an of that this these those it its are was were be been which to for from their there "
+                     "than because should would can will you we".split())
+PROSE_DISTINCT = 3
+# yaml/ini/toml values count (all of them) when they hold >= VALUE_MIN_WORDS words of 3+ letters.
+VALUE_MIN_WORDS = 2
+# Per card: at most MAX_CARD_FENCES fences and MAX_CARD_WORDS natural-language words across its code fences.
+MAX_CARD_FENCES, MAX_CARD_WORDS = 3, 120
+HEREDOC_RE = re.compile(r"<<-?[ \t]*['\"]?(\w+)['\"]?[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.S | re.M)
+VALUE_RE = re.compile(r"^\s*(?:-\s+)?(?:[\w.\-/]+\s*[:=]\s*)?(.*)$")
+FENCE_RE = re.compile(r"^(?P<f>```|~~~)(?P<info>[^\n]*)\n(?P<code>.*?)(?:^(?P=f)[ \t]*$|\Z)", re.M | re.S)
+# Applicability: a Scale line needs a digit or one of these comparison words (unless n/a with a reason).
+COMPARE_RE = re.compile(r"\d|\b(above|below|over|under|more than|less than|at least|at most|exceeds?|beyond|per)\b", re.I)
+PLACEHOLDER_RE = re.compile(r"^(n/a|tbd|todo|none|-)(?![\w])[\s.:\-\u2014]*(.*)$", re.I | re.S)
+BULLET_CITE_RE = re.compile(r"\[cite:\s*([^\s\]§]+)(?:\s*§[^\]]*)?\]")
+BULLET_OWN_RE = re.compile(r"\[own:\s*([^\]]*)\]")
+BULLET_TOOLS_RE = re.compile(r"\[tools:\s*([^\]]*)\]")
+SPAN_RES = [
+    re.compile(r'"([^"]+)"'), re.compile(r"\u201c([^\u201d]+)\u201d"),
+    re.compile(r"(?<!\w)'([^']+)'(?!\w)"), re.compile(r"`([^`]+)`"),
+    re.compile(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])", re.S),
+    re.compile(r"(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)", re.S),
+]
+
+
+def module_ids(root, findings):
+    ids = set()
+    if not os.path.isdir(root):
+        return None
+    for d in sorted(os.listdir(root)):
+        p = os.path.join(root, d, "module.json")
+        if os.path.isfile(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    ids.add(json.load(f)["id"])
+            except (ValueError, KeyError, TypeError, OSError):
+                findings.append("%s: module.json unreadable or without id" % p)
+    return ids
+
+
+def walk(top, findings):
+    """yield (relpath, abspath) of every card; report every non-card file, symlink."""
+    for root, dirs, files in os.walk(top, followlinks=False):
+        dirs.sort()
+        for dn in list(dirs):
+            if os.path.islink(os.path.join(root, dn)):
+                findings.append("%s: symlink" % os.path.relpath(os.path.join(root, dn), top))
+                dirs.remove(dn)
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            rel = os.path.relpath(p, top)
+            if os.path.islink(p):
+                findings.append("%s: symlink" % rel)
+            elif f in ALLOWED_NON_CARDS:
+                continue
+            elif f.endswith(".md"):
+                yield rel, p
+            else:
+                findings.append("%s: not a card (only *.md, SCHEMA.md, index.tsv allowed)" % rel)
+
+
+def parse(text, rel, findings):
+    lines = text.split("\n")
+    if lines[0].strip() != "---" or "---" not in [x.strip() for x in lines[1:]]:
+        findings.append("%s: no or unterminated header" % rel)
+        return None, ""
+    end = [x.strip() for x in lines].index("---", 1)
+    hdr = {}
+    for ln in lines[1:end]:
+        if not ln.strip():
+            continue
+        if ":" not in ln:
+            findings.append("%s: malformed header line %r" % (rel, ln[:40]))
+            continue
+        k, v = ln.split(":", 1)
+        k = k.strip()
+        if k in hdr:
+            findings.append("%s: repeated key %s" % (rel, k))
+        elif k not in KEYS_REQ + KEYS_OPT:
+            findings.append("%s: unknown key %s" % (rel, k))
+        else:
+            hdr[k] = v.strip()
+    return hdr, "\n".join(lines[end + 1:])
+
+
+def csv(v):
+    return [x.strip() for x in v.split(",") if x.strip()]
+
+
+def quote_spans(body):
+    out = []
+    for m in FENCE_RE.finditer(body):
+        tag = m.group("info").strip().split(" ")[0]
+        if not (m.group("f") == "```" and tag in LANGS):
+            out.append(m.group("code"))
+    body = FENCE_RE.sub("\n", body)
+    out += re.findall(r"<!--(.*?)-->", body, re.S)
+    cur, prev_blank = [], True
+    for ln in body.split("\n") + ["x"]:
+        if not ln.strip():
+            prev_blank = True
+        elif re.match(r"^( {4}|\t)(?![ \t]*[-*] )", ln) and (cur or prev_blank):
+            cur.append(ln.strip()); prev_blank = False
+        elif re.match(r"^( {4}|\t)", ln):
+            prev_blank = False
+        else:
+            if cur:
+                out.append(" ".join(cur)); cur = []
+            prev_blank = False
+    block = []
+    for ln in body.split("\n") + ["", "x"]:
+        s = ln.strip()
+        if s.startswith(">"):
+            block.append(s[1:])
+        elif not s and block:
+            continue  # blank line between blocks: one span
+        elif block:
+            out.append(" ".join(block))
+            block = []
+    flat = body  # the span classes are multi-line already
+    for r in SPAN_RES:
+        out += [m.group(1) for m in r.finditer(flat)]
+    return out
+
+
+def fence_units(tag, code):
+    """(kind, natural-language word count) per comment line, literal and scalar value of one tagged fence."""
+    units = []
+    wc = lambda t: len(WORD_RE.findall(t))  # _ and - are not letters: they already split tokens
+    if tag == "sql":
+        units += [("literal", wc(m)) for m in re.findall(r"\$\$(.*?)\$\$", code, re.S)]
+        code = re.sub(r"\$\$.*?\$\$", " ", code, flags=re.S)
+    if tag in HEREDOC_LANGS:
+        units += [("heredoc", wc(m.group(2))) for m in HEREDOC_RE.finditer(code)]
+        code = HEREDOC_RE.sub("\n", code)
+    if tag in BLOCK_COMMENT:
+        for m in re.findall(r"/\*(.*?)\*/", code, re.S):
+            units += [("comment", wc(x)) for x in m.split("\n")]
+        code = re.sub(r"/\*.*?\*/", " ", code, flags=re.S)
+    markers = [mk for mk, langs in LINE_COMMENT.items() if tag in langs]
+    for ln in code.split("\n"):
+        q, lit, com, out, i = None, "", "", "", 0
+        while i < len(ln):
+            c = ln[i]
+            if q:
+                if c == "\\":
+                    lit += ln[i:i + 2]; i += 2
+                elif c == q:
+                    units.append(("literal", wc(lit))); q, lit = None, ""; i += 1
+                else:
+                    lit += c; i += 1
+                continue
+            mk = next((m for m in markers if ln.startswith(m, i) and (m not in ("#", ";") or i == 0 or ln[i - 1].isspace())), None)
+            if mk:
+                com = ln[i + len(mk):]
+                break
+            if c in "'\"`":
+                q = c
+            else:
+                out += c
+            i += 1
+        if q:
+            units.append(("literal", wc(lit)))
+        if com:
+            units.append(("comment", wc(com)))
+        toks = re.findall(r"[A-Za-z]+", out)
+        val = VALUE_RE.match(out).group(1) if tag in VALUE_LANGS else ""
+        if len({t.lower() for t in toks} & FUNCTION_WORDS) >= PROSE_DISTINCT:
+            units.append(("value" if tag in VALUE_LANGS else "prose", wc(out)))
+        elif val and len([t for t in re.findall(r"[A-Za-z]+", val) if len(t) >= 3]) >= VALUE_MIN_WORDS:
+            units.append(("value", wc(val)))
+    return units
+
+
+def code_findings(body):
+    res, card_total = [], 0
+    for m in FENCE_RE.finditer(body):
+        tag = m.group("info").strip().split(" ")[0]
+        if m.group("f") != "```" or tag not in LANGS:
+            continue
+        lines = m.group("code").rstrip("\n").split("\n")
+        if len(lines) > MAX_CODE_LINES:
+            res.append("code fence of %d lines (max %d)" % (len(lines), MAX_CODE_LINES))
+        us = fence_units(tag, m.group("code"))
+        for kind, n in us:
+            if kind != "prose" and n > MAX_UNIT_WORDS:
+                res.append("code fence %s of %d words (max %d in one comment, literal or value)" % (kind, n, MAX_UNIT_WORDS))
+        total = sum(n for _, n in us)
+        if total > MAX_FENCE_WORDS:
+            res.append("code fence holds %d natural-language words (max %d)" % (total, MAX_FENCE_WORDS))
+        card_total += total
+    return res, card_total
+
+
+def stray_lines(text):
+    """non-blank lines of a bullets-only section that are neither a bullet nor an indented continuation."""
+    out, cur = [], False
+    for ln in text.split("\n"):
+        if not ln.strip():
+            cur = False
+        elif re.match(r"^\s*[-*] ", ln):
+            cur = True
+        elif not (cur and ln[0] in " \t"):
+            out.append(ln)
+    return out
+
+
+def sections(body):
+    body = FENCE_RE.sub("\n", body)
+    res = {}
+    for s in SECTIONS:
+        m = re.search(r"^## %s[ \t]*\n(.*?)(?=^## |\Z)" % re.escape(s), body, re.M | re.S)
+        res[s] = m.group(1) if m else None
+    return res
+
+
+def bullets(text):
+    out, cur = [], None
+    for ln in text.split("\n"):
+        if re.match(r"^\s*[-*] ", ln):
+            cur = [ln]
+            out.append(cur)
+        elif cur is not None and ln.strip():
+            cur.append(ln)
+        else:
+            cur = None
+    return [" ".join(b) for b in out]
+
+
+def check_card(rel, hdr, body, ctx, findings):
+    mids, index, allids = ctx
+    add = lambda m: findings.append("%s: %s" % (rel, m))
+    stem = os.path.basename(rel)[:-3]
+    cid = hdr.get("id", "")
+    if not ID_RE.match(cid):
+        add("bad or missing id")
+    elif cid != stem:
+        add("id %s differs from file name" % cid)
+    for k in KEYS_REQ:
+        if k not in hdr:
+            add("missing field %s" % k)
+    cite = hdr.get("cite", "")
+    cm = CITE_RE.match(cite)
+    if not cm:
+        add("missing or malformed cite (ddiaN:chNN[.sec] | paper:id)")
+    elif index is not None and cite.split(".")[0] not in index:
+        add("cite %s is not a row of the index" % cite)
+    if cite.startswith("ddia"):
+        if "edition" not in hdr:
+            add("missing field edition (required for ddia cites)")
+        elif cm and hdr["edition"] != "%se" % cm.group(2):
+            add("edition %s does not match cite %s" % (hdr["edition"], cite))
+    if "decision" in hdr and not hdr["decision"]:
+        add("missing decision")
+    if "thresholds" in hdr and hdr["thresholds"] not in THRESHOLDS:
+        add("thresholds %r not one of stated|derived" % hdr["thresholds"])
+    if "evidence" in hdr and hdr["evidence"] not in EVIDENCE:
+        add("evidence %r not one of %s" % (hdr["evidence"], "|".join(sorted(EVIDENCE))))
+    for t in csv(hdr.get("tools", "")):
+        if t not in mids:
+            add("unknown module id %s" % t)
+    for k in ("related", "superseded_by"):
+        for r in csv(hdr.get(k, "")):
+            if r not in allids:
+                add("broken %s link %s" % (k, r))
+    sec = sections(body)
+    for s in SECTIONS:
+        if sec[s] is None or not sec[s].strip():
+            add("missing or empty section '%s'" % s)
+    if sec["When"]:
+        for key in ("Preconditions", "Scale"):
+            m = re.search(r"^\s*%s:[ \t]*(.*)$" % key, sec["When"], re.M)
+            v = m.group(1).strip() if m else ""
+            ph = PLACEHOLDER_RE.match(v)
+            vc = re.sub(r"\[[^\]]*\]", "", v)
+            owns = BULLET_OWN_RE.findall(v)
+            if not v:
+                add("When needs a non-empty '%s:' line" % key)
+            elif ph:
+                if len(ph.group(2).split()) < 5:
+                    add("When '%s: %s' needs a reason of 5+ words" % (key, ph.group(1)))
+            elif key == "Scale" and not COMPARE_RE.search(vc):
+                add("When 'Scale:' has no number or comparison word")
+            for o in owns:
+                if len(o.split()) < 5:
+                    add("When '%s' [own: ...] reason under 5 words" % key)
+            if hdr.get("thresholds") == "derived" and not owns and re.search(r"\d", vc):
+                add("When '%s' has numbers but no [own: ...] (thresholds: derived)" % key)
+    for s in ("Choose", "Avoid"):
+        if not sec[s]:
+            continue
+        bl = bullets(sec[s])
+        if len(bl) < (3 if s == "Choose" else 2):
+            add("section '%s' needs at least %d bullets" % (s, 3 if s == "Choose" else 2))
+        for x in stray_lines(sec[s]):
+            add("%s line outside a bullet: %s" % (s, x.strip()[:40]))
+        for b in bl:
+            cs = BULLET_CITE_RE.findall(b)
+            owns = BULLET_OWN_RE.findall(b)
+            if not cs and not owns:
+                add("%s bullet without [cite: ...] or [own: ...]: %s" % (s, b.strip()[:40]))
+            for o in owns:
+                if len(o.split()) < 5:
+                    add("%s bullet [own: ...] reason under 5 words" % s)
+            if hdr.get("thresholds") == "derived" and not owns and re.search(r"\d", re.sub(r"\[[^\]]*\]", "", b)):
+                add("%s bullet has numbers but no [own: ...] (thresholds: derived): %s" % (s, b.strip()[:40]))
+            for c in cs:
+                cc = CITE_RE.match(c)
+                if not cc or (index is not None and c.split(".")[0] not in index):
+                    add("%s bullet cite %s unknown" % (s, c))
+            for tl in BULLET_TOOLS_RE.findall(b):
+                for t in csv(tl):
+                    if t not in mids:
+                        add("unknown module id %s" % t)
+    if hdr.get("alternatives", "none") != "none" and "alternatives" in hdr:
+        add("alternatives header must be 'none' or absent")
+    if sec["Alternatives"] and hdr.get("alternatives") == "none":
+        if len(sec["Alternatives"].split()) < 10:
+            add("alternatives: none needs a 10+ word explanation")
+    elif sec["Alternatives"]:
+        bl = bullets(sec["Alternatives"])
+        named = False
+        if not bl:
+            add("section 'Alternatives' has no bullets")
+        for b in bl:
+            hit = any(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(m), b) for m in mids)
+            named = named or hit
+            if "none in tree" not in b and not hit:
+                add("Alternatives bullet names no module id or 'none in tree': %s" % b.strip()[:40])
+        if bl and not named:
+            add("Alternatives names no existing module id (or use 'alternatives: none')")
+    cf, card_words = code_findings(body)
+    for x in cf:
+        add(x)
+    nfences = len(FENCE_RE.findall(body))
+    if nfences > MAX_CARD_FENCES:
+        add("card has %d fences (max %d)" % (nfences, MAX_CARD_FENCES))
+    if card_words > MAX_CARD_WORDS:
+        add("card fences hold %d natural-language words (max %d)" % (card_words, MAX_CARD_WORDS))
+    for q in quote_spans(body):
+        w = len(q.split())
+        if w > MAX_QUOTE_WORDS:
+            add("quoted span of %d words (max %d)" % (w, MAX_QUOTE_WORDS))
+
+
+def run(argv, findings):
+    also, mods, args, idx, noidx, i = [], os.path.join(HERE, "..", "prod-new", "modules"), [], None, False, 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--also", "--modules", "--index") and i + 1 < len(argv):
+            v = argv[i + 1]
+            if a == "--also": also.append(v)
+            elif a == "--modules": mods = v
+            else: idx = v
+            i += 2
+        elif a == "--no-index":
+            noidx = True; i += 1
+        else:
+            args.append(a); i += 1
+    if len(args) != 1 or not os.path.isdir(args[0]):
+        findings.append("usage: card-lint.py CARDS_DIR (--index TSV | --no-index) [--also DIR] [--modules DIR]")
+        return 0
+    index = None
+    if idx is not None:
+        try:
+            with open(idx, encoding="utf-8") as f:
+                index = {l.split("\t")[0].strip() for l in f.read().split("\n") if l.strip() and not l.startswith("#")}
+        except (OSError, UnicodeDecodeError):
+            findings.append("index %s unreadable" % idx)
+            return 0
+    elif not noidx:
+        findings.append("no cite index: pass --index TSV (or --no-index explicitly)")
+    mids = module_ids(mods, findings)
+    if not mids:
+        findings.append("no modules found under %s" % mods)
+        mids = set()
+    seen, parsed, n, sup = {}, [], 0, {}
+    for d in [args[0]] + also:
+        main = d == args[0]
+        sink = findings if main else []
+        for rel, p in walk(d, sink):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    text = f.read()
+            except UnicodeDecodeError:
+                if main:
+                    n += 1
+                    findings.append("%s: invalid UTF-8" % rel)
+                continue
+            hdr, body = parse(text, rel, sink)
+            if main:
+                n += 1
+            if hdr is None:
+                continue
+            cid = hdr.get("id", "")
+            if cid and cid in seen:
+                findings.append("%s: duplicate id %s (also %s)" % (rel, cid, seen[cid]))
+            seen.setdefault(cid, rel)
+            sup[cid] = hdr.get("superseded_by", "")
+            if main:
+                parsed.append((rel, hdr, body))
+    for rel, hdr, body in parsed:
+        check_card(rel, hdr, body, (mids, index, set(seen)), findings)
+        x, steps = hdr.get("id", ""), 0
+        while x and sup.get(x) and steps <= len(sup):
+            x, steps = sup[x], steps + 1
+            if x == hdr.get("id"):
+                findings.append("%s: superseded_by is itself or forms a cycle" % rel)
+                break
+    if n == 0:
+        findings.append("%s: no cards" % args[0])
+    return n
+
+
+def main(argv):
+    findings = []
+    try:
+        n = run(argv, findings)
+    except Exception as e:  # never a traceback
+        findings.append("internal error: %s: %s" % (type(e).__name__, e))
+        n = 0
+    for x in findings:
+        print("FINDING " + x)
+    if findings:
+        print("card-lint: %d findings" % len(findings))
+        return 1
+    print("card-lint: %d ok" % n)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
