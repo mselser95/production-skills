@@ -24,17 +24,17 @@
 # Needs python3 + PyYAML (the same dependency as parity-check.sh); without it the run
 # FAILS, it does not skip.
 set -uo pipefail
-# PART (a..f): which slice of the suite this process runs. It is DERIVED FROM THE INVOKED FILE NAME ($0, which the shell sets and no
-# part file can overwrite): tests/db-observability-selftest.sh is a, tests/db-observability-{b..f}-selftest.sh are b..f, and each SOURCES
+# PART (a..h): which slice of the suite this process runs. It is DERIVED FROM THE INVOKED FILE NAME ($0, which the shell sets and no
+# part file can overwrite): tests/db-observability-selftest.sh is a, tests/db-observability-{b..h}-selftest.sh are b..f, and each SOURCES
 # this file. Run directly, or under any other name, this file refuses (exit 2). DBOBS_PART (or PART) in the environment is ignored.
 unset DBOBS_PART PART
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
 here="$(cd "${src%/*}/.." && pwd)"
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then echo "db-observability: lib/db-observability-common.sh is sourced by a tests/db-observability[-b..-f]-selftest.sh part file, never run" >&2; exit 2; fi
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then echo "db-observability: lib/db-observability-common.sh is sourced by a tests/db-observability[-b..-h]-selftest.sh part file, never run" >&2; exit 2; fi
 case "${0##*/}" in
   db-observability-selftest.sh) PART=a ;;
-  db-observability-[b-f]-selftest.sh) PART="${0##*/}"; PART="${PART#db-observability-}"; PART="${PART%%-*}" ;;
-  *) echo "db-observability: '$0' is not a part file (db-observability-selftest.sh, db-observability-{b..f}-selftest.sh)" >&2; exit 2 ;;
+  db-observability-[b-h]-selftest.sh) PART="${0##*/}"; PART="${PART#db-observability-}"; PART="${PART%%-*}" ;;
+  *) echo "db-observability: '$0' is not a part file (db-observability-selftest.sh, db-observability-{b..h}-selftest.sh)" >&2; exit 2 ;;
 esac
 [[ -f $0 && "$(cd "$(dirname "$0")" && pwd)" == "$here" ]] || { echo "db-observability: part file '$0' is not beside lib/" >&2; exit 2; }
 if [[ ${1:-} == --print-part ]]; then echo "part=$PART"; exit 0; fi   # what the part-identity case reads
@@ -1366,10 +1366,12 @@ vmut "scrape test: encryption assertion ignores unencrypted sessions" "$scrape" 
 vmut "scrape test: any failure counts as the revoke being detected" "$scrape" '    if ((broke == 0)); then' '    if true; then' sc_mutate_broken_scrape
 vmut "scrape test: --mutate no longer revokes" "$scrape" 'if ! sup_psql '"'"'REVOKE pg_monitor FROM app_monitor'"'"'; then' 'if false; then' sc_mutate
 vmut "scrape test: a surviving mutation reported as RED" "$scrape" 'so the test is vacuous"; exit 4' 'so the test is vacuous"; exit 1' sc_mutate_survivor
+fi
+if on g; then
 # the watchdog no longer kills: each hung call runs its full 4 s, three calls exceed the 8 s allowance
 vmut "scrape test: watchdog kill removed (hung docker is no longer bounded)" "$scrape" 'kill -KILL "$pid" 2>/dev/null' 'true' sc_hang_short
 fi
-if on e; then
+if on h; then
 # B1: the allowlist applied to the RUNNING container
 vmut "scrape test: command allowlist check removed (a --datasource.uri flag passes)" "$scrape" 'in_list "$a" ${a_arg[@]+"${a_arg[@]}"} || bad="$bad ${a%%=*}"' 'true' sc_args_bad
 vmut "scrape test: command allowlist check removed (sslmode=disable flag passes)" "$scrape" 'in_list "$a" ${a_arg[@]+"${a_arg[@]}"} || bad="$bad ${a%%=*}"' 'true' sc_args_disable
@@ -1385,6 +1387,8 @@ vmut "scrape test: argument values printed (a value could carry a password)" "$s
 vmut "scrape test: a differing variable printed with its value" "$scrape" 'then diff="$diff $n"; else' 'then diff="$diff $p"; else' sc_env_value "DATA_SOURCE_USER=hunter2zz" DATA_SOURCE_USER
 vmut "scrape test: a failing inspect passes the exporter assertions" "$scrape" 'insp_err="docker inspect failed"; : > "$last"; return 1; fi' 'insp_err="docker inspect failed"; : > "$last"; return 0; fi' sc_inspect_fails
 vmut "scrape test: a third failing collector explained by the revoke" "$scrape" '[[ -n $bad && -z $rest ]] || broke=1' ':' sc_mutate_walstat
+fi
+if on e; then
 # the Makefile pin
 vmut "Makefile: the parity line removed from db-test" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' '' mk_pin
 vmut "Makefile: the scrape test removed from db-test" "$makefile" $'\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --promtool ;; esac\n' '' mk_pin
@@ -1551,9 +1555,9 @@ fi
 if on a; then
 # PART IDENTITY: the part is the letter in the invoked file's name; the environment never selects one, and no part file can name another's
 pid="$tmp/pid"; mkdir -p "$pid/tests/lib"; cp "$here/lib/db-observability-common.sh" "$pid/tests/lib/"
-cp "$here"/db-observability-selftest.sh "$here"/db-observability-[b-f]-selftest.sh "$pid/tests/"
+cp "$here"/db-observability-selftest.sh "$here"/db-observability-[b-h]-selftest.sh "$pid/tests/"
 pid_bad=""; pid_got=""
-for pf in "" -b -c -d -e -f; do
+for pf in "" -b -c -d -e -f -g -h; do
   pl="${pf#-}"; pl="${pl:-a}"
   pid_out="$(env DBOBS_PART=b PART=e "$BASH" "$pid/tests/db-observability$pf-selftest.sh" --print-part 2>&1)"
   [[ $pid_out == "part=$pl" ]] || pid_bad="$pid_bad [$pl: $pid_out]"; pid_got="$pid_got$pl"
@@ -1565,7 +1569,7 @@ pid_out="$("$BASH" "$pid/tests/db-observability-c-selftest.sh" --print-part 2>&1
 cp "$pid/tests/db-observability-d-selftest.sh" "$pid/tests/db-observability-x-selftest.sh"; cp "$pid/tests/db-observability-d-selftest.sh" "$pid/tests/other.sh"
 for pf in db-observability-x-selftest.sh other.sh; do "$BASH" "$pid/tests/$pf" --print-part >/dev/null 2>&1; [[ $? == 2 ]] || pid_bad="$pid_bad [$pf did not exit 2]"; done
 "$BASH" "$pid/tests/lib/db-observability-common.sh" --print-part >/dev/null 2>&1; [[ $? == 2 ]] || pid_bad="$pid_bad [the common file run directly did not exit 2]"
-if [[ -z $pid_bad && $pid_got == abcdef ]]; then pass "part identity: the part is the invoked file's name (six part files, env ignored, a lying or misnamed part file and the common file run directly exit 2)"; else flunk "part identity" "$pid_bad"; fi
+if [[ -z $pid_bad && $pid_got == abcdefgh ]]; then pass "part identity: the part is the invoked file's name (eight part files, env ignored, a lying or misnamed part file and the common file run directly exit 2)"; else flunk "part identity" "$pid_bad"; fi
 fi
 if on a; then
 if ((tree_git)); then
@@ -1576,12 +1580,12 @@ fi
 sect ""
 echo "section timings (s, whole seconds):"
 for i in "${!TN[@]}"; do printf '  %4s  %s\n' "${TT[i]}" "${TN[i]}"; done
-# CASE CONSERVATION: the six parts together are the one pre-split suite (566 cases without promtool = 564 ok + 2 skipped, measured on
+# CASE CONSERVATION: the eight parts together are the one pre-split suite (566 cases without promtool = 564 ok + 2 skipped, measured on
 # 6fcd94b9; 568 with it, part b then runs 3 promtool cases in place of its one skip). Each part pins ok + skipped TOGETHER: a host with promtool turns a part's skip into an ok, the total stays.
 # The skip count itself is pinned to what the host explains (one per part a and b exactly when promtool is absent; nothing else may skip).
 # A part fails on a mismatch (a case dropped or added; a new case must update the table), and part a also fails when a part file is missing
 # (a deleted part would otherwise take its cases with it, silently).
-declare -A PIN_TOTAL=([a]=376 [b]=22 [c]=54 [d]=13 [e]=31 [f]=71)
+declare -A PIN_TOTAL=([a]=376 [b]=22 [c]=54 [d]=13 [e]=16 [f]=71 [g]=1 [h]=14)
 ((HAVE_PT)) && PIN_TOTAL[b]=24   # with promtool part b also runs its three promtool cases (the one skip becomes 3 ok)
 want_skip=0; if [[ $PART == a || $PART == b ]] && ((HAVE_PT == 0)); then want_skip=1; fi
 if ((bad == 0)); then
@@ -1589,13 +1593,13 @@ if ((bad == 0)); then
     flunk "case conservation: part $PART ran $ok ok + $skipped skipped, pinned ${PIN_TOTAL[$PART]} in total with $want_skip skipped (promtool on PATH: $HAVE_PT)"
   fi
   if [[ $PART == a ]]; then
-    for pf in b c d e f; do
+    for pf in b c d e f g h; do
       [[ -f $here/db-observability-$pf-selftest.sh ]] || flunk "case conservation: part file db-observability-$pf-selftest.sh is missing"
     done
   fi
 fi
 # identity, checked in EVERY part with code independent of the derivation above: the letter the invoked file name spells, read by sed
-exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^db-observability-\([b-f]\)-selftest\.sh$/\1/p' -e 's/^db-observability-selftest\.sh$/a/p')"
+exp_part="$(printf '%s' "${0##*/}" | sed -n -e 's/^db-observability-\([b-h]\)-selftest\.sh$/\1/p' -e 's/^db-observability-selftest\.sh$/a/p')"
 [[ -n $exp_part && $exp_part == "$PART" ]] || flunk "part identity: the invoked file '${0##*/}' spells part '${exp_part:-none}', this run is part '$PART'"
 if ((skipped > 0)); then echo "$ok ok, $bad failed, $skipped skipped (part=$PART)"; else echo "$ok ok, $bad failed (part=$PART)"; fi
 ((bad == 0))
