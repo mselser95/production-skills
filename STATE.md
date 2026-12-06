@@ -3058,3 +3058,4 @@ DS batches 3/4 keep going in parallel (batch-3 train running).
   STILL OVER: integration-train b 30.0, db-obs e 29.2, mr-ci g 29.2, lint-parallel a 27.4, mr-ci h 25.0, rules-d 22.7, tail-b 21.1, mr-ci f 16.8, train c 15.5.
   BLOCKED: Docker Desktop is down (not started by me: shared with others' containers). Need it up for: confirming medians of 3, the next split/cost fixes, T-wire-ci, the train.
 - 04:26 — Docker still down. Wrote notes/plans/batch-8-wire-rows.md: every part file's count + warm weight for T-wire-ci, and the 9 parts still over 15 s. Nothing else is runnable: lint-pinned and check-fast both run in Docker.
+- 04:30 — designs for the 9 slow parts recorded (batch-8-wire-rows.md); Docker still down.
