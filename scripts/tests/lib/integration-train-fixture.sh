@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib/integration-train-fixture.sh (SOURCED by integration-train-{a..i}-selftest.sh; the part is the invoked file's name) -- hermetic proof of scripts/integration-train.py.
+# lib/integration-train-fixture.sh (SOURCED by integration-train-{a..j}-selftest.sh; the part is the invoked file's name) -- hermetic proof of scripts/integration-train.py.
 #
 # Scratch repositories only (built by `git fast-import`), a fake verify script, a fake git
 # on PATH that records and refuses. No network, no Docker. Every case asserts the summary
@@ -223,15 +223,16 @@ layout_problems() {
 # sections ONCE; the umbrella newc stands for its sub-blocks.
 PART_A="newch,ident"
 PART_B="newcf,sigmid"
-PART_C="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,sweep"
+PART_C="base,h,table,callers,iso,rm,state,unrel,fs,sweep"
 PART_D="newchblk"
 PART_E="newchsw,newcr"
 PART_F="newchbud"
 PART_G="newchprod"
 PART_H="oracle"
 PART_I="newcg"
-PARTS="a b c d e f g h i"
-part_sections() { case $1 in a) echo "$PART_A" ;; b) echo "$PART_B" ;; c) echo "$PART_C" ;; d) echo "$PART_D" ;; e) echo "$PART_E" ;; f) echo "$PART_F" ;; g) echo "$PART_G" ;; h) echo "$PART_H" ;; i) echo "$PART_I" ;; *) return 1 ;; esac; }
+PART_J="allcfg,driver"
+PARTS="a b c d e f g h i j"
+part_sections() { case $1 in a) echo "$PART_A" ;; b) echo "$PART_B" ;; c) echo "$PART_C" ;; d) echo "$PART_D" ;; e) echo "$PART_E" ;; f) echo "$PART_F" ;; g) echo "$PART_G" ;; h) echo "$PART_H" ;; i) echo "$PART_I" ;; j) echo "$PART_J" ;; *) return 1 ;; esac; }
 if [ "$LIBFILE" != "$0" ]; then
     # sourced: the file name decides, and nothing from the environment can
     _pf=${0##*/}
@@ -3430,15 +3431,16 @@ fi
 if [ "$LIBFILE" != "$0" ]; then
     _l=${0##*/}; _l=${_l#integration-train-}; _l=${_l%-selftest.sh}
     case "$_l" in
-        a) _es="newch,ident"; _en=44 ;;
+        a) _es="newch,ident"; _en=46 ;;
         b) _es="newcf,sigmid"; _en=31 ;;
-        c) _es="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,sweep"; _en=; [ "$PLAT" != linux ] || _en=449 ;;
+        c) _es="base,h,table,callers,iso,rm,state,unrel,fs,sweep"; _en=; [ "$PLAT" != linux ] || _en=318 ;;
         d) _es="newchblk"; _en=6 ;;
         e) _es="newchsw,newcr"; _en=; [ "$PLAT" != linux ] || _en=95 ;;
         f) _es="newchbud"; _en=10 ;;
         g) _es="newchprod"; _en=6 ;;
         h) _es="oracle"; _en=39 ;;
         i) _es="newcg"; _en=18 ;;
+        j) _es="allcfg,driver"; _en=; [ "$PLAT" != linux ] || _en=131 ;;
         *) _es="?"; _en=0 ;;
     esac
     [ "$ITRAIN_PART" = "$_l" ] && [ "$SECTIONS" = "$_es" ] || bad "part identity at the end: file $_l, ran part=$ITRAIN_PART sections=$SECTIONS (expected sections $_es)"
