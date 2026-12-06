@@ -2317,26 +2317,26 @@ region m3d
 # ---- 3d mutants
 mut "node workspace: the whole check removed from the root -> RED" "$CK" '        check_node_workspace(root, od, f)' '        pass' nw_root_all
 mut "node workspace: the key allowlist removed -> RED" "$CK" 'if k not in NODE_WS_KEYS:' 'if False:' nw_root_all
-mut "node workspace: the packages-leaves-the-unit test removed -> RED" "$CK" 'or ".." in body.replace' 'or False and ".." in body.replace' nw_root_all
-mut "node workspace: the release-age floor lowered to 1 -> RED" "$CK" 'mra < floor' 'mra < 1' nw_root_all
-mut "node workspace: the duplicate-key refusal removed (loader) -> RED" "$CK" '            raise yaml.YAMLError("duplicate key' '            pass  # raise yaml.YAMLError("duplicate key' nw_root_all
+mutf packages-dotdot "node workspace: the packages-leaves-the-unit test removed -> RED" "$CK" 'or ".." in body.replace' 'or False and ".." in body.replace' nw_root_all
+mutf low-age "node workspace: the release-age floor lowered to 1 -> RED" "$CK" 'mra < floor' 'mra < 1' nw_root_all
+mutf dup-key "node workspace: the duplicate-key refusal removed (loader) -> RED" "$CK" '            raise yaml.YAMLError("duplicate key' '            pass  # raise yaml.YAMLError("duplicate key' nw_root_all
 mut "node exemption widened to subdirectories -> RED" "$CK" 'if cur in own and name in NODE_UNIT_FILES:' 'if any(cur == o or cur.startswith(o + "/") for o in own) and name in NODE_UNIT_FILES:' nested_flagged
-nw_mutant_unit "an out-of-allowlist key no longer reported" 'bad.append("key %s is outside the allowlist" % k); continue' 'continue'
+nw_mutant_unit "an out-of-allowlist key no longer reported" 'bad.append("key %s is outside the allowlist" % k); continue' 'continue' packages-abs
 nw_mutant_unit "a line that is not a bare key no longer reported (quoted keys pass)" 'bad.append("line %d is not a bare `key: value`" % n); continue' 'continue'
-mut "node package: the check removed from the root -> RED" "$CK" '        check_node_package(root, od, f)' '        pass' nw_root_all
-mut "node lock: the check removed from the root -> RED" "$CK" '        check_node_lock(root, od, f)' '        pass' nw_root_all
-mut "node package: the key allowlist removed -> RED" "$CK" 'elif k not in NODE_PKG_KEYS:' 'elif False:' nw_root_all
-mut "node package: install hooks allowed -> RED" "$CK" 'if NODE_HOOK_RX.fullmatch(name):' 'if False:' nw_root_all
-mut "node lock: top-level keys unchecked -> RED" "$CK" 'if k not in NODE_LOCK_KEYS:' 'if False:' nw_root_all
-mut "node lock: the registry-only resolution rule removed -> RED" "$CK" '        if not isinstance(res, dict) or set(res) != {"integrity"} or not isinstance(res["integrity"], str) \
+mutf pkg-resolutions "node package: the check removed from the root -> RED" "$CK" '        check_node_package(root, od, f)' '        pass' nw_root_all
+mutf lock-tarball "node lock: the check removed from the root -> RED" "$CK" '        check_node_lock(root, od, f)' '        pass' nw_root_all
+mutf pkg-extra-key "node package: the key allowlist removed -> RED" "$CK" 'elif k not in NODE_PKG_KEYS:' 'elif False:' nw_root_all
+mutf pkg-postinstall "node package: install hooks allowed -> RED" "$CK" 'if NODE_HOOK_RX.fullmatch(name):' 'if False:' nw_root_all
+mutf lock-overrides "node lock: top-level keys unchecked -> RED" "$CK" 'if k not in NODE_LOCK_KEYS:' 'if False:' nw_root_all
+mutf lock-noint "node lock: the registry-only resolution rule removed -> RED" "$CK" '        if not isinstance(res, dict) or set(res) != {"integrity"} or not isinstance(res["integrity"], str) \
                 or not NODE_LOCK_INTEGRITY_RX.fullmatch(res["integrity"]):' '        if False:' nw_root_all
-mut "node lock: the non-registry source scan removed -> RED" "$CK" 'if NODE_LOCK_SOURCE_RX.search(v):' 'if False:' nw_root_all
+mutf lk-settings-url "node lock: the non-registry source scan removed -> RED" "$CK" 'if NODE_LOCK_SOURCE_RX.search(v):' 'if False:' nw_root_all
 region m3d2
-nw_mutant_unit "package.json key allowlist unchecked" 'for k in d if k not in KEYS]' 'for k in d if False]'
-nw_mutant_unit "install hook scripts allowed" 'if HOOK.fullmatch(k)]' 'if False]'
-nw_mutant_unit "lock top-level sections unchecked" 'if not m or m.group(1) not in TOP or m.group(1) in seen:' 'if not m:'
-nw_mutant_unit "lock resolution shape unchecked" 'if RES.fullmatch(line): res += 1' 'if True: res += 1'
-nw_mutant_unit "lock source scan removed" 'if SRC.search(line):' 'if False:'
+nw_mutant_unit "package.json key allowlist unchecked" 'for k in d if k not in KEYS]' 'for k in d if False]' pkg-resolutions
+nw_mutant_unit "install hook scripts allowed" 'if HOOK.fullmatch(k)]' 'if False]' pkg-postinstall
+nw_mutant_unit "lock top-level sections unchecked" 'if not m or m.group(1) not in TOP or m.group(1) in seen:' 'if not m:' lock-overrides
+nw_mutant_unit "lock resolution shape unchecked" 'if RES.fullmatch(line): res += 1' 'if True: res += 1' lock-noint
+nw_mutant_unit "lock source scan removed" 'if SRC.search(line):' 'if False:' lk-settings-url
 mutf lk-ver-bump "node lock graph: the whole importer/graph check removed -> RED" "$CK" '    check_node_lock_graph(rel, lk, os.path.join(d, "package.json"), f)' '    pass' nw_root_all
 mutf lk-ver-bump "node lock graph: version = specifier unchecked -> RED" "$CK" 'if _lock_base(key) != exp:' 'if False:' nw_root_all
 mutf lk-spec-mismatch "node lock graph: specifier = package.json unchecked -> RED" "$CK" 'if name in want and spec != want[name]:' 'if False:' nw_root_all
