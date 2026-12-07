@@ -646,7 +646,7 @@ jobs:
           persist-credentials: false
 
       - name: did a module's rules, its image pin or the script change?
-        id: changed
+        id: rules-changed
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -667,7 +667,7 @@ jobs:
 
       # A cold pull must not count against the per-call timeout of the script. The refs come from the same locks the script reads.
       - name: pre-pull the pinned prometheus image(s)
-        if: steps.changed.outputs.run == 'true'
+        if: steps.rules-changed.outputs.run == 'true'
         run: |
           refs=$(for lock in prod-new/modules/*/*/image.lock prod-new/modules/*/*/observability/image.lock; do
             [ -f "$lock" ] || continue
@@ -679,8 +679,13 @@ jobs:
           if [ -z "$refs" ]; then echo "module-rules: no pinned prometheus image in any lock" >&2; exit 1; fi
           for ref in $refs; do docker pull --quiet "$ref"; done
 
+      # The script parses the rules and test YAML (scripts/module-rules-test.sh), so PyYAML must exist; pinned like the `db` job.
+      - name: python + PyYAML (the script parses the rules and their tests)
+        if: steps.rules-changed.outputs.run == 'true'
+        run: python3 -m pip install --quiet 'PyYAML==6.0.2'
+
       - name: real promtool check/test rules, every module
-        if: steps.changed.outputs.run == 'true'
+        if: steps.rules-changed.outputs.run == 'true'
         run: bash scripts/module-rules-test.sh
 
   # THE VENDED PRODUCT, BUILT. Added 2026-08-29.

@@ -57,6 +57,44 @@ def run_trace_step(text, base_ref):
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
+def run_filter_step(text, event, change, base):
+    """EXECUTE the module-rules path-filter step from the workflow text in a throwaway repo; returns (rc, GITHUB_OUTPUT text).
+    change: a repo-relative path committed after the base commit (None: no change); base: 'real' or 'bad' (an unresolvable sha)."""
+    import os, subprocess, tempfile, shutil
+    st = [x for x in (yaml.safe_load(text).get("jobs", {}).get("module-rules") or {}).get("steps") or [] if x.get("id") == "rules-changed"]
+    if len(st) != 1:
+        return (99, "no single path-filter step")
+    d = tempfile.mkdtemp(prefix="prwf.")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    def sh(cmd, e=env):
+        return subprocess.run(cmd, shell=True, cwd=d, env=e, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    try:
+        sh("git init -q -b main . && echo base > README && git add -A && git commit -qm base")
+        sha = sh("git rev-parse HEAD").stdout.strip()
+        if change:
+            sh("mkdir -p %s && echo x > %s && git add -A && git commit -qm change" % (os.path.dirname(change) or ".", change))
+        e = dict(env, GITHUB_OUTPUT=d + "/out.txt", EVENT=event, BASE=sha if base == "real" else "0" * 39 + "1")
+        open(d + "/out.txt", "w").close()
+        r = sh("bash -e -c '%s'" % st[0]["run"].replace("'", "'\\''"), e)
+        return (r.returncode, open(d + "/out.txt").read() + r.stdout + r.stderr)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def filter_problems(text):
+    p = []
+    cases = [
+        ("a change under a module's observability dir", "pull_request", "prod-new/modules/m/u/observability/alerts/a.rules.yml", "real", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
+        ("a change to a module's image.lock", "pull_request", "prod-new/modules/m/u/image.lock", "real", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
+        ("an unrelated change", "pull_request", "docs/unrelated.md", "real", lambda rc, o: rc == 0 and "run=false" in o and "run=true" not in o, "run=false"),
+        ("an unresolvable base", "pull_request", "docs/unrelated.md", "bad", lambda rc, o: rc != 0 and "run=false" not in o and "run=true" not in o, "a non-zero exit and no output"),
+        ("a push event", "push", None, "bad", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
+    ]
+    for name, ev, ch, b, ok_, want in cases:
+        rc, o = run_filter_step(text, ev, ch, b)
+        if not ok_(rc, o):
+            p.append("module-rules path filter: %s must give %s (rc %s: %s)" % (name, want, rc, o.strip()[-120:]))
+    return p
+
 def si_problems(jobs, text, execute):
     p = []
     job = jobs.get("suite-inputs")
@@ -93,6 +131,8 @@ def problems(text, execute=False):
         return ["unparseable: %s" % e]
     jobs = wf.get("jobs", {})
     p += si_problems(jobs, text, execute)
+    if execute and isinstance(jobs.get("module-rules"), dict):
+        p += filter_problems(text)
     for j in ("selftests", "eval", "fast", "attest", "gates"):
         if j not in jobs:
             p.append("job %s missing" % j)
@@ -146,18 +186,20 @@ def problems(text, execute=False):
         if "continue-on-error" in _mr or any("continue-on-error" in x for x in _mr.get("steps") or []):
             p.append("module-rules: no step or job may be continue-on-error")
         _mrs = [x for x in _mr.get("steps") or [] if "scripts/module-rules-test.sh" in str(x.get("run", ""))]
-        _filt = [x for x in _mr.get("steps") or [] if x.get("id") == "changed"]
+        _filt = [x for x in _mr.get("steps") or [] if x.get("id") == "rules-changed"]
         if len(_mrs) != 1:
             p.append("module-rules: needs exactly one step that runs scripts/module-rules-test.sh")
         else:
             if str(_mrs[0].get("run", "")).strip() != "bash scripts/module-rules-test.sh":
                 p.append("module-rules: the run step must be exactly `bash scripts/module-rules-test.sh` (no pipe, no `|| true`), is %r" % _mrs[0].get("run"))
-            if str(_mrs[0].get("if", "")).strip() != "steps.changed.outputs.run == 'true'":
+            if str(_mrs[0].get("if", "")).strip() != "steps.rules-changed.outputs.run == 'true'":
                 p.append("module-rules: the run step `if` must be exactly the path filter's output, is %r" % _mrs[0].get("if"))
         if len(_filt) != 1 or "scripts/module-rules-test" not in str(_filt[0].get("run", "")) or "prod-new/modules/.*/observability/" not in str(_filt[0].get("run", "")):
-            p.append("module-rules: the path-filter step (id changed) must name the rules directories and the script")
+            p.append("module-rules: the path-filter step (id rules-changed) must name the rules directories and the script")
         elif 'EVENT" != "pull_request"' not in str(_filt[0].get("run", "")):
             p.append("module-rules: the path-filter step must run everything on a push (event != pull_request)")
+        if any("shell" in x for x in _mr.get("steps") or []) or "defaults" in _mr or "defaults" in wf:
+            p.append("module-rules: no step may set a custom `shell:` and no `defaults:` may exist (the default `bash -e` must run the steps)")
     # the shard count: matrix.shard is exactly 0..N-1 and `selftests` and `attest` carry the same EVIDENCE_SHARDS = N
     _sh = ((jobs["selftests"].get("strategy") or {}).get("matrix") or {}).get("shard")
     _ns = [str((jobs[j].get("env") or {}).get("EVIDENCE_SHARDS")) for j in ("selftests", "attest")]
@@ -323,9 +365,12 @@ mutants = {
     "module-rules run step is continue-on-error": mutate("      - name: real promtool check/test rules, every module\n", "      - name: real promtool check/test rules, every module\n        continue-on-error: true\n"),
     "module-rules run step swallows the exit status": mutate("run: bash scripts/module-rules-test.sh\n", "run: bash scripts/module-rules-test.sh || true\n"),
     "module-rules run step is replaced by true": mutate("run: bash scripts/module-rules-test.sh\n", "run: true\n"),
-    "module-rules run step is never run (if: false)": mutate("        if: steps.changed.outputs.run == 'true'\n        run: bash scripts/module-rules-test.sh\n", "        if: false\n        run: bash scripts/module-rules-test.sh\n"),
-    "module-rules path filter forgets the rules directories": mutate("^(prod-new/modules/.*/observability/|", "^("),
-    "module-rules path filter skips a push": mutate('if [ "$EVENT" != "pull_request" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running', 'if [ "$EVENT" = "push_never" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running'),
+    "module-rules run step is never run (if: false)": mutate("        if: steps.rules-changed.outputs.run == 'true'\n        run: bash scripts/module-rules-test.sh\n", "        if: false\n        run: bash scripts/module-rules-test.sh\n"),
+    "module-rules path filter forgets the rules directories": ("EXEC", mutate("^(prod-new/modules/.*/observability/|", "^(")),
+    "module-rules path filter output hard-coded to run=false": ("EXEC", mutate('echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running (rules, image pin', 'echo "run=false" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running (rules, image pin')),
+    "module-rules path filter treats a failed git diff as no change": ("EXEC", mutate('{ echo "module-rules: cannot diff against $BASE" >&2; exit 1; }', 'true')),
+    "module-rules run step gets a custom shell that exits 0": mutate("        run: bash scripts/module-rules-test.sh\n", '        shell: bash +e -c "exit 0" {0}\n        run: bash scripts/module-rules-test.sh\n'),
+    "module-rules path filter skips a push": ("EXEC", mutate('if [ "$EVENT" != "pull_request" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running', 'if [ "$EVENT" = "push_never" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running')),
     "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, attest, module-rules]"),
     "suite-inputs tracer call replaced by true": mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', "true"),
     "suite-inputs trace step is continue-on-error": mutate("      - name: trace the cached rows\n", "      - name: trace the cached rows\n        continue-on-error: true\n"),
@@ -336,6 +381,7 @@ mutants = {
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])
+check("control: the module-rules path filter, EXECUTED on the real workflow text, is green", problems(src, execute=True) == [], str(problems(src, execute=True)))
 for name, text in mutants.items():
     ex = False
     if isinstance(text, tuple):
