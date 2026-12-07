@@ -56,7 +56,7 @@ Read in one place (`lib/svc/shell/config.rb`), validated at start; an error name
 `GET /v1/balance`, `POST /v1/deposit` and `/v1/withdraw` with `{"id": "...", "amount": "12.34"}` and a bearer token.
 W3C `traceparent` is continued; spans: `observability/spans.yaml`; series: `observability/emitted-metrics.yaml`.
 Alert rules (promtool-tested, pinned in `observability/image.lock`): `observability/alerts/ruby.rules.yml`; per-alert runbook: `observability/RUNBOOK.md`.
-These promtool cases run only in the scaffolding repository'"'"'s CI; a generated repo runs them from the unit directory with
+These promtool cases run only in the scaffolding repository's CI; a generated repo runs them from the unit directory with
 `docker run --rm --network none -v "$PWD/observability/alerts:/t:ro" --entrypoint promtool quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd test rules /t/ruby.rules.test.yml` (the pin is `observability/image.lock`).
 
 ## Concurrency
