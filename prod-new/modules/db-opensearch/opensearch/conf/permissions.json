@@ -100,7 +100,6 @@
       "indices:admin/mapping/put",
       "indices:admin/mappings/fields/get*",
       "indices:admin/mappings/get",
-      "indices:admin/opensearch/ism/managedindex",
       "indices:admin/refresh*",
       "indices:admin/resolve/index",
       "indices:admin/settings/update",
@@ -110,6 +109,14 @@
       "indices:data/write/reindex",
       "indices:data/write/update",
       "indices:monitor/*"
+     ]
+    ],
+    [
+     [
+      "app-orders-*"
+     ],
+     [
+      "indices:admin/opensearch/ism/managedindex"
      ]
     ],
     [

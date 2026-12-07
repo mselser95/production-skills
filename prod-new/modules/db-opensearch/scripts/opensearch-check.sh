@@ -189,7 +189,7 @@ def _main(R, MANIFEST, ONLY):
             for x in v: yield from ystrings(x)
 
     PERMS = json.loads(rd(U + "/conf/permissions.json") or "{}")
-    if hashlib.sha256(rd(U + "/conf/permissions.json").encode()).hexdigest() != "1d1be10984752755bc211f995c358a7afdeb75a4129ae14f3eefb9688eb21f70": fail("SECURITY", "conf/permissions.json does not match its pinned checksum")
+    if hashlib.sha256(rd(U + "/conf/permissions.json").encode()).hexdigest() != "deccbf65c413797ea61dfc28f8aea15c76ca190108d95e3fdbe52db2434135ab": fail("SECURITY", "conf/permissions.json does not match its pinned checksum")
     ROLES = PERMS.get("roles", {})
     MAPPING = json.loads(r'''{"created_at": "date", "currency": "keyword", "customer_email": "keyword", "customer_id": "keyword", "notes": "text", "order_no": "keyword", "status": "keyword", "total_cents": "long"}''')
     TBL = {}

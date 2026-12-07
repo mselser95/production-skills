@@ -22,7 +22,9 @@ migrator:
     - "indices:data/write/reindex"
   index_permissions:
     - index_patterns: ["app-*"]
-      allowed_actions: ["indices:admin/aliases", "indices:admin/aliases/get", "indices:admin/create", "indices:admin/delete", "indices:admin/exists", "indices:admin/get", "indices:admin/mapping/put", "indices:admin/mappings/fields/get*", "indices:admin/mappings/get", "indices:admin/opensearch/ism/managedindex", "indices:admin/refresh*", "indices:admin/resolve/index", "indices:admin/settings/update", "indices:data/read/*", "indices:data/write/bulk*", "indices:data/write/index", "indices:data/write/reindex", "indices:data/write/update", "indices:monitor/*"]
+      allowed_actions: ["indices:admin/aliases", "indices:admin/aliases/get", "indices:admin/create", "indices:admin/delete", "indices:admin/exists", "indices:admin/get", "indices:admin/mapping/put", "indices:admin/mappings/fields/get*", "indices:admin/mappings/get", "indices:admin/refresh*", "indices:admin/resolve/index", "indices:admin/settings/update", "indices:data/read/*", "indices:data/write/bulk*", "indices:data/write/index", "indices:data/write/reindex", "indices:data/write/update", "indices:monitor/*"]
+    - index_patterns: ["app-orders-*"]
+      allowed_actions: ["indices:admin/opensearch/ism/managedindex"]
     - index_patterns: ["os_migrations"]
       allowed_actions: ["indices:admin/create", "indices:admin/get", "indices:admin/mappings/get", "indices:admin/refresh*", "indices:data/read/*", "indices:data/write/bulk*", "indices:data/write/delete", "indices:data/write/index", "indices:monitor/*"]
 # app_rw: the application writer. Writes and reads documents of its indices and aliases; cannot create, alter or delete an index.

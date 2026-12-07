@@ -97,19 +97,31 @@ def check_mappings(name, kind, m):
     def walk(node, path):
         if node.get("dynamic") != "strict":
             raise Refuse(2, "%s: %s: %s must be dynamic strict at every object level" % (name, kind, path))
-        if not isinstance(node, dict) or set(node) - {"dynamic", "properties", "_meta"}:
+        if not isinstance(node, dict) or set(node) - {"dynamic", "properties", "_meta", "type"} or node.get("type", "object") != "object":
             raise Refuse(2, "%s: %s: %s carries keys outside dynamic/properties/_meta (dynamic_templates, runtime ... refused)" % (name, kind, path))
         for f, d in (node.get("properties") or {}).items():
-            if not isinstance(d, dict) or ("type" not in d and "properties" not in d):
-                raise Refuse(2, "%s: %s: field %s needs an explicit type" % (name, kind, f))
-            t = d.get("type", "object")
-            if t not in LIMITS["field_types"]:
-                raise Refuse(2, "%s: %s: field %s has type %r outside the pinned types %s" % (name, kind, f, t, LIMITS["field_types"]))
-            if set(d) - set(LIMITS["field_keys"]):
-                raise Refuse(2, "%s: %s: field %s carries keys %s outside the pinned field keys (enabled, subobjects, ...)" % (name, kind, f, sorted(set(d) - set(LIMITS["field_keys"]))))
-            if "properties" in d or t == "object":
-                walk(d, path + "." + f)
+            field(f, d, path)
+
+    def field(f, d, path):
+        if not isinstance(d, dict) or ("type" not in d and "properties" not in d):
+            raise Refuse(2, "%s: %s: field %s needs an explicit type" % (name, kind, f))
+        t = d.get("type", "object")
+        if t not in LIMITS["field_types"]:
+            raise Refuse(2, "%s: %s: field %s has type %r outside the pinned types %s" % (name, kind, f, t, LIMITS["field_types"]))
+        if set(d) - set(LIMITS["field_keys"]):
+            raise Refuse(2, "%s: %s: field %s carries keys %s outside the pinned field keys (enabled, subobjects, ...)" % (name, kind, f, sorted(set(d) - set(LIMITS["field_keys"]))))
+        if "fields" in d:  # multi-fields: the same type and key allowlists, at any depth
+            if not isinstance(d["fields"], dict):
+                raise Refuse(2, "%s: %s: field %s: fields must be an object" % (name, kind, f))
+            for sf, sd in d["fields"].items():
+                field(f + "." + sf, sd, path)
+        if "properties" in d or t == "object":
+            walk(d, path + "." + f)
     walk(m, "mappings")
+
+
+def in_family(ix):
+    return isinstance(ix, str) and any(fnmatch.fnmatchcase(ix, p) for p in LIMITS["index_patterns"])
 
 
 def alias_ok(a):
@@ -154,6 +166,8 @@ def check_body(name, kind, obj, op, doc):
         if set(b) - {"aliases"}:
             bad("an index create may carry only aliases (settings and mappings come from the template)")
         check_aliases_map(name, kind, b.get("aliases"))
+        if b.get("aliases") and not in_family(obj):
+            bad("an index carrying aliases must match the pinned index patterns %s, not %r" % (LIMITS["index_patterns"], obj))
     elif kind == "aliases":
         if set(b) != {"actions"}:
             bad("only {actions: [...]}")
@@ -172,6 +186,8 @@ def check_body(name, kind, obj, op, doc):
                 bad("is_write_index true on a wildcard index is ambiguous")
             if not re.fullmatch(r"app-[a-z0-9][a-z0-9_-]*" + (r"\*?" if kk == "add" else ""), str(v.get("index", ""))):
                 bad("index must be an app-* name (a trailing * only on add)")
+            if not in_family(v["index"]):
+                bad("index %r is outside the pinned index patterns %s" % (v["index"], LIMITS["index_patterns"]))
     elif kind == "add_mapping":
         if set(b) != {"properties"}:
             bad("only {properties: {...}}")
@@ -187,6 +203,8 @@ def check_body(name, kind, obj, op, doc):
             bad("only {source: {index}, dest: {index}}: a remote or query source is refused")
         if not (isinstance(s["index"], str) and isinstance(d["index"], str) and re.fullmatch(ANAME, s["index"]) and re.fullmatch(ANAME, d["index"]) and s["index"] != d["index"]):
             bad("source and dest must be two distinct concrete app-* indices")
+        if not (in_family(s["index"]) and in_family(d["index"])):
+            bad("reindex source %r and dest %r must both match the pinned index patterns %s" % (s["index"], d["index"], LIMITS["index_patterns"]))
     elif kind in ("component_template", "index_template"):
         names = LIMITS["component_names" if kind == "component_template" else "index_template_names"]
         if obj not in names:

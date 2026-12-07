@@ -56,6 +56,7 @@ mig() { python3 -B -I "$U/bootstrap/migrate.py" --url "$URL" --ca "$CA" --user m
 CID=$(D ps -q opensearch); PEAK=$TMP/peak; echo 0 >"$PEAK"
 ( while sleep 5; do v=$(docker stats --no-stream --format '{{.MemUsage}}' "$CID" 2>/dev/null | awk '{u=$1; gsub(/[0-9.]/,"",u); n=$1+0; if (u=="GiB") n*=1024; printf "%d", n}'); [ "${v:-0}" -gt "$(cat "$PEAK")" ] && echo "$v" >"$PEAK"; done ) >/dev/null 2>&1 &
 SAMPLER=$!
+NODE0=$(docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$CID" 2>/dev/null); echo "node container after bring-up: $NODE0"
 # ---- settings read-back (one table, shared with the hermetic check)
 req monitor GET "/_nodes/settings?flat_settings=true" >/dev/null; cp "$TMP/out" "$TMP/nodes.json"
 BEH=" plugins.security.disabled plugins.security.allow_default_init_securityindex plugins.security.allow_unsafe_democertificates plugins.security.ssl.http.enabled plugins.security.ssl.http.clientauth_mode plugins.security.ssl.http.enabled_protocols "
@@ -206,7 +207,7 @@ wf() { printf '%s\n' "$2" >"$W/migrations/$1"; }
 wf 0010_x.json '{"description":"guard on a missing index","destructive":true,"guard":{"index":"app-scratch-9","max_docs":100},"ops":[{"method":"DELETE","path":"/app-scratch-9"}]}'
 mig --dir "$W/migrations" --destructive --expect-docs 100 >"$TMP/g.out" 2>&1; chk "W1: a count that answers 404 is a refusal, not a pass (exit 5)" "$?" 5
 rm -f "$W/migrations/0010_x.json"
-wf 0010_scratch2_index.json '{"description":"scratch2","ops":[{"method":"PUT","path":"/app-scratch-2","body":{}}]}'
+wf 0010_scratch2_index.json '{"description":"scratch2","ops":[{"method":"PUT","path":"/app-scratch-2","body":{}},{"method":"PUT","path":"/app-orders-scratch3","body":{}}]}'
 wf 0011_scratch2_field.json '{"description":"add a field","ops":[{"method":"PUT","path":"/app-scratch-2/_mapping","body":{"properties":{"f1":{"type":"keyword"}}}}]}'
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "an index create and an ADD-field mapping change apply" "$?" 0
 wf 0012_x.json '{"description":"guard names another index","destructive":true,"guard":{"index":"app-orders-000001","max_docs":100},"ops":[{"method":"DELETE","path":"/app-scratch-2"}]}'
@@ -219,7 +220,7 @@ rm -f "$W/migrations/0012_retype.json"
 wf 0012_lower.json '{"description":"lower replicas","ops":[{"method":"PUT","path":"/app-scratch-2/_settings","body":{"index":{"number_of_replicas":0}}}]}'
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "lowering number_of_replicas needs the destructive mode (exit 5)" "$?" 5
 rm -f "$W/migrations/0012_lower.json"
-wf 0012_reindex.json '{"description":"reindex onto an existing index","ops":[{"method":"POST","path":"/_reindex","body":{"source":{"index":"app-scratch-2"},"dest":{"index":"app-orders-000001"}}}]}'
+wf 0012_reindex.json '{"description":"reindex onto an existing index","ops":[{"method":"POST","path":"/_reindex","body":{"source":{"index":"app-orders-scratch3"},"dest":{"index":"app-orders-000001"}}}]}'
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "a reindex whose destination exists needs the destructive mode (exit 5)" "$?" 5
 rm -f "$W/migrations/0012_reindex.json"
 # ---- B2 B3 B5 B6 and the ISM attachment, against the real cluster
@@ -233,6 +234,7 @@ chk "B3: restoring over a live index is refused (403)" "$(req snapshot POST '/_s
 req snapshot GET /app-orders-000001/_count >/dev/null; chk "B3: the live index is intact after the refusals" "$(grep -o '"count":[0-9]*' "$TMP/out")" "$N0"
 chk "B1: the first index is attached to the pinned policy by the plugin (no manual attach)" "$(for _ in $(seq 1 45); do req migrator GET /_plugins/_ism/explain/app-orders-000001 >/dev/null; grep -q '"policy_id":"app-orders-lifecycle"' "$TMP/out" && { echo attached; break; }; sleep 2; done)" attached
 printf 'ISM explain: %s\n' "$(head -c 400 "$TMP/out")"
+chk "B1: the node log holds no plugin denial of indices:admin/opensearch/ism/managedindex" "$(D logs opensearch 2>&1 | grep -c "Insufficient permissions for the referenced index \[Action \[indices:admin/opensearch/ism/managedindex")" 0
 chk "B1: a rollover creates the next index" "$(curl -sS --max-time 30 --cacert "$CA" --cert "$S/os_secadmin_cert" --key "$S/os_secadmin_key" -X POST "$URL/app-orders/_rollover" -o "$TMP/out" -w '%{http_code}')" 200
 req migrator GET "/app-orders-*/_alias/app-orders" >/dev/null; echo "alias after rollover: $(head -c 300 "$TMP/out")"
 chk "B1: the rollover alias now writes to 000002" "$(python3 -I -c "
@@ -262,17 +264,17 @@ mig --dir "$W/migrations" >"$TMP/b6.out" 2>&1; chk "B6: a policy that deletes at
 req migrator GET /_plugins/_ism/policies/app-orders-lifecycle >/dev/null; chk "B6: the policy is unchanged" "$(grep -o '"_seq_no":[0-9]*' "$TMP/out")" "$SEQ0"
 rm -f "$W/migrations/0012_shadow.json"
 # B4: alias remove / write-index move, readers keep their 200
-wf 0012_alias.json '{"description":"alias","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"add":{"index":"app-scratch-2","alias":"app-orders-scal","is_write_index":true}}]}}]}'
+wf 0012_alias.json '{"description":"alias","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"add":{"index":"app-orders-scratch3","alias":"app-orders-scal","is_write_index":true}}]}}]}'
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "B4: adding an alias applies" "$?" 0
-wf 0013_alias_rm.json '{"description":"rm","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove":{"index":"app-scratch-2","alias":"app-orders-scal"}}]}}]}'
+wf 0013_alias_rm.json '{"description":"rm","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove":{"index":"app-orders-scratch3","alias":"app-orders-scal"}}]}}]}'
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "B4: removing an alias needs the destructive lane (exit 5)" "$?" 5
 chk "B4: readers still get 200 through the alias" "$(req app_ro GET /app-orders-scal/_count)" 200
 rm -f "$W/migrations/0013_alias_rm.json"
-wf 0013_alias_g.json '{"description":"rm with a foreign guard","destructive":true,"guard":{"index":"app-orders-000001","max_docs":100},"ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove":{"index":"app-scratch-2","alias":"app-orders-scal"}}]}}]}'
+wf 0013_alias_g.json '{"description":"rm with a foreign guard","destructive":true,"guard":{"index":"app-orders-000001","max_docs":100},"ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove":{"index":"app-orders-scratch3","alias":"app-orders-scal"}}]}}]}'
 mig --dir "$W/migrations" --destructive --expect-docs 100 >/dev/null 2>&1; chk "W1: an alias removal whose guard names another object is refused (exit 5)" "$?" 5
 chk "W1: the alias survived the foreign guard" "$(req app_ro GET /app-orders-scal/_count)" 200
 rm -f "$W/migrations/0013_alias_g.json"
-wf 0013_alias_mv.json '{"description":"mv","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"add":{"index":"app-scratch-2","alias":"app-orders-scal","is_write_index":false}}]}}]}'
+wf 0013_alias_mv.json '{"description":"mv","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"add":{"index":"app-orders-scratch3","alias":"app-orders-scal","is_write_index":false}}]}}]}'
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "B4: moving the write index away needs the destructive lane (exit 5)" "$?" 5
 rm -f "$W/migrations/0013_alias_mv.json"
 printf '%s\n' '{"description":"half","ops":[{"method":"PUT","path":"/app-scratch-3","body":{}},{"method":"PUT","path":"/app-scratch-3/_mapping","body":{"properties":{"x":{"type":"date","format":"not_a_format"}}}}]}' >"$W/migrations/0013_half_failed.json"
@@ -287,6 +289,7 @@ mig --dir "$W/migrations" --retry-dirty >/dev/null 2>&1; chk "--retry-dirty re-r
 sed -i.bak 's/orders settings/ORDERS/; s/"description": "component template: settings and analysis for orders"/"description": "edited"/' "$W/migrations/0001_orders_settings_component.json"; rm -f "$W/migrations/"*.bak
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "an edited applied file is refused (checksum drift, exit 4)" "$?" 4
 mig --unlock >/dev/null 2>&1; chk "--unlock is idempotent" "$?" 0
+chk "the node container was never restarted (StartedAt and RestartCount unchanged since bring-up)" "$(docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$CID" 2>/dev/null)" "$NODE0"
 if [ -n "${OS_LIVE_IDLE:-}" ]; then echo "idle ${OS_LIVE_IDLE}s after the rollover (the node must stay up)"; sleep "$OS_LIVE_IDLE"; chk "the node is still healthy after the idle period" "$(req monitor GET /_cluster/health)" 200; fi
 printf 'peak memory over the run: %s MiB (limit %s)\n' "$(cat "$PEAK")" "$(grep '^compose.opensearch.mem_limit' "$U/conf/settings.table" | cut -f2)"
 [ "$FAILN" -eq 0 ] || dump
