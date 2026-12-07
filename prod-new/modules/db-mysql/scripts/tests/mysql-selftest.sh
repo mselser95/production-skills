@@ -95,7 +95,7 @@ mut SECRETS      'sub mysql/README.md "tls-init.sh secrets  " "tls-init.sh secre
 mut TLS          'sub $CNF "require_secure_transport = ON" "require_secure_transport = OFF"'
 mut TLS          'sub $CNF "tls_version = TLSv1.2,TLSv1.3" "tls_version = TLSv1.1,TLSv1.2"'
 mut TLS          'sub $RL "$RS" "${RS% REQUIRE SSL;};"'
-mut TLS          'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;" ""'
+mut TLS          'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;" ""'
 mut TLS          'sub $CNF "ssl_key = /run/secrets/mysql_server_key" ""'
 mut CONF         'appendf $CNF "require_secure_transport = OFF"'
 mut ROLE         'appendf $RL "$G1"'
