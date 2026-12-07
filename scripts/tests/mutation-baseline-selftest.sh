@@ -41,6 +41,7 @@ check "a consistent baseline whose row FELL still FAILs (existing gate kept)" 1 
 # suites (this one included) are never re-run.
 FR="$TMP/fakeroot"; mkdir -p "$FR/scripts" "$FR/scripts/tests" "$FR/benchmarks"
 cp "$MB" "$FR/scripts/mutation-baseline.sh"
+printf '#!/usr/bin/env bash\necho scripts/tests/real-selftest.sh\n' > "$FR/scripts/evidence-record.sh"   # the runner's list (stub)
 printf '#!/usr/bin/env bash\necho "real-default suite: 2 case(s) passed"\n' > "$FR/scripts/tests/real-selftest.sh"
 env -u MUTATION_BASELINE_SELFTEST bash "$FR/scripts/mutation-baseline.sh" --write >"$TMP/out2" 2>&1
 check "NEG: overrides without the flag -> warning printed" 1 "$(grep -c 'set but ignored' "$TMP/out2")"
@@ -116,6 +117,93 @@ EVIDENCE_RESULTS="$EV" MUTATION_BASELINE_SUITES="$TMP/f-selftest.sh" MUTATION_BA
 check "failing suite: exit 2" 2 "$rc4"
 check "failing suite: the last line of its output is printed, indented" 1 "$(grep -c '^    suite line 40$' "$TMP/out4")"
 check "failing suite: only the last 30 lines (line 11 yes, line 10 no)" "1 0" "$(grep -c '^    suite line 11$' "$TMP/out4") $(grep -c '^    suite line 10$' "$TMP/out4")"
+
+# ---- the suite list is the RUNNER's: module suites are counted, an uncounted runner suite is RED ----
+# provenance: candidate; ttl: 2027-03-06; pinning: true
+# A fixture tree holds the REAL evidence-record.sh (its SUITE_REQUIRED / SUITE_TEMPLATE emptied, asserted) and a
+# module suite under prod-new/modules/m/scripts/tests/. The producer must count it through `--list suites`.
+real_er="$root/scripts/evidence-record.sh"
+MT="$TMP/modtree"; mkdir -p "$MT/scripts/tests" "$MT/benchmarks" "$MT/prod-new/modules/m/scripts/tests"
+cp "$MB" "$MT/scripts/mutation-baseline.sh"
+cp "$root/scripts/run-once.sh" "$MT/scripts/run-once.sh"
+awk '/^SUITE_(REQUIRED|TEMPLATE)=\($/ {print substr($0,1,length($0)-1) "()"; skip=1; next} skip && /^\)$/ {skip=0; next} !skip {print}' "$real_er" > "$MT/scripts/evidence-record.sh"
+check "fixture runner: SUITE_REQUIRED and SUITE_TEMPLATE emptied (mutation applied)" 2 "$(grep -c '^SUITE_\(REQUIRED\|TEMPLATE\)=()$' "$MT/scripts/evidence-record.sh")"
+printf '#!/usr/bin/env bash\necho "core: 3 ok"\n' > "$MT/scripts/tests/core-selftest.sh"
+printf '#!/usr/bin/env bash\necho "module suite: 5 ok, 0 failed"\n' > "$MT/prod-new/modules/m/scripts/tests/mod-selftest.sh"
+mbrun() { ( cd "$MT" && env -u MUTATION_BASELINE_SUITES -u MUTATION_BASELINE_FILE bash scripts/mutation-baseline.sh "$@" >"$TMP/mbout" 2>&1; echo $? ); }
+check "runner list: --write succeeds over a tree with a module suite" 0 "$(mbrun --write)"
+check "runner list: the module suite has a row with its count (5)" 1 "$(grep -c '^| `mod-selftest.sh` | 5 |' "$MT/benchmarks/mutation-baseline.md")"
+check "runner list: total is core+module (8)" 1 "$(grep -c '^| \*\*total\*\* | \*\*8\*\* |' "$MT/benchmarks/mutation-baseline.md")"
+check "runner list: check mode passes (control)" 0 "$(mbrun)"
+# a runner suite the producer does not count -> RED (selftest-only overrides: runner real, suites narrowed)
+nm() { ( cd "$MT" && MUTATION_BASELINE_SELFTEST=1 MUTATION_BASELINE_RUNNER=scripts/evidence-record.sh MUTATION_BASELINE_SUITES="scripts/tests/core-selftest.sh" MUTATION_BASELINE_FILE="$TMP/nm.md" bash scripts/mutation-baseline.sh --write >"$TMP/mbout" 2>&1; echo $? ); }
+check "NEG: a suite the runner runs but the producer omits -> exit 2" 2 "$(nm)"
+check "NEG: ...and the message names the module suite" 1 "$(grep -c 'runs prod-new/modules/m/scripts/tests/mod-selftest.sh and this producer does not count it' "$TMP/mbout")"
+# the runner cannot list -> RED, never an empty baseline
+mv "$MT/scripts/evidence-record.sh" "$MT/scripts/er.bak"; printf '#!/usr/bin/env bash\necho scripts/tests/core-selftest.sh\nexit 3\n' > "$MT/scripts/evidence-record.sh"
+check "NEG: a runner that lists then exits non-zero -> exit 2" 2 "$(mbrun --write)"
+mv "$MT/scripts/er.bak" "$MT/scripts/evidence-record.sh"
+# an unparsable summary -> RED
+printf '#!/usr/bin/env bash\necho "all good, nothing to count"\n' > "$MT/prod-new/modules/m/scripts/tests/mod-selftest.sh"
+check "NEG: a module suite whose summary has no count -> exit 2" 2 "$(mbrun --write)"
+check "NEG: ...and the message says it cannot read a count" 1 "$(grep -c 'cannot read a case count from mod-selftest.sh' "$TMP/mbout")"
+printf '#!/usr/bin/env bash\necho "module suite: 0 ok"\n' > "$MT/prod-new/modules/m/scripts/tests/mod-selftest.sh"
+check "NEG: a summary of 0 cases -> exit 2 (never a silent 0 row)" 2 "$(mbrun --write)"
+printf '#!/usr/bin/env bash\necho "module suite: 2 ok"\n' > "$MT/prod-new/modules/m/scripts/tests/mod-selftest.sh"
+mkdir -p "$MT/prod-new/modules/n/scripts/tests"; cp "$MT/prod-new/modules/m/scripts/tests/mod-selftest.sh" "$MT/prod-new/modules/n/scripts/tests/mod-selftest.sh"
+check "NEG: two suites with one file name -> exit 2" 2 "$(mbrun --write)"
+
+# ---- review fixes: runner override gated, writes never overridden, recorded 0, skipped suites, listed non-file ----
+# provenance: candidate; ttl: 2027-03-06; pinning: true
+printf '#!/usr/bin/env bash\necho scripts/tests/bogus-selftest.sh\n' > "$TMP/fake-runner.sh"
+rm -f "$FR/benchmarks/mutation-baseline.md"
+env -u MUTATION_BASELINE_SELFTEST -u MUTATION_BASELINE_SUITES MUTATION_BASELINE_RUNNER="$TMP/fake-runner.sh" bash "$FR/scripts/mutation-baseline.sh" --write >"$TMP/out5" 2>&1
+check "runner override without the marker: ignored with a warning" 1 "$(grep -c 'MUTATION_BASELINE_RUNNER are set but ignored' "$TMP/out5")"
+check "runner override without the marker: the real runner's list was used (real-selftest.sh)" 1 "$(grep -c 'real-selftest.sh' "$FR/benchmarks/mutation-baseline.md")"
+rm -f "$TMP/guard.md"
+check "NEG: marker exported + overridden suites + --write with no FILE -> exit 2" 2 "$( ( cd "$FR" && MUTATION_BASELINE_SELFTEST=1 MUTATION_BASELINE_SUITES="$TMP/a-selftest.sh" env -u MUTATION_BASELINE_FILE bash scripts/mutation-baseline.sh --write >"$TMP/out6" 2>&1; echo $? ) )"
+check "NEG: ...it says it refuses and the real baseline is untouched" "1 1" "$(grep -c 'refusing to write a baseline from an overridden suite list' "$TMP/out6") $(grep -c 'real-selftest.sh' "$FR/benchmarks/mutation-baseline.md")"
+check "NEG: marker exported + overridden runner + --write with no FILE -> exit 2" 2 "$( ( cd "$FR" && MUTATION_BASELINE_SELFTEST=1 MUTATION_BASELINE_RUNNER="$TMP/fake-runner.sh" env -u MUTATION_BASELINE_FILE -u MUTATION_BASELINE_SUITES bash scripts/mutation-baseline.sh --write >"$TMP/out6" 2>&1; echo $? ) )"
+# a recorded count of 0 is not trusted (the suite runs, and the self-run rule refuses 0)
+: > "$XL"; rm -f "$EV"; echo 0 > "$TMP/c.cases"; recsuite c; : > "$XL"
+check "NEG: a RECORDED 0 is not trusted: exit 2 and the suite ran itself" "2 1" "$(runr) $(runs)"
+rm -f "$TMP/c.cases" "$EV"; : > "$XL"
+# a suite that says it skipped keeps its previous value
+printf '#!/usr/bin/env bash\necho "SKIP: node not found"\necho "0 ok, 0 failed, 1 skipped"\n' > "$TMP/s-selftest.sh"
+printf '| selftest | cases |\n|---|---|\n| `s-selftest.sh` | 7 |\n| **total** | **7** |\n' > "$TMP/skip.md"
+skr() { env -u CI -u GITHUB_ACTIONS ${SKENV:-} MUTATION_BASELINE_SELFTEST=1 MUTATION_BASELINE_SUITES="$TMP/s-selftest.sh" MUTATION_BASELINE_FILE="$TMP/skip.md" bash "$MB" "$@" >"$TMP/out7" 2>&1; echo $?; }
+check "skipped suite: check mode passes (no FELL, no exit 2)" 0 "$(skr)"
+check "skipped suite: reported as skipped on this platform, previous value kept" 1 "$(grep -c 's-selftest.sh skipped on this platform -- keeping its recorded 7' "$TMP/out7")"
+check "skipped suite: --write keeps the row at 7" "0 1" "$(skr --write) $(grep -c '^| `s-selftest.sh` | 7 |' "$TMP/skip.md")"
+check "skipped suite: the final summary counts the kept row" 1 "$(grep -c 'kept 1 row(s) for suites skipped on this platform: s-selftest.sh' "$TMP/out7")"
+printf '| selftest | cases |\n|---|---|\n| `s-selftest.sh` | 7 |\n| **total** | **7** |\n' > "$TMP/skip.md"
+check "NEG: skipped suite under CI=true -> exit 2 (a 0-ok suite always fails in CI)" 2 "$(SKENV=CI=true skr)"
+check "NEG: skipped suite under GITHUB_ACTIONS=true -> exit 2" 2 "$(SKENV=GITHUB_ACTIONS=true skr)"
+check "NEG: skipped suite under CI=1 -> exit 2 (any non-empty CI)" 2 "$(SKENV=CI=1 skr)"
+printf '#!/usr/bin/env bash\necho "SKIP: docker not found"\necho "0 ok, 0 failed, 1 skipped"\n' > "$TMP/s-selftest.sh"
+check "NEG: skipped suite whose reason is docker (not a listed one) -> exit 2" 2 "$(skr)"
+printf '#!/usr/bin/env bash\necho "SKIP: node not found"\necho "0 ok, 0 failed, 1 skipped"\n' > "$TMP/s-selftest.sh"
+printf '#!/usr/bin/env bash\necho "0 ok, 0 failed, 3 skipped"\n' > "$TMP/s-selftest.sh"
+check "NEG: skipped suite with no named reason -> exit 2" 2 "$(skr)"
+printf '#!/usr/bin/env bash\necho "SKIP: node not found"\necho "0 ok, 0 failed, 1 skipped"\n' > "$TMP/s-selftest.sh"
+# the repo's own baseline, spelled four ways, is never overwritten by an overridden run
+RB="$MT/benchmarks/mutation-baseline.md"; printf 'REAL\n' > "$RB"; ln -sfn "$MT/benchmarks" "$MT/benchlink"; ln -sfn "$RB" "$MT/reallink.md"
+gw() { ( cd "$MT" && MUTATION_BASELINE_SELFTEST=1 MUTATION_BASELINE_RUNNER=scripts/evidence-record.sh MUTATION_BASELINE_SUITES="$TMP/a-selftest.sh" MUTATION_BASELINE_FILE="$1" bash scripts/mutation-baseline.sh --write >"$TMP/out8" 2>&1; echo $? ); }
+printf '#!/usr/bin/env bash\necho %s\n' "$TMP/a-selftest.sh" > "$MT/scripts/evidence-record.sh"
+check "NEG: guard: FILE relative benchmarks/mutation-baseline.md -> 2" 2 "$(gw benchmarks/mutation-baseline.md)"
+check "NEG: guard: FILE absolute -> 2" 2 "$(gw "$RB")"
+check "NEG: guard: FILE through a symlinked file -> 2" 2 "$(gw "$MT/reallink.md")"
+check "NEG: guard: FILE through ./benchmarks/../benchlink/.. spelling -> 2" 2 "$(gw ./benchmarks/../benchlink/mutation-baseline.md)"
+ln -f "$RB" "$MT/hard.md"
+check "NEG: guard: FILE a HARDLINK of the baseline -> 2" 2 "$(gw "$MT/hard.md")"
+check "guard: the real baseline is untouched" REAL "$(cat "$RB")"
+check "guard: a tmp FILE still writes" 0 "$(gw "$TMP/guard-ok.md")"
+printf '| selftest | cases |\n|---|---|\n| **total** | **0** |\n' > "$TMP/skip.md"
+check "NEG: skipped suite with no previous row -> exit 2" 2 "$(skr)"
+# the runner lists a path that is not a file -> RED
+printf '#!/usr/bin/env bash\necho scripts/tests/core-selftest.sh\necho scripts/tests/ghost-selftest.sh\n' > "$MT/scripts/evidence-record.sh"
+check "NEG: the runner lists a path that is not a file -> exit 2" 2 "$(mbrun --write)"
+check "NEG: ...and the message names it" 1 "$(grep -c 'the runner lists scripts/tests/ghost-selftest.sh but it is not a file' "$TMP/mbout")"
 
 if (( FAILED > 0 )); then echo "mutation-baseline selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
 echo "mutation-baseline selftest: $CASES case(s) passed"
