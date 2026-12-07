@@ -13,11 +13,11 @@ run() { python3 -I -B "$chk" "$@" 2>&1; }
 note() { if [ "$1" = ok ]; then ok=$((ok+1)); else bad=$((bad+1)); echo "FAIL $2"; fi; }
 # red NAME WANT ARGS...: rc 1, WANT in output
 red() { local n="$1" w="$2" o rc; shift 2; o="$(run "$@")"; rc=$?
-  if [ $rc -eq 1 ] && printf '%s' "$o" | grep -qF -- "$w"; then note ok; else note bad "$n (rc=$rc want '$w')"; fi; }
+  if [ $rc -eq 1 ] && grep -qF -- "$w" <<<"$o"; then note ok; else note bad "$n (rc=$rc want '$w')"; fi; }
 # rc2 NAME ARGS...: usage error, rc exactly 2
 rc2() { local n="$1" rc; shift; run "$@" >/dev/null; rc=$?; if [ $rc -eq 2 ]; then note ok; else note bad "$n (rc=$rc want 2)"; fi; }
 green() { local n="$1" o rc; shift; o="$(run "$@")"; rc=$?
-  if [ $rc -eq 0 ] && printf '%s' "$o" | grep -q 'file(s) ok$'; then note ok; else note bad "$n (rc=$rc)"; fi; }
+  if [ $rc -eq 0 ] && grep -q 'file(s) ok$' <<<"$o"; then note ok; else note bad "$n (rc=$rc)"; fi; }
 # fill SRC DST: every {{...}} (multi-line too) becomes "filled text"; the ADR status line gets a real value
 fill() { python3 -I -B -c '
 import re,sys
