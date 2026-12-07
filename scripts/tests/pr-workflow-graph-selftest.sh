@@ -25,13 +25,74 @@ EVAL_PARTS = _mk.group(1).split() if _mk else []
 if not EVAL_PARTS:
     print("pr-workflow-graph-selftest: Makefile has no EVAL_PARTS"); sys.exit(2)
 
-def problems(text):
+def trace_step(jobs):
+    return [x for x in ((jobs.get("suite-inputs") or {}).get("steps") or []) if "suite-inputs-ci.sh" in str(x.get("run", ""))]
+
+def run_trace_step(text, base_ref):
+    """EXECUTE the suite-inputs job's trace step from the workflow text in a throwaway repo; returns (rc, output)."""
+    import os, subprocess, tempfile, shutil
+    root = sys.argv[1].rsplit("/.github/", 1)[0]
+    st = trace_step(yaml.safe_load(text).get("jobs", {}))
+    if len(st) != 1:
+        return (99, "no single trace step")
+    run = st[0]["run"].replace("${{ github.event_name }}", "pull_request").replace("${{ github.base_ref }}", base_ref)
+    d = tempfile.mkdtemp(prefix="prwg.")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    def sh(cmd, cwd=d + "/w"):
+        return subprocess.run(cmd, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    try:
+        sh("git init -q --bare -b main o.git", d)
+        sh("git init -q -b main w", d)
+        m = "prod-new/modules/m1/scripts/tests"
+        os.makedirs(d + "/w/scripts"); os.makedirs(d + "/w/benchmarks"); os.makedirs(d + "/w/data"); os.makedirs(d + "/w/" + m)
+        for f in ("suite-inputs-ci.sh", "suite-inputs-check.sh"):
+            shutil.copy(root + "/scripts/" + f, d + "/w/scripts/" + f)
+        open(d + "/w/data/in.txt", "w").write("one\n")
+        open(d + "/w/" + m + "/a-selftest.sh", "w").write("#!/usr/bin/env bash\nexit 0\n")
+        open(d + "/w/benchmarks/suite-inputs.tsv", "w").write("%s/a-selftest.sh\t%s/a-selftest.sh\tdata/in.txt\n" % (m, m))
+        sh("git add -A && git commit -qm base && git remote add origin ../o.git && git push -q origin main")
+        sh("git checkout -q --orphan other && git commit -q --allow-empty -m unrelated && git push -q origin other && git checkout -q main")
+        r = sh("bash -e -c '%s'" % run.replace("'", "'\\''"))
+        return (r.returncode, r.stdout + r.stderr)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def si_problems(jobs, text, execute):
+    p = []
+    job = jobs.get("suite-inputs")
+    if job is None:
+        return ["suite-inputs: job missing"]
+    if "if" in job:
+        p.append("suite-inputs: the job must not carry an `if` (a skipped required job is a pass in disguise)")
+    if any(x.get("continue-on-error") for x in (job.get("steps") or [])) or job.get("continue-on-error"):
+        p.append("suite-inputs: no step or job may be continue-on-error")
+    st = trace_step(jobs)
+    if len(st) != 1:
+        return p + ["suite-inputs: needs exactly one step that runs scripts/suite-inputs-ci.sh"]
+    r = str(st[0].get("run", ""))
+    if "if" in st[0]:
+        p.append("suite-inputs: the trace step must not carry an `if`")
+    if "exec bash scripts/suite-inputs-ci.sh" not in r or "mapfile" in r or "< <(" in r or "|| true" in r or "| " in r:
+        p.append("suite-inputs: the trace step must `exec bash scripts/suite-inputs-ci.sh` (no pipe, no process substitution: the exit status must be the script's)")
+    if not any("strace" in str(x.get("run", "")) for x in (job.get("steps") or [])):
+        p.append("suite-inputs: no step installs strace")
+    if execute:
+        rc, out = run_trace_step(text, "other")
+        if rc == 0:
+            p.append("suite-inputs: the step passed with a base that shares no history with HEAD (rc 0): it must fail (%s)" % out[-120:].strip())
+        rc, out = run_trace_step(text, "main")
+        if rc != 0 or "nothing to trace" not in out:
+            p.append("suite-inputs: with a valid base and nothing changed the step must exit 0 and say `nothing to trace` (rc %s: %s)" % (rc, out[-160:].strip()))
+    return p
+
+def problems(text, execute=False):
     p = []
     try:
         wf = yaml.safe_load(text)
     except Exception as e:
         return ["unparseable: %s" % e]
     jobs = wf.get("jobs", {})
+    p += si_problems(jobs, text, execute)
     for j in ("selftests", "eval", "fast", "attest", "gates"):
         if j not in jobs:
             p.append("job %s missing" % j)
@@ -50,7 +111,7 @@ def problems(text):
         return "\n".join(s.get("run", "") for s in jobs[j]["steps"])
     def uses(j):
         return [(s.get("uses", ""), s.get("with", {})) for s in jobs[j]["steps"]]
-    want = {"gates": {"selftests", "eval", "fast", "attest"}, "attest": {"selftests", "fast"}}
+    want = {"gates": {"selftests", "eval", "fast", "attest", "suite-inputs"}, "attest": {"selftests", "fast"}}
     for j, w in want.items():
         if needs(j) != w:
             p.append("%s.needs is %s, want %s" % (j, sorted(needs(j)), sorted(w)))
@@ -102,8 +163,12 @@ def problems(text):
         return [i for i, s in enumerate(st) if pred(s)]
     def use(s):
         return str(s.get("uses", ""))
-    ri = idx(lambda s: use(s).startswith("actions/cache/restore@"))
-    si = idx(lambda s: use(s).startswith("actions/cache/save@"))
+    def gate(s):  # the content-keyed GATE cache steps (batch 8), told apart from the GOCACHE ones by their path
+        return "gate-cache" in str((s.get("with") or {}).get("path", ""))
+    ri = idx(lambda s: use(s).startswith("actions/cache/restore@") and not gate(s))
+    si = idx(lambda s: use(s).startswith("actions/cache/save@") and not gate(s))
+    gri = idx(lambda s: use(s).startswith("actions/cache/restore@") and gate(s))
+    gsi = idx(lambda s: use(s).startswith("actions/cache/save@") and gate(s))
     if idx(lambda s: use(s).startswith("actions/cache@")):
         p.append("selftests: plain actions/cache@ saves from PR runs; use cache/restore + a gated cache/save")
     # the web-e2e selftest runs `node *.ts` on the runner: exactly one setup-node, pinned by a full SHA, node-version >= 24
@@ -120,6 +185,27 @@ def problems(text):
     if len(ri) != 1 or len(si) != 1:
         p.append("selftests: needs exactly one actions/cache/restore and one actions/cache/save step")
         return p
+    # THE GATE CACHE TRUST RULE: a pull request can never write the cache master or other PRs read. One restore, one save; the save
+    # only on a push to master after a green job; the mode is verify on that push and readonly otherwise; both pinned by a full SHA.
+    if len(gri) != 1 or len(gsi) != 1:
+        p.append("selftests: needs exactly one gate-cache restore and one gate-cache save step")
+    else:
+        gr, gs = st[gri[0]], st[gsi[0]]
+        want_g = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.%s.outputs.cache-hit != 'true'" % gr.get("id")
+        if not gr.get("id") or str(gs.get("if", "")).strip() != want_g:
+            p.append("selftests: the gate-cache save `if` must be exactly %r, is %r" % (want_g, gs.get("if")))
+        for g in (gr, gs):
+            if not re.fullmatch(r"[0-9a-f]{40}", use(g).split("@", 1)[1] if "@" in use(g) else ""):
+                p.append("selftests: a gate-cache step is not pinned by a 40-hex commit SHA: %r" % use(g))
+        if str((gs.get("with") or {}).get("path", "")) != str((gr.get("with") or {}).get("path", "x")):
+            p.append("selftests: the gate-cache save path must equal its restore path")
+        gm = idx(lambda s: "evidence-record.sh --run selftests" in str(s.get("run", "")))
+        env = (st[gm[0]].get("env") or {}) if gm else {}
+        if not (gm and gri[0] < gm[0] < gsi[0]):
+            p.append("selftests: the gate-cache restore must precede the suites step and the save must follow it")
+        if str(env.get("GATE_CACHE_CI", "")) != "1" or "'verify' || 'readonly'" not in str(env.get("GATE_CACHE", "")) \
+                or "github.event_name == 'push' && github.ref == 'refs/heads/master'" not in str(env.get("GATE_CACHE", "")) or not env.get("GATE_CACHE_DIR"):
+            p.append("selftests: the suites step must run GATE_CACHE=verify only on a master push and readonly otherwise, with GATE_CACHE_CI=1 and GATE_CACHE_DIR: %r" % env)
     rs, ss = st[ri[0]], st[si[0]]
     rid = rs.get("id")
     want_if = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.%s.outputs.cache-hit != 'true'" % rid
@@ -156,8 +242,8 @@ def check(name, cond, detail=""):
     else:
         fail += 1; print("  FAIL %s %s" % (name, detail))
 
-base = problems(src)
-check("real pr.yaml: the graph is wired", base == [], str(base))
+base = problems(src, execute=True)
+check("real pr.yaml: the graph is wired (the trace step EXECUTED against a bad and a good base)", base == [], str(base))
 
 def mutate(old, new, count=1):
     assert src.count(old) >= 1, "mutation anchor not found: %r" % old
@@ -175,14 +261,14 @@ mutants = {
     "selftests matrix loses a shard": mutate("shard: [0, 1, 2, 3, 4, 5, 6, 7]", "shard: [0, 1, 2, 3, 4, 5, 6]"),
     "selftests EVIDENCE_SHARDS disagrees with the matrix": mutate('EVIDENCE_SHARDS: "8"', 'EVIDENCE_SHARDS: "6"'),
     "attest EVIDENCE_SHARDS disagrees with the matrix": mutate('timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "8"', 'timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "6"'),
-    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, attest]"),
-    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, fast]"),
-    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, fast, attest]"),
-    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest"}', '{"selftests", "eval", "attest"}'),
+    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, attest, suite-inputs]"),
+    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, fast, suite-inputs]"),
+    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, fast, attest, suite-inputs]"),
+    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest", "suite-inputs"}', '{"selftests", "eval", "attest", "suite-inputs"}'),
     "attest.needs drops fast": mutate("needs: [selftests, fast]", "needs: [selftests]"),
     "attest success check forgets fast": mutate('{"selftests", "fast"}', '{"selftests"}'),
-    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest]"),
-    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() && false }}"),
+    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]"),
+    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() && false }}"),
     "attest loses if !cancelled()": mutate("needs: [selftests, fast]\n    if: ${{ !cancelled() }}", "needs: [selftests, fast]"),
     "scaffold loses its make check-fast": mutate("stamp-template-provenance.sh\n          make check-fast\n", "stamp-template-provenance.sh\n"),
     "scaffold loses its make coverage": mutate("\n      - name: the scaffold's own coverage ratchet\n        working-directory: ${{ runner.temp }}/scaffold\n        run: make coverage\n", ""),
@@ -207,14 +293,22 @@ mutants = {
     "selftests loses its setup-node step": mutate("uses: actions/setup-node@", "uses: actions/checkout@"),
     "selftests setup-node pinned by a tag": mutate("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "actions/setup-node@v7"),
     "selftests setup-node on node 22": mutate('node-version: "24"', 'node-version: "22"'),
+    "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, fast, attest]"),
+    "suite-inputs tracer call replaced by true": mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', "true"),
+    "suite-inputs trace step is continue-on-error": mutate("      - name: trace the cached rows\n", "      - name: trace the cached rows\n        continue-on-error: true\n"),
+    "suite-inputs job is skipped (if: false)": mutate("    name: suite inputs (trace the cached rows)\n", "    name: suite inputs (trace the cached rows)\n    if: false\n"),
+    "suite-inputs step loses its exit status (mapfile + process substitution)": ("EXEC", mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', 'mapfile -t suites < <(bash scripts/suite-inputs-ci.sh "${args[@]}" --list)\n          if [ "${#suites[@]}" -eq 0 ]; then echo none; exit 0; fi\n          bash scripts/suite-inputs-check.sh "${suites[@]}"')),
     "fast stops running check-fast": mutate("          make check-fast\n", "          true\n"),
     "fast stops uploading its lines": mutate("name: fast-lines\n          path: .evidence/results.tsv", "name: fast-lines-x\n          path: .evidence/results.tsv"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])
 for name, text in mutants.items():
+    ex = False
+    if isinstance(text, tuple):
+        ex, text = True, text[1]
     assert text != src, name
-    r = problems(text)
+    r = problems(text, execute=ex)
     check("mutant RED: %s" % name, r != [], "(stayed green)")
 
 print("pr-workflow-graph-selftest: %d ok, %d failed" % (ok, fail))

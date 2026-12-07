@@ -173,7 +173,7 @@ _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # are kept for this script's own clean start and never reach a gate or a suite). SELFTEST_JOBS (the size of the suite pool)
 # is kept for the same reason: this script reads it, no suite does.
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_DIR SELFTEST_JOBS EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -382,24 +382,78 @@ CACHED_SUITES=(
   "scripts/tests/gate-run-cached-selftest.sh|scripts/tests/gate-run-cached-selftest.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/evidence-record.sh" # MUT:realtable
 )
 CFLAGS=()
-cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when the suite is not in the table
-  local e w ws
+SUITE_TSV=benchmarks/suite-inputs.tsv
+TSV_TOOLS=()
+ROW=()
+tsv_row() { # SUITE: ROW = the declared fields of its row in $SUITE_TSV (suite first); fails when there is no usable row. A row is
+  # CACHEABLE only when it is MEASURED: no `.` (whole repo = "not yet measured": run uncached) and no `@git` (HEAD/index reads the wrapper does not key).
+  # `tool:<name>` columns and the shared `@tools` row become --tool keys; every other column is a pathspec.
+  local flds line w
+  ROW=(); TSV_TOOLS=()
+  [[ -r "$SUITE_TSV" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in '#'* | '') continue ;; esac
+    IFS=$'\t' read -ra flds <<<"$line"
+    if [[ "${flds[0]}" == @tools ]]; then for w in "${flds[@]:1}"; do [[ "$w" == tool:* ]] && TSV_TOOLS+=("${w#tool:}"); done; continue; fi # MUT:tsvtools
+    [[ "${flds[0]}" == "$1" ]] && ROW=("${flds[@]}")
+  done <"$SUITE_TSV"
+  (( ${#ROW[@]} >= 2 )) || return 1 # MUT:tsvnorow
+  for w in "${ROW[@]:1}"; do case "$w" in . | @git) return 1 ;; esac; done # MUT:tsvdot
+  return 0
+}
+cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when the suite is neither in CACHED_SUITES nor a measured row of suite-inputs.tsv
+  local e w ws seen=" "
   CFLAGS=()
   for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do
     if [[ "${e%%|*}" == "$1" ]]; then read -ra ws <<<"${e#*|}"; for w in "${ws[@]}"; do CFLAGS+=(--inputs "$w"); done; return 0; fi # MUT:lookup
   done
-  return 1
+  # FIRST SLICE: only the module-local selftests (prod-new/modules/*/scripts/tests/*-selftest.sh) take their inputs from the tsv; every other
+  # row stays uncached here until its own slice lands (delete this case to widen the rule).
+  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac # MUT:slice
+  tsv_row "$1" || return 1 # MUT:tsvlookup
+  # the row's pathspecs, then the fixed common inputs (design 2a): the suite file, the runner and the recorder (scripts/lib/** when it exists)
+  ws=("${ROW[@]:1}" "$1" scripts/run-once.sh scripts/evidence-record.sh)
+  [[ -d scripts/lib ]] && ws+=("scripts/lib")
+  for w in "${ws[@]}"; do
+    case "$w" in tool:*) continue ;; esac
+    case "$seen" in *" $w "*) continue ;; esac
+    seen+="$w "; CFLAGS+=(--inputs "$w")
+  done
+  # A tool the ROW declares must exist: its `--version` failing makes the wrapper refuse (--tool failed), never key "not found". The shared @tools row lists
+  # tools many suites may run (go, golangci-lint ... absent on some runners): a missing one keys its error text, which differs from a present tool's.
+  for w in "${ROW[@]:1}"; do
+    case "$w" in tool:*) w=${w#tool:} ;; *) continue ;; esac
+    case "$seen" in *" tool:$w "*) continue ;; esac
+    seen+="tool:$w "; CFLAGS+=(--tool "$w\${IFS}--version\${IFS}2>&1") # no whitespace: --list cached prints the arguments space-joined
+  done
+  for w in ${TSV_TOOLS[@]+"${TSV_TOOLS[@]}"}; do
+    case "$seen" in *" tool:$w "*) continue ;; esac
+    seen+="tool:$w "; CFLAGS+=(--tool "$w\${IFS}--version\${IFS}2>&1||true")
+  done
+  # The environment: run-once.sh runs the suite under `env -i` + its ALLOW list, so the suite sees nothing else. Of that list the ones that change what a
+  # suite does (where tools are found, collation) are keyed; locations (HOME, TMPDIR, GO*) and tool conventions (CI) are not, or the cache would not travel.
+  for w in PATH LANG LC_ALL LC_CTYPE; do CFLAGS+=(--env "$w"); done
+  return 0
 }
 WARGS=()
 cache_wrapper_args() { # SUITE: WARGS = the wrapper's arguments for the suite (one place: `--run selftests` and `--list cached` both use it); fails when the suite is not in the table
   cache_inputs "$1" || return 1
   WARGS=(--name "selftest:${1##*/}" ${CFLAGS[@]+"${CFLAGS[@]}"} -- bash scripts/run-once.sh --quiet --count "selftest:$1" -- bash "$1")
 }
-list_cached() { local e; for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done; } # MUT:listcached
+list_cached() { local e t; for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done # MUT:listcached
+  if [[ -r "$SUITE_TSV" ]]; then while IFS=$'\t' read -r t _; do case "$t" in '#'* | '' | @*) continue ;; esac
+    for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do [[ "${e%%|*}" == "$t" ]] && continue 2; done
+    cache_wrapper_args "$t" 2>/dev/null && printf '%s\t%s\n' "$t" "${WARGS[*]}"; done <"$SUITE_TSV"; fi; return 0; }
 CACHE_WHY=""
-cache_refused() { # 0 when an exclusion refuses the cache (sets CACHE_WHY): a run id, inside a gate, CI (any non-empty CI or GITHUB_ACTIONS value)
-  [[ -z "${EVIDENCE_RUN_ID:-}" ]] || { CACHE_WHY="EVIDENCE_RUN_ID is set"; return 0; } # MUT:runid
+ci_cache_mode() { # 0 only when CI mode is asked for in full: GATE_CACHE_CI is exactly 1 AND GATE_CACHE is explicitly readonly or verify. Unset GATE_CACHE, on, off, or any other GATE_CACHE_CI value: not CI mode, the exclusions below apply unchanged
+  [[ "${GATE_CACHE_CI:-}" == 1 ]] || return 1 # MUT:cicond
+  case "${GATE_CACHE:-}" in readonly|verify) return 0 ;; esac # MUT:cimodes
+  return 1
+}
+cache_refused() { # 0 when an exclusion refuses the cache (sets CACHE_WHY): inside a gate (always), then, unless CI mode, a run id and CI (any non-empty CI or GITHUB_ACTIONS value)
   [[ -z "${EVIDENCE_IN_GATE:-}" ]] || { CACHE_WHY="running inside a recorded gate"; return 0; } # MUT:ingate
+  if ci_cache_mode; then return 1; fi # MUT:cilift
+  [[ -z "${EVIDENCE_RUN_ID:-}" ]] || { CACHE_WHY="EVIDENCE_RUN_ID is set"; return 0; } # MUT:runid
   [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]] || { CACHE_WHY="CI or GITHUB_ACTIONS is set"; return 0; } # MUT:ci
   return 1
 }
@@ -417,6 +471,20 @@ wrapped_failed() { # CODE: the step's FAIL report for a wrapped run that returne
 }
 PF_RC=0 PF_ERR="" PF_MSG=""
 SS_CACHED=0
+record_cache_key() { # SUITE: the key the wrapper computes for the suite BEFORE the cache is consulted (--explain runs nothing), next to the results file: `v1 suite key12 run`.
+  # The attest compares each hit record's key with this line. It cannot recompute the key itself: PATH is keyed (--env PATH) and the attest job's PATH is not the shard job's.
+  local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" k
+  k=$(GATE_CACHE=on bash scripts/gate-run-cached.sh --explain "${WARGS[@]}" </dev/null 2>/dev/null | awk '$1 == "key" { print substr($2, 1, 12); exit }')
+  [[ "$k" =~ ^[0-9a-f]{12}$ ]] || return 0
+  case "$f" in */*) f="${f%/*}/cache-keys.tsv"; mkdir -p -- "${f%/*}" 2>/dev/null || true ;; *) f=cache-keys.tsv ;; esac
+  printf 'v1\t%s\t%s\t%s\n' "$1" "$k" "${EVIDENCE_RUN_ID:-}" >>"$f"
+}
+record_cache_hit() { # SUITE HITLINE: a CI-mode HIT is ATTESTED, never executed: it goes to cache-hits.tsv beside the results file (`v1 suite key12 run mode`) and NEVER to results.tsv, whose lines are the executed oracle
+  local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" key
+  key=${2##*key }; key=${key%%)*}
+  case "$f" in */*) f="${f%/*}/cache-hits.tsv"; mkdir -p -- "${f%/*}" 2>/dev/null || true ;; *) f=cache-hits.tsv ;; esac
+  printf 'v1\t%s\t%s\t%s\t%s\n' "$1" "$key" "${EVIDENCE_RUN_ID:-}" "${GATE_CACHE:-}" >>"$f" # MUT:cisink
+}
 suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (the sequential loop and every pool worker call this one function). Prints what follows the name on stdout: ok | cached + the wrapper's line | FAIL + the detail. Returns 0 (passed or served from the cache: SS_CACHED says which) or 1 (FAIL)
   local t=$1 tl rc cached ef plain
   cached=0
@@ -441,14 +509,16 @@ suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (
     if (( plain )); then
       tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$? # MUT:swallow
     else
+      if ci_cache_mode; then record_cache_key "$t"; fi
       ef=$(mktemp "${TMPDIR:-/tmp}/er-gate-cache.XXXXXX" 2>/dev/null) || ef=/dev/null
-      tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?
+      tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$? # MUT:modepass
       if [[ "$ef" != /dev/null ]]; then cat "$ef" >&2; rm -f "$ef"; fi
       case "$rc" in
         116) wrapped_failed "$rc"; return 1 ;; # MUT:rerun
         117|118|119) wrapped_failed "$rc"; return 1 ;; # MUT:refused
       esac
       if [[ "$rc" == 0 && "$tl" == "gate-cache: HIT "* ]]; then cached=1; fi # MUT:hit
+      if (( cached )) && ci_cache_mode; then record_cache_hit "$t" "$tl"; fi # MUT:cirecord
     fi
   else
     tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
@@ -786,6 +856,36 @@ attest_prepare() {
 RESLINE=""
 res_for() { local i; RESLINE=""; for (( i = 0; i < ${#RID[@]}; i++ )); do [[ "${RID[$i]}" == "$1" ]] && { RESLINE="${RREST[$i]}"; return 0; }; done; return 1; }
 
+# CACHE HITS IN THE ATTEST. A suite served from the cache in CI mode has no results line: its record is a line `v1 suite key12 run mode` in
+# cache-hits.tsv beside the results file (record_cache_hit). The attest accepts, for a suite, EITHER an executed line OR exactly one hit record
+# that is well-formed (12 hex key, THIS run id, mode readonly or verify), under GATE_CACHE_CI=1, for a suite the CURRENT rule says is cacheable.
+# Both for one suite, a record for a suite that is not cacheable (forged or stale sidecar), or a malformed record: the attest FAILS.
+suite_cacheable() { # SUITE: 0 when the current rule caches it (an explicit CACHED_SUITES entry, or a measured module-local row)
+  local e
+  for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do [[ "${e%%|*}" == "$1" ]] && return 0; done
+  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac
+  tsv_row "$1"
+}
+hits_file() { local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}"; case "$f" in */*) printf '%s' "${f%/*}/cache-hits.tsv" ;; *) printf 'cache-hits.tsv' ;; esac; }
+hit_for() { # SUITE: 0 usable hit; 1 no usable record; 2 the record's key is not the lookup key its shard computed (cache-keys.tsv)
+  local f kf n kk; f=$(hits_file); kf=${f%cache-hits.tsv}cache-keys.tsv
+  [[ -f "$f" && "${GATE_CACHE_CI:-}" == 1 && -n "${EVIDENCE_RUN_ID:-}" ]] || return 1
+  n=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 5 && $1 == "v1" && $2 == t && $3 ~ /^[0-9a-f]{12}$/ && $4 == run && ($5 == "readonly" || $5 == "verify") { c++; k = $3 } END { if (c == 1) print k }' "$f")
+  [[ -n "$n" ]] || return 1
+  kk=""; [[ ! -f "$kf" ]] || kk=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 4 && $1 == "v1" && $2 == t && $4 == run { print $3 }' "$kf")
+  [[ "$kk" == "$n" ]] || return 2 # MUT:keycmp
+  return 0
+}
+hits_forged() { # 0 (and HITS_WHY set) when the sidecar holds a malformed record or one for a suite the current rule does not cache
+  local f k t rest
+  f=$(hits_file); HITS_WHY=""
+  [[ -s "$f" ]] || return 1
+  while IFS=$'\t' read -r k t rest || [[ -n "$k" ]]; do
+    if [[ "$k" != v1 || -z "$t" ]]; then HITS_WHY="cache-hits.tsv: malformed record"; return 0; fi
+    suite_cacheable "$t" || { HITS_WHY="cache-hits.tsv: record for $t, which the current rule does not cache (forged or stale sidecar)"; return 0; } # MUT:hitforged
+  done <"$f"
+  return 1
+}
 # attest_selftests: `probe-selftests` is never taken from an aggregate line (there is none).
 # It is attested only when EVERY suite of the resolved list has its own trusted line
 # of this run (same id, command `bash <suite>`, tree, run id, in time, no conflict), and its
@@ -795,7 +895,16 @@ attest_selftests() {
   [[ -z "$SUITE_ERR" ]] || { why="suite-list: $SUITE_ERR"; return 1; }
   (( ${#SUITES[@]} > 0 )) || { why="no-suite-list"; return 1; }
   ST_DUR=0; ST_UTC=""; ST_N=0
+  local have hr hits=() HITS_WHY=""
+  if hits_forged; then why="$HITS_WHY"; return 1; fi
   for t in "${SUITES[@]}"; do
+    have=0; if res_for "selftest:$t"; then have=1; [[ "${RESLINE%%$'\t'*}" != miss ]] || have=0; fi # a `miss` row is resolve_set's "no line of this run"
+    hit_for "$t"; hr=$?
+    if (( hr == 2 )); then why="suite $t: its cache hit record's key is not the lookup key its shard computed (made-up or stale record)"; return 1; fi
+    if (( hr == 0 )); then # MUT:hitused
+      if (( have )); then why="suite $t: has an executed line AND a cache hit record"; return 1; fi # MUT:hitboth
+      hits+=("$t"); ST_N=$((ST_N+1)); continue
+    fi
     res_for "selftest:$t" || { why="suite $t: not-asked"; return 1; }
     IFS=$'\t' read -r kind r1 r2 r3 r4 r5 r6 <<<"$RESLINE"
     if [[ "$kind" != attested ]]; then why="suite $t: ${r1:-unresolved}"; return 1; fi
@@ -803,6 +912,10 @@ attest_selftests() {
     ST_DUR=$((ST_DUR + r3)); ST_UTC="$r5"; ST_N=$((ST_N+1))
   done
   if [[ -n "$failed" ]]; then ST_RC=1; ST_EV="failing suite(s): $failed"; else ST_RC=0; ST_EV="${ST_N} suites, each with its own passing line of this run"; fi
+  if (( ${#hits[@]} > 0 )); then
+    printf 'attested from cache: %d suite(s): %s\n' "${#hits[@]}" "${hits[*]}" >&2
+    ST_EV+="; attested from cache (NOT executed in this run): ${#hits[@]} suite(s): ${hits[*]}"
+  fi
   return 0
 }
 
