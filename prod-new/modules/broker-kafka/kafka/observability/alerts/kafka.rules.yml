@@ -11,6 +11,7 @@ groups:
           severity: warning
         annotations:
           summary: "Partitions are under-replicated for 5 minutes. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitions"
       - alert: KafkaUnderReplicatedPartitionsPersistent
         expr: sum(kafka_server_under_replicated_partitions) > 0
         for: 15m
@@ -18,6 +19,7 @@ groups:
           severity: critical
         annotations:
           summary: "Partitions are under-replicated for 15 minutes. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitionsPersistent"
       - alert: KafkaOfflinePartitions
         expr: sum(kafka_controller_offline_partitions) > 0
         for: 1m
@@ -25,6 +27,7 @@ groups:
           severity: critical
         annotations:
           summary: "Partitions have no leader: unavailable. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaOfflinePartitions"
       - alert: KafkaNoSingleActiveController
         expr: sum(kafka_controller_active_controller_count) != 1
         for: 2m
@@ -32,6 +35,7 @@ groups:
           severity: critical
         annotations:
           summary: "The cluster does not have exactly one active controller. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaNoSingleActiveController"
       - alert: KafkaUnderMinIsr
         expr: sum(kafka_server_under_min_isr_partitions) > 0
         for: 1m
@@ -39,6 +43,7 @@ groups:
           severity: critical
         annotations:
           summary: "Partitions are below min.insync.replicas: acks=all producers fail. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaUnderMinIsr"
       - alert: KafkaUncleanLeaderElection
         expr: increase(kafka_controller_unclean_leader_elections_total[10m]) > 0
         for: 0m
@@ -46,6 +51,7 @@ groups:
           severity: critical
         annotations:
           summary: "An unclean leader election happened: data may be lost. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaUncleanLeaderElection"
       - alert: KafkaConsumerLagGrowing
         expr: sum by (consumergroup, topic) (kafka_consumergroup_lag) > 1000 and sum by (consumergroup, topic) (kafka_consumergroup_lag) > sum by (consumergroup, topic) (kafka_consumergroup_lag offset 10m)
         for: 10m
@@ -53,6 +59,7 @@ groups:
           severity: warning
         annotations:
           summary: "Consumer lag is above 1000 and still growing. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaConsumerLagGrowing"
       - alert: KafkaProduceLatencyHigh
         expr: max(kafka_network_request_total_time_ms_p99{request="Produce"}) > 500
         for: 10m
@@ -60,6 +67,7 @@ groups:
           severity: warning
         annotations:
           summary: "Produce p99 latency is above 500 ms. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaProduceLatencyHigh"
       - alert: KafkaIsrShrinkWithoutExpand
         expr: increase(kafka_server_isr_shrinks_total[10m]) > increase(kafka_server_isr_expands_total[10m])
         for: 10m
@@ -67,6 +75,7 @@ groups:
           severity: warning
         annotations:
           summary: "ISR shrinks without matching expands. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaIsrShrinkWithoutExpand"
       - alert: KafkaBrokerDown
         expr: up{job="kafka-jmx"} == 0
         for: 2m
@@ -74,6 +83,7 @@ groups:
           severity: critical
         annotations:
           summary: "A broker JMX target is down. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaBrokerDown"
       - alert: KafkaExporterDown
         expr: up{job="kafka-exporter"} == 0
         for: 2m
@@ -81,3 +91,4 @@ groups:
           severity: critical
         annotations:
           summary: "the Kafka exporter is down. See RUNBOOK.md."
+          runbook_url: "RUNBOOK.md#KafkaExporterDown"
