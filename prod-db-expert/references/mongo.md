@@ -6,14 +6,14 @@ Same procedure as `SKILL.md`: evidence, one primary cause, cheapest fix, proof. 
 
 MongoDB 8.0, image pin 8.0.34, as a single-node replica set for dev and CI (keyFile, TLS only, SCRAM-SHA-256, no published port). Roles `app`, `readonly`, `migrator`, `monitor`, `root`.
 Database `app`, collection `items` with a strict `$jsonSchema` validator and indexes declared in files and created by `migrations/0001_items.js`. An explain gate (`mongo/gates/explain-check.js`)
-reads `mongo/queries/items.json` and FAILS on a COLLSCAN, an in-memory SORT, an examined-to-returned ratio over the file's limit (10), or a declared index no listed query uses. It does not gate time. No sharding, no production topology, no profiler configuration: a topology question is a gap row for the template owners.
+reads `mongo/queries/items.json` and FAILS on a COLLSCAN, an in-memory SORT, an examined-to-returned ratio over the file's limit (10), or a declared index no listed query uses. It does not gate time. No sharding, no production topology: a topology question is a gap row for the template owners.
 
 ## Evidence
 
 - Plan: `db.coll.find(<filter>).sort(<s>).limit(n).explain("executionStats")`; aggregations: `db.coll.explain("executionStats").aggregate([...])`. Use real filter values.
 - Indexes: `db.coll.getIndexes()`; usage: `db.coll.aggregate([{ $indexStats: {} }])` (counters reset on restart: judge over a full cycle).
 - Sizes and counts: `db.coll.stats()` (or `db.coll.aggregate([{ $collStats: { storageStats: {} } }])`); server version `db.version()`.
-- Slow operations: the profiler (`db.setProfilingLevel(...)`, a decision for the owner: it writes to `system.profile`) or the server log; not enabled by the module.
+- Slow operations: the module sets `operationProfiling.mode: slowOp`, `slowOpThresholdMs: 100` (`mongo/conf/mongod.conf`), i.e. profiling level 1: operations over 100 ms are written to `system.profile` (a capped collection, small write cost) and to the server log. Read `db.system.profile.find().sort({ts:-1})`; `db.setProfilingLevel(2)` (all operations) is a decision for the owner.
 
 ## Reading executionStats
 
@@ -47,4 +47,4 @@ Put `$match` and `$sort` first so indexes serve them; `$project` early only to d
 
 ## Gaps to check before claiming
 
-Production topology, sharding and its card (`partitioning-and-rebalancing`), profiler setup, backup and restore drills for Mongo, Atlas-specific search. State each as a gap row, never as a settled answer.
+Production topology, sharding and its card (`partitioning-and-rebalancing`), profiler level 2 or a different threshold, backup and restore drills for Mongo, Atlas-specific search. State each as a gap row, never as a settled answer.
