@@ -27,6 +27,7 @@ done
 if [ -n "$shard" ]; then
   case $shard in [0-9]*/[0-9]*) ;; *) echo "suite-inputs-ci: --shard wants I/N, got $shard" >&2; exit 2 ;; esac
   case ${shard%/*}${shard#*/} in *[!0-9]*) echo "suite-inputs-ci: --shard wants I/N, got $shard" >&2; exit 2 ;; esac
+  [ ${#shard} -le 19 ] || { echo "suite-inputs-ci: --shard wants I/N that is too long, got $shard" >&2; exit 2; } # before any arithmetic: a huge number is a message, not a bash error
   [ "${shard#*/}" -ge 1 ] && [ "${shard%/*}" -lt "${shard#*/}" ] || { echo "suite-inputs-ci: --shard I/N needs 0 <= I < N, got $shard" >&2; exit 2; }
 fi
 [ -r "$tsv" ] || { echo "suite-inputs-ci: $tsv is not readable" >&2; exit 2; }
