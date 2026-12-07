@@ -1,0 +1,43 @@
+# settings.table - the ONE table of required settings. scripts/clickhouse-check.sh checks the config/SQL files against it; scripts/clickhouse-live.sh
+# reads every row back from the running server (system.server_settings, system.merge_tree_settings, system.settings_profile_elements, a port probe,
+# a behaviour probe). The check pins this file's sha256: a change here is deliberate and must be mirrored in the check.
+# kind <TAB> name <TAB> value
+server	max_connections	512
+server	max_concurrent_queries	64
+server	max_server_memory_usage_to_ram_ratio	0.8
+port-open	https_port	8443
+port-open	tcp_port_secure	9440
+port-closed	tcp_port	9000
+port-closed	http_port	8123
+port-closed	mysql_port	9004
+port-closed	postgresql_port	9005
+port-closed	interserver_http_port	9009
+flag	allow_no_password	0
+flag	allow_plaintext_password	0
+flag	allow_implicit_no_password	0
+mergetree	parts_to_delay_insert	150
+mergetree	parts_to_throw_insert	300
+profile	default.readonly	1
+profile	default.allow_ddl	0
+profile	default.max_execution_time	60
+profile	default.max_memory_usage	1073741824
+profile	admin_p.allow_ddl	1
+profile	app_ro_p.readonly	1,CONST
+profile	app_ro_p.max_memory_usage	536870912
+profile	app_ro_p.max_execution_time	10
+profile	app_ro_p.max_rows_to_read	100000000
+profile	app_rw_p.readonly	0,CONST
+profile	app_rw_p.async_insert	1
+profile	app_rw_p.wait_for_async_insert	1,CONST
+profile	app_rw_p.max_memory_usage	1073741824
+profile	app_rw_p.max_execution_time	30
+profile	migrator_p.readonly	0,CONST
+profile	migrator_p.allow_ddl	1,CONST
+profile	migrator_p.max_execution_time	300
+profile	ledger_p.readonly	0,CONST
+profile	ledger_p.allow_ddl	1,CONST
+profile	ledger_p.max_execution_time	30
+profile	monitor_p.readonly	1,CONST
+profile	monitor_p.max_execution_time	5
+profile	backup_p.readonly	0,CONST
+profile	backup_p.max_execution_time	3600

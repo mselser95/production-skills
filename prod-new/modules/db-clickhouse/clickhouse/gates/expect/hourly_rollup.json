@@ -1,0 +1,3 @@
+{"query": "hourly_rollup",
+ "params": {"tenant": "3", "from": "2026-01-12 00:00:00", "to": "2026-01-13 00:00:00"},
+ "reads": [{"table": "app.events_hourly", "node": "app.events_hourly", "index": "PrimaryKey", "keys": ["tenant_id"], "min_granules": 2, "max_selected_ratio": 0.75}]}

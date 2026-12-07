@@ -1,0 +1,11 @@
+# secrets and generated key material never enter the tree
+secrets/*
+!secrets/.gitignore
+!secrets/README.md
+!secrets/*.example
+.env
+*.pem
+*.key
+/backups/*
+!/backups/.gitignore
+!/backups/README.md

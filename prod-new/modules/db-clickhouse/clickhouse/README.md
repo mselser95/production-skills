@@ -1,0 +1,66 @@
+# clickhouse - an analytics column store, hardened, with its gates
+
+ClickHouse server, **Apache-2.0** licence (open source, pinned in `image.lock` by digest). One node in compose, TLS on the native (9440)
+and HTTPS (8443) ports, every plaintext port removed, SQL-driven roles, forward-only migrations, a plan gate, a backup/restore drill and
+alerts. The live script reads every setting back from the running server.
+
+## What this unit is for - and not for
+
+For: append-heavy event, log, metric and fact data read in aggregates (counts, sums, group-bys over millions of rows), where you want
+columnar compression and sparse primary-key pruning. Not for: **OLTP** - row-level `UPDATE`/`DELETE` are asynchronous mutations that
+rewrite parts, there are no transactions across statements (DDL is **not transactional** either), no enforced uniqueness or foreign
+keys, and a point read of one full row is not its strength. Use the Postgres unit for the system of record and ship events here.
+
+How it differs from the Postgres + TimescaleDB unit: that unit is a row store with MVCC, constraints and transactions, extended with
+time-partitioned hypertables and continuous aggregates. This one is a column store: its `ORDER BY` is a sparse primary *index*, not a
+constraint; inserts must arrive in big batches; rollups are materialized views that act as insert triggers; and scale-out is replication
+and sharding by table engine, not a primary with replicas.
+
+## Layout
+
+`compose.yml` (server, bootstrap job, backup job), `conf/` (`config.d` and `users.d` XML, `settings.table`), `bootstrap/` (roles SQL,
+migration runner, TLS init, the one compose wrapper `dc.sh`), `migrations/`, `queries/`, `gates/`, `observability/`, `secrets/`.
+The migrations are the schema; the reasoning for the key choices sits in comments on the DDL.
+
+## Quick start
+
+```
+bash bootstrap/tls-init.sh /tmp/chsec        # throwaway CA, certificates, passwords (never committed)
+export CLICKHOUSE_SECRETS_DIR=/tmp/chsec BACKUP_HOST_DIR=/tmp/chbackups; mkdir -p "$BACKUP_HOST_DIR"
+bash bootstrap/dc.sh up -d --wait clickhouse && bash bootstrap/dc.sh run --rm bootstrap
+make check-fast      # the hermetic gate (no Docker)       make verify   # + selftest + promtool       make test   # the live run
+```
+
+## No Keeper, on purpose
+
+ClickHouse Keeper (the ZooKeeper replacement) only coordinates `Replicated*MergeTree` tables and `ON CLUSTER` DDL. A single node with
+plain `MergeTree` tables needs none, so none runs. With replication you add three Keeper nodes, switch the engines to `ReplicatedMergeTree`,
+set `interserver_http_port` with its own TLS (`interserver_https_port`), open the replication-queue alerts in the runbook, and the
+`ClickHouseTableReadonly` alert starts to mean something. This unit does not do that.
+
+## Secrets
+
+`bootstrap/tls-init.sh` writes mode-0400 files; the server reads the admin password HASH through `include_from`, jobs read passwords from
+`/run/secrets`. On Linux `chown` each file to the uid that reads it (101). Passwords reach the server only as SHA-256 hashes on stdin.
+The one administrative account `ch_admin` is limited to loopback; the jobs share the server's network namespace to reach it.
+
+## Backup and restore (restore drill)
+
+Native `BACKUP DATABASE app TO Disk('backups', 'NAME.zip')` as the `backup` account (privileges: `BACKUP` on `app.*` and `WRITE ON DISK`);
+the disk `backups` is declared in `config.d/10-hardening.xml` and is the only place a backup may go (`<backups><allowed_disk>`). Restore
+elsewhere with `RESTORE DATABASE app AS app_restore FROM Disk('backups', 'NAME.zip')` as `ch_admin`, then compare row counts and a
+`sum(sipHash64(...))` checksum. `scripts/clickhouse-live.sh` runs that drill every time. Backups land in `BACKUP_HOST_DIR`; on Linux
+`chown` it to 101:101. Freshness: `clickhouse_backup_last_success_timestamp_seconds` from `/metrics/backup`, alert `ClickHouseBackupStale`.
+A full backup per run; incremental (`base_backup`) is a one-line change and out of scope. The restore here is a second database on the same
+server; restoring on another host needs the archive copied there and the same config.
+
+## Plan gate (and `async_insert`)
+
+`gates/plan_check.py` runs `EXPLAIN json = 1, indexes = 1` per hot query on seeded data and asserts the primary key, the skip index or the
+projection prunes granules. `EXPLAIN ESTIMATE` (rows, marks, parts to read) is the quick cost view for a human. Plans on synthetic data can differ
+from production plans; the gate proves the index is usable for the query shape.
+
+## Versions measured
+
+ClickHouse 26.8.45.6 (LTS), Docker Desktop; settings names and defaults verified against `system.server_settings`,
+`system.settings_profile_elements`, `system.merge_tree_settings` and behaviour probes (see `conf/settings.table`).
