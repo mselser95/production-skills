@@ -67,6 +67,7 @@ elif not have_index and not allow_empty:
     out.append("FAIL no index at %s (pass --allow-empty only until the index lands)" % opt["--index"])
 # cards, through the lint's own parser (--dump)
 live_tools = set()
+seen_bullets = set()
 hdr_cards, bul_n = {}, {}  # src -> [card ids with it as header cite]; src -> {card id: bullets citing it}
 ncards = len([f for r, _, fs in os.walk(opt["--cards"]) for f in fs if f.endswith(".md") and f != "SCHEMA.md"]) if os.path.isdir(opt["--cards"]) else 0
 if ncards == 0 and allow_empty:
@@ -77,19 +78,23 @@ else:
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         out.append("FAIL card-lint failed (rc %d): %s" % (r.returncode, " | ".join(r.stdout.strip().split("\n")[-3:] + r.stderr.strip().split("\n")[-1:])[:300]))
-    for l in r.stdout.split("\n"):
+    for l in sorted(r.stdout.split("\n")):
         if l.startswith("CARD\t"):
             f = l.split("\t")
-            if len(f) != 7:
+            if len(f) != 8:
                 out.append("FAIL unparsable lint dump line: %s" % l[:80]); continue
             if f[4]:
                 continue  # superseded: not coverage
             live_tools.update(csv(f[3]))
             if f[5]:
                 hdr_cards.setdefault(f[5], []).append(f[1])
-            for kv in csv(f[6]):
-                sname, _, cnt = kv.rpartition(":")
-                bul_n.setdefault(sname, {})[f[1]] = int(cnt)
+            for hs in csv(f[7]):  # one bullet text counts ONCE across the whole library (a copied card covers nothing)
+                h, _, cs = hs.partition("=")
+                if h in seen_bullets:
+                    continue
+                seen_bullets.add(h)
+                for sname in cs.split("+"):
+                    bul_n.setdefault(sname, {})[f[1]] = bul_n.get(sname, {}).get(f[1], 0) + 1
 # ledger
 led, rows = {}, 0
 pin = None
@@ -164,12 +169,24 @@ def compare_base(label, path, override, cur, raises):
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as t:
         t.write(txt)
-    base, _, _ = cl.read_ratchet(t.name); os.unlink(t.name)
+    base, braises, _ = cl.read_ratchet(t.name); os.unlink(t.name)
+    # a raise line is valid only when it is NEW in this change (absent on the base) and its numbers are exactly base -> current;
+    # anything else is stale (parked or mismatched) and must be deleted
+    valid = []
+    for r in raises:
+        k, old, new, why = r
+        if (k, old, new) in [(x[0], x[1], x[2]) for x in braises]:
+            out.append("FAIL %s: stale raise line '# raise: %s %d->%d ...' is already on the base ref: delete that line" % (label, k, old, new))
+        elif k in cur and k in base and cur[k] == new and base[k] == old and new > old:
+            valid.append(r)
+        else:
+            out.append("FAIL %s: stale raise line '# raise: %s %d->%d ...' matches no change (base %s, current %s): delete that line"
+                       % (label, k, old, new, base.get(k, "-"), cur.get(k, "-")))
     for k, v in sorted(cur.items()):
         if k not in base:
             print("NOTE %s: %s is new (no value on the base ref)" % (label, k)); continue
         if v > base[k]:
-            ok = [r for r in raises if r[0] == k and r[1] == base[k] and r[2] == v]
+            ok = [r for r in valid if r[0] == k]
             if ok:
                 print("RAISE %s %s %d->%d: %s" % (label, k, base[k], v, ok[0][3]))
             else:
@@ -220,6 +237,7 @@ if max_thin is not None:
     elif len(thins) < max_thin:
         print("NOTE thin sources fell to %d: lower max-thin in ratchet.tsv to lock the gain" % len(thins))
 mc, ml = judge("module", mods, live_tools)
+print("ratchets: thin %d (max %s), ledger rows %d (max %s), raise lines: %s" % (len(thins), max_thin, rows, pin, ", ".join("%s %d->%d" % (r[0], r[1], r[2]) for r in rraises + (cl.read_ratchet(opt["--ledger"])[1] if os.path.isfile(opt["--ledger"]) else [])) or "none"))
 if out: print("\n".join(out))
 print("%d sources, %d covered, %d ledgered; %d modules, %d covered, %d ledgered" % (len(set(src)), sc, sl, len(mods), mc, ml))
 sys.exit(1 if out else 0)

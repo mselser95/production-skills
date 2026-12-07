@@ -70,8 +70,8 @@ A reason is arithmetic (two operands and an operator that changes the value, suc
 a mechanism (what breaks and why) or a stated assumption (`assuming X`). It is not a status label. The 5-word floor is backed by
 two library-wide rules, which are TRIPWIRES against mass padding and not proof of quality: the technical review is the control.
 - No clause of 3 or more words may START or END more than 10 reasons across all cards (case-insensitive; measured maximum on the
-  69 cards when the rule landed: 10 for a tail, 7 for a head). A clause repeated verbatim is padding. A script that rotates many
-  distinct clauses, or paraphrases, passes: the rule cannot see that.
+  69 cards when the rule landed: 10 for a tail, 7 for a head). A clause repeated verbatim is padding. Padding with unique clauses, 2-word clauses, rotating
+  many distinct clauses, or paraphrases still passes: that is the stated limit of a tripwire.
 - A reason is filler when, after removing numbers and units, what is left is SOLELY one of a short pinned list of stock label
   phrases (`FILLER_PHRASES` in the lint, the ones measured on the cards: "planning heuristic, tune per workload", "reversal rule
   from operating practice", ...). A stated assumption or a derivation in words ("assumed 1000 rps per workload", "the target is
@@ -82,14 +82,14 @@ two library-wide rules, which are TRIPWIRES against mass padding and not proof o
 
 `ratchet.tsv` holds the numbers. Every `max-*` there (and the ledger's `max-rows`) may fall and never rise past the value on the
 base ref (`card-coverage.sh --base REF`, default `origin/master`; unreadable base is a NOTE locally and a FAIL when `CI=true`);
-a rise needs a line `# raise: <key> <old>-><new> <reason of 5+ words>` in the same file, which the gate prints. Duplicate keys,
+a rise needs a line `# raise: <key> <old>-><new> <reason of 5+ words>` in the same file, which the gate prints. The line is valid only in the change that makes the rise: it must be absent on the base ref and its numbers must equal base -> current. A line that is already on the base (a rise that merged), or one whose numbers match no change (parked for later), is an error that names the line to delete, so the next change touching the file removes it. Duplicate keys,
 non-digit and absurd (over 6 digits) values are errors. When a count falls below its ratchet the lint prints a NOTE: tighten it.
 
 ## Source coverage (`scripts/card-coverage.sh`)
 
 A source of `index.tsv` is covered iff (a) decision bullets (Choose, Avoid, Failure modes) cite it in 2 or more DISTINCT live
 cards, or (b) it is the header `cite:` of a live card that also cites it in one of its own decision bullets. A bullet counts once
-per source whatever its number of tags; an identical bullet repeated in a card counts once; struck-through (`~~..~~`), backticked
+per source whatever its number of tags; an identical bullet counts once across the whole library (a card copied under a new id covers nothing); struck-through (`~~..~~`), backticked
 or double-quoted text, Alternatives, Trade-offs and When lines never count. Everything else needs a dated ledger row (expiries are
 staggered in cohorts; `max-rows` is a pin equal to the row count). Sources covered by exactly the minimum are listed as `THIN` and
 capped by `# max-thin: N`. `--report` prints one line per source with the cards that made it covered.

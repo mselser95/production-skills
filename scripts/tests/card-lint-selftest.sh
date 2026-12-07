@@ -370,8 +370,8 @@ fresh rrz; printf '# raise: max-filler 1->2 ok\n' > "$tmp/rrz/ratchet.tsv"; expe
 # --dump: one machine-readable line per card (the coverage gate reads it); superseded_by in column 5
 T=$'\t'; dump="$(run "$fx" --index "$idx" --dump)"
 if [ "$(grep -c "^CARD" <<<"$dump")" = 2 ] \
-   && grep -qxF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}${T}ddia2:ch05${T}ddia2:ch05:5" <<<"$dump" \
-   && grep -qxF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}${T}paper:memcache-at-scale${T}paper:memcache-at-scale:5" <<<"$dump" \
+   && grep -qF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}${T}ddia2:ch05${T}ddia2:ch05:5${T}" <<<"$dump" \
+   && grep -qF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}${T}paper:memcache-at-scale${T}paper:memcache-at-scale:5${T}" <<<"$dump" \
    && [ "$(run "$fx" --index "$idx" | grep -c '^CARD')" = 0 ]; then pass; else fail "dump lines"; fi
 
 # decision-bullet counting for coverage: once per bullet whatever the tags, identical bullets once, struck/quoted text and
@@ -382,7 +382,7 @@ sed -i.bak '/^- Route/a\
 - Extra point about nothing. ~~[cite: ddia2:ch05]~~ `[cite: ddia2:ch05]` [own: assuming 3 replicas, one ejected follower leaves a quorum]' "$tmp/cnt/$a"; rm -f "$tmp"/cnt/*.bak
 cntline="$(run "$tmp/cnt" --index "$idx" --dump | grep "^CARD${T}replication-lag-reads")"
 if cmp -s "$tmp/cnt/$a" "$fx/$a"; then fail "decision-bullet counts: mutation not applied"
-elif [[ "$cntline" == *"${T}ddia2:ch05:5" ]]; then pass; else fail "decision-bullet counts: want ddia2:ch05:5 got: $cntline"; fi
+elif [[ "$cntline" == *"${T}ddia2:ch05:5${T}"* ]]; then pass; else fail "decision-bullet counts: want ddia2:ch05:5 got: $cntline"; fi
 
 wait
 res="$(python3 -I -B - "$lint" "$Q" <<'PY'

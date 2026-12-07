@@ -5,7 +5,7 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
   --index TSV    cite index; first column = id (ddia2:ch03, paper:<id>); every cite must be a row
   --no-index     explicit opt-out of the index check (without one of the two the lint FAILS)
   --also DIR     extra cards dir whose ids satisfy related/superseded_by links (repeatable)
-  --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by<TAB>header_cite<TAB>bullet_cites" line per card of
+  --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by<TAB>header_cite<TAB>bullet_cites<TAB>bullet_hashes" line per card of
                  CARDS_DIR (comma-joined; cites = header cite + Choose/Avoid cites, base before the first '.'; tools = header,
                  [tools:] and Alternatives ids; header_cite = the header cite's base; bullet_cites = src:N, N = distinct
                  Choose/Avoid/Failure-modes bullets citing src)
@@ -14,7 +14,7 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
   --modules DIR  module tree (default: <repo>/prod-new/modules); ids are read from each module.json
 Always prints one summary line ("card-lint: N ok" / "card-lint: N findings"); exit 0 only with no finding.
 """
-import json, os, re, sys
+import hashlib, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -196,11 +196,11 @@ def card_refs(hdr, body, mids):
     return cites, tools
 
 
-def decision_cites(body):
-    """src -> number of distinct decision bullets (Choose/Avoid/Failure modes) citing it. A source counts once per bullet whatever
-    the number of tags; a bullet whose normalised text repeats an earlier one in the card counts once; text struck through
-    (~~...~~), in backticks or in double quotes is not a claim and its cites never count. Alternatives and When never count."""
-    sec, n, seen = sections(body), {}, set()
+def decision_bullets(body):
+    """[(sha1 of the normalised bullet text, sorted cite bases)] of the card's decision bullets (Choose/Avoid/Failure modes), an
+    identical bullet once. Text struck through (~~...~~), in backticks or in double quotes is not a claim: its cites never count.
+    Alternatives, Trade-offs and When never count."""
+    sec, out, seen = sections(body), [], set()
     for s in ("Choose", "Avoid", "Failure modes"):
         for b in (bullets(sec[s]) if sec[s] else []):
             key = re.sub(r"\s+", " ", b.strip().lower())
@@ -208,8 +208,17 @@ def decision_cites(body):
                 continue
             seen.add(key)
             live = re.sub(r"~~.*?~~|`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d", "", b, flags=re.S)
-            for c in {c.split(".")[0] for c in BULLET_CITE_RE.findall(live)}:
-                n[c] = n.get(c, 0) + 1
+            cs = sorted({c.split(".")[0] for c in BULLET_CITE_RE.findall(live)})
+            out.append((hashlib.sha1(key.encode("utf-8")).hexdigest()[:12], cs))
+    return out
+
+
+def decision_cites(body):
+    """src -> number of distinct decision bullets citing it (once per bullet whatever the number of tags)."""
+    n = {}
+    for _, cs in decision_bullets(body):
+        for c in cs:
+            n[c] = n.get(c, 0) + 1
     return n
 
 
@@ -299,6 +308,7 @@ def library_own_checks(top, parsed, findings):
         sys.stderr.write("NOTE filler reasons fell to %d: lower max-filler in ratchet.tsv from %d to lock the gain\n" % (len(filler), mx))
     unb = sorted(rel for rel, hdr, body in parsed if hdr.get("cite", "").split(".")[0] not in decision_cites(body))
     mu = vals.get("max-header-unbacked", 0)
+    sys.stderr.write("card-lint ratchets: filler %d (max %d), header-unbacked %d (max %d)\n" % (len(filler), mx, len(unb), mu))
     if len(unb) > mu:
         for rel in unb:
             findings.append("%s: header cite %s is not cited by any Choose/Avoid/Failure-modes bullet of the same card: a header source "
@@ -646,9 +656,10 @@ def run(argv, findings):
         check_card(rel, hdr, body, (mids, index, set(seen)), findings)
         if dump:
             cs, ts = card_refs(hdr, body, mids)
-            DUMP.append("CARD\t%s\t%s\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", ""),
+            DUMP.append("CARD\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", ""),
                         hdr.get("cite", "").split(".")[0],
-                        ",".join("%s:%d" % kv for kv in sorted(decision_cites(body).items()))))
+                        ",".join("%s:%d" % kv for kv in sorted(decision_cites(body).items())),
+                        ",".join("%s=%s" % (h, "+".join(cs)) for h, cs in decision_bullets(body) if cs)))
         x, steps = hdr.get("id", ""), 0
         while x and sup.get(x) and steps <= len(sup):
             x, steps = sup[x], steps + 1
