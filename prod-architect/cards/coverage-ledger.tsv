@@ -1,5 +1,4 @@
-# max-rows: 1
+# max-rows: 0
 # max-rows is a pin: it equals the number of rows below and may fall, never rise past the base ref without a raise line
 # raise: max-rows 7->60 the 2026-12-07 coverage rule uncovered 53 sources that now carry staggered expiries
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
-module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01

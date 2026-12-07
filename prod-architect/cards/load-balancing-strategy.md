@@ -35,7 +35,7 @@ readinessProbe:
   failureThreshold: 2
   successThreshold: 3
 ```
-- For very short tasks, probe a small random sample of workers per task and bind the task to a worker only when it is free, so one stale load reading cannot queue it behind a long task. [own: batch sampling with late binding, the approach described in the Sparrow scheduler work, trades placement quality for launch rate]
+- For very short tasks, probe a small random sample of workers per task and bind the task to a worker only when it is free, so one stale load reading cannot queue it behind a long task. [own: at very short task durations the load reading ages faster than the task runs, so binding at free time beats choosing by a measured load]
 ## Avoid
 - Per-connection balancing in front of gRPC or HTTP/2 clients without an L7 proxy or client-side balancing; one backend takes most requests. [own: the Service above is L4, so it shows the sticky case, not the gRPC case]
 - Sticky hashing as a reflex: it concentrates a hot key on one backend; use it only for state worth keeping. [own: stickiness trades even load for locality]

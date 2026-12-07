@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how big a cache is, what it admits and evicts, and whether it lives in process or remote
 tools: cache-redis, cache-memcached
-related: cache-aside-and-invalidation, backpressure-and-overload, cold-start-and-image-distribution, load-parameters-and-scaling-path, vector-similarity-index-choice, edge-cache-keys-and-ttl-policy
+related: cache-aside-and-invalidation, backpressure-and-overload, cold-start-and-image-distribution, load-parameters-and-scaling-path, vector-similarity-index-choice, edge-cache-keys-and-ttl-policy, two-tier-process-and-shared-cache, cache-outage-fail-open-and-warmup
 ---
 ## When
 Preconditions: You can measure the access distribution (hit ratio versus cache size from a trace or counters), the working set per key group, and the latency of a miss. [own: sizing needs a measured trace, not a guess]

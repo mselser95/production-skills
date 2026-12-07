@@ -158,3 +158,4 @@ paper:pregel	Pregel: A System for Large-Scale Graph Processing	Malewicz et al.	2
 paper:rfc5861	HTTP Cache-Control Extensions for Stale Content	Nottingham	2010	IETF RFC 5861	https://www.rfc-editor.org/rfc/rfc5861	distributed	caching
 paper:rfc9111	HTTP Caching	Fielding et al.	2022	IETF RFC 9111	https://www.rfc-editor.org/rfc/rfc9111	distributed	caching
 paper:site-reliability-engineering	Site Reliability Engineering: How Google Runs Production Systems	Beyer et al.	2016	O'Reilly	https://sre.google/sre-book/table-of-contents/	both	operations
+paper:wcag22	Web Content Accessibility Guidelines (WCAG) 2.2	W3C Accessibility Guidelines Working Group	2024	W3C Recommendation (12 December 2024)	https://www.w3.org/TR/WCAG22/	both	accessibility

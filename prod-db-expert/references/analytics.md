@@ -2,7 +2,7 @@
 
 Cards first: `oltp-vs-analytics-store` (should this run here at all), `analytical-query-execution` (what makes scans and aggregates fast),
 `partitioning-and-rebalancing`, `time-series-storage`. Reporting load on the OLTP primary competes with transactions for cache, I/O and
-the vacuum horizon (a long read-only query holds back cleanup). The module ships one server and no replica: moving reports off it is a gap to report.
+the vacuum horizon (a long read-only query holds back cleanup). The module ships one server and no standby: `pg_hba` rejects every physical replication connection and every `app_*` role is NOREPLICATION. Its `PostgresReplicationLagHigh` alert reads `pg_replication_lag_seconds`, which is 0 on a primary, so it never fires until a standby is scraped. Moving reports off the primary is a gap to report.
 
 ## Window functions
 
