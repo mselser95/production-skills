@@ -19,6 +19,15 @@ sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   if [ -n "${4:-}" ]; then t=${s//"$old"/"$new"}; else t=${s/"$old"/"$new"}; fi
   [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
+# stamp_first FILE: move the 3 `prom=`/printf/mv lines of backup.sh ahead of the --prepare line (a stamp written before the backup is prepared)
+stamp_first() { python3 - "$1" <<'PYE'
+import sys
+p = sys.argv[1]; L = open(p).read().split("\n")
+i = [k for k, l in enumerate(L) if l.startswith("prom=")][0]; blk = L[i:i + 3]; del L[i:i + 3]
+j = [k for k, l in enumerate(L) if "--prepare" in l and not l.startswith("#")][0]; L[j:j] = blk
+open(p, "w").write("\n".join(L))
+PYE
+}
 appendf() { printf '%s\n' "$2" >> "$1"; }
 DG=sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
 ZERO="'*0000000000000000000000000000000000000000'"
@@ -196,12 +205,15 @@ mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname
 mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlBackupMetricAbsent" "alertname: MysqlBackupMetricAbsentX" all'
 mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "mysql_backup_last_success_timestamp_seconds" "mysql_up" all'
 mut METRICS      'sub mysql/bootstrap/backup.sh "mysql_backup_last_success_timestamp_seconds" "mysql_backup_done" all'
+mut METRICS      'sub mysql/bootstrap/backup.sh "printf '"'"'mysql_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$prom.tmp\"" "# printf mysql_backup_last_success_timestamp_seconds"; sub mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" "# mv"'
+mut METRICS      'sub mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" ":"'
+mut METRICS      'stamp_first mysql/bootstrap/backup.sh'
 mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "time() - mysql_backup_last_success_timestamp_seconds > 90000" "time() - mysql_backup_other_seconds > 90000"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;" "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 60;" "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 0;"'
 mut ROLE         'sub $RL "REQUIRE SSL WITH MAX_STATEMENT_TIME 3600;" "REQUIRE SSL WITH MAX_STATEMENT_TIME 20;"'
 mut ROLE         'sub $RL "MAX_USER_CONNECTIONS 3 MAX_STATEMENT_TIME 10;" "MAX_USER_CONNECTIONS 3;"'
-mut ROLE         'sub $RL "ALTER USER '"'"'app_ledger'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 10;" "ALTER USER '"'"'app_ledger'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_USER_CONNECTIONS 3 MAX_STATEMENT_TIME 10;"'
+mut ROLE         'sub $RL "ALTER USER '"'"'app_ledger'"'"'@'"'"'%'"'"' REQUIRE SSL;" "ALTER USER '"'"'app_ledger'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 10;"'
 mut RUNBOOK      'sub mysql/README.md "mariadb-backup" "other-tool" all'
 mut RUNBOOK      'sub mysql/README.md "Restore drill" "Restore exercise" all'
 mut RUNBOOK      'sub mysql/README.md "MARIADB_AUTO_UPGRADE" "AUTO_UP" all'

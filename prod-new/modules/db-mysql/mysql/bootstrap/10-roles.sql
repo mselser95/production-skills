@@ -4,9 +4,10 @@
 -- prepared ALTER USER with QUOTE(), then REVOKE ALL and re-GRANT. Not logged to the binary log (init.sh sets it).
 -- No application account has SUPER, FILE, GRANT OPTION, ALL PRIVILEGES or any global privilege.
 -- Per-account statement time limit (MariaDB: ALTER USER ... WITH MAX_STATEMENT_TIME <seconds>; a statement that runs
--- longer is aborted with error 1969): app_rw 30 s, app_ro 60 s (reports), app_ledger 10 s, monitor 10 s, app_migrator
--- 3600 s (DDL and backfills legitimately run long, so it keeps a LONGER limit, never a shorter one). The backup account
--- has none: mariadb-backup holds long-running statements by design. Pinned by scripts/mysql-check.sh (ROLE).
+-- longer is aborted with error 1969): app_rw 30 s, app_ro 60 s (reports), monitor 10 s, app_migrator
+-- 3600 s (DDL and backfills legitimately run long, so it keeps a LONGER limit, never a shorter one). app_ledger and backup
+-- have NONE: app_ledger holds the migration lock with GET_LOCK + SLEEP(3600) (a limit would release it mid-run) and
+-- mariadb-backup holds long statements by design. Pinned by scripts/mysql-check.sh (ROLE).
 -- The image creates root@'%' when it is given a root password: drop it, root is for the unix socket only.
 DROP USER IF EXISTS 'root'@'%';
 CREATE DATABASE IF NOT EXISTS `app` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -28,7 +29,7 @@ SET @q = CONCAT('ALTER USER ''app_ledger''@''%'' IDENTIFIED BY ', QUOTE(@pw_ledg
 PREPARE s FROM @q;
 EXECUTE s;
 DEALLOCATE PREPARE s;
-ALTER USER 'app_ledger'@'%' REQUIRE SSL WITH MAX_STATEMENT_TIME 10;
+ALTER USER 'app_ledger'@'%' REQUIRE SSL;
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'app_ledger'@'%';
 GRANT SELECT, INSERT, UPDATE ON `app_meta`.`schema_migrations` TO 'app_ledger'@'%';
 

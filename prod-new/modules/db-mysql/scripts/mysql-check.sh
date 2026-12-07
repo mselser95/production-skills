@@ -472,8 +472,10 @@ def _main(R, MANIFEST, ONLY):
              ("app_ro", "%"): {"app.*": {"SELECT"}},
              ("monitor", "%"): {"*.*": {"PROCESS", "REPLICATION CLIENT", "SLAVE MONITOR"}, "performance_schema.*": {"SELECT"}},
              ("backup", "localhost"): {"*.*": {"RELOAD", "PROCESS", "LOCK TABLES", "BINLOG MONITOR"}}}
+    # app_ledger has NO limit: migrate.sh holds the migration lock with GET_LOCK(...,WAIT); SLEEP(3600) as that account, a limit would cut the SLEEP and release the lock mid-run
+    NOCAP = {("app_ledger", "%")}
     # per-account statement time limit, seconds (MariaDB ALTER USER ... WITH MAX_STATEMENT_TIME): the migrator keeps the LONGEST one
-    STMT_TIME = {("app_migrator", "%"): 3600, ("app_ledger", "%"): 10, ("app_rw", "%"): 30, ("app_ro", "%"): 60, ("monitor", "%"): 10}
+    STMT_TIME = {("app_migrator", "%"): 3600, ("app_rw", "%"): 30, ("app_ro", "%"): 60, ("monitor", "%"): 10}
     ZERO = "'*" + "0" * 40 + "'"
     roles_t = rd(M + "/bootstrap/10-roles.sql")
     got = {}; created = {}; altered = {}; revoked = set(); dropped_root = False
@@ -501,8 +503,11 @@ def _main(R, MANIFEST, ONLY):
                 if x[1] != "localhost" and not ("REQUIRE" in rest and rest[rest.index("REQUIRE")+1] in ("SSL", "X509", "ISSUER", "SUBJECT")): fail("TLS", "account %s@%s is created without REQUIRE SSL" % x)
         elif T[:2] == ["ALTER", "USER"]:
             a, i = accts(st, 2); rest = T[i:]
-            if rest[:3] != ["REQUIRE", "SSL", "WITH"] or rest[3:] not in (["MAX_STATEMENT_TIME", str(STMT_TIME.get(a[0], "?"))], ["MAX_USER_CONNECTIONS", "3", "MAX_STATEMENT_TIME", str(STMT_TIME.get(a[0], "?"))]) or (len(rest) == 7) != (a[0][0] == "monitor"):
-                fail("ROLE", "10-roles.sql: ALTER USER may only be REQUIRE SSL WITH [MAX_USER_CONNECTIONS 3 (monitor only)] MAX_STATEMENT_TIME <the pinned seconds of STMT_TIME>")
+            for x in a:
+                if x in NOCAP:
+                    if rest != ["REQUIRE", "SSL"]: fail("ROLE", "10-roles.sql: %s must have NO statement limit (it holds the migration lock with GET_LOCK + SLEEP(3600); a limit releases the lock mid-run and lets two migrators run)" % x[0])
+                elif rest[:3] != ["REQUIRE", "SSL", "WITH"] or rest[3:] not in (["MAX_STATEMENT_TIME", str(STMT_TIME.get(x, "?"))], ["MAX_USER_CONNECTIONS", "3", "MAX_STATEMENT_TIME", str(STMT_TIME.get(x, "?"))]) or (len(rest) == 7) != (x[0] == "monitor"):
+                    fail("ROLE", "10-roles.sql: ALTER USER of %s may only be REQUIRE SSL WITH [MAX_USER_CONNECTIONS 3 (monitor only)] MAX_STATEMENT_TIME <the pinned seconds of STMT_TIME>" % x[0])
             for x in a: altered[x] = rest
         elif T[:5] == ["REVOKE", "ALL", "PRIVILEGES", ",", "GRANT"] and T[5] == "OPTION" and T[6] == "FROM":
             a, _ = accts(st, 7); revoked.update(a)
@@ -746,7 +751,11 @@ def _main(R, MANIFEST, ONLY):
         if mt not in used and not dash: fail("METRICS", "%s is used by no alert and is not marked dashboard-only" % mt)
     for mt in ext:
         if mt not in used: fail("METRICS", "external metric %s is used by no alert" % mt)
-    if "mysql_backup_last_success_timestamp_seconds" not in rd(M + "/bootstrap/backup.sh"): fail("METRICS", "bootstrap/backup.sh must write the external backup metric (the stamp the backup alert reads)")
+    bk = [l for l in rd(M + "/bootstrap/backup.sh").splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    ix_prep = [n for n, l in enumerate(bk) if re.search(r"mariadb-backup\b.*--prepare\b", l)]
+    ix_w = [n for n, l in enumerate(bk) if "mysql_backup_last_success_timestamp_seconds" in l and re.search(r"\bprintf\b|\becho\b", l) and re.search(r">\s*\S*\.tmp\b", l)]
+    ix_mv = [n for n, l in enumerate(bk) if re.match(r"\s*mv\s+\S*\.tmp\S*\s+\S*\.prom\S*\s*$", l) or re.match(r"\s*mv\s+\"?\$prom\.tmp\"?\s+\"?\$prom\"?\s*$", l)]
+    if not (ix_prep and ix_w and ix_mv and min(ix_w) > min(ix_prep) and min(ix_mv) > min(ix_w)): fail("METRICS", "bootstrap/backup.sh must, in NON-comment lines and in this order, run mariadb-backup --prepare, write mysql_backup_last_success_timestamp_seconds to a .tmp file, then mv it to the .prom path")
     ovs = " ".join(ystrings(svcs.get(("compose.observability.yml", "exporter"), {})))
     COLL = (("mysql_global_status_", "--collect.global_status"), ("mysql_global_variables_", "--collect.global_variables"),
             ("mysql_binlog_", "--collect.binlog_size"), ("mysql_info_schema_innodb_metrics", "--collect.info_schema.innodb_metrics"))

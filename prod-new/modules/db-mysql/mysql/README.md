@@ -51,13 +51,16 @@ a world-readable `chmod` in the module). `bootstrap/lib.sh` `mk_cnf` is the ONE 
 | `app_migrator` | CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE on `app.*` | the migration job only | 3600 s |
 | `app_rw` | SELECT, INSERT, UPDATE, DELETE on `app.*` | the service | 30 s |
 | `app_ro` | SELECT on `app.*` | reports | 60 s |
-| `app_ledger` | SELECT, INSERT, UPDATE on the ONE table `app_meta.schema_migrations` | the migration runner's ledger writes (never migration SQL) | 10 s |
+| `app_ledger` | SELECT, INSERT, UPDATE on the ONE table `app_meta.schema_migrations` | the migration runner's ledger writes (never migration SQL) | none (holds the migration lock) |
 | `monitor` | PROCESS, REPLICATION CLIENT, SLAVE MONITOR on `*.*`; SELECT on `performance_schema.*` | the exporter | 10 s |
 | `backup` (`@localhost`, socket only) | RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR on `*.*` | `mariadb-backup` (the documented minimum) | none |
 
-Statement time limit: every account but `backup` is created `WITH MAX_STATEMENT_TIME <s>` (MariaDB: "Timeout, in seconds, for statements executed by the
-user"; a longer statement is aborted with error 1969). `app_migrator` keeps the longest limit because DDL and backfills run long; `0` would mean no limit
-and is not used. `scripts/mysql-check.sh` (ROLE) pins each value.
+Statement time limit: `app_migrator` 3600 s, `app_ro` 60 s, `app_rw` 30 s, `monitor` 10 s; `app_ledger` and `backup` have none. `app_ledger` holds the
+migration lock with `GET_LOCK` + `SLEEP(3600)`, so a limit would cut the SLEEP and release the lock mid-run; `mariadb-backup` holds long statements.
+The value is the per-account DEFAULT of `max_statement_time` (`ALTER USER ... WITH MAX_STATEMENT_TIME <s>`), not a hard wall: a client can set its own
+session value, it does not apply to replication threads, and a statement stops at the next check point, not exactly at the limit. This is the engine's
+documented behaviour (knowledge base, "Aborting statements": "can be set globally or per session"; "Replicas are not affected"; "the abortion is not immediate"), not exercised by the live drill. `scripts/mysql-check.sh` (ROLE) pins each value
+and refuses a limit on `app_ledger`.
 Backup freshness: after a good `--prepare`, `backup.sh` writes `backups/backup_last_success.prom` (`mysql_backup_last_success_timestamp_seconds`) for the
 operator's node_exporter textfile collector (mysqld_exporter cannot read files); alerts `MysqlBackupStale` (> 25 h) and `MysqlBackupMetricAbsent`.
 
