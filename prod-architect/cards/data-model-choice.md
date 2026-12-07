@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the primary data model is relational, document or key-value, and how to handle many-to-many relationships
 tools: db-postgres, db-mongo, db-mysql
-related: index-and-access-path-choice, online-schema-change, graph-and-relationship-queries, event-sourcing-and-cqrs
+related: index-and-access-path-choice, online-schema-change, graph-and-relationship-queries, event-sourcing-and-cqrs, declarative-queries-and-optimizer-search, schema-on-read-vs-schema-on-write, interleaved-hierarchical-schema
 ---
 ## When
 Preconditions: You can list the entities, which of them are read together as one unit, how many relationships are many-to-many, and which queries join across entities. [own: these four facts decide between embedding and referencing]

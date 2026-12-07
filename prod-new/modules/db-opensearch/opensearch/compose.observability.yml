@@ -1,0 +1,31 @@
+# Overlay: the exporter, the only service added. It logs in with the MONITORING CLIENT CERTIFICATE (CN=monitor, role `monitor`:
+# cluster and index statistics, snapshot listing, no document access): no password in env, argv or a URL. TLS is verified.
+services:
+  exporter:
+    image: quay.io/prometheuscommunity/elasticsearch-exporter:v1.11.0@sha256:a056739b095df4baaa076f0b31321394233da9a240eeada2623d1b028b7ee7a6
+    command:
+      - --web.listen-address=:9114
+      - --es.uri=https://opensearch:9200
+      - --es.ca=/run/secrets/os_ca
+      - --es.client-cert=/run/secrets/os_monitor_cert
+      - --es.client-private-key=/run/secrets/os_monitor_key
+      - --es.all
+      - --es.indices
+      - --es.shards
+      - --es.indices_settings
+      - --collector.snapshots
+      - --collector.clustersettings
+      - --es.timeout=10s
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 200
+    ports:
+      - "127.0.0.1:${OS_EXPORTER_PORT:-}:9114"
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    secrets: [os_ca, os_monitor_cert, os_monitor_key]

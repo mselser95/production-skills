@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: keep analytical queries off the transactional store and pick replica, embedded engine, columnar warehouse or lakehouse by data size and freshness need
 tools: db-postgres, db-clickhouse
-related: single-node-before-distributed, observability-from-day-one
+related: single-node-before-distributed, observability-from-day-one, analytical-query-execution, analytical-scan-serving-architecture, columnar-storage-layout, dataframe-and-array-data-model, embedded-vs-server-relational-store, managed-vs-self-hosted-data-system, open-table-format-on-object-store, search-index-vs-database, separate-compute-from-storage-warehouse, time-series-storage, approximate-distinct-counting, htap-replica-for-analytics
 ---
 ## When
 Preconditions: Reports or exploration scan many rows and few columns, while the primary serves short transactions with a latency target. Checkable state: scan query share of primary CPU, the freshness budget in minutes, and total data size in gigabytes.
 Scale: Pick by size: below about 1 TB [own: one box with an embedded engine handles this] a replica or embedded engine is enough; between 1 TB and 10 TB [own: planning figure tuned per workload] a columnar warehouse; above that, or with many consumers, an open table format on object storage.
 ## Choose
+- When analytics need data seconds old, a columnar replica that follows the transactional replication log on separate hardware avoids both a pipeline delay and scans on the primary. [cite: paper:tidb]
 - Store analytical data by column, so a query reads only the columns it needs and compresses well, and run it with vectorized execution. [cite: paper:design-implementation-modern-column] [cite: paper:c-store]
 - For small data and one team, run an embedded analytical engine in process over exported files or a replica snapshot, with no cluster. [cite: paper:duckdb]
 - For multi-user warehouse use, separate storage from compute so each scales alone, and give each workload its own compute. [cite: paper:snowflake-elastic-data-warehouse]

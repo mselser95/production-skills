@@ -232,6 +232,12 @@ GREEN|the README's example migration, dropped in as the next version|sed -n '/ex
 MIGRATION|state the compaction class|sed -n '/example-migration:begin/,/example-migration:end/p' $C/README.md | grep -v 'example-migration\|^```' | sed "s/^) WITH.*/);/; /AND comment/d" > $C/migrations/0006_widgets.cql; test -s $C/migrations/0006_widgets.cql
 MUTATIONS
 wait
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the same count the full run ends with) and stop before the batch checks run. N = the mutation
+# cases read above + the fixed cases (control, witness, heap, entrypoint guard) + the git-tree pair + the two layout cases.
+if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then
+  fixed=15; if [ -z "${ONLY_RULE:-}" ]; then command -v git >/dev/null 2>&1 && fixed=$((fixed+2)); [ "${#MF[@]}" -gt 0 ] && fixed=$((fixed+3)); fi
+  echo "would run: $((n + fixed)) ok"; exit 0
+fi
 t_cases=$SECONDS
 man=0; [ "${#MF[@]}" -gt 0 ] && man=1
 : > "$T/b1.lst"; : > "$T/b2.lst"; k=0
@@ -269,7 +275,7 @@ if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
 fi
 # an assembled monorepo shares scripts/ with the root's own tooling: foreign files there are not this module's business (and the manifest-less run must stay green)
 if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
-  mkdir -p "$T/mono"; cp -R "$PRIST/." "$T/mono/"; rm -f "$T/mono/module.json"; printf 'x\n' > "$T/mono/scripts/monorepo_check.py"; printf 'x\n' > "$T/mono/scripts/tests/mongo-selftest.sh";
+  mkdir -p "$T/mono"; cp -R "$PRIST/." "$T/mono/"; rm -f "$T/mono/module.json"; printf 'x\n' > "$T/mono/scripts/monorepo_check.py"; printf 'x\n' > "$T/mono/scripts/tests/mongo-selftest.sh"; mkdir -p "$T/mono/services/catalog/scripts"; printf '#!/bin/bash\ndocker compose up -d\ncurl -u $CRED https://x\nSKIP_ALL=1\n' > "$T/mono/services/catalog/scripts/verify-standard.sh"; printf '#!/bin/bash\ndocker compose ps\nSKIP_ALL=1\n' > "$T/mono/scripts/cache-live.sh"; printf '#!/bin/bash\ndocker compose ps\n' > "$T/mono/scripts/root-tool.sh";
   a=$(bash "$CHECK" --root "$T/mono" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled monorepo: foreign files in a shared scripts/ are green"; ok=$((ok+1)); else echo "FAIL assembled monorepo: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
   a=$(bash "$CHECK" --manifest --root "$T/mono" 2>&1); if grep -q 'FAIL TREE: unexpected file scripts/monorepo_check.py' <<<"$a"; then echo "RED  TREE: in the module tree (--manifest) a foreign scripts/ file is still refused"; ok=$((ok+1)); else echo "FAIL TREE: foreign scripts/ file accepted under --manifest"; bad=$((bad+1)); fi
 fi

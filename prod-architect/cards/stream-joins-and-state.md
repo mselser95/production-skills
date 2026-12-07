@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: where the other side of a stream join lives and as of which time it is read, so that results are correct and reprocessing reproduces them
 tools: broker-kafka
-related: stream-processing-semantics, change-data-capture, log-vs-queue-messaging, derived-data-and-reprocessing
+related: stream-processing-semantics, change-data-capture, log-vs-queue-messaging, derived-data-and-reprocessing, stream-checkpoints-and-event-time-policy
 ---
 ## When
 Preconditions: You know each input's key, its out-of-order bound in seconds, the state bytes per key, and whether the other side is a stream of events or a table that changes. [own: these inputs size the state and choose the join form]

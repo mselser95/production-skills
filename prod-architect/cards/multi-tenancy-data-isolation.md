@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: how tenants of one product share a database: shared tables with a tenant column, a schema per tenant, or a database per tenant
 tools: db-postgres
-related: online-schema-change, partitioning-and-rebalancing, authorization-model-choice
+related: online-schema-change, partitioning-and-rebalancing, authorization-model-choice, audit-trail-privacy-and-erasure, identity-aware-access-for-internal-services, personal-data-collection-and-retention-limits, cell-based-blast-radius, per-tenant-capacity-and-admission, workload-isolation-boundary
 ---
 ## When
 Preconditions: One product serves many customers, each customer's rows must never be visible to another, and you can state per-tenant needs (restore a single tenant, contractual data location, size of the largest tenant versus the median). [own: those three facts decide the layout]
 Scale: Shared tables suit thousands of small tenants; a schema or database per tenant suits at most a few hundred, because per-tenant catalog objects and migrations multiply by the tenant count. [own: planning heuristic, the limit depends on migration tooling]
 ## Choose
+- Enforce a tenant's throughput limit on its total through shared token buckets rather than an even split per partition, which throttles skewed tenants who are under their limit. [cite: paper:dynamodb-predictable-performance]
 - Start with shared tables and a non-null tenant id column on every tenant-owned table when tenants are many and similar in size; this gives the lowest cost per tenant and one migration for all. [cite: paper:multi-tenant-databases-saas] [tools: db-postgres]
 - Lead every primary key, unique constraint and index with the tenant id, and carry it in every foreign key, so a join can never cross tenants and the planner can prune to one tenant's range. [own: key order makes tenant scoping physical, not only logical] [tools: db-postgres]
 - Add row-level security as a second guard: the application sets the tenant per transaction and the policy filters on it, so a forgotten WHERE clause returns only the current tenant's rows instead of every tenant's. [own: defence in depth, the application filter stays the primary path] [tools: db-postgres]

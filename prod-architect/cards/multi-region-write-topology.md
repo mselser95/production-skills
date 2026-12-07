@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: how writes are accepted across regions: one home region per record, multi-leader with merge, or a globally consensus-replicated store
 tools:
-related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks
+related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks, partition-behavior-per-operation, storage-layers-and-geo-replication, transaction-scope-and-entity-groups, causal-consistency-across-regions
 ---
 ## When
 Preconditions: Users or data sit in at least two regions, you have measured the round trip time (RTT) between each pair, and you know which records tolerate conflicts. [own: RTT sets the latency of every cross-region option]
 Scale: A write to a remote home region costs about RTT plus local work, and a consensus write costs at least the RTT to a majority of regions; compare both with the write latency budget. [own: lower bounds from message round trips]
 ## Choose
+- When every region must accept writes and the complaints are about order (a reply shown before its post), track explicit dependencies per write and reveal a write remotely only after its dependencies, which keeps writes local. [cite: paper:cops]
 - Prefer a home region per record or tenant: writes go to the home, other regions hold read replicas, and no conflicts can arise because one place orders all writes for that key. [own: a single writer per key orders its writes]
 - Use globally consensus-replicated writes only when an invariant spans regions, and accept a commit latency of at least one cross-region round trip. [cite: paper:spanner]
 - Use multi-leader only for data with a merge rule. The chance two writes to one key conflict is about write rate per key x replication delay, so use it where that product stays far below 1. [own: two writes conflict if they fall inside each other's replication delay]

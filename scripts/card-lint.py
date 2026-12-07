@@ -283,6 +283,7 @@ def near_copy_check(parsed, findings):
     other card: copying a card under a new id, or adding a word to every bullet, is not a new card. Tripwire, not a proof."""
     from collections import Counter
     bl = []  # per card: (rel, [(nwords, frozenset)])
+    ids = [(h.get("id", ""), h.get("superseded_by", "")) for _, h, _ in parsed]  # per card: (id, superseded_by)
     for rel, hdr, body in parsed:
         sec, L = sections(body), []
         for s in ("Choose", "Avoid", "Failure modes"):
@@ -306,6 +307,8 @@ def near_copy_check(parsed, findings):
                 if c * 2 >= n and abs(bl[cj][1][bj][0] - n) <= 2 and len(S ^ bl[cj][1][bj][1]) <= 4:
                     hit.setdefault(cj, set()).add(bi)
         for cj, bis in sorted(hit.items()):
+            if (ids[ci][1] and ids[ci][1] == ids[cj][0]) or (ids[cj][1] and ids[cj][1] == ids[ci][0]):
+                continue  # a superseded card and its named successor resemble each other by design: only THAT pair is exempt
             if len(bis) > NEAR_COPY_MAX * len(L):
                 findings.append("%s: %d of %d decision bullets are identical or within 2 words of bullets of %s (%d%%, max %d%%): "
                                 "a near copy of another card covers nothing, write the card's own claims" % (rel, len(bis), len(L), bl[cj][0], 100 * len(bis) // len(L), int(NEAR_COPY_MAX * 100)))
@@ -686,8 +689,12 @@ def run(argv, findings):
             sup[cid] = hdr.get("superseded_by", "")
             if main:
                 parsed.append((rel, hdr, body))
+    rel_of = {h.get("id", ""): set(csv(h.get("related", ""))) for _, h, _ in parsed}
     for rel, hdr, body in parsed:
         check_card(rel, hdr, body, (mids, index, set(seen)), findings)
+        for r in csv(hdr.get("related", "")):  # reciprocal: A lists B => B lists A (a missing card is the broken-link finding, not this one)
+            if r in rel_of and hdr.get("id", "") not in rel_of[r]:
+                findings.append("%s: related %s is one-way: card %s does not list %s back" % (rel, r, r, hdr.get("id", "")))
         if dump:
             cs, ts = card_refs(hdr, body, mids)
             DUMP.append("CARD\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", ""),

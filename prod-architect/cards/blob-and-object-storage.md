@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: where large immutable objects live and which storage design to pick for them
 tools: db-postgres
-related: durability-and-recovery, partitioning-and-rebalancing
+related: durability-and-recovery, partitioning-and-rebalancing, audit-trail-privacy-and-erasure, columnar-storage-layout, open-table-format-on-object-store, separate-compute-from-storage-warehouse, storage-layers-and-geo-replication
 ---
 ## When
 Preconditions: You store objects larger than a few hundred kilobytes that are written once and rarely changed (uploads, exports, media, backups), and you know the object count, total size and read pattern. [own: size and immutability decide the placement]

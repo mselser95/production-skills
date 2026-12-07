@@ -12,16 +12,21 @@ paper:apache-flink	Apache Flink: Stream and Batch Processing in a Single Engine	
 paper:architecture-of-a-database-system	Architecture of a Database System	Hellerstein et al.	2007	Foundations and Trends in Databases	https://doi.org/10.1561/9781601980793	monolith	architecture
 paper:aries	ARIES: A Transaction Recovery Method Supporting Fine-Granularity Locking	Mohan et al.	1992	ACM TODS	http://www.ics.uci.edu/~cs223/papers/p371-mohan.pdf	monolith	transactions
 paper:aurora	Amazon Aurora: Design Considerations for High Throughput Cloud-Native Relational Databases	Verbitski et al.	2017	SIGMOD: ACM International Conference on Management of Data	https://doi.org/10.1145/3035918.3056101	distributed	storage
+paper:autopilot	Autopilot: Workload Autoscaling at Google	Rzadca et al.	2020	EuroSys '20: European Conference on Computer Systems	https://doi.org/10.1145/3342195.3387524	distributed	scheduling
+paper:bayou	Managing Update Conflicts in Bayou, a Weakly Connected Replicated Storage System	Terry et al.	1995	SOSP '95: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/224056.224070	distributed	replication
 paper:beyondcorp	BeyondCorp: A New Approach to Enterprise Security	Ward et al.	2014	;login: the magazine of USENIX & SAGE	https://ai.google/research/pubs/pub43231	distributed	security
+paper:big-ball-of-mud	Big Ball of Mud	Foote et al.	1997	PLoP '97: Pattern Languages of Programs (later in Pattern Languages of Program Design 4)	http://www.laputan.org/mud/	monolith	architecture
 paper:bigtable	Bigtable: A Distributed Storage System for Structured Data	Chang et al.	2006	OSDI	https://research.google/pubs/pub27898/	distributed	storage
 paper:borg-omega-kubernetes	Borg, Omega, and Kubernetes	Burns et al.	2016	Communications of the ACM	https://doi.org/10.1145/2890784	distributed	scheduling
 paper:brewer-s-conjecture-feasibility	Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services	Gilbert et al.	2002	ACM SIGACT News	https://doi.org/10.1145/564585.564601	distributed	replication
 paper:btree-large-ordered-indices	Organization and Maintenance of Large Ordered Indices	Bayer et al.	1970	Acta Informatica	https://doi.org/10.21236/ad0712079	monolith	storage
 paper:c-store	C-Store: A Column-oriented DBMS	Stonebraker et al.	2005	VLDB	http://www.cs.umd.edu/~abadi/vldb.pdf	monolith	analytics
 paper:calvin	Calvin: Fast Distributed Transactions for Partitioned Database Systems	Thomson et al.	2012	SIGMOD	http://cs.yale.edu/homes/thomson/publications/calvin-sigmod12.pdf	distributed	transactions
+paper:cap-twelve-years-later	CAP Twelve Years Later: How the "Rules" Have Changed	Brewer	2012	IEEE Computer	https://doi.org/10.1109/mc.2012.37	distributed	replication
 paper:cascades	The Cascades Framework for Query Optimization	Graefe	1995	IEEE Data Engineering Bulletin	http://sites.computer.org/debull/95SEP-CD.pdf	monolith	databases/query
 paper:cassandra	Cassandra: A Decentralized Structured Storage System	Lakshman et al.	2010	ACM SIGOPS Operating Systems Review 44(2)	https://doi.org/10.1145/1773912.1773922	distributed	storage
 paper:chain-replication-supporting-high	Chain Replication for Supporting High Throughput and Availability	van Renesse et al.	2004	OSDI	http://static.usenix.org/legacy/events/osdi04/tech/full_papers/renesse/renesse.pdf	distributed	replication
+paper:chaos-engineering	Chaos Engineering	Basiri et al.	2016	IEEE Software	https://doi.org/10.1109/ms.2016.60	distributed	reliability/ops
 paper:chubby-lock-service-loosely	The Chubby lock service for loosely-coupled distributed systems	Burrows	2006	OSDI	https://research.google/pubs/pub27897/	distributed	consensus
 paper:cockroachdb	CockroachDB: The Resilient Geo-Distributed SQL Database	Taft et al.	2020	SIGMOD/PODS '20: International Conference on Management of Data	https://doi.org/10.1145/3318464.3386134	distributed	storage
 paper:comprehensive-study-convergent-commutative	A Comprehensive Study of Convergent and Commutative Replicated Data Types	Shapiro et al.	2011	INRIA Research Report RR-7506	https://inria.hal.science/inria-00555588	distributed	replication
@@ -30,6 +35,8 @@ paper:consensus-presence-partial-synchrony	Consensus in the Presence of Partial 
 paper:consistency-tradeoffs-modern-distributed	Consistency Tradeoffs in Modern Distributed Database System Design	Abadi	2012	IEEE Computer 45(2)	https://doi.org/10.1109/mc.2012.33	distributed	replication
 paper:consistent-hashing-random-trees	Consistent Hashing and Random Trees	Karger et al.	1997	STOC 1997: ACM Symposium on Theory of Computing	https://doi.org/10.1145/258533.258660	distributed	caching
 paper:controlling-queue-delay	Controlling Queue Delay	Nichols et al.	2012	Communications of the ACM	https://doi.org/10.1145/2209249.2209264	both	reliability/ops
+paper:cops	Don't Settle for Eventual: Scalable Causal Consistency for Wide-Area Storage with COPS	Lloyd et al.	2011	SOSP 2011: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/2043556.2043593	distributed	replication
+paper:crash-only-software	Crash-Only Software	Candea et al.	2003	HotOS IX: Workshop on Hot Topics in Operating Systems	https://www.usenix.org/conference/hotos-ix/crash-only-software	both	reliability/ops
 paper:dapper-large-scale-distributed	Dapper, a Large-Scale Distributed Systems Tracing Infrastructure	Sigelman et al.	2010	Google TR	https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/36356.pdf	distributed	observability
 paper:dataflow-model	The Dataflow Model	Akidau et al.	2015	VLDB Endowment	https://doi.org/10.14778/2824032.2824076	distributed	queues/streams
 paper:dblog	DBLog: A Watermark Based Change-Data-Capture Framework	Andreakis et al.	2020	arXiv 2010.12597	https://arxiv.org/abs/2010.12597	distributed	queues/streams
@@ -39,6 +46,8 @@ paper:demand-container-loading-aws	On-demand Container Loading in AWS Lambda	Bro
 paper:design-implementation-log-structured	The Design and Implementation of a Log-Structured File System	Rosenblum et al.	1992	ACM TOCS	https://doi.org/10.21236/ada604306	monolith	storage
 paper:design-implementation-modern-column	The Design and Implementation of Modern Column-Oriented Database Systems	Abadi et al.	2013	Foundations and Trends in Databases	https://doi.org/10.1561/1900000024	monolith	analytics
 paper:designing-access-methods	Designing Access Methods: The RUM Conjecture	Athanassoulis et al.	2016	EDBT: International Conference on Extending Database Technology	https://doi.org/10.5441/002/edbt.2016.42	monolith	storage
+paper:designing-deploying-internet-scale-services	On Designing and Deploying Internet-Scale Services	Hamilton	2007	LISA '07: USENIX Large Installation System Administration Conference	https://www.usenix.org/conference/lisa-07/designing-and-deploying-internet-scale-services	both	reliability/ops
+paper:discretized-streams	Discretized Streams: Fault-Tolerant Streaming Computation at Scale	Zaharia et al.	2013	SOSP '13: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/2517349.2522737	distributed	queues/streams
 paper:distributed-snapshots	Distributed Snapshots: Determining Global States of Distributed Systems	Chandy et al.	1985	ACM Transactions on Computer Systems	https://doi.org/10.1145/214451.214456	distributed	queues/streams
 paper:dotted-version-vectors	Dotted Version Vectors: Logical Clocks for Optimistic Replication	Preguiça et al.	2010	arXiv:1011.5808	https://arxiv.org/abs/1011.5808	distributed	replication
 paper:dremel	Dremel: Interactive Analysis of Web-Scale Datasets	Melnik et al.	2010	VLDB	https://research.google/pubs/pub36632/	distributed	analytics
@@ -46,27 +55,35 @@ paper:dremel-2	Dremel: A Decade of Interactive SQL Analysis at Web Scale	Melnik 
 paper:duckdb	DuckDB: an Embeddable Analytical Database	Raasveldt et al.	2019	SIGMOD: ACM International Conference on Management of Data	https://doi.org/10.1145/3299869.3320212	monolith	analytics
 paper:durable-functions	Durable Functions: Semantics for Stateful Serverless	Burckhardt et al.	2021	Proceedings of the ACM on Programming Languages (OOPSLA)	https://doi.org/10.1145/3485510	distributed	transactions
 paper:dynamo	Dynamo: Amazon's Highly Available Key-Value Store	DeCandia et al.	2007	SOSP	http://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf	distributed	replication
+paper:dynamodb-predictable-performance	Amazon DynamoDB: A Scalable, Predictably Performant, and Fully Managed NoSQL Database Service	Elhemali et al.	2022	USENIX Annual Technical Conference	https://www.usenix.org/conference/atc22/presentation/elhemali	distributed	storage
 paper:earlybird-real-time-search	Earlybird: Real-Time Search at Twitter	Busch et al.	2012	2012 IEEE 28th International Conference on Data Engineering (ICDE)	https://doi.org/10.1109/icde.2012.149	distributed	databases/query
+paper:elle	Elle: Inferring Isolation Anomalies from Experimental Observations	Kingsbury et al.	2020	Proceedings of the VLDB Endowment	https://doi.org/10.14778/3430915.3430918	distributed	transactions
 paper:empirical-study-configuration-errors	An Empirical Study on Configuration Errors in Commercial and Open Source Systems	Yin et al.	2011	SOSP 2011: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/2043556.2043572	both	reliability/ops
 paper:end-end-arguments-system	End-to-End Arguments in System Design	Saltzer et al.	1984	ACM Transactions on Computer Systems	https://doi.org/10.1145/357401.357402	both	reliability/ops
 paper:end-of-an-architectural-era	The End of an Architectural Era (It's Time for a Complete Rewrite)	Stonebraker et al.	2007	VLDB 2007: International Conference on Very Large Data Bases	https://www.vldb.org/conf/2007/papers/industrial/p1150-stonebraker.pdf	monolith	architecture
 paper:everything-you-always-wanted	Everything You Always Wanted to Know About Compiled and Vectorized Queries But Were Afraid to Ask	Kersten et al.	2018	VLDB Endowment	https://doi.org/10.14778/3275366.3284966	monolith	databases/query
+paper:f1-distributed-sql	F1: A Distributed SQL Database That Scales	Shute et al.	2013	Proceedings of the VLDB Endowment	https://doi.org/10.14778/2536222.2536232	distributed	transactions
 paper:fast-minimal-memory-consistent	A Fast, Minimal Memory, Consistent Hash Algorithm	Lamping et al.	2014	arXiv 1406.2294	http://arxiv.org/pdf/1406.2294.pdf	distributed	caching
+paper:feral-concurrency-control	Feral Concurrency Control: An Empirical Investigation of Modern Application Integrity	Bailis et al.	2015	SIGMOD '15: International Conference on Management of Data	https://doi.org/10.1145/2723372.2737784	monolith	transactions
+paper:firecracker	Firecracker: Lightweight Virtualization for Serverless Applications	Agache et al.	2020	NSDI '20: USENIX Symposium on Networked Systems Design and Implementation	https://www.usenix.org/conference/nsdi20/presentation/agache	both	security
 paper:flighttracker	FlightTracker: Consistency across Read-Optimized Online Stores at Facebook	Shi et al.	2020	OSDI	https://www.usenix.org/conference/osdi20/presentation/shi	distributed	caching
 paper:foundationdb	FoundationDB: A Distributed Unbundled Transactional Key Value Store	Zhou et al.	2021	SIGMOD/PODS '21: International Conference on Management of Data	https://doi.org/10.1145/3448016.3457559	distributed	storage
 paper:good-query-optimizers-really	How Good Are Query Optimizers, Really?	Leis et al.	2015	VLDB Endowment	https://doi.org/10.14778/2850583.2850594	monolith	databases/query
 paper:google-file-system	The Google File System	Ghemawat et al.	2003	SOSP03: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/945445.945450	distributed	storage
 paper:gorilla	Gorilla: A Fast, Scalable, In-Memory Time Series Database	Pelkonen et al.	2015	Proceedings of the VLDB Endowment	https://doi.org/10.14778/2824032.2824078	distributed	observability
+paper:gray-failure	Gray Failure: The Achilles' Heel of Cloud-Scale Systems	Huang et al.	2017	HotOS '17: Workshop on Hot Topics in Operating Systems	https://doi.org/10.1145/3102980.3103005	distributed	observability
 paper:harvest-yield-scalable-tolerant	Harvest, Yield, and Scalable Tolerant Systems	Fox et al.	1999	HotOS: Workshop on Hot Topics in Operating Systems	https://doi.org/10.1109/hotos.1999.798396	both	reliability/ops
 paper:highly-available-transactions	Highly Available Transactions: Virtues and Limitations	Bailis et al.	2014	VLDB	http://arxiv.org/pdf/1302.0309.pdf	distributed	transactions
 paper:hints-computer-system-design	Hints for Computer System Design	Lampson	1983	SOSP 1983: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/800217.806614	both	architecture
 paper:holistic-configuration-management-facebook	Holistic Configuration Management at Facebook	Tang et al.	2015	SOSP '15: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/2815400.2815401	distributed	reliability/ops
 paper:how-do-committees-invent	How Do Committees Invent?	Conway	1968	Datamation	http://www.melconway.com/Home/Committees_Paper.html	both	architecture
+paper:hyperloglog	HyperLogLog: the analysis of a near-optimal cardinality estimation algorithm	Flajolet et al.	2007	AofA '07: Conference on Analysis of Algorithms (DMTCS Proceedings)	https://doi.org/10.46298/dmtcs.3545	both	analytics
 paper:idempotence-not-medical-condition	Idempotence Is Not a Medical Condition	Helland	2012	Communications of the ACM	https://doi.org/10.1145/2160718.2160734	distributed	queues/streams
 paper:implementing-fault-tolerant-services	Implementing Fault-Tolerant Services Using the State Machine Approach	Schneider	1990	ACM Computing Surveys	https://doi.org/10.1145/98163.98167	distributed	consensus
 paper:impossibility-distributed-consensus-one	Impossibility of Distributed Consensus with One Faulty Process	Fischer et al.	1985	Journal of the ACM	https://doi.org/10.1145/3149.214121	distributed	consensus
 paper:inverted-files-text-search-engines	Inverted Files for Text Search Engines	Zobel et al.	2006	ACM Computing Surveys	https://doi.org/10.1145/1132956.1132959	monolith	databases/query
 paper:kafka	Kafka: A Distributed Messaging System for Log Processing	Kreps et al.	2011	NetDB workshop	https://www.microsoft.com/en-us/research/wp-content/uploads/2017/09/Kafka.pdf	distributed	queues/streams
+paper:kafka-consistency-completeness	Consistency and Completeness: Rethinking Distributed Stream Processing in Apache Kafka	Wang et al.	2021	SIGMOD '21: International Conference on Management of Data	https://doi.org/10.1145/3448016.3457556	distributed	queues/streams
 paper:lakehouse	Lakehouse: A New Generation of Open Platforms that Unify Data Warehousing and Advanced Analytics	Zaharia et al.	2021	CIDR	https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf	monolith	analytics
 paper:large-scale-cluster-management	Large-scale cluster management at Google with Borg	Verma et al.	2015	EuroSys '15: Tenth EuroSys Conference 2015	https://doi.org/10.1145/2741948.2741964	distributed	scheduling
 paper:large-scale-incremental-processing	Large-scale Incremental Processing Using Distributed Transactions and Notifications	Peng et al.	2010	OSDI	https://www.usenix.org/legacy/event/osdi10/tech/full_papers/Peng.pdf	distributed	transactions
@@ -74,6 +91,7 @@ paper:leases	Leases: An Efficient Fault-Tolerant Mechanism for Distributed File 
 paper:life-beyond-distributed-transactions	Life Beyond Distributed Transactions: An Apostate's Opinion	Helland	2007	CIDR	http://www.ics.uci.edu/~cs223/papers/cidr07p15.pdf	distributed	transactions
 paper:lightweight-asynchronous-snapshots-distributed	Lightweight Asynchronous Snapshots for Distributed Dataflows	Carbone et al.	2015	arXiv 1506.08603	http://arxiv.org/abs/1506.08603	distributed	queues/streams
 paper:linearizability	Linearizability: A Correctness Condition for Concurrent Objects	Herlihy et al.	1990	ACM Transactions on Programming Languages and Systems	https://doi.org/10.1145/78969.78972	distributed	transactions
+paper:local-first-software	Local-First Software: You Own Your Data, in Spite of the Cloud	Kleppmann et al.	2019	Onward! 2019: ACM SIGPLAN Symposium on New Ideas in Programming and Reflections on Software	https://doi.org/10.1145/3359591.3359737	both	replication
 paper:logical-physical-clocks	Logical Physical Clocks	Kulkarni et al.	2014	OPODIS 2014 (Lecture Notes in Computer Science)	https://doi.org/10.1007/978-3-319-14472-6_2	distributed	replication
 paper:lsm-tree	The Log-Structured Merge-Tree	O'Neil et al.	1996	Acta Informatica	https://doi.org/10.1007/s002360050048	monolith	storage
 paper:maglev	Maglev: A Fast and Reliable Software Network Load Balancer	Eisenbud et al.	2016	NSDI	https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud	distributed	networking
@@ -82,11 +100,13 @@ paper:mapreduce	MapReduce: Simplified Data Processing on Large Clusters	Dean et 
 paper:megastore	Megastore: Providing Scalable, Highly Available Storage for Interactive Services	Baker et al.	2011	CIDR	https://www.cidrdb.org/cidr2011/Papers/CIDR11_Paper32.pdf	distributed	storage
 paper:memcache-at-scale	Scaling Memcache at Facebook	Nishtala et al.	2013	NSDI	https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala	distributed	caching
 paper:metastable-failures-distributed-systems	Metastable Failures in Distributed Systems	Bronson et al.	2021	HotOS '21: Workshop on Hot Topics in Operating Systems	https://doi.org/10.1145/3458336.3465286	distributed	reliability/ops
+paper:millions-of-tiny-databases	Millions of Tiny Databases	Brooker et al.	2020	NSDI '20: USENIX Symposium on Networked Systems Design and Implementation	https://www.usenix.org/conference/nsdi20/presentation/brooker	distributed	consensus
 paper:millwheel	MillWheel: Fault-Tolerant Stream Processing at Internet Scale	Akidau et al.	2013	VLDB	http://research.google.com/pubs/pub41378.html	distributed	queues/streams
 paper:modern-b-tree-techniques	Modern B-Tree Techniques	Graefe	2011	2011 IEEE International Conference on Data Engineering (ICDE 2011)	https://doi.org/10.1109/icde.2011.5767956	monolith	storage
 paper:monarch	Monarch: Google's Planet-Scale In-Memory Time Series Database	Adams et al.	2020	VLDB Endowment	https://doi.org/10.14778/3181-3194	distributed	observability
 paper:morsel-driven-parallelism	Morsel-Driven Parallelism	Leis et al.	2014	SIGMOD/PODS'14: International Conference on Management of Data	https://doi.org/10.1145/2588555.2610507	monolith	databases/query
 paper:multi-tenant-databases-saas	Multi-Tenant Databases for Software as a Service: Schema-Mapping Techniques	Aulbach et al.	2008	SIGMOD/PODS '08: SIGMOD/PODS '08 - International Conference on Management of Data	https://doi.org/10.1145/1376616.1376736	both	databases/query
+paper:note-on-distributed-computing	A Note on Distributed Computing	Waldo et al.	1994	Sun Microsystems Laboratories SMLI TR-94-29; reprinted in Mobile Object Systems, LNCS 1222 (1997)	https://doi.org/10.1007/3-540-62852-5_6	both	architecture
 paper:oltp-through-looking-glass	OLTP Through the Looking Glass, and What We Found There	Harizopoulos et al.	2008	SIGMOD/PODS '08: SIGMOD/PODS '08 - International Conference on Management of Data	https://doi.org/10.1145/1376616.1376713	monolith	architecture
 paper:online-asynchronous-schema-change-f1	Online, Asynchronous Schema Change in F1	Rae et al.	2013	Proceedings of the VLDB Endowment 6(11)	https://doi.org/10.14778/2536222.2536230	distributed	databases/query
 paper:online-schema-evolution-almost-free	Online Schema Evolution is (Almost) Free for Snapshot Databases	Hu et al.	2022	Proceedings of the VLDB Endowment	https://doi.org/10.14778/3565816.3565818	monolith	databases/query
@@ -104,16 +124,19 @@ paper:raft	In Search of an Understandable Consensus Algorithm	Ongaro et al.	2014
 paper:resilient-distributed-datasets	Resilient Distributed Datasets	Zaharia et al.	2012	NSDI	https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final138.pdf	distributed	analytics
 paper:sagas	Sagas	Garcia-Molina et al.	1987	ACM SIGMOD Record	https://doi.org/10.1145/38714.38742	both	transactions
 paper:scalability-but-cost	Scalability! But at What COST?	McSherry et al.	2015	HotOS	http://www.frankmcsherry.org/assets/COST.pdf	both	architecture
+paper:seda	SEDA: An Architecture for Well-Conditioned, Scalable Internet Services	Welsh et al.	2001	SOSP '01: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/502034.502057	monolith	reliability/ops
 paper:semantic-versioning-breaking-changes	Semantic Versioning versus Breaking Changes: A Study of the Maven Repository	Raemaekers et al.	2014	SCAM 2014: IEEE International Working Conference on Source Code Analysis and Manipulation	https://doi.org/10.1109/scam.2014.30	both	architecture
 paper:serializable-snapshot-isolation	Serializable Isolation for Snapshot Databases	Cahill et al.	2008	SIGMOD/PODS '08: SIGMOD/PODS '08 - International Conference on Management of Data	https://doi.org/10.1145/1376616.1376690	monolith	transactions
 paper:session-guarantees-weakly-consistent	Session Guarantees for Weakly Consistent Replicated Data	Terry et al.	1994	PDIS	http://www.cs.utexas.edu/~dahlin/Classes/GradOS/papers/SessionGuaranteesPDIS.pdf	distributed	replication
 paper:simple-testing-can-prevent	Simple Testing Can Prevent Most Critical Failures	Yuan et al.	2014	OSDI	https://www.usenix.org/conference/osdi14/technical-sessions/presentation/yuan	both	reliability/ops
+paper:slicer	Slicer: Auto-Sharding for Datacenter Applications	Adya et al.	2016	OSDI '16: USENIX Symposium on Operating Systems Design and Implementation	https://www.usenix.org/conference/osdi16/technical-sessions/presentation/adya	distributed	scheduling
 paper:snowflake-elastic-data-warehouse	The Snowflake Elastic Data Warehouse	Dageville et al.	2016	SIGMOD/PODS'16: International Conference on Management of Data	https://doi.org/10.1145/2882903.2903741	monolith	analytics
 paper:space-time-trade-offs	Space/Time Trade-offs in Hash Coding with Allowable Errors	Bloom	1970	CACM	https://doi.org/10.1145/362686.362692	monolith	storage
 paper:spanner	Spanner: Google's Globally-Distributed Database	Corbett et al.	2012	OSDI	https://research.google/pubs/pub39966/	distributed	transactions
 paper:ssi-postgresql	Serializable Snapshot Isolation in PostgreSQL	Ports et al.	2012	VLDB Endowment	https://doi.org/10.14778/2367502.2367523	monolith	transactions
 paper:tail-scale	The Tail at Scale	Dean et al.	2013	Communications of the ACM	https://doi.org/10.1145/2408776.2408794	both	networking
 paper:tao	TAO: Facebook's Distributed Data Store for the Social Graph	Bronson et al.	2013	USENIX ATC	https://usenix.org/system/files/conference/atc13/atc13-bronson.pdf	distributed	caching
+paper:tidb	TiDB: A Raft-based HTAP Database	Huang et al.	2020	Proceedings of the VLDB Endowment	https://doi.org/10.14778/3415478.3415535	distributed	analytics
 paper:time-clocks-ordering-events	Time, Clocks, and the Ordering of Events in a Distributed System	Lamport	1978	Communications of the ACM	https://doi.org/10.1145/359545.359563	distributed	consensus
 paper:tinylfu	TinyLFU: A Highly Efficient Cache Admission Policy	Einziger et al.	2017	ACM Trans. Storage 13	https://arxiv.org/abs/1512.00727	distributed	caching
 paper:towards-modern-development-cloud-applications	Towards Modern Development of Cloud Applications	Ghemawat et al.	2023	HotOS '23: Workshop on Hot Topics in Operating Systems	https://doi.org/10.1145/3593856.3595909	both	architecture
@@ -122,6 +145,7 @@ paper:ubiquitous-b-tree	The Ubiquitous B-Tree	Comer	1979	ACM Computing Surveys	h
 paper:viewstamped-replication-revisited	Viewstamped Replication Revisited	Liskov et al.	2012	MIT technical report	http://pmg.csail.mit.edu/papers/vr-revisited.pdf	distributed	consensus
 paper:volcano-optimizer-generator	The Volcano Optimizer Generator: Extensibility and Efficient Search	Graefe et al.	1993	ICDE: IEEE International Conference on Data Engineering	https://doi.org/10.1109/ICDE.1993.344061	monolith	databases/query
 paper:what-bugs-cause-production-cloud-incidents	What Bugs Cause Production Cloud Incidents?	Liu et al.	2019	HotOS '19: Workshop on Hot Topics in Operating Systems	https://doi.org/10.1145/3317550.3321438	distributed	reliability/ops
+paper:why-do-computers-stop	Why Do Computers Stop and What Can Be Done About It?	Gray	1985	Tandem Computers Technical Report TR 85.7	https://jimgray.azurewebsites.net/papers/TandemTR85.7_WhyDoComputersStop.pdf	both	reliability/ops
 paper:windows-azure-storage	Windows Azure Storage	Calder et al.	2011	SOSP 2011: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/2043556.2043571	distributed	storage
 paper:zanzibar	Zanzibar: Google's Consistent, Global Authorization System	Pang et al.	2019	USENIX Annual Technical Conference	https://www.usenix.org/conference/atc19/presentation/pang	distributed	security
 paper:zookeeper	ZooKeeper: Wait-free Coordination for Internet-scale Systems	Hunt et al.	2010	USENIX Annual Technical Conference	https://www.usenix.org/conference/usenix-atc-10/zookeeper-wait-free-coordination-internet-scale-systems	distributed	consensus

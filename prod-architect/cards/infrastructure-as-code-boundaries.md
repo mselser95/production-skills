@@ -5,7 +5,7 @@ evidence: anecdotal
 thresholds: derived
 decision: which layer owns which change among provisioning, host configuration and orchestrator manifests, and how state is split
 tools: infra-terraform, infra-ansible, infra-kubernetes
-related: deployment-substrate-choice, end-to-end-and-layering
+related: deployment-substrate-choice, end-to-end-and-layering, configuration-and-safe-rollout, declarative-reconciliation-controllers
 ---
 ## When
 Preconditions: You have, or are about to have, more than one environment and more than one kind of resource (cloud objects, machines, workloads), and you can name who may apply changes to each. [own: ownership per layer is the input]

@@ -6,12 +6,14 @@ evidence: moderate
 thresholds: derived
 decision: where to spend a finite reliability budget (redundancy, rollout safety, degradation paths) given the faults that actually cost you availability
 tools: infra-kubernetes
-related: durability-and-recovery, backpressure-and-overload, deployment-substrate-choice, configuration-and-safe-rollout
+related: durability-and-recovery, backpressure-and-overload, deployment-substrate-choice, configuration-and-safe-rollout, incident-class-triage-and-prevention, maintainability-requirements-as-checks, cell-based-blast-radius, failfast-and-restart-masking, fault-injection-in-production
 ---
 ## When
 Preconditions: You have an incident history of at least a few quarters classified by trigger (deploy, configuration, dependency, capacity, hardware), the minutes lost per class, and a recovery time you have demonstrated in a drill. [own: spending needs measured loss per class]
 Scale: Allowed downtime is (1 - availability) x window: 99.9% over 30 days (43200 minutes) is 43.2 minutes and 99.99% is 4.32 minutes, shorter than most human response times, so only automated recovery can meet it. [own: arithmetic on a 30-day month]
 ## Choose
+- Bound the blast radius by giving each key or customer its own small replicated cell, placed close to the clients that use it, so one failure reaches a known fraction of customers. [cite: paper:millions-of-tiny-databases]
+- Count operator actions and configuration among the main outage causes and budget automation for them, not only hardware redundancy. [cite: paper:why-do-computers-stop]
 - Rank classes by minutes lost and fund the largest first; if most minutes come from changes you shipped, rollout safety and one-step rollback beat extra replicas. [cite: paper:what-bugs-cause-production-cloud-incidents]
 - Treat configuration as code with the same review and staged rollout, since configuration faults are common and hit all replicas at once. [cite: paper:empirical-study-configuration-errors]
 - Compute the ceiling from the dependency chain: serial dependencies multiply, so ten at 99.9% give 0.999^10, about 99.0%. [own: product rule, which assumes the failures are independent]

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which consistency level each operation needs given its latency and availability cost
 tools: db-postgres, db-mongo
-related: leader-follower-read-consistency, consensus-when-you-need-it
+related: leader-follower-read-consistency, consensus-when-you-need-it, cache-consistency-at-scale, leaderless-quorum-stores, linearizability-scope-and-verification, multi-region-write-topology, partition-behavior-per-operation, serializable-implementation-choice, causal-consistency-across-regions
 ---
 ## When
 Preconditions: Each operation has a stated invariant it must preserve, and you know the round-trip time between replicas in milliseconds and whether the operation must survive a partition. [own: invariants and round-trip time are the inputs]

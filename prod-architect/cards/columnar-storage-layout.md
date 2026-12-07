@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether analytical data is stored column by column with compression, and how it is sorted and partitioned
 tools: db-clickhouse
-related: oltp-vs-analytics-store, analytical-query-execution, blob-and-object-storage, time-series-storage, dataframe-and-array-data-model
+related: oltp-vs-analytics-store, analytical-query-execution, blob-and-object-storage, time-series-storage, dataframe-and-array-data-model, analytical-scan-serving-architecture, batch-pipeline-design, parallel-scan-work-distribution, separate-compute-from-storage-warehouse
 ---
 ## When
 Preconditions: Queries scan many rows but few columns, writes arrive in batches or appends, and you can name the one or two columns most filters use. [own: column layout only helps when unread columns can be skipped]

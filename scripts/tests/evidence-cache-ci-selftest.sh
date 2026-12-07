@@ -361,7 +361,31 @@ t_shardbig() { # an oversized I or N is the script's own message and exit 2, not
     check "--shard $a: exit 2 with the script's message" "2 yes" "$rc $([[ "$o" == suite-inputs-ci:\ --shard* && "$o" != *"integer expected"* ]] && echo yes || echo no)"
   done
 }
-CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig"
+t_shardzero() { # I/N are plain decimals: a leading zero (bash reads 08 as octal and aborts the filter, which then lists EVERY suite) is a usage error, exit 2, nothing listed
+  newcase4 shardzero
+  local o rc a
+  for a in 08/4 1/08 00/4 0/08 4/4 1/0 a/4 1/ /4 -1/4; do
+    o=$(ci_run --all --list --shard "$a"); rc=$?
+    check "--shard $a: exit 2, the script's message, no suite listed" "2 yes" "$rc $([[ "$o" == suite-inputs-ci:\ --shard* && "$o" != *selftest.sh* && "$o" != *"value too great"* ]] && echo yes || echo no)"
+  done
+  for a in 0/4 3/4 1/2; do
+    o=$(ci_run --all --list --shard "$a"); rc=$?
+    check "--shard $a still works (exit 0, no usage error)" "0 yes" "$rc $([[ "$o" != *"--shard wants"* && "$o" != *"value too great"* ]] && echo yes || echo no)"
+  done
+}
+t_shardempty() { # --shard given with an EMPTY value (an unset CI matrix variable), or as the last argument with none, is a usage error, exit 2, nothing listed; no --shard lists everything
+  newcase4 shardempty
+  local o rc
+  o=$(ci_run --all --list --shard ''); rc=$?
+  check "--shard '' (empty value): exit 2, the script's message, no suite listed" "2 yes" "$rc $([[ "$o" == *"got an empty value"* && "$o" != *selftest.sh* ]] && echo yes || echo no)"
+  o=$(ci_run --all --list --shard); rc=$?
+  check "--shard as the last argument (no value): exit 2, no suite listed" "2 yes" "$rc $([[ "$o" == suite-inputs-ci:\ --shard* && "$o" != *selftest.sh* ]] && echo yes || echo no)"
+  o=$(ci_run --all --list --shard 0/0); rc=$?
+  check "--shard 0/0: exit 2 and the message says the denominator must be >= 1" "2 yes" "$rc $([[ "$o" == *"denominator N >= 1"* && "$o" != *"leading zero"* ]] && echo yes || echo no)"
+  o=$(ci_run --all --list); rc=$?
+  check "no --shard at all still lists the suites (exit 0)" "0 yes" "$rc $([[ "$o" == *selftest.sh* ]] && echo yes || echo no)"
+}
+CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig shardzero shardempty"
 
 run_cases() {
   local c
@@ -392,7 +416,10 @@ derived-rule-removed@@tsvlookup=  return 1@@dhit dout
 only-first-pathspec-keyed@@sub:ws=("${ROW[@]:1}" "$1" scripts/run-once.sh=>ws=("${ROW[@]:1:1}" "$1" scripts/run-once.sh@@dmulti
 sic-tracer-status-swallowed@@sub:exec bash "$tracer" --tsv "$tsv" "${suites[@]}"=>bash "$tracer" --tsv "$tsv" "${suites[@]}" || true; exit 0@@citracerrc
 sic-recorder-not-a-shared-input@@sub: scripts/evidence-record.sh scripts/gate-run-cached.sh=> scripts/gate-run-cached.sh@@ciall
-sic-shard-huge-number-unguarded@@sub:[ ${#shard} -le 19 ]=>true@@shardbig'
+sic-shard-huge-number-unguarded@@sub:[ ${#shard} -le 19 ]=>true@@shardbig
+sic-shard-leading-zero-accepted@@sub:in 0/[1-9]*|[1-9]*/[1-9]*) ;;=>in *) ;;@@shardzero
+sic-shard-flag-seen-not-tracked@@sub:shard=$2; shardset=1; shift 2=>shard=$2; shift 2@@shardempty
+sic-shard-empty-message-removed@@sub:[ -n "$shard" ] || { echo "suite-inputs-ci: --shard wants I/N, got an empty value" >&2; exit 2; }=>:@@shardempty'
 
 mutate_sub() { # file OLD=>NEW: replace the one literal occurrence (a mutant of a script that carries no marker); anything but exactly one hit leaves the file alone
   local f=$1 old=${2%%=>*} new=${2#*=>} n

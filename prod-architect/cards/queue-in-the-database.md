@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether to use a table in the primary database as the queue or outbox before adding a broker
 tools: db-postgres
-related: log-vs-queue-messaging, stream-processing-semantics
+related: log-vs-queue-messaging, stream-processing-semantics, change-data-capture
 ---
 ## When
 Preconditions: The work item must commit atomically with a business write, volume is known, and the team does not yet run a broker. [own: atomicity with the write is the deciding property]

@@ -1,0 +1,1 @@
+{"index":"app-orders","body":{"size":0,"aggs":{"c":{"terms":{"field":"customer_id","size":100000}}}}}

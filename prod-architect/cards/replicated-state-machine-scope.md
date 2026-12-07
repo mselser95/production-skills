@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: what a replicated state machine guarantees, and whether to pay for Byzantine fault tolerance
 tools:
-related: consensus-when-you-need-it, ordering-and-clocks
+related: consensus-when-you-need-it, ordering-and-clocks, deterministic-transaction-ordering, event-sourcing-and-cqrs, replication-protocol-fault-model, byzantine-vs-crash-fault-tolerance
 ---
 ## When
 Preconditions: You are considering replicating a service by feeding every replica the same ordered commands, and you can state whether failures are crashes only or include arbitrary or malicious behavior. [own: the fault model is the first input]

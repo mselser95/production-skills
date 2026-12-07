@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: what to instrument at birth: traces across calls, bounded-cardinality metrics, a time-series store and sampling
 tools: infra-kubernetes
-related: tail-latency-and-fanout, oltp-vs-analytics-store
+related: tail-latency-and-fanout, oltp-vs-analytics-store, incident-class-triage-and-prevention, latency-percentiles-and-slo-budgets, maintainability-requirements-as-checks, metrics-store-availability-over-consistency, time-series-storage, gray-failure-and-differential-observability, operations-friendly-service-design
 ---
 ## When
 Preconditions: A service makes a call to another process or store [own: any remote call needs a trace], and nobody can yet answer where a slow request spent its time. Checkable state: share of requests with a trace id, and number of distinct label values per metric.

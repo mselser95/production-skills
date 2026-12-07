@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: how personal data is minimised, audited and erased across the source store and every derived copy
 tools: db-postgres, broker-kafka
-related: derived-data-and-reprocessing, multi-tenancy-data-isolation, blob-and-object-storage, event-sourcing-and-cqrs
+related: derived-data-and-reprocessing, multi-tenancy-data-isolation, blob-and-object-storage, event-sourcing-and-cqrs, personal-data-collection-and-retention-limits
 ---
 ## When
 Preconditions: You have an inventory of personal data fields, where each lives (source, derived stores, logs, backups) and a legal retention period for each. [own: erasure can only reach copies you know exist]

@@ -4,8 +4,8 @@ cite: paper:dynamo
 evidence: moderate
 thresholds: derived
 decision: whether a leaderless quorum store fits better than a single-leader database
-tools:
-related: conflict-resolution-multi-writer, consistency-model-choice
+tools: db-cassandra
+related: conflict-resolution-multi-writer, consistency-model-choice, partition-behavior-per-operation
 ---
 ## When
 Preconditions: Writes must stay accepted during node loss or partition, access is by primary key one key at a time, and the business can reconcile concurrent versions of a key. [own: the three conditions are our fitness test]
@@ -32,4 +32,4 @@ You gain write availability and no failover step, and pay with application-visib
 ## Alternatives
 - Single-leader relational database with synchronous standby, built with db-postgres.
 - Document store with replica sets and majority write concern, built with db-mongo.
-- Leaderless wide-column store; none in tree.
+- Wide-column store with tunable quorums, built with db-cassandra as a single node for development and CI (the module ships no multi-node topology); it wins when writes must stay available across node loss and the access paths are known in advance, while replication factor, consistency levels and repair stay yours to design.
