@@ -2,7 +2,7 @@
 """sqlite-behaviour-test.py [GROUP...]: behaviour tests for bootstrap/migrate.py, observability/collect.py and
 gates/explain-check.py (stdlib only). Groups: rebuild drop refuse race collector seed (default: all); `group:key` runs one scenario (race:two race:hook race:retry race:eight seed:hard seed:unseedable seed:plan seed:scanok).
 Each case prints `PASS name` or `FAIL name: why`; the last line is `behaviour: N ok, M failed`; exit 1 on any failure."""
-import hashlib, importlib.util, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import hashlib, importlib.util, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 MOD = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -44,6 +44,10 @@ def seeded(td, extra, items=1, moves=5):
     c.commit(); c.close()
     for name, text in extra.items(): open(mdir + "/" + name, "w").write(text)
     return db, mdir
+RUNNER = MOD + "/scripts/tests/sqlite-migrate-runner.py"
+def traced(rf, db, mdir):
+    """argv that runs the UNMODIFIED migrator under the statement-trace runner, which writes rf (BEGIN seen) and rf.locked (lock held)."""
+    return [sys.executable, "-I", "-B", RUNNER, rf, M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"]
 def wait_ready(files, ps, limit=60.0):
     """Bounded wait until every ready file exists. Returns "" or a clear reason (timeout, or a child that died first)."""
     t_end = time.time() + limit
@@ -167,11 +171,10 @@ with tempfile.TemporaryDirectory() as td:
             h = sqlite3.connect(db, isolation_level=None); h.execute("PRAGMA journal_mode=WAL")
             h.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT")
             h.execute("BEGIN IMMEDIATE")           # we hold the write lock: both migrators read the (empty) ledger, then queue behind us
-            # Each migrator creates its ready file (MIGRATE_TEST_READY_FILE, a test-only hook) after its ledger peek and right before it
-            # waits for the write lock; we commit only once both files exist. No /proc, no settle sleep: readiness is signalled, not guessed.
+            # Each migrator runs under sqlite-migrate-runner.py, which creates its ready file when the migrator starts BEGIN (after its ledger
+            # peek, right before the write-lock wait); the shipped migrate.py has no test hook. We commit only once both files exist. No /proc, no settle sleep: readiness is signalled, not guessed.
             readies = [d + "/ready%d" % k for k in range(2)]
-            ps = [subprocess.Popen([sys.executable, "-I", "-B", M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"],
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, MIGRATE_TEST_READY_FILE=rf)) for rf in readies]
+            ps = [subprocess.Popen(traced(rf, db, mdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for rf in readies]
             miss = wait_ready(readies, ps)
             case("two-migrators-signal-ready", not miss, miss)
             if miss:
@@ -183,23 +186,22 @@ with tempfile.TemporaryDirectory() as td:
             case("two-migrators-apply-each-once", applied == 3 and count(db, "schema_migrations") == 3, "applied lines=%d" % applied)
 
         if W("race", "hook"):
-            d, mdir = mkdir(td); db = d + "/inert.db"; rf = d + "/ready-inert"
-            env0 = {k: v for k, v in os.environ.items() if k != "MIGRATE_TEST_READY_FILE"}
-            r = subprocess.run([sys.executable, "-I", "-B", M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"], capture_output=True, text=True, env=env0, cwd=d)
-            case("ready-hook-inert-when-unset", r.returncode == 0 and not os.path.exists(rf) and not any(n.startswith("ready") for n in os.listdir(d)), "rc=%d files=%s" % (r.returncode, sorted(os.listdir(d))))
+            # The shipped migrator carries no test hook: no READY/MIGRATE_TEST name, and no environment lookup at all (its only inputs are argv).
+            src = open(M + "/bootstrap/migrate.py", encoding="utf-8").read()
+            envs = re.findall(r"os\.environ|os\.getenv|os\.putenv|environ\b", src)
+            case("shipped-migrate-has-no-test-hook", "MIGRATE_TEST" not in src and "READY" not in src and not envs, "env lookups=%s" % envs)
             d, mdir = mkdir(td); db = d + "/sig.db"; rf = d + "/ready-sig"
-            r = subprocess.run([sys.executable, "-I", "-B", M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"], capture_output=True, text=True, env=dict(os.environ, MIGRATE_TEST_READY_FILE=rf))
-            case("ready-hook-signals-when-set", r.returncode == 0 and os.path.exists(rf), "rc=%d exists=%s" % (r.returncode, os.path.exists(rf)))
+            r = subprocess.run(traced(rf, db, mdir), capture_output=True, text=True)
+            case("runner-signals-ready-and-locked", r.returncode == 0 and os.path.exists(rf) and os.path.exists(rf + ".locked"), "rc=%d ready=%s locked=%s %s" % (r.returncode, os.path.exists(rf), os.path.exists(rf + ".locked"), r.stderr[-100:]))
 
         if W("race", "hook"):
             # A migrator must BLOCK on the write lock, not slip past it (BEGIN IMMEDIATE, not a deferred BEGIN): while we hold the lock its
-            # `.locked` marker (written right after BEGIN IMMEDIATE returns) must never appear; one-sided, so a correct runner is never red.
+            # `.locked` marker (written by the runner when the statement after BEGIN starts, i.e. once BEGIN returned) must never appear; one-sided, so a correct runner is never red.
             d, mdir = mkdir(td); db = d + "/lk.db"; rf = d + "/ready-lk"
             h = sqlite3.connect(db, isolation_level=None); h.execute("PRAGMA journal_mode=WAL")
             h.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT")
             h.execute("BEGIN IMMEDIATE")
-            p = subprocess.Popen([sys.executable, "-I", "-B", M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, MIGRATE_TEST_READY_FILE=rf))
+            p = subprocess.Popen(traced(rf, db, mdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             miss = wait_ready([rf], [p]); early = False
             if not miss:
                 t_end = time.time() + 1.5

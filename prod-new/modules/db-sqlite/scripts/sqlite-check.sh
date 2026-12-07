@@ -32,17 +32,21 @@
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 R=$(cd "$(dirname "$0")/.." && pwd)
-ONLY=""; MANIFEST=""
+ONLY=""; MANIFEST=""; BATCH=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --root) [ "$#" -ge 2 ] || { echo "usage: sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2 ;;
     --manifest) MANIFEST=1; shift ;;
     --only) [ "$#" -ge 2 ] || { echo "usage: sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; ONLY=$2; shift 2 ;;
-    *) echo "usage: sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2 ;;
+    --batch) [ "$#" -ge 2 ] || { echo "usage: sqlite-check.sh --batch FILE" >&2; exit 2; }; BATCH=$2; shift 2 ;;
+    *) echo "usage: sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE] | --batch FILE" >&2; exit 2 ;;
   esac
 done
 export SQLITE_CHECK_ONLY=$ONLY SQLITE_CHECK_MANIFEST=$MANIFEST
-exec python3 -I -B - "$R" <<'PY'
+# The check itself is the python text SRC. Normal run: `python3 -c SRC ROOT`. --batch FILE (lines `ROOT<TAB>MANIFEST<TAB>ONLY`, the selftest's
+# speed path): ONE interpreter runs SRC once per line, in a fresh namespace with its own env, stdout captured; the output per line is
+# `### ROOT rc` followed by that run's lines, so a verdict is the same text a separate process would have printed.
+IFS= read -r -d '' SRC <<'PY'
 import glob, json, os, re, shutil, subprocess, sys, tempfile
 R = sys.argv[1]; M = R + "/sqlite"; O = M + "/observability"
 fails = []
@@ -60,23 +64,6 @@ for dp, dn, fn in os.walk(R):
             fail("HYGIENE", "%s does not belong in the tree" % os.path.relpath(os.path.join(dp, n), R))
 
 # MODULE-JSON
-def repo_units(text):
-    """The `units:` list of a repo.yaml, flow ({ k: "v", ... }) or block (- k: v / k: v) entries, keys in any order."""
-    units, cur, inu = [], None, False
-    for raw in text.splitlines():
-        l = re.sub(r"\s+#.*$", "", raw).rstrip()
-        if not l.strip() or l.lstrip().startswith("#"): continue
-        if re.match(r"^units:\s*$", l): inu = True; continue
-        if not inu: continue
-        if not l[0].isspace() and not l.startswith("-"): inu = False; continue
-        kv = lambda s: {k: v.strip().strip("\"'") for k, v in re.findall(r"([A-Za-z_]+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)", s)}
-        m = re.match(r"^\s*-\s*\{(.*)\}\s*$", l)
-        if m: units.append(kv(m.group(1))); cur = None; continue
-        m = re.match(r"^\s*-\s*([A-Za-z_]+:.*)$", l)
-        if m: cur = kv(m.group(1)); units.append(cur); continue
-        m = re.match(r"^\s+([A-Za-z_]+:.*)$", l)
-        if m and cur is not None: cur.update(kv(m.group(1)))
-    return units
 
 # --manifest: module.json at a module root is never placed by the assembler, so the manifest rule belongs to the module tree only.
 # The module's own selftest passes --manifest; the shipped Makefile targets (what a generated repo runs) do not.
@@ -88,8 +75,11 @@ if os.environ.get("SQLITE_CHECK_MANIFEST"):
     except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
 # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
 if os.path.isfile(R + "/repo.yaml"):
-    if {"id": "sqlite", "kind": "database", "language": "sqlite", "path": "sqlite"} not in [{k: x.get(k) for k in ("id", "kind", "language", "path")} for x in repo_units(rd(R + "/repo.yaml"))]:
-        fail("REPO-YAML", "repo.yaml has no unit sqlite database/database/sqlite path sqlite")
+    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts"); import repo_units
+    try:
+        if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "sqlite", "kind": "database", "language": "sqlite", "path": "sqlite"}):
+            fail("REPO-YAML", "repo.yaml has no unit sqlite database/database/sqlite path sqlite")
+    except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
 
 # PRAGMAS
 def num(v):
@@ -233,3 +223,19 @@ if fails:
     print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1)
 print("FAIL 0")
 PY
+DRV='import contextlib, io, os, sys
+src, lst = sys.argv[1], sys.argv[2]
+code = compile(src, "sqlite-check", "exec")
+saved = list(sys.path)
+for ln in open(lst):
+    root, man, only = ln.rstrip("\n").split("\t")
+    os.environ["SQLITE_CHECK_ONLY"] = only; os.environ["SQLITE_CHECK_MANIFEST"] = man
+    sys.argv = ["-c", root]; buf = io.StringIO(); rc = 0
+    with contextlib.redirect_stdout(buf):
+        try: exec(code, {"__name__": "__main__"})
+        except SystemExit as e: rc = e.code or 0
+        except Exception as x: rc = 99; print("FAIL CHECK-CRASH: %r" % x)
+    sys.path[:] = saved; sys.modules.pop("repo_units", None)
+    print("### %s %s" % (root, rc)); print(buf.getvalue(), end="")'
+if [ -n "$BATCH" ]; then exec python3 -I -B -c "$DRV" "$SRC" "$BATCH"; fi
+exec python3 -I -B -c "$SRC" "$R"
