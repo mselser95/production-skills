@@ -34,3 +34,11 @@ Pinning infrastructure and parsing sources still left bypasses, all of one shape
 - **The tool's own notion of "generated" or "ignored"** (file-name patterns, header markers) is the list to refuse; take it from the tool's documentation, not from memory.
 - **Skips on cited tests.** A test named by production.yaml cannot carry the framework's skip marker.
 - Residual, documented not enforced: the check cannot pin itself; re-pinning is self-approving unless the workflow compares the pin table with the base ref and annotates.
+
+## Fourth lesson (2026-12-07, review of service-php): the check that runs is the BASE's, tests cannot exit green, purity is an allowlist
+
+- **The shipped check cannot pin itself**, and three modules stopped there. Do the part code can do: on a pull request the pinned workflow runs the check taken from the BASE ref (`git show <base>:gates/unit-check…` into a temp file) against the PR's tree, and fails if the PR's copy differs from the base's unless the diff is the pin table only — in which case it prints the moved pins as an annotation. What remains (a PR that edits the workflow itself) needs repository settings; README says exactly that and never claims `gates/*` is pinned when it is not.
+- **Lock files**: a locked package's source must match the package (owner/repo derived from its name or an allowlist), its version must satisfy the manifest constraint, and a locked package cannot add autoload or install hooks. A hash that is merely present proves nothing.
+- **A test run that fails must exit non-zero whatever the test code does**: the runner is configured to fail on skipped, incomplete, risky and warning; test sources may not call exit, register a shutdown handler, or carry the framework's skip or platform-requirement markers.
+- **Purity of the core zone is an ALLOWLIST** of permitted functions, classes and language constructs, parsed with the language's real parser; a denylist of impure calls always misses some (time, process, output, randomness, superglobals, dynamic callables, variable variables).
+- **Readiness during drain** is asserted by a test that observes it, or the README does not claim it.
