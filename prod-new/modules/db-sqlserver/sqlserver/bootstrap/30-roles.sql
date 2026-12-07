@@ -1,0 +1,30 @@
+-- Roles, contained users and grants (run as ops_admin inside database app). Users are CONTAINED: the password lives in the database, no server
+-- login exists for the application, and a restore on another instance brings the users along. Passwords arrive as hex (see lib.sh hex16le).
+IF DATABASE_PRINCIPAL_ID(N'r_app_rw') IS NULL CREATE ROLE r_app_rw AUTHORIZATION dbo;
+IF DATABASE_PRINCIPAL_ID(N'r_app_ro') IS NULL CREATE ROLE r_app_ro AUTHORIZATION dbo;
+IF DATABASE_PRINCIPAL_ID(N'r_migrator') IS NULL CREATE ROLE r_migrator AUTHORIZATION dbo;
+GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::app TO r_app_rw;
+GRANT SELECT ON SCHEMA::app TO r_app_ro;
+GRANT CREATE TABLE, CREATE VIEW TO r_migrator;
+GRANT ALTER, REFERENCES, SELECT ON SCHEMA::app TO r_migrator;
+GRANT SELECT, INSERT ON OBJECT::migrations.ledger TO r_migrator;
+DROP USER IF EXISTS app_rw;
+DECLARE @pw_app_rw nvarchar(128) = CAST(0x$(APP_RW_HEX) AS nvarchar(128));
+DECLARE @sql_app_rw nvarchar(400) = N'CREATE USER app_rw WITH PASSWORD = ' + QUOTENAME(@pw_app_rw, N'''') + N', DEFAULT_SCHEMA = app';
+EXEC (@sql_app_rw);
+DROP USER IF EXISTS app_ro;
+DECLARE @pw_app_ro nvarchar(128) = CAST(0x$(APP_RO_HEX) AS nvarchar(128));
+DECLARE @sql_app_ro nvarchar(400) = N'CREATE USER app_ro WITH PASSWORD = ' + QUOTENAME(@pw_app_ro, N'''') + N', DEFAULT_SCHEMA = app';
+EXEC (@sql_app_ro);
+DROP USER IF EXISTS app_migrator;
+DECLARE @pw_app_migrator nvarchar(128) = CAST(0x$(APP_MIGRATOR_HEX) AS nvarchar(128));
+DECLARE @sql_app_migrator nvarchar(400) = N'CREATE USER app_migrator WITH PASSWORD = ' + QUOTENAME(@pw_app_migrator, N'''') + N', DEFAULT_SCHEMA = app';
+EXEC (@sql_app_migrator);
+DROP USER IF EXISTS app_backup;
+DECLARE @pw_app_backup nvarchar(128) = CAST(0x$(APP_BACKUP_HEX) AS nvarchar(128));
+DECLARE @sql_app_backup nvarchar(400) = N'CREATE USER app_backup WITH PASSWORD = ' + QUOTENAME(@pw_app_backup, N'''') + N', DEFAULT_SCHEMA = app';
+EXEC (@sql_app_backup);
+ALTER ROLE r_app_rw ADD MEMBER app_rw;
+ALTER ROLE r_app_ro ADD MEMBER app_ro;
+ALTER ROLE r_migrator ADD MEMBER app_migrator;
+ALTER ROLE db_backupoperator ADD MEMBER app_backup;

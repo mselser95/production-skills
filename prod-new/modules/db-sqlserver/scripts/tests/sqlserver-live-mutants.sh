@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# sqlserver-live-mutants.sh - MANUAL lane, needs Docker and ACCEPT_EULA=Y, not in CI (a live run is minutes under emulation; one stack at a time). The live
+# script's own mutation proof: it runs scripts/sqlserver-live.sh once on an UNMUTATED copy of the unit (the control must be green), then once per breakage of a
+# copy (SQLSERVER_MUT_DIR); every breakage must turn the live run RED, and a mutation that changes nothing is a failure. Each run has a timeout.
+# MUT_ONLY="part;part" runs the control plus the mutants whose name contains one of the parts.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+MOD=$(cd "$HERE/../.." && pwd)
+W=$(mktemp -d "${TMPDIR:-/tmp}/sqlmut.XXXXXX"); trap 'case $W in */sqlmut.*) rm -rf -- "$W";; esac' EXIT
+ok=0; bad=0
+RUN_TIMEOUT=${MUT_RUN_TIMEOUT:-1700}
+fresh() { rm -rf -- "${W:?}/u"; mkdir -p "$W/u"; tar -C "$MOD/sqlserver" --exclude='secrets/mssql_*_password' --exclude='secrets/mssql_ca' -cf - . | tar -C "$W/u" -xf -; }
+sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; t=${s/"$old"/"$new"}; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
+run() { SQLSERVER_MUT_DIR=$W/u timeout "$RUN_TIMEOUT" bash "$MOD/scripts/sqlserver-live.sh" >"$W/out.txt" 2>&1; }
+fresh; if run; then echo "ok   control: unmutated copy is green ($(grep -c '^PASS' "$W/out.txt") PASS)"; ok=$((ok+1)); else echo "FAIL control is not green"; grep -v 'spid|Logon' "$W/out.txt" | tail -8; exit 1; fi
+selected() { [ -z "${MUT_ONLY:-}" ] && return 0; local x; IFS=";" read -ra parts <<<"$MUT_ONLY"; for x in "${parts[@]}"; do [[ $1 == *"$x"* ]] && return 0; done; return 1; }
+mutant() { local name=$1; shift; selected "$name" || return 0; fresh; if ! "$@"; then echo "FAIL $name: mutation not applied"; bad=$((bad+1)); return; fi
+  if run; then echo "FAIL $name: live run stayed GREEN"; bad=$((bad+1)); else echo "ok   $name -> RED ($(grep -c '^FAIL' "$W/out.txt") FAIL lines)"; ok=$((ok+1)); fi; }
+mutant "TLS 1.0 allowed" sub conf/mssql.conf 'tlsprotocols = 1.2' 'tlsprotocols = 1.0'
+mutant "read-only role granted INSERT" sub bootstrap/30-roles.sql 'GRANT SELECT ON SCHEMA::app TO r_app_ro;' 'GRANT SELECT, INSERT ON SCHEMA::app TO r_app_ro;'
+mutant "migrator granted UPDATE on the ledger" sub bootstrap/30-roles.sql 'GRANT SELECT, INSERT ON OBJECT::migrations.ledger TO r_migrator;' 'GRANT SELECT, INSERT, UPDATE ON OBJECT::migrations.ledger TO r_migrator;'
+mutant "app role granted CREATE TABLE" sub bootstrap/30-roles.sql 'GRANT SELECT ON SCHEMA::app TO r_app_ro;' 'GRANT SELECT ON SCHEMA::app TO r_app_ro;
+GRANT CREATE TABLE TO r_app_rw;'
+mutant "app_rw made db_owner" sub bootstrap/30-roles.sql 'ALTER ROLE r_app_rw ADD MEMBER app_rw;' 'ALTER ROLE db_owner ADD MEMBER app_rw;'
+mutant "backup user can read tables" sub bootstrap/30-roles.sql 'ALTER ROLE db_backupoperator ADD MEMBER app_backup;' 'ALTER ROLE db_backupoperator ADD MEMBER app_backup;
+ALTER ROLE db_datareader ADD MEMBER app_backup;'
+mutant "monitor granted CONTROL SERVER" sub bootstrap/10-server.sql 'GRANT VIEW SERVER STATE TO monitor;' 'GRANT VIEW SERVER STATE, CONTROL SERVER TO monitor;'
+mutant "sa left enabled" sub bootstrap/10-server.sql 'ALTER LOGIN sa DISABLE;' 'ALTER LOGIN sa ENABLE;'
+mutant "READ_COMMITTED_SNAPSHOT off" sub bootstrap/20-database.sql 'SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE' 'SET READ_COMMITTED_SNAPSHOT OFF WITH ROLLBACK IMMEDIATE'
+mutant "auto-shrink on" sub bootstrap/20-database.sql 'SET AUTO_SHRINK OFF' 'SET AUTO_SHRINK ON'
+mutant "Query Store off" sub bootstrap/20-database.sql 'QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = AUTO, MAX_STORAGE_SIZE_MB = 256, CLEANUP_POLICY = (STALE_QUERY_THRESHOLD_DAYS = 30))' 'QUERY_STORE = OFF'
+mutant "trustworthy on" sub bootstrap/20-database.sql 'SET TRUSTWORTHY OFF' 'SET TRUSTWORTHY ON'
+mutant "runner opens no transaction" sub bootstrap/migrate.sh "'SET XACT_ABORT ON;' 'BEGIN TRANSACTION;'" "'SET XACT_ABORT ON;'"
+echo "$ok ok, $bad failed"; [ "$bad" -eq 0 ]

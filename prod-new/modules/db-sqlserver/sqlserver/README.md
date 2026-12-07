@@ -1,0 +1,93 @@
+# sqlserver - single-node SQL Server for development and CI
+
+One SQL Server 2022 instance (Linux container, image pinned by digest in `image.lock`), a database `app`, three roles, a forward-only migration
+runner with a ledger, a backup job and health queries. `make check-fast` is the hermetic gate (no Docker); `make test` is the live lane.
+The reasons behind every setting are in `PRACTICES.md`.
+
+## Licence and edition: read before you use it
+
+- The image runs the **Developer** edition (`MSSQL_PID=Developer`). Developer is free for development and test and is **not licensed for production**.
+  This module is a dev/CI topology and says so as a limit: before production, set the edition you have bought (Standard, Enterprise, or a licensed
+  cloud service) and review the licence terms with whoever owns them. Nothing here is a production deployment.
+- The server starts only when the person running it has accepted Microsoft's licence terms: export `ACCEPT_EULA=Y` yourself.
+  `compose.yml` passes the variable through and never sets it; an empty value makes the server refuse to start. Read the terms first.
+- Image digest and tag live only in `image.lock`; `scripts/sqlserver-check.sh` fails if `compose.yml` differs. The image is amd64 only
+  (on an arm64 host it runs under emulation and is slow; first start takes about a minute).
+
+## What you get
+
+| Piece | Where |
+|---|---|
+| Server, bootstrap job, backup job (hardened: read-only root, no capabilities, non-root uid 10001, loopback port only) | `compose.yml` |
+| TLS 1.2 forced, AEAD ciphers only, agent and telemetry off | `conf/mssql.conf` (read at start, mounted read-only) |
+| Administrator `ops_admin` (sysadmin), `sa` **disabled** after the first start | `bootstrap/05-admin.sql`, `10-server.sql` |
+| Database `app`: contained, READ_COMMITTED_SNAPSHOT ON, Query Store ON, no auto-shrink/auto-close, fixed-MB file growth | `bootstrap/20-database.sql`, `conf/settings.table` |
+| Contained users `app_rw`, `app_ro`, `app_migrator`, `app_backup`; login `monitor` (VIEW SERVER STATE only) | `bootstrap/30-roles.sql` |
+| Numbered forward-only migrations, ledger `migrations.ledger` | `migrations/`, `bootstrap/migrate.sh`, `bootstrap/migration_policy.py` |
+| Backup job (CHECKSUM, COMPRESSION) | `bootstrap/backup.sh` |
+| Health and metrics queries | `observability/health-queries.sql` |
+
+## Run it
+
+```
+bash sqlserver/bootstrap/tls-init.sh /path/to/secrets        # throwaway CA, server certificate, random passwords (dev only)
+export SQLSERVER_SECRETS_DIR=/path/to/secrets ACCEPT_EULA=Y   # you accept the licence terms
+export MIGRATE_POLICY_RECEIPT=$(python3 -I sqlserver/bootstrap/migration_policy.py --receipt sqlserver/migrations)
+bash sqlserver/bootstrap/dc.sh up -d --wait sqlserver
+bash sqlserver/bootstrap/dc.sh run --rm bootstrap             # admin, sa disabled, database, roles, migrations
+bash sqlserver/bootstrap/dc.sh --profile backup run --rm backup
+bash sqlserver/bootstrap/dc.sh down -v
+```
+
+On a Linux host `chown 10001` the secret files (Docker Desktop maps ownership by itself). Real deployments replace `tls-init.sh` with
+certificates from your CA and passwords from your secret store; the file names stay.
+
+## Roles (least privilege)
+
+| Account | Kind | May | May not |
+|---|---|---|---|
+| `ops_admin` | login, sysadmin | bootstrap and operations | be used by an application |
+| `sa` | login | nothing: **disabled** after the first start | log in |
+| `app_rw` | contained user, role `r_app_rw` | SELECT/INSERT/UPDATE/DELETE on schema `app` | create or alter objects, read the ledger |
+| `app_ro` | contained user, role `r_app_ro` | SELECT on schema `app` | write anything |
+| `app_migrator` | contained user, role `r_migrator` | CREATE TABLE/VIEW, ALTER on schema `app`, SELECT+INSERT on the ledger | edit or drop the ledger, GRANT, touch the server |
+| `app_backup` | contained user, `db_backupoperator` | BACKUP DATABASE | read tables |
+| `monitor` | login | VIEW SERVER STATE | read application data |
+
+No application account is in sysadmin or db_owner; no `CONTROL`, no `ALTER ANY`, no `WITH GRANT OPTION` anywhere (the check enforces the grant set in both
+directions). Why contained users and not logins: see `PRACTICES.md`.
+
+## Isolation decision
+
+`READ_COMMITTED_SNAPSHOT ON` and `ALLOW_SNAPSHOT_ISOLATION ON`: readers read the last committed version and never block writers (and vice versa); the
+cost is version-store space in tempdb and a little CPU. Query code stays at READ COMMITTED; `NOLOCK` / `READUNCOMMITTED` hints are refused by the check.
+
+## Migrations
+
+`migrations/NNNN_snake.sql`, contiguous, forward-only. Each file runs in ONE transaction opened by the runner, starts with `SET XACT_ABORT ON;`, and its
+ledger row is inserted in the same transaction. DDL is transactional on SQL Server, so a half-failed migration leaves nothing behind (the live lane proves it).
+Two migrators queue on an exclusive application lock; the second finds the version applied and skips. An applied file that is edited later is refused.
+Only an allowlist of statements is accepted (CREATE TABLE app.x with a named PRIMARY KEY stating CLUSTERED or NONCLUSTERED, ALTER TABLE app.x ADD one
+item, CREATE INDEX, CREATE VIEW without `*`); there is no destructive mode. Rebuilds and drops are a reviewed operator job outside the runner.
+`MIGRATE_POLICY_RECEIPT` makes the runner refuse files the classifier did not see.
+
+## Backup and restore
+
+`bootstrap/backup.sh` writes `BACKUP DATABASE ... WITH CHECKSUM, COMPRESSION` into the data volume. It is a smoke test, not disaster recovery: the file shares the disk
+with the data. The live lane restores it under another name with `WITH MOVE`, compares row counts and a checksum, and runs `RESTORE VERIFYONLY`.
+
+## Health and metrics
+
+`observability/health-queries.sql` (run as `monitor`): up, encrypted sessions, memory and file counters, blocking, hours since the last full backup, Query Store flag.
+Alert on: no answer; any unencrypted session; page life expectancy collapsing; blocking above 5 s; backup older than 26 h; log growth events.
+
+## Client guidance
+
+Use a current driver and keep verification on: `Encrypt=True;TrustServerCertificate=False;` with the CA in the client's trust store, a connect timeout and a command timeout,
+the contained user as user and `Database=app` in the connection string (a contained user must name its database). Retry only idempotent work and only on
+transient errors (deadlock victim 1205, timeout); never retry a write you cannot prove did not commit. Do not use `sa`.
+
+## Limits
+
+Single node (no availability group, no failover); Developer edition; dev-only throwaway CA; backups on the data disk; recovery model SIMPLE (use FULL plus log backups for point-in-time
+recovery); no TDE (enable with a certificate backed up off the host); the 2022 image ships `sqlcmd`, the 2025 images do not (re-pin with a tools job).
