@@ -270,7 +270,7 @@ def run(overlay=None):
                 want["[" + f + "]="] = "module %s script" % u["mod"]
     for u in mods:  # a service module with the manual neuter lane (service-php): its check wrapper and neuter lane are not run by this repo's Makefile either
         if u["kind"] == "service" and rel_files(u["dir"] + "/scripts/tests/*-neuter.sh"):
-            for pat in ("scripts/*-check.sh", "scripts/tests/*-neuter.sh"):
+            for pat in ("scripts/*-check.sh", "scripts/*-repin.sh", "scripts/tests/*-neuter.sh"):
                 for f in rel_files(u["dir"] + "/" + pat):
                     want["[" + f + "]="] = "module %s script" % u["mod"]
     keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
@@ -278,7 +278,7 @@ def run(overlay=None):
 
     # benchmarks: every module selftest and every assembled-unit suite has a suite-inputs row and a weights row
     si, sw = t.rd("benchmarks/suite-inputs.tsv"), t.rd("benchmarks/selftest-weights.tsv")
-    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("prod-new/modules/service-php/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
+    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("prod-new/modules/service-*/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
     need("suite-inputs.tsv", "\n" + si, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
     need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
 
@@ -308,6 +308,18 @@ def run(overlay=None):
     need("repo-schema.md kinds row (paths)", paths, {"\n%s\n" % u["path"]: "database unit path" for u in mods if u["kind"] == "database"}, "database paths")
     sent = next((l for l in rs.split("\n") if l.startswith("A directory at a fixed path (")), "")
     need("repo-schema.md fixed paths", sent, {"`%s`" % u["path"]: "unit path of " + u["mod"] for u in mods if u["kind"] == "database"}, "database paths")
+
+    # the monorepo-root README names each service language in its toolchain table; the decision card on layering lists every service module
+    rd = t.rd(MR + "/README.md")
+    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)"}
+    for u in mods:
+        if u["kind"] == "service" and u["lang"] not in LABEL:
+            fail("README.md service rows: module %s has language %s with no README label known to this suite" % (u["mod"], u["lang"]))
+    need("README.md service rows", "\n" + rd, {"\n| %s |" % LABEL[u["lang"]]: "service language row of " + u["mod"] for u in mods if u["kind"] == "service" and u["lang"] in LABEL}, "service rows")
+    card = t.rd("prod-architect/cards/end-to-end-and-layering.md")
+    tl = next((l for l in card.split("\n") if l.startswith("tools:")), "")
+    named = "\n" + "\n".join(x.strip() for x in tl[6:].split(",")) + "\n"
+    need("card end-to-end-and-layering.tools", named, {"\n%s\n" % u["mod"]: "service module" for u in mods if u["kind"] == "service"}, "service modules")
     return res
 
 
@@ -381,6 +393,11 @@ MUT += [
 ]
 # service-php: the service kinds had no removal mutation before; one per table a service language is registered in
 MUT += [
+    ("README.md service rows", MR + "/README.md", "\n| PHP (service) |", "\n| PHP (svc) |", "PHP (service)", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-node, service-php, service-python", "service-node, service-python", "service-php", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-repin.sh]=", "[prod-new/modules/service-php/scripts/service-php-repinX.sh]=", "service-php-repin.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
     ("monorepo_check.KINDS", F_MC, '"node", "php")),', '"node")),', "php", "remove"),
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "php", "mongodb"', '"node", "mongodb"', "php", "remove"),
     ("monorepo-ci.yml language case", F_WF, "|node|php|mongodb|", "|node|mongodb|", "php", "remove"),

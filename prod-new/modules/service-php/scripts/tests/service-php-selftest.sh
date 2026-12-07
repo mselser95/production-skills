@@ -290,6 +290,8 @@ if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = workflow-caller ]; then
     sed -i.b -e 's/^VERIFY_RUNS_CHECK_FAST = ("go", /VERIFY_RUNS_CHECK_FAST = ("go", "php", /' "$nr/scripts/monorepo-ci-matrix.py"
     o="$(wcall)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a registered root matrix that lists the unit is red: $(head -c 240 <<<"$o")" || ok "the root matrix script, patched as registration will patch it, lists the unit -> workflow-caller satisfied"
     rm -rf "$nr/scripts"
+  elif [ -n "$MANI" ]; then   # the module tree (module.json present) always has its sibling root module; an assembled repository has none
+    no "precondition: the root module's scripts ($rootmod/scripts) are absent, so the root-matrix cases (unregistered -> RED, registered -> green) cannot run"
   fi
   printf 'name: monorepo-ci\non:\n  pull_request:\njobs:\n  units:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check-fast\n' >"$nr/.github/workflows/monorepo-ci.yml"
   o="$(wcall)"; grep -q "^FAIL workflow-caller: monorepo-ci.yml .*if: false" <<<"$o" && ok "a root workflow whose units job is disabled -> RED (workflow-caller)" || no "disabled root workflow stayed green: $(head -c 200 <<<"$o")"
