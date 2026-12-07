@@ -36,7 +36,7 @@ FENCE = re.compile(r"\A```(?:json)?[ \t]*\r?\n(.*?)\r?\n?```\Z", re.S)
 def emit(m):
     order = ("found", "missed", "false_positives", "non_defect_findings",
              "nonspecific_findings", "context_findings", "unknown_file_findings",
-             "modified_files", "parse_error", "schema_error", "kind")
+             "modified_files", "parse_error", "schema_error", "kind", "findings")
     print(json.dumps({k: m[k] for k in order}, separators=(",", ":")))
 
 
@@ -44,7 +44,7 @@ def blank(kind, **kw):
     m = dict(found=0, missed=0 if kind == "clean" else 1, false_positives=0,
              non_defect_findings=0, nonspecific_findings=0, context_findings=0,
              unknown_file_findings=0, modified_files=False, parse_error=False,
-             schema_error=False, kind=kind)
+             schema_error=False, kind=kind, findings=[])
     m.update(kw)
     return m
 
@@ -190,6 +190,9 @@ def judge(doc, workdir, kind, file=None, start=None, end=None):
     code = []
     for f in doc["findings"]:
         p = norm_path(f["file"], workdir)
+        # (class, severity, file) of EVERY finding, so a run can say WHAT was flagged: enums and a workdir-relative path
+        # only ("?" for a path outside the workdir or not a file), never the agent's free text
+        m["findings"].append([f["class"], f["severity"], p if p is not None else "?"])
         if p is None:
             m["unknown_file_findings"] += 1
         elif is_context(p):

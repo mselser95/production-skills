@@ -82,6 +82,10 @@ if [[ -d "$root" ]]; then
       # (a) RED on the unsolved fixture: empty agent output must FAIL the grader
       w="$tmp/a-work"; rm -rf "$w"; : >"$tmp/empty.txt"
       if ! eval_mkworkdir "$tdir" "$w"; then fail "$t" "fixture/setup could not build a workdir"; continue; fi
+      # (a2) PLAN/DIFF: a fixture that carries a change plan must have the diff do exactly what the plan declares (lib/plandiff.py),
+      # on the very workdir a cell starts from: a review obeys its rules on a plan that lies, so every clean cell would be a false positive
+      pd="$(python3 -I -B "$here/lib/plandiff.py" "$w" 2>/dev/null)" || fail "$t" "plan/diff check could not run"
+      if [[ -n "$pd" ]]; then while IFS= read -r l; do fail "$t" "plan/diff: $l"; done <<<"$pd"; fi
       (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$tmp/empty.txt") >"$tmp/g.out" 2>/dev/null; rc=$?
       [[ $rc -eq 1 ]] || fail "$t" "grader exit $rc on the UNSOLVED fixture, want 1 (vacuous or broken grader)"
       # (b) GREEN on the reference solution
@@ -107,4 +111,4 @@ if (( checked == 0 )); then
   echo "lint: FAIL -- no task found under $root; nothing checked is not a pass" >&2; exit 2
 fi
 if (( fails )); then echo "lint: $fails failure(s) across $checked task(s)" >&2; exit 1; fi
-echo "lint: ok -- $checked task(s): schema, no skill leak, grader RED on unsolved + GREEN on reference, heldout present"
+echo "lint: ok -- $checked task(s): schema, no skill leak, plan matches diff, grader RED on unsolved + GREEN on reference, heldout present"

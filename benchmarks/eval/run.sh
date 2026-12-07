@@ -373,6 +373,17 @@ elif (( cred_places > 0 || cred_kept > 0 )); then cred_error; fi
 if [[ -n "$scrub_fail" ]]; then err="scrub-failed: $scrub_fail"
 elif [[ -n "$tampered" ]] && (( ! cred_scanfail && cred_places == 0 && cred_kept == 0 )); then err="cell-tampered: $tampered"; fi   # an error row: pass false, exit status as for any other row error (0)
 
+# THE EVIDENCE OF THE CELL (always, not only under EVAL_KEEP): the agent's answer, after the credential redaction above and lib/keepcell.py's
+# own scrub (env values, user name, home paths, secret-shaped strings), capped at 64 KiB with a marker, in <out minus .jsonl>/cells/
+# <task>__<arm>__<rep>.txt beside the results file (results/ stays untracked). Not kept when the credential scan itself failed: a
+# capture that could not be checked is not published. A write failure is one stderr line, never a lost row.
+cell_kept=false
+if (( ! cred_scanfail )); then
+  run_id="$(basename "$out")"; run_id="${run_id%.jsonl}"
+  cell_name="$(printf '%s__%s__%s' "$task_id" "$arm" "$rep" | tr -c 'A-Za-z0-9._\n-' '_')"
+  python3 -I -B "$here/lib/keepcell.py" "$outf" "$(dirname "$out")/$run_id/cells/$cell_name.txt" 65536 \
+    && cell_kept=true || echo "run.sh: could not keep the cell's answer ($cell_name)" >&2
+fi
 dur="$(python3 -I -B -c "print($t1 - $t0)")"
 ROW=""
 # make_row: the row text in $ROW, every string of it through the filter (a secret anywhere in it, e.g. a name in an error, is replaced);
@@ -384,6 +395,8 @@ make_row() {
     --grade-exit "$grade_rc" --timed-out "$timed_out" --duration "$dur" \
     --usage-file "$usagef" --grade-file "$gradeo" --sandbox "$sandbox" --order-seed "$order_seed" --skill-sha "$skill_sha" \
     --harness-sha "$harness_sha" --output-file "$outf" --schema "$schema_applies" --ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --error="$err" --out /dev/stdout)" || return 1
+  r="$(printf '%s\n' "$r" | python3 -I -B -c 'import json,sys
+d=json.loads(sys.stdin.read()); d["cell_kept"]=sys.argv[1]=="true"; print(json.dumps(d,sort_keys=True))' "$cell_kept")" || return 1   # was the answer kept (false: the credential scan failed or the write did)
   if [[ -n "$uerr" && -z "$ucls" ]]; then   # a valid answer with unreadable usage: the row says so (tokens/cost are already null)
     r="$(printf '%s\n' "$r" | python3 -I -B -c 'import json,sys
 d=json.loads(sys.stdin.read()); d["usage_error"]=sys.argv[1]; print(json.dumps(d,sort_keys=True))' "$uerr")" || return 1

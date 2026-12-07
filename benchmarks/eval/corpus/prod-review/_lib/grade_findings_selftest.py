@@ -131,6 +131,8 @@ def case(name, content, code, metrics, kind="seeded", wd=BASE):
         bad = []
         if got_code != code:
             bad.append("exit %r != %r" % (got_code, code))
+        if got is not None and "findings" not in metrics:
+            got = {k: v for k, v in got.items() if k != "findings"}   # the triples have their own cases below
         if got != metrics:
             if got is None:
                 bad.append("no single JSON line on stdout")
@@ -364,7 +366,8 @@ for name, kw, want in [
         check("exit 2: " + name, c == want and m is not None and "Traceback" not in err, "exit %r" % c)
     except Exception as e:
         check("exit 2: " + name, False, "crashed: %r" % (e,))
-check("exit 2 leaves a JSON line with kind", run(os.path.join(TMP, "nope"), "")[1] == M(), "")
+_m2 = run(os.path.join(TMP, "nope"), "")[1]
+check("exit 2 leaves a JSON line with kind", _m2 is not None and {k: v for k, v in _m2.items() if k != "findings"} == M(), "")
 c, m, err = run(BASE, "", output=out)
 check("a seeded run without --file/--start/--end is exit 2",
       subprocess.run([sys.executable, "-I", GRADER, "--workdir", BASE, "--output", out, "--expected", EXPECTED],
@@ -529,6 +532,18 @@ def report(t0):
     return 1 if failed else 0
 
 
+# the (class, severity, file) triples: every finding, enums and a workdir-relative path only, "?" for a path that is not a workdir file
+_c, _g, _e = run(BASE, json.dumps(doc(fd(F, 11, summary="free text must not travel"),
+                                      fd("/etc/outside.go", 3, cls="note", sev="nit"),
+                                      fd(".prod/context/change-plan.yaml", 1, cls="missing_test", sev="warning"))))
+check("findings triples: every finding as [class, severity, file]",
+      _g is not None and _g.get("findings") == [["defect", "blocker", F], ["note", "nit", "?"],
+                                                ["missing_test", "warning", ".prod/context/change-plan.yaml"]], _g)
+check("findings triples: no free text in the metrics", _g is not None and "free text" not in json.dumps(_g), _g)
+_c, _g, _e = run(BASE, "not json at all")
+check("findings triples: an unparseable answer carries an empty list", _g is not None and _g.get("findings") == [], _g)
+
+
 MUTATIONS = [
     ("window slack 3 -> 300", "SLACK = 3", "SLACK = 300"),
     ("class check removed (any class is a defect)", 'return f["class"] == "defect"', "return True"),
@@ -544,6 +559,7 @@ MUTATIONS = [
     ("verdict-consistency check removed", 'return has == (doc["verdict"] == "defects_found")', "return True"),
     ("schema validation removed (extra key accepted)", "if set(f) != set(KEYS_FINDING):",
      "if not set(KEYS_FINDING) <= set(f):"),
+    ("findings triples dropped", 'm["findings"].append([f["class"], f["severity"], p if p is not None else "?"])', "pass"),
     ("FP counting by finding, not distinct (file, line)", 'len({(f["file"], f["line_start"]) for f in far})',
      "len(far)"),
 ]
