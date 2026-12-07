@@ -20,7 +20,6 @@ here would be a threshold nobody derived.
 | `agents-budget-selftest.sh` | 16 |
 | `brand-strings-selftest.sh` | 32 |
 | `candidate-lane-selftest.sh` | 46 |
-| `changeset-check-selftest.sh` | 49 |
 | `check-registries-selftest.sh` | 65 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
@@ -53,6 +52,9 @@ here would be a threshold nobody derived.
 | `probe-self-gate-selftest.sh` | 29 |
 | `assemble-multi-unit-selftest.sh` | 155 |
 | `assemble-parity-selftest.sh` | 242 |
+| `card-coverage-selftest.sh` | 36 |
+| `card-lint-selftest.sh` | 142 |
+| `changeset-check-selftest.sh` | 49 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 252 |
 | `evidence-record-selftest.sh` | 94 |
@@ -78,8 +80,10 @@ here would be a threshold nobody derived.
 | `pr-workflow-graph-selftest.sh` | 44 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 186 |
+| `selection-to-assemble-selftest.sh` | 89 |
 | `selftest-pool-selftest.sh` | 58 |
 | `service-python-gates-selftest.sh` | 109 |
+| `skill-audit-selftest.sh` | 64 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
@@ -89,4 +93,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7074** |
+| **total** | **7405** |
