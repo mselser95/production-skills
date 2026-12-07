@@ -860,8 +860,10 @@ sigscripts() {
   cat > "$C/bin/rec.sh" <<EOF
 #!/usr/bin/env bash
 [ ! -e "$C/pass" ] || exit 0
-trap 'echo INT > "$C/got"; exit 0' INT
-trap 'echo TERM > "$C/got"; exit 0' TERM
+# the record is written atomically (a reader never sees an empty file); \$C/slow makes the trap take ~0.5 s (a bounded read, no external tool), \$C/deaf makes the gate ignore both signals
+trap '[ ! -e "$C/slow" ] || read -t 1 -u 3 x; echo INT > "$C/got.tmp" && mv "$C/got.tmp" "$C/got"; exit 0' INT
+trap '[ ! -e "$C/slow" ] || read -t 1 -u 3 x; echo TERM > "$C/got.tmp" && mv "$C/got.tmp" "$C/got"; exit 0' TERM
+[ ! -e "$C/deaf" ] || trap '' INT TERM
 exec 3<>"$C/never.fifo"
 echo \$\$ > "$C/started.fifo"
 while :; do read -r -t 1 -u 3 x; done   # a bounded read, not one blocking read: a signal that lands after the pid marker but before bash blocks in read(2) is only noted, and a single blocking read would never run its trap
@@ -909,6 +911,30 @@ t_signal_fallback() { sigscripts; SIGFD=1; sig_run fallback INT INT && sig_run f
 t_signal_noperl() { # no perl: the gate keeps INT ignored, so an INT to the wrapper is forwarded as TERM (the header says so)
   sigscripts; limited_path "$C/noperl" perl; ln -s "$C/bin/rec.sh" "$C/noperl/"
   sig_run noperl INT TERM && sig_run noperl TERM TERM
+}
+t_signal_grace() { # no perl AND no sleep on PATH (limited_path leaves sleep out on purpose): the 2 s grace between TERM and KILL still holds
+  local a t0 t1 lo hi
+  sigscripts; limited_path "$C/noperl" perl; ln -s "$C/bin/rec.sh" "$C/noperl/"
+  [ -z "$(PATH="$C/noperl" "$BASH_BIN" -c 'command -v sleep')" ] || fail "the trimmed PATH has a sleep: this case would prove nothing"
+  : > "$C/slow"; sig_run noperl TERM TERM   # a gate whose TERM trap takes ~1 s still gets to write its record
+  rm -f "$C/slow"; : > "$C/deaf"
+  t0=${EPOCHREALTIME:-}; [ -n "$t0" ] || t0=$SECONDS
+  sig_run noperl TERM ""   # a gate that ignores TERM is KILLed, and the wrapper still exits
+  t1=${EPOCHREALTIME:-}; [ -n "$t1" ] || t1=$SECONDS
+  if [ -n "${EPOCHREALTIME:-}" ]; then a=$(( (${t1/./} - ${t0/./}) / 1000 )); lo=1500; hi=6000; else a=$(( (t1 - t0) * 1000 )); lo=1000; hi=7000; fi
+  if [ "$a" -ge "$lo" ] && [ "$a" -le "$hi" ]; then :; else fail "a gate that ignores TERM was waited for ${a} ms, want $lo..$hi (the grace is 2 s, then KILL)"; fi
+  [ -z "$FAILS" ]
+}
+t_signal_badsleep() { # a `sleep` that exists but fails at once (busybox without fractions): the grace is on elapsed time, not on a count of sleeps
+  local t0 t1 a
+  sigscripts; limited_path "$C/noperl" perl; ln -s "$C/bin/rec.sh" "$C/noperl/"
+  printf '#!/bin/sh\nexit 1\n' > "$C/noperl/sleep"; chmod +x "$C/noperl/sleep"
+  : > "$C/deaf"
+  t0=$SECONDS
+  sig_run noperl TERM ""
+  t1=$SECONDS; a=$(( (t1 - t0) * 1000 ))
+  if [ "$a" -ge 1000 ] && [ "$a" -le 7000 ]; then :; else fail "a gate that ignores TERM was waited for about ${a} ms (whole seconds), want 1000..7000: the grace must not depend on sleep"; fi
+  [ -z "$FAILS" ]
 }
 t_relay_int() { # a terminal's Ctrl-C goes to the whole foreground group: the gate AND a child it started both receive INT (they would not if the gate kept the INT ignored of a background job)
   local gp cp="" rc got="" ggot="" p
@@ -1095,7 +1121,7 @@ t_cache_dir_excluded() { # the files a run writes into an in-tree cache dir are 
   g --name ce --inputs . -- sh -c 'echo x >> "$COUNT_FILE"'; has "second run is a HIT" "$(<"$C/stdout")" "ce: cached PASS"
 }
 
-CASES="miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
+CASES="signal_grace signal_badsleep miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
  ignored_file_change different_name different_argv tool_change epoch self_change failing_not_cached
  undeclared_input_lie verify_confirms no_cache off_env readonly zero_match usage corrupt_entry corrupt_entry_b corrupt_entry_c concurrent
  subdir_default_dir outside_git symlink_input odd_paths fork_count sha256sum_fallback explain passthrough
@@ -1256,7 +1282,8 @@ marker-without-random-part@@markerfixed=  marker=$'\037'"gate-cache-end:fixed"@@
 relay-failed-sink-reported-ok@@relaysink=  if ($i >= 0) { put(substr($buf, 0, $i)); exit 0; }@@relay_closed_stdout
 failed-relay-stored@@relayok=  if false; then :@@relay_closed_stdout
 gate-not-killed-on-term@@gatekill=    :@@relay_term
-signal-path-waits-forever@@bounded=  wait "$@" 2>/dev/null; while [ "$i" -lt 20 ]; do@@signal_ignored
+signal-path-waits-forever@@bounded=  wait "$@" 2>/dev/null; poll_gone 2 && return 0@@signal_ignored
+no-sleep-grace-skipped@@nosleepgrace=    return 1@@signal_grace signal_badsleep
 newline-path-guard-removed@@nlpath=:@@newline_path
 stat-count-removed@@countstat=:@@count_layer
 hash-count-removed@@counthash=:@@count_layer

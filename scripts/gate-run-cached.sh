@@ -618,28 +618,32 @@ launch=()
 if command -v perl >/dev/null 2>&1; then launch=(perl -e "$LAUNCH_PL" --); fi # MUT:sigreset
 # SHUTDOWN IS BOUNDED: no blocking `wait` runs after a signal or inside cleanup (a wait on a child that the group's INT already
 # killed, or that ignores every signal, may never report). stop_pids signals, polls `kill -0` for 2 s, then KILLs and polls 1 s
-# more: the wrapper reaches its exit whatever its children do. (`sleep 0.1`: GNU and BSD sleep both take a fraction.)
+# more: the wrapper reaches its exit whatever its children do. (`sleep 0.1`: GNU and BSD sleep both take a fraction; the bound is elapsed $SECONDS, so with no usable `sleep` the wait spins, never shorter.)
 live=""
 alive() { # narrows $live to the pids that still exist
   local p keep=""
   for p in $live; do if kill -0 "$p" 2>/dev/null; then keep="$keep $p"; fi; done
   live=$keep
 }
+have_sleep=""
+if command -v sleep >/dev/null 2>&1; then have_sleep=1; fi
+poll_gone() { # seconds bound: returns 0 once no pid in $live exists, 1 when the bound ran out
+  local t0=$SECONDS
+  while :; do
+    alive; [ -n "$live" ] || return 0
+    # the bound is ELAPSED TIME, never a count of sleeps: a missing `sleep`, or one that rejects 0.1 (minimal busybox), fails at once and a count would run out in microseconds, KILLing before the gate's trap ran. A diff above N is more than N real seconds; `sleep` is only a throttle, without it this spins.
+    [ $((SECONDS - t0)) -le "$1" ] || return 1 # MUT:nosleepgrace
+    [ -z "$have_sleep" ] || sleep 0.1 2>/dev/null || :
+  done
+}
 stop_pids() { # signal pid...
-  local sig=$1 p i=0
+  local sig=$1 p
   shift
   live=""
   for p in "$@"; do if kill -"$sig" "$p" 2>/dev/null; then live="$live $p"; fi; done
-  while [ "$i" -lt 20 ]; do # MUT:bounded
-    alive; [ -n "$live" ] || return 0
-    sleep 0.1; i=$((i + 1))
-  done
+  poll_gone 2 && return 0 # MUT:bounded
   for p in $live; do kill -KILL "$p" 2>/dev/null; done
-  i=0
-  while [ "$i" -lt 10 ]; do
-    alive; [ -n "$live" ] || return 0
-    sleep 0.1; i=$((i + 1))
-  done
+  poll_gone 1 || :
   return 0
 }
 cleaning=""
