@@ -61,7 +61,7 @@ its source, dist, version, autoload, bin and plugin class (the LOCK table). `gat
 itself, so on `pull_request` the workflow runs the BASE ref's `gates/base-check.sh`: it fails when the pull request's copy of
 `gates/unit-check.py` differs from the base ref's outside the two tables (exactly one BEGIN/END marker pair each and a strict line grammar inside, parsed by the BASE copy), then runs the BASE ref's check over the pull request's
 tree with the pull request's tables; every moved pin is printed as a `::notice::pin moved` annotation for the reviewer, and a
-pinned file edited without moving its pin fails. Residual that code cannot close: a pull request is judged by its OWN
+pinned file edited without moving its pin fails. Residuals that code cannot close: moving a package's `dist.reference` to another commit of the SAME repository and repinning passes with notices (the normal upgrade path), so a commit reachable only through a fork's network is not caught; a pull request is judged by its OWN
 workflow file, so protect `.github/` and `gates/` with CODEOWNERS or a required workflow, and the very first adoption of the
 unit has no base copy to compare (the step says so with a notice).
 
@@ -103,7 +103,22 @@ After a DELIBERATE edit of a pinned file or of `composer.lock` run `gates/repin.
   autoload files; every locked package must be in the dependency closure of `composer.json`. `gates/repin.sh` never rewrites
   `ORIGINS`; editing it (or any code in the check) FAILS the base-ref check by design, so a new package or origin is a
   maintainer-merged change.
-* Monorepo: the shipped workflow gates a unit at the repository root. A unit under `services/<id>` is gated only by a caller
-  workflow at the repository root that calls `./.github/workflows/php-unit.yml` with `working-directory: services/<id>`; the
-  assembler does not generate one, and the hermetic check fails (`workflow-caller`) when a nested unit has none.
+* Monorepo: the shipped workflow gates a unit at the repository root. A unit under `services/<id>` in a MANAGED monorepo (a
+  `repo.yaml` at the root, from the monorepo-root module) is run by that module's root workflow `monorepo-ci.yml` through its
+  matrix; the hermetic check (`workflow-caller`) then requires `repo.yaml` to list the unit's path and the workflow to exist with
+  a `units` job that is not `if: false`. Registration of the kind service-php in monorepo-root (its matrix and `MAKE_KINDS`) is what
+  makes that workflow actually run this unit's `make check-fast`/`verify`; until then a nested unit is gated only if someone wires a
+  caller by hand. In a repository without `repo.yaml` the check has no inventory to read and says nothing.
+* Test sources are an ALLOWLIST (`ZoneScanner::TEST_*`, frozen from what the shipped tests use): every function, class, constant,
+  attribute and superglobal must be named there; Reflection, PHPUnit internals (Registry, TextUI), `Spl*File*`, `error_log`, output,
+  `exit`, `posix_*`, `pcntl_*`, `getenv` (but `PROP_RUNS`), `$_SERVER`, first-class callables and every dynamic name fail. This layer
+  carries the weight against a hostile test. `gates/run-tests.php` is the backstop that notices when something got past it:
+  DISCOVERY (the parent parses the test files and every discovered test method must be in the report and passed) and a CANARY (the unit
+  is copied, one fixed edit breaks the ledger's deposit rule there, and the same suite must then fail; it adds one suite run, about
+  3 s on an idle host, about 100 s under heavy load). Threat model: the canary and discovery are defence in depth; they catch honest
+  mistakes (a suite that cannot fail) and clumsy forgeries. A test that can read the core (shipped contract tests do read `src/`
+  through `__DIR__`) can detect the canary copy and forge only in the real run; measured here, with the allowlist disabled such a
+  test makes the gate print ok. So an attacker who gets arbitrary code past the test-source rule can forge the verdict, which is why
+  that rule (ZoneScanner, Discovery, run-tests.php) is pinned infrastructure covered by the base-ref check. Path literals into
+  `/proc`, `/dev`, `/sys` and `php://` other than memory/temp are refused in tests.
 * Readiness during drain: `/readyz` answers 503 as soon as the file `APP_DRAIN_FILE` exists (the pre-stop hook touches it).

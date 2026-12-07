@@ -50,4 +50,23 @@ final class VerdictTest extends TestCase
         self::assertNotSame([], Verdict::judge(0, "OK (3 tests, 5 assertions)\nOK (3 tests, 5 assertions)\n", self::junit()));
         self::assertNotSame([], Verdict::judge(0, "no summary at all\n", self::junit()));
     }
+
+    private static function wrap(string $cases): string
+    {
+        return '<testsuites><testsuite name="a" tests="2">' . $cases . '</testsuite></testsuites>';
+    }
+
+    public function testDiscoveryRequiresEveryDiscoveredTestInTheReportAndPassed(): void
+    {
+        $ok = '<testcase name="testA" class="X\\T"/><testcase name="testB with data set #0" class="X\\T"/><testcase name="testB with data set #1" class="X\\T"/>';
+        self::assertSame([], Verdict::discovery(['X\\T' => ['testA', 'testB']], self::wrap($ok)));
+        self::assertContains('the report lacks the discovered test X\\T::testC', Verdict::discovery(['X\\T' => ['testA', 'testB', 'testC']], self::wrap($ok)));
+        self::assertContains('the report lacks the discovered test Y\\U::testA', Verdict::discovery(['Y\\U' => ['testA']], self::wrap($ok)));
+        $failed = '<testcase name="testA" class="X\\T"><failure>x</failure></testcase>';
+        self::assertContains('X\\T::testA did not pass', Verdict::discovery(['X\\T' => ['testA']], self::wrap($failed)));
+        $skipped = '<testcase name="testA" class="X\\T"><skipped/></testcase>';
+        self::assertContains('X\\T::testA did not pass', Verdict::discovery(['X\\T' => ['testA']], self::wrap($skipped)));
+        self::assertContains('no test methods were discovered', Verdict::discovery([], self::wrap($ok)));
+        self::assertSame(['no readable report to compare with the discovered tests'], Verdict::discovery(['X\\T' => ['testA']], ''));
+    }
 }

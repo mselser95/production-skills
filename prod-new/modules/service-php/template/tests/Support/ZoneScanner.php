@@ -33,6 +33,13 @@ final class ZoneScanner
     public const array SUPERGLOBALS = ['_ENV', '_SERVER', '_REQUEST', '_SESSION', '_GET', '_POST', '_COOKIE', '_FILES', 'GLOBALS'];
     /** Never callable from a test: dynamic dispatch, callbacks, process control, filesystem writes, subprocesses. */
     public const array TEST_FORBIDDEN = ['call_user_func', 'call_user_func_array', 'forward_static_call', 'forward_static_call_array', 'register_shutdown_function', 'register_tick_function', 'ob_start', 'header_register_callback', 'spl_autoload_register', 'file_put_contents', 'fwrite', 'fputs', 'unlink', 'rename', 'copy', 'mkdir', 'rmdir', 'touch', 'chmod', 'symlink', 'link', 'tempnam', 'tmpfile', 'ftruncate', 'popen', 'proc_open', 'exec', 'shell_exec', 'system', 'passthru', 'posix_kill', 'is_callable'];
+    /** TEST ALLOWLIST (frozen: generated from what the shipped tests use, then curated). Anything else in a test file fails. */
+    public const array TEST_FUNCTIONS = ['abs', 'assert', 'preg_replace', 'array_combine', 'array_count_values', 'array_filter', 'array_flip', 'array_is_list', 'array_key_exists', 'array_key_first', 'array_key_last', 'array_keys', 'array_map', 'array_merge', 'array_pop', 'array_reverse', 'array_search', 'array_slice', 'array_sum', 'array_unique', 'array_values', 'basename', 'bin2hex', 'count', 'ctype_digit', 'dirname', 'explode', 'file_get_contents', 'fopen', 'implode', 'in_array', 'intdiv', 'is_array', 'is_bool', 'is_dir', 'is_file', 'is_int', 'is_null', 'is_numeric', 'is_object', 'is_string', 'json_decode', 'json_encode', 'ksort', 'ltrim', 'max', 'mb_strlen', 'min', 'preg_match', 'preg_match_all', 'preg_quote', 'random_bytes', 'range', 'rewind', 'rtrim', 'simplexml_load_string', 'sort', 'sprintf', 'str_contains', 'str_ends_with', 'str_pad', 'str_repeat', 'str_replace', 'str_starts_with', 'stream_get_contents', 'strlen', 'strtolower', 'strtoupper', 'substr', 'sys_get_temp_dir', 'trim', 'ucfirst', 'var_export'];
+    public const array TEST_CONSTANTS = ['true', 'false', 'null', 'JSON_THROW_ON_ERROR', 'PHP_INT_MAX', 'PHP_INT_MIN', 'PHP_EOL'];
+    /** Class-like names a test may mention: prefixes (the unit's own namespaces and its libraries) and exact names. */
+    public const array TEST_CLASS_PREFIXES = ['App\\', 'Psr\\', 'Nyholm\\Psr7\\', 'OpenTelemetry\\', 'Eris\\', 'Symfony\\Component\\Yaml\\'];
+    public const array TEST_CLASSES = ['PHPUnit\\Framework\\TestCase', 'PHPUnit\\Framework\\Assert', 'Closure', 'Throwable', 'Stringable', 'Countable', 'InvalidArgumentException', 'DomainException', 'RuntimeException', 'LogicException', 'Exception'];
+    public const array TEST_ATTRIBUTES = ['PHPUnit\\Framework\\Attributes\\DataProvider', 'PHPUnit\\Framework\\Attributes\\Test', 'PHPUnit\\Framework\\Attributes\\TestDox', 'PHPUnit\\Framework\\Attributes\\TestWith'];
     /** Functions that take a callback, and the position of that argument: it must be a closure literal. */
     public const array CALLBACK_POSITION = ['array_map' => 0, 'array_filter' => 1, 'array_walk' => 1, 'array_reduce' => 1, 'usort' => 1, 'uasort' => 1, 'uksort' => 1, 'iterator_apply' => 1];
     public const array ENV_CONSTANTS = ['PHP_OS', 'PHP_OS_FAMILY', 'PHP_VERSION', 'PHP_VERSION_ID', 'PHP_MAJOR_VERSION', 'PHP_MINOR_VERSION', 'PHP_BINARY', 'DIRECTORY_SEPARATOR', 'PATH_SEPARATOR', 'PHP_SAPI'];
@@ -120,7 +127,7 @@ final class ZoneScanner
                     }
                 }
                 if ($this->kind === 'test') {
-                    $this->test($node);
+                    $this->test($node, $parent);
                 }
                 if ($node instanceof Node\Expr\ErrorSuppress) {
                     $add('error-silence', 'the @ operator');
@@ -190,29 +197,51 @@ final class ZoneScanner
                 return null;
             }
 
-            private function test(Node $node): void
+            /** @return array<Node\Arg|Node\VariadicPlaceholder> */
+            private static function args(Node $call): array
+            {
+                if (($call instanceof Node\Expr\FuncCall || $call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\StaticCall || $call instanceof Node\Expr\NullsafeMethodCall) && !$call->isFirstClassCallable()) {
+                    return $call->getArgs();
+                }
+
+                return [];
+            }
+
+            /** Test code is an ALLOWLIST: every function, class, constant, attribute and construct must be named in ZoneScanner::TEST_*. */
+            private function test(Node $node, ?Node $parent): void
             {
                 $add = $this->add;
+                if (($node instanceof Node\Expr\FuncCall || $node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\NullsafeMethodCall) && $node->isFirstClassCallable()) {
+                    $add('test-dynamic', 'first-class callable syntax f(...) in a test');
+                }
                 if ($node instanceof Node\Expr\FuncCall) {
                     if (!$node->name instanceof Node\Name) {
                         $add('dynamic-name', 'a variable function call in a test');
                     } else {
                         $n = strtolower($node->name->getLast());
-                        $args = $node->getArgs();
+                        $args = self::args($node);
+                        if (!\in_array($n, ZoneScanner::TEST_FUNCTIONS, true) && !str_starts_with($n, 'libxml_') && $n !== 'getenv' || \count($node->name->getParts()) > 1 && !$node->name->isFullyQualified()) {
+                            $add('test-dynamic', $n . '() is not on the test allowlist');
+                        }
                         if (isset(ZoneScanner::CALLBACK_POSITION[$n])) {
-                            $cb = ($args[ZoneScanner::CALLBACK_POSITION[$n]] ?? null)?->value;
-                            if (!$cb instanceof Node\Expr\Closure && !$cb instanceof Node\Expr\ArrowFunction) {
+                            $cb = ($args[ZoneScanner::CALLBACK_POSITION[$n]] ?? null);
+                            if (!$cb instanceof Node\Arg || !($cb->value instanceof Node\Expr\Closure || $cb->value instanceof Node\Expr\ArrowFunction)) {
                                 $add('test-dynamic', $n . '() takes a callback that is not a closure literal (a string or array callable can name any function)');
                             }
                         }
-                        if ($n === 'fopen') {
-                            $target = ($args[0] ?? null)?->value;
-                            if (!$target instanceof Node\Scalar\String_ || !(str_starts_with($target->value, 'php://memory') || str_starts_with($target->value, 'php://temp'))) {
-                                $add('test-dynamic', 'fopen() in a test may open php://memory or php://temp only');
+                        if ($n === 'getenv') {
+                            $t = ($args[0] ?? null);
+                            $v = $t instanceof Node\Arg ? $t->value : null;
+                            if (!$v instanceof Node\Scalar\String_ || $v->value !== 'PROP_RUNS') {
+                                $add('test-dynamic', 'getenv() in a test may read PROP_RUNS only');
                             }
                         }
-                        if (\in_array($n, ZoneScanner::TEST_FORBIDDEN, true) || str_starts_with($n, 'pcntl_')) {
-                            $add('test-dynamic', $n . '() is not available to test code (dynamic dispatch, callbacks, process control, writes)');
+                        if ($n === 'fopen') {
+                            $t = ($args[0] ?? null);
+                            $v = $t instanceof Node\Arg ? $t->value : null;
+                            if (!$v instanceof Node\Scalar\String_ || !(str_starts_with($v->value, 'php://memory') || str_starts_with($v->value, 'php://temp'))) {
+                                $add('test-dynamic', 'fopen() in a test may open php://memory or php://temp only');
+                            }
                         }
                     }
                 }
@@ -224,6 +253,35 @@ final class ZoneScanner
                 }
                 if ($node instanceof Node\Expr\StaticCall && $node->name instanceof Node\Identifier && strtolower($node->name->name) === 'fromcallable') {
                     $add('test-dynamic', 'Closure::fromCallable in a test');
+                }
+                if ($node instanceof Node\Expr\ConstFetch && !\in_array($node->name->toString(), ZoneScanner::TEST_CONSTANTS, true) && !\in_array(strtolower($node->name->toString()), ZoneScanner::TEST_CONSTANTS, true)) {
+                    $add('test-dynamic', 'the constant ' . $node->name->toString() . ' is not on the test allowlist');
+                }
+                if ($node instanceof Node\Expr\Variable && \is_string($node->name) && (\in_array($node->name, ZoneScanner::SUPERGLOBALS, true) || $node->name === 'argv' || $node->name === 'argc')) {
+                    $add('test-dynamic', 'the superglobal $' . $node->name . ' in a test');
+                }
+                if ($node instanceof Node\Stmt\Echo_ || $node instanceof Node\Expr\Print_ || $node instanceof Node\Expr\Include_ || $node instanceof Node\Expr\Eval_ || $node instanceof Node\Expr\ShellExec || $node instanceof Node\Stmt\InlineHTML) {
+                    $add('test-dynamic', 'output, include, eval or a shell command in a test');
+                }
+                if ($node instanceof Node\Attribute) {
+                    $r = $node->name->getAttribute('resolvedName');
+                    $an = ltrim($r instanceof Node\Name ? $r->toString() : $node->name->toString(), '\\');
+                    if (!\in_array($an, ZoneScanner::TEST_ATTRIBUTES, true) && !str_starts_with($an, 'App\\')) {
+                        $add(str_starts_with($node->name->getLast(), 'Requires') || \in_array($node->name->getLast(), ZoneScanner::SKIP_ATTRIBUTES, true) ? 'test-skip' : 'test-dynamic', 'the attribute ' . $an . ' is not on the test allowlist');
+                    }
+                }
+                if ($node instanceof Node\Name && $this->isClassName($node, $parent)) {
+                    $name = $this->resolved($node);
+                    $ok = \in_array($name, ZoneScanner::TEST_CLASSES, true) || \in_array($name, ZoneScanner::TEST_ATTRIBUTES, true);
+                    foreach (ZoneScanner::TEST_CLASS_PREFIXES as $pre) {
+                        $ok = $ok || str_starts_with($name, $pre);
+                    }
+                    if (!$ok) {
+                        $add('test-dynamic', 'the class ' . $name . ' is not on the test allowlist (Reflection, PHPUnit internals, Spl file objects and the rest are refused)');
+                    }
+                }
+                if ($node instanceof Node\Scalar\String_ && 1 === preg_match('~(^|/)(proc|dev|sys)/|php://(?!memory|temp)|^/(proc|dev|sys)\b|\bphp://fd~i', $node->value)) {
+                    $add('test-dynamic', 'the path literal "' . $node->value . '" (process, device and stream paths are refused in tests)');
                 }
                 if ($node instanceof Node\Scalar\String_ && (\in_array(strtolower($node->value), ZoneScanner::TEST_FORBIDDEN, true) || \in_array(strtolower($node->value), ZoneScanner::RUNTIME_CONTROL, true) || str_starts_with(strtolower($node->value), 'pcntl_'))) {
                     $add('literal-callable', '"' . $node->value . '" as a string is a callable that test code may not use');
@@ -319,7 +377,11 @@ final class ZoneScanner
                 }
             }
         };
-        (new NodeTraverser(new NameResolver(null, ['preserveOriginalNames' => true, 'replaceNodes' => false]), $visitor))->traverse($ast);
+        try {
+            (new NodeTraverser(new NameResolver(null, ['preserveOriginalNames' => true, 'replaceNodes' => false]), $visitor))->traverse($ast);
+        } catch (\Throwable $e) {
+            $out[] = 'scanner-error: the scanner failed on this file (' . $e::class . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . ') and a failing scanner is a failure';
+        }
 
         return array_values(array_unique($out));
     }
@@ -345,7 +407,7 @@ final class ZoneScanner
                     str_starts_with($rel, 'public/') => 'public',
                     str_starts_with($rel, 'gates/') => 'gate',
                     str_starts_with($rel, 'stubs/') => 'stub',
-                    $rel === 'tests/Support/ZoneScanner.php' || $rel === 'tests/Support/TempFiles.php' || $rel === 'tests/Architecture/BoundariesTest.php' => 'tool',
+                    $rel === 'tests/Support/ZoneScanner.php' || $rel === 'tests/Support/TempFiles.php' || $rel === 'tests/Support/Discovery.php' || $rel === 'tests/Architecture/BoundariesTest.php' => 'tool',
                     str_starts_with($rel, 'tests/') => 'test',
                     default => 'other',
                 };

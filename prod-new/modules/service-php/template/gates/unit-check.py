@@ -18,7 +18,7 @@ def rule(fn):
 
 
 NEUTER = os.environ.get("PHPCHECK_NEUTER", "")
-RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "workflow-caller", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "build-outputs", "observability", "metric-names", "secrets", "manifest"]
+RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "lock-closure", "workflow-caller", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "build-outputs", "observability", "metric-names", "secrets", "manifest"]
 
 
 def fail(r, why):
@@ -344,7 +344,7 @@ def lock_sources():
         seen.add(n)
         todo += list((pk[n].get("require") or {}))
     for n in sorted(set(pk) - seen):
-        fail(r, "%s is locked but not in the dependency closure of composer.json (an orphan package)" % n)
+        fail("lock-closure", "%s is locked but not in the dependency closure of composer.json (an orphan package)" % n)
     for sect in ("require", "require-dev"):
         for n, c in (d.get(sect) or {}).items():
             if n == "php" or n.startswith("ext-") or n not in pk:
@@ -359,23 +359,31 @@ def lock_sources():
 
 @rule
 def workflow_caller():
-    """The shipped workflow gates a unit at the repository root. A unit nested in a repository (a .git above it) is gated only
-    when a caller workflow at the repository root calls it with this unit's working-directory: fail closed without one."""
+    """Who runs this unit's gate in a repository. A unit at the repository root is run by the shipped workflow. A unit nested in a
+    MANAGED monorepo (a repo.yaml at the repository root, the monorepo-root module) is run by that module's root workflow
+    monorepo-ci.yml through its matrix: the rule requires that workflow to exist, to have its units job not disabled, and repo.yaml
+    to list this unit's path. A nested unit in a repository without repo.yaml has no inventory to check: the rule has nothing to
+    say (the README states the limit; whoever owns that repository wires the call)."""
     r = "workflow-caller"
     top = os.path.dirname(D)
     while top != os.path.dirname(top) and not os.path.isdir(os.path.join(top, ".git")):
         top = os.path.dirname(top)
     if top == os.path.dirname(top) or os.path.isdir(os.path.join(D, ".git")) or top == D:
         return
+    inv = os.path.join(top, "repo.yaml")
+    if not os.path.isfile(inv):
+        return
     rel = os.path.relpath(D, top)
-    wfs = os.path.join(top, ".github", "workflows")
-    callers = []
-    for f in sorted(os.listdir(wfs)) if os.path.isdir(wfs) else []:
-        t = open(os.path.join(wfs, f), encoding="utf-8", errors="replace").read()
-        if f != "php-unit.yml" and re.search(r"uses:\s*\./\.github/workflows/php-unit\.yml", t) and re.search(r"working-directory:\s*[\"']?%s[\"']?\s" % re.escape(rel), t):
-            callers.append(f)
-    if not callers:
-        fail(r, "this unit sits at %s inside a repository but no workflow at the repository root calls php-unit.yml with working-directory: %s (the unit would never be gated)" % (rel, rel))
+    listed = [l for l in open(inv, encoding="utf-8", errors="replace").read().split("\n") if re.search(r"(?:^|[\s{,])path:\s*[\"']?%s[\"']?\s*(?:[,}]|$)" % re.escape(rel), l) and not l.lstrip().startswith("#")]
+    if not listed:
+        fail(r, "repo.yaml at the repository root does not list this unit (path: %s): the root workflow's matrix would never run its gate" % rel)
+    wf = os.path.join(top, ".github", "workflows", "monorepo-ci.yml")
+    if not os.path.isfile(wf):
+        fail(r, "the repository root has repo.yaml but no .github/workflows/monorepo-ci.yml: nothing runs this unit's gate"); return
+    text = open(wf, encoding="utf-8", errors="replace").read()
+    code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
+    if not re.search(r"(?m)^  units:\s*$", code) or re.search(r"(?m)^\s*if:\s*[\"']?(false|0)[\"']?\s*$", code):
+        fail(r, "monorepo-ci.yml has no `units` job or disables a job with `if: false`: this unit's gate would not run")
 
 
 # ---------------------------------------------------------------- phpstan.neon (a parsed subset)
@@ -804,17 +812,18 @@ PINS = {
     "gates/in-php.sh": "6172423bf418d7a63b8b3c25e4ee7086c9a64cc1781bf2eb109d99e3a5755c5f",
     "gates/policy.php": "9a8fef6833a251ff165bc2e5bd3770e319d6ebd269586e18b9f33164ddda4b2d",
     "gates/repin.sh": "ef557b5c615a166bb9b37ac0cef9a7c03694adb77b6fa51a87390b3cd62db9ee",
-    "gates/run-tests.php": "f1b6d990a9024b97c16242d02ac7f2910324275c5c17cd9566d674df6b0557ca",
+    "gates/run-tests.php": "75e1ab18ddb73d7062bdbdec041a3c8b99eaae2a89d7570f69c537df4345c0d2",
     "gates/unit-check.sh": "c800cd0aee24574ca9d03a4e4e5ed68fa0a1776837d9bf815501cecfa69c9f32",
     "image.lock": "ab8793bdb47aee7661dce0dbac73cc5bebe6b15a18794298c8d132d71a2e11c9",
     "infection.json5": "4b1c30b76a7310ac8f05b0e139a1c6f1b323f242f5972f10667ea78f24948486",
     "phpstan.neon": "c5831f232850b2194abcd9dbb5655ae59ea94777c77dbe7f720e94bcb5655f47",
     "phpunit.xml.dist": "c8de55d737f3a07fcc82bdaf5de50ecf63c39778063df106238344f1c4df0967",
     "stubs/frankenphp.stub": "8e8e8f1f881f30b52c4e12da9d1cf9d8ca5c0f34eab0a67e89860c333e6f09c7",
-    "tests/Architecture/BoundariesTest.php": "11e5e7f61377f62385919ea7ac67421a69d1a41dbc7d9c6998f4397819e52132",
+    "tests/Architecture/BoundariesTest.php": "4d533735944202a2262f0d7c5c7ad0e3fe4d4a70155064a588aa540da8288ebe",
+    "tests/Support/Discovery.php": "06d75671d6f61787ffc1dc5de3b04aa849c11470a1aa1b97de196c807e7006ff",
     "tests/Support/TempFiles.php": "f2397dca79b2b2f2c767a910fb327a9813ff06bf5197f4218547254a26722c08",
-    "tests/Support/Verdict.php": "e667245e90dc9665bcc5d9ce03a7cf5f5c0932b240cf3697551bac6fdfef76af",
-    "tests/Support/ZoneScanner.php": "8b7ed505e75a57c40fe3bae757c4b47233fb181561a77582b070c572f82b84bb",
+    "tests/Support/Verdict.php": "4293a3f29191537cd3b77fb4689d60b35e05968763c60397a3022bea47c92079",
+    "tests/Support/ZoneScanner.php": "82871a83e80302de5c9512124d203e0ef10d4f3f29d634c8ed88507f09a2268d",
     "unit.mk": "e7e89636ecb01e78a60c81209eaeaa8d1bc1ce0f540214384a6f653d618c5876"
 }
 # PINS-END
@@ -1222,7 +1231,7 @@ def observability():
                 fail("metric-names", "%s: %s must be svc_<snake> and counter|gauge" % (rel, e["name"]))
 
 
-PIN_FILES = ["tests/Support/TempFiles.php", "gates/policy.php", "gates/run-tests.php", "tests/Support/Verdict.php", "gates/assert-infection.php", "gates/repin.sh", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "Makefile", "unit.mk", "Dockerfile", "image.lock", ".gitignore", "gates/in-php.sh", "gates/image.sh", "gates/unit-check.sh", ".github/workflows/php-unit.yml", "docker/php-prod.ini", "docker/Caddyfile", "phpstan.neon", "deptrac.yaml", "infection.json5", "phpunit.xml.dist", ".php-cs-fixer.dist.php", "stubs/frankenphp.stub"]
+PIN_FILES = ["tests/Support/Discovery.php", "tests/Support/TempFiles.php", "gates/policy.php", "gates/run-tests.php", "tests/Support/Verdict.php", "gates/assert-infection.php", "gates/repin.sh", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "Makefile", "unit.mk", "Dockerfile", "image.lock", ".gitignore", "gates/in-php.sh", "gates/image.sh", "gates/unit-check.sh", ".github/workflows/php-unit.yml", "docker/php-prod.ini", "docker/Caddyfile", "phpstan.neon", "deptrac.yaml", "infection.json5", "phpunit.xml.dist", ".php-cs-fixer.dist.php", "stubs/frankenphp.stub"]
 
 
 def norm(rel):

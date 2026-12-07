@@ -51,6 +51,52 @@ final class Verdict
         return $bad;
     }
 
+    /**
+     * Every discovered test method must appear in the report (data sets expand a method, never replace it) and must not have
+     * failed, errored, been skipped or warned.
+     *
+     * @param array<string, list<string>> $expected class => methods, from Discovery::methods
+     *
+     * @return list<string>
+     */
+    public static function discovery(array $expected, string $junit): array
+    {
+        $previous = libxml_use_internal_errors(true);
+        $xml = $junit === '' ? false : simplexml_load_string($junit);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        if ($xml === false) {
+            return ['no readable report to compare with the discovered tests'];
+        }
+        $seen = [];
+        $nodes = $xml->xpath('//testcase');
+        foreach (\is_array($nodes) ? $nodes : [] as $case) {
+            $class = (string) ($case['class'] ?? $case['classname'] ?? '');
+            $name = (string) $case['name'];
+            $base = (string) preg_replace('/ with data set .*\z/s', '', $name);
+            $defects = $case->xpath('./failure|./error|./skipped|./warning');
+            $bad = \is_array($defects) && $defects !== [];
+            $seen[$class][$base] = ($seen[$class][$base] ?? true) && !$bad;
+        }
+        $problems = [];
+        $count = 0;
+        foreach ($expected as $class => $methods) {
+            foreach ($methods as $method) {
+                ++$count;
+                if (!isset($seen[$class][$method])) {
+                    $problems[] = 'the report lacks the discovered test ' . $class . '::' . $method;
+                } elseif ($seen[$class][$method] !== true) {
+                    $problems[] = $class . '::' . $method . ' did not pass';
+                }
+            }
+        }
+        if ($count < 1) {
+            $problems[] = 'no test methods were discovered';
+        }
+
+        return \array_slice($problems, 0, 5);
+    }
+
     /** @return array{tests: int, assertions: int, errors: int, failures: int, skipped: int}|null */
     private static function report(string $junit): ?array
     {

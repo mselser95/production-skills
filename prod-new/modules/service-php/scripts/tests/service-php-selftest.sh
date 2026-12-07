@@ -267,14 +267,24 @@ PY
   bcase "after a merged repin a Makefile edit without a repin" 1 "^FAIL pinned-infrastructure"
 fi
 
-# warning: a unit nested in a repository needs a root caller workflow
+# warning: who runs a nested unit's gate (a MANAGED monorepo: repo.yaml + the monorepo-root workflow)
 if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = workflow-caller ]; then
   nr="$work/nr"; rm -rf "$nr"; mkdir -p "$nr/services"; git -C "$nr" init -q; cp -R "$u" "$nr/services/ledger"
-  o="$(bash "$wrapper" "$nr/services/ledger" 2>&1)"; grep -q "^FAIL workflow-caller" <<<"$o" && ok "a nested unit without a caller workflow -> RED (workflow-caller)" || no "nested unit without caller stayed green: $(head -c 160 <<<"$o")"
-  mkdir -p "$nr/.github/workflows"; printf 'name: c\non: [pull_request]\njobs:\n  a:\n    uses: ./.github/workflows/php-unit.yml\n    with:\n      working-directory: services/ledger\n' >"$nr/.github/workflows/caller.yml"
-  o="$(bash "$wrapper" "$nr/services/ledger" 2>&1)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a nested unit WITH a caller is still red" || ok "a nested unit with a caller workflow -> workflow-caller satisfied"
+  wcall() { bash "$wrapper" "$nr/services/ledger" 2>&1; }
+  o="$(wcall)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "an UNMANAGED nested unit (no repo.yaml) is red: $(head -c 160 <<<"$o")" || ok "a nested unit in a repository without repo.yaml (a fresh assembly) is green"
+  printf 'version: v2\nrepo:\n  name: x\n  layout: monorepo\nunits: []\n' >"$nr/repo.yaml"
+  o="$(wcall)"; grep -q "^FAIL workflow-caller: repo.yaml .* does not list this unit" <<<"$o" && ok "a managed monorepo whose repo.yaml omits the unit -> RED (workflow-caller)" || no "unlisted unit stayed green: $(head -c 200 <<<"$o")"
+  printf 'version: v2\nrepo:\n  name: x\n  layout: monorepo\nunits:\n  - { id: ledger, kind: service, language: php, path: services/ledger }\n' >"$nr/repo.yaml"
+  o="$(wcall)"; grep -q "^FAIL workflow-caller: .*no .github/workflows/monorepo-ci.yml" <<<"$o" && ok "a listed unit with no root monorepo-ci.yml -> RED (workflow-caller)" || no "missing root workflow stayed green: $(head -c 200 <<<"$o")"
+  mkdir -p "$nr/.github/workflows"; printf 'name: monorepo-ci\non:\n  pull_request:\njobs:\n  units:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check-fast\n' >"$nr/.github/workflows/monorepo-ci.yml"
+  o="$(wcall)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a listed unit with an enabled root workflow is red: $(head -c 200 <<<"$o")" || ok "a listed unit with the root monorepo-ci.yml units job -> workflow-caller satisfied"
+  printf 'name: monorepo-ci\non:\n  pull_request:\njobs:\n  units:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check-fast\n' >"$nr/.github/workflows/monorepo-ci.yml"
+  o="$(wcall)"; grep -q "^FAIL workflow-caller: monorepo-ci.yml .*if: false" <<<"$o" && ok "a root workflow whose units job is disabled -> RED (workflow-caller)" || no "disabled root workflow stayed green: $(head -c 200 <<<"$o")"
+  printf 'name: monorepo-ci\non:\n  pull_request:\njobs:\n  other:\n    runs-on: ubuntu-latest\n' >"$nr/.github/workflows/monorepo-ci.yml"
+  o="$(wcall)"; grep -q "^FAIL workflow-caller: monorepo-ci.yml has no .units. job" <<<"$o" && ok "a root workflow without a units job -> RED (workflow-caller)" || no "no-units root workflow stayed green: $(head -c 200 <<<"$o")"
 fi
 
+case_ "orphan: a root requirement dropped leaves locked packages outside the closure" lock-closure "not in the dependency closure" composer.json '"nyholm/psr7": ' '"nyholm/psr7-x": '
 case_ "unit-check.py drift"         gate-pin "differs" gates/unit-check.py '"""service-php-check.py' '"""service-php-check.py (drift)'
 case_ "expose_php on"               php-ini "expose_php" docker/php-prod.ini 'expose_php = 0' 'expose_php = 1'
 case_ "validate_timestamps on"      php-ini "validate_timestamps" docker/php-prod.ini 'opcache.validate_timestamps = 0' 'opcache.validate_timestamps = 1'

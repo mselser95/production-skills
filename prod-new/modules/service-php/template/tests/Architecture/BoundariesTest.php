@@ -116,6 +116,25 @@ final class BoundariesTest extends TestCase
             'set_error_handler in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { set_error_handler(static fn() => true); } }\n", 'runtime-control'],
             'a string callable passed to array_map in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(string \$f): void { array_map(\$f, [1]); } }\n", 'test-dynamic'],
             'fopen of a real file in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { fopen('/tmp/x', 'w'); } }\n", 'test-dynamic'],
+            "ReflectionFunction('exit')->invoke(0)" => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { (new \ReflectionFunction('exit'))->invoke(0); } }\n", 'test-dynamic'],
+            'another Reflection form' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { new \ReflectionClass('X'); } }\n", 'test-dynamic'],
+            '\\$_SERVER in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = \$_SERVER['argv']; } }\n", 'test-dynamic'],
+            '\\$GLOBALS in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = \$GLOBALS['x']; } }\n", 'test-dynamic'],
+            'PHPUnit Registry' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \PHPUnit\TextUI\Configuration\Registry::get(); } }\n", 'test-dynamic'],
+            'SplFileObject' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { new \SplFileObject('/tmp/x', 'w'); } }\n", 'test-dynamic'],
+            'error_log to a file' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { error_log('x', 3, '/tmp/x'); } }\n", 'test-dynamic'],
+            'fprintf to STDOUT' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { fprintf(STDOUT, 'x'); } }\n", 'test-dynamic'],
+            'stream_copy_to_stream' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(\$a, \$b): void { stream_copy_to_stream(\$a, \$b); } }\n", 'test-dynamic'],
+            'posix_getppid' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { posix_getppid(); } }\n", 'test-dynamic'],
+            'echoing an OK line' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { echo \"OK (7 tests, 7 assertions)\"; } }\n", 'test-dynamic'],
+            'first-class callable strlen(...)' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$f = strlen(...); } }\n", 'test-dynamic'],
+            'STDERR constant' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = STDERR; } }\n", 'test-dynamic'],
+            'file_get_contents of /proc/self' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = file_get_contents('/proc/self/mem'); } }\n", 'test-dynamic'],
+            'fopen php://fd/3' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = fopen('php://fd/3', 'w'); } }\n", 'test-dynamic'],
+            '/dev/fd path literal' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = '/dev/fd/3'; } }\n", 'test-dynamic'],
+            'pcntl_fork' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { pcntl_fork(); } }\n", 'test-dynamic'],
+            'md5_file of the core' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = md5_file(__DIR__ . '/../../src/Core/Ledger.php'); } }\n", 'test-dynamic'],
+            'hash_file of the core' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = hash_file('sha256', 'x'); } }\n", 'test-dynamic'],
             'exit in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): void { exit(1); }'), 'purity-node'],
         ];
         foreach ($cases as $name => $case) {
@@ -133,6 +152,7 @@ final class BoundariesTest extends TestCase
         yield 'the shell may call a closure' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(\Closure $c): mixed { return $c(); }')];
         yield 'the entry script may exit' => ['public', 'public/index.php', "<?php\n\ndeclare(strict_types=1);\n\nexit(0);\n"];
         yield 'a closure literal callback and php://memory in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { array_map(static fn(int \$i): int => \$i, [1]); fopen('php://memory', 'w+b'); self::assertTrue(true); } }\n"];
+        yield 'shipped-style test code' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Tests\\Support\\TempFiles;\nuse PHPUnit\\Framework\\Attributes\\DataProvider;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class ATest extends TestCase { #[DataProvider('d')] public function testX(int \$a): void { self::assertSame(\\count([\$a]), 1); \$p = TempFiles::path(); self::assertStringContainsString('x', sprintf('%s', 'x')); self::assertNotSame('', \$p); } public static function d(): iterable { yield [1]; } }\n"];
         yield 'a gate script may exit' => ['gate', 'gates/assert.php', "<?php\n\ndeclare(strict_types=1);\n\nexit(0);\n"];
         yield 'a test with an assertion' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { self::assertTrue(true); } }\n"];
     }
