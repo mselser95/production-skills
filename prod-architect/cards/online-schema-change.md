@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how to change a live table's schema with no downtime and no incompatible writers
 tools: db-postgres
-related: index-and-access-path-choice, durability-and-recovery, api-versioning-and-compatibility, change-data-capture, data-model-choice, encoding-and-schema-evolution, multi-tenancy-data-isolation, schema-change-snapshot-versions
+related: index-and-access-path-choice, durability-and-recovery, api-versioning-and-compatibility, change-data-capture, data-model-choice, encoding-and-schema-evolution, multi-tenancy-data-isolation, schema-change-snapshot-versions, long-read-snapshot-and-vacuum-horizon
 ---
 ## When
 Preconditions: Several application versions run at once during a rollout, and the table is too large or hot for a blocking change; you know the largest lock wait your service tolerates. [own: rolling deploys mean old and new code coexist]

@@ -54,10 +54,12 @@ here would be a threshold nobody derived.
 | `assembled-unit-broker-cache-selftest.sh` | 55 |
 | `assembled-unit-db-selftest.sh` | 35 |
 | `assembled-unit-mongo-verify-selftest.sh` | 6 |
-| `assembled-unit-clickhouse-selftest.sh` | 24 |
+| `assembled-unit-clickhouse-selftest.sh` | 36 |
 | `assembled-unit-clickhouse-verify-selftest.sh` | 6 |
-| `assembled-unit-cassandra-selftest.sh` | 26 |
+| `assembled-unit-cassandra-selftest.sh` | 38 |
 | `assembled-unit-cassandra-verify-selftest.sh` | 6 |
+| `assembled-unit-sqlserver-selftest.sh` | 38 |
+| `assembled-unit-sqlserver-verify-selftest.sh` | 5 |
 | `assembled-unit-opensearch-selftest.sh` | 13 |
 | `assembled-unit-opensearch-verify-selftest.sh` | 6 |
 | `assembled-unit-mysql-selftest.sh` | 17 |
@@ -85,14 +87,14 @@ here would be a threshold nobody derived.
 | `lint-parallel-selftest.sh` | 49 |
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 366 |
+| `monorepo-root-ci-selftest.sh` | 368 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 287 |
 | `monorepo-root-tail-selftest.sh` | 222 |
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
 | `pr-workflow-graph-selftest.sh` | 80 |
-| `registration-parity-selftest.sh` | 107 |
+| `registration-parity-selftest.sh` | 123 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 186 |
@@ -110,4 +112,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8111** |
+| **total** | **8196** |

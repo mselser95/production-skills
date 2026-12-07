@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: when an application running at snapshot isolation needs a code change, a stronger level, or neither, to avoid write skew
 tools: db-postgres
-related: isolation-level-choice, serializable-implementation-choice, application-validations-vs-database-constraints, isolation-verification-by-history-checking
+related: isolation-level-choice, serializable-implementation-choice, application-validations-vs-database-constraints, isolation-verification-by-history-checking, lost-update-prevention-choice, phantom-and-overlap-constraint-choice, long-read-snapshot-and-vacuum-horizon
 ---
 ## When
 Preconditions: You can enumerate the application's transaction programs, which rows each reads and writes, and whether any invariant spans two rows written by different programs. [own: the check is a graph over programs]

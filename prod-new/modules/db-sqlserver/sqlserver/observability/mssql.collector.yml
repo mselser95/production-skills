@@ -1,0 +1,74 @@
+# Collector for sql_exporter: fixed queries run as the `monitor` login (VIEW SERVER STATE, plus SELECT on msdb.dbo.backupset ONLY, for the backup age). Metric names are the contract in
+# required-metrics.txt. No query takes input and none writes. `db` is the label (DATABASE is a reserved word).
+collector_name: mssql
+metrics:
+  - metric_name: mssql_collector_last_success_timestamp_seconds
+    type: gauge
+    help: Server clock (unix seconds) at the last successful collection; a stale value means the collector is stuck.
+    values: [v]
+    query: |
+      SELECT CAST(DATEDIFF_BIG(SECOND, '1970-01-01', SYSUTCDATETIME()) AS float) AS v
+  - metric_name: mssql_connections
+    type: gauge
+    help: Open connections.
+    values: [v]
+    query: |
+      SELECT CAST(COUNT(*) AS float) AS v FROM sys.dm_exec_connections
+  - metric_name: mssql_unencrypted_connections
+    type: gauge
+    help: Connections without TLS (must be 0: encryption is forced).
+    values: [v]
+    query: |
+      SELECT CAST(COUNT(*) AS float) AS v FROM sys.dm_exec_connections WHERE encrypt_option <> 'TRUE'
+  - metric_name: mssql_blocked_sessions
+    type: gauge
+    help: Requests blocked for more than 5 seconds.
+    values: [v]
+    query: |
+      SELECT CAST(COUNT(*) AS float) AS v FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND wait_time > 5000
+  - metric_name: mssql_deadlocks_total
+    type: counter
+    help: Deadlocks since the server started.
+    values: [v]
+    query: |
+      SELECT CAST(cntr_value AS float) AS v FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) = N'Number of Deadlocks/sec' AND RTRIM(instance_name) = N'_Total'
+  - metric_name: mssql_log_used_percent
+    type: gauge
+    help: Percent of the transaction log in use, per database.
+    key_labels: [db]
+    values: [v]
+    query: |
+      SELECT RTRIM(instance_name) AS db, CAST(cntr_value AS float) AS v FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) = N'Percent Log Used' AND RTRIM(instance_name) <> N'_Total'
+  - metric_name: mssql_data_file_size_bytes
+    type: gauge
+    help: Total size of the data files, per database.
+    key_labels: [db]
+    values: [v]
+    query: |
+      SELECT RTRIM(instance_name) AS db, CAST(cntr_value AS float) * 1024 AS v FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) = N'Data File(s) Size (KB)' AND RTRIM(instance_name) <> N'_Total'
+  - metric_name: mssql_backup_age_hours
+    type: gauge
+    help: Hours since the last full backup of each user database; 100000 when the database was NEVER backed up (so it fires), and a missing series fires too (absent()).
+    key_labels: [db]
+    values: [v]
+    query: |
+      SELECT d.name AS db, CAST(ISNULL(DATEDIFF(HOUR, MAX(b.backup_finish_date), GETDATE()), 100000) AS float) AS v FROM sys.databases AS d LEFT JOIN msdb.dbo.backupset AS b ON b.database_name = d.name AND b.type = 'D' WHERE d.database_id > 4 GROUP BY d.name
+  - metric_name: mssql_query_store_on
+    type: gauge
+    help: 1 when Query Store is on for the database.
+    key_labels: [db]
+    values: [v]
+    query: |
+      SELECT name AS db, CAST(is_query_store_on AS float) AS v FROM sys.databases WHERE database_id > 4
+  - metric_name: mssql_failed_logins_10m
+    type: gauge
+    help: Failed-login records in the security ring buffer from the last 10 minutes (a bounded buffer: a lower bound).
+    values: [v]
+    query: |
+      SELECT CAST(COUNT(*) AS float) AS v FROM sys.dm_os_ring_buffers AS rb CROSS JOIN sys.dm_os_sys_info AS si WHERE rb.ring_buffer_type = N'RING_BUFFER_SECURITY_ERROR' AND DATEADD(ms, rb.timestamp - si.ms_ticks, SYSUTCDATETIME()) > DATEADD(MINUTE, -10, SYSUTCDATETIME())
+  - metric_name: mssql_page_life_expectancy_seconds
+    type: gauge
+    help: Page life expectancy of the buffer pool.
+    values: [v]
+    query: |
+      SELECT CAST(cntr_value AS float) AS v FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) = N'Page life expectancy' AND RTRIM(object_name) LIKE N'%Buffer Manager'

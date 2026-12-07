@@ -15,7 +15,7 @@ Scale: A popular object expiring with more than 100 concurrent requests per seco
 - Collapse concurrent misses for one key into a single origin request at each cache tier (request coalescing); the others wait for it or get the stale copy. [own: without coalescing a miss storm equals the request rate]
 - Put one shield tier between edges and the origin so a miss in any edge becomes at most one origin fetch per region. [own: origin fetches scale with shields, not with edges]
 - Add jitter to lifetimes of objects created together so they do not all expire in the same second. [own: synchronised expiry produces a periodic miss storm]
-- Choose the freshness lifetime and the stale window together so that their sum, plus a typical origin fetch time, stays within the product's staleness bound; the worst age a user sees is the lifetime plus the stale window. [own: age is lifetime plus window plus fetch time]
+- Choose the freshness lifetime and the stale window together so that their sum, plus a typical origin fetch time, stays within the product's staleness bound; the worst age a user sees is the lifetime plus the stale window plus the revalidation fetch time. [own: age is lifetime plus window plus fetch time]
 - Compute the age of a stored response, and whether it is still fresh, by the standard freshness rules (lifetime from the response header, age since the response was generated) so every tier agrees on when an entry is stale. [cite: paper:rfc9111]
 ## Avoid
 - Stale serving for prices, balances, permissions or any response where an old value causes a wrong action. [own: an outdated permission can grant access after removal]

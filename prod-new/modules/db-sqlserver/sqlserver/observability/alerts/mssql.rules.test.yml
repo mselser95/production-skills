@@ -1,0 +1,270 @@
+rule_files:
+  - mssql.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{instance="a",job="mssql"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MssqlDown
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              job: mssql
+              severity: critical
+            exp_annotations:
+              summary: "The exporter or the server is not scrapeable"
+              description: "The exporter has not answered for 1m: the server or the exporter is down."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqldown"
+  - interval: 1m
+    input_series:
+      - series: 'up{instance="a",job="mssql"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MssqlDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_collector_last_success_timestamp_seconds{instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MssqlCollectorStale
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "The collector is stale"
+              description: "The server clock sample is older than 3 minutes: collection is stuck (blocked login, hung query)."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlcollectorstale"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_collector_last_success_timestamp_seconds{instance="a"}'
+        values: '0+60x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MssqlCollectorStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_unencrypted_connections{instance="a"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MssqlUnencryptedConnections
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              severity: critical
+            exp_annotations:
+              summary: "A connection is not encrypted"
+              description: "Encryption is forced; an unencrypted session means the TLS configuration was weakened."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlunencryptedconnections"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_unencrypted_connections{instance="a"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MssqlUnencryptedConnections
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_blocked_sessions{instance="a"}'
+        values: '2x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MssqlBlocking
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "Sessions blocked for more than 5 seconds"
+              description: "A request has waited behind a blocker for over 5s for 5 minutes."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlblocking"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_blocked_sessions{instance="a"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MssqlBlocking
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_deadlocks_total{instance="a"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MssqlDeadlocks
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "Deadlocks happened"
+              description: "The deadlock counter grew in the last 10 minutes."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqldeadlocks"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_deadlocks_total{instance="a"}'
+        values: '5x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MssqlDeadlocks
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_log_used_percent{db="app",instance="a"}'
+        values: '90x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlLogSpaceHigh
+        exp_alerts:
+          - exp_labels:
+              db: app
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "The transaction log is above 80 percent"
+              description: "The log of database app is above 80 percent used for 10 minutes."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqllogspacehigh"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_log_used_percent{db="app",instance="a"}'
+        values: '10x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlLogSpaceHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_data_file_size_bytes{db="app",instance="a"}'
+        values: '3.8e9x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlDataFileNearMax
+        exp_alerts:
+          - exp_labels:
+              db: app
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "The data file is near its MAXSIZE"
+              description: "The data files of app are above 3.5 GB; MAXSIZE is 4096 MB (20-database.sql)."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqldatafilenearmax"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_data_file_size_bytes{db="app",instance="a"}'
+        values: '1e9x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlDataFileNearMax
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_backup_age_hours{db="app",instance="a"}'
+        values: '30x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlBackupStale
+        exp_alerts:
+          - exp_labels:
+              db: app
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "The last full backup is older than 26 hours or there is no backup series"
+              description: "No full backup of app completed in the last 26 hours; 100000 means it was never backed up; a missing series (the job was never run, the schedule is gone, the collector cannot read msdb) fires too."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlbackupstale"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_backup_age_hours{db="app",instance="a"}'
+        values: '100000x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlBackupStale
+        exp_alerts:
+          - exp_labels:
+              db: app
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "The last full backup is older than 26 hours or there is no backup series"
+              description: "No full backup of app completed in the last 26 hours; 100000 means it was never backed up; a missing series (the job was never run, the schedule is gone, the collector cannot read msdb) fires too."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlbackupstale"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_connections{instance="a"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlBackupStale
+        exp_alerts:
+          - exp_labels:
+              db: app
+              severity: warning
+            exp_annotations:
+              summary: "The last full backup is older than 26 hours or there is no backup series"
+              description: "No full backup of app completed in the last 26 hours; 100000 means it was never backed up; a missing series (the job was never run, the schedule is gone, the collector cannot read msdb) fires too."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlbackupstale"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_backup_age_hours{db="app",instance="a"}'
+        values: '2x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlBackupStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_query_store_on{db="app",instance="a"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlQueryStoreOff
+        exp_alerts:
+          - exp_labels:
+              db: app
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "Query Store is off"
+              description: "Query Store is not on for app: plan regressions can no longer be compared."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlquerystoreoff"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_query_store_on{db="app",instance="a"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlQueryStoreOff
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mssql_failed_logins_10m{instance="a"}'
+        values: '50x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlFailedLogins
+        exp_alerts:
+          - exp_labels:
+              instance: a
+              severity: warning
+            exp_annotations:
+              summary: "Many failed logins"
+              description: "More than 20 failed logins in 10 minutes: a guessing attempt or a broken client credential."
+              runbook: "sqlserver/observability/RUNBOOK.md#mssqlfailedlogins"
+  - interval: 1m
+    input_series:
+      - series: 'mssql_failed_logins_10m{instance="a"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MssqlFailedLogins
+        exp_alerts: []

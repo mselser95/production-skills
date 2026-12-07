@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a pipeline treats event time, windows and delivery guarantees, and whether it needs streaming at all
 tools: broker-kafka
-related: log-vs-queue-messaging, queue-in-the-database, batch-pipeline-design, consistent-global-snapshot-for-recovery, lineage-recompute-vs-replicate, stream-checkpoints-and-event-time-policy, stream-joins-and-state, exactly-once-read-process-write, micro-batch-vs-record-streaming
+related: log-vs-queue-messaging, queue-in-the-database, batch-pipeline-design, consistent-global-snapshot-for-recovery, lineage-recompute-vs-replicate, stream-checkpoints-and-event-time-policy, stream-joins-and-state, exactly-once-read-process-write, micro-batch-vs-record-streaming, window-type-choice
 ---
 ## When
 Preconditions: You know the freshness the consumer needs in seconds, whether events arrive late or out of order, and whether results must be exact. [own: freshness and lateness drive the model]

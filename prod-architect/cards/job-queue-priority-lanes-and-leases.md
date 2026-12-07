@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a shared background job queue keeps urgent work and small tenants from being starved, how long a worker may hold a job, and which signal says the queue is unhealthy
 tools: broker-sqs, db-postgres
-related: queue-in-the-database, idempotency-and-retries, queue-delay-target-and-drop-policy, durable-workflow-execution
+related: queue-in-the-database, idempotency-and-retries, queue-delay-target-and-drop-policy, durable-workflow-execution, poison-message-and-dead-letter-policy
 ---
 ## When
 Preconditions: Several job classes and tenants share one worker pool, jobs are idempotent or can be made so, and classes differ in urgency (a receipt email versus a nightly report). [own: handing a job to a second worker is safe only for repeatable jobs]

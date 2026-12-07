@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how row changes leave the database for other systems, and how a full snapshot and the live change stream are combined without a gap
 tools: db-postgres, broker-kafka
-related: queue-in-the-database, log-vs-queue-messaging, online-schema-change, idempotency-and-retries, change-stream-bootstrap-and-catch-up, derived-data-and-reprocessing, encoding-and-schema-evolution, event-sourcing-and-cqrs, stream-joins-and-state, htap-replica-for-analytics
+related: queue-in-the-database, log-vs-queue-messaging, online-schema-change, idempotency-and-retries, change-stream-bootstrap-and-catch-up, derived-data-and-reprocessing, encoding-and-schema-evolution, event-sourcing-and-cqrs, stream-joins-and-state, htap-replica-for-analytics, replica-apply-capacity-and-lag-ceiling, derived-data-reconciliation-audit
 ---
 ## When
 Preconditions: Another system (search index, cache, warehouse, another service) must follow the rows of a database you own, you need every committed change without losing any, and you can name how long a consumer may lag in seconds and how large the biggest table is. [own: lag budget and table size decide the snapshot method]

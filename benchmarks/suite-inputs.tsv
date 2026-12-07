@@ -111,10 +111,13 @@ scripts/tests/assembled-unit-opensearch-selftest.sh	.
 scripts/tests/assembled-unit-opensearch-verify-selftest.sh	.
 scripts/tests/assembled-unit-cassandra-selftest.sh	.	tool:make	tool:timeout
 scripts/tests/assembled-unit-cassandra-verify-selftest.sh	.	tool:make	tool:timeout	tool:docker
+scripts/tests/assembled-unit-sqlserver-selftest.sh	.	tool:docker	tool:env	tool:make	tool:timeout
+scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	.	tool:docker	tool:env	tool:make	tool:timeout
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	.
 prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	.	@git	tool:id	tool:tar
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	.
 prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	.	tool:ln	tool:mv
+prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	.	tool:docker	tool:env
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	.
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	.
 scripts/tests/assembled-unit-broker-cache-selftest.sh	.

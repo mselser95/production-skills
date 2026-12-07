@@ -18,7 +18,7 @@ Scale: Change share per cycle under about 10 percent of rows, assuming an increm
 - Measure the change share per cycle before building; stay in batch above the break-even share. [own: the break-even derivation above sets the cutoff]
 ## Avoid
 - Using observers for an aggregate that every change touches, such as a global counter; all writers then contend on one row and abort each other. [own: one hot row serialises every transaction]
-- Relying on a notification as a delivery guarantee for one specific event; notifications are found by scanning for changed rows and may be collapsed, so a lost one needs a periodic full pass to catch up. [own: collapsed notifications carry no per-event guarantee]
+- Relying on a notification as a delivery guarantee for one specific event; notifications are found by scanning for changed rows and may be collapsed (several changes, one run), so a periodic full pass is still needed to catch changes a scan missed. [own: collapsed notifications carry no per-event guarantee]
 ## Trade-offs
 Freshness improves from the batch period to seconds, at the cost of per-row latency, lock cleanup and a timestamp source that every transaction touches. Reverse to batch when the change share rises above break-even or when a day-late result is acceptable.
 ## Failure modes

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: what to put inside one database transaction, when to use savepoints, and when a long activity must be split into several transactions
 tools: db-postgres
-related: isolation-level-choice, cross-service-transactions, durability-and-recovery, serializable-snapshot-retry-design
+related: isolation-level-choice, cross-service-transactions, durability-and-recovery, serializable-snapshot-retry-design, deadlock-avoidance-and-lock-ordering
 ---
 ## When
 Preconditions: A request changes more than one row or table and must either fully happen or not at all; you know the longest the request can run and whether it calls anything outside the database. [own: both facts bound the transaction's lifetime]

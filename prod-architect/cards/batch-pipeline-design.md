@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether a recurring data job runs as a batch pipeline, how it is partitioned and made rerunnable, and when a single machine is enough
 tools: db-postgres, infra-kubernetes
-related: derived-data-and-reprocessing, stream-processing-semantics, columnar-storage-layout, idempotency-and-retries, dataframe-and-array-data-model, lineage-recompute-vs-replicate, stream-checkpoints-and-event-time-policy, micro-batch-vs-record-streaming, incremental-processing-with-notifications, vertex-centric-graph-processing
+related: derived-data-and-reprocessing, stream-processing-semantics, columnar-storage-layout, idempotency-and-retries, dataframe-and-array-data-model, lineage-recompute-vs-replicate, stream-checkpoints-and-event-time-policy, micro-batch-vs-record-streaming, batch-join-and-skew-strategy, materialised-view-refresh-strategy, incremental-processing-with-notifications, vertex-centric-graph-processing
 ---
 ## When
 Preconditions: Input is bounded (a partition such as one day), the result may be late by minutes to hours, and you know input size in GB and the deadline. [own: bounded input and a tolerated delay are what make a batch design valid]
@@ -17,7 +17,7 @@ Scale: One machine scans size / (cores x per-core scan rate): 100 GB at 2 GB/s o
 - Make outputs idempotent: rerunning the same input overwrites the same output and never appends. [own: duplicates after a retry are then impossible]
 - Run on elastic compute with a cap on parallel tasks so batch cannot starve serving systems. [own: shared capacity needs an explicit limit]
 - Keep raw input immutable and retained at least as long as the longest backfill you may need. [own: a rebuild is impossible if the input has expired]
-- Join large inputs by partitioning both sides on the join key; broadcast one side only when it fits in each task's memory with room to spare. [own: broadcast copies the small side to every task]
+- For join strategy and the broadcast-versus-partitioned threshold, follow batch-join-and-skew-strategy. [own: that card owns the join choice and its threshold]
 ## Avoid
 - Jobs that write into serving tables in place. [own: readers would see partial results mid-run]
 - Partitioning on a key where one value holds a share s of the rows: that task does s of the work, capping speedup at 1/s. [own: Amdahl-style bound on the largest task]
