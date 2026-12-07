@@ -71,3 +71,14 @@ Model to copy: `prod-new/modules/db-mongo/` (29 files, 66 KB). Read ALL of it fi
 - A guard names the object it protects AND the runner verifies the operation touches exactly that object.
 - Derived data has a multiplicity rule: one materialized view per target; a second one double-counts silently.
 - "Unchanged after refusal" is proven on an object that HOLDS data.
+
+## Seventh lesson (2026-12-07, second review of db-cassandra): a pin must not sit on ordinary changes
+
+Pinning every infrastructure file closed fourteen bypasses and opened two problems.
+
+- **Pin what a user never touches; parse, with typed and bounded values, what they ordinarily change.** Adding a table, adding a role, changing memory or a port must be green with no repin and no edit of the check. Prove it: those ordinary changes are selftest cases. If ordinary work needs a repin, people repin blindly and the pin stops being a signal.
+- **Security-critical values are rules, independent of the pin** (authentication, authorisation, TLS versions and ciphers, who may grant). Weakening one and repinning must still be red.
+- **Privilege invariants beat a hashed grants file**: only the admin may grant or alter at keyspace level, nobody writes system keyspaces, a login role has a secret. A hash only says "changed".
+- **A reviewed-exception marker excuses exactly one statement**: directly above it and naming its object.
+- **A live mutant must reach the probe it claims to test.** One that dies at start-up for an unrelated reason proves nothing.
+- The shipped module's pin block has a witness in its selftest, so a repin in a module change shows in two places.
