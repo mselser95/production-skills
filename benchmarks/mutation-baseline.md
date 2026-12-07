@@ -85,7 +85,7 @@ here would be a threshold nobody derived.
 | `lint-parallel-selftest.sh` | 49 |
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 370 |
+| `monorepo-root-ci-selftest.sh` | 366 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 287 |
 | `monorepo-root-tail-selftest.sh` | 222 |
@@ -110,4 +110,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8115** |
+| **total** | **8111** |

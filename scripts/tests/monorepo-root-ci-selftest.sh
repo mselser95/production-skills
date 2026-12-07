@@ -2248,6 +2248,7 @@ mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ g
 
 # ---- 3c mutants (they need mut(), defined above)
 CK="scripts/monorepo_check.py"
+mut "kind registry: service loses node -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "dotnet", "php", "ruby")' d_nk
 mut "discovery: node left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "dotnet", "php", "ruby", "mongodb"' d_nk
 mut "kind registry: service loses dotnet -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "php", "ruby")' d_nk
 mut "discovery: dotnet left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "php", "ruby", "mongodb"' d_nk
@@ -2256,6 +2257,7 @@ mut "discovery: php left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twi
 mut "kind registry: service loses ruby -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "dotnet", "php")' d_nk
 mut "discovery: ruby left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "dotnet", "php", "mongodb"' d_nk
 mut "unknown language: service accepts bun -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "dotnet", "php", "ruby", "bun")' d_nk_unknown service bun services/x
+mut "VERIFY_RUNS_CHECK_FAST: a language listed whose Makefile is not pinned here -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "dotnet", "php", "ruby", "mongodb", "zig"' vrcf_pin_real
 mut "kind registry: database loses mongodb -> RED" "$CK" '("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra")' '("sql", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra")' d_nk
 mut "kind registry: database loses sqlite -> RED" "$CK" '"mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra")' '"mongodb", "mysql", "clickhouse", "opensearch", "cassandra")' d_nk
 mut "kind registry: database loses clickhouse -> RED" "$CK" '"sqlite", "clickhouse", "opensearch", "cassandra")' '"sqlite", "opensearch", "cassandra")' d_nk
@@ -2272,12 +2274,6 @@ mut "fixed path: mongodb moved off mongo -> RED" "$CK" '("database", "mongodb"):
 mut "fixed path: cache redis moved -> RED" "$CK" '("cache", "redis"): "redis"' '("cache", "redis"): "cache/redis2"' d_nk
 mut "fixed path: broker sqs moved -> RED" "$CK" '("broker", "sqs"): "sqs"' '("broker", "sqs"): "sqs2"' d_nk
 mut "fixed path: infra kubernetes moved -> RED" "$CK" '("infra", "kubernetes"): "deploy/k8s"' '("infra", "kubernetes"): "k8s"' d_nk
-mut "discovery: node left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "php", "ruby", "mongodb"' d_nk
-mut "kind registry: service loses php -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "ruby")' d_nk
-mut "discovery: php left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "ruby", "mongodb"' d_nk
-mut "kind registry: service loses ruby -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "php")' d_nk
-mut "discovery: ruby left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "php", "mongodb"' d_nk
-mut "unknown language: service accepts bun -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "dotnet", "php", "ruby", "bun")' d_nk_unknown service bun services/x
 mut "unknown language: database accepts couchdb -> RED" "$CK" '("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra")' '("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "couchdb")' d_nk_unknown database couchdb mongo
 mut "unknown language: cache accepts valkey -> RED" "$CK" '("redis", "memcached")' '("redis", "memcached", "valkey")' d_nk_unknown cache valkey redis
 mut "unknown language: broker accepts rabbitmq -> RED" "$CK" '("kafka", "nats", "sqs")' '("kafka", "nats", "sqs", "rabbitmq")' d_nk_unknown broker rabbitmq kafka
