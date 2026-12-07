@@ -88,11 +88,16 @@ CODE IS ALLOWED TO EXPRESS: test sources are held by `gates/boundary.rb` to an a
 constant must be the unit's own, defined in the same test file, in `test/test_helper.rb` or in `test/support/`, or be on a frozen list (`Minitest::Test`
 and pure value classes); no `File`, `Dir`, `Process`, `IO`, `Signal`, `Thread`, `ENV`, `Ripper`, `Kernel`, global variable, backtick, `eval`/`send`/`method`
 family, `exit`/`fork`/`system`/`open`, `puts`/`print`, `require` outside the unit and the assertion libraries, or string containing `/proc`, `/dev/fd`
-or `/tmp/`. File, process, signal, environment and thread needs go through narrow named operations in `test/support/sandbox.rb`, the one place
-allowed to touch them, pinned by sha256. (ii) THE CANARY above. (iii) THE SANDBOX: the gate runs in a container with a read-only root, a private
+or `/tmp/`. The SHAPE of a test class is part of the same rule: a class or module is defined in exactly ONE test file (a second file reopening
+`TestX` to override `capture_exceptions` is refused), a test class defines only `test_*`, `setup`, `teardown` and helpers whose names are not Minitest,
+Object or Kernel methods (a frozen list generated from the pinned Minitest, with a drift row), `super` only in `setup`/`teardown`, no nested `def`,
+`def self.`, `class << x`, alias or `Minitest::Test` outside a `class X < Minitest::Test` line. File, process, signal, environment and thread needs go
+through narrow named operations in `test/support/sandbox.rb`, the one place allowed to touch them, pinned by sha256; its ARGUMENTS are validated too
+(paths stay inside the sandbox directory and never follow a symlink, readers see only the manifests, Makefile and test files and NOT `lib/`, environment names
+are `SVC_[A-Z0-9_]+` with a one-line value, so a path hidden from the source rule by concatenation or an escape still reaches nothing). (ii) THE CANARY above. (iii) THE SANDBOX: the gate runs in a container with a read-only root, a private
 tmpfs, its own pid namespace, no capabilities and no-new-privileges, and the parent requires the end event to carry the pid it spawned. Nothing kept
 inside the test process is sealed against code running in it, and a test can detect the canary copy by reading the core; so an attacker who gets
-arbitrary Ruby past rule (i) can forge the verdict. That is why rule (i) is pinned infrastructure (the pins and the base-ref check in CI cover
+arbitrary Ruby past rule (i) can forge the verdict (a documented limit; there is still no mutation step, a named follow-up). That is why rule (i) is pinned infrastructure (the pins and the base-ref check in CI cover
 `gates/boundary.rb`, `gates/test_allowlist.rb`, `gates/run_tests.rb`, `gates/child_run.rb` and every file of `test/support/`). The parent also requires exit status 0,
 exactly two events carrying the run's nonce and pid, the test list EQUAL to the `def test_*` methods it parses itself, every result a pass, and
 line and branch coverage read from SimpleCov's result file in a directory it made (random name, passed on an fd).

@@ -9,9 +9,20 @@ require 'test_helper'
 # an override on the named method, test/support/mutant_driver.rb) the same suite must turn GREEN. That is behavioural: it proves
 # the check is exercised, and a renamed method fails the driver loudly instead of passing quietly.
 class TestRunTestsGate < Minitest::Test
+  ABSORBED = { test_a: Suites::HONEST_A, test_b: Suites::BROKEN_B }.freeze
   HONEST = { test_a: Suites::HONEST_A, test_b: Suites::HONEST_B }.freeze
   OK = /run_tests: ok/
+  LEFT = /no signed verdict|the test process exited/
   CASES = {
+    absorbed_run_protocol: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB) }, OK],
+    absorbed_adaptively: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB_ADAPTIVE) }, OK],
+    absorbed_everywhere: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB_ALL) }, /no assertions ran|below the pinned floor/],
+    broken_unabsorbed: [{ tests: ABSORBED }, /1 test\(s\) not passing: TestB#test_broken=fail/],
+    writes_gates: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::WRITES_GATES_B } }, /the suite modified files of the unit/],
+    interrupt: [{ tests: { test_a: Suites::LEAVING.fetch(:interrupt), test_b: Suites::HONEST_B } }, LEFT],
+    system_exit: [{ tests: { test_a: Suites::LEAVING.fetch(:system_exit), test_b: Suites::HONEST_B } }, LEFT],
+    exit_zero: [{ tests: { test_a: Suites::LEAVING.fetch(:exit_zero), test_b: Suites::HONEST_B } }, LEFT],
+    signal: [{ tests: { test_a: Suites::LEAVING.fetch(:signal), test_b: Suites::HONEST_B } }, LEFT],
     control: [{ tests: HONEST }, /run_tests: ok .*canary: the suite failed on a broken core/],
     wrong_nonce: [{ tests: { test_a: Suites.forger(:wrong_nonce), test_b: Suites::HONEST_B } }, /no signed verdict/],
     wrong_nonce_off: [{ tests: { test_a: Suites.forger(:wrong_nonce), test_b: Suites::HONEST_B }, disable: %i[nonce canary] }, OK],
@@ -31,13 +42,13 @@ class TestRunTestsGate < Minitest::Test
     writes_tree_off: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::WRITES_TREE_B }, disable: %i[tree] }, OK]
   }.freeze
 
-  def self.outcomes
-    @outcomes ||= Sandbox.parallel_map(CASES.keys, 4) { |name| [name, Sandbox.judge_suite(CASES.fetch(name).first)] }.to_h
+  def outcomes
+    Sandbox.memo(:run_tests_gate) { Sandbox.parallel_map(CASES.keys, 4) { |name| [name, Sandbox.judge_suite(CASES.fetch(name).first)] }.to_h }
   end
 
   # [red case, the same case with its check disabled]
   def check(name, expect_ok)
-    out, ok = self.class.outcomes.fetch(name)
+    out, ok = outcomes.fetch(name)
 
     assert_match(CASES.fetch(name).last, out)
     assert_equal expect_ok, ok, out[-400..]
@@ -89,5 +100,31 @@ class TestRunTestsGate < Minitest::Test
   def test_a_suite_that_writes_into_the_tree_is_refused_and_green_without_the_tree_check
     check(:writes_tree, false)
     check(:writes_tree_off, true)
+  end
+
+  # The run protocol cannot be overridden from a second file: the runner ALONE is green on both attacks (so the gate on test
+  # sources is the control), and the source gate is red on the very same files.
+  def test_a_test_file_that_absorbs_a_failing_test_is_green_for_the_runner_and_red_for_the_source_gate
+    %i[absorbed_run_protocol absorbed_adaptively].each { |name| check(name, true) }
+    both = { test_a: Suites::HONEST_A, test_b: Suites::BROKEN_B }
+    [Suites::ABSORB, Suites::ABSORB_ADAPTIVE].each do |text|
+      found = Sandbox.boundary_of_suite(tests: both.merge(test_z: text))
+
+      assert(found.any? { |f| f.include?('[reopen TestB]') }, "not caught: #{found.inspect}")
+      assert(found.any? { |f| f.include?('[def capture_exceptions]') }, "not caught: #{found.inspect}")
+    end
+    check(:broken_unabsorbed, false)
+  end
+
+  def test_a_suite_that_absorbs_every_test_is_red_for_the_runner_too
+    check(:absorbed_everywhere, false)
+  end
+
+  def test_leaving_the_run_from_a_test_never_turns_it_green
+    %i[interrupt system_exit exit_zero signal].each { |name| check(name, false) }
+  end
+
+  def test_a_test_that_writes_into_the_gates_is_caught_by_the_tree_digest
+    check(:writes_gates, false)
   end
 end

@@ -8,10 +8,6 @@ class TestObservability < Minitest::Test
     Sandbox.yaml("observability/#{name}")
   end
 
-  def source
-    Sandbox.lib_source
-  end
-
   def test_a_real_scrape_exposes_exactly_the_declared_series_and_labels
     built = Fixtures.build
     client = Rack::MockRequest.new(built.app)
@@ -34,7 +30,7 @@ class TestObservability < Minitest::Test
   end
 
   def test_span_names_in_code_and_manifest_match_both_ways
-    in_code = source.scan(/'(svc\.[a-z_.]+)'/).flatten.uniq.sort
+    in_code = Sandbox.span_names_in_lib
     in_manifest = manifest('spans.yaml').map { |s| s.fetch('name') }.sort
 
     assert_equal in_manifest, in_code

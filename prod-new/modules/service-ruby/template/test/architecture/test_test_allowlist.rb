@@ -36,7 +36,8 @@ class TestTestAllowlist < Minitest::Test
               'send(:x)', 'public_send(:x)', '__send__(:x)', 'method(:x)', 'instance_variable_get(:@x)', 'instance_variable_set(:@x, 1)',
               'self.class.const_get(:X)', 'define_method(:z) { 1 }', 'binding',
               'puts 1', 'print 1', 'p 1', 'warn "x"', 'printf("x")', 'require "socket"', 'require "ripper"', 'require_relative "../x"',
-              'x = ::Process', 'x = Marshal'] + Suites::PATHS.map { |path| "x = \"#{path}\"" }).freeze
+              'x = ::Process', 'x = Marshal', 'raise Interrupt', 'raise SystemExit', "raise SignalException, 'TERM'", 'x = NoMemoryError'] +
+             Suites::PATHS.map { |path| "x = \"#{path}\"" }).freeze
 
   def test_every_construct_a_test_may_not_express_is_refused_by_the_allowlist
     REFUSED.each { |code| assert_caught(lane(code)) }
@@ -63,5 +64,39 @@ class TestTestAllowlist < Minitest::Test
     ['File = 1', 'Process = Struct'].each do |code|
       assert_caught('test/unit/test_x.rb' => "# frozen_string_literal: true\n\nclass TestX < Minitest::Test\n  #{code}\nend\n")
     end
+  end
+
+  def klass(name, body, head: 'Minitest::Test') = "# frozen_string_literal: true\n\nclass #{name} < #{head}\n#{body}\nend\n"
+
+  # the fifth review: a class another file defines is not reopened, and a test class keeps Minitest's run protocol
+  def test_a_test_class_is_defined_in_exactly_one_file
+    out = run_gate('test/unit/test_a.rb' => klass('TestOne', '  def test_a = 1'), 'test/unit/test_b.rb' => klass('TestOne', '  def test_b = 1'))
+
+    assert(out.any? { |f| f.include?('[reopen TestOne]') }, "not caught: #{out.inspect}")
+  end
+
+  def test_a_test_class_may_not_override_minitests_protocol_or_object_methods
+    %w[capture_exceptions run before_setup after_teardown time_it with_info_handler runnable_methods method_missing respond_to_missing?
+       parallelize_me! make_my_diffs_pretty! i_suck_and_my_tests_are_order_dependent! assert_equal setup_x to_s inspect puts].each do |name|
+      next if name == 'setup_x'
+
+      assert_caught('test/unit/test_x.rb' => klass('TestX', "  def #{name} = 1"))
+    end
+  end
+
+  def test_other_ways_to_reach_a_class_it_does_not_own_are_refused
+    ['  class << self; end', '  alias_method :x, :y', '  alias x y', '  def self.runnable_methods = []', '  parallelize_me!',
+     '  include Comparable', '  def test_a = (def inner = 1)', '  def test_a = super', '  def helper = super', '  X = Class.new(Minitest::Test)',
+     '  def test_b = Minitest::Test.class_eval { 1 }'].each do |body|
+      assert_caught('test/unit/test_x.rb' => klass('TestX', body))
+    end
+    assert_caught('test/unit/test_x.rb' => klass('Minitest::Test', '  def x = 1', head: 'Object'))
+    assert_caught('test/unit/test_x.rb' => klass('TestX', '  def test_a = 1', head: 'Struct.new(:a)'))
+  end
+
+  def test_setup_teardown_and_plain_helpers_keep_working_and_super_is_allowed_there
+    body = "  def setup = super\n  def teardown = super\n  def helper = 1\n  def test_a = assert_equal(1, helper)\n  private\n  def other = 2"
+
+    assert_empty run_gate('test/unit/test_x.rb' => klass('TestX', body))
   end
 end

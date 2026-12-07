@@ -8,13 +8,57 @@
 module TestAllowlist
   CONSTS = %w[
     Minitest::Test Integer Float Rational BigDecimal String Symbol Array Hash Set Range Struct Data Comparable Time Date Regexp
-    Object Class StringIO JSON IOError PropCheck Rack::MockRequest OpenTelemetry::SDK
+    Object StringIO JSON IOError ArgumentError NameError PropCheck Rack::MockRequest OpenTelemetry::SDK
   ].freeze
   REFUSED = %w[Process File Dir IO FileUtils Kernel ObjectSpace Ripper RubyVM Fiddle TracePoint Binding Marshal Signal Thread GC
                Socket Open3 Pathname Tempfile ENV ARGV].freeze
+  # Every instance method (public or private) of Minitest::Test, its modules, Object and Kernel in the pinned Minitest, plus the
+  # run-protocol names by hand. A test class may not define one of these (so it cannot override Minitest's protocol); it may
+  # define test_*, setup, teardown and helpers with any OTHER name. Regenerate with the Minitest version change: the drift row in
+  # test/architecture/test_test_allowlist.rb fails when MINITEST_VERSION is not the installed one.
+  MINITEST_VERSION = '6.1.0'
+  MINITEST_NAMES = %w[
+    __callee__ __dir__ __id__ __method__ __send__ _synchronize
+    abort after_setup after_teardown assert assert_empty assert_equal
+    assert_in_delta assert_in_epsilon assert_includes assert_instance_of assert_kind_of assert_match
+    assert_nil assert_operator assert_output assert_path_exists assert_pattern assert_predicate
+    assert_raises assert_respond_to assert_same assert_silent assert_throws assertions
+    at_exit autoload autoload? before_setup before_teardown binding
+    block_given? caller caller_locations capture_exceptions capture_io capture_subprocess_io
+    catch class class_name clone define_singleton_method diff
+    display dup enum_for eql? equal? error?
+    eval exception_details exec exit exit! extend
+    fail fail_after failure failures flunk fork
+    format freeze frozen? gem gem_original_require gets
+    global_variables hash i_suck_and_my_tests_are_order_dependent! initialize initialize_clone initialize_copy
+    initialize_dup inspect instance_eval instance_exec instance_of? instance_variable_defined?
+    instance_variable_get instance_variable_set instance_variables instance_variables_to_inspect is_a? iterator?
+    itself jruby? kind_of? lambda load local_variables
+    location loop make_my_diffs_pretty! message metadata metadata?
+    method method_missing methods mri? mu_pp mu_pp_for_diff
+    name neuter_exception new_exception nil? no_warning_require object_id
+    open osx? p parallelize_me! pass passed?
+    pp print printf private_methods proc protected_methods
+    public_method public_methods public_send putc puts raise
+    rand readline readlines refute refute_empty refute_equal
+    refute_in_delta refute_in_epsilon refute_includes refute_instance_of refute_kind_of refute_match
+    refute_nil refute_operator refute_path_exists refute_pattern refute_predicate refute_respond_to
+    refute_same remove_instance_variable require require_relative respond_to? respond_to_missing?
+    result_code run runnable_methods sanitize_exception select send
+    set_trace_func setup singleton_class singleton_method singleton_method_added singleton_method_removed
+    singleton_method_undefined singleton_methods skip skip_until skipped? sleep
+    spawn sprintf srand syscall system tap
+    teardown test then things_to_diff throw time
+    time_it to_enum to_s trace_var trap untrace_var
+    warn windows? with_info_handler yield_self
+  ].freeze
+  SHAPE_OK = %w[setup teardown].freeze
+  VISIBILITY = %w[private protected public].freeze
   STRING = %r{/proc|/dev/fd|/tmp/}
   REQUIRES = %r{\A(test_helper|support/[a-z_]+|svc(/[a-z_]+)+|json|stringio|set|date|time|bigdecimal|prop_check|rack/mock_request|minitest/autorun)\z}
   DEFINERS = %w[class module].freeze
+  CLASSY = %i[class module].freeze
+  DEFS = %i[def defs].freeze
   REQUIRE_NAMES = %w[require require_relative].freeze
   OUTPUT = %w[load warn puts print p printf putc pp].freeze # allowed WITH a receiver: a unit method or a StringIO, never Kernel's
   CALLS = %w[open system exec spawn fork exit exit! abort at_exit trap load autoload send public_send __send__ method public_method
@@ -25,6 +69,116 @@ module TestAllowlist
 
   # The checks, mixed into Boundary::Gate (they need its fail!, walk, ident_of and literal_arg). Rule `test-allowlist`; the
   # [bracketed tag] says which construct, so a hostile file can be counted by construct.
+  # The SHAPE rules: what a test class may define, and that one file owns each class.
+  module Shape
+    LANE = %r{\Atest/(unit|contract|architecture)/test_\w+\.rb\z}
+
+    def lane_file?(rel) = rel.match?(LANE)
+
+    # The SHAPE of test code: a def is a direct statement of a class or module body (never nested, never `def self.` outside the
+    # helper), a test class defines only test_*, setup, teardown and helpers that are no Minitest/Object/Kernel method, `super`
+    # appears only in setup/teardown, nothing is aliased, undefined or opened with `class << x`.
+    def test_shape(tree, rel)
+      direct = {}.compare_by_identity
+      supers = {}.compare_by_identity
+      walk(tree) do |n|
+        next unless TestAllowlist::CLASSY.include?(n[0])
+
+        lane_file?(rel) ? class_shape(n, rel, direct, supers) : direct_defs(n, direct)
+      end
+      walk(tree) { |n| shape_node(n, rel, direct, supers) }
+    end
+
+    def direct_defs(node, direct)
+      body_stmts(node).each { |st| direct[st] = true if TestAllowlist::DEFS.include?(st[0]) }
+    end
+
+    def body_stmts(node)
+      body = node[0] == :class ? node[3] : node[2]
+      body.is_a?(Array) && body[0] == :bodystmt && body[1].is_a?(Array) ? body[1] : []
+    end
+
+    def class_shape(node, rel, direct, supers)
+      sup = node[0] == :class ? node[2] : nil
+      test_class = sup && const_names(sup) == %w[Minitest Test]
+      if sup && !test_class && !shared_names.include?(const_names(sup)&.first)
+        fail!('test-allowlist', rel, line_of(node), '[superclass] a class in a test inherits Minitest::Test or a class of the unit, nothing else')
+      end
+      body_stmts(node).each do |st|
+        direct[st] = true if TestAllowlist::DEFS.include?(st[0])
+        stmt_shape(st, rel, test_class, supers)
+      end
+    end
+
+    def stmt_shape(stmt, rel, test_class, supers)
+      return def_shape(stmt, rel, false, supers) if !test_class && stmt[0] == :def
+      return unless test_class
+
+      case stmt[0]
+      when :def then def_shape(stmt, rel, test_class, supers)
+      when :assign, :void_stmt, :class, :module, :defs then nil
+      when :vcall then visibility_rule(stmt, rel)
+      else fail!('test-allowlist', rel, line_of(stmt), "[class body] a #{stmt[0]} statement: a test class holds defs and constants only")
+      end
+    end
+
+    def visibility_rule(stmt, rel)
+      return if TestAllowlist::VISIBILITY.include?(stmt[1][1])
+
+      fail!('test-allowlist', rel, line_of(stmt), '[class body] only visibility keywords')
+    end
+
+    def def_shape(stmt, rel, test_class, supers)
+      name = stmt[1][1]
+      ok_name = !test_class || name.start_with?('test_') || TestAllowlist::SHAPE_OK.include?(name) ||
+                !(TestAllowlist::MINITEST_NAMES.include?(name) || name.start_with?('i_suck'))
+      fail!('test-allowlist', rel, line_of(stmt), "[def #{name}] overrides Minitest's or Object's protocol") unless ok_name
+      return unless TestAllowlist::SHAPE_OK.include?(name)
+
+      walk(stmt) { |n| supers[n] = true if %i[super zsuper].include?(n[0]) }
+    end
+
+    def singleton_rule(node, rel, direct)
+      return if rel == 'test/test_helper.rb' && direct.key?(node)
+
+      fail!('test-allowlist', rel, line_of(node), '[def self.] a singleton method in a test')
+    end
+
+    def shape_node(node, rel, direct, supers)
+      case node[0]
+      when :def then fail!('test-allowlist', rel, line_of(node), '[def] nested or outside a class body') unless direct.key?(node)
+      when :defs then singleton_rule(node, rel, direct)
+      when :sclass then fail!('test-allowlist', rel, line_of(node), '[class << x] opens a singleton class')
+      when :alias, :var_alias, :undef then fail!('test-allowlist', rel, line_of(node), "[#{node[0]}] renames or removes a method")
+      when :super, :zsuper then fail!('test-allowlist', rel, line_of(node), '[super] only inside setup and teardown') unless supers.key?(node)
+      end
+    end
+
+    # ALL test files together: a class or module is defined in exactly ONE test file (a second file reopening it is how a test
+    # overrides another test's run protocol).
+    def test_tree_rules(trees)
+      owners = Hash.new { |h, k| h[k] = [] }
+      trees.each do |rel, tree|
+        next unless rel == 'test/test_helper.rb' || lane_file?(rel)
+
+        definitions(tree, [], []).each { |name| owners[name] |= [rel] }
+      end
+      owners.each do |name, files|
+        fail!('test-allowlist', files.first, 1, "[reopen #{name}] defined in #{files.join(' and ')}: one test file owns a class") if files.length > 1
+      end
+    end
+
+    def definitions(node, scope, out)
+      return out unless node.is_a?(Array)
+
+      names = TestAllowlist::CLASSY.include?(node[0]) ? const_names(node[1]) : nil
+      full = names ? scope + names : scope
+      out << full.join('::') if names
+      node.each { |child| definitions(child, full, out) }
+      out
+    end
+  end
+
   module Rules
     def test_allowlist(src, tree, rel)
       toks = Ripper.lex(src).reject { |(_, kind, _)| kind == :on_sp }
@@ -52,6 +206,10 @@ module TestAllowlist
       end
       return if entry[:defn] || entry[:assign]
       return fail!('test-allowlist', rel, line, "[top-level ::#{chain.first}] a ::-prefixed constant") if entry[:lead]
+
+      if chain == %w[Minitest Test] && !entry[:sup]
+        return fail!('test-allowlist', rel, line, '[Minitest::Test] named outside a `class X < Minitest::Test` declaration')
+      end
       return if chain_allowed?(chain, mine)
 
       fail!('test-allowlist', rel, line, "[const #{chain.first}] is not in the test allowlist (gates/test_allowlist.rb); " \
@@ -90,7 +248,7 @@ module TestAllowlist
     end
 
     def chain_entry(line, chain, prev, after)
-      { line: line, chain: chain, lead: prev && prev[2] == '::', defn: prev && prev[1] == :on_kw && TestAllowlist::DEFINERS.include?(prev[2]),
+      { line: line, chain: chain, lead: prev && prev[2] == '::', sup: prev && prev[1] == :on_op && prev[2] == '<', defn: prev && prev[1] == :on_kw && TestAllowlist::DEFINERS.include?(prev[2]),
         assign: chain.length == 1 && after && after[1] == :on_op && after[2] == '=' }
     end
 

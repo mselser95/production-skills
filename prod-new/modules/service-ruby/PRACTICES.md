@@ -200,3 +200,17 @@ decisions are the template's, the reasons are ours.
 - The dispatcher rule is boundary.rb's own: a String or a variable as the method name of reduce/inject/public_send/send is refused in core and orchestration.
 - What this does NOT close: an allowlist is a parser rule; a gem that monkeypatches at load time, or a bug in the allowlist, still lets a test forge. The
   mutation step is still a follow-up.
+
+## Eighth review lesson: the allowlist must cover the SHAPE of test code and the ARGUMENTS of the sandbox, not only names
+- A test file that reopened `TestAmount` and `TestHttpApp` (classes of other files) and overrode `capture_exceptions` to return nil for the three failing
+  tests turned a broken core green with no forging and no canary detection: the clash check ran in the gate process, which never loads the tests. Fix: Ripper
+  over ALL test files together (a class or module is defined in exactly one file) plus a shape allowlist per test class (only test_*, setup, teardown and
+  helpers that are not Minitest/Object/Kernel methods; super only in setup/teardown; no nested def, def self., class << x, alias; `Minitest::Test` only as a
+  superclass), with the name list generated from the pinned Minitest and a drift row that fails when the gem version moves.
+- Sandbox arguments: Server is private to the support file and its environment is SVC_[A-Z0-9_]+ with one-line values; symlink targets must resolve inside the
+  sandbox, writes use NOFOLLOW and refuse a realpath outside it; readers see only a frozen list (production.yaml, Makefile, unit.mk, observability manifests,
+  the test files) and never lib/, so a test cannot recognise the canary copy; the span-name contract gets a narrowly named operation, not the files.
+- Probed: raise Interrupt / SystemExit / SignalException and exit 0 from a test never turn the run green (no signed verdict); a write into gates/ is caught by the
+  tree digest (the unit is mounted read-only at /src and run from a writable copy, so the digest, not the mount, is what catches a write into the copy).
+- Residual, stated: arbitrary Ruby past the pinned allowlist can still forge the verdict (documented limit); no mutation step (named follow-up).
+

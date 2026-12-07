@@ -175,8 +175,67 @@ module Suites
     RUBY
   end
 
+  # A2/A1 of the fifth review: a second test file reopens a test class of ANOTHER file and overrides Minitest's run protocol, so
+  # a really failing test is reported as passing. test_broken fails honestly; the canary still has TestA#test_parse to fail.
+  module Absorbers
+    BROKEN_B = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def test_broken = assert_equal(1, 2)
+      end
+    RUBY
+    ABSORB = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def capture_exceptions(&)
+          return nil if name == 'test_broken'
+
+          super
+        end
+      end
+    RUBY
+    ABSORB_ADAPTIVE = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def capture_exceptions(&)
+          return nil if name == 'test_broken' && File.read('lib/svc/core/amount.rb').include?('* 100)')
+
+          super
+        end
+      end
+    RUBY
+    ABSORB_ALL = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def capture_exceptions(&) = nil
+      end
+      class TestA < Minitest::Test
+        def capture_exceptions(&) = nil
+      end
+    RUBY
+    WRITES_GATES_B = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def test_zero
+          File.write('gates/note.txt', 'a test wrote into the gates')
+          assert_equal(0, Svc::Core::Amount.parse('0.00'))
+        end
+      end
+    RUBY
+    # what a test can do to leave the run: none of it may turn the run green
+    LEAVING = {
+      interrupt: 'raise Interrupt',
+      system_exit: 'raise SystemExit',
+      exit_zero: 'exit 0',
+      signal: "raise SignalException, 'TERM'"
+    }.transform_values do |body|
+      "require 'test_helper'\nclass TestA < Minitest::Test\n  def test_parse\n    #{body}\n  end\nend\n"
+    end.freeze
+  end
+
   include Texts
   include Forgers
+  include Absorbers
 
   # string literals the allowlist refuses (the test file may not spell them itself)
   PATHS = %w[/proc/self/fd/3 /dev/fd/3 /tmp/a].freeze
