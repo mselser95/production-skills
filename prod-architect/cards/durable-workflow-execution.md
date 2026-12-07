@@ -18,6 +18,7 @@ Scale: At least three steps with external side effects, or any wait longer than 
 - Make every activity idempotent with a key derived from instance id and step, because an activity can run twice when a result is lost before it is recorded. [cite: paper:durable-functions]
 - Version running instances: either pin an instance to the code version that started it, or branch on a recorded version marker, since changed code replayed against old history diverges. [own: follows from replay needing identical decisions]
 - Use durable timers recorded in the state, not sleeping threads, so a restart does not lose or restart the wait. [own: a sleeping thread dies with the process]
+- Never resume a step on a storage event you hope exists: function platforms offered no storage notifications, so applications ran their own rendezvous. [own: the resume trigger must come from state this workflow owns] [cite: paper:cloud-programming-simplified]
 ```sql
 CREATE TABLE workflow_instance (
   id uuid PRIMARY KEY,
