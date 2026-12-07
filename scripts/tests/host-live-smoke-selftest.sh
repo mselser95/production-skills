@@ -76,6 +76,9 @@ if [[ "${1:-}" == --mutants ]]; then
     if bash "$m" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi; rm -f "$m"; }
   mutself guard-removed   's/^guard\(\) \{ local x r;/guard() { return 0; local x r;/'
   mutself homebrew-on-path 's/^gpath\(\) \{ echo "\$1:\$sbin/gpath() { echo "$1:\/opt\/homebrew\/bin:$sbin/'
+  mut dispatch-key-chars 's/re\.sub\(r"\[\^A-Za-z0-9_\.-\]", "\?", s\(v\)\)\[:40\]/s(v)[:40]/'
+  mut dispatch-key-cap 's/(re\.sub\(r"\[\^A-Za-z0-9_\.-\]", "\?", s\(v\)\))\[:40\]/\1/'
+  mut dispatch-line-cap 's/\)\[:300\] or "tool_use=none"/) or "tool_use=none"/; s/(items 2>\/dev\/null \| tr -d .\\n. \| )cut -c1-300/\1cat/'
   mut dispatch-items-line '/echo "dispatch-items: \$ditems"/d'
   mutad ws-refusal-claude claude 's/ && "\$mode" == read-only \]\] \|\| \{ echo "claude.sh: --smoke-dispatch needs/ ]] || { echo "claude.sh: --smoke-dispatch needs/'
   mutad ws-refusal-codex  codex  's/ && "\$mode" == read-only \]\] \|\| \{ echo "codex.sh: --smoke-dispatch needs/ ]] || { echo "codex.sh: --smoke-dispatch needs/'
@@ -115,6 +118,7 @@ if [[ "${10:-}" == --smoke-dispatch && -n "${11:-}" ]]; then
       yes) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"subagent_type":"prod-scout"}}]}}' '{"type":"result","result":"x"}' > "${11}.events" ;;
       no) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the file myself"}]}}' > "${11}.events" ;;
       other) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Task","input":{"subagent_type":"prod-validator","prompt":"ask prod-scout"}}]}}' > "${11}.events" ;;
+      hostile) python3 -c 'import json; i={"subagent_type":"prod-scout","k\n\ndiagnosis: reachable":1,"L"+"a"*199:1}; i.update({"key%09d"%n:1 for n in range(60)}); print(json.dumps({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":i}]}}))' > "${11}.events" ;;
       leak) nn="$(grep -ho 'AGENT-NONCE:[A-Za-z0-9]*' "$2"/agents/prod-scout.* | head -1 | cut -d: -f2)"; printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"subagent_type":"prod-scout","k%s":"v%s"}}]}}\n' "$nn" "$nn" > "${11}.events" ;;
       *) echo '{"type":"result","result":"x"}' > "${11}.events" ;;
     esac
@@ -192,6 +196,7 @@ run unk --host nope --out "$tmp/ev"; run extra --host claude --out "$tmp/ev" ext
 for h in claude codex; do run "ok-$h" --host "$h" --out "$(c ok-$h)/ev" & done
 for a in bare wrong none notoken echo-nonce long; do FAKE_ANSWER=$a run "d-$a" --host claude --out "$(c d-$a)/ev" & done
 FAKE_DISPATCH=leak run leak-claude --host claude --out "$(c leak-claude)/ev" &
+FAKE_DISPATCH=hostile run hostile-claude --host claude --out "$(c hostile-claude)/ev" &
 for h in claude codex; do FAKE_DISPATCH=other run "ot-$h" --host "$h" --out "$(c ot-$h)/ev" & FAKE_DISPATCH=no run "nd-$h" --host "$h" --out "$(c nd-$h)/ev" & FAKE_DISPATCH=unknown run "du-$h" --host "$h" --out "$(c du-$h)/ev" & done
 FAKE_RC=1 run hostfail --host claude --out "$(c hostfail)/ev" &
 FAKE_VERSION="cli 1.0 build $t1" run red1 --host claude --out "$(c red1)/ev" &
@@ -235,6 +240,13 @@ dg d-bare answered-directly; dg d-wrong answered-directly; dg d-none empty-answe
 dg un-codex dispatch-unknown
 grep -qx 'dispatch-items: tool_use=Agent{subagent_type}' "$(c ok-claude)/ev" && grep -qx 'dispatch-items: item-types=collab_tool_call spawn=collab_tool_call{agent_type,tool,type}' "$(c ok-codex)/ev" && pass "dispatch-items lists the observed tool_use / item types with KEY NAMES only (both hosts)" || fail dispatch-items "$(grep -h dispatch-items "$(c ok-claude)/ev" "$(c ok-codex)/ev")"
 l="$(grep '^dispatch-items:' "$(c leak-claude)/ev")"; [[ "$l" == *subagent_type* && "$l" == *'<NONCE>'* ]] && ! grep -Fq -f "$(c leak-claude)/rec.n2" "$(c leak-claude)/ev" && [[ "$l" != *prod-scout* ]] && pass "dispatch-items: keys appear, values never (the prod-scout value is absent), the nonce is scrubbed" || fail dispatch-items-leak "$l"
+# the dispatch-items line is built from the host's OWN output (keys the model chose): hostile keys -- a newline then a forged `diagnosis: reachable` line,
+# one 200-char key, 60 keys -- must stay one line of [A-Za-z0-9_.-] names (everything else -> ?), each key cut to 40, the line cut to 300 (+ its 16-char label),
+# and change neither the 18-line evidence, the single true `diagnosis:` line, nor the exit code (same as a clean dispatch: 0, reachable).
+hv="$(c hostile-claude)/ev"; hl="$(grep '^dispatch-items:' "$hv")"
+[[ $(rc hostile-claude) == 0 && $(grep -c '' "$hv") == 18 && $(grep -c '^diagnosis:' "$hv") == 1 ]] && grep -qx 'diagnosis: reachable' "$hv" && [[ $(grep -c '^dispatch-items:' "$hv") == 1 ]] \
+  && [[ "$hl" =~ ^dispatch-items:\ [A-Za-z0-9_.{},=?\ -]*$ && "$hl" == *'k??diagnosis??reachable'* && ${#hl} -le 316 ]] && ! grep -Eq '[A-Za-z0-9]{41}' <<<"$hl" && [[ "$hl" == *La* ]] \
+  && pass "dispatch-items under hostile keys (newline + forged diagnosis line, a 200-char key, 60 keys): 18 evidence lines, ONE true diagnosis line, only [A-Za-z0-9_.-] names (others ?), key <= 40, line <= 316, exit 0 unchanged" || fail hostile-keys "rc=$(rc hostile-claude) lines=$(grep -c '' "$hv") diag=$(grep -c '^diagnosis:' "$hv") len=${#hl} line=$(printf '%s' "$hl" | cut -c1-200)"
 [[ $(rc un-codex) == 1 ]] && grep -qx 'agent-reachable: no' "$(c un-codex)/ev" && pass "codex spawn item that does not name its agent -> unknown, never reachable" || fail codex-unnamed
 for h in claude codex; do
   dg nd-$h answered-without-dispatch; dg du-$h dispatch-unknown; dg ot-$h answered-without-dispatch

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pr-workflow-graph-selftest.sh -- the job graph of .github/workflows/pr.yaml is wired fail-closed:
-#   * `gates` (the required check) needs exactly selftests, eval, fast, attest, runs on !cancelled() and its
+#   * `gates` (the required check) needs exactly selftests, eval, fast, attest, suite-inputs, module-rules, runs on !cancelled() and its
 #     "every needed job succeeded" step names exactly that set;
 #   * `attest` needs exactly selftests, fast, with the same kind of check naming exactly that set;
 #   * `eval` is a matrix whose legs are exactly the Makefile's EVAL_PARTS plus `extras` (a part left out of the matrix is never run);
@@ -57,6 +57,44 @@ def run_trace_step(text, base_ref):
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
+def run_filter_step(text, event, change, base):
+    """EXECUTE the module-rules path-filter step from the workflow text in a throwaway repo; returns (rc, GITHUB_OUTPUT text).
+    change: a repo-relative path committed after the base commit (None: no change); base: 'real' or 'bad' (an unresolvable sha)."""
+    import os, subprocess, tempfile, shutil
+    st = [x for x in (yaml.safe_load(text).get("jobs", {}).get("module-rules") or {}).get("steps") or [] if x.get("id") == "rules-changed"]
+    if len(st) != 1:
+        return (99, "no single path-filter step")
+    d = tempfile.mkdtemp(prefix="prwf.")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    def sh(cmd, e=env):
+        return subprocess.run(cmd, shell=True, cwd=d, env=e, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    try:
+        sh("git init -q -b main . && echo base > README && git add -A && git commit -qm base")
+        sha = sh("git rev-parse HEAD").stdout.strip()
+        if change:
+            sh("mkdir -p %s && echo x > %s && git add -A && git commit -qm change" % (os.path.dirname(change) or ".", change))
+        e = dict(env, GITHUB_OUTPUT=d + "/out.txt", EVENT=event, BASE=sha if base == "real" else "0" * 39 + "1")
+        open(d + "/out.txt", "w").close()
+        r = sh("bash -e -c '%s'" % st[0]["run"].replace("'", "'\\''"), e)
+        return (r.returncode, open(d + "/out.txt").read() + r.stdout + r.stderr)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def filter_problems(text):
+    p = []
+    cases = [
+        ("a change under a module's observability dir", "pull_request", "prod-new/modules/m/u/observability/alerts/a.rules.yml", "real", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
+        ("a change to a module's image.lock", "pull_request", "prod-new/modules/m/u/image.lock", "real", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
+        ("an unrelated change", "pull_request", "docs/unrelated.md", "real", lambda rc, o: rc == 0 and "run=false" in o and "run=true" not in o, "run=false"),
+        ("an unresolvable base", "pull_request", "docs/unrelated.md", "bad", lambda rc, o: rc != 0 and "run=false" not in o and "run=true" not in o, "a non-zero exit and no output"),
+        ("a push event", "push", None, "bad", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
+    ]
+    for name, ev, ch, b, ok_, want in cases:
+        rc, o = run_filter_step(text, ev, ch, b)
+        if not ok_(rc, o):
+            p.append("module-rules path filter: %s must give %s (rc %s: %s)" % (name, want, rc, o.strip()[-120:]))
+    return p
+
 def si_problems(jobs, text, execute):
     p = []
     job = jobs.get("suite-inputs")
@@ -93,6 +131,8 @@ def problems(text, execute=False):
         return ["unparseable: %s" % e]
     jobs = wf.get("jobs", {})
     p += si_problems(jobs, text, execute)
+    if execute and isinstance(jobs.get("module-rules"), dict):
+        p += filter_problems(text)
     for j in ("selftests", "eval", "fast", "attest", "gates"):
         if j not in jobs:
             p.append("job %s missing" % j)
@@ -111,7 +151,7 @@ def problems(text, execute=False):
         return "\n".join(s.get("run", "") for s in jobs[j]["steps"])
     def uses(j):
         return [(s.get("uses", ""), s.get("with", {})) for s in jobs[j]["steps"]]
-    want = {"gates": {"selftests", "eval", "fast", "attest", "suite-inputs"}, "attest": {"selftests", "fast"}}
+    want = {"gates": {"selftests", "eval", "fast", "attest", "suite-inputs", "module-rules"}, "attest": {"selftests", "fast"}}
     for j, w in want.items():
         if needs(j) != w:
             p.append("%s.needs is %s, want %s" % (j, sorted(needs(j)), sorted(w)))
@@ -135,6 +175,31 @@ def problems(text, execute=False):
         p.append("db: strategy must be fail-fast false over exactly the variants plain and timescale, got %r" % (_dbs,))
     if (jobs["db"].get("env") or {}).get("DB_VARIANT") != "${{ matrix.variant }}":
         p.append("db: env DB_VARIANT must be ${{ matrix.variant }}")
+    # the module-rules job runs the REAL promtool on every module's rules (scripts/module-rules-test.sh): present, never skipped by an
+    # `if`, never continue-on-error, its run step gated only by the path-filter step's output and ending in the script's own exit status
+    _mr = jobs.get("module-rules")
+    if not isinstance(_mr, dict):
+        p.append("module-rules: job missing")
+    else:
+        if "if" in _mr:
+            p.append("module-rules: the job must not carry an `if` (a skipped required job is a pass in disguise)")
+        if "continue-on-error" in _mr or any("continue-on-error" in x for x in _mr.get("steps") or []):
+            p.append("module-rules: no step or job may be continue-on-error")
+        _mrs = [x for x in _mr.get("steps") or [] if "scripts/module-rules-test.sh" in str(x.get("run", ""))]
+        _filt = [x for x in _mr.get("steps") or [] if x.get("id") == "rules-changed"]
+        if len(_mrs) != 1:
+            p.append("module-rules: needs exactly one step that runs scripts/module-rules-test.sh")
+        else:
+            if str(_mrs[0].get("run", "")).strip() != "bash scripts/module-rules-test.sh":
+                p.append("module-rules: the run step must be exactly `bash scripts/module-rules-test.sh` (no pipe, no `|| true`), is %r" % _mrs[0].get("run"))
+            if str(_mrs[0].get("if", "")).strip() != "steps.rules-changed.outputs.run == 'true'":
+                p.append("module-rules: the run step `if` must be exactly the path filter's output, is %r" % _mrs[0].get("if"))
+        if len(_filt) != 1 or "scripts/module-rules-test" not in str(_filt[0].get("run", "")) or "prod-new/modules/.*/observability/" not in str(_filt[0].get("run", "")):
+            p.append("module-rules: the path-filter step (id rules-changed) must name the rules directories and the script")
+        elif 'EVENT" != "pull_request"' not in str(_filt[0].get("run", "")):
+            p.append("module-rules: the path-filter step must run everything on a push (event != pull_request)")
+        if any("shell" in x for x in _mr.get("steps") or []) or "defaults" in _mr or "defaults" in wf:
+            p.append("module-rules: no step may set a custom `shell:` and no `defaults:` may exist (the default `bash -e` must run the steps)")
     # the shard count: matrix.shard is exactly 0..N-1 and `selftests` and `attest` carry the same EVIDENCE_SHARDS = N
     _sh = ((jobs["selftests"].get("strategy") or {}).get("matrix") or {}).get("shard")
     _ns = [str((jobs[j].get("env") or {}).get("EVIDENCE_SHARDS")) for j in ("selftests", "attest")]
@@ -261,14 +326,14 @@ mutants = {
     "selftests matrix loses a shard": mutate("shard: [0, 1, 2, 3, 4, 5, 6, 7]", "shard: [0, 1, 2, 3, 4, 5, 6]"),
     "selftests EVIDENCE_SHARDS disagrees with the matrix": mutate('EVIDENCE_SHARDS: "8"', 'EVIDENCE_SHARDS: "6"'),
     "attest EVIDENCE_SHARDS disagrees with the matrix": mutate('timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "8"', 'timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "6"'),
-    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, attest, suite-inputs]"),
-    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, fast, suite-inputs]"),
-    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, fast, attest, suite-inputs]"),
-    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest", "suite-inputs"}', '{"selftests", "eval", "attest", "suite-inputs"}'),
+    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, attest, suite-inputs, module-rules]"),
+    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, suite-inputs, module-rules]"),
+    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, fast, attest, suite-inputs, module-rules]"),
+    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest", "suite-inputs", "module-rules"}', '{"selftests", "eval", "attest", "suite-inputs", "module-rules"}'),
     "attest.needs drops fast": mutate("needs: [selftests, fast]", "needs: [selftests]"),
     "attest success check forgets fast": mutate('{"selftests", "fast"}', '{"selftests"}'),
-    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]"),
-    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() && false }}"),
+    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs, module-rules]"),
+    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs, module-rules]\n    if: ${{ !cancelled() && false }}"),
     "attest loses if !cancelled()": mutate("needs: [selftests, fast]\n    if: ${{ !cancelled() }}", "needs: [selftests, fast]"),
     "scaffold loses its make check-fast": mutate("stamp-template-provenance.sh\n          make check-fast\n", "stamp-template-provenance.sh\n"),
     "scaffold loses its make coverage": mutate("\n      - name: the scaffold's own coverage ratchet\n        working-directory: ${{ runner.temp }}/scaffold\n        run: make coverage\n", ""),
@@ -293,7 +358,20 @@ mutants = {
     "selftests loses its setup-node step": mutate("uses: actions/setup-node@", "uses: actions/checkout@"),
     "selftests setup-node pinned by a tag": mutate("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "actions/setup-node@v7"),
     "selftests setup-node on node 22": mutate('node-version: "24"', 'node-version: "22"'),
-    "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, fast, attest]"),
+    "gates.needs drops module-rules": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, attest, suite-inputs]"),
+    "gates success check forgets module-rules": mutate('"attest", "suite-inputs", "module-rules"}', '"attest", "suite-inputs"}'),
+    "module-rules job is skipped (if: false)": mutate("  module-rules:\n    runs-on: ubuntu-latest\n", "  module-rules:\n    if: false\n    runs-on: ubuntu-latest\n"),
+    "module-rules job is continue-on-error": mutate("  module-rules:\n    runs-on: ubuntu-latest\n", "  module-rules:\n    continue-on-error: true\n    runs-on: ubuntu-latest\n"),
+    "module-rules run step is continue-on-error": mutate("      - name: real promtool check/test rules, every module\n", "      - name: real promtool check/test rules, every module\n        continue-on-error: true\n"),
+    "module-rules run step swallows the exit status": mutate("run: bash scripts/module-rules-test.sh\n", "run: bash scripts/module-rules-test.sh || true\n"),
+    "module-rules run step is replaced by true": mutate("run: bash scripts/module-rules-test.sh\n", "run: true\n"),
+    "module-rules run step is never run (if: false)": mutate("        if: steps.rules-changed.outputs.run == 'true'\n        run: bash scripts/module-rules-test.sh\n", "        if: false\n        run: bash scripts/module-rules-test.sh\n"),
+    "module-rules path filter forgets the rules directories": ("EXEC", mutate("^(prod-new/modules/.*/observability/|", "^(")),
+    "module-rules path filter output hard-coded to run=false": ("EXEC", mutate('echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running (rules, image pin', 'echo "run=false" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running (rules, image pin')),
+    "module-rules path filter treats a failed git diff as no change": ("EXEC", mutate('{ echo "module-rules: cannot diff against $BASE" >&2; exit 1; }', 'true')),
+    "module-rules run step gets a custom shell that exits 0": mutate("        run: bash scripts/module-rules-test.sh\n", '        shell: bash +e -c "exit 0" {0}\n        run: bash scripts/module-rules-test.sh\n'),
+    "module-rules path filter skips a push": ("EXEC", mutate('if [ "$EVENT" != "pull_request" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running', 'if [ "$EVENT" = "push_never" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running')),
+    "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, attest, module-rules]"),
     "suite-inputs tracer call replaced by true": mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', "true"),
     "suite-inputs trace step is continue-on-error": mutate("      - name: trace the cached rows\n", "      - name: trace the cached rows\n        continue-on-error: true\n"),
     "suite-inputs job is skipped (if: false)": mutate("    name: suite inputs (trace the cached rows)\n", "    name: suite inputs (trace the cached rows)\n    if: false\n"),
@@ -303,6 +381,7 @@ mutants = {
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])
+check("control: the module-rules path filter, EXECUTED on the real workflow text, is green", problems(src, execute=True) == [], str(problems(src, execute=True)))
 for name, text in mutants.items():
     ex = False
     if isinstance(text, tuple):
