@@ -42,3 +42,12 @@ Pinning infrastructure and parsing sources still left bypasses, all of one shape
 - **A test run that fails must exit non-zero whatever the test code does**: the runner is configured to fail on skipped, incomplete, risky and warning; test sources may not call exit, register a shutdown handler, or carry the framework's skip or platform-requirement markers.
 - **Purity of the core zone is an ALLOWLIST** of permitted functions, classes and language constructs, parsed with the language's real parser; a denylist of impure calls always misses some (time, process, output, randomness, superglobals, dynamic callables, variable variables).
 - **Readiness during drain** is asserted by a test that observes it, or the README does not claim it.
+
+## Fifth lesson (2026-12-07, second review of service-php): who writes the verdict, and what a repin may move
+
+- **The verdict never comes from a file the tested process can write.** A test rewrote the report from a shutdown hook and the gate read the forgery. The parent runs the suite as a child and requires three things to agree: exit status, the console summary it captured itself, and a report written where the child cannot reach.
+- **Test sources get the same allowlist treatment as the pure core**: no dynamic callables, no process or output hooks. A denylist of literal names is defeated by one indirection.
+- **A base-ref comparison that strips "the pin table" must accept exactly one table**, extracted by the same parser that loads it, with a strict line grammar. Stripping by a text range lets a second fake block carry code, and once merged the base check is dead for every later change.
+- **A repin may move hashes, never origins.** Which repository a locked package comes from, whether it runs code at load, and whether it is reachable from the declared dependencies live in a reviewed table that the repin command does not rewrite.
+- **One namespace or module per file, equal to the one its path implies.** Otherwise a file in the outer zone defines a function inside the core's namespace and shadows a builtin there.
+- A threshold in a gate helper needs its own test and mutation; "the selftest is green" said nothing about it.
