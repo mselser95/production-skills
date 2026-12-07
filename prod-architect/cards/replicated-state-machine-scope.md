@@ -1,0 +1,35 @@
+---
+id: replicated-state-machine-scope
+cite: paper:implementing-fault-tolerant-services
+evidence: strong
+thresholds: derived
+decision: what a replicated state machine guarantees, and whether to pay for Byzantine fault tolerance
+tools:
+related: consensus-when-you-need-it, ordering-and-clocks
+---
+## When
+Preconditions: You are considering replicating a service by feeding every replica the same ordered commands, and you can state whether failures are crashes only or include arbitrary or malicious behavior. [own: the fault model is the first input]
+Scale: Crash faults need 2f+1 replicas to keep making progress through f failures; Byzantine faults need 3f+1, so one tolerated fault means 3 versus 4 replicas. [cite: paper:consensus-presence-partial-synchrony] [cite: paper:practical-byzantine-fault-tolerance] [own: the example count is arithmetic on those bounds]
+## Choose
+- Treat the service as a deterministic state machine: same start state and same ordered inputs give the same state and outputs on every replica. [cite: paper:implementing-fault-tolerant-services]
+- Order commands through one agreed log, using a consensus protocol, and apply them in log order. [cite: paper:implementing-fault-tolerant-services]
+- Remove nondeterminism before replicating: take time, random values and external reads at the leader and put the result in the command. [own: replicas diverge on any local clock or random read]
+- Assume crash faults inside one organisation, whose machines are operated by the same people, and use a majority protocol. [own: Byzantine behavior needs an adversary inside the trust boundary]
+- Reach for Byzantine tolerance only when replicas are run by parties who do not trust each other and cannot be audited, accepting 3f+1 replicas and extra message rounds. [cite: paper:practical-byzantine-fault-tolerance] [own: planning rule for the trust boundary]
+- Use a coordination service or database that already implements the log rather than building one. [own: protocol bugs are costly and subtle]
+## Avoid
+- Believing replication gives correctness; if the command logic is wrong, every replica is wrong identically. [own: replication copies the behavior, good or bad]
+- Nondeterministic commands such as reading the local clock inside apply. [own: this causes silent replica divergence between nodes]
+- Byzantine protocols to guard against bugs or bit flips alone; checksums, testing and diverse implementations fit those. [own: this is the wrong tool for benign faults]
+- Expecting a replicated log to scale writes; every command still passes through one ordering point. [own: a single sequencer limits write throughput]
+## Trade-offs
+Crash-fault replication costs a majority round per command and gives availability while a majority lives. Byzantine tolerance costs more replicas and a quadratic message pattern in the replica count for the agreement phases, which limits cluster size. [cite: paper:practical-byzantine-fault-tolerance] No module in tree implements a replicated state machine; db-postgres offers streaming replication, which is leader-based log shipping rather than a consensus protocol, and infra-kubernetes only deploys software you bring. Reverse to Byzantine tolerance only when a participant can lie to others and nobody can audit it; reverse away from replication when one node with fast restore meets the availability goal.
+## Failure modes
+- Replica divergence from a nondeterministic command. Detect by comparing state checksums at the same log index.
+- Loss of majority halts progress. Detect with a leader-absent alarm and replica count in quorum.
+- A slow leader or a lost quorum member stalls commit; one slow follower does not in a majority protocol. Detect with commit latency percentile and quorum membership.
+- Stale reads served by a follower. Detect with a read-after-write probe; fix by a read-index round through the leader or a leader lease.
+## Alternatives
+- Single primary with replicas, built with db-postgres: wins when asynchronous or quorum-synchronous log shipping meets the recovery objective.
+- Log-based broker, built with broker-kafka: wins when ordered replay for consumers is the need, not a replicated service.
+- Consensus library or coordination service: none in tree.

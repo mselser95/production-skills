@@ -1,29 +1,14 @@
-# max-rows: 27
+# max-rows: 12
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
 module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
-module	infra-ansible	mselser	no card names this module yet (batch 9 cards)	2027-03-01
-module	infra-terraform	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 source	ddia2:ch01	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
 source	ddia2:ch02	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
 source	ddia2:ch03	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
 source	ddia2:ch04	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
 source	ddia2:ch14	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
-source	paper:access-path-selection-relational	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:borg-omega-kubernetes	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:cascades	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:demand-container-loading-aws	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:end-of-an-architectural-era	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:everything-you-always-wanted	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:good-query-optimizers-really	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:google-file-system	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:implementing-fault-tolerant-services	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:large-scale-cluster-management	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:large-scale-incremental-processing	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:morsel-driven-parallelism	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:online-asynchronous-schema-change-f1	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:overview-query-optimization-relational	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:practical-byzantine-fault-tolerance	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:transaction-concept	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:volcano-optimizer-generator	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:windows-azure-storage	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
