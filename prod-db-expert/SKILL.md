@@ -37,7 +37,7 @@ Waiting on a Lock (`blocked_by` non-empty): go to `references/locks-vacuum-bloat
 
 ### 1. Evidence before advice (non-negotiable)
 
-Never advise from the query text alone. Collect or ask for each input; if missing, say `cannot conclude: missing <input>`.
+Never advise from query text alone. Collect or ask for each input; else say `cannot conclude: missing <input>`.
 
 | Input | How to get it |
 |---|---|
@@ -45,14 +45,14 @@ Never advise from the query text alone. Collect or ask for each input; if missin
 | Plan | `EXPLAIN (ANALYZE, BUFFERS, SETTINGS) <query>;` (BUFFERS is automatic with ANALYZE in PG 18). Add `WAL` for writes, `SERIALIZE` for large results. A write: the writing role inside `BEGIN; EXPLAIN (ANALYZE) <stmt>; ROLLBACK;` (it really executes: copy when in doubt). If ANALYZE cannot run: plain `EXPLAIN`, the reason, conclusions marked estimate-only |
 | Definitions, row counts, dead tuples, analyze age | `\d+ schema.table`; `SELECT relname, n_live_tup, n_dead_tup, last_autoanalyze, n_mod_since_analyze FROM pg_stat_user_tables WHERE relname = '<t>';` |
 | Column statistics | `SELECT attname, n_distinct, null_frac, correlation, most_common_vals, most_common_freqs FROM pg_stats WHERE tablename = '<t>';` |
-| Statement workload | `SELECT calls, total_exec_time, mean_exec_time, rows, shared_blks_read, temp_blks_written FROM pg_stat_statements WHERE queryid = <id>;` |
-| Version, settings | `SELECT version();` and `SELECT name, setting, source FROM pg_settings WHERE source NOT IN ('default','override');` |
+| Statement workload | `SELECT calls, total_exec_time, mean_exec_time, rows, shared_blks_read, temp_blks_written FROM public.pg_stat_statements WHERE queryid = <id>;` (qualified: app roles use `search_path=app`; only `app_monitor` sees all roles' rows) |
+| Version, settings | `SELECT version();`; `SELECT name, setting, source FROM pg_settings WHERE source NOT IN ('default','override');` |
 
 Roles (`roles.sql`): `app_monitor` sees all sessions and statement text, no table grants, 5 s. `app_ro` reads `app` tables, 30 s, sees only its own session text. `app_rw` DML, 5 s. `app_migrator`/`app_owner` 10 min. So: find the `queryid` as monitor, run the plan as `app_ro` (reads) or `app_rw` (writes, rolled back). If the query outlives the role's timeout: first plain `EXPLAIN` (no run), then ANALYZE on a subset (one partition, a narrower range). Only with the owner's OK, off-peak, never on a write: `SET LOCAL statement_timeout` INSIDE the diagnostic transaction, ceiling about 5 min, reason in the findings; never `ALTER ROLE`. A required observation the roles cannot make is a gap row (step 7).
 
 ### 2. Read the plan in a fixed order
 
-Node catalogue and details: `references/plan-reading.md`. Check, in order:
+Details: `references/plan-reading.md`. In order:
 
 1. Estimate vs actual rows: find the FIRST (deepest) node off by more than 10x; the cause sits upstream of the slow node.
 2. Exclusive time per node (minus children) times `loops`; inclusive time always points at the root.
@@ -70,7 +70,7 @@ Each with its own quoted evidence; the ladder fixes the primary first.
 |---|---|
 | Missing or unsuitable index | Seq Scan or wide scan, high `Rows Removed by Filter`, selective predicate, no index led by the equality columns |
 | Misestimate | first node 10x off; old `last_autoanalyze`; correlated predicates multiplied |
-| Query shape | function or cast on the column, leading `LIKE '%x'`, `OR` across columns, deep `OFFSET`, `SELECT *`, N+1 (many identical `pg_stat_statements` calls) |
+| Query shape | function or cast on the column, leading `LIKE '%x'`, `OR` across columns, deep `OFFSET`, `SELECT *`, N+1 (many identical calls) |
 | Join order or strategy | nested loop over a large outer; hash batching |
 | Sort or aggregate memory | `Disk:` on Sort, `Batches` over 1, `temp_blks_written` |
 | Lock wait | step 0: non-empty `blocked_by` or `wait_event_type = 'Lock'` |
@@ -85,16 +85,16 @@ Stop at the first rung that meets the goal. A rung that changes an API or data c
 1. Rewrite the query (`references/query-rewrites.md`).
 2. Statistics: `ANALYZE`, column target, extended statistics (`references/statistics-and-planner.md`). Rollback: drop, reset.
 3. An index per `references/indexing.md` (rollout: `online-schema-change`): `CREATE INDEX CONCURRENTLY` (not in a transaction block; a failure leaves an INVALID index); state write cost, space. Rollback: `DROP INDEX CONCURRENTLY`.
-4. Scoped settings (`SET LOCAL work_mem = '64MB'`): memory multiplies by concurrent sort nodes times connections; compute it. Rollback: `RESET`. No edit of the module conf unless capacity is the finding.
+4. Scoped settings (`SET LOCAL work_mem = '64MB'`): memory multiplies by concurrent sort nodes times connections; compute it. Rollback: `RESET`. No module conf edit unless capacity is the finding.
 5. Schema change: lock and rewrite risk per `references/locks-vacuum-bloat.md`; partitioning per `partitioning-and-rebalancing`.
 6. Materialisation (`references/views-and-materialisation.md`): a staleness contract plus refresh load. Order versus moving off the primary: `analytical-query-execution`, then `oltp-vs-analytics-store`.
 7. Other store or replica: prod-architect; the module has no replica or pooler (gap).
 
 ### 5. Prove it
 
-- Re-run the same EXPLAIN and parameters on comparable data; compare what mattered in step 2; three runs, median.
-- Check the table's other top queries (`pg_stat_statements`, `total_exec_time`) did not regress.
-- State what was NOT measured (production volume, skew, concurrency, write throughput). A tiny dataset proves plan shape, not timing.
+- Re-run the same EXPLAIN and parameters on comparable data; compare step 2 numbers; median of three; after an index, check the plan shape (no ordered scan is guaranteed).
+- Check the table's other top queries (`total_exec_time`) did not regress.
+- State what was NOT measured (production volume, skew, concurrency, write throughput). A tiny dataset proves shape, not timing.
 
 ### 6. Output: a findings block
 
@@ -111,11 +111,11 @@ rollback    : <exact SQL>
 not validated: <production volume, concurrency, ...>
 ```
 
-End with a "Not validated" section.
+End with "Not validated".
 
 ### 7. Gap reporting
 
 When the module lacks what the task needed (an extension, a role grant, a capability), emit a paste-ready row of
-`prod-architect/cards/coverage-ledger.tsv` (read its header): `module<TAB><module>: <capability><TAB>owner<TAB>reason<TAB>expiry`, expiry within 90 days; the ledger has kinds `module` and `source` only, never invent one. Real owner; never edit the ledger.
+`prod-architect/cards/coverage-ledger.tsv` (read its header): `module<TAB><module>: <capability><TAB>owner<TAB>reason<TAB>expiry`, expiry within 90 days; kinds are `module` and `source` only. Real owner; never edit the ledger.
 A missing decision card is not a ledger row: write a plain line `card missing: <topic>` (as prod-architect does) plus why, in the findings.
 Typical module gaps: no pooler or replica; no `auto_explain`, `pgstattuple`, `pg_trgm`, `hypopg`; no other-engine module; default memory settings; no role that reads data and sees all statement text; no `pg_signal_backend` grant to anyone. Check the tree first.

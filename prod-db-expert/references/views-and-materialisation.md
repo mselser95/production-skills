@@ -23,6 +23,7 @@ CREATE MATERIALIZED VIEW app.daily_sales AS
 CREATE UNIQUE INDEX daily_sales_pk ON app.daily_sales (day, shop_id);
 REFRESH MATERIALIZED VIEW CONCURRENTLY app.daily_sales;
 ```
+Module fact (measured): as `app_migrator` the CONCURRENTLY refresh fails with "permission denied to create temporary tables", because the module revokes ALL on the database from PUBLIC, which removes TEMP. Fix, by a superuser or the owner: `GRANT TEMPORARY ON DATABASE <db> TO app_migrator;`. Record a `module` gap row. CONCURRENTLY itself is allowed inside a transaction block (measured).
 - Plain `REFRESH MATERIALIZED VIEW` can block readers for the whole rebuild (the REFRESH page warns of it).
 - `CONCURRENTLY` needs at least one unique index on plain columns (no expression, no WHERE), and an already populated view; it computes the new result, diffs it, and applies the changes, so readers continue. It is slower, writes more.
 - Every refresh recomputes the whole query: cost grows with source size, not with change size. Measure refresh time and the load it puts on the primary; schedule off-peak; a refresh that approaches the schedule interval means the design has failed.
