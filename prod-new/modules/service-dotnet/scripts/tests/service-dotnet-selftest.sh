@@ -750,6 +750,14 @@ green(TSRC, "M4 a clean primary constructor with nested parentheses and an allow
 green(TSRC, "M4 a block namespace inside the test project's own", TU + "ConfigTests.cs", "\nnamespace Svc.Tests.Unit.Inner { public sealed class N8 { } }\n")
 case("project-props", "M4 <Using> token that is not an identifier", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit/../System.IO" />', "not a plain namespace identifier")
 case("project-props", "M4 <Using> of a Svc. namespace the unit does not declare", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Svc.Evil" />', "global using outside the allowlist")
+tsrc("a block comment between `namespace` and Xunit", "N9.cs", "namespace/**/Xunit;\npublic sealed class N9 { }\n", "`namespace Xunit` is refused")
+_nsx = T + "src/Svc.Core/NsX.cs"
+if not ONLY or ONLY == "project-props":
+    wr(_nsx, "namespace Xunit.Sdk;\npublic static class NsX { }\n")
+    try:
+        case("project-props", "M4 <Using> of Xunit.Sdk declared under src (not Svc.*)", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit.Sdk" />', "global using outside the allowlist")
+    finally:
+        os.remove(os.path.join(M, _nsx))
 case("project-props", "M4 <Using> of a namespace the unit's src declares stays allowed", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit" /><Using Include="Svc.Core" /><Using Include="System.Reflection" />', "System.Reflection")
 sp("a $$ raw interpolated string", "R1.cs", 'public static class R1 { public static string M(int x) => $$"""{{x}} \\u0041""" ; }\n', "raw interpolated string")
 spg("a plain $ and a raw string stay green", "R2.cs", 'public static class R2 { public static string M(int x) => $"{x}" + """a""" + "$$ cost"; }\n')

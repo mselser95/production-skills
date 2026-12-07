@@ -416,7 +416,7 @@ def unit_namespaces():
     out = set()
     for f in walk("src", ".cs"):
         out |= set(re.findall(r"\bnamespace\s+([A-Za-z_][\w.]*)\s*[;{]", strip_cs(rd(f) or "")))
-    return out
+    return {n for n in out if n == "Svc" or n.startswith("Svc.")}
 
 @rule("project-props")
 def _():
@@ -522,7 +522,7 @@ def strip_cs(s):
         elif two == "/*":
             j = s.find("*/", i + 2)
             j = n if j < 0 else j + 2
-            out.append("\n" * s.count("\n", i, j)); i = j
+            out.append(" " + "\n" * s.count("\n", i, j)); i = j
         elif re.match(r'[$@]*"""', s[i:i + 6]) or c == '"' or re.match(r'[$@]+"', s[i:i + 3]):
             prefix = s[i:s.index('"', i)]
             interp, verbatim = "$" in prefix, "@" in prefix
