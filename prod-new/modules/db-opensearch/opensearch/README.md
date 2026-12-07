@@ -42,6 +42,26 @@ the document count and a sha256 over the sorted `order_no` values of source and 
 the original name needs the original closed or deleted: always restore beside, verify, then switch the alias. Snapshots are incremental per repository.
 The freshness metric `elasticsearch_snapshot_stats_latest_snapshot_timestamp_seconds` feeds `OpenSearchSnapshotStale`.
 
+## Query time limits
+There is no equivalent for writes or bulk requests: neither setting below bounds an index, bulk, snapshot or restore call (a client timeout is the only bound there).
+Both are dynamic cluster settings; this unit sets them in `conf/opensearch.yml` (the node default, pinned by `conf/settings.table`, read back live). A `persistent`
+cluster setting overrides the file, so the live script also reads the effective cluster view. Official docs, search settings (3.x line, pinned 3.10.1):
+`search.default_search_timeout`: "the maximum amount of time that a search request can run before the request is canceled at the shard-level"; `search.cancel_after_time_interval`:
+"After the specified time has been reached, the request is stopped and all associated tasks are canceled." (default -1 for both).
+
+| Setting | Value | Kind | What happens |
+|---|---|---|---|
+| `search.default_search_timeout` | 30s | soft default; a request's own `timeout` takes precedence | the search is cut at the shard level, not at an exact instant; with `search.default_allow_partial_results` = true (the default, left as is; docs: "allows returning partial search results if a request times out or a shard fails") the answer is HTTP 200 with `timed_out: true` and PARTIAL hits (the 200 and `timed_out` flag are the engine's standard timeout response, not quoted from that page) |
+| `search.cancel_after_time_interval` | 60s | hard backstop at the coordinating node; a request's URL parameter takes precedence | the request fails and its tasks are cancelled |
+| `search.max_buckets` | 10000 | enforced | an aggregation past it fails |
+
+Enforced versus session default: nothing here is a per-user limit. Any client may send its own `timeout` or `cancel_after_time_interval` (larger values included) and
+the engine honours it over the default, so these settings protect against forgotten limits, not against a client that opts out. Consumers MUST check `timed_out` (and treat true as an error
+unless a partial answer is acceptable). Module actors that must exceed the defaults: the restore drill (`gates/restore_drill.py`) passes its own 5m body `timeout` and
+`cancel_after_time_interval=5m` and refuses a page with `timed_out` true (a partial page would corrupt the digest); the check pins this in code. Snapshot and restore requests are not searches and are
+not bounded by these settings; the exporter and the health check call cluster and node statistics, not searches; the migrator's ledger `_search` and `_count` (default 30s HTTP client timeout)
+fit inside both. `_reindex` is not used by any script here; its interaction with these settings was not verified, so a future reindex step must pass its own per-request bounds and be tested.
+
 ## Going to a 3-node cluster
 Remove `discovery.type: single-node`; set `cluster.initial_cluster_manager_nodes` (first start only) and `discovery.seed_hosts`. Run three
 cluster-manager-eligible nodes so a quorum (2 of 3) survives one loss; add dedicated cluster-manager nodes (`node.roles: [cluster_manager]`, small heap)

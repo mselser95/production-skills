@@ -90,9 +90,30 @@ Alert on: no answer; any unencrypted session; page life expectancy collapsing; b
 
 ## Client guidance
 
-Use a current driver and keep verification on: `Encrypt=True;TrustServerCertificate=False;` with the CA in the client's trust store, a connect timeout and a command timeout,
+Use a current driver and keep verification on: `Encrypt=True;TrustServerCertificate=False;` with the CA in the client's trust store, a connect timeout and a command timeout (required: the server enforces no statement timeout, see Query time limits; also `SET LOCK_TIMEOUT`),
 the contained user as user and `Database=app` in the connection string (a contained user must name its database). Retry only idempotent work and only on
 transient errors (deadlock victim 1205, timeout); never retry a write you cannot prove did not commit. Do not use `sa`.
+
+## Query time limits
+
+SQL Server (pinned 2022 CU27) has **no server-side per-login statement timeout** for a user's own queries. Query timeout is a client setting (the driver's command timeout);
+`remote query timeout` covers linked servers only; `query governor cost limit` refuses by the ESTIMATED cost, not by time, and is not shipped. What the module ships is
+Resource Governor (`bootstrap/12-governor.sql`, run as ops_admin in master, idempotent): workload group `g_app` for the contained users `app_rw` and `app_ro`, chosen by a
+schema-bound classifier function in master, with `REQUEST_MAX_CPU_TIME_SEC = 30`, `REQUEST_MEMORY_GRANT_TIMEOUT_SEC = 10`, `MAX_DOP = 4`.
+
+| Limit | Value | Enforced by the server? |
+|---|---|---|
+| `REQUEST_MAX_CPU_TIME_SEC` (CPU seconds per batch, not wall clock) | 30 | Yes, but only with trace flag 2422 (set in `conf/mssql.conf`, `[traceflag] traceflag0`). Docs: "resource governor doesn't abort the request by default"; with the flag it "aborts a request with error 10961" (SQL Server 2016 SP2 / 2017 CU3 and later). Without the flag it only raises the `cpu_threshold_exceeded` event. |
+| `REQUEST_MEMORY_GRANT_TIMEOUT_SEC` | 10 | Partly: a query "doesn't always fail" at the timeout; it may take the minimum grant and run slowly. |
+| `MAX_DOP` | 4 | Yes (a `MAXDOP` hint above it is not honoured); overrides the server and database-scoped setting. |
+| `LOCK_TIMEOUT` (session) | not set | **No: a session default** the client sets (`SET LOCK_TIMEOUT 5000`) and can change. The module ships no logon trigger: a trigger runs at login, cannot set a session option for the session, and a faulty one blocks every login. The service must set it. |
+| Command timeout | not set | **Client side only.** The service templates must set a command timeout (see Client guidance), a few seconds above the p99 of the slowest legitimate query. |
+
+Exempt on purpose (they stay in the `default` group, which is unlimited): `app_migrator` (index builds and DDL inside `migrate.sh` legitimately run long), `app_backup` (`BACKUP DATABASE`),
+`monitor` (the exporter's DMV queries) and `ops_admin`. The check pins the classifier to exactly `app_rw` and `app_ro` and fails when a new application user is neither classified nor exempt.
+A session already open when the classifier changes keeps its old group. A classifier error puts a session into `default`, silently: the live lane proves the grouping.
+Resource Governor is an Enterprise-class feature; the Developer edition this module runs includes it. Whether the edition you license has it was not verified here: check the editions
+table before relying on this in production. Not verified at all (no server was started for this module): that `SUSER_SNAME()` returns the contained user's name inside the classifier; the owner-run live lane tests it.
 
 ## Observability (overlay)
 

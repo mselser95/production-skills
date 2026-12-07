@@ -57,6 +57,7 @@ def many(*fs):
         for g in fs: g(root)
     return f
 CO, CF, SH = S + "compose.yml", S + "conf/mssql.conf", S + "bootstrap/"
+G12 = SH + "12-governor.sql"
 R30, R10, D20, LED = SH + "30-roles.sql", SH + "10-server.sql", SH + "20-database.sql", SH + "ledger.sql"
 M1, M2, M5 = S + "migrations/0001_customers.sql", S + "migrations/0002_orders.sql", S + "migrations/0005_customer_order_totals.sql"
 LIVE, MUTS, RM = "scripts/sqlserver-live.sh", "scripts/tests/sqlserver-live-mutants.sh", S + "README.md"
@@ -79,6 +80,20 @@ RED = [
  ("network_mode host", "HARDENING", sub(CO, 'network_mode: "service:sqlserver"', "network_mode: host"), "network_mode", False),
  ("no pids_limit on a job", "HARDENING", sub(CO, "    pids_limit: 200\n", ""), "pids_limit is required", False),
  ("docker socket mounted", "HARDENING", sub(CO, "      - ./migrations:/migrations:ro\n", "      - ./migrations:/migrations:ro\n      - /var/run/docker.sock:/var/run/docker.sock\n"), "volumes must be exactly", False),
+ ('governor: CPU limit lifted to unlimited', 'GOVERNOR', sub(G12, "REQUEST_MAX_CPU_TIME_SEC = 30", "REQUEST_MAX_CPU_TIME_SEC = 0"), 'must be exactly the pinned statement list', False),
+ ('governor: memory-grant timeout dropped', 'GOVERNOR', sub(G12, "REQUEST_MEMORY_GRANT_TIMEOUT_SEC = 10, ", ""), 'must be exactly the pinned statement list', False),
+ ('governor: MAX_DOP widened', 'GOVERNOR', sub(G12, "MAX_DOP = 4", "MAX_DOP = 0"), 'must be exactly the pinned statement list', False),
+ ('governor: classifier also limits the migrator', 'GOVERNOR', sub(G12, "N''app_ro''", "N''app_ro'', N''app_migrator''"), 'must map exactly', False),
+ ('governor: classifier forgets app_ro', 'GOVERNOR', sub(G12, "IN (N''app_rw'', N''app_ro'')", "IN (N''app_rw'')"), 'must map exactly', False),
+ ('governor: classifier not schema-bound', 'GOVERNOR', sub(G12, "WITH SCHEMABINDING ", ""), 'must be exactly the pinned statement list', False),
+ ('governor: final RECONFIGURE missing', 'GOVERNOR', sub(G12, "CLASSIFIER_FUNCTION = dbo.fn_rg_classifier);\nALTER RESOURCE GOVERNOR RECONFIGURE;", "CLASSIFIER_FUNCTION = dbo.fn_rg_classifier);"), 'must be exactly the pinned statement list', False),
+ ('governor: the limits statement only in a comment', 'GOVERNOR', sub(G12, "ALTER WORKLOAD GROUP g_app WITH", "-- ALTER WORKLOAD GROUP g_app WITH"), 'must be exactly the pinned statement list', False),
+ ('governor: resource governor disabled', 'GOVERNOR', append(G12, "ALTER RESOURCE GOVERNOR DISABLE;"), 'drop/disable/cpu-cap', False),
+ ('governor: init.sh no longer runs it', 'GOVERNOR', sub(SH + "init.sh", "sq ops_admin -d master -i /bootstrap/12-governor.sql", "# sq ops_admin -d master -i /bootstrap/12-governor.sql"), 'init.sh must run 12-governor.sql', False),
+ ('governor: trace flag 2422 changed', 'CONF', sub(CF, "traceflag0 = 2422", "traceflag0 = 1204"), 'traceflag.traceflag0 must be 2422', False),
+ ('governor: trace flag 2422 only in a comment', 'CONF', sub(CF, "traceflag0 = 2422", "# traceflag0 = 2422"), 'traceflag.traceflag0 must be 2422', False),
+ ('governor: trace flag section removed', 'CONF', sub(CF, "[traceflag]\ntraceflag0 = 2422\n", ""), 'traceflag.traceflag0 must be 2422', False),
+ ('governor: README claims a timeout only in an HTML comment', 'DOCS', sub(S + "README.md", "no server-side per-login statement timeout", "<!-- no server-side per-login statement timeout -->"), 'must document the query limits', False),
  ("conf mounted writable", "HARDENING", sub(CO, "mssql.conf:ro", "mssql.conf"), "volumes must be exactly", False),
  ("licence preset in compose", "HARDENING", sub(CO, "ACCEPT_EULA: ${ACCEPT_EULA:-}", "ACCEPT_EULA: Y"), "accepted by the operator", False),
  ("healthcheck without the wrapper", "HARDENING", sub(CO, '["CMD", "bash", "/bootstrap/healthcheck.sh"]', '["CMD", "true"]'), "healthcheck", False),

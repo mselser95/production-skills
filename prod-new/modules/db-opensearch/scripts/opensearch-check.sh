@@ -362,7 +362,7 @@ def _main(R, MANIFEST, ONLY):
     # ---------- CONF ----------
     ALLOWKEYS = {"cluster.name", "node.name", "network.host", "discovery.type", "bootstrap.memory_lock", "path.repo", "action.destructive_requires_name",
         "action.auto_create_index", "cluster.routing.allocation.disk.threshold_enabled", "cluster.routing.allocation.disk.watermark.low",
-        "cluster.routing.allocation.disk.watermark.high", "cluster.routing.allocation.disk.watermark.flood_stage", "cluster.max_shards_per_node", "search.max_buckets",
+        "cluster.routing.allocation.disk.watermark.high", "cluster.routing.allocation.disk.watermark.flood_stage", "cluster.max_shards_per_node", "search.max_buckets", "search.default_search_timeout", "search.cancel_after_time_interval",
         "indices.query.bool.max_clause_count", "http.max_content_length", "plugins.security.disabled", "plugins.security.allow_default_init_securityindex",
         "plugins.security.allow_unsafe_democertificates", "plugins.security.ssl.http.enabled", "plugins.security.ssl.http.pemcert_filepath",
         "plugins.security.ssl.http.pemkey_filepath", "plugins.security.ssl.http.pemtrustedcas_filepath", "plugins.security.ssl.http.clientauth_mode",
@@ -394,7 +394,7 @@ def _main(R, MANIFEST, ONLY):
             parts = l.split("\t")
             if len(parts) != 2: fail("CONF", "settings.table: malformed row %r" % l); continue
             rows.append(tuple(parts))
-    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "ef9ac3b83d0c6e4d49ca29c5f0115916efdcba698941c1e9e18ea3b8b5a47854": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
+    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "c1b790625e072ce62d99e30be69c70563dfe4e3e41b35348c1d55a67334f9fdb": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
     for k, v in rows:
         if k.startswith(("env.", "compose.")): continue
         if k not in conf: fail("CONF", "required setting %s is absent from opensearch.yml" % k)
@@ -534,6 +534,15 @@ def _main(R, MANIFEST, ONLY):
     gt = rd(U + "/gates/query_gate.py")
     for tok in ("_validate/query?explain=true", "profile=True", "strict_dynamic_mapping_exception", "total_fields", "forbid_profile_types", "need(refused"):
         if tok not in gt: fail("QUERY", "query_gate.py lost %r" % tok)
+    # restore_drill.py must carry its OWN time bounds (the cluster defaults would cut a big restored index short) and refuse a
+    # timed-out page; matched on string constants of the parsed code (docstrings and comments cannot satisfy it).
+    import ast
+    _dt = ast.parse(rd(U + "/gates/restore_drill.py"))
+    _docs = {id(n.body[0].value) for n in ast.walk(_dt) if isinstance(n, (ast.Module, ast.FunctionDef)) and n.body and isinstance(n.body[0], ast.Expr)}
+    drill_strs = " ".join(n.value for n in ast.walk(_dt) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in _docs)
+    for tok in ("cancel_after_time_interval=5m", "timed_out"):
+        if tok not in drill_strs: fail("QUERY", "restore_drill.py must bound its own searches and refuse a timed-out page: %r missing from code" % tok)
+    if not re.search(r'"timeout"\s*:\s*"5m"', re.sub(r"(?m)^\s*#.*$", "", rd(U + "/gates/restore_drill.py"))): fail("QUERY", "restore_drill.py: the per-request body timeout 5m is missing from code")
 
     # ---------- METRICS / ALERT-TEST / RUNBOOK ----------
     rules = y(O + "/alerts/opensearch.rules.yml", "METRICS"); tests = y(O + "/alerts/opensearch.rules.test.yml", "ALERT-TEST"); rb = rd(O + "/RUNBOOK.md")

@@ -198,7 +198,7 @@ def _main(R, MANIFEST, ONLY):
              "observability/mssql.collector.yml", "observability/prometheus.yml", "observability/required-metrics.txt", "observability/alerts/mssql.rules.yml",
              "observability/alerts/mssql.rules.test.yml", "secrets/mssql_exporter_config.example", "secrets/.gitignore", "secrets/README.md"}
     FIXED |= {"bootstrap/%s.sh" % n for n in ("lib", "dc", "entrypoint", "sql", "healthcheck", "tls-init", "init", "backup", "migrate", "sa-probe", "caller")}
-    FIXED |= {"bootstrap/%s.sql" % n for n in ("05-admin", "10-server", "15-msdb", "20-database", "ledger", "30-roles")} | {"bootstrap/migration_policy.py"}
+    FIXED |= {"bootstrap/%s.sql" % n for n in ("05-admin", "10-server", "12-governor", "15-msdb", "20-database", "ledger", "30-roles")} | {"bootstrap/migration_policy.py"}
     FIXED |= {"secrets/mssql_%s_password.example" % a for a in ACCTS}
     PATTERN = [re.compile(r"^migrations/[0-9]{4}_[a-z][a-z0-9_]*\.sql$"), re.compile(r"^queries/[a-z][a-z0-9_]*\.sql$")]
     present = []
@@ -353,13 +353,13 @@ def _main(R, MANIFEST, ONLY):
         if not s: continue
         m = re.fullmatch(r"\[([a-z]+)\]", s)
         if m: sect = m.group(1); continue
-        m = re.fullmatch(r"([a-z]+)\s*=\s*(\S.*)", s)
+        m = re.fullmatch(r"([a-z][a-z0-9]*)\s*=\s*(\S.*)", s)
         if not m or sect is None: fail("CONF", "unparsable line in mssql.conf: %r" % s[:40]); continue
         key = (sect, m.group(1).lower())
         if key in seen: fail("CONF", "duplicate key %s.%s (the server takes the LAST)" % key)
         seen.add(key); conf[key] = m.group(2).strip()
     CONF_ALLOW = {("network", "tcpport"), ("network", "forceencryption"), ("network", "tlsprotocols"), ("network", "tlsciphers"), ("network", "tlscert"), ("network", "tlskey"),
-                  ("memory", "memorylimitmb"), ("sqlagent", "enabled"), ("telemetry", "customerfeedback")}
+                  ("memory", "memorylimitmb"), ("sqlagent", "enabled"), ("telemetry", "customerfeedback"), ("traceflag", "traceflag0")}
     for k in conf:
         if k not in CONF_ALLOW: fail("CONF", "mssql.conf key %s.%s is not on the allowlist" % k)
     def need(rule, k, ok, why):
@@ -367,6 +367,7 @@ def _main(R, MANIFEST, ONLY):
     need("CONF", ("network", "tcpport"), lambda v: v == "1433", "1433")
     need("CONF", ("sqlagent", "enabled"), lambda v: v.lower() == "false", "false (the agent is not needed and widens the surface)")
     need("CONF", ("telemetry", "customerfeedback"), lambda v: v.lower() == "false", "false")
+    need("CONF", ("traceflag", "traceflag0"), lambda v: v == "2422", "2422 (without it Resource Governor does not abort a request past REQUEST_MAX_CPU_TIME_SEC)")
     need("CONF", ("memory", "memorylimitmb"), lambda v: v.isdigit() and 1024 <= int(v) <= max(1024, int(mem_mb * 0.75)), "an integer from 1024 to 75%% of the server's mem_limit (%d MB)" % mem_mb)
     need("TLS", ("network", "forceencryption"), lambda v: v == "1", "1 (encryption is forced for every client)")
     need("TLS", ("network", "tlsprotocols"), lambda v: v == "1.2", "1.2 (no older protocol)")
@@ -464,6 +465,25 @@ def _main(R, MANIFEST, ONLY):
         if "--allow-sa" in l_ and "/bootstrap/05-admin.sql" not in l_: fail("SA-DISABLED", "init.sh: --allow-sa is allowed only for the 05-admin.sql call")
     if not re.search(r"(?m)^\s*sq (--subst )?ops_admin -i /bootstrap/10-server\.sql", ini): fail("SA-DISABLED", "init.sh must run 10-server.sql as ops_admin")
 
+    # ---------- GOVERNOR: the one server-side limit on a user's queries (Resource Governor) ----------
+    if not re.search(r"(?m)^\s*sq ops_admin -d master -i /bootstrap/12-governor\.sql", code(rd(M + "/bootstrap/init.sh"))): fail("GOVERNOR", "init.sh must run 12-governor.sql as ops_admin in master")
+    GOV = [r"ALTER RESOURCE GOVERNOR WITH \(CLASSIFIER_FUNCTION = NULL\)", r"ALTER RESOURCE GOVERNOR RECONFIGURE",
+           r"IF OBJECT_ID ?\(N'dbo\.fn_rg_classifier', N'FN'\) IS NOT NULL DROP FUNCTION dbo\.fn_rg_classifier",
+           r"IF NOT EXISTS \(SELECT 1 FROM sys\.resource_governor_workload_groups WHERE name = N'g_app'\) CREATE WORKLOAD GROUP g_app USING \[?default\]?",
+           r"ALTER WORKLOAD GROUP g_app WITH \(REQUEST_MAX_CPU_TIME_SEC = 30, REQUEST_MEMORY_GRANT_TIMEOUT_SEC = 10, MAX_DOP = 4\)",
+           r"EXEC \(N'CREATE FUNCTION dbo\.fn_rg_classifier\(\) RETURNS sysname WITH SCHEMABINDING AS BEGIN DECLARE @g sysname = N''default''; IF SUSER_SNAME\(\) IN \(N''app_rw'', N''app_ro''\) SET @g = N''g_app''; RETURN @g; END'\)",
+           r"ALTER RESOURCE GOVERNOR WITH \(CLASSIFIER_FUNCTION = dbo\.fn_rg_classifier\)", r"ALTER RESOURCE GOVERNOR RECONFIGURE"]
+    g12 = stmts("bootstrap/12-governor.sql")
+    if len(g12) != len(GOV) or not all(re.fullmatch(p_, st_, re.I) for p_, st_ in zip(GOV, g12)):
+        bad_ = [st_[:90] for st_ in g12 if not any(re.fullmatch(p_, st_, re.I) for p_ in GOV)]
+        fail("GOVERNOR", "12-governor.sql must be exactly the pinned statement list (limits 30 s CPU / 10 s grant wait / DOP 4, schema-bound classifier in master, reconfigure last); %d statements, off-list: %s" % (len(g12), bad_ or "order or count"))
+    CLASSIFIED, EXEMPT = {"app_rw", "app_ro"}, {"app_migrator", "app_backup"}
+    cl_names = {n_ for st_ in g12 if st_.startswith("EXEC (N'CREATE FUNCTION") for n_ in re.findall(r"N''(\w+)''", st_.split(" IN (", 1)[-1].split(")", 1)[0])}
+    if cl_names != CLASSIFIED: fail("GOVERNOR", "the classifier must map exactly %s to g_app (got %s): the migrator and the backup login stay exempt" % (sorted(CLASSIFIED), sorted(cl_names)))
+    made_ = {m_ for st_ in stmts("bootstrap/30-roles.sql") for m_ in re.findall(r"CREATE USER (\w+) WITH", st_)}
+    if made_ and made_ != CLASSIFIED | EXEMPT: fail("GOVERNOR", "every application user must be classified or exempt on purpose: unclassified %s" % sorted(made_ - CLASSIFIED - EXEMPT))
+    if re.search(r"(?i)DROP WORKLOAD GROUP|DISABLE|CAP_CPU|MAX_CPU_PERCENT", " ".join(g12)): fail("GOVERNOR", "12-governor.sql: drop/disable/cpu-cap statements are not on the allowlist")
+
     # ---------- database file spec and settings ----------
     s20 = stmts("bootstrap/20-database.sql")
     ALTER_REQ = {"ISOLATION": [r"ALTER DATABASE app SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE", r"ALTER DATABASE app SET ALLOW_SNAPSHOT_ISOLATION ON"],
@@ -552,7 +572,7 @@ def _main(R, MANIFEST, ONLY):
     # ---------- PROBE / LIVE-WAITS ----------
     live = rd(R + "/scripts/sqlserver-live.sh") if os.path.isfile(R + "/scripts/sqlserver-live.sh") else ""
     mut = rd(R + "/scripts/tests/sqlserver-live-mutants.sh") if os.path.isfile(R + "/scripts/tests/sqlserver-live-mutants.sh") else ""
-    PROBES = ["sa is disabled", "ops_admin is the only sysadmin", "grants equal the pinned table", "settings.table read back", "app_rw cannot create a table", "app_rw cannot touch the ledger",
+    PROBES = ["resource governor is enabled with the classifier", "an app login session lands in g_app", "the migrator session stays in default", "trace flag 2422 is on", "sa is disabled", "ops_admin is the only sysadmin", "grants equal the pinned table", "settings.table read back", "app_rw cannot create a table", "app_rw cannot touch the ledger",
               "app_ro cannot write", "app_migrator cannot drop or alter the ledger", "login verifies the certificate", "every session is encrypted", "TLS 1.1 is refused", "backup restore drill",
               "two migrators", "migration failing halfway", "weird password", "monitor cannot read application data", "monitor's msdb grant", "a dbo-owned app view over migrations.ledger", "an edited, already applied migration"]
     if live or R.endswith("") and os.path.isdir(R + "/scripts"):
@@ -659,6 +679,8 @@ def _main(R, MANIFEST, ONLY):
     first_ = rm.split("\n## ")[1].split("\n## ")[0].lower() if "\n## " in rm else ""
     if not h1_ or not h1_[0].lower().startswith("licence") or not all(t_ in first_ for t_ in ("proprietary", "development and test", "accept", "production", "terms")): fail("DOCS", "README.md: the FIRST section must be the licence statement (proprietary engine, Developer edition for development and test only, the runner accepts the vendor's terms, what to change for production)")
     if not re.search(r"(?i)the live lane has never been executed; it is owner-run; hermetic acceptance only", first_): fail("DOCS", "README.md first section must say: the live lane has never been executed; it is owner-run; hermetic acceptance only")
+    for tok in ("Query time limits", "no server-side per-login statement timeout", "REQUEST_MAX_CPU_TIME_SEC", "trace flag 2422", "LOCK_TIMEOUT", "logon trigger", "command timeout", "query governor cost limit", "Enterprise"):
+        if tok.lower() not in re.sub(r"(?s)<!--.*?-->", "", rm).lower(): fail("DOCS", "README.md (outside HTML comments) must document the query limits: %s" % tok)
     pr = rd(M + "/PRACTICES.md")
     for tok in ("Developer", "not licensed for production", "ACCEPT_EULA", "READ_COMMITTED_SNAPSHOT", "contained", "Query Store", "TLS 1.2", "health-queries.sql", "PRACTICES.md", "backup", "clustered", "XACT_ABORT", "sa"):
         if tok.lower() not in rm.lower(): fail("DOCS", "README.md must document: %s" % tok)

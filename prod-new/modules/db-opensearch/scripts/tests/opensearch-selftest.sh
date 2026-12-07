@@ -74,6 +74,17 @@ tls_off|CONF|plugins.security.ssl.http.enabled is 'false', the table requ|sub op
 demo_cert|CONF|plugins.security.ssl.http.pemcert_filepath must point under |sub opensearch/conf/opensearch.yml 'plugins.security.ssl.http.pemcert_filepath: /run/secrets/os_node_cert' 'plugins.security.ssl.http.pemcert_filepath: config/esnode.pem'
 unknown_key|CONF|setting plugins.security.audit.type is not in the allowlist|printf 'plugins.security.audit.type: debug\n' >> opensearch/conf/opensearch.yml
 table_weak|CONF|settings.table does not match its pinned checksum (a row was|sub opensearch/conf/settings.table 'plugins.security.disabled	false' 'plugins.security.disabled	true'
+qt_soft_value|CONF|search.default_search_timeout is '-1', the table requires '30s'|sub opensearch/conf/opensearch.yml 'search.default_search_timeout: 30s' 'search.default_search_timeout: -1'
+qt_soft_removed|CONF|required setting search.default_search_timeout is absent|sub opensearch/conf/opensearch.yml 'search.default_search_timeout: 30s' ''
+qt_soft_commented|CONF|required setting search.default_search_timeout is absent|sub opensearch/conf/opensearch.yml 'search.default_search_timeout: 30s' '# search.default_search_timeout: 30s'
+qt_hard_value|CONF|search.cancel_after_time_interval is '1h', the table requires '60s'|sub opensearch/conf/opensearch.yml 'search.cancel_after_time_interval: 60s' 'search.cancel_after_time_interval: 1h'
+qt_hard_removed|CONF|required setting search.cancel_after_time_interval is absent|sub opensearch/conf/opensearch.yml 'search.cancel_after_time_interval: 60s' ''
+qt_hard_nested|CONF|search.cancel_after_time_interval is '1h', the table requires '60s'|sub opensearch/conf/opensearch.yml 'search.cancel_after_time_interval: 60s' 'search:\n  cancel_after_time_interval: 1h'
+qt_table_row_dropped|CONF|settings.table does not match its pinned checksum (a row was|grep -v '^search.cancel_after_time_interval' opensearch/conf/settings.table > t.tmp; mv t.tmp opensearch/conf/settings.table
+qt_drill_unbounded|QUERY|restore_drill.py must bound its own searches|sub opensearch/gates/restore_drill.py 'cancel_after_time_interval=5m' 'x=1'
+qt_drill_body_timeout|QUERY|the per-request body timeout 5m is missing|sub opensearch/gates/restore_drill.py '"timeout": "5m"' '"x": "5m"'
+qt_drill_partial_ok|QUERY|restore_drill.py must bound its own searches|sub opensearch/gates/restore_drill.py 'if r.get("timed_out"):' 'if r.get("x"):'
+qt_drill_comment_only|QUERY|restore_drill.py must bound its own searches|sub opensearch/gates/restore_drill.py 'if r.get("timed_out"):' '# timed_out\n        if r.get("x"):'
 demo_installer|CONF|the demo installer must be disabled (DISABLE_INSTALL_DEMO_CO|sub opensearch/compose.yml 'DISABLE_INSTALL_DEMO_CONFIG: "true"' 'DISABLE_INSTALL_DEMO_CONFIG: "false"'
 anon|SECURITY|config.yml: anonymous_auth_enabled must be false|sub opensearch/bootstrap/security/config.yml 'anonymous_auth_enabled: false' 'anonymous_auth_enabled: true'
 ro_write|SECURITY|role app_ro differs from the allowlist (least privilege cont|sub opensearch/bootstrap/security/roles.yml '"indices:admin/validate/query*"' '"indices:admin/validate/query*", "indices:data/write/*"'
