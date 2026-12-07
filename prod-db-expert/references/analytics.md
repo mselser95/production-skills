@@ -34,10 +34,7 @@ Approximate answers: `TABLESAMPLE SYSTEM (1)` (block sample, fast, clumpy) or `B
 
 ## Partitioning for analytics
 
-Range partitions on the time column let `WHERE ts >= ...` skip partitions (pruning: the plan lists fewer children; `enable_partition_pruning` is on by default); the predicate must be on the partition key without functions.
-`enable_partitionwise_join` and `enable_partitionwise_aggregate` (off by default) allow per-partition joins and aggregates when both sides are partitioned alike; they use more memory and planning time: test per query.
-Dropping an old partition cheaply retires data (`DELETE` bloats). Many hundreds of partitions raise planning time.
-Indexes on a partitioned table are per-partition; a unique index must include the partition key. Create child indexes concurrently, then attach.
+Partitioning mechanics (pruning, partition-wise join/aggregate, indexes, retention, attach/detach, migration) are owned by `references/partitioning.md`; for time series keep the key a raw predicate on the time column and retire data by dropping partitions, not `DELETE`.
 
 ## Parallel query
 

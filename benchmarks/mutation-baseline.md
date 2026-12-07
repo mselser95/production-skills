@@ -47,7 +47,7 @@ here would be a threshold nobody derived.
 | `single-suite-run-a-selftest.sh` | 49 |
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
-| `skill-weight-selftest.sh` | 169 |
+| `skill-weight-selftest.sh` | 183 |
 | `skills-static-selftest.sh` | 31 |
 | `template-digest-selftest.sh` | 8 |
 | `probe-self-gate-selftest.sh` | 29 |
@@ -113,4 +113,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8326** |
+| **total** | **8340** |
