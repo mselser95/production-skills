@@ -254,7 +254,8 @@
    "id": "T9-prod-new-assemble",
    "estimate": 3,
    "depends_on": [
-    "T9-arch-skill"
+    "T9-arch-skill",
+    "T9-skill-fixes"
    ],
    "files": [
     "prod-new/SKILL.md",
