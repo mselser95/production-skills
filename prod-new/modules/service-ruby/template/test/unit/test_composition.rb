@@ -15,12 +15,12 @@ class TestComposition < Minitest::Test
   end
 
   def test_boot_builds_once_per_process
-    ENV['SVC_WRITE_TOKEN'] = Fixtures::TOKEN
-    require 'svc/shell/boot'
+    Sandbox.with_env('SVC_WRITE_TOKEN', Fixtures::TOKEN) do
+      require 'svc/shell/boot'
 
-    assert_same Svc::Shell::Boot.built, Svc::Shell::Boot.built
+      assert_same Svc::Shell::Boot.built, Svc::Shell::Boot.built
+    end
   ensure
-    ENV.delete('SVC_WRITE_TOKEN')
     Svc::Shell::Tracing.setup(otlp_endpoint: nil, revision: 'x', exporter: Fixtures.exporter)
   end
 end

@@ -30,6 +30,7 @@
 # a gem, method_missing tricks inside the allowlisted classes; test/architecture/test_boundaries.rb adds the runtime
 # proof (core loads alone) and gates/run_tests.rb asserts the runner's own summary.
 require 'ripper'
+require_relative 'test_allowlist'
 
 module Boundary
   ZONES = %w[core orchestration shell].freeze
@@ -56,16 +57,15 @@ module Boundary
                    size synchronize to_s zero?].freeze # append/events/span: the injected journal and tracer ports
   DISPATCHERS = %w[reduce inject sum map flat_map collect each_with_object select filter reject find detect group_by sort_by min_by
                    max_by partition count tally zip public_send send __send__ try then tap instance_exec each_with_index sort max min].freeze
+  NAME_BY_DATA = %w[reduce inject public_send send __send__].freeze
   OPERATOR_SYMS = %w[+ - * / <=> max min].freeze
   ALWAYS_DENIED = %w[refine using import_methods].freeze
   KERNEL_PRIVATE = Kernel.private_instance_methods.map(&:to_s).reject { |m| m.start_with?('initialize', 'respond_to_missing') }.freeze
   SUPPRESSION = /(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|
                  simplecov\s*:\s*ignore|T\.unsafe|\#\s*typed\s*:|rbs\s*:\s*skip/xi
-  TEST_IDENTS = %w[exec fork system runnables runnable_methods exit
-                   exit! abort at_exit after_run skip skip_until prepend class_eval module_eval instance_eval instance_exec class_exec
-                   module_exec eval binding define_method define_singleton_method method public_method singleton_method instance_method
-                   send public_send __send__ to_sym intern to_proc const_get const_set instance_variable_get instance_variable_set
-                   remove_method undef_method singleton_class for_fd fileno refine using import_methods].freeze
+  TEST_ONLY = %w[runnables runnable_methods after_run skip skip_until prepend to_sym intern to_proc singleton_method instance_method for_fd
+                 fileno refine using import_methods].freeze
+  TEST_IDENTS = (TestAllowlist::CALLS + TEST_ONLY).uniq.freeze
   TEST_CONSTS = %w[SimpleCov SystemExit CoverageFloor Kernel ObjectSpace IO Exception BasicObject].freeze
   TEST_DEFS = %w[run run_one_method runnable_methods methods_matching run_tests].freeze
   RESERVED = %w[Minitest SimpleCov Rack Puma OpenTelemetry Svc PropCheck Prop].freeze
@@ -157,10 +157,17 @@ module Boundary
     end
 
     def test_rules(tree, src, rel)
+      dot = false
       Ripper.lex(src).each do |(pos, kind, text)|
-        fail!('test-exit-green', rel, pos[0], "#{text} can end the run green or skip checks") if kind == :on_ident && TEST_IDENTS.include?(text)
+        next if kind == :on_sp
+
+        # a unit's own `config.load` or `log.warn` is a method call on an object; the same word as a receiverless call is Kernel's
+        named = kind == :on_ident && TEST_IDENTS.include?(text) && !(dot && TestAllowlist::OUTPUT.include?(text))
+        fail!('test-exit-green', rel, pos[0], "#{text} can end the run green or skip checks") if named
+        dot = %w[. &.].include?(text) && %i[on_period on_op].include?(kind)
         fail!('test-exit-green', rel, pos[0], "#{text} belongs to the pinned gates") if kind == :on_const && TEST_CONSTS.include?(text)
       end
+      test_allowlist(src, tree, rel)
       mentions = paths = 0
       walk(tree) do |n|
         mentions += 1 if n[0] == :@const && n[1] == 'Minitest'
@@ -192,17 +199,17 @@ module Boundary
       end
     end
 
-    # rescue is allowed only for a named list of environment errors (SystemCallError, Errno::*, the unit's own domain errors):
+    # rescue is allowed only for a named list of environment errors (the unit's own Svc:: domain errors):
     # bare, splat, Exception, StandardError and constants holding lists fail, so a failed assertion cannot be swallowed.
     def rescue_rule(node, rel)
       list = node[1]
       items = list.is_a?(Array) && list[0] == :mrhs_new_from_args ? [*list[1], list[2]].compact : list
       names = items.is_a?(Array) && items.all? { |e| e.is_a?(Array) && const_names(e) } ? items.map { |e| const_names(e).join('::') } : nil
-      ok = names&.all? { |n| n.match?(/\A(SystemCallError|Errno::[A-Z0-9]+|Svc::\w+(::\w+)*)\z/) }
+      ok = names&.all? { |n| n.match?(/\A(Svc::\w+(::\w+)*)\z/) }
       return if ok
 
       fail!('test-exit-green', rel, line_of(node),
-            'rescue in a test must name SystemCallError, Errno::* or a Svc:: error (no bare, splat, Exception or StandardError)')
+            'rescue in a test must name a Svc:: error (no bare, splat, Exception, StandardError or SystemCallError)')
     end
 
     def test_definition(node, rel)
@@ -252,6 +259,7 @@ module Boundary
   class Gate
     include Boundary
     include Sources
+    include TestAllowlist::Rules
     include Requires
 
     def initialize(root)
@@ -318,6 +326,7 @@ module Boundary
         dispatcher_rule(node) if node[0] == :command_call
       when :dyna_symbol then fail!('dynamic-dispatch', @rel, line_of(node), 'a symbol built at run time names a method the gate cannot follow') if @strict
       when :args_add_block then block_symbol_rule(node)
+      when :method_add_block then (@blocked ||= {}.compare_by_identity).store(node[1], true)
       when :def, :defs then def_rule(node)
       end
     end
@@ -343,12 +352,34 @@ module Boundary
       return unless meth.is_a?(Array) && DISPATCHERS.include?(meth[1])
 
       args = { method_add_arg: node[2], command_call: node[4] }.fetch(node[0], node[2])
+      name_by_data_rule(node, meth, args)
       walk(args) do |n|
         next unless n[0] == :symbol_literal
 
         sym = n[1][1]
         fail!('dynamic-dispatch', @rel, sym[2][0], ":#{sym[1]} passed to #{meth[1]}: not an operator symbol") unless OPERATOR_SYMS.include?(sym[1])
       end
+    end
+
+    # reduce/inject/public_send/send with a String or a variable (or anything but a symbol literal) as the METHOD NAME is a method
+    # chosen as data; the type checker also notices, this gate refuses it on its own. With a block, reduce's argument is the initial
+    # value and is not a name.
+    def name_by_data_rule(node, meth, args)
+      return unless NAME_BY_DATA.include?(meth[1]) && !@blocked&.key?(node)
+
+      list = arg_nodes(args)
+      pick = %w[reduce inject].include?(meth[1]) ? list.last : list.first
+      return if pick.nil? || pick[0] == :symbol_literal
+
+      fail!('dynamic-dispatch', @rel, line_of(node), "#{meth[1]} is given a #{pick[0]} as the method name: only a symbol literal is a name the gate can follow")
+    end
+
+    def arg_nodes(args)
+      args = args[1] if args.is_a?(Array) && args[0] == :arg_paren
+      args = args[1] if args.is_a?(Array) && args[0] == :args_add_block
+      return [] unless args.is_a?(Array)
+
+      args.first.is_a?(Symbol) ? [args] : args
     end
 
     def block_symbol_rule(node)

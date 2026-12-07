@@ -3,17 +3,13 @@
 # verifies: units_ledger/observability_contract
 
 require 'test_helper'
-require 'yaml'
-
 class TestObservability < Minitest::Test
-  ROOT = File.expand_path('../..', __dir__)
-
   def manifest(name)
-    YAML.safe_load_file(File.join(ROOT, 'observability', name), permitted_classes: [], aliases: false)
+    Sandbox.yaml("observability/#{name}")
   end
 
   def source
-    Dir.glob("#{ROOT}/lib/**/*.rb").map { |f| File.read(f) }.join("\n")
+    Sandbox.lib_source
   end
 
   def test_a_real_scrape_exposes_exactly_the_declared_series_and_labels
@@ -42,6 +38,6 @@ class TestObservability < Minitest::Test
     in_manifest = manifest('spans.yaml').map { |s| s.fetch('name') }.sort
 
     assert_equal in_manifest, in_code
-    manifest('spans.yaml').each { |s| assert_path_exists File.join(ROOT, s.fetch('emitted_by')[/\S+/]), s['name'] }
+    manifest('spans.yaml').each { |s| assert(Sandbox.file?(s.fetch('emitted_by')[/\S+/]), "#{s['name']}: its emitted_by file is missing") }
   end
 end

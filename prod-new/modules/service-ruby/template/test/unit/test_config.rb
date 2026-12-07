@@ -41,10 +41,6 @@ class TestConfig < Minitest::Test
   end
 
   def test_from_process_reads_the_environment
-    ENV['SVC_WRITE_TOKEN'] = Fixtures::TOKEN
-
-    assert_equal 8080, C.from_process.port
-  ensure
-    ENV.delete('SVC_WRITE_TOKEN')
+    Sandbox.with_env('SVC_WRITE_TOKEN', Fixtures::TOKEN) { assert_equal 8080, C.from_process.port }
   end
 end

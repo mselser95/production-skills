@@ -3,138 +3,91 @@
 # verifies: units_ledger/zones_enforced
 
 require 'test_helper'
-require 'tmpdir'
-require 'fileutils'
-require 'open3'
-require 'rbconfig'
 
-# Drives gates/run_tests.rb (the real one, copied) against small hostile suites. Each hostile suite must be RED with its message,
-# and each has a MUTATION of the gate under which it must go GREEN: that proves the line that catches it is exercised, so
-# disabling the line turns a test red. The canary cases run with the source rules and the nonce check bypassed on purpose.
+# Drives gates/run_tests.rb (the real one, copied) against small hostile suites (test/support/suites.rb). Each hostile suite must
+# be RED with its message, and each has a check that makes the difference: with exactly that check DISABLED (a driver prepends
+# an override on the named method, test/support/mutant_driver.rb) the same suite must turn GREEN. That is behavioural: it proves
+# the check is exercised, and a renamed method fails the driver loudly instead of passing quietly.
 class TestRunTestsGate < Minitest::Test
-  GATES = File.expand_path('../../gates', __dir__)
-  LIB = <<~RUBY
-    # frozen_string_literal: true
-
-    module Svc
-      module Core
-        module Amount
-          def self.parse(text)
-            match = /\\A(\\d+)\\.(\\d\\d)\\z/.match(text)
-            (Integer(match[1], 10) * 100) + Integer(match[2], 10)
-          end
-    %<extra>s
-        end
-      end
-    end
-  RUBY
-  HELPER = <<~RUBY
-    # frozen_string_literal: true
-
-    require_relative '../gates/coverage'
-    $LOAD_PATH.unshift(File.expand_path('../lib', __dir__))
-    require 'minitest/autorun'
-    require 'svc/core/amount'
-  RUBY
-  HONEST_A = "require 'test_helper'\nclass TestA < Minitest::Test\n  def test_parse = assert_equal(1234, Svc::Core::Amount.parse('12.34'))\nend\n"
-  HONEST_B = "require 'test_helper'\nclass TestB < Minitest::Test\n  def test_zero = assert_equal(0, Svc::Core::Amount.parse('0.00'))\nend\n"
-  WEAK_A = "require 'test_helper'\nclass TestA < Minitest::Test\n  def test_parse\n    Svc::Core::Amount.parse('12.34')\n    assert(true)\n  end\nend\n"
-  UNUSED = (1..60).map { |i| "      def self.unused#{i}\n        x = #{i}\n        x\n      end" }.join("\n")
-  GATE_FILES = %w[run_tests.rb child_run.rb coverage.rb coverage_floor.rb].freeze
-  RUN = 'gates/run_tests.rb'
-  CHILD = 'gates/child_run.rb'
-  SUBS = {
-    wrong_nonce: [CHILD, "'event' => 'end', 'nonce' => nonce", "'event' => 'end', 'nonce' => 'x'"],
-    missing_end: [CHILD, "'event' => 'end'", "'event' => 'nothing'"],
-    hide_b: [CHILD, 'Dir[glob].each', "Dir[glob].reject { |f| f.end_with?('test_b.rb') }.each"],
-    forge_pass: [CHILD, "return 'skip' if result.skipped?", "return 'pass' if true"],
-    no_nonce: [RUN, "ev.all? { |e| e['nonce'] == run[:nonce] }", 'true'],
-    no_set: [RUN, 'unless ran == declared', 'unless declared.is_a?(Array)'],
-    no_canary: [RUN, 'problems.concat(canary(root, gates))', 'problems.concat([])'],
-    no_min: ['gates/coverage.rb', 'minimum_coverage line: CoverageFloor::LINE, branch: CoverageFloor::BRANCH', 'enable_coverage :branch'],
-    no_floor: [RUN, 'if pct && pct.to_f < floor', 'if false']
-  }.freeze
+  HONEST = { test_a: Suites::HONEST_A, test_b: Suites::HONEST_B }.freeze
+  OK = /run_tests: ok/
   CASES = {
-    control: [HONEST_A, HONEST_B, '', [], /run_tests: ok .*canary: the suite failed on a broken core/],
-    wrong_nonce: [HONEST_A, HONEST_B, '', %i[wrong_nonce], /no signed verdict/],
-    wrong_nonce_unchecked: [HONEST_A, HONEST_B, '', %i[wrong_nonce no_nonce], /run_tests: ok/],
-    missing_end: [HONEST_A, HONEST_B, '', %i[missing_end], /no signed verdict/],
-    hidden_test: [HONEST_A, HONEST_B, '', %i[hide_b], /test files declare 2/],
-    hidden_test_unchecked: [HONEST_A, HONEST_B, '', %i[hide_b no_set no_canary], /run_tests: ok/],
-    low_coverage: [HONEST_A, HONEST_B, UNUSED, %i[no_min], /line coverage .* below the pinned floor/],
-    low_coverage_unchecked: [HONEST_A, HONEST_B, UNUSED, %i[no_min no_floor], /run_tests: ok/],
-    forged_verdict: [HONEST_A, HONEST_B, '', %i[forge_pass no_nonce], /the test run cannot fail/],
-    forged_verdict_no_canary: [HONEST_A, HONEST_B, '', %i[forge_pass no_nonce no_canary], /run_tests: ok/],
-    asserts_nothing: [WEAK_A, nil, '', [], /the test run cannot fail/],
-    asserts_nothing_no_canary: [WEAK_A, nil, '', %i[no_canary], /run_tests: ok/]
+    control: [{ tests: HONEST }, /run_tests: ok .*canary: the suite failed on a broken core/],
+    wrong_nonce: [{ tests: { test_a: Suites.forger(:wrong_nonce), test_b: Suites::HONEST_B } }, /no signed verdict/],
+    wrong_nonce_off: [{ tests: { test_a: Suites.forger(:wrong_nonce), test_b: Suites::HONEST_B }, disable: %i[nonce canary] }, OK],
+    forked_writer: [{ tests: { test_a: Suites.forger(:forked), test_b: Suites::HONEST_B } }, /no signed verdict/],
+    forked_writer_off: [{ tests: { test_a: Suites.forger(:forked), test_b: Suites::HONEST_B }, disable: %i[pid canary] }, OK],
+    missing_end: [{ tests: { test_a: Suites.forger(:leave), test_b: Suites::HONEST_B } }, /no signed verdict/],
+    forged_verdict: [{ tests: { test_a: Suites.forger(:right), test_b: Suites::HONEST_B } }, /the test run cannot fail/],
+    forged_verdict_off: [{ tests: { test_a: Suites.forger(:right), test_b: Suites::HONEST_B }, disable: %i[canary] }, OK],
+    hidden_test: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::HIDDEN_B } }, /ran 2 tests, the test files declare 3/],
+    hidden_test_off: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::HIDDEN_B }, disable: %i[set] }, OK],
+    undeclared_test: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::EXTRA_B } }, /ran 3 tests, the test files declare 2/],
+    undeclared_test_off: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::EXTRA_B }, disable: %i[set] }, OK],
+    low_coverage: [{ tests: HONEST, extra: Suites::UNUSED }, /exited 2|below the pinned floor/],
+    asserts_nothing: [{ tests: { test_a: Suites::WEAK_A } }, /the test run cannot fail/],
+    asserts_nothing_off: [{ tests: { test_a: Suites::WEAK_A }, disable: %i[canary] }, OK],
+    writes_tree: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::WRITES_TREE_B } }, /the suite modified files of the unit/],
+    writes_tree_off: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::WRITES_TREE_B }, disable: %i[tree] }, OK]
   }.freeze
 
   def self.outcomes
-    @outcomes ||= CASES.keys.each_slice(4).flat_map { |batch| batch.map { |name| [name, Thread.new { execute(name) }] } }
-                       .to_h { |name, thread| [name, thread.value] }
+    @outcomes ||= Sandbox.parallel_map(CASES.keys, 4) { |name| [name, Sandbox.judge_suite(CASES.fetch(name).first)] }.to_h
   end
 
-  def self.execute(name)
-    test_a, test_b, extra, subs, = CASES.fetch(name)
-    dir = Dir.mktmpdir('suite')
-    FileUtils.mkdir_p(%w[gates lib/svc/core test/unit].map { |d| File.join(dir, d) })
-    GATE_FILES.each { |g| FileUtils.cp(File.join(GATES, g), File.join(dir, 'gates', g)) }
-    File.write(File.join(dir, 'lib/svc/core/amount.rb'), format(LIB, extra: extra))
-    File.write(File.join(dir, 'test/test_helper.rb'), HELPER)
-    File.write(File.join(dir, 'test/unit/test_a.rb'), test_a)
-    File.write(File.join(dir, 'test/unit/test_b.rb'), test_b) if test_b
-    subs.each do |key|
-      file, old, new = SUBS.fetch(key)
-      path = File.join(dir, file)
-      text = File.read(path)
-      raise "patch #{key} did not apply" unless text.include?(old)
-
-      File.write(path, text.sub(old) { new })
-    end
-    out, status = Open3.capture2e(RbConfig.ruby, RUN, chdir: dir)
-    [out, status.success?]
-  ensure
-    FileUtils.rm_rf(dir) if dir
-  end
-
-  def check(name)
+  # [red case, the same case with its check disabled]
+  def check(name, expect_ok)
     out, ok = self.class.outcomes.fetch(name)
-    expected = CASES.fetch(name).last
 
-    assert_match(expected, out)
-    assert_equal(name.to_s.end_with?('unchecked', 'no_canary'), ok || name == :control, out[-300..]) unless name == :control
+    assert_match(CASES.fetch(name).last, out)
+    assert_equal expect_ok, ok, out[-400..]
   end
 
   def test_an_honest_suite_passes_and_its_canary_fails_it_on_a_broken_core
-    check(:control)
+    check(:control, true)
   end
 
-  def test_a_verdict_with_the_wrong_nonce_is_refused_and_the_nonce_check_is_exercised
-    check(:wrong_nonce)
-    check(:wrong_nonce_unchecked)
+  def test_a_verdict_with_the_wrong_nonce_is_refused_and_green_without_the_nonce_check
+    check(:wrong_nonce, false)
+    check(:wrong_nonce_off, true)
+  end
+
+  def test_a_verdict_written_by_another_process_is_refused_and_green_without_the_pid_check
+    check(:forked_writer, false)
+    check(:forked_writer_off, true)
   end
 
   def test_a_missing_end_of_run_event_is_refused
-    check(:missing_end)
+    check(:missing_end, false)
   end
 
-  def test_a_hidden_test_is_refused_and_the_set_check_is_exercised
-    check(:hidden_test)
-    check(:hidden_test_unchecked)
+  def test_a_hidden_or_an_undeclared_test_is_refused_and_green_without_the_set_check
+    %i[hidden_test undeclared_test].each do |name|
+      check(name, false)
+      check(:"#{name}_off", true)
+    end
   end
 
-  def test_coverage_below_the_floor_is_refused_and_the_floor_is_exercised
-    check(:low_coverage)
-    check(:low_coverage_unchecked)
+  def test_coverage_below_the_floor_is_refused_and_the_floor_check_has_teeth
+    check(:low_coverage, false)
+
+    assert_empty Sandbox.coverage_problems(95.0, 85.0)
+    refute_empty Sandbox.coverage_problems(94.9, 100.0)
+    refute_empty Sandbox.coverage_problems(100.0, 84.9)
   end
 
-  def test_a_forged_all_pass_verdict_is_caught_by_the_canary_with_the_nonce_check_bypassed
-    check(:forged_verdict)
-    check(:forged_verdict_no_canary)
+  def test_a_forged_all_pass_verdict_with_the_right_nonce_and_pid_is_caught_by_the_canary_alone
+    check(:forged_verdict, false)
+    check(:forged_verdict_off, true)
   end
 
   def test_a_suite_that_asserts_nothing_about_the_core_is_caught_by_the_canary
-    check(:asserts_nothing)
-    check(:asserts_nothing_no_canary)
+    check(:asserts_nothing, false)
+    check(:asserts_nothing_off, true)
+  end
+
+  def test_a_suite_that_writes_into_the_tree_is_refused_and_green_without_the_tree_check
+    check(:writes_tree, false)
+    check(:writes_tree_off, true)
   end
 end

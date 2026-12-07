@@ -196,6 +196,10 @@ echo '# x' >>"$work/mono/.github/workflows/ruby-unit.yml"
 out="$("$check" $MANI "$work/mono/services/x" 2>&1 || true)"; if grep -q '^FAIL pinned-infra: .*ruby-unit.yml changed' <<<"$out"; then ok "monorepo layout: edited root workflow -> RED (pinned-infra)"; else bad "edited root workflow stayed green: $out"; fi
 fresh; rm "$work/u/gates/live.sh"; expect "pinned gate deleted" pinned-infra 'live.sh is missing'
 fresh; add Makefile '# <SERVICE>'; expect "slot token in a pinned file" pinned-infra 'slot token'
+pinned "test allowlist widened" gates/test_allowlist.rb '# widened'
+pinned "test/support helper edited" test/support/sandbox.rb '# edited'
+pinned "mutant driver edited" test/support/mutant_driver.rb '# edited'
+fresh; add test/support/extra.rb '# frozen_string_literal: true'; expect "an unpinned file in test/support (exempt from the allowlist)" pinned-infra 'test/support holds only pinned'
 # ---- build outputs and caches are escapes (lesson 13)
 for d in vendor/bundle coverage .steep .advisory-db tmp; do fresh; add "$d/x.rb" 'x'; expect "build output $d present" build-outputs 'not a git work tree'; done
 # ---- typing escape hatches

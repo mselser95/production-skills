@@ -2,10 +2,10 @@
 
 require_relative '../gates/coverage'
 
-$LOAD_PATH.unshift(File.expand_path('../lib', __dir__))
 require 'minitest/autorun'
 require 'prop_check'
 require 'stringio'
+require 'support/sandbox'
 require 'rack/mock_request'
 require 'svc/shell/composition'
 

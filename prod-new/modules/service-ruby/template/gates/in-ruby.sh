@@ -35,7 +35,7 @@ bundler_v="$(sed -n 's/^BUNDLER_VERSION=//p' "$unit/image.lock")"
 name="${IN_RUBY_NAME:-svc-ruby-gate-$$}"
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "IN_RUBY_NAME is not a safe container name"
 args=(run --rm --name "$name" --init --cpus 2 --memory 2g --pids-limit 800 --user 1000:1000
-  --cap-drop ALL --security-opt no-new-privileges --network "${IN_RUBY_NETWORK:-bridge}"
+  --read-only --cap-drop ALL --security-opt no-new-privileges --network "${IN_RUBY_NETWORK:-bridge}"
   --tmpfs "/tmp:exec,mode=1777,size=1g" -e HOME=/tmp/home -e "SVC_BUNDLER_VERSION=$bundler_v" -v "$unit:/src:ro" -w /tmp)
 hasher() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
 lockkey="$({ printf %s "$image"; cat "$unit/Gemfile.lock"; } | hasher | cut -c1-20)"

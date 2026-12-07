@@ -2,8 +2,9 @@
 
 # The CHILD half of gates/run_tests.rb. It loads every test file and reports to the parent over inherited file descriptors:
 # fd 3 (events out), fd 4 (the run's nonce, read once), fd 5 (the coverage directory the parent made, read once). Nothing is
-# kept in a constant, a global or a reachable instance variable: the nonce, the pipe and the reporter live in locals of one
-# lambda, so test code cannot name them. (Sealing is a layer, not the guarantee: gates/run_tests.rb also runs a CANARY.)
+# kept in a constant or a global: the nonce, the pipe and the reporter live in locals of one lambda, so test code that follows
+# the pinned allowlist cannot name them. That is NOT a seal: code running in this process can still reach them (README, threat
+# model); gates/run_tests.rb adds the pid check and a CANARY.
 require 'json'
 require 'minitest'
 require 'simplecov'
@@ -28,11 +29,11 @@ lambda do |glob|
       (@tests ||= []) << { 'test' => "#{result.klass}##{result.name}", 'assertions' => result.assertions, 'status' => state.call(result) }
     end
     define_method(:report) do
-      out.puts(JSON.generate('event' => 'end', 'nonce' => nonce, 'tests' => @tests || []))
+      out.puts(JSON.generate('event' => 'end', 'nonce' => nonce, 'pid' => Process.pid, 'tests' => @tests || []))
       out.flush
     end
   end.new
-  out.puts(JSON.generate('event' => 'start', 'nonce' => nonce))
+  out.puts(JSON.generate('event' => 'start', 'nonce' => nonce, 'pid' => Process.pid))
   out.flush
   Minitest.define_singleton_method(:plugin_verdict_init) { |_options| Minitest.reporter << reporter }
   Minitest.extensions << 'verdict'

@@ -63,7 +63,7 @@ def read(rel):
 
 REQUIRED = ["Gemfile", "Gemfile.lock", ".ruby-version", ".bundle/config", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk",
             "Dockerfile", "image.lock", "production.yaml", "README.md", "config.ru", "config/puma.rb", "gates/boundary.rb",
-            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "observability/emitted-metrics.yaml", "observability/spans.yaml",
+            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/test_allowlist.rb", "test/support/sandbox.rb", "test/support/suites.rb", "test/support/mutant_driver.rb", "test/support/puma_slow.rb", "test/support/slow.ru", "observability/emitted-metrics.yaml", "observability/spans.yaml",
             "sig/svc.rbs", "test/test_helper.rb", ".gitignore", ".dockerignore"]
 for r in REQUIRED:
     if read(r) is None: fail("files", "missing %s" % r)
@@ -83,7 +83,8 @@ def code_lines(src):
 
 # ---- pinned-infrastructure: files nobody edits are pinned by sha256 (parsers are NOT the control for them)
 INFRA = [".bundle/config", ".dockerignore", ".gitignore", ".rubocop.yml", ".ruby-version", "Dockerfile", "Makefile", "Steepfile", "image.lock",
-         "unit.mk", "config.ru", "config/puma.rb", "gates/boundary.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb"]
+         "unit.mk", "config.ru", "config/puma.rb", "gates/boundary.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb", "gates/test_allowlist.rb",
+         "test/support/sandbox.rb", "test/support/suites.rb", "test/support/mutant_driver.rb", "test/support/puma_slow.rb", "test/support/slow.ru"]
 WORKFLOW = ".github/workflows/ruby-unit.yml"
 def sha(rel):
     try:
@@ -102,15 +103,21 @@ PINS = {
     "Steepfile": "c118338844281e8b8b722d4da8b07a2e16da3cc0e5603fcbfe9de79e8249554a",
     "config.ru": "f4f36eed77be529866f6ad1c65f45eb9beef49dd515d3aae609f2b4b302a88d8",
     "config/puma.rb": "4daec400d4b3793366e8afcf8b645b63fa84110113fda83e4b3fc817e21c6049",
-    "gates/boundary.rb": "6f1f901f3c34cdf88338c6280fb59e91e9a75859099fb817f2fcef46264ee406",
-    "gates/child_run.rb": "b71bea2d6c48afa6c648ba5c15ab5499b9c5683914354caeb5ee8764b7b7b359",
-    "gates/coverage.rb": "dbdf140efe86a57d1dc0b4f86b7494a9d8408684f8fb57606fa1afcc8626e2ee",
+    "gates/boundary.rb": "729e2bd4ee5364b42d3a385e850b5d43fd5a07b512836ea9c879486ae915592a",
+    "gates/child_run.rb": "d2f8e83a44093fb37120c8d311f04a4443d5fb7bd8ec425181caea217947e852",
+    "gates/coverage.rb": "ad92dfddded6e83a3ba9515686bd7ab2cb5e94d28210f8ea46cca649cc799418",
     "gates/coverage_floor.rb": "efacbf606a4b401028289eb6715cec107d72c797d2239a200fc1f84156c19fe3",
     "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
-    "gates/in-ruby.sh": "8efedd1561259f4a1d2887d5c234e35da94dc2d44ef60c3c3823cf79087840fd",
+    "gates/in-ruby.sh": "377c868c48df8ddf9fbd7eda1239eaf61c7c19e00d345f3795dbd3bdd9fc87aa",
     "gates/live.sh": "cd65d8de33a75e63ac295d7c7009a9827cffd70bfb8665b6e222924411546296",
-    "gates/run_tests.rb": "d5d431488c7713438e40ae019c1f6edfc8abbbce50703b2908ebef73fc4202ce",
+    "gates/run_tests.rb": "013a5d9cfa458757d7f26ae82da2dadd5dedb470bf4582ca500dd75f3ba7449d",
+    "gates/test_allowlist.rb": "8be83836a44d2d8309cdc7769df05e3d79657dc0585699232b7281a84ee6a9b2",
     "image.lock": "455b392d6a35f048813a7e897f031ef8b630b04ad142b095a97933a4c169e456",
+    "test/support/mutant_driver.rb": "d910c285512c95343ba92012e6bf6cfd853953df74d3543ada43514251db60fe",
+    "test/support/puma_slow.rb": "3170375727d6b51ee76844738d1194d7279698d77d095f00611d3b5b501f766d",
+    "test/support/sandbox.rb": "38d87e65247996b15c7884fd6a5e0f470112f658e3c657d896b7099986ae9cc0",
+    "test/support/slow.ru": "f48cca98934e4dc112288217299db0ff619b1eed5d393427c643e25449a844ef",
+    "test/support/suites.rb": "c091c1bbca75cb272760824a220be872726407b768bc71b6ed448982ee66d3de",
     "unit.mk": "8f0a84731901cfdde10f788588b66a49a40d3f43b2ff477b7e97a1ee76abb64b",
 }
 # PINS-END
@@ -188,6 +195,9 @@ CLASSES = [re.compile(x) for x in (
     r"test/test_helper\.rb|test/(unit|contract|architecture)/test_[a-z0-9_]+\.rb|test/support/[a-z0-9_]+\.(rb|ru)",
     r"observability/[a-z-]+\.yaml", r"(docs|registries|verification|regressions|benchmarks|\.prod|ci|scripts)/.+\.(md|yaml|yml|json|txt|csv|sh|py)")]
 files_all, in_git = universe()
+for rel in files_all:
+    if rel.startswith("test/support/") and rel not in INFRA:
+        fail("pinned-infra", "%s: test/support holds only pinned infrastructure (it is exempt from the test allowlist, so an unpinned file there is an unchecked test)" % rel)
 if len(files_all) < 40: fail("closed-world", "only %d files found (an empty walk proves nothing)" % len(files_all))
 seen = {}
 for rel in files_all:
@@ -424,6 +434,9 @@ for z in ("core", "orchestration", "shell"):
 bd = read("gates/boundary.rb") or ""
 for rule in ("Ripper.sexp", "Ripper.lex", "ZONE_NAME", "ALLOWED_CONSTS", "DENIED_CALLS", "KERNEL_OK", "zone-define", "zone-require", "zone-const", "zone-reopen", "dynamic-dispatch", "core-purity", "test-exit-green", "suppression", "realpath"):
     if rule not in bd: fail("zones", "gates/boundary.rb no longer implements %s" % rule)
+ta = read("gates/test_allowlist.rb") or ""
+for rule in ("test-allowlist", "REFUSED", "CONSTS", "def test_requires"):
+    if rule not in ta: fail("zones", "gates/test_allowlist.rb no longer implements %s (the test-source allowlist)" % rule)
 if not os.path.isfile(os.path.join(root, "test/architecture/test_boundaries.rb")): fail("zones", "test/architecture/test_boundaries.rb is missing (the runtime proof that core loads alone)")
 
 # ---- lint-config

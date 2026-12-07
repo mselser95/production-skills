@@ -78,24 +78,24 @@ value class at load time, refinements from a gem, native extensions run at insta
 THE CANARY. After the normal run, `gates/run_tests.rb` copies the unit to a private temp directory (gates restored from the parent's own
 snapshot), applies ONE fixed behaviour-changing edit to the core (`* 100` becomes `* 101` in `lib/svc/core/amount.rb`, asserted applied), runs
 the same suite there through the same machinery and REQUIRES at least one failed test. A suite that stays green on a broken core forges its
-verdict or asserts nothing, and is red: this holds even if every source rule and the nonce check are bypassed (test_run_tests_gate.rb proves
-that with the checks switched off). It costs one more suite run (about 7 s here). It is ONE seeded fault, not mutation testing: a test that
+verdict or asserts nothing, and is red: this holds, for a forger that does not inspect the core, even if every source rule and the nonce check are bypassed
+(test_run_tests_gate.rb proves that with the checks switched off; a forger that DOES inspect the core is what the allowlist is for). It costs one more suite run (about 7 s here). It is ONE seeded fault, not mutation testing: a test that
 asserts nothing real is still not caught while another test notices the canary, and there is no mutation step (the Go, Rust, Java and PHP
 modules have one; this one does not: follow-up). If the core's amount code changes, change `CANARY` in the pinned `gates/run_tests.rb`
 in the template: a canary that no longer applies is red, not skipped. The runner also fails when the suite modified any file of the unit.
-Who writes the test verdict: not the tests. `gates/run_tests.rb` (the parent) requires the child's exit status 0, a record carrying
-a per-run nonce that arrives on a pipe the parent made (the nonce lives in the reporter, tests may not name the constructs that reach it),
-that record's test list EQUAL to the `def test_*` methods the parent finds by parsing the test files, every result a pass, and line and
-branch coverage read from SimpleCov's own result file in a directory the parent made. Test sources have an allowlist too (they may still use Process, File and Dir: shutdown and boundary tests need them; the canary, not the
-name list, carries the weight): no `exec`, `fork`, `system`, `runnables`, `define_method`, `method`, `send` family, `to_sym`, `to_proc`, `eval` family, `IO`, `Kernel`, `Exception`, no `rescue` but for named
-environment errors, no top-level code in a test file. NOT proven by any of this: that a test CAN fail. A test that asserts nothing real
-passes every gate here; mutation testing would catch it and this template has none (the maintained tool is commercially licensed), so
-review of the tests is the control.
-Calls WITH a receiver in core and orchestration are a closed set of value-class methods plus the zone's own and the injected ports'
-(`gates/boundary.rb` RECEIVER_OK); `class ::X`, a definition named like a builtin, a method named like a Kernel method, refinements and
-`using` fail at any depth. Lock: `BUNDLED WITH` must equal `BUNDLER_VERSION` in `image.lock` (an older version makes Bundler install it and
-skip CHECKSUMS), the gates run with `BUNDLE_VERSION=system` and `BUNDLE_FROZEN=true`, and the default gem volume is keyed on the lock's
-sha256, so a changed lock is always a cold install that Bundler verifies against the CHECKSUMS (old volumes: `docker volume rm`).
+THREAT MODEL for the test verdict, in one paragraph. The verdict is protected by three things, in this order of weight: (i) WHAT TEST
+CODE IS ALLOWED TO EXPRESS: test sources are held by `gates/boundary.rb` to an allowlist (`gates/test_allowlist.rb`, parsed with Ripper): every
+constant must be the unit's own, defined in the same test file, in `test/test_helper.rb` or in `test/support/`, or be on a frozen list (`Minitest::Test`
+and pure value classes); no `File`, `Dir`, `Process`, `IO`, `Signal`, `Thread`, `ENV`, `Ripper`, `Kernel`, global variable, backtick, `eval`/`send`/`method`
+family, `exit`/`fork`/`system`/`open`, `puts`/`print`, `require` outside the unit and the assertion libraries, or string containing `/proc`, `/dev/fd`
+or `/tmp/`. File, process, signal, environment and thread needs go through narrow named operations in `test/support/sandbox.rb`, the one place
+allowed to touch them, pinned by sha256. (ii) THE CANARY above. (iii) THE SANDBOX: the gate runs in a container with a read-only root, a private
+tmpfs, its own pid namespace, no capabilities and no-new-privileges, and the parent requires the end event to carry the pid it spawned. Nothing kept
+inside the test process is sealed against code running in it, and a test can detect the canary copy by reading the core; so an attacker who gets
+arbitrary Ruby past rule (i) can forge the verdict. That is why rule (i) is pinned infrastructure (the pins and the base-ref check in CI cover
+`gates/boundary.rb`, `gates/test_allowlist.rb`, `gates/run_tests.rb`, `gates/child_run.rb` and every file of `test/support/`). The parent also requires exit status 0,
+exactly two events carrying the run's nonce and pid, the test list EQUAL to the `def test_*` methods it parses itself, every result a pass, and
+line and branch coverage read from SimpleCov's result file in a directory it made (random name, passed on an fd).
 Residual: a caller that overrides the container wrapper on the command line (`make check-fast IN=true`) runs nothing in the container;
 the shipped workflow passes `IN=./gates/in-ruby.sh` explicitly, a developer machine is not a gate.
 `gates/unit-check.sh` cannot pin itself. On a pull request the workflow takes the check from the BASE ref and fails when the copy

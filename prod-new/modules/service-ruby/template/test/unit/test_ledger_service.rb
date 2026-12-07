@@ -64,7 +64,7 @@ class TestLedgerService < Minitest::Test
 
   def test_concurrent_writers_never_lose_an_event
     svc, = service
-    Array.new(8) { |t| Thread.new { 25.times { |i| svc.deposit("t#{t}-#{i}", '0.01') } } }.each(&:join)
+    Sandbox.parallel_map(Array.new(8) { |t| t }, 8) { |t| 25.times { |i| svc.deposit("t#{t}-#{i}", '0.01') } }
 
     assert_equal 200, svc.balance
   end

@@ -6,6 +6,8 @@
 require 'simplecov'
 require_relative 'coverage_floor'
 
+$LOAD_PATH.unshift(File.expand_path('../lib', __dir__))
+
 SimpleCov.start do
   root File.expand_path('..', __dir__)
   # no coverage_dir here: gates/child_run.rb sets a directory the runner made (random name, passed on an fd)

@@ -175,11 +175,28 @@ decisions are the template's, the reasons are ours.
   broken by one pinned edit, the same suite runs, and at least one test must fail. A forged verdict, a test that overwrote the report, a
   suite that asserts nothing about the core: green on the canary, hence red. Proven with the source rules AND the nonce check switched off
   (test_run_tests_gate.rb, cases forged_verdict and asserts_nothing, each with a neuter variant that must go green). Measured cost: about 7 s on top
-  of a 10 s suite. (2) A sealed channel: nonce, pipe and reporter are locals of one lambda (no constant, global or reachable instance variable),
-  the coverage directory has a random name and travels on an fd, the parent needs exactly [start, end] events with the nonce, and fails the run when
-  a test modified a file of the unit. (3) The test-source allowlist (exec, fork, system, runnables, to_sym, to_proc, define_method, eval family, rescue
-  of anything but named environment errors). Residual, stated: the canary is one seeded fault; a test that asserts nothing real is not caught while any
-  other test notices the canary; Process, File and Dir remain usable in tests, so a test could still write files outside the unit tree.
+  of a 10 s suite. (2) A channel the parent controls (NOT a seal: code running in the test process can reach it): nonce, pipe and reporter are locals of one lambda,
+  the coverage directory has a random name and travels on an fd, the parent needs exactly [start, end] events with the nonce and the pid it spawned, and fails the run when
+  a test modified a file of the unit. (3) The test-source ALLOWLIST (seventh lesson). Residual, stated: the canary is one seeded fault; a test that asserts nothing real is not caught while any
+  other test notices the canary.
 - Calls in the zones: no symbol built at run time (`:"x#{y}"`, `to_sym`, `intern`), and a symbol handed to a dispatcher (reduce, inject, map, send,
   then, tap ...) must be an operator (`+ - * / <=> max min`).
 - Not built here: mutation testing (a follow-up; the sibling Go, Rust, Java and PHP modules have one).
+
+## Seventh review lesson: a denylist of test-code constructs is not a control; an allowlist of what test code may express is
+- A test file that reads /proc/self/maps and /proc/self/mem for the nonce, rebuilds the declared set with Ripper, writes a signed all-pass event to
+  /proc/self/fd/3, writes coverage into a /tmp directory, prints the summary and leaves with exit!, turned a broken core green, while behaving honestly
+  on the canary copy (it forges only when the core is unpatched). Nothing kept inside the test process is sealed against code running in it, and a test
+  can detect the canary, so test code must not be ABLE to express it. Threat model, one paragraph: the verdict is protected by (i) what test code is
+  allowed to express (allowlist, gates/test_allowlist.rb, enforced by gates/boundary.rb), (ii) the canary, (iii) the sandbox (read-only root, private tmpfs,
+  own pid namespace, cap-drop ALL, no-new-privileges, pid check on the events). Arbitrary Ruby that gets past (i) can forge the verdict; so (i) is pinned
+  infrastructure (the pins and the CI base-ref check) and so is test/support, the only place that touches files, processes, signals, ENV and threads.
+- Allowlist: a constant a test names is the unit's, defined in the same file or in test_helper/support, or on the frozen list; no global, backtick, eval/send/method
+  family, exit/fork/system/open, puts/print, no string with /proc, /dev/fd or /tmp/, require only of the unit, support and assertion libraries. The shipped tests
+  were REWRITTEN to meet it (File/Dir/Process/Signal/ENV/Thread/Timeout/Open3/TCPSocket/YAML moved into narrow named Sandbox operations, none of which runs a
+  caller-supplied command or hands out a handle).
+- Hand-break tests are behavioural: test_run_tests_gate.rb disables ONE named check (a driver prepends an override; a renamed method fails loudly) and a
+  hostile suite must turn green; nonce, pid, set, canary, tree each have one, and the coverage floor has pure-function rows.
+- The dispatcher rule is boundary.rb's own: a String or a variable as the method name of reduce/inject/public_send/send is refused in core and orchestration.
+- What this does NOT close: an allowlist is a parser rule; a gem that monkeypatches at load time, or a bug in the allowlist, still lets a test forge. The
+  mutation step is still a follow-up.

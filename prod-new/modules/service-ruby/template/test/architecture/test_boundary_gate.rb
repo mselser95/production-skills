@@ -4,46 +4,36 @@
 # verifies: units_ledger/domain_is_pure
 
 require 'test_helper'
-require 'tmpdir'
-require 'fileutils'
-require_relative '../../gates/boundary'
 
 # Every case is a hostile or clean unit built in a temp dir and run through the REAL parser-backed gate.
 # A case that stops being caught is a gate that went blind.
 class TestBoundaryGate < Minitest::Test
   MARK = ['rubo', 'cop:disable all'].join
   NOCOV = [':no', 'cov:'].join
+  RED = 'test-exit-green|test-allowlist'
 
   def zone(zone, body)
     camel = zone.capitalize
     "# frozen_string_literal: true\n\nmodule Svc\n  module #{camel}\n#{body}\n  end\nend\n"
   end
 
-  def unit(files)
-    dir = Dir.mktmpdir('gate')
+  def unit(files, dir)
     base = { 'lib/svc.rb' => "# frozen_string_literal: true\n\nmodule Svc\nend\n",
              'lib/svc/core/a.rb' => zone('core', '    class A; def one = 1; end'),
              'lib/svc/orchestration/b.rb' => zone('orchestration', '    class B; end'),
              'lib/svc/shell/c.rb' => zone('shell', '    class C; end') }
-    base.merge(files).each do |rel, text|
-      path = File.join(dir, rel)
-      FileUtils.mkdir_p(File.dirname(path))
-      File.write(path, text)
-    end
+    base.merge(files).each { |rel, text| Sandbox.write(dir, rel, text) }
     dir
   end
 
   def run_gate(files)
-    dir = unit(files)
-    Boundary.run(dir)
-  ensure
-    FileUtils.rm_rf(dir) if dir
+    Sandbox.tmpdir('gate') { |dir| Sandbox.boundary(unit(files, dir)) }
   end
 
   def assert_caught(rule, files)
     out = run_gate(files)
 
-    assert(out.any? { |f| f.start_with?("FAIL #{rule}:") }, "expected #{rule}, got #{out.inspect}")
+    assert(out.any? { |f| f.match?(/\AFAIL (#{rule}):/) }, "expected #{rule}, got #{out.inspect}")
   end
 
   def core(body) = { 'lib/svc/core/a.rb' => zone('core', body) }
@@ -85,12 +75,12 @@ class TestBoundaryGate < Minitest::Test
   end
 
   def test_a_symlink_cannot_launder_a_require_relative
-    dir = unit('lib/svc/core/a.rb' => "# frozen_string_literal: true\n\nrequire_relative 'link'\n")
-    File.symlink('../shell/c.rb', File.join(dir, 'lib/svc/core/link.rb'))
+    Sandbox.tmpdir('gate') do |dir|
+      unit({ 'lib/svc/core/a.rb' => "# frozen_string_literal: true\n\nrequire_relative 'link'\n" }, dir)
+      Sandbox.symlink(dir, 'lib/svc/core/link.rb', '../shell/c.rb')
 
-    assert(Boundary.run(dir).any? { |f| f.start_with?('FAIL zone-require:') })
-  ensure
-    FileUtils.rm_rf(dir) if dir
+      assert(Sandbox.boundary(dir).any? { |f| f.start_with?('FAIL zone-require:') })
+    end
   end
 
   def test_suppressions_in_comments_are_found_whatever_the_quoting_before_them
@@ -110,10 +100,10 @@ class TestBoundaryGate < Minitest::Test
   def test_test_sources_cannot_make_a_run_exit_green
     ['at_exit { exit!(0) }', 'Minitest.after_run { exit(0) }', 'skip', 'exit 0', 'abort', 'SimpleCov.minimum_coverage line: 0',
      'Minitest::Test.prepend(Module.new)', 'class Integer; end'].each do |code|
-      assert_caught('test-exit-green', { 'test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n" })
+      assert_caught(RED, { 'test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n" })
     end
-    assert_caught('test-exit-green', { 'test/unit/test_x.rb' => "# frozen_string_literal: true\n\nclass TestX < Minitest::Test\n  def run = 1\nend\n" })
-    assert_caught('test-exit-green', { 'test/minitest/zz_plugin.rb' => "# frozen_string_literal: true\n\nmodule Zz; end\n" })
+    assert_caught(RED, { 'test/unit/test_x.rb' => "# frozen_string_literal: true\n\nclass TestX < Minitest::Test\n  def run = 1\nend\n" })
+    assert_caught(RED, { 'test/minitest/zz_plugin.rb' => "# frozen_string_literal: true\n\nmodule Zz; end\n" })
   end
 
   def test_a_gate_that_cannot_parse_fails_instead_of_passing
@@ -142,21 +132,21 @@ class TestBoundaryGate < Minitest::Test
 
   def test_test_sources_cannot_reach_the_runner_through_indirection
     {
-      'Minitest::Test.define_method(:assert) { |*| 1 }' => 'test-exit-green',
-      'Process.method(%w[exit !].join.to_sym).call(0)' => 'test-exit-green',
-      "EXC = [Exception].freeze\nclass TestX < Minitest::Test\n  def test_a\n    1\n  rescue *EXC\n    2\n  end\nend" => 'test-exit-green',
-      "class TestX < Minitest::Test\n  def test_a\n    flunk\n  rescue => e\n    e\n  end\nend" => 'test-exit-green',
-      "def helper; end\nclass TestX < Minitest::Test; end" => 'test-exit-green',
-      'IO.for_fd(3)' => 'test-exit-green',
-      "class TestX < Minitest::Test\n  def test_a = Object.const_get(:Process)\n  def test_b = instance_variable_get(:@x)\nend" => 'test-exit-green',
-      "class TestX < Minitest::Test\n  def test_a\n    flunk\n  ensure\n    return 1\n  end\nend" => 'test-exit-green'
+      'Minitest::Test.define_method(:assert) { |*| 1 }' => RED,
+      'Process.method(%w[exit !].join.to_sym).call(0)' => RED,
+      "EXC = [Exception].freeze\nclass TestX < Minitest::Test\n  def test_a\n    1\n  rescue *EXC\n    2\n  end\nend" => RED,
+      "class TestX < Minitest::Test\n  def test_a\n    flunk\n  rescue => e\n    e\n  end\nend" => RED,
+      "def helper; end\nclass TestX < Minitest::Test; end" => RED,
+      'IO.for_fd(3)' => RED,
+      "class TestX < Minitest::Test\n  def test_a = Object.const_get(:Process)\n  def test_b = instance_variable_get(:@x)\nend" => RED,
+      "class TestX < Minitest::Test\n  def test_a\n    flunk\n  ensure\n    return 1\n  end\nend" => RED
     }.each do |code, rule|
       assert_caught(rule, { 'test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n" })
     end
   end
 
-  def test_a_named_environment_rescue_in_a_test_is_allowed
-    code = "class TestX < Minitest::Test\n  def test_a\n    1\n  rescue Errno::ESRCH, SystemCallError\n    nil\n  end\nend"
+  def test_a_rescue_naming_the_units_own_errors_in_a_test_is_allowed
+    code = "class TestX < Minitest::Test\n  def test_a\n    1\n  rescue Svc::Core::InvalidAmount, Svc::Core::Overdraft\n    nil\n  end\nend"
 
     assert_empty(run_gate('test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n"))
   end
@@ -172,7 +162,20 @@ class TestBoundaryGate < Minitest::Test
     end
   end
 
-  def test_an_operator_symbol_to_a_dispatcher_is_allowed
-    assert_empty run_gate(core('    class A; def x = [1, 2].reduce(:+); end'))
+  def test_a_string_or_a_variable_as_the_method_name_of_a_dispatcher_is_refused_in_core
+    ['class A; def x(m) = [1, 2].reduce(m); end', "class A; def x = [1, 2].inject('+'); end", 'class A; def x(m) = [1, 2].reduce(0, m); end',
+     'class A; def x(m) = 1.public_send(m); end', "class A; def x = 1.send('+', 1); end"].each do |body|
+      out = run_gate(core("    #{body}"))
+
+      assert(out.any? { |f| f.match?(/\AFAIL (dynamic-dispatch|core-purity)/) }, "not caught: #{body}")
+    end
+  end
+
+  def test_the_dispatcher_name_rule_is_its_own_and_a_block_form_is_fine
+    out = run_gate(core('    class A; def x(m) = [1, 2].reduce(m); end'))
+
+    assert(out.any? { |f| f.include?('is given a') }, "not its own rule: #{out.inspect}")
+    assert_empty run_gate(core('    class A; def x(init) = [1, 2].reduce(init) { |a, b| a + b }; end'))
+    assert_empty run_gate(core('    class A; def x = [1, 2].reduce(0, :+); end'))
   end
 end
