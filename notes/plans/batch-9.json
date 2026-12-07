@@ -179,7 +179,8 @@
     "T9-arch-eval",
     "T9-ledger-pins",
     "T9-mutation-suites",
-    "T9-skill-fixes"
+    "T9-skill-fixes",
+    "T9-prod-new-assemble"
    ],
    "files": [
     ".github/workflows/pr.yaml",
@@ -248,6 +249,58 @@
    "check": "python3 -I -B scripts/skill-audit.py -> 0 ledgered; skill-weight within baseline",
    "mutant": "n/a (content): ledger shrinks to 0 rows, pin 0",
    "risk": "M (descriptions drive routing: eval before/after)"
+  },
+  {
+   "id": "T9-prod-new-assemble",
+   "estimate": 3,
+   "depends_on": [
+    "T9-arch-skill"
+   ],
+   "files": [
+    "prod-new/SKILL.md",
+    "prod-new/references/"
+   ],
+   "check": "a hermetic dry-run selftest: selection.json -> selection-to-assemble.py -> assemble.py -> the assembled repo's own check script green, for 3 selections (service+db single; monorepo root+web+ds; service+broker+cache)",
+   "mutant": "prod-new text that scaffolds without assemble.py when a selection exists -> a static probe goes red; a selection naming a module the assembled tree lacks -> red",
+   "risk": "H (prod-new is the greenfield entry point; today it never calls scripts/assemble.py nor mentions prod-new/modules: VERIFIED on origin/master by grep 2026-12-07)"
+  },
+  {
+   "id": "T-smoke-dispatch",
+   "estimate": 2,
+   "files": [
+    "scripts/host-live-smoke.sh",
+    "scripts/tests/host-live-smoke-selftest.sh"
+   ],
+   "check": "its selftest",
+   "mutant": "smoke mode without the subagent tool -> red",
+   "risk": "M (needs one owner live run to prove)"
+  },
+  {
+   "id": "T-eval-evidence",
+   "estimate": 3,
+   "files": [
+    "benchmarks/eval/lib/plandiff.py",
+    "benchmarks/eval/lib/keepcell.py",
+    "benchmarks/eval/run.sh",
+    "benchmarks/eval/lint.sh",
+    "benchmarks/eval/selftest.sh"
+   ],
+   "check": "eval selftests + lint",
+   "mutant": "plan/diff mismatch passes -> red; unredacted token kept -> red",
+   "risk": "H (kept answers hold real model output)"
+  },
+  {
+   "id": "T-eval-seeded-hard",
+   "estimate": 3,
+   "depends_on": [
+    "T-eval-evidence"
+   ],
+   "files": [
+    "benchmarks/eval/corpus/prod-review/"
+   ],
+   "check": "lint.sh; a hermetic check that each new seeded task has a grader oracle",
+   "mutant": "n/a (corpus); needs an owner live run to measure bare miss rate",
+   "risk": "H (corpus at ceiling: bare finds 100% of seeded defects, so the A/B has no power; ~10 tasks per language that bare misses >= half the time: concurrency/ordering, boundary/overflow, error-path, idempotency)"
   }
  ]
 }
