@@ -1,0 +1,27 @@
+# Gate entry points. The tool targets are in unit.mk; a monorepo root delegates with
+# `$(MAKE) -C <unit> <target>`. Every recipe runs inside the pinned JDK image (image.lock) through
+# gates/in-jdk.sh; JAVA_NATIVE=1 skips docker when already inside a JDK 25 environment (CI).
+SHELL := /usr/bin/env bash
+UNIT_DIR := $(dir $(lastword $(MAKEFILE_LIST)))
+IN := $(UNIT_DIR)gates/in-jdk.sh
+
+.PHONY: check-fast verify preflight
+.DEFAULT_GOAL := check-fast
+
+include $(UNIT_DIR)unit.mk
+
+# preflight is hermetic (no docker, no JDK): pins, locks, image, zones and required files are PARSED
+# before anything is built. check-fast depends on it, and verify on check-fast.
+preflight:
+	$(UNIT_DIR)gates/unit-check.sh
+
+# check-fast: format check (Spotless / google-java-format), compile with Error Prone + NullAway at
+# error level, every unit and property test, and the architecture test.
+check-fast: preflight
+	$(IN) ./gradlew --no-daemon --console=plain spotlessCheck test architectureTest
+	@echo "check-fast: ok (preflight, spotless, error prone + nullaway, junit + jqwik, archunit)"
+
+# verify is the presubmit gate: check-fast, the PIT mutation threshold, the SBOM and the dependency
+# audit (network; fails closed). Coverage is not claimed; the mutation score on core and orchestration is.
+verify: check-fast mutation sbom audit
+	@echo "verify: ok (check-fast, pit mutation threshold, sbom, osv-scanner audit)"

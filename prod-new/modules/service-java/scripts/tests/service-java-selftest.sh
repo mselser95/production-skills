@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015,SC2016,SC2030,SC2031
+# service-java-selftest.sh: drives service-java-check.sh against the real template (green control) and
+# against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
+# and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
+#   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
+#   SELFTEST_ONLY=RULE       run only the cases of one rule (plus the control)
+#   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MOD="$(cd "$HERE/../.." && pwd)"
+CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-java-check.sh}"
+if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
+TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
+W="$(mktemp -d "${TMPDIR:-/tmp}/service-java-selftest.XXXXXX")"; trap 'rm -rf "$W"' EXIT
+pass=0; failed=0
+ok() { pass=$((pass + 1)); }
+bad() { failed=$((failed + 1)); echo "FAIL $1"; }
+
+U="$W/u0"
+fresh() { rm -rf "$U"; cp -R "$TPL" "$U"; }
+# sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation)
+sub() { local f="$U/$1" old="$2" new="$3" s; s=$(<"$f")
+  [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $1: $old" >&2; return 1; }
+  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  printf '%s\n' "$s" >"$f"; }
+runcheck() { "$CHECK" "$U" 2>&1 || true; }
+
+fresh; out="$(runcheck)"
+if [ "$out" = "service-java-check: ok" ]; then ok; else bad "control: the template is not green: $out"; fi
+
+# Cases run in parallel batches of SELFTEST_JOBS (16), each in its own copy ($W/cN) with its verdict in $W/rN.
+n=0
+batch() { n=$((n + 1)); if [ $((n % ${SELFTEST_JOBS:-16})) -eq 0 ]; then wait; fi; }
+# mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]
+mut() { local rule="$1" name="$2" msg="$3"; shift 3
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh
+    if ! sub "$@"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
+    out="$(runcheck)"
+    if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+# mutfn RULE NAME MESSAGE-REGEX SHELL-FUNCTION: the function edits $U and must return 0 when it applied
+mutfn() { local rule="$1" name="$2" msg="$3" fn="$4"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh
+    if ! "$fn"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
+    out="$(runcheck)"
+    if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+
+m_rm_dockerignore() { [ -f "$U/.dockerignore" ] && rm "$U/.dockerignore"; }
+m_jar_tamper() { [ -f "$U/gradle/wrapper/gradle-wrapper.jar" ] && printf 'x' >>"$U/gradle/wrapper/gradle-wrapper.jar"; }
+m_lock_range() { [ -f "$U/gradle.lockfile" ] && printf 'org.example:thing:[1.0,2.0)=compileClasspath\n' >>"$U/gradle.lockfile"; }
+m_lock_drop_api() { [ -f "$U/gradle.lockfile" ] && grep -v 'io.opentelemetry:opentelemetry-api:' "$U/gradle.lockfile" >"$W/l" && mv "$W/l" "$U/gradle.lockfile"; }
+m_lock_drop_all() { [ -f "$U/gradle.lockfile" ] && printf 'empty=\n' >"$U/gradle.lockfile"; }
+m_verif_drop_sha() { [ -f "$U/gradle/verification-metadata.xml" ] && python3 -I -B -c '
+import re,sys
+p=sys.argv[1]; s=open(p).read(); n=re.sub(r"<sha256 value=\"[0-9a-f]{64}\"", "<sha256 value=\"zz\"", s, count=1)
+assert n != s; open(p,"w").write(n)' "$U/gradle/verification-metadata.xml"; }
+m_verif_trusted() { [ -f "$U/gradle/verification-metadata.xml" ] && python3 -I -B -c '
+import sys
+p=sys.argv[1]; s=open(p).read(); n=s.replace("</configuration>","<trusted-artifacts><trust group=\".*\" regex=\"true\"/></trusted-artifacts></configuration>",1)
+assert n != s; open(p,"w").write(n)' "$U/gradle/verification-metadata.xml"; }
+m_verif_doctype() { [ -f "$U/gradle/verification-metadata.xml" ] && printf '<!DOCTYPE x [<!ENTITY a "b">]>\n' | cat - "$U/gradle/verification-metadata.xml" >"$W/v" && mv "$W/v" "$U/gradle/verification-metadata.xml"; }
+m_verif_drop_component() { [ -f "$U/gradle/verification-metadata.xml" ] && python3 -I -B -c '
+import re,sys
+p=sys.argv[1]; s=open(p).read(); n=re.sub(r"<component group=\"io.micrometer\"[^>]*name=\"micrometer-core\".*?</component>", "", s, count=1, flags=re.S)
+assert n != s; open(p,"w").write(n)' "$U/gradle/verification-metadata.xml"; }
+m_secret() { printf '%s%s\n' '-----BEGIN RSA PRIVA' 'TE KEY-----' >"$U/src/main/java/key.txt"; }
+m_no_zone() { rm -rf "$U/src/main/java/service/orchestration"; }
+
+
+# files
+mutfn files "missing .dockerignore" "missing .dockerignore" m_rm_dockerignore
+# wrapper-pin
+mut wrapper-pin "short distribution checksum" "distributionSha256Sum" gradle/wrapper/gradle-wrapper.properties 'distributionSha256Sum=4f2135b7' 'distributionSha256Sum=4f21'
+mut wrapper-pin "no checksum key" "distributionSha256Sum" gradle/wrapper/gradle-wrapper.properties 'distributionSha256Sum=' 'distributionSha256SumX='
+mut wrapper-pin "-all.zip" "exact https -bin.zip" gradle/wrapper/gradle-wrapper.properties '-bin.zip' '-all.zip'
+mut wrapper-pin "http url" "exact https -bin.zip" gradle/wrapper/gradle-wrapper.properties 'distributions/gradle' 'distributions/../gradle'
+mut wrapper-pin "url not validated" "validateDistributionUrl" gradle/wrapper/gradle-wrapper.properties 'validateDistributionUrl=true' 'validateDistributionUrl=false'
+mut wrapper-pin "jar checksum drift" "differs from image.lock" image.lock 'WRAPPER_JAR_SHA256=6' 'WRAPPER_JAR_SHA256=7'
+mutfn wrapper-pin "wrapper jar tampered" "differs from image.lock" m_jar_tamper
+# exact-pins
+mut exact-pins "range version" "version otel" gradle/libs.versions.toml 'otel = "1.68.0"' 'otel = "[1.68,)"'
+mut exact-pins "latest version" "version junit" gradle/libs.versions.toml 'junit = "6.1.3"' 'junit = "latest"'
+mut exact-pins "plus version" "version micrometer" gradle/libs.versions.toml 'micrometer = "1.18.0"' 'micrometer = "1.+"'
+mut exact-pins "plugin dynamic" "plugin errorprone" gradle/libs.versions.toml 'version = "5.1.1"' 'version = "5.+"'
+mut exact-pins "inline library version" "library jqwik" gradle/libs.versions.toml 'jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }' 'jqwik = { module = "net.jqwik:jqwik", version = "latest.release" }'
+mut exact-pins "catalog garbled" "does not parse" gradle/libs.versions.toml '[versions]' '[versions'
+# build-no-version
+mut build-no-version "inline coordinate" "coordinate with a version" build.gradle.kts '    implementation(libs.otel.api)' '    implementation("com.example:thing:1.0.0")'
+mut build-no-version "mavenLocal" "mavenLocal" settings.gradle.kts '        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement' '        mavenCentral()
+        mavenLocal()
+    }
+}
+
+dependencyResolutionManagement'
+mut build-no-version "http repository" "plain-http" settings.gradle.kts 'repositories {
+        mavenCentral()
+    }
+}' 'repositories {
+        maven { url = uri("http://repo.example.invalid/m2") }
+    }
+}'
+# locking
+mut locking "locking off" "lockAllConfigurations" build.gradle.kts 'lockAllConfigurations()' '// lockAllConfigurations()'
+mutfn locking "range in lockfile" "not group:artifact:version" m_lock_range
+mutfn locking "library missing from lock" "not in gradle.lockfile" m_lock_drop_api
+mutfn locking "empty lockfile" "pins only" m_lock_drop_all
+# verification
+mut verification "metadata off" "verify-metadata" gradle/verification-metadata.xml '<verify-metadata>true</verify-metadata>' '<verify-metadata>false</verify-metadata>'
+mutfn verification "checksum not hex" "lacks a 64-hex sha256" m_verif_drop_sha
+mutfn verification "trusted-artifacts wildcard" "trusted-artifacts" m_verif_trusted
+mutfn verification "doctype refused" "DOCTYPE" m_verif_doctype
+mutfn verification "locked artifact lacks checksum" "has no checksum entry" m_verif_drop_component
+# toolchain
+mut toolchain "java 21" "JavaLanguageVersion" build.gradle.kts 'JavaLanguageVersion.of(25)' 'JavaLanguageVersion.of(21)'
+mut toolchain "jdk image 21" "eclipse-temurin:25" image.lock 'JDK_IMAGE=eclipse-temurin:25-jdk@' 'JDK_IMAGE=eclipse-temurin:21-jdk@'
+# image-digest
+mut image-digest "floating JDK image" "JDK_IMAGE is not name@sha256" image.lock 'JDK_IMAGE=eclipse-temurin:25-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec' 'JDK_IMAGE=eclipse-temurin:25-jdk'
+mut image-digest "latest tag" "uses latest" image.lock 'OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@' 'OSV_IMAGE=ghcr.io/google/osv-scanner:latest@'
+mut image-digest "short digest" "RUNTIME_IMAGE is not name@sha256" image.lock 'distroless/java25-debian13:nonroot@sha256:4618e7a1a1f5177222985347e1ffd503076f6be5837b89c8fd02800bd8551bde' 'distroless/java25-debian13:nonroot@sha256:4618e7a1'
+mut image-digest "key missing" "lacks OSV_IMAGE" image.lock 'OSV_IMAGE=' 'OSV_IMAG='
+mut image-digest "floating FROM" "not digest-pinned" Dockerfile 'FROM ${RUNTIME_IMAGE}' 'FROM gcr.io/distroless/java25-debian13:nonroot'
+mut image-digest "FROM from an unlocked arg" "not an ARG backed by image.lock" Dockerfile 'FROM ${RUNTIME_IMAGE}' 'FROM ${OTHER_IMAGE}'
+# dockerfile
+mut dockerfile "root user" "last USER" Dockerfile 'USER nonroot' 'USER root'
+mut dockerfile "USER 0 appended" "no stage may switch to root" Dockerfile 'EXPOSE 8080' 'USER 0
+EXPOSE 8080'
+mut dockerfile "no user at all" "last USER" Dockerfile 'USER nonroot' '# no user'
+mut dockerfile "no oom exit" "ExitOnOutOfMemoryError" Dockerfile '"-XX:+ExitOnOutOfMemoryError", ' ''
+mut dockerfile "no ram percentage" "MaxRAMPercentage" Dockerfile '"-XX:MaxRAMPercentage=75", ' ''
+mut dockerfile "shell-form entrypoint" "exec-form" Dockerfile 'ENTRYPOINT [' 'ENTRYPOINT java ['
+mut dockerfile "ADD url" "ADD of a URL" Dockerfile 'EXPOSE 8080' 'ADD https://example.invalid/x.jar /app/x.jar
+EXPOSE 8080'
+mut dockerfile "global gradle" "never a global gradle" Dockerfile 'RUN ./gradlew --no-daemon' 'RUN gradle --no-daemon'
+mut dockerfile "locks not copied" "gradle.lockfile" Dockerfile 'gradle.lockfile ' ''
+mut dockerfile "single stage" "multi-stage" Dockerfile 'FROM ${RUNTIME_IMAGE}' '# FROM ${RUNTIME_IMAGE}'
+# targets
+mut targets "verify without mutation" "verify must depend on mutation" Makefile 'verify: check-fast mutation sbom audit' 'verify: check-fast sbom audit'
+mut targets "verify without check-fast" "verify must depend on check-fast" Makefile 'verify: check-fast mutation sbom audit' 'verify: mutation sbom audit'
+mut targets "check-fast without arch test" "check-fast does not run architectureTest" Makefile 'spotlessCheck test architectureTest' 'spotlessCheck test'
+mut targets "check-fast without format" "check-fast does not run spotlessCheck" Makefile 'spotlessCheck test architectureTest' 'test architectureTest'
+mut targets "check-fast without preflight" "check-fast must depend on preflight" Makefile 'check-fast: preflight' 'check-fast:'
+mut targets "failure swallowed" "ignores failure" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) pitest || true'
+mut targets "ok line removed" "does not print its final" unit.mk '@echo "architecture: ok"' '@true'
+mut targets "mutation without pitest" "mutation must run pitest" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) tasks'
+# static-analysis
+mut static-analysis "NullAway at warning" "NullAway must be raised" build.gradle.kts 'error("NullAway")' 'warn("NullAway")'
+mut static-analysis "NullAway packages" "AnnotatedPackages" build.gradle.kts '"NullAway:AnnotatedPackages", "service"' '"NullAway:AnnotatedPackages", "other"'
+mut static-analysis "no -Werror" "-Werror" build.gradle.kts '"-Werror", ' ''
+mut static-analysis "no google-java-format" "Spotless" build.gradle.kts 'googleJavaFormat(' 'eclipse('
+mut static-analysis "threshold 10" "mutationThreshold" build.gradle.kts 'mutationThreshold = 85' 'mutationThreshold = 10'
+mut static-analysis "threshold removed" "mutationThreshold" build.gradle.kts 'mutationThreshold = 85' 'threads = 1'
+mut static-analysis "pit plugin dropped" "PIT plugin" build.gradle.kts 'alias(libs.plugins.pitest)' ''
+# forbidden-deps
+mut forbidden-deps "spring in the catalog" "forbidden list" gradle/libs.versions.toml '[plugins]' 'spring = { module = "org.springframework.boot:spring-boot-starter-web", version = "3.5.0" }
+
+[plugins]'
+mut forbidden-deps "lombok" "forbidden list" gradle/libs.versions.toml '[plugins]' 'lombok = { module = "org.projectlombok:lombok", version = "1.18.40" }
+
+[plugins]'
+mut forbidden-deps "junit4" "forbidden list" gradle/libs.versions.toml '[plugins]' 'junit4 = { module = "junit:junit", version = "4.13.2" }
+
+[plugins]'
+# zones
+mut zones "core imports the shell" "core imports service.shell" src/main/java/service/core/Ledger.java 'import java.util.HashSet;' 'import java.util.HashSet;
+import service.shell.Config;'
+mut zones "core imports a vendor" "core imports io.opentelemetry" src/main/java/service/core/Event.java 'package service.core;' 'package service.core;
+
+import io.opentelemetry.api.trace.Span;'
+mut zones "core uses a clock" "I/O, clock or floating point" src/main/java/service/core/Event.java 'return !id.isEmpty()' 'return System.currentTimeMillis() > 0 && !id.isEmpty()'
+mut zones "core uses double" "I/O, clock or floating point" src/main/java/service/core/Event.java 'public boolean valid() {' 'public boolean valid() { double d = 0.5;'
+mut zones "orchestration imports the shell" "orchestration imports service.shell" src/main/java/service/orchestration/LedgerService.java 'import java.util.Locale;' 'import java.util.Locale;
+import service.shell.Config;'
+mut zones "orchestration imports a vendor" "orchestration imports io.micrometer" src/main/java/service/orchestration/LedgerService.java 'import java.util.Locale;' 'import java.util.Locale;
+import io.micrometer.core.instrument.Counter;'
+mut zones "orchestration imports java.io" "orchestration imports java.io" src/main/java/service/orchestration/EventStore.java 'import service.core.Event;' 'import java.io.IOException;
+import service.core.Event;'
+mut zones "NullMarked dropped" "NullMarked" src/main/java/service/shell/package-info.java '@NullMarked' ''
+mutfn zones "zone deleted" "has no source" m_no_zone
+# arch-test
+mut arch-test "rules unmarked" "fewer than 4 rules" src/test/java/service/architecture/ArchitectureTest.java '@ArchTest' '@Unused' all
+mut arch-test "shell rule dropped" "service.shell" src/test/java/service/architecture/ArchitectureTest.java '"service.shell.."' '"service.sh.."' all
+mut arch-test "env rule dropped" "environment rule" src/test/java/service/architecture/ArchitectureTest.java 'getenv' 'getenx' all
+# env-one-place
+mut env-one-place "second env reader" "reads the process environment" src/main/java/service/shell/Logs.java 'public Logs(PrintStream out) {' 'public Logs(PrintStream out) { System.getenv("X");'
+mut env-one-place "system property reader" "reads the process environment" src/main/java/service/shell/MemoryStore.java 'public int size() {' 'public int size() { System.getProperty("x");'
+mut env-one-place "Config stops reading" "must read System.getenv" src/main/java/service/shell/Config.java 'return from(System.getenv());' 'return from(Map.of());'
+# observability
+mut observability "metric name grammar" "does not match" observability/emitted-metrics.yaml '- name: svc_commands_total' '- name: commands_total'
+mut observability "counter without _total" "must end in _total" observability/emitted-metrics.yaml '- name: svc_commands_total' '- name: svc_commands'
+mut observability "open label set" "closed label list" observability/emitted-metrics.yaml 'labels: [command, outcome]' 'labels: any'
+mut observability "bad type" "has type" observability/emitted-metrics.yaml 'type: counter' 'type: histogram'
+mut observability "span file missing" "is not a file" observability/spans.yaml 'emitted_by: src/main/java/service/orchestration/LedgerService.java' 'emitted_by: src/main/java/service/orchestration/Gone.java'
+mut observability "span not in file" "is not named in" observability/spans.yaml '- name: svc.deposit' '- name: svc.deposits'
+# endpoints
+mut endpoints "no readiness route" "no /readyz route" src/main/java/service/shell/HttpApi.java '"/readyz"' '"/ready"' all
+mut endpoints "no metrics route" "no /metrics route" src/main/java/service/shell/HttpApi.java '"/metrics"' '"/metric"' all
+mut endpoints "drain not before stop" "before stopping the listener" src/main/java/service/shell/Main.java 'api.drainStart();
+      try {' 'try {'
+mut endpoints "no shutdown hook" "no shutdown hook" src/main/java/service/shell/Main.java 'addShutdownHook' 'addHook'
+mut endpoints "propagator not wired" "trace propagation" src/main/java/service/shell/Observability.java 'W3CTraceContextPropagator' 'Other' all
+# production-yaml
+mut production-yaml "test id missing member" "missing member" production.yaml 'anySequenceConservesAndNeverGoesNegative' 'noSuchMember'
+mut production-yaml "test id missing file" "missing file" production.yaml 'core/LedgerTest.java::anUncovered' 'core/Gone.java::anUncovered'
+mut production-yaml "wrong gate" "gates must be" production.yaml 'presubmit: "make verify"' 'presubmit: "make check-fast"'
+mut production-yaml "wrong language" "service.language" production.yaml 'language: java' 'language: node'
+# secrets / gitignore
+mutfn secrets "key material" "key material" m_secret
+mut gitignore "build not ignored" "lacks build/" .gitignore 'build/' 'bld/'
+mut gitignore "gradle home not ignored" "lacks .gradle-home/" .gitignore '.gradle-home/' ''
+
+
+# build-files / build-argv / suppressions
+m_extra_settings() { printf 'rootProject.name = "x"\n' >"$U/sub.settings.gradle.kts"; }
+m_init_script() { mkdir -p "$U/init.d" && printf 'x\n' >"$U/init.d/x.gradle"; }
+m_nested_catalog() { mkdir -p "$U/src/main/java/service/shell/x" && printf '[versions]\n' >"$U/src/main/java/service/shell/x/libs.versions.toml"; }
+m_extra_gate() { printf '#!/bin/sh\n' >"$U/gates/extra.sh"; }
+mutfn build-files "extra settings script" "unpinned build-relevant file|extra Gradle script" m_extra_settings
+mutfn build-files "init script" "unpinned build-relevant file" m_init_script
+mutfn build-files "nested catalog" "unpinned build-relevant file" m_nested_catalog
+mutfn build-files "extra gate script" "unpinned gate script" m_extra_gate
+mut build-files "subproject include" "includes a subproject" settings.gradle.kts 'rootProject.name' 'include("sub")
+rootProject.name'
+m_rm_jqwik() { rm "$U/src/test/resources/jqwik.properties"; }
+mutfn build-files "pinned file removed" "pinned build file is missing" m_rm_jqwik
+mut build-argv "-D property" "not on the allowlist" unit.mk '$(IN) $(GRADLE) spotlessCheck compileJava' '$(IN) $(GRADLE) -Dorg.gradle.dependency.verification=off spotlessCheck compileJava'
+mut build-argv "-x task" "not on the allowlist" Makefile 'spotlessCheck test architectureTest' 'spotlessCheck test architectureTest -x spotlessCheck'
+mut build-argv "verification lenient" "not on the allowlist" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) --dependency-verification=lenient pitest'
+mut build-argv "offline dropped" "offline-test must" unit.mk 'GRADLE_OFFLINE=1 $(IN) $(GRADLE) --offline' 'GRADLE_OFFLINE=1 $(IN) $(GRADLE)'
+mut build-argv "|| : swallow" "swallows a failure" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) pitest || :'
+mut build-argv "Dockerfile -x test" "not on the allowlist" Dockerfile 'installDist' 'installDist -x pitest'
+mut build-argv "GRADLE var widened" "GRADLE variable carries extra" unit.mk 'GRADLE := ./gradlew --no-daemon --console=plain' 'GRADLE := ./gradlew --no-daemon --console=plain --no-verify'
+mut suppressions "SuppressWarnings all" "not the pinned use" src/main/java/service/core/Outcome.java 'public enum Outcome {' '@SuppressWarnings("all")
+public enum Outcome {'
+mut suppressions "qualified SuppressWarnings" "not the pinned use" src/main/java/service/core/Outcome.java 'public enum Outcome {' '@java.lang.SuppressWarnings("NullAway")
+public enum Outcome {'
+mut suppressions "spotless off pragma" "tool pragma" src/main/java/service/core/Outcome.java 'public enum Outcome {' '// spotless:off
+public enum Outcome {'
+mut suppressions "analysis disabled in build" "weakens the analysis" build.gradle.kts 'disableWarningsInGeneratedCode = true' 'disableWarningsInGeneratedCode = true
+        disable("StringSplitter")'
+mut zones "reflection in core" "reflection, class loading" src/main/java/service/core/Outcome.java 'public enum Outcome {' 'public enum Outcome {
+  ;
+  static Object zz() throws Exception { return Class.forName("x"); }'
+wait
+for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
+
+# manifest cases: the module tree only (module.json is never placed into an assembled repository)
+if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = manifest ]; }; then
+  mfresh() { rm -rf "$W/m"; mkdir "$W/m"; cp -R "$MOD/template" "$W/m/template"; cp -R "$MOD/scripts" "$W/m/scripts"; cp "$MOD/module.json" "$W/m/module.json"; cp "$CHECK" "$W/m/scripts/service-java-check.sh"; }
+  mout() { "$W/m/scripts/service-java-check.sh" --manifest 2>&1 || true; }
+  mfresh
+  rm -rf "$W/service-java"; cp -R "$W/m" "$W/service-java"; out="$("$W/service-java/scripts/service-java-check.sh" --manifest 2>&1 || true)"
+  [ "$out" = "service-java-check: ok" ] && ok || bad "manifest control (named service-java) not green: $out"
+  mm() { # name message-regex file old new   (edits $W/service-java)
+    rm -rf "$W/service-java"; cp -R "$W/m" "$W/service-java"
+    local f="$W/service-java/$3" s; s=$(<"$f"); [[ $s == *"$4"* ]] || { bad "$1: mutation did not apply"; return; }
+    printf '%s\n' "${s/"$4"/"$5"}" >"$f"
+    out="$("$W/service-java/scripts/service-java-check.sh" --manifest 2>&1 || true)"
+    if grep -Eq "^FAIL manifest: .*$2" <<<"$out"; then ok; else bad "$1 stayed green or lost its message: $(head -c 300 <<<"$out")"; fi; }
+  mm "id differs from directory" "!= directory" module.json '"id": "service-java"' '"id": "service-jvm"'
+  mm "unknown manifest key" "unknown manifest key" module.json '"requires": []' '"requires": [], "mystery": 1'
+  mm "placement glob dropped" "matches no placement glob" module.json '    "gradlew": "unit",
+' ''
+  rm -rf "$W/service-java"; cp -R "$W/m" "$W/service-java"; printf 'x\n' >"$W/service-java/template/stray.xyz"
+  out="$("$W/service-java/scripts/service-java-check.sh" --manifest 2>&1 || true)"
+  if grep -Eq "^FAIL manifest: stray.xyz matches no placement glob" <<<"$out"; then ok; else bad "stray template file stayed green: $out"; fi
+fi
+
+# the shipped preflight is a byte copy of the module check
+if [ -z "${SELFTEST_ONLY:-}" ]; then
+  cmp -s "$MOD/scripts/service-java-check.sh" "$TPL/gates/unit-check.sh" && ok || bad "gates/unit-check.sh drifted from scripts/service-java-check.sh"
+fi
+
+# usage errors are exit 2, not a silent green
+"$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"
+"$CHECK" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown flag is not exit 2"
+
+echo "service-java-selftest: $pass ok, $failed failed"
+[ "$failed" -eq 0 ]

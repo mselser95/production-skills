@@ -1,0 +1,77 @@
+# production.yaml -- this unit's production contract (Java service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <OWNER>/<SERVICE> are slots prod-new substitutes at
+# scaffold time. Same schema as the other service templates (service.language is `java`).
+#
+# Test ids below are `file::method` of a JUnit / jqwik test, relative to src/test/java/service.
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: java
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness
+    invariants). A real service replaces this with its own ratified answer to prod-new's
+    Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory journal behind the EventStore port; process lifetime only)
+    package: service.core, service.orchestration
+    verified:
+      conservation: core/LedgerProperties.java::anySequenceConservesAndNeverGoesNegative
+      idempotency: core/LedgerProperties.java::reapplyingAnAdmittedEventChangesNothing
+      no_overdraft: core/LedgerTest.java::anUncoveredWithdrawalIsRejectedAndLeavesTheLedgerAlone
+      recovery_rebuild_from_log: core/LedgerProperties.java::replayingTheAppliedLogRebuildsTheState
+      journal_before_state: orchestration/LedgerServiceTest.java::aFailingJournalLeavesTheStateUnchanged
+      event_validity: core/LedgerTest.java::anEventNeedsABoundedNonEmptyIdAndAPositiveAmount
+      http_surface: shell/ServiceTest.java::servesHealthReadinessWritesMetricsAndDrains
+
+implemented:
+  zones_enforced: architecture/ArchitectureTest.java::coreImportsNothingFromTheShellOrOrchestration
+  domain_is_pure: architecture/ArchitectureTest.java::coreUsesOnlyTheJdkValueTypesAndNullness
+  orchestration_has_no_vendor_clients: architecture/ArchitectureTest.java::orchestrationUsesNoVendorClients
+  config_in_one_place: architecture/ArchitectureTest.java::onlyConfigReadsTheEnvironment
+  null_safety: build.gradle.kts#NullAway (error level, compile fails)
+  observability_contract: shell/ObservabilityContractTest.java::scrapedSeriesAndEmittedSpansEqualTheDeclaredOnes
+  trace_propagation: shell/ServiceTest.java::anIncomingTraceparentIsContinuedAndReturned
+  graceful_drain: shell/ServiceTest.java::readinessFlipsToUnavailableWhileDraining
+  refuses_bad_config: shell/ConfigTest.java::theErrorNamesTheVariableAndNeverTheValue
+  structured_logs: shell/ServiceTest.java::logsEscapeQuotesAndControlCharacters
+
+driven:
+  composition_root: src/main/java/service/shell/Main.java#build
+  config: src/main/java/service/shell/Config.java#from
+  telemetry: src/main/java/service/shell/Observability.java
+  shutdown: src/main/java/service/shell/Main.java#Running.close
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes
+      wiring) does. The decline lapses the moment a manifest is added.
+  - write_authn: >
+      The write routes carry no authentication; a real service puts its own scheme in the shell.
+
+scalability:
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands. `make verify` adds the PIT
+# mutation threshold on core and orchestration, an SBOM and a dependency audit (osv-scanner on
+# gradle.lockfile; network; fails closed). Line coverage is not claimed.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"
