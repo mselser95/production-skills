@@ -1,0 +1,67 @@
+# compose.yml - one RabbitMQ broker (single node, dev and CI), hardened.
+#
+#   bash bootstrap/gen-secrets.sh secrets      # once: dev CA + server cert, password files, definitions.json
+#   docker compose up -d
+#
+# The image ref must equal image.lock (scripts/rabbitmq-check.sh). Root filesystem read-only; the only
+# writable paths are /tmp (tmpfs) and the /var/lib/rabbitmq volume. Published ports: AMQP over TLS and the
+# management API over TLS, both on 127.0.0.1. The Prometheus endpoint (15692) is NOT published: scrape it
+# from the compose network. There is no plaintext AMQP listener at all (conf/rabbitmq.conf: listeners.tcp = none).
+name: ${COMPOSE_PROJECT_NAME:-rabbitmq}
+
+services:
+  volume-init:
+    # One-shot: a fresh named volume is root-owned and the broker is not root.
+    image: rabbitmq:4.4.1-alpine@sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6542f0df
+    user: "0:0"
+    entrypoint: ["chown", "${RABBITMQ_UID:-100}:${RABBITMQ_GID:-101}", "/var/lib/rabbitmq"]
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  rabbitmq:
+    image: rabbitmq:4.4.1-alpine@sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6542f0df
+    # Same uid as the host owner of secrets/ (files are 0600). Linux operators set RABBITMQ_UID/GID to
+    # `id -u` / `id -g`; the image's own rabbitmq user (100:101) is the default and suits Docker Desktop.
+    user: "${RABBITMQ_UID:-100}:${RABBITMQ_GID:-101}"
+    hostname: rabbitmq
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 600
+    cpus: 2
+    mem_limit: 1g
+    environment:
+      # Not a secret. Bounds the Erlang schedulers to the container's cpus (it would otherwise size to the host).
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:${RABBITMQ_AMQPS_HOST_PORT:-5671}:5671"
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15671}:15671"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./conf/rabbitmq.conf:/etc/rabbitmq/conf.d/20-module.conf:ro
+      - ./conf/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ${RABBITMQ_SECRETS_DIR:-./secrets}/ca.pem:/run/secrets/ca.pem:ro
+      - ${RABBITMQ_SECRETS_DIR:-./secrets}/server.pem:/run/secrets/server.pem:ro
+      - ${RABBITMQ_SECRETS_DIR:-./secrets}/server.key:/run/secrets/server.key:ro
+      - ${RABBITMQ_SECRETS_DIR:-./secrets}/definitions.json:/run/secrets/definitions.json:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # Asks the node itself (CLI over the Erlang distribution port, not AMQP): running, and the listeners are up.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  rabbitmq-data:

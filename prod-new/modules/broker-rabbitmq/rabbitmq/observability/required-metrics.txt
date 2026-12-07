@@ -1,0 +1,22 @@
+# Names the Prometheus endpoints MUST serve (checked live by scripts/rabbitmq-live.sh against a real
+# broker with the shipped topology): /metrics and /metrics/detailed?family=queue_coarse_metrics on :15692.
+# Names come from an actual scrape (rabbitmq 4.4.1-alpine, 2026-12-07), not from documentation.
+# The per-queue series (rabbitmq_detailed_*) exist only on the detailed endpoint: scrape it as a second job.
+rabbitmq_alarms_memory_used_watermark
+rabbitmq_alarms_free_disk_space_watermark
+rabbitmq_process_open_fds
+rabbitmq_process_max_fds
+rabbitmq_resident_memory_limit_bytes
+rabbitmq_disk_space_available_bytes
+rabbitmq_disk_space_available_limit_bytes
+rabbitmq_connections
+rabbitmq_channel_messages_unacked
+rabbitmq_channel_messages_acked_total
+rabbitmq_channel_messages_redelivered_total
+rabbitmq_channel_messages_unconfirmed
+rabbitmq_channel_messages_published_total
+rabbitmq_channel_messages_confirmed_total
+rabbitmq_raft_elections
+rabbitmq_detailed_queue_messages_ready
+rabbitmq_detailed_queue_messages_unacked
+rabbitmq_detailed_queue_messages

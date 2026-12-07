@@ -1,0 +1,20 @@
+{
+  "id": "broker-rabbitmq",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "broker",
+  "placement": {
+    "rabbitmq/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "rabbitmq",
+      "kind": "broker",
+      "language": "rabbitmq",
+      "path": "rabbitmq"
+    }
+  ]
+}

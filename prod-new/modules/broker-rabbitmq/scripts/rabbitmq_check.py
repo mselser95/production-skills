@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""rabbitmq_check.py - the rules of scripts/rabbitmq-check.sh (hermetic: no docker, no network).
+
+  python3 -I -B rabbitmq_check.py <module-root> [--manifest]
+
+Prints `RED <rule>: <why>` per violation, nothing else. Exit 0 when none, 1 otherwise.
+Every rule reads COMMENT-STRIPPED text, so a phrase in a comment can neither satisfy nor trip it.
+Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate.
+"""
+import datetime, json, os, re, sys
+
+root = os.path.abspath(sys.argv[1])
+manifest = "--manifest" in sys.argv[2:]
+rmq = os.path.join(root, "rabbitmq")
+out = []
+
+
+def red(rule, why):
+    out.append("RED %s: %s" % (rule, why))
+
+
+def rd(rel):
+    p = os.path.join(rmq, rel)
+    try:
+        with open(p, newline="") as fh:
+            return fh.read()
+    except OSError:
+        red("closed-world", "missing file rabbitmq/" + rel)
+        return ""
+
+
+def strip_hash(text):
+    """Drop full-line comments and ` #...` tails (a # glued to a word, as in RUNBOOK.md#X, is kept)."""
+    lines = []
+    for ln in text.split("\n"):
+        if ln.lstrip().startswith("#"):
+            continue
+        lines.append(re.sub(r"\s#.*$", "", ln))
+    return "\n".join(lines)
+
+
+def size_bytes(v):
+    m = re.fullmatch(r"(\d+)(KiB|MiB|GiB|KB|MB|GB)", v)
+    if not m:
+        return None
+    mult = {"KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3, "KB": 1000, "MB": 1000 ** 2, "GB": 1000 ** 3}[m.group(2)]
+    return int(m.group(1)) * mult
+
+
+# ---- closed world: the file list of the module is exactly this ------------------------------------
+EXPECTED = {
+    ".env.example", ".gitignore", "Makefile", "README.md", "compose.yml", "image.lock",
+    "bootstrap/gen-secrets.sh", "conf/enabled_plugins", "conf/rabbitmq.conf", "definitions/definitions.json",
+    "observability/RUNBOOK.md", "observability/required-metrics.txt",
+    "observability/alerts/rabbitmq.rules.yml", "observability/alerts/rabbitmq.rules.test.yml", "secrets/.gitignore",
+}
+found = set()
+for dp, dn, fn in os.walk(rmq):
+    for f in fn:
+        found.add(os.path.relpath(os.path.join(dp, f), rmq))
+for f in sorted(found - EXPECTED):
+    red("closed-world", "unexpected file rabbitmq/%s (secrets and local state never enter the tree)" % f)
+SCRIPTS = ["rabbitmq-check.sh", "rabbitmq_check.py", "rabbitmq-live.sh", "rabbitmq-verify.sh", "rabbitmq_defs.py", "amqp_probe.py"]
+for s in SCRIPTS:
+    if not os.path.isfile(os.path.join(root, "scripts", s)):
+        red("closed-world", "missing script scripts/" + s)
+if os.path.exists(os.path.join(rmq, ".env")):
+    red("secrets", ".env committed")
+for dp, dn, fn in os.walk(rmq):
+    for f in fn:
+        p = os.path.join(dp, f)
+        if f == ".erlang.cookie" or f.endswith((".pem", ".key", ".crt")):
+            red("secrets", "key material file rabbitmq/%s" % os.path.relpath(p, rmq))
+        try:
+            with open(p, errors="replace") as fh:
+                if re.search(r"-----BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)", fh.read()):
+                    red("secrets", "PEM block in rabbitmq/%s" % os.path.relpath(p, rmq))
+        except OSError:
+            pass
+
+# ---- pins -----------------------------------------------------------------------------------------
+lock = {}
+for ln in rd("image.lock").split("\n"):
+    m = re.match(r"^([A-Za-z0-9_./-]+)\s*=\s*(.*)$", ln.strip())
+    if m and not ln.lstrip().startswith("#"):
+        lock[m.group(1)] = m.group(2).strip()
+for k in ("server", "prometheus"):
+    img, tag, dg = lock.get(k + ".image", ""), lock.get(k + ".tag", ""), lock.get(k + ".digest", "")
+    if not img or not tag:
+        red("pins", "%s: image or tag missing in image.lock" % k)
+        continue
+    if tag == "latest":
+        red("pins", "%s: tag is latest" % k)
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", dg):
+        red("pins", "%s: digest is not sha256:<64 hex>" % k)
+for k, v in lock.items():
+    if k.startswith("server.digest.") and not re.fullmatch(r"sha256:[0-9a-f]{64}", v):
+        red("pins", "%s is not sha256:<64 hex>" % k)
+if not lock.get("server.tag", "").startswith(lock.get("server.version", "\0")):
+    red("pins", "server.tag does not match server.version")
+try:
+    age = (datetime.date.fromisoformat(lock["verified_utc"]) - datetime.date.fromisoformat(lock["server.release_utc"])).days
+    if age < 7:
+        red("pins", "server release is %d days old at verified_utc (minimum 7)" % age)
+except (KeyError, ValueError) as e:
+    red("pins", "verified_utc / server.release_utc missing or not YYYY-MM-DD: %s" % e)
+
+# ---- compose --------------------------------------------------------------------------------------
+compose = strip_hash(rd("compose.yml"))
+ref = "%s:%s@%s" % (lock.get("server.image", "?"), lock.get("server.tag", "?"), lock.get("server.digest", "?"))
+imgs = re.findall(r"(?m)^\s+image:\s*(\S+)\s*$", compose)
+if not imgs or any(i != ref for i in imgs):
+    red("compose-lock", "every compose image must be %s (image.lock); found %s" % (ref, imgs))
+blocks, cur = {}, None
+for ln in compose.split("\n"):
+    m = re.match(r"^  ([a-z][a-z0-9-]*):\s*$", ln)
+    if m:
+        cur = m.group(1)
+        blocks[cur] = ""
+    elif re.match(r"^\S", ln):
+        cur = None
+    elif cur:
+        blocks[cur] += ln + "\n"
+b = blocks.get("rabbitmq", "")
+if not b:
+    red("hardening", "no rabbitmq service in compose.yml")
+for rx, why in (
+    (r'(?m)^\s+user:\s*"\$\{RABBITMQ_UID:-100\}:\$\{RABBITMQ_GID:-101\}"\s*$', "the broker must run as RABBITMQ_UID:RABBITMQ_GID (non-root, owner of the 0600 secrets)"),
+    (r"(?m)^\s+read_only:\s*true\s*$", "read-only root filesystem"),
+    (r"(?m)^\s+cap_drop:\s*\[ALL\]\s*$", "cap_drop ALL"),
+    (r"no-new-privileges:true", "no-new-privileges"),
+    (r"(?m)^\s+pids_limit:\s*[1-9]\d*\s*$", "pids limit"),
+    (r"(?m)^\s+cpus:\s*[0-9.]+\s*$", "cpu limit"),
+    (r"(?m)^\s+mem_limit:\s*[1-9]\d*[mg]\s*$", "memory limit"),
+    (r"(?m)^\s+healthcheck:\s*$", "healthcheck"),
+):
+    if not re.search(rx, b):
+        red("hardening", why)
+for rx, why in ((r"privileged:\s*true", "privileged"), (r"cap_add:", "cap_add on the broker"), (r"network_mode:\s*[\"']?host", "host networking"),
+                (r"pid:\s*[\"']?host", "host pid namespace"), (r"/var/run/docker\.sock", "docker socket mounted")):
+    if re.search(rx, b):
+        red("hardening", why)
+vi = blocks.get("volume-init", "")
+for cap in re.findall(r"(?m)^\s+cap_add:\s*\[([^\]]*)\]", vi):
+    if cap.strip() != "CHOWN":
+        red("hardening", "volume-init may only add CHOWN, adds %s" % cap)
+for ln in compose.split("\n"):
+    m = re.match(r"^\s*-\s*\"?([^\"]+?)\"?\s*$", ln)
+    if m and "/run/secrets/" in m.group(1) and not m.group(1).endswith(":ro"):
+        red("hardening", "secret mount is not read-only: %s" % m.group(1).strip())
+# published ports: loopback only, and never the metrics / epmd / distribution ports
+for m in re.finditer(r"(?m)^[ \t]+ports:[ \t]*\n((?:[ \t]+-.*\n)+)", compose):
+    for ln in m.group(1).strip().split("\n"):
+        v = ln.strip().lstrip("-").strip().strip('"')
+        if not v.startswith("127.0.0.1:"):
+            red("exposure", "publishes a port beyond 127.0.0.1: %s" % v)
+        if re.search(r"(15692|5672:|:5672|4369|25672|15672)(?!\d)", v.replace("5671", "").replace("15671", "")):
+            red("exposure", "publishes a port that must stay inside the container network: %s" % v)
+# no secret in env or argv
+env = re.search(r"(?m)^([ \t]+)environment:[ \t]*\n((?:\1[ \t]+\S.*\n)+)", b)
+for ln in (env.group(2).split("\n") if env else []):
+    if re.search(r"(?i)pass|secret|token|cookie|key", ln):
+        red("secrets", "environment carries something secret-looking: %s" % ln.strip())
+if re.search(r"(?mi)^\s+command:.*(pass|secret|cookie)", compose) or re.search(r"RABBITMQ_DEFAULT_(USER|PASS)|ERLANG_COOKIE", compose):
+    red("secrets", "compose passes a credential through command/env (RABBITMQ_DEFAULT_*, ERLANG_COOKIE, --password): use files")
+
+# ---- conf -----------------------------------------------------------------------------------------
+conf_raw = rd("conf/rabbitmq.conf")
+if "\r" in conf_raw:
+    red("conf-strict", "carriage return in conf/rabbitmq.conf")
+conf, seen = {}, {}
+for n, ln in enumerate(conf_raw.split("\n"), 1):
+    if not ln.strip() or ln.lstrip().startswith("#"):
+        continue
+    m = re.fullmatch(r"([a-z][a-z0-9_.]*) = ([^\s#;,][^#;,]*[^\s#;,]|[^\s#;,])", ln)
+    if not m:
+        red("conf-strict", "conf/rabbitmq.conf:%d is not the canonical `key = value` line (no inline comment, ';', ',', stray spaces): %r" % (n, ln))
+        continue
+    if m.group(1) in conf:
+        red("conf-strict", "conf/rabbitmq.conf has key %r twice (the last one wins)" % m.group(1))
+    conf[m.group(1)] = m.group(2)
+EXACT = {
+    "default_queue_type": "quorum", "listeners.tcp": "none", "listeners.ssl.default": "5671",
+    "ssl_options.cacertfile": "/run/secrets/ca.pem", "ssl_options.certfile": "/run/secrets/server.pem", "ssl_options.keyfile": "/run/secrets/server.key",
+    "ssl_options.verify": "verify_none", "ssl_options.fail_if_no_peer_cert": "false", "ssl_options.versions.1": "tlsv1.3", "ssl_options.versions.2": "tlsv1.2",
+    "management.ssl.port": "15671", "management.ssl.cacertfile": "/run/secrets/ca.pem", "management.ssl.certfile": "/run/secrets/server.pem",
+    "management.ssl.keyfile": "/run/secrets/server.key", "prometheus.tcp.port": "15692",
+    "definitions.import_backend": "local_filesystem", "definitions.local.path": "/run/secrets/definitions.json", "definitions.skip_if_unchanged": "true",
+}
+TUNED = ("vm_memory_high_watermark.absolute", "disk_free_limit.absolute", "consumer_timeout", "max_message_size", "max_channels_per_connection", "heartbeat")
+for k, v in EXACT.items():
+    if k not in conf:
+        red("conf-required", "conf/rabbitmq.conf lacks %s" % k)
+    elif conf[k] != v:
+        red("conf-required", "%s = %s is not the canonical line (%s)" % (k, conf[k], v))
+for k in TUNED:
+    if k not in conf:
+        red("conf-required", "conf/rabbitmq.conf lacks %s" % k)
+for k in sorted(set(conf) - set(EXACT) - set(TUNED)):
+    red("conf-strict", "unknown or forbidden key %s (loopback_users, default_user/default_pass, listeners.tcp.*, mnesia/mirroring keys are refused)" % k)
+wm, df = size_bytes(conf.get("vm_memory_high_watermark.absolute", "")), size_bytes(conf.get("disk_free_limit.absolute", ""))
+if wm is None:
+    red("conf-required", "vm_memory_high_watermark.absolute must be an absolute size such as 768MiB")
+if df is None:
+    red("conf-required", "disk_free_limit.absolute must be an absolute size such as 1GB")
+mem = re.search(r"(?m)^\s+mem_limit:\s*(\d+)([mg])\s*$", b)
+if wm is not None and mem:
+    lim = int(mem.group(1)) * (1024 ** 2 if mem.group(2) == "m" else 1024 ** 3)
+    if wm >= lim:
+        red("conf-required", "vm_memory_high_watermark.absolute (%d) must stay below the container mem_limit (%d): an alarm is a throttle, the OOM killer is not" % (wm, lim))
+if wm is not None and df is not None and df < wm:
+    red("conf-required", "disk_free_limit.absolute must be at least the memory watermark (RabbitMQ doc: a full memory page-out needs the room)")
+for k, lo, hi in (("consumer_timeout", 1, 3600000 * 4), ("max_message_size", 1, 134217728), ("max_channels_per_connection", 1, 2047), ("heartbeat", 1, 300)):
+    v = conf.get(k, "")
+    if not (v.isdigit() and lo <= int(v) <= hi):
+        red("conf-required", "%s = %r must be an integer in [%d, %d]" % (k, v, lo, hi))
+plugins = rd("conf/enabled_plugins").strip()
+if not re.fullmatch(r"\[rabbitmq_management,rabbitmq_prometheus\]\.", plugins):
+    red("plugins", "conf/enabled_plugins must be exactly [rabbitmq_management,rabbitmq_prometheus]. (found %r)" % plugins)
+
+# ---- definitions ----------------------------------------------------------------------------------
+def no_dups(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            red("definitions-schema", "duplicate key %r in definitions.json" % k)
+        d[k] = v
+    return d
+
+
+try:
+    defs = json.loads(rd("definitions/definitions.json"), object_pairs_hook=no_dups)
+except ValueError as e:
+    red("definitions-schema", "definitions.json does not parse: %s" % e)
+    defs = {}
+KNOWN = {"rabbit_version", "users", "vhosts", "permissions", "topic_permissions", "parameters", "global_parameters", "policies", "exchanges", "queues", "bindings"}
+for k in sorted(set(defs) - KNOWN):
+    red("definitions-schema", "unknown top-level key %r" % k)
+users, vhosts = defs.get("users", []), [v.get("name") for v in defs.get("vhosts", [])]
+for v in defs.get("vhosts", []):
+    if v.get("name") == "/":
+        red("definitions-schema", "the default vhost / must not exist (use a named vhost)")
+    if (v.get("metadata") or {}).get("default_queue_type") != "quorum":
+        red("definitions-schema", "vhost %s lacks metadata.default_queue_type = quorum" % v.get("name"))
+if not vhosts:
+    red("definitions-schema", "no vhost")
+queues = defs.get("queues", [])
+if not queues:
+    red("definitions-schema", "no queue")
+for q in queues:
+    nm = q.get("name")
+    if (q.get("arguments") or {}).get("x-queue-type") != "quorum":
+        red("definitions-schema", "queue %s is not x-queue-type quorum" % nm)
+    if q.get("durable") is not True or q.get("auto_delete") is not False or q.get("exclusive"):
+        red("definitions-schema", "queue %s must be durable, not auto-delete, not exclusive" % nm)
+    if q.get("vhost") not in vhosts:
+        red("definitions-schema", "queue %s is in unknown vhost %s" % (nm, q.get("vhost")))
+for x in defs.get("exchanges", []):
+    if x.get("durable") is not True or x.get("auto_delete") is not False:
+        red("definitions-schema", "exchange %s must be durable and not auto-delete" % x.get("name"))
+for p in defs.get("policies", []):
+    if set(p.get("definition", {})) & {"ha-mode", "ha-params", "ha-sync-mode"}:
+        red("definitions-schema", "policy %s uses classic mirroring keys (removed in 4.0)" % p.get("name"))
+
+# effective policy per queue: the highest-priority matching policy of its vhost (RabbitMQ applies one)
+def effective(q):
+    best = None
+    for p in defs.get("policies", []):
+        if p.get("vhost") == q.get("vhost") and p.get("apply-to") in ("queues", "classic_queues", "quorum_queues", "all") and re.search(p.get("pattern", "$^"), q.get("name", "")):
+            if best is None or p.get("priority", 0) > best.get("priority", 0):
+                best = p
+    return (best or {}).get("definition", {})
+
+
+exch = {(x.get("vhost"), x.get("name")) for x in defs.get("exchanges", [])}
+work = []
+for q in queues:
+    d = effective(q)
+    nm = q.get("name")
+    for key in ("max-length", "max-length-bytes"):
+        if not (isinstance(d.get(key), int) and d[key] > 0):
+            red("definitions-dlq", "queue %s has no effective %s (an unbounded queue ends in a memory/disk alarm)" % (nm, key))
+    if d.get("overflow") != "reject-publish":
+        red("definitions-dlq", "queue %s: overflow must be reject-publish (drop-head silently loses messages)" % nm)
+    if "dead-letter-exchange" in d:
+        work.append((q, d))
+if not work:
+    red("definitions-dlq", "no queue dead-letters: the template needs a work queue with a dead-letter exchange")
+for q, d in work:
+    nm = q.get("name")
+    dl = d.get("delivery-limit")
+    if not (isinstance(dl, int) and not isinstance(dl, bool) and 1 <= dl <= 100):
+        red("definitions-dlq", "queue %s: delivery-limit must be a finite integer 1..100 (-1 is an endless poison loop), found %r" % (nm, dl))
+    if d.get("dead-letter-strategy") != "at-least-once":
+        red("definitions-dlq", "queue %s: dead-letter-strategy must be at-least-once" % nm)
+    dx = d.get("dead-letter-exchange")
+    if (q.get("vhost"), dx) not in exch:
+        red("definitions-dlq", "queue %s: dead-letter exchange %s is not declared" % (nm, dx))
+    rk = d.get("dead-letter-routing-key")
+    dest = [bd for bd in defs.get("bindings", []) if bd.get("source") == dx and bd.get("vhost") == q.get("vhost") and bd.get("destination_type") == "queue" and (rk is None or bd.get("routing_key") == rk)]
+    if not dest:
+        red("definitions-dlq", "queue %s: no queue is bound to %s with routing key %r: dead letters would be dropped" % (nm, dx, rk))
+    for bd in dest:
+        dq = [x for x in queues if x.get("name") == bd.get("destination") and x.get("vhost") == bd.get("vhost")]
+        if not dq:
+            red("definitions-dlq", "binding target %s is not a declared queue" % bd.get("destination"))
+        elif "dead-letter-exchange" in effective(dq[0]):
+            red("definitions-dlq", "dead-letter queue %s dead-letters again (a loop)" % bd.get("destination"))
+dlx = {(d.get("dead-letter-exchange")) for _, d in work}
+dlq = {bd.get("destination") for bd in defs.get("bindings", []) if bd.get("source") in dlx}
+perms = defs.get("permissions", [])
+names = [u.get("name") for u in users]
+for u in users:
+    nm = u.get("name", "")
+    if nm == "guest":
+        red("definitions-auth", "user guest must not exist")
+    if "password" in u or u.get("password_hash") != "@HASH:%s@" % nm:
+        red("definitions-auth", "user %s: password_hash must be the placeholder @HASH:%s@ (no plaintext, no real hash in the tree)" % (nm, nm))
+    if u.get("hashing_algorithm") != "rabbit_password_hashing_sha256":
+        red("definitions-auth", "user %s: hashing_algorithm must be rabbit_password_hashing_sha256" % nm)
+    tags = u.get("tags", [])
+    if nm != "admin" and set(tags) - {"monitoring"}:
+        red("definitions-auth", "user %s has tags %s: only admin is an administrator, only monitoring is allowed elsewhere" % (nm, tags))
+if "admin" not in names or "administrator" not in next((u.get("tags", []) for u in users if u.get("name") == "admin"), []):
+    red("definitions-auth", "no admin user with the administrator tag (the bootstrap and the only management writer)")
+if len(names) != len(set(names)):
+    red("definitions-auth", "duplicate user names")
+WILD = re.compile(r"\.\*|\.\+|\||\[\^")
+for pm in perms:
+    u, vh = pm.get("user"), pm.get("vhost")
+    if u not in names:
+        red("definitions-auth", "permission for unknown user %s" % u)
+    if vh not in vhosts:
+        red("definitions-auth", "permission on unknown vhost %s" % vh)
+    if u == "admin":
+        continue
+    if pm.get("configure") != "^$":
+        red("definitions-auth", "user %s: configure must be ^$ (only admin declares or deletes objects)" % u)
+    for k in ("write", "read"):
+        pat = pm.get(k, "")
+        if not (pat.startswith("^") and pat.endswith("$")) or WILD.search(pat.replace("\\.", "")):
+            red("definitions-auth", "user %s: %s pattern %r must be anchored ^...$ with no wildcard" % (u, k, pat))
+        else:
+            if k == "write" and any(re.search(pat, d) for d in dlx if d):
+                red("definitions-auth", "user %s may write to the dead-letter exchange (dead-lettering is the broker's job)" % u)
+            if k == "read" and any(re.search(pat, d) for d in dlq if d):
+                red("definitions-auth", "user %s may read the dead-letter queue (inspection is an admin task)" % u)
+for u in users:
+    if u.get("name") != "admin" and not [p for p in perms if p.get("user") == u.get("name")]:
+        red("definitions-auth", "user %s has no permission entry (it would silently have none)" % u.get("name"))
+
+# ---- alerts, metrics, runbook ---------------------------------------------------------------------
+req = [l.strip() for l in rd("observability/required-metrics.txt").split("\n") if l.strip() and not l.startswith("#")]
+if len(req) < 10:
+    red("metrics", "required-metrics.txt has %d names (< 10)" % len(req))
+for m in req:
+    if not re.fullmatch(r"rabbitmq_[a-z0-9_]+", m):
+        red("metrics", "bad metric name %r" % m)
+rules = strip_hash(rd("observability/alerts/rabbitmq.rules.yml"))
+tests = strip_hash(rd("observability/alerts/rabbitmq.rules.test.yml"))
+rb = rd("observability/RUNBOOK.md")
+for m in sorted(set(re.findall(r"\b(rabbitmq_[a-z0-9_]+)", rules)) - set(req)):
+    red("alert-metric", "alert rules use %s, which is not in required-metrics.txt" % m)
+alert_blocks = re.split(r"(?m)^\s*-\s*alert:\s*", rules)[1:]
+if len(alert_blocks) < 6:
+    red("alerts", "%d alerts (< 6)" % len(alert_blocks))
+if "rule_files" not in tests or "rabbitmq.rules.yml" not in tests:
+    red("alert-tested", "rabbitmq.rules.test.yml must list rule_files: rabbitmq.rules.yml")
+for blk in alert_blocks:
+    a = blk.split("\n", 1)[0].strip()
+    firing = re.search(r"alertname:\s*%s\b,\s*exp_alerts:\s*\[\{" % re.escape(a), tests)
+    quiet = re.search(r"alertname:\s*%s\b,\s*exp_alerts:\s*\[\]" % re.escape(a), tests)
+    if not firing:
+        red("alert-tested", "%s has no FIRING promtool case" % a)
+    if not quiet:
+        red("alert-tested", "%s has no QUIET promtool case (healthy input, exp_alerts: [])" % a)
+    if not re.search(r"(?m)^##+\s+%s\s*$" % re.escape(a), rb):
+        red("alert-runbook", "RUNBOOK.md has no section for %s" % a)
+    if not re.search(r'runbook_url:\s*"RUNBOOK\.md#%s"' % re.escape(a), blk):
+        red("alert-runbook", "%s lacks the annotation runbook_url: \"RUNBOOK.md#%s\"" % (a, a))
+    ex = re.search(r"(?m)^\s*expr:\s*(.*)$", blk)
+    expr = ex.group(1) if ex else ""
+    if not expr:
+        red("alerts", "%s has no expr" % a)
+    if re.search(r"\bwithout\b", expr):
+        red("alert-by", "%s aggregates `without`: name the labels with `by (job, ...)`" % a)
+    for m in re.finditer(r"\b(sum|min|max|avg|count|group|quantile)\b(\s+by\s*\(([^)]*)\))?\s*\(", expr):
+        labels = [x.strip() for x in (m.group(3) or "").split(",")]
+        if "job" not in labels:
+            red("alert-by", "%s: aggregation %s must keep `job` in its by-list so unrelated clusters are never pooled" % (a, m.group(1)))
+
+# ---- docs, wiring ---------------------------------------------------------------------------------
+readme = rd("README.md")
+for h in ("## Settings", "## Client contract", "## What is proven", "## What is NOT proven"):
+    if h not in readme:
+        red("docs", "README lacks the section %r" % h)
+for phrase in ("publisher confirms", "manual ack", "at-least-once", "idempotent", "dead-letter", "delivery-limit", "consumer_timeout", "memory alarm", "enforced", "client-side"):
+    if phrase.lower() not in readme.lower():
+        red("docs", "README must state %r" % phrase)
+for k in list(conf):
+    if "`%s`" % k not in readme:
+        red("docs", "README Settings table does not explain %s" % k)
+for tok in ("auto_ack=True", "autoAck: true", "autoAck=true", "no_ack=True", "no-ack=true"):
+    if tok in readme:
+        red("consumer-examples", "README shows auto-ack (%s): the contract is manual ack" % tok)
+mk = rd("Makefile")
+for t in ("check-fast", "verify", "test", "up"):
+    if not re.search(r"(?m)^%s:" % t, mk):
+        red("make", "Makefile lacks target %s:" % t)
+if not re.search(r"(?m)^\s+python3 -I \$\(SCRIPTS\)/rabbitmq_defs\.py fresh ", mk):
+    red("make", "`make up` must compare secrets/definitions.json with the source (rabbitmq_defs.py fresh)")
+gen = strip_hash(rd("bootstrap/gen-secrets.sh"))
+for rx, why in ((r"(?m)^umask 077", "gen-secrets.sh must run with umask 077"), (r'chmod 700 "\$out"', "secrets dir must be 0700"),
+                (r'chmod 600 "\$out"/\*', "secret files must be 0600")):
+    if not re.search(rx, gen):
+        red("secrets", why)
+if re.search(r"chmod\s+(0?(644|755|777|664|666)|[ago]\+r)", gen):
+    red("secrets", "gen-secrets.sh makes a secret group/world readable")
+for f in ("rabbitmq-live.sh", "rabbitmq-verify.sh"):
+    p = os.path.join(root, "scripts", f)
+    try:
+        sh = strip_hash(open(p).read())
+    except OSError:
+        continue
+    if re.search(r"(^|\s)--password(\s|=)|guest:guest|RABBITMQ_DEFAULT_PASS", sh):
+        red("secrets", "scripts/%s passes a password on the command line or env" % f)
+    if f == "rabbitmq-live.sh":
+        for tok, why in (("docker kill", "the restart drill (SIGKILL of the broker)"), ("plain-refused", "the plaintext-refused drill"), ("bad-auth", "the bad-credentials drill"),
+                         (" acl ", "the least-privilege drill"), (" publish ", "the publisher-confirm drill"), (" poison ", "the poison/DLQ drill"),
+                         (" blocked ", "the memory-alarm drill"), ("required-metrics.txt", "the metrics-contract drill")):
+            if tok not in sh:
+                red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
+probe = strip_hash(open(os.path.join(root, "scripts", "amqp_probe.py")).read()) if os.path.isfile(os.path.join(root, "scripts", "amqp_probe.py")) else ""
+for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked"):
+    if '"%s"' % sc not in probe:
+        red("live-wiring", "amqp_probe.py lacks the scenario %s" % sc)
+if manifest:
+    try:
+        mj = json.load(open(os.path.join(root, "module.json")))
+        u = (mj.get("units") or [{}])[0]
+        if mj.get("id") != "broker-rabbitmq" or u.get("id") != "rabbitmq" or u.get("kind") != "broker" or u.get("language") != "rabbitmq" or u.get("path") != "rabbitmq":
+            red("manifest", "module.json must carry id broker-rabbitmq and one unit rabbitmq (broker/rabbitmq, path rabbitmq)")
+    except (OSError, ValueError) as e:
+        red("manifest", "module.json: %s" % e)
+
+print("\n".join(out))
+sys.exit(1 if out else 0)

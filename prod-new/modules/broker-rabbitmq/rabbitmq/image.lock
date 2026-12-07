@@ -1,0 +1,33 @@
+# rabbitmq/image.lock - every image the module runs, pinned by tag AND multi-arch INDEX digest.
+#
+# Line oriented: `key = value`, `#` comments. Read by scripts/rabbitmq-check.sh and by
+# scripts/rabbitmq-verify.sh / rabbitmq-live.sh (a bump is ONE edit here, then compose.yml).
+# Never `latest`; never a tag without the digest.
+#
+# Minimum release age 7 days, measured at verified_utc:
+#   rabbitmq 4.4.1   published 2026-11-16T20:08Z (GitHub release v4.4.1, prerelease=false): 21 days
+#
+# The index digest and the per-arch manifest digests below were read from the Docker Hub registry
+# API (HEAD / GET of the manifest list) on 2026-12-07 and the index digest was then pulled once:
+#   docker pull rabbitmq:4.4.1-alpine@sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6542f0df
+# Reproduce: docker buildx imagetools inspect rabbitmq:4.4.1-alpine
+#
+# The image ships rabbitmq_prometheus (metrics, port 15692) and rabbitmq_management; no exporter image.
+# The Docker image runs as uid 100 (rabbitmq) by default; compose.yml pins `user:` explicitly.
+# NOT pinned yet (second pass): a client image for scripts/rabbitmq-live.sh (cli.*); until then the
+# live script takes RABBITMQ_LIVE_CLIENT_IMAGE (any image with python3 >= 3.9) from the operator.
+
+verified_utc = 2026-12-07
+server.release_utc = 2026-11-16
+
+server.image = rabbitmq
+server.tag = 4.4.1-alpine
+server.digest = sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6542f0df
+server.digest.linux/amd64 = sha256:8d62b547dafcbae167c87cac2016e03eff132c6a8a4da891adb76120489dbd07
+server.digest.linux/arm64 = sha256:8b473ad38992a234bebc6e6ac07661741fb464d19c3f36d40df0833751794a20
+server.version = 4.4.1
+
+# promtool ships in the Prometheus image (same pin as the nats and db-postgres modules).
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
