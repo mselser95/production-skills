@@ -137,7 +137,7 @@ jobs:
           "$(go env GOPATH)/bin/actionlint" -version
 
       # THE SUITE CACHE (batch 8, content-keyed: scripts/gate-run-cached.sh, wired by scripts/evidence-record.sh).
-      # A module-local selftest whose row in benchmarks/suite-inputs.tsv is measured (not `.`) is served from the
+      # A selftest suite (module-local or not) whose row in benchmarks/suite-inputs.tsv is measured (not `.`) is served from the
       # cache when none of its declared inputs changed. TRUST RULE: a pull request can NEVER write the cache that
       # master or another PR reads. PRs run GATE_CACHE=readonly (serve hits, store nothing) and only RESTORE; the
       # only SAVE is the step below, gated on a push to master AND a green job, and there GATE_CACHE=verify
@@ -504,9 +504,15 @@ jobs:
   # so it is its own job, off the critical path, not a step of `fast`. strace is not on the runner image; without
   # it the tracer exits 2 = RED, never a pass.
   suite-inputs:
-    name: suite inputs (trace the cached rows)
+    name: suite inputs (trace the cached rows, shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # Every traced row is split across the shards (scripts/suite-inputs-ci.sh --shard I/N: a suite lands in exactly one),
+    # so the worst case, a change to the tsv or the tracer that traces every row, is a quarter of the work per runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -522,7 +528,7 @@ jobs:
           else
             args=(--all)
           fi
-          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"
+          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "${{ matrix.shard }}/4"
 
   # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
   # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.
