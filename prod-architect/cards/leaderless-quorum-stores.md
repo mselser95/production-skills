@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a leaderless quorum store fits better than a single-leader database
 tools: db-cassandra
-related: conflict-resolution-multi-writer, consistency-model-choice, partition-behavior-per-operation
+related: conflict-resolution-multi-writer, consistency-model-choice, partition-behavior-per-operation, read-repair-and-anti-entropy-cadence, multi-leader-replication-topology
 ---
 ## When
 Preconditions: Writes must stay accepted during node loss or partition, access is by primary key one key at a time, and the business can reconcile concurrent versions of a key. [own: the three conditions are our fitness test]

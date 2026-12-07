@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether in-memory or stateful application servers get their keys by a fixed hash in each client, or from a central assigner that moves key ranges by measured load and tells clients where each key lives
 tools: infra-kubernetes, cache-redis
-related: shard-assignment-function, hot-key-and-skew-mitigation, fencing-tokens-and-exclusive-ownership
+related: shard-assignment-function, hot-key-and-skew-mitigation, fencing-tokens-and-exclusive-ownership, shard-key-choice-by-access-pattern, partition-count-and-size-targets
 ---
 ## When
 Preconditions: Servers keep per-key state in memory (sessions, caches, aggregates) so routing a key to the same server matters, load per key is uneven and changes over hours, and servers come and go with deploys. [own: affinity plus skew plus churn is the case]

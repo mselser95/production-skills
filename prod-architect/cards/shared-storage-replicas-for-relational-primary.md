@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: stated
 decision: whether a relational primary keeps local storage and ships its log to replicas, or runs on a shared storage tier that replicas read too
 tools: db-postgres
-related: leader-follower-read-consistency, durability-and-recovery, leader-failover-and-sync-replication, htap-replica-for-analytics
+related: leader-follower-read-consistency, durability-and-recovery, leader-failover-and-sync-replication, htap-replica-for-analytics, replica-apply-capacity-and-lag-ceiling
 ---
 ## When
 Preconditions: You run a relational primary on a cloud provider, you know how many read replicas you need, the replica lag you tolerate in seconds, and how long a full replica rebuild takes today. [own: all four are measurable before choosing]

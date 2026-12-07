@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how to run a snapshot-based database at the serializable level: what the application must do about aborts, read-only work and memory
 tools: db-postgres
-related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints
+related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints, lost-update-prevention-choice, phantom-and-overlap-constraint-choice, long-read-snapshot-and-vacuum-horizon
 ---
 ## When
 Preconditions: The application has invariants that span several rows (a constraint no single-row check enforces) and runs on an engine that implements serializable on top of snapshot isolation; you can wrap the transaction in a retry. [own: both facts are checkable in code and engine docs]

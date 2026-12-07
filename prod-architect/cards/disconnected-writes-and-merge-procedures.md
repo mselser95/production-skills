@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how to accept writes on a replica that may be cut off for minutes to days, and how each write detects and resolves its own conflict when it finally meets the others
 tools: db-sqlite, db-postgres
-related: conflict-resolution-multi-writer, local-first-client-data, leader-follower-read-consistency
+related: conflict-resolution-multi-writer, local-first-client-data, leader-follower-read-consistency, multi-leader-replication-topology
 ---
 ## When
 Preconditions: Writers must keep working while disconnected (field devices, branch offices, mobile clients), the domain can say what a conflict means for each kind of write, and users can tolerate a result that is tentative until confirmed. [own: these three conditions make deferred resolution acceptable]

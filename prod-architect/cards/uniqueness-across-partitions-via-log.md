@@ -5,14 +5,15 @@ evidence: moderate
 thresholds: derived
 decision: how a uniqueness rule (one username, one seat, one coupon redemption) is enforced when data is spread over partitions or fed through a log
 tools: broker-kafka, db-postgres
-related: idempotency-and-retries, application-validations-vs-database-constraints
+related: global-limits-and-aggregates-across-shards, idempotency-and-retries, application-validations-vs-database-constraints
 ---
 ## When
 Preconditions: The value that must be unique can be named as a key, the claimant needs an answer (accepted or taken), and you know whether that answer must be synchronous or may arrive later. [own: the answer timing picks the pattern]
 Scale: Needed when the data no longer fits one database node, or when claims arrive through a log with more than 1 partition, since a single node's unique index no longer sees all claims. [own: a unique index only sees rows on its own node]
 ## Choose
 - While one database holds the data, use its unique constraint and treat the violation as the answer; nothing cheaper is correct. [own: the index sees every claim in one place] [tools: db-postgres]
-- When sharded, make the unique value the shard key (or the first part of it) and freeze the partition count or re-home the claim keyspace deliberately, since raising it can split one value's claims across two partitions; every claim for one value lands on one shard with one unique index. [cite: paper:life-beyond-distributed-transactions]
+- When sharded, make the unique value the shard key (or the first part of it); every claim for one value lands on one shard with one unique index. [cite: paper:life-beyond-distributed-transactions]
+- Freeze the partition count or re-home the claim keyspace deliberately when it changes. [own: the key-to-partition mapping depends on the count, so raising it can split one value's claims across two partitions]
 - When claims flow through a log, partition the log by the unique value; one consumer per partition applies claims in log order, the first wins, and later ones emit a rejection event. [own: a single ordered applier per value removes the race] [tools: broker-kafka]
 - Where the answer can be asynchronous, accept the request, return a pending state, and notify the outcome; where it must be synchronous, take the claim against the owning shard directly. [own: the log path adds consumer latency to the answer]
 - Several unique values in one request (name and email): reserve each as its own claim, then create the record, and release reservations if a later one fails; this is a small saga. [own: no single shard owns both values] [tools: db-postgres]

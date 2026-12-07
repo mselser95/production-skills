@@ -17,7 +17,7 @@ Scale: One machine scans size / (cores x per-core scan rate): 100 GB at 2 GB/s o
 - Make outputs idempotent: rerunning the same input overwrites the same output and never appends. [own: duplicates after a retry are then impossible]
 - Run on elastic compute with a cap on parallel tasks so batch cannot starve serving systems. [own: shared capacity needs an explicit limit]
 - Keep raw input immutable and retained at least as long as the longest backfill you may need. [own: a rebuild is impossible if the input has expired]
-- Join large inputs by partitioning both sides on the join key; broadcast one side only when it fits in each task's memory with room to spare. [own: broadcast copies the small side to every task]
+- For join strategy and the broadcast-versus-partitioned threshold, follow batch-join-and-skew-strategy. [own: that card owns the join choice and its threshold]
 ## Avoid
 - Jobs that write into serving tables in place. [own: readers would see partial results mid-run]
 - Partitioning on a key where one value holds a share s of the rows: that task does s of the work, capping speedup at 1/s. [own: Amdahl-style bound on the largest task]
