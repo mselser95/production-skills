@@ -101,6 +101,7 @@ prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	pro
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	prod-new/modules/infra-terraform	tool:mv	tool:tar
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	.
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	prod-new/modules/service-node
+prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	.	@git	tool:env	tool:make	tool:mv	tool:tar
 scripts/tests/validate-demo-selftest.sh	.
 scripts/tests/module-rules-test-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-selftest.sh	.
