@@ -1,0 +1,17 @@
+# grants.table - the pinned role and privilege set. Columns: role | login | superuser | permission | resource.
+# bootstrap/10-roles.cql is parsed by scripts/cassandra-check.sh and must produce EXACTLY this set (both directions);
+# scripts/cassandra-live.sh reads system_auth back and requires the same set (every role, nothing extra, no `cassandra` role).
+# Row with permission `-` pins a role that holds no grant. admin is the only superuser; guardrails do not bind it, which is
+# why the destructive lane runs as admin and no other role holds DROP or MODIFY on a keyspace it could truncate through the lane.
+admin | true | true | - | -
+app_migrator | true | false | CREATE | <keyspace app>
+app_migrator | true | false | SELECT | <keyspace app>
+app_migrator | true | false | SELECT | <table app_ledger.schema_migrations>
+app_migrator | true | false | MODIFY | <table app_ledger.schema_migrations>
+app_migrator | true | false | SELECT | <table app_ledger.migration_lock>
+app_migrator | true | false | MODIFY | <table app_ledger.migration_lock>
+app_rw | true | false | SELECT | <keyspace app>
+app_rw | true | false | MODIFY | <keyspace app>
+app_ro | true | false | SELECT | <keyspace app>
+monitor | true | false | SELECT | <keyspace system_views>
+backup | true | false | SELECT | <keyspace app>

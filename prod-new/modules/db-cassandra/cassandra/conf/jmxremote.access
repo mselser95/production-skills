@@ -1,0 +1,3 @@
+monitor readonly
+backup readwrite
+admin readwrite

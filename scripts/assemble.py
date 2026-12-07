@@ -260,7 +260,7 @@ UNIT_DIRS = {"service": "services", "app": "apps", "package": "packages", "datab
 # A kind whose UNIT_DIRS entry is None has one FIXED unit path per language (monorepo_check.py FIXED_PATHS is the same
 # table; a selftest pins the two equal): at most one unit per (kind, language) in a repository.
 FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
-               ("database", "mysql"): "mysql", ("database", "sqlite"): "sqlite", ("database", "clickhouse"): "clickhouse", ("database", "opensearch"): "opensearch",
+               ("database", "mysql"): "mysql", ("database", "sqlite"): "sqlite", ("database", "clickhouse"): "clickhouse", ("database", "opensearch"): "opensearch", ("database", "cassandra"): "cassandra",
                ("cache", "redis"): "redis", ("cache", "memcached"): "memcached",
                ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs",
                ("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",

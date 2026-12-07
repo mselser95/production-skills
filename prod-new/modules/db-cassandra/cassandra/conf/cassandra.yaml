@@ -1,0 +1,84 @@
+# cassandra/conf/cassandra.yaml - the overrides this module ships; every other key keeps the engine's default.
+# Config format of Cassandra 5.0 (class_name maps). `@LISTEN@` is replaced by bootstrap/entrypoint.sh with the container address.
+# conf/settings.table is the ONE list of expected values: scripts/cassandra-check.sh parses THIS file against it, and
+# scripts/cassandra-live.sh reads the same rows back from system_views.settings.
+cluster_name: prodnew
+num_tokens: 16
+partitioner: org.apache.cassandra.dht.Murmur3Partitioner
+endpoint_snitch: SimpleSnitch
+listen_address: "@LISTEN@"
+broadcast_address: "@LISTEN@"
+rpc_address: 0.0.0.0
+broadcast_rpc_address: "@LISTEN@"
+seed_provider:
+  - class_name: org.apache.cassandra.locator.SimpleSeedProvider
+    parameters:
+      - seeds: "@LISTEN@:7000"
+data_file_directories:
+  - /var/lib/cassandra/data
+commitlog_directory: /var/lib/cassandra/commitlog
+saved_caches_directory: /var/lib/cassandra/saved_caches
+hints_directory: /var/lib/cassandra/hints
+cdc_enabled: false
+commitlog_sync: periodic
+commitlog_sync_period: 10000ms
+start_native_transport: true
+native_transport_port: 9042
+authenticator:
+  class_name: PasswordAuthenticator
+authorizer:
+  class_name: CassandraAuthorizer
+role_manager:
+  class_name: CassandraRoleManager
+network_authorizer:
+  class_name: CassandraNetworkAuthorizer
+roles_validity: 2000ms
+permissions_validity: 2000ms
+credentials_validity: 2000ms
+client_encryption_options:
+  enabled: true
+  optional: false
+  keystore: /run/secrets/cassandra_keystore
+  keystore_password: "@KEYSTORE_PASSWORD@"
+  require_client_auth: false
+  protocol: TLS
+  accepted_protocols:
+    - TLSv1.2
+    - TLSv1.3
+server_encryption_options:
+  internode_encryption: none
+materialized_views_enabled: false
+sasi_indexes_enabled: false
+user_defined_functions_enabled: false
+scripted_user_defined_functions_enabled: false
+transient_replication_enabled: false
+drop_compact_storage_enabled: false
+allow_filtering_enabled: false
+simplestrategy_enabled: false
+drop_truncate_table_enabled: false
+drop_keyspace_enabled: false
+read_before_write_list_operations_enabled: false
+tombstone_warn_threshold: 1000
+tombstone_failure_threshold: 10000
+partition_size_warn_threshold: 50MiB
+partition_size_fail_threshold: 100MiB
+collection_size_warn_threshold: 10KiB
+items_per_collection_warn_threshold: 100
+in_select_cartesian_product_warn_threshold: 10
+in_select_cartesian_product_fail_threshold: 25
+partition_keys_in_select_warn_threshold: 10
+partition_keys_in_select_fail_threshold: 20
+secondary_indexes_per_table_fail_threshold: 2
+batch_size_warn_threshold: 5KiB
+batch_size_fail_threshold: 50KiB
+unlogged_batch_across_partitions_warn_threshold: 10
+auto_snapshot: true
+file_cache_size: 64MiB
+memtable_heap_space: 64MiB
+memtable_offheap_space: 64MiB
+key_cache_size: 16MiB
+counter_cache_size: 0MiB
+networking_cache_size: 16MiB
+concurrent_compactors: 1
+concurrent_reads: 16
+concurrent_writes: 16

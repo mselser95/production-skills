@@ -1,0 +1,351 @@
+rule_files:
+  - cassandra.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'jmx_scrape_error{instance="a"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CassandraScrapeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "The JMX exporter cannot read Cassandra"
+              description: "jmx_scrape_error has been 1 for 2m: JMX is down, the credentials changed or the node is stopped."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrascrapefailing"
+  - interval: 1m
+    input_series:
+      - series: 'jmx_scrape_error{instance="a"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CassandraScrapeFailing
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_other{instance="a"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraExporterAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No Cassandra JVM series: the exporter is dead or unscraped"
+              description: "absent() of cassandra_jvm_uptime_ms has been true for 5m. TUNABLE: add a job matcher to scope it."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandraexporterabsent"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_jvm_uptime_ms{instance="a"}'
+        values: '9999999x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraExporterAbsent
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_jvm_uptime_ms{instance="a"}'
+        values: '1000x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: CassandraRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Cassandra restarted in the last 5 minutes"
+              description: "cassandra_jvm_uptime_ms is below 300000 ms."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrarestarted"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_jvm_uptime_ms{instance="a"}'
+        values: '9999999x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: CassandraRestarted
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_table_tombstones_scanned_p99{instance="a",keyspace="app",table="t"}'
+        values: '5000x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: CassandraTombstonesScanned
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+              keyspace: app
+              table: t
+            exp_annotations:
+              summary: "Reads scan more than 1000 tombstones (p99)"
+              description: "The p99 tombstones scanned per read of a table exceeds the warn guardrail (1000); at 10000 reads start failing."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandratombstonesscanned"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_table_tombstones_scanned_p99{instance="a",keyspace="app",table="t"}'
+        values: '10x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: CassandraTombstonesScanned
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_table_max_partition_size_bytes{instance="a",keyspace="app",table="t"}'
+        values: '60000000x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraLargePartition
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+              keyspace: app
+              table: t
+            exp_annotations:
+              summary: "A partition is larger than 50 MiB"
+              description: "The largest partition of a table passed the 50 MiB warn guardrail: the partition key is not bounded enough."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandralargepartition"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_table_max_partition_size_bytes{instance="a",keyspace="app",table="t"}'
+        values: '1000x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraLargePartition
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_compaction_pending_tasks{instance="a"}'
+        values: '500x30'
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: CassandraPendingCompactions
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Compactions are falling behind"
+              description: "More than 100 pending compaction tasks for 15m: reads touch ever more sstables."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrapendingcompactions"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_compaction_pending_tasks{instance="a"}'
+        values: '2x30'
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: CassandraPendingCompactions
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_dropped_messages_total{instance="a",message="MUTATION_REQ"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraDroppedMutations
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "Cassandra is dropping mutations"
+              description: "Writes are being dropped before they were applied: the node is overloaded and replicas diverge until repair."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandradroppedmutations"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_dropped_messages_total{instance="a",message="MUTATION_REQ"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraDroppedMutations
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_hints_in_progress{instance="a"}'
+        values: '3x30'
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: CassandraHintsBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Hints are queued for 15 minutes"
+              description: "Hinted handoff has work in progress for 15m: a replica was down or slow."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrahintsbacklog"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_hints_in_progress{instance="a"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: CassandraHintsBacklog
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_jvm_gc_collection_ms_total{instance="a",gc="G1 Young Generation"}'
+        values: '0+60000x30'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: CassandraGcPausesHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "More than 10 percent of the time is spent in GC"
+              description: "GC collection time grows by more than 100 ms per second for 10m."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandragcpauseshigh"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_jvm_gc_collection_ms_total{instance="a",gc="G1 Young Generation"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: CassandraGcPausesHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_storage_load_bytes{instance="a"}'
+        values: '200000000000x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: CassandraDataLoadHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Data load above 100 GiB on a node"
+              description: "The node holds more than 100 GiB of sstables. TUNABLE: set it to about 50 percent of the data volume (compaction needs free space)."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandradataloadhigh"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_storage_load_bytes{instance="a"}'
+        values: '1000000x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: CassandraDataLoadHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_down_endpoints{instance="a"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CassandraNodesDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "The failure detector reports a node down"
+              description: "DownEndpointCount is above 0 for 2m: consistency levels that need that replica fail."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandranodesdown"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_down_endpoints{instance="a"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CassandraNodesDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_read_repair_blocking_total{instance="a"}'
+        values: '0+120x40'
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: CassandraReadRepairHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Blocking read repairs above 1 per second"
+              description: "Reads are repairing replicas in the foreground: replicas diverge, run repair and look at dropped mutations and hints."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrareadrepairhigh"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_read_repair_blocking_total{instance="a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 27m
+        alertname: CassandraReadRepairHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_client_request_timeouts_total{instance="a",operation="Read"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraRequestTimeouts
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Client requests are timing out"
+              description: "Coordinator timeouts for reads or writes for 5m: tombstones, large partitions, GC or overload."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrarequesttimeouts"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_client_request_timeouts_total{instance="a",operation="Read"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraRequestTimeouts
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '-100000x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "The last successful backup is older than 25 hours"
+              description: "cassandra_backup_last_success_timestamp_seconds (written by bootstrap/backup.sh into the textfile collector) is stale."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrabackupstale"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '1000000000x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: CassandraBackupStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_other{instance="a"}'
+        values: '1x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: CassandraBackupMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No backup freshness series"
+              description: "The backup metric has been absent for 1h: no backup ever ran or the textfile collector is not scraping the backup directory."
+              runbook: "cassandra/observability/RUNBOOK.md#cassandrabackupmetricabsent"
+  - interval: 1m
+    input_series:
+      - series: 'cassandra_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '1000000000x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: CassandraBackupMetricAbsent
+        exp_alerts: []

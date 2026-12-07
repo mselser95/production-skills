@@ -1,0 +1,20 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of the exporter against a freshly
+# bootstrapped database (scripts/cassandra-live.sh fails on an absent name). Format: `name   # why`. A name no alert uses
+# MUST say `dashboard-only` (cassandra-check.sh fails an orphan); a name an alert uses is required, or it could never fire.
+# Names come from conf/jmx_exporter.yml (explicit rules) over Apache Cassandra 5.0.8 (verified by cassandra-live.sh).
+jmx_scrape_error                                 # 1 when the last JMX scrape failed; alert CassandraScrapeFailing
+cassandra_jvm_uptime_ms                          # absent() drives CassandraExporterAbsent; alert CassandraRestarted
+cassandra_jvm_heap_used_bytes                    # dashboard-only: heap used
+cassandra_jvm_heap_max_bytes                     # dashboard-only: heap max
+cassandra_jvm_gc_collection_ms_total             # alert CassandraGcPausesHigh
+cassandra_compaction_pending_tasks               # alert CassandraPendingCompactions
+cassandra_dropped_messages_total                 # alert CassandraDroppedMutations
+cassandra_hints_in_progress                      # alert CassandraHintsBacklog
+cassandra_storage_load_bytes                     # alert CassandraDataLoadHigh
+cassandra_down_endpoints                         # alert CassandraNodesDown
+cassandra_read_repair_blocking_total             # alert CassandraReadRepairHigh
+cassandra_client_request_timeouts_total          # alert CassandraRequestTimeouts
+cassandra_client_request_unavailables_total      # dashboard-only: unavailable errors
+cassandra_table_tombstones_scanned_p99           # alert CassandraTombstonesScanned
+cassandra_table_max_partition_size_bytes         # alert CassandraLargePartition
+cassandra_hints_total                            # dashboard-only: hints written
