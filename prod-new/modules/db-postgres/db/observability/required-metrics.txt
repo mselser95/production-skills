@@ -20,7 +20,6 @@ pg_database_wraparound_age_datfrozenxid_seconds       # alerts PostgresXidWrapar
 pg_long_running_transactions_oldest_timestamp_seconds # alert PostgresLongRunningTransaction: age in seconds of the oldest transaction (UNVERIFIED name)
 pg_stat_user_tables_n_dead_tup                        # alert PostgresDeadTuplesHigh; present once a user table exists (the scrape test creates one)
 pg_stat_user_tables_n_live_tup                        # alert PostgresDeadTuplesHigh: denominator
-pg_replication_lag_seconds                            # alert PostgresReplicationLagHigh; 0 on a primary, so it is always present
 pg_stat_checkpointer_num_timed_total                  # alert PostgresCheckpointsRequested: scheduled checkpoints (UNVERIFIED name; PG 17+ view)
 pg_stat_checkpointer_num_requested_total              # alert PostgresCheckpointsRequested: forced checkpoints (UNVERIFIED name)
 pg_wal_size_bytes                                     # alert PostgresWalDirectoryLarge; needs pg_monitor (pg_ls_waldir), so revoking it removes the series

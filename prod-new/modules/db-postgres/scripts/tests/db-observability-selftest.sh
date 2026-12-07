@@ -275,6 +275,8 @@ def run(script, want, f, old, new, pt):
     out = buf.getvalue()
     if want == "OK":
         good = rc == 0 and "parity-check: OK" in out
+    elif want.startswith("OK\n"):   # green AND these lines are printed (a NOTE the script must not swallow)
+        good = rc == 0 and "parity-check: OK" in out and all(w in out for w in want.split("\n")[1:])
     else:
         good = rc == 1 and all(w in out for w in want.split("\n"))
     return "PASS" if good else "FAIL rc=%s %s" % (rc, " ".join(out.split())[:200])
@@ -507,6 +509,41 @@ pc "a query template in an annotation -> ANNOTATION" 'ANNOTATION: alert Postgres
 pc "a query template in a label -> ANNOTATION" 'label owner uses a `query` template' "$R" $'          severity: critical\n        annotations:\n          summary: "PostgreSQL is not' $'          severity: critical\n          owner: \'{{ with query "x" }}{{ end }}\'\n        annotations:\n          summary: "PostgreSQL is not'
 pc "a label named query in a template is not a query call" OK "$R" '          description: "pg_up has been 0' $'          description: "{{ $labels.query }} pg_up has been 0'
 
+# ---- external metrics (the backup stamp) and the removed replication-lag alert ----------------------
+XM="observability/external-metrics.txt"
+BK="bootstrap/backup.sh"
+BKM="postgres_backup_last_success_timestamp_seconds"
+XMLINE="$BKM   # alerts PostgresBackupStale"
+XMWHY="alerts PostgresBackupStale and PostgresBackupMetricAbsent; written by bootstrap/backup.sh (stamp .prom file, mode 0644) into the operator's textfile collector directory"
+# the writer check is judged with a backup.sh ADDED to the scratch tree (`+name`), so these cases mean the same
+# whether or not the real file exists yet
+BK_OK=$'#!/usr/bin/env bash\nset -eu\nprintf \'%s %s\\n\' "'"$BKM"$'" "$(date +%s)" > "$p.tmp"\n'
+BK_COMMENT_ONLY=$'#!/usr/bin/env bash\nset -eu\n# '"$BKM"$'\ntrue\n'
+BK_TRAILING_COMMENT=$'#!/usr/bin/env bash\nset -eu\ntrue # '"$BKM"$'\n'
+BK_HASH_IN_STRING=$'#!/usr/bin/env bash\nset -eu\nprintf \'%s # %s\\n\' "'"$BKM"$'" 1 > "$p.tmp"\n'
+pc "external metric, writer absent -> green AND a NOTE (never silent)" $'OK\nNOTE: db/bootstrap/backup.sh does not exist' "" "" ""
+pc "external metric, backup.sh writes it -> OK, no NOTE needed" OK "+$BK" "" "$BK_OK"
+pc "external metric only in a comment of backup.sh -> EXTERNAL-WRITER" "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" "$BK_COMMENT_ONLY"
+pc "external metric only in a trailing comment of backup.sh -> EXTERNAL-WRITER" "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" "$BK_TRAILING_COMMENT"
+pc "external metric inside a quoted string with a # is still written -> OK" OK "+$BK" "" "$BK_HASH_IN_STRING"
+pc "backup.sh that never names the metric -> EXTERNAL-WRITER" "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" $'#!/usr/bin/env bash\ntrue\n'
+pc "backup.sh naming only a longer metric (substring) -> EXTERNAL-WRITER" "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" $'#!/usr/bin/env bash\nprintf "%s 1\\n" '"${BKM}_total"$' > f\n'
+pc "external metric also in required-metrics -> EXTERNAL-OVERLAP" "EXTERNAL-OVERLAP: external-metrics.txt:" "$RM" "pg_up  " $'postgres_backup_last_success_timestamp_seconds # dup\npg_up  '
+pc "external metric used by no alert -> EXTERNAL-ORPHAN" 'EXTERNAL-ORPHAN: external metric `pg_ext_unused_x`' "$XM" "$XMLINE" $'pg_ext_unused_x   # nothing uses it\n'"$XMLINE"
+pc "external metric named only in a YAML comment of the rules -> EXTERNAL-ORPHAN" 'EXTERNAL-ORPHAN: external metric `pg_ext_cm_x`' "$XM"$'\x01'"$R" "$XMLINE"$'\x01'"      - alert: PostgresXidWraparoundApproaching" $'pg_ext_cm_x   # only a comment names it\n'"$XMLINE"$'\x01'$'      # pg_ext_cm_x\n      - alert: PostgresXidWraparoundApproaching'
+pc "external-metrics line without a reason -> REQUIRED-FORMAT" 'REQUIRED-FORMAT: external-metrics.txt:' "$XM" "# $XMWHY" "#"
+pc "external metric listed twice -> REQUIRED-FORMAT" 'external-metrics.txt:' "$XM" "$XMLINE" $'postgres_backup_last_success_timestamp_seconds   # again\n'"$XMLINE"
+pc "backup alert on a metric in neither file -> UNKNOWN-METRIC" 'UNKNOWN-METRIC: alert PostgresBackupStale uses `postgres_backup_last_success_timestamp_secondz`' "$R" "expr: time() - $BKM > 90000" "expr: time() - postgres_backup_last_success_timestamp_secondz > 90000"
+# the lag alert can never fire here (no standby): re-adding it WITHOUT its metric in the contract is refused. The parity
+# rule cannot express "no component can emit this", so re-adding the metric to required-metrics.txt too is NOT caught: the
+# README and RUNBOOK say what a standby change must bring
+LAGALERT=$'      - alert: PostgresReplicationLagHigh\n        expr: pg_replication_lag_seconds > 30\n        for: 5m\n        labels:\n          severity: warning\n        annotations:\n          summary: "lag"\n          description: "lag"\n          runbook: "db/observability/RUNBOOK.md#postgresreplicationlaghigh"\n\n'
+pc "replication-lag alert re-added -> UNKNOWN-METRIC" 'UNKNOWN-METRIC: alert PostgresReplicationLagHigh uses `pg_replication_lag_seconds`' "$R" "      - alert: PostgresXidWraparoundApproaching" "$LAGALERT      - alert: PostgresXidWraparoundApproaching"
+pc "backup alert's runbook heading removed -> RUNBOOK-ANCHOR" "RUNBOOK-ANCHOR: alert PostgresBackupStale" "$RB" "## PostgresBackupStale" "## Something else"
+pc "backup-absent alert's runbook heading removed -> RUNBOOK-ANCHOR" "RUNBOOK-ANCHOR: alert PostgresBackupMetricAbsent" "$RB" "## PostgresBackupMetricAbsent" "## Something else"
+pc "PostgresBackupStale firing case removed -> NO-FIRING-TEST" "NO-FIRING-TEST: alert PostgresBackupStale" "$T" $'eval_time: 17m\n        alertname: PostgresBackupStale\n        exp_alerts:' $'eval_time: 17m\n        alertname: PostgresBackupStaleX\n        exp_alerts:'
+pc "PostgresBackupMetricAbsent firing case removed -> NO-FIRING-TEST" "NO-FIRING-TEST: alert PostgresBackupMetricAbsent" "$T" $'eval_time: 80m\n        alertname: PostgresBackupMetricAbsent\n        exp_alerts:\n          - exp_labels' $'eval_time: 80m\n        alertname: PostgresBackupMetricAbsentX\n        exp_alerts:\n          - exp_labels'
+
 # ---- parity mutants: every one paired with the unmutated copy on the same scenario -----------------
 PMX_FIRE=("NO-FIRING-TEST: alert PostgresWalDirectoryLarge" "$T" $'eval_time: 20m\n        alertname: PostgresWalDirectoryLarge' $'eval_time: 20m\n        alertname: PostgresWalDirectoryLargeX')
 PMX_QUIET=("NO-QUIET-TEST: alert PostgresWalDirectoryLarge" "$T" "{eval_time: 5m, alertname: PostgresWalDirectoryLarge, exp_alerts: []}" "{eval_time: 5m, alertname: PostgresWalDirectoryLargeX, exp_alerts: []}")
@@ -517,7 +554,16 @@ PMX_SSL=("OVERLAY-TLS" "$EV" "sslmode=verify-full&" "sslmode=verify-fullx&")
 pmx "parity rule 'alert has a firing test' removed" '    if name not in fires:' '    if False:' -- "${PMX_FIRE[@]}"
 pmx "parity rule 'alert has a non-firing test' removed" '    if name not in quiet:' '    if False:' -- "${PMX_QUIET[@]}"
 pmx "parity digest check removed" 'if not re.fullmatch(r"[^@\s]+:[^@\s:/]+@sha256:[0-9a-f]{64}", image) or ":latest@" in image:' 'if False:' 'if image != want:' 'if False:' -- "OVERLAY-DIGEST: exporter image" "$OV" "@$DIG" ""
-pmx "parity rule 'metric is in the contract' removed" '    for m in sorted(ms - set(required)):' '    for m in []:' -- "UNKNOWN-METRIC" "$R" "expr: pg_up == 0" "expr: pg_upp == 0"
+pmx "parity rule 'metric is in the contract' removed" '    for m in sorted(ms - set(required) - set(external)):' '    for m in []:' -- "UNKNOWN-METRIC" "$R" "expr: pg_up == 0" "expr: pg_upp == 0"
+pmx "parity rule 'external metric is used by an alert' removed" '    if m not in used:
+        fail("EXTERNAL-ORPHAN"' '    if False:
+        fail("EXTERNAL-ORPHAN"' -- 'EXTERNAL-ORPHAN: external metric `pg_ext_unused_x`' "$XM" "$XMLINE" $'pg_ext_unused_x   # nothing uses it\n'"$XMLINE"
+pmx "parity rule 'external is not also required' removed" '    if name in required:
+        fail("EXTERNAL-OVERLAP"' '    if False:
+        fail("EXTERNAL-OVERLAP"' -- "EXTERNAL-OVERLAP: external-metrics.txt:" "$RM" "pg_up  " $'postgres_backup_last_success_timestamp_seconds # dup\npg_up  '
+pmx "parity: backup.sh comments not stripped before the writer check" '_writer_code = code_only(_f.read())' '_writer_code = _f.read()' -- "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" "$BK_COMMENT_ONLY"
+pmx "parity: writer check removed" '        if not re.search(r"(?<![\w:])" + re.escape(m) + r"(?![\w:])", _writer_code):' '        if False:' -- "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" $'#!/usr/bin/env bash\ntrue\n'
+pmx "parity: the NOTE for a missing writer removed" 'if external and _writer_code is None:' 'if False:' -- $'OK\nNOTE: db/bootstrap/backup.sh does not exist' "" "" ""
 pmx "parity rule 'no orphan metric' removed" '    if m not in used and not dash:' '    if False:' -- "${PMX_ORPHAN[@]}"
 pmx "port published by default: overlay ports check removed" 'if svc.get("ports"):' 'if False:' -- "OVERLAY-PORTS" "$OV" $'    expose:\n      - "9187"' $'    expose:\n      - "9187"\n    ports:\n      - "9187:9187"'
 pmx "parity runbook anchor check removed" 'if not path.endswith("RUNBOOK.md") or not anchor or anchor not in anchors:' 'if False:' -- "RUNBOOK-ANCHOR" "$RB" "## PostgresDown" "## Something else"
@@ -792,7 +838,7 @@ sect "parity wrapper runs"
 
 # ---- the real shell wrapper: three runs (argument parsing, default paths, exit codes) --------------
 out="$(bash "$parity" 2>&1)"; rc=$?
-if [[ $rc == 0 && $out == *"13 alerts"* ]]; then pass "parity-check default paths: 13 alerts read"; else flunk "parity-check default paths" "rc=$rc"; fi
+if [[ $rc == 0 && $out == *"14 alerts"* ]]; then pass "parity-check default paths: 14 alerts read"; else flunk "parity-check default paths" "rc=$rc"; fi
 mkdir -p "$tmp/w/db"; cp -R "$obs" "$tmp/w/db/observability"; cp "$dbdir/compose.observability.yml" "$dbdir/compose.yml" "$tmp/w/db/"
 replace_in "$tmp/w/db/$OV" "@$DIG" "" && { out="$(bash "$parity" --dir "$tmp/w/db/observability" 2>&1)"; rc=$?; }
 if [[ $rc == 1 && $out == *"OVERLAY-DIGEST: exporter image"* && $out == *"parity-check: RED"* ]]; then pass "parity-check --dir on a scratch copy: exit 1 with the finding"; else flunk "parity-check --dir wrapper" "rc=$rc"; fi
