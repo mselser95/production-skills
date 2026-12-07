@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which replica a failover promotes, and which acknowledgement rule makes that promotion lose nothing the clients were told was committed
 tools: broker-kafka
-related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, replication-protocol-fault-model, shared-storage-replicas-for-relational-primary, storage-layers-and-geo-replication, replica-apply-capacity-and-lag-ceiling, read-from-any-chain-replica
+related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, replication-protocol-fault-model, shared-storage-replicas-for-relational-primary, storage-layers-and-geo-replication, replica-apply-capacity-and-lag-ceiling, replication-log-format-choice, read-from-any-chain-replica
 ---
 ## When
 Preconditions: You have a written recovery point objective (RPO) and recovery time objective (RTO), and you measure replication lag per replica and the acknowledgement rule (which replicas must confirm before a commit returns). [own: the promotion rule must match the acknowledgement rule]
@@ -25,6 +25,8 @@ Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writ
 - Two nodes that both accept writes after a partition. [own: the histories diverge and cannot be merged without loss]
 - Promoting a lagging replica without recording the lost range. [own: the loss would be silent and unrecoverable]
 - Automatic failover with no limit on its frequency. [own: a flapping detector can loop and repeatedly drop writes]
+- Promoting an asynchronous replica that trails the old leader without first moving its counters past anything the old leader issued: it re-issues identifiers that other systems already hold, and unrelated stores then disagree about which row an id names. [cite: ddia1:ch05]
+
 ## Trade-offs
 Synchronous buys zero loss and costs commit latency and write availability if the standby is down (unless policy degrades it to asynchronous, which restores the loss window). Asynchronous buys speed and loses lag x write rate. Reverse to synchronous when the cost of one lost transaction times expected losses exceeds the latency cost across all commits.
 ## Failure modes

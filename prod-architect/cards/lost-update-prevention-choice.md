@@ -21,6 +21,8 @@ Scale: A row updated 50 times per second with a 20 ms window has on average 1 ov
 - Read, compute, write inside one transaction and assuming the transaction made it safe. [cite: paper:ansi-sql-isolation-critique]
 - Caching the read value across requests and writing it back later without a version check. [own: the window then grows from milliseconds to minutes]
 - Last-write-wins on a replicated or multi-leader row used as a counter or balance. [own: concurrent increments on two leaders collapse into one]
+- Trusting a conditional update on an engine whose condition can read from an old snapshot: the condition can pass although another write already landed, so check the rows-affected count and test it under concurrent writers before relying on it. [cite: ddia1:ch07]
+
 ## Trade-offs
 Atomic statements are the cheapest and least general. Version checks cost a retry path in every caller. Row locks cost throughput on hot rows. Reverse the choice when version-conflict retries exceed a few percent of writes on one endpoint: move to a lock or restructure the data so writers touch different rows.
 ## Failure modes

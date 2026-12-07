@@ -29,6 +29,7 @@ job:
 - Windowing on processing time when results must match the real order of events. [cite: paper:dataflow-model]
 - Counting on at-least-once delivery without deduplication at the sink. [cite: paper:millwheel]
 - Streaming a job whose consumers read once a day. [own: batch is cheaper to run]
+- Two code paths for one derivation (an approximate stream path and an exact batch path): merging their outputs is easy for plain windowed counts and hard for joins and sessions, and incremental batches bring back the late-data problems; prefer one engine that replays history, which needs a replayable source, exactly-once effects and event-time windows. [cite: ddia1:ch12]
 ## Trade-offs
 Reverse to batch when consumers read results less often than the batch interval and lateness handling becomes the main cost. [own: streaming complexity needs a freshness reason]
 Longer allowed lateness gives more correct results and higher state and latency. Frequent checkpoints shorten recovery and cost throughput.

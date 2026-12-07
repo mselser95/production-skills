@@ -17,6 +17,7 @@ Scale: Cross-region strong consistency adds at least one inter-region round trip
 - Use causal or session-level guarantees where users need to see their own actions in order but not a global order. [cite: paper:highly-available-transactions]
 - When a partition happens, a system chooses between answering and being consistent; in normal operation it chooses between latency and consistency, so budget for both. [cite: paper:consistency-tradeoffs-modern-distributed]
 - Under overload or failure, degrade by returning partial results rather than failing whole requests where the product allows. [cite: paper:harvest-yield-scalable-tolerant]
+- Before paying for linearizability, look for a second channel carrying the same fact (a queue message announcing a stored object): the race between the two channels is the usual hidden need, and passing a version through the second channel, or causal consistency, often meets it without a global order. [cite: ddia1:ch09 §Cross-channel timing dependencies]
 - When eventual consistency is acceptable, state the budget as a probability of a fresh read within a stated time after commit and verify it by measurement, not as the bare word eventual. [cite: paper:probabilistically-bounded-staleness]
 ```yaml
 operations:
@@ -29,6 +30,7 @@ operations:
 - A single global consistency setting for every operation. [own: costs and needs differ per operation]
 - Promising both full consistency and availability during a partition. [cite: paper:brewer-s-conjecture-feasibility]
 - Assuming eventual consistency is safe for invariants that span objects. [cite: paper:highly-available-transactions]
+- Treating every inconsistency alike: a stale read is a timeliness fault that waiting repairs, while a lost, duplicated or contradictory record is an integrity fault that never heals and needs checking and repair; spend coordination on integrity first, and give an invariant strong timeliness only when users act on it immediately. [cite: ddia1:ch12]
 ## Trade-offs
 Reverse when measured p99 latency or partition errors cost more than the anomalies of a weaker model, or the reverse for the stronger one.
 Stronger models cost latency and availability and simplify application code; weaker models invert both. The failure case to price is the partition, and the common case to price is the extra round trip.

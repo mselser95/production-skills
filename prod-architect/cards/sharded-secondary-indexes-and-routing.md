@@ -17,6 +17,8 @@ Scale: A scatter query waits for the slowest of N shards: if each is slow with p
 - Choose the partition key so the most frequent query is single-partition, and keep a denormalised copy per access path if needed. [own: the key is chosen from the dominant query] [tools: db-postgres]
 - Route through a routing tier or a cached shard map refreshed when a shard answers with a version mismatch. [own: a mismatch error is a free signal that the map is stale]
 - Use consistent hashing or a fixed pool of virtual shards: adding the Nth node then moves about 1/N of keys, and many virtual shards per node make the moved unit small. [cite: paper:consistent-hashing-random-trees]
+- Keep one source of truth for the partition-to-node assignment, either in a coordination service that the routing tier subscribes to or spread by gossip with any node forwarding; node addresses change slowly enough that DNS is enough. [cite: ddia1:ch06]
+
 ## Avoid
 - Scatter queries on the user-facing hot path. [own: tail latency per the Scale-line formula]
 - Synchronous cross-partition index updates inside one request, unless the store commits them atomically (then accept that latency, see distributed-commit-protocols); a hand-made two-step update can leave index and data different after a crash. [own: without atomic commit a crash between the two writes leaves them inconsistent]

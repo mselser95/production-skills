@@ -18,6 +18,7 @@ Scale: Re-derive timeouts and lease terms whenever the measured round trip p99 m
 - Model ownership as an ephemeral entry bound to the client session, so it disappears when the session expires; size the session timeout as the failover delay you accept. [cite: paper:zookeeper]
 - Choose the lease term by weighing two costs: a longer term means a write waits that long behind an unreachable holder, a shorter term means more renewals; and let the granter wait out a margin for clock drift between the two sides. [cite: paper:leases]
 - Keep the time to replicate one message to all members far below the election timeout, and the election timeout far below the mean time between server failures; the Raft paper puts that message time at 0.5 to 20 ms and the timeout somewhere in 10 to 500 ms, drawn at random per server (150 to 300 ms in its tests). [cite: paper:raft]
+- Serve service-discovery lookups from cached or asynchronous read-only copies: they need availability, not a linearizable read, so spend consensus on who leads and keep it away from endpoint lookups. [cite: ddia1:ch09 §Service discovery]
 ## Avoid
 - A lease shorter than the longest pause the holder can suffer, such as a stop-the-world collection or a VM freeze. [own: the holder resumes believing it still owns the lock]
 - Fine-grained locks taken per request through the lock service. [cite: paper:chubby-lock-service-loosely]

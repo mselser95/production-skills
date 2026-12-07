@@ -20,6 +20,7 @@ Scale: A sequence's counter is cheap, so the limit is the insert path of the one
 - Design your own layout with named widths: timestamp bits t in units u, node bits n, sequence bits s give 2^t x u of range, 2^n nodes and 2^s ids per node per unit; pick u and s so that peak ids per node per unit is below 2^s. [own: generic arithmetic, you supply the widths]
 - Guard against the clock moving backwards: refuse to issue, or wait until the clock passes the last issued timestamp; a hybrid logical clock gives a monotonic timestamp despite skew. [cite: paper:logical-physical-clocks]
 - Where ids are visible to outsiders, add a random public id next to the internal one. [own: sequential ids let outsiders enumerate records]
+- If ids must respect cause and effect, use a counter that jumps to the highest value seen on any message received, node id breaking ties; per-node odd and even ranges, clock stamps and preallocated blocks give distinct ids but no causal guarantee. [cite: ddia1:ch09 §Lamport timestamps]
 ## Avoid
 - Treating ids as proof of ordering across nodes without a bound on clock skew. [own: two nodes with skewed clocks issue ids out of real-time order]
 - Two live generators sharing a node id. [own: they will issue identical ids]

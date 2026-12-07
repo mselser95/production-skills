@@ -17,8 +17,10 @@ Scale: With abort probability a per attempt, expected attempts per commit are 1/
 - Optimistic validation: run without locks, check at commit that nothing read has changed, abort otherwise; it wins when conflicts are rare and loses when the abort probability a makes 1/(1-a) large. [own: the formula in the Scale line decides]
 - Choose by contention shape: low conflict and short transactions favour optimistic or snapshot-based; a few very hot rows favour locking those rows, which matches the reversal rule of isolation-level-choice (try the engine's serializable first, narrow to row locks only if aborts concentrate on few rows). [own: reconciles this card with the neighbouring card]
 - Size the retry cap k from a^k against your error budget; the retry loop itself is described in isolation-level-choice. [own: only the sizing is added here]
+- Serial execution needs each transaction submitted whole, as one stored routine, because statement-by-statement round trips would leave the single thread idle; if replicas re-run the routine it must be deterministic, so time and random values come from the engine. [cite: ddia1:ch07]
 - Run optimistic transactions in three phases, reading and computing in a private workspace, validating against transactions that committed meanwhile, then writing; adopt it only when conflicts are rare, since each conflict discards the whole workspace. [cite: paper:optimistic-methods-concurrency-control]
 - Under two-phase locking, organise locks as a hierarchy (table, then page or row) with intention modes on the ancestors, so a scan that reads most of a table takes one table lock instead of a lock per row while point writers still lock single rows. [cite: paper:granularity-of-locks]
+
 ## Avoid
 - A transaction that waits on a network call while open. [own: it extends the conflict window by the call's latency]
 - Choosing a mechanism before measuring the conflict rate. [own: all four are right for some contention shape]

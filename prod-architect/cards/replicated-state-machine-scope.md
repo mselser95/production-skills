@@ -17,6 +17,7 @@ Scale: Crash faults need 2f+1 replicas to keep making progress through f failure
 - Assume crash faults inside one organisation, whose machines are operated by the same people, and use a majority protocol. [own: Byzantine behavior needs an adversary inside the trust boundary]
 - Reach for Byzantine tolerance only when replicas are run by parties who do not trust each other and cannot be audited, accepting 3f+1 replicas and extra message rounds. [cite: paper:practical-byzantine-fault-tolerance] [own: planning rule for the trust boundary]
 - Use a coordination service or database that already implements the log rather than building one. [own: protocol bugs are costly and subtle]
+- Number the ordered log without gaps: a receiver that sees a jump knows an entry is missing and holds later ones until the gap fills, which clock or Lamport stamps cannot signal; order is fixed at delivery, so nothing lands behind an applied entry. [cite: ddia1:ch09 §Implementing total order broadcast using linearizable storage]
 ## Avoid
 - Believing replication gives correctness; if the command logic is wrong, every replica is wrong identically. [own: replication copies the behavior, good or bad]
 - Nondeterministic commands such as reading the local clock inside apply. [own: this causes silent replica divergence between nodes]

@@ -27,6 +27,7 @@ read_routing:
   latest_value: leader
   eject_replica_when_lag_over_s: 10
 ```
+- When one user works from several devices, keep the last-write position in a central per-user store instead of on each device, and with replicas in several regions send every leader-bound read from all of that user's devices to the region holding the leader. [cite: ddia1:ch05]
 - A follower may serve a strongly consistent read of a key it holds an unapplied newer write for, if it first asks the leader which version is committed and returns that one. [cite: paper:craq]
 
 ## Avoid

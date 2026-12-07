@@ -22,6 +22,8 @@ Scale: Consider a central assigner once the busiest server runs above 2x the mea
 - Modulo hashing over the current server count; a resize remaps nearly every key. [own: changing n changes almost every k mod n]
 - Rebalancing on short load spikes; moving ranges every minute churns caches more than the imbalance costs. [own: churn cost exceeds transient skew cost]
 - Assuming exclusive ownership without fencing in the storage layer, when two owners would corrupt data. [own: lease expiry and pauses still overlap]
+- Letting automatic failure detection trigger automatic rebalancing: a node that is only slow gets its partitions moved, the move adds load to it and to the network and can cascade; require an operator to confirm moves or damp the trigger. [cite: ddia1:ch06]
+
 ## Trade-offs
 A central assigner balances load and handles hot keys, at the cost of a control service, a client library and assignment metadata to distribute. Client-side consistent hashing needs no control plane but cannot react to measured skew. Reverse toward client hashing when load is even and server count stable; reverse toward an assigner when the hottest server repeatedly sets fleet capacity.
 ## Failure modes
