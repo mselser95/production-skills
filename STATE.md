@@ -3185,3 +3185,9 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Eight rounds. CI 19/19 on 4ba1dcf3; eval core leg 3m58s on the runner (was cancelled at 10 min). Opus OK.
 - Follow-ups: pin the property cell count (71) so "N of N" cannot shrink on both sides; core leg dominated by three `slow` regex mutants (12-17 s each) — still far from the 1-min goal; split of benchmarks/eval/selftest.sh; shellcheck needs > 4 GB on that file.
 - OWNER ACTION still owed: one live run of scripts/host-live-smoke.sh per host.
+
+## 2026-12-07 — PR #86 merged (master 574662d5): the real promtool tests every module's alert rules
+- Eight modules had rule tests nothing ran for real (shim only). `scripts/module-rules-test.sh` + job `module-rules` (required by gates; 25 s on the runner): parses rules + tests, requires every alert expected firing; 9 modules complete. Opus OK after 2 rounds; CI 20/20.
+- NEW MODULES MUST: put rules in `observability/alerts/*.rules.yml` with a test per alert; an unknown YAML there fails the job.
+- Follow-ups: the `db` job's own path filter is not executed by pr-workflow-graph-selftest (same mutants stay green there); PyYAML pinned by version, not hash, in five jobs.
+- Batch 11: db-clickhouse 3911ac36 (Opus NOT OK: a MODIFY TTL migration passed both gates and deleted 600 000 rows live; denylist over SQL → allowlist; 7 warnings; fix in progress). db-opensearch 145d4529 first pass, implementer closing five self-declared holes before review.
