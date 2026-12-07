@@ -1,0 +1,12 @@
+[*.cs]
+# Test code only (the product projects keep every rule): xunit needs public classes and underscore names;
+# the HTTP tests build throwaway requests and compare ordinal strings on purpose.
+dotnet_diagnostic.CA1515.severity = none
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1861.severity = none
+dotnet_diagnostic.CA2234.severity = none
+dotnet_diagnostic.CA2000.severity = none
+dotnet_diagnostic.CA1822.severity = none
+dotnet_diagnostic.MA0002.severity = none
+dotnet_diagnostic.MA0006.severity = none
+dotnet_diagnostic.MA0023.severity = none

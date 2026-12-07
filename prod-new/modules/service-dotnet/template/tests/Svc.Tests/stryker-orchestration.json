@@ -1,0 +1,9 @@
+{
+  "stryker-config": {
+    "project": "Svc.Orchestration.csproj",
+    "test-projects": ["Svc.Tests.csproj"],
+    "reporters": ["progress", "json"],
+    "thresholds": { "high": 90, "low": 80, "break": 75 },
+    "concurrency": 2
+  }
+}

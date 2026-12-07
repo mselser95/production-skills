@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- ZONE shell: the host, the adapters, config, telemetry wiring. Sees everything. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Svc.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Svc.Core/Svc.Core.csproj" />
+    <ProjectReference Include="../Svc.Orchestration/Svc.Orchestration.csproj" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+  </ItemGroup>
+</Project>

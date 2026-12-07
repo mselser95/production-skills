@@ -1,0 +1,14 @@
+# Checked-in manifest of every tracing span this service emits. The contract test and
+# scripts/service-dotnet-check.sh compare it with the StartActivity call sites, both directions.
+
+- name: svc.deposit
+  emitted_by: src/Svc.Orchestration/LedgerService.cs (LedgerService.Execute)
+  attrs: [event_type]
+  note: >
+    Wraps the full deposit command: decide, journal, advance the state.
+
+- name: svc.withdraw
+  emitted_by: src/Svc.Orchestration/LedgerService.cs (LedgerService.Execute)
+  attrs: [event_type]
+  note: >
+    Wraps the full withdraw command.
