@@ -1,0 +1,83 @@
+{
+    "name": "service/php-service",
+    "description": "PHP service template: three zones, PSR-15 over FrankenPHP worker mode.",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": "~8.6.0",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "psr/http-message": "^2.0",
+        "psr/http-factory": "^1.1.0",
+        "psr/http-server-handler": "^1.0.2",
+        "psr/http-server-middleware": "^1.0.2",
+        "psr/log": "^3.0.2",
+        "nyholm/psr7": "^1.8.3",
+        "nyholm/psr7-server": "^1.1.0",
+        "open-telemetry/api": "^1.13.0",
+        "open-telemetry/sdk": "^1.19.0"
+    },
+    "require-dev": {
+        "deptrac/deptrac": "^4.7.3",
+        "friendsofphp/php-cs-fixer": "^3.95.33",
+        "giorgiosironi/eris": "^1.4.0",
+        "infection/infection": "^0.32.7",
+        "nikic/php-parser": "^5.10.0",
+        "phpstan/phpstan": "^2.1.40",
+        "phpstan/phpstan-deprecation-rules": "^2.0.3",
+        "phpstan/phpstan-phpunit": "^2.0.12",
+        "phpstan/phpstan-strict-rules": "^2.0.7",
+        "phpunit/phpunit": "^12.5.8",
+        "symfony/yaml": "^8.2.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "App\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true,
+        "preferred-install": "dist",
+        "lock": true,
+        "allow-plugins": {
+            "infection/extension-installer": false,
+            "php-http/discovery": false,
+            "tbachert/spi": false
+        },
+        "audit": {
+            "abandoned": "fail"
+        },
+        "platform": {
+            "php": "8.6.0"
+        }
+    },
+    "scripts": {
+        "fmt:check": "php-cs-fixer fix --dry-run --diff --config=.php-cs-fixer.dist.php",
+        "fmt": "php-cs-fixer fix --config=.php-cs-fixer.dist.php",
+        "stan": "phpstan analyse --configuration=phpstan.neon --memory-limit=512M --no-progress",
+        "boundaries": [
+            "deptrac analyse --config-file=deptrac.yaml --no-progress --fail-on-uncovered",
+            "php gates/policy.php"
+        ],
+        "test": "php gates/run-tests.php",
+        "coverage": "PROP_RUNS=20 XDEBUG_MODE=coverage phpunit --configuration phpunit.xml.dist --coverage-xml=build/coverage/coverage-xml --log-junit=build/coverage/junit.xml",
+        "mutation": [
+            "@coverage",
+            "php gates/assert-infection.php --clear build/infection-summary.log",
+            "php gates/assert-infection.php --config infection.json5 .infection.run.json5", "PROP_RUNS=20 infection --configuration=.infection.run.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0",
+            "php gates/assert-infection.php build/infection-summary.log"
+        ],
+        "check": [
+            "@fmt:check",
+            "@stan",
+            "@boundaries",
+            "@test"
+        ]
+    }
+}

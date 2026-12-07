@@ -115,6 +115,7 @@ prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	6
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	6
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	8
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	6
+prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	11
 scripts/tests/validate-demo-selftest.sh	2
 scripts/tests/card-lint-selftest.sh	2
 scripts/tests/card-coverage-selftest.sh	6

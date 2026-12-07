@@ -1,0 +1,65 @@
+{
+  "id": "service-php",
+  "requires": [],
+  "conflicts": [],
+  "source": "template",
+  "slots": {
+    "SERVICE": {
+      "description": "service name, lowercase kebab-case; replaced literally in file contents and in paths",
+      "charset": "lower-digits-dash",
+      "max_len": 40
+    },
+    "OWNER": {
+      "description": "GitHub owner (user or org) of the repository; replaced literally",
+      "max_len": 39
+    }
+  },
+  "unit_kind": "service",
+  "unit": {
+    "kind": "service",
+    "language": "php"
+  },
+  "placement": {
+    ".github/workflows/php-unit.yml": "root",
+    ".github/**": "unit",
+    "CODEOWNERS": "unit",
+    "AGENTS.md": "unit",
+    "registries/**": "unit",
+    ".prod/**": "unit",
+    "docs/**": "unit",
+    "scripts/**": "unit",
+    "production.yaml": "unit",
+    "Makefile": "unit",
+    "unit.mk": "unit",
+    "composer.json": "unit",
+    "composer.lock": "unit",
+    "phpstan.neon": "unit",
+    "phpunit.xml.dist": "unit",
+    "deptrac.yaml": "unit",
+    "infection.json5": "unit",
+    ".php-cs-fixer.dist.php": "unit",
+    ".gitignore": "unit",
+    "image.lock": "unit",
+    "Dockerfile": "unit",
+    "README.md": "unit",
+    "src/**": "unit",
+    "tests/**": "unit",
+    "public/**": "unit",
+    "docker/**": "unit",
+    "stubs/**": "unit",
+    "observability/**": "unit",
+    "verification/**": "unit",
+    "regressions/**": "unit",
+    "benchmarks/**": "unit",
+    "ci/**": "unit",
+    "gates/**": "unit"
+  },
+  "exclude": [
+    "**/vendor/**",
+    "**/build/**",
+    "**/.phpunit.cache/**",
+    "**/.php-cs-fixer.cache",
+    "**/.deptrac.cache",
+    "**/.phpunit.result.cache"
+  ]
+}

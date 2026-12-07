@@ -1,0 +1,84 @@
+# production.yaml -- this unit's production contract (PHP service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <OWNER>/<SERVICE> are slots prod-new substitutes at
+# scaffold time. Same schema as the other service templates (service.language is `php`).
+#
+# Test ids below are `file::method` of a PHPUnit test, relative to this directory. What is checked today,
+# in every scaffolded repo, by tests/Unit/ProvenanceTest.php: each id names a test file and a method that
+# exist, the file's `// verifies:` header cites the clause, and every test file opens with that header.
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: php
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness invariants). A real
+    service replaces this with its own ratified answer to prod-new's Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+# None ratified for this scaffold: every shipped test is `derived` and cites a clause declared below.
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory event log behind the EventLog port; process lifetime only)
+    package: src/Core, src/Orchestration
+    verified:
+      conservation: tests/Unit/LedgerPropertyTest.php::testAnySequenceConservesAndNeverGoesNegative
+      idempotency: tests/Unit/LedgerPropertyTest.php::testReapplyingAnAdmittedEventChangesNothing
+      no_overdraft: tests/Unit/LedgerTest.php::testAnUncoveredWithdrawalRaisesAndLeavesTheStateAlone
+      amount_exactness: tests/Unit/LedgerTest.php::testTheAmountBoundsThemselvesAreValid
+      recovery_rebuild_from_log: tests/Unit/LedgerPropertyTest.php::testReplayingTheAdmittedLogRebuildsTheState
+      journal_before_state: tests/Unit/LedgerServiceTest.php::testAFailingJournalLeavesTheStateUnchanged
+      write_authn: tests/Unit/HttpApiTest.php::testWritesWithoutTheExactBearerTokenAreRefusedAndDoNothing
+      http_surface: tests/Unit/HttpApiTest.php::testDepositThenReadTheBalance
+      event_validity: tests/Unit/LedgerTest.php::testAnEventIdNeedsToBeBoundedAndNonEmpty
+      single_writer: tests/Unit/LedgerServiceTest.php::testItRebuildsItsStateFromTheLogOnConstruction
+
+implemented:
+  gates_exist: tests/Unit/ProvenanceTest.php::testEveryGateProductionYamlNamesIsARealMakeTargetWithARecipe
+  provenance_headers: tests/Unit/ProvenanceTest.php::testEveryTestFileOpensWithAVerifiesHeaderOfDeclaredClauses
+  zones_enforced: tests/Architecture/BoundariesTest.php::testThePolicyFlagsEverySpellingOfAViolation
+  domain_is_pure: tests/Architecture/BoundariesTest.php::testTheWholeTreeIsClean
+  no_float_money: tests/Architecture/BoundariesTest.php::testThePolicyFlagsEverySpellingOfAViolation
+  test_verdict_is_parent_owned: tests/Unit/VerdictTest.php::testEveryThresholdIsEnforced
+  config_in_one_place: tests/Architecture/BoundariesTest.php::testOnlyTheConfigFileReadsTheProcessEnvironment
+  observability_contract: tests/Contract/ObservabilityTest.php::testARealMetricsScrapeExposesExactlyTheDeclaredSeriesAndLabels
+  refuses_bad_config: tests/Unit/ConfigTest.php::testTheErrorNamesTheVariableAndNeverTheRejectedValue
+  platform_config: tests/Unit/ConfigTest.php::testDefaultsAndOverrides
+  http_hardening: tests/Unit/HttpApiTest.php::testOversizedBodiesAreRefusedByLengthAndByDeclaredLength
+  trace_propagation: tests/Unit/HttpApiTest.php::testATraceparentIsContinuedAndAnsweredWithTheSameTraceId
+
+driven:
+  composition_root: src/Shell/Service.php#build
+  config: src/Shell/Config.php#fromProcess
+  metrics: src/Shell/Observability/OtelTelemetry.php#metricsText
+  worker: public/index.php
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes wiring)
+      does. The decline lapses the moment a manifest is added.
+
+scalability:
+  # fsync_per_event | group_commit | no_durable_writes.
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  # The in-memory log is lost on restart: recovery is "start again empty", bounded by boot.
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands (tests/Unit/ProvenanceTest.php checks
+# it). `make verify` adds the mutation threshold (Infection), the dependency audit (composer audit, network,
+# fails closed) and the lock check. Coverage thresholds beyond the mutation score are not claimed.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"

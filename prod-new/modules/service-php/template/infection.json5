@@ -1,0 +1,12 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    "source": { "directories": ["src/Core", "src/Orchestration"] },
+    "phpUnit": { "configDir": "." },
+    "logs": { "text": "build/infection.log", "summary": "build/infection-summary.log" },
+    "tmpDir": "build/infection",
+    "mutators": { "@default": true },
+    "minMsi": 90,
+    "minCoveredMsi": 95,
+    "testFramework": "phpunit",
+    "timeout": 60
+}

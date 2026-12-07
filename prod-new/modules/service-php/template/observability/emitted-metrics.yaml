@@ -1,0 +1,32 @@
+# Checked-in manifest of every metric series this service emits.
+#
+# Contract: tests/Contract/ObservabilityTest.php compares this file with a real /metrics scrape in both
+# directions: a series exposed and absent here fails, and a series listed here and never exposed fails.
+# Same names as the other service templates, so one dashboard serves every language.
+#
+# Fields: name (as exposed), type (counter | gauge), labels (closed set, [] if none), note.
+# Metrics live in the memory of ONE worker (Caddyfile `num 1`); see README "Runtime model".
+
+- name: svc_build_info
+  type: gauge
+  labels: [revision]
+  note: >
+    Build-info convention: the value is always 1 and the signal lives in the label.
+    `revision` is APP_REVISION.
+
+- name: svc_commands_total
+  type: counter
+  labels: [command, outcome]
+  note: >
+    Ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid).
+
+- name: svc_ledger_balance_minor
+  type: gauge
+  labels: []
+  note: The ledger balance in minor units after the last admitted command. Integer by construction.
+
+- name: svc_http_requests_total
+  type: counter
+  labels: [route, status]
+  note: >
+    Requests by closed route label (the route table's paths, or `other` for an unknown path) and status code.
