@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# suite-inputs-check-selftest.sh -- proves scripts/suite-inputs-check.sh fails on an undeclared read.
+#
+# Hermetic: one throwaway git repo under a private temp dir (never /tmp itself, never $HOME). It holds
+# fake suites; each case swaps only the tsv row. The control row (everything declared) must pass, and
+# every mutant row (one declared input dropped) must go RED with the FULL expected report line.
+# Needs a real strace: without it this selftest exits 2 (a check that cannot run never passes).
+# Ends with "N ok" (the mutation baseline counts it); exit 0 all ok, 1 any failure, 2 cannot run.
+set -uo pipefail
+
+case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
+subject=$here/../suite-inputs-check.sh
+[ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
+command -v strace >/dev/null 2>&1 || { echo "suite-inputs-check-selftest: strace is not installed; cannot run" >&2; exit 2; }
+command -v git >/dev/null 2>&1 || { echo "git is not installed" >&2; exit 2; }
+
+t=$(mktemp -d "${TMPDIR:-/tmp}/sic-selftest.XXXXXX") || exit 2
+trap 'rm -rf -- "$t"' EXIT
+r=$(cd "$t" && pwd -P)/repo
+ok=0; bad=0
+pass() { ok=$((ok + 1)); echo "ok   $1"; }
+fail() { bad=$((bad + 1)); echo "FAIL $1: $2"; }
+# eq <name> <expected> <actual>: full equality, never contains
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "expected [$2] got [$3]"; fi; }
+
+mkdir -p "$r/suites" "$r/data" "$r/lib" "$r/tools" "$r/benchmarks"
+git -C "$r" init -q . && git -C "$r" config user.email t@t && git -C "$r" config user.name t
+echo hello >"$r/data/a.txt"
+echo 'LIBVAR=1' >"$r/lib/l.sh"
+# a native binary: bash never opens it, only execve sees it
+cp /bin/true "$r/tools/t.sh"; chmod +x "$r/tools/t.sh"
+printf '#!/bin/sh\nexit 0\n' >"$r/tools/s.sh"; chmod +x "$r/tools/s.sh"
+echo old >"$r/data/w.txt"; ln -s nowhere "$r/lib/dangling"
+printf '#!/usr/bin/env bash\necho x >data/w.txt\nexit 0\n' >"$r/suites/w.sh"
+printf '#!/usr/bin/env bash\n{ : <lib/dangling; } 2>/dev/null\nexit 0\n' >"$r/suites/f.sh"
+cat >"$r/suites/ok.sh" <<'EOS'
+#!/usr/bin/env bash
+cat data/a.txt >/dev/null
+. lib/l.sh
+./tools/t.sh
+exit 0
+EOS
+printf '#!/usr/bin/env bash\ncat data/a.txt >/dev/null\nexit 3\n' >"$r/suites/bad.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$r/suites/idle.sh"
+printf 'ignored.txt\n' >"$r/.gitignore"
+git -C "$r" add -A && git -C "$r" commit -q -m init
+
+tsv=$r/benchmarks/suite-inputs.tsv
+run() { (cd "$r" && bash "$subject" --root "$r" "$@" 2>&1); }
+T=$'\t'
+# every tsv carries the shared tool row (bash runs the suite, cat is the fixture's reader)
+row() { printf '@tools%stool:bash%stool:cat\n%s\n' "$T" "$T" "$1" >"$tsv"; }
+
+# 1 control: everything declared
+row "suites/ok.sh${T}suites/ok.sh${T}data${T}lib${T}tools"
+out=$(run suites/ok.sh); rc=$?
+eq control_rc 0 "$rc"
+eq control_line "ok suites/ok.sh: 4 repo files read, all declared, 2 tools declared" "$out"
+
+# 2 mutants: drop one declared input at a time, each RED with the exact report
+row "suites/ok.sh${T}suites/ok.sh${T}lib${T}tools"
+out=$(run suites/ok.sh); rc=$?
+eq mutant_drop_data_rc 1 "$rc"
+eq mutant_drop_data_out $'UNDECLARED suites/ok.sh reads data/a.txt\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+row "suites/ok.sh${T}suites/ok.sh${T}data${T}tools"
+out=$(run suites/ok.sh); rc=$?
+eq mutant_drop_lib_rc 1 "$rc"
+eq mutant_drop_lib_out $'UNDECLARED suites/ok.sh reads lib/l.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+row "suites/ok.sh${T}suites/ok.sh${T}data${T}lib"
+out=$(run suites/ok.sh); rc=$?
+eq mutant_drop_exec_rc 1 "$rc"
+eq mutant_drop_exec_out $'UNDECLARED suites/ok.sh reads tools/t.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+row "suites/ok.sh${T}data${T}lib${T}tools"
+out=$(run suites/ok.sh); rc=$?
+eq mutant_drop_suite_rc 1 "$rc"
+eq mutant_drop_suite_out $'UNDECLARED suites/ok.sh reads suites/ok.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+
+# 3 an untracked, not-ignored file counts as a repo file; an ignored one does not (asserted limit)
+echo new >"$r/data/new.txt"; echo ig >"$r/ignored.txt"
+printf '#!/usr/bin/env bash\ncat data/new.txt ignored.txt >/dev/null\nexit 0\n' >"$r/suites/u.sh"
+row "suites/u.sh${T}suites/u.sh"
+out=$(run suites/u.sh); rc=$?
+eq untracked_rc 1 "$rc"
+eq untracked_out $'UNDECLARED suites/u.sh reads data/new.txt\nFAIL suites/u.sh: 1 undeclared of 2 repo files read, 0 undeclared tools' "$out"
+row "suites/u.sh${T}suites/u.sh${T}data"
+out=$(run suites/u.sh); rc=$?
+eq dir_pathspec_covers_new_file "0|ok suites/u.sh: 2 repo files read, all declared, 2 tools declared" "$rc|$out"
+
+# a write-only open is not a read: no declaration needed (control: the suite itself is declared)
+row "suites/w.sh${T}suites/w.sh"
+out=$(run suites/w.sh); rc=$?
+eq write_only_is_not_a_read "0|ok suites/w.sh: 1 repo files read, all declared, 1 tools declared" "$rc|$out"
+
+# an executed program from outside the repo is an input: undeclared fails, declared passes
+printf '#!/usr/bin/env bash\nuname >/dev/null\nexit 0\n' >"$r/suites/tool.sh"
+row "suites/tool.sh${T}suites/tool.sh"
+out=$(run suites/tool.sh); rc=$?
+eq undeclared_tool_rc 1 "$rc"
+eq undeclared_tool_out $'UNDECLARED-TOOL suites/tool.sh runs uname\nFAIL suites/tool.sh: 0 undeclared of 1 repo files read, 1 undeclared tools' "$out"
+row "suites/tool.sh${T}suites/tool.sh${T}tool:uname"
+out=$(run suites/tool.sh); eq declared_tool_passes "0|ok suites/tool.sh: 1 repo files read, all declared, 2 tools declared" "$?|$out"
+
+# a FAILED open is an input too (the path may appear later); a name or a covering directory declares it
+row "suites/f.sh${T}suites/f.sh"
+out=$(run suites/f.sh); rc=$?
+eq failed_open_rc 1 "$rc"
+eq failed_open_out $'UNDECLARED suites/f.sh probes lib/dangling\nFAIL suites/f.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
+row "suites/f.sh${T}suites/f.sh${T}lib"
+out=$(run suites/f.sh); eq failed_open_declared "0|ok suites/f.sh: 1 repo files read, all declared, 1 tools declared" "$?|$out"
+
+# a relative open after cd is resolved against the real cwd, not the root
+printf '#!/usr/bin/env bash\ncd lib && cat l.sh >/dev/null\nexit 0\n' >"$r/suites/cd.sh"
+row "suites/cd.sh${T}suites/cd.sh"
+out=$(run suites/cd.sh); rc=$?
+eq cd_relative_rc 1 "$rc"
+eq cd_relative_out $'UNDECLARED suites/cd.sh reads lib/l.sh\nUNDECLARED suites/cd.sh looks at directory lib\nFAIL suites/cd.sh: 2 undeclared of 2 repo files read, 0 undeclared tools' "$out"
+row "suites/cd.sh${T}suites/cd.sh${T}lib"
+out=$(run suites/cd.sh); eq cd_relative_declared "0|ok suites/cd.sh: 2 repo files read, all declared, 2 tools declared" "$?|$out"
+
+# a stat-only probe is an input, present or absent
+printf '#!/usr/bin/env bash\n[ -f data/a.txt ]\n[ -f data/optional.txt ]\nexit 0\n' >"$r/suites/stat.sh"
+row "suites/stat.sh${T}suites/stat.sh"
+out=$(run suites/stat.sh); rc=$?
+eq stat_only_rc 1 "$rc"
+eq stat_only_out $'UNDECLARED suites/stat.sh reads data/a.txt\nUNDECLARED suites/stat.sh probes data/optional.txt\nFAIL suites/stat.sh: 2 undeclared of 2 repo files read, 0 undeclared tools' "$out"
+row "suites/stat.sh${T}suites/stat.sh${T}data/a.txt${T}data/optional.txt"
+out=$(run suites/stat.sh); eq stat_only_declared "0|ok suites/stat.sh: 2 repo files read, all declared, 1 tools declared" "$?|$out"
+
+# an optional file that is absent: its creation would change the result
+printf '#!/usr/bin/env bash\ncat data/optional.txt 2>/dev/null\nexit 0\n' >"$r/suites/opt.sh"
+row "suites/opt.sh${T}suites/opt.sh"
+out=$(run suites/opt.sh); rc=$?
+eq absent_optional_rc 1 "$rc"
+eq absent_optional_out $'UNDECLARED suites/opt.sh probes data/optional.txt\nFAIL suites/opt.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
+
+# a directory listing (glob) declares the DIRECTORY: a list of today's files does not cover it
+printf '#!/usr/bin/env bash\nfor f in data/*; do :; done\nexit 0\n' >"$r/suites/glob.sh"
+row "suites/glob.sh${T}suites/glob.sh${T}data/a.txt${T}data/new.txt${T}data/w.txt"
+out=$(run suites/glob.sh | grep ' lists '); eq glob_listed_dir_needs_dir_pathspec "UNDECLARED suites/glob.sh lists data" "$out"
+row "suites/glob.sh${T}suites/glob.sh${T}data"
+out=$(run suites/glob.sh); eq glob_dir_declared "0|ok" "$?|${out%%[: ]suites*}"
+
+# git state needs @git; without it the suite is RED, with it green
+printf '#!/usr/bin/env bash\ngit rev-parse HEAD >/dev/null\nexit 0\n' >"$r/suites/git.sh"
+row "suites/git.sh${T}suites/git.sh${T}tool:git"
+out=$(run suites/git.sh | grep '^UNDECLARED-GIT'); eq git_state_undeclared "UNDECLARED-GIT suites/git.sh reads .git (declare @git)" "$out"
+row "suites/git.sh${T}suites/git.sh${T}tool:git${T}@git"
+out=$(run suites/git.sh | grep -c '^UNDECLARED-GIT'); eq git_state_declared 0 "$out"
+
+# programs run from /tmp (the suite's own fixtures) are not tools
+printf '#!/usr/bin/env bash\nd=$(mktemp -d)\ncp /bin/true "$d/zz"\n"$d/zz"\nrm -rf "$d"\nexit 0\n' >"$r/suites/tmpx.sh"
+row "suites/tmpx.sh${T}suites/tmpx.sh${T}tool:mktemp${T}tool:cp${T}tool:rm"
+out=$(run suites/tmpx.sh); eq tmp_executable_is_not_a_tool "0|ok suites/tmpx.sh: 1 repo files read, all declared, 4 tools declared" "$?|$out"
+
+# KNOWN LIMITS, pinned: today's behaviour is that these tools are NOT reported. A future fix flips these
+# two cases visibly. Both are safe only when the cache key includes the image digest.
+printf '#!/usr/bin/env bash\nd=$(mktemp -d)\nprintf "#!/bin/sh\\nexit 0\\n" >"$d/s"\nchmod +x "$d/s"\n"$d/s"\nrm -rf "$d"\nexit 0\n' >"$r/suites/lima.sh"
+row "suites/lima.sh${T}suites/lima.sh${T}tool:mktemp${T}tool:chmod${T}tool:rm"
+out=$(run suites/lima.sh); eq "KNOWN-LIMIT (a) deleted /tmp script: its #! interpreter sh is not reported" "0|ok suites/lima.sh: 1 repo files read, all declared, 4 tools declared" "$?|$out"
+printf '#!/usr/bin/env bash\nd=$(mktemp -d)\ncp "$(command -v uname)" "$d/uname"\n"$d/uname" >/dev/null\nrm -rf "$d"\nexit 0\n' >"$r/suites/limb.sh"
+row "suites/limb.sh${T}suites/limb.sh${T}tool:mktemp${T}tool:cp${T}tool:rm"
+out=$(run suites/limb.sh); eq "KNOWN-LIMIT (b) tool copied into /tmp: uname is not reported" "0|ok suites/limb.sh: 1 repo files read, all declared, 4 tools declared" "$?|$out"
+
+# pathspec magic is refused
+row "suites/idle.sh${T}:(top)suites"
+out=$(run suites/idle.sh); eq pathspec_magic "2|suite-inputs-check: $tsv:2: pathspec magic is not supported: :(top)suites" "$?|$out"
+
+# a directory looked up (`[ -d lib ]`) is an input: covered by a pathspec for it or by a declared file inside it
+printf '#!/usr/bin/env bash\n[ -d lib ]\nexit 0\n' >"$r/suites/dirp.sh"
+row "suites/dirp.sh${T}suites/dirp.sh"
+out=$(run suites/dirp.sh); rc=$?
+eq dir_lookup_rc 1 "$rc"
+eq dir_lookup_out $'UNDECLARED suites/dirp.sh looks at directory lib\nFAIL suites/dirp.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
+row "suites/dirp.sh${T}suites/dirp.sh${T}lib/l.sh"
+out=$(run suites/dirp.sh); eq dir_lookup_declared "0|ok suites/dirp.sh: 1 repo files read, all declared, 1 tools declared" "$?|$out"
+
+# the interpreter of an executed #! script is a tool even though execve never names it
+printf '#!/usr/bin/env bash\n./tools/s.sh\nexit 0\n' >"$r/suites/shebang.sh"
+row "suites/shebang.sh${T}suites/shebang.sh${T}tools/s.sh"
+out=$(run suites/shebang.sh | grep '^UNDECLARED-TOOL'); eq shebang_interpreter_is_a_tool "UNDECLARED-TOOL suites/shebang.sh runs sh" "$out"
+row "suites/shebang.sh${T}suites/shebang.sh${T}tools/s.sh${T}tool:sh"
+out=$(run suites/shebang.sh | grep -c '^UNDECLARED-TOOL'); eq shebang_interpreter_declared 0 "$out"
+
+# a real tool reached through a symlink in a /tmp shim dir is still that tool
+printf '#!/usr/bin/env bash\nd=$(mktemp -d)\nln -s "$(command -v uname)" "$d/uname"\n"$d/uname" >/dev/null\nrm -rf "$d"\nexit 0\n' >"$r/suites/shim.sh"
+row "suites/shim.sh${T}suites/shim.sh${T}tool:mktemp${T}tool:ln${T}tool:rm"
+out=$(run suites/shim.sh | grep '^UNDECLARED-TOOL'); eq tmp_symlink_to_real_tool "UNDECLARED-TOOL suites/shim.sh runs uname" "$out"
+row "suites/shim.sh${T}suites/shim.sh${T}tool:mktemp${T}tool:ln${T}tool:rm${T}tool:uname"
+out=$(run suites/shim.sh | grep -c '^UNDECLARED-TOOL'); eq tmp_symlink_declared 0 "$out"
+
+# a relative path in a process whose cwd is unknown fails closed (the awk stage on a hand-made trace)
+sed -n "/^read -r -d '' AWK <<'AWKEOF'/,/^AWKEOF/p" "$subject" | sed '1d;$d' >"$t/trace.awk"
+mkdir -p "$t/tr"
+printf 'execve("/usr/bin/bash", ["bash", "suites/x.sh"], 0x0 /* 1 var */) = 0\nclone(child_stack=NULL, flags=CLONE_CHILD_SETTID|SIGCHLD) = 200\n' >"$t/tr/trace.100"
+printf 'execve("./tools/x", ["./tools/x"], 0x0 /* 1 var */) = 0\n' >"$t/tr/trace.200"
+printf 'execve("./tools/y", ["./tools/y"], 0x0 /* 1 var */) = 0\n' >"$t/tr/trace.300"
+out=$(awk -v ROOT=/rt -v SUITE=suites/x.sh -f "$t/trace.awk" "$t/tr/trace.100" "$t/tr/trace.200" "$t/tr/trace.300" | sort)
+eq cwd_inherited_or_unresolved $'E ok /rt/tools/x\nE ok /usr/bin/bash\nR miss ./tools/y' "$out"
+
+# 4 a suite that fails is never a pass
+row "suites/bad.sh${T}suites/bad.sh${T}data"
+out=$(run suites/bad.sh); rc=$?
+eq failing_suite_rc 1 "$rc"
+eq failing_suite_out "FAIL suites/bad.sh: the suite exited 3 under strace, so its trace is incomplete (last output: )" "$out"
+
+# 5 usage and row errors are exit 2, each with its own message
+row "suites/idle.sh${T}suites/idle.sh"
+out=$(run); eq no_args "2|suite-inputs-check: name a suite or pass --all" "$?|$out"
+out=$(run suites/nope.sh); eq unknown_suite "2|suite-inputs-check: no row for suites/nope.sh in $tsv" "$?|$out"
+row "suites/ok.sh${T}suites/ok.sh"$'\n'"suites/ok.sh${T}data"
+out=$(run suites/ok.sh); eq duplicate_row "2|suite-inputs-check: $tsv:3: duplicate row for suites/ok.sh" "$?|$out"
+row "suites/idle.sh${T}-bad"
+out=$(run suites/idle.sh); eq dash_pathspec "2|suite-inputs-check: $tsv:2: pathspec starts with '-': -bad" "$?|$out"
+row "suites/idle.sh"
+out=$(run suites/idle.sh); eq one_column "2|suite-inputs-check: $tsv:2: a row needs a suite and at least one pathspec" "$?|$out"
+row "suites/gone.sh${T}suites"
+out=$(run suites/gone.sh); eq missing_suite_file "2|suite-inputs-check: the suite file suites/gone.sh does not exist under $r" "$?|$out"
+row "suites/idle.sh${T}suites/idle.sh"
+out=$(run --all suites/idle.sh); eq all_with_names "2|suite-inputs-check: --all takes no suite names" "$?|$out"
+out=$(run --all); eq all_runs_every_row "0|ok suites/idle.sh: 1 repo files read, all declared, 1 tools declared" "$?|$out"
+
+# 6 strace missing: exit 2 with the reason, never a pass. Control: the same PATH plus strace passes.
+bin=$t/bin; mkdir -p "$bin"
+for c in bash git tr sort comm awk sed grep mktemp rm wc tail head cat cut dirname env sh uname id; do
+  p=$(command -v "$c" 2>/dev/null) && [ -n "$p" ] && ln -s "$p" "$bin/$c"
+done
+row "suites/idle.sh${T}suites/idle.sh"
+out=$(cd "$r" && PATH=$bin "$bin/bash" "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
+eq no_strace "2|suite-inputs-check: strace is not installed: this check cannot run, and a check that cannot run never passes" "$rc|$out"
+ln -s "$(command -v strace)" "$bin/strace"
+out=$(cd "$r" && PATH=$bin "$bin/bash" "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
+eq no_strace_control "0|ok suites/idle.sh: 1 repo files read, all declared, 0 tools declared" "$rc|$out"
+
+echo "$ok ok, $bad failed"
+((bad == 0)) || exit 1
+exit 0

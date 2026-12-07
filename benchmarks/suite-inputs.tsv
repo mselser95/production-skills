@@ -1,0 +1,103 @@
+# Declared inputs per selftest suite: `<suite>TAB<git pathspec>[TAB<git pathspec>...]`, relative to the repo root.
+# The suite id is its path as listed in selftest-weights.tsv. The gate cache (T-cache-ci-mode) keys a suite on the content of these files.
+# CHECKED by scripts/suite-inputs-check.sh: it runs the suite under strace and fails on a repo file read that no pathspec here covers.
+# `.` means NOT YET MEASURED: sound (the whole repo keys the suite) but never a cache hit after any change. Narrow a row only with
+# `bash scripts/suite-inputs-check.sh <suite>` green on the narrower list. A suite id missing here refuses to run cached.
+# `.` on a MEASURED row is a finding, not a gap: python3 started in the repo root lists the root and probes `-`, so the suites that run python3 declare the whole tree.
+# `@tools` is the shared row: programs executed from outside the repo (by basename) that every measured suite may run; a row may add its own
+# `tool:<name>` columns. suite-inputs-check.sh fails on an executed program that is not declared. The cache wrapper must key each declared tool
+# version (--tool) and the environment (--env PATH, image digest): strace cannot see those.
+@tools	tool:awk	tool:basename	tool:bash	tool:cat	tool:chmod	tool:cmp	tool:cp	tool:cut	tool:date	tool:diff	tool:dirname	tool:find	tool:git	tool:go	tool:golangci-lint	tool:govulncheck	tool:grep	tool:head	tool:locale	tool:ls	tool:mkdir	tool:mktemp	tool:paste	tool:perl	tool:pgrep	tool:python3	tool:rm	tool:rmdir	tool:sed	tool:sleep	tool:sort	tool:tail	tool:touch	tool:tr	tool:wc
+_shared/probes/acceptance-audit-selftest.sh	.
+_shared/probes/acceptance-coverage-selftest.sh	_shared/probes/acceptance-coverage-selftest.sh	_shared/probes/acceptance-coverage.sh	.
+_shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap.sh	.
+_shared/probes/agent-dispatch-guard-selftest.sh	_shared/probes/agent-dispatch-guard-selftest.sh	_shared/hooks/agent-dispatch-guard.sh	.
+_shared/probes/agents-budget-selftest.sh	_shared/probes/agents-budget-selftest.sh	_shared/probes/agents-budget.sh	agents/prod-acceptance-author.md	agents/prod-implementer.md	agents/prod-mechanic.md	agents/prod-scout.md	agents/prod-validator.md	.
+_shared/probes/brand-strings-selftest.sh	_shared/probes/brand-strings-selftest.sh	.gitignore	_shared/brand-denylist.example.txt	_shared/probes/brand-strings.sh
+_shared/probes/candidate-lane-selftest.sh	_shared/probes/candidate-lane-selftest.sh	_shared/probes/verify-standard.sh
+_shared/probes/check-registries-selftest.sh	_shared/probes/check-registries-selftest.sh	_shared/probes/check-registries.sh	scripts/check-registries.sh	@git
+_shared/probes/coverage-ratchet-selftest.sh	_shared/probes/coverage-ratchet-selftest.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
+_shared/probes/diagnostic-evidence-selftest.sh	_shared/probes/diagnostic-evidence-selftest.sh	_shared/probes/verify-standard.sh
+_shared/probes/fuzz-row-selftest.sh	.
+_shared/probes/gate-hygiene-fitness-selftest.sh	_shared/probes/gate-hygiene-fitness-selftest.sh	prod-new/template/scripts/gate-hygiene-fitness.sh
+_shared/probes/gate-run-selftest.sh	_shared/probes/gate-run-selftest.sh	_shared/probes/gate-run.sh
+_shared/probes/host-vocabulary-selftest.sh	.
+_shared/probes/integration-lane-selftest.sh	.
+_shared/probes/load-rows-selftest.sh	.
+_shared/probes/memory-index-check-selftest.sh	.
+_shared/probes/no-unfilled-slots-selftest.sh	.
+_shared/probes/non-vacuity-selftest.sh	.
+_shared/probes/observability-provenance-selftest.sh	.
+_shared/probes/policy-coverage-selftest.sh	.
+_shared/probes/probe-excludes-selftest.sh	.
+_shared/probes/probe-false-fail-selftest.sh	.
+_shared/probes/probe-wiring-selftest.sh	.
+_shared/probes/prove-mutation-selftest.sh	.
+_shared/probes/provenance-headers-selftest.sh	.
+_shared/probes/row-catalogue-selftest.sh	.
+_shared/probes/row-vacuity-sweep-selftest.sh	.
+_shared/probes/sbom-ordering-selftest.sh	.
+_shared/probes/shard-selftest.sh	.
+_shared/probes/single-suite-run-a-selftest.sh	.
+_shared/probes/single-suite-run-b-selftest.sh	.
+_shared/probes/single-suite-run-c-selftest.sh	.
+_shared/probes/skill-weight-selftest.sh	.
+_shared/probes/skills-static-selftest.sh	.
+_shared/probes/template-digest-selftest.sh	.
+_shared/probes/tests/probe-self-gate-selftest.sh	.
+scripts/tests/assemble-multi-unit-selftest.sh	.
+scripts/tests/assemble-parity-selftest.sh	.
+scripts/tests/changeset-check-selftest.sh	.
+scripts/tests/ds-gallery-selftest.sh	.
+scripts/tests/ds-ui-selftest.sh	.
+scripts/tests/evidence-record-selftest.sh	.
+scripts/tests/evidence-shard-selftest.sh	.
+scripts/tests/gate-cache-wiring-selftest.sh	.
+scripts/tests/gate-run-cached-selftest.sh	.
+scripts/tests/go-unit-root-selftest.sh	.
+scripts/tests/host-live-smoke-selftest.sh	.
+scripts/tests/install-hosts-mutations-selftest.sh	.
+scripts/tests/install-hosts-selftest.sh	.
+scripts/tests/install-hosts-smoke-selftest.sh	.
+scripts/tests/integration-train-a-selftest.sh	.
+scripts/tests/integration-train-b-selftest.sh	.
+scripts/tests/integration-train-c-selftest.sh	.
+scripts/tests/lint-parallel-selftest.sh	.
+scripts/tests/monorepo-assembly-selftest.sh	.
+scripts/tests/monorepo-root-ci-selftest.sh	.
+scripts/tests/monorepo-root-matrix-selftest.sh	.
+scripts/tests/monorepo-root-rules-selftest.sh	.
+scripts/tests/monorepo-root-tail-selftest.sh	.
+scripts/tests/mutation-baseline-selftest.sh	.
+scripts/tests/plan-dag-selftest.sh	.
+scripts/tests/pr-workflow-graph-selftest.sh	.
+scripts/tests/run-once-fail-lines-selftest.sh	.
+scripts/tests/run-once-selftest.sh	.
+scripts/tests/selftest-pool-selftest.sh	.
+scripts/tests/service-python-gates-selftest.sh	.
+scripts/tests/template-vendored-list-selftest.sh	.
+scripts/tests/template-workflow-pins-selftest.sh	.
+scripts/tests/token-report-selftest.sh	.
+scripts/tests/web-api-client-selftest.sh	.
+scripts/tests/web-app-selftest.sh	.
+scripts/tests/web-e2e-selftest.sh	.
+scripts/tests/web-format-selftest.sh	.
+scripts/tests/sqs-terraform-contract-selftest.sh	.
+prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh	.
+prod-new/modules/db-postgres/scripts/tests/db-pin-check-selftest.sh	.
+prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	.
+prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	.
+prod-new/template/scripts/tests/check-template-drift-selftest.sh	.
+prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	.
+prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	.
+prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	.
+prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh	.
+prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	.
+prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	.
+prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	.
+prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	.
+prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	.
+prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	.
+prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	.
+prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	.
+scripts/tests/validate-demo-selftest.sh	.
