@@ -3240,3 +3240,10 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - db-opensearch: ten live mutants RED (5f091aba). Old branch was stacked on squash-merged work; module carried to b11/db-opensearch-reg; agent registering.
 - service-java 4246dca9 (third pass, first full Opus review running). service-php NOT OK round two (11/58) -> third pass. service-ruby NOT OK round two (7/56) -> third pass. Fifth lesson in brief-module-service.md; seventh in brief-module-db.md.
 - Incident: a Java selftest run on the host copied a Gradle cache into each case dir, 40 GB of host temp; fixed at the source (one fixture, 50 MB guard, refuses to run outside a container). Agent briefs now forbid selftests on the host.
+
+### 2026-12-07 — PR #98 merged; registrations and fourth passes
+- PR #98 merged (9ea4f5ed): reciprocal `related` links, one hop / max 3 related cards in the architect skill, reciprocity lint rule, empty shard refused.
+- PR #97 (db-opensearch registration): Opus NOT OK — two rules walked the repository root, so a monorepo with a Go service failed the unit gate; no suite assembled a sibling service. Fixed on head 52c66f2d (rules walk the unit; shared monorepo case assembles service-go beside every db module; norepo allowlist; parity 38 → 53). Orchestrator verified in container + mutation RED. Opus re-review running.
+- PR #99 (service-dotnet registered): draft, Opus review running, includes the three attacks that sank PHP/Java/Ruby.
+- service-php, service-ruby third reviews and service-java first review: NOT OK, all three on a forgeable test verdict. Sixth lesson written in notes/brief-module-service.md (canary run, discovery equality). Fourth passes running.
+- db-cassandra registration running (branch b12/db-cassandra-reg). New: db-sqlserver module (b13/db-sqlserver), third card batch (arch/cards-3, PBFT + 24 sources).
