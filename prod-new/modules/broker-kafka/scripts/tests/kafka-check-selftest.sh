@@ -59,6 +59,7 @@ mut PARITY observability/required-metrics.txt 'exporter kafka_consumergroup_lag'
 mut PARITY observability/jmx/jmx-exporter.yml 'name: kafka_server_under_replicated_partitions' 'name: kafka_server_underrepl'
 mut ALERT-METRIC observability/alerts/kafka.rules.yml 'kafka_controller_offline_partitions) > 0' 'kafka_controller_offline_partitionz) > 0'
 mut ALERT-RUNBOOK observability/RUNBOOK.md '## KafkaBrokerDown' '## KafkaBrokerDwn'
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'RUNBOOK.md#KafkaBrokerDown' 'RUNBOOK.md#KafkaBrokerDwn'
 mut EXPORTER-LP compose.observability.yml '--sasl.username=exporter' '--sasl.username=admin'
 mut CI-WIRED Makefile 'test rules' 'tst rules'
 mut CI-WIRED Makefile 'check-fast:' "check-fast:${NL}	bash ../scripts/kafka-check.sh .. --skip-conf"

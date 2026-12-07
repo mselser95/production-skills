@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how container images reach a host fast enough for an on-demand workload, and whether to pre-warm instead
 tools: infra-kubernetes
-related: deployment-substrate-choice, cache-sizing-and-admission, autoscaling-and-resource-limits, workload-isolation-boundary, faas-fit-for-data-heavy-workloads
+related: deployment-substrate-choice, cache-sizing-and-admission, autoscaling-and-resource-limits, workload-isolation-boundary, faas-fit-for-data-heavy-workloads, cache-outage-fail-open-and-warmup
 ---
 ## When
 Preconditions: Workloads start on demand, you know the image size in MB, the share of the image read at start, the pull bandwidth in MB/s and the start-latency target in seconds. [own: the four numbers give the cold start]

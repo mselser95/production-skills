@@ -101,7 +101,7 @@ here would be a threshold nobody derived.
 | `selection-to-assemble-selftest.sh` | 89 |
 | `selftest-pool-selftest.sh` | 58 |
 | `service-python-gates-selftest.sh` | 109 |
-| `skill-audit-selftest.sh` | 64 |
+| `skill-audit-selftest.sh` | 97 |
 | `suite-inputs-check-selftest.sh` | 56 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 5 |
@@ -112,4 +112,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8196** |
+| **total** | **8229** |

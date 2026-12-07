@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether an expired cache entry is served stale while it refreshes in the background, and whether edge caches fetch through one shield tier to protect the origin
 tools: cache-redis
-related: edge-cache-keys-and-ttl-policy, cache-consistency-at-scale, cache-aside-and-invalidation, backpressure-and-overload
+related: edge-cache-keys-and-ttl-policy, cache-consistency-at-scale, cache-aside-and-invalidation, backpressure-and-overload, stampede-protection-choice, ttl-budget-and-jitter, conditional-requests-and-targeted-purge
 ---
 ## When
 Preconditions: Brief staleness is acceptable for the content class (a stated bound in seconds), and an origin fetch is slow or costly enough that waiting users and simultaneous refreshes matter. [own: staleness bound must come from the product, not the cache]

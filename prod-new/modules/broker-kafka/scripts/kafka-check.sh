@@ -23,7 +23,7 @@
 #   TLS-INIT     bootstrap/init.sh: RSA >= 3072, sha256, no md5/sha1
 #   PARITY       every `jmx <name>` in required-metrics.txt is a literal `name:` in jmx-exporter.yml
 #   ALERT-METRIC every kafka_* metric an alert uses is in required-metrics.txt
-#   ALERT-RUNBOOK every alert has a `## <Alert>` heading in RUNBOOK.md
+#   ALERT-RUNBOOK every alert has a `## <Alert>` heading in RUNBOOK.md + a runbook_url "RUNBOOK.md#<Alert>" annotation
 #   EXPORTER-LP  kafka_exporter runs as the least-privilege user `exporter`, never admin
 #   COMPOSE-F    compose runs only with explicit -f compose.yml / compose.observability.yml; no override or default file exists
 #   CI-WIRED     the Makefile calls every gate (this script, topics check, promtool check+test, buf lint/format, compose config)
@@ -169,7 +169,8 @@ while [[ $tmp =~ (kafka_[a-z0-9_]+) ]]; do
 done
 tmp="$rules"
 while [[ $tmp =~ (^|$NL)[[:space:]]*-[[:space:]]alert:[[:space:]]*([A-Za-z0-9_]+) ]]; do
-  a="${BASH_REMATCH[2]}"; [[ $rb =~ (^|$NL)\#\#[[:space:]]+$a($NL|$) ]] || fail ALERT-RUNBOOK "alert $a has no '## $a' in RUNBOOK.md"
+  a="${BASH_REMATCH[2]}"; [[ $rules == *"runbook_url: \"RUNBOOK.md#$a\""* ]] || fail ALERT-RUNBOOK "alert $a has no runbook_url \"RUNBOOK.md#$a\" annotation"
+  [[ $rb =~ (^|$NL)\#\#[[:space:]]+$a($NL|$) ]] || fail ALERT-RUNBOOK "alert $a has no '## $a' in RUNBOOK.md"
   tmp="${tmp#*alert: $a}"
 done
 
