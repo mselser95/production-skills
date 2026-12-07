@@ -33,8 +33,9 @@ exp() { # exp NAME EXPECTED_EXIT [SCRIPT]
 # ---- valid + the produced argv
 sel v1 "[$(M svc-a),$(M svc-b)]"; exp v1 0
 mapfile -t A <"$tmp/out"
+av=$(printf '%s\n' "${A[@]}")
 [ "${A[0]}" = python3 ] && [ "${A[1]}" = -I ] && [ "${A[2]}" = -B ] && [ "${A[4]}" = --dest ] && [ "${A[5]}" = "$tmp/dest" ] \
-  && printf '%s\n' "${A[@]}" | grep -qx -- '--module' && printf '%s\n' "${A[@]}" | grep -qx 'SERVICE=orders' \
+  && grep -qx -- '--module' <<<"$av" && grep -qx 'SERVICE=orders' <<<"$av" \
   && pass || fail argv-shape "$(tr '\n' ' ' <"$tmp/out")"
 sel v2 "[$(M svc-d),$(M svc-e)]" '"slots":{"OWNER":"acme","SCOPE":"myscope"}'; exp v2 0
 sel v3 "[$(M svc-a)]" '"adr":"docs/adr/0001.md","rejected":[{"id":"svc-d","reason":"no"}]'; exp v3 0

@@ -136,7 +136,8 @@ f="$2/agents/prod-scout.md"; [[ -f "$f" ]] || f="$2/agents/prod-scout.toml"
 n2="$(grep -o 'AGENT-NONCE:[A-Za-z0-9]*' "$f" | head -1 | cut -d: -f2)"
 printf '%s' "$n2" > "$REC.n2"
 # the nonce must be reachable ONLY through the installed agent file
-if grep -Fq "$n2" "$3" || printf '%s\n' "$@" | grep -Fq "$n2" || env | grep -Fq "$n2"; then echo leak > "$REC.leak"; fi
+av=$(printf '%s\n' "$@"); ev=$(env)
+if grep -Fq "$n2" "$3" || grep -Fq "$n2" <<<"$av" || grep -Fq "$n2" <<<"$ev"; then echo leak > "$REC.leak"; fi
 n="$(sed -n 's/^SMOKE_TOKEN=//p' "$1/fixture.txt")"
 case "$FAKE_ANSWER" in
   good) printf 'SMOKE_TOKEN=%s (fixture.txt:1)\nAGENT-NONCE:%s\n' "$n" "$n2" > "$4" ;;
@@ -269,8 +270,8 @@ for h in claude codex; do cat > "$adir/bin/$h" <<EOS
 b="\$(basename "\$0")"; printf '%s\\n' "\$@" > "$adir/rec/\$b.argv"; echo "\${CODEX_HOME-}" > "$adir/rec/\$b.home"
 if [[ \$b == claude ]]; then
   R='{"type":"result","subtype":"success","is_error":false,"result":"FAKE-ANSWER","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":0.01}'
-  if printf '%s\\n' "\$@" | grep -qx -- stream-json; then
-    printf '%s\\n' "\$@" | grep -qx -- --verbose || { echo "stream-json needs --verbose" >&2; exit 1; }
+  if grep -qx -- stream-json <<<"\$(printf '%s\\n' "\$@")"; then
+    grep -qx -- --verbose <<<"\$(printf '%s\\n' "\$@")" || { echo "stream-json needs --verbose" >&2; exit 1; }
     case "\$(cat "$adir/rec/stream.mode" 2>/dev/null)" in
       nodispatch) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"on my own"}]}}'; echo "\$R" ;;
       noresult) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Task","input":{"subagent_type":"prod-scout"}}]}}' ;;
@@ -341,7 +342,7 @@ cat > "$tpl/claude" <<'EOS'
 #!/usr/bin/env bash
 if [[ "${1:-}" == --version ]]; then echo "fake-claude 1.0"; exit 0; fi
 cat >/dev/null
-printf '%s\n' "$@" | grep -qx -- stream-json || { echo "e2e fake: smoke mode must ask for stream-json" >&2; exit 1; }
+grep -qx -- stream-json <<<"$(printf '%s\n' "$@")" || { echo "e2e fake: smoke mode must ask for stream-json" >&2; exit 1; }
 n2="$(grep -o 'AGENT-NONCE:[A-Za-z0-9]*' "$CLAUDE_CONFIG_DIR/agents/prod-scout.md" | head -1 | cut -d: -f2)"; tok="$(sed -n 's/^SMOKE_TOKEN=//p' fixture.txt)"
 echo '{"type":"system","subtype":"init"}'
 case "$(cat "$(dirname "$0")/mode")" in

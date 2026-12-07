@@ -206,7 +206,8 @@ open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))' "$chk" "$t
   run "$kind" "$@" >/dev/null; rc=$?
   if [ $rc -ne "${WANT_RC:-1}" ]; then note bad "neuter $n: unmutated checker rc=$rc on its fixture, want ${WANT_RC:-1}"; return; fi
   if [ -n "${GONE:-}" ]; then
-    if python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" 2>&1 | grep -q -- "$GONE"; then note bad "neuter $n: rule still fires"; else note ok; fi
+    mo=$(python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" 2>&1 || true)   # rc is not asserted here (the mutant may still exit non-zero); only whether its output still carries the rule's message
+    if grep -q -- "$GONE" <<<"$mo"; then note bad "neuter $n: rule still fires"; else note ok; fi
     return
   fi
   if python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" >/dev/null 2>&1; then note ok; else note bad "neuter $n: red fixture still red (case vacuous)"; fi; }
