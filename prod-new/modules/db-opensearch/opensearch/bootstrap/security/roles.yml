@@ -1,0 +1,49 @@
+_meta: {type: roles, config_version: 2}
+# migrator: schema owner. Templates, ISM policies, aliases, the application indices (create/alter/delete app-*) and its OWN
+# ledger index. No snapshot, no security and no cluster-settings rights.
+migrator:
+  description: migration / index-admin
+  cluster_permissions:
+    - cluster_monitor
+    - "indices:data/write/bulk*"
+    - "indices:data/read/scroll*"
+    - "indices:data/read/mget*"
+    - "indices:data/read/msearch*"
+    - "cluster:admin/repository/*"
+    - "indices:admin/index_template/*"
+    - "cluster:admin/component_template/*"
+    - "cluster:admin/opendistro/ism/*"
+    - "cluster:admin/opensearch/ism/*"
+  index_permissions:
+    - index_patterns: ["app-*"]
+      allowed_actions: ["indices:admin/*", "indices:data/*", "indices:monitor/*"]
+    - index_patterns: ["os_migrations"]
+      allowed_actions: ["indices:admin/create", "indices:admin/get", "indices:admin/mappings/get", "indices:admin/mappings/fields/get*", "indices:admin/refresh*", "indices:data/*", "indices:monitor/*"]
+# app_rw: the application writer. Writes and reads documents of its indices and aliases; cannot create, alter or delete an index.
+app_rw:
+  description: application write
+  cluster_permissions: ["indices:data/write/bulk", "indices:data/read/scroll*", "indices:data/read/mget*", "indices:data/read/msearch*", "indices:data/read/point_in_time/*"]
+  index_permissions:
+    - index_patterns: ["app-orders*"]
+      allowed_actions: ["indices:data/write/*", "indices:data/read/*", "indices:admin/mappings/get", "indices:admin/mappings/fields/get*", "indices:admin/refresh*", "indices:admin/resolve/index"]
+# app_ro: read only. Search, get, scroll, point in time. Cannot index.
+app_ro:
+  description: application read-only
+  cluster_permissions: ["indices:data/read/scroll*", "indices:data/read/mget*", "indices:data/read/msearch*", "indices:data/read/point_in_time/*"]
+  index_permissions:
+    - index_patterns: ["app-orders*"]
+      allowed_actions: ["indices:data/read/*", "indices:admin/mappings/get", "indices:admin/mappings/fields/get*", "indices:admin/validate/query*", "indices:admin/resolve/index"]
+# monitor: what the exporter reads. Cluster, node and index statistics; no document access.
+monitor:
+  description: monitoring
+  cluster_permissions: [cluster_monitor, "cluster:admin/snapshot/get", "cluster:admin/repository/get"]
+  index_permissions:
+    - index_patterns: ["*"]
+      allowed_actions: ["indices:monitor/*", "indices:admin/mappings/get", "indices:admin/settings/get", "indices:admin/aliases/get"]
+# snapshot: create / list / restore snapshots of the application indices. Cannot register a repository.
+snapshot:
+  description: snapshot
+  cluster_permissions: ["cluster:admin/snapshot/*", "cluster:admin/repository/get", "cluster:admin/repository/verify", cluster_monitor]
+  index_permissions:
+    - index_patterns: ["app-*", "restore-*"]
+      allowed_actions: ["indices:admin/*", "indices:data/write/*", "indices:data/read/*", "indices:monitor/*"]

@@ -1,0 +1,146 @@
+# Prometheus alert rules for OpenSearch. Metric names come from prometheus-community/elasticsearch_exporter v1.11.0 (it speaks the
+# Elasticsearch-compatible REST API OpenSearch serves). Thresholds marked TUNABLE are starting points. Every alert: severity, summary,
+# description, runbook (a heading of ../RUNBOOK.md) and one firing plus one quiet case in opensearch.rules.test.yml. Descriptions carry no
+# templates on purpose: the rule tests compare annotations literally. Single-line expr.
+groups:
+  - name: opensearch
+    rules:
+      - alert: OpenSearchDown
+        expr: elasticsearch_clusterinfo_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OpenSearch is not reachable by its exporter"
+          description: "elasticsearch_clusterinfo_up has been 0 for 2m: the node is down, its TLS certificate is rejected or the monitoring login fails."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchdown"
+
+      - alert: OpenSearchExporterAbsent
+        expr: absent(elasticsearch_clusterinfo_up)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The OpenSearch exporter is not being scraped"
+          description: "No elasticsearch_clusterinfo_up series for 5m: the exporter is down, the scrape config lost it or the job label changed. Every other OpenSearch alert is blind meanwhile."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchexporterabsent"
+
+      - alert: OpenSearchClusterRed
+        expr: elasticsearch_cluster_health_status{color="red"} == 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OpenSearch cluster status is red"
+          description: "At least one primary shard is unassigned for 2m: data is unavailable and writes to those shards fail."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchclusterred"
+
+      - alert: OpenSearchClusterYellow
+        expr: elasticsearch_cluster_health_status{color="yellow"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenSearch cluster status is yellow"
+          description: "A replica shard has been unassigned for 15m: no redundancy for that data. On the single-node dev stack only plugin system indices keep it yellow; on a cluster it is a real warning."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchclusteryellow"
+
+      - alert: OpenSearchUnassignedShards
+        expr: elasticsearch_cluster_health_unassigned_shards > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenSearch has unassigned shards"
+          description: "elasticsearch_cluster_health_unassigned_shards has been above 0 for 15m."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchunassignedshards"
+
+      - alert: OpenSearchHeapHigh
+        expr: max by (instance) (elasticsearch_jvm_memory_used_bytes{area="heap"} / elasticsearch_jvm_memory_max_bytes{area="heap"}) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenSearch JVM heap above 85 percent"
+          description: "Heap use has been above 85 percent of the maximum for 10m (TUNABLE): long garbage collections, then circuit breakers, then rejected requests follow."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchheaphigh"
+
+      - alert: OpenSearchBreakerTripped
+        expr: increase(elasticsearch_breakers_tripped[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An OpenSearch circuit breaker tripped"
+          description: "A circuit breaker rejected a request in the last 10m: the node protected itself from running out of heap."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchbreakertripped"
+
+      - alert: OpenSearchDiskLow
+        expr: min by (instance) (elasticsearch_filesystem_data_available_bytes / elasticsearch_filesystem_data_size_bytes) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenSearch data disk has less than 15 percent free"
+          description: "Free space has been under 15 percent for 10m: the low watermark (85 percent used) stops shard allocation, the flood stage (95 percent) blocks writes."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchdisklow"
+
+      - alert: OpenSearchReadOnlyIndices
+        expr: elasticsearch_indices_settings_stats_read_only_indices > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OpenSearch has read-only indices"
+          description: "At least one index carries a read-only block (flood stage reached or set by hand): writes to it are rejected."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchreadonlyindices"
+
+      - alert: OpenSearchBulkRejections
+        expr: increase(elasticsearch_thread_pool_rejected_count{type="write"}[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenSearch rejects bulk (write) requests"
+          description: "The write thread pool queue has been rejecting tasks for 5m: clients get HTTP 429."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchbulkrejections"
+
+      - alert: OpenSearchSlowSearch
+        expr: rate(elasticsearch_indices_search_query_time_seconds[5m]) / rate(elasticsearch_indices_search_query_total[5m]) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenSearch average query time above 500 ms"
+          description: "The average search query took more than 0.5 s over 5m for 10m (TUNABLE)."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchslowsearch"
+
+      - alert: OpenSearchSnapshotStale
+        expr: time() - max by (repository) (elasticsearch_snapshot_stats_latest_snapshot_timestamp_seconds) > 90000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The latest OpenSearch snapshot is older than 25 hours"
+          description: "No new snapshot in the repository for more than 25h (the daily job missed a run): the index is not recoverable to a recent point."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchsnapshotstale"
+
+      - alert: OpenSearchSnapshotFailures
+        expr: max by (repository) (elasticsearch_snapshot_stats_snapshot_failed_shards) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An OpenSearch snapshot has failed shards"
+          description: "A snapshot in the repository reports failed shards: it is partial and may not restore every index."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchsnapshotfailures"
+
+      - alert: OpenSearchCollectorStale
+        expr: time() - elasticsearch_clusterinfo_last_retrieval_success_ts > 600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The OpenSearch exporter has not read the cluster for 10 minutes"
+          description: "elasticsearch_clusterinfo_last_retrieval_success_ts is older than 10m: the exporter is up but its reads fail (certificate, role or a node that stopped answering), so the other metrics are stale."
+          runbook: "opensearch/observability/RUNBOOK.md#opensearchcollectorstale"

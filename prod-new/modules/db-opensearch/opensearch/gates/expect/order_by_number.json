@@ -1,0 +1,1 @@
+{"fields": {"order_no": "keyword"}, "explain_contains": ["order_no:ord-000042"], "profile_types_any": ["TermQuery"], "forbid_profile_types": ["WildcardQuery", "ScriptScoreQuery", "MatchAllDocsQuery", "RegexpQuery"], "min_hits": 1}

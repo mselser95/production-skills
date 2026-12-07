@@ -1,0 +1,37 @@
+{
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": 1,
+        "auto_expand_replicas": "0-1",
+        "refresh_interval": "5s",
+        "max_result_window": 1000,
+        "mapping": {
+          "total_fields": {
+            "limit": 40
+          },
+          "depth": {
+            "limit": 3
+          }
+        },
+        "plugins.index_state_management.rollover_alias": "app-orders",
+        "search": {
+          "slowlog": {
+            "threshold": {
+              "query": {
+                "warn": "2s",
+                "info": "1s"
+              },
+              "fetch": {
+                "warn": "1s"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "_meta": {
+    "why": "1 primary shard: rollover at 30 GB per primary keeps shards inside the 10-50 GB target; replicas auto-expand 0-1 so one node is green and a second node adds the copy. Never more shards than data volume justifies (every shard costs heap and file handles). refresh_interval 5s is NEAR-real-time: a write is searchable after up to 5 s, not on return. max_result_window 1000 makes from+size beyond 1000 an error: page with search_after + a point in time. total_fields.limit 40 is the mapping-explosion guard. Search slow log: queries over 1 s are logged at info, over 2 s at warn (see observability/RUNBOOK.md, OpenSearchSlowSearch)."
+  }
+}

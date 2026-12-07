@@ -1,0 +1,20 @@
+# settings.table - ONE table of required settings, read by scripts/opensearch-check.sh (against conf/opensearch.yml, parsed)
+# AND by scripts/opensearch-live.sh (against the RUNNING node: _nodes/settings and _cluster/settings?include_defaults), so a
+# parse-versus-semantics mismatch shows up live. Format: key <TAB> value (lists are comma-joined). The checker pins this
+# file's checksum, so a quietly weakened row fails by itself.
+discovery.type	single-node
+action.destructive_requires_name	true
+action.auto_create_index	+.opendistro-*,+.opensearch-*,+.plugins-*,-*
+cluster.routing.allocation.disk.threshold_enabled	true
+cluster.routing.allocation.disk.watermark.low	85%
+cluster.routing.allocation.disk.watermark.high	90%
+cluster.routing.allocation.disk.watermark.flood_stage	95%
+plugins.security.disabled	false
+plugins.security.allow_default_init_securityindex	false
+plugins.security.allow_unsafe_democertificates	false
+plugins.security.ssl.http.enabled	true
+plugins.security.ssl.http.clientauth_mode	OPTIONAL
+plugins.security.ssl.http.enabled_protocols	TLSv1.3,TLSv1.2
+plugins.security.ssl.transport.enforce_hostname_verification	true
+plugins.security.ssl.transport.enabled_protocols	TLSv1.3,TLSv1.2
+plugins.security.check_snapshot_restore_write_privileges	true
