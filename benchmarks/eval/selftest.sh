@@ -618,6 +618,23 @@ hit = sum(1 for p in real if k.scrub("see %s for the finding" % p) == "see %s fo
 rates.write("survive realistic %d/%d\n" % (hit, len(real)))
 if hit < 0.98 * len(real):
     bad.append("survive-realistic")
+# DATES: a literal in-range y<2 digits>/m01-12/d01-31 triple is ignored by keepcell's chunk test; nothing looser (a `[a-z][0-9]{1,2}` clause spared hex).
+# date paths (2-4 triples among dictionary dirs, 2000) must survive (floor 98 %; the old head redacted ~80 %); a triple followed by a secret does not
+# license it (32-char secret, chunked hex 2-char, chunked b32 3-char: floor 99 %); 12 random letter+2-digit pieces are NOT dates (floor 99 %).
+def dpiece(): return "y%02d/m%02d/d%02d" % (r.randint(0, 30), r.randint(1, 12), r.randint(1, 28))
+def pcs(t, w): return "/".join(t[i:i + w] for i in range(0, len(t), w))
+def dcell(label, mk, want_redacted, floor):
+    hit = 0
+    for _ in range(2000):
+        c = mk(); out = k.scrub("the value %s was seen" % c); hit += (c not in out) if want_redacted else (c in out)
+    rates.write("%s %s %d/2000\n" % (label, "redacted" if want_redacted else "survive", hit))
+    if hit < floor:
+        bad.append(label)
+dcell("dates-survive", lambda: "/".join([r.choice(RN) for _ in range(r.randint(1, 6))] + ["logs"] + [dpiece() for _ in range(r.randint(2, 4))] + ["app.log"]), False, 1960)
+dcell("dates-then-secret32", lambda: dpiece() + "/" + g(A, 32) + ".json", True, 1980)
+dcell("dates-then-hex2", lambda: dpiece() + "/" + pcs(g(HEXL, 40), 2) + ".json", True, 1980)
+dcell("dates-then-b32x3", lambda: dpiece() + "/" + pcs(g(B32, 40), 3) + ".json", True, 1980)
+dcell("letter2digit-x12", lambda: "/".join(g(string.ascii_lowercase, 1) + g(string.digits, 2) for _ in range(12)) + ".json", True, 1980)
 # hex secrets cut by "/" into 2- and 3-char pieces (a `[a-z][0-9]{1,2}` "date piece" clause matched ~23 % of 2-char hex pieces and spared them): 2000 each, floor 99 %
 for hn in (40, 64):
     for hw in (2, 3):
@@ -679,6 +696,8 @@ kppmut bq 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if False:|' survive-real
 kppmut bs 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if not all(len(seg) == len(core[0]) for seg in core[:-1]):|' chunk3-ragged
 kppmut bt 's|if seg.lower() in DIRWORDS:|if False:|' survive-realistic
 kppmut bv 's|if seg.lower() in DIRWORDS:|if re.fullmatch(r"[a-z]{4,}", seg):|' lb32-4piece
+kppmut bx 's|if i + 2 < len(parts) and all(|if False and all(|' dates-survive
+kppmut by 's#^DATE_PIECES = \[.*\]$#DATE_PIECES = [r"[a-z][0-9]{2}"] * 3#' letter2digit-x12
 kppmut bw 's#|x\[0-9\]{2}", seg)#|x[0-9]{2}|[a-z][0-9]{1,2}", seg)#' hex40-2piece
 kppmut bu 's|(_wordy(run) and not _chunked(run))|_wordy(run)|' chunk3-ragged
 kppmut br 's|return sum(_dirlike(seg) for seg in core) \* 2 < len(core) and _looks_random(joined)|return _looks_random(joined)|' survive-realistic

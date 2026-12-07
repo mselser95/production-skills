@@ -141,16 +141,32 @@ def _dirlike(seg):
     return seg.lower() in SHORTDIRS or re.fullmatch(r"v[0-9]{1,2}|x[0-9]{2}", seg) is not None
 
 
+DATE_PIECES = [r"y[0-9]{2}", r"m(?:0[1-9]|1[0-2])", r"d(?:0[1-9]|[12][0-9]|3[01])"]
+
+
+def _drop_dates(parts):
+    """Remove every literal year/month/day triple of THREE CONSECUTIVE segments `y<2 digits>`, `m01-m12`, `d01-d31` (`y24/m07/d15`): they are treated like digit-only
+    pieces (ignored for the cut and the join). Only that exact in-range sequence; the rest of the run is judged as before."""
+    out, i = [], 0
+    while i < len(parts):
+        if i + 2 < len(parts) and all(re.fullmatch(rx, parts[i + j]) for j, rx in enumerate(DATE_PIECES)):
+            i += 3
+            continue
+        out.append(parts[i])
+        i += 1
+    return out
+
+
 def _chunked(run):
     """A run cut into short pieces that join back to ONE random string: the 1-3 char segments joined without slashes are JOIN_MIN+ chars, not digits
     only, `_looks_random`, AND the cutting is UNIFORM (at least 80 % of the segments share one width (a ragged tail of 1-2 shorter pieces is still one cut); digit-only segments are ignored for this
     test, so an inserted `042` does not hide the secret) AND fewer than half of the segments are common short directory names (SHORTDIRS, `v2`, `x86`).
     A directory path has varied widths and dictionary names; a pasted credential is cut at one width. Also redacts such a run with NO extension or whose
     own entropy is low (half of its chars are slashes: a 1-char-segment base32 secret reads 2.8 bits/char as a run, 3.6 joined).
-    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names. Content-addressed paths (`aa/bb/cc/<hash>`, `.git/objects/ab/...`) ARE redacted (intended). KNOWN COSTS (kept as is): date-like chains `y24/m07/d15/...` are redacted (a `[a-z][0-9]{1,2}` clause spared ~23 % of 2-char hex pieces: dropped); real paths with camelCase or consonant-heavy unlisted names among dictionary dirs (`httpClient`, `grpcgw`) are redacted 19-72 % at depth 6-14 (master 21-79 %, so no worse than master)."""
+    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names. Content-addressed paths (`aa/bb/cc/<hash>`, `.git/objects/ab/...`) ARE redacted (intended). DATES: only a literal in-range `y<2 digits>/m01-m12/d01-d31` triple of three consecutive segments is ignored (a looser `[a-z][0-9]{1,2}` clause spared ~23 % of 2-char hex pieces); other letter+digit pieces are judged as before. KNOWN COSTS (kept as is): real paths with camelCase or consonant-heavy unlisted names among dictionary dirs (`httpClient`, `grpcgw`) are redacted 19-72 % at depth 6-14 (master 21-79 %, so no worse than master)."""
     if "/" not in run:
         return False
-    segs = [seg for seg in run.split("/") if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg)]
+    segs = [seg for seg in _drop_dates(run.split("/")) if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg)]
     core = [seg for seg in segs if not seg.isdigit()]
     joined = "".join(segs)
     if not core or len(joined) < JOIN_MIN or joined.isdigit():
