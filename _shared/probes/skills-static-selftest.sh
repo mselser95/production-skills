@@ -128,11 +128,11 @@ run_case "an exactly-400-char description passes (boundary)" 0 "structurally val
 # exit 0 -- checked-and-none confused with nothing-checked, in a file written to
 # enforce that very distinction. The two cases below pin BOTH readings, because
 # fixing it in only one direction would break every fixture here (each holds a
-# single skill, so eight of the nine are legitimately absent).
-r=$(mk_root subset)   # 1 of 9 present, lenient: an explicit root is a subset
+# single skill, so ten of the eleven are legitimately absent).
+r=$(mk_root subset)   # 1 of 11 present, lenient: an explicit root is a subset
 run_case "an explicit root holding a subset is fine (lenient)" 0 "structurally valid" "$r" 0
-r=$(mk_root strict)   # same tree, strict: the other eight are a hole
-run_case "the same subset under REQUIRE_ALL fails for the missing eight" 1 "the nine are a fixed list" "$r" 1
+r=$(mk_root strict)   # same tree, strict: the other ten are a hole
+run_case "the same subset under REQUIRE_ALL fails for the missing ten" 1 "the eleven are a fixed list" "$r" 1
 
 # --- 13/14. orchestrator skills must reference dispatch-message.md --------------
 # The fixtures above use prod-ops (not an orchestrator). These use prod-spec.

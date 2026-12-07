@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""skill-audit.py -- audit every skill dir and agent definition found IN THE TREE.
+
+Usage: python3 -I -B scripts/skill-audit.py [--root DIR] [--ledger FILE] [--today YYYY-MM-DD] [--print-findings]
+Exit 0 = "N ok" (every finding is ledgered, no ledger row stale/expired); 1 = findings; 2 = usage/crash.
+Does NOT repeat skills-static.sh (frontmatter parses, name==dir, 400-char cap, dangling symlinks); it adds the
+links / reachability / trigger / install-list / agent rules. A skill is any root subdir with SKILL.md or named prod-*.
+
+Adopted from (read 2026-12-06):
+ [1] Anthropic, "Skill authoring best practices" (platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices):
+     name <=64 chars [a-z0-9-], no 'anthropic'/'claude'; description non-empty <=1024, says what AND when, no XML tags;
+     SKILL.md body <500 lines; references ONE level deep, linked directly from SKILL.md; reference files >100 lines
+     start with a table of contents; forward-slash paths.
+ [2] Claude Code docs, sub-agents/skills frontmatter (code.claude.com/docs): agents need name, description, tools
+     (allow-list) and a model alias (sonnet|opus|haiku|inherit); description is the routing text.
+ [3] Repo rules: install.sh `skills=()` and the dirs on disk must agree; two skills sharing a trigger phrase make routing
+     ambiguous (the model sees only descriptions).
+Accepted findings: benchmarks/skill-audit-ledger.tsv, columns path, rule, finding (the exact message), owner, reason,
+expires. A row matches ONE finding, so a second finding of the same rule in the same file is still RED. Owner must be a real
+owner, expiry <= today+90d, the header pins `# max-rows: N` (more rows FAIL; raising N is a visible diff); stale or expired
+rows FAIL. Deliberately NOT rules: reference nesting through preamble.md (the repo's hub) and a TOC on long references.
+"""
+import datetime
+import os
+import re
+import sys
+
+MODELS = {"sonnet", "opus", "haiku", "inherit"}
+DESC_MAX, BODY_MAX, MAX_DAYS = 1024, 500, 90
+BAD_OWNERS = {"", "unassigned", "tbd", "none", "n/a", "na", "todo", "?"}
+NEGATED_RE = re.compile(r"\b(do not|don't|never|not|no)\s+(trigger|invoke|use)\b[^.;]*", re.I)
+WHEN_RE = re.compile(r"\b(use when|use this when|trigger when|invoke when|when the user|first step)\b", re.I)
+FINDINGS = []
+
+
+def add(path, rule, msg):
+    if rule == "_off":
+        return
+    FINDINGS.append((path, rule, msg))
+
+
+ERRS = []
+CHECKED = [0]
+
+
+def err(tag, msg):
+    if tag != "_off":
+        ERRS.append((tag, msg))
+
+
+def frontmatter(text):
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None, text
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            return parse_fm(lines[1:i]), "\n".join(lines[i + 1:])
+    return None, text
+
+
+def parse_fm(lines):
+    out, i = {}, 0
+    while i < len(lines):
+        m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", lines[i])
+        i += 1
+        if not m:
+            continue
+        key, val = m.group(1), m.group(2).strip()
+        if val in (">", "|", ">-", "|-", ">+", "|+"):
+            buf = []
+            while i < len(lines) and (lines[i].startswith((" ", "\t")) or not lines[i].strip()):
+                buf.append(lines[i].strip())
+                i += 1
+            val = " ".join(b for b in buf if b)
+        elif len(val) > 1 and val[0] == val[-1] and val[0] in "\"'":
+            val = val[1:-1]
+        out[key] = val
+    return out
+
+
+def read(p):
+    try:
+        with open(p, encoding="utf-8-sig", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def discover(root):
+    skills, nested = [], []
+    for dp, dn, fn in os.walk(root):
+        dn[:] = sorted(d for d in dn if not d.startswith(".") and d != "node_modules")
+        rel = os.path.relpath(dp, root)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        if depth == 1 and (("SKILL.md" in fn) or os.path.basename(dp).startswith("prod-")):
+            skills.append(rel)
+        elif depth >= 2 and "SKILL.md" in fn:
+            nested.append(rel)
+        if depth >= 4:
+            dn[:] = []
+    return skills, nested
+
+
+def trigger_phrases(desc):
+    ph = set(m.strip().lower() for m in re.findall(r'"([^"]{6,})"', desc))
+    for m in re.finditer(r"(?:trigger when|use when)\s*:?\s*(.*?)(?:do not trigger|\.\s|$)", desc, re.I):
+        for part in re.split(r"[,;]|\bor\b", m.group(1)):
+            part = part.strip().strip("\"'`").lower()
+            if len(part.split()) >= 2:
+                ph.add(part)
+    return ph
+
+
+def local_refs(text):
+    refs = set()
+    for m in re.finditer(r"\]\(([^)\s]+)\)", text):
+        refs.add(m.group(1))
+    for m in re.finditer(r"(?<![\w/.-])(references/[A-Za-z0-9_./-]+)", text):
+        refs.add(m.group(1))
+    out = []
+    for r in refs:
+        r = r.split("#")[0].rstrip(".,;:)`'\"")
+        if not r or re.match(r"^[a-z]+:", r) or r.startswith(("/", "~")) or re.search(r"[*<>{}$]|\.\.\.", r):
+            continue
+        out.append(r)
+    return sorted(out)
+
+
+def audit_skill(root, s, corpus):
+    sd = os.path.join(root, s)
+    md = os.path.join(sd, "SKILL.md")
+    text = read(md)
+    CHECKED[0] += 1
+    if text is None:
+        add(s, "skill-md-missing", "no readable SKILL.md")
+        return {}
+    fm, body = frontmatter(text)
+    p = s + "/SKILL.md"
+    fm = fm or {}
+    desc = fm.get("description", "")
+    name = fm.get("name", "")
+    if not desc:
+        add(p, "desc-missing", "description missing or empty")
+    else:
+        if len(desc) > DESC_MAX:
+            add(p, "desc-len", "description %d chars > %d" % (len(desc), DESC_MAX))
+        if not WHEN_RE.search(NEGATED_RE.sub(" ", desc)):
+            add(p, "desc-when", "description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)")
+        if re.search(r"</?[a-z]+>", desc):
+            add(p, "desc-xml", "description contains an XML tag")
+    if name and (len(name) > 64 or not re.fullmatch(r"[a-z0-9-]+", name) or re.search("anthropic|claude", name)):
+        add(p, "name-format", "name %r breaks [a-z0-9-]{1,64} / reserved words" % name)
+    nlines = len(body.split("\n"))
+    if nlines > BODY_MAX:
+        add(p, "body-lines", "body %d lines > %d" % (nlines, BODY_MAX))
+    for r in local_refs(re.sub(r"-\n\s*", "-", text)):  # a path wrapped after a hyphen
+        if not os.path.exists(os.path.join(sd, r)):
+            add(p, "link-missing", "points at %s which does not exist" % r)
+    # reachability of reference files
+    rd = os.path.join(sd, "references")
+    files = []
+    for dp, dn, fn in os.walk(rd, followlinks=True):
+        dn.sort()
+        for f in sorted(fn):
+            files.append(os.path.relpath(os.path.join(dp, f), sd))
+    others = {}
+    for dp, dn, fn in os.walk(sd, followlinks=True):
+        for f in fn:
+            fp = os.path.join(dp, f)
+            rel = os.path.relpath(fp, sd)
+            if rel.startswith("references/") and f.endswith((".md", ".sh", ".yaml", ".yml", ".py")):
+                others[rel] = read(fp) or ""
+    def mentions(t, rel):
+        parts = rel.split("/")
+        if rel in t or (len(parts) > 2 and ("references/" + parts[1] + "/") in t):
+            return True
+        return bool(re.search(r"(?<![\w-])" + re.escape(parts[-1]) + r"(?![\w-])", t))
+
+    for rel in files:
+        CHECKED[0] += 1
+        if rel.count("/") > 2:
+            add(s + "/" + rel, "ref-depth", "reference nested %d levels under the skill (one hop allowed)" % rel.count("/"))
+    # reachable = walked from SKILL.md through references, or from an entry point (install.sh / agent naming THIS skill's path)
+    reached = {r for r in files if mentions(text, r)}
+    for rel in files:
+        real = os.path.relpath(os.path.realpath(os.path.join(sd, rel)), os.path.realpath(root))
+        if any(real in t or (s + "/" + rel) in t for t in corpus):
+            reached.add(rel)
+    todo = list(reached)
+    while todo:
+        cur = todo.pop()
+        t = others.get(cur, "")
+        for rel in files:
+            if rel not in reached and rel != cur and mentions(t, rel):
+                reached.add(rel)
+                todo.append(rel)
+    for rel in files:
+        if rel not in reached:
+            add(s + "/" + rel, "orphan-ref", "not reachable from SKILL.md (directly or through references) nor named by install.sh or an agent")
+    return {"desc": desc}
+
+
+def audit_agents(root):
+    ad = os.path.join(root, "agents")
+    if not os.path.isdir(ad):
+        return
+    for f in sorted(os.listdir(ad)):
+        if not f.endswith(".md"):
+            continue
+        p = "agents/" + f
+        CHECKED[0] += 1
+        fm, _ = frontmatter(read(os.path.join(ad, f)) or "")
+        if fm is None:
+            add(p, "agent-field", "no frontmatter")
+            continue
+        for k in ("name", "description", "tools"):
+            if not fm.get(k):
+                add(p, "agent-field", "frontmatter lacks non-empty %s" % k)
+        if fm.get("name") and fm["name"] != f[:-3]:
+            add(p, "agent-field", "name %r != file stem %r" % (fm["name"], f[:-3]))
+        if fm.get("model", "") not in MODELS:
+            add(p, "agent-model", "model %r is not one of %s" % (fm.get("model"), sorted(MODELS)))
+
+
+def audit_install(root, skills):
+    t = read(os.path.join(root, "install.sh"))
+    if t is None:
+        add("install.sh", "install-missing", "no install.sh to compare the skill list with")
+        return
+    m = re.search(r"^skills=\(([^)]*)\)", t, re.M)
+    if not m:
+        add("install.sh", "install-missing", "no skills=(...) list found")
+        return
+    listed = set(m.group(1).split())
+    for s in skills:
+        if s not in listed:
+            add(s, "install-missing", "skill dir not in install.sh skills=()")
+    for s in sorted(listed - set(skills)):
+        add(s, "install-extra", "in install.sh skills=() but no such skill dir")
+
+
+def load_ledger(path, today):
+    rows, pin = {}, None
+    t = read(path) if path else None
+    if t is None:
+        err("ledger-max", "no ledger file at %s (an empty ledger still carries its '# max-rows: N' pin)" % path)
+        return rows
+    total = 0
+    for n, line in enumerate(t.split("\n"), 1):
+        m = re.match(r"#\s*max-rows:\s*(\d+)\s*$", line)
+        if m:
+            pin = int(m.group(1))
+        if not line.strip() or line.startswith("#"):
+            continue
+        total += 1
+        c = line.split("\t")
+        if len(c) != 6 or not all(x.strip() for x in c):
+            err("ledger-cols", "ledger line %d: need 6 non-empty tab columns (path, rule, finding, owner, reason, expires)" % n)
+            continue
+        if c[3].strip().lower() in BAD_OWNERS:
+            err("ledger-owner", "ledger line %d: owner %r is not a real owner" % (n, c[3]))
+        try:
+            exp = datetime.date.fromisoformat(c[5].strip())
+        except ValueError:
+            err("ledger-date", "ledger line %d: expires %r is not YYYY-MM-DD" % (n, c[5]))
+            continue
+        if exp < today:
+            err("ledger-expired", "ledger line %d: row %s %s expired %s" % (n, c[0], c[1], c[5]))
+        if exp > today + datetime.timedelta(days=MAX_DAYS):
+            err("ledger-horizon", "ledger line %d: expires %s is more than %d days away" % (n, c[5], MAX_DAYS))
+        rows[(c[0].strip(), c[1].strip(), c[2].strip())] = n
+    if pin is None:
+        err("ledger-max", "ledger has no '# max-rows: N' header pin")
+    elif total > pin:
+        err("ledger-max", "ledger has %d rows, pinned maximum is %d (the ledger may only shrink)" % (total, pin))
+    return rows
+
+
+def main(argv):
+    root, ledger, today, show = os.getcwd(), None, datetime.date.today(), False
+    it = iter(argv)
+    for a in it:
+        if a == "--root":
+            root = next(it)
+        elif a == "--ledger":
+            ledger = next(it)
+        elif a == "--today":
+            today = datetime.date.fromisoformat(next(it))
+        elif a == "--print-findings":
+            show = True
+        else:
+            print("usage: skill-audit.py [--root DIR] [--ledger FILE] [--today D] [--print-findings]", file=sys.stderr)
+            return 2
+    if ledger is None:
+        ledger = os.path.join(root, "benchmarks", "skill-audit-ledger.tsv")
+    skills, nested = discover(root)
+    for n in nested:
+        add(n + "/SKILL.md", "skill-nested", "SKILL.md below the top level is invisible to install.sh and the loader")
+    corpus = [read(os.path.join(root, "install.sh")) or ""]
+    adir = os.path.join(root, "agents")
+    if os.path.isdir(adir):
+        corpus += [read(os.path.join(adir, f)) or "" for f in sorted(os.listdir(adir)) if f.endswith(".md")]
+    descs = {}
+    for s in skills:
+        descs[s] = audit_skill(root, s, corpus).get("desc", "")
+    owners = {}
+    for s, d in descs.items():
+        for ph in trigger_phrases(d):
+            owners.setdefault(ph, []).append(s)
+    for ph, ss in sorted(owners.items()):
+        if len(ss) > 1:
+            for s in ss:
+                add(s + "/SKILL.md", "trigger-dup", "trigger phrase %r is shared with %s" % (ph, ", ".join(x for x in ss if x != s)))
+    audit_agents(root)
+    audit_install(root, skills)
+    if show:
+        for p, r, m in sorted(set(FINDINGS)):
+            print("%s\t%s\t%s" % (p, r, m))
+        return 0
+    rows = load_ledger(ledger, today)
+    uniq = sorted(set(FINDINGS))
+    keys = {(p, r, m) for p, r, m in uniq}
+    bad = [(p, r, m) for p, r, m in uniq if (p, r, m) not in rows]
+    for k, n in sorted(rows.items(), key=lambda kv: kv[1]):
+        if k not in keys:
+            err("ledger-stale", "ledger line %d: stale row %s %s matches no finding" % (n, k[0], k[1]))
+    for p, r, m in bad:
+        print("FAIL %s [%s] %s" % (p, r, m))
+    for tag, e in ERRS:
+        print("FAIL [%s] %s" % (tag, e))
+    if bad or ERRS:
+        print("skill-audit: %d finding(s), %d ledger error(s) across %d skill(s)" % (len(bad), len(ERRS), len(skills)))
+        return 1
+    if not skills:
+        print("skill-audit: FAIL no skills found under %s" % root)
+        return 1
+    print("skill-audit: %d skill(s) ok, %d file(s) audited (%d ledgered finding(s) accepted)" % (len(skills), CHECKED[0], len(rows)))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as e:  # a crash is never a pass
+        print("skill-audit: crash %r" % (e,), file=sys.stderr)
+        sys.exit(2)

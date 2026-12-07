@@ -2,8 +2,10 @@
 name: prod-ops
 description: >
   Mechanical trunk operations: bisect a red trunk, author revert PRs, classify
-  flakes, manage quarantine, sweep expired liabilities, rebase ejected PRs. A
-  flaky T0 invariant test is an incident, never a quarantine.
+  flakes, manage quarantine, sweep expired liabilities, rebase ejected PRs; a
+  flaky T0 invariant test is an incident, never a quarantine. Use when trunk
+  is red or a test flaked ("bisect and revert", "classify this flake", "clean
+  up expired flags"); not for feature work.
 ---
 ## When to use
 

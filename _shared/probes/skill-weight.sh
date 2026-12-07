@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# skill-weight.sh — the nine skills keep their context weight, and cannot change
+# skill-weight.sh — the eleven skills keep their context weight, and cannot change
 # WHAT they load without a reviewed diff.
 #
 # WHY THIS EXISTS. When an agent invokes a skill it loads SKILL.md and then the

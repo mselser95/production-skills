@@ -3,7 +3,7 @@ name: prod-spec
 description: >
   Turn an engineering intent into a resolved context plus a change plan
   against the repo's production.yaml, without writing code. First step of
-  every prod-* task; stops for human approval at tier 0.
+  every prod-* change once the design is settled; stops for human approval at tier 0. Not for choosing an architecture: prod-architect.
 ---
 ## When to use
 

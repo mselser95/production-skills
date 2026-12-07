@@ -9,7 +9,8 @@ import sys
 import yaml
 
 SKILLS = ["prod-spec", "prod-review", "prod-incident", "prod-implement",
-          "prod-test-synth", "prod-ops", "prod-curate", "prod-bootstrap", "prod-new"]
+          "prod-test-synth", "prod-ops", "prod-curate", "prod-bootstrap", "prod-new",
+          "prod-architect", "prod-db-expert"]
 MAX_LINES, RATCHET_PCT = 500, 5
 CEILINGS = {"eager": 64000, "reachable": 128000}
 SETS = ("eager", "reachable")
@@ -274,7 +275,7 @@ def load_baseline(path, skills=SKILLS):
         if cells[0] == "skill" or all(re.fullmatch(r":?-+:?", c) for c in cells):
             continue
         if cells[0] not in skills:
-            errs.append("baseline has a row for %r, which is not one of the nine skills" % cells[0])
+            errs.append("baseline has a row for %r, which is not one of the eleven skills" % cells[0])
         elif cells[0] in rows:
             errs.append("baseline has two rows for %s" % cells[0])
         elif len(cells) != len(HEADER) or not all(c.isdigit() for c in cells[1:9]):
@@ -316,7 +317,7 @@ def load_liabilities(path):
 
 def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS):
     """Pure core: returns (exit_code, stdout_lines, stderr_lines). `today` and `skills` are
-    injectable (the selftest uses a small skill set; the CLI always uses the nine)."""
+    injectable (the selftest uses a small skill set; the CLI always uses the eleven)."""
     baseline_path = baseline_path or os.path.join(root, "benchmarks", "skill-weight-baseline.md")
     registry = registry or os.path.join(root, "registries", "waivers.yaml")
     fails = 0
@@ -395,7 +396,7 @@ def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS
                 problems[s].append("stale liability %s: %s set %d bytes is under the %d-byte ceiling -- remove the liability" % (l["id"], st.upper(), b, ceil))
     for (sk, st), l in liab.items():
         if sk not in skills:
-            fail(sk, "liability %s names a skill that is not one of the nine -- remove the liability" % l["id"])
+            fail(sk, "liability %s names a skill that is not one of the eleven -- remove the liability" % l["id"])
     for m in liab_errs:
         fail("registry", m)
     if reg_err:

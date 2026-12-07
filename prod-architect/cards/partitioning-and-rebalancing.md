@@ -1,0 +1,36 @@
+---
+id: partitioning-and-rebalancing
+cite: paper:dynamo
+evidence: moderate
+thresholds: derived
+decision: whether to partition data, by hash or by range, and how to rebalance without a storm
+tools: db-postgres, broker-kafka
+related: btree-vs-lsm, cross-service-transactions
+---
+## When
+Preconditions: One node cannot hold the working set or write rate after vertical scaling and replicas, and you know whether access is by point key or by range scan. [own: exhaustion-first rule is our practice]
+Scale: Consider it when one node stays above 70 percent of CPU, disk or memory at peak with no cheaper fix. [own: planning figure from our sizing practice]
+## Choose
+- Delay partitioning: scale up, add replicas and archive old data first, since each partition adds cross-partition cost. [own: sequencing rule derived from operating practice] [tools: db-postgres]
+- Hash partitioning for uniform spread under point access; range partitioning when scans over contiguous keys matter. [cite: paper:dynamo] [cite: paper:bigtable]
+- Use consistent hashing so a membership change moves only a small share of keys. [cite: paper:consistent-hashing-random-trees]
+- Prefer many fixed partitions, more than nodes, assigned to nodes, over random per-node tokens: the system in the Dynamo paper moved to fixed equal-size partitions for easier rebalancing. [cite: paper:dynamo]
+- For numbered buckets with no memory, a jump-style hash balances evenly but only supports removal from the end. [cite: paper:fast-minimal-memory-consistent]
+- For range partitions, split ranges that grow or heat and keep a metadata layer for placement. [cite: paper:bigtable] [cite: paper:foundationdb] [cite: paper:cockroachdb]
+- Make the partition the unit of transaction: keep what changes together inside one entity group. [cite: paper:megastore]
+- Reverse to fewer, larger partitions when cross-partition transactions dominate the workload. [own: reversal rule from operating practice]
+## Avoid
+- A monotonically increasing shard key, such as a time-ordered id, which sends all writes to one partition. [own: standard hot-spot reasoning for sequential keys]
+- Raising a log topic's partition count while per-key order matters: keys remap and order breaks. [own: broker behaviour known from its documentation] [tools: broker-kafka]
+- Expecting native table partitioning to scale out: it stays on one node. [own: engine behaviour known from its documentation] [tools: db-postgres]
+- Moving data at full speed during peak; throttle rebalancing. [own: operating practice from past incidents]
+## Trade-offs
+Hash spreads load but kills range scans. Range supports scans but risks hot ranges and needs splits. More partitions smooth rebalancing but add metadata and cross-partition cost.
+## Failure modes
+- A hot key saturates one node. Detect it with per-partition request rate above 3 times the median. [own: threshold is our heuristic]
+- Rebalancing starves live traffic. Detect it with p99 latency rise during data movement.
+- Skewed sizes. Detect it with max to median partition size above 2. [own: threshold is our heuristic]
+## Alternatives
+- Table partitioning on one node, in db-postgres.
+- Keyed log partitions, in broker-kafka.
+- Sharded collections with a balancer, in db-mongo.

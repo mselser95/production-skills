@@ -66,7 +66,7 @@ TCB check again.
 
 **`check-fast` at ~10s is the budget.** It is what stands between a commit and
 the tree, and it was 35s before `lint` was deduped by content — install.sh
-mirrors the shared probes into all nine skills byte-identically, so shellcheck
+mirrors the shared probes into every skill byte-identically, so shellcheck
 was linting ten copies of `verify-standard.sh` and returning the same verdict
 ten times. Content-dedup took `lint` from 29.8s to 4.5s with identical coverage
 (same distinct programs, proven by the gate still going red on a planted error).
