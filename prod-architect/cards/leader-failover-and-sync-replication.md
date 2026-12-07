@@ -4,7 +4,7 @@ cite: paper:chain-replication-supporting-high
 evidence: moderate
 thresholds: derived
 decision: which replica a failover promotes, and which acknowledgement rule makes that promotion lose nothing the clients were told was committed
-tools:
+tools: broker-kafka
 related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, replication-protocol-fault-model, shared-storage-replicas-for-relational-primary, storage-layers-and-geo-replication, replica-apply-capacity-and-lag-ceiling, read-from-any-chain-replica
 ---
 ## When
@@ -16,7 +16,10 @@ Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writ
 - Chain-shaped replication acknowledges from the last node, so every surviving node already holds every acknowledged write and promotion needs no position comparison, at the cost of latency through all nodes. [cite: paper:chain-replication-supporting-high]
 - RPO of seconds: asynchronous replicas with an alert when lag approaches the RPO, and a recorded lost range after each promotion. [own: lag is the loss window]
 - Automate failover through an external coordinator; fence the old leader before promoting (see fencing-tokens-and-exclusive-ownership) and rebuild or rewind it as a follower. [own: the rebuild step needs engine tooling you must provide]
-- The durability-and-recovery card covers the commit setting and log archiving; this card covers only the promotion rule. [own: avoids restating the neighbouring card]
+- The durability-and-recovery card covers database commit settings and log archiving; this card covers the promotion rule and, for a replicated log broker, the acknowledgement settings it depends on. [own: avoids restating the neighbouring card]
+- On a replicated log broker, set replication factor 3, minimum in-sync replicas 2 and producer acks to all together; with these a topic accepts writes through the loss of 1 broker and keeps every acknowledged message. [own: 3 - 2 = 1 broker may be down; fewer in-sync replicas than 2 refuses writes] [tools: broker-kafka]
+- Keep unclean leader election off on topics that cannot be regenerated: the partition halts rather than promoting a replica missing committed messages. [own: availability bought with a stale leader is silent loss] [tools: broker-kafka]
+- Declare topics as code and fail a check on a replication factor below 3 or a minimum in-sync count at or above the factor, since equal values halt writes on one restart. [own: the shipped topic check enforces exactly this range] [tools: broker-kafka]
 - Require that the set of replicas consulted at failover intersects every set that acknowledged a commit, which is the only intersection the safety argument needs between the two phases; the acknowledgement set and the failover set can then be sized unequally. [cite: paper:flexible-paxos]
 ## Avoid
 - Two nodes that both accept writes after a partition. [own: the histories diverge and cannot be merged without loss]
@@ -29,5 +32,5 @@ Synchronous buys zero loss and costs commit latency and write availability if th
 - Promotion of a replica that lacked acknowledged writes. Detect by comparing the promoted position with the last acknowledged position in the old leader's log.
 - Failover loop. Detect with promotions per hour; more than one in a short window means a flapping detector.
 ## Alternatives
-- Single database node with backups, the scope of db-postgres and db-mysql here; the modules ship no replication topology, failover coordinator or rewind tooling, so the rest is no module yet.
+- Single database node with backups, the scope of db-postgres and db-mysql here; db-postgres and db-mysql ship no replication topology, failover coordinator or rewind tooling, so the rest is no module yet. broker-kafka ships brokers at replication factor 3 and minimum in-sync 2 with a topic check.
 - Consensus-replicated store, see consensus-when-you-need-it; none in tree as a module.

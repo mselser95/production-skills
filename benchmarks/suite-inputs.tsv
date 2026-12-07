@@ -126,3 +126,4 @@ scripts/tests/assembled-unit-mongo-verify-selftest.sh	.
 scripts/tests/assembled-unit-mysql-selftest.sh	.
 scripts/tests/assembled-unit-mysql-verify-selftest.sh	.
 scripts/tests/assembled-unit-sqlite-verify-selftest.sh	.
+scripts/tests/doc-templates-selftest.sh	.

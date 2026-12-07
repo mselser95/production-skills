@@ -5,7 +5,7 @@
 # Rules: MODULE-JSON(only with --manifest) REPO-YAML(only when repo.yaml is at the root) PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
 # HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME
 # CLIENT-DEFAULTS UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR
-# RUNBOOK-BACKUP EXPORTER-PIN EXPORTER-HARDENING.
+# RUNBOOK-BACKUP EXPORTER-PIN EXPORTER-HARDENING CONF-PROFILER TIME-LIMIT BACKUP README-SETTINGS.
 set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
 MANIFEST=""
@@ -31,6 +31,8 @@ def lock(p):
         if l.strip() and not l.lstrip().startswith("#") and " = " in l:
             k, v = l.split(" = ", 1); d[k.strip()] = v.strip()
     return d
+def code(t, c="#"):  # source without full-line and trailing comments: a comment must never satisfy a rule
+    return "\n".join(re.sub(r"(^|\s)" + re.escape(c) + r".*$", "", l).rstrip() for l in t.splitlines())
 DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 # MODULE-JSON
@@ -82,6 +84,18 @@ if not re.search(r"^\s*authorization:\s*enabled\s*(#.*)?$", conf, re.M): fail("C
 if not re.search(r"^\s*mode:\s*requireTLS\b", conf, re.M): fail("CONF-TLS", "net.tls.mode must be requireTLS")
 if not re.search(r"^\s*javascriptEnabled:\s*false\b", conf, re.M): fail("CONF-NOSCRIPT", "security.javascriptEnabled must be false")
 if not re.search(r"^\s*keyFile:\s*\S+", conf, re.M): fail("CONF-KEYFILE", "replica set needs security.keyFile")
+pm = re.search(r"^operationProfiling:\s*\n((?:[ \t]+\S.*\n?)+)", conf, re.M)
+pb = pm.group(1) if pm else ""
+pt = re.search(r"^\s*slowOpThresholdMs:\s*(\d+)\s*(#.*)?$", pb, re.M)
+if not re.search(r"^\s*mode:\s*slowOp\s*(#.*)?$", pb, re.M): fail("CONF-PROFILER", "operationProfiling.mode must be slowOp")
+if not pt or not 1 <= int(pt.group(1)) <= 100: fail("CONF-PROFILER", "operationProfiling.slowOpThresholdMs must be an integer in 1..100")
+
+# TIME-LIMIT: the server-side default read limit (MongoDB 8.0 defaultMaxTimeMS cluster parameter), applied at bootstrap
+lim = code(rd(M + "/bootstrap/15-limits.js"), "//"); initsh = code(rd(M + "/bootstrap/init.sh"))
+lm = re.search(r"setClusterParameter:\s*\{\s*defaultMaxTimeMS:\s*\{\s*readOperations:\s*(\d+)\s*\}\s*\}", lim)
+if not lm or not 1 <= int(lm.group(1)) <= 300000: fail("TIME-LIMIT", "bootstrap/15-limits.js must set defaultMaxTimeMS readOperations to an integer in 1..300000 ms (0 means no limit)")
+if "/bootstrap/15-limits.js" not in initsh: fail("TIME-LIMIT", "init.sh does not run bootstrap/15-limits.js")
+if "featureCompatibilityVersion" not in lim: fail("TIME-LIMIT", "15-limits.js must detect featureCompatibilityVersion < 8.0 and skip with a message instead of aborting bootstrap")
 
 # COMPOSE hardening
 if re.search(r"^\s*ports:", compose + ov, re.M): fail("NO-PORTS", "no service may publish a port")
@@ -108,7 +122,7 @@ for dp, dn, fn in os.walk(R):
 
 # ROLES
 roles = rd(M + "/bootstrap/10-roles.js")
-for u in ("app", "readonly", "migrator", "monitor"):
+for u in ("app", "readonly", "migrator", "monitor", "backup"):
     if not re.search(r'\["%s",' % u, roles): fail("ROLES-SET", "user %s not created" % u)
 m = re.search(r"appRW:\s*\[(.*?)\]\s*\}\s*\]", roles, re.S)
 if not m: fail("ROLES-APP", "appRW role not found")
@@ -116,7 +130,7 @@ else:
     acts = set(re.findall(r'"(\w+)"', m.group(1))) - {"resource"}
     extra = acts - {"find", "insert", "update", "remove"}
     if extra: fail("ROLES-APP", "appRW actions are an ALLOWLIST (find, insert, update, remove); extra: %s" % ",".join(sorted(extra)))
-GRANTS = {"app": {("appRW", "admin")}, "readonly": {("read", "APPDB")}, "migrator": {("migratorRole", "admin")}, "monitor": {("clusterMonitor", "admin"), ("read", "local")}}
+GRANTS = {"app": {("appRW", "admin")}, "readonly": {("read", "APPDB")}, "migrator": {("migratorRole", "admin")}, "monitor": {("clusterMonitor", "admin"), ("read", "local")}, "backup": {("backup", "admin"), ("backupNoLimit", "admin")}}
 found = {}
 for u, body in re.findall(r'\["(\w+)",\s*process\.env\.\w+,\s*\[(.*?)\]\],', roles, re.S):
     found[u] = set(re.findall(r'role:\s*"(\w+)",\s*db:\s*(?:"(\w+)"|(\w+))', body))
@@ -195,12 +209,33 @@ for k, v in (("w", "majority"), ("readconcernlevel", "majority")):
 if "wtimeoutms" in q or not q.get("timeoutms", "").isdigit() or int(q["timeoutms"]) <= 0: fail("CLIENT-DEFAULTS", "the documented URI needs timeoutMS > 0 and no wtimeoutMS")
 if "serverselectiontimeoutms" not in q: fail("CLIENT-DEFAULTS", "the documented URI needs serverSelectionTimeoutMS")
 
+# BACKUP: least-privilege user, an on-demand service, a script that dumps with the oplog and only then writes the freshness metric
+bk = code(rd(M + "/bootstrap/backup.sh")); rcode = code(roles, "//")
+dm = re.search(r"^\s*mongodump\b", bk, re.M)
+if not dm or not re.search(r"^\s*mongodump\b[^\n]*(\\\n[^\n]*)*--oplog", bk, re.M): fail("BACKUP", "bootstrap/backup.sh must run mongodump --oplog")
+if re.search(r"(^|\s)(-p|--password)[\s=]", bk) or "--config" not in bk: fail("BACKUP", "backup.sh must pass the password through --config, never argv")
+sm = re.search(r"^[^\n]*printf[^\n]*mongo_backup_last_success_timestamp_seconds", bk, re.M)
+if not dm or not sm or sm.start() < dm.start(): fail("BACKUP", "backup.sh must write mongo_backup_last_success_timestamp_seconds in a printf AFTER the mongodump command")
+if not re.search(r"chmod 0644[^\n]*backup_last_success", bk): fail("BACKUP", "backup.sh must chmod 0644 the stamp (umask 077 would hide it from the collector)")
+if not re.search(r"backupNoLimit:\s*\[\{\s*resource:\s*\{\s*cluster:\s*true\s*\},\s*actions:\s*\[\"bypassDefaultMaxTimeMS\"\]\s*\}\]", rcode): fail("BACKUP", "10-roles.js needs role backupNoLimit with exactly the bypassDefaultMaxTimeMS action (mongodump cannot pass maxTimeMS)")
+cc = code(compose)
+sv = re.search(r"^  mongo-backup:\n((?:(?:    .*)?\n)+)", cc + "\n", re.M)
+if not sv: fail("BACKUP", "compose.yml needs the mongo-backup service")
+else:
+    sb = sv.group(1); sec = re.search(r"^\s*secrets:\s*\[(.*?)\]", sb, re.M)
+    have = set(x.strip() for x in sec.group(1).split(",")) if sec else set()
+    if have != {"mongo_ca", "mongo_backup_password"}: fail("BACKUP", "mongo-backup secrets must be exactly mongo_ca and mongo_backup_password, got %s" % sorted(have))
+    if not re.search(r"^\s*profiles:\s*\[\"backup\"\]", sb, re.M): fail("BACKUP", "mongo-backup must sit in profile backup (on demand)")
+if not re.search(r"^\s*mongo_backup_password:\s*\{", cc, re.M): fail("BACKUP", "compose.yml has no top-level mongo_backup_password secret")
+if not re.search(r"for r in [^;]*\bbackup\b[^;]*;", code(rd(M + "/bootstrap/tls-init.sh"))): fail("BACKUP", "tls-init.sh must create the backup password")
+
 # ALERTS / PARITY
 rules = rd(O + "/alerts/mongo.rules.yml"); tests = rd(O + "/alerts/mongo.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")
 req = {}
 for l in rd(O + "/required-metrics.txt").splitlines():
     if l.strip() and not l.lstrip().startswith("#"):
         nm = l.split("#")[0].split()[0]; req[nm] = "dashboard-only" in l
+ext = set(l.split("#")[0].split()[0] for l in rd(O + "/external-metrics.txt").splitlines() if l.strip() and not l.lstrip().startswith("#"))
 blocks = re.split(r"^\s*-\s*alert:\s*", rules, flags=re.M)[1:]
 anchors = set(re.sub(r"[^a-z0-9 -]", "", h.strip().lower()).replace(" ", "-") for h in re.findall(r"^#+\s+(.*)$", rb, re.M))
 used = set(); names = []
@@ -208,15 +243,16 @@ for b in blocks:
     name = b.split()[0]; names.append(name)
     ex = re.findall(r"^\s*expr:\s*(.*)$", b, re.M)
     if len(ex) != 1 or ex[0].strip() in ("", "|", ">"): fail("UNKNOWN-METRIC", "%s: expr must be one line" % name); continue
-    for mt in re.findall(r"\bmongodb_[A-Za-z0-9_]+", ex[0]):
+    for mt in re.findall(r"\bmongo(?:db)?_[A-Za-z0-9_]+", ex[0]):
         used.add(mt)
-        if mt not in req: fail("UNKNOWN-METRIC", "%s uses %s which is not in required-metrics.txt" % (name, mt))
+        if mt not in req and mt not in ext: fail("UNKNOWN-METRIC", "%s uses %s which is in neither required-metrics.txt nor external-metrics.txt" % (name, mt))
     for a in ("severity", "summary", "description", "runbook"):
         if not re.search(r"^\s*%s:\s*\S" % a, b, re.M): fail("ANNOTATION", "%s lacks %s" % (name, a))
     rbk = re.search(r"runbook:\s*\"?[^\"#\s]*#([a-z0-9-]+)", b)
     if not rbk or rbk.group(1) not in anchors: fail("RUNBOOK-ANCHOR", "%s: runbook anchor not a heading of RUNBOOK.md" % name)
 for mt, dash in req.items():
     if mt not in used and not dash: fail("ORPHAN-METRIC", "%s is used by no alert and is not marked dashboard-only" % mt)
+for mt in sorted(ext - used): fail("ORPHAN-METRIC", "%s (external-metrics.txt) is used by no alert" % mt)
 cases = [(re.search(r"alertname:\s*(\w+)", c).group(1), "exp_alerts: []" in c) for c in re.split(r"^\s*-\s*eval_time:", tests, flags=re.M)[1:] if re.search(r"alertname:\s*(\w+)", c)]
 for n in names:
     if not any(a == n and not q for a, q in cases): fail("NO-FIRING-TEST", "%s has no test where it fires" % n)
@@ -224,6 +260,11 @@ for n in names:
 
 # RUNBOOK
 if not re.search(r"mongodump[^\n]*--oplog", rb) or "mongorestore" not in rb: fail("RUNBOOK-BACKUP", "RUNBOOK.md must document mongodump --oplog and mongorestore")
+
+rm = rd(M + "/README.md")
+for tok in ("defaultMaxTimeMS", "system.profile", "slowOpThresholdMs", "mongo_backup_last_success_timestamp_seconds"):
+    if tok not in rm: fail("README-SETTINGS", "README.md settings table lost %s" % tok)
+if "system.profile" not in rb: fail("README-SETTINGS", "RUNBOOK.md must say which role reads system.profile")
 
 print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1 if fails else 0)
 PY
