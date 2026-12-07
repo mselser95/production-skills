@@ -1,0 +1,44 @@
+# Brief: a new database module in production-skills (recon of 2026-12-07, origin/master 546ffd23)
+
+Model to copy: `prod-new/modules/db-mongo/` (29 files, 66 KB). Read ALL of it first, then `db-postgres` for anything mongo lacks.
+
+## Anatomy (db-mongo)
+- `module.json` (not rendered): `{"id":"db-mongo","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"database","placement":{"mongo/**":"root","scripts/**":"root"},"units":[{"id":"mongo","kind":"database","language":"mongodb","path":"mongo"}]}`
+- `<path>/`: compose.yml, compose.observability.yml, image.lock (images pinned by digest), Makefile (targets check-fast, verify, test), README.md, CLIENT.md, .gitignore, conf/, bootstrap/ (init, roles, migrate, tls-init), migrations/, schemas/, indexes/, queries/, gates/ (plan check), secrets/*.example, observability/{required-metrics.txt, RUNBOOK.md, image.lock, alerts/*.rules.yml + *.rules.test.yml}.
+- `scripts/<x>-check.sh`: hermetic static gate (bash + python3, no docker, no network), its rules listed in the header.
+- `scripts/<x>-live.sh`: needs Docker; brings the stack up, runs migrations, probes, tears down. Not run in CI.
+- `scripts/tests/<x>-selftest.sh`: one mutation per rule of the check, hermetic, a few seconds.
+
+## Contract (scripts/assemble.py docstring, lines 1-250)
+- id == directory name; every source file must match a placement glob (first match wins, no catch-all); unknown manifest key = exit 2 (MANIFEST_KEYS at :248).
+- `units: [{id, kind, language, path}]`; language regex `[a-z][a-z0-9]*`; for kind database the pair (kind, language) must be in FIXED_PATHS (assemble.py:262-268) — a NEW engine needs a row there AND the same row in `prod-new/modules/monorepo-root/scripts/monorepo_check.py` (KINDS :33-39, FIXED_PATHS :42-46). A selftest asserts both tables are equal and hard-codes their length (`scripts/tests/monorepo-root-ci-selftest.sh:1379`, `len(a) == 10`).
+- Other shared edit points (WIRING, done by the orchestrator's wiring task, NOT by a module implementer): monorepo-ci-matrix.py:41, monorepo-ci.yml (:111 path regex, :231 run-step case), docs/repo-schema.md, monorepo-root README, `benchmarks/selftest-weights.tsv` (one row per selftest suite), `_shared/probes/probe-wiring.sh:182-216` (exemption rows for module scripts nothing invokes), `benchmarks/mutation-baseline.md`, `prod-architect/cards/` (a card's `tools:` must name the module id, or a row in coverage-ledger.tsv).
+
+## House rules for the module
+- Images pinned by digest in image.lock; licence of the engine stated in README (and it must be an open-source licence).
+- Born with probes and metrics: an exporter, required-metrics.txt, alert rules WITH a rules test file, a RUNBOOK.
+- Least privilege: separate roles for migration, application read-write, read-only, monitoring; no superuser for the app; TLS on by default where the engine supports it; secrets only as `*.example` placeholders (never a real-looking value: the pinned secret scan must pass).
+- Migrations are forward-only files with a checksum/ledger table; a gate that reads query plans for the queries in queries/ (no full scan on the hot paths).
+- Every rule of the check has a mutation in the selftest that turns it RED, and the mutation is asserted applied.
+- Nothing vendor-branded in prose beyond the engine's own name; no text copied from books or papers.
+
+## Lessons from the first two modules' reviews (2026-12-07) — apply from the start
+- The check must PARSE, never grep one spelling. Reviewers bypassed: quoted / schema-qualified / lowercase identifiers, ALTER-added columns, flow-style and long-syntax compose ports, `network_mode: host`, a duplicate config key (the engine takes the LAST), a key under the wrong section, `GRANT ALL` vs `ALL PRIVILEGES`, backtick-quoted accounts, multi-line statements. Prefer introspecting the real result (apply migrations to a throwaway instance and read the catalog) where that is hermetic; otherwise tokenise (strip comments and strings, split statements) and enforce an ALLOWLIST, not a denylist.
+- Secrets: no password in env, argv, healthcheck `test:` lines or logs. Scan every string of every service for `*PWD=`, `*PASSWORD=`, `-p<x>`, `--password=`. Never build SQL by shell substitution of a secret; test a password containing `& ' \ $ "` and a space.
+- Hardening applies to EVERY service of every compose file (no counting).
+- Migration runner: a lock for the whole run; a dirty/started state; refuse transaction-control statements, `USE`, `DROP DATABASE`, GRANT in migration files; state whether DDL is transactional on this engine and what a half-failed migration leaves; test two migrators at once and a migration failing halfway.
+- Table rebuilds / destructive migrations need an explicit mode with a row-count guard: a silent cascade delete was reproduced.
+- A collector or probe must never create the thing it observes; "up" must be false on a missing target.
+- Plan gates: seed data for every table + statistics before EXPLAIN; resolve aliases; walk every table of the plan; the expectation must name an existing index; say that plans on synthetic data can differ.
+- Backup/restore: RUN the drill live (backup → restore elsewhere → counts + checksum); a dedicated backup role; a backup-freshness metric and alert; a collector-staleness alert.
+- The live script needs its own mutation proof (a manual lane): break TLS / a grant / an index and see it go red.
+- Verify version-specific facts LIVE (`SELECT @@var`) and against the vendor's docs; defaults change between versions.
+- File modes for secrets: 0400/0600, never world-readable.
+
+## Second lesson (db-mysql round 2) — allowlists that fail closed
+- A denylist over a rich config language loses: the server accepts `loose-`, `skip-`, `enable-`, `disable-` prefixes, unambiguous option PREFIXES, and several option groups; compose accepts `include`, `extends`, `env_file`, long-syntax mounts. Write the check as an ALLOWLIST: explicit allowed groups/keys/values for the engine config; explicit allowed top-level and per-service keys for compose; explicit allowed environment variable names; explicit allowed mount sources. Unknown → FAIL.
+- One table of required settings, used by BOTH the hermetic check and the live read-back (`SELECT @@var` or the engine's equivalent), so a parse/semantics mismatch shows up live.
+- Prefer behaviour checks to text checks: run the function that writes a client option file and parse its OUTPUT.
+- No privilege SQL in shell files; only in the bootstrap SQL the role rule parses.
+- The migration ledger must not be writable or droppable by migration SQL: its own schema + a privilege boundary, proven live by a denied statement.
+- A live script must never discard the orchestrator's stderr; on failure print container state and health logs. A failure that passes on rerun is reproduced (back-to-back runs, teardown overlap), never retried.
