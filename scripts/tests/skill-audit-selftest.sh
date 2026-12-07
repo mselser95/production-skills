@@ -14,10 +14,10 @@ fail() { printf 'FAIL %s\n' "$1"; bad=$((bad + 1)); }
 run() { python3 -I -B "$1" --root "$2" --ledger "${3:-$2/ledger.tsv}" --today "$today" 2>&1; }
 
 mk() { # mk DIR : a clean two-skill, one-agent tree
-  local d="$1"; mkdir -p "$d/prod-a/references" "$d/prod-b" "$d/agents" "$d/benchmarks"
-  printf '%s\n' '---' 'name: prod-a' 'description: >' '  Audits widgets. Use when the user asks to audit a widget.' '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
-  printf '# R\n' > "$d/prod-a/references/r.md"
-  printf '%s\n' '---' 'name: prod-b' 'description: >' '  Builds gadgets. Use when the user asks to build a gadget.' '---' '# B' > "$d/prod-b/SKILL.md"
+  local d="$1"; mkdir -p "$d/prod-a/references" "$d/prod-b" "$d/agents" "$d/benchmarks" "$d/_shared"
+  printf '%s\n' '---' 'name: prod-a' 'description: >' '  Audits widgets. Use when the user asks to audit a widget. Not for gadgets: prod-b.' '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
+  printf '# R\n' > "$d/prod-a/references/r.md"; echo ok > "$d/_shared/real.sh"; echo ok > "$d/_shared/opt.example.yaml"
+  printf '%s\n' '---' 'name: prod-b' 'description: >' '  Builds gadgets. Use when the user asks to build a gadget. Not for widgets (prod-a).' '---' '# B' > "$d/prod-b/SKILL.md"
   printf '%s\n' '---' 'name: prod-x' 'description: Scouts things.' 'model: haiku' 'tools: Read, Grep' '---' 'body' > "$d/agents/prod-x.md"
   printf 'skills=(prod-a prod-b)\n' > "$d/install.sh"
   printf '# max-rows: 0\n' > "$d/ledger.tsv"
@@ -118,6 +118,73 @@ printf '# max-rows: 1\n%s\n' "$(row mselser "$e91")" > "$d/ledger.tsv"; out="$(r
 sed 's/500, 90$/500, 900/' "$script" > "$tmp/mut-days.py"
 cmp -s "$script" "$tmp/mut-days.py" && fail "MAX_DAYS mutation not applied"
 out="$(run "$tmp/mut-days.py" "$d")"; [[ "$out" != *"[ledger-horizon]"* ]] && pass || fail "MAX_DAYS 900 still red at +91"
+# desc-no-exclusion / stale-path. The neuter disables the rule's LOGIC (predicate forced to pass), not its id.
+case_logic() { # case_logic RULE 'fixture mutation' 'sed expr for a copy of the script'
+  local rule="$1" mut="$2" sedx="$3" d="$tmp/lg-$1" out m="$tmp/lgmut-$1.py"
+  mk "$d"; (cd "$d" && eval "$mut")
+  out="$(run "$script" "$d")"; rc=$?
+  if [[ $rc -eq 1 && "$out" == *"[$rule]"* ]]; then pass; else fail "$rule: expected rc1 with [$rule], rc=$rc $out"; fi
+  sed "$sedx" "$script" > "$m"
+  if cmp -s "$script" "$m"; then fail "$rule: logic mutation not applied"; return; fi
+  out="$(run "$m" "$d")"; if [[ "$out" != *"[$rule]"* ]]; then pass; else fail "$rule: still red with its logic disabled"; fi
+}
+case_logic desc-no-exclusion 'sed -i.bak "s/ Not for gadgets: prod-b\\.//" prod-a/SKILL.md; rm prod-a/SKILL.md.bak' 's/^    return handoff or clause$/    return True/'
+case_logic stale-path 'echo "Run \`_shared/gone.sh\`." >> prod-a/SKILL.md' 's/if not os.path.exists(full) and not os.path.exists(stem + ".example" + ext):/if False:/'
+ex() { # ex TAG SED-EXPR : prod-a SKILL.md edited; sets out and rc
+  local d="$tmp/$1"; mk "$d"; sed -i.bak "$2" "$d/prod-a/SKILL.md"; rm "$d/prod-a/SKILL.md.bak"; out="$(run "$script" "$d")"; rc=$?
+}
+# junk "exclusions" and a hand-off to a skill that does not exist are red
+n=0
+for junk in 'Not for the faint of heart.' 'Remember not to skip.' 'Not when tired.' 'Do not use tabs.' 'Gadgets: prod-zzz.'; do
+  n=$((n + 1)); ex "junk$n" "s/Not for gadgets: prod-b\\./$junk/"
+  [[ $rc -eq 1 && "$out" == *"prod-a/SKILL.md [desc-no-exclusion]"* ]] && pass || fail "junk exclusion accepted ($junk): $out"
+done
+# genuine forms are green
+n=0
+for form in 'Use prod-b instead.' 'Gadgets (prod-b).' 'Not meant for live debugging.' 'Gadgets -> prod-b.' 'Do not use when idle at night.'; do
+  n=$((n + 1)); ex "genuine$n" "s/Not for gadgets: prod-b\\./$form/"
+  [[ $rc -eq 0 ]] && pass || fail "genuine exclusion rejected ($form): $out"
+done
+ex bare-never 's/ Not for gadgets: prod-b\./ Never forget widgets./'
+[[ $rc -eq 1 && "$out" == *"[desc-no-exclusion]"* ]] && pass || fail "bare 'never' counted as an exclusion: $out"
+ex handoff 's/Not for gadgets: prod-b\./Gadgets: prod-b./'
+[[ $rc -eq 0 ]] && pass || fail "hand-off 'X: prod-other' not accepted: $out"
+ex selfhand 's/Not for gadgets: prod-b\./Gadgets: prod-a./'
+[[ $rc -eq 1 && "$out" == *"[desc-no-exclusion]"* ]] && pass || fail "hand-off to itself accepted: $out"
+# stale-path: reference file, _shared, a renamed/deleted skill's namespace, a token wrapped across a line break
+d="$tmp/stale-ref"; mk "$d"; echo 'See `references/gone.md` and `prod-b/references/nope.md`.' >> "$d/prod-a/references/r.md"
+out="$(run "$script" "$d")"
+[[ "$out" == *"prod-a/references/r.md [stale-path]"*"references/gone.md"* && "$out" == *"prod-b/references/nope.md"* ]] && pass || fail "stale path in a reference file not red for both forms: $out"
+d="$tmp/stale-x"; mk "$d"; echo 'See `_shared/gone.sh`.' >> "$d/prod-a/SKILL.md"; out="$(run "$script" "$d")"
+[[ "$out" == *"prod-a/SKILL.md [stale-path]"*"_shared/gone.sh"* ]] && pass || fail "stale _shared path not named: $out"
+d="$tmp/stale-old"; mk "$d"; echo 'See `prod-old/references/x.md`.' >> "$d/prod-a/SKILL.md"; out="$(run "$script" "$d")"
+[[ "$out" == *"[stale-path]"*"prod-old/references/x.md"* ]] && pass || fail "path into a deleted skill not red: $out"
+d="$tmp/stale-wrap"; mk "$d"; printf 'See `_shared/\n  gone.sh` now.\n' >> "$d/prod-a/SKILL.md"; out="$(run "$script" "$d")"
+[[ "$out" == *"[stale-path]"*"_shared/gone.sh"* ]] && pass || fail "wrapped token not seen: $out"
+# only the DIRECT OBJECT of a generating verb is skipped, never the rest of the line
+n=0
+for pair in 'The probe writes `_shared/out.json`.|0' '`_shared/out.json` (generated).|0' 'It writes `_shared/out.json` and reads `_shared/gone.sh`.|1' 'The output lists `_shared/gone.sh`.|1'; do
+  n=$((n + 1)); d="$tmp/vobj$n"; mk "$d"; printf '%s\n' "${pair%|*}" >> "$d/prod-a/SKILL.md"; out="$(run "$script" "$d")"; rc=$?
+  [[ $rc -eq ${pair##*|} ]] && pass || fail "verb-object skip wrong (${pair%|*}) rc=$rc: $out"
+done
+# not a repo path, or exists: must stay green. scripts/ EXISTS in the fixture, so scripts/verify-standard.sh would be red if in scope.
+i=0
+while IFS= read -r line; do
+  i=$((i + 1)); d="$tmp/nowolf$i"; mk "$d"; mkdir "$d/scripts"; printf '%s\n' "$line" >> "$d/prod-a/SKILL.md"; out="$(run "$script" "$d")"; rc=$?
+  [[ $rc -eq 0 ]] && pass || fail "non-path cried wolf ($line): $out"
+done <<'EOT'
+Use `_shared/<name>.sh` here.
+Use `_shared/*.sh` here.
+Use `_shared/$VAR/x.sh` here.
+Target repo: `scripts/verify-standard.sh`, `internal/x/y.go`, `cmd/api/main.go`, `production.yaml`.
+See `https://example.com/a/b`.
+Copy `_shared/opt.yaml` from the example.
+Read `_shared/real.sh:12` and `prod-b/SKILL.md#top`.
+EOT
+d="$tmp/scope"; mk "$d"; mkdir "$d/scripts"; echo 'Target: `scripts/verify-standard.sh`.' >> "$d/prod-a/SKILL.md"
+sed 's/^NS_RE = re.compile(r"^(?:prod-/NS_RE = re.compile(r"^(?:scripts|prod-/' "$script" > "$tmp/mut-scope.py"
+cmp -s "$script" "$tmp/mut-scope.py" && fail "scope mutation not applied"
+out="$(run "$tmp/mut-scope.py" "$d")"; [[ "$out" == *"[stale-path]"*"scripts/verify-standard.sh"* ]] && pass || fail "target-repo case not discriminating: $out"
 # empty tree is never a pass
 mkdir "$tmp/empty"; run "$script" "$tmp/empty" >/dev/null; [[ $? -ne 0 ]] && pass || fail "empty tree passed"
 
