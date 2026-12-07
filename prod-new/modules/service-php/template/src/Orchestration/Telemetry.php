@@ -14,11 +14,11 @@ interface Telemetry
      *
      * @param non-empty-string                 $name
      * @param array<non-empty-string, string> $attributes
-     * @param callable(): T         $work
+     * @param \Closure(): T        $work
      *
      * @return T
      */
-    public function span(string $name, array $attributes, callable $work): mixed;
+    public function span(string $name, array $attributes, \Closure $work): mixed;
 
     public function command(string $command, Outcome $outcome): void;
 

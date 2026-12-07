@@ -15,6 +15,7 @@ final class Harness
     public const string TOKEN = 'test-token-0123456789';
 
     public readonly Service $service;
+    public readonly string $drainFile;
     public readonly InMemoryExporter $spans;
     /** @var resource */
     private $logStream;
@@ -23,11 +24,12 @@ final class Harness
     public function __construct(array $env = [])
     {
         $this->spans = new InMemoryExporter();
+        $this->drainFile = sys_get_temp_dir() . '/svc-drain-' . bin2hex(random_bytes(6));
         $stream = fopen('php://memory', 'w+b');
         \assert($stream !== false);
         $this->logStream = $stream;
         $this->service = Service::build(
-            Config::fromArray($env + ['APP_AUTH_TOKEN' => self::TOKEN, 'APP_REVISION' => 'test']),
+            Config::fromArray($env + ['APP_AUTH_TOKEN' => self::TOKEN, 'APP_REVISION' => 'test', 'APP_DRAIN_FILE' => $this->drainFile]),
             new \App\Shell\Observability\JsonLogger($stream, 'test'),
             $this->spans,
         );

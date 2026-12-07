@@ -51,7 +51,7 @@ final class OtelTelemetry implements Telemetry
         return $this->tracer;
     }
 
-    public function span(string $name, array $attributes, callable $work): mixed
+    public function span(string $name, array $attributes, \Closure $work): mixed
     {
         $span = $this->tracer->spanBuilder($name)->setSpanKind(SpanKind::KIND_INTERNAL)->startSpan();
         $span->setAttributes($attributes);

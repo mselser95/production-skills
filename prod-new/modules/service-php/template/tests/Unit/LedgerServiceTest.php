@@ -68,7 +68,7 @@ final class LedgerServiceTest extends TestCase
             /** @param list<string> $seen */
             public function __construct(public array &$seen) {}
 
-            public function span(string $name, array $attributes, callable $work): mixed
+            public function span(string $name, array $attributes, \Closure $work): mixed
             {
                 $this->seen[] = 'span:' . $name . json_encode($attributes, JSON_THROW_ON_ERROR);
 
@@ -95,7 +95,7 @@ final class LedgerServiceTest extends TestCase
     private static function silent(): Telemetry
     {
         return new class implements Telemetry {
-            public function span(string $name, array $attributes, callable $work): mixed
+            public function span(string $name, array $attributes, \Closure $work): mixed
             {
                 return $work();
             }

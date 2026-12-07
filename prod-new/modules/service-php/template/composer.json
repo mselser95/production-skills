@@ -61,18 +61,27 @@
         "fmt:check": "php-cs-fixer fix --dry-run --diff --config=.php-cs-fixer.dist.php",
         "fmt": "php-cs-fixer fix --config=.php-cs-fixer.dist.php",
         "stan": "phpstan analyse --configuration=phpstan.neon --memory-limit=512M --no-progress",
-        "boundaries": "deptrac analyse --config-file=deptrac.yaml --no-progress --fail-on-uncovered",
-        "test": "phpunit --configuration phpunit.xml.dist",
+        "boundaries": [
+            "deptrac analyse --config-file=deptrac.yaml --no-progress --fail-on-uncovered",
+            "php gates/policy.php"
+        ],
+        "test": [
+            "php gates/assert-junit.php --clear build/junit.xml",
+            "phpunit --configuration phpunit.xml.dist --log-junit=build/junit.xml",
+            "php gates/assert-junit.php build/junit.xml"
+        ],
+        "coverage": "PROP_RUNS=20 XDEBUG_MODE=coverage phpunit --configuration phpunit.xml.dist --coverage-xml=build/coverage/coverage-xml --log-junit=build/coverage/junit.xml",
         "mutation": [
             "@coverage",
-            "PROP_RUNS=20 infection --configuration=infection.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0"
+            "php gates/assert-infection.php --clear build/infection-summary.log",
+            "PROP_RUNS=20 infection --configuration=infection.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0",
+            "php gates/assert-infection.php build/infection-summary.log"
         ],
         "check": [
             "@fmt:check",
             "@stan",
             "@boundaries",
             "@test"
-        ],
-        "coverage": "PROP_RUNS=20 XDEBUG_MODE=coverage phpunit --configuration phpunit.xml.dist --coverage-xml=build/coverage/coverage-xml --log-junit=build/coverage/junit.xml"
+        ]
     }
 }

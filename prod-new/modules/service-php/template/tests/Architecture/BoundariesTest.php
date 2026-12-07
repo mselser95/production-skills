@@ -7,107 +7,160 @@ declare(strict_types=1);
 namespace App\Tests\Architecture;
 
 use App\Tests\Support\ZoneScanner;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * The policy of tests/Support/ZoneScanner.php run over the real tree, and over one snippet per spelling of every violation.
+ * Pinned by sha256 in the hermetic check. Neuter proof: ZONE_NEUTER=<rule> must turn at least one case red (see README).
+ */
 final class BoundariesTest extends TestCase
 {
-    private const array IMPURE = ['getenv', 'putenv', 'fopen', 'file_get_contents', 'file_put_contents', 'fwrite', 'time', 'microtime', 'hrtime', 'date', 'rand', 'mt_rand', 'random_int', 'random_bytes', 'uniqid', 'usleep', 'sleep', 'curl_init', 'header', 'error_log', 'call_user_func', 'call_user_func_array', 'class_exists', 'constant', 'unserialize', 'extract'];
+    public const array ALL_RULES = ['strict-types', 'suppression', 'error-silence', 'runtime-control', 'purity-call', 'purity-class', 'purity-node', 'dynamic-name', 'callable-type', 'literal-callable', 'constant-concat', 'namespace-path', 'env-read', 'zones', 'test-exit', 'test-skip'];
 
-    /**
-     * @param list<string> $allowedPrefixes
-     *
-     * @return list<string> the violations of one zone's file: a class outside the prefixes, an impure call, a dynamic construct, a float
-     */
-    private static function violations(string $source, array $allowedPrefixes, bool $pureCalls = true): array
+    private static function core(string $body, string $kind = 'core'): string
     {
-        $scan = ZoneScanner::scan($source);
-        $bad = [];
-        foreach ($scan['classes'] as $name) {
-            $ok = !str_contains($name, '\\');
-            foreach ($allowedPrefixes as $prefix) {
-                $ok = $ok || str_starts_with($name, $prefix);
-            }
-            if (!$ok) {
-                $bad[] = 'depends on ' . $name;
-            }
-        }
-        foreach ($pureCalls ? $scan['functions'] : [] as $fn) {
-            if (\in_array(strtolower($fn), self::IMPURE, true)) {
-                $bad[] = 'calls ' . $fn;
-            }
-        }
-        foreach ($scan['dynamic'] as $d) {
-            $bad[] = $d;
-        }
-        if ($scan['floats'] > 0) {
-            $bad[] = 'uses float';
-        }
-        if ($scan['env'] > 0) {
-            $bad[] = 'reads the environment';
-        }
-
-        return $bad;
+        return "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\" . ($kind === 'core' ? 'Core' : 'Orchestration') . ";\n\nfinal class A\n{\n" . $body . "\n}\n";
     }
 
-    public function testTheCoreDependsOnNothingOutsideItself(): void
+    private static function plain(string $ns, string $body): string
     {
-        $files = ZoneScanner::files(__DIR__ . '/../../src/Core');
-        self::assertGreaterThanOrEqual(7, \count($files), 'an empty or unfound zone proves nothing');
-        foreach ($files as $file) {
-            self::assertSame([], self::violations((string) file_get_contents($file), ['App\\Core\\']), $file);
+        return "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\{$ns};\n\nfinal class A\n{\n" . $body . "\n}\n";
+    }
+
+    /** @return iterable<string, array{string, string, string, string}> name => [kind, rel, source, rule] */
+    public static function violations(): iterable
+    {
+        $c = static fn(string $b): string => self::core($b);
+        $cases = [
+            'new DateTimeImmutable' => ['core', 'src/Core/A.php', $c('public function f(): object { return new \DateTimeImmutable(); }'), 'purity-class'],
+            'shell_exec' => ['core', 'src/Core/A.php', $c('public function f(): void { shell_exec("x"); }'), 'purity-call'],
+            'exec' => ['core', 'src/Core/A.php', $c('public function f(): void { \exec("x"); }'), 'purity-call'],
+            'backticks' => ['core', 'src/Core/A.php', $c('public function f(): void { `ls`; }'), 'purity-node'],
+            'str_shuffle' => ['core', 'src/Core/A.php', $c('public function f(): string { return str_shuffle("ab"); }'), 'purity-call'],
+            'lcg_value' => ['core', 'src/Core/A.php', $c('public function f(): void { lcg_value(); }'), 'purity-call'],
+            'file_put_contents' => ['core', 'src/Core/A.php', $c('public function f(): void { file_put_contents("a", "b"); }'), 'purity-call'],
+            '$_REQUEST' => ['core', 'src/Core/A.php', $c('public function f(): mixed { return $_REQUEST["x"]; }'), 'env-read'],
+            '$_SESSION' => ['core', 'src/Core/A.php', $c('public function f(): mixed { return $_SESSION["x"]; }'), 'env-read'],
+            'variable variable with a literal' => ['core', 'src/Core/A.php', $c('public function f(): mixed { return ${"_ENV"}; }'), 'dynamic-name'],
+            'echo' => ['core', 'src/Core/A.php', $c('public function f(): void { echo "x"; }'), 'purity-node'],
+            'print' => ['core', 'src/Core/A.php', $c('public function f(): void { print "x"; }'), 'purity-node'],
+            'exit' => ['core', 'src/Core/A.php', $c('public function f(): void { exit(0); }'), 'purity-node'],
+            'string callable built by concatenation' => ['core', 'src/Core/A.php', $c('public function f(array $x): array { return array_filter($x, \'App\\\\Shell\\\\\' . \'f\'); }'), 'constant-concat'],
+            'Closure::fromCallable' => ['orchestration', 'src/Orchestration/A.php', self::core('public function f(): \Closure { return \Closure::fromCallable("x"); }', 'orchestration'), 'purity-class'],
+            'array_map getenv' => ['core', 'src/Core/A.php', $c('public function f(array $x): array { return array_map(\'getenv\', $x); }'), 'env-read'],
+            'class_alias' => ['core', 'src/Core/A.php', $c('public function f(): void { class_alias("A", "B"); }'), 'purity-call'],
+            'typed static property' => ['core', 'src/Core/A.php', $c('private static int $n = 0;'), 'purity-node'],
+            'static property fetch' => ['core', 'src/Core/A.php', $c('public function f(): int { return self::$n; }'), 'purity-node'],
+            'include without parentheses' => ['core', 'src/Core/A.php', $c('public function f(): void { include "x.php"; }'), 'purity-node'],
+            'require_once' => ['core', 'src/Core/A.php', $c('public function f(): void { require_once "x.php"; }'), 'purity-node'],
+            'new by variable' => ['core', 'src/Core/A.php', $c('public function f(string $n): object { return new $n(); }'), 'dynamic-name'],
+            'variable function' => ['core', 'src/Core/A.php', $c('public function f(string $n): mixed { return $n(); }'), 'dynamic-name'],
+            'dynamic method' => ['core', 'src/Core/A.php', $c('public function f(object $o, string $m): mixed { return $o->$m(); }'), 'dynamic-name'],
+            'float parameter' => ['core', 'src/Core/A.php', $c('public function f(float $x): int { return 1; }'), 'purity-node'],
+            'float literal' => ['core', 'src/Core/A.php', $c('public function f(): int { return (int) 1.5; }'), 'purity-node'],
+            'callable parameter' => ['orchestration', 'src/Orchestration/A.php', self::core('public function f(callable $c): void {}', 'orchestration'), 'callable-type'],
+            'eval' => ['core', 'src/Core/A.php', $c('public function f(): void { eval("x"); }'), 'purity-node'],
+            'global' => ['core', 'src/Core/A.php', $c('public function f(): void { global $x; }'), 'purity-node'],
+            'static variable' => ['core', 'src/Core/A.php', $c('public function f(): void { static $n = 0; }'), 'purity-node'],
+            'error silencing' => ['core', 'src/Core/A.php', $c('public function f(): void { @strlen("x"); }'), 'error-silence'],
+            'ini_set' => ['core', 'src/Core/A.php', $c('public function f(): void { ini_set("a", "b"); }'), 'runtime-control'],
+            'core imports the shell' => ['core', 'src/Core/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Core;\n\nuse App\\Shell\\Config;\n\nfinal class A {}\n", 'purity-class'],
+            'core group use of the shell' => ['core', 'src/Core/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Core;\n\nuse App\\{Shell\\Config};\n\nfinal class A {}\n", 'purity-class'],
+            'core extends a psr class' => ['core', 'src/Core/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Core;\n\nfinal class A extends \\Psr\\Log\\AbstractLogger {}\n", 'purity-class'],
+            'class name in a string' => ['core', 'src/Core/A.php', $c('public const X = "App\\\\Shell\\\\Config";'), 'literal-callable'],
+            'function name in a string' => ['core', 'src/Core/A.php', $c('public const X = "time";'), 'literal-callable'],
+            'namespace does not follow the path' => ['core', 'src/Core/A.php', self::plain('Shell', ''), 'namespace-path'],
+            'orchestration imports the shell' => ['orchestration', 'src/Orchestration/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Orchestration;\n\nuse App\\Shell\\Config;\n\nfinal class A {}\n", 'purity-class'],
+            'strict_types missing' => ['core', 'src/Core/A.php', "<?php\n\nnamespace App\\Core;\n\nfinal class A {}\n", 'strict-types'],
+            'strict_types=0' => ['core', 'src/Core/A.php', "<?php\n\ndeclare(strict_types=0);\n\nnamespace App\\Core;\n\nfinal class A {}\n", 'strict-types'],
+            'suppression comment' => ['core', 'src/Core/A.php', $c('// @phpstan-ignore-next-line' . "\n" . 'public function f(): void {}'), 'suppression'],
+            'suppression spelled PHPStan-Ignore' => ['core', 'src/Core/A.php', $c('/* PHPStan-Ignore line */ public function f(): void {}'), 'suppression'],
+            'coverage ignore' => ['core', 'src/Core/A.php', $c('/** @codeCoverageIgnore */ public function f(): void {}'), 'suppression'],
+            'getenv in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): mixed { return getenv("X"); }'), 'env-read'],
+            'fully qualified getenv in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): mixed { return \getenv("X"); }'), 'env-read'],
+            '$_SERVER in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): mixed { return $_SERVER["X"]; }'), 'env-read'],
+            'array_map getenv in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): array { return array_map("getenv", []); }'), 'env-read'],
+            'getenv name built by concatenation' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): mixed { $n = "get" . "env"; return $n; }'), 'constant-concat'],
+            'ini_get in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): mixed { return ini_get("x"); }'), 'env-read'],
+            'shell depends on an unlisted library' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): object { return new \Symfony\Component\Yaml\Yaml(); }'), 'zones'],
+            'exit in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { exit(0); } }\n", 'test-exit'],
+            'die in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { die; } }\n", 'test-exit'],
+            'shutdown function in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { register_shutdown_function(static fn(): bool => true); } }\n", 'test-exit'],
+            'markTestSkipped' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$this->markTestSkipped(); } }\n", 'test-skip'],
+            'markTestIncomplete' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$this->markTestIncomplete(); } }\n", 'test-skip'],
+            'expectNotToPerformAssertions' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$this->expectNotToPerformAssertions(); } }\n", 'test-skip'],
+            'RequiresPhp attribute' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nuse PHPUnit\\Framework\\Attributes\\RequiresPhp;\n\nfinal class ATest { #[RequiresPhp('< 8.0')] public function testX(): void {} }\n", 'test-skip'],
+            'DoesNotPerformAssertions attribute' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { #[\\PHPUnit\\Framework\\Attributes\\DoesNotPerformAssertions] public function testX(): void {} }\n", 'test-skip'],
+            '@requires annotation' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { /** @requires PHP 99 */ public function testX(): void {} }\n", 'suppression'],
+            'variable function in orchestration' => ['orchestration', 'src/Orchestration/A.php', self::core('public function f(\Closure $c): mixed { return $c(); }', 'orchestration'), 'dynamic-name'],
+            'exit in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): void { exit(1); }'), 'purity-node'],
+        ];
+        foreach ($cases as $name => $case) {
+            yield $name => [$case[0], $case[1], $case[2], $case[3]];
         }
     }
 
-    public function testTheOrchestrationDependsOnTheCoreAndItselfOnly(): void
+    /** @return iterable<string, array{string, string, string}> */
+    public static function controls(): iterable
     {
-        $files = ZoneScanner::files(__DIR__ . '/../../src/Orchestration');
-        self::assertGreaterThanOrEqual(4, \count($files));
-        foreach ($files as $file) {
-            self::assertSame([], self::violations((string) file_get_contents($file), ['App\\Core\\', 'App\\Orchestration\\']), $file);
-        }
+        yield 'a pure core class' => ['core', 'src/Core/A.php', self::core('public function f(int $a): int { return \count([$a]) + intdiv($a, 2); }' . "\n" . 'public function g(): void { throw new \DomainException("x"); }')];
+        yield 'orchestration may name a Closure and Core' => ['orchestration', 'src/Orchestration/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Orchestration;\n\nuse App\\Core\\Ledger;\n\nfinal class A { public function f(\\Closure \$c, Ledger \$l): int { return \$l->balance; } }\n"];
+        yield 'the shell may use psr and the sdk' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(\Psr\Log\LoggerInterface $l): void { $l->info("x"); echo "ok"; }')];
+        yield 'Config.php may read the environment' => ['shell', 'src/Shell/Config.php', self::plain('Shell', 'public function f(): mixed { return getenv("X"); }')];
+        yield 'the shell may call a closure' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(\Closure $c): mixed { return $c(); }')];
+        yield 'the entry script may exit' => ['public', 'public/index.php', "<?php\n\ndeclare(strict_types=1);\n\nexit(0);\n"];
+        yield 'a gate script may exit' => ['gate', 'gates/assert.php', "<?php\n\ndeclare(strict_types=1);\n\nexit(0);\n"];
+        yield 'a test with an assertion' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { self::assertTrue(true); } }\n"];
     }
 
-    public function testNoFloatsAnywhereInTheDomainAndOrchestration(): void
+    /** @param string $rule */
+    #[DataProvider('violations')]
+    public function testThePolicyFlagsEverySpellingOfAViolation(string $kind, string $rel, string $source, string $rule): void
     {
-        foreach (['Core', 'Orchestration'] as $zone) {
-            foreach (ZoneScanner::files(__DIR__ . '/../../src/' . $zone) as $file) {
-                self::assertSame(0, ZoneScanner::scan((string) file_get_contents($file))['floats'], $file);
-            }
+        $found = ZoneScanner::scan($source, $kind, $rel);
+        self::assertNotSame([], array_filter($found, static fn(string $m): bool => str_starts_with($m, $rule . ':')), 'expected a ' . $rule . ' finding, got: ' . implode(' | ', $found));
+    }
+
+    #[DataProvider('controls')]
+    public function testTheControlsStayGreen(string $kind, string $rel, string $source): void
+    {
+        self::assertSame([], ZoneScanner::scan($source, $kind, $rel));
+    }
+
+    public function testEveryRuleHasACase(): void
+    {
+        $used = [];
+        foreach (self::violations() as $case) {
+            $used[$case[3]] = true;
         }
+        $rules = array_keys($used);
+        sort($rules);
+        $all = self::ALL_RULES;
+        sort($all);
+        self::assertSame($all, $rules);
+    }
+
+    public function testTheWholeTreeIsClean(): void
+    {
+        $root = \dirname(__DIR__, 2);
+        $map = ZoneScanner::classify($root);
+        self::assertGreaterThanOrEqual(30, \count($map), 'an empty or unfound tree proves nothing');
+        $kinds = array_count_values($map);
+        self::assertGreaterThanOrEqual(7, $kinds['core'] ?? 0);
+        self::assertGreaterThanOrEqual(4, $kinds['orchestration'] ?? 0);
+        self::assertSame([], ZoneScanner::scanTree($root));
     }
 
     public function testOnlyTheConfigFileReadsTheProcessEnvironment(): void
     {
-        $files = [...ZoneScanner::files(__DIR__ . '/../../src'), ...ZoneScanner::files(__DIR__ . '/../../public')];
+        $root = \dirname(__DIR__, 2);
         $readers = [];
-        foreach ($files as $file) {
-            if (ZoneScanner::scan((string) file_get_contents($file))['env'] > 0) {
-                $readers[] = basename($file);
+        foreach (ZoneScanner::classify($root) as $rel => $kind) {
+            if (\in_array($kind, ['core', 'orchestration', 'shell', 'public'], true) && str_contains((string) file_get_contents($root . '/' . $rel), 'getenv(')) {
+                $readers[] = basename($rel);
             }
         }
         self::assertSame(['Config.php'], $readers);
-    }
-
-    public function testTheScannerSeesAViolationInEverySpelling(): void
-    {
-        $core = ['App\\Core\\'];
-        $cases = [
-            'use of the shell' => "<?php namespace App\\Core; use App\\Shell\\Config; final class A { public function f(): Config { return new Config(); } }",
-            'fully qualified in a type' => "<?php namespace App\\Core; final class A { public function f(\\App\\Shell\\Config \$c): void {} }",
-            'psr in an extends' => "<?php namespace App\\Core; final class A extends \\Psr\\Log\\AbstractLogger {}",
-            'static call' => "<?php namespace App\\Core; final class A { public function f(): void { \\OpenTelemetry\\API\\Globals::tracerProvider(); } }",
-            'instanceof' => "<?php namespace App\\Core; final class A { public function f(object \$o): bool { return \$o instanceof \\App\\Orchestration\\Outcome; } }",
-            'catch' => "<?php namespace App\\Core; final class A { public function f(): void { try {} catch (\\App\\Shell\\ConfigError) {} } }",
-            'getenv' => "<?php namespace App\\Core; final class A { public function f(): mixed { return getenv('X'); } }",
-            'getenv fully qualified' => "<?php namespace App\\Core; final class A { public function f(): mixed { return \\getenv('X'); } }",
-            'superglobal' => "<?php namespace App\\Core; final class A { public function f(): mixed { return \$_SERVER['X']; } }",
-            'variable function' => "<?php namespace App\\Core; final class A { public function f(string \$n): mixed { return \$n(); } }",
-            'new by name' => "<?php namespace App\\Core; final class A { public function f(string \$n): object { return new \$n(); } }",
-            'float literal' => "<?php namespace App\\Core; final class A { public function f(): int { return (int) 1.5; } }",
-        ];
-        foreach ($cases as $name => $source) {
-            self::assertNotSame([], self::violations($source, $core), $name . ' was not detected');
-        }
-        self::assertSame([], self::violations("<?php namespace App\\Core; final class A { public function f(): \\DomainException { return new \\DomainException('x'); } }", $core), 'control: a builtin is fine');
     }
 }

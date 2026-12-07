@@ -18,9 +18,9 @@ final class ConfigTest extends TestCase
     public function testDefaultsAndOverrides(): void
     {
         $c = Config::fromArray(['APP_AUTH_TOKEN' => self::TOKEN]);
-        self::assertSame(['dev', 4096, 1000], [$c->revision, $c->maxBodyBytes, $c->maxRequests]);
-        $c = Config::fromArray(['APP_AUTH_TOKEN' => self::TOKEN, 'APP_REVISION' => 'r1', 'APP_MAX_BODY_BYTES' => '10', 'APP_MAX_REQUESTS' => '7']);
-        self::assertSame(['r1', 10, 7], [$c->revision, $c->maxBodyBytes, $c->maxRequests]);
+        self::assertSame(['dev', 4096, 1000, '/tmp/drain'], [$c->revision, $c->maxBodyBytes, $c->maxRequests, $c->drainFile]);
+        $c = Config::fromArray(['APP_AUTH_TOKEN' => self::TOKEN, 'APP_REVISION' => 'r1', 'APP_MAX_BODY_BYTES' => '10', 'APP_MAX_REQUESTS' => '7', 'APP_DRAIN_FILE' => '/run/drain']);
+        self::assertSame(['r1', 10, 7, '/run/drain'], [$c->revision, $c->maxBodyBytes, $c->maxRequests, $c->drainFile]);
     }
 
     /** @return iterable<string, array{array<string, string>, string}> */
@@ -33,6 +33,8 @@ final class ConfigTest extends TestCase
         yield 'non numeric body' => [$t + ['APP_MAX_BODY_BYTES' => '12x'], 'APP_MAX_BODY_BYTES'];
         yield 'zero body' => [$t + ['APP_MAX_BODY_BYTES' => '0'], 'APP_MAX_BODY_BYTES'];
         yield 'huge body' => [$t + ['APP_MAX_BODY_BYTES' => '1048577'], 'APP_MAX_BODY_BYTES'];
+        yield 'relative drain file' => [$t + ['APP_DRAIN_FILE' => 'drain'], 'APP_DRAIN_FILE'];
+        yield 'drain file with ..' => [$t + ['APP_DRAIN_FILE' => '/tmp/../etc/x'], 'APP_DRAIN_FILE'];
         yield 'zero requests' => [$t + ['APP_MAX_REQUESTS' => '0'], 'APP_MAX_REQUESTS'];
     }
 

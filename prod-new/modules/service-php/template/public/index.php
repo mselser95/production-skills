@@ -28,7 +28,6 @@ $service = Service::build($config, new JsonLogger($stderr, $config->revision), n
 });
 $factory = new Psr17Factory();
 $creator = new ServerRequestCreator($factory, $factory, $factory, $factory);
-register_shutdown_function($service->readiness->drain(...));
 
 $serve = static function () use ($service, $creator): void {
     $response = $service->handler->handle($creator->fromGlobals());

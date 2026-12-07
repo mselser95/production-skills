@@ -74,12 +74,19 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: "0"
       - name: guard
         id: guard
         env:
           UNIT_DIR: ${{ inputs.working-directory }}
         run: |
           if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"; elif [ -f composer.json ] && [ -f image.lock ] && [ -f Dockerfile ]; then echo "unit=true" >> "$GITHUB_OUTPUT"; else echo "::error::no PHP unit here: composer.json, image.lock and Dockerfile are missing and no working-directory was given"; exit 1; fi
+      - name: base-ref check
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          p="$(git rev-parse --show-prefix)"; if git show "$BASE_SHA:${p}gates/base-check.sh" > "$RUNNER_TEMP/base-check.sh" 2>/dev/null; then bash "$RUNNER_TEMP/base-check.sh" "$BASE_SHA"; else echo "::notice::no base-check.sh at the base ref (first adoption of the unit)"; fi
       - if: steps.guard.outputs.unit == 'true'
         run: make check-fast
 

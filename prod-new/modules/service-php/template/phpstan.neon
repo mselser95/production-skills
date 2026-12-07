@@ -11,6 +11,7 @@ parameters:
         - src
         - tests
         - public
+        - gates
     treatPhpDocTypesAsCertain: false
     reportUnmatchedIgnoredErrors: true
     checkTooWideReturnTypesInProtectedAndPublicMethods: true

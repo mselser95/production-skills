@@ -67,9 +67,18 @@ final class HttpApiTest extends TestCase
         $h = new Harness();
         self::assertSame(200, $h->send('GET', '/healthz')->getStatusCode());
         self::assertSame(200, $h->send('GET', '/readyz')->getStatusCode());
+        touch($h->drainFile);
+        try {
+            $r = $h->send('GET', '/readyz');
+            self::assertSame(503, $r->getStatusCode());
+            self::assertSame('{"status":"draining"}', (string) $r->getBody());
+            self::assertSame(200, $h->send('GET', '/healthz')->getStatusCode());
+        } finally {
+            unlink($h->drainFile);
+        }
+        self::assertSame(200, $h->send('GET', '/readyz')->getStatusCode());
         $h->service->readiness->drain();
         self::assertSame(503, $h->send('GET', '/readyz')->getStatusCode());
-        self::assertSame(200, $h->send('GET', '/healthz')->getStatusCode());
     }
 
     public function testRoutingIsClosed(): void

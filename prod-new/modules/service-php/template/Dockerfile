@@ -12,8 +12,15 @@ FROM ${PHP_IMAGE} AS dev
 # mbstring: PHPUnit requires it. Coverage driver: Xdebug built from a PINNED commit of its master branch, because
 # no release and no pcov built against PHP 8.6.0 on 2026-12-07 (PRACTICES.md). Gates only; the runtime stage has
 # neither. Replace with `xdebug` (a release) as soon as one builds.
-RUN apk add --no-cache bash && install-php-extensions mbstring xdebug/xdebug@61a5212380bbd6f4f173ac4b869ba43fc8f5168f
+ARG XDEBUG_COMMIT=61a5212380bbd6f4f173ac4b869ba43fc8f5168f
+ARG XDEBUG_SHA256=8631c07be81319b21ddf1c345d4ffe6340f32566544b63b5b7617f76cc4b760f
+RUN wget -qO /tmp/xdebug.tgz "https://codeload.github.com/xdebug/xdebug/tar.gz/${XDEBUG_COMMIT}" \
+ && echo "${XDEBUG_SHA256}  /tmp/xdebug.tgz" | sha256sum -c - && rm /tmp/xdebug.tgz \
+ && install-php-extensions mbstring xdebug/xdebug@${XDEBUG_COMMIT}
 ENV XDEBUG_MODE=off
+# Gates only: a killed property-test mutant reports a very large failure and exhausted the CLI default of 128M, which
+# Infection counted as an ERRORED mutant (an unknown, not a kill). The runtime stage keeps its own php.ini.
+RUN echo "memory_limit=512M" > /usr/local/etc/php/conf.d/zz-dev.ini
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
 ENV COMPOSER_ALLOW_SUPERUSER=0 COMPOSER_NO_INTERACTION=1 COMPOSER_HOME=/tmp/composer
 WORKDIR /app

@@ -61,10 +61,13 @@ purpose, with a spec entry).
   at max disagree about generics and double the suppression surface; PHPStan's rule extensions earn their place because
   strict-rules removes loose comparisons and dynamic calls, and the PHPUnit extension types the data providers and mocks.
 * Formatting: PHP-CS-Fixer in check mode (`@PER-CS3x0`), chosen over PHP_CodeSniffer because the same tool applies the fix.
-* Architecture: Deptrac (`--fail-on-uncovered`: a class in no layer fails) AND a PHPUnit architecture test that parses every
-  core file with `nikic/php-parser`, resolves names, and fails on any class outside `App\Core`, any impure call, any dynamic
-  construct and any float; the test proves itself on twelve violating snippets. The hermetic module check recomputes the zone
-  graph a third way (from `use` statements incl. group and alias forms, fully qualified names and namespace-relative names).
+* Architecture: Deptrac (`--fail-on-uncovered`: a class in no layer fails) AND a php-parser policy (`tests/Support/ZoneScanner.php`,
+  run by `php gates/policy.php` in `composer boundaries` and proven by the architecture test on violating snippets, one per
+  rule): Core and Orchestration are an ALLOWLIST of named pure builtins, zone classes and exception types, with no variable
+  function, class, method or variable, no callable type, no string that names a function or class, no output, `exit`, include,
+  backtick, static state or float; the shell reads the environment only in `Config.php`; test files cannot exit, skip or
+  register a shutdown function. The hermetic module check does NOT parse PHP: it pins these scripts by sha256 and verifies
+  that the composer scripts run them; PHP questions are answered by PHP's own parser, inside the gate.
 * Tests: PHPUnit 12 with `failOnWarning/Risky/Deprecation/Notice/EmptyTestSuite`, three lanes (unit, contract, architecture).
   Property tests use `giorgiosironi/eris` (QuickCheck-style, generators and shrinking; resolved 1.4.0 works with PHPUnit 12,
   most recent maintained option at the time; `innmind/black-box` is the alternative if Eris stalls). Run count: 100 locally,

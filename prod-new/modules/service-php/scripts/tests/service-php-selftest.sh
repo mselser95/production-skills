@@ -65,25 +65,7 @@ green() {
   cp -p "$work/orig" "$u/$f"
 }
 
-L=src/Core/Ledger.php
-case_ "strict_types=0"              strict-types "switches strict_types off" src/Core/Amount.php 'strict_types=1' 'strict_types=0'
-case_ "strict_types missing (test)" strict-types "tests/Unit/LedgerTest.php does not open" tests/Unit/LedgerTest.php 'declare(strict_types=1);' '// none'
-case_ "core uses the shell"         zones "depends on App.Shell.Config" $L 'final readonly class Ledger' 'use App\Shell\Config;
-final readonly class Ledger'
-case_ "core fully qualified psr"    zones "Psr.Log" src/Core/InvalidInput.php 'extends \DomainException' 'extends \Psr\Log\NullLogger'
-case_ "core group use"              zones "App.Shell.Config" $L 'final readonly class Ledger' 'use App\{Shell\Config, Core\Amount};
-final readonly class Ledger'
-case_ "core aliased import"         zones "App.Shell.Config" $L 'final readonly class Ledger' 'use App\Shell\Config as Cfg;
-final readonly class Ledger'
-case_ "core class name in a string" zones "loading by name" $L 'return new self(0, []);' "\$x = 'App\\Shell\\Config'; return new self(0, []);"
-case_ "core calls getenv"           zones "getenv" $L 'return new self(0, []);' "getenv('X'); return new self(0, []);"
-case_ "core uses a float"           zones "float" $L 'return new self(0, []);' 'return new self((int) 1.5, []);'
-case_ "core calls a variable function" zones "dynamic, impure" $L 'return new self(0, []);' '$f = "time"; $f(); return new self(0, []);'
-case_ "core reflection"             zones "Reflection" $L 'return new self(0, []);' 'new \ReflectionClass(self::class); return new self(0, []);'
-case_ "orchestration uses the shell" zones "depends on App.Shell.MemoryEventLog" src/Orchestration/LedgerService.php 'final class LedgerService' 'use App\Shell\MemoryEventLog;
-final class LedgerService'
-case_ "namespace does not follow the path" zones "does not follow its path" src/Core/Kind.php 'namespace App\Core;' 'namespace App\Shell;'
-case_add "a fourth zone"            zones "exactly the zones" src/Extra/Thing.php '<?php
+case_add "a fourth zone"            file-allowlist "holds only .php files inside the three zones" src/Extra/Thing.php '<?php
 
 declare(strict_types=1);
 
@@ -91,7 +73,6 @@ namespace App\Extra;
 
 final class Thing {}
 '
-case_ "env read in Service"         config-one-place "found in" src/Shell/Service.php '$logger->info(' 'getenv("X"); $logger->info('
 case_ "undocumented config key"     config-keys "README documents" README.md '`APP_REVISION`' '`APP_GHOST`'
 case_ "stan level 8"                phpstan-level "must be max" phpstan.neon 'level: max' 'level: 8'
 case_ "stan baseline"               phpstan "baseline" phpstan.neon '    treatPhpDocTypesAsCertain: false' '    treatPhpDocTypesAsCertain: false
@@ -101,17 +82,6 @@ case_ "stan ignoreErrors"           phpstan "ignoreErrors" phpstan.neon '    tre
         - "#x#"'
 case_ "stan strict rules dropped"   phpstan "includes must be exactly" phpstan.neon '    - vendor/phpstan/phpstan-strict-rules/rules.neon
 ' ''
-case_ "suppression comment"         suppressions "suppression comment" src/Core/Kind.php 'enum Kind' '// @phpstan-ignore-next-line
-enum Kind'
-case_ "suppression spelled PHPStan-Ignore" suppressions "suppression comment" src/Core/Kind.php 'enum Kind' '/* PHPStan-Ignore line */
-enum Kind'
-case_ "coverage ignore"             suppressions "suppression comment" src/Core/Kind.php 'enum Kind' '/** @codeCoverageIgnore */
-enum Kind'
-case_ "infection ignore"            suppressions "suppression comment" src/Core/Kind.php 'enum Kind' '// @infection-ignore-all
-enum Kind'
-case_ "error silencing operator"    suppressions "error silencing" src/Shell/Service.php '$logger->info(' '@file_get_contents("x"); $logger->info('
-case_ "ini_set in code"             suppressions "ini_set" src/Shell/Service.php '$logger->info(' 'ini_set("display_errors", "1"); $logger->info('
-green "suppression text inside a string literal" src/Core/Kind.php 'enum Kind' 'const X = "@phpstan-ignore"; enum Kind'
 case_ "caret floor becomes *"       composer-json "not a caret floor" composer.json '"psr/log": "^3.0.2"' '"psr/log": "*"'
 case_ "dev-main constraint"         composer-json "not a caret floor" composer.json '"psr/log": "^3.0.2"' '"psr/log": "dev-main"'
 case_ "repositories key"            composer-json "outside the allowlist" composer.json '"autoload": {' '"repositories": [], "autoload": {'
@@ -178,6 +148,75 @@ if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = build-outputs ]; then
     git -C "$u" rm -q -f --cached vendor/tracked.php 2>/dev/null; rm -rf "${u:?}/vendor" "${u:?}/.git"
   fi
 fi
+# ---- review round 2: B1 base-ref check, B2 lock sources, B3 test gate, B4 policy wiring, closed world
+lockmut() { # <name> <python expression on package dict p of psr/log> <fragment>
+  local name="$1" expr="$2" frag="$3"; [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = lock-sources ] || return 0
+  cp -p "$u/composer.lock" "$work/lockorig"
+  python3 - "$u/composer.lock" "$expr" <<'PY'
+import json, sys
+p_, e = sys.argv[1:3]; d = json.load(open(p_))
+for p in d["packages"] + d["packages-dev"]:
+    if p["name"] == "psr/log":
+        exec(e)
+json.dump(d, open(p_, "w"), indent=4)
+PY
+  cmp -s "$u/composer.lock" "$work/lockorig" && { no "$name: the lock did not change"; return; }
+  local o; o="$(run)"
+  if grep -E -q "^FAIL lock-sources: psr/log.*($frag)" <<<"$o"; then ok "$name -> RED (lock-sources)"; else no "$name stayed green or lacks lock-sources/$frag: $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
+  cp -p "$work/lockorig" "$u/composer.lock"
+}
+lockmut "lock: dist owner swapped"  'p["dist"]["url"] = p["dist"]["url"].replace("repos/php-fig", "repos/evil")' "same GitHub repository"
+lockmut "lock: source repo swapped" 'p["source"]["url"] = "https://github.com/evil/log.git"' "same GitHub repository"
+lockmut "lock: autoload.files added" 'p["autoload"]["files"] = ["x.php"]' "changed"
+lockmut "lock: bin added"           'p["bin"] = ["bin/x"]' "changed"
+lockmut "lock: plugin class added"  'p["type"] = "composer-plugin"; p["extra"] = {"class": "X\\P"}' "changed"
+lockmut "lock: version outside the caret" 'p["version"] = "9.0.0"' "does not satisfy"
+lockmut "lock: source commit swapped" 'p["source"]["reference"] = "0" * 40' "same GitHub repository"
+case_ "phpunit failOnSkipped dropped" quality-configs "failOnSkipped" phpunit.xml.dist 'failOnSkipped="true"' 'failOnSkipped="false"'
+case_ "phpunit failOnIncomplete dropped" quality-configs "failOnIncomplete" phpunit.xml.dist 'failOnIncomplete="true"' ''
+case_ "phpunit tests-without-assertions allowed" quality-configs "beStrictAboutTestsThatDoNotTestAnything" phpunit.xml.dist 'beStrictAboutTestsThatDoNotTestAnything="true"' 'beStrictAboutTestsThatDoNotTestAnything="false"'
+case_ "test script without the junit assertion" composer-scripts "pinned set" composer.json '"php gates/assert-junit.php build/junit.xml"' '"true"'
+case_ "test script without the report clear" composer-scripts "pinned set" composer.json '"php gates/assert-junit.php --clear build/junit.xml"' '"true"'
+case_ "boundaries without the policy run" composer-scripts "pinned set" composer.json ',
+            "php gates/policy.php"' ''
+case_ "mutation without the zero-error assertion" composer-scripts "pinned set" composer.json '"php gates/assert-infection.php build/infection-summary.log"' '"true"'
+case_ "policy scanner edited"       pinned-infrastructure "ZoneScanner" tests/Support/ZoneScanner.php 'public static function scan(' 'public static function scan( /* weaker */ '
+case_ "architecture test edited"    pinned-infrastructure "BoundariesTest" tests/Architecture/BoundariesTest.php 'final class BoundariesTest' 'final class BoundariesTest /* weaker */'
+case_ "policy gate script edited"   pinned-infrastructure "policy.php" gates/policy.php 'count($map) < 30' 'count($map) < 1'
+case_ "junit assertion edited"      pinned-infrastructure "assert-junit" gates/assert-junit.php "'no assertions ran'" "'x'"
+case_ "infection assertion edited"  pinned-infrastructure "assert-infection" gates/assert-infection.php "'Timed Out'" "'Skipped'"
+case_ "base-check edited"           pinned-infrastructure "base-check" gates/base-check.sh 'exit 1' 'exit 0'
+case_ "workflow without the base-ref step" workflow "base-ref check step" .github/workflows/php-unit.yml '      - name: base-ref check
+        if: github.event_name == '"'pull_request'"'' '      - name: base-ref check
+        if: github.event_name == '"'push'"''
+case_ "workflow with a shallow checkout" workflow "fetch-depth" .github/workflows/php-unit.yml 'fetch-depth: "0"' 'fetch-depth: "1"'
+case_ "dockerfile download without sha" dockerfile "outside the allowlist|floating tag, download" Dockerfile ' && echo "${XDEBUG_SHA256}  /tmp/xdebug.tgz" | sha256sum -c -' ''
+case_add "a shadow workflow"        file-allowlist "only workflow a unit carries" .github/workflows/shadow.yml 'name: x
+'
+case_add "tests/bootstrap.php"      file-allowlist "tests/ holds only" tests/bootstrap.php '<?php
+'
+case_add "php in ci/"               file-allowlist "tool configuration inside a data directory" ci/hook.php '<?php
+'
+
+# B1: the base-ref check against a throwaway git repository (the workflow step runs exactly gates/base-check.sh <base>)
+if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = base-ref ]; then
+  g="$work/g"; rm -rf "$g"; mkdir -p "$g"; cp -R "$u/." "$g/"; rm -rf "$g/scripts"
+  git -C "$g" init -q -b main 2>/dev/null || git -C "$g" init -q
+  git -C "$g" config user.email t@t; git -C "$g" config user.name t; git -C "$g" config commit.gpgsign false
+  git -C "$g" add -A >/dev/null; git -C "$g" commit -q -m base; base="$(git -C "$g" rev-parse HEAD)"
+  bc() { (cd "$g" && bash "$g/gates/base-check.sh" "$base" 2>&1); }
+  o="$(bc)"; rc=$?; [ $rc -eq 0 ] && ok "base-ref check: an unchanged pull request passes" || no "base-ref check control red: $(head -c 200 <<<"$o")"
+  printf '\n# weaker\n' >>"$g/gates/unit-check.py"
+  o="$(bc)"; rc=$?; { [ $rc -ne 0 ] && grep -q "differs from the base ref outside the pin tables" <<<"$o"; } && ok "base-ref check: an edit of gates/unit-check.py outside the pin tables -> RED" || no "base-ref check: an edited unit-check.py stayed green"
+  git -C "$g" checkout -q -- gates/unit-check.py
+  printf '\n# drift\n' >>"$g/Makefile"
+  o="$(bc)"; rc=$?; { [ $rc -ne 0 ] && grep -q "^FAIL pinned-infrastructure" <<<"$o"; } && ok "base-ref check: a pinned file edited without moving its pin -> RED" || no "base-ref check: a stale pin stayed green"
+  bash "$g/gates/repin.sh" "$g" >/dev/null
+  o="$(bc)"; rc=$?; { [ $rc -eq 0 ] && grep -q "^::notice::pin moved" <<<"$o"; } && ok "base-ref check: a deliberate repin passes and the moved pin is printed" || no "base-ref check: a repin was not printed or failed rc=$rc: $(grep -v '^::notice' <<<"$o" | head -c 300)"
+  git -C "$g" checkout -q -- . ; rm -f "$g/gates/unit-check.py"
+  o="$(bc)"; rc=$?; [ $rc -ne 0 ] && ok "base-ref check: a deleted gates/unit-check.py -> RED" || no "base-ref check: a deleted check stayed green"
+fi
+
 case_ "unit-check.py drift"         gate-pin "differs" gates/unit-check.py '"""service-php-check.py' '"""service-php-check.py (drift)'
 case_ "expose_php on"               php-ini "expose_php" docker/php-prod.ini 'expose_php = 0' 'expose_php = 1'
 case_ "validate_timestamps on"      php-ini "validate_timestamps" docker/php-prod.ini 'opcache.validate_timestamps = 0' 'opcache.validate_timestamps = 1'
@@ -229,9 +268,9 @@ fi
 probe() { # <wrapper> -> 0 when it behaves
   local w="$1" r1 o2 r2
   bash "$w" "$u" >/dev/null 2>&1; r1=$?
-  cp -p "$u/src/Core/Kind.php" "$work/k"; printf '\n// @phpstan-ignore-next-line\n' >>"$u/src/Core/Kind.php"
-  o2="$(bash "$w" "$u" 2>&1)"; r2=$?; cp -p "$work/k" "$u/src/Core/Kind.php"
-  [ $r1 -eq 0 ] && [ $r2 -eq 1 ] && grep -q "^FAIL suppressions" <<<"$o2"
+  cp -p "$u/gates/in-php.sh" "$work/k"; printf '\n# drift\n' >>"$u/gates/in-php.sh"
+  o2="$(bash "$w" "$u" 2>&1)"; r2=$?; cp -p "$work/k" "$u/gates/in-php.sh"
+  [ $r1 -eq 0 ] && [ $r2 -eq 1 ] && grep -q "^FAIL pinned-infrastructure" <<<"$o2"
 }
 if [ -z "${ONLY_RULE:-}" ]; then
   probe "$wrapper" && ok "shipped wrapper: clean rc 0, broken rc 1 with a FAIL line" || no "shipped wrapper misbehaves"

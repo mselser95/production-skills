@@ -60,7 +60,8 @@ final class ProvenanceTest extends TestCase
     public function testEveryTestFileOpensWithAVerifiesHeaderOfDeclaredClauses(): void
     {
         $declared = array_keys(self::ids());
-        $files = ZoneScanner::files(__DIR__ . '/..');
+        $root = \dirname(__DIR__, 2);
+        $files = array_map(static fn(string $rel): string => $root . '/' . $rel, array_keys(ZoneScanner::classify($root)));
         $count = 0;
         foreach ($files as $file) {
             if (!str_ends_with($file, 'Test.php')) {

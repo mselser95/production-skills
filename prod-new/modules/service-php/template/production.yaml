@@ -42,9 +42,9 @@ capabilities:
 implemented:
   gates_exist: tests/Unit/ProvenanceTest.php::testEveryGateProductionYamlNamesIsARealMakeTargetWithARecipe
   provenance_headers: tests/Unit/ProvenanceTest.php::testEveryTestFileOpensWithAVerifiesHeaderOfDeclaredClauses
-  zones_enforced: tests/Architecture/BoundariesTest.php::testTheCoreDependsOnNothingOutsideItself
-  domain_is_pure: tests/Architecture/BoundariesTest.php::testTheOrchestrationDependsOnTheCoreAndItselfOnly
-  no_float_money: tests/Architecture/BoundariesTest.php::testNoFloatsAnywhereInTheDomainAndOrchestration
+  zones_enforced: tests/Architecture/BoundariesTest.php::testThePolicyFlagsEverySpellingOfAViolation
+  domain_is_pure: tests/Architecture/BoundariesTest.php::testTheWholeTreeIsClean
+  no_float_money: tests/Architecture/BoundariesTest.php::testThePolicyFlagsEverySpellingOfAViolation
   config_in_one_place: tests/Architecture/BoundariesTest.php::testOnlyTheConfigFileReadsTheProcessEnvironment
   observability_contract: tests/Contract/ObservabilityTest.php::testARealMetricsScrapeExposesExactlyTheDeclaredSeriesAndLabels
   refuses_bad_config: tests/Unit/ConfigTest.php::testTheErrorNamesTheVariableAndNeverTheRejectedValue

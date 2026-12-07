@@ -24,7 +24,7 @@ final readonly class Service
     public static function build(Config $config, LoggerInterface $logger, SpanExporterInterface $spans): self
     {
         $telemetry = new OtelTelemetry($spans, $config->revision);
-        $readiness = new Readiness();
+        $readiness = new Readiness($config->drainFile);
         $router = new Router(new LedgerService(new MemoryEventLog(), $telemetry), $telemetry, $readiness, $config->authToken);
         $handler = new Pipeline(
             [new Observe($telemetry), new ErrorBoundary($logger), new Hardening($config->maxBodyBytes)],
