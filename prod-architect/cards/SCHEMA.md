@@ -66,22 +66,33 @@ blank line) and every HTML comment is a quoted span with the 25-word cap below.
 
 ## Reasons (`[own: ...]`), checked across the whole library
 
-A reason is arithmetic (`a x b = c`), a mechanism (what breaks and why) or a stated assumption (`assuming X`). It is not a
-status label. Two library-wide rules back the 5-word floor, because a length rule alone is passed by appending one clause:
-- No tail of 4 or more words (or a whole reason) may end more than 8 reasons across all cards (measured maximum on the
-  69 cards when the rule landed: 7). A repeated clause is padding; write each reason for its own claim.
-- A reason made only of numbers, units and this closed label vocabulary (planning, heuristic, figure, threshold, rule,
-  practice, tuned, per workload, not from a source, ...) is filler ("planning heuristic, tune per workload", "the 20 to 1
-  ratio is our rule of thumb"), unless it holds arithmetic (`=` or `a x b`). Filler reasons are capped by `# max-filler: N` in
-  `ratchet.tsv` (45 on landing: they exist on master and are not rewritten here); the number may fall, never rise.
+A reason is arithmetic (two operands and an operator that changes the value, such as `30 x 24`; `x1`, `+0`, `/1` do not count),
+a mechanism (what breaks and why) or a stated assumption (`assuming X`). It is not a status label. The 5-word floor is backed by
+two library-wide rules, which are TRIPWIRES against mass padding and not proof of quality: the technical review is the control.
+- No clause of 3 or more words may START or END more than 10 reasons across all cards (case-insensitive; measured maximum on the
+  69 cards when the rule landed: 10 for a tail, 7 for a head). A clause repeated verbatim is padding. A script that rotates many
+  distinct clauses, or paraphrases, passes: the rule cannot see that.
+- A reason is filler when, after removing numbers and units, what is left is SOLELY one of a short pinned list of stock label
+  phrases (`FILLER_PHRASES` in the lint, the ones measured on the cards: "planning heuristic, tune per workload", "reversal rule
+  from operating practice", ...). A stated assumption or a derivation in words ("assumed 1000 rps per workload", "the target is
+  99.9% per 30 days") is never filler. A REWORDED stock label is not caught either; only the exact list is. Filler reasons are
+  capped by `# max-filler: N` in `ratchet.tsv` (45 on landing: they exist and are not rewritten here).
+- The header `cite:` source must be cited by at least one Choose/Avoid/Failure-modes bullet of the same card, otherwise it is a label
+  and not a basis. Cards that do not yet comply are capped by `# max-header-unbacked: N` (14 on landing).
+
+`ratchet.tsv` holds the numbers. Every `max-*` there (and the ledger's `max-rows`) may fall and never rise past the value on the
+base ref (`card-coverage.sh --base REF`, default `origin/master`; unreadable base is a NOTE locally and a FAIL when `CI=true`);
+a rise needs a line `# raise: <key> <old>-><new> <reason of 5+ words>` in the same file, which the gate prints. Duplicate keys,
+non-digit and absurd (over 6 digits) values are errors. When a count falls below its ratchet the lint prints a NOTE: tighten it.
 
 ## Source coverage (`scripts/card-coverage.sh`)
 
-A source of `index.tsv` is covered when it is the header `cite:` of a live card, or is cited by at least 2 distinct
-decision-bearing bullets (Choose, Avoid, Failure modes bullets; Alternatives, When lines and prose never count) across live
-cards. Otherwise it needs a dated ledger row. Sources covered by exactly the minimum (one header card and no bullet, or exactly
-2 bullets) are listed as `THIN` and their count is capped by `# max-thin: N` in `ratchet.tsv`. `--report` prints one line per
-source with the cards that made it covered.
+A source of `index.tsv` is covered iff (a) decision bullets (Choose, Avoid, Failure modes) cite it in 2 or more DISTINCT live
+cards, or (b) it is the header `cite:` of a live card that also cites it in one of its own decision bullets. A bullet counts once
+per source whatever its number of tags; an identical bullet repeated in a card counts once; struck-through (`~~..~~`), backticked
+or double-quoted text, Alternatives, Trade-offs and When lines never count. Everything else needs a dated ledger row (expiries are
+staggered in cohorts; `max-rows` is a pin equal to the row count). Sources covered by exactly the minimum are listed as `THIN` and
+capped by `# max-thin: N`. `--report` prints one line per source with the cards that made it covered.
 
 ## Own words
 

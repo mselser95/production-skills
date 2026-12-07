@@ -19,7 +19,7 @@ for m in db-postgres cache-memcached cache-redis orphan-mod; do mkdir -p "$mods/
 # tree NAME: cards dir with two live cards, index with their two rows + one ddia chapter row nobody cites, ledger for orphan/ch09
 tree() {
   local d="$tmp/$1"; rm -rf "$d"; mkdir -p "$d"; cp "$fx"/ok/*.md "$d"/
-  printf '# max-filler: 0\n# max-thin: 0\n' > "$d/ratchet.tsv"
+  printf '# max-filler: 0\n# max-thin: 2\n# max-header-unbacked: 0\n' > "$d/ratchet.tsv"
   cp "$fx/index.tsv" "$d/index.tsv"; printf 'ddia2:ch09%sConsistency\n' "$T" >> "$d/index.tsv"
   { echo "# max-rows: 2"
     printf 'source%sddia2:ch09%smselser%sno card yet%s%s\n' "$T" "$T" "$T" "$T" "$EXP"
@@ -31,7 +31,7 @@ run() {
   local name="$1" rc="$2" want="$3" d="$4" out got; shift 4
   out="$(bash "$SCR" --cards "$d" --index "$d/index.tsv" --ledger "$d/coverage-ledger.tsv" --ratchet "$d/ratchet.tsv" --modules "$mods" --lint "$LINT" --today "$TODAY" "$@" 2>&1)"; got=$?
   local w okw=1; while IFS= read -r w; do grep -qF -- "$w" <<<"$out" || okw=0; done <<<"${want//|||/$'\n'}"
-  if [ "$got" = "$rc" ] && [ "$okw" = 1 ]; then good; else no "$name: rc=$got (want $rc) want '$want' got: $(tr '\n' '|' <<<"$out" | cut -c1-220)"; fi
+  if [ "$got" = "$rc" ] && [ "$okw" = 1 ]; then good; else no "$name: rc=$got (want $rc) want '$want' got: $(tr '\n' '|' <<<"$out" | cut -c1-900)"; fi
 }
 ledger() { printf '%s\n' "$2" > "$tmp/$1/coverage-ledger.tsv"; }
 row() { printf '%s%s%s%s%s%s%s%s%s\n' "$1" "$T" "$2" "$T" "${3:-mselser}" "$T" "${4:-some reason}" "$T" "${5:-$EXP}"; }
@@ -92,21 +92,59 @@ cases() {  # the whole battery against $SCR
 -->' "$tmp/hc/cache-aside-invalidation.md"; printf '<!-- - Extra, built with orphan-mod. -->\n' >> "$tmp/hc/replication-lag-reads.md"; rm -f "$tmp"/hc/*.b
   echo "# max-rows: 0" > "$tmp/hc/coverage-ledger.tsv"
   run html-comment-not-coverage 1 "UNCOVERED source ddia2:ch09|||UNCOVERED module orphan-mod" "$tmp/hc"
-  # (1b) ONE decision bullet citing an uncovered source no longer covers it; a header cite does; two bullets do
-  tree k1b; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/k1b/cache-aside-invalidation.md"; rm -f "$tmp"/k1b/*.b
+  # (1b) coverage is DISTINCT CARDS (or a backed header), never a count of bullets in one card
+  noch09() { { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/$1/coverage-ledger.tsv"; }
+  C=cache-aside-invalidation.md; R=replication-lag-reads.md
+  tree k1b; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/k1b/$C"; rm -f "$tmp"/k1b/*.b
   run one-bullet-leaves-ledger-row 0 "3 sources, 2 covered, 1 ledgered" "$tmp/k1b"
-  tree k2; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/;s/^- Throttle refills.*/& [cite: ddia2:ch09]/' "$tmp/k2/cache-aside-invalidation.md"; rm -f "$tmp"/k2/*.b
-  { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/k2/coverage-ledger.tsv"; printf '# max-filler: 0\n# max-thin: 1\n' > "$tmp/k2/ratchet.tsv"
-  run two-bullets-cover-and-are-thin 0 "THIN ddia2:ch09: header=- bullets=2 in cache-aside-invalidation:2|||thin: 1 (ratchet max-thin 1)|||3 sources, 3 covered, 0 ledgered" "$tmp/k2"
-  run report-lists-every-source 0 "SOURCE ddia2:ch09 THIN header=- bullets=2 in cache-aside-invalidation:2|||SOURCE ddia2:ch05 covered header=replication-lag-reads" "$tmp/k2" --report
-  printf '# max-filler: 0\n# max-thin: 0\n' > "$tmp/k2/ratchet.tsv"
-  run thin-ratchet-rise 1 "1 thin sources exceed ratchet max-thin 0" "$tmp/k2"
+  tree k1c; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/;s/^- Throttle refills.*/& [cite: ddia2:ch09]/;s/^- Delete the cached key.*/& [cite: ddia2:ch09]/' "$tmp/k1c/$C"; rm -f "$tmp"/k1c/*.b; noch09 k1c
+  run three-bullets-in-one-card-uncovered 1 "UNCOVERED source ddia2:ch09" "$tmp/k1c"
+  tree k1d; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09] [cite: ddia2:ch09]/' "$tmp/k1d/$C"; sed -i.b 's/^- Give every key.*/&/' "$tmp/k1d/$C"; rm -f "$tmp"/k1d/*.b; noch09 k1d
+  grep '^- Give every key' "$tmp/k1d/$C" >> "$tmp/k1d/dup.txt"; sed -i.b "/^- Give every key/r $tmp/k1d/dup.txt" "$tmp/k1d/$C"; rm -f "$tmp"/k1d/*.b "$tmp/k1d/dup.txt"
+  run duplicate-bullet-and-tags-in-one-card-uncovered 1 "UNCOVERED source ddia2:ch09" "$tmp/k1d"
+  tree k2; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/k2/$C"; sed -i.b 's/^- Cap follower.*/& [cite: ddia2:ch09]/' "$tmp/k2/$R"; rm -f "$tmp"/k2/*.b; noch09 k2
+  printf '# max-filler: 0\n# max-thin: 3\n# max-header-unbacked: 0\n' > "$tmp/k2/ratchet.tsv"
+  run two-cards-cover-and-are-thin 0 "THIN ddia2:ch09: header=- backed=- bullet-cards=2 in cache-aside-invalidation:1,replication-lag-reads:1|||thin: 3 (ratchet max-thin 3)|||3 sources, 3 covered, 0 ledgered" "$tmp/k2"
+  run report-lists-every-source 0 "SOURCE ddia2:ch09 THIN header=- backed=- bullet-cards=2|||SOURCE ddia2:ch05 THIN header=replication-lag-reads backed=replication-lag-reads" "$tmp/k2" --report
+  printf '# max-filler: 0\n# max-thin: 2\n# max-header-unbacked: 0\n' > "$tmp/k2/ratchet.tsv"
+  run thin-ratchet-rise 1 "3 thin sources exceed ratchet max-thin 2" "$tmp/k2"
   printf '# max-filler: 0\n' > "$tmp/k2/ratchet.tsv"
   run thin-ratchet-missing-pin 1 "no '# max-thin: N' in ratchet file" "$tmp/k2"
-  # a header cite covers with no bullet at all (and is thin: one card, zero bullets)
-  tree k3; sed -i.b 's/^cite: .*/cite: ddia2:ch09/' "$tmp/k3/replication-lag-reads.md"; rm -f "$tmp"/k3/*.b
-  { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/k3/coverage-ledger.tsv"; printf '# max-filler: 0\n# max-thin: 1\n' > "$tmp/k3/ratchet.tsv"
-  run header-cite-covers 0 "THIN ddia2:ch09: header=replication-lag-reads bullets=0" "$tmp/k3"
+  # struck-through, quoted and Alternatives text never covers (each card cites ch09 only there)
+  tree k4; sed -i.b 's/^- Give every key.*/& ~~[cite: ddia2:ch09]~~/' "$tmp/k4/$C"; sed -i.b 's/^- Cap follower.*/& `[cite: ddia2:ch09]`/' "$tmp/k4/$R"; rm -f "$tmp"/k4/*.b; noch09 k4
+  run struck-and-quoted-cites-never-cover 1 "UNCOVERED source ddia2:ch09" "$tmp/k4"
+  tree k5; sed -i.b 's/^- Write-through caching.*/& [cite: ddia2:ch09]/' "$tmp/k5/$C"; sed -i.b 's/^- Synchronous replication.*/& [cite: ddia2:ch09]/' "$tmp/k5/$R"; rm -f "$tmp"/k5/*.b; noch09 k5
+  run alternatives-bullets-never-cover 1 "UNCOVERED source ddia2:ch09" "$tmp/k5"
+  # the header cite is tied to a bullet of the same card: a header swapped to an unrelated source covers nothing
+  tree k3; sed -i.b 's/^cite: .*/cite: ddia2:ch09/;s/^related: .*/&\nedition: 2e/' "$tmp/k3/$C"; rm -f "$tmp"/k3/*.b
+  { echo "# max-rows: 3"; row module orphan-mod; row source paper:memcache-at-scale; row source ddia2:ch09; } > "$tmp/k3/coverage-ledger.tsv"
+  printf '# max-filler: 0\n# max-thin: 2\n# max-header-unbacked: 1\n' > "$tmp/k3/ratchet.tsv"
+  run header-swap-covers-nothing 0 "3 sources, 1 covered, 2 ledgered" "$tmp/k3"
+  noch09 k3; printf '# max-filler: 0\n# max-thin: 2\n# max-header-unbacked: 1\n' > "$tmp/k3/ratchet.tsv"
+  run header-swap-uncovered 1 "UNCOVERED source ddia2:ch09 (needs a header cite its own card backs" "$tmp/k3"
+  tree k6; sed -i.b 's/^cite: .*/cite: ddia2:ch09/;s/^related: .*/&\nedition: 2e/;s/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/k6/$C"; rm -f "$tmp"/k6/*.b
+  { echo "# max-rows: 2"; row module orphan-mod; row source paper:memcache-at-scale; } > "$tmp/k6/coverage-ledger.tsv"
+  run backed-header-covers 0 "THIN ddia2:ch09: header=cache-aside-invalidation backed=cache-aside-invalidation bullet-cards=1" "$tmp/k6"
+  # ratchets may not rise past the base ref without a raise line; duplicate keys; base unreadable in CI
+  tree b1; printf '# max-thin: 1\n' > "$tmp/bf-b1-base-ratchet.tsv"
+  run base-rise-without-raise 1 "max-thin rose 1->2 on the base ref with no '# raise: max-thin 1->2 <reason>' line" "$tmp/b1" --base-ratchet "$tmp/bf-b1-base-ratchet.tsv"
+  printf '# raise: max-thin 1->2 the new rule needs two sources to stay thin until a second card lands\n' >> "$tmp/b1/ratchet.tsv"
+  run base-rise-with-raise 0 "RAISE ratchet.tsv max-thin 1->2: the new rule needs two sources" "$tmp/b1" --base-ratchet "$tmp/bf-b1-base-ratchet.tsv"
+  printf '# raise: max-thin 1->2 ok\n' > "$tmp/b1/ratchet.tsv"; printf '# max-thin: 2\n' >> "$tmp/b1/ratchet.tsv"
+  run raise-line-needs-a-reason 1 "a raise line is" "$tmp/b1" --base-ratchet "$tmp/bf-b1-base-ratchet.tsv"
+  tree b2; printf '# max-rows: 0\n' > "$tmp/bf-b2-base-ledger.tsv"
+  run ledger-rise-without-raise 1 "max-rows rose 0->2 on the base ref with no '# raise: max-rows 0->2" "$tmp/b2" --base-ledger "$tmp/bf-b2-base-ledger.tsv"
+  tree b3; printf '# max-thin: 2\n# max-thin: 1\n' > "$tmp/b3/ratchet.tsv"
+  run ratchet-duplicate-key 1 "duplicate key max-thin" "$tmp/b3"
+  tree b4; printf '# max-thin: 5\n' > "$tmp/bf-b4-base-ratchet.tsv"
+  run base-fall-is-noted 0 "NOTE ratchet.tsv: max-thin fell 5->2 (good)" "$tmp/b4" --base-ratchet "$tmp/bf-b4-base-ratchet.tsv"
+  # real git base: a throwaway repo; --base missing is a NOTE outside CI and a FAIL in CI (fail closed)
+  tree g1; gr="$tmp/gr-g1"; mkdir -p "$gr"; printf '# max-thin: 1\n' > "$gr/ratchet.tsv"
+  git -C "$gr" init -q 2>/dev/null; git -C "$gr" add ratchet.tsv; git -C "$gr" -c user.name=t -c user.email=t@t commit -qm base 2>/dev/null; cp "$tmp/g1/ratchet.tsv" "$gr/ratchet.tsv"
+  base="$(git -C "$gr" rev-parse HEAD)"
+  run git-base-rise 1 "max-thin rose 1->2 on the base ref" "$tmp/g1" --ratchet "$gr/ratchet.tsv" --repo "$gr" --base "$base"
+  CI=true run git-base-unreadable-in-ci 1 "cannot read base ref nope in CI" "$tmp/g1" --ratchet "$gr/ratchet.tsv" --repo "$gr" --base nope
+  run git-base-unreadable-outside-ci 0 "NOTE base comparison skipped: no ref nope" "$tmp/g1" --ratchet "$gr/ratchet.tsv" --repo "$gr" --base nope
   tree nm; run no-modules 1 "no modules under" "$tmp/nm" --modules "$tmp/nowhere"
 }
 cases
@@ -129,13 +167,18 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
     owner) tree m_o; { echo "# max-rows: 2"; row source ddia2:ch09 Mati; row module orphan-mod mselser; } > "$tmp/m_o/coverage-ledger.tsv"; run x 1 "is not a name" "$tmp/m_o" ;;
     crlf) tree m_c; awk '{printf "%s\r\n", $0}' "$tmp/m_c/coverage-ledger.tsv" > "$tmp/m_c/x" && mv "$tmp/m_c/x" "$tmp/m_c/coverage-ledger.tsv"; run x 1 "CR in line" "$tmp/m_c" ;;
     modtree) mkdir -p "$tmp/m_bm/nojson"; cp -R "$mods"/. "$tmp/m_bm"/; tree m_b; run x 1 "module dir without module.json" "$tmp/m_b" --modules "$tmp/m_bm" ;;
-    html) tree m_h; sed -i.b 's/^- Delete the cached key.*/& <!-- [cite: ddia2:ch09] -->/;s/^- Give every key.*/& <!-- [cite: ddia2:ch09] -->/' "$tmp/m_h/cache-aside-invalidation.md"; rm -f "$tmp"/m_h/*.b; echo "# max-rows: 0" > "$tmp/m_h/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_h" ;;
+    html) tree m_h; sed -i.b 's/^- Delete the cached key.*/& <!-- [cite: ddia2:ch09] -->/;s/^- Give every key.*/& <!-- [cite: ddia2:ch09] -->/' "$tmp/m_h/cache-aside-invalidation.md"; sed -i.b 's/^- Cap follower.*/& <!-- [cite: ddia2:ch09] -->/' "$tmp/m_h/replication-lag-reads.md"; rm -f "$tmp"/m_h/*.b; echo "# max-rows: 0" > "$tmp/m_h/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_h" ;;
     tab) tree m_tb; sed -i.b 's/^decision: .*/decision: a\tb/' "$tmp/m_tb/cache-aside-invalidation.md"; rm -f "$tmp"/m_tb/*.b; run x 1 "card-lint failed" "$tmp/m_tb" ;;
     nested) tree m_n; mkdir -p "$tmp/m_n/sub"; : > "$tmp/m_n/sub/index.tsv"; run x 1 "card-lint failed" "$tmp/m_n" ;;
-    kone) tree m_k; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/m_k/cache-aside-invalidation.md"; rm -f "$tmp"/m_k/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_k/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_k" ;;
-    hdr) tree m_hd; sed -i.b 's/^cite: .*/cite: ddia2:ch09/' "$tmp/m_hd/replication-lag-reads.md"; rm -f "$tmp"/m_hd/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_hd/coverage-ledger.tsv"; run x 0 "THIN ddia2:ch09" "$tmp/m_hd" ;;
-    thin) tree m_th; sed -i.b 's/^cite: .*/cite: ddia2:ch09/' "$tmp/m_th/replication-lag-reads.md"; rm -f "$tmp"/m_th/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_th/coverage-ledger.tsv"; run x 1 "exceed ratchet max-thin" "$tmp/m_th" ;;
-    report) tree m_rp; run x 0 "SOURCE ddia2:ch05 covered header=replication-lag-reads" "$tmp/m_rp" --report ;;
+    kone) tree m_k; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/;s/^- Throttle refills.*/& [cite: ddia2:ch09]/' "$tmp/m_k/cache-aside-invalidation.md"; rm -f "$tmp"/m_k/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_k/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_k" ;;
+    hdr) tree m_hd; sed -i.b 's/^cite: .*/cite: ddia2:ch09/;s/^related: .*/&\nedition: 2e/' "$tmp/m_hd/cache-aside-invalidation.md"; rm -f "$tmp"/m_hd/*.b; { echo "# max-rows: 2"; row module orphan-mod; row source paper:memcache-at-scale; } > "$tmp/m_hd/coverage-ledger.tsv"; printf '# max-filler: 0\n# max-thin: 2\n# max-header-unbacked: 1\n' > "$tmp/m_hd/ratchet.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_hd" ;;
+    thin) tree m_th; printf '# max-thin: 1\n' > "$tmp/m_th/ratchet.tsv"; run x 1 "exceed ratchet max-thin" "$tmp/m_th" ;;
+    report) tree m_rp; run x 0 "SOURCE ddia2:ch05 THIN header=replication-lag-reads" "$tmp/m_rp" --report ;;
+    baserise) tree m_br; printf '# max-thin: 1\n' > "$tmp/bf-m_br-base.tsv"; run x 1 "rose 1->2" "$tmp/m_br" --base-ratchet "$tmp/bf-m_br-base.tsv" ;;
+    dupkey) tree m_dk; printf '# max-thin: 2\n# max-thin: 1\n' > "$tmp/m_dk/ratchet.tsv"; run x 1 "duplicate key" "$tmp/m_dk" ;;
+    ciclosed) tree m_ci; gr="$tmp/gr-ci"; mkdir -p "$gr"; printf '# max-thin: 2\n' > "$gr/ratchet.tsv"; git -C "$gr" init -q 2>/dev/null; CI=true run x 1 "cannot read base ref" "$tmp/m_ci" --ratchet "$gr/ratchet.tsv" --repo "$gr" --base nope ;;
+    struck) tree m_sk; sed -i.b 's/^- Give every key.*/& ~~[cite: ddia2:ch09]~~/' "$tmp/m_sk/cache-aside-invalidation.md"; sed -i.b 's/^- Cap follower.*/& ~~[cite: ddia2:ch09]~~/' "$tmp/m_sk/replication-lag-reads.md"; rm -f "$tmp"/m_sk/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_sk/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_sk" ;;
+    alt) tree m_al; sed -i.b 's/^- Write-through caching.*/& [cite: ddia2:ch09]/' "$tmp/m_al/cache-aside-invalidation.md"; sed -i.b 's/^- Synchronous replication.*/& [cite: ddia2:ch09]/' "$tmp/m_al/replication-lag-reads.md"; rm -f "$tmp"/m_al/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_al/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_al" ;;
     lint) tree m_l; sed -i.b 's/^cite: .*/cite: paper:not-in-index/' "$tmp/m_l/cache-aside-invalidation.md"; rm -f "$tmp"/m_l/*.b; run x 1 "card-lint failed" "$tmp/m_l" ;;
   esac
   local caught=$bad; bad=$before; SCR="$script"; LINT="$lint"; QUIET=0
@@ -155,10 +198,16 @@ mutant html-comment-covers 's/^    body = re.sub(r"<!--.*$/    pass/' html lint
 mutant module-tree-lax 's/module dir without module.json/ok/;s/^            findings.append("%s: ok" % os.path.join(root, d))/            pass/' modtree lint
 mutant tab-in-header-ok 's/elif "\\t" in v:/elif False:/' tab lint
 mutant nested-index-ok 's/ and (f == "SCHEMA.md" or root == top)//' nested lint
-mutant one-bullet-covers 's/^K = 2 /K = 1 /' kone
-mutant header-cite-ignored 's/            if f\[5\]:/            if False:/' hdr
+mutant one-card-covers 's/^K = 2 /K = 1 /' kone
+mutant header-without-bullet-covers 's/^def backed(s): return .*/def backed(s): return hdr_cards.get(s, [])/' hdr
 mutant thin-ratchet-ignored 's/    if len(thins) > max_thin:/    if False:/' thin
 mutant report-ignored 's/^if report:/if False:/' report
+mutant base-rise-allowed 's/        if v > base\[k\]:/        if False:/' baserise
+mutant base-raise-line-optional 's/            if ok:/            if True:/' baserise
+mutant duplicate-key-allowed 's/            elif k in vals:/            elif False:/' dupkey lint
+mutant ci-open-when-base-unreadable 's/        if os.environ.get("CI") == "true":/        if False:/' ciclosed
+mutant struck-text-covers 's/~~\.\*?~~|//' struck lint
+mutant alternatives-count 's/for s in ("Choose", "Avoid", "Failure modes"):/for s in ("Choose", "Avoid", "Failure modes", "Alternatives"):/' alt lint
 mutant lint-ignored 's/if r.returncode != 0:/if False:/' lint
 if [ "$bad" -ne 0 ]; then echo "$bad failed"; exit 1; fi
 echo "$ok ok"

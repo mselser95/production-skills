@@ -148,19 +148,28 @@ def parse(text, rel, findings):
 
 DUMP = []
 OWNS = []  # (card path, reason) of every [own: ...] in the linted cards, for the library-wide checks
-TAIL_MIN, TAIL_MAX = 4, 8  # a tail of >= TAIL_MIN words may end at most TAIL_MAX reasons (measured max on 69 cards: 7)
-# FILLER: a reason made only of number/unit tokens and this closed label vocabulary names a status ("planning heuristic",
-# "rule from operating practice") or restates its number; it gives no arithmetic, mechanism or assumption.
-FILLER_WORDS = set("""judgement judgment judgements estimate estimates estimated estimation rule rules thumb heuristic heuristics
-guess guesses experience opinion rough roughly planning figure figures number numbers value values threshold thresholds our own my we
-i a an the is are it its this that these those of on based from call only just simply tuned tune by and per workload workloads
-practice operating standard typical common sense good default chosen picked set pick reasonable sensible limit target budget
-assumed assumption assume team to for in at as be with not no or can should about around approximately approx reversal alert
-sequencing ordering retention trigger risk review design past incidents hygiene guidance sourced source sources measured
-exhaustion-first window ratio both each derived condition card pattern checklist unitless""".split())
-UNIT_WORDS = set("ms s us ns x k m g kb mb gb tb rps qps hz pct percent min mins sec secs h hours days day bytes b".split())
-NUM_RE = re.compile(r"^[\d.%,]+[a-z%]*$")
-ARITH_RE = re.compile(r"=|\d\s*[x\u00d7*/+]\s*\d")
+# Tripwire against MASS padding, not proof of quality: a clause of >= TAIL_MIN words that starts (head) or ends (tail) more than
+# TAIL_MAX [own:] reasons is repeated text. Measured on the 69 cards when this landed: max 10 for a 3-word tail, 7 for a head.
+TAIL_MIN, TAIL_MAX = 3, 10
+RATCHET_FILE = "ratchet.tsv"
+# FILLER: after removing numbers and units, a reason that is SOLELY one of these stock label phrases (the ones measured on the
+# cards when the rule landed) names a status, not a reason. A stated assumption or a derivation in words is never filler; a
+# reworded label is NOT caught (the technical review is the control).
+FILLER_PHRASES = [
+    "the 20 to 1 ratio and the budget are planning heuristics", "both figures are planning heuristics, not from a source",
+    "planning figure tuned per workload", "planning guidance, not a sourced figure", "planning heuristic, tune per workload",
+    "planning figures, not from a source", "sequencing rule from our design practice", "reversal rule from operating practice",
+    "ordering rule from operating practice", "threshold is our heuristic", "the checklist is our review practice",
+    "alert threshold is our heuristic", "planning condition, not a source figure", "operating practice from past incidents",
+    "risk rule from operating practice", "thresholds are our heuristics", "planning threshold chosen by this card",
+    "both figures are planning heuristics", "planning rule, not a measured limit", "the budget is the trigger",
+    "alert window is our heuristic", "exhaustion-first rule is our practice", "sequencing rule derived from operating practice",
+    "planning heuristic, not a measured limit", "trigger rule from our review practice", "standard pattern from operating practice",
+    "retention rule from operating practice"]
+UNIT_WORDS = set("""ms msec millisecond milliseconds s sec secs second seconds us ns x k m g kb mb gb tb rps qps hz pct percent
+min mins minute minutes h hr hrs hour hours day days week weeks month months year years byte bytes b""".split())
+NUM_RE = re.compile(r"^[x\u00d7*]?[\d.%,]+[a-z%]*$")
+ARITH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([x\u00d7*/+-])\s*(\d+(?:\.\d+)?)")
 
 
 def card_refs(hdr, body, mids):
@@ -188,51 +197,115 @@ def card_refs(hdr, body, mids):
 
 
 def decision_cites(body):
-    """src -> number of distinct Choose/Avoid/Failure-modes bullets citing it (a provenance line or Alternatives never counts)."""
-    sec, n = sections(body), {}
+    """src -> number of distinct decision bullets (Choose/Avoid/Failure modes) citing it. A source counts once per bullet whatever
+    the number of tags; a bullet whose normalised text repeats an earlier one in the card counts once; text struck through
+    (~~...~~), in backticks or in double quotes is not a claim and its cites never count. Alternatives and When never count."""
+    sec, n, seen = sections(body), {}, set()
     for s in ("Choose", "Avoid", "Failure modes"):
         for b in (bullets(sec[s]) if sec[s] else []):
-            for c in {c.split(".")[0] for c in BULLET_CITE_RE.findall(b)}:
+            key = re.sub(r"\s+", " ", b.strip().lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            live = re.sub(r"~~.*?~~|`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d", "", b, flags=re.S)
+            for c in {c.split(".")[0] for c in BULLET_CITE_RE.findall(live)}:
                 n[c] = n.get(c, 0) + 1
     return n
 
 
-def is_filler(reason):
-    if ARITH_RE.search(reason):
-        return False
+def _norm(reason):
     toks = re.findall(r"[a-z0-9][a-z0-9%.,'-]*", reason.lower())
-    return not [t for t in toks if t.strip(".,'-") not in FILLER_WORDS and t.strip(".,'-") not in UNIT_WORDS and not NUM_RE.match(t)]
+    toks = [t.strip(".,'-") for t in toks]
+    return " ".join(t for t in toks if t and t not in UNIT_WORDS and not NUM_RE.match(t))
 
 
-def library_own_checks(top, findings):
-    tails, filler = {}, []
+FILLER_SET = {_norm(p) for p in FILLER_PHRASES}
+
+
+def has_arithmetic(reason):
+    """two operands and an operator that changes the value: not x1, +0, -0, /1 (1x5 and 0+5 are the same trick)."""
+    for m in ARITH_RE.finditer(reason):
+        a, op, b = float(m.group(1)), m.group(2), float(m.group(3))
+        if op in "x\u00d7*" and (a == 1 or b == 1):
+            continue
+        if op in "+-" and (a == 0 or b == 0):
+            continue
+        if op == "/" and b == 1:
+            continue
+        return True
+    return False
+
+
+def is_filler(reason):
+    return not has_arithmetic(reason) and _norm(reason) in FILLER_SET
+
+
+def read_ratchet(path):
+    """-> (values {max-key: int}, raises [(key, old, new, reason)], errors). Duplicate keys, non-digits, absurd values and a
+    malformed raise line are errors. A missing file is empty, not an error."""
+    vals, raises, errs = {}, [], []
+    try:
+        lines = open(path, encoding="utf-8").read().split("\n")
+    except OSError:
+        return vals, raises, errs
+    for n, l in enumerate(lines, 1):
+        m = re.match(r"^#\s*(max-[a-z-]+):\s*(.*?)\s*$", l)
+        if m:
+            k, v = m.groups()
+            if not re.fullmatch(r"\d{1,6}", v):
+                errs.append("%s line %d: %s value %r is not a number of at most 6 digits" % (os.path.basename(path), n, k, v))
+            elif k in vals:
+                errs.append("%s line %d: duplicate key %s" % (os.path.basename(path), n, k))
+            else:
+                vals[k] = int(v)
+            continue
+        if re.match(r"^#\s*raise:", l):
+            m = re.match(r"^#\s*raise:\s*(max-[a-z-]+)\s+(\d+)->(\d+)\s+(.*?)\s*$", l)
+            if not m or len(m.group(4).split()) < 5:
+                errs.append("%s line %d: a raise line is '# raise: <key> <old>-><new> <reason of 5+ words>'" % (os.path.basename(path), n))
+            else:
+                raises.append((m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)))
+    return vals, raises, errs
+
+
+def library_own_checks(top, parsed, findings):
+    vals, _, errs = read_ratchet(os.path.join(top, RATCHET_FILE))
+    findings.extend(errs)
+    ends, starts, filler = {}, {}, []
     for rel, o in OWNS:
-        w = re.findall(r"[a-z0-9][a-z0-9%.'/-]*", o.lower())
-        w = [x.rstrip(".,'-") for x in w]
+        w = [x.rstrip(".,'-") for x in re.findall(r"[a-z0-9][a-z0-9%.'/-]*", o.lower())]
         for k in range(TAIL_MIN, len(w) + 1):
-            tails.setdefault(" ".join(w[-k:]), []).append(rel)
+            ends.setdefault(" ".join(w[-k:]), []).append(rel)
+            starts.setdefault(" ".join(w[:k]), []).append(rel)
         if is_filler(o):
             filler.append((rel, o))
-    shown = []
-    for t in sorted(tails, key=lambda x: (-len(x.split()), x)):
-        c = len(tails[t])
-        if c > TAIL_MAX and not any(p.endswith(" " + t) and shown_n == c for p, shown_n in shown):
-            shown.append((t, c))
-            findings.append("[own:] reasons: the tail '%s' ends %d reasons (max %d), in %s: a clause repeated verbatim is padding, not a reason; "
-                            "write each reason for its own claim" % (t, c, TAIL_MAX, ", ".join(sorted(set(tails[t]))[:4])))
-    mx = 0
-    try:
-        for l in open(os.path.join(top, "ratchet.tsv"), encoding="utf-8").read().split("\n"):
-            m = re.match(r"^#\s*max-filler:\s*(\d+)\s*$", l)
-            if m:
-                mx = int(m.group(1))
-    except OSError:
-        pass
+    for table, what, shape in ((ends, "tail", lambda p, t: p.endswith(" " + t)), (starts, "head", lambda p, t: p.startswith(t + " "))):
+        shown = []
+        for t in sorted(table, key=lambda x: (-len(x.split()), x)):
+            c = len(table[t])
+            if c > TAIL_MAX and not any(shape(p, t) and n == c for p, n in shown):
+                shown.append((t, c))
+                findings.append("[own:] reasons: the %s '%s' %s %d reasons (max %d), in %s: a clause repeated verbatim is padding, "
+                                "not a reason; write each reason for its own claim" % (what, t, "ends" if what == "tail" else "starts", c, TAIL_MAX,
+                                                                                    ", ".join(sorted(set(table[t]))[:4])))
+    mx = vals.get("max-filler", 0)
     if len(filler) > mx:
         for rel, o in filler:
-            findings.append("%s: [own: %s] is filler: a real reason is arithmetic (a x b = c), a mechanism (what breaks and why), "
-                            "or a stated assumption (assuming X); 'planning heuristic' names the status, not the reason" % (rel, o))
+            findings.append("%s: [own: %s] is filler: a real reason is arithmetic (two operands and an operator that changes the "
+                            "value, e.g. 30 x 24), a mechanism (what breaks and why), or a stated assumption (assuming X); "
+                            "a stock label such as 'planning heuristic' names the status, not the reason" % (rel, o))
         findings.append("[own:] filler reasons: %d, ratchet max-filler in ratchet.tsv allows %d (it may fall, never rise)" % (len(filler), mx))
+    elif len(filler) < mx:
+        sys.stderr.write("NOTE filler reasons fell to %d: lower max-filler in ratchet.tsv from %d to lock the gain\n" % (len(filler), mx))
+    unb = sorted(rel for rel, hdr, body in parsed if hdr.get("cite", "").split(".")[0] not in decision_cites(body))
+    mu = vals.get("max-header-unbacked", 0)
+    if len(unb) > mu:
+        for rel in unb:
+            findings.append("%s: header cite %s is not cited by any Choose/Avoid/Failure-modes bullet of the same card: a header source "
+                            "the card never uses is a label, not a basis" % (rel, [h for r, h, b in parsed if r == rel][0].get("cite", "")))
+        findings.append("header-unbacked cards: %d, ratchet max-header-unbacked in ratchet.tsv allows %d (it may fall, never rise)" % (len(unb), mu))
+    elif len(unb) < mu:
+        sys.stderr.write("NOTE header-unbacked cards fell to %d: lower max-header-unbacked in ratchet.tsv from %d\n" % (len(unb), mu))
 
 
 def csv(v):
@@ -585,7 +658,7 @@ def run(argv, findings):
     if n == 0:
         findings.append("%s: no cards" % args[0])
     elif parsed:
-        library_own_checks(args[0], findings)
+        library_own_checks(args[0], parsed, findings)
     return n
 
 
