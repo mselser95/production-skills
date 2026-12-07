@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: how to store metrics and events over time: a partitioned relational table, a time-series extension, or a dedicated in-memory plus long-term store
 tools: db-postgres
-related: observability-from-day-one, partitioning-and-rebalancing, oltp-vs-analytics-store, columnar-storage-layout, metrics-store-availability-over-consistency
+related: observability-from-day-one, partitioning-and-rebalancing, oltp-vs-analytics-store, columnar-storage-layout, metrics-store-availability-over-consistency, approximate-distinct-counting
 ---
 ## When
 Preconditions: Data arrives mostly in time order and is rarely updated, queries ask for recent windows and for rollups, and you can state the retention per resolution (raw, hourly, daily) and the number of distinct series. [own: retention and series count drive every choice below]
 Scale: A partitioned relational table is enough while the active series count and the ingest rate leave the primary's write path under its capacity, which you check by write latency; beyond that, add compression or move to a dedicated store. [own: planning condition, measure on your hardware]
 ## Choose
+- Keep distinct-count metrics as mergeable cardinality sketches per bucket rather than raw id sets, so any range is answered by merging its buckets. [cite: paper:hyperloglog]
 - Keep the recent window in memory or on fast storage and push older data to a cheaper long-term tier; most reads ask for the newest data. [cite: paper:gorilla]
 - Compress timestamps by storing differences of differences, and values by their bitwise change from the previous value, since neighbouring points are close; this is the main saving for regular series. [cite: paper:gorilla]
 - Treat the number of distinct series (label combinations), not the number of points, as the cost driver; cap label cardinality at the producer. [own: series count sets index size and memory]

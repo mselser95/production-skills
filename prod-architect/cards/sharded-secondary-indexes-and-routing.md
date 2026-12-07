@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how queries on non-key attributes are served in a partitioned store, and how requests find their shard
 tools: db-postgres
-related: partitioning-and-rebalancing, index-and-access-path-choice, load-balancing-strategy, hot-key-and-skew-mitigation
+related: partitioning-and-rebalancing, index-and-access-path-choice, load-balancing-strategy, hot-key-and-skew-mitigation, interleaved-hierarchical-schema
 ---
 ## When
 Preconditions: Data is partitioned by a primary key, queries exist on another attribute, and you know their rate and the partition count N. [own: N and the query rate set the cost of scattering]

@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: how a node decides a peer is dead, with which timeout and heartbeat, and what the system does when the verdict is wrong
 tools: infra-kubernetes, cache-redis
-related: leader-failover-and-sync-replication, fencing-tokens-and-exclusive-ownership, consensus-when-you-need-it, idempotency-and-retries, consensus-timeouts-leases-and-coordination-service
+related: leader-failover-and-sync-replication, fencing-tokens-and-exclusive-ownership, consensus-when-you-need-it, idempotency-and-retries, consensus-timeouts-leases-and-coordination-service, gray-failure-and-differential-observability
 ---
 ## When
 Preconditions: You have the measured round-trip distribution between peers (p50, p99, p99.99), the longest pause a process can suffer (garbage collection, disk stall, VM freeze) and a defined action on a dead verdict. [own: the timeout must exceed both the delay tail and the pause]
 Scale: A safe timeout T satisfies T > longest pause + p99.99 round trip; with heartbeat interval T/k, a verdict needs k consecutive misses, so with per-beat loss l the false-verdict chance from loss alone is about l^k (1% loss, k = 3 gives one in a million). [own: arithmetic, loss assumed independent between beats]
 ## Choose
+- Do not rely on a node's own heartbeat alone: a gray failure looks healthy to the detector while callers see errors, so feed caller-side error rate and latency per peer into the verdict. [cite: paper:gray-failure]
 - Treat failure detection as a guess: a silent peer may be slow, partitioned or paused, and no peer can tell which from silence. [cite: paper:impossibility-distributed-consensus-one]
 - Set heartbeat interval to T/k with k = 3 or more, requiring k misses before suspecting. [own: from the l^k formula, each extra beat multiplies the false rate by l] [tools: infra-kubernetes]
 - Use an adaptive timeout derived from the recent round-trip distribution when that distribution moves by large factors over the day. [own: a fixed constant is then too long off-peak or too short at peak]

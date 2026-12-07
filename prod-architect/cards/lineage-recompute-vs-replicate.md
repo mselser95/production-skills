@@ -5,12 +5,13 @@ evidence: strong
 thresholds: derived
 decision: whether a batch or iterative computation survives failure by recomputing lost partitions from recorded lineage, by checkpointing, or by replicating intermediate data
 tools: broker-kafka
-related: batch-pipeline-design, derived-data-and-reprocessing, stream-processing-semantics
+related: batch-pipeline-design, derived-data-and-reprocessing, stream-processing-semantics, micro-batch-vs-record-streaming
 ---
 ## When
 Preconditions: The computation is a pipeline of deterministic, coarse-grained transformations over immutable inputs, partitioned across workers, and reruns the same data several times (iteration, interactive exploration). [own: lineage works only for deterministic steps over immutable inputs]
 Scale: Jobs lasting more than a few minutes on more than 10 workers, where a worker loss during a run is likely. [own: planning range, assuming one failure per few hundred worker-hours]
 ## Choose
+- For a stream, structuring work as small deterministic batches lets lost state be rebuilt by recomputing recent batches in parallel across the cluster instead of replicating every operator. [cite: paper:discretized-streams]
 - Record, for each dataset, the transformation and the parent datasets it came from, and rebuild only the lost partitions after a failure instead of rerunning the job. [cite: paper:resilient-distributed-datasets]
 - Distinguish a transformation where each output partition reads one parent partition from one where it reads many: the first recomputes locally, the second needs data from all parents. [cite: paper:resilient-distributed-datasets]
 - Checkpoint to stable storage at a dataset reached through the many-parent kind of step, or when lineage grows long, so a failure does not replay the whole chain. [cite: paper:resilient-distributed-datasets]

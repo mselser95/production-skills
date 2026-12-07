@@ -1,0 +1,33 @@
+---
+id: local-first-client-data
+cite: paper:local-first-software
+evidence: moderate
+thresholds: derived
+decision: whether an application's primary copy of user data lives on the user's devices with sync between them, or on a server with the client as a cache
+tools: web-react, db-sqlite, db-postgres
+related: conflict-resolution-multi-writer, disconnected-writes-and-merge-procedures, embedded-vs-server-relational-store
+---
+## When
+Preconditions: Users edit their own or a small group's data (documents, notes, plans), work offline or on poor networks, and the data per user fits on a device. [own: these are the conditions where local primary copies work]
+Scale: Fits when one user's working set is under about 1 GB and a shared document has fewer than about 100 concurrent editors; beyond that, sync metadata and merge cost dominate. [own: merge history grows with editors and edits]
+## Choose
+- Keep the primary copy on the device so reads and writes never wait for the network, and treat servers as sync and backup peers. [cite: paper:local-first-software]
+- Merge concurrent edits with convergent replicated data types, so devices that saw the same edits reach the same state without a central arbiter. [cite: paper:local-first-software] [cite: paper:comprehensive-study-convergent-commutative]
+- Judge the design against the user's ability to work offline, collaborate, keep data long term and control it, and say which of those you give up. [cite: paper:local-first-software]
+- Store the local copy in an embedded database on the device and sync a change log, not whole snapshots. [own: change logs keep sync cost proportional to edits] [tools: db-sqlite, web-react]
+- Keep a server-side copy for backup, sharing links and search across users, even when the device holds the primary. [own: lost devices otherwise mean lost data] [tools: db-postgres]
+- Where an edit must respect a rule that merging cannot preserve (a seat booked once), route that one operation through a server and show its result as pending. [cite: paper:bayou] [own: convergence does not enforce global invariants]
+## Avoid
+- Local-first for data with global invariants such as inventory, payments or unique names; merge rules cannot prevent two devices from both using the last unit. [own: merging cannot undo an oversold item]
+- Unbounded edit history on the device; compact it once all known peers have acknowledged it. [own: history grows with every keystroke]
+- Assuming a convergent merge is the merge the user wanted; two people editing one sentence still need a review view. [own: convergence is not semantic agreement]
+## Trade-offs
+Local-first gives instant interaction, offline work and data the user keeps, at the cost of sync infrastructure, merge semantics per data type, and weak support for global invariants and server-side queries. A server-primary design is simpler to secure, query and migrate. Reverse toward server-primary when most valuable features need cross-user queries or invariants; reverse toward local-first when offline use or latency is the top complaint.
+## Failure modes
+- Devices diverge after a merge bug. Detect by exchanging state hashes after sync and alerting on mismatch.
+- Sync backlog on a device that was offline for weeks. Detect with pending change count and age per device.
+- Schema change breaks old clients that still hold data. Detect with sync errors by client version.
+## Alternatives
+- Embedded store on the client with sync, built with db-sqlite and web-react: wins for single-user and small-group editing.
+- Server-primary with client cache, built with db-postgres: wins when cross-user queries and invariants dominate.
+- Hosted sync engine for convergent types: none in tree.

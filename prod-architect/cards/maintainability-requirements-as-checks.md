@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: which operability, simplicity and evolvability requirements are written down as measurable checks before a system is built
 tools: monorepo-root
-related: reliability-and-fault-tolerance-budgeting, observability-from-day-one, latency-percentiles-and-slo-budgets
+related: reliability-and-fault-tolerance-budgeting, observability-from-day-one, latency-percentiles-and-slo-budgets, architecture-erosion-and-boundary-enforcement
 ---
 ## When
 Preconditions: The system will be run by people other than its authors, and you can count the components, deployment steps and teams that touch it. [own: counts turn maintainability into a measurable input]

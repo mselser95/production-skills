@@ -5,12 +5,13 @@ evidence: strong
 thresholds: derived
 decision: when an application running at snapshot isolation needs a code change, a stronger level, or neither, to avoid write skew
 tools: db-postgres
-related: isolation-level-choice, serializable-implementation-choice
+related: isolation-level-choice, serializable-implementation-choice, application-validations-vs-database-constraints, isolation-verification-by-history-checking
 ---
 ## When
 Preconditions: You can enumerate the application's transaction programs, which rows each reads and writes, and whether any invariant spans two rows written by different programs. [own: the check is a graph over programs]
 Scale: Worth the analysis when more than a handful of transaction types touch shared invariants. [own: with a few types the pairwise check is small enough to do by hand]
 ## Choose
+- Declare uniqueness and references as database constraints; framework validations that read and then write let two concurrent requests both pass. [cite: paper:feral-concurrency-control]
 - Analyse the programs statically: build the graph of read-write conflicts between them and look for a cycle with two consecutive read-write edges, the shape the analysis shows is needed for a snapshot-isolation anomaly. [cite: paper:making-snapshot-isolation-serializable]
 - Remove a flagged pair by promotion, making the reading transaction lock or write the row it read, or by materializing the conflict in a row both write. [cite: paper:making-snapshot-isolation-serializable] [tools: db-postgres]
 - Use the database's serializable level when the transaction mix is not enumerable or changes often, and budget retries for its aborts. [own: static analysis goes stale with every new program]

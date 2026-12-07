@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which state a system must hold and which it can derive, and where to isolate mutable state and control flow so complexity does not spread
 tools: db-postgres
-related: monolith-first-module-boundaries, derived-data-and-reprocessing, event-sourcing-and-cqrs
+related: monolith-first-module-boundaries, derived-data-and-reprocessing, event-sourcing-and-cqrs, architecture-erosion-and-boundary-enforcement
 ---
 ## When
 Preconditions: A codebase keeps the same fact in more than one place (a cache, a denormalised column, an in-memory copy) and bugs cluster around keeping them in agreement; you can list the stored fields and which are derivable from others. [own: duplicated facts are the checkable symptom]
