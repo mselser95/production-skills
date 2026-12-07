@@ -173,7 +173,7 @@ _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # are kept for this script's own clean start and never reach a gate or a suite). SELFTEST_JOBS (the size of the suite pool)
 # is kept for the same reason: this script reads it, no suite does.
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_DIR SELFTEST_JOBS EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -397,9 +397,15 @@ cache_wrapper_args() { # SUITE: WARGS = the wrapper's arguments for the suite (o
 }
 list_cached() { local e; for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done; } # MUT:listcached
 CACHE_WHY=""
-cache_refused() { # 0 when an exclusion refuses the cache (sets CACHE_WHY): a run id, inside a gate, CI (any non-empty CI or GITHUB_ACTIONS value)
-  [[ -z "${EVIDENCE_RUN_ID:-}" ]] || { CACHE_WHY="EVIDENCE_RUN_ID is set"; return 0; } # MUT:runid
+ci_cache_mode() { # 0 only when CI mode is asked for in full: GATE_CACHE_CI is exactly 1 AND GATE_CACHE is explicitly readonly or verify. Unset GATE_CACHE, on, off, or any other GATE_CACHE_CI value: not CI mode, the exclusions below apply unchanged
+  [[ "${GATE_CACHE_CI:-}" == 1 ]] || return 1 # MUT:cicond
+  case "${GATE_CACHE:-}" in readonly|verify) return 0 ;; esac # MUT:cimodes
+  return 1
+}
+cache_refused() { # 0 when an exclusion refuses the cache (sets CACHE_WHY): inside a gate (always), then, unless CI mode, a run id and CI (any non-empty CI or GITHUB_ACTIONS value)
   [[ -z "${EVIDENCE_IN_GATE:-}" ]] || { CACHE_WHY="running inside a recorded gate"; return 0; } # MUT:ingate
+  if ci_cache_mode; then return 1; fi # MUT:cilift
+  [[ -z "${EVIDENCE_RUN_ID:-}" ]] || { CACHE_WHY="EVIDENCE_RUN_ID is set"; return 0; } # MUT:runid
   [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]] || { CACHE_WHY="CI or GITHUB_ACTIONS is set"; return 0; } # MUT:ci
   return 1
 }
@@ -417,6 +423,12 @@ wrapped_failed() { # CODE: the step's FAIL report for a wrapped run that returne
 }
 PF_RC=0 PF_ERR="" PF_MSG=""
 SS_CACHED=0
+record_cache_hit() { # SUITE HITLINE: a CI-mode HIT is ATTESTED, never executed: it goes to cache-hits.tsv beside the results file (`v1 suite key12 run mode`) and NEVER to results.tsv, whose lines are the executed oracle
+  local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" key
+  key=${2##*key }; key=${key%%)*}
+  case "$f" in */*) f="${f%/*}/cache-hits.tsv"; mkdir -p -- "${f%/*}" 2>/dev/null || true ;; *) f=cache-hits.tsv ;; esac
+  printf 'v1\t%s\t%s\t%s\t%s\n' "$1" "$key" "${EVIDENCE_RUN_ID:-}" "${GATE_CACHE:-}" >>"$f" # MUT:cisink
+}
 suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (the sequential loop and every pool worker call this one function). Prints what follows the name on stdout: ok | cached + the wrapper's line | FAIL + the detail. Returns 0 (passed or served from the cache: SS_CACHED says which) or 1 (FAIL)
   local t=$1 tl rc cached ef plain
   cached=0
@@ -449,6 +461,7 @@ suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (
         117|118|119) wrapped_failed "$rc"; return 1 ;; # MUT:refused
       esac
       if [[ "$rc" == 0 && "$tl" == "gate-cache: HIT "* ]]; then cached=1; fi # MUT:hit
+      if (( cached )) && ci_cache_mode; then record_cache_hit "$t" "$tl"; fi # MUT:cirecord
     fi
   else
     tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
