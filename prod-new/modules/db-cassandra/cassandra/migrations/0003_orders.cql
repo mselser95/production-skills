@@ -1,3 +1,4 @@
+-- ttl-reviewed: orders are the financial record, kept for the legal retention period; the retention job archives and deletes them
 -- 0003: "recent orders of one customer in one month". Partition (customer_id, month) bounds the partition to one month of
 -- one customer's orders (month is a 'YYYY-MM' bucket); newest first via CLUSTERING ORDER BY. status is low cardinality
 -- (open/paid/shipped/cancelled) and is only ever filtered INSIDE a partition, so a secondary index on it never fans out.

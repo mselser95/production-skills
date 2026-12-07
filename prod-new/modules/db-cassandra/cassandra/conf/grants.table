@@ -5,7 +5,9 @@
 # why the destructive lane runs as admin and no other role holds DROP or MODIFY on a keyspace it could truncate through the lane.
 admin | true | true | - | -
 app_migrator | true | false | CREATE | <keyspace app>
-app_migrator | true | false | ALTER | <keyspace app>
+app_migrator | true | false | ALTER | <table app.customers_by_id>
+app_migrator | true | false | ALTER | <table app.orders_by_customer_month>
+app_migrator | true | false | ALTER | <table app.readings_by_device_day>
 app_migrator | true | false | SELECT | <keyspace app>
 app_migrator | true | false | SELECT | <table app_ledger.schema_migrations>
 app_migrator | true | false | MODIFY | <table app_ledger.schema_migrations>

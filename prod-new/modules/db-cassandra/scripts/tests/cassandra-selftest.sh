@@ -13,6 +13,8 @@ CHECK=$MOD/scripts/cassandra-check.sh
 if [ -f "$MOD/module.json" ]; then MF=(--manifest); echo "manifest cases: run"; else MF=(); echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ "${SELFTEST_ANNOUNCE_ONLY:-}" != 1 ] || exit 0
 T=$(mktemp -d "${TMPDIR:-/tmp}/cassandra-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+# ONE read of the module (a bind mount can cost 0.7 s per full copy); every case copies from this scratch (tmpfs-speed) copy
+PRIST=$T/pristine; mkdir -p "$PRIST"; cp -R "$MOD/." "$PRIST/"
 sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
   t=${s/"$old"/"$new"}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
@@ -27,9 +29,9 @@ if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real 
 # case_ ID RULE FRAGMENT CMD: build ONE mutated copy and assert it differs (the check runs later, in two batch processes)
 case_() {
   local id=$1 rule=$2 frag=$3 cmd=$4 d=$T/m$1
-  mkdir -p "$d"; cp -R "$MOD/." "$d/"
+  mkdir -p "$d"; cp -R "$PRIST/." "$d/"
   if ! (cd "$d" && eval "$cmd") 2>"$T/err$id"; then echo "FAIL $rule: mutation did not apply: $(head -c 150 "$T/err$id")"; : > "$T/r.$id.bad"; return; fi
-  if diff -rq "$MOD" "$d" >/dev/null 2>&1; then echo "FAIL $rule: mutation left the tree identical"; : > "$T/r.$id.bad"; return; fi
+  if diff -rq "$PRIST" "$d" >/dev/null 2>&1; then echo "FAIL $rule: mutation left the tree identical"; : > "$T/r.$id.bad"; return; fi
   printf '%s' "$rule" > "$T/job.$id"; printf '%s' "$frag" > "$T/frag.$id"; printf '%s' "$cmd" > "$T/cmd.$id"
 }
 while IFS='|' read -r rule frag cmd; do
@@ -162,6 +164,25 @@ SHELL|calls docker compose directly|appendf $C/bootstrap/backup.sh 'docker compo
 SHELL|no shebang|sub $C/bootstrap/seed.sh '#!/bin/bash' '# no shebang'
 DOCS|Known limits|sub $C/README.md 'Known limits' 'Notes'
 DOCS|Apache-2.0|sub $C/README.md 'Apache-2.0' 'open source'
+PIN|differs from its pinned|sub $C/compose.yml 'entrypoint: ["/bootstrap/entrypoint.sh"]' 'entrypoint: ["docker-entrypoint.sh"]'
+PIN|bootstrap/entrypoint.sh differs|appendf $C/bootstrap/entrypoint.sh "sed -i 's/PasswordAuthenticator/AllowAllAuthenticator/' /tmp/cassandra.yaml"
+PIN|differs from its pinned|sub $C/bootstrap/entrypoint.sh 'exec ' 'JVM_EXTRA_OPTS=-Dcassandra.config=file:///etc/other.yaml exec '
+PIN|compose.yml differs|sub $C/compose.yml 'test: ["CMD", "/bootstrap/healthcheck.sh"]' 'test: ["NONE"]'
+PIN|healthcheck.sh differs|appendf $C/bootstrap/healthcheck.sh 'nodetool -u monitor -p hunter2 status'
+PIN|cassandra.yaml differs|sub $CNF 'auto_snapshot: true' 'auto_snapshot: false'
+PIN|cassandra.yaml differs|appendf $CNF 'accepted_protocols_x: [TLSv1]'
+PIN|jmx_exporter.yml differs|appendf $C/conf/jmx_exporter.yml "  - pattern: '.+'"
+PIN|cqlclass.py differs|sub $QC 'raise Refuse("statement kind not allowed: %s%s" % (head, hint))' 'return {"kind": "x", "target": "x", "table": "x"}'
+PIN|classifier.cases differs|appendf $C/gates/classifier.cases '# a loosened case'
+PIN|cassandra.rules.yml differs|sub $AL 'cassandra_compaction_pending_tasks > 100' 'cassandra_compaction_pending_tasks > 100000'
+PIN|required-metrics.txt differs|sub $C/observability/required-metrics.txt 'cassandra_jvm_gc_collection_ms_total' '# gone'
+PIN|cassandra.rules.test.yml differs|appendf $AT '# loosened'
+PIN|is not pinned|printf x > scripts/tests/extra.sh
+TREE|unexpected file|printf x > scripts/tests/cassandra-neuter.sh.bak
+TREE|unexpected file|printf x > scripts/extra.sh
+ROLE|EXTRA grant|appendf $RL "GRANT ALTER ON KEYSPACE app TO app_migrator;"
+MIGRATION|outside 1 day|sub $C/migrations/0001_readings.cql 'default_time_to_live = 2592000' 'default_time_to_live = 1'
+MIGRATION|ttl-reviewed|sub $C/migrations/0002_customers.cql '-- ttl-reviewed:' '-- reviewed:'
 SECRETS|not an example file|printf 'k8Jd92hf73hdkw82hd7s\n' > $C/secrets/cassandra_admin_password
 TABLE|needs 5 columns|sub $C/conf/grants.table 'app_ro | true | false | SELECT | <keyspace app>' 'app_ro | true | false | SELECT'
 MISSING|jmxremote.access|mv $C/conf/jmxremote.access $C/conf/jmxremote.access.gone
@@ -187,7 +208,7 @@ done
 for f in "$T"/r.*.bad; do [ -e "$f" ] && bad=$((bad+1)); done
 # a working copy that ran bring-up holds generated secrets (git-ignored): green; a TRACKED non-example secret: red
 if command -v git >/dev/null 2>&1 && [ -z "${ONLY_RULE:-}" ]; then
-  mkdir -p "$T/g"; cp -R "$MOD/." "$T/g/"; ( cd "$T/g" && git init -q . && printf 'x\n' > cassandra/secrets/cassandra_admin_password && git add -A . 2>/dev/null )
+  mkdir -p "$T/g"; cp -R "$PRIST/." "$T/g/"; ( cd "$T/g" && git init -q . && printf 'x\n' > cassandra/secrets/cassandra_admin_password && git add -A . 2>/dev/null )
   g1=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/g" --only SECRETS 2>&1)
   if grep -q 'FAIL SECRETS: .*is not an example file\|FAIL SECRETS: .*tracked' <<<"$g1"; then echo "RED  SECRETS: the generated file is git-ignored in a git tree, so it must NOT fail"; bad=$((bad+1)); else echo "PASS git tree: an ignored generated secret is green"; ok=$((ok+1)); fi
   ( cd "$T/g" && git add -f cassandra/secrets/cassandra_admin_password )
@@ -196,7 +217,7 @@ if command -v git >/dev/null 2>&1 && [ -z "${ONLY_RULE:-}" ]; then
 fi
 # the assembler never ships module.json: the shipped check (no --manifest) must pass on a copy without it
 if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
-  mkdir -p "$T/asm"; cp -R "$MOD/." "$T/asm/"; rm -f "$T/asm/module.json"
+  mkdir -p "$T/asm"; cp -R "$PRIST/." "$T/asm/"; rm -f "$T/asm/module.json"
   a=$(bash "$CHECK" --root "$T/asm" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled layout (no module.json, no --manifest) is green"; ok=$((ok+1)); else echo "FAIL assembled layout: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
 fi
 echo "$ok ok, $bad failed"

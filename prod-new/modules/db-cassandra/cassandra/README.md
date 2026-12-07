@@ -28,7 +28,7 @@ bash cassandra/bootstrap/dc.sh --obs run --rm tools /bootstrap/migrate.sh   # fo
   bring-up by `tls-init.sh` (keytool in the pinned image) and lives only in `secrets/`; the keystore password is rendered into a tmpfs copy of the yaml.
 - `PasswordAuthenticator` + `CassandraAuthorizer` + `CassandraNetworkAuthorizer` (roles limited to `datacenter1`). `init.sh` creates the `admin`
   superuser from a secret file, then **drops the default `cassandra` role** (the live run proves the default login is refused).
-- Roles (`conf/grants.table`): `app_migrator` (CREATE, ALTER, SELECT on `app`; SELECT + MODIFY on the two ledger tables), `app_rw`, `app_ro`, `monitor`,
+- Roles (`conf/grants.table`): `app_migrator` (CREATE and SELECT on `app`, ALTER per table; SELECT + MODIFY on the two ledger tables), `app_rw`, `app_ro`, `monitor`,
   `backup`. Cassandra grants a creator ALL permissions on a table it creates (DROP, AUTHORIZE...): the runner REVOKEs them right after each `CREATE TABLE`.
 - Guardrails (`conf/cassandra.yaml`): `allow_filtering_enabled`, `materialized_views_enabled`, `sasi_indexes_enabled`, `user_defined_functions_enabled`,
   `transient_replication_enabled`, `drop_compact_storage_enabled`, `simplestrategy_enabled`, `drop_truncate_table_enabled`, `drop_keyspace_enabled` all `false`;
@@ -66,12 +66,19 @@ checksum proves visible rows, not sstable bytes. Copy `/backups` off the host; `
 - **Consistency levels**: LOCAL_QUORUM reads and writes (R + W > RF), the gate allows only LOCAL_QUORUM and QUORUM; ONE/ANY give up read-your-writes.
 - **Repair**: `nodetool repair -pr` on every node within `gc_grace_seconds` (10 days), or schedule incremental repair; lowering `gc_grace_seconds` needs a faster cycle.
 - Internode encryption `all` (`server_encryption_options`), the exporter and JMX per node, JMX still authenticated and unpublished, `auth_*` caches tuned.
-- `app_migrator` holds ALTER on `app`, which includes ALTER KEYSPACE (replication): the classifier refuses it and the guardrail forbids SimpleStrategy, but
-  the permission cannot be split in Cassandra, so a person going around the runner can change the replication (the live run probes it with `alter-probe.sh`).
-  Detective control: `readback.sh replication` against the value pinned in `10-roles.cql` (live lane; RUNBOOK "Keyspace replication drift" has the audit query).
+- `app_migrator` holds ALTER per TABLE only: the runner grants it after each CREATE TABLE and revokes the creator's DROP/MODIFY/SELECT/AUTHORIZE (`cqlclass.py split`, the `.post` file).
+  It has NO keyspace-level ALTER, so `ALTER KEYSPACE app WITH replication` outside the runner is refused by the server (live probe `alter-probe.sh`); the replication read-back
+  (`readback.sh replication` vs the value pinned in `10-roles.cql`) stays as the detective control. What a per-table ALTER still allows around the runner: ALTER TABLE ... DROP/ADD
+  columns and CREATE/DROP INDEX on a table it created; Cassandra has no finer split. The migrator also holds MODIFY on the two ledger tables: INSERT cannot be split from UPDATE/DELETE
+  in Cassandra permissions (they are per table), so a person with the migrator login could rewrite the ledger; only the runner's classifier guards that. Keep the login out of application hands.
+- Infrastructure is pinned BY CONTENT (the PIN rule: compose, engine yaml, bootstrap, gates, alert rules and their tests, the live/selftest scripts) and the file set is closed. After an intended
+  change run `bash scripts/cassandra-check.sh --repin` (prints what moved, rewrites the pin block) and review the diff. Users edit only migrations (every table needs a bounded
+  `default_time_to_live` of 1 day..2 years or a `-- ttl-reviewed: <reason>` line), `conf/grants.table`, queries and schemas.
 
 ## Known limits (stated, not hidden)
-Single node: no replication, no repair, no real consistency trade-off is exercised. The exporter image is `bitnamilegacy/jmx-exporter:1.3.0` (Prometheus JMX exporter 1.3.0, Apache 2 licensed; a legacy third-party packaging, no
-official versioned image exists; bump procedure in `observability/image.lock`); JMX has no numeric schema-version metric, so schema disagreement has a runbook section but no alert. Backup freshness is a textfile
+Single node: no replication, no repair, no real consistency trade-off is exercised. The exporter image is `bitnamilegacy/jmx-exporter:1.3.0` (Prometheus JMX exporter 1.3.0, Apache 2 licensed; a legacy third-party packaging (frozen since 2025-06, no
+official versioned image exists; REVISIT when a CVE lands in that image or upstream ships an image: then fetch the upstream agent jar by sha256 into a small pinned base image); bump procedure in `observability/image.lock`); JMX has no numeric schema-version metric, so schema disagreement has a runbook section but no alert. Backup freshness is a textfile
 metric the operator's collector must scrape. TRACE proves the plan for the seeded data; a production partition distribution can differ. The `ALTER` privilege caveat above.
 Measured in `scripts/cassandra-live.sh` on Docker Desktop (arm64); the README of the repo records versions.
+
+The live lane (`scripts/cassandra-live.sh`) takes about 8-10 minutes wall under load (5.5 minutes quiet); each live mutant is one full run.

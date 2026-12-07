@@ -74,10 +74,8 @@ holds one lock and waits for agreement after each statement; a second tool chang
 Never run DDL while versions disagree. No alert exists: the exporter has no numeric schema-version metric; the runner checks it itself.
 
 ## Keyspace replication drift
-`app_migrator` holds ALTER on keyspace `app`, and Cassandra cannot split ALTER TABLE from ALTER KEYSPACE, so a person going around the runner with
-cqlsh CAN change the replication (the runner's classifier refuses it, the permission does not). Detective control: `bootstrap/readback.sh replication`
-must print `app 1` and `app_ledger 1` on this single node (the values pinned in `bootstrap/10-roles.cql`); the live run compares it before and after the probe
-`bootstrap/alter-probe.sh`. Audit query for a running cluster: `SELECT keyspace_name, replication FROM system_schema.keyspaces;` compared with the pinned map, on a schedule.
+`app_migrator` holds ALTER per table only (no keyspace-level ALTER), so the server refuses `ALTER KEYSPACE` for it; the live lane probes that. A superuser or a changed grant can still drift the replication.
+Detective control: `bootstrap/readback.sh replication` must print `app 1` and `app_ledger 1` on this single node (pinned in `bootstrap/10-roles.cql`). Audit query for a running cluster: `SELECT keyspace_name, replication FROM system_schema.keyspaces;` compared with the pinned map, on a schedule.
 Fix a drift with `ALTER KEYSPACE` as admin back to the pinned map, then `nodetool repair`.
 
 ## Read repair and repair

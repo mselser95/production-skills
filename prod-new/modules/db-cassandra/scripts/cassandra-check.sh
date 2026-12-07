@@ -5,7 +5,8 @@
 # of bootstrap/cqlclass.py) and enforces an ALLOWLIST that fails closed. Rules:
 #   (--batch FILE: lines "ROOT<TAB>MANIFEST<TAB>ONLY", one process checks them all: the selftest's speed path)
 #   MODULE-JSON (with --manifest only: the assembler never ships module.json), MISSING, TABLE, TREE, IMAGE-PIN, COMPOSE, CONF, CLASSIFIER, ROLE,
-#   MIGRATION, QUERY, OBS, SECRETS, SHELL, DOCS.
+#   MIGRATION, QUERY, OBS, SECRETS, SHELL, DOCS, PIN. PIN: every file that is infrastructure (compose, engine yaml, bootstrap, gates, alert rules, the live
+#   and selftest scripts) is pinned by content in the PINS block below and the file set is closed; `--repin` prints what moved and rewrites the block.
 # One settings table (conf/settings.table) feeds this check AND the live read-back; one classifier file (bootstrap/cqlclass.py) feeds this check
 # AND the migration runner; grants.table / denials.table / settings.table are pinned by checksum as a whole.
 set -euo pipefail
@@ -14,9 +15,12 @@ while [ "$#" -gt 0 ]; do case $1 in
   --root) [ "$#" -ge 2 ] || { echo "usage: cassandra-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2;;
   --manifest) MANIFEST=1; shift;;
   --only) [ "$#" -ge 2 ] || exit 2; ONLY=$2; shift 2;;
+  --repin) ONLY=__repin__; shift;;
   --batch) [ "$#" -ge 2 ] || exit 2; BATCH=$2; shift 2;;
   *) echo "usage: cassandra-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2;;
 esac; done
+[ -n "${ONLY:-}" ] || true
+export CASS_SELF="$0"
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "$BATCH" ] || PYARGS=(--batch "$BATCH")
 exec python3 -I - "${PYARGS[@]}" <<'PY'
 import sys
@@ -176,7 +180,7 @@ def _main(R, MANIFEST, ONLY):
             sp = importlib.util.spec_from_file_location(name, path); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m); return m
         except Exception as e:
             fail("MISSING", "cannot load %s: %r" % (rel(path), e)); return None
-    SETTINGS_SHA = "e35a5e2b8d2b958749316cc7278858efcc1e8d71120f8a6063842a18d5c85b93"; GRANTS_SHA = "2325c6139cd58b8431c1832320323bc9691fcd7ba039036d5fc8f1e4d65896af"; DENIALS_SHA = "9454551b3a36f84321b1941dd57baa0cd2cec1c6db851b24c4b30cf91666d85d"
+    SETTINGS_SHA = "e35a5e2b8d2b958749316cc7278858efcc1e8d71120f8a6063842a18d5c85b93"; GRANTS_SHA = "31b4dbcc6c96b8d905e8f192499a20a023db06227ab462f08f6157586ec127b6"; DENIALS_SHA = "527e99bfe2c5f0f4e3e0582fa59857dca097c9b1b79f1be022409b762546cb51"
     REQUIRED = ["cassandra/.gitignore", "cassandra/CLIENT.md", "cassandra/Makefile", "cassandra/README.md", "cassandra/compose.yml", "cassandra/compose.observability.yml",
       "cassandra/image.lock", "cassandra/conf/cassandra.yaml", "cassandra/conf/settings.table", "cassandra/conf/grants.table", "cassandra/conf/denials.table",
       "cassandra/conf/jmx_exporter.yml", "cassandra/conf/jmxremote.access", "cassandra/bootstrap/cqlclass.py", "cassandra/bootstrap/migrate.sh", "cassandra/bootstrap/10-roles.cql",
@@ -218,6 +222,75 @@ def _main(R, MANIFEST, ONLY):
         for f in fn:
             if os.path.islink(os.path.join(dp, f)): fail("TREE", "symlink %s/%s" % (rp, f))
             if not re.match(rx, f): fail("TREE", "unexpected file %s/%s (compose and the engine read every file they find; the listing is an allowlist)" % (rp, f))
+
+    # ---------- PIN: infrastructure files are pinned BY CONTENT; the parsers below judge only what a user of the unit edits ----------
+    # PINS-BEGIN
+    PINS_TXT = '''
+abc29171847aecaec2dabee8ca7fe8ce96c29262c3fb52edabba7cc67df126f1  cassandra/Makefile
+4675005908a2726dc6b5bbd832c2b82d1b0d7c77530e101dd137c0e725e086c0  cassandra/bootstrap/10-roles.cql
+d85460c297adfa7e140ff275dd02558a0cdeca4777f8a2d1e5e95feea658c0da  cassandra/bootstrap/15-rotate.cql
+b0a6f50c09140374f5223c8fb51f8027bc73456ddf6b013219be3db39eeea8f5  cassandra/bootstrap/20-drop-default.cql
+26cd10b6a3d0e8044f5fb97a2112b015f0f9a66b71df019b87b8cdad1c2c9c91  cassandra/bootstrap/alter-probe.sh
+1d2c86ae66fb361b0f0e27d7be0914d0bbeda8a9696c6abb92b3256156b9b957  cassandra/bootstrap/backup.sh
+cb45a19907fc5cb5a5fb49d2a6aeb00882ddda927129057a7a90a9a800002aaf  cassandra/bootstrap/cqlclass.py
+496a0f550837754101d6c2ba5d6eeed8321b9d0bf68de85ecf88d215cb512072  cassandra/bootstrap/dc.sh
+4339a0949da89196593aa933bc6f0f9f40cc4fa0350180cc80bddb7b2579a245  cassandra/bootstrap/entrypoint.sh
+601f81c5891667d5a7251efbfc6be612a641c77ba37d890a99b50359623d30b4  cassandra/bootstrap/healthcheck.sh
+d21c2fc90f129403941ad17a69ad2c6bd57142d92ec45374b3efb4eb4a1994ed  cassandra/bootstrap/init.sh
+a9fb4c75c0d92131c043eeaaeaac126152c5bedf149b52bd74c14fa4d47ad024  cassandra/bootstrap/lib.sh
+428c140582b94fd060564a3ebfd32eb4c9d5574c2882e74f1041096f740b4d88  cassandra/bootstrap/migrate.sh
+dd5ad6bbd10803f09f88d3e8509f2f9ec00b88699718fa855a93b5d52b09d5da  cassandra/bootstrap/probe.sh
+cd7f8cd98352879e364851d7d29fa09724acbf2373cb297ce2bd134c5a17fb5b  cassandra/bootstrap/readback.sh
+8289870fcf95dab109a2c788c28bb925cbba9342a3cfc83071db2b16c1c8f9a2  cassandra/bootstrap/seed.sh
+f97e0d0e2c2694794fd5538e9f242fd2220c2c1869acc03f823e8afbdcdf5881  cassandra/bootstrap/tls-init.sh
+bf7220dcb4d850a54efe18a3a46c899f9a5493cf13c23b7f75d7f40bde65f5b4  cassandra/bootstrap/trace-queries.sh
+29de9533dde771d578d567bea6ffe5c811dfb399044b581a82efc3140416f8a6  cassandra/compose.observability.yml
+4652cbb13d0aa4f9d85478facf495a90d4d77f117fb954289288ba43ef0ded83  cassandra/compose.yml
+b36432c88426abb120c508992d2080aaa087bbe5d2ac67632f591075354e656e  cassandra/conf/cassandra.yaml
+130ad45d96e0cb053ced5f86f54f4e7c433254cbd6089c2ebd41e0776f874717  cassandra/conf/jmx_exporter.yml
+466dc5988867aa0fd23dee0c87c7f6867d16efe62277c81b739457e69c91193d  cassandra/conf/jmxremote.access
+9d775ec8fed085a1cb10772535577d51868966607efdafcbb6fb25ee0e063389  cassandra/gates/classifier.cases
+b8c3ad1c7fcda49b0f234f4d9fdaf035489866d89122ee069a4af309d993f7d0  cassandra/gates/query_check.py
+7dc215f8223249f6b3704ca9bc575f7dc6001135a81053a58f564cae3bf9ca55  cassandra/image.lock
+0dc0e7ed9e493076bc4e33c1e53292a104d57fc4e4768d0767131649c2981e49  cassandra/observability/alerts/cassandra.rules.test.yml
+1972bbb807bf7fc6d0a22ddeca5e8ef219b4bf3af4ad9881d9ab0da8013d3652  cassandra/observability/alerts/cassandra.rules.yml
+d600f200e8995ae25581021bc962074845766ffa0c36fdb1aec42553fbab3f2d  cassandra/observability/external-metrics.txt
+6f862472c498eb10254c243def361786bf302b98f3b18495ff035c2bda5a5441  cassandra/observability/image.lock
+3d57c92aa79764e70dd5e63a9dbad7b05a3ec999b1f18362ec975d523d3bcfbe  cassandra/observability/required-metrics.txt
+1016ab86f8afe6276e96a342722eac12c8f7a36ed00eebd3500af1cfaedecce2  scripts/cassandra-live.sh
+8a87003ff7aa2eacd2e365a06ce2aabb8332acef016e3acd7ca101e597140e42  scripts/tests/cassandra-live-mutants.sh
+f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/cassandra-neuter.sh
+54c2ae88d94a8fd48d06dc75e7dae4b9e9796d441e4dc35b3361158a1fd57652  scripts/tests/cassandra-selftest.sh
+'''
+    PINS = {l.split()[1]: l.split()[0] for l in PINS_TXT.splitlines() if l.strip()}
+    # PINS-END
+    PIN_SPECS = [("cassandra", r"^(Makefile|compose\.yml|compose\.observability\.yml|image\.lock)$"), ("cassandra/conf", r"^(cassandra\.yaml|jmx_exporter\.yml|jmxremote\.access)$"),
+      ("cassandra/bootstrap", r"^.*$"), ("cassandra/gates", r"^(query_check\.py|classifier\.cases)$"),
+      ("cassandra/observability", r"^(image\.lock|required-metrics\.txt|external-metrics\.txt)$"), ("cassandra/observability/alerts", r"^.*$"),
+      ("scripts", r"^cassandra-live\.sh$"), ("scripts/tests", r"^.*$")]
+    cur = {}
+    for d_, rx_ in PIN_SPECS:
+        if os.path.isdir(R + "/" + d_):
+            for f_ in sorted(os.listdir(R + "/" + d_)):
+                if os.path.isfile(R + "/" + d_ + "/" + f_) and re.match(rx_, f_): cur[d_ + "/" + f_] = hashlib.sha256(open(R + "/" + d_ + "/" + f_, "rb").read()).hexdigest()
+    if ONLY == "__repin__":
+        for k_ in sorted(set(cur) | set(PINS)):
+            if cur.get(k_) != PINS.get(k_): print("moved %s: %s -> %s" % (k_, (PINS.get(k_) or "-")[:12], (cur.get(k_) or "-")[:12]))
+        me = os.environ["CASS_SELF"]; t_ = open(me, encoding="utf-8").read(); a_ = t_.index("    # PINS-BEGIN\n") + len("    # PINS-BEGIN\n"); b_ = t_.index("    # PINS-END")
+        open(me, "w", encoding="utf-8").write(t_[:a_] + "    PINS_TXT = '''\n" + "".join("%s  %s\n" % (v_, k_) for k_, v_ in sorted(cur.items())) + "'''\n    PINS = {l.split()[1]: l.split()[0] for l in PINS_TXT.splitlines() if l.strip()}\n" + t_[b_:])
+        print("repinned %d files" % len(cur)); sys.exit(0)
+    for k_ in sorted(set(cur) | set(PINS)):
+        if k_ not in PINS: fail("PIN", "%s is not pinned (the file set is closed: pin it with --repin or remove it)" % k_)
+        elif k_ not in cur: fail("PIN", "%s is pinned but absent" % k_)
+        elif cur[k_] != PINS[k_]: fail("PIN", "%s differs from its pinned checksum (infrastructure, not a user edit: review the change, then run scripts/cassandra-check.sh --repin)" % k_)
+    TRS = {"scripts": (r"^(cassandra-check\.sh|cassandra-live\.sh)$", {"tests"}), "scripts/tests": (r"^(cassandra-selftest\.sh|cassandra-neuter\.sh|cassandra-live-mutants\.sh)$", set())}
+    for dp, dn, fn in os.walk(R + "/scripts"):
+        rp = os.path.relpath(dp, R)
+        if rp not in TRS: fail("TREE", "unexpected directory %s" % rp); continue
+        for d in dn:
+            if d not in TRS[rp][1]: fail("TREE", "unexpected directory %s/%s" % (rp, d))
+        for f in fn:
+            if not re.match(TRS[rp][0], f): fail("TREE", "unexpected file %s/%s (scripts/ is a closed set too)" % (rp, f))
 
     # ---------- IMAGE-PIN ----------
     lk = lock(U + "/image.lock"); olk = lock(O + "/image.lock")
@@ -371,6 +444,9 @@ def _main(R, MANIFEST, ONLY):
                 elif k == "create_keyspace":
                     ks[s["ks"]] = s["dcs"]
                     if s["dcs"] != {"datacenter1": 1}: fail("ROLE", "keyspace %s replication %s: a single node uses {'datacenter1': 1}" % (s["ks"], s["dcs"]))
+        try: mdl_ = q.build_model(U + "/migrations")
+        except q.Refuse: mdl_ = {}
+        for t_ in mdl_: haveg.add(("app_migrator", "ALTER", "<table app.%s>" % t_))   # the runner grants ALTER per table it creates (cqlclass.py split: .post), never keyspace-wide
         if haver != wantr: fail("ROLE", "roles created %s differ from conf/grants.table %s" % (sorted(haver.items()), sorted(wantr.items())))
         for g in sorted(wantg - haveg): fail("ROLE", "grant in grants.table but not granted by the CQL: %s" % (g,))
         for g in sorted(haveg - wantg): fail("ROLE", "EXTRA grant in the CQL, not in grants.table: %s" % (g,))
@@ -402,9 +478,13 @@ def _main(R, MANIFEST, ONLY):
             if m_["ck"] and "clustering_order" not in o_: fail("MIGRATION", "%s: a table with clustering columns declares CLUSTERING ORDER BY" % t)
             cls = o_.get("compaction", ("", {}))
             if cls[0] == "TimeWindowCompactionStrategy":
-                if "default_time_to_live" not in o_ or not (1 <= o_["default_time_to_live"] <= 63072000): fail("MIGRATION", "%s: TWCS needs default_time_to_live between 1 s and 2 years (expiry is what lets whole sstables drop)" % t)
+                if "default_time_to_live" not in o_ or not (86400 <= o_["default_time_to_live"] <= 63072000): fail("MIGRATION", "%s: TWCS needs default_time_to_live between 1 day and 2 years (expiry is what lets whole sstables drop)" % t)
                 if set(cls[1]) != {"compaction_window_unit", "compaction_window_size"}: fail("MIGRATION", "%s: TWCS needs compaction_window_unit and compaction_window_size" % t)
                 if len(m_["pk"]) < 2 or not any(re.search(r"(day|month|week|hour|bucket)", c_) for c_ in m_["pk"]): fail("MIGRATION", "%s: a time-series partition key carries a time bucket column (day/month/week/hour/bucket)" % t)
+            if "default_time_to_live" in o_:
+                if not (86400 <= o_["default_time_to_live"] <= 63072000): fail("MIGRATION", "%s: default_time_to_live %s outside 1 day..2 years (a tiny TTL silently deletes data)" % (t, o_["default_time_to_live"]))
+            elif not any(re.search(r"(?m)^--\s*ttl-reviewed:\s*\S", rd(U + "/migrations/" + f_)) and t in rd(U + "/migrations/" + f_) for f_ in sorted(os.listdir(U + "/migrations")) if f_.endswith(".cql")):
+                fail("MIGRATION", "%s: no default_time_to_live and no `-- ttl-reviewed: <reason>` line in its migration (state why the data never expires)" % t)
             if "gc_grace_seconds" in o_ and not (3600 <= o_["gc_grace_seconds"] <= 864000): fail("MIGRATION", "%s: gc_grace_seconds %s outside 3600..864000" % (t, o_["gc_grace_seconds"]))
             if len(m_["pk"]) == 1 and m_["cols"][m_["pk"][0]] in ("boolean", "date", "timestamp") : fail("MIGRATION", "%s: a lone %s partition key is one hot partition" % (t, m_["cols"][m_["pk"][0]]))
         for f in sorted(os.listdir(U + "/migrations/destructive")) if os.path.isdir(U + "/migrations/destructive") else []:
@@ -460,7 +540,7 @@ def _main(R, MANIFEST, ONLY):
     tl = (tests.get("tests") if isinstance(tests, dict) else None) or []
     if isinstance(tests, dict) and "cassandra.rules.yml" not in (tests.get("rule_files") or []): fail("OBS", "the rules test must load cassandra.rules.yml")
     def mins(s):
-        m = re.match(r"^(\d+)([mh])$", str(s)); return int(m.group(1)) * (60 if m.group(2) == "h" else 1) if m else 0
+        m = re.match(r"^(\d+)([smhd])$", str(s)); return int(m.group(1)) * {"s": 1 / 60, "m": 1, "h": 60, "d": 1440}[m.group(2)] if m else 0
     for a in arules:
         n = a.get("alert"); fire = quiet = 0
         for t in tl:

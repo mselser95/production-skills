@@ -442,7 +442,8 @@ def main(a):
             for i, s in enumerate(ss, 1):
                 open(os.path.join(out, "%03d.cql" % i), "w").write(s["src"] + ";\n")
                 if s["kind"] == "create_table" and lane == "normal":
-                    open(os.path.join(out, "%03d.post" % i), "w").write("REVOKE ALL PERMISSIONS ON TABLE %s FROM app_migrator;\n" % s["target"])
+                    open(os.path.join(out, "%03d.post" % i), "w").write("".join("REVOKE %s ON TABLE %s FROM app_migrator;\n" % (p_, s["target"]) for p_ in ("DROP", "MODIFY", "SELECT", "SELECT_MASKED", "UNMASK", "AUTHORIZE")))   # ALTER stays: the one per-table grant (never keyspace-wide); AUTHORIZE goes last
+
             print(len(ss))
         elif cmd == "render":
             sys.stdout.write(render(open(a[1], encoding="utf-8").read(), a[2]))

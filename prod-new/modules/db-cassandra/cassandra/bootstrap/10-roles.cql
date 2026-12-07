@@ -15,7 +15,6 @@ CREATE ROLE IF NOT EXISTS app_ro WITH PASSWORD = '@PW:app_ro@' AND LOGIN = true 
 CREATE ROLE IF NOT EXISTS monitor WITH PASSWORD = '@PW:monitor@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};
 CREATE ROLE IF NOT EXISTS backup WITH PASSWORD = '@PW:backup@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};
 GRANT CREATE ON KEYSPACE app TO app_migrator;
-GRANT ALTER ON KEYSPACE app TO app_migrator;
 GRANT SELECT ON KEYSPACE app TO app_migrator;
 GRANT SELECT ON TABLE app_ledger.schema_migrations TO app_migrator;
 GRANT MODIFY ON TABLE app_ledger.schema_migrations TO app_migrator;

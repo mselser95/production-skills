@@ -132,6 +132,7 @@ live = {}
 for l in open(sys.argv[3]):
     if l.count("|") == 2 and not l.startswith("role|"):
         r, lg, su = l.strip().split("|"); live[r] = (lg.lower(), su.lower())
+want.add(("app_migrator", "ALTER", "<table app.half_a>"))   # the fixture table of the halfway-failure test, created through the runner like any table
 for x in sorted(want - have): print("missing grant", x)
 for x in sorted(have - want): print("EXTRA grant", x)
 if live != roles: print("roles differ: live %s pinned %s" % (sorted(live.items()), sorted(roles.items())))
@@ -146,19 +147,15 @@ check "probes: $(grep -c '^PROBE ok' "$T/probe.out") ok, $(grep -c '^PROBE FAIL'
 grep '^PROBE FAIL' "$T/probe.out" | cut -c1-300
 
 # ---- replication: pinned value (the CREATE KEYSPACE statements of 10-roles.cql) vs what the node holds, before and after the migrator
-# goes AROUND the runner with cqlsh. The permission cannot be split from ALTER TABLE (documented limit); this read-back is the detective control.
+# goes AROUND the runner with cqlsh. The migrator has no keyspace-level ALTER (the server refuses it); the read-back is the detective control.
 pinned=$(grep -E "^CREATE KEYSPACE IF NOT EXISTS (app|app_ledger) " "$U/bootstrap/10-roles.cql" | sed -E "s/^CREATE KEYSPACE IF NOT EXISTS ([a-z_]+) .*'datacenter1': ([0-9]+).*/\\1 \\2/" | sort)
 TL /bootstrap/readback.sh replication 2>&1 | sort > "$T/repl.before"
 check "replication read-back equals the pinned value ($(tr '\n' ',' < "$T/repl.before"))" test -n "$pinned" -a "$(cat "$T/repl.before")" = "$pinned"
 TL /bootstrap/alter-probe.sh > "$T/alter.out" 2>&1
 TL /bootstrap/readback.sh replication 2>&1 | sort > "$T/repl.after"
-if [ "$(cat "$T/repl.after")" = "$pinned" ]; then
-  ok "migrator going around the runner: $(head -c 120 "$T/alter.out" | tr '\n' ' ') -> replication unchanged"
-else
-  ok "KNOWN LIMIT: migrator ALTER KEYSPACE ($(head -c 40 "$T/alter.out")) changed replication to $(tr '\n' ',' < "$T/repl.after"); the read-back DETECTS it against $(tr '\n' ',' <<<"$pinned")"
-  check "drift detector fires (after != pinned)" test "$(cat "$T/repl.after")" != "$pinned"
-  TL bash -c '. /bootstrap/lib.sh; cq_prep admin; cq admin -e "ALTER KEYSPACE app WITH replication = {'"'"'class'"'"': '"'"'NetworkTopologyStrategy'"'"', '"'"'datacenter1'"'"': 1};"' >/dev/null 2>&1 || true
-fi
+# the migrator holds ALTER per TABLE only (granted by the runner after each CREATE TABLE), never on the keyspace: the server must refuse
+check "migrator going around the runner: ALTER KEYSPACE refused by the server ($(head -c 110 "$T/alter.out" | tr '\n' ' '))" grep -qE '^REFUSED: .*(Unauthorized|has no ALTER permission)' "$T/alter.out"
+check "replication unchanged after the attempt (read-back == pinned $(tr '\n' ',' <<<"$pinned"))" test "$(cat "$T/repl.after")" = "$pinned"
 
 # ---- destructive lane on a table HOLDING data
 n=$(admv "SELECT count(*) FROM app.customers_by_id")
