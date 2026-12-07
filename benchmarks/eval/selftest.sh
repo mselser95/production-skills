@@ -359,6 +359,70 @@ keepmut ag lib/keepcell.py 's/if SECRET_NAME.search(k) and /if /' common-env-rew
 keepmut ah lib/keepcell.py 's/0o600/0o644/g' perms
 keepmut ai run.sh 's/&& cell_kept=true/\&\& true/' cellkept
 keepmut aj run.sh 's/^cell_kept=false$/cell_kept=true/' blocked
+# 7al-7ay: what the kept answer must NOT damage (a file path, a benign env value, a cell name, an earlier cell, a missing answer). Fake tokens are
+# built from pieces here, like the ones above.
+KP_PATH="internal/business/positions/infrastructure/persistence/sqlcgen/queries2.sql.go"; KP_HEX="0123456789abcdef""0123456789abcdef""01234567"
+KP_B64="AbCd1234""AbCd1234""AbCd1234""AbCd1234""AbCd1234"; KP_AK="ak-""Zy81Qw4Lm9Xp2Rt7"; KP_FARM="farm-""zebra-ptq"
+kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env-name, env-value, env-key, overwrite, noanswer)
+  local w="$2" bad="" f="$2/o/a.txt" rc
+  rm -rf "$w"; mkdir -p "$w"; printf 'p %s h %s b %s mode true farm %s key %s short abc12 END' "$KP_PATH" "$KP_HEX" "$KP_B64" "$KP_FARM" "$KP_AK" >"$w/ans.txt"
+  env -i PATH="$PATH" MONKEY_MODE=true MONKEY_FARM="$KP_FARM" API_KEY="$KP_AK" SHORT_TOKEN=abc12 python3 -I -B "$1/keepcell.py" "$w/ans.txt" "$f" 65536
+  grep -qF -- "$KP_PATH" "$f" || bad="$bad path"
+  grep -qF -- "$KP_HEX" "$f" && bad="$bad hex"
+  grep -qF -- "$KP_B64" "$f" && bad="$bad b64"
+  grep -qF -- "farm $KP_FARM" "$f" || bad="$bad env-name"
+  grep -qF -- "mode true" "$f" && grep -qF -- "short abc12" "$f" || bad="$bad env-value"
+  grep -qF -- "$KP_AK" "$f" && bad="$bad env-key"
+  printf 'other' >"$w/ans2.txt"; python3 -I -B "$1/keepcell.py" "$w/ans2.txt" "$f" 65536 2>/dev/null; rc=$?
+  { [[ $rc -eq 3 ]] && grep -q '^p internal' "$f"; } || bad="$bad overwrite"
+  : >"$w/empty.txt"; KEEPCELL_REASON="timeout" python3 -I -B "$1/keepcell.py" "$w/empty.txt" "$w/o/b.txt" 65536
+  [[ "$(head -n1 "$w/o/b.txt")" == "# no answer: timeout" ]] || bad="$bad noanswer"
+  python3 -I -B -c 'import sys; sys.stdout.write("a" * 5500000 + "|" + "b" * 5500000)' >"$w/big.txt"   # a 11 MB capture of one run: the scrub must stay linear (CI hung on a quadratic EMAIL)
+  python3 -I -B "$1/limited.py" 30 -- python3 -I -B "$1/keepcell.py" "$w/big.txt" "$w/o/big.out" 65536 >/dev/null 2>&1 || bad="$bad slow"
+  echo "${bad# }"
+}
+kprun() { # kprun <ed> <w> <task dir> <out> [ENV=..]...
+  local ed="$1" t="$3" o="$4"; shift 4; inroot
+  env "$@" EVAL_SKILLS_ROOT="$skills" bash "$ed/run.sh" --task "$t" --arm skill --host stub --rep 1 --out "$o" >/dev/null 2>&1
+}
+kpnames() { # kpnames <ed> <w> -> failing ids (collide, refuse, outtxt, timeout)
+  local ed="$1" w="$2" bad="" r="$2/r.jsonl" secs=$((4000 + RANDOM % 900)) c row
+  rm -rf "$w"; mkdir -p "$w"; c="$w/c"
+  REF_OUT="ANS-ONE" mktask "$c" prod-review "t-a b" heldout jsonobj >/dev/null; REF_OUT="ANS-TWO" mktask "$c" prod-review "t-a_b" heldout jsonobj >/dev/null
+  for t in "t-a b" "t-a_b"; do printf '#!/usr/bin/env bash\nexit 0\n' >"$c/prod-review/$t/grade.sh"; done
+  kprun "$ed" "$w" "$c/prod-review/t-a b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
+  kprun "$ed" "$w" "$c/prod-review/t-a_b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a_b/reference/solve.sh"
+  [[ "$(ls "$w/r/cells" 2>/dev/null | wc -l | tr -d " ")" == 2 ]] || bad="$bad collide"
+  kprun "$ed" "$w" "$c/prod-review/t-a b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
+  row="$(tail -n1 "$r")"
+  python3 -I -B -c 'import json,sys; sys.exit(0 if json.loads(sys.stdin.read()).get("cell_kept") is False else 1)' <<<"$row" 2>/dev/null || bad="$bad refuse"
+  kprun "$ed" "$w" "$c/prod-review/t-a b" "$w/res.txt" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
+  { [[ -f "$w/res.txt" && -n "$(ls "$w/res.txt.run/cells" 2>/dev/null)" ]]; } || bad="$bad outtxt"
+  REF_OUT="x" TASK_TIMEOUT=2 mktask "$c" prod-review t-slow dev good >/dev/null
+  kprun "$ed" "$w" "$c/prod-review/t-slow" "$w/slow.jsonl" STUB_MODE=timeout STUB_CHILD_SECS="$secs"
+  [[ "$(head -n1 "$w/slow/cells/t-slow__skill__1.txt" 2>/dev/null)" == "# no answer: timeout"* ]] || bad="$bad timeout"
+  echo "${bad# }"
+}
+kp="$(kpdirect "$here/lib" "$tmp/kpd-ctl" 2>&1)"; note "7al keepcell.py: a long file path survives, a 40-hex and a long base64-looking token are redacted, MONKEY_MODE=true and a short value under a secret name stay, API_KEY's value goes, an existing file is refused (rc 3), an empty answer writes '# no answer: <reason>'" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+kp="$(kpnames "$here" "$tmp/kpn-ctl" 2>&1)"; note "7am run.sh: 't-a b' and 't-a_b' keep two cells, a rerun of one triple is refused (cell_kept false), --out res.txt still keeps cells, a timed-out cell's file says '# no answer: timeout'" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+kpmut() { # kpmut <id> <file> <sed> <want id> <fn>: mutate a copy, the case fn must name <want id>
+  local m="$tmp/kp-mut-$1" out
+  rm -rf "$m"; mkdir -p "$m/ed"; cp -R "$here/run.sh" "$here/lib" "$here/hosts" "$m/ed/"
+  sed -i.bak "$3" "$m/ed/$2"; rm -f "$m/ed/$2.bak"
+  if cmp -s "$here/$2" "$m/ed/$2"; then note "7$1 mutation applied" 1 "sed changed nothing in $2"; return; fi
+  if [[ "$5" == kpdirect ]]; then out="$(kpdirect "$m/ed/lib" "$m/w" 2>&1)"; else out="$(kpnames "$m/ed" "$m/w" 2>&1)"; fi
+  if [[ "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$4'" "$r" "got: $out"
+}
+kpmut an lib/keepcell.py 's|\[A-Za-z0-9_+=-\]{32,}|[A-Za-z0-9_+/=-]{32,}|; s|    return hexish or mixed|    return True|' path kpdirect
+kpmut ax lib/keepcell.py 's|(?<!\[A-Za-z0-9._%+-\])||' slow kpdirect
+kpmut ao lib/keepcell.py 's|    return hexish or mixed|    return False|' hex kpdirect
+kpmut ap lib/keepcell.py 's|^SECRET_NAME = .*|SECRET_NAME = re.compile(r"(?i)KEY\|TOKEN")|' env-name kpdirect
+kpmut aq lib/keepcell.py 's| and _env_secret(v)}| and len(v) >= 4}|' env-value kpdirect
+kpmut ar lib/keepcell.py 's|os.O_EXCL|os.O_TRUNC|' overwrite kpdirect
+kpmut as lib/keepcell.py 's|    if not text.strip():|    if False:|' noanswer kpdirect
+kpmut at run.sh 's|"".join("%%%02X" % b for b in m.group(0).encode())|"_"|' collide kpnames
+kpmut au run.sh 's|cells_base="\$out.run"|cells_base="$out"|' outtxt kpnames
+kpmut av run.sh 's|no_answer="timeout"|no_answer="unknown"|' timeout kpnames
 # 7ak: results/ is git-ignored (a hermetic temp repo holding the real .gitignore; the mutant drops the results line)
 igcheck() { local r="$1" rc; rm -rf "$r"; mkdir -p "$r/benchmarks/eval"; cp "$2" "$r/benchmarks/eval/.gitignore"
   ( cd "$r" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q . && git check-ignore -q benchmarks/eval/results/run1/cells/a.txt \

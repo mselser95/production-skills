@@ -72,7 +72,12 @@ HOSTS="stub codex claude"
 [[ -n "$out" || $preflight -eq 1 ]] || die "--out is required"
 task="$(cd "$task" && pwd)"
 export EVAL_TASK_DIR="$task"   # read by the claude adapter: the seatbelt profile denies reads of it
-if [[ $preflight -eq 0 ]]; then case "$out" in /*) ;; *) out="$PWD/$out" ;; esac; mkdir -p "$(dirname "$out")"; fi
+if [[ $preflight -eq 0 ]]; then case "$out" in /*) ;; *) out="$PWD/$out" ;; esac; mkdir -p "$(dirname "$out")"
+  cells_base="${out%.jsonl}"; [[ "$cells_base" != "$out" ]] || cells_base="$out.run"   # never the results file itself, whatever --out is called
+  cells_dir="$cells_base/cells"
+  # SEE selftest 7ab: an uncreatable cells dir is a loud line here and cell_kept:false in the row (the row is never lost), not a refusal.
+  ( umask 077; mkdir -p "$cells_dir" ) 2>/dev/null || echo "run.sh: WARNING the cells directory $cells_dir cannot be created; no cell answer will be kept" >&2
+fi
 
 jget() { python3 -I -B "$here/lib/jget.py" "$task/task.json" "$1"; }
 skill="$(jget skill)" || die "task.json has no skill"
@@ -379,10 +384,16 @@ elif [[ -n "$tampered" ]] && (( ! cred_scanfail && cred_places == 0 && cred_kept
 # capture that could not be checked is not published. A write failure is one stderr line, never a lost row.
 cell_kept=false
 if (( ! cred_scanfail )); then
-  run_id="$(basename "$out")"; run_id="${run_id%.jsonl}"
-  cell_name="$(printf '%s__%s__%s' "$task_id" "$arm" "$rep" | tr -c 'A-Za-z0-9._\n-' '_')"
-  python3 -I -B "$here/lib/keepcell.py" "$outf" "$(dirname "$out")/$run_id/cells/$cell_name.txt" 65536 \
-    && cell_kept=true || echo "run.sh: could not keep the cell's answer ($cell_name)" >&2
+  # the name is INJECTIVE: each of task/arm/rep percent-encodes every byte outside [A-Za-z0-9.-] (so "_" becomes %5F and "__" can only be
+  # the separator), "a b" and "a_b" never meet. The cells dir is <out minus .jsonl>/cells; an --out without .jsonl gets ".run" appended, so
+  # the cells dir is never the results file itself. An existing file is REFUSED by keepcell.py (cell_kept false), never overwritten.
+  cell_name="$(python3 -I -B -c 'import re,sys
+print("__".join(re.sub(r"[^A-Za-z0-9.-]", lambda m: "".join("%%%02X" % b for b in m.group(0).encode()), a) for a in sys.argv[1:]))' "$task_id" "$arm" "$rep")"
+  cell_file="$cells_dir/$cell_name.txt"
+  no_answer="unknown"; [[ $timed_out -eq 1 ]] && no_answer="timeout" || { [[ $host_rc -ne 0 ]] && no_answer="host exit $host_rc"; }
+  [[ -z "$err" ]] || no_answer="$no_answer ($(printf '%s' "$err" | tr -c '[:print:]' ' ' | cut -c1-80))"
+  KEEPCELL_REASON="$no_answer" python3 -I -B "$here/lib/limited.py" 60 -- python3 -I -B "$here/lib/keepcell.py" "$outf" "$cell_file" 65536 && [[ -s "$cell_file" ]] \
+    && cell_kept=true || echo "run.sh: could not keep the cell's answer ($cell_name -> $cell_file; refused if it already exists)" >&2
 fi
 dur="$(python3 -I -B -c "print($t1 - $t0)")"
 ROW=""
