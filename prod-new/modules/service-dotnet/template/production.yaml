@@ -43,6 +43,8 @@ capabilities:
       refuses_bad_config: tests/Svc.Tests/Unit/ConfigTests.cs::A_bad_value_is_refused_naming_the_variable_and_never_the_value
       graceful_drain: tests/Svc.Tests/Http/ShutdownTests.cs::Readiness_flips_first_then_the_listener_closes_after_the_drain
       clean_shutdown: tests/Svc.Tests/Http/ShutdownTests.cs::Readiness_flips_first_then_the_listener_closes_after_the_drain
+      metrics_exposition: tests/Svc.Tests/Unit/PrometheusTextTests.cs::A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count
+      inflight_survives_shutdown: tests/Svc.Tests/Http/ShutdownTests.cs::A_request_in_flight_across_the_shutdown_completes
       observability_contract: tests/Svc.Tests/Http/ObservabilityContractTests.cs::A_real_scrape_exposes_exactly_the_declared_series
       zones_enforced: tests/Svc.Tests/Architecture/BoundaryTests.cs::Core_references_nothing_from_orchestration_shell_or_the_ambient_world
 

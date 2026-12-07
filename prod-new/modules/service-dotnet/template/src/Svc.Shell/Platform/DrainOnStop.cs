@@ -17,7 +17,14 @@ internal sealed class DrainOnStop(Readiness readiness, int drainMs) : IHostedLif
         readiness.MarkNotReady();
         if (drainMs > 0)
         {
-            await Task.Delay(drainMs, CancellationToken.None);
+            try
+            {
+                await Task.Delay(drainMs, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // the host budget ran out: stop draining, never block the shutdown
+            }
         }
     }
 

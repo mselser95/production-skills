@@ -45,6 +45,15 @@ public class ConfigTests
     }
 
     [Fact]
+    public void A_drain_that_does_not_fit_in_the_shutdown_timeout_is_refused()
+    {
+        var e = Assert.Throws<ConfigException>(() => ServiceConfig.Load(Env(("SHUTDOWN_DRAIN_MS", "30000"), ("SHUTDOWN_TIMEOUT_MS", "1000"))));
+        Assert.Contains("SHUTDOWN_DRAIN_MS", e.Message, StringComparison.Ordinal);
+        Assert.Throws<ConfigException>(() => ServiceConfig.Load(Env(("SHUTDOWN_DRAIN_MS", "1000"), ("SHUTDOWN_TIMEOUT_MS", "1000"))));
+        Assert.Equal(999, ServiceConfig.Load(Env(("SHUTDOWN_DRAIN_MS", "999"), ("SHUTDOWN_TIMEOUT_MS", "1000"))).ShutdownDrainMs);
+    }
+
+    [Fact]
     public void The_token_is_required()
     {
         var e = Assert.Throws<ConfigException>(() => ServiceConfig.Load(new Dictionary<string, string?>()));

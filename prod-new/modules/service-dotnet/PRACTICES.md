@@ -41,7 +41,7 @@ with endpoint filters) per bounded area, not wholesale.
 ## Packages and supply chain
 
 - **Central package management** (`Directory.Packages.props`): the only place a version is written;
-  `CentralPackageTransitivePinningEnabled` pins transitive versions to the ones the lock file records. The check
+  `CentralPackageTransitivePinningEnabled` pins a transitive dependency to the version of the same package listed in `Directory.Packages.props` (a transitive package that is NOT listed there floats to the lowest version satisfying its dependents, and is then frozen only by the lock file). The check
   refuses ranges, wildcards, prerelease versions, `Version=` and `VersionOverride=` on a reference.
 - **Lock files** (`packages.lock.json` per project) with `RestorePackagesWithLockFile` and `RestoreLockedMode`
   set in `Directory.Build.props`: a restore that would change a resolved version or content hash fails. The
@@ -89,10 +89,11 @@ reference each other; split the project further first, add NetArchTest only if a
 
 - **OpenTelemetry .NET SDK**: `AddAspNetCoreInstrumentation` continues an incoming W3C `traceparent`; the use case
   starts `svc.deposit` / `svc.withdraw` spans from an `ActivitySource` and records metrics with `System.Diagnostics.Metrics`.
-  OTLP export turns on with `SVC_OTLP_ENDPOINT`; unset means no export.
+  Outbound `HttpClient` calls are instrumented too (`AddHttpClientInstrumentation`). OTLP export turns on with `SVC_OTLP_ENDPOINT`; unset means no export.
 - **/metrics**: the Prometheus exporter package is still prerelease (`1.21.0-beta.1`) and the template allows no
-  prerelease, so `/metrics` is a 90-line `MeterListener` that renders the Prometheus text format for the service's own
-  meter. Reversal trigger: the exporter ships a stable version; replace `PrometheusText` with it.
+  prerelease, so `/metrics` is a `MeterListener` renderer for the service's own meter (counters of any numeric type, up-down counters as gauges,
+  observable instruments replaced not summed, histograms with `_bucket`/`le="+Inf"`/`_sum`/`_count`, HELP and TYPE lines, label escaping, no state
+  cleared on render). It renders ONE meter (never the process-wide name), so two apps in one process cannot leak into each other. Reversal trigger: the exporter ships a stable version; replace `PrometheusText` with it.
 - **Logging**: `ILogger` with the built-in JSON console formatter and **source-generated** `[LoggerMessage]` methods
   (`Platform/Log.cs`): no boxing, no formatting when the level is off, a fixed event id per message. CA1848 (use
   the generated delegates) is part of `latest-all`, so a plain `LogInformation` is a build error.
@@ -126,3 +127,12 @@ caught that Kestrel had already stopped listening, because the web server regist
 `make verify`: check-fast, the boundary lane, mutation thresholds, vulnerable-package audit. Every recipe runs in the
 SDK image by digest as the invoking user, `--cpus 2 --memory 3g --pids-limit 1024 --cap-drop ALL`;
 `DOTNET_NETWORK=none` runs offline once the package cache is warm.
+
+## Configuration is read in one place, really
+
+`WebApplication.CreateSlimBuilder` binds environment variables and appsettings into the Kestrel and Logging sections by
+itself. `ServiceConfig.Isolate` clears every configuration source right after the builder is created, so the endpoint and the
+log level come only from `ServiceConfig` (the check allows `IConfiguration`, `GetEnvironmentVariable` and `.Configuration`
+in that one file). The host-level `ASPNETCORE_*`/`DOTNET_*` settings read before the builder exists (for example
+`ASPNETCORE_URLS`) are not covered: an explicit `Listen` makes Kestrel ignore `URLS`, which is what the image relies on.
+`SHUTDOWN_DRAIN_MS` must be lower than `SHUTDOWN_TIMEOUT_MS` (validated at start).

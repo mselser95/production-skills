@@ -8,10 +8,6 @@
       "description": "service name, lowercase kebab-case (image name and OpenTelemetry service.name); replaced literally in file contents and in paths",
       "charset": "lower-digits-dash",
       "max_len": 40
-    },
-    "OWNER": {
-      "description": "GitHub owner (user or org) of the repository; replaced literally",
-      "max_len": 39
     }
   },
   "unit_kind": "service",

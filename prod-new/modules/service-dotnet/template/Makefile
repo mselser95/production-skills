@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash
 UNIT_DIR := $(dir $(lastword $(MAKEFILE_LIST)))
 IN := $(UNIT_DIR)gates/in-dotnet.sh
 
-.PHONY: check-fast verify preflight
+.PHONY: check-fast verify verify-lanes preflight
 .DEFAULT_GOAL := check-fast
 
 include $(UNIT_DIR)unit.mk
@@ -22,5 +22,10 @@ check-fast: preflight restore format build test
 
 # verify: check-fast + the boundary lane on its own + mutation testing with a break threshold + the
 # vulnerability audit (network; fails closed).
-verify: check-fast test-architecture mutate audit
+verify: check-fast verify-lanes
 	@echo "verify: ok (check-fast, boundary test, stryker thresholds, vulnerable-package audit)"
+
+# verify-lanes is verify minus check-fast: CI runs it in a job that needs check-fast, so nothing runs twice. It
+# restores and builds first because the job starts on a fresh runner (the NuGet cache makes that cheap).
+verify-lanes: restore build test-architecture mutate audit
+	@echo "verify-lanes: ok"

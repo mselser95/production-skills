@@ -1,37 +1,52 @@
 #!/usr/bin/env bash
 # service-dotnet-check.sh [--manifest] [--only RULE] [unit-dir]: hermetic static check of the .NET service
-# template (bash + python3, no SDK, no docker, no network, about a second). Default dir: the module's
-# template/, or the unit itself when shipped as gates/unit-check.sh. Prints `FAIL <rule>: <why>` per
-# violation and `service-dotnet-check: ok|FAIL n`. Every rule PARSES (XML, JSON, the Dockerfile, the
-# Makefile, the C# source text) and every allowlist fails closed: an unknown property, key, package source,
-# severity or suppression is a violation, never a pass.
+# template (bash + python3 stdlib, no SDK, no docker, no network, about a second). Default dir: the module's
+# template/, or the unit itself when shipped as gates/unit-check.sh. Prints `FAIL <rule>: <why>` per violation
+# and `service-dotnet-check: ok|FAIL n`.
+#
+# DESIGN: the check DISCOVERS and ALLOWLISTS, it does not look at a hard-coded list and deny patterns. Every
+# build-affecting file in the tree is found by walking it and the set must EQUAL a pinned list with a role per
+# file; every project, props file, editorconfig, Makefile variable, Dockerfile instruction, `dotnet` command line
+# (parsed into argv and matched exactly) and workflow key is an allowlist, so an unknown thing is a failure.
 #
 # RULES
-#   files            every required file exists
-#   global-json      the SDK is pinned to an exact version, rollForward disable, no prerelease
-#   nuget-config     one https source (nuget.org), cleared first, package source mapping on, nothing else
-#   central-packages Directory.Packages.props: central management + transitive pinning, exact versions only
-#   build-props      Directory.Build.props: nullable, warnings as errors, latest-all analysis, deterministic,
-#                    lock files + locked restore + audit; the required analyzers
-#   project-props    every csproj: SDK, property and item allowlists; no Version/VersionOverride on a reference
-#   zones            core references nothing; orchestration references core only; shell may see both
-#   zone-sources     core and orchestration sources use no ambient I/O (net, io, clock, env, console, web)
-#   lock-files       packages.lock.json beside every csproj: contentHash on every entry, direct set == the
-#                    csproj + build-props references, resolved == the central version
-#   suppressions     #pragma / SuppressMessage / NoWarn / analyzer severity: allowlist only
-#   env-one-place    the process environment and IConfiguration are read in Platform/ServiceConfig.cs only
+#   files            the discovered MSBuild-relevant file set == the pinned set (a nested Directory.Build.props, a
+#                    root .targets/.rsp, a nested .editorconfig, a new csproj all fail until the list is extended)
+#   global-json      exact SDK pin, rollForward disable, no prerelease
+#   nuget-config     one https source (nuget.org), cleared, package source mapping, nothing else
+#   central-packages Directory.Packages.props: central + transitive pinning, exact versions, no Condition
+#   build-props      Directory.Build.props: exactly the pinned properties and items, no Import/Target/Condition
+#   editorconfig     each .editorconfig line is allowlisted (sections, keys, the few switched-off rules)
+#   project-props    EVERY csproj found: element/property/item/attribute allowlists, Include values split on `;`,
+#                    normalised, no wildcards or paths leaving the unit, no Condition/Import/Target/UsingTask/Choose
+#   zones            the zone graph computed from ALL references (Core -> none, Orchestration -> Core, Shell -> both),
+#                    InternalsVisibleTo only for the test project, a boundary test exists
+#   zone-sources     core / orchestration sources (comments and strings stripped): no ambient I/O, clock, env, reflection
+#   suppressions     #pragma / SuppressMessage (any spelling) / #nullable / other directives / NoWarn: allowlist only
+#   env-one-place    environment and configuration access in exactly ONE file
+#   lock-files       a lock per project; Direct entries == central versions; every entry has a contentHash and an
+#                    exact resolved version; one version and hash per package across locks; dependents' lower bounds
 #   config-keys      README config keys == ServiceConfig.Keys
-#   image-digest     image.lock: SDK_IMAGE and RUNTIME_IMAGE pinned by sha256 digest, nothing else
-#   dockerfile       two FROM stages from the lock ARGs, locked restore, non-root numeric USER, exec ENTRYPOINT
-#   makefile         check-fast / verify / test targets, their prerequisites and their flags
-#   tools            dotnet-tools.json exact versions, stryker present; stryker configs hold a break threshold
-#   observability    metric and span manifests == the names in src/, both directions
+#   image-digest     image.lock: pinned registry and repository, tag, sha256 digest; nothing else
+#   dockerfile       instruction allowlist, FROM ${SDK_IMAGE}/${RUNTIME_IMAGE} only, runtime stage last, non-root USER
+#   commands         every `dotnet` invocation in Makefile/unit.mk/Dockerfile/gates/workflow parsed into argv and
+#                    matched EXACTLY against the pinned command list (any extra -p:/--property fails, any case)
+#   makefile         variables allowlisted, targets and prerequisites, per-target commands, no failure swallowing
+#   tools            dotnet-tools.json exact versions; stryker configs: key allowlist, thresholds, mutation level
+#   banned-symbols   BannedSymbols.txt parsed per line: the required entries exist as ENTRIES (not in comments)
+#   observability    metric and span manifests == the names in src/, both directions; endpoints; log methods
 #   production-yaml  every test id names an existing file and method; every test file has a verifies header
 #   gitignore        build output and caches are ignored
-#   dockerignore     build output, caches and .git stay out of the image build context
-#   workflow         the CI workflow exists, actions pinned by commit SHA, no secrets
+#   dockerignore     bin/obj (any depth), caches and .git stay out of the image build context
+#   workflow         YAML parsed: pinned permissions, no job permissions, every uses pinned by SHA, no secrets, no
+#                    continue-on-error/if false, run steps allowlisted, paths filter covers the pinned file set
 #   secrets          no secret-looking material in the tree
 #   manifest         (only with --manifest) module.json: id, unit, slots, placement covers every template file
+#
+# WHAT A TOKEN-LEVEL SOURCE CHECK CANNOT CATCH (stated, not hidden): code reached through interpolation holes
+# ($"{...}") is blanked with the string; reflection through a string built at run time; a banned API called via a
+# local alias of a type this check does not name; semantics (a rule written correctly but wrong). The compiler,
+# BannedApiAnalyzers, the boundary test and the mutation threshold are the second line for those.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 manifest=0; only=""; dir=""
@@ -45,11 +60,12 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -z "$dir" ]; then if [ -d "$here/template" ]; then dir="$here/template"; else dir="$here"; fi; fi
 exec python3 -I -B - "$dir" "$here" "$manifest" "$only" <<'PYCHECK'
-import fnmatch, json, os, re, sys, xml.etree.ElementTree as ET
+import fnmatch, json, os, posixpath, re, shlex, sys, xml.etree.ElementTree as ET
 
 D, HERE, MANIFEST, ONLY = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
 FAILS = []
 RULES = {}
+SKIP_DIRS = {"bin", "obj", ".cache", "TestResults", "StrykerOutput", ".git"}
 
 def rule(name):
     def deco(f):
@@ -64,17 +80,20 @@ def rd(rel, r=None):
     try:
         with open(os.path.join(D, rel), encoding="utf-8") as fh:
             return fh.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         if r:
             fail(r, "missing or unreadable %s" % rel)
         return None
 
-def walk(sub, ext):
+def walk_all():
     out = []
-    for root, dirs, files in os.walk(os.path.join(D, sub)):
-        dirs[:] = [x for x in dirs if x not in ("bin", "obj", ".cache", "TestResults", "StrykerOutput")]
-        out += [os.path.relpath(os.path.join(root, f), D) for f in files if f.endswith(ext)]
-    return sorted(out)
+    for root, dirs, files in os.walk(D):
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
+        out += [os.path.relpath(os.path.join(root, f), D).replace(os.sep, "/") for f in sorted(files)]
+    return out
+
+def walk(sub, ext):
+    return [f for f in walk_all() if f.startswith(sub.rstrip("/") + "/") and f.endswith(ext)]
 
 def xml(rel, r):
     t = rd(rel, r)
@@ -107,26 +126,36 @@ def js(rel, r):
 EXACT = re.compile(r"\d+\.\d+\.\d+")
 CSPROJ = ["src/Svc.Core/Svc.Core.csproj", "src/Svc.Orchestration/Svc.Orchestration.csproj",
           "src/Svc.Shell/Svc.Shell.csproj", "tests/Svc.Tests/Svc.Tests.csproj"]
-REQUIRED = CSPROJ + ["global.json", "nuget.config", "Directory.Build.props", "Directory.Packages.props", "BannedSymbols.txt",
-    ".editorconfig", "tests/.editorconfig", ".dockerignore", "Svc.slnx", "Makefile", "unit.mk", "Dockerfile", "image.lock", "production.yaml",
-    "README.md", ".gitignore", ".config/dotnet-tools.json", "gates/in-dotnet.sh", "gates/audit.sh", "gates/unit-check.sh",
-    "observability/spans.yaml", "observability/emitted-metrics.yaml", ".github/workflows/dotnet-unit.yml",
-    "tests/Svc.Tests/stryker-core.json", "tests/Svc.Tests/stryker-orchestration.json", "src/Svc.Shell/Platform/ServiceConfig.cs"]
+LOCKS = [os.path.dirname(c) + "/packages.lock.json" for c in CSPROJ]
+# The pinned set of build-affecting files and the role (= the rule that owns its content).
+PINNED = {"Directory.Build.props": "build-props", "Directory.Packages.props": "central-packages", "nuget.config": "nuget-config",
+          "global.json": "global-json", ".editorconfig": "editorconfig", "tests/.editorconfig": "editorconfig",
+          ".config/dotnet-tools.json": "tools", "tests/Svc.Tests/stryker-core.json": "tools",
+          "tests/Svc.Tests/stryker-orchestration.json": "tools", "Svc.slnx": "zones", "BannedSymbols.txt": "banned-symbols"}
+PINNED.update({c: "project-props" for c in CSPROJ})
+PINNED.update({l: "lock-files" for l in LOCKS})
+# Files that are not MSBuild inputs but must exist (and trigger CI when they change).
+OTHER_REQUIRED = ["Makefile", "unit.mk", "Dockerfile", "image.lock", "production.yaml", "README.md", ".gitignore", ".dockerignore",
+    "gates/in-dotnet.sh", "gates/audit.sh", "gates/unit-check.sh", "observability/spans.yaml", "observability/emitted-metrics.yaml",
+    ".github/workflows/dotnet-unit.yml", "src/Svc.Shell/Platform/ServiceConfig.cs"]
+TRIGGERS = [p for p in PINNED if not p.endswith("packages.lock.json")] + OTHER_REQUIRED + ["registries/x.yaml", "src/Svc.Core/Outcome.cs", "tests/Svc.Tests/Unit/ConfigTests.cs"]
+MSBUILD_NAME = re.compile(r"(?i)(\.[a-z]*proj$|\.(props|targets|rsp|ruleset|globalconfig|slnx?|projitems|shproj|nuspec|sln)$|^directory\.(build|packages)\.|^nuget\.config$|^global\.json$|^\.editorconfig$|^\.globalconfig$|^stryker.*\.json$|^dotnet-tools\.json$|^packages\.lock\.json$|^bannedsymbols.*\.txt$|^msbuild.*\.rsp$)")
 
 @rule("files")
 def _():
-    for f in REQUIRED:
+    found = {f for f in walk_all() if MSBUILD_NAME.search(posixpath.basename(f)) or f.startswith(".config/")}
+    for f in sorted(found - set(PINNED)):
+        fail("files", "%s is outside the pinned build-file set (a nested/new MSBuild, editorconfig, props, targets, rsp, csproj or tool file must extend the pinned list and its rules first)" % f)
+    for f in sorted(set(PINNED) - found):
+        fail("files", "missing %s" % f)
+    for f in OTHER_REQUIRED:
         if not os.path.isfile(os.path.join(D, f)):
             fail("files", "missing %s" % f)
-    names = set(os.listdir(D)) if os.path.isdir(D) else set()
-    for f in (".globalconfig", "NuGet.Config", "NuGet.config", "nuget.config.user", ".env", ".nuget"):
-        if f in names:
-            fail("files", "%s is present (a second source of settings)" % f)
-    for r_, ds, fs in os.walk(D):
-        ds[:] = [x for x in ds if x not in ("bin", "obj", ".cache")]
-        for f in fs:
-            if f.lower() == ".globalconfig" or (f.lower() == "nuget.config" and os.path.relpath(r_, D) != "."):  # a nested one overrides the root
-                fail("files", "unexpected %s" % os.path.relpath(os.path.join(r_, f), D))
+
+def no_condition(root, rel, r):
+    for e in root.iter():
+        if any(k.lower() == "condition" for k in e.attrib):
+            fail(r, "%s: element %s carries a Condition" % (rel, e.tag))
 
 @rule("global-json")
 def _():
@@ -163,23 +192,22 @@ def _():
     if len(m) != 1 or m[0].get("key") != "nuget.org" or [(p.tag, p.get("pattern")) for p in m[0]] != [("package", "*")]:
         fail("nuget-config", "package source mapping must map * to nuget.org")
 
-def props(rel, r):
-    root = xml(rel, r)
-    if root is None:
-        return None
-    return root
+CENTRAL_PROPS = {"ManagePackageVersionsCentrally", "CentralPackageTransitivePinningEnabled"}
 
 @rule("central-packages")
 def _():
-    root = props("Directory.Packages.props", "central-packages")
+    root = xml("Directory.Packages.props", "central-packages")
     if root is None:
         return
+    no_condition(root, "Directory.Packages.props", "central-packages")
+    if root.tag != "Project" or root.attrib or [c.tag for c in root if c.tag not in ("PropertyGroup", "ItemGroup")]:
+        fail("central-packages", "Directory.Packages.props: only a bare Project with PropertyGroup and ItemGroup children is allowed (no Import/Target)")
     pg = {c.tag: (c.text or "").strip() for g in root.findall("PropertyGroup") for c in g}
-    for k in ("ManagePackageVersionsCentrally", "CentralPackageTransitivePinningEnabled"):
+    for k in CENTRAL_PROPS:
         if pg.get(k) != "true":
             fail("central-packages", "%s is not true" % k)
-    if set(pg) - {"ManagePackageVersionsCentrally", "CentralPackageTransitivePinningEnabled"}:
-        fail("central-packages", "unexpected property %s" % sorted(set(pg) - {"ManagePackageVersionsCentrally", "CentralPackageTransitivePinningEnabled"}))
+    if set(pg) - CENTRAL_PROPS:
+        fail("central-packages", "unexpected property %s" % sorted(set(pg) - CENTRAL_PROPS))
     vs = [e for g in root.findall("ItemGroup") for e in g]
     if len(vs) < 6:
         fail("central-packages", "only %d package versions (an unparsed list proves nothing)" % len(vs))
@@ -189,29 +217,32 @@ def _():
     for e in vs:
         if e.tag != "PackageVersion" or set(e.attrib) != {"Include", "Version"} or not EXACT.fullmatch(e.get("Version", "")):
             fail("central-packages", "%s is not an exact PackageVersion (no ranges, wildcards, prerelease, conditions)" % e.get("Include"))
-    if [c.tag for c in root if c.tag not in ("PropertyGroup", "ItemGroup")]:
-        fail("central-packages", "only PropertyGroup and ItemGroup are allowed")
 
 BUILD_REQ = {"TargetFramework": "net10.0", "Nullable": "enable", "ImplicitUsings": "enable", "TreatWarningsAsErrors": "true",
     "WarningsNotAsErrors": "NU1900", "AnalysisLevel": "latest-all", "AnalysisMode": "All", "EnableNETAnalyzers": "true",
     "EnforceCodeStyleInBuild": "true", "Deterministic": "true", "ContinuousIntegrationBuild": "true",
     "RestorePackagesWithLockFile": "true", "RestoreLockedMode": "true", "NuGetAudit": "true", "NuGetAuditMode": "all",
     "NuGetAuditLevel": "low", "SatelliteResourceLanguages": "en"}
+ANALYZERS = ["Meziantou.Analyzer", "Microsoft.CodeAnalysis.BannedApiAnalyzers"]
 
 @rule("build-props")
 def _():
-    root = props("Directory.Build.props", "build-props")
+    root = xml("Directory.Build.props", "build-props")
     if root is None:
         return
-    pgs = root.findall("PropertyGroup")
+    no_condition(root, "Directory.Build.props", "build-props")
+    if root.tag != "Project" or root.attrib:
+        fail("build-props", "Directory.Build.props must be a bare <Project>")
     got = {}
-    for g in pgs:
-        if g.attrib:
-            fail("build-props", "a conditional PropertyGroup is not allowed")
-        for c in g:
-            if c.tag in got or c.attrib:
-                fail("build-props", "property %s is repeated or conditional" % c.tag)
-            got[c.tag] = (c.text or "").strip()
+    for g in root:
+        if g.tag not in ("PropertyGroup", "ItemGroup") or g.attrib:
+            fail("build-props", "child %s of Directory.Build.props is outside the allowlist (no Import, Target, UsingTask, Choose, Sdk)" % g.tag)
+            continue
+        if g.tag == "PropertyGroup":
+            for c in g:
+                if c.tag in got or c.attrib or len(c):
+                    fail("build-props", "property %s is repeated, has attributes or children" % c.tag)
+                got[c.tag] = (c.text or "").strip()
     for k, v in BUILD_REQ.items():
         if got.get(k) != v:
             fail("build-props", "%s is %r, must be %r" % (k, got.get(k), v))
@@ -220,82 +251,121 @@ def _():
             fail("build-props", "property %s is outside the allowlist" % k)
     refs = [e for g in root.findall("ItemGroup") for e in g]
     pk = sorted(e.get("Include") for e in refs if e.tag == "PackageReference")
-    if pk != ["Meziantou.Analyzer", "Microsoft.CodeAnalysis.BannedApiAnalyzers"]:
-        fail("build-props", "the analyzer set must be Meziantou.Analyzer + BannedApiAnalyzers, got %s" % pk)
+    if pk != ANALYZERS:
+        fail("build-props", "the analyzer set must be %s, got %s" % (ANALYZERS, pk))
     for e in refs:
-        if e.tag == "PackageReference" and (e.get("PrivateAssets") != "all" or "Version" in e.attrib):
-            fail("build-props", "analyzer %s must be PrivateAssets=all with no Version" % e.get("Include"))
-        if e.tag not in ("PackageReference", "AdditionalFiles"):
+        if e.tag == "PackageReference" and (dict(e.attrib) != {"Include": e.get("Include"), "PrivateAssets": "all"} or len(e)):
+            fail("build-props", "analyzer %s must be Include + PrivateAssets=all only" % e.get("Include"))
+        elif e.tag == "AdditionalFiles":
+            if dict(e.attrib) != {"Include": "$(MSBuildThisFileDirectory)BannedSymbols.txt"}:
+                fail("build-props", "AdditionalFiles must be exactly BannedSymbols.txt beside the props file")
+        elif e.tag != "PackageReference":
             fail("build-props", "item %s is outside the allowlist" % e.tag)
-    if not any(e.tag == "AdditionalFiles" and "BannedSymbols.txt" in (e.get("Include") or "") for e in refs):
+    if not any(e.tag == "AdditionalFiles" for e in refs):
         fail("build-props", "BannedSymbols.txt is not wired as AdditionalFiles")
-    bs = rd("BannedSymbols.txt") or ""
-    for sym in ("DateTime.get_UtcNow", "System.Random", "Guid.NewGuid", "GetEnvironmentVariable"):
-        if sym not in bs:
-            fail("build-props", "BannedSymbols.txt does not ban %s" % sym)
 
-PROPS_OK = {"OutputType", "InvariantGlobalization", "UseAppHost", "IsPackable", "IsTestProject"}
-ITEMS_OK = {"ProjectReference", "PackageReference", "FrameworkReference", "Using", "InternalsVisibleTo", "Content"}
+EC_HEADERS = {"[*]", "[*.{csproj,props,slnx,json,yml,yaml,config}]", "[Makefile]", "[*.cs]"}
+EC_LINES = [re.compile(p) for p in (r"root = true", r"charset = utf-8", r"end_of_line = lf", r"insert_final_newline = true", r"indent_style = (space|tab)",
+    r"indent_size = [24]", r"trim_trailing_whitespace = true", r"csharp_style_namespace_declarations = file_scoped:error",
+    r"dotnet_style_qualification_for_field = false:error", r"csharp_style_var_(for_built_in_types|when_type_is_apparent|elsewhere) = true:error")]
+EC_SEVERITY = {".editorconfig": {"CA1303", "CA2007", "MA0004"},
+               "tests/.editorconfig": {"CA1515", "CA1707", "CA1861", "CA2234", "CA2000", "CA1822", "MA0002", "MA0006", "MA0023"}}
 
-def project_refs(rel):
-    root = xml(rel, "project-props")
-    if root is None:
-        return None
-    return root
+@rule("editorconfig")
+def _():
+    for rel, allowed in EC_SEVERITY.items():
+        t = rd(rel, "editorconfig")
+        if t is None:
+            continue
+        for n, ln in enumerate(t.split("\n"), 1):
+            s = ln.strip()
+            if not s or s.startswith("#"):
+                continue
+            m = re.fullmatch(r"dotnet_diagnostic\.([A-Z]+[0-9]+)\.severity = (\w+)", s)
+            if m:
+                if m.group(2) != "none" or m.group(1) not in allowed:
+                    fail("editorconfig", "%s:%d: %s severity %s is not allowlisted" % (rel, n, m.group(1), m.group(2)))
+            elif s.startswith("["):
+                if s not in EC_HEADERS:
+                    fail("editorconfig", "%s:%d: section %s is not allowlisted" % (rel, n, s))
+            elif not any(p.fullmatch(s) for p in EC_LINES):
+                fail("editorconfig", "%s:%d: %r is outside the allowlist (analyzer behaviour is not configurable here)" % (rel, n, s[:60]))
+
+PROPS_OK = {"OutputType": {"Exe", "Library"}, "InvariantGlobalization": {"true"}, "UseAppHost": {"false"}, "IsPackable": {"false"}, "IsTestProject": {"true"}}
+ITEM_ATTRS = {"ProjectReference": {"Include"}, "PackageReference": {"Include"}, "FrameworkReference": {"Include"}, "Using": {"Include"},
+              "InternalsVisibleTo": {"Include"}, "Content": {"Include", "Link", "CopyToOutputDirectory"}}
+SDKS = {"Microsoft.NET.Sdk", "Microsoft.NET.Sdk.Web"}
+GRAPH = {"src/Svc.Core/Svc.Core.csproj": set(),
+         "src/Svc.Orchestration/Svc.Orchestration.csproj": {"src/Svc.Core/Svc.Core.csproj"},
+         "src/Svc.Shell/Svc.Shell.csproj": {"src/Svc.Core/Svc.Core.csproj", "src/Svc.Orchestration/Svc.Orchestration.csproj"},
+         "tests/Svc.Tests/Svc.Tests.csproj": {"src/Svc.Core/Svc.Core.csproj", "src/Svc.Orchestration/Svc.Orchestration.csproj", "src/Svc.Shell/Svc.Shell.csproj"}}
+CONTENT_PIN = {"Include": "../../observability/*.yaml", "Link": "observability/%(Filename)%(Extension)", "CopyToOutputDirectory": "PreserveNewest"}
+
+def csprojs():
+    return [f for f in walk_all() if re.search(r"(?i)\.[a-z]*proj$", f)]
+
+def include_tokens(e):
+    return [t.strip() for t in (e.get("Include") or "").split(";")]
+
+def resolve(rel, token):
+    return posixpath.normpath(posixpath.join(posixpath.dirname(rel), token.replace("\\", "/")))
 
 @rule("project-props")
 def _():
-    for rel in CSPROJ:
-        root = project_refs(rel)
+    for rel in csprojs():
+        root = xml(rel, "project-props")
         if root is None:
             continue
-        sdk = root.get("Sdk")
-        want = "Microsoft.NET.Sdk.Web" if rel.endswith("Svc.Shell.csproj") else "Microsoft.NET.Sdk"
-        if root.tag != "Project" or sdk != want or set(root.attrib) != {"Sdk"}:
-            fail("project-props", "%s must be <Project Sdk=%s>" % (rel, want))
+        no_condition(root, rel, "project-props")
+        if root.tag != "Project" or set(root.attrib) != {"Sdk"} or root.get("Sdk") not in SDKS:
+            fail("project-props", "%s must be <Project Sdk=Microsoft.NET.Sdk[.Web]> with no other attribute" % rel)
+        if rel.endswith("Svc.Shell.csproj") != (root.get("Sdk") == "Microsoft.NET.Sdk.Web"):
+            fail("project-props", "%s has the wrong SDK for its zone" % rel)
         for c in root:
-            if c.tag == "PropertyGroup":
-                if c.attrib:
-                    fail("project-props", "%s: a conditional PropertyGroup" % rel)
+            if c.tag == "PropertyGroup" and not c.attrib:
                 for p in c:
-                    if p.tag not in PROPS_OK or p.attrib:
-                        fail("project-props", "%s: property %s is outside the allowlist (Nullable, warnings, analysis are inherited)" % (rel, p.tag))
-            elif c.tag == "ItemGroup":
-                if c.attrib:
-                    fail("project-props", "%s: a conditional ItemGroup" % rel)
+                    if p.tag not in PROPS_OK or p.attrib or len(p):
+                        fail("project-props", "%s: property %s is outside the allowlist (Nullable, warnings and analysis are inherited from the root props)" % (rel, p.tag))
+                    elif (p.text or "").strip() not in PROPS_OK[p.tag]:
+                        fail("project-props", "%s: property %s has an unexpected value %r" % (rel, p.tag, (p.text or "").strip()))
+            elif c.tag == "ItemGroup" and not c.attrib:
                 for it in c:
-                    if it.tag not in ITEMS_OK:
-                        fail("project-props", "%s: item %s is outside the allowlist" % (rel, it.tag))
-                    if it.tag == "PackageReference" and (set(it.attrib) - {"Include"} or len(it)):
-                        fail("project-props", "%s: PackageReference %s carries Version/VersionOverride/metadata (versions are central)" % (rel, it.get("Include")))
-                    if it.tag == "Content" and "tests/" not in rel:
-                        fail("project-props", "%s: Content outside the test project" % rel)
+                    if it.tag not in ITEM_ATTRS or len(it):
+                        fail("project-props", "%s: item %s is outside the allowlist" % (rel, it.tag)); continue
+                    if set(it.attrib) - ITEM_ATTRS[it.tag] or "Include" not in it.attrib:
+                        fail("project-props", "%s: %s carries attributes outside the allowlist (%s) (versions are central)" % (rel, it.tag, sorted(set(it.attrib) - ITEM_ATTRS[it.tag])))
+                    if it.tag == "Content":
+                        if dict(it.attrib) != CONTENT_PIN or "tests/" not in rel:
+                            fail("project-props", "%s: Content must be exactly the pinned observability copy in the test project" % rel)
+                        continue
+                    for tok in include_tokens(it):
+                        if tok == "" or re.search(r"[*?$%\[\]]", tok):
+                            fail("project-props", "%s: %s Include %r is empty, a wildcard or a property reference" % (rel, it.tag, tok))
+                        if it.tag == "ProjectReference":
+                            tgt = resolve(rel, tok)
+                            if tgt.startswith("..") or tgt.startswith("/") or tgt not in GRAPH:
+                                fail("project-props", "%s: ProjectReference %r resolves outside the pinned projects" % (rel, tok))
             else:
-                fail("project-props", "%s: element %s is outside the allowlist (no Target, Import, Choose)" % (rel, c.tag))
-
-def refs_of(rel):
-    root = xml(rel, "zones")
-    if root is None:
-        return None, None
-    pr = [os.path.basename(e.get("Include", "")).replace(".csproj", "") for e in root.iter("ProjectReference")]
-    pk = [e.get("Include") for e in root.iter("PackageReference")]
-    return pr, pk
+                fail("project-props", "%s: element %s is outside the allowlist (no Import, Target, UsingTask, Choose, Sdk, conditional group)" % (rel, c.tag))
 
 @rule("zones")
 def _():
-    want = {"src/Svc.Core/Svc.Core.csproj": ([], []),
-            "src/Svc.Orchestration/Svc.Orchestration.csproj": (["Svc.Core"], [])}
-    for rel, (wp, wk) in want.items():
-        pr, pk = refs_of(rel)
-        if pr is None:
+    for rel, want in GRAPH.items():
+        root = xml(rel, "zones")
+        if root is None:
             continue
-        if pr != wp:
-            fail("zones", "%s project references %s, must be %s" % (rel, pr, wp))
-        if pk != wk:
-            fail("zones", "%s package references %s, must be none (zones stay free of packages)" % (rel, pk))
-    pr, _pk = refs_of("src/Svc.Shell/Svc.Shell.csproj")
-    if pr is not None and sorted(pr) != ["Svc.Core", "Svc.Orchestration"]:
-        fail("zones", "the shell must reference exactly core and orchestration, got %s" % pr)
+        got = set()
+        for e in root.iter("ProjectReference"):
+            for tok in include_tokens(e):
+                got.add(resolve(rel, tok))
+        if got != want:
+            fail("zones", "%s project references %s, the zone graph says %s" % (rel, sorted(got), sorted(want)))
+        pk = [e.get("Include") for e in root.iter("PackageReference")]
+        if (rel.startswith("src/Svc.Core") or rel.startswith("src/Svc.Orchestration")) and pk:
+            fail("zones", "%s package references %s: the inner zones stay free of packages" % (rel, pk))
+        ivt = [t for e in root.iter("InternalsVisibleTo") for t in include_tokens(e)]
+        if ivt and (not rel.endswith("Svc.Shell.csproj") or ivt != ["Svc.Tests"]):
+            fail("zones", "%s: InternalsVisibleTo %s (only the shell, only for Svc.Tests)" % (rel, ivt))
     sl = rd("Svc.slnx", "zones") or ""
     for rel in CSPROJ:
         if rel not in sl:
@@ -304,39 +374,122 @@ def _():
     if t is None or "GetReferencedAssemblies" not in t or "DoesNotContain" not in t:
         fail("zones", "no boundary test (tests/Svc.Tests/Architecture/BoundaryTests.cs must assert the referenced assemblies)")
 
-def strip_comments(s):
-    s = re.sub(r"/\*.*?\*/", "", s, flags=re.S)
-    return re.sub(r"//[^\n]*", "", s)
+def strip_cs(s):
+    """Blank comments and the CONTENT of string/char literals (newlines kept), leave code and directives."""
+    out, i, n = [], 0, len(s)
+    while i < n:
+        c = s[i]
+        two = s[i:i + 2]
+        if two == "//":
+            while i < n and s[i] != "\n":
+                i += 1
+        elif two == "/*":
+            j = s.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("\n" * s.count("\n", i, j)); i = j
+        elif re.match(r'[$@]*"""', s[i:i + 6]):
+            st = s.index('"""', i); q = 3
+            while s.startswith('"', st + q):
+                q += 1
+            j = s.find('"' * q, st + q)
+            j = n if j < 0 else j + q
+            out.append('""' + "\n" * s.count("\n", i, j)); i = j
+        elif c == '"' or re.match(r'[$@]+"', s[i:i + 3]):
+            verbatim = "@" in s[i:s.index('"', i)]
+            st = s.index('"', i); j = st + 1
+            while j < n:
+                if verbatim and s.startswith('""', j):
+                    j += 2
+                elif not verbatim and s[j] == "\\":
+                    j += 2
+                elif s[j] == '"':
+                    j += 1
+                    break
+                elif s[j] == "\n" and not verbatim:
+                    break
+                else:
+                    j += 1
+            out.append('""' + "\n" * s.count("\n", i, j)); i = j
+        elif c == "'":
+            j = i + 1
+            while j < n and s[j] != "'" and s[j] != "\n":
+                j += 2 if s[j] == "\\" else 1
+            out.append("''"); i = j + 1
+        else:
+            out.append(c); i += 1
+    return "".join(out)
 
-ZONE_BAN = {
- "src/Svc.Core": r"\busing\s+(Microsoft|System\.(Net|IO|Diagnostics|Threading|Text\.Json|Data)|OpenTelemetry|Svc\.(Orchestration|Shell))|\b(DateTime|DateTimeOffset|TimeProvider|Environment|Console|Random|File|Directory|HttpClient|Process|Thread|Task)\.|\bGuid\.NewGuid|\basync\b",
- "src/Svc.Orchestration": r"\busing\s+(Microsoft|System\.(Net|IO|Text\.Json|Data)|OpenTelemetry|Svc\.Shell)|\b(DateTime|DateTimeOffset|Environment|Console|Random|File|Directory|HttpClient|Process)\.|\bGuid\.NewGuid",
-}
+def all_cs():
+    return [f for f in walk_all() if f.endswith(".cs")]
+
+CORE_BAN = (r"\busing\s+(static\s+)?(global::)?(Microsoft|OpenTelemetry|Svc\.(Orchestration|Shell)|System\.(Net|IO|Diagnostics|Threading|Text\.Json|Data|Reflection|Runtime|Security|Environment|Console|Linq\.Expressions))"
+            r"|\bglobal\s*::|\bSystem\s*\.\s*(Net|IO|Diagnostics|Threading|Text\s*\.\s*Json|Data|Reflection|Runtime|Security|Environment|Console|DateTime|TimeProvider|Random|Activator|AppDomain|Type\b)"
+            r"|\b(DateTime|DateTimeOffset|TimeProvider|Environment|Console|Random|File|Directory|Path|HttpClient|Process|Thread|Task|Assembly|Activator|AppDomain|Marshal|Stopwatch)\s*\.|\bType\s*\.\s*GetType\b|\bAssembly\s*\.\s*(Load|GetExecuting|GetCalling|GetEntry)"
+            r"|\bActivator\b|\bIConfiguration\b|\basync\b|\bawait\b|\bGuid\s*\.\s*NewGuid|\bunsafe\b|\bDllImport\b")
+ORCH_BAN = (r"\busing\s+(static\s+)?(global::)?(Microsoft|OpenTelemetry|Svc\.Shell|System\.(Net|IO|Text\.Json|Data|Reflection|Runtime|Security|Environment|Console))"
+            r"|\bglobal\s*::|\bSystem\s*\.\s*(Net|IO|Text\s*\.\s*Json|Data|Reflection|Runtime|Security|Environment|Console|DateTime|Random|Activator|AppDomain)"
+            r"|\b(DateTime|DateTimeOffset|Environment|Console|Random|File|Directory|Path|HttpClient|Process|Assembly|Activator|AppDomain|Marshal)\s*\.|\bType\s*\.\s*GetType\b|\bActivator\b|\bIConfiguration\b|\bGuid\s*\.\s*NewGuid|\bunsafe\b|\bDllImport\b")
+ZONE_BAN = {"src/Svc.Core": CORE_BAN, "src/Svc.Orchestration": ORCH_BAN}
 
 @rule("zone-sources")
 def _():
     for z, pat in ZONE_BAN.items():
-        files = walk(z, ".cs")
+        files = [f for f in all_cs() if f.startswith(z + "/")]
         if not files:
             fail("zone-sources", "no sources under %s" % z)
         for f in files:
-            m = re.search(pat, strip_comments(rd(f) or ""))
+            m = re.search(pat, strip_cs(rd(f) or ""))
             if m:
-                fail("zone-sources", "%s uses %r: this zone has no ambient I/O, clock, environment or web" % (f, m.group(0)))
+                fail("zone-sources", "%s uses %r: this zone has no ambient I/O, clock, environment, reflection or web" % (f, m.group(0).strip()))
+
+PRAGMA_OK = {("src/Svc.Shell/Platform/ServiceConfig.cs", "RS0030")}
+
+@rule("suppressions")
+def _():
+    for f in all_cs():
+        code = strip_cs(rd(f) or "")
+        for n, ln in enumerate(code.split("\n"), 1):
+            s = ln.strip()
+            if s.startswith("#"):
+                m = re.fullmatch(r"#\s*pragma\s+warning\s+(disable|restore)\s+([A-Za-z0-9]+(?:\s*,\s*[A-Za-z0-9]+)*)", s)
+                if m:
+                    for code_id in re.split(r"\s*,\s*", m.group(2)):
+                        if (f, code_id) not in PRAGMA_OK:
+                            fail("suppressions", "%s:%d: #pragma warning %s %s is not allowlisted" % (f, n, m.group(1), code_id))
+                elif not re.fullmatch(r"#\s*(region\b.*|endregion\b.*)", s):
+                    fail("suppressions", "%s:%d: directive %r is refused (#nullable, blanket #pragma, #if, #define and the rest change what the compiler sees)" % (f, n, s[:40]))
+        if re.search(r"\b(Unconditional)?SuppressMessage(Attribute)?\b", code):
+            fail("suppressions", "%s: SuppressMessage in some spelling (no suppression attribute is allowlisted)" % f)
+    for rel in csprojs() + ["Directory.Packages.props"]:
+        t = rd(rel) or ""
+        if re.search(r"(?i)<\s*(NoWarn|WarningsAsErrors|WarningLevel|TreatWarningsAsErrors|Nullable|RunAnalyzers|AnalysisLevel|AnalysisMode|EnforceCodeStyleInBuild|NullableContextOptions)\b", t):
+            fail("suppressions", "%s sets NoWarn/WarningLevel/Nullable/analysis outside the single root props file" % rel)
+
+CONFIG_PAT = (r"GetEnvironmentVariable|GetEnvironmentVariables|AddEnvironmentVariables|IConfiguration|IConfigurationRoot|ConfigurationManager|\.\s*Configuration\b"
+              r"|GetConnectionString|GetSection\s*\(|GetValue\s*<|ExpandEnvironmentVariables|\bIOptions|\bBind\s*\(")
+CONFIG_FILE = "src/Svc.Shell/Platform/ServiceConfig.cs"
+
+@rule("env-one-place")
+def _():
+    readers = sorted(f for f in all_cs() if f.startswith("src/") and re.search(CONFIG_PAT, strip_cs(rd(f) or "")))
+    if readers != [CONFIG_FILE]:
+        fail("env-one-place", "environment/configuration read in: %s (must be only %s)" % (readers, CONFIG_FILE))
+
+def vkey(v):
+    return tuple(int(x) for x in re.findall(r"\d+", re.split(r"[-+]", v)[0])[:4])
 
 @rule("lock-files")
 def _():
     cen = xml("Directory.Packages.props", "lock-files")
     central = {e.get("Include"): e.get("Version") for e in cen.iter("PackageVersion")} if cen is not None else {}
-    bp = xml("Directory.Build.props", "lock-files")
-    common = {e.get("Include") for e in bp.iter("PackageReference")} if bp is not None else set()
-    for rel in CSPROJ:
-        lk = os.path.join(os.path.dirname(rel), "packages.lock.json")
+    seen, allentries = {}, []
+    for rel in csprojs():
+        lk = posixpath.join(posixpath.dirname(rel), "packages.lock.json")
         j = js(lk, "lock-files")
         if j is None:
             continue
         root = xml(rel, "lock-files")
-        want = common | ({e.get("Include") for e in root.iter("PackageReference")} if root is not None else set())
+        want = set(ANALYZERS) | ({e.get("Include") for e in root.iter("PackageReference")} if root is not None else set())
         if not isinstance(j, dict) or j.get("version") not in (1, 2) or not isinstance(j.get("dependencies"), dict) or not j["dependencies"]:
             fail("lock-files", "%s is not a version 1/2 lock with dependencies" % lk); continue
         for tfm, deps in j["dependencies"].items():
@@ -349,64 +502,34 @@ def _():
                     fail("lock-files", "%s: %s has unknown type %r" % (lk, name, typ)); continue
                 if typ == "Project":
                     continue
+                res = e.get("resolved", "")
+                if not re.fullmatch(r"\d+\.\d+\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?", res or ""):
+                    fail("lock-files", "%s: %s resolved %r is not an exact version" % (lk, name, res))
                 if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", e.get("contentHash", "") or ""):
                     fail("lock-files", "%s: %s has no contentHash" % (lk, name))
-                if not EXACT.fullmatch(re.sub(r"[-+].*", "", e.get("resolved", "") or "x")):
-                    fail("lock-files", "%s: %s resolved %r is not an exact version" % (lk, name, e.get("resolved")))
+                if name in central and res != central[name]:
+                    fail("lock-files", "%s: %s resolved %s but the central version is %s (lock is stale)" % (lk, name, res, central[name]))
                 if typ == "Direct":
                     direct.add(name)
-                    if central.get(name) is not None and e.get("resolved") != central[name]:
-                        fail("lock-files", "%s: %s resolved %s but the central version is %s (lock is stale)" % (lk, name, e.get("resolved"), central[name]))
+                    req = e.get("requested", "")
+                    if req and req != "[%s, )" % central.get(name, "?"):
+                        fail("lock-files", "%s: %s requested %r is not the exact central version (a range or floating version)" % (lk, name, req))
+                prev = seen.get(name)
+                if prev and (prev[0] != res or prev[1] != e.get("contentHash")):
+                    fail("lock-files", "%s: %s resolves %s here but %s in %s (one version and hash per package)" % (lk, name, res, prev[0], prev[2]))
+                seen.setdefault(name, (res, e.get("contentHash"), lk))
+                allentries.append((lk, name, res, e.get("dependencies") or {}))
             if direct != want:
                 fail("lock-files", "%s: direct set %s differs from the project's references %s (lock is stale)" % (lk, sorted(direct), sorted(want)))
-
-SUPPRESS_PRAGMA = {("src/Svc.Shell/Platform/ServiceConfig.cs", "RS0030")}
-SUPPRESS_ATTR = {("src/Svc.Shell/ServiceHost.cs", "CA5350")}
-EC_ALLOW = {".editorconfig": {"CA1303", "CA2007", "MA0004"},
-            "tests/.editorconfig": {"CA1515", "CA1707", "CA1861", "CA2234", "CA2000", "CA1822", "MA0002", "MA0006", "MA0023"}}
-
-@rule("suppressions")
-def _():
-    for f in walk("src", ".cs") + walk("tests", ".cs"):
-        t = rd(f) or ""
-        for m in re.finditer(r"#pragma\s+warning\s+(\w+)\s+([A-Za-z0-9, ]+)", t):
-            for code in re.split(r"[, ]+", m.group(2).strip()):
-                if m.group(1) in ("disable", "restore") and (f, code) not in SUPPRESS_PRAGMA:
-                    fail("suppressions", "%s: #pragma warning %s %s is not allowlisted" % (f, m.group(1), code))
-        for m in re.finditer(r"SuppressMessage\(\s*\"[^\"]*\"\s*,\s*\"([A-Z]+[0-9]+)", t):
-            if (f, m.group(1)) not in SUPPRESS_ATTR:
-                fail("suppressions", "%s: SuppressMessage %s is not allowlisted" % (f, m.group(1)))
-        if re.search(r"\[\s*assembly\s*:\s*SuppressMessage|#nullable\s+disable|\bSkipLocalsInit\b", t):
-            fail("suppressions", "%s: assembly-wide suppression or nullable disable" % f)
-    for f in CSPROJ + ["Directory.Build.props", "Directory.Packages.props"]:
-        t = rd(f) or ""
-        if re.search(r"<(NoWarn|WarningsAsErrors|TreatWarningsAsErrors\s|Nullable>\s*disable|NullableContextOptions)", t):
-            fail("suppressions", "%s sets NoWarn / WarningsAsErrors / nullable off" % f)
-    for ec, allowed in EC_ALLOW.items():
-        t = rd(ec, "suppressions") or ""
-        for ln in t.split("\n"):
-            s = ln.strip()
-            m = re.fullmatch(r"dotnet_diagnostic\.([A-Z]+[0-9]+)\.severity\s*=\s*(\w+)", s)
-            if m:
-                if m.group(2) != "none" or m.group(1) not in allowed:
-                    fail("suppressions", "%s: %s severity %s is not allowlisted" % (ec, m.group(1), m.group(2)))
-            elif re.search(r"severity|generated_code|dotnet_analysis_mode|analyzer_diagnostic", s) and not s.startswith("#"):
-                fail("suppressions", "%s: %r changes analyzer behaviour outside the allowlist" % (ec, s))
-    t = rd("tests/.editorconfig") or ""
-    for code in EC_ALLOW["tests/.editorconfig"]:
-        if "dotnet_diagnostic.%s.severity" % code not in t:
-            pass
-
-@rule("env-one-place")
-def _():
-    pat = r"GetEnvironmentVariable|GetEnvironmentVariables|AddEnvironmentVariables|IConfiguration|\.Configuration\s*\[|GetSection\(|GetValue<|ExpandEnvironmentVariables"
-    readers = sorted(f for f in walk("src", ".cs") if re.search(pat, strip_comments(rd(f) or "")))
-    if readers != ["src/Svc.Shell/Platform/ServiceConfig.cs"]:
-        fail("env-one-place", "environment/configuration read in: %s (must be only src/Svc.Shell/Platform/ServiceConfig.cs)" % readers)
+    for lk, name, res, deps in allentries:
+        for dep, rng in deps.items():
+            m = re.match(r"[\[(]\s*([0-9][^,\s)\]]*)", rng or "")
+            if dep in seen and m and vkey(seen[dep][0]) < vkey(m.group(1)):
+                fail("lock-files", "%s: %s needs %s >= %s but the lock resolves %s (the lock is inconsistent)" % (lk, name, dep, m.group(1), seen[dep][0]))
 
 @rule("config-keys")
 def _():
-    cfg, rm = rd("src/Svc.Shell/Platform/ServiceConfig.cs", "config-keys"), rd("README.md", "config-keys")
+    cfg, rm = rd(CONFIG_FILE, "config-keys"), rd("README.md", "config-keys")
     if cfg is None or rm is None:
         return
     m = re.search(r"Keys\s*=\s*\[(.*?)\];", cfg, re.S)
@@ -422,131 +545,253 @@ def _():
         if cfg.count('"%s"' % k) < 2:
             fail("config-keys", "%s is listed in Keys but never parsed" % k)
 
-def lock_images():
+IMAGE_PIN = {"SDK_IMAGE": r"mcr\.microsoft\.com/dotnet/sdk:10\.0@sha256:[0-9a-f]{64}",
+             "RUNTIME_IMAGE": r"mcr\.microsoft\.com/dotnet/aspnet:10\.0-noble-chiseled@sha256:[0-9a-f]{64}"}
+
+@rule("image-digest")
+def _():
     t = rd("image.lock", "image-digest")
-    out = {}
-    if t is None:
-        return out
-    for ln in t.split("\n"):
+    im = {}
+    for ln in (t or "").split("\n"):
         if ln.startswith("#") or not ln.strip():
             continue
         m = re.fullmatch(r"([A-Z_]+)=(\S+)", ln)
         if not m:
             fail("image-digest", "image.lock line %r is not KEY=value" % ln[:40]); continue
-        if m.group(1) in out:
+        if m.group(1) in im:
             fail("image-digest", "duplicate key %s" % m.group(1))
-        out[m.group(1)] = m.group(2)
-    return out
-
-@rule("image-digest")
-def _():
-    im = lock_images()
-    if set(im) != {"SDK_IMAGE", "RUNTIME_IMAGE"}:
+        im[m.group(1)] = m.group(2)
+    if set(im) != set(IMAGE_PIN):
         fail("image-digest", "image.lock keys must be exactly SDK_IMAGE and RUNTIME_IMAGE, got %s" % sorted(im))
     for k, v in im.items():
-        if not re.fullmatch(r"[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}", v) or ":latest@" in v:
-            fail("image-digest", "%s is not a tagged-or-bare image pinned by sha256 digest" % k)
-    if "chiseled" not in im.get("RUNTIME_IMAGE", "chiseled"):
-        fail("image-digest", "RUNTIME_IMAGE is not a chiseled image")
+        if k in IMAGE_PIN and not re.fullmatch(IMAGE_PIN[k], v):
+            fail("image-digest", "%s is not the pinned registry/repository:tag@sha256:<digest> (mcr.microsoft.com/dotnet/%s)" % (k, "sdk:10.0" if k == "SDK_IMAGE" else "aspnet:10.0-noble-chiseled"))
+
+DOCKER_OK = {"ARG", "FROM", "WORKDIR", "COPY", "RUN", "USER", "ENV", "EXPOSE", "STOPSIGNAL", "HEALTHCHECK", "ENTRYPOINT"}
 
 @rule("dockerfile")
 def _():
     t = rd("Dockerfile", "dockerfile")
     if t is None:
         return
-    joined = re.sub(r"\\\n", " ", t)
-    lines = [l.strip() for l in joined.split("\n") if l.strip() and not l.strip().startswith("#")]
-    froms = [l for l in lines if l.upper().startswith("FROM ")]
-    if len(froms) != 2 or not re.fullmatch(r"FROM \$\{SDK_IMAGE\}( AS build)?", froms[0]) or froms[1] != "FROM ${RUNTIME_IMAGE}":
-        fail("dockerfile", "FROM must be exactly the build stage from ${SDK_IMAGE} and the runtime stage from ${RUNTIME_IMAGE}: %s" % froms)
-    if [l for l in lines if re.match(r"ARG (SDK|RUNTIME)_IMAGE\S", l)]:
-        fail("dockerfile", "an image ARG carries a default (the digest lives in image.lock only)")
-    users = [l for l in lines if l.upper().startswith("USER ")]
-    if not users or not re.fullmatch(r"USER [1-9][0-9]*", users[-1]) or lines.index(users[-1]) < lines.index(froms[-1]) if len(froms) == 2 and users else True:
-        fail("dockerfile", "the runtime stage must end with a numeric non-root USER (not 0)")
-    restores = [l for l in lines if re.search(r"dotnet restore", l)]
-    if not restores or any("--locked-mode" not in l for l in restores) or any(re.search(r"RestoreLockedMode=false|--force-evaluate|--no-cache", l) for l in restores):
-        fail("dockerfile", "every dotnet restore must use --locked-mode")
+    lines = [l.strip() for l in re.sub(r"\\\n", " ", t).split("\n") if l.strip() and not l.strip().startswith("#")]
     for l in lines:
-        if re.search(r"dotnet (publish|build)", l) and "--no-restore" not in l:
-            fail("dockerfile", "%r restores implicitly (use --no-restore after the locked restore)" % l[:40])
-        if re.match(r"ADD\s+https?://", l) or re.search(r"curl|wget", l):
-            fail("dockerfile", "network fetch in the image build: %r" % l[:40])
+        if l.split(None, 1)[0].upper() not in DOCKER_OK:
+            fail("dockerfile", "instruction %r is outside the allowlist" % l.split(None, 1)[0])
+    args = [l for l in lines if l.upper().startswith("ARG ")]
+    if sorted(args) != ["ARG RUNTIME_IMAGE", "ARG SDK_IMAGE"]:
+        fail("dockerfile", "the only ARGs are `ARG SDK_IMAGE` and `ARG RUNTIME_IMAGE`, with no default (an image replaced without the digest check): %s" % args)
+    froms = [i for i, l in enumerate(lines) if l.upper().startswith("FROM ")]
+    if len(froms) != 2 or not re.fullmatch(r"FROM \$\{SDK_IMAGE\}( AS build)?", lines[froms[0]]) or lines[froms[1]] != "FROM ${RUNTIME_IMAGE}":
+        return fail("dockerfile", "FROM must be exactly the build stage from ${SDK_IMAGE} and the final runtime stage from ${RUNTIME_IMAGE}: %s" % [lines[i] for i in froms])
+    if any(i < froms[0] and not lines[i].startswith("ARG ") for i in range(froms[0])):
+        fail("dockerfile", "only ARG may precede the first FROM")
+    run_stage = lines[froms[1] + 1:]
+    users = [l for l in run_stage if l.upper().startswith("USER ")]
+    if not users or any(not re.fullmatch(r"USER [1-9][0-9]{3,}", u) for u in users):
+        fail("dockerfile", "every USER in the runtime stage must be a numeric non-root id (>= 1000); at least one is required: %s" % users)
+    if any(l.upper().startswith("RUN ") for l in run_stage):
+        fail("dockerfile", "the runtime stage runs nothing (no RUN after the final FROM)")
+    for l in lines:
+        if l.upper().startswith("RUN ") and not l.startswith("RUN dotnet "):
+            fail("dockerfile", "RUN %r: the build stage only runs dotnet restore/publish" % l[4:40])
+        if l.startswith("COPY ") and "--from=" in l and not l.startswith("COPY --from=build "):
+            fail("dockerfile", "COPY --from must name the build stage only: %r" % l[:50])
+        if l.startswith("ENV "):
+            for kv in l[4:].split():
+                if kv.split("=")[0] not in ("SVC_HOST", "SVC_PORT", "DOTNET_EnableDiagnostics"):
+                    fail("dockerfile", "ENV %s is outside the allowlist" % kv.split("=")[0])
     ep = [l for l in lines if l.startswith("ENTRYPOINT")]
-    if len(ep) != 1 or not re.fullmatch(r'ENTRYPOINT \["dotnet", "Svc\.Shell\.dll"\]', ep[0]):
+    if len(ep) != 1 or ep[0] != 'ENTRYPOINT ["dotnet", "Svc.Shell.dll"]':
         fail("dockerfile", "ENTRYPOINT must be the exec form of dotnet Svc.Shell.dll")
     if not [l for l in lines if l.startswith("HEALTHCHECK") and "--healthcheck" in l]:
         fail("dockerfile", "no HEALTHCHECK running the binary's --healthcheck mode")
-    if not any(re.fullmatch(r"EXPOSE 8080", l) for l in lines) or not any(l.startswith("STOPSIGNAL SIGTERM") for l in lines):
+    if "EXPOSE 8080" not in lines or "STOPSIGNAL SIGTERM" not in lines:
         fail("dockerfile", "EXPOSE 8080 and STOPSIGNAL SIGTERM are required")
-    if "COPY --from=build" not in joined:
+    if not any(l.startswith("COPY --from=build ") for l in run_stage):
         fail("dockerfile", "the runtime stage does not copy from the build stage")
 
-def make_targets():
-    t = (rd("Makefile", "makefile") or "") + "\n" + (rd("unit.mk", "makefile") or "")
-    t = re.sub(r"\\\n", " ", t)
-    tg, cur = {}, None
-    for ln in t.split("\n"):
-        m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):(?!=)\s*(.*)$", ln)
-        if m:
-            cur = m.group(1); tg[cur] = {"pre": m.group(2).split("#")[0].split(), "rec": []}
-        elif ln.startswith("\t") and cur:
-            tg[cur]["rec"].append(ln[1:])
-        elif ln.strip() and not ln.startswith("#"):
-            cur = None if not ln.startswith(" ") else cur
-    return tg, t
+# Every dotnet command line the unit may contain, as argv after `dotnet`. Anything else (any -p:, /p:, --property,
+# a missing flag, a different order, any case) is not in this list and fails.
+D_RESTORE = ("restore", "Svc.slnx", "--locked-mode")
+D_RELOCK = ("restore", "Svc.slnx", "-p:RestoreLockedMode=false", "--force-evaluate")
+D_TOOL = ("tool", "restore")
+D_STRY = [("tool", "run", "dotnet-stryker", "-f", "stryker-core.json"), ("tool", "run", "dotnet-stryker", "-f", "stryker-orchestration.json")]
+D_FMT = ("format", "Svc.slnx", "--verify-no-changes", "--no-restore")
+D_BUILD = ("build", "Svc.slnx", "-c", "Release", "--no-restore", "-warnaserror")
+D_TEST = ("test", "Svc.slnx", "-c", "Release", "--no-build", "--no-restore")
+D_ARCH = ("test", "tests/Svc.Tests/Svc.Tests.csproj", "-c", "Release", "--no-build", "--no-restore", "--filter", "FullyQualifiedName~Svc.Tests.Architecture")
+D_AUDIT = ("list", "Svc.slnx", "package", "--vulnerable", "--include-transitive")
+D_IMG_RESTORE = ("restore", "src/Svc.Shell/Svc.Shell.csproj", "--locked-mode")
+D_IMG_PUBLISH = ("publish", "src/Svc.Shell/Svc.Shell.csproj", "-c", "Release", "--no-restore", "-o", "/out")
+D_RUN = [("Svc.Shell.dll",), ("Svc.Shell.dll", "--healthcheck")]
+D_ALLOWED = {D_RESTORE, D_TOOL, D_FMT, D_BUILD, D_TEST, D_ARCH, D_AUDIT, D_IMG_RESTORE, D_IMG_PUBLISH, *D_STRY, *D_RUN}
+EXPECT = {"restore": [D_RESTORE, D_TOOL], "format": [D_FMT], "build": [D_BUILD], "test": [D_TEST], "test-architecture": [D_ARCH],
+          "mutate": D_STRY, "relock": [D_RELOCK], "audit": [], "image": [], "preflight": []}
+
+def dotnet_calls(rel, text):
+    """Yield (make-target-or-None, argv, line) for every `dotnet` invocation in a build file."""
+    text = re.sub(r"\\\n", " ", text)
+    target = None
+    for line in text.split("\n"):
+        st = line.strip()
+        if not st or st.startswith("#"):
+            continue
+        if rel in ("Makefile", "unit.mk"):
+            m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):(?!=)", line)
+            if m:
+                target = m.group(1)
+            if line.startswith("\t"):
+                st = re.sub(r"^[@+-]+", "", st).strip()
+            st = st.replace("$(SLN)", "Svc.slnx")
+        if rel == "Dockerfile" and st.upper().startswith(("ENTRYPOINT", "HEALTHCHECK", "CMD")):
+            st = re.sub(r'[\[\],]', " ", st)
+        for seg in re.split(r"&&|\|\||;|\||\$\(|\)|`|'|\{|\}", st):
+            seg = seg.strip()
+            if re.match(r"(echo|printf)\b", seg):
+                continue
+            m = re.search(r"(?:^|\s)dotnet(?:\s+(.*))?$", seg)
+            if not m:
+                continue
+            try:
+                argv = shlex.split(m.group(1) or "")
+            except ValueError:
+                argv = ["<unparseable>"]
+            argv = tuple(a for a in argv if not re.fullmatch(r"\d?>&?\d?", a))
+            yield target, argv, line.strip()
+
+def build_files():
+    fs = ["Makefile", "unit.mk", "Dockerfile", ".github/workflows/dotnet-unit.yml"] + [f for f in walk_all() if f.startswith("gates/") and f.endswith(".sh") and f != "gates/unit-check.sh"]
+    return [f for f in fs if os.path.isfile(os.path.join(D, f))]
+
+@rule("commands")
+def _():
+    for rel in build_files():
+        for target, argv, line in dotnet_calls(rel, rd(rel) or ""):
+            if argv == D_RELOCK:
+                if target != "relock":
+                    fail("commands", "%s: the unlocked restore runs outside the relock target: %s" % (rel, line[:70]))
+            elif argv not in D_ALLOWED:
+                fail("commands", "%s: `dotnet %s` is not a pinned command line (flags are an exact allowlist: no -p:/--property, no extra flag)" % (rel, " ".join(argv)[:90]))
+    g = rd("gates/in-dotnet.sh") or ""
+    if re.search(r"-p:|/p:|--property|RestoreLockedMode", g):
+        fail("commands", "gates/in-dotnet.sh passes an MSBuild property")
+
+MAKE_VARS = {"SHELL", "UNIT_DIR", "IN", "SLN", "IMAGE", ".DEFAULT_GOAL"}
 
 @rule("makefile")
 def _():
-    tg, t = make_targets()
-    need = {"check-fast": {"preflight", "restore", "format", "build", "test"},
-            "verify": {"check-fast", "test-architecture", "mutate", "audit"}}
+    mk, um = rd("Makefile", "makefile"), rd("unit.mk", "makefile")
+    if mk is None or um is None:
+        return
+    tg, cur, sln, inn = {}, None, [], []
+    for ln in re.sub(r"\\\n", " ", mk + "\n" + um).split("\n"):
+        if ln.startswith("\t"):
+            if cur is not None:
+                tg[cur]["rec"].append(ln[1:])
+            continue
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        va = re.match(r"^([A-Za-z_.][A-Za-z0-9_.]*)\s*(:=|\?=|=|\+=|::=)\s*(.*)$", ln)
+        if va:
+            if va.group(1) not in MAKE_VARS:
+                fail("makefile", "variable %s is outside the allowlist" % va.group(1))
+            if va.group(1) == "SLN":
+                sln.append(va.group(3).strip())
+            if va.group(1) == "IN":
+                inn.append(va.group(3).strip())
+            cur = None
+            continue
+        m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$", ln)
+        if m:
+            cur = m.group(1)
+            tg[cur] = {"pre": m.group(2).split("#")[0].split(), "rec": []}
+        elif re.match(r"^\.(PHONY|NOTPARALLEL):", ln) or re.match(r"^include\s+\$\(UNIT_DIR\)unit\.mk$", s):
+            cur = None
+        else:
+            fail("makefile", "line %r is outside the allowlist (no override, export, ifeq, define, eval, other include)" % s[:50])
+    if sln != ["Svc.slnx"]:
+        fail("makefile", "SLN must be defined exactly once as Svc.slnx (it is substituted into the pinned commands): %s" % sln)
+    if inn != ["$(UNIT_DIR)gates/in-dotnet.sh"]:
+        fail("makefile", "IN must be defined exactly once as the pinned gates/in-dotnet.sh: %s" % inn)
+    need = {"check-fast": {"preflight", "restore", "format", "build", "test"}, "verify": {"check-fast", "verify-lanes"},
+            "verify-lanes": {"restore", "build", "test-architecture", "mutate", "audit"}}
     for k, pre in need.items():
         if k not in tg:
             fail("makefile", "target %s missing" % k); continue
-        if not pre <= set(tg[k]["pre"]):
-            fail("makefile", "%s must depend on %s, has %s" % (k, sorted(pre), tg[k]["pre"]))
-    flags = {"restore": "--locked-mode", "format": "--verify-no-changes", "build": "-warnaserror", "test": "dotnet test",
-             "test-architecture": "Architecture", "mutate": "stryker-orchestration.json", "audit": "audit.sh", "preflight": "unit-check.sh"}
-    for k, f in flags.items():
-        if k not in tg or not any(f in r for r in tg[k]["rec"]):
-            fail("makefile", "target %s has no recipe containing %s" % (k, f))
-    if "mutate" in tg and not any("stryker-core.json" in r for r in tg["mutate"]["rec"]):
-        fail("makefile", "mutate does not run the core configuration")
+        if set(tg[k]["pre"]) != pre:
+            fail("makefile", "%s must depend on exactly %s, has %s" % (k, sorted(pre), tg[k]["pre"]))
     for k, v in tg.items():
         for r in v["rec"]:
-            if r.startswith("-") or r.rstrip().endswith("|| true"):
-                fail("makefile", "target %s ignores a failure: %r" % (k, r[:50]))
-            if "RestoreLockedMode=false" in r and k != "relock":
-                fail("makefile", "target %s unlocks the restore (only relock may)" % k)
-    if "restore" in tg and any(re.search(r"RestoreLockedMode=false|--force-evaluate", r) for r in tg["restore"]["rec"]):
-        fail("makefile", "restore is not in locked mode")
-    if "unit.mk" and "IN :=" not in t or "gates/in-dotnet.sh" not in t:
-        fail("makefile", "recipes do not run through gates/in-dotnet.sh")
+            if re.match(r"^\s*[@+]*-", r) or "||" in r or re.search(r";\s*(true|:)\s*$", r):
+                fail("makefile", "target %s swallows a failure (leading -, ||, ; true): %r" % (k, r[:60]))
+        if k in EXPECT:
+            calls = [argv for _t, argv, _l in dotnet_calls("unit.mk", "\n".join([k + ":"] + ["\t" + r for r in v["rec"]]))]
+            if calls != EXPECT[k]:
+                fail("makefile", "target %s runs dotnet %s, expected %s" % (k, calls, EXPECT[k]))
+    for k, f in (("audit", "gates/audit.sh"), ("preflight", "gates/unit-check.sh")):
+        if k not in tg or not any(f in r for r in tg[k]["rec"]):
+            fail("makefile", "target %s does not run %s" % (k, f))
+    for k in ("restore", "format", "build", "test", "test-architecture", "mutate", "audit", "relock"):
+        if k in tg and not all(r.startswith("$(IN) ") or r.startswith("@echo") for r in tg[k]["rec"]):
+            fail("makefile", "target %s has a recipe line outside gates/in-dotnet.sh" % k)
+    if "image" in tg and not any("--build-arg SDK_IMAGE=\"$$(sed -n 's/^SDK_IMAGE=//p' image.lock)\"" in r and "--build-arg RUNTIME_IMAGE=\"$$(sed -n 's/^RUNTIME_IMAGE=//p' image.lock)\"" in r for r in tg["image"]["rec"]):
+        fail("makefile", "image target must take both images from image.lock")
+
+TOOLS_KEYS = {"project", "test-projects", "reporters", "thresholds", "concurrency", "mutation-level"}
+STRYKER_BREAK_MIN = 75
 
 @rule("tools")
 def _():
     j = js(".config/dotnet-tools.json", "tools")
     if isinstance(j, dict):
         tools = j.get("tools")
-        if set(j) != {"version", "isRoot", "tools"} or not isinstance(tools, dict) or "dotnet-stryker" not in tools:
-            fail("tools", "dotnet-tools.json must be {version,isRoot,tools} with dotnet-stryker")
+        if set(j) != {"version", "isRoot", "tools"} or not isinstance(tools, dict) or set(tools) != {"dotnet-stryker"}:
+            fail("tools", "dotnet-tools.json must be {version,isRoot,tools} with exactly dotnet-stryker")
         else:
             for n, e in tools.items():
-                if not isinstance(e, dict) or not EXACT.fullmatch(str(e.get("version", ""))) or e.get("rollForward") is not False:
-                    fail("tools", "tool %s needs an exact version and rollForward false" % n)
+                if not isinstance(e, dict) or set(e) != {"version", "commands", "rollForward"} or not EXACT.fullmatch(str(e.get("version", ""))) or e.get("rollForward") is not False:
+                    fail("tools", "tool %s needs an exact version, commands and rollForward false" % n)
     for z in ("core", "orchestration"):
         s = js("tests/Svc.Tests/stryker-%s.json" % z, "tools")
         c = s.get("stryker-config") if isinstance(s, dict) else None
-        if not isinstance(c, dict):
-            fail("tools", "stryker-%s.json has no stryker-config" % z); continue
-        brk = (c.get("thresholds") or {}).get("break")
-        if not isinstance(brk, int) or brk < 70:
-            fail("tools", "stryker-%s.json break threshold %r is below 70" % (z, brk))
-        if c.get("project") != "Svc.%s.csproj" % z.capitalize():
-            fail("tools", "stryker-%s.json mutates %r" % (z, c.get("project")))
-        if "mutate" in c or "ignore-mutations" in c or "ignore-methods" in c:
-            fail("tools", "stryker-%s.json narrows what is mutated (mutate/ignore-*)" % z)
+        if not isinstance(s, dict) or set(s) != {"stryker-config"} or not isinstance(c, dict):
+            fail("tools", "stryker-%s.json must be exactly {stryker-config: {...}}" % z); continue
+        for k in sorted(set(c) - TOOLS_KEYS):
+            fail("tools", "stryker-%s.json key %s is outside the allowlist (no since, mutate, ignore-*, test-case-filter, ...)" % (z, k))
+        if c.get("mutation-level") != "Standard":
+            fail("tools", "stryker-%s.json mutation-level must be Standard, got %r" % (z, c.get("mutation-level")))
+        th = c.get("thresholds")
+        if not isinstance(th, dict) or set(th) != {"high", "low", "break"} or not all(isinstance(v, int) for v in th.values()):
+            fail("tools", "stryker-%s.json thresholds must be {high, low, break} integers" % z)
+        elif th["break"] < STRYKER_BREAK_MIN or not (th["break"] <= th["low"] <= th["high"] <= 100):
+            fail("tools", "stryker-%s.json break threshold %r is below the pinned %d (or the thresholds are not ordered)" % (z, th["break"], STRYKER_BREAK_MIN))
+        if c.get("project") != "Svc.%s.csproj" % z.capitalize() or c.get("test-projects") != ["Svc.Tests.csproj"]:
+            fail("tools", "stryker-%s.json must mutate Svc.%s.csproj against Svc.Tests.csproj only" % (z, z.capitalize()))
+        if not isinstance(c.get("concurrency"), int) or not 1 <= c["concurrency"] <= 4 or not isinstance(c.get("reporters"), list) or not set(c["reporters"]) <= {"progress", "json", "cleartext"}:
+            fail("tools", "stryker-%s.json concurrency/reporters are outside the allowlist" % z)
+
+BANNED_REQ = ["M:System.DateTime.get_Now()", "M:System.DateTime.get_UtcNow()", "M:System.DateTimeOffset.get_Now()", "M:System.DateTimeOffset.get_UtcNow()",
+              "T:System.Random", "M:System.Guid.NewGuid()", "M:System.Environment.GetEnvironmentVariable(System.String)", "M:System.Environment.GetEnvironmentVariables()"]
+
+@rule("banned-symbols")
+def _():
+    t = rd("BannedSymbols.txt", "banned-symbols")
+    if t is None:
+        return
+    entries = []
+    for ln in t.split("\n"):
+        s = ln.strip()
+        if not s or s.startswith("//"):
+            continue
+        entries.append(s.split(";", 1)[0].strip())
+    for r in BANNED_REQ:
+        if r not in entries:
+            fail("banned-symbols", "%s is not an ENTRY of BannedSymbols.txt (a comment does not ban anything)" % r)
+    for e in entries:
+        if e not in BANNED_REQ:
+            fail("banned-symbols", "entry %s is not in the pinned list (extend the list in the check with it)" % e)
 
 def yaml_names(rel, r):
     t = rd(rel, r)
@@ -557,17 +802,18 @@ def _():
     mm = yaml_names("observability/emitted-metrics.yaml", "observability")
     if len(mm) < 3 or any(not re.fullmatch(r"svc_[a-z_]+", m) for m in mm):
         fail("observability", "metrics must be >= 3 and named svc_[a-z_]+: %s" % mm)
-    src = "\n".join(strip_comments(rd(f) or "") for f in walk("src", ".cs"))
+    src = "\n".join(rd(f) or "" for f in all_cs() if f.startswith("src/"))
     code = set(re.findall(r'Create(?:Counter|UpDownCounter|Histogram|Gauge|ObservableGauge|ObservableCounter|ObservableUpDownCounter)(?:<[^>]*>)?\(\s*"([^"]+)"', src))
     if code != set(mm):
         fail("observability", "metrics in src %s differ from the manifest %s" % (sorted(code), sorted(mm)))
     sm = yaml_names("observability/spans.yaml", "observability")
-    orch = "\n".join(strip_comments(rd(f) or "") for f in walk("src/Svc.Orchestration", ".cs"))
+    orch = "\n".join(rd(f) or "" for f in all_cs() if f.startswith("src/Svc.Orchestration/"))
     spans = set(re.findall(r'"(svc\.[a-z_.]+)"', orch))
     if spans != set(sm) or not sm:
         fail("observability", "spans in src %s differ from the manifest %s" % (sorted(spans), sorted(sm)))
-    if "AddAspNetCoreInstrumentation" not in src or "AddMeter" not in src or "AddSource" not in src:
-        fail("observability", "the host does not wire OpenTelemetry tracing + metrics")
+    for needle in ("AddAspNetCoreInstrumentation", "AddHttpClientInstrumentation", "AddMeter", "AddSource"):
+        if needle not in src:
+            fail("observability", "the host does not wire OpenTelemetry (%s missing)" % needle)
     for ep in ('"/healthz"', '"/readyz"', '"/metrics"'):
         if ep not in src:
             fail("observability", "endpoint %s is not mapped" % ep)
@@ -603,14 +849,10 @@ def _():
                 fail("production-yaml", "%s cites undeclared clause %s" % (f, c))
     for k in sorted(keys - cited):
         fail("production-yaml", "clause %s is declared but no test header cites it" % k)
-    for g in ("check-fast", "verify", "test"):
-        if "check-fast" in t and g not in make_targets()[0]:
-            fail("production-yaml", "gate %s is not a make target" % g)
 
 @rule("gitignore")
 def _():
-    t = rd(".gitignore", "gitignore") or ""
-    have = {l.strip() for l in t.split("\n")}
+    have = {l.strip() for l in (rd(".gitignore", "gitignore") or "").split("\n")}
     for p in ("bin/", "obj/", "TestResults/", "StrykerOutput/", ".cache/"):
         if p not in have:
             fail("gitignore", "%s is not ignored" % p)
@@ -618,44 +860,9 @@ def _():
 @rule("dockerignore")
 def _():
     have = {l.strip() for l in (rd(".dockerignore", "dockerignore") or "").split("\n")}
-    for p in ("**/bin/", "**/obj/", ".cache/", ".git/"):  # a bare obj/ would match the root only and let src/*/obj through
+    for p in ("**/bin/", "**/obj/", ".cache/", ".git/"):
         if p not in have:
-            fail("dockerignore", "%s is not excluded from the image build context" % p)
-
-@rule("workflow")
-def _():
-    t = rd(".github/workflows/dotnet-unit.yml", "workflow")
-    if t is None:
-        return
-    uses = re.findall(r"^\s*-?\s*uses: (\S+)", t, re.M)
-    if not uses:
-        fail("workflow", "no uses: line parsed")
-    for u in uses:
-        if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u):
-            fail("workflow", "action %s is not pinned by commit SHA" % u)
-    if "secrets." in t or "pull_request_target" in t:
-        fail("workflow", "the workflow reads secrets or runs on pull_request_target")
-    for j in ("check-fast:", "verify:", "make check-fast", "make verify"):
-        if j not in t:
-            fail("workflow", "%s is missing" % j)
-    if not re.search(r"^permissions:\n  contents: read$", t, re.M):
-        fail("workflow", "permissions are not read-only")
-
-SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|xox[abp]-[0-9A-Za-z-]{10,}")
-
-@rule("secrets")
-def _():
-    for r_, ds, fs in os.walk(D):
-        ds[:] = [x for x in ds if x not in ("bin", "obj", ".cache")]
-        for f in fs:
-            if f == "packages.lock.json":
-                continue
-            p = os.path.join(r_, f)
-            try:
-                if SECRET.search(open(p, encoding="utf-8", errors="ignore").read()):
-                    fail("secrets", "secret-looking material in %s" % os.path.relpath(p, D))
-            except OSError:
-                pass
+            fail("dockerignore", "%s is not excluded from the image build context (a bare obj/ matches the root only)" % p)
 
 def glob_re(g):
     out, i = "", 0
@@ -668,32 +875,175 @@ def glob_re(g):
             out += re.escape(g[i]); i += 1
     return re.compile(out + r"\Z")
 
+def yaml_load(text):
+    lines = []
+    for raw in text.split("\n"):
+        if raw.strip() and not raw.lstrip().startswith("#"):
+            lines.append([len(raw) - len(raw.lstrip(" ")), raw.strip()])
+    def scalar(v):
+        v = v.strip()
+        if v[:1] in "\"'":
+            end = v.find(v[0], 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            return v[1:end]
+        v = re.split(r"\s#", v, maxsplit=1)[0].strip()
+        if v.startswith("[") and v.endswith("]"):
+            return [scalar(x) for x in v[1:-1].split(",") if x.strip()]
+        return v
+    pos = [0]
+    def parse(indent):
+        if lines[pos[0]][1].startswith("- "):
+            res = []
+            while pos[0] < len(lines) and lines[pos[0]][0] == indent and lines[pos[0]][1].startswith("- "):
+                content = lines[pos[0]][1][2:]
+                if re.match(r"^[^\s\"'\[:][^:]*:(\s|$)", content):
+                    lines[pos[0]] = [indent + 2, content]
+                    res.append(parse(indent + 2))
+                else:
+                    res.append(scalar(content)); pos[0] += 1
+            return res
+        res = {}
+        while pos[0] < len(lines) and lines[pos[0]][0] == indent and not lines[pos[0]][1].startswith("- "):
+            m = re.match(r"^([^\s\"':][^:]*?):(?:\s+(.*))?$", lines[pos[0]][1])
+            if not m:
+                raise ValueError("unparsed line %r" % lines[pos[0]][1][:40])
+            key, val = m.group(1), m.group(2)
+            if key in res:
+                raise ValueError("duplicate key %s" % key)
+            pos[0] += 1
+            if val is None or val == "":
+                nxt = lines[pos[0]] if pos[0] < len(lines) else None
+                if nxt and (nxt[0] > indent or (nxt[0] == indent and nxt[1].startswith("- "))):
+                    res[key] = parse(nxt[0])
+                else:
+                    res[key] = None
+            elif val in ("|", ">", "|-", ">-"):
+                buf = []
+                while pos[0] < len(lines) and lines[pos[0]][0] > indent:
+                    buf.append(lines[pos[0]][1]); pos[0] += 1
+                res[key] = "\n".join(buf)
+            else:
+                res[key] = scalar(val)
+        return res
+    if not lines:
+        raise ValueError("empty")
+    out = parse(lines[0][0])
+    if pos[0] != len(lines):
+        raise ValueError("trailing content at %r" % lines[pos[0]][1][:40])
+    return out
+
+def walk_yaml(v, path=()):
+    if isinstance(v, dict):
+        for k, x in v.items():
+            yield path + (k,), x
+            yield from walk_yaml(x, path + (k,))
+    elif isinstance(v, list):
+        for x in v:
+            yield from walk_yaml(x, path)
+
+GUARD_OK = [r'if \[ -n "\$UNIT_DIR" \] && \[ "\$UNIT_DIR" != "\." \]; then echo "unit=true" >> "\$GITHUB_OUTPUT"',
+            r'elif \[ -f Svc\.slnx \] && \[ -f image\.lock \]; then echo "unit=true" >> "\$GITHUB_OUTPUT"',
+            r'else echo "unit=false" >> "\$GITHUB_OUTPUT"; fi']
+RUN_OK = {"make check-fast", "make verify-lanes", "make audit"}
+
+@rule("workflow")
+def _():
+    t = rd(".github/workflows/dotnet-unit.yml", "workflow")
+    if t is None:
+        return
+    try:
+        y = yaml_load(t)
+    except (ValueError, IndexError) as e:
+        return fail("workflow", "the workflow does not parse in the supported YAML subset: %s" % e)
+    if not isinstance(y, dict) or y.get("name") != "dotnet-unit" or not isinstance(y.get("jobs"), dict):
+        return fail("workflow", "the workflow has no name/jobs")
+    if y.get("permissions") != {"contents": "read"}:
+        fail("workflow", "top-level permissions must be exactly {contents: read}")
+    for jn, job in y["jobs"].items():
+        if not isinstance(job, dict) or "permissions" in job:
+            fail("workflow", "job %s declares permissions (only the pinned top-level map is allowed)" % jn)
+    for jn in ("check-fast", "verify", "nightly"):
+        if jn not in y["jobs"]:
+            fail("workflow", "job %s is missing" % jn)
+    stripped = "\n".join(l for l in t.split("\n") if not l.lstrip().startswith("#"))
+    if re.search(r"(?i)secrets\s*(\.|\[|:)|pull_request_target|workflow_run", stripped):
+        fail("workflow", "the workflow reads secrets (any spelling) or runs on pull_request_target/workflow_run")
+    for path, val in walk_yaml(y):
+        key = path[-1]
+        if key == "uses" and not (isinstance(val, str) and re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", val)):
+            fail("workflow", "uses %r is not pinned by a 40-hex commit SHA" % val)
+        if key == "continue-on-error":
+            fail("workflow", "continue-on-error is refused")
+        if key == "if" and isinstance(val, str) and re.sub(r"[\s${}'\"]", "", val).lower() in ("false", "0"):
+            fail("workflow", "an `if` that is always false disables a step or job")
+        if key == "run" and len(path) >= 2 and path[-2] == "defaults":
+            if val != {"working-directory": "${{ inputs.working-directory || '.' }}"}:
+                fail("workflow", "defaults.run must only set the working directory")
+        elif key == "run":
+            if not isinstance(val, str):
+                fail("workflow", "a run step is not a string")
+            elif val.strip() not in RUN_OK:
+                lines = [l.strip() for l in val.split("\n") if l.strip()]
+                if not (lines and all(any(re.fullmatch(p, l) for p in GUARD_OK) for l in lines)):
+                    fail("workflow", "run step %r is not an allowlisted make command or the pinned guard" % val[:50])
+    on = y.get("on")
+    for ev in ("pull_request", "push"):
+        sec = on.get(ev) if isinstance(on, dict) else None
+        paths = sec.get("paths") if isinstance(sec, dict) else None
+        if not isinstance(paths, list):
+            fail("workflow", "on.%s.paths is missing" % ev); continue
+        rx = [glob_re(g) for g in paths]
+        for f in TRIGGERS:
+            if not any(r.match(f) for r in rx):
+                fail("workflow", "on.%s.paths does not cover %s (a change there would skip CI)" % (ev, f))
+    if "NuGet" not in t or "packages.lock.json" not in t or "actions/cache@" not in t:
+        fail("workflow", "no NuGet package cache keyed by the lock files")
+    runs = {jn: [s.get("run") for s in job.get("steps", []) if isinstance(s, dict) and s.get("run") in RUN_OK] for jn, job in y["jobs"].items() if isinstance(job, dict)}
+    if runs.get("verify") != ["make verify-lanes"] or runs.get("check-fast") != ["make check-fast"]:
+        fail("workflow", "check-fast must run `make check-fast` and verify `make verify-lanes` (verify must not repeat check-fast)")
+
+SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|xox[abp]-[0-9A-Za-z-]{10,}")
+
+@rule("secrets")
+def _():
+    for f in walk_all():
+        if f.endswith("packages.lock.json"):
+            continue
+        try:
+            if SECRET.search(open(os.path.join(D, f), encoding="utf-8", errors="ignore").read()):
+                fail("secrets", "secret-looking material in %s" % f)
+        except OSError:
+            pass
+
 @rule("manifest")
 def _():
     if not MANIFEST:
         return
-    t = open(os.path.join(HERE, "module.json"), encoding="utf-8").read() if os.path.isfile(os.path.join(HERE, "module.json")) else None
-    if t is None:
+    mp = os.path.join(HERE, "module.json")
+    if not os.path.isfile(mp):
         return fail("manifest", "module.json missing at the module root")
     try:
-        m = json.loads(t)
+        m = json.loads(open(mp, encoding="utf-8").read())
     except ValueError as e:
         return fail("manifest", "module.json is not valid JSON: %s" % e)
+    gc = os.path.join(D, "gates/unit-check.sh")
+    me = os.path.join(HERE, "scripts/service-dotnet-check.sh")
+    if os.path.isfile(me) and os.path.isfile(gc) and open(me, "rb").read() != open(gc, "rb").read():
+        fail("manifest", "gates/unit-check.sh is not a byte copy of scripts/service-dotnet-check.sh")
     if (m.get("id"), m.get("unit_kind"), m.get("source")) != ("service-dotnet", "service", "template"):
         fail("manifest", "id/unit_kind/source must be service-dotnet/service/template")
     if m.get("unit") != {"kind": "service", "language": "dotnet"}:
         fail("manifest", "unit must be {kind: service, language: dotnet}")
-    if set(m.get("slots", {})) != {"SERVICE", "OWNER"}:
-        fail("manifest", "slots must be SERVICE and OWNER")
+    if set(m.get("slots", {})) != {"SERVICE"}:
+        fail("manifest", "slots must be exactly SERVICE (every slot must be used in the template)")
+    elif "<SERVICE>" not in "".join(rd(f) or "" for f in ("production.yaml", "README.md")):
+        fail("manifest", "the SERVICE slot is not used in the template")
     pl = m.get("placement", {})
-    pats = [(glob_re(g), g) for g in pl]
-    for r_, ds, fs in os.walk(D):
-        ds[:] = [x for x in ds if x not in ("bin", "obj", ".cache", "TestResults", "StrykerOutput")]
-        for f in fs:
-            rel = os.path.relpath(os.path.join(r_, f), D)
-            hit = [g for rx, g in pats if rx.match(rel)]
-            if not hit:
-                fail("manifest", "template file %s matches no placement glob (the assembler would drop it)" % rel)
+    pats = [glob_re(g) for g in pl]
+    for rel in walk_all():
+        if not any(rx.match(rel) for rx in pats):
+            fail("manifest", "template file %s matches no placement glob (the assembler would drop it)" % rel)
     if pl.get(".github/workflows/dotnet-unit.yml") != "root":
         fail("manifest", "the workflow must be placed at the root")
     for ex in ("**/bin/**", "**/obj/**", "**/.cache/**"):

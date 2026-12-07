@@ -32,6 +32,16 @@ internal sealed record ServiceConfig(
         return Load(values);
     }
 
+    /// <summary>
+    /// The slim builder still binds environment variables and appsettings into Kestrel and Logging sections:
+    /// drop every source so this class stays the only reader (the listener and levels are set in code).
+    /// </summary>
+    public static void Isolate(WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Configuration.Sources.Clear();
+    }
+
     /// <summary>The port the container health probe dials: SVC_PORT, else the default.</summary>
     public static string ProbePort()
     {
@@ -69,14 +79,21 @@ internal sealed record ServiceConfig(
             throw new ConfigException("SVC_OTLP_ENDPOINT must be an absolute http(s) URL");
         }
 
+        var drain = Int(env, "SHUTDOWN_DRAIN_MS", 2000, 0, 30000);
+        var timeout = Int(env, "SHUTDOWN_TIMEOUT_MS", 10000, 1000, 120000);
+        if (drain >= timeout)
+        {
+            throw new ConfigException("SHUTDOWN_DRAIN_MS must be lower than SHUTDOWN_TIMEOUT_MS");
+        }
+
         return new ServiceConfig(
             Host: Get(env, "SVC_HOST") ?? "127.0.0.1",
             Port: Int(env, "SVC_PORT", 8080, 0, 65535),
             ApiToken: token,
             Revision: revision,
             LogLevel: level,
-            ShutdownDrainMs: Int(env, "SHUTDOWN_DRAIN_MS", 2000, 0, 30000),
-            ShutdownTimeoutMs: Int(env, "SHUTDOWN_TIMEOUT_MS", 10000, 1000, 120000),
+            ShutdownDrainMs: drain,
+            ShutdownTimeoutMs: timeout,
             OtlpEndpoint: otlp);
     }
 

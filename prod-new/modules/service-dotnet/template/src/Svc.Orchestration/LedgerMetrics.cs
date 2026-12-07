@@ -8,13 +8,16 @@ public sealed class LedgerMetrics : IDisposable
     private readonly Counter<long> _commands;
     private Func<long> _balance = static () => 0;
 
+    public Meter Meter => _meter;
+
     public LedgerMetrics(string revision)
     {
-        _commands = _meter.CreateCounter<long>("svc_commands_total");
-        _meter.CreateObservableGauge("svc_ledger_balance_minor", () => _balance());
+        _commands = _meter.CreateCounter<long>("svc_commands_total", description: "Ledger commands by command and outcome.");
+        _meter.CreateObservableGauge("svc_ledger_balance_minor", () => _balance(), description: "The ledger balance in minor units.");
         _meter.CreateObservableGauge(
             "svc_build_info",
-            () => new Measurement<long>(1, new KeyValuePair<string, object?>("revision", revision)));
+            () => new Measurement<long>(1, new KeyValuePair<string, object?>("revision", revision)),
+            description: "Build info; the value is always 1.");
     }
 
     public void BindBalance(Func<long> balance) => _balance = balance;

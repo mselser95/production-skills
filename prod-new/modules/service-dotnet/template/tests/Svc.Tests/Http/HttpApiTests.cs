@@ -54,11 +54,16 @@ public class HttpApiTests
         await using var h = await Harness.StartAsync();
         var req = h.Post("/deposit", """{"id":"t","amount":1}""");
         req.Headers.TryAddWithoutValidation("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01");
-        Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(req)).StatusCode);
+        using (OpenTelemetry.SuppressInstrumentationScope.Begin())
+        {
+            // The in-process client is itself instrumented and would replace the traceparent under test.
+            Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(req)).StatusCode);
+        }
+
         Activity span;
         lock (spans)
         {
-            span = Assert.Single(spans, static a => a.OperationName == "svc.deposit");
+            span = Assert.Single(spans, static a => a.OperationName == "svc.deposit" && a.TraceId.ToHexString() == "0af7651916cd43dd8448eb211c80319c");
         }
 
         Assert.Equal("0af7651916cd43dd8448eb211c80319c", span.TraceId.ToHexString());

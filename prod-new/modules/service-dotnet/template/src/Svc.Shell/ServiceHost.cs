@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Diagnostics;
@@ -20,6 +19,7 @@ internal static class ServiceHost
     {
         ArgumentNullException.ThrowIfNull(config);
         var builder = WebApplication.CreateSlimBuilder();
+        ServiceConfig.Isolate(builder);
         builder.Logging.ClearProviders().AddJsonConsole().SetMinimumLevel(config.LogLevel);
         builder.WebHost.ConfigureKestrel(k =>
         {
@@ -34,14 +34,14 @@ internal static class ServiceHost
         var readiness = new Readiness();
         builder.Services.AddSingleton(_ => new LedgerMetrics(config.Revision));
         builder.Services.AddSingleton(readiness);
-        builder.Services.AddSingleton<PrometheusText>();
+        builder.Services.AddSingleton(sp => new PrometheusText(sp.GetRequiredService<LedgerMetrics>().Meter));
         builder.Services.AddSingleton<ILedgerLog>(log ?? new MemoryLog());
         builder.Services.AddSingleton<LedgerService>();
 
         var otel = builder.Services.AddOpenTelemetry().ConfigureResource(r => r.AddService("<SERVICE>", serviceVersion: config.Revision));
         otel.WithTracing(t =>
         {
-            t.AddSource(Telemetry.Name).AddAspNetCoreInstrumentation();
+            t.AddSource(Telemetry.Name).AddAspNetCoreInstrumentation().AddHttpClientInstrumentation();
             if (config.OtlpEndpoint is not null)
             {
                 t.AddOtlpExporter(o => o.Endpoint = config.OtlpEndpoint);
@@ -109,7 +109,6 @@ internal static class ServiceHost
         return Results.Json(new { outcome = OutcomeLabel.Of(outcome), balance_minor = service.Balance }, statusCode: status);
     }
 
-    [SuppressMessage("Security", "CA5350", Justification = "SHA-256 only equalises lengths before a fixed-time compare")]
     private static bool Authorized(HttpRequest req, string token)
     {
         var header = req.Headers.Authorization.ToString();
