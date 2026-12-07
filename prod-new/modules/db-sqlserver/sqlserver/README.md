@@ -1,10 +1,11 @@
 # sqlserver - single-node SQL Server for development and CI
 
-One SQL Server 2022 instance (Linux container, image pinned by digest in `image.lock`), a database `app`, three roles, a forward-only migration
-runner with a ledger, a backup job and health queries. `make check-fast` is the hermetic gate (no Docker); `make test` is the live lane.
-The reasons behind every setting are in `PRACTICES.md`.
-
 ## Licence and edition: read before you use it
+
+SQL Server is **proprietary** software, not open source. The Developer edition this module runs is free for **development and test only**; it may not
+serve production traffic. **Whoever runs the container must read and accept the vendor's licence terms themselves** (`ACCEPT_EULA=Y` is that act; this
+repository never sets it for you). For production you change three things: buy or choose a licensed edition (set `MSSQL_PID` to it, or use a licensed
+managed service), replace the throwaway TLS material and passwords with your own, and put the data on storage you back up and monitor.
 
 - The image runs the **Developer** edition (`MSSQL_PID=Developer`). Developer is free for development and test and is **not licensed for production**.
   This module is a dev/CI topology and says so as a limit: before production, set the edition you have bought (Standard, Enterprise, or a licensed
@@ -13,6 +14,10 @@ The reasons behind every setting are in `PRACTICES.md`.
   `compose.yml` passes the variable through and never sets it; an empty value makes the server refuse to start. Read the terms first.
 - Image digest and tag live only in `image.lock`; `scripts/sqlserver-check.sh` fails if `compose.yml` differs. The image is amd64 only
   (on an arm64 host it runs under emulation and is slow; first start takes about a minute).
+
+One SQL Server 2022 instance (Linux container, image pinned by digest in `image.lock`), a database `app`, three roles, a forward-only migration
+runner with a ledger, a backup job and health queries. `make check-fast` is the hermetic gate (no Docker); `make test` is the live lane.
+The reasons behind every setting are in `PRACTICES.md`.
 
 ## What you get
 
@@ -86,6 +91,20 @@ Alert on: no answer; any unencrypted session; page life expectancy collapsing; b
 Use a current driver and keep verification on: `Encrypt=True;TrustServerCertificate=False;` with the CA in the client's trust store, a connect timeout and a command timeout,
 the contained user as user and `Database=app` in the connection string (a contained user must name its database). Retry only idempotent work and only on
 transient errors (deadlock victim 1205, timeout); never retry a write you cannot prove did not commit. Do not use `sa`.
+
+## Observability (overlay)
+
+`bash bootstrap/dc.sh --obs up -d` adds a pinned SQL exporter and a pinned Prometheus (`compose.observability.yml`, images in `observability/image.lock`) in the
+server's network namespace; nothing is published. The exporter logs in as `monitor` (VIEW SERVER STATE only) over verified TLS; its whole configuration, DSN
+included, is the secret file `mssql_exporter_config` written by `tls-init.sh`. The metric contract is `observability/required-metrics.txt`, the ten alerts
+and their fire/quiet tests are in `observability/alerts/`, and every alert has a heading in `observability/RUNBOOK.md`. `make verify` runs promtool on them.
+Status: the alert rules are validated with promtool; the exporter's scrape of a live server is written but not yet validated against a running server.
+
+## Migrations run without client directives
+
+Every client session goes through `bootstrap/sql.sh`, which passes `-x` (no `$(var)` substitution) so a file cannot read the session password back; only the
+three bootstrap SQL files, which receive hex-encoded passwords as variables, opt out. The classifier refuses `$(`, `!!` and a line starting with `:` in a
+migration, and the runner never prints the server's error text (only the file, the error number and the line).
 
 ## Limits
 

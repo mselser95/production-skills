@@ -117,7 +117,7 @@ RED = [
  ("monitor made sysadmin", "ROLE", append(R10, "ALTER SERVER ROLE sysadmin ADD MEMBER monitor;"), "sysadmin", False),
  ("sa left enabled (ENABLE)", "SA-DISABLED", sub(R10, "ALTER LOGIN sa DISABLE;", "ALTER LOGIN sa ENABLE;"), "ALTER LOGIN sa DISABLE", False),
  ("a second sa login in init.sh", "SA-DISABLED", sub(SH + "init.sh", "sq ops_admin -i /bootstrap/10-server.sql", "sq sa -i /bootstrap/10-server.sql"), "sa exactly once", False),
- ("sa used in the backup script", "SA-DISABLED", append(SH + "backup.sh", "bash /bootstrap/sql.sh sa -Q x"), "logs in as sa", False),
+ ("sa used in the backup script", "SA-DISABLED", append(SH + "backup.sh", "bash /bootstrap/sql.sh sa -Q x"), "sa principal appears", False),
  ("file growth as a percentage", "DB-FILES", sub(D20, "FILEGROWTH = 64MB)", "FILEGROWTH = 10%)"), "FILEGROWTH in MB", False),
  ("no MAXSIZE", "DB-FILES", sub(D20, "MAXSIZE = 4096MB, ", ""), "FILEGROWTH in MB", False),
  ("not contained", "DB-FILES", sub(D20, "CONTAINMENT = PARTIAL ", ""), "CONTAINMENT = PARTIAL", False),
@@ -176,7 +176,7 @@ RED = [
  ("backup as the administrator", "BACKUP", sub(SH + "backup.sh", "sql.sh app_backup", "sql.sh ops_admin"), "app_backup only", False),
  ("a probe deleted from the live script", "PROBE", sub(LIVE, "backup restore drill", "backup drill", True), "lacks the probe", False),
  ("the live-mutants lane shrinks", "PROBE", many(*[sub(MUTS, 'mutant "%s' % n, '# m "%s' % n) for n in ("TLS 1.0", "read-only role", "migrator granted", "app role granted", "app_rw made", "backup user", "monitor granted")]), "at least eight", False),
- ("a mutant that is not an anchored sub", "PROBE", append(MUTS, 'mutant "x" rm -rf nothing'), "anchored", False),
+ ("a mutant that is not an anchored sub", "PROBE", append(MUTS, 'mutant "x" "y" rm -rf nothing'), "anchored", False),
  ("an unbounded wait in the live script", "LIVE-WAITS", append(LIVE, "while true; do sleep 1; done"), "without a DEADLINE", False),
  ("compose calls without a timeout", "LIVE-WAITS", sub(LIVE, "DC() { timeout 420 ", "DC() { "), "timeout", False),
  ("README loses the production limit", "DOCS", sub(RM, "not licensed for production", "fine for anything"), "not licensed for production", False),
@@ -184,11 +184,72 @@ RED = [
  ("PRACTICES.md loses the NOLOCK section", "DOCS", sub(S + "PRACTICES.md", "NOLOCK", "no-lock", True), "NOLOCK", False),
  ("client guidance trusts the certificate", "CLIENT", sub(RM, "TrustServerCertificate=False", "TrustServerCertificate=True"), "TrustServerCertificate", False),
 ]
+
+OC, OL, OR_, OT, RB, OREQ = S + "compose.observability.yml", S + "observability/image.lock", S + "observability/alerts/mssql.rules.yml", S + "observability/alerts/mssql.rules.test.yml", S + "observability/RUNBOOK.md", S + "observability/required-metrics.txt"
+SQLSH, MIGSH, INITSH = SH + "sql.sh", SH + "migrate.sh", SH + "init.sh"
+RED += [
+ # --- the classifier is a grammar: each of the reviewer's four bypasses and their neighbours ---
+ ("smuggled ALTER COLUMN after an unterminated ADD", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 int\nALTER TABLE app.customers ALTER COLUMN x2 tinyint;\n"), "second statement-starting keyword ALTER", False),
+ ("smuggled ALTER INDEX ALL DISABLE", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 int\nALTER INDEX ALL ON app.customers DISABLE;\n"), "second statement-starting keyword ALTER", False),
+ ("smuggled ALTER DATABASE", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x4 int\nALTER DATABASE app SET AUTO_SHRINK ON;\n"), "second statement-starting keyword ALTER", False),
+ ("smuggled CREATE SYNONYM", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x5 int\nCREATE SYNONYM app.l FOR migrations.ledger;\n"), "second statement-starting keyword CREATE", False),
+ ("a statement without its semicolon", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 int\n"), "must end with `;`", False),
+ ("a sqlcmd shell escape inside a statement", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x3 int\n!! touch /tmp/pwn\n;\n"), "`!!`", False),
+ ("a sqlcmd :r include", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x3 int\n:r /run/secrets/mssql_sa_password\n;\n"), "directive", False),
+ ("a sqlcmd variable inside a view string", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_leak AS SELECT N'$(SQLCMDPASSWORD)' AS p FROM app.customers;\nGO\n"), "`$(`", False),
+ ("a sqlcmd variable inside a comment", "MIGRATION", mig(6, "-- $(SQLCMDPASSWORD)\nALTER TABLE app.customers ADD x2 int;\n"), "`$(`", False),
+ ("GO with a count", "MIGRATION", mig(6, "GO 5\nALTER TABLE app.customers ADD x2 int;\n"), "GO must stand alone", False),
+ ("GO with trailing text", "MIGRATION", mig(6, "GO -- x\nALTER TABLE app.customers ADD x2 int;\n"), "GO must stand alone", False),
+ ("a view over the ledger (ownership chain)", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_ledger AS SELECT version, checksum FROM migrations.ledger;\nGO\n"), "two-part app", False),
+ ("a view over the sys catalog", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_who AS SELECT name, type FROM sys.database_principals;\nGO\n"), "two-part app", False),
+ ("a view over INFORMATION_SCHEMA", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_cols AS SELECT TABLE_NAME AS t FROM INFORMATION_SCHEMA.COLUMNS;\nGO\n"), "two-part app", False),
+ ("a view with a three-part name", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_x AS SELECT c.customer_id AS id FROM app.dbo.customers AS c;\nGO\n"), "three-part", False),
+ ("a view through OPENROWSET", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_r AS SELECT a.x AS x FROM OPENROWSET('SQLNCLI', 'x', 'SELECT 1') AS a;\nGO\n"), "OPENROWSET", False),
+ ("a non-ASCII look-alike in code", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 іnt;\n"), "non-ASCII", False),
+ ("an unterminated block comment", "MIGRATION", mig(6, "/* open\nALTER TABLE app.customers ADD x2 int;\n"), "unterminated", False),
+ ("a view not alone in its batch", "MIGRATION", mig(6, "CREATE VIEW app.v_a AS SELECT c.customer_id AS id FROM app.customers AS c;\n"), "only statement of its batch", False),
+ ("SELECT INTO", "MIGRATION", mig(6, "SELECT customer_id INTO app.copy FROM app.customers;\n"), "INTO is not allowed", False),
+ ("ALTER DATABASE as its own statement", "MIGRATION", mig(6, "ALTER DATABASE app SET AUTO_SHRINK ON;\n"), "not on the allowlist", False),
+ ("a NONCLUSTERED primary key is a heap", "SCHEMA", mig(6, "CREATE TABLE app.h (id int NOT NULL, CONSTRAINT pk_h PRIMARY KEY NONCLUSTERED (id));\n"), "no clustered index", False),
+ ("a stray heap marker excuses nothing", "SCHEMA", mig(6, "-- heap: nothing follows this\nALTER TABLE app.customers ADD x2 int;\n"), "excuses nothing", False),
+ # --- sa, TLS, client, runner ---
+ ("an extra sa login in init.sh", "SA-DISABLED", sub(INITSH, "exec bash /bootstrap/migrate.sh", "bash /bootstrap/sql.sh sa -Q 'SELECT 1'\nexec bash /bootstrap/migrate.sh"), "sa principal appears", False),
+ ("sa through a shell variable in init.sh", "SA-DISABLED", sub(INITSH, "exec bash /bootstrap/migrate.sh", "A=sa; sq $A -Q 'SELECT 1'\nexec bash /bootstrap/migrate.sh"), "sa principal appears", False),
+ ("sa chosen by -U in migrate.sh", "SA-DISABLED", sub(MIGSH, 'echo "migrate: $applied applied', 'sqlcmd_x -U sa; echo "migrate: $applied applied'), "-U / SQLCMDUSER", False),
+ ("sql.sh stops refusing sa", "SA-DISABLED", sub(SQLSH, '[ "${SQLSH_ALLOW_SA:-}" = 1 ] || ', ''), "must refuse the sa principal", False),
+ ("sql.sh optional encryption (-N o)", "TLS", sub(SQLSH, "-N -U", "-N o -U"), "sql.sh must call", False),
+ ("sql.sh drops -N", "TLS", sub(SQLSH, " -N -U", " -U"), "sql.sh must call", False),
+ ("README Encrypt = False", "CLIENT", append(RM, "Local shortcut: `Encrypt = False`."), "never suggest", False),
+ ("README TrustServerCertificate = 1", "CLIENT", append(RM, "Or `TrustServerCertificate = 1`."), "never suggest", False),
+ ("README loses TrustServerCertificate=False", "CLIENT", sub(RM, "Encrypt=True;TrustServerCertificate=False;", "Encrypt=True;"), "client guidance", False),
+ ("sql.sh loses -x", "RUNNER", sub(SQLSH, "SUBST=(-x);", "SUBST=();"), "must pass -x", False),
+ ("migrate.sh turns substitution on", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh", "if out=$(SQLSH_SUBST=1 bash /bootstrap/sql.sh"), "may not switch variable substitution", False),
+ ("migrate.sh echoes the server's error text", "RUNNER", sub(MIGSH, 'echo "migrate: $applied applied, ${#files[@]} total"', 'echo "migrate: $applied applied, ${#files[@]} total"; echo "$out"'), "echoes the server", False),
+ ("migrate.sh loses the directive refusal", "RUNNER", sub(MIGSH, "grep -qE", "grep -qF"), "refuse client directives", False),
+ # --- ledger owner ---
+ ("migrations schema owned by dbo again", "OWNER", sub(LED, "CREATE SCHEMA migrations AUTHORIZATION mig_owner", "CREATE SCHEMA migrations AUTHORIZATION dbo"), "mig_owner", False),
+ ("mig_owner gets a grant", "OWNER", append(R30, "GRANT SELECT ON SCHEMA::app TO mig_owner;"), "mig_owner", False),
+ # --- observability ---
+ ("an alert on a metric nobody defines", "METRICS", sub(OR_, "mssql_unencrypted_connections > 0", "mssql_bogus_metric > 0"), "not in required-metrics.txt", False),
+ ("a required metric no alert uses", "METRICS", append(OREQ, "mssql_orphan_thing   # no reason"), "used by no alert", False),
+ ("a required metric the collector does not define", "METRICS", sub(OREQ, "mssql_connections ", "mssql_connections_x "), "not defined by mssql.collector.yml", False),
+ ("an alert without its firing test", "ALERT-TEST", sub(OT, "alertname: MssqlDown", "alertname: MssqlDownX"), "no test where it fires", False),
+ ("an alert whose runbook anchor is gone", "RUNBOOK", sub(RB, "## mssqlbackupstale", "## backupstale"), "runbook anchor", False),
+ ("observability image on latest", "IMAGE-PIN", sub(OL, "prometheus.tag = v3.16.0", "prometheus.tag = latest"), "prometheus", False),
+ ("overlay image drifts from the lock", "IMAGE-PIN", sub(OC, "prometheus:v3.16.0@", "prometheus:v3.15.0@"), "overlay prometheus image", False),
+ ("overlay writable root filesystem", "HARDENING", sub(OC, "    read_only: true\n", "    read_only: false\n"), "overlay", False),
+ ("overlay publishes a port", "PORTS", sub(OC, '    network_mode: "service:sqlserver"\n', '    network_mode: "service:sqlserver"\n    ports: ["9090:9090"]\n'), "publishes a port", False),
+ ("overlay carries a credential variable", "SECRETS", sub(OC, '    user: "65534:65534"\n', '    user: "65534:65534"\n    environment: {MSSQL_SA_PASSWORD: x}\n'), "credential", False),
+ ("an unlisted file in observability", "TREE", write(S + "observability/extra.yml", "x: 1\n"), "allowlist", False),
+ ("a live mutant that names no expected observation", "PROBE", sub(MUTS, 'mutant "TLS 1.0 allowed" "TLS" sub', 'mutant "TLS 1.0 allowed" sub'), "must name the observation", False),
+ ("README no longer opens with the licence", "DOCS", sub(RM, "## Licence and edition: read before you use it", "## Overview"), "FIRST section", False),
+]
+
 OKS = [
  ("ordinary: a new table migration", mig(6, "CREATE TABLE app.notes (note_id bigint IDENTITY(1,1) NOT NULL, body nvarchar(400) NOT NULL, CONSTRAINT pk_notes PRIMARY KEY CLUSTERED (note_id));\n")),
  ("ordinary: a new column migration", mig(6, "ALTER TABLE app.orders ADD note nvarchar(100) NULL;\n")),
  ("ordinary: a new index migration", mig(6, "CREATE NONCLUSTERED INDEX ix_orders_status ON app.orders (status, created_at DESC) INCLUDE (total_amount);\n")),
- ("ordinary: lowercase keywords and brackets", mig(6, "create table [app].[lower_t] ([id] int not null, constraint [pk_lower_t] primary key nonclustered ([id]));\n")),
+ ("ordinary: lowercase keywords and brackets", mig(6, "create table [app].[lower_t] ([id] int not null, constraint [pk_lower_t] primary key clustered ([id]));\n")),
  ("ordinary: a comment that mentions NOLOCK and SELECT *", append(S + "queries/orders_by_customer.sql", "-- never use NOLOCK or SELECT * here")),
  ("ordinary: a bigger data file", sub(D20, "SIZE = 256MB", "SIZE = 512MB")),
  ("ordinary: a bigger Query Store", sub(D20, "MAX_STORAGE_SIZE_MB = 256", "MAX_STORAGE_SIZE_MB = 512")),
@@ -197,6 +258,13 @@ OKS = [
  ("ordinary: a new query file", write(S + "queries/customers_by_email.sql", "SELECT c.customer_id, c.email FROM app.customers AS c WHERE c.email = @email;\n")),
  ("ordinary: COUNT(*) in a new view", mig(6, "GO\nCREATE VIEW app.status_counts AS SELECT o.status AS status, COUNT(*) AS n FROM app.orders AS o GROUP BY o.status;\n")),
 ]
+
+OKS += [
+ ("ordinary: a heap with its stated reason", mig(6, "-- heap: staging rows are loaded once and scanned whole\nCREATE TABLE app.stage (id int NOT NULL, CONSTRAINT pk_stage PRIMARY KEY NONCLUSTERED (id));\n")),
+ ("ordinary: a nested comment and a join view", mig(6, "/* outer /* inner */ still a comment */\nGO\nCREATE VIEW app.v_j AS SELECT c.customer_id AS id, o.status AS s FROM app.customers AS c INNER JOIN app.orders AS o ON o.customer_id = c.customer_id;\nGO\n")),
+ ("ordinary: one added column", mig(6, "ALTER TABLE app.customers ADD nickname nvarchar(40) NULL;\n")),
+]
+
 cases, n = [], 0
 for name, rule, mut, frag, mfonly in RED:
     if ONLY and rule != ONLY: continue

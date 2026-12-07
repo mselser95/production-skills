@@ -13,6 +13,12 @@ printf 'subjectAltName=DNS:localhost,DNS:sqlserver,IP:127.0.0.1\nextendedKeyUsag
 openssl x509 -req -in server.csr -CA mssql_ca -CAkey ca.key -CAcreateserial -out mssql_server_cert -days 30 -extfile san.ext 2>/dev/null
 # 'Aa1!' + random hex: satisfies the server's password policy (three of four character classes)
 for r in sa ops_admin app_rw app_ro app_migrator app_backup monitor; do printf 'Aa1!%s' "$(openssl rand -hex 24)" > "mssql_${r}_password"; done
+# the exporter's whole configuration is ONE file (DSN with the monitor password, verified TLS against the dev CA); '!' is URL-encoded
+mp=$(cat mssql_monitor_password)
+printf '%s\n' 'global:' '  scrape_timeout: 10s' '  scrape_timeout_offset: 500ms' '  min_interval: 0s' '  max_connections: 2' '  max_idle_connections: 1' 'target:' \
+  "  data_source_name: 'sqlserver://monitor:${mp//!/%21}@localhost:1433?encrypt=true&TrustServerCertificate=false&certificate=/run/secrets/mssql_ca'" \
+  '  collectors: [mssql]' 'collector_files:' '  - /etc/sql_exporter/mssql.collector.yml' > mssql_exporter_config
+unset mp
 rm -f ca.key server.csr san.ext mssql_ca.srl ca.srl
 chmod 0700 .
 chmod 0400 ./*

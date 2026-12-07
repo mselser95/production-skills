@@ -1,0 +1,48 @@
+# SQL Server runbook
+
+Alert names are headings below (lower-case, no spaces). Query as `monitor` (server state) or `ops_admin`:
+`bash bootstrap/dc.sh exec -T sqlserver bash /bootstrap/sql.sh ops_admin -Q '...'`. The queries behind every metric are in `mssql.collector.yml` and `health-queries.sql`.
+
+## Reading order
+
+Availability first (`mssqldown`, `mssqlcollectorstale`), then security (`mssqlunencryptedconnections`, `mssqlfailedlogins`), then capacity, then performance.
+
+## mssqldown
+
+Scrape failed. `bash bootstrap/dc.sh --obs ps`, then `logs sqlserver` and `logs exporter`. The first start takes a minute; a restart loop with an out-of-memory message means `memorylimitmb` is above the container's limit (the check enforces the bound).
+
+## mssqlcollectorstale
+
+The exporter answers but its last good sample is old: a login or a query hangs. Look at `sys.dm_exec_requests` for the monitor session and at the exporter log; an expired or rotated `monitor` password is the usual cause (rewrite `mssql_exporter_config`).
+
+## mssqlunencryptedconnections
+
+`SELECT session_id, client_net_address, auth_scheme FROM sys.dm_exec_connections WHERE encrypt_option <> 'TRUE'`. Check `conf/mssql.conf` (`forceencryption = 1`, `tlsprotocols = 1.2`) was not edited and that the server was restarted with the file mounted read-only.
+
+## mssqlblocking
+
+`SELECT r.session_id, r.blocking_session_id, r.wait_type, r.wait_time, t.text FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.blocking_session_id <> 0`. READ_COMMITTED_SNAPSHOT removes reader/writer blocking, so the blocker is a writer holding locks: find the head blocker and the open transaction (`sys.dm_tran_session_transactions`). Do not add NOLOCK.
+
+## mssqldeadlocks
+
+Read the `system_health` extended event session for the deadlock graph. Fix the access order or add the missing index; retry only the victim (error 1205) and only idempotent work.
+
+## mssqllogspacehigh
+
+`SELECT name, log_reuse_wait_desc FROM sys.databases`. Under SIMPLE recovery the log is reused at checkpoints: a long open transaction (`DBCC OPENTRAN`) is the cause. Do not shrink; fix the transaction. Under FULL recovery a missing log backup is the cause.
+
+## mssqldatafilenearmax
+
+The file approaches its MAXSIZE (fixed in `20-database.sql`). Archive or delete data first; raise MAXSIZE and the alert threshold together in a reviewed change. Never turn on auto-shrink.
+
+## mssqlbackupstale
+
+Run `bash bootstrap/dc.sh --profile backup run --rm backup`, then restore it elsewhere (the live lane's drill is the model). 100000 hours means no backup was ever taken. The backup file sits on the data volume: copy it off the host.
+
+## mssqlquerystoreoff
+
+`SELECT actual_state_desc, desired_state_desc, readonly_reason FROM sys.database_query_store_options` (in database app). A READ_ONLY state after hitting `MAX_STORAGE_SIZE_MB` is the usual cause: raise the cap or the cleanup threshold in `20-database.sql`, rerun the bootstrap.
+
+## mssqlfailedlogins
+
+`EXEC sys.sp_readerrorlog 0, 1, N'Login failed'` as ops_admin shows user and client address. A burst from one address is a guessing attempt: block it at the network. A steady stream from the application is a rotated or wrong password in its secret file.

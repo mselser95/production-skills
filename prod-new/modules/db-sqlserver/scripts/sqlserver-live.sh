@@ -73,7 +73,7 @@ i=0
 while IFS=$'\t' read -r expect rc msg; do
   n=${NAMES[$i]:-?}; i=$((i+1))
   if [ "$expect" = ok ]; then { [ "$rc" = 0 ] && ok "$n"; } || { bad "$n: $msg"; }
-  else { [ "$rc" != 0 ] && grep -qiE "permission|denied|not able to access|cannot|Invalid object" <<<"$msg" && ! grep -qi "login failed" <<<"$msg" && ok "$n"; } || bad "$n: rc=$rc $msg"; fi
+  else { [ "$rc" != 0 ] && grep -qE "Msg (229|230|262|297|300|916|3701|15151|15247|33010|4060)\\b" <<<"$msg" && ! grep -qi "login failed" <<<"$msg" && ok "$n"; } || bad "$n: rc=$rc $msg"; fi
 done <"$W/res.txt"
 [ "$i" = "${#NAMES[@]}" ] || bad "probe job returned $i of ${#NAMES[@]} results"
 
@@ -100,23 +100,29 @@ bad = [(k, v, got.get(k)) for k, v in want.items() if got.get(k) != v]
 print("MISMATCH %s" % bad if bad else "OK %d rows" % len(want))
 PY
 if grep -q '^OK' "$W/settings.out"; then ok "settings.table read back from the running server ($(cat "$W/settings.out"))"; else bad "settings.table read back: $(cat "$W/settings.out")"; fi
-SAOUT=$(DC exec -T sqlserver bash /bootstrap/sql.sh sa -Q 'SELECT 1' 2>&1 </dev/null); grep -qi "login failed" <<<"$SAOUT" && ok "sa is disabled (login refused)" || bad "sa is disabled: $(echo "$SAOUT" | head -c 120)"
+SAOUT=$(DC exec -T -e SQLSH_ALLOW_SA=1 sqlserver bash /bootstrap/sql.sh sa -Q 'SELECT 1' 2>&1 </dev/null); grep -qE "Msg 18470|Reason: The account is disabled" <<<"$SAOUT" && ok "sa is disabled (login refused: the account is disabled)" || bad "sa is disabled: $(echo "$SAOUT" | head -c 120)"
 SYSADM=$(ADM -Q "SET NOCOUNT ON; SELECT m.name FROM sys.server_role_members rm JOIN sys.server_principals r ON r.principal_id = rm.role_principal_id AND r.name = N'sysadmin' JOIN sys.server_principals m ON m.principal_id = rm.member_principal_id ORDER BY m.name" | tr -d '\r' | sed '/^$/d' | paste -sd, -)
 BADSA=$(tr ',' '\n' <<<"$SYSADM" | grep -v -x -e ops_admin -e sa -e 'BUILTIN\\Administrators' -e 'NT AUTHORITY\\NETWORK SERVICE' | paste -sd, -)
 if grep -q -x ops_admin < <(tr ',' '\n' <<<"$SYSADM") && [ -z "$BADSA" ]; then ok "ops_admin is the only sysadmin (besides sa and the image's built-in service principals: $SYSADM)"; else bad "ops_admin is the only sysadmin: got '$SYSADM'"; fi
-python3 -I - "$U/bootstrap/30-roles.sql" "$U/bootstrap/migration_policy.py" >"$W/want_grants.txt" <<'PY'
-import importlib.util, re, sys
-sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("mp", sys.argv[2]); mp = importlib.util.module_from_spec(spec); spec.loader.exec_module(mp)
-out = set()
-for st in mp.statements(open(sys.argv[1]).read()):
-    c = mp.canon(st); m = re.match(r"^GRANT (.+?)(?: ON ((?:SCHEMA|OBJECT)::[\w.]+))? TO (\w+)$", c)
-    if m:
-        for p in m.group(1).split(","): out.add("%s|%s|%s" % (m.group(3), p.strip().upper(), m.group(2) or ""))
-    m = re.match(r"^ALTER ROLE (\w+) ADD MEMBER (\w+)$", c)
-    if m: out.add("MEMBER|%s|%s" % (m.group(1), m.group(2)))
-print("\n".join(sorted(out)))
-PY
+# the PINNED literal grant table (written by hand from the design, NOT derived from 30-roles.sql: deriving it would make the comparison a tautology)
+LC_ALL=C sort >"$W/want_grants.txt" <<'GRANTS'
+MEMBER|db_backupoperator|app_backup
+MEMBER|r_app_ro|app_ro
+MEMBER|r_app_rw|app_rw
+MEMBER|r_migrator|app_migrator
+r_app_ro|SELECT|SCHEMA::app
+r_app_rw|DELETE|SCHEMA::app
+r_app_rw|INSERT|SCHEMA::app
+r_app_rw|SELECT|SCHEMA::app
+r_app_rw|UPDATE|SCHEMA::app
+r_migrator|ALTER|SCHEMA::app
+r_migrator|CREATE TABLE|
+r_migrator|CREATE VIEW|
+r_migrator|INSERT|OBJECT::migrations.ledger
+r_migrator|REFERENCES|SCHEMA::app
+r_migrator|SELECT|OBJECT::migrations.ledger
+r_migrator|SELECT|SCHEMA::app
+GRANTS
 cat >"$W/grants.sql" <<'SQL'
 SET NOCOUNT ON;
 SELECT dp.name COLLATE DATABASE_DEFAULT + N'|' + p.permission_name COLLATE DATABASE_DEFAULT + N'|' + CASE p.class WHEN 0 THEN N'' WHEN 3 THEN N'SCHEMA::' + SCHEMA_NAME(p.major_id) WHEN 1 THEN N'OBJECT::' + OBJECT_SCHEMA_NAME(p.major_id) + N'.' + OBJECT_NAME(p.major_id) ELSE N'OTHER' END
@@ -166,6 +172,15 @@ export MIGRATE_POLICY_RECEIPT; MIGRATE_POLICY_RECEIPT=$(rcpt)
 wait
 ROWS=$(ADM -d app -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM migrations.ledger WHERE version = $((NFILES+1))" | tr -d '\r\n ')
 if [ "$(cat "$W/m1.rc" "$W/m2.rc" 2>/dev/null | tr '\n' ' ')" = "0 0 " ] && [ "$ROWS" = 1 ]; then ok "two migrators at once: both exit 0, exactly one ledger row"; else bad "two migrators at once: rc=$(cat "$W/m1.rc" "$W/m2.rc" 2>/dev/null | tr '\n' ' ') ledger rows=$ROWS"; fi
+# --- added in review round 2 (WRITTEN, NOT VALIDATED: the server was not started in that round) ---
+ADM -d app -Q "CREATE VIEW app.v_chain_probe AS SELECT version AS v FROM migrations.ledger" >/dev/null 2>&1
+VC=$(DC exec -T sqlserver bash /bootstrap/sql.sh app_ro -Q "SELECT COUNT(*) FROM app.v_chain_probe" 2>&1 </dev/null)
+grep -qE "Msg 229" <<<"$VC" && ok "a dbo-owned app view over migrations.ledger does not chain ownership (the ledger has its own owner)" || bad "ownership chain into the ledger: $(echo "$VC" | head -c 160)"
+ADM -d app -Q "DROP VIEW IF EXISTS app.v_chain_probe" >/dev/null 2>&1
+M1F=$(find "$U/migrations" -name '0001_*.sql' | head -n 1); cp "$M1F" "$W/m1.orig"; printf '\n-- edited after it was applied\n' >>"$M1F"
+MIGRATE_POLICY_RECEIPT=$(rcpt)
+if DC run --rm -T --entrypoint bash bootstrap /bootstrap/migrate.sh >"$W/edit.log" 2>&1 </dev/null; then bad "an edited, already applied migration was accepted"; elif grep -q "changed after it was applied" "$W/edit.log"; then ok "an edited, already applied migration is refused (checksum drift)"; else bad "edited applied migration failed for another reason: $(head -c 160 "$W/edit.log")"; fi
+cp "$W/m1.orig" "$M1F"
 V=$((NFILES+2))
 printf 'SET XACT_ABORT ON;\nCREATE TABLE app.half_a (id int NOT NULL, CONSTRAINT pk_half_a PRIMARY KEY CLUSTERED (id));\nALTER TABLE app.no_such_table ADD zz int;\n' >"$U/migrations/$(printf '%04d' $V)_half.sql"
 MIGRATE_POLICY_RECEIPT=$(rcpt)

@@ -194,7 +194,9 @@ def _main(R, MANIFEST, ONLY):
     # ---------- unit file inventory: a CLOSED set ----------
     ACCTS = ("sa", "ops_admin", "app_rw", "app_ro", "app_migrator", "app_backup", "monitor")
     FIXED = {".gitignore", "Makefile", "README.md", "PRACTICES.md", "image.lock", "compose.yml", "conf/mssql.conf", "conf/settings.table",
-             "migrations/README.md", "observability/health-queries.sql", "secrets/.gitignore", "secrets/README.md"}
+             "migrations/README.md", "observability/health-queries.sql", "compose.observability.yml", "observability/RUNBOOK.md", "observability/image.lock",
+             "observability/mssql.collector.yml", "observability/prometheus.yml", "observability/required-metrics.txt", "observability/alerts/mssql.rules.yml",
+             "observability/alerts/mssql.rules.test.yml", "secrets/mssql_exporter_config.example", "secrets/.gitignore", "secrets/README.md"}
     FIXED |= {"bootstrap/%s.sh" % n for n in ("lib", "dc", "entrypoint", "sql", "healthcheck", "tls-init", "init", "backup", "migrate")}
     FIXED |= {"bootstrap/%s.sql" % n for n in ("05-admin", "10-server", "20-database", "ledger", "30-roles")} | {"bootstrap/migration_policy.py"}
     FIXED |= {"secrets/mssql_%s_password.example" % a for a in ACCTS}
@@ -373,10 +375,10 @@ def _main(R, MANIFEST, ONLY):
     need("TLS", ("network", "tlscert"), lambda v: v == "/run/secrets/mssql_server_cert", "/run/secrets/mssql_server_cert")
     need("TLS", ("network", "tlskey"), lambda v: v == "/run/secrets/mssql_server_key", "/run/secrets/mssql_server_key")
     sqlsh = code(rd(M + "/bootstrap/sql.sh"))
-    if not re.search(r"sqlcmd[^\n]* -N( |$)", sqlsh) or "SSL_CERT_FILE=/run/secrets/mssql_ca" not in sqlsh: fail("TLS", "sql.sh must call sqlcmd with -N and trust only the CA through SSL_CERT_FILE=/run/secrets/mssql_ca")
+    if sqlsh.count("sqlcmd") != 1 or not re.search(r"exec /opt/mssql-tools18/bin/sqlcmd -S localhost,1433 -N -U ", sqlsh) or "SSL_CERT_FILE=/run/secrets/mssql_ca" not in sqlsh: fail("TLS", "sql.sh must call sqlcmd with -N and trust only the CA through SSL_CERT_FILE=/run/secrets/mssql_ca")
     for rel in sorted(f for f in present if f.endswith(".sh")) + [r for r in ("scripts/sqlserver-live.sh",) if os.path.isfile(R + "/" + r)]:
         t = code(rd((M + "/" + rel) if rel in present else (R + "/" + rel)))
-        if re.search(r"(?<![\w-])-C(?![\w-])", t) or re.search(r"(?i)trustservercertificate\s*=\s*(true|yes)", t): fail("TLS", "%s: trusting the server certificate (-C / TrustServerCertificate) is refused" % rel)
+        if re.search(r"(?<![\w-])-C(?![\w-])", t) or re.search(r"(?i)trustservercertificate\s*[=:]\s*(true|yes|1)\b", t) or re.search(r"(?i)\bencrypt\s*[=:]\s*(false|no|0|disable|optional)\b", t): fail("TLS", "%s: trusting the server certificate (-C / TrustServerCertificate) is refused" % rel)
         if rel == "scripts/sqlserver-live.sh":
             marked = [l_ for l_ in t.split("\n") if "# tls-negative-probe" in l_ and "sqlcmd" in l_]
             if len(marked) > 1 or any(" -N " not in l_ for l_ in marked): fail("TLS", "the live script may hold ONE marked negative sqlcmd probe, with -N")
@@ -425,9 +427,17 @@ def _main(R, MANIFEST, ONLY):
     ini = code(rd(M + "/bootstrap/init.sh"))
     sa_calls = re.findall(r"(?m)^.*\bsq sa\b.*$", ini)
     if len(sa_calls) != 1 or "05-admin.sql" not in sa_calls[0]: fail("SA-DISABLED", "init.sh may log in as sa exactly once, to run 05-admin.sql (found %d)" % len(sa_calls))
-    for rel in sorted(f for f in present if f.endswith(".sh") and f not in ("bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/sql.sh")):
-        if re.search(r"(sql\.sh|\bsq)\s+sa\b|-U\s+sa\b", code(rd(M + "/" + rel))): fail("SA-DISABLED", "%s logs in as sa (it is disabled after the bootstrap)" % rel)
-    if not re.search(r"(?m)^\s*sq ops_admin -i /bootstrap/10-server\.sql", ini): fail("SA-DISABLED", "init.sh must run 10-server.sql as ops_admin")
+    # structural: a standalone `sa` word, a -U flag, SQLCMDUSER or a user held in a variable reaches the server as sa; only sql.sh, one init.sh line and the healthcheck fallback may
+    for rel in sorted(f for f in present if f.endswith(".sh") and f != "bootstrap/sql.sh"):
+        t = code(rd(M + "/" + rel)); allowed = 1 if rel == "bootstrap/init.sh" else 0
+        hits = [l_ for l_ in t.split("\n") if re.search(r"(?<![\w./-])sa(?![\w./-])", re.sub(r"\"[^\"]*\"", "", l_))]
+        if rel == "bootstrap/tls-init.sh": hits = [l_ for l_ in hits if not l_.lstrip().startswith("for r in sa ")]
+        if rel == "bootstrap/healthcheck.sh": hits = [l_ for l_ in hits if "SQLSH_ALLOW_SA=1 bash /bootstrap/sql.sh sa " not in l_]; allowed = 0
+        if len(hits) > allowed: fail("SA-DISABLED", "%s: the sa principal appears outside the one allowed call (%s)" % (rel, hits[0].strip()[:60]))
+        if re.search(r"SQLCMDUSER|(?<![\w-])-U(?![\w-])", t): fail("SA-DISABLED", "%s: a user is chosen outside sql.sh (-U / SQLCMDUSER)" % rel)
+        if "SQLSH_ALLOW_SA" in t and rel not in ("bootstrap/init.sh", "bootstrap/healthcheck.sh"): fail("SA-DISABLED", "%s: only init.sh and healthcheck.sh may opt in to sa" % rel)
+    if 'SQLSH_ALLOW_SA:-}" = 1' not in sqlsh or "refused" not in sqlsh: fail("SA-DISABLED", "sql.sh must refuse the sa principal unless SQLSH_ALLOW_SA=1")
+    if not re.search(r"(?m)^\s*(SQLSH_SUBST=1 )?sq ops_admin -i /bootstrap/10-server\.sql", ini): fail("SA-DISABLED", "init.sh must run 10-server.sql as ops_admin")
 
     # ---------- database file spec and settings ----------
     s20 = stmts("bootstrap/20-database.sql")
@@ -506,6 +516,13 @@ def _main(R, MANIFEST, ONLY):
     mg = code(rd(M + "/bootstrap/migrate.sh"))
     for tok in ("sp_getapplock", "N'Exclusive'", "N'Transaction'", "SET XACT_ABORT ON", "MIGRATE_POLICY_RECEIPT", "sha256sum", "ALREADY-APPLIED", "migrations.ledger", "REFUSE:", "sql.sh app_migrator", "changed after it was applied", "COMMIT TRANSACTION"):
         if tok not in mg: fail("RUNNER", "migrate.sh must keep %s" % tok)
+    if not re.search(r"SUBST=\(-x\)", sqlsh) or '${SUBST[@]+"${SUBST[@]}"}' not in sqlsh: fail("RUNNER", "sql.sh must pass -x (no variable substitution) unless SQLSH_SUBST=1")
+    for rel in sorted(f for f in present if f.endswith(".sh") and f != "bootstrap/sql.sh"):
+        if "SQLSH_SUBST" in code(rd(M + "/" + rel)) and rel != "bootstrap/init.sh": fail("RUNNER", "%s may not switch variable substitution on (only the bootstrap SQL needs it)" % rel)
+    for l_ in code(rd(M + "/bootstrap/init.sh")).split("\n"):
+        if "SQLSH_SUBST=1" in l_ and not re.search(r"/bootstrap/(05-admin|10-server|30-roles)\.sql", l_): fail("RUNNER", "init.sh: variable substitution is allowed only for the three bootstrap SQL files")
+    if any(re.search(r"(echo|printf|cat)\b[^\n]*\$\{?out\b", l_) and "grep -o" not in l_ for l_ in code(mg).split("\n")): fail("RUNNER", "migrate.sh echoes the server's error text (it can quote file contents)")
+    if "grep -qE" not in mg or "$(|!!" not in mg.replace("\\$\\(", "$("): fail("RUNNER", "migrate.sh must refuse client directives before running a file")
     if re.search(r"sql\.sh (ops_admin|sa|app_rw)", mg): fail("RUNNER", "migrate.sh may only act as app_migrator")
     if mg.count("INSERT INTO migrations.ledger") != 1 or "COMMIT TRANSACTION" not in mg or mg.index("INSERT INTO migrations.ledger") > mg.index("COMMIT TRANSACTION"): fail("RUNNER", "the ledger row must be inserted before COMMIT in the same transaction as the file")
     bk = code(rd(M + "/bootstrap/backup.sh"))
@@ -516,12 +533,13 @@ def _main(R, MANIFEST, ONLY):
     mut = rd(R + "/scripts/tests/sqlserver-live-mutants.sh") if os.path.isfile(R + "/scripts/tests/sqlserver-live-mutants.sh") else ""
     PROBES = ["sa is disabled", "ops_admin is the only sysadmin", "grants equal the pinned table", "settings.table read back", "app_rw cannot create a table", "app_rw cannot touch the ledger",
               "app_ro cannot write", "app_migrator cannot drop or alter the ledger", "login verifies the certificate", "every session is encrypted", "TLS 1.1 is refused", "backup restore drill",
-              "two migrators", "migration failing halfway", "weird password", "monitor cannot read application data"]
+              "two migrators", "migration failing halfway", "weird password", "monitor cannot read application data", "a dbo-owned app view over migrations.ledger", "an edited, already applied migration"]
     if live or R.endswith("") and os.path.isdir(R + "/scripts"):
         for p_ in PROBES:
             if '"%s' % p_ not in live: fail("PROBE", "sqlserver-live.sh lacks the probe: %s" % p_)
         if len(re.findall(r'(?m)^mutant "', mut)) < 8: fail("PROBE", "sqlserver-live-mutants.sh must hold at least eight live mutants (found %d)" % len(re.findall(r'(?m)^mutant "', mut)))
-        for l_ in re.findall(r'(?m)^mutant "[^"]+" (.*)$', mut):
+        if len(re.findall(r'(?m)^mutant "', mut)) != len(re.findall(r'(?m)^mutant "[^"]+" "[^"]+" ', mut)): fail("PROBE", "every live mutant must name the observation it expects: mutant \"name\" \"expected FAIL text\" sub ...")
+        for l_ in re.findall(r'(?m)^mutant "[^"]+" "[^"]+" (.*)$', mut):
             if not l_.startswith("sub "): fail("PROBE", "a live mutant must be an anchored `sub` of the unit: %s" % l_[:50])
         for nm_, t_ in (("sqlserver-live.sh", live), ("sqlserver-live-mutants.sh", mut)):
             tl = code(t_).split("\n")
@@ -530,14 +548,89 @@ def _main(R, MANIFEST, ONLY):
         if live and (not re.search(r"(?m)^DC\(\) \{ timeout \d+ ", live) or "--wait-timeout" not in live or "DEADLINE" not in live): fail("LIVE-WAITS", "sqlserver-live.sh: DC() must go through `timeout N`, `up` needs --wait-timeout, and a DEADLINE must exist")
         if live and "sqlsrv" not in live and "PROJ=" not in live: fail("LIVE-WAITS", "the live script must use its own compose project")
 
+    # ---------- OWNER: the ledger schema has its own loginless owner (no ownership chain from app views) ----------
+    ld_ = code_sql = rd(M + "/bootstrap/ledger.sql"); r30_ = rd(M + "/bootstrap/30-roles.sql")
+    if not re.search(r"CREATE USER mig_owner WITHOUT LOGIN", ld_) or not re.search(r"CREATE SCHEMA migrations AUTHORIZATION mig_owner", ld_) or "ALTER AUTHORIZATION ON SCHEMA::migrations TO mig_owner" not in ld_:
+        fail("OWNER", "ledger.sql: schema migrations must be owned by mig_owner, a user WITHOUT LOGIN (a dbo-owned view over it would chain ownership)")
+    if re.search(r"(?i)schema\s+migrations\s+authorization\s+dbo", ld_) or re.search(r"(?i)schema::migrations\s+to\s+(?!mig_owner)", ld_): fail("OWNER", "ledger.sql: the migrations schema may not be owned by dbo or anyone but mig_owner")
+    if re.search(r"(?i)mig_owner", r30_) or re.search(r"(?i)impersonate|execute as|alter authorization", r30_): fail("OWNER", "30-roles.sql: nobody may be granted, impersonate or take over mig_owner")
+    if not re.search(r"(?i)SELECT\s*,?\s*INSERT\s+ON\s+(OBJECT::)?migrations\.ledger|SELECT, INSERT ON migrations\.ledger", r30_.replace("\n", " ")) and "migrations.ledger" not in r30_: fail("OWNER", "30-roles.sql must grant r_migrator only SELECT and INSERT on migrations.ledger")
+
+    # ---------- observability: pinned images, overlay hardening, metrics contract, alerts, runbook ----------
+    O = M + "/observability"
+    ol = lock(O + "/image.lock")
+    for k_ in ("prometheus", "exporter"):
+        if not ol.get(k_ + ".image") or ol.get(k_ + ".tag", "latest") in ("latest", "") or not DIG.match(ol.get(k_ + ".digest", "")): fail("IMAGE-PIN", "observability/image.lock needs %s image, a non-latest tag and a sha256 digest" % k_)
+    try:
+        if (datetime.date.today() - datetime.date.fromisoformat(ol["verified_utc"])).days > 365: fail("STALE", "observability/image.lock verified_utc is over 365 days old")
+    except Exception: fail("STALE", "observability/image.lock has no valid verified_utc")
+    ob = rd(M + "/compose.observability.yml")
+    try: oy = yaml_load(ob)
+    except Exception as e: oy = {}; fail("COMPOSE", "compose.observability.yml does not parse: %s" % e)
+    osv = (oy.get("services") or {}) if isinstance(oy, dict) else {}
+    if set(osv) != {"exporter", "prometheus"}: fail("COMPOSE", "compose.observability.yml must define exactly the exporter and prometheus services")
+    for n_, d_ in osv.items():
+        img = str(d_.get("image", "")); k_ = n_
+        if "@" + ol.get(k_ + ".digest", "!") not in img or not img.startswith(ol.get(k_ + ".image", "!") + ":" + ol.get(k_ + ".tag", "!")): fail("IMAGE-PIN", "overlay %s image must equal observability/image.lock (image:tag@digest)" % n_)
+        if d_.get("network_mode") != "service:sqlserver": fail("PORTS", "overlay %s must share the server's network namespace (nothing published)" % n_)
+        if "ports" in d_: fail("PORTS", "overlay %s publishes a port" % n_)
+        if d_.get("read_only") is not True or d_.get("cap_drop") != ["ALL"] or "no-new-privileges:true" not in (d_.get("security_opt") or []) or str(d_.get("user", "")) in ("", "0", "0:0", "root"): fail("HARDENING", "overlay %s must be read_only, cap_drop ALL, no-new-privileges and non-root" % n_)
+        for lim in ("cpus", "mem_limit", "pids_limit"):
+            if lim not in d_: fail("HARDENING", "overlay %s lacks %s" % (n_, lim))
+    if re.search(r"(?i)(password|MSSQL_|SQLCMDPASSWORD)", re.sub(r"(?m)^\s*#.*$", "", ob).replace("mssql_exporter_config", "").replace("mssql_ca", "")): fail("SECRETS", "compose.observability.yml carries a password or credential variable (the DSN lives in the mssql_exporter_config secret file)")
+    ti_ = rd(M + "/bootstrap/tls-init.sh")
+    if "mssql_exporter_config" not in ti_ or "TrustServerCertificate=false" not in ti_ or "encrypt=true" not in ti_: fail("TLS", "tls-init.sh must write mssql_exporter_config with encrypt=true and TrustServerCertificate=false")
+    col = rd(O + "/mssql.collector.yml"); defined = set(re.findall(r"(?m)^\s*-\s*metric_name:\s*(\w+)", col))
+    rules = rd(O + "/alerts/mssql.rules.yml"); tests = rd(O + "/alerts/mssql.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")
+    if re.search(r"(?i)\b(insert|update|delete|drop|alter|exec|execute|xp_)\w*\s", re.sub(r"(?m)^\s*(metric_name|help):.*$", "", col)): fail("METRICS", "mssql.collector.yml: a collector query writes or executes (read-only SELECTs only)")
+    req = {}
+    for l_ in rd(O + "/required-metrics.txt").splitlines():
+        if l_.strip() and not l_.lstrip().startswith("#"): req[l_.split("#")[0].split()[0]] = "dashboard-only" in l_
+    for mt in req:
+        if mt != "up" and mt not in defined: fail("METRICS", "required metric %s is not defined by mssql.collector.yml" % mt)
+    for mt in defined:
+        if mt not in req: fail("METRICS", "collector metric %s is not listed in required-metrics.txt" % mt)
+    blocks = re.split(r"^\s*-\s*alert:\s*", rules, flags=re.M)[1:]
+    anchors = set(re.sub(r"[^a-z0-9 -]", "", h_.strip().lower()).replace(" ", "-") for h_ in re.findall(r"^#+\s+(.*)$", rb, re.M))
+    used = set(); names = []
+    MET = re.compile(r"\b(mssql_\w+|up)\b(?!\s*\()")
+    for b_ in blocks:
+        name = b_.split()[0]; names.append(name)
+        ex = re.findall(r"^\s*expr:\s*(.*)$", b_, re.M)
+        if len(ex) != 1 or ex[0].strip() in ("", "|", ">"): fail("METRICS", "%s: expr must be one line" % name); continue
+        for mt in MET.findall(re.sub(r'"[^"]*"', "", ex[0])):
+            used.add(mt)
+            if mt not in req: fail("METRICS", "%s uses %s which is not in required-metrics.txt" % (name, mt))
+        for a_ in ("severity", "summary", "description", "runbook"):
+            if not re.search(r"^\s*%s:\s*\S" % a_, b_, re.M): fail("ALERT-TEST", "%s lacks the %s annotation/label" % (name, a_))
+        rbk = re.search(r"runbook:\s*\"?[^\"#\s]*#([a-z0-9-]+)", b_)
+        if not rbk or rbk.group(1) not in anchors: fail("RUNBOOK", "%s: runbook anchor is not a heading of RUNBOOK.md" % name)
+    for mt, dash in req.items():
+        if mt not in used and not dash: fail("METRICS", "%s is used by no alert and is not marked dashboard-only" % mt)
+    ps = rd(O + "/prometheus.yml")
+    if "localhost:9399" not in ps or "mssql.rules.yml" not in ps: fail("METRICS", "prometheus.yml must scrape the exporter on localhost:9399 and load mssql.rules.yml")
+    cases = [(re.search(r"alertname:\s*(\w+)", c_).group(1), "exp_alerts: []" in c_) for c_ in re.split(r"^\s*-\s*eval_time:", tests, flags=re.M)[1:] if re.search(r"alertname:\s*(\w+)", c_)]
+    for n_ in names:
+        if not any(a_ == n_ and not qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it fires" % n_)
+        if not any(a_ == n_ and qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it stays quiet" % n_)
+    if not names: fail("ALERT-TEST", "no alerts")
+    for need_ in ("MssqlDown", "MssqlUnencryptedConnections", "MssqlBlocking", "MssqlLogSpaceHigh", "MssqlBackupStale", "MssqlFailedLogins"):
+        if need_ not in names: fail("ALERT-TEST", "alert %s is required" % need_)
+    for h_ in ("read_committed_snapshot", "head blocker", "log_reuse_wait_desc"):
+        if h_ not in rb.lower(): fail("RUNBOOK", "RUNBOOK.md must cover %s" % h_)
+
     # ---------- DOCS / CLIENT ----------
-    rm = rd(M + "/README.md"); pr = rd(M + "/PRACTICES.md")
+    rm = rd(M + "/README.md")
+    h1_ = re.findall(r"(?m)^## (.*)$", rm)
+    first_ = rm.split("\n## ")[1].split("\n## ")[0].lower() if "\n## " in rm else ""
+    if not h1_ or not h1_[0].lower().startswith("licence") or not all(t_ in first_ for t_ in ("proprietary", "development and test", "accept", "production", "terms")): fail("DOCS", "README.md: the FIRST section must be the licence statement (proprietary engine, Developer edition for development and test only, the runner accepts the vendor's terms, what to change for production)")
+    pr = rd(M + "/PRACTICES.md")
     for tok in ("Developer", "not licensed for production", "ACCEPT_EULA", "READ_COMMITTED_SNAPSHOT", "contained", "Query Store", "TLS 1.2", "health-queries.sql", "PRACTICES.md", "backup", "clustered", "XACT_ABORT", "sa"):
         if tok.lower() not in rm.lower(): fail("DOCS", "README.md must document: %s" % tok)
     for tok in ("READ_COMMITTED_SNAPSHOT", "contained", "Query Store", "TLS", "NOLOCK", "XACT_ABORT", "filegrowth", "auto-shrink"):
         if tok.lower() not in pr.lower(): fail("DOCS", "PRACTICES.md must explain: %s" % tok)
     if "encrypt=true" not in rm.lower().replace("encrypt=true", "encrypt=true") or "trustservercertificate=false" not in rm.lower(): fail("CLIENT", "README.md client guidance must require Encrypt=True;TrustServerCertificate=False")
-    if re.search(r"(?i)trustservercertificate\s*=\s*(true|yes)", rm + pr): fail("CLIENT", "docs must never suggest TrustServerCertificate=True")
+    if re.search(r"(?i)trustservercertificate\s*[=:]\s*(true|yes|1)\b", rm + pr) or re.search(r"(?i)\bencrypt\s*[=:]\s*(false|no|0|disable|optional)\b", rm + pr): fail("CLIENT", "docs must never suggest TrustServerCertificate=True")
 
     print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1 if fails else 0)
 import contextlib, io

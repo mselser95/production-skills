@@ -23,18 +23,21 @@ got=$(printf '%s' "$want" | sha256sum | cut -d' ' -f1)
 tmp=$(mktemp "${TMPDIR:-/tmp}/migrate.XXXXXX"); trap 'rm -f -- "$tmp"' EXIT
 applied=0
 for f in "${files[@]}"; do
-  V=$((10#${f%%_*})); N=${f%.sql}; C=$(sha256sum <"$f" | cut -d' ' -f1); export V N C
-  have=$(bash /bootstrap/sql.sh app_migrator -h -1 -Q "SET NOCOUNT ON; SELECT checksum FROM migrations.ledger WHERE version = $V") || { echo "migrate: ledger unreadable" >&2; exit 1; }
+  # defence in depth, same patterns as migration_policy.py: client directives and variable substitution never reach the server connection
+  if grep -qE '\$\(|!!|^[[:space:]]*:' "$f"; then echo "REFUSE: $f holds a client directive or variable" >&2; exit 1; fi
+  V=$((10#${f%%_*})); N=${f%.sql}; C=$(sha256sum <"$f" | cut -d' ' -f1)
+  have=$(bash /bootstrap/sql.sh app_migrator -h -1 -Q "SET NOCOUNT ON; SELECT checksum FROM migrations.ledger WHERE version = $V" 2>/dev/null) || { echo "migrate: ledger unreadable" >&2; exit 1; }
   if [ -n "$have" ]; then [ "$have" = "$C" ] || { echo "REFUSE: $f changed after it was applied" >&2; exit 1; }; continue; fi
   {
     printf '%s\n' 'SET XACT_ABORT ON;' 'BEGIN TRANSACTION;' 'DECLARE @r int;'
     printf '%s\n' "EXEC @r = sp_getapplock N'sqlserver-migrate', N'Exclusive', N'Transaction', 120000;" "IF @r < 0 THROW 50002, N'LOCK-TIMEOUT', 1;"
-    printf '%s\n' 'IF EXISTS (SELECT 1 FROM migrations.ledger WHERE version = $(V)) THROW 50001, N'"'"'ALREADY-APPLIED'"'"', 1;' 'GO'
+    printf '%s\n' "IF EXISTS (SELECT 1 FROM migrations.ledger WHERE version = $V) THROW 50001, N'ALREADY-APPLIED', 1;" 'GO'
     cat "$f"; printf '\nGO\n'
-    printf '%s\n' "INSERT INTO migrations.ledger (version, name, checksum) VALUES (\$(V), N'\$(N)', '\$(C)');" 'COMMIT TRANSACTION;' 'GO'
+    printf '%s\n' "INSERT INTO migrations.ledger (version, name, checksum) VALUES ($V, N'$N', '$C');" 'COMMIT TRANSACTION;' 'GO'
   } >"$tmp"
+  # the one client wrapper runs with -x (no substitution); the server's error text is NEVER echoed (it can quote file contents): only name, number, line
   if out=$(bash /bootstrap/sql.sh app_migrator -i "$tmp" 2>&1); then applied=$((applied+1)); echo "migrate: applied $f"
   elif grep -q 'ALREADY-APPLIED' <<<"$out"; then echo "migrate: $f was applied by another migrator"
-  else echo "$out" | tail -5 >&2; echo "migrate: $f FAILED (rolled back, nothing left behind)" >&2; exit 1; fi
+  else echo "migrate: $f FAILED: $(grep -oE -m1 'Msg [0-9]+, Level [0-9]+, State [0-9]+, Server [^,]+, Line [0-9]+' <<<"$out" | sed -E 's/, Server [^,]+//' || true) (rolled back, nothing left behind; error text withheld)" >&2; exit 1; fi
 done
 echo "migrate: $applied applied, ${#files[@]} total"
