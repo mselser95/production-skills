@@ -1,0 +1,27 @@
+# Overlay: the exporter, the only service added. Its login (user monitor, TLS CA) is a client option file
+# written by tls-init.sh into the git-ignored secrets dir, never part of this file.
+services:
+  exporter:
+    image: quay.io/prometheus/mysqld-exporter:v0.21.0@sha256:afad0c59a154fea24ca5ea0e6f95f2b0b168601b111266963dc8a347715b5318
+    command:
+      - --web.listen-address=:9104
+      - --config.my-cnf=/run/secrets/exporter_cnf
+      - --mysqld.address=mysql:3306
+      - --collect.global_status
+      - --collect.global_variables
+      - --collect.binlog_size
+      - --collect.info_schema.innodb_metrics
+      - --collect.perf_schema.eventsstatements
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 200
+    depends_on:
+      mysql:
+        condition: service_healthy
+    secrets: [exporter_cnf, mysql_ca]
+secrets:
+  exporter_cnf: { file: "${MYSQL_SECRETS_DIR:-./secrets}/exporter_cnf" }

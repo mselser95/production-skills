@@ -1,0 +1,348 @@
+#!/usr/bin/env bash
+# mysql-selftest.sh - hermetic: drives scripts/mysql-check.sh over a scratch copy of the real module, one or more
+# mutations per rule (including every bypass a reviewer found: other spellings of a grant, a literal password in an
+# argv, a duplicate cnf key, flow-style ports, an unhardened extra service...). Each mutation is asserted APPLIED (the
+# tree differs afterwards) and must turn exactly its rule RED; the unmutated control must be green. bash, python3 and
+# coreutils only; no docker. Mutations run 4 at a time. Prints `N ok, M failed`; exit 1 on any failure.
+# shellcheck disable=SC2034,SC2016  # G1..G10, RS, EXTRA are read by the eval-ed mutation strings
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+MOD=$(cd "$HERE/../.." && pwd)
+CHECK=$MOD/scripts/mysql-check.sh
+CHECK_ASM=$CHECK  # the assembled case deliberately runs WITHOUT --manifest
+# manifest cases need module.json, which the assembler never ships: they run in the module tree and are skipped in an assembled repository
+if [ -f "$MOD/module.json" ]; then MF=(--manifest); echo "manifest cases: run"; else MF=(); echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+T=$(mktemp -d "${TMPDIR:-/tmp}/mysql-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+# sub FILE OLD NEW [all]: literal replace; refuses when OLD is absent (a vacuous mutation) or nothing changed.
+sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
+  [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
+  if [ -n "${4:-}" ]; then t=${s//"$old"/"$new"}; else t=${s/"$old"/"$new"}; fi
+  [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
+  printf '%s\n' "$t" > "$f"; }
+appendf() { printf '%s\n' "$2" >> "$1"; }
+DG=sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
+ZERO="'*0000000000000000000000000000000000000000'"
+RS="CREATE USER IF NOT EXISTS 'app_ro'@'%' IDENTIFIED BY PASSWORD $ZERO REQUIRE SSL;"
+G1=$'GRANT ALL ON `app`.* TO `app_rw`@`%`;'
+G2='GRANT ALL ON *.* TO app_rw;'
+G3="grant all privileges on *.* to 'app_rw'@'%';"
+G4=$'GRANT SELECT,\n  INSERT\n  ON *.* TO \'app_ro\'@\'%\';'
+G5="GRANT SELECT ON \`app\`.* TO 'app_ro'@'%' WITH GRANT OPTION;"
+G6='/*!GRANT ALL ON *.* TO app_rw*/;'
+G7="GRANT SELECT ON *.* TO 'intruder'@'%';"
+G8="CREATE USER 'app_ro'@'%' IDENTIFIED BY 'abc12345' REQUIRE SSL;"
+G9="GRANT FILE ON *.* TO 'app_rw'@'%';"
+G10="grant select on \`app\`.* to app_rw@'%' with grant option;"
+EXTRA=$'  extra:\n    image: mariadb:12.3.3@'$DG$'\n    user: "999:999"\nvolumes:\n  mysql-data: {}'
+fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
+out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
+if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then : > "$T/r.control.ok"; echo "PASS control: real module is green"; else : > "$T/r.control.bad"; echo "FAIL control: $out" | head -n 8; fi
+n=0
+# apply_one ID RULE CMD: build the mutated copy (parallel, 4 at a time). The checks of ALL copies then run in two `--batch` processes (one python start-up
+# per half instead of one per mutation), with `--only RULE` for each; the unmutated control and the agreement case run the FULL check on their own.
+apply_one() {
+  local id=$1 rule=$2 cmd=$3
+  fresh "$id"; printf '%s' "$cmd" > "$T/cmd.$id"
+  if ! (cd "$T/m$id" && eval "$cmd") 2>"$T/err$id"; then echo "FAIL $rule: mutation did not apply: $(head -c 150 "$T/err$id")"; : > "$T/r.$id.bad"; return; fi
+  if diff -rq "$MOD" "$T/m$id" >/dev/null 2>&1; then echo "FAIL $rule: mutation left the tree identical"; : > "$T/r.$id.bad"; return; fi
+  printf '%s' "$rule" > "$T/job.$id"
+}
+# every mutation runs the check with `--only RULE` (skips the other rules' subprocess proofs and scans); the unmutated control and the agreement
+# case below run the FULL check
+mut() { n=$((n+1)); apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
+mutm() { [ "${#MF[@]}" -gt 0 ] || return 0; mut "$@"; }   # manifest mutants: only where module.json exists
+C=mysql/compose.yml; O=mysql/compose.observability.yml; CNF=mysql/conf/10-hardening.cnf; RL=mysql/bootstrap/10-roles.sql
+mutm MODULE-JSON  'sub module.json "\"language\": \"mysql\"" "\"language\": \"sql\""'
+mutm MODULE-JSON  'sub module.json "\"mysql/**\": \"root\"," ""'
+mut IMAGE-PIN    'sub mysql/image.lock "mariadb.tag = 12.3.3" "mariadb.tag = latest"'
+mut IMAGE-PIN    'sub mysql/image.lock "mariadb.digest = sha256:4aaf" "mariadb.digest = sha256:zz"'
+mut IMAGE-PIN    'sub $C "mariadb:12.3.3@" "mariadb:12.3.2@" all'
+mut IMAGE-PIN    'sub $O "mysqld-exporter:v0.21.0@" "mysqld-exporter:latest@"'
+mut IMAGE-PIN    'sub $C "  backup:" "  backup2:" && sub $C "image: mariadb:12.3.3@$DG
+    entrypoint: [\"bash\", \"/bootstrap/backup.sh\"]" "image: mariadb:12.3.3@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    entrypoint: [\"bash\", \"/bootstrap/backup.sh\"]"'
+mut STALE        'sub mysql/image.lock "verified_utc = 2026-12-07" "verified_utc = 2020-01-01"'
+mut SECRETS      'sub $C "[\"CMD\", \"sh\", \"/bootstrap/healthcheck.sh\"]" "[\"CMD-SHELL\", \"MYSQL_PWD=hunter22x mariadb -uroot -e x\"]"'
+mut SECRETS      'sub $C "[\"CMD\", \"sh\", \"/bootstrap/healthcheck.sh\"]" "[\"CMD-SHELL\", \"mariadb -uroot -phunter22x -e x\"]"'
+mut SECRETS      'sub $C "[\"CMD\", \"sh\", \"/bootstrap/healthcheck.sh\"]" "[\"CMD-SHELL\", \"mariadb -uroot --password=hunter22x -e x\"]"'
+mut SECRETS      'sub $C "MARIADB_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password" "MARIADB_ROOT_PASSWORD: hunter22x"'
+mut SECRETS      'sub $C "      HOME: /tmp
+      MIGRATIONS_DIR" "      HOME: /tmp
+      DB_PASSWORD: \${DB_PASSWORD}
+      MIGRATIONS_DIR"'
+mut SECRETS      'sub $C "entrypoint: [\"bash\", \"/bootstrap/init.sh\"]" "entrypoint: [\"bash\", \"-c\", \"mariadb -pabc12345 -e x\"]"'
+mut SECRETS      'printf "%s\n" "-----BEGIN PRIVATE KEY-----" > mysql/conf/leak.pem'
+mut SECRETS      'sub mysql/secrets/mysql_app_rw_password.example "change-me-app-rw" "Zx81qkd02pLm"'
+mut SECRETS      'sub mysql/bootstrap/tls-init.sh "chmod 0400 ./*" "chmod 0444 ./*"'
+mut SECRETS      'sub mysql/bootstrap/tls-init.sh "umask 077" "umask 022"'
+mut SECRETS      'appendf $CNF "password = abc12345"'
+mut SECRETS      'appendf mysql/bootstrap/sql.sh "MYSQL_PWD=\$(cat /run/secrets/mysql_root_password) true"'
+mut SECRETS      'sub mysql/README.md "tls-init.sh secrets  " "tls-init.sh secrets; chmod 0644 secrets/*  "'
+mut TLS          'sub $CNF "require_secure_transport = ON" "require_secure_transport = OFF"'
+mut TLS          'sub $CNF "tls_version = TLSv1.2,TLSv1.3" "tls_version = TLSv1.1,TLSv1.2"'
+mut TLS          'sub $RL "$RS" "${RS% REQUIRE SSL;};"'
+mut TLS          'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;" ""'
+mut TLS          'sub $CNF "ssl_key = /run/secrets/mysql_server_key" ""'
+mut CONF         'appendf $CNF "require_secure_transport = OFF"'
+mut ROLE         'appendf $RL "$G1"'
+mut ROLE         'appendf $RL "$G2"'
+mut ROLE         'appendf $RL "$G3"'
+mut ROLE         'appendf $RL "$G4"'
+mut ROLE         'appendf $RL "$G5"'
+mut ROLE         'appendf $RL "$G6"'
+mut ROLE         'appendf $RL "$G7"'
+mut ROLE         'appendf $RL "$G8"'
+mut ROLE         'appendf $RL "$G9"'
+mut ROLE         'appendf $RL "$G10"'
+mut ROLE         'printf "%s\n" "$G2" > mysql/migrations/0006_grant.sql'
+mut ROLE         'printf "%s\n" "SET GLOBAL require_secure_transport = OFF;" > mysql/migrations/0006_set.sql'
+mut ROLE         'sub $RL "GRANT RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR ON *.*" "GRANT RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR, SUPER ON *.*"'
+mut ROLE         'sub $RL "GRANT SELECT ON \`app\`.* TO '"'"'app_ro'"'"'" "GRANT SELECT, INSERT ON \`app\`.* TO '"'"'app_ro'"'"'"'
+mut ROLE         'sub $RL "DROP USER IF EXISTS '"'"'root'"'"'@'"'"'%'"'"';" ""'
+mut SECRETS      'sub $C "MARIADB_ROOT_PASSWORD_FILE:" "MARIADB_ROOT_HOST: \"%\"
+      MARIADB_ROOT_PASSWORD_FILE:"'
+mut ROLE         'sub $RL "CREATE USER IF NOT EXISTS '"'"'monitor'"'"'" "CREATE USER IF NOT EXISTS '"'"'monitorx'"'"'"'
+mut ROLE         'sub $RL "REVOKE ALL PRIVILEGES, GRANT OPTION FROM '"'"'app_rw'"'"'@'"'"'%'"'"';" ""'
+mut CONF         'sub $CNF "sql_mode = STRICT_ALL_TABLES," "sql_mode = "'
+mut CONF         'sub $CNF "local_infile = 0" "local_infile = 1"'
+mut CONF         'sub $CNF "skip_name_resolve = ON" ""'
+mut CONF         'sub $CNF "log_queries_not_using_indexes = ON" "log_queries_not_using_indexes = OFF"'
+mut CONF         'sub $CNF "character_set_server = utf8mb4" "character_set_server = latin1"'
+mut CONF         'sub $CNF "sync_binlog = 1" "sync_binlog = 0"'
+mut CONF         'sub $CNF "long_query_time = 0.5" "long_query_time = 30"'
+mut CONF         'sub $CNF "secure_file_priv = /var/lib/mysql-files" ""'
+mut CONF         'sub $CNF "[mysqld]" "[client]"'
+mut CONF         'appendf $CNF "sync_binlog = 0"'
+mut CONF         'appendf $CNF "!include /etc/mysql/other.cnf"'
+mut CONF         'sub $CNF "local_infile = 0" "local-infile = 0
+local_infile = 1"'
+mut CONF         'sub $C "/var/log/mysql:size=128m," "/var/log/mysql:"'
+mut PORTS        'sub $C "127.0.0.1:" "0.0.0.0:" all'
+mut PORTS        'sub $C "    ports:
+      - \"127.0.0.1:\${MYSQL_PORT:-}:3306\"" "    ports: [\"3306:3306\"]"'
+mut PORTS        'sub $C "    ports:
+      - \"127.0.0.1:\${MYSQL_PORT:-}:3306\"" "    ports: [3306]"'
+mut HARDENING    'sub $C "profiles: [\"backup\"]" "profiles: [\"backup\"]
+    network_mode: host"'
+mut HARDENING    'sub $C "volumes:
+  mysql-data: {}" "$EXTRA"'
+mut HARDENING    'sub $C "profiles: [\"backup\"]" "profiles: [\"backup\"]
+    privileged: true"'
+mut HARDENING    'sub $C "profiles: [\"backup\"]" "profiles: [\"backup\"]
+    cap_add: [SYS_ADMIN]"'
+mut HARDENING    'sub $C "      - backups:/backup" "      - backups:/backup
+      - /var/run/docker.sock:/var/run/docker.sock"'
+mut HARDENING    'sub $C "    cap_drop: [ALL]
+    security_opt: [\"no-new-privileges:true\"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 200" "    security_opt: [\"no-new-privileges:true\"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 200"'
+mut HARDENING    'sub $O "    mem_limit: 256m" ""'
+mut HARDENING    'sub $O "    user: \"65534:65534\"" "    user: \"0:0\""'
+mut HARDENING    'sub $C "[\"CMD\", \"sh\", \"/bootstrap/healthcheck.sh\"]" "[\"CMD\", \"true\"]"'
+mut HARDENING    'sub mysql/bootstrap/healthcheck.sh "--ssl-verify-server-cert" ""'
+mut HARDENING    'sub $C "      MARIADB_AUTO_UPGRADE: \"1\"" ""'
+mut HARDENING    'sub $C "name: dbmysql" "name: &n dbmysql"'
+mut HARDENING    'sub $C "read_only: true" "read_only: false"'
+mut SCHEMA       'sub mysql/migrations/0002_orders.sql "total       DECIMAL(14,2)" "total       DOUBLE"'
+mut SCHEMA       'sub mysql/migrations/0003_order_items.sql "unit_price DECIMAL(14,2)" "unit_price FLOAT8"'
+mut SCHEMA       'sub mysql/migrations/0002_orders.sql "total       DECIMAL(14,2)" "total       BIGINT"'
+mut SCHEMA       'sub mysql/migrations/0002_orders.sql "  PRIMARY KEY (id),
+  CONSTRAINT fk_orders_customer" "  CONSTRAINT fk_orders_customer"'
+mut SCHEMA       'sub mysql/migrations/0001_customers.sql "name       VARCHAR(200)    NOT NULL" "name       VARCHAR(200)"'
+mut SCHEMA       'sub mysql/migrations/0002_orders.sql "ENGINE=InnoDB" "engine=myisam"'
+mut SCHEMA       'sub mysql/migrations/0003_order_items.sql "COLLATE=utf8mb4_unicode_ci;" ";"'
+mut SCHEMA       'sub mysql/migrations/0002_orders.sql "CREATE TABLE IF NOT EXISTS orders" "create table if not exists orders" && sub mysql/migrations/0002_orders.sql "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;" "DEFAULT CHARSET=latin1;"'
+mut MIGRATION    'mv mysql/migrations/0005_idx_orders_status_created.sql mysql/migrations/0006_idx_orders_status_created.sql'
+mut MIGRATION    'cp mysql/migrations/0005_idx_orders_status_created.sql mysql/migrations/0005_dup.sql'
+mut MIGRATION    'printf -- "-- down\nDROP TABLE orders;\n" >> mysql/migrations/0005_idx_orders_status_created.sql'
+mut MIGRATION    'appendf mysql/migrations/0005_idx_orders_status_created.sql "CREATE INDEX IF NOT EXISTS i2 ON orders (currency);"'
+mut MIGRATION    'sub mysql/migrations/0001_customers.sql "CREATE TABLE IF NOT EXISTS customers" "CREATE TABLE customers"'
+mut MIGRATION    'printf "%s\n" "DROP DATABASE IF EXISTS app;" > mysql/migrations/0006_drop.sql'
+mut MIGRATION    'printf "%s\n" "USE app;" > mysql/migrations/0006_use.sql'
+mut MIGRATION    'sub mysql/bootstrap/ledger.sql "checksum   CHAR(64)     NOT NULL," ""'
+mut MIGRATION    'sub mysql/bootstrap/ledger.sql "state      ENUM('"'"'started'"'"', '"'"'applied'"'"') NOT NULL," ""'
+mut MIGRATION    'sub mysql/bootstrap/migrate.sh "checksum: " "ignored: "'
+mut MIGRATION    'sub mysql/bootstrap/migrate.sh "out of order: " "late: "'
+mut MIGRATION    'sub mysql/bootstrap/migrate.sh "DIRTY: " "NOTE: "'
+mut MIGRATION    'sub mysql/bootstrap/migrate.sh "GET_LOCK" "GET_LOK" all'
+mut EXPLAIN      'rm mysql/gates/expect/order_lines.json'
+mut EXPLAIN      'sub mysql/gates/expect/open_orders_queue.json "idx_orders_status_created" "idx_orders_nothing"'
+mut EXPLAIN      'sub mysql/migrations/0004_idx_orders_customer_created.sql "idx_orders_customer_created ON" "idx_orders_cust ON"'
+mut EXPLAIN      'sub mysql/gates/expect/order_lines.json "\"max_rows\": 20" "\"max_rows\": 99999"'
+mut EXPLAIN      'sub mysql/gates/plan_check.py "filesort" "sorting"  all'
+mut EXPLAIN      'sub mysql/gates/plan_check.py "for t in ts:" "for t in list(ts)[:1]:"'
+mut EXPLAIN      'printf "SELECT 1;\n" > mysql/queries/new_hot.sql'
+mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "mysql_up == 0" "mysql_not_listed == 0"'
+mut METRICS      'printf "mysql_global_status_bytes_sent  # nobody uses me\n" >> mysql/observability/required-metrics.txt'
+mut METRICS      'sub $O "      - --collect.global_status
+" ""'
+mut METRICS      'sub $O "      - --collect.binlog_size
+" ""'
+mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlSlowQueries" "alertname: MysqlSlowQueriesX" all'
+mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.yml "          summary: \"MariaDB restarted in the last 5 minutes\"" ""'
+mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlBinlogSizeHigh" "alertname: MysqlBinlogSizeHighX" all'
+mut RUNBOOK      'sub mysql/observability/RUNBOOK.md "## MysqlRowLockWaits" "## Locks"'
+mut RUNBOOK      'sub mysql/README.md "mariadb-backup" "other-tool" all'
+mut RUNBOOK      'sub mysql/README.md "Restore drill" "Restore exercise" all'
+mut RUNBOOK      'sub mysql/README.md "MARIADB_AUTO_UPGRADE" "AUTO_UP" all'
+mut CLIENT       'sub mysql/CLIENT.md "tls=mysql-ca" "tls=skip-verify"'
+mut CLIENT       'sub mysql/CLIENT.md "&readTimeout=5s" ""'
+mut CLIENT       'sub mysql/CLIENT.md "1213" "deadlock"  all'
+mut CLIENT       'sub mysql/CLIENT.md "1020" "record-changed" all'
+# ---- round 3: allowlists that fail closed (each of these passed the previous check) ----
+LIBA='port=3306\nssl-ca=/run/secrets/mysql_ca\nssl-verify-server-cert\n'
+LIBB='port=3306\nssl-ca=/run/secrets/mysql_ca\n'
+ST=mysql/conf/settings.table
+mut CONF         'appendf $CNF "loose-require_secure_transport = OFF"'
+mut CONF         'appendf $CNF "skip-require-secure-transport"'
+mut CONF         'printf "[client-server]\nrequire_secure_transport=OFF\n" >> $CNF'
+mut CONF         'appendf $CNF "require_secure_transpor = OFF"'
+mut CONF         'appendf $CNF "enable-local-infile"'
+mut CONF         'appendf $CNF "loose_local_infile = 1"'
+mut CONF         'printf "[galera]\nlocal_infile=1\n" >> $CNF'
+mut CONF         'printf "[mariadbd]\nlocal_infile=1\n" >> $CNF'
+mut CONF         'appendf $CNF "maximum_max_connections = 5000"'
+mut CONF         'sub $ST "local_infile|1|0|" "local_infile|0|0|"'
+mut CONF         'sub $ST "local_infile|1|0|=|eq:0" "local_infile|1|0\|1|=|eq:0"'
+mut TLS          'sub $ST "require_secure_transport|1|ON|" "require_secure_transport|1|ON\|OFF|"'
+mut TLS          'sub $ST "require_secure_transport|1|ON|" "require_secure_transport|0|ON|"'
+mut CONF         'printf "# empty\n" > mysql/conf/settings.table'
+mut HARDENING    'sub $C "name: dbmysql" "name: dbmysql
+include: [other.yml]"'
+mut HARDENING    'sub $C "    profiles: [\"backup\"]" "    profiles: [\"backup\"]
+    extends: { file: x.yml, service: y }"'
+mut HARDENING    'sub $C "    profiles: [\"backup\"]" "    profiles: [\"backup\"]
+    env_file: [./x.env]"'
+mut HARDENING    'sub $C "      - backups:/backup" "      - { type: bind, source: /, target: /host }"'
+mut HARDENING    'sub $C "      - backups:/backup" "      - type: bind
+        source: /
+        target: /host"'
+mut HARDENING    'sub $C "      - backups:/backup" "      - /:/host:ro"'
+mut HARDENING    'sub $C "      - backups:/backup" "      - ./../..:/host:ro"'
+mut HARDENING    'sub $C "security_opt: [\"no-new-privileges:true\"]" "security_opt: [\"no-new-privileges:true\", \"seccomp:unconfined\"]"'
+mut HARDENING    'sub $C "    profiles: [\"backup\"]" "    profiles: [\"backup\"]
+    network_mode: container:other"'
+mut SECRETS      'sub $C "MARIADB_AUTO_UPGRADE: \"1\"" "MARIADB_AUTO_UPGRADE: \"1\"
+      MARIADB_PASS: hunter2hunter2"'
+mut SECRETS      'sub $C "MARIADB_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password" "MARIADB_ROOT_PASSWORD_FILE: /etc/passwd"'
+mut TLS          'sub mysql/bootstrap/lib.sh "$LIBA" "$LIBB"'
+mut TLS          'sub mysql/bootstrap/lib.sh "socket|tcp|exporter) ;;" "socket|tcp|exporter|insecure) ;;"'
+mut TLS          'sub mysql/bootstrap/lib.sh "umask 077" "umask 022"'
+mut TLS          'sub mysql/bootstrap/migrate.sh "app_migrator /run/secrets/mysql_migrator_password tcp" "app_migrator /run/secrets/mysql_migrator_password socket"'
+mut TLS          'appendf mysql/bootstrap/sql.sh "mariadb -e \"select 1\""'
+mut ROLE         'appendf mysql/bootstrap/sql.sh "mariadb --defaults-extra-file=x -e \"grant all on *.* to app_rw\""'
+mut ROLE         'appendf mysql/bootstrap/init.sh "mariadb --defaults-extra-file=x <<<\"Create  User x\""'
+mut ROLE         'sub $RL "GRANT SELECT, INSERT, UPDATE ON \`app_meta\`.\`schema_migrations\`" "GRANT SELECT, INSERT, UPDATE, DELETE ON \`app_meta\`.\`schema_migrations\`"'
+mut MIGRATION    'printf "%s\n" "INSERT INTO schema_migrations (version,name,checksum,state) VALUES (9,\"x\",\"y\",\"applied\");" > mysql/migrations/0006_forge.sql'
+mut MIGRATION    'printf "%s\n" "DROP TABLE IF EXISTS app_meta.schema_migrations;" > mysql/migrations/0006_dropledger.sql'
+mut MIGRATION    'printf "%s\n" "CREATE DEFINER=root@localhost TRIGGER t BEFORE INSERT ON orders FOR EACH ROW SET NEW.total = 0;" > mysql/migrations/0006_trigger.sql'
+mut MIGRATION    'printf "%s\n" "CREATE PROCEDURE p() SELECT 1;" > mysql/migrations/0006_proc.sql'
+mut MIGRATION    'printf "%s\n" "CREATE SQL SECURITY DEFINER VIEW v AS SELECT 1;" > mysql/migrations/0006_view.sql'
+mut MIGRATION    'printf "%s\n" "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT 1;" > mysql/migrations/0006_event.sql'
+mut MIGRATION    'sub mysql/bootstrap/migrate.sh "another migration is running" "busy" all'
+mutm MODULE-JSON  'rm module.json'
+mut REPO-YAML    'printf "units:\n  - { id: \"x\", kind: \"database\", language: \"mysql\", path: \"mysql\" }\n" > repo.yaml'
+# ---- round 4: the files compose and the server read besides the ones the check parses ----
+mut TREE         'printf "services:\n  mysql:\n    privileged: true\n" > mysql/compose.override.yml'
+mut TREE         'cp mysql/compose.yml mysql/compose.yaml'
+mut TREE         'printf "COMPOSE_FILE=compose.yml:evil.yml\n" > mysql/.env'
+mut TREE         'printf "COMPOSE_FILE=compose.yml\n" > mysql/.env.local'
+mut TREE         'printf "[mysqld]\nlocal_infile=1\n" > mysql/gates/x.cnf'
+mut TREE         'printf "[mysqld]\nlocal_infile=1\n" > mysql/conf/zz.cnf'
+mut TREE         'printf "x" > mysql/evil.yml'
+mut TREE         'ln -s /etc/passwd mysql/queries/x.sql'
+mut TREE         'mkdir -p mysql/secrets && printf "x" > mysql/secrets/mysql_root_password && chmod 0644 mysql/secrets/mysql_root_password'
+mut TREE         'mkdir -p mysql/backups && printf "services: {}\n" > mysql/backups/compose.yml'
+mut COMPOSE      'appendf mysql/bootstrap/sql.sh "docker compose up -d"'
+mut COMPOSE      'appendf mysql/Makefile "	docker compose up -d"'
+mut COMPOSE      'sub mysql/bootstrap/lib.sh "--env-file /dev/null " ""'
+mut COMPOSE      'sub mysql/bootstrap/lib.sh "COMPOSE_*) un+=(-u \"\$v\")" "COMPOSE_*) :"'
+mut COMPOSE      'sub mysql/bootstrap/lib.sh "fl=(-f \"\$d/compose.yml\")" "fl=()"'
+mut HARDENING    'sub $C "      - ./bootstrap:/bootstrap:ro
+    secrets: [mysql_ca" "      - ./bootstrap:/bootstrap:ro
+      - ./gates/x.cnf:/tmp/.my.cnf:ro
+    secrets: [mysql_ca"'
+mut HARDENING    'sub $C "      - ./bootstrap:/bootstrap:ro
+    secrets: [mysql_ca" "      - ./bootstrap:/bootstrap:ro
+      - ./bootstrap:/docker-entrypoint-initdb.d:ro
+    secrets: [mysql_ca"'
+mut HARDENING    'sub $C "      - ./conf/10-hardening.cnf:/etc/mysql/conf.d/10-hardening.cnf:ro" "      - ./conf:/etc/mysql/conf.d:ro"'
+mut HARDENING    'sub $C "      - mysql-run:/run/mysqld" "      - mysql-run:/tmp"'
+mut HARDENING    'sub $C "      - ./migrations:/migrations:ro" "      - ./migrations:/migrations:ro
+      - ./bootstrap:/etc/my.cnf.d:ro"'
+mut HARDENING    'sub $C "tmpfs: [\"/tmp\"]" "tmpfs: [\"/tmp\", \"/etc/mysql/conf.d\"]"'
+mut HARDENING    'sub $C "user: \"999:999\"" "user: \"999:0\""'
+mut CONF         'sub $ST "innodb_flush_log_at_trx_commit|1|1|" "innodb_flush_log_at_trx_commit|1|.*|"'
+mut CONF         'sub $ST "binlog_format|1|ROW|" "binlog_format|1|.*|"'
+mut CONF         'sub $ST "sync_binlog|1|1|=|eq:1" "sync_binlog|1|1|=|-"'
+mut CONF         'sub $ST "general_log|1|OFF|=|eq:0" "general_log|0|OFF|=|eq:0"'
+mut CONF         'appendf $CNF "symbolic_links = 1"'
+mut CONF         'sub $CNF "skip_symbolic_links" "# skip_symbolic_links"'
+mut CONF         'sub $CNF "general_log = OFF" "general_log = ON"'
+mut CONF         'sub $CNF "log_bin_trust_function_creators = OFF" "log_bin_trust_function_creators = ON"'
+mut CONF         'sub $CNF "NO_ENGINE_SUBSTITUTION" "NO_ENGINE_SUBSTITUTION,ALLOW_INVALID_DATES"'
+mut CONF         'sub $CNF "NO_ENGINE_SUBSTITUTION" "NO_ENGINE_SUBSTITUTION,IGNORE_BAD_TABLE_OPTIONS"'
+mut CONF         'sub $CNF "long_query_time = 0.5" "long_query_time = 0.000001"'
+mut SCHEMA       'printf "%s\n" "ALTER TABLE IF EXISTS orders ENGINE=MyISAM;" > mysql/migrations/0006_myisam.sql'
+mut SCHEMA       'printf "%s\n" "ALTER TABLE IF EXISTS orders CONVERT TO CHARACTER SET latin1;" > mysql/migrations/0006_latin1.sql'
+mut SCHEMA       'printf "%s\n" "CREATE TABLE IF NOT EXISTS t2 AS SELECT * FROM orders;" > mysql/migrations/0006_ctas.sql'
+mut SCHEMA       'printf "%s\n" "CREATE TABLE IF NOT EXISTS t2 LIKE orders;" > mysql/migrations/0006_like.sql'
+mut MIGRATION    'printf "%s\n" "INSERT INTO customers (email, name) SELECT LOAD_FILE('"'"'/etc/passwd'"'"'), '"'"'x'"'"';" > mysql/migrations/0006_loadfile.sql'
+mut MIGRATION    'printf "%s\n" "INSERT INTO customers (email, name) SELECT email, name FROM customers INTO OUTFILE '"'"'/tmp/x'"'"';" > mysql/migrations/0006_outfile.sql'
+mut MIGRATION    'printf "%s\n" "LOAD DATA INFILE '"'"'/x'"'"' INTO TABLE customers;" > mysql/migrations/0006_loaddata.sql'
+mut MIGRATION    'sub mysql/bootstrap/migrate.sh "IS_USED_LOCK" "IS_FREE_LOCK" all'
+# assembled case: no module.json and NO --manifest must be green; a good repo.yaml too
+a=$(cp -R "$MOD" "$T/asm" && rm -f "$T/asm/module.json" && bash "$CHECK_ASM" --root "$T/asm" 2>&1 | tail -1)
+printf 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "mysql" }\n' > "$T/asm/repo.yaml"
+b=$(bash "$CHECK_ASM" --root "$T/asm" 2>&1 | tail -1)
+if [ "$a" = "FAIL 0" ] && [ "$b" = "FAIL 0" ]; then n=$((n+1)); : > "$T/r.asm.ok"; echo "PASS assembled tree (no module.json, no --manifest, good repo.yaml) is green"; else n=$((n+1)); : > "$T/r.asm.bad"; echo "FAIL assembled tree: [$a] [$b]"; fi
+# ---- round 5: compose spellings in every shipped script, backups/, collations, wildcards ----
+mut COMPOSE      'appendf scripts/mysql-live.sh "docker-compose up"'
+mut COMPOSE      'appendf scripts/mysql-live.sh "docker  compose up"'
+mut COMPOSE      'appendf scripts/mysql-live.sh "command docker compose up"'
+mut COMPOSE      'appendf scripts/mysql-live.sh "env X=1 docker compose up"'
+mut COMPOSE      'appendf scripts/mysql-live.sh "\"docker\" compose up"'
+mut COMPOSE      'appendf scripts/mysql-live.sh "\$D compose up"'
+mut COMPOSE      'appendf scripts/mysql-live.sh "\${DOCKER} compose up"'
+mut COMPOSE      'appendf scripts/tests/mysql-live-mutants.sh "docker compose ps"'
+mut COMPOSE      'appendf mysql/bootstrap/init.sh "x=\$(docker compose ps)"'
+mut COMPOSE      'appendf mysql/Makefile "	\$(D) compose up"'
+mut COMPOSE      'appendf mysql/Makefile "	@docker-compose up"'
+mut TREE         'mkdir -p mysql/backups/full && printf x > mysql/backups/full/backup-my.cnf'
+mut TREE         'printf x > mysql/backups/env'
+mut CONF         'sub $CNF "character_set_collations = utf8mb4=utf8mb4_unicode_ci" "character_set_collations = utf8mb4=utf8mb4_unicode_ci,utf8mb4=utf8mb4_general_ci"'
+mut CONF         'sub $ST "character_set_collations|1|utf8mb4=utf8mb4_unicode_ci|" "character_set_collations|1|.*utf8mb4=utf8mb4_unicode_ci.*|"'
+mut CONF         'sub $ST "binlog_format|1|ROW|" "binlog_format|1|R.*|"'
+
+# static: every call of "$CHECK" in this selftest passes the manifest flag array (empty when module.json is absent); the assembled case uses $CHECK_ASM
+calls=$(grep 'bash "[$]CHECK"' "$0"); nomf=$(grep -v -e 'MF\[@\]' -e '--batch' <<<"$calls")
+if [ "$(grep -c 'bash "[$]CHECK"' "$0")" -ge 2 ] && [ -z "$nomf" ] && grep -q '^if \[ -f "[$]MOD/module.json" \]; then MF=(--manifest)' "$0"; then n=$((n+1)); : > "$T/r.static.ok"; echo "PASS selftest passes --manifest (when module.json exists) on its check calls"; else n=$((n+1)); : > "$T/r.static.bad"; echo "FAIL a check call lacks the manifest flag array"; fi
+# agreement: --only RULE prints exactly the lines the full check prints for that rule
+fresh agree; (cd "$T/magree" && appendf mysql/conf/10-hardening.cnf "loose_local_infile = 1" && printf x > mysql/compose.override.yml && appendf mysql/bootstrap/sql.sh "docker compose up")
+full=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/magree" 2>&1); agree=1
+for r in CONF TREE COMPOSE; do a1=$(grep "^FAIL $r:" <<<"$full"); a2=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/magree" --only "$r" 2>&1 | grep "^FAIL $r:"); { [ -n "$a1" ] && [ "$a1" = "$a2" ]; } || agree=0; done
+n=$((n+1)); if [ "$agree" = 1 ]; then : > "$T/r.agree.ok"; echo "PASS --only RULE agrees with the full check (CONF, TREE, COMPOSE)"; else : > "$T/r.agree.bad"; echo "FAIL --only disagrees with the full check"; fi
+wait
+# ---- run every mutated copy through the check in two batch processes, then judge each one ----
+man=0; [ "${#MF[@]}" -gt 0 ] && man=1
+: > "$T/b1.lst"; : > "$T/b2.lst"; k=0
+for jf in "$T"/job.*; do
+  [ -e "$jf" ] || continue
+  id=${jf##*/job.}; k=$((k+1)); printf '%s\t%s\t%s\n' "$T/m$id" "$man" "$(<"$jf")" >> "$T/b$((k%2+1)).lst"
+done
+for h in 1 2; do bash "$CHECK" --batch "$T/b$h.lst" > "$T/b$h.out" 2>&1 & done
+wait
+cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ if (f != "") close(f); id=$2; sub(/.*\/m/, "", id); f=T "/out." id; print $3 > (T "/rc." id); close(T "/rc." id); next } { if (f != "") print >> f }'
+for jf in "$T"/job.*; do
+  [ -e "$jf" ] || continue
+  id=${jf##*/job.}; rule=$(<"$jf"); rc=$(cat "$T/rc.$id" 2>/dev/null || echo missing); o=$(cat "$T/out.$id" 2>/dev/null || true)
+  if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -q "^FAIL $rule:" <<<"$o"; then echo "RED  $rule"; : > "$T/r.$id.ok"; else echo "FAIL $rule: stayed green or wrong rule [$(head -c 90 "$T/cmd.$id")]: $(grep -m1 '^FAIL' <<<"$o")"; : > "$T/r.$id.bad"; fi
+done
+
+ok=$(find "$T" -maxdepth 1 -name 'r.*.ok' | wc -l | tr -d ' '); bad=$(find "$T" -maxdepth 1 -name 'r.*.bad' | wc -l | tr -d ' ')
+echo "$ok ok, $bad failed"
+[ "$bad" = 0 ] && [ "$ok" = $((n+1)) ]

@@ -1,0 +1,7 @@
+{
+  "table": "order_items",
+  "index": "PRIMARY",
+  "max_rows": 20,
+  "allow_filesort": false,
+  "params": {"order_id": "11"}
+}

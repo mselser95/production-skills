@@ -1,0 +1,14 @@
+# mysql/image.lock - the ONE tested MariaDB image. Line oriented `key = value`, `#` comments.
+# Read by scripts/mysql-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
+#
+# Policy: MariaDB Server (GPL-2.0), the current long-term-support line. On 2026-12-07 the registry's
+# `lts` tag resolves to 12.3 (12.3.4, published 2026-12-02). The pin is the newest 12.3.x patch that is
+# at least 7 days old: 12.3.3 (2026-11-20). Digest = `docker buildx imagetools inspect mariadb:12.3.3`.
+# 11.8 is the previous LTS line and stays supported; stay on one line per deployment.
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-07
+
+mariadb.image = mariadb
+mariadb.tag = 12.3.3
+mariadb.digest = sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3

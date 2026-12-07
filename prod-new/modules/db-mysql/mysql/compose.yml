@@ -1,0 +1,109 @@
+# Dev / CI topology: ONE MariaDB node, TLS required for every TCP client, secrets are files, never env.
+# The root account exists only for the socket: the bootstrap job shares the socket volume, makes the
+# accounts, then runs the migrations over TCP+TLS as app_migrator. The host port, if any, is loopback.
+# Prod: add a replica or a Galera cluster (not covered here), keep the same accounts.
+name: dbmysql
+services:
+  mysql:
+    image: mariadb:12.3.3@sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 800
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-}:3306"
+    environment:
+      HOME: /tmp
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      # On the first start of a data directory the image creates its healthcheck account (USAGE only); after a
+      # patch update it runs mariadb-upgrade on the system tables. Without this it only logs that it skipped it.
+      MARIADB_AUTO_UPGRADE: "1"
+    # /var/log/mysql holds the slow log: a capped tmpfs, so it can never fill the data disk. /var/lib/mysql-files is secure_file_priv.
+    tmpfs: ["/tmp", "/var/log/mysql:size=128m,uid=999,gid=999,mode=0750", "/var/lib/mysql-files:size=1m,uid=999,gid=999,mode=0750"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - mysql-run:/run/mysqld
+      - ./conf/10-hardening.cnf:/etc/mysql/conf.d/10-hardening.cnf:ro
+      - ./bootstrap:/bootstrap:ro
+    secrets: [mysql_ca, mysql_server_cert, mysql_server_key, mysql_root_password]
+    healthcheck:
+      # A real query over verified TLS on TCP: red during the image's first-start phase (TCP is off), green only for the final server.
+      test: ["CMD", "sh", "/bootstrap/healthcheck.sh"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 5s
+  bootstrap:
+    # One-shot: accounts over the socket (root), migrations over TCP+TLS (app_migrator).
+    image: mariadb:12.3.3@sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
+    entrypoint: ["bash", "/bootstrap/init.sh"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      HOME: /tmp
+      MIGRATIONS_DIR: /migrations
+      DB_HOST: mysql
+    tmpfs: ["/tmp"]
+    volumes:
+      - mysql-run:/run/mysqld
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+    secrets: [mysql_ca, mysql_root_password, mysql_app_rw_password, mysql_app_ro_password, mysql_migrator_password, mysql_ledger_password, mysql_monitor_password, mysql_backup_password]
+  backup:
+    # One-shot HOT backup (server keeps running): `docker compose run --rm backup`. Reads the data directory read-only
+    # and talks to the server over the shared socket as the backup account. Output lands in BACKUP_HOST_DIR (default ./backups).
+    image: mariadb:12.3.3@sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
+    entrypoint: ["bash", "/bootstrap/backup.sh"]
+    profiles: ["backup"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 200
+    environment:
+      HOME: /tmp
+      BACKUP_DIR: /backup/full
+    tmpfs: ["/tmp"]
+    volumes:
+      - mysql-data:/var/lib/mysql:ro
+      - mysql-run:/run/mysqld
+      - backups:/backup
+      - ./conf/10-hardening.cnf:/etc/mysql/conf.d/10-hardening.cnf:ro
+      - ./bootstrap:/bootstrap:ro
+    secrets: [mysql_backup_password]
+volumes:
+  mysql-data: {}
+  mysql-run: {}
+  # A host directory (an existing, empty one you own; on Linux chown it to 999:999): backups must outlive the stack.
+  backups:
+    driver: local
+    driver_opts: { type: none, o: bind, device: "${BACKUP_HOST_DIR:-${PWD}/backups}" }
+secrets:
+  mysql_ca:                { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_ca" }
+  mysql_server_cert:       { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_server_cert" }
+  mysql_server_key:        { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_server_key" }
+  mysql_root_password:     { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_root_password" }
+  mysql_app_rw_password:   { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_app_rw_password" }
+  mysql_app_ro_password:   { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_app_ro_password" }
+  mysql_migrator_password: { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_migrator_password" }
+  mysql_ledger_password:   { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_ledger_password" }
+  mysql_monitor_password:  { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_monitor_password" }
+  mysql_backup_password:   { file: "${MYSQL_SECRETS_DIR:-./secrets}/mysql_backup_password" }

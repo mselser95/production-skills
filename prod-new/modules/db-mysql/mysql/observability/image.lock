@@ -1,0 +1,13 @@
+# mysql/observability/image.lock - exporter and rule-test images, pinned by index digest.
+# Resolved 2026-12-07 from the registry with `docker buildx imagetools inspect`.
+# prometheus/mysqld_exporter v0.21.0 is the newest tagged release at that date.
+# The prometheus pin is the one the other database modules already verified (promtool check/test rules).
+verified_utc = 2026-12-07
+
+exporter.image = quay.io/prometheus/mysqld-exporter
+exporter.tag = v0.21.0
+exporter.digest = sha256:afad0c59a154fea24ca5ea0e6f95f2b0b168601b111266963dc8a347715b5318
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

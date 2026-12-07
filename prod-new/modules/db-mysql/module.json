@@ -1,0 +1,20 @@
+{
+  "id": "db-mysql",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "database",
+  "placement": {
+    "mysql/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "mysql",
+      "kind": "database",
+      "language": "mysql",
+      "path": "mysql"
+    }
+  ]
+}
