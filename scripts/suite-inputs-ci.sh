@@ -9,24 +9,26 @@
 #     cache MISS anyway, so tracing it costs one more run of that suite).
 # Missing strace is exit 2 from the tracer, passed on: never a pass. Nothing to trace prints it and exits 0.
 # --shard I/N keeps every N-th traced suite starting at I (0-based, in table order), so the job can be a matrix: the worst case (every row traced)
-# is split across N runners, and a suite lands in exactly one shard. An empty shard says so and exits 0.
+# is split across N runners, and a suite lands in exactly one shard. A shard with no suites says so and exits 0.
 # Usage: suite-inputs-ci.sh [--tracer SCRIPT] [--base REF] [--all] [--list] [--shard I/N]   (--base default origin/master; --list prints the suites that WOULD be traced)
 # provenance: candidate; ttl: 2027-03-05; pinning: true
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
-base=origin/master all=0 list=0 shard='' tracer=scripts/suite-inputs-check.sh tsv=${SUITE_INPUTS_TSV:-benchmarks/suite-inputs.tsv}
+base=origin/master all=0 list=0 shard='' shardset=0 tracer=scripts/suite-inputs-check.sh tsv=${SUITE_INPUTS_TSV:-benchmarks/suite-inputs.tsv}
 while [ $# -gt 0 ]; do
   case $1 in
     --base) [ $# -ge 2 ] || { echo "suite-inputs-ci: --base wants a ref" >&2; exit 2; }; base=$2; shift 2 ;;
     --tracer) [ $# -ge 2 ] || { echo "suite-inputs-ci: --tracer wants a script" >&2; exit 2; }; tracer=$2; shift 2 ;;
     --all) all=1; shift ;; --list) list=1; shift ;;
-    --shard) [ $# -ge 2 ] || { echo "suite-inputs-ci: --shard wants I/N" >&2; exit 2; }; shard=$2; shift 2 ;;
+    --shard) [ $# -ge 2 ] || { echo "suite-inputs-ci: --shard wants I/N" >&2; exit 2; }; shard=$2; shardset=1; shift 2 ;;
     *) echo "suite-inputs-ci: unknown argument $1" >&2; exit 2 ;;
   esac
 done
-if [ -n "$shard" ]; then
+if [ "$shardset" = 1 ]; then
+  [ -n "$shard" ] || { echo "suite-inputs-ci: --shard wants I/N, got an empty value" >&2; exit 2; } # a CI matrix variable that arrived empty must not trace everything
   case $shard in [0-9]*/[0-9]*) ;; *) echo "suite-inputs-ci: --shard wants I/N, got $shard" >&2; exit 2 ;; esac
   case ${shard%/*}${shard#*/} in *[!0-9]*) echo "suite-inputs-ci: --shard wants I/N, got $shard" >&2; exit 2 ;; esac
+  case ${shard#*/} in 0) echo "suite-inputs-ci: --shard I/N needs a denominator N >= 1, got $shard" >&2; exit 2 ;; esac
   case ${shard%/*}/${shard#*/} in 0/[1-9]*|[1-9]*/[1-9]*) ;; *) echo "suite-inputs-ci: --shard wants I/N as plain decimals without a leading zero, got $shard" >&2; exit 2 ;; esac
   [ ${#shard} -le 19 ] || { echo "suite-inputs-ci: --shard wants I/N that is too long, got $shard" >&2; exit 2; } # before any arithmetic: a huge number is a message, not a bash error
   [ "${shard#*/}" -ge 1 ] && [ "${shard%/*}" -lt "${shard#*/}" ] || { echo "suite-inputs-ci: --shard I/N needs 0 <= I < N, got $shard" >&2; exit 2; }

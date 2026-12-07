@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a business operation that spans several services or databases stays consistent
 tools: db-postgres, broker-kafka
-related: idempotency-and-retries, isolation-level-choice
+related: idempotency-and-retries, isolation-level-choice, deterministic-transaction-ordering, distributed-commit-protocols, durable-workflow-execution, modular-monolith-runtime-split, partitioning-and-rebalancing, serializable-implementation-choice, transaction-scope-and-entity-groups, transaction-unit-and-savepoints
 ---
 ## When
 Preconditions: One operation changes state owned by more than one service or database, and for each step you can state its undo (compensation) or that none exists. [own: the compensation inventory is our checklist]

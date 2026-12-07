@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which authorization model to use (roles, attributes or relationships), where checks run, and how fresh a permission decision must be
 tools: db-postgres
-related: multi-tenancy-data-isolation, cache-aside-and-invalidation, end-to-end-and-layering
+related: multi-tenancy-data-isolation, cache-aside-and-invalidation, end-to-end-and-layering, graph-and-relationship-queries, identity-aware-access-for-internal-services
 ---
 ## When
 Preconditions: More than one service or screen must answer the question "may this subject do this action on this object", and you can say how stale an answer may be after a grant or a revocation (a staleness budget in seconds). [own: the budget decides caching and where checks live]

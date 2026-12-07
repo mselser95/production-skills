@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: where a request is limited or refused, by what signal, and in what priority order when the system is short of capacity
 tools: cache-redis, service-go, service-node
-related: backpressure-and-overload, tail-latency-and-fanout, idempotency-and-retries
+related: backpressure-and-overload, tail-latency-and-fanout, idempotency-and-retries, hot-key-and-skew-mitigation, latency-percentiles-and-slo-budgets, queue-delay-target-and-drop-policy
 ---
 ## When
 Preconditions: Several tenants or request classes share one capacity pool, you can measure each hop's queueing time, and requests have a business importance you can name before the work starts (a payment versus a report). [own: priority and the signal need both to be known]

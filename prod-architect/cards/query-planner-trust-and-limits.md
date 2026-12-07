@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: when to trust the cost-based planner, when to feed it better statistics, and when to restructure the query
 tools: db-postgres
-related: index-and-access-path-choice, analytical-query-execution
+related: index-and-access-path-choice, analytical-query-execution, declarative-queries-and-optimizer-search, optimizer-search-and-extensibility
 ---
 ## When
 Preconditions: A query plan differs from what you expect, or the estimated and actual row counts in EXPLAIN ANALYZE diverge at some node; you can run ANALYZE and edit the SQL. [own: the decision starts from a measured estimate gap]

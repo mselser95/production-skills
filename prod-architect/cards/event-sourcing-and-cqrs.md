@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: whether state is stored as an append-only log of events with derived read models, or as current-state rows
 tools: db-postgres, broker-kafka
-related: change-data-capture, replicated-state-machine-scope, derived-data-and-reprocessing, idempotency-and-retries
+related: change-data-capture, replicated-state-machine-scope, derived-data-and-reprocessing, idempotency-and-retries, audit-trail-privacy-and-erasure, data-model-choice, essential-state-and-accidental-complexity
 ---
 ## When
 Preconditions: A business need exists to answer what happened and in what order (audit, replay, temporal queries), and the team can version event schemas and rebuild projections. [own: the need justifies the permanent cost of schema versioning]

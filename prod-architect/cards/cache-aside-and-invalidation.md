@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether to cache a read path at all, and how the cache stays consistent with the database
 tools: cache-memcached, cache-redis
-related: cache-sizing-and-admission, backpressure-and-overload
+related: cache-sizing-and-admission, backpressure-and-overload, authorization-model-choice, cache-consistency-at-scale, graph-and-relationship-queries, hot-key-and-skew-mitigation
 ---
 ## When
 Preconditions: Measured read to write ratio on the key group is above 20 to 1, the database is the read bottleneck (p99 or CPU), and readers tolerate a stated staleness budget in seconds. [own: the 20 to 1 ratio and the budget are planning heuristics]
