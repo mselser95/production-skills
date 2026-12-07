@@ -1,0 +1,15 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of a freshly bootstrapped server through the exporter (the live lane
+# reads it from the exporter's /metrics; `up` is made by Prometheus itself). Format: `name   # why`. A name no alert uses MUST say `dashboard-only`
+# (sqlserver-check.sh fails an orphan). Defined by observability/mssql.collector.yml.
+up                                                       # scrape health; MssqlDown
+mssql_collector_last_success_timestamp_seconds           # collector staleness; MssqlCollectorStale
+mssql_unencrypted_connections                            # forced encryption broken; MssqlUnencryptedConnections
+mssql_blocked_sessions                                   # blocking; MssqlBlocking
+mssql_deadlocks_total                                    # deadlocks; MssqlDeadlocks
+mssql_log_used_percent                                   # log space; MssqlLogSpaceHigh
+mssql_data_file_size_bytes                               # data file space against its MAXSIZE; MssqlDataFileNearMax
+mssql_backup_age_hours                                   # backup age (100000 = never); MssqlBackupStale
+mssql_query_store_on                                     # Query Store state; MssqlQueryStoreOff
+mssql_failed_logins_10m                                  # failed logins; MssqlFailedLogins
+mssql_connections                                        # dashboard-only: connection count
+mssql_page_life_expectancy_seconds                       # dashboard-only: buffer pool pressure

@@ -4,7 +4,7 @@ cite: paper:architecture-of-a-database-system
 evidence: moderate
 thresholds: derived
 decision: whether the relational store runs inside the application process (file on local disk) or as a separate database server
-tools: db-sqlite, db-postgres, db-mysql
+tools: db-sqlite, db-postgres, db-mysql, db-sqlserver
 related: single-node-before-distributed, durability-and-recovery, oltp-vs-analytics-store, leader-follower-read-consistency, atomic-file-update-and-fsync-discipline, local-first-client-data
 ---
 ## When
@@ -42,5 +42,6 @@ Reverse embedded to server when the share of request time spent waiting for the 
 ## Alternatives
 - Server database with streaming replication and a standby, built with db-postgres; the module ships no replication topology, only the engine and its metrics.
 - Server database with asynchronous replicas and a binary log, built with db-mysql.
+- Proprietary server database for a team already committed to that vendor's engine, built with db-sqlserver as a single node; its module ships the hermetic gate only (the live lane has never been run and is run by the owner), and the engine's licence terms, unlike db-postgres and db-mysql, must be accepted by the owner before any use.
 - Document store when the data has no relational shape, built with db-mongo.
 - Distributed SQL for multi-region write needs: none in tree.

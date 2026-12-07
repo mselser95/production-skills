@@ -1,0 +1,14 @@
+# Read by scripts/sqlserver-check.sh (must equal its required table) and read back from the RUNNING server by scripts/sqlserver-live.sh.
+# `db.<column>` is a column of sys.databases for the database `app`; `cfg.<name>` is sys.configurations value_in_use; `login.sa` is sys.server_principals.is_disabled.
+db.is_read_committed_snapshot_on = 1
+db.snapshot_isolation_state = 1
+db.is_query_store_on = 1
+db.is_auto_shrink_on = 0
+db.is_auto_close_on = 0
+db.is_trustworthy_on = 0
+db.page_verify_option_desc = CHECKSUM
+db.containment_desc = PARTIAL
+db.recovery_model_desc = SIMPLE
+cfg.contained database authentication = 1
+cfg.xp_cmdshell = 0
+login.sa.is_disabled = 1
