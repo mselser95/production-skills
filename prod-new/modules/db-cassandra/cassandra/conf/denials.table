@@ -1,0 +1,17 @@
+# denials.table - statements that MUST fail, with the regex their error must match. Columns: role | CQL | error regex.
+# Run live by bootstrap/probe.sh; a statement that succeeds, or fails with a different error, is a red live run.
+app_ro | INSERT INTO app.customers_by_id (customer_id, email) VALUES (3f2c1b6e-0000-4000-8000-0000000000aa, 'x'); | has no MODIFY permission
+app_rw | CREATE TABLE app.zz_denied (id int PRIMARY KEY); | has no CREATE permission
+app_rw | TRUNCATE app.customers_by_id; | TRUNCATE|not allowed|disabled
+app_rw | SELECT version FROM app_ledger.schema_migrations; | has no SELECT permission
+app_rw | DELETE FROM app_ledger.schema_migrations WHERE version = '0001'; | has no MODIFY permission
+app_migrator | DROP TABLE app.customers_by_id; | has no DROP permission|not allowed|disabled
+app_migrator | TRUNCATE app_ledger.schema_migrations; | TRUNCATE|not allowed|disabled
+app_migrator | CREATE ROLE evil WITH PASSWORD = 'x' AND LOGIN = true; | sufficient privileges|has no CREATE permission
+app_migrator | GRANT ALL ON KEYSPACE app TO app_migrator; | has no AUTHORIZE permission
+monitor | SELECT email FROM app.customers_by_id LIMIT 1; | has no SELECT permission
+backup | INSERT INTO app.customers_by_id (customer_id, email) VALUES (3f2c1b6e-0000-4000-8000-0000000000ab, 'x'); | has no MODIFY permission
+app_ro | SELECT email FROM app.customers_by_id WHERE name = 'x' ALLOW FILTERING; | ilter
+admin | CREATE MATERIALIZED VIEW app.mv_denied AS SELECT customer_id FROM app.customers_by_id WHERE customer_id IS NOT NULL AND email IS NOT NULL PRIMARY KEY (email, customer_id); | aterialized
+app_migrator | ALTER KEYSPACE app WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1}; | impleStrategy|implestrategy
+admin | CREATE FUNCTION app.f_denied (x int) CALLED ON NULL INPUT RETURNS int LANGUAGE java AS 'return x;'; | ser.defined|UDF|unction

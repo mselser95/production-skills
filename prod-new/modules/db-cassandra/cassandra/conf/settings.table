@@ -1,0 +1,43 @@
+# settings.table - the ONE table of required settings. Columns: key | expected | where.
+#   key      dotted path in cassandra.yaml == the `name` column of system_views.settings
+#   expected value as system_views.settings prints it (the check compares the parsed YAML scalar, normalised, to it)
+#   where    both = hermetic check AND live read-back; yaml = hermetic check only (the live table redacts or reshapes it)
+# The whole table is pinned by checksum in scripts/cassandra-check.sh (a deleted row is a red check).
+authenticator.class_name | PasswordAuthenticator | both
+authorizer.class_name | CassandraAuthorizer | both
+role_manager.class_name | CassandraRoleManager | both
+network_authorizer.class_name | CassandraNetworkAuthorizer | both
+client_encryption_options.enabled | true | both
+client_encryption_options.optional | false | both
+client_encryption_options.require_client_auth | false | both
+client_encryption_options.protocol | TLS | both
+client_encryption_options.keystore | /run/secrets/cassandra_keystore | yaml
+client_encryption_options.keystore_password | @KEYSTORE_PASSWORD@ | yaml
+server_encryption_options.internode_encryption | none | both
+materialized_views_enabled | false | both
+sasi_indexes_enabled | false | both
+user_defined_functions_enabled | false | both
+scripted_user_defined_functions_enabled | false | both
+transient_replication_enabled | false | both
+drop_compact_storage_enabled | false | both
+allow_filtering_enabled | false | both
+simplestrategy_enabled | false | both
+drop_truncate_table_enabled | false | both
+drop_keyspace_enabled | false | both
+read_before_write_list_operations_enabled | false | both
+tombstone_warn_threshold | 1000 | both
+tombstone_failure_threshold | 10000 | both
+partition_size_warn_threshold | 50MiB | both
+partition_size_fail_threshold | 100MiB | both
+collection_size_warn_threshold | 10KiB | both
+items_per_collection_warn_threshold | 100 | both
+in_select_cartesian_product_warn_threshold | 10 | both
+in_select_cartesian_product_fail_threshold | 25 | both
+partition_keys_in_select_warn_threshold | 10 | both
+partition_keys_in_select_fail_threshold | 20 | both
+secondary_indexes_per_table_fail_threshold | 2 | both
+batch_size_warn_threshold | 5KiB | both
+batch_size_fail_threshold | 50KiB | both
+unlogged_batch_across_partitions_warn_threshold | 10 | both
+start_native_transport | true | both
+native_transport_port | 9042 | both
