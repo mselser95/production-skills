@@ -51,7 +51,16 @@ dc() {
   d=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
   fl=(-f "$d/compose.yml")
   if [ "${1:-}" = "--obs" ]; then fl+=(-f "$d/compose.observability.yml"); shift; fi
+  # a run of the bootstrap job gets the classifier's receipt (the pinned image has no python3; see migrate.sh): computed from the migrations
+  # directory the job will mount, never from the caller's environment
+  rc_=()
+  case " $* " in *" bootstrap "*)
+    if command -v python3 >/dev/null 2>&1; then
+      v=$(python3 -I "$d/bootstrap/migration_policy.py" --receipt "$d/migrations") || return 1
+      rc_=(MIGRATE_POLICY_RECEIPT="$v")
+    fi;;
+  esac
   un=()
   for v in $(compgen -e); do case $v in COMPOSE_*) un+=(-u "$v");; esac; done
-  env ${un[@]+"${un[@]}"} docker compose --env-file /dev/null --project-directory "$d" -p "$p" "${fl[@]}" "$@"
+  env ${un[@]+"${un[@]}"} ${rc_[@]+"${rc_[@]}"} docker compose --env-file /dev/null --project-directory "$d" -p "$p" "${fl[@]}" "$@"
 }

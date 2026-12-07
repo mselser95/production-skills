@@ -8,24 +8,34 @@
 # not at all), but a half-failed migration can still leave: a created table whose later ALTER never ran (a second file), or a
 # materialized view whose target exists. The ledger then holds that version as 'started' (DIRTY) and the runner REFUSES to continue.
 # ALLOWED in a normal file: CREATE TABLE, CREATE MATERIALIZED VIEW (TO app.x), and ALTER TABLE with ADD COLUMN, ADD INDEX, ADD PROJECTION,
-# MATERIALIZE INDEX, MATERIALIZE PROJECTION, COMMENT COLUMN. scripts/clickhouse-check.sh holds the real allowlist (it PARSES the statement);
-# this runner repeats it as a second, coarser line. Anything else is refused, and app_migrator holds no privilege for it either.
-# DESTRUCTIVE changes (MODIFY TTL, MODIFY COLUMN, DROP PARTITION) are a marked file NNNN_name_destructive.sql with a '-- guard: app.<table>'
+# MATERIALIZE INDEX, MATERIALIZE PROJECTION, COMMENT COLUMN. The ONE classifier is migration_policy.py (it PARSES the statement; the check
+# and this runner run the same file). Anything else is refused, and app_migrator holds no privilege for it either.
+# DESTRUCTIVE changes (ONE of MODIFY TTL, MODIFY COLUMN, DROP PARTITION, on the guarded table) are a marked file NNNN_name_destructive.sql with a '-- guard: app.<table>'
 # line. They are REFUSED by default. An operator runs them with MIGRATE_ALLOW_DESTRUCTIVE=<version> AND MIGRATE_EXPECT_ROWS=<the table's
 # current row count>; the runner counts the rows first and refuses on a mismatch (the operator looked at the table), then runs the
 # statement as ch_admin. Every refusal happens before the ledger is touched.
-# It REFUSES (exit 1) on: a file that is not NNNN_snake.sql, a duplicate number, a gap, a file that is not exactly one statement
-# starting with CREATE or ALTER, a GRANT/REVOKE/SYSTEM/USE/SET/transaction statement or CREATE DATABASE, an applied version whose
+# It REFUSES (exit 1) on: a file that is not NNNN_snake.sql, a duplicate number, a gap, anything the classifier refuses, an applied version whose
 # file is missing or changed, a new file numbered below an applied one, and a DIRTY ledger.
 # LOCK: the table app_meta.migration_lock is created for the whole run (CREATE TABLE is atomic: only one creator wins) and dropped on
 # exit. A second migrator polls up to MIGRATE_LOCK_WAIT seconds (default 60), then exits 75 with "REFUSE: lock: another migration is
 # running". The lock is an in-memory table: a server restart clears a stale one; after a killed migrator, drop it as ch_admin.
 set -euo pipefail
 # shellcheck source=/dev/null
-. /bootstrap/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=${MIGRATIONS_DIR:-/migrations}
 WAIT=${MIGRATE_LOCK_WAIT:-60}
 [[ $WAIT =~ ^[0-9]+$ ]] || { echo "REFUSE: MIGRATE_LOCK_WAIT must be a whole number of seconds" >&2; exit 1; }
+POLICY=$(dirname "${BASH_SOURCE[0]}")/migration_policy.py
+# ONE classifier decides what a migration may be (migration_policy.py, the same file the hermetic check runs): it runs BEFORE this script
+# connects to anything (before any client config is written). The pinned ClickHouse image has no python3, so there dc() (lib.sh) runs it on the host and passes the RECEIPT, a
+# sha256 over the classifier and every migration, which is recomputed here: a file edited after the check, or no check at all, is refused.
+
+if command -v python3 >/dev/null 2>&1; then
+  python3 -I "$POLICY" "$M" || exit 1
+else
+  want=$(cat "$POLICY" "$M"/*.sql 2>/dev/null | sha256sum | cut -d' ' -f1)
+  { [ -n "${MIGRATE_POLICY_RECEIPT:-}" ] && [ "$MIGRATE_POLICY_RECEIPT" = "$want" ]; } || { echo "REFUSE: policy: no python3 here and no valid MIGRATE_POLICY_RECEIPT for these files; run through clickhouse/bootstrap/dc.sh (it runs the classifier on the host first)" >&2; exit 1; }
+fi
 CNF_M=$(mktemp); CNF_L=$(mktemp); CNF_A=$(mktemp); HAVE_LOCK=0
 cleanup() {
   if [ "$HAVE_LOCK" = 1 ]; then clickhouse-client --config-file "$CNF_L" -q "DROP TABLE IF EXISTS app_meta.migration_lock" </dev/null >/dev/null 2>&1 || true; fi
@@ -49,23 +59,13 @@ for f in "$M"/*.sql; do
   [ -z "${seen[$v]:-}" ] || die "duplicate: version $v appears twice"
   seen[$v]=1; n=$((n+1))
   [ "$v" -eq "$n" ] || die "gap: expected version $n, found $v ($b)"
-  body=$(grep -vE '^[[:space:]]*(--|#)' "$f" || true)
-  semis=${body//[!;]/}
-  [ "${#semis}" -eq 1 ] || die "statements: $b must hold exactly one statement ending in ';' (found ${#semis} semicolons)"
   if [[ $b == *_destructive.sql ]]; then
     dest[$v]=1
-    grep -qiE '^[[:space:]]*ALTER[[:space:]]+TABLE[[:space:]]+app\.[a-z0-9_]+[[:space:]]+(MODIFY[[:space:]]+(TTL|COLUMN)|DROP[[:space:]]+PARTITION)' <<<"$body" || die "statements: $b must be ALTER TABLE app.<t> MODIFY TTL|MODIFY COLUMN|DROP PARTITION"
-    grep -qiE '\b(GRANT|REVOKE|TRUNCATE|DETACH|ATTACH|SYSTEM|KILL|BEGIN|COMMIT|ROLLBACK|USE|SET|DATABASE)\b' <<<"$body" && die "statements: $b uses a statement the runner refuses (grants, transactions, USE, SET)"
+    # the classifier (above) already proved: ONE statement, ONE allowed destructive action, on exactly the table this guard names
     gt=$(sed -nE 's/^--[[:space:]]*guard:[[:space:]]*app\.([a-z0-9_]+)[[:space:]]*$/\1/p' "$f" | head -1)
     [ -n "$gt" ] || die "statements: $b needs a '-- guard: app.<table>' line"
     grd[$v]=$gt
-  else
-    grep -qiE '^[[:space:]]*(CREATE|ALTER)[[:space:]]' <<<"$body" || die "statements: $b must start with CREATE or ALTER"
-    grep -qiE '\b(GRANT|REVOKE|DROP|TRUNCATE|DETACH|ATTACH|SYSTEM|KILL|BEGIN|COMMIT|ROLLBACK|USE|SET)\b' <<<"$body" && die "statements: $b uses a statement the runner refuses (grants, drops, transactions, USE, SET); destructive changes are a *_destructive.sql file run by an operator"
-    grep -qiE '^[[:space:]]*ALTER\b.*\b(MODIFY|REMOVE|CLEAR|REPLACE|MOVE|FREEZE|FETCH|RESET|APPLY|UPDATE|DELETE|RENAME)\b' <<<"$body" && die "statements: $b has an ALTER action outside the allowlist (ADD COLUMN/INDEX/PROJECTION, MATERIALIZE INDEX/PROJECTION, COMMENT COLUMN)"
-    grep -qiE '\b(DEFINER|SECURITY|storage_policy|disk)\b|\b(url|file|remote|remoteSecure|s3|s3Cluster|hdfs|jdbc|odbc|mysql|postgresql|mongodb|sqlite|cluster|clusterAllReplicas|numbers|generateRandom|input|executable|merge)[[:space:]]*\(' <<<"$body" && die "statements: $b names a table function, DEFINER, SQL SECURITY or a disk/storage_policy setting"
   fi
-  grep -qiE '^[[:space:]]*CREATE[[:space:]]+DATABASE\b' <<<"$body" && die "statements: $b creates a database; databases are made by the bootstrap job"
   files+=("$f")
 done
 

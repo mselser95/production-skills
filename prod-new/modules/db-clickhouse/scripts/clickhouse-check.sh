@@ -8,7 +8,7 @@
 #   HARDENING    compose files are a strict YAML subset; every key/service/volume/tmpfs/env/entrypoint/command is on an allowlist; EVERY service has
 #                cap_drop ALL, read_only, no-new-privileges, cpus, mem_limit, pids_limit, a non-root user; no host network, privileged, docker.sock
 #   PORTS        published ports are exactly the two TLS ports on 127.0.0.1 of the server service
-#   SECRETS      no password/key/credentialed URL in the tree; compose carries no password in env or argv; examples are 0600 change-me placeholders
+#   SECRETS      no password/key/credentialed URL in the tree; compose carries no password in env or argv; examples are change-me placeholders only (runtime secrets are 0600)
 #   CONF         config.d/users.d XML parsed: every element on an allowlist, no duplicate (last wins), plaintext ports REMOVED, TLS ports set, no
 #                passwordless account (allow_no_password 0, default account removed), conf/settings.table pinned by checksum and cross-checked
 #   TLS          the ONE client-config writer (lib.sh mk_cnf) is run and its XML parsed: strict verification, 9440, mode 0600, only tcp mode; no client
@@ -257,7 +257,7 @@ def _main(R, MANIFEST, ONLY):
     SVC_KEYS = {"image", "user", "read_only", "cap_drop", "security_opt", "cpus", "mem_limit", "pids_limit", "ports", "environment", "tmpfs", "volumes", "secrets", "healthcheck", "depends_on", "restart", "entrypoint", "command", "profiles", "network_mode"}
     SVC_NEED = ("image", "user", "read_only", "cap_drop", "security_opt", "cpus", "mem_limit", "pids_limit")
     SERVICES = {"compose.yml": {"clickhouse", "bootstrap", "backup"}, "compose.observability.yml": {"prometheus"}}
-    ENV_ALLOW = {"HOME": r"/tmp", "MIGRATIONS_DIR": r"/migrations"}
+    ENV_ALLOW = {"HOME": r"/tmp", "MIGRATIONS_DIR": r"/migrations", "MIGRATE_POLICY_RECEIPT": r"\$\{MIGRATE_POLICY_RECEIPT:-\}"}
     ENTRYPOINTS = [["clickhouse-server", "--config-file=/etc/clickhouse-server/config.xml"], ["bash", "/bootstrap/init.sh"], ["bash", "/bootstrap/backup.sh"]]
     PROM_FLAG = re.compile(r"^--(config\.file=/etc/prometheus/prometheus\.yml|storage\.tsdb\.path=/tmp/tsdb|web\.listen-address=:\d+)$")
     BACKUPS_VOL = {"driver": "local", "driver_opts": {"type": "none", "o": "bind", "device": "${BACKUP_HOST_DIR:-${PWD}/backups}"}}
@@ -452,8 +452,8 @@ def _main(R, MANIFEST, ONLY):
         for f in fn:
             fp = os.path.join(dp, f); rel = fp[len(M) + 1:]
             if f.endswith(".example"):
-                if stat.S_IMODE(os.stat(fp).st_mode) & 0o077: fail("SECRETS", "%s must be mode 0600 or tighter" % rel)
-                if not rd(fp).startswith("change-me"): fail("SECRETS", "%s must be a change-me placeholder" % rel)
+                # git stores 100644: the mode rule is for the RUNTIME secrets (TREE below), the committed example only has to be a placeholder
+                if not re.fullmatch(r"change-me[A-Za-z0-9 ._-]{0,60}\s*", rd(fp)): fail("SECRETS", "%s must be ONLY a change-me placeholder (no real value, no second line)" % rel)
                 continue
             if re.search(r"secrets/ch_", rel) and not rel.endswith((".md", ".gitignore")): continue
             if not f.endswith((".sh", ".sql", ".xml", ".yml", ".md", ".py", ".table", ".json", ".txt", ".lock", ".gitignore", "Makefile")): continue
@@ -560,7 +560,7 @@ def _main(R, MANIFEST, ONLY):
                 if rel not in MODULE_SCRIPTS: fail("TREE", "%s is placed by module.json (scripts/**) but is not on the module's script list in this check: add it there so it is scanned" % rel)
     if ONLY in ("", "TREE"):
         TREE = [r"\.gitignore", r"CLIENT\.md", r"Makefile", r"README\.md", r"compose\.yml", r"compose\.observability\.yml", r"image\.lock",
-                r"bootstrap/(10-roles\.sql|ledger\.sql|backup\.sh|dc\.sh|healthcheck\.sh|init\.sh|lib\.sh|migrate\.sh|sql\.sh|tls-init\.sh)",
+                r"bootstrap/(10-roles\.sql|migration_policy\.py|ledger\.sql|backup\.sh|dc\.sh|healthcheck\.sh|init\.sh|lib\.sh|migrate\.sh|sql\.sh|tls-init\.sh)",
                 r"conf/(settings\.table|config\.d/(docker_related_config|10-hardening)\.xml|users\.d/10-users\.xml)", r"gates/plan_check\.py", r"gates/expect/[a-z0-9_]+\.json", r"gates/negative/[a-z0-9_]+\.(sql|json)",
                 r"migrations/README\.md", r"migrations/\d{4}_[a-z0-9_]+\.sql", r"observability/(RUNBOOK\.md|image\.lock|required-metrics\.txt|prometheus\.yml)",
                 r"observability/alerts/(clickhouse\.rules\.yml|clickhouse\.rules\.test\.yml)", r"queries/[a-z0-9_]+\.sql", r"secrets/(\.gitignore|README\.md)",
@@ -633,156 +633,21 @@ def _main(R, MANIFEST, ONLY):
                     fail("COMPOSE", "lib.sh dc must run docker compose with explicit -f files, --env-file /dev/null, --project-directory and no COMPOSE_* env (got %s %s)" % (args, [l for l in r.stdout.splitlines() if l.startswith("ENV ")]))
 
     # ---------- MIGRATION / SCHEMA ----------
-    migd = M + "/migrations"; migs = ls(migd, ".sql"); mig_txt = {}
-    FORBID = {"GRANT", "REVOKE", "DROP", "TRUNCATE", "DETACH", "ATTACH", "SYSTEM", "KILL", "BEGIN", "COMMIT", "ROLLBACK", "USE", "SET", "DATABASE", "RENAME", "EXCHANGE", "OPTIMIZE"}
-    FAMILY = {"MERGETREE", "SUMMINGMERGETREE", "AGGREGATINGMERGETREE", "REPLACINGMERGETREE"}
-    MONEY = re.compile(r"(?i)(amount|price|total|cost|balance|fee|revenue)")
-    tables, orderby, projections, skip_idx = {}, {}, {}, set()
-    ALTER_OK = {("ADD", "COLUMN"), ("ADD", "INDEX"), ("ADD", "PROJECTION"), ("MATERIALIZE", "INDEX"), ("MATERIALIZE", "PROJECTION"), ("COMMENT", "COLUMN")}
-    ALTER_DESTRUCTIVE = {("MODIFY", "TTL"), ("MODIFY", "COLUMN"), ("DROP", "PARTITION")}
-    ENGINE_SETTINGS = {"ttl_only_drop_parts", "index_granularity"}
-    COL_TYPES = {"UINT8", "UINT16", "UINT32", "UINT64", "INT8", "INT16", "INT32", "INT64", "DECIMAL", "STRING", "LOWCARDINALITY", "NULLABLE", "DATETIME", "DATETIME64", "DATE", "DATE32", "FIXEDSTRING", "ENUM8", "ENUM16", "FLOAT32", "FLOAT64", "BOOL", "UUID"}
-    SKIP_TYPES = {"BLOOM_FILTER", "MINMAX", "SET", "TOKENBF_V1", "NGRAMBF_V1"}
-    ORDER_PREFIX = {"events": ["tenant_id", "event_type", "event_time"], "events_hourly": ["tenant_id", "event_type", "hour"]}
-    UNIT_DAYS = {"DAY": 1, "WEEK": 7, "MONTH": 30, "YEAR": 365}
+    # the classifier is ONE file, clickhouse/bootstrap/migration_policy.py, shared with the runner (migrate.sh): same code, same verdict
+    import importlib.util; sys.dont_write_bytecode = True
+    _sp = importlib.util.spec_from_file_location("migration_policy", M + "/bootstrap/migration_policy.py"); POL = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(POL)
+    migd = M + "/migrations"; migs = ls(migd, ".sql"); mig_txt = {f: rd(migd + "/" + f) for f in migs}
     MIN_TTL = int(next((v for k, n, v in table if k == "schema" and n == "ttl_min_days"), "0"))
-    CLAUSES = {"ENGINE", "PARTITION", "ORDER", "PRIMARY", "TTL", "SETTINGS", "COMMENT", "SAMPLE", "AS"}
-    def mparen(st, i):
-        d = 0
-        for k in range(i, len(st)):
-            if st[k] == ("p", "("): d += 1
-            elif st[k] == ("p", ")"):
-                d -= 1
-                if d == 0: return k
-        return None
-    def dsplit(toks):
-        out, cur, d = [], [], 0
-        for t in toks:
-            if t == ("p", "("): d += 1
-            elif t == ("p", ")"): d -= 1
-            if t == ("p", ",") and d == 0: out.append(cur); cur = []
-            else: cur.append(t)
-        if cur: out.append(cur)
-        return out
-    def ids(toks):
-        """a comma list of plain identifiers (optionally in one pair of parens); None when anything else is in it"""
-        if toks and toks[0] == ("p", "(") and toks[-1] == ("p", ")"): toks = toks[1:-1]
-        out = []
-        for el in dsplit(toks):
-            if len(el) != 1 or el[0][0] not in "wb": return None
-            out.append(unq(el[0]).lower())
-        return out
-    guard_of = {}
-    for i, f in enumerate(migs, 1):
-        if not re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", f) or int(f[:4]) != i: fail("MIGRATION", "%s: names must be NNNN_snake_case.sql, contiguous from 0001" % f); continue
-        t_ = rd(migd + "/" + f); mig_txt[f] = t_; stt = sql_stmts(t_, f)
-        if len(stt) != 1: fail("MIGRATION", "%s: exactly ONE statement per file (DDL is not transactional: a second statement is a half-applied file), found %d" % (f, len(stt))); continue
-        st = stt[0]; W = words(st); destr = f.endswith("_destructive.sql")
-        bad = FORBID & {w for t, w in zip(st, W) if t[0] == "w"}
-        if bad: fail("MIGRATION", "%s: forbidden word(s) %s (no grants, drops, transactions, USE, SET, databases)" % (f, sorted(bad)))
-        if re.search(r"/\*!", t_): fail("MIGRATION", "%s: executable comment" % f)
-        if re.search(r"(?im)^--\s*(\+migrate down|down\b)", t_): fail("MIGRATION", "%s: forward-only: no down section" % f)
-        if any(w in ("APP_META", "SYSTEM", "DEFINER", "SECURITY") for t, w in zip(st, W) if t[0] == "w"): fail("MIGRATION", "%s: a migration may not name app_meta, system, DEFINER or SQL SECURITY" % f)
-        # ---- head: CREATE [MATERIALIZED] TABLE|VIEW [IF NOT EXISTS] app.x   |   ALTER TABLE app.x
-        j = 0; mv = False
-        if W[0] == "CREATE":
-            j = 1
-            if W[j] == "MATERIALIZED": mv = True; j += 1
-            if W[j] != ("VIEW" if mv else "TABLE"): fail("MIGRATION", "%s: only CREATE TABLE and CREATE MATERIALIZED VIEW are allowed (got CREATE %s)" % (f, W[j])); continue
-            j += 1
-            if W[j:j + 3] == ["IF", "NOT", "EXISTS"]: j += 3
-        elif W[0] == "ALTER" and W[1] == "TABLE": j = 2
-        else: fail("MIGRATION", "%s: a migration is CREATE TABLE, CREATE MATERIALIZED VIEW or ALTER TABLE, not %s" % (f, " ".join(W[:2]))); continue
-        if not (len(st) > j + 2 and st[j + 1] == ("p", ".") and unq(st[j]).lower() == "app"): fail("MIGRATION", "%s: the object must be named app.<name> (no default database, no other database)" % f); continue
-        tn = unq(st[j + 2]).lower(); j += 3
-        if W[0] == "ALTER":
-            acts = dsplit(st[j:]); T0 = tn
-            if destr:
-                gm = re.search(r"(?m)^--\s*guard:\s*app\.(\w+)\s*$", t_)
-                if not gm or gm.group(1) != tn: fail("MIGRATION", "%s: a destructive migration needs a '-- guard: app.%s' line naming its table" % (f, tn))
-                else: guard_of[f] = tn
-            for a in acts:
-                aw = tuple(U(t) for t in a[:2])
-                if aw not in (ALTER_DESTRUCTIVE if destr else ALTER_OK):
-                    fail("MIGRATION", "%s: ALTER action %s is not on the %sallowlist %s" % (f, " ".join(aw) or "?", "destructive " if destr else "", sorted(" ".join(x) for x in (ALTER_DESTRUCTIVE if destr else ALTER_OK)))); continue
-                if aw == ("ADD", "PROJECTION") and "FROM" in [U(t) for t in a]: fail("MIGRATION", "%s: a projection may not have a FROM" % f)
-            for nm_ in re.findall(r"ADD\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", t_, re.I): skip_idx.add((tn, nm_.lower()))
-            for nm_ in re.findall(r"ADD\s+PROJECTION\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", t_, re.I): projections.setdefault(tn, {})[nm_.lower()] = 1
-            for cm in re.finditer(r"(?i)ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"]?(\w+)[`\"]?\s+(Nullable\()?(Float32|Float64|BFloat16)\b", t_):
-                if MONEY.search(cm.group(1)): fail("SCHEMA", "%s: money-like column %s must be Decimal, not %s" % (f, cm.group(1), cm.group(3)))
-            continue
-        if destr: fail("MIGRATION", "%s: a destructive migration is an ALTER TABLE" % f); continue
-        if mv:
-            if W[j] != "TO" or not (st[j + 2] == ("p", ".") and unq(st[j + 1]).lower() == "app") or W[j + 4:j + 6] != ["AS", "SELECT"]: fail("SCHEMA", "%s: a materialized view must read TO app.<table> AS SELECT (an implicit .inner table cannot be addressed or backed up on its own)" % f); continue
-            tgt = unq(st[j + 3]).lower()
-            if tgt not in tables: fail("SCHEMA", "%s: the TO target app.%s is not a table created by an earlier migration" % (f, tgt))
-            nfrom = 0
-            for k, w in enumerate(W):
-                if st[k][0] == "w" and w in ("FROM", "JOIN"):
-                    nfrom += 1
-                    if not (k + 3 < len(st) and st[k + 2] == ("p", ".") and unq(st[k + 1]).lower() == "app" and st[k + 3] != ("p", "(") and unq(st[k + 3]).lower() in tables): fail("SCHEMA", "%s: a materialized view may only read FROM/JOIN plain app.<table> of this module (no table function, no subquery)" % f)
-            if nfrom == 0: fail("SCHEMA", "%s: a materialized view needs a FROM" % f)
-            continue
-        # ---- CREATE TABLE app.x ( columns ) clauses
-        tables[tn] = st
-        if st[j] != ("p", "(") or mparen(st, j) is None: fail("SCHEMA", "%s: CREATE TABLE needs an explicit column list (no AS SELECT / AS other_table)" % f); continue
-        e_ = mparen(st, j); cols = {}
-        for el in dsplit(st[j + 1:e_]):
-            ew = [U(t) for t in el]
-            if ew[0] == "PROJECTION":
-                if "FROM" in ew or ew[2:5] != ["(", "SELECT", "*"] and ew[2:3] != ["("]: fail("SCHEMA", "%s: projection %s must be (SELECT ... ORDER BY ...) without FROM" % (f, el[1][1]))
-                projections.setdefault(tn, {})[unq(el[1]).lower()] = 1
-            elif ew[0] == "INDEX":
-                if len(el) < 6 or "TYPE" not in ew or ew[ew.index("TYPE") + 1] not in SKIP_TYPES or "GRANULARITY" not in ew: fail("SCHEMA", "%s: skip index %s must be INDEX name expr TYPE {%s} GRANULARITY n" % (f, el[1][1], "|".join(sorted(SKIP_TYPES)))); continue
-                skip_idx.add((tn, unq(el[1]).lower()))
-            else:
-                if len(el) < 2 or ew[1] not in COL_TYPES: fail("SCHEMA", "%s: column %s has a type outside the allowlist" % (f, el[0][1] if el else "?")); continue
-                cols[unq(el[0]).lower()] = ew[1]
-                if MONEY.search(el[0][1]) and ew[1] in ("FLOAT32", "FLOAT64", "BFLOAT16") or MONEY.search(el[0][1]) and ew[1] == "NULLABLE" and ew[3:4] and ew[3] in ("FLOAT32", "FLOAT64"): fail("SCHEMA", "%s: money-like column %s must be Decimal, not %s" % (f, el[0][1], el[1][1]))
-        rest = st[e_ + 1:]; seg = {}; cur = None; d = 0
-        for t in rest:
-            if t == ("p", "("): d += 1
-            elif t == ("p", ")"): d -= 1
-            if d == 0 and t[0] == "w" and U(t) in CLAUSES and (cur is None or U(t) not in ("BY", "KEY")) and not (U(t) == "ORDER" and False):
-                cur = U(t); seg[cur] = []; continue
-            if cur is None: fail("SCHEMA", "%s: unexpected tokens after the column list" % f); break
-            seg[cur].append(t)
-        for bad_ in ("AS", "SAMPLE"):
-            if bad_ in seg: fail("SCHEMA", "%s: %s is not allowed (no CREATE TABLE ... AS, no sampling key)" % (f, bad_))
-        eg = seg.get("ENGINE")
-        if not eg or len(eg) != 2 or eg[0] != ("p", "=") or U(eg[1]) not in FAMILY: fail("SCHEMA", "%s: ENGINE must be one of %s (no parameters)" % (f, sorted(FAMILY)))
-        dcols = {c for c, ty in cols.items() if ty.startswith("DATE")}
-        pb = seg.get("PARTITION")
-        if pb is not None:
-            pj = "".join(U(t) if t[0] == "w" else t[1] for t in pb[1:]); pm = re.fullmatch(r"TOYYYYMM\((\w+)\)", pj)
-            if not pm or pm.group(1).lower() not in dcols: fail("SCHEMA", "%s: PARTITION BY must be exactly toYYYYMM(<a Date/DateTime column of this table>) (a few dozen partitions at most), got %s" % (f, pj))
-        else: fail("SCHEMA", "%s: a MergeTree table needs PARTITION BY toYYYYMM(<time column>)" % f)
-        ob = ids(seg["ORDER"][1:]) if "ORDER" in seg else None
-        if not ob: fail("SCHEMA", "%s: ORDER BY must be a non-empty list of plain columns (tuple() disables the primary index)" % f)
-        else:
-            orderby[tn] = ob
-            if any(c not in cols for c in ob): fail("SCHEMA", "%s: ORDER BY names a column the table does not have" % f)
-            if tn not in ORDER_PREFIX or ob[:len(ORDER_PREFIX[tn])] != ORDER_PREFIX[tn]: fail("SCHEMA", "%s: ORDER BY leading columns must match the declared expectation %s" % (f, ORDER_PREFIX.get(tn, "(none declared for this table: add it to ORDER_PREFIX)")))
-            if "PRIMARY" in seg:
-                pk = ids(seg["PRIMARY"][1:])
-                if not pk or ob[:len(pk)] != pk: fail("SCHEMA", "%s: PRIMARY KEY must be absent or a non-empty prefix of ORDER BY" % f)
-        tg = seg.get("TTL")
-        if not tg: fail("SCHEMA", "%s: a MergeTree table needs a TTL ... DELETE (no TTL = unbounded growth)" % f)
-        else:
-            tj = "".join(U(t) if t[0] == "w" else t[1] for t in tg); tm = re.fullmatch(r"(\w+)\+INTERVAL(\d+)(DAY|WEEK|MONTH|YEAR)DELETE", tj)
-            if not tm or tm.group(1).lower() not in dcols: fail("SCHEMA", "%s: TTL must be <time column> + INTERVAL n DAY|WEEK|MONTH|YEAR DELETE (no TO DISK/VOLUME, no seconds), got %s" % (f, tj))
-            elif int(tm.group(2)) * UNIT_DAYS[tm.group(3)] < MIN_TTL: fail("SCHEMA", "%s: TTL %s is shorter than the minimum retention of %d days in settings.table" % (f, tj, MIN_TTL))
-        sg = seg.get("SETTINGS", [])
-        for el in dsplit(sg):
-            if len(el) != 3 or el[1] != ("p", "=") or el[0][1].lower() not in ENGINE_SETTINGS or el[2][0] != "w" or not el[2][1].isdigit(): fail("SCHEMA", "%s: table SETTINGS may only set %s to a number (no disk, storage_policy or other setting)" % (f, sorted(ENGINE_SETTINGS)))
-        for cl in seg:
-            if cl not in ("ENGINE", "PARTITION", "ORDER", "PRIMARY", "TTL", "SETTINGS", "COMMENT", "AS", "SAMPLE"): fail("SCHEMA", "%s: clause %s is not allowed" % (f, cl))
+    if POL.MIN_TTL_DAYS != MIN_TTL: fail("MIGRATION", "migration_policy.py MIN_TTL_DAYS=%s must equal settings.table 'schema ttl_min_days'=%s" % (POL.MIN_TTL_DAYS, MIN_TTL))
+    _errs, _facts = POL.classify(mig_txt, MIN_TTL)
+    for _r, _m in _errs: fail(_r, _m)
+    tables, orderby, projections, skip_idx, guard_of = _facts["tables"], _facts["orderby"], _facts["projections"], _facts["skip_idx"], _facts["guard_of"]
     if not migs: fail("MIGRATION", "no migrations")
     if not any(re.search(r"(?i)^\s*PROJECTION\b|ADD\s+PROJECTION", t_, re.M) for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep one projection (the by_user path)")
     if not any(re.search(r"(?i)\bINDEX\s+\w+\s+\w+\s+TYPE\s+bloom_filter", t_) for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep one skip index (bloom_filter)")
     if not any("MATERIALIZED" in t_.upper() and re.search(r"(?i)\bTO\s+app\.", t_) for t_ in mig_txt.values()) or not any("SUMMINGMERGETREE" in t_.upper() or "AGGREGATINGMERGETREE" in t_.upper() for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep a materialized view feeding a Summing/AggregatingMergeTree rollup")
     mg = rd(M + "/bootstrap/migrate.sh"); mg_code = re.sub(r"(?m)^\s*#.*$", "", mg)
-    for tok in ("GRANT|REVOKE|DROP|TRUNCATE", "migration_lock", "DIRTY", "exit 75", "sha256sum", "checksum", "(CREATE|ALTER)", "DATABASE", "</dev/null", "toUInt8(state)", "app_ledger", "app_migrator", "statements: ", "refused by default", "MIGRATE_EXPECT_ROWS", "guard: ", "MIGRATE_ALLOW_DESTRUCTIVE", "outside the allowlist"):
+    for tok in ("migration_lock", "DIRTY", "exit 75", "sha256sum", "checksum", "</dev/null", "toUInt8(state)", "app_ledger", "app_migrator", "migration_policy.py", "MIGRATE_POLICY_RECEIPT", "refused by default", "MIGRATE_EXPECT_ROWS", "guard: ", "MIGRATE_ALLOW_DESTRUCTIVE"):
         if tok not in mg_code: fail("MIGRATION", "migrate.sh must keep %r (a refusal, the lock, the dirty state or the ledger split)" % tok)
     if not re.search(r"not transactional", rd(migd + "/README.md"), re.I) or "ONE statement" not in rd(migd + "/README.md").replace("one statement", "ONE statement"): fail("MIGRATION", "migrations/README.md must state DDL is not transactional and one statement per file")
     if "not transactional" not in mg.lower() and "NOT TRANSACTIONAL" not in mg: fail("MIGRATION", "migrate.sh must state that DDL is not transactional and what a half-failed migration leaves")

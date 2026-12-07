@@ -193,8 +193,11 @@ ADM -q "DROP DATABASE app_restore" >/dev/null 2>&1
 
 # ---------- migrations: lock, concurrency, a failure halfway ----------
 mkdir -p "$W/mig"; cp "$U"/migrations/0*.sql "$W/mig/"
-printf -- '-- ok\nCREATE TABLE IF NOT EXISTS app.t5 (x UInt8, d Date) ENGINE = MergeTree PARTITION BY toYYYYMM(d) ORDER BY x TTL d + INTERVAL 1 MONTH;\n' >"$W/mig/0005_t5.sql"
-MIGRUN() { DC run --rm -T -v "$W/mig:/migrations-x:ro" -e MIGRATIONS_DIR=/migrations-x "$@" bootstrap </dev/null; }
+printf -- '-- ok\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_a String;\n' >"$W/mig/0005_t5.sql"
+# the pinned image has no python3: the ONE classifier (migration_policy.py) runs here on the host over the files the job will mount and its
+# receipt travels in; a refusal is printed exactly as the runner prints it, and nothing is started (the refusal comes before any connection)
+MIGRUN() { local rcpt; if ! rcpt=$(python3 -I "$U/bootstrap/migration_policy.py" --receipt "$W/mig" 2>"$W/pol.err"); then cat "$W/pol.err"; return 1; fi
+  DC run --rm -T -v "$W/mig:/migrations-x:ro" -e MIGRATIONS_DIR=/migrations-x -e MIGRATE_POLICY_RECEIPT="$rcpt" "$@" bootstrap </dev/null; }
 ADM -q "CREATE TABLE app_meta.migration_lock (x UInt8) ENGINE = Memory COMMENT 'held by the live test'" >/dev/null 2>&1
 MIGRUN -e MIGRATE_LOCK_WAIT=2 >"$W/lock.out" 2>&1; lrc=$?
 if [ $lrc -eq 75 ] && grep -q 'lock: another migration is running' "$W/lock.out" && grep -q 'held by the live test' "$W/lock.out"; then ok "a held lock makes the migrator exit 75 and name the holder"; else bad "lock refusal (rc=$lrc)"; tail -2 "$W/lock.out"; fi
@@ -206,36 +209,52 @@ ADM -q "SELECT count() FROM app_meta.schema_migrations WHERE version = 5 AND sta
 if [ "$(cat "$W/ma.rc")" = 0 ] && [ "$(cat "$W/mb.rc")" = 0 ] && [ "$(tr -d '[:space:]' <"$W/m5.tsv")" = 1 ]; then ok "two migrators at once: both exit 0, migration 5 applied exactly once"; else bad "concurrent migrators (rc $(cat "$W/ma.rc") $(cat "$W/mb.rc"), applied $(cat "$W/m5.tsv"))"; fi
 ADM -q "SELECT count() FROM system.tables WHERE database = 'app_meta' AND name = 'migration_lock' FORMAT TSV" >"$W/l0.tsv"
 if [ "$(tr -d '[:space:]' <"$W/l0.tsv")" = 0 ]; then ok "the lock table is gone after both runs"; else bad "lock table left behind"; fi
-printf -- '-- fails\nCREATE TABLE IF NOT EXISTS app.t6 (x NoSuchType) ENGINE = MergeTree ORDER BY x;\n' >"$W/mig/0006_bad.sql"
+printf -- '-- fails\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_b NoSuchType;\n' >"$W/mig/0006_bad.sql"
 MIGRUN >"$W/fail.out" 2>&1; frc=$?
 if [ $frc -ne 0 ] && grep -q 'failed: 0006_bad.sql' "$W/fail.out"; then ok "a migration failing halfway stops the runner"; else bad "failing migration was not refused"; tail -2 "$W/fail.out"; fi
 MIGRUN >"$W/dirty.out" 2>&1; drc=$?
 if [ $drc -ne 0 ] && grep -q 'DIRTY: 0006_bad' "$W/dirty.out"; then ok "the ledger is DIRTY: the next run refuses and says what to do"; else bad "dirty state not enforced"; tail -2 "$W/dirty.out"; fi
 ADM -q "ALTER TABLE app_meta.schema_migrations DELETE WHERE version = 6 SETTINGS mutations_sync = 2" >/dev/null 2>&1
-printf -- 'CREATE TABLE IF NOT EXISTS app.t6 (x UInt8, d Date) ENGINE = MergeTree PARTITION BY toYYYYMM(d) ORDER BY x TTL d + INTERVAL 1 MONTH;\n' >"$W/mig/0006_bad.sql"
+printf -- 'ALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_b String;\n' >"$W/mig/0006_bad.sql"
 if MIGRUN >"$W/fixed.out" 2>&1 && grep -q 'applied 0006_bad.sql' "$W/fixed.out"; then ok "after the operator resolves it, the fixed file applies"; else bad "recovery after dirty"; fi
-printf -- 'CREATE TABLE IF NOT EXISTS app.t6 (x UInt8, d Date) ENGINE = MergeTree PARTITION BY toYYYYMM(d) ORDER BY x TTL d + INTERVAL 2 MONTH;\n' >"$W/mig/0006_bad.sql"
+printf -- 'ALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_b Nullable(String);\n' >"$W/mig/0006_bad.sql"
 if MIGRUN >"$W/chg.out" 2>&1; then bad "an edited applied migration was accepted"; elif grep -q 'checksum: 0006_bad.sql changed' "$W/chg.out"; then ok "an applied migration that was edited is refused (checksum)"; else bad "checksum refusal text"; fi
 ADM -q "SELECT count() FROM app.events FORMAT TSV" >"$W/ev0.tsv"
 printf -- 'ALTER TABLE app.events MODIFY TTL event_time + INTERVAL 1 DAY;\n' >"$W/mig/0007_ttl.sql"
 MIGRUN >"$W/ttl.out" 2>&1; trc=$?
 ADM -q "SELECT count() FROM app.events FORMAT TSV" >"$W/ev1.tsv"
-if [ $trc -ne 0 ] && grep -q 'ALTER action outside the allowlist' "$W/ttl.out" && cmp -s "$W/ev0.tsv" "$W/ev1.tsv" && [ "$(tr -d '[:space:]' <"$W/ev1.tsv")" = 600000 ]; then ok "MODIFY TTL in a normal migration is refused BEFORE it runs: app.events still holds 600000 rows"; else bad "MODIFY TTL migration was not refused cleanly"; tail -2 "$W/ttl.out"; fi
+if [ $trc -ne 0 ] && grep -q 'ALTER action MODIFY TTL is not on the allowlist' "$W/ttl.out" && cmp -s "$W/ev0.tsv" "$W/ev1.tsv" && [ "$(tr -d '[:space:]' <"$W/ev1.tsv")" = 600000 ]; then ok "MODIFY TTL in a normal migration is refused BEFORE it runs: app.events still holds 600000 rows"; else bad "MODIFY TTL migration was not refused cleanly"; tail -2 "$W/ttl.out"; fi
 rm -f "$W/mig/0007_ttl.sql"
-printf -- 'CREATE TABLE IF NOT EXISTS app.t6 (x UInt8, d Date) ENGINE = MergeTree PARTITION BY toYYYYMM(d) ORDER BY x TTL d + INTERVAL 1 MONTH;\n' >"$W/mig/0006_bad.sql"
-printf -- '-- guard: app.t5\nALTER TABLE app.t5 MODIFY TTL d + INTERVAL 3 MONTH;\n' >"$W/mig/0007_ttl_destructive.sql"
-MIGRUN >"$W/d1.out" 2>&1; d1=$?
-if [ $d1 -ne 0 ] && grep -q 'destructive: 0007_ttl_destructive.sql is refused by default' "$W/d1.out"; then ok "a destructive migration is refused by default"; else bad "destructive default refusal"; tail -2 "$W/d1.out"; fi
-MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=7 -e MIGRATE_EXPECT_ROWS=5 >"$W/d2.out" 2>&1; d2=$?
-if [ $d2 -ne 0 ] && grep -q 'guard: 0007_ttl_destructive.sql expects app.t5 to hold 5 rows, it holds 0' "$W/d2.out"; then ok "the row-count guard refuses a wrong expectation (nothing run)"; else bad "row-count guard"; tail -2 "$W/d2.out"; fi
+printf -- 'ALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_b String;\n' >"$W/mig/0006_bad.sql"
+# the destructive lane on a table HOLDING DATA (app.events: the seed above): a refusal must leave every row and the ledger untouched
+ADM -q "SELECT count() FROM app.events FORMAT TSV" >"$W/n0.tsv"; N0=$(tr -d '[:space:]' <"$W/n0.tsv")
+printf -- '-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 3 YEAR;\n' >"$W/mig/0007_ttl_destructive.sql"
+cnt() { ADM -q "SELECT count() FROM app.events FORMAT TSV" | tr -d '[:space:]'; }
+MIGRUN >"$W/d1.out" 2>&1; d1=$?; c1=$(cnt)
+if [ "$N0" -gt 0 ] && [ $d1 -ne 0 ] && grep -q 'destructive: 0007_ttl_destructive.sql is refused by default' "$W/d1.out" && [ "$c1" = "$N0" ]; then ok "a destructive migration is refused by default on a table holding $N0 rows (count still $c1)"; else bad "destructive default refusal (rows $N0 -> $c1)"; tail -2 "$W/d1.out"; fi
+MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=7 -e MIGRATE_EXPECT_ROWS=5 >"$W/d2.out" 2>&1; d2=$?; c2=$(cnt)
 ADM -q "SELECT count() FROM app_meta.schema_migrations WHERE version = 7 FORMAT TSV" >"$W/v7.tsv"
-if [ "$(tr -d '[:space:]' <"$W/v7.tsv")" = 0 ]; then ok "the refusals left no ledger row (not dirty)"; else bad "a refused destructive migration touched the ledger"; fi
-MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=7 -e MIGRATE_EXPECT_ROWS=0 >"$W/d3.out" 2>&1
-ADM -q "SELECT position(create_table_query, 'toIntervalMonth(3)') > 0 OR position(create_table_query, '3 MONTH') > 0 FROM system.tables WHERE database = 'app' AND name = 't5' FORMAT TSV" >"$W/t5.tsv"
-if grep -q 'applied 0007_ttl_destructive.sql' "$W/d3.out" && [ "$(tr -d '[:space:]' <"$W/t5.tsv")" = 1 ]; then ok "with the explicit mode and the right row count the destructive migration runs (as ch_admin)"; else bad "destructive run"; tail -2 "$W/d3.out"; fi
+if [ $d2 -ne 0 ] && grep -q "guard: 0007_ttl_destructive.sql expects app.events to hold 5 rows, it holds $N0" "$W/d2.out" && [ "$c2" = "$N0" ] && [ "$(tr -d '[:space:]' <"$W/v7.tsv")" = 0 ]; then ok "a wrong MIGRATE_EXPECT_ROWS is refused: count still $c2, no ledger row (not dirty)"; else bad "row-count guard (rows $N0 -> $c2)"; tail -2 "$W/d2.out"; fi
+MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=7 -e MIGRATE_EXPECT_ROWS="$N0" >"$W/d3.out" 2>&1; c3=$(cnt)
+ADM -q "SELECT position(create_table_query, 'toIntervalYear(3)') > 0 OR position(create_table_query, '3 YEAR') > 0 FROM system.tables WHERE database = 'app' AND name = 'events' FORMAT TSV" >"$W/t5.tsv"
+ADM -q "SELECT count() FROM app_meta.schema_migrations WHERE version = 7 AND state = 'applied' FORMAT TSV" >"$W/v7a.tsv"
+if grep -q 'applied 0007_ttl_destructive.sql' "$W/d3.out" && [ "$(tr -d '[:space:]' <"$W/t5.tsv")" = 1 ] && [ "$c3" = "$N0" ] && [ "$(tr -d '[:space:]' <"$W/v7a.tsv")" = 1 ]; then ok "the right MIGRATE_EXPECT_ROWS runs it as ch_admin: TTL changed, $c3 rows kept, ledger version 7 applied"; else bad "destructive run (rows $N0 -> $c3)"; tail -2 "$W/d3.out"; fi
+MIGRUN >"$W/d4.out" 2>&1; d4=$?
+if [ $d4 -eq 0 ] && grep -q 'migrate: 0 applied' "$W/d4.out" && [ "$(cnt)" = "$N0" ]; then ok "a re-run is a no-op (0 applied, rows unchanged)"; else bad "re-run after the destructive migration"; tail -2 "$W/d4.out"; fi
 rm -f "$W/mig/0007_ttl_destructive.sql"
-printf -- 'DROP TABLE app.t5;\n' >"$W/mig/0007_drop.sql"
+printf -- 'DROP TABLE app.events;\n' >"$W/mig/0007_drop.sql"
 if MIGRUN >"$W/drop.out" 2>&1; then bad "a DROP migration was accepted"; elif grep -q "statements: 0007_drop.sql" "$W/drop.out"; then ok "a DROP migration is refused by the runner"; else bad "drop refusal text"; fi
+rm -f "$W/mig/0007_drop.sql"; printf -- '-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 3 YEAR;\n' >"$W/mig/0007_ttl_destructive.sql"
+# a second MV into the rollup would count every row twice; a guard naming another table would let a count on A bless a change to B: both are refused by the classifier before anything runs
+ADM -q "SELECT sum(events) FROM app.events_hourly FORMAT TSV" >"$W/h0.tsv"
+printf -- 'CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv2 TO app.events_hourly AS\nSELECT tenant_id, event_type, toStartOfHour(event_time) AS hour, count() AS events, sum(amount) AS amount\nFROM app.events\nGROUP BY tenant_id, event_type, hour;\n' >"$W/mig/0008_mv2.sql"
+MIGRUN >"$W/mv2.out" 2>&1; mrc=$?
+ADM -q "SELECT count() FROM system.tables WHERE database = 'app' AND name = 'events_hourly_mv2' FORMAT TSV" >"$W/mv2.tsv"
+if [ $mrc -ne 0 ] && grep -q 'more than one materialized view writes into app.events_hourly' "$W/mv2.out" && [ "$(tr -d '[:space:]' <"$W/mv2.tsv")" = 0 ]; then ok "a second materialized view into the rollup is refused (no view created)"; else bad "second MV was not refused"; tail -2 "$W/mv2.out"; fi
+rm -f "$W/mig/0008_mv2.sql"; printf -- '-- guard: app.events_hourly\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 9 YEAR;\n' >"$W/mig/0008_x_destructive.sql"
+MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=8 -e MIGRATE_EXPECT_ROWS=0 >"$W/gt.out" 2>&1; grc=$?
+if [ $grc -ne 0 ] && grep -q "needs a '-- guard: app.events' line naming its table" "$W/gt.out" && [ "$(cnt)" = "$N0" ]; then ok "a guard on another table than the altered one is refused (rows $N0 kept)"; else bad "guard/table mismatch accepted"; tail -2 "$W/gt.out"; fi
+rm -f "$W/mig/0008_x_destructive.sql"
 
 # ---------- observability: the metrics contract against the real scrape, and Prometheus ----------
 DC exec -T clickhouse bash -c 'exec 3<>/dev/tcp/127.0.0.1/9363; printf "GET /metrics HTTP/1.0\r\nHost: x\r\nUser-Agent: live\r\n\r\n" >&3; cat <&3' </dev/null >"$W/scrape.txt" 2>/dev/null

@@ -67,7 +67,7 @@ MUT = [
  ("password in environment", "SECRETS", sub(CO, "      HOME: /tmp\n    tmpfs: [\"/tmp\", \"/var/log", "      HOME: /tmp\n      CLICKHOUSE_PASSWORD: hunter22x\n    tmpfs: [\"/tmp\", \"/var/log")),
  ("password assignment in a script", "SECRETS", append(DC, "DB_PASS" + "WORD=abc" + "def123456")),
  ("credentialed URL in the client doc", "SECRETS", append(C + "CLIENT.md", "clickhouse://app_rw:realsecret99@host:9440/app")),
- ("example secret world-readable", "SECRETS", chmod(C + "secrets/ch_app_ro_password.example", 0o644)),
+ ("example secret holds a real-looking value", "SECRETS", write(C + "secrets/ch_app_ro_password.example", "change-me\nrealpassword0123456789abcdef\n")),
  ("literal password in XML", "SECRETS", sub(UX, "<quota>default</quota>", "<quota>default</quota><password>hunter2222</password>")),
  ("secret declared with a different path", "SECRETS", sub(CO, "/ch_ca\" }", "/other_ca\" }")),
  ("plaintext tcp_port back", "CONF", sub(HX, '<tcp_port remove="1"/>', "<tcp_port>9000</tcp_port>")),
@@ -185,6 +185,39 @@ MUT = [
  ("manifest id changed", "MODULE-JSON", sub("module.json", '"id": "db-clickhouse"', '"id": "db-other"')),
  ("repo.yaml without this unit", "REPO-YAML", write("repo.yaml", "units:\n  - { id: \"x\", kind: \"database\", language: \"mysql\", path: \"x\" }\n")),
 ]
+# ---- ONE classifier, two entry points: every PARITY statement must be refused by the check AND by the runner (migrate.sh, before it
+# connects); every ACCEPT statement by neither. The runner is run for real (no server needed: the refusal comes first).
+M5, M5D = C + "migrations/0005_x.sql", C + "migrations/0005_x_destructive.sql"
+def mv_copy(name, to, frm_extra=""):
+    def f(root):
+        t = open(os.path.join(root, C + "migrations/0003_events_hourly_mv.sql")).read() if os.path.exists(os.path.join(root, C + "migrations/0003_events_hourly_mv.sql")) else None
+        if t is None:
+            import glob; t = open(glob.glob(os.path.join(root, C + "migrations/0003*.sql"))[0]).read()
+        open(os.path.join(root, M5), "w").write(t.replace("events_hourly_mv", name).replace("TO app.events_hourly", "TO app." + to))
+    return f
+PARITY = [
+ ("parity: MODIFY TTL on its own line", "MIGRATION", write(M5, "ALTER TABLE app.events\n MODIFY TTL event_time + INTERVAL 1 DAY;\n")),
+ ("parity: DELETE WHERE after a line break", "MIGRATION", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String,\n DELETE WHERE 1;\n")),
+ ("parity: UPDATE on its own line", "MIGRATION", write(M5, "ALTER TABLE app.events\nUPDATE amount = 0 WHERE 1;\n")),
+ ("parity: ON CLUSTER", "MIGRATION", write(M5, "ALTER TABLE app.events ON CLUSTER c ADD COLUMN IF NOT EXISTS z String;\n")),
+ ("parity: CREATE OR REPLACE TABLE over events", "MIGRATION", write(M5, "CREATE OR REPLACE TABLE app.events (x UInt8) ENGINE = MergeTree ORDER BY x;\n")),
+ ("parity: CREATE FUNCTION", "MIGRATION", write(M5, "CREATE FUNCTION f AS (x) -> x + 1;\n")),
+ ("parity: CTAS with ENGINE Memory", "SCHEMA", write(M5, "CREATE TABLE app.t9 ENGINE = Memory AS SELECT 1;\n")),
+ ("parity: guard names another table than the one altered", "MIGRATION", write(M5D, "-- guard: app.events_hourly\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY;\n")),
+ ("parity: guarded destructive plus an extra DELETE", "MIGRATION", write(M5D, "-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY, DELETE WHERE 1;\n")),
+ ("parity: guarded destructive plus an extra UPDATE", "MIGRATION", write(M5D, "-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY,\n UPDATE amount = 0 WHERE 1;\n")),
+ ("parity: guarded destructive plus DROP COLUMN", "MIGRATION", write(M5D, "-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY, DROP COLUMN amount;\n")),
+ ("parity: a second MV into the rollup (double count)", "SCHEMA", mv_copy("events_hourly_mv2", "events_hourly")),
+ ("parity: an MV writing into its own source", "SCHEMA", write(M5, "CREATE MATERIALIZED VIEW IF NOT EXISTS app.loop_mv TO app.events AS SELECT tenant_id FROM app.events;\n")),
+ ("parity: an MV into a table another MV reads", "SCHEMA", write(M5, "CREATE MATERIALIZED VIEW IF NOT EXISTS app.chain_mv TO app.events AS SELECT tenant_id FROM app.events_hourly;\n")),
+ ("parity: DEFAULT subquery over a table function split across lines", "SCHEMA", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt64 DEFAULT (SELECT count() FROM url\n('http://x.invalid/a', 'CSV'));\n")),
+ ("parity: DEFAULT dictGet", "SCHEMA", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt64 DEFAULT dictGet('d', 'a', toUInt64(1));\n")),
+ ("parity: MATERIALIZED subquery", "SCHEMA", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt64 MATERIALIZED (SELECT 1);\n")),
+ ("parity: DEFAULT call split from its parenthesis", "SCHEMA", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT file\n('/etc/passwd', 'RawBLOB');\n")),
+ ("parity ACCEPT: a plain ADD COLUMN", "ACCEPT", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS note String;\n")),
+ ("parity ACCEPT: a guarded destructive file for its own table", "ACCEPT", write(M5D, "-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY;\n")),
+]
+MUT += PARITY
 roots = []
 ok = bad = 0
 DUMP = os.environ.get("SELFTEST_DUMP") == "1"
@@ -209,7 +242,6 @@ MSG = {
  'password in environment': 'compose.yml service clickhouse: environment variable CLICKHOUSE_PASSWO',
  'password assignment in a script': 'bootstrap/dc.sh carries a password assignment',
  'credentialed URL in the client doc': 'CLIENT.md carries a credentialed URL',
- 'example secret world-readable': 'secrets/ch_app_ro_password.example must be mode 0600 or tighter',
  'literal password in XML': 'conf/users.d/10-users.xml carries a literal <password>',
  'secret declared with a different path': 'compose.yml: secret ch_ca must be exactly {file: ${CLICKHOUSE_SECRETS_',
  'plaintext tcp_port back': 'config.d/10-hardening.xml: /tcp_port must be exactly <tcp_port remove=',
@@ -326,6 +358,25 @@ MSG = {
  'README loses the licence': 'README.md must document Apache-2.0',
  'manifest id changed': 'manifest differs from the db-clickhouse contract',
  'repo.yaml without this unit': 'repo.yaml has no unit database/database/clickhouse path clickhouse',
+ 'example secret holds a real-looking value': 'secrets/ch_app_ro_password.example must be ONLY a change-me placeholde',
+ 'parity: MODIFY TTL on its own line': "0005_x.sql: ALTER action MODIFY TTL is not on the allowlist ['ADD COLU",
+ 'parity: DELETE WHERE after a line break': "0005_x.sql: ALTER action DELETE WHERE is not on the allowlist ['ADD CO",
+ 'parity: UPDATE on its own line': "0005_x.sql: ALTER action UPDATE AMOUNT is not on the allowlist ['ADD C",
+ 'parity: ON CLUSTER': "0005_x.sql: ALTER action ON CLUSTER is not on the allowlist ['ADD COLU",
+ 'parity: CREATE OR REPLACE TABLE over events': '0005_x.sql: only CREATE TABLE and CREATE MATERIALIZED VIEW are allowed',
+ 'parity: CREATE FUNCTION': '0005_x.sql: only CREATE TABLE and CREATE MATERIALIZED VIEW are allowed',
+ 'parity: CTAS with ENGINE Memory': '0005_x.sql: a SELECT is allowed only as the body of a materialized vie',
+ 'parity: guard names another table than the one altered': "0005_x_destructive.sql: a destructive migration needs a '-- guard: app",
+ 'parity: guarded destructive plus an extra DELETE': '0005_x_destructive.sql: a destructive migration holds exactly ONE acti',
+ 'parity: guarded destructive plus an extra UPDATE': '0005_x_destructive.sql: a destructive migration holds exactly ONE acti',
+ 'parity: guarded destructive plus DROP COLUMN': "0005_x_destructive.sql: forbidden word(s) ['DROP'] (no grants, drops,",
+ 'parity: a second MV into the rollup (double count)': '0003_events_hourly_mv.sql, 0005_x.sql: more than one materialized view',
+ 'parity: an MV writing into its own source': '0005_x.sql: a materialized view may not write into its own source app.',
+ 'parity: an MV into a table another MV reads': '0003_events_hourly_mv.sql: app.events_hourly is the source of another',
+ 'parity: DEFAULT subquery over a table function split across lines': '0005_x.sql: url(...) is not an allowlisted pure function (no table fun',
+ 'parity: DEFAULT dictGet': '0005_x.sql: dictGet(...) is not an allowlisted pure function (no table',
+ 'parity: MATERIALIZED subquery': '0005_x.sql: a SELECT is allowed only as the body of a materialized vie',
+ 'parity: DEFAULT call split from its parenthesis': '0005_x.sql: file(...) is not an allowlisted pure function (no table fu',
 }
 #MSGEND
 def copy(i):
@@ -353,6 +404,15 @@ for r, rule, name in roots:
     rc, lines = res.get(r, ["?", []])
     if DUMP and rule:
         fl = [l for l in lines if l.startswith("FAIL " + rule + ":")]; print("DUMP\t%s\t%s" % (name, fl[0][len("FAIL " + rule + ": "):] if fl else "")); continue
+    if name and name.startswith("parity"):
+        rr = subprocess.run(["bash", os.path.join(r, "clickhouse/bootstrap/migrate.sh")], env={"PATH": os.environ["PATH"], "HOME": T, "MIGRATIONS_DIR": os.path.join(r, "clickhouse/migrations"), "MIGRATE_LOCK_WAIT": "1"}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        run_ref = rr.returncode == 1 and "REFUSE: statements:" in rr.stderr
+        chk_ref = any(l.startswith(("FAIL MIGRATION:", "FAIL SCHEMA:")) for l in lines)
+        want = rule != "ACCEPT"
+        if DUMP: print("DUMP\t%s\t%s" % (name, next((l[len("FAIL " + rule + ": "):] for l in lines if l.startswith("FAIL " + rule + ":")), "")))
+        elif chk_ref == want and run_ref == want and (not want or (any(l.startswith("FAIL " + rule + ":") and MSG.get(name, "") in l for l in lines) and name in MSG and MSG[name] in rr.stderr)): ok += 1
+        else: print("FAIL %r: check refused=%s runner refused=%s, expected both %s (runner said %r)" % (name, chk_ref, run_ref, want, rr.stderr[:160])); bad += 1
+        continue
     if rule is None:
         if rc == "0" and "FAIL 0" in lines: ok += 1
         else: print("FAIL control is not green (rc %s): %s" % (rc, [l for l in lines if l.startswith("FAIL ")][:6])); bad += 1

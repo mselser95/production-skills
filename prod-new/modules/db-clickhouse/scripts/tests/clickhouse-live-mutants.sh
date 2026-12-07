@@ -27,4 +27,6 @@ mutant "monitor granted the rollup table" sub bootstrap/10-roles.sql 'GRANT SELE
 GRANT SELECT ON app.events_hourly TO r_monitor;'
 mutant "admin login broken for the probes" sub bootstrap/sql.sh 'ch_admin) pwf=/run/secrets/ch_admin_password;;' 'ch_admin) pwf=/run/secrets/ch_monitor_password;;'
 mutant "quota deleted" sub bootstrap/10-roles.sql 'CREATE QUOTA OR REPLACE q_app_ro FOR INTERVAL 1 hour MAX queries = 100000, errors = 1000, read_rows = 10000000000, execution_time = 3600 TO app_ro;' ''
+mutant "classifier: second-MV rule neutered" sub bootstrap/migration_policy.py 'if len(fs) > 1: fail("SCHEMA"' 'if False: fail("SCHEMA"'
+mutant "classifier: guard/table equality neutered" sub bootstrap/migration_policy.py 'if len(gms) != 1 or gms[0].lower() != tn:' 'if False:'
 echo "$ok ok, $bad failed"; [ "$bad" -eq 0 ]

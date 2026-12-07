@@ -72,3 +72,11 @@ from production plans; the gate proves the index is usable for the query shape.
 
 ClickHouse 26.8.45.6 (LTS), Docker Desktop; settings names and defaults verified against `system.server_settings`,
 `system.settings_profile_elements`, `system.merge_tree_settings` and behaviour probes (see `conf/settings.table`).
+
+### One classifier
+
+What a migration may be is decided by ONE file, `bootstrap/migration_policy.py` (a parsed allowlist: whitespace, comments and line breaks never matter).
+`scripts/clickhouse-check.sh` imports it and `bootstrap/migrate.sh` runs it before it connects to anything, so both give one verdict. The pinned
+ClickHouse image has no python3: `dc()` (lib.sh) runs the classifier on the host and hands the job a `MIGRATE_POLICY_RECEIPT` (sha256 over the
+classifier and every migration) that the runner recomputes. A destructive file alters exactly ONE table, equal to its `-- guard:` table, with
+exactly ONE action. At most one materialized view writes into a table, and none writes into its own source or into another view's source.
