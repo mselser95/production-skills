@@ -218,6 +218,63 @@ final class TestPurity {
     return false;
   }
 
+  /**
+   * What the unit's MAIN code may not do (a test could call a helper in it): write a file, spawn a
+   * process, exit or halt the JVM. Runtime.halt is allowed only in the pinned Main (the drain
+   * watchdog); evaluated by TestPurityTest on the real main classes and on planted fixtures.
+   */
+  static List<ArchRule> mainRules(String scope) {
+    return List.of(
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .dependOnClassesThat(
+                simpleName("FileOutputStream")
+                    .or(simpleName("FileWriter"))
+                    .or(simpleName("RandomAccessFile"))
+                    .or(simpleName("FileChannel"))
+                    .or(simpleName("ProcessBuilder"))
+                    .or(simpleName("Process"))
+                    .or(simpleName("ProcessHandle")))
+            .as("main code opens no file for writing and spawns no process"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .callMethodWhere(
+                targetOwner(simpleName("Files"))
+                    .and(
+                        DescribedPredicate.describe(
+                            "a Files method that writes",
+                            (com.tngtech.archunit.core.domain.JavaAccess<?> a) ->
+                                a.getTarget()
+                                    .getName()
+                                    .matches(
+                                        "write.*|newOutputStream|newBufferedWriter|copy|move"
+                                            + "|delete.*|create.*|set.*")))
+                    .or(
+                        targetOwner(simpleName("System"))
+                            .and(target(HasName.Predicates.nameMatching("exit"))))
+                    .or(
+                        targetOwner(simpleName("Runtime"))
+                            .and(target(HasName.Predicates.nameMatching("exec|exit")))))
+            .as("main code writes no file and never exits the JVM"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .and(
+                DescribedPredicate.not(
+                    DescribedPredicate.describe(
+                        "the pinned Main",
+                        (JavaClass c) -> outerName(c).equals("service.shell.Main"))))
+            .should()
+            .callMethodWhere(
+                targetOwner(simpleName("Runtime"))
+                    .and(target(HasName.Predicates.nameMatching("halt"))))
+            .as("main code halts the JVM only in the pinned Main"));
+  }
+
   static List<ArchRule> rules(String scope) {
     DescribedPredicate<JavaClass> allowedDependency =
         DescribedPredicate.describe("on the allowlist for test code", TestPurity::allowed);

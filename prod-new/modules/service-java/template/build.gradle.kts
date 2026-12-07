@@ -111,5 +111,13 @@ tasks.register("architectureTest", Test::class) {
     failOnNoDiscoveredTests = true
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
-    filter { includeTestsMatching("service.architecture.*") }
+    // ONLY the pinned rule classes run here, by fully-qualified name (the gate checks this list): the purity rules judge the
+    // compiled test bytecode before any contributor test has run; a new class in service.architecture runs nowhere.
+    filter {
+        includeTestsMatching("service.architecture.ArchitectureTest")
+        includeTestsMatching("service.architecture.CorePurity")
+        includeTestsMatching("service.architecture.PurityNegativeTest")
+        includeTestsMatching("service.architecture.TestPurity")
+        includeTestsMatching("service.architecture.TestPurityTest")
+    }
 }

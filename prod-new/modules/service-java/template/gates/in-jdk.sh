@@ -8,6 +8,7 @@
 # PATH HOME LANG JAVA_HOME GRADLE_USER_HOME. A Gradle home that holds a gradle.properties or an init script
 # is refused (a poisoned cache is configuration too).
 #   JAVA_NATIVE=1     skip docker (CI already inside a JDK 25 image)
+#   IN_JDK_RO=1       read-only unit (every top-level entry mounted :ro under a tmpfs /work; build/ and .gradle/ writable) + throwaway Gradle home copy (docker path only)
 #   GRADLE_OFFLINE=1  run with --network none: only the cached, locked dependencies can be used
 #   IN_JDK_DRY=1      validate and print the docker command instead of running it
 set -euo pipefail
@@ -30,10 +31,31 @@ if [ "${JAVA_NATIVE:-0}" = 1 ]; then
 fi
 net=()
 [ "${GRADLE_OFFLINE:-0}" = 1 ] && net=(--network none)
+# IN_JDK_RO=1 (the invocations that run contributor test code): the unit is mounted READ-ONLY under /work, with only build/
+# and .gradle/ writable, and the Gradle home is a THROWAWAY copy (the cached distribution, compiled build scripts and
+# init scripts a test could poison are never the real ones); the copy is discarded when the run ends.
+mounts=(-v "$unit:/work" -v "$gh:/gradle-home")
+ghrun=""
+if [ "${IN_JDK_RO:-0}" = 1 ]; then
+  mkdir -p "$unit/build" "$unit/.gradle"
+  ghrun="$(mktemp -d "${TMPDIR:-/tmp}/in-jdk-home.XXXXXX")"
+  cp -R "$gh/." "$ghrun/"
+  # Gradle refuses a project directory it cannot write, so /work itself is an empty tmpfs (vanishes with the container) and
+  # every top-level entry of the unit is mounted READ-ONLY inside it: an existing or new file under src/ cannot be written.
+  mounts=(--tmpfs "/work:exec,mode=0777,size=64m")
+  while IFS= read -r e; do
+    case "$e" in build|.gradle|.gradle-home|.jqwik-database) continue ;; esac
+    mounts+=(-v "$unit/$e:/work/$e:ro")
+  done < <(find "$unit" -mindepth 1 -maxdepth 1 -exec basename {} \; | sort)
+  mounts+=(-v "$unit/build:/work/build" -v "$unit/.gradle:/work/.gradle" -v "$ghrun:/gradle-home")
+fi
 # shellcheck disable=SC2054
 cmd=(docker run --rm --cpus 2 --memory 2g --pids-limit 512 --read-only --tmpfs /tmp:exec,size=512m
   --cap-drop ALL --security-opt no-new-privileges
   --user "$(id -u):$(id -g)" -e HOME=/gradle-home -e GRADLE_USER_HOME=/gradle-home
-  -v "$unit:/work" -v "$gh:/gradle-home" -w /work ${net[@]+"${net[@]}"} "$image" "$@")
-if [ -n "${IN_JDK_DRY:-}" ]; then printf '%q ' "${cmd[@]}"; echo; exit 0; fi
-exec "${cmd[@]}"
+  "${mounts[@]}" -w /work ${net[@]+"${net[@]}"} "$image" "$@")
+if [ -n "${IN_JDK_DRY:-}" ]; then printf '%q ' "${cmd[@]}"; echo; [ -z "$ghrun" ] || rm -rf "$ghrun"; exit 0; fi
+if [ -z "$ghrun" ]; then exec "${cmd[@]}"; fi
+"${cmd[@]}"; rc=$?
+rm -rf "$ghrun"
+exit $rc

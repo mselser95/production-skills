@@ -149,8 +149,8 @@ mut dockerfile "single stage" "multi-stage" Dockerfile 'FROM ${RUNTIME_IMAGE}' '
 # targets
 mut targets "verify without mutation" "verify must depend on mutation" Makefile 'verify: check-fast mutation sbom audit' 'verify: check-fast sbom audit'
 mut targets "verify without check-fast" "verify must depend on check-fast" Makefile 'verify: check-fast mutation sbom audit' 'verify: mutation sbom audit'
-mut targets "check-fast without arch test" "check-fast does not run architectureTest" Makefile 'console=plain architectureTest; rc' 'console=plain true; rc'
-mut targets "check-fast without format" "check-fast does not run spotlessCheck" Makefile 'console=plain spotlessCheck test; rc' 'console=plain test; rc'
+mut targets "check-fast without arch test" "check-fast does not run architectureTest" Makefile 'console=plain spotlessCheck architectureTest; rc' 'console=plain spotlessCheck true; rc'
+mut targets "check-fast without format" "check-fast does not run spotlessCheck" Makefile 'console=plain spotlessCheck architectureTest; rc' 'console=plain architectureTest; rc'
 mut targets "check-fast without preflight" "check-fast must depend on preflight" Makefile 'check-fast: preflight' 'check-fast:'
 mut targets "failure swallowed" "ignores failure" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) pitest || true'
 mut targets "ok line removed" "does not print its final" unit.mk '@echo "architecture: ok"' '@true'
@@ -236,7 +236,7 @@ rootProject.name'
 m_rm_jqwik() { rm "$U/src/test/resources/jqwik.properties"; }
 mutfn build-files "pinned file removed" "pinned build file is missing" m_rm_jqwik
 mut build-argv "-D property" "not on the allowlist" unit.mk '$(IN) $(GRADLE) spotlessCheck compileJava' '$(IN) $(GRADLE) -Dorg.gradle.dependency.verification=off spotlessCheck compileJava'
-mut build-argv "-x task" "not on the allowlist" Makefile 'spotlessCheck test; rc=$$?' 'spotlessCheck test -x spotlessCheck; rc=$$?'
+mut build-argv "-x task" "not on the allowlist" Makefile 'spotlessCheck architectureTest; rc=$$?' 'spotlessCheck architectureTest -x spotlessCheck; rc=$$?'
 mut build-argv "verification lenient" "not on the allowlist" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) --dependency-verification=lenient pitest'
 mut build-argv "offline dropped" "offline-test must" unit.mk 'GRADLE_OFFLINE=1 $(IN) $(GRADLE) --offline' 'GRADLE_OFFLINE=1 $(IN) $(GRADLE)'
 mut build-argv "|| : swallow" "swallows a failure" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) pitest || :'
@@ -414,9 +414,34 @@ mut test-sources "file writer in the architecture zone" "a file write" src/test/
 import java.io.FileWriter;'
 mut test-sources "ServiceLoader in a test" "ServiceLoader" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
 import java.util.ServiceLoader;'
-mut targets "check-fast runs both test tasks in one invocation" "ONE Gradle invocation" Makefile 'spotlessCheck test; rc=$$?' 'spotlessCheck test architectureTest; rc=$$?'
-mut targets "check-fast verdict reads the tree, not the copies" "must give --results" Makefile ' --results "$$snap/results"' ''
-mut targets "check-fast copies nothing out before the next task" "copy the test task's XML out" Makefile 'cp -R $(UNIT_DIR)build/test-results/test "$$snap/results/test"' 'true'
+mut gradle-shape "check-fast runs contributor tests in the purity invocation" "FIRST Gradle invocation" Makefile 'spotlessCheck architectureTest; rc=$$?' 'spotlessCheck architectureTest test; rc=$$?'
+mut gradle-shape "check-fast runs the contributor tests on a writable tree" "must set IN_JDK_RO=1" Makefile 'IN_JDK_RO=1 $(IN)' '$(IN)'
+mut gradle-shape "check-fast verdict reads the tree, not the copies" "must give --results" Makefile ' --results "$$snap/results"' ''
+mut gradle-shape "check-fast copies the purity results after the contributor tests" "BEFORE the contributor tests run" Makefile 'cp -R $(UNIT_DIR)build/test-results/architectureTest "$$snap/results/architectureTest"' 'true'
+mut gradle-shape "architectureTest filter widened to a wildcard" "exactly the five pinned rule classes" build.gradle.kts 'includeTestsMatching("service.architecture.TestPurityTest")' 'includeTestsMatching("service.architecture.*")'
+mut gradle-shape "the test task runs the architecture zone" "must exclude service/architecture" build.gradle.kts 'exclude("service/architecture/**")' ''
+mut gradle-shape "in-jdk.sh lost the read-only unit mount" "lost its read-only mode" gates/in-jdk.sh '-v "$unit/$e:/work/$e:ro"' '-v "$unit/$e:/work/$e"'
+mut gradle-shape "in-jdk.sh lost the throwaway Gradle home" "lost its read-only mode" gates/in-jdk.sh '"$ghrun:/gradle-home"' '"$gh:/gradle-home"'
+m_zone_extra() { printf 'package service.architecture;\n\nclass ZForgeTest {}\n' >"$U/src/test/java/service/architecture/ZForgeTest.java"; }
+mutfn gradle-shape "an extra class in the architecture zone" "not one of the five pinned rule classes" m_zone_extra
+mut main-purity "main code writes a file" "a file write" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { void w() throws Exception { java.nio.file.Files.writeString(null, null); } }'
+mut main-purity "main code exits" "System.exit" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { void w() { System.exit(0); } }'
+mut main-purity "main code halts outside Main" "only the pinned Main" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { void w() { Runtime.getRuntime().halt(1); } }'
+mut main-purity "main code spawns a process" "a process spawn" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { void w() throws Exception { new ProcessBuilder("true").start(); } }'
+mut main-purity "main code opens a writer on a path" "a writer or scanner on a path" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() throws Exception { return new java.io.PrintWriter("x"); } }'
+mut test-sources "a test rewrites its own source through a PrintWriter on a path" "a writer or scanner built on a file or path" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+class Selfy { Object o = new PrintWriter(SELF, UTF_8); }'
+mut test-sources "a PrintStream on a file name" "a writer or scanner built on a file or path" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+class Selfy { Object o = new PrintStream("out.txt"); }'
+mut test-sources "wildcard import of java.nio.file" "wildcard or static import" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+import java.nio.file.*;'
+mut test-sources "static import of Files" "wildcard or static import" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+import static java.nio.file.Files.writeString;'
 mut test-sources "build tolerates zero tests" "failOnNoDiscoveredTests" build.gradle.kts 'failOnNoDiscoveredTests = true' 'failOnNoDiscoveredTests = false' all
 mut test-sources "build filters tags" "filters tags" build.gradle.kts 'useJUnitPlatform()' 'useJUnitPlatform { excludeTags("slow") }'
 
@@ -725,6 +750,14 @@ open(p, "w").write(s)
 PY
   mkdir -p "$W/snd"; "$CHECK" --snapshot "$W/snd" "$U" >/dev/null 2>&1
   if grep -q ' realAfterComment$' "$W/snd/expected.txt" && ! grep -Eq ' (lineDecoy|blockDecoy|docDecoy)$' "$W/snd/expected.txt"; then ok; else bad "declared-set parser: a commented @Test entered the set, or a real one after a comment did not: $(grep -E 'Decoy|realAfter' "$W/snd/expected.txt" | tr '\n' ' ')"; fi
+fi
+
+# the read-only mode of gates/in-jdk.sh: unit read-only, build/ and .gradle/ writable, throwaway Gradle home; absent without IN_JDK_RO
+if [ -z "${SELFTEST_ONLY:-}" ]; then
+  fresh; mkdir -p "$U/gh"
+  ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
+  rw="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 ./gates/in-jdk.sh true 2>&1)"
+  if grep -q -- '--tmpfs /work' <<<"$ro" && grep -q '/work/src:ro' <<<"$ro" && grep -q '/work/gates:ro' <<<"$ro" && ! grep -q '/work/build:ro' <<<"$ro" && grep -q '/work/build' <<<"$ro" && grep -q '/work/.gradle' <<<"$ro" && ! grep -q "$U/gh:/gradle-home" <<<"$ro" && ! grep -q ':ro' <<<"$rw" && ! grep -q -- '--tmpfs /work' <<<"$rw"; then ok; else bad "in-jdk.sh read-only mode: $(head -c 400 <<<"$ro")"; fi
 fi
 
 # native mode never produces a verdict that counts: advisory, and refused under CI=true

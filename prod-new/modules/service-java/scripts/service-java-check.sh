@@ -116,7 +116,7 @@ canary_mode, canary_arg, results_d = sys.argv[13:16]
 fails = []
 RULES = ["files", "wrapper-pin", "exact-pins", "build-no-version", "locking", "verification", "toolchain",
          "image-digest", "dockerfile", "targets", "static-analysis", "forbidden-deps", "zones", "arch-test",
-         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "canary", "packages", "base-split", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
+         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "canary", "packages", "gradle-shape", "main-purity", "base-split", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
 if only and only not in RULES:
     print("unknown rule: " + only, file=sys.stderr); sys.exit(2)
 
@@ -269,7 +269,7 @@ if canary_mode:
             shutil.copyfile(os.path.join(canary_arg, "in-jdk.sh"), os.path.join(can, "gates/in-jdk.sh"))
             e = canary_patch(can)
         if e is None:
-            env = dict(os.environ); env.setdefault("GRADLE_HOME_DIR", os.path.join(os.path.abspath(d), ".gradle-home"))
+            env = dict(os.environ); env["IN_JDK_RO"] = "1"; env.setdefault("GRADLE_HOME_DIR", os.path.join(os.path.abspath(d), ".gradle-home"))
             t0 = time.time()
             g = subprocess.run([os.path.join(can, "gates/in-jdk.sh"), "./gradlew", "--no-daemon", "--console=plain", "test"], cwd=can, env=env, capture_output=True, text=True)
             wall = time.time() - t0
@@ -576,14 +576,6 @@ if "check-fast" in rules:
             fail("targets", "check-fast does not run " + tok)
     if "preflight" not in rules["check-fast"]["pre"]:
         fail("targets", "check-fast must depend on preflight")
-    # each test task in its own Gradle invocation, its XML copied out before the next one starts, and the verdict reads the copies
-    for l in rec.split(";"):
-        if "gradlew" in l and re.search(r"\btest\b", l) and "architectureTest" in l:
-            fail("targets", "check-fast runs test and architectureTest in ONE Gradle invocation: a later task's tests could rewrite the earlier task's reports")
-    if not re.search(r"cp -R [^;]*build/test-results/test [^;]*results/test.*gradlew[^;]*architectureTest", rec, re.S):
-        fail("targets", "check-fast must copy the test task's XML out of the unit BEFORE the architectureTest invocation")
-    if "--results" not in rec:
-        fail("targets", "check-fast must give --results (the copied reports) to the verdict step: it may not read the tree's build/test-results")
 if "verify" in rules:
     for p in ("check-fast", "mutation"):
         if p not in rules["verify"]["pre"]:
@@ -598,6 +590,59 @@ for t, r in rules.items():
             fail("targets", "recipe of %s ignores failure: %s" % (t, l[:50]))
     if t not in ("preflight",) and r["rec"] and not any(l.startswith("@echo \"%s: ok" % t) for l in r["rec"]):
         fail("targets", "target %s does not print its final `%s: ok` line" % (t, t))
+
+# ---- gradle-shape: the order contributor code runs in, and what runs in the purity invocation
+_mk = rd("Makefile") or ""
+_m = re.search(r"^check-fast:.*?(?=^\S)", _mk, re.M | re.S)
+_rec = _m.group(0) if _m else ""
+_segs = [x for x in _rec.split(";") if "gradlew" in x]
+RULE_CLASSES = ["ArchitectureTest", "CorePurity", "PurityNegativeTest", "TestPurity", "TestPurityTest"]
+if len(_segs) != 2:
+    fail("gradle-shape", "check-fast must run exactly two Gradle invocations (purity first, contributor tests second), found %d" % len(_segs))
+else:
+    t1, t2 = _segs[0].split(), _segs[1].split()
+    if "architectureTest" not in t1 or "test" in t1:
+        fail("gradle-shape", "the FIRST Gradle invocation must run architectureTest and not test: the purity rules judge the compiled test classes before any contributor test runs")
+    if "test" not in t2 or "architectureTest" in t2:
+        fail("gradle-shape", "the SECOND Gradle invocation must run test and not architectureTest")
+    if "IN_JDK_RO=1" not in t2:
+        fail("gradle-shape", "the invocation that runs contributor tests must set IN_JDK_RO=1 (read-only unit, throwaway Gradle home)")
+    if "IN_JDK_RO" in "".join(t1):
+        fail("gradle-shape", "the purity invocation must not be the read-only one: it warms the real Gradle home")
+    _ia = _rec.find("results/architectureTest")
+    _ib = _rec.find("IN_JDK_RO=1")
+    if _ia < 0 or _ib < 0 or _ia > _ib:
+        fail("gradle-shape", "the purity results must be copied out of the unit BEFORE the contributor tests run")
+    if "--results" not in _rec:
+        fail("gradle-shape", "check-fast must give --results (the copied reports) to the verdict step: it may not read the tree's build/test-results")
+_bg = strip_java(rd("build.gradle.kts") or "")
+_am = re.search(r'tasks\.register\("architectureTest".*', _bg, re.S)
+_inc = re.findall(r'includeTestsMatching\("([^"]*)"\)', _am.group(0)) if _am else []
+if sorted(_inc) != sorted("service.architecture." + c for c in RULE_CLASSES):
+    fail("gradle-shape", "architectureTest must run exactly the five pinned rule classes by fully-qualified name, found %s" % _inc)
+if not re.search(r'exclude\("service/architecture/\*\*"\)', _bg):
+    fail("gradle-shape", 'the test task must exclude service/architecture/** (contributor tests run only in the read-only invocation)')
+for f in java_files("src/test/java/service/architecture"):
+    if os.path.basename(f)[:-5] not in RULE_CLASSES:
+        fail("gradle-shape", "%s is in the architecture zone but is not one of the five pinned rule classes (it would run nowhere or run unjudged)" % os.path.relpath(f, d))
+_ij = rd("gates/in-jdk.sh") or ""
+for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"', '"$unit/build:/work/build"', '"$unit/.gradle:/work/.gradle"', 'cp -R "$gh/." "$ghrun/"', '"$ghrun:/gradle-home"'):
+    if tok not in _ij:
+        fail("gradle-shape", "gates/in-jdk.sh lost its read-only mode (%s missing)" % tok)
+
+# ---- main-purity: main code writes no files, spawns nothing, never exits, except the named classes that must
+MAIN_HALT_OK = {"src/main/java/service/shell/Main.java"}
+for f in java_files("src/main/java"):
+    rel = os.path.relpath(f, d)
+    code = strip_java_strings(open(f, encoding="utf-8", errors="replace").read())
+    for rx, what in [(r"\b(FileWriter|FileOutputStream|RandomAccessFile|FileChannel|FileHandler)\b|\bFiles\s*\.\s*(write\w*|newOutputStream|newBufferedWriter|copy|move|delete\w*|createFile|createTemp\w*|createDirector\w*)\b", "a file write"),
+                     (r"\bProcessBuilder\b|\bProcessHandle\b|\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec\b", "a process spawn"),
+                     (r"\bSystem\s*\.\s*exit\s*\(", "System.exit"),
+                     (r"\bnew\s+(?:\w+\.)*(PrintWriter|PrintStream|Formatter|Scanner)\s*\(\s*(\"|new\s+File\b|Path\.|Paths\.)", "a writer or scanner on a path")]:
+        if re.search(rx, code):
+            fail("main-purity", "%s uses %s: main code may not touch the files the verdict depends on, or end the process" % (rel, what))
+    if re.search(r"\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*halt\b", code) and rel not in MAIN_HALT_OK:
+        fail("main-purity", "%s calls Runtime.halt: only the pinned Main (the drain watchdog) may" % rel)
 
 # ---- static-analysis
 if not re.search(r'alias\(libs\.plugins\.errorprone\)', build_code):
@@ -825,10 +870,10 @@ PINS = {
     ".github/workflows/java-unit.yml": "1f0f4c4925bf7c70bac7b8a42ede11029ce633c4c5a8cfbb04010d1050c99d90",
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
-    "Makefile": "cdcf3e2660ee5dc53b0ffc1f04801499774a31e5893ac0625820ebc0cb3e3dfa",
-    "build.gradle.kts": "8547951257726ed47227d089a953d6f40566c0699ad02dc2e048450e1392a90a",
+    "Makefile": "a49345ea25a786438092a5d68132189d8518a475d65ab4186804dd5dc40ee832",
+    "build.gradle.kts": "fc3a9e93754c205837d33505e805153ddc31427c43664f591fe48354af410ca5",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "be48360d101fee55af4cac305d63a88e682071f0c71b430303e5221bc6acac57",
+    "gates/in-jdk.sh": "304ff0b6e5bf1331d279e70b87e1ef135b01417e9e2759fafe0f12948a2d3f8f",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",
@@ -839,8 +884,8 @@ PINS = {
     "src/test/java/service/architecture/ArchitectureTest.java": "3ed11a0e4a671515c82f47e3898011c697566fb955d3be5403635ce2d15d9ee2",
     "src/test/java/service/architecture/CorePurity.java": "c6f58a6e67cdd9b24bd07e7525ae6dcac27f3d99a88dfc3cf14294a3b148f6cc",
     "src/test/java/service/architecture/PurityNegativeTest.java": "7da155912b3f593b740a19ed727dddef70447bdbe88b285202031a0b76baca4f",
-    "src/test/java/service/architecture/TestPurity.java": "153932d32f2ed84679d37969c33dc19ced8b21aae335d2f7d8f4ec67c51963c7",
-    "src/test/java/service/architecture/TestPurityTest.java": "5a743f939c31da1aa5a82ce89fd9613926fae97c328f84d7158f0ee101ae39dd",
+    "src/test/java/service/architecture/TestPurity.java": "2575840c604d0539ea2db15b7d0b04616c68dfbb2d5a17327954c5cae9847bbe",
+    "src/test/java/service/architecture/TestPurityTest.java": "157d7475a1164831457f9b9ffed0f846bf7a789bdf384906151894daa7f121d5",
     "src/test/resources/jqwik.properties": "de0961a430a01e9c1a66133dc730aca79ae6d47c50b90300b2ad9989dd968a33",
     "unit.mk": "def3ed313d1ed2ba522404f69956518855664c004e3ff5e6af1e978629022403",
 }
@@ -1126,6 +1171,9 @@ BAN = BAN[:-1]
 BAN += [(r"\borg\.junit\.jupiter\.api\.extension\b|@\s*(\w+\.)*(ExtendWith|RegisterExtension|TestFactory|TestTemplate|AddLifecycleHook)\b|\b(ExecutionCondition|TestExecutionListener|LauncherSessionListener)\b|\bnet\.jqwik\.api\.lifecycle\b",
          "the JUnit extension surface (extensions, conditions, factories, templates, lifecycle hooks) that can disable or rewrite a test at run time"),
         (r"\bServiceLoader\b", "ServiceLoader (it loads engines and extensions by name)"),
+        (r"\bnew\s+(?:\w+\.)*(PrintWriter|PrintStream|Formatter|Scanner|OutputStreamWriter|InputStreamReader)\s*\(\s*(\"|new\s+File\b|new\s+FileOutputStream\b|Path\.|Paths\.|[A-Z][A-Z0-9_]+\b|\w*(path|file|dir|self)\w*\s*[,)])",
+         "a writer or scanner built on a file or path"),
+        (r"\bimport\s+static\s+java\.nio\.file\.Files\b|\bimport\s+java\.nio\.file\.\*", "a wildcard or static import of java.nio.file / Files (it hides the file calls)"),
         (r"\b(FileWriter|FileOutputStream|FileInputStream|FileReader|RandomAccessFile|FileChannel|FileHandler)\b|\bFiles\s*\.\s*(write\w*|newOutputStream|newBufferedWriter|copy|move|delete\w*|createFile|createTemp\w*|createDirector\w*|setLastModifiedTime|setPosixFilePermissions)\b",
          "a file write (the verdict's inputs live on a disk a test could reach)")]
 for f in TESTS:

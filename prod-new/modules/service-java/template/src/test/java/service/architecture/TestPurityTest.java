@@ -74,6 +74,36 @@ class TestPurityTest {
   }
 
   @Test
+  void theRealMainCodeWritesNoFilesAndNeverExits() {
+    JavaClasses main =
+        new ClassFileImporter()
+            .withImportOption(new ImportOption.DoNotIncludeTests())
+            .importPackages("service");
+    assertTrue(main.size() > 5, "the main classes were not imported");
+    for (ArchRule rule : TestPurity.mainRules("service..")) {
+      EvaluationResult result = rule.evaluate(main);
+      assertFalse(
+          result.hasViolation(),
+          rule.getDescription() + ": " + result.getFailureReport().getDetails());
+    }
+  }
+
+  @Test
+  void everyPlantedMainViolationIsCaught() {
+    JavaClasses fixtures =
+        new ClassFileImporter().importPackages("service.archfixtures.mainpurity");
+    for (String family : List.of("filewrite", "exit", "halt", "process")) {
+      boolean caught = false;
+      for (ArchRule rule : TestPurity.mainRules("service.archfixtures.mainpurity." + family)) {
+        if (rule.evaluate(fixtures).hasViolation()) {
+          caught = true;
+        }
+      }
+      assertTrue(caught, "main-code family " + family + " must violate a main rule");
+    }
+  }
+
+  @Test
   void exemptionsAreByFullyQualifiedNameNeverByPackage() {
     JavaClasses fixtures = new ClassFileImporter().importPackages("service.archfixtures.tests");
     assertTrue(fixtures.size() > 5, "the fixtures were not imported");
