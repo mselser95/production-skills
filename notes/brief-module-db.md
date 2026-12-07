@@ -42,3 +42,10 @@ Model to copy: `prod-new/modules/db-mongo/` (29 files, 66 KB). Read ALL of it fi
 - No privilege SQL in shell files; only in the bootstrap SQL the role rule parses.
 - The migration ledger must not be writable or droppable by migration SQL: its own schema + a privilege boundary, proven live by a denied statement.
 - A live script must never discard the orchestrator's stderr; on failure print container state and health logs. A failure that passes on rerun is reproduced (back-to-back runs, teardown overlap), never retried.
+
+## Third lesson (db-mysql round 3) — allowlist what the TOOLS read, not only the files you wrote
+- Compose merges `compose.override.yml`, prefers `compose.yaml`, and reads `.env` (which can set COMPOSE_FILE and any interpolated path). The server reads every option file on its default list, including `~/.my.cnf` under the container's HOME. So: allowlist the unit's DIRECTORY LISTING (any unexpected file fails), allowlist bind TARGETS per service, and call the orchestrator through ONE wrapper that passes `-f` explicitly, disables the implicit env file and clears COMPOSE_* from the environment; prove it by behaviour with a hostile `.env`.
+- A settings table needs a guard on the whole table (pinned checksum), not on a few rows.
+- Schema rules must cover ALTER and CTAS, not only CREATE TABLE with a column list.
+- The module manifest rule runs only behind an explicit `--manifest` flag: the assembler never ships module.json, so the shipped `make check-fast` must pass without it. Prove the unit's shipped check in an ASSEMBLED repo, both layouts.
+- Old-vs-new statistical comparisons: 2 000 samples per cell minimum; 200 hides a 1 % regression.
