@@ -41,6 +41,11 @@ files=(-f "$dbdir/compose.yml")
 [[ $variant == timescale ]] && files+=(-f "$dbdir/compose.timescale.yml")
 for f in "${files[@]}"; do [[ $f == -f ]] || [[ -r $f ]] || { echo "FAIL START: cannot read $f" >&2; exit 2; }; done
 command -v docker >/dev/null || { echo "FAIL START: docker not found" >&2; exit 2; }
+# the text-only checks of the files this run is about to start (nothing to start from if they fail)
+bash "$here/db-conf-check.sh" "$dbdir/conf" || { echo "FAIL START: db-conf-check.sh found the configuration wrong" >&2; exit 2; }
+# --allow-empty: the module ships no migrations (db/migrations is a service's directory, T24); a service that
+# adopts the module points its own gate at its migrations WITHOUT the flag, so zero files is loud there
+bash "$here/db-migration-lint.sh" --allow-empty "$dbdir/migrations" || { echo "FAIL START: db-migration-lint.sh" >&2; exit 2; }
 
 proj="dbboot-$$"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/dbboot.XXXXXX")" || exit 2
@@ -276,13 +281,15 @@ settings=(
   "log_min_duration_statement=250" "log_checkpoints=on" "log_autovacuum_min_duration=1000"
   "log_statement=none" "log_min_error_statement=panic" "pg_stat_statements.track_utility=off"
   "log_parameter_max_length=0" "log_parameter_max_length_on_error=0"
+  "auto_explain.log_min_duration=250" "auto_explain.log_analyze=off" "auto_explain.log_nested_statements=off"
+  "auto_explain.log_format=text" "auto_explain.log_parameter_max_length=0"
   "log_connections=receipt,authentication,authorization" "log_disconnections=on"
 )
 for kv in "${settings[@]}"; do
   k="${kv%%=*}"; v="${kv#*=}"
   chk "setting-$k" "(SELECT setting = '$v' AND source = 'configuration file' AND sourcefile LIKE '/etc/postgresql/%' FROM pg_settings WHERE name = '$k')"
 done
-want_spl="pg_stat_statements"; [[ $variant == timescale ]] && want_spl="timescaledb,pg_stat_statements"
+want_spl="pg_stat_statements,auto_explain"; [[ $variant == timescale ]] && want_spl="timescaledb,pg_stat_statements,auto_explain"
 chk "setting-shared_preload_libraries" "(SELECT setting = '$want_spl' AND sourcefile LIKE '/etc/postgresql/%' FROM pg_settings WHERE name = 'shared_preload_libraries')"
 chk "setting-data_directory-is-the-pg18-layout" "current_setting('data_directory') = '/var/lib/postgresql/18/docker'"
 chk "setting-data_checksums" "current_setting('data_checksums') = 'on'"
@@ -567,6 +574,10 @@ psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT '$1' || (1/0)"
 printf '%s\n' "SELECT pg_sleep(0.4), \$1::text \\bind '$2' \\g" | psql -X -At -h 127.0.0.1 -U app_rw -d app
 EOP
 
+# auto_explain is really loaded (its settings above only read back when the library is; this names the
+# library itself, and the SHOW form is what an operator would run)
+chk "auto_explain-is-in-the-preload-list-and-loaded" "position('auto_explain' IN current_setting('shared_preload_libraries')) > 0 AND EXISTS (SELECT 1 FROM pg_settings WHERE name = 'auto_explain.log_min_duration')"
+
 # ---- S6: statistics collected, no secret in the log ---------------------------------
 chk pg_stat_statements-is-collecting "(SELECT count(*) FROM pg_stat_statements WHERE calls > 0) > 0 AND EXISTS (SELECT 1 FROM pg_stat_statements WHERE query LIKE '%dbboot_marker%' AND calls >= 1)"
 run statistics postgres db_superuser_password disable /var/run/postgresql
@@ -580,6 +591,11 @@ if [[ -z $leak ]]; then emit PASS no-password-in-the-server-log; else emit FAIL 
 expected=$((expected + 2))
 if [[ $logs == *"division by zero"* && $logs != *"$fail_marker"* ]]; then emit PASS failing-statement-text-is-not-in-the-log; else emit FAIL failing-statement-text-is-not-in-the-log "error logged: $([[ $logs == *'division by zero'* ]] && echo yes || echo NO); marker in log: $([[ $logs == *"$fail_marker"* ]] && echo YES || echo no)"; fi
 if [[ $logs == *"pg_sleep(0.4)"* && $logs != *"$slow_marker"* ]]; then emit PASS slow-statement-bound-parameter-is-not-in-the-log; else emit FAIL slow-statement-bound-parameter-is-not-in-the-log "slow statement logged: $([[ $logs == *'pg_sleep(0.4)'* ]] && echo yes || echo NO); parameter in log: $([[ $logs == *"$slow_marker"* ]] && echo YES || echo no)"; fi
+# the slow statement above (app_rw, 400 ms, over auto_explain.log_min_duration) left a PLAN in the log, and
+# the plan carries no bound parameter value (auto_explain.log_parameter_max_length = 0)
+expected=$((expected + 2))
+if [[ $logs == *"plan:"* && $logs == *"Query Text: SELECT pg_sleep(0.4)"* ]]; then emit PASS slow-statement-plan-is-in-the-log; else emit FAIL slow-statement-plan-is-in-the-log "no auto_explain plan line for the slow statement"; fi
+if [[ $logs == *"Query Text: SELECT pg_sleep(0.4)"* && $logs != *"$slow_marker"* && $logs != *"Parameters:"* ]]; then emit PASS auto_explain-plan-has-no-parameter-values; else emit FAIL auto_explain-plan-has-no-parameter-values "the plan is missing, or the log carries the bound value or a Parameters: line"; fi
 # a password set the obvious way (cleartext ALTER ROLE) reaches neither the log nor the statistics
 expected=$((expected + 1))
 if [[ $logs != *"$rot1"* && $logs != *"$rot2"* ]]; then emit PASS cleartext-rotation-is-not-in-the-log; else emit FAIL cleartext-rotation-is-not-in-the-log "a cleartext password set with ALTER ROLE was logged"; fi
