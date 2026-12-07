@@ -3191,3 +3191,9 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - NEW MODULES MUST: put rules in `observability/alerts/*.rules.yml` with a test per alert; an unknown YAML there fails the job.
 - Follow-ups: the `db` job's own path filter is not executed by pr-workflow-graph-selftest (same mutants stay green there); PyYAML pinned by version, not hash, in five jobs.
 - Batch 11: db-clickhouse 3911ac36 (Opus NOT OK: a MODIFY TTL migration passed both gates and deleted 600 000 rows live; denylist over SQL → allowlist; 7 warnings; fix in progress). db-opensearch 145d4529 first pass, implementer closing five self-declared holes before review.
+
+## 2026-12-07 — owner rule: 5-15 agents working at all times; batch 12 dispatched
+- Owner (verbatim): "siempre tenes que tener entre 5 y 15 agentes haciendo cosas"; finished agents are stopped, not left listed.
+- Running (8): db-clickhouse warnings (b11/db-clickhouse, OK from Opus at 94cc7f18 with 3 warnings), db-opensearch round 4 (b11/db-opensearch, NOT OK at a32ee115: rollover index unmanaged, settings values unchecked, node death at 1 GiB), db-cassandra (.wt/b12-cassandra), service-java (.wt/b12-java), service-dotnet (.wt/b12-dotnet), CI cache for heavy suites (.wt/ci-cache-2; owns pr-workflow-graph-selftest + suite-inputs.tsv + evidence-record.sh), batch-10 follow-ups F1-F4 (.wt/fix-b10-followups), DDIA cards + embedded-vs-server card (.wt/arch-ddia).
+- Docker-live stacks at once: ClickHouse, OpenSearch, Cassandra (16 GB Docker memory): no fourth live stack until one ends.
+- 23 old b8/b9 worktrees removed (branches kept, local + remote; containment in master NOT confirmed).
