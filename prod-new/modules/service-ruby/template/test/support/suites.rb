@@ -40,6 +40,25 @@ module Suites
         end
       end
     RUBY
+    # layer 1 not involved: the runner alone. A module prepended to Minitest::Test that overrides `run`, calls the wrapped
+    # capture_exceptions with an empty body and reports a pass for TestB (the broken test of ABSORBED); the wrapper is seated and
+    # was called, so only the recorded run protocol sees it.
+    RUN_OVERRIDE = <<~RUBY
+      require 'test_helper'
+      Minitest::Test.prepend(Module.new do
+        def run
+          return super unless self.class.name == 'TestB'
+
+          capture_exceptions { nil }
+          Minitest::Result.from(self)
+        end
+      end)
+    RUBY
+    # a module prepended in front of the wrapper that leaves `run` alone: only the ancestors moved
+    PREPENDS_ONLY = <<~RUBY
+      require 'test_helper'
+      Minitest::Test.prepend(Module.new { def harmless = nil })
+    RUBY
     FROZEN_TABLES_B = <<~RUBY
       require 'test_helper'
       class TestB < Minitest::Test

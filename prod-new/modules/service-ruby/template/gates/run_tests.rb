@@ -147,6 +147,12 @@ module RunTests
       problems
     end
 
+    # the run protocol (who drives a test, the ancestors of Minitest::Test up to the wrapper) is what it was before any test file loaded
+    def protocol_problems(tests)
+      moved = tests.flat_map { |t| Array(t['moved']) }.uniq
+      moved.empty? ? [] : ["the test run protocol moved during the run (an override or a prepended module): #{moved.join(', ')}"]
+    end
+
     def tree_problems(before, after)
       before == after ? [] : ['the suite modified files of the unit (a test wrote into the tree)']
     end
@@ -162,6 +168,7 @@ module RunTests
       problems.concat(set_problems(tests.map { |t| t['test'] }.sort, declared))
       problems.concat(record_problems(tests))
       problems.concat(wrapper_problems(tests))
+      problems.concat(protocol_problems(tests))
       bad = tests.reject { |t| t['status'] == 'pass' }
       problems << "#{bad.length} test(s) not passing: #{bad.first(3).map { |t| "#{t['test']}=#{t['status']}" }.join(', ')}" unless bad.empty?
       problems << 'no assertions ran' unless tests.sum { |t| t['assertions'].to_i }.positive?

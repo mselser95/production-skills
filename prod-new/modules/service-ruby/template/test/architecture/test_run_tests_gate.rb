@@ -21,7 +21,11 @@ class TestRunTestsGate < Minitest::Test
     cleared_security_error: [{ tests: CLEARED_BY.fetch(:security_error) }, /raised a failure but report a pass/],
     cleared_custom_exception: [{ tests: CLEARED_BY.fetch(:custom_exception) }, /raised a failure but report a pass/],
     unseated_wrapper: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::UNSEATS_B } }, /pinned capture_exceptions wrapper/],
-    unseated_wrapper_off: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::UNSEATS_B }, disable: %i[wrapper] }, OK],
+    unseated_wrapper_off: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::UNSEATS_B }, disable: %i[wrapper protocol] }, OK],
+    run_override: [{ tests: ABSORBED.merge(test_z: Suites::RUN_OVERRIDE) }, /module\): (.*, )?run\b/],
+    run_override_off: [{ tests: ABSORBED.merge(test_z: Suites::RUN_OVERRIDE), disable: %i[protocol] }, OK],
+    prepend_only: [{ tests: HONEST.merge(test_z: Suites::PREPENDS_ONLY) }, /module\): .*ancestors/],
+    prepend_only_off: [{ tests: HONEST.merge(test_z: Suites::PREPENDS_ONLY), disable: %i[protocol] }, OK],
     frozen_tables: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::FROZEN_TABLES_B } }, /not passing: TestB#test_tables=error/],
     absorbed_run_protocol: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB) }, /never went through the pinned capture_exceptions wrapper/],
     absorbed_run_protocol_off: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB), disable: %i[wrapper] }, OK],
@@ -155,5 +159,14 @@ class TestRunTestsGate < Minitest::Test
     check(:unseated_wrapper, false)
     check(:unseated_wrapper_off, true)
     check(:frozen_tables, false)
+  end
+
+  # the reviewer's remaining warning: `run` overridden by a prepended module that swallows the body is invisible to the wrapper's
+  # owner check; the recorded run protocol sees it. Runner alone (layer 1 not involved); the new check, off, turns the row green.
+  def test_an_overridden_run_or_a_module_prepended_in_front_of_the_wrapper_is_red_and_green_without_the_protocol_check
+    check(:run_override, false)
+    check(:run_override_off, true)
+    check(:prepend_only, false)
+    check(:prepend_only_off, true)
   end
 end

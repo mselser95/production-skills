@@ -231,3 +231,13 @@ decisions are the template's, the reasons are ours.
   hermetic fixture and the other switched off through a driver that prepends an override on one named method.
 - Side effect, wanted: the A2 absorb files are now also red for the runner alone (the overriding test never went through the wrapper).
 - Residual, stated: code past the pinned allowlist that replaces the wrapper before it runs; no per-class canary; no mutation step.
+
+## Eleventh review lesson: a check on who owns one method is not a check on the run
+- A module prepended to `Minitest::Test` that overrides `run`, calls `capture_exceptions { nil }` and swallows the real body keeps the wrapper seated and called
+  (`ran` 1, nothing recorded), so the owner-of-`capture_exceptions` check passes; on a broken lib it was stopped only because branch coverage fell below the floor.
+  Fix: the child also records, before any test file loads, the owners of what drives a test and the ancestors of `Minitest::Test` up to the wrapper, and the parent
+  is red naming what moved (`protocol_problems`, switchable as mutant `protocol`). Proved with the runner alone (layer 1 not involved): an overridden `run` and a
+  bare prepend are RED, honest is green, and with only that check off the `run` row is green.
+- `Minitest::Test` is not frozen on purpose: a prepend onto a frozen class raises `FrozenError`, which hides the attack from the check that is meant to name it.
+- Residual, stated: arbitrary Ruby past the allowlist can hide failures (including by keeping coverage up); layer 2 narrows this and is not a seal, and it must stay
+  in the gate. Mutation testing is a named follow-up, not done.

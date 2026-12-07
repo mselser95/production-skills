@@ -46,6 +46,27 @@ lambda do |glob|
   end
   wrapper.freeze
   Minitest::Test.prepend(wrapper)
+  # The run protocol is recorded the same way, before any test file loads: who drives a test (`run`, the class-level `run`,
+  # `run_suite`, `run_all_suites`, `run_one_method` where the pinned Minitest has it) and the ancestors of Minitest::Test up to the
+  # wrapper. A module prepended to Minitest::Test that overrides `run` and swallows the body goes through the wrapper (so `ran` is
+  # 1 and nothing was recorded) but moves one of these. Minitest::Test is NOT frozen: a frozen class turns every prepend into a
+  # FrozenError inside the hostile test, which would leave this check unreachable by its own proof rows (and the unseated_wrapper row).
+  protocol = {
+    'run' => Minitest::Test.instance_method(:run), 'time_it' => Minitest::Test.instance_method(:time_it),
+    'Runnable.run' => Minitest::Runnable.method(:run), 'Test.run' => Minitest::Test.method(:run),
+    'run_suite' => Minitest::Test.method(:run_suite), 'run_all_suites' => Minitest.method(:run_all_suites)
+  }
+  protocol['run_one_method'] = Minitest.method(:run_one_method) if Minitest.respond_to?(:run_one_method)
+  ancestry = lambda do
+    all = Minitest::Test.ancestors
+    all.first(all.index(wrapper).to_i + 1)
+  end
+  ancestors_before = ancestry.call
+  moved = lambda do
+    names = protocol.reject { |_name, was| was == (was.is_a?(UnboundMethod) ? Minitest::Test.instance_method(was.name) : was.receiver.method(was.name)) }.keys
+    names << 'ancestors' unless ancestry.call == ancestors_before
+    names
+  end
   sealed = lambda do
     owner = Minitest::Test.instance_method(:capture_exceptions).owner
     tables = %i[SETUP_METHODS TEARDOWN_METHODS PASSTHROUGH_EXCEPTIONS SIGNALS].all? do |name|
@@ -68,7 +89,7 @@ lambda do |glob|
       (@tests ||= []) << entry.merge('recorded' => recorded[key], 'ran' => ran[key])
     end
     define_method(:report) do
-      tests = (@tests || []).map { |t| t.merge('sealed' => sealed.call) }
+      tests = (@tests || []).map { |t| t.merge('sealed' => sealed.call, 'moved' => moved.call) }
       out.puts(JSON.generate('event' => 'end', 'nonce' => nonce, 'pid' => Process.pid, 'tests' => tests))
       out.flush
     end
