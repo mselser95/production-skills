@@ -76,7 +76,15 @@ ClickHouse 26.8.45.6 (LTS), Docker Desktop; settings names and defaults verified
 ### One classifier
 
 What a migration may be is decided by ONE file, `bootstrap/migration_policy.py` (a parsed allowlist: whitespace, comments and line breaks never matter).
-`scripts/clickhouse-check.sh` imports it and `bootstrap/migrate.sh` runs it before it connects to anything, so both give one verdict. The pinned
-ClickHouse image has no python3: `dc()` (lib.sh) runs the classifier on the host and hands the job a `MIGRATE_POLICY_RECEIPT` (sha256 over the
-classifier and every migration) that the runner recomputes. A destructive file alters exactly ONE table, equal to its `-- guard:` table, with
-exactly ONE action. At most one materialized view writes into a table, and none writes into its own source or into another view's source.
+`scripts/clickhouse-check.sh` imports it and `bootstrap/migrate.sh` runs it before it connects to anything, so both give one verdict. A destructive
+file alters exactly ONE table, equal to its `-- guard:` table, with exactly ONE action. At most one materialized view writes into a table, and none
+writes into its own source or into another view's source.
+
+The pinned ClickHouse image has no python3 and the job needs `clickhouse-client`, which no python image carries; a second pinned job image would
+carry its own digest, lock and attack surface for this one step, so the job takes a RECEIPT instead: `dc()` (lib.sh) classifies on the host and
+passes `MIGRATE_POLICY_RECEIPT`, a sha256 over `name NUL length NUL content NUL` of the classifier and every migration, which the runner recomputes.
+What a matching receipt PROVES: the files the runner sees are byte for byte (names and boundaries included) the files the host classified. What it
+does NOT prove: that anyone classified them. It is a plain hash, so anyone who can set the job's environment can compute a receipt for a set the
+classifier refuses. The remaining barrier is the grants of `r_migrator`: CREATE TABLE, CREATE VIEW (needed: the allowlist permits exactly one
+materialized view per target), ALTER ADD COLUMN/INDEX/PROJECTION, MATERIALIZE INDEX/PROJECTION, COMMENT COLUMN, and SELECT/INSERT on `app.*` (a view reads
+its source and writes its target). Nothing a refused statement needs beyond those is granted. A host or image with python3 needs no receipt.

@@ -30,11 +30,14 @@ POLICY=$(dirname "${BASH_SOURCE[0]}")/migration_policy.py
 # connects to anything (before any client config is written). The pinned ClickHouse image has no python3, so there dc() (lib.sh) runs it on the host and passes the RECEIPT, a
 # sha256 over the classifier and every migration, which is recomputed here: a file edited after the check, or no check at all, is refused.
 
-if command -v python3 >/dev/null 2>&1; then
+# MIGRATE_POLICY_MODE=receipt forces the receipt branch (only ever stricter; the hermetic test uses it where python3 exists).
+if [ "${MIGRATE_POLICY_MODE:-}" != receipt ] && command -v python3 >/dev/null 2>&1; then
   python3 -I "$POLICY" "$M" || exit 1
 else
-  want=$(cat "$POLICY" "$M"/*.sql 2>/dev/null | sha256sum | cut -d' ' -f1)
-  { [ -n "${MIGRATE_POLICY_RECEIPT:-}" ] && [ "$MIGRATE_POLICY_RECEIPT" = "$want" ]; } || { echo "REFUSE: policy: no python3 here and no valid MIGRATE_POLICY_RECEIPT for these files; run through clickhouse/bootstrap/dc.sh (it runs the classifier on the host first)" >&2; exit 1; }
+  # what this proves: the files THIS runner sees are byte-for-byte (names, lengths, content) the files a host classified. It does NOT prove
+  # anyone classified them: the receipt is a plain hash, anyone can compute one. The remaining barrier is the migrator's grants (10-roles.sql).
+  want=$({ for f in "$POLICY" "$M"/*.sql; do printf '%s\0%s\0' "${f##*/}" "$(wc -c <"$f" | tr -d ' ')"; cat "$f"; printf '\0'; done; } 2>/dev/null | sha256sum | cut -d' ' -f1)
+  { [ -n "${MIGRATE_POLICY_RECEIPT:-}" ] && [ "$MIGRATE_POLICY_RECEIPT" = "$want" ]; } || { echo "REFUSE: policy: MIGRATE_POLICY_RECEIPT is missing or does not match the files this runner sees (a match proves only that these are the files a host classified, not that anyone did; the migrator's grants are the remaining barrier). Run through clickhouse/bootstrap/dc.sh, which classifies on the host first" >&2; exit 1; }
 fi
 CNF_M=$(mktemp); CNF_L=$(mktemp); CNF_A=$(mktemp); HAVE_LOCK=0
 cleanup() {

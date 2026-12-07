@@ -247,10 +247,18 @@ if MIGRUN >"$W/drop.out" 2>&1; then bad "a DROP migration was accepted"; elif gr
 rm -f "$W/mig/0007_drop.sql"; printf -- '-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 3 YEAR;\n' >"$W/mig/0007_ttl_destructive.sql"
 # a second MV into the rollup would count every row twice; a guard naming another table would let a count on A bless a change to B: both are refused by the classifier before anything runs
 ADM -q "SELECT sum(events) FROM app.events_hourly FORMAT TSV" >"$W/h0.tsv"
+OLDRC=$(python3 -I "$U/bootstrap/migration_policy.py" --receipt "$W/mig")
 printf -- 'CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv2 TO app.events_hourly AS\nSELECT tenant_id, event_type, toStartOfHour(event_time) AS hour, count() AS events, sum(amount) AS amount\nFROM app.events\nGROUP BY tenant_id, event_type, hour;\n' >"$W/mig/0008_mv2.sql"
 MIGRUN >"$W/mv2.out" 2>&1; mrc=$?
 ADM -q "SELECT count() FROM system.tables WHERE database = 'app' AND name = 'events_hourly_mv2' FORMAT TSV" >"$W/mv2.tsv"
 if [ $mrc -ne 0 ] && grep -q 'more than one materialized view writes into app.events_hourly' "$W/mv2.out" && [ "$(tr -d '[:space:]' <"$W/mv2.tsv")" = 0 ]; then ok "a second materialized view into the rollup is refused (no view created)"; else bad "second MV was not refused"; tail -2 "$W/mv2.out"; fi
+# the forged-receipt attack: a receipt computed for the classified set, replayed over a set that now holds the double-counting view. The runner
+# recomputes the receipt over what it sees and refuses; nothing is created and the rollup does not move.
+ADM -q "SELECT sum(events) FROM app.events_hourly FORMAT TSV" >"$W/h1.tsv"
+DC run --rm -T -v "$W/mig:/migrations-x:ro" -e MIGRATIONS_DIR=/migrations-x -e MIGRATE_POLICY_RECEIPT="$OLDRC" bootstrap </dev/null >"$W/stale.out" 2>&1; src=$?
+ADM -q "SELECT count() FROM system.tables WHERE database = 'app' AND name = 'events_hourly_mv2' FORMAT TSV" >"$W/mv2b.tsv"
+ADM -q "SELECT sum(events) FROM app.events_hourly FORMAT TSV" >"$W/h2.tsv"
+if [ $src -ne 0 ] && grep -q 'MIGRATE_POLICY_RECEIPT is missing or does not match the files this runner sees' "$W/stale.out" && [ "$(tr -d '[:space:]' <"$W/mv2b.tsv")" = 0 ] && cmp -s "$W/h1.tsv" "$W/h2.tsv" && cmp -s "$W/h0.tsv" "$W/h2.tsv"; then ok "a receipt for another file set is refused by the runner: no view created, rollup sum unchanged"; else bad "stale receipt accepted"; tail -2 "$W/stale.out"; fi
 rm -f "$W/mig/0008_mv2.sql"; printf -- '-- guard: app.events_hourly\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 9 YEAR;\n' >"$W/mig/0008_x_destructive.sql"
 MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=8 -e MIGRATE_EXPECT_ROWS=0 >"$W/gt.out" 2>&1; grc=$?
 if [ $grc -ne 0 ] && grep -q "needs a '-- guard: app.events' line naming its table" "$W/gt.out" && [ "$(cnt)" = "$N0" ]; then ok "a guard on another table than the altered one is refused (rows $N0 kept)"; else bad "guard/table mismatch accepted"; tail -2 "$W/gt.out"; fi

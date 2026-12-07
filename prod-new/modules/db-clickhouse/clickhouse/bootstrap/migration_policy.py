@@ -233,8 +233,11 @@ def classify(files, min_ttl=MIN_TTL_DAYS):
 
 
 def receipt(d, files):
+    """sha256 over, in order, the classifier and every migration, each as name NUL byte-length NUL content NUL (renaming, adding, or moving bytes
+    across a file boundary changes it). migrate.sh recomputes the same stream with sha256sum."""
     h = hashlib.sha256()
-    for blob in [open(os.path.abspath(__file__), "rb").read()] + [open(os.path.join(d, f), "rb").read() for f in sorted(files)]: h.update(blob)
+    for name, path in [("migration_policy.py", os.path.abspath(__file__))] + [(f, os.path.join(d, f)) for f in sorted(files)]:
+        blob = open(path, "rb").read(); h.update(name.encode() + b"\0" + str(len(blob)).encode() + b"\0" + blob + b"\0")
     return h.hexdigest()
 
 

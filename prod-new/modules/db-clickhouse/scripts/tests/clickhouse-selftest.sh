@@ -16,31 +16,36 @@ import hashlib, os, shutil, subprocess, sys
 MOD, CHECK, T, MF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 C = "clickhouse/"
 def tree_digest(root):
+    # stat based (the copies are hardlinks, and every mutation helper replaces the inode): path, mode, size, inode, link target
     h = hashlib.sha256()
     for dp, dn, fn in sorted(os.walk(root)):
         dn.sort()
         for f in sorted(fn):
-            p = os.path.join(dp, f); h.update(p[len(root):].encode()); h.update(oct(os.lstat(p).st_mode).encode())
-            if not os.path.islink(p): h.update(open(p, "rb").read())
+            p = os.path.join(dp, f); st = os.lstat(p)
+            h.update(("%s %o %d %d %s\n" % (p[len(root):], st.st_mode, st.st_size, st.st_ino, os.readlink(p) if os.path.islink(p) else "")).encode())
     return h.hexdigest()
+def own(p):
+    """break a hardlink to the pristine tree before writing"""
+    if os.path.exists(p) and os.lstat(p).st_nlink > 1:
+        b = open(p, "rb").read(); m = os.stat(p).st_mode; os.unlink(p); open(p, "wb").write(b); os.chmod(p, m)
 def sub(rel, old, new, all_=False):
     def f(root):
-        p = os.path.join(root, rel); s = open(p).read()
+        p = os.path.join(root, rel); own(p); s = open(p).read()
         if old not in s: raise SystemExit("mutation anchor not found in %s: %r" % (rel, old))
         open(p, "w").write(s.replace(old, new) if all_ else s.replace(old, new, 1))
     return f
 def append(rel, text):
-    def f(root): open(os.path.join(root, rel), "a").write(text + "\n")
+    def f(root): own(os.path.join(root, rel)); open(os.path.join(root, rel), "a").write(text + "\n")
     return f
 def write(rel, text):
     def f(root):
-        p = os.path.join(root, rel); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(text)
+        p = os.path.join(root, rel); os.makedirs(os.path.dirname(p), exist_ok=True); own(p); open(p, "w").write(text)
     return f
 def rename(a, b):
     def f(root): os.rename(os.path.join(root, a), os.path.join(root, b))
     return f
 def chmod(rel, mode):
-    def f(root): os.chmod(os.path.join(root, rel), mode)
+    def f(root): own(os.path.join(root, rel)); os.chmod(os.path.join(root, rel), mode)
     return f
 def symlink(rel, target):
     def f(root): os.symlink(target, os.path.join(root, rel))
@@ -218,6 +223,13 @@ PARITY = [
  ("parity ACCEPT: a guarded destructive file for its own table", "ACCEPT", write(M5D, "-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY;\n")),
 ]
 MUT += PARITY
+M1S = C + "migrations/0001_events.sql"
+MUT += [
+ ("SETTINGS on events: storage_policy (valid ORDER BY)", "SCHEMA", sub(M1S, "SETTINGS ttl_only_drop_parts = 1, index_granularity = 8192;", "SETTINGS ttl_only_drop_parts = 1, index_granularity = 8192, storage_policy = 'cold';")),
+ ("SETTINGS on events: allow_nullable_key", "SCHEMA", sub(M1S, "SETTINGS ttl_only_drop_parts = 1, index_granularity = 8192;", "SETTINGS ttl_only_drop_parts = 1, allow_nullable_key = 1;")),
+ ("SETTINGS on events: ttl_only_drop_parts not a number", "SCHEMA", sub(M1S, "ttl_only_drop_parts = 1, index_granularity", "ttl_only_drop_parts = 'x', index_granularity")),
+ ("SETTINGS on events: disk", "SCHEMA", sub(M1S, "SETTINGS ttl_only_drop_parts = 1, index_granularity = 8192;", "SETTINGS disk = 's3_main';")),
+]
 roots = []
 ok = bad = 0
 DUMP = os.environ.get("SELFTEST_DUMP") == "1"
@@ -377,13 +389,21 @@ MSG = {
  'parity: DEFAULT dictGet': '0005_x.sql: dictGet(...) is not an allowlisted pure function (no table',
  'parity: MATERIALIZED subquery': '0005_x.sql: a SELECT is allowed only as the body of a materialized vie',
  'parity: DEFAULT call split from its parenthesis': '0005_x.sql: file(...) is not an allowlisted pure function (no table fu',
+ 'SETTINGS on events: storage_policy (valid ORDER BY)': "0001_events.sql: table SETTINGS may only set ['index_granularity', 'tt",
+ 'SETTINGS on events: allow_nullable_key': "0001_events.sql: table SETTINGS may only set ['index_granularity', 'tt",
+ 'SETTINGS on events: ttl_only_drop_parts not a number': "0001_events.sql: table SETTINGS may only set ['index_granularity', 'tt",
+ 'SETTINGS on events: disk': "0001_events.sql: table SETTINGS may only set ['index_granularity', 'tt",
 }
 #MSGEND
+PRIS = os.path.join(T, "pristine"); os.makedirs(PRIS)   # one real copy on the scratch filesystem; every mutant is a tree of hardlinks to it (own() breaks a link before a write)
+shutil.copytree(os.path.join(MOD, "clickhouse"), PRIS + "/clickhouse", ignore=shutil.ignore_patterns("__pycache__"), symlinks=True)
+shutil.copytree(os.path.join(MOD, "scripts"), PRIS + "/scripts", ignore=shutil.ignore_patterns("__pycache__"))
+if MF: shutil.copy(os.path.join(MOD, "module.json"), PRIS + "/module.json")
 def copy(i):
     r = os.path.join(T, "m%03d" % i); os.makedirs(r)
-    shutil.copytree(os.path.join(MOD, "clickhouse"), r + "/clickhouse", ignore=shutil.ignore_patterns("__pycache__"), symlinks=True)
-    shutil.copytree(os.path.join(MOD, "scripts"), r + "/scripts", ignore=shutil.ignore_patterns("__pycache__"))
-    if MF: shutil.copy(os.path.join(MOD, "module.json"), r + "/module.json")
+    shutil.copytree(PRIS + "/clickhouse", r + "/clickhouse", symlinks=True, copy_function=os.link)
+    shutil.copytree(PRIS + "/scripts", r + "/scripts", copy_function=os.link)
+    if MF: os.link(PRIS + "/module.json", r + "/module.json")
     return r
 ctrl = copy(0); roots.append((ctrl, None, None))
 for i, (name, rule, fn) in enumerate(MUT, 1):
@@ -419,5 +439,36 @@ for r, rule, name in roots:
     elif any(l.startswith("FAIL " + rule + ":") and MSG.get(name, "") in l for l in lines) and rc == "1" and name in MSG: ok += 1
     elif DUMP: pass
     else: print("FAIL %r: rule %s did not go RED WITH ITS MESSAGE %r (rc %s, got %s)" % (name, rule, MSG.get(name), rc, sorted({l[:90] for l in lines if l.startswith("FAIL ") and l != "FAIL 0"})[:3])); bad += 1
+
+# ---- the receipt branch of the runner (forced with MIGRATE_POLICY_MODE=receipt; the server is not needed: the refusal comes first)
+def rc_run(d, rcpt):
+    env = {"PATH": os.environ["PATH"], "HOME": T, "MIGRATIONS_DIR": d, "MIGRATE_LOCK_WAIT": "1", "MIGRATE_POLICY_MODE": "receipt"}
+    if rcpt is not None: env["MIGRATE_POLICY_RECEIPT"] = rcpt
+    rr = subprocess.run(["bash", os.path.join(ctrl, "clickhouse/bootstrap/migrate.sh")], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    return rr.returncode == 1 and "REFUSE: policy: MIGRATE_POLICY_RECEIPT is missing or does not match the files this runner sees" in rr.stderr
+def rc_dir(tag):
+    d = os.path.join(T, "rc_" + tag); shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d)
+    return d, subprocess.run(["python3", "-I", os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), "--receipt", d], capture_output=True, text=True).stdout.strip()
+def rc_case(name, want_refused, mutate, drop=False):
+    global ok, bad
+    d, r = rc_dir(str(abs(hash(name))))
+    if mutate: mutate(d)
+    got = rc_run(d, None if drop else r)
+    if got == want_refused: ok += 1
+    else: print("FAIL receipt case %r: runner refused=%s, expected %s" % (name, got, want_refused)); bad += 1
+def add_file(d): open(os.path.join(d, "0005_x.sql"), "w").write("ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")
+def rename_file(d): os.rename(os.path.join(d, "0004_events_add_country.sql"), os.path.join(d, "0004_events_add_countri.sql"))
+def move_bytes(d):
+    a, b = os.path.join(d, "0003_events_hourly_mv.sql"), os.path.join(d, "0004_events_add_country.sql")
+    t3, t4 = open(a).read(), open(b).read(); first, rest = t4.split("\n", 1)
+    open(a, "w").write(t3 + first + "\n"); open(b, "w").write(rest)
+def edit_file(d): open(os.path.join(d, "0004_events_add_country.sql"), "a").write("-- edited\n")
+if not DUMP:
+    rc_case("receipt: the receipt of exactly these files is accepted (control)", False, None)
+    rc_case("receipt: missing receipt is refused", True, None, drop=True)
+    rc_case("receipt: a file added after classification is refused", True, add_file)
+    rc_case("receipt: a renamed file is refused", True, rename_file)
+    rc_case("receipt: bytes moved across a file boundary are refused", True, move_bytes)
+    rc_case("receipt: an edited file is refused", True, edit_file)
 print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
 PY
