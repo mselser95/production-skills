@@ -82,10 +82,23 @@ def _looks_random(v):
     return _entropy(v) >= 3.0 and not _wordy(v)
 
 
+def _segment_ok(seg):
+    """A `/` segment a deep path may have: empty (leading slash), 1-4 digits, 1-3 alphanumerics (v2, x86, src), or word-like."""
+    if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}", seg):
+        return True
+    pairs = [seg[i:i + 2].lower() for i in range(len(seg) - 1) if seg[i].isalpha() and seg[i + 1].isalpha()]
+    return bool(pairs) and sum(c.isdigit() for c in seg) <= 0.15 * len(seg) and sum(p in BIGRAMS for p in pairs) / len(pairs) >= 0.45
+
+
+def _segments_ok(run):
+    return "/" in run and all(_segment_ok(seg) for seg in run.split("/"))
+
+
 def _glued_path(run, t, e0):
     """The ONLY sparing exception for a run that looks random: it ends a file name, `<run>.<1-5 lowercase letters>` that end the word, AND the
-    run itself is wordy or has 4+ slashes (a deep path). A PRECEDING dot never spares a run: `ya29.<random>`, `.<random>` are secrets."""
-    return re.match(r"\.[a-z]{1,5}(?![A-Za-z0-9])", t[e0:e0 + 8]) is not None and (_wordy(run) or run.count("/") >= 4)
+    run is wordy or is a path whose EVERY `/` segment is empty, short, or word-like. The slash COUNT never spares (random base64 has 4+
+    slashes, 1.4 % of the time at 64 chars). A PRECEDING dot never spares a run: `ya29.<random>`, `.<random>` are secrets."""
+    return re.match(r"\.[a-z]{1,5}(?![A-Za-z0-9])", t[e0:e0 + 8]) is not None and (_wordy(run) or _segments_ok(run))
 
 
 def _long_run(m):
@@ -98,6 +111,7 @@ def _long_run(m):
 DOTTED = re.compile(r"(?<![A-Za-z0-9_+/=.-])[A-Za-z0-9_+/=-]{6,200}(?:\.[A-Za-z0-9_+/=-]{6,200}){1,6}")
 NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)([^\s\"'<>,;]{8,200})")
 SECRETISH_NAME = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|APIKEY")
+VARREF = re.compile(r"\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?")   # a shell variable reference only: UPPER_CASE or lower_case, never mixed-case random
 CODEREF = re.compile(r"(?i)(?:os\.)?(?:environ|getenv)|process\.env|system\.getenv|env\[")
 
 
@@ -113,7 +127,7 @@ def _nameval(m):
     name, val = m.group(1), m.group(3)
     if not (SECRET_NAME.search(name) or SECRETISH_NAME.search(name)):
         return m.group(0)
-    if not _plain(val) or val.startswith("$") or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
+    if not _plain(val) or VARREF.fullmatch(val) or val.startswith("$(") or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
         return m.group(0)
     return name + m.group(2) + "[REDACTED]"
 

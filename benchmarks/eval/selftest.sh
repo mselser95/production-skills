@@ -442,6 +442,11 @@ def g(al, n):
 def one(f):  # a token that is its own secret
     return lambda: (lambda t: (t, [t]))(f())
 HEXL = "0123456789abcdef"
+def slashed(n):  # random base64 of n chars FILTERED to those with 4+ slashes (the slash count must never spare a run)
+    while True:
+        t = g(B64, n)
+        if t.count("/") >= 4:
+            return t
 SH = {
     "b64-40": one(lambda: g(B64, 40)), "b64-44=": one(lambda: g(B64, 43) + "="), "url64-40": one(lambda: g(U64, 40)),
     "hex-40": one(lambda: g(HEXL, 40)), "HEX-40": one(lambda: g(HEXL.upper(), 40)),
@@ -459,7 +464,11 @@ SH = {
     "dot-json": lambda: (lambda b: (b + ".json", [b]))(g(B64, 40)),
     "dot-preceded": lambda: (lambda b: ("." + b, [b]))(g(B64, 40)),
     "dot-next": lambda: (lambda b: (b + ".next", [b]))(g(U64, 40)),
-    "numpath-.J7q9": lambda: (lambda b: (b + ".J7q9x", [b]))("/".join(g(string.digits, r.randint(4, 6)) for _ in range(9))),
+    "slash64-json": lambda: (lambda b: (b + ".json", [b]))(slashed(64)),
+    "slash88-json": lambda: (lambda b: (b + ".json", [b]))(slashed(88)),
+    "dollar-15": lambda: (lambda b: ("password=$" + b, [b]))(g(A, 15)),
+    "bcrypt-shape": lambda: (lambda b: ("password=$2b$12$" + b, [b]))(g(A + "./", 53)),
+    "numpath-.J7q9": lambda: (lambda b: (b + ".J7q9x", [b]))("/".join(g(A, r.randint(1, 3)) for _ in range(16))),
 }
 def gone(sec, out):
     return all(x[:16] not in out and x[-16:] not in out for x in sec)
@@ -501,7 +510,7 @@ def mkpath():
         if 32 <= len(p) <= 120:
             return p
 def mknumpath():
-    return "/".join(g(string.digits, r.randint(4, 6)) for _ in range(9)) + r.choice([".go", ".py", ".md", ".json"])
+    return "/".join(g(string.digits, r.randint(1, 4)) for _ in range(16)) + r.choice([".go", ".py", ".md", ".json"])
 def mkid():
     while True:
         ws = words(r.randint(4, 8)); kind = r.choice("skc")
@@ -523,7 +532,8 @@ for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKE
     for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
         os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
 for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "password=${DB_PASSWORD}", "token: <your-token>", "password: ********",
-          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None"):
+          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$db_pass_file",
+          "see 2026/12/07/0042/report.json ok", "see src/v2/x86/internal/handlers/user_service.go ok"):
     lit.append(k.scrub(s) == s)
 rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
 if not all(lit):
@@ -549,6 +559,8 @@ kppmut bd 's|\[0-9a-fA-F-\]+|[0-9a-fA-F]+|; s|all(c in "abcdef" for c in letters
 kppmut bg 's|ENV_MIN_SUBSTR and _plain(v)|ENV_MIN_SUBSTR and _plain(v) and _looks_random(v)|' env-PGPASSWORD-12lc
 kppmut bh 's|    if _glued_path(run, m.string, m.end()):|    if (m.start() > 0 and m.string[m.start() - 1] == ".") or _glued_path(run, m.string, m.end()):|' dot-preceded
 kppmut bi 's|\[a-z\]{1,5}(?!\[A-Za-z0-9\])|[A-Za-z0-9]|' numpath-.J7q9
+kppmut bk 's|_wordy(run) or _segments_ok(run))|_wordy(run) or run.count("/") >= 4)|' slash64-json
+kppmut bl 's|VARREF.fullmatch(val) or val.startswith("$(")|val.startswith("$")|' dollar-15
 kppmut bj 's|    text = NAMEVAL.sub(_nameval, text)|    pass|' text-rule
 kppmut be 's|^ENV_MIN = 6|ENV_MIN = 8|' env-API_KEY-7
 kpmut an lib/keepcell.py 's|    if _glued_path(run, m.string, m.end()):|    if False:|; s|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' path kpdirect
