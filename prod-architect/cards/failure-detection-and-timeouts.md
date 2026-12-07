@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a node decides a peer is dead, with which timeout and heartbeat, and what the system does when the verdict is wrong
 tools: infra-kubernetes, cache-redis
-related: leader-failover-and-sync-replication, fencing-tokens-and-exclusive-ownership, consensus-when-you-need-it, idempotency-and-retries, consensus-timeouts-leases-and-coordination-service, gray-failure-and-differential-observability, clock-source-by-use
+related: leader-failover-and-sync-replication, fencing-tokens-and-exclusive-ownership, consensus-when-you-need-it, idempotency-and-retries, consensus-timeouts-leases-and-coordination-service, gray-failure-and-differential-observability, clock-source-by-use, consumer-group-timeouts-and-rebalance-policy
 ---
 ## When
 Preconditions: You have the measured round-trip distribution between peers (p50, p99, p99.99), the longest pause a process can suffer (garbage collection, disk stall, VM freeze) and a defined action on a dead verdict. [own: the timeout must exceed both the delay tail and the pause]

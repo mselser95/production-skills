@@ -4,7 +4,7 @@ cite: paper:chain-replication-supporting-high
 evidence: moderate
 thresholds: derived
 decision: which replica a failover promotes, and which acknowledgement rule makes that promotion lose nothing the clients were told was committed
-tools:
+tools: broker-kafka
 related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, replication-protocol-fault-model, shared-storage-replicas-for-relational-primary, storage-layers-and-geo-replication, replica-apply-capacity-and-lag-ceiling
 ---
 ## When
@@ -17,6 +17,9 @@ Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writ
 - RPO of seconds: asynchronous replicas with an alert when lag approaches the RPO, and a recorded lost range after each promotion. [own: lag is the loss window]
 - Automate failover through an external coordinator; fence the old leader before promoting (see fencing-tokens-and-exclusive-ownership) and rebuild or rewind it as a follower. [own: the rebuild step needs engine tooling you must provide]
 - The durability-and-recovery card covers the commit setting and log archiving; this card covers only the promotion rule. [own: avoids restating the neighbouring card]
+- On a replicated log broker, set replication factor 3, minimum in-sync replicas 2 and producer acks to all together; with these a topic accepts writes through the loss of 1 broker and keeps every acknowledged message. [own: 3 - 2 = 1 broker may be down; fewer in-sync replicas than 2 refuses writes] [tools: broker-kafka]
+- Keep unclean leader election off on topics that cannot be regenerated: the partition halts rather than promoting a replica missing committed messages. [own: availability bought with a stale leader is silent loss] [tools: broker-kafka]
+- Declare topics as code and fail a check on a replication factor below 3 or a minimum in-sync count at or above the factor, since equal values halt writes on one restart. [own: the shipped topic check enforces exactly this range] [tools: broker-kafka]
 ## Avoid
 - Two nodes that both accept writes after a partition. [own: the histories diverge and cannot be merged without loss]
 - Promoting a lagging replica without recording the lost range. [own: the loss would be silent and unrecoverable]

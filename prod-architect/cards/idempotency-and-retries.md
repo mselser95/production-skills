@@ -4,8 +4,8 @@ cite: paper:idempotence-not-medical-condition
 evidence: moderate
 thresholds: derived
 decision: how retried or redelivered requests are made safe to apply more than once
-tools: db-postgres, cache-redis, broker-kafka
-related: cross-service-transactions, durability-and-recovery, api-versioning-and-compatibility, batch-pipeline-design, change-data-capture, distributed-commit-protocols, durable-workflow-execution, event-sourcing-and-cqrs, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, isolation-level-choice, rate-limiting-and-admission-control, serializable-implementation-choice, unique-id-generation, application-validations-vs-database-constraints, crash-only-design, exactly-once-read-process-write, remote-calls-are-not-local-calls, global-limits-and-aggregates-across-shards, uniqueness-across-partitions-via-log, job-queue-priority-lanes-and-leases
+tools: db-postgres, cache-redis, broker-kafka, broker-nats, broker-sqs
+related: cross-service-transactions, durability-and-recovery, api-versioning-and-compatibility, batch-pipeline-design, change-data-capture, distributed-commit-protocols, durable-workflow-execution, event-sourcing-and-cqrs, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, isolation-level-choice, rate-limiting-and-admission-control, serializable-implementation-choice, unique-id-generation, application-validations-vs-database-constraints, crash-only-design, exactly-once-read-process-write, remote-calls-are-not-local-calls, global-limits-and-aggregates-across-shards, uniqueness-across-partitions-via-log, job-queue-priority-lanes-and-leases, retry-layering-and-schedule-across-call-chain, request-reply-over-broker
 ---
 ## When
 Preconditions: Any caller, queue or client may resend after a timeout, and the operation changes state or money so a duplicate would be visible. [own: trigger rule from our review practice]
@@ -17,6 +17,9 @@ Scale: Needed whenever delivery is at least once; size the dedup window to the l
 - When the effect is external (a payment provider) it cannot share your transaction: write a pending row first, call out with the same key passed downstream, then settle the row; a recovery job re-drives pending rows. [own: standard pattern from operating practice] [tools: db-postgres]
 - Keep keys at least as long as the longest retry horizon, then expire them. [own: retention rule from operating practice]
 - For log consumers, record the last applied offset with the effect in one transaction. [cite: paper:life-beyond-distributed-transactions] [tools: broker-kafka]
+- Mint the message id once when the event is created (for example the outbox row id) and reuse it on every publish attempt; an id minted per attempt cannot be deduplicated. [own: duplicates are detectable only through a shared id]
+- Use a broker dedup window only as a shortcut for quick producer retries, sized at least to the longest retry horizon you accept; the shipped orders stream has a 300 s window, so a relay allowed 30 minutes of retry exceeds it and needs the consumer-side key. [own: 30 minutes is 1800 s, six times 300 s] [tools: broker-nats]
+- Turn content-based dedup off where two legitimate events can have equal bodies and pass the id explicitly, as the shipped queues do. [own: hashing the body merges distinct events] [tools: broker-sqs]
 ```sql
 CREATE TABLE applied_request (
   key text PRIMARY KEY,
