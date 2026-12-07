@@ -32,7 +32,7 @@ RUN=(
  "db-mongo|mongo|mongo-check.sh|mongo-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=\"\"|MANIFEST=1|\"language\": \"mongodb\"|\"language\": \"zz\"|flag|database|mongodb|1"
  "broker-nats|nats|nats-check.sh|nats-selftest.sh|^nats-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=1; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|nats|1"
  "cache-redis|redis|cache-check.sh|cache-selftest.sh|^cache-check: OK\$|README.md|MANIFEST=\"\"; DIR=\"\"|MANIFEST=1; DIR=\"\"|\"language\": \"redis\"|\"language\": \"zz\"|pos|cache|redis|1"
- "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|0"
+ "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|1"
  "db-clickhouse|clickhouse|clickhouse-check.sh|clickhouse-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"clickhouse\"|\"language\": \"zz\"|flag|database|clickhouse|0"
  "broker-sqs|sqs|sqs-check.sh|-|^sqs-check: 0 FAIL\$|image.lock||||||||"
 )
@@ -137,10 +137,15 @@ mkdir -p "$tmp/shim"
 printf '#!/bin/sh\necho "$*" >> "$DOCKER_SHIM_LOG"\nexit 0\n' > "$tmp/shim/docker"; chmod +x "$tmp/shim/docker"
 }
 count() { grep -oE '[0-9]+ ok' "$1" | tail -n 1 | grep -oE '[0-9]+'; }
-# guard TREE_OUT ASM_OUT: the tree announces the manifest cases and runs strictly more cases than the assembled repo
+# tcount FILE: the `would run: N ok` line a module selftest prints under SELFTEST_COUNT_ONLY=1 (it counts the cases of the SAME table that drives the
+# full run, with the same --manifest gate, and executes none). The full tree run is the module's own CI job; this suite takes the tree-side facts from the hook.
+tcount() { sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p' "$1" | tail -n 1; }
+# guard TREE_FACTS ASM_OUT cnt: the tree announces the manifest cases and WOULD run strictly more cases than the assembled repo ran
 # (broker-nats has no case that reads module.json beyond the --manifest rule itself, so its count is the same either way: marker only)
-guard() { grep -qx 'manifest cases: run' "$1" && grep -qx 'manifest cases: skipped (no module.json: assembled repository)' "$2" \
-  && { [ "$3" = 0 ] || [ "$(count "$1")" -gt "$(count "$2")" ]; }; }
+guard() { local t; grep -qx 'manifest cases: run' "$1" && grep -qx 'manifest cases: skipped (no module.json: assembled repository)' "$2" \
+  && { [ "$3" = 0 ] || { t=$(tcount "$1"); [ -n "$t" ] && [ "$t" -gt "$(count "$2")" ]; }; }; }
+# facts DIR OUT cnt: tree-side facts without running the cases (count-only hook, or the announcement alone where the count is not compared)
+facts() { local h=SELFTEST_ANNOUNCE_ONLY; [ "$3" = 0 ] || h=SELFTEST_COUNT_ONLY; env "$h=1" timeout -s KILL 30 bash "$1/scripts/tests/$st" >"$2" 2>&1; }
 
 # module|unit|module selftest|lock (relative to the unit)|verify under the shim (1)|verify runs the module selftest (1)|counts differ (1)
 ROWS=(
@@ -158,8 +163,6 @@ au_verify_body() {
   if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo >"$tmp/$m.asmout" 2>&1; then
     fail "$m: assemble" "$(tail -n 1 "$tmp/$m.asmout")"; return; fi
   cp -R "$mod" "$tmp/vt-$m"
-  # tree run and assembled run in parallel (they are independent)
-  ( bash "$tmp/vt-$m/scripts/tests/$st" >"$tmp/$m.tree" 2>&1; echo $? >"$tmp/$m.tree.rc" ) &
   : >"$tmp/$m.dlog"
   if [ "$verify" = 1 ]; then
     ( PATH="$tmp/shim:$PATH" DOCKER_SHIM_LOG="$tmp/$m.dlog" make -C "$asm/$u" verify >"$tmp/$m.vout" 2>&1; echo $? >"$tmp/$m.vout.rc" ) &
@@ -170,13 +173,18 @@ au_verify_body() {
   wait
   if [ "$stinv" = 1 ]; then cp "$tmp/$m.vout" "$tmp/$m.asm"; cp "$tmp/$m.vout.rc" "$tmp/$m.asm.rc"; fi
   if [ "$verify" = 1 ]; then [ "$(cat "$tmp/$m.vout.rc")" = 0 ] && pass "$m: assembled make verify (docker shim) exits 0" || fail "$m: assembled make verify (docker shim) exits 0" "$(tail -n 3 "$tmp/$m.vout" | tr '\n' ' ')"; fi
-  [ "$(cat "$tmp/$m.tree.rc")" = 0 ] && pass "$m: module tree selftest passes" || fail "$m: module tree selftest passes" "$(tail -n 2 "$tmp/$m.tree" | tr '\n' ' ')"
   [ "$(cat "$tmp/$m.asm.rc")" = 0 ] && pass "$m: the module selftest passes in the assembled repo" || fail "$m: the module selftest passes in the assembled repo" "$(tail -n 3 "$tmp/$m.asm" | tr '\n' ' ')"
-  guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree runs the manifest cases ($(count "$tmp/$m.tree")) and the assembled repo skips them ($(count "$tmp/$m.asm"))" \
-    || fail "$m: manifest-case guard" "tree=$(count "$tmp/$m.tree") asm=$(count "$tmp/$m.asm")"
+  facts "$tmp/vt-$m" "$tmp/$m.tree" "$cnt"
+  guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree announces the manifest cases and would run $(tcount "$tmp/$m.tree") ok, the assembled repo ran $(count "$tmp/$m.asm") (skips them)" \
+    || fail "$m: manifest-case guard" "tree=$(tcount "$tmp/$m.tree") asm=$(count "$tmp/$m.asm")"
+  if [ "$cnt" = 1 ]; then  # the hook must agree with a real run: counted on the assembled copy, it equals what that copy's full run reported
+    facts "$asm" "$tmp/$m.asmfacts" 1
+    [ "$(tcount "$tmp/$m.asmfacts")" = "$(count "$tmp/$m.asm")" ] && pass "$m: the count-only hook equals the real assembled run ($(count "$tmp/$m.asm"))" \
+      || fail "$m: the count-only hook drifted from the real run" "hook=$(tcount "$tmp/$m.asmfacts") real=$(count "$tmp/$m.asm")"
+  fi
   # mutation: a tree copy that lost module.json must trip the guard
   cp -R "$mod" "$tmp/vd-$m"; rm "$tmp/vd-$m/module.json"
-  bash "$tmp/vd-$m/scripts/tests/$st" >"$tmp/$m.lost" 2>&1
+  facts "$tmp/vd-$m" "$tmp/$m.lost" "$cnt"
   guard "$tmp/$m.lost" "$tmp/$m.asm" "$cnt" && fail "$m: mutation: a module tree without module.json trips the guard" || pass "$m: mutation: a module tree without module.json trips the guard"
   if [ "$verify" = 1 ]; then
     exp=$(python3 -I - "$asm/$u/$lock" <<'PY'

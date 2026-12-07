@@ -413,9 +413,13 @@ for i, (name, rule, fn) in enumerate(MUT, 1):
     except SystemExit as e: print("FAIL mutation %r: %s" % (name, e)); bad += 1; continue
     if tree_digest(r) == before: print("FAIL mutation %r changed nothing (vacuous)" % name); bad += 1; continue
     roots.append((r, rule, name))
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` and exit before any check runs. N is counted by the SAME roots list the run iterates (control + every
+# mutation that survived the module.json gate above) plus the same rc_case calls; the repo-side guard compares it with the real assembled run.
+COUNT_ONLY = os.environ.get("SELFTEST_COUNT_ONLY") == "1"; would = 0
+if COUNT_ONLY: would = len(roots); roots = []
 batch = os.path.join(T, "batch.txt")
 open(batch, "w").write("".join("%s\t%d\t\n" % (r, 1 if MF else 0) for r, _, _ in roots))
-out = subprocess.run(["bash", CHECK, "--batch", batch], capture_output=True, text=True).stdout
+out = "" if COUNT_ONLY else subprocess.run(["bash", CHECK, "--batch", batch], capture_output=True, text=True).stdout
 res = {}; cur = None
 for ln in out.splitlines():
     if ln.startswith("### "): cur = ln[4:].rsplit(" ", 1)[0]; res[cur] = [ln.rsplit(" ", 1)[1], []]
@@ -450,7 +454,8 @@ def rc_dir(tag):
     d = os.path.join(T, "rc_" + tag); shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d)
     return d, subprocess.run(["python3", "-I", os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), "--receipt", d], capture_output=True, text=True).stdout.strip()
 def rc_case(name, want_refused, mutate, drop=False):
-    global ok, bad
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
     d, r = rc_dir(str(abs(hash(name))))
     if mutate: mutate(d)
     got = rc_run(d, None if drop else r)
@@ -470,5 +475,6 @@ if not DUMP:
     rc_case("receipt: a renamed file is refused", True, rename_file)
     rc_case("receipt: bytes moved across a file boundary are refused", True, move_bytes)
     rc_case("receipt: an edited file is refused", True, edit_file)
+if COUNT_ONLY: print("would run: %d ok" % would); sys.exit(0)
 print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
 PY

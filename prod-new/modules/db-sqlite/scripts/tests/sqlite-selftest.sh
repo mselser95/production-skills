@@ -22,20 +22,27 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
 idx=0; running=0
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
 throttle() { while [ "$(jobs -rp | wc -l)" -ge 5 ]; do sleep 0.01; done; }
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
+# same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
+CNT=${SELFTEST_COUNT_ONLY:-}
+if [ -z "$CNT" ]; then
 out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then ok=$((ok+1)); echo "PASS control: the real module is green"
 else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
+fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
-BEHAVIOUR_CASES=99
+BEHAVIOUR_CASES=103
+if [ -z "$CNT" ]; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
   if [ "$orc" = 0 ] && [ "$last" = "behaviour: $BEHAVIOUR_CASES ok, 0 failed" ]; then echo "PASS behaviour: $last" > "$T/resB"
   else echo "FAIL behaviour: exit $orc, last line '$last', expected 'behaviour: $BEHAVIOUR_CASES ok, 0 failed' $(grep '^FAIL' <<<"$ob" | head -n 3)" > "$T/resB"; fi ) &
+fi
 seen=" "
 mutnames=()
 mut() { # mut RULE 'shell mutation': the check runs with --only RULE; the first mutation of each rule is ALSO run in full and must agree
-  idx=$((idx+1)); local i=$idx full=0; mutnames[i]="$1"; throttle
+  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx full=0; mutnames[i]="$1"; throttle
   case "$seen" in *" $1 "*) ;; *) full=1; seen="$seen$1 " ;; esac
   (
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"   # test hook: prove a dead mutation job cannot vanish
@@ -115,7 +122,7 @@ mut RUNBOOK 'sub sqlite/observability/RUNBOOK.md "## SqliteCollectorStale" "## S
 # --- behaviour tests of the runner, the collector and the gate; each mutation must turn a named case RED
 bt=$MOD/scripts/tests/sqlite-behaviour-test.py
 bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / explain-check.py'
-  idx=$((idx+1)); local i=$idx; mutnames[i]="$2"; throttle
+  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx; mutnames[i]="$2"; throttle
   (
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"
     fresh "$i"
@@ -150,6 +157,10 @@ bmut refuse refuse-dot 'sub $M "elif tk[0] == (\"p\", \".\"):" "elif False:"'
 bmut refuse refuse-load-extension 'sub $M "t[1].lower() == \"load_extension\"" "t[1].lower() == \"load_extensionx\""'
 bmut refuse keywords-in-comments-strings-triggers-accepted 'sub $M "if first in TXN_WORDS:" "if any(w in st.upper() for w in TXN_WORDS):"'
 bmut race:two two-migrators-both-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
+bmut race:hook ready-hook-signals-when-set 'sub $M "if ready: open(ready, \"a\").close()" "if False: pass"'
+bmut race:hook ready-hook-inert-when-unset 'sub $M "ready = os.environ.get(\"MIGRATE_TEST_READY_FILE\")" "ready = os.environ.get(\"MIGRATE_TEST_READY_FILE\") or \"ready-always\""'
+bmut race:hook migrator-blocks-on-the-write-lock-until-released 'sub $M "conn.execute(\"BEGIN IMMEDIATE\"), \"write lock\")" "conn.execute(\"BEGIN\"), \"write lock\")"'
+bmut race:eight eight-migrators-fresh-db-all-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
 bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.0):" "def retry(fn, what, limit=30.0):
     return fn()"'
 bmut race:retry retry-gives-up-with-a-clean-message 'sub $M "raise SystemExit(\"migrate: %s: the database stayed locked" "raise RuntimeError(\"migrate: %s: the database stayed locked"'
@@ -159,6 +170,7 @@ bmut seed:unseedable seed-unseedable-table-in-a-query-fails-with-hint 'sub $G "i
 bmut seed:unseedable seed-file-supplies-the-rows 'sub $G "\"seed\", t + \".sql\"" "\"seedx\", t + \".sql\""'
 bmut seed:plan plan-table-not-listed-fails 'sub $G "if t_ not in hot and t_ not in scanok:" "if False:"'
 bmut seed:scanok scan-ok-without-reason-fails 'sub $G "if not why.strip(): fail(" "if False: fail("'
+[ -z "$CNT" ] || { echo "would run: $((2 + idx)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut
 wait
 # tally: every launched job must have produced a verdict; a job that died without a result file is a failure naming it
 launched=$((2 + idx))                       # control + behaviour suite + every mutation
