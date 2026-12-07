@@ -15,6 +15,10 @@ Adopted from (read 2026-12-06):
      (allow-list) and a model alias (sonnet|opus|haiku|inherit); description is the routing text.
  [3] Repo rules: install.sh `skills=()` and the dirs on disk must agree; two skills sharing a trigger phrase make routing
      ambiguous (the model sees only descriptions).
+Also: desc-no-exclusion (description needs a 'not for'/'not to'/'do not use' phrase or a ': prod-<other>' hand-off) and
+stale-path (backticked `_shared/..`, `prod-*/..` or skill-relative `references/..` token must exist; placeholders, globs, $VARS,
+URLs, lines saying 'generated/writes/created', and X.example.Y optional files are skipped; scripts/ benchmarks/ etc. are the
+TARGET repo's layout too and are never checked).
 Accepted findings: benchmarks/skill-audit-ledger.tsv, columns path, rule, finding (the exact message), owner, reason,
 expires. A row matches ONE finding, so a second finding of the same rule in the same file is still RED. Owner must be a real
 owner, expiry <= today+90d, the header pins `# max-rows: N` (more rows FAIL; raising N is a visible diff); stale or expired
@@ -30,6 +34,18 @@ DESC_MAX, BODY_MAX, MAX_DAYS = 1024, 500, 90
 BAD_OWNERS = {"", "unassigned", "tbd", "none", "n/a", "na", "todo", "?"}
 NEGATED_RE = re.compile(r"\b(do not|don't|never|not|no)\s+(trigger|invoke|use)\b[^.;]*", re.I)
 WHEN_RE = re.compile(r"\b(use when|use this when|trigger when|invoke when|when the user|first step)\b", re.I)
+# desc-no-exclusion: a routing exclusion is one of these phrasings (the ones the eleven real descriptions use), or a
+# hand-off "<what>: prod-<other>" naming a different skill. A bare "never"/"only" is NOT enough.
+EXCL_RE = re.compile(r"\b(not for|not to|not when|do not use|don't use|do not trigger|do not invoke|not the right)\b", re.I)
+HANDOFF_RE = re.compile(r"[\w)\"]:\s*(prod-[a-z0-9-]+)")
+# stale-path: a backticked token is a repo path only if its first segment is a top-level dir of the audited tree
+# (derived, never hardcoded) or it is references/<file> relative to the skill. These never are repo paths:
+BT_RE = re.compile(r"`([^`\n]+)`")
+GEN_RE = re.compile(r"\b(generated|gitignored|git-ignored|created|writes?|written|emitted|output|produced)\b", re.I)
+# Only namespaces that are unambiguously THIS repo's are checked: top-level dirs named _* (_shared) or prod-* (a skill).
+# scripts/ benchmarks/ registries/ verification/ ... are ALSO the layout of the TARGET repo a skill describes
+# (scripts/verify-standard.sh, benchmarks/load/baseline.md), so a miss there is not evidence of staleness.
+TOPS = set()  # top-level dirs of the audited tree, set in main()
 FINDINGS = []
 
 
@@ -126,6 +142,31 @@ def local_refs(text):
     return sorted(out)
 
 
+def stale_paths(root, sd, rel_file, text):
+    """Yield (token) for each backticked repo-path token in text that does not exist."""
+    for line in text.split("\n"):
+        if GEN_RE.search(line):
+            continue
+        for m in BT_RE.finditer(line):
+            for tok in m.group(1).split():
+                tok = tok.strip("\"',;()").rstrip(".:")
+                tok = re.sub(r"(:\d+(-\d+)?|#.*)$", "", tok)
+                if "/" not in tok or tok.endswith("/") or re.search(r"[<>*$\u2026{}\[\]|=~]|://|\.\.\.|^[/.-]|//", tok):
+                    continue
+                first = tok.split("/")[0]
+                if first == "references":
+                    base = sd
+                elif first in TOPS:
+                    base = root
+                else:
+                    continue
+                full = os.path.join(base, tok)
+                stem, ext = os.path.splitext(full)
+                # an org-specific optional file ships only as X.example.Y (gitignored copy target): not stale
+                if not os.path.exists(full) and not os.path.exists(stem + ".example" + ext):
+                    yield tok
+
+
 def audit_skill(root, s, corpus):
     sd = os.path.join(root, s)
     md = os.path.join(sd, "SKILL.md")
@@ -146,6 +187,8 @@ def audit_skill(root, s, corpus):
             add(p, "desc-len", "description %d chars > %d" % (len(desc), DESC_MAX))
         if not WHEN_RE.search(NEGATED_RE.sub(" ", desc)):
             add(p, "desc-when", "description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)")
+        if not (EXCL_RE.search(desc) or any(m.group(1) != name for m in HANDOFF_RE.finditer(desc))):
+            add(p, "desc-no-exclusion", "description never says when NOT to use it (no 'not for'/'not to' clause or ': prod-<other>' hand-off)")
         if re.search(r"</?[a-z]+>", desc):
             add(p, "desc-xml", "description contains an XML tag")
     if name and (len(name) > 64 or not re.fullmatch(r"[a-z0-9-]+", name) or re.search("anthropic|claude", name)):
@@ -156,6 +199,15 @@ def audit_skill(root, s, corpus):
     for r in local_refs(re.sub(r"-\n\s*", "-", text)):  # a path wrapped after a hyphen
         if not os.path.exists(os.path.join(sd, r)):
             add(p, "link-missing", "points at %s which does not exist" % r)
+    docs = [(p, text)]
+    for dp, dn, fn in os.walk(os.path.join(sd, "references"), followlinks=True):
+        dn.sort()
+        for f in sorted(fn):
+            if f.endswith(".md"):
+                docs.append((s + "/" + os.path.relpath(os.path.join(dp, f), sd), read(os.path.join(dp, f)) or ""))
+    for dp_, dt in docs:
+        for tok in sorted(set(stale_paths(root, sd, dp_, dt))):
+            add(dp_, "stale-path", "names %s which does not exist in the tree" % tok)
     # reachability of reference files
     rd = os.path.join(sd, "references")
     files = []
@@ -294,6 +346,8 @@ def main(argv):
     if ledger is None:
         ledger = os.path.join(root, "benchmarks", "skill-audit-ledger.tsv")
     skills, nested = discover(root)
+    TOPS.clear()
+    TOPS.update(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and (d.startswith("_") or d.startswith("prod-")))
     for n in nested:
         add(n + "/SKILL.md", "skill-nested", "SKILL.md below the top level is invisible to install.sh and the loader")
     corpus = [read(os.path.join(root, "install.sh")) or ""]
