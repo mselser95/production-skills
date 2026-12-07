@@ -252,9 +252,15 @@ with tempfile.TemporaryDirectory() as td:
             oa, ea = pa.communicate()
             case("park-b-migrates-fully-while-a-is-parked", not miss and held and rb.returncode == 0 and rb.stdout.count("applied ") == 3 and count(db, "schema_migrations") == 3,
                  "miss=%r held=%s rb=%s %s" % (miss, held, rb.returncode, rb.stderr[-100:]))
-            vers = [v for (v,) in sqlite3.connect(db).execute("SELECT version FROM schema_migrations ORDER BY version")]
+            vers = []
+            if rb.returncode == 0:              # B died => no ledger to read: leave vers empty so the case FAILS with its own message
+                vc = sqlite3.connect(db)
+                try: vers = [v for (v,) in vc.execute("SELECT version FROM schema_migrations ORDER BY version")]
+                finally: vc.close()
             case("park-late-migrator-exit-0-applies-nothing", pa.returncode == 0 and "applied " not in oa and vers == [1, 2, 3] and fingerprint(db) == after_b,
                  "rc=%s applied=%r versions=%s unchanged=%s %s" % (pa.returncode, oa[:60], vers, fingerprint(db) == after_b, ea[-150:]))
+        # SMOKE ONLY: no mutation proves these two cases can fail (whether eight migrators overlap is up to the scheduler). The witness for the
+        # unlocked-peek mutation (the locked re-read of the ledger) is race:park above, which builds the interleaving.
         if W("race", "eight"):
             allok, once, tb = True, True, ""
             for rnd in range(5):                    # fresh database each round: the open + WAL switch + first BEGIN race
