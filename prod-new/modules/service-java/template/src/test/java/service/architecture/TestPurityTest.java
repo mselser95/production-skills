@@ -7,6 +7,7 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.EvaluationResult;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,20 @@ class TestPurityTest {
           new String[] {"management", "tests depend only on the allowlist"},
           new String[] {"ioclass", "tests depend only on the allowlist"},
           new String[] {"getresource", "tests use no reflection"},
-          new String[] {"processhandle", "tests start no process"});
+          new String[] {"processhandle", "tests start no process"},
+          new String[] {"writestring", "tests write no files"},
+          new String[] {"printwriter", "tests write no files: no writer on a path"},
+          new String[] {"formatter", "tests write no files: no writer on a path"},
+          new String[] {"logging", "tests depend only on the allowlist"},
+          new String[] {"urlfile", "tests depend only on the allowlist"},
+          new String[] {"newoutputstream", "tests write no files"},
+          new String[] {"serviceloader", "tests depend only on the allowlist"},
+          new String[] {"methodref", "not even by method reference"},
+          new String[] {"testfactory", "tests depend only on the allowlist"},
+          new String[] {"extension", "tests depend only on the allowlist"},
+          new String[] {"obsread", "tests read no file but the observability registry"},
+          new String[] {"httpfile", "tests write no files: no file body handler"},
+          new String[] {"tofile", "tests write no files: no file body handler"});
 
   @Test
   void theRealTestsStayInsideTheAllowlist() {
@@ -46,8 +60,30 @@ class TestPurityTest {
             .importPackages("service");
     assertTrue(tests.size() > 5, "the test classes were not imported");
     for (ArchRule rule : TestPurity.rules("service..")) {
-      assertFalse(rule.evaluate(tests).hasViolation(), rule.getDescription());
+      EvaluationResult result = rule.evaluate(tests);
+      assertFalse(
+          result.hasViolation(),
+          rule.getDescription() + ": " + result.getFailureReport().getDetails());
     }
+    tests.stream()
+        .filter(c -> c.getPackageName().equals("service.architecture"))
+        .forEach(c ->
+            assertTrue(
+                TestPurity.isRuleClass(c),
+                c.getName() + " is in the architecture zone but is not a pinned rule class"));
+  }
+
+  @Test
+  void exemptionsAreByFullyQualifiedNameNeverByPackage() {
+    JavaClasses fixtures = new ClassFileImporter().importPackages("service.archfixtures.tests");
+    assertTrue(fixtures.size() > 5, "the fixtures were not imported");
+    fixtures.forEach(c -> {
+      assertFalse(TestPurity.isRuleClass(c), c.getName() + " must not be a rule class");
+      assertFalse(TestPurity.isRegistryReader(c), c.getName() + " must not be the reader");
+    });
+    assertTrue(
+        TestPurity.isRuleClass(new ClassFileImporter().importClass(TestPurity.class)),
+        "the pinned rule class is exempt");
   }
 
   @Test

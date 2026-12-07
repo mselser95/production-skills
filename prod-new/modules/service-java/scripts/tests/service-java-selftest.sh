@@ -149,8 +149,8 @@ mut dockerfile "single stage" "multi-stage" Dockerfile 'FROM ${RUNTIME_IMAGE}' '
 # targets
 mut targets "verify without mutation" "verify must depend on mutation" Makefile 'verify: check-fast mutation sbom audit' 'verify: check-fast sbom audit'
 mut targets "verify without check-fast" "verify must depend on check-fast" Makefile 'verify: check-fast mutation sbom audit' 'verify: mutation sbom audit'
-mut targets "check-fast without arch test" "check-fast does not run architectureTest" Makefile 'spotlessCheck test architectureTest' 'spotlessCheck test'
-mut targets "check-fast without format" "check-fast does not run spotlessCheck" Makefile 'spotlessCheck test architectureTest' 'test architectureTest'
+mut targets "check-fast without arch test" "check-fast does not run architectureTest" Makefile 'console=plain architectureTest; rc' 'console=plain true; rc'
+mut targets "check-fast without format" "check-fast does not run spotlessCheck" Makefile 'console=plain spotlessCheck test; rc' 'console=plain test; rc'
 mut targets "check-fast without preflight" "check-fast must depend on preflight" Makefile 'check-fast: preflight' 'check-fast:'
 mut targets "failure swallowed" "ignores failure" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) pitest || true'
 mut targets "ok line removed" "does not print its final" unit.mk '@echo "architecture: ok"' '@true'
@@ -236,7 +236,7 @@ rootProject.name'
 m_rm_jqwik() { rm "$U/src/test/resources/jqwik.properties"; }
 mutfn build-files "pinned file removed" "pinned build file is missing" m_rm_jqwik
 mut build-argv "-D property" "not on the allowlist" unit.mk '$(IN) $(GRADLE) spotlessCheck compileJava' '$(IN) $(GRADLE) -Dorg.gradle.dependency.verification=off spotlessCheck compileJava'
-mut build-argv "-x task" "not on the allowlist" Makefile 'spotlessCheck test architectureTest' 'spotlessCheck test architectureTest -x spotlessCheck'
+mut build-argv "-x task" "not on the allowlist" Makefile 'spotlessCheck test; rc=$$?' 'spotlessCheck test -x spotlessCheck; rc=$$?'
 mut build-argv "verification lenient" "not on the allowlist" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) --dependency-verification=lenient pitest'
 mut build-argv "offline dropped" "offline-test must" unit.mk 'GRADLE_OFFLINE=1 $(IN) $(GRADLE) --offline' 'GRADLE_OFFLINE=1 $(IN) $(GRADLE)'
 mut build-argv "|| : swallow" "swallows a failure" unit.mk '$(IN) $(GRADLE) pitest' '$(IN) $(GRADLE) pitest || :'
@@ -404,6 +404,19 @@ mut test-sources "@Tag the build could filter" "uses @Tag" $T1 'class LedgerTest
 mut test-sources "abstract class holding tests" "abstract class" $T1 'class LedgerTest {' 'abstract class LedgerTest {'
 mut test-sources "cited test is not a @Test" "cited test shell/ServiceTest.java::servesHealthReadinessWritesMetricsAndDrains is not a real" src/test/java/service/shell/ServiceTest.java '  @Test
   void servesHealthReadinessWritesMetricsAndDrains' '  void servesHealthReadinessWritesMetricsAndDrains'
+mut test-sources "extension import in a test" "JUnit extension surface" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;'
+mut test-sources "extension condition in a test" "JUnit extension surface" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExecutionCondition;'
+mut test-sources "file writer in a test" "a file write" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+import java.io.FileWriter;'
+mut test-sources "file writer in the architecture zone" "a file write" src/test/java/service/architecture/TestPurityTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+import java.io.FileWriter;'
+mut test-sources "ServiceLoader in a test" "ServiceLoader" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+import java.util.ServiceLoader;'
+mut targets "check-fast runs both test tasks in one invocation" "ONE Gradle invocation" Makefile 'spotlessCheck test; rc=$$?' 'spotlessCheck test architectureTest; rc=$$?'
+mut targets "check-fast verdict reads the tree, not the copies" "must give --results" Makefile ' --results "$$snap/results"' ''
+mut targets "check-fast copies nothing out before the next task" "copy the test task's XML out" Makefile 'cp -R $(UNIT_DIR)build/test-results/test "$$snap/results/test"' 'true'
 mut test-sources "build tolerates zero tests" "failOnNoDiscoveredTests" build.gradle.kts 'failOnNoDiscoveredTests = true' 'failOnNoDiscoveredTests = false' all
 mut test-sources "build filters tags" "filters tags" build.gradle.kts 'useJUnitPlatform()' 'useJUnitPlatform { excludeTags("slow") }'
 
@@ -418,7 +431,7 @@ mutrep() { local name="$1" msg="$2" fn="$3" good="${4:-}"
   [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = test-reports ] || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh; mkdir -p "$W/sn$id"; "$CHECK" --snapshot "$W/sn$id" "$U" >/dev/null 2>&1; EXP="$W/sn$id/expected.txt"; "$fn"
-    if [ -f "$W/sn$id/unit-check.sh" ]; then out="$("$W/sn$id/unit-check.sh" --test-reports --expected "${EXPOVERRIDE:-$EXP}" "$U" 2>&1 || true)"; else out="no snapshot copy"; fi
+    if [ -f "$W/sn$id/unit-check.sh" ]; then out="$("$W/sn$id/unit-check.sh" --test-reports --expected "${EXPOVERRIDE:-$EXP}" ${RESULTSDIR:+--results "$RESULTSDIR"} "$U" 2>&1 || true)"; else out="no snapshot copy"; fi
     if [ -n "$good" ]; then
       if [ "$out" = "service-java-check: test-reports ok" ]; then echo ok >"$W/r$id"; else echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"; fi
     elif grep -Eq "^FAIL test-reports: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (test-reports / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
@@ -433,13 +446,23 @@ r_nocited() { mkrep test 10 0 0 0 none; mkrep architectureTest 3 0 0 0 none; }
 r_missing() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; sed -i.bak '1,2d' "$U/build/test-results/test/TEST-s.xml"; sed -i.bak '1i <testsuite name="s" tests="10" skipped="0" failures="0" errors="0">' "$U/build/test-results/test/TEST-s.xml"; rm -f "$U/build/test-results/test/TEST-s.xml.bak"; }
 r_extra() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; printf '<testsuite name="f" tests="1" skipped="0" failures="0" errors="0"><testcase classname="service.core.ForgedTest" name="itPasses()"/></testsuite>\n' >"$U/build/test-results/test/TEST-forged.xml"; }
 r_nosnap() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; EXPOVERRIDE=/nonexistent; }
+# the verdict reads ONLY the copied results: a tree XML a later task rewrote as passed changes nothing
+r_copy_skip() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; RESULTSDIR="$W/res$id"; mkdir -p "$RESULTSDIR"
+  cp -R "$U/build/test-results/test" "$RESULTSDIR/test"; cp -R "$U/build/test-results/architectureTest" "$RESULTSDIR/architectureTest"
+  mkrep test 10 0 0 1; cp -R "$U/build/test-results/test" "$RESULTSDIR/test_skipped"; rm -rf "$RESULTSDIR/test"; mv "$RESULTSDIR/test_skipped" "$RESULTSDIR/test"
+  mkrep test 10 0 0 0; }
+r_copy_good() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; RESULTSDIR="$W/res$id"; mkdir -p "$RESULTSDIR"
+  cp -R "$U/build/test-results/test" "$RESULTSDIR/test"; cp -R "$U/build/test-results/architectureTest" "$RESULTSDIR/architectureTest"
+  mkrep test 10 1 0 0; }
+mutrep "reports: a runtime-disabled test is red though the tree XML was rewritten as passed" "test reports 1 skipped" r_copy_skip
+mutrep "reports: a failing tree XML does not matter when the copied results are good" "" r_copy_good good
 mutrep "reports: a good run is green" "" r_good good
 mutrep "reports: zero tests discovered" "test discovered zero tests" r_zero
 mutrep "reports: one skipped" "test reports 1 skipped" r_skip
 mutrep "reports: one failure" "test reports 1 failures" r_fail
 mutrep "reports: one error" "test reports 1 errors" r_err
 mutrep "reports: architecture task ran nothing" "architectureTest discovered zero tests" r_arch_zero
-mutrep "reports: a task left no XML" "no TEST-\*.xml under build/test-results/architectureTest" r_none
+mutrep "reports: a task left no XML" "no TEST-\*.xml for task architectureTest" r_none
 mutrep "reports: cited tests absent" "does not appear in the runner's reports" r_nocited
 mutrep "reports: an expected test did not report" "expected test .* did not report" r_missing
 mutrep "reports: a test the sources do not declare" "which the pre-run sources do not declare" r_extra
@@ -664,6 +687,7 @@ if [ -f "$ASM" ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = ancest
   for lay in single monorepo; do
     rm -rf "${W:?}/asm-$lay"
     if [ "$lay" = monorepo ]; then
+      if [ ! -d "$MOD/../service-go" ] || [ ! -d "$MOD/../monorepo-root" ]; then bad "assembled monorepo precondition: the sibling modules service-go and monorepo-root must be present beside service-java in the tree (partial archive?)"; continue; fi
       python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout monorepo --module monorepo-root --unit service-go:catalog --unit service-java:app --slot OWNER=acme --slot REPO=acme-repo --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay/services/app"
     else
       python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout single --module service-java --slot SERVICE=app --slot OWNER=acme --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay"
@@ -673,6 +697,34 @@ if [ -f "$ASM" ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = ancest
   done
 else
   echo "assembled-repository cases: skipped (no scripts/assemble.py beside the module)"
+fi
+
+# the declared-set parser ignores a @Test in a comment and counts a real one after a block comment
+if [ -z "${SELFTEST_ONLY:-}" ]; then
+  fresh; f="$U/src/test/java/service/core/LedgerTest.java"
+  python3 -I - "$f" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read().rstrip()
+assert s.endswith("}")
+s = s[:-1] + """
+  // @Test
+  void lineDecoy() {}
+
+  /* @Test */
+  void blockDecoy() {}
+
+  /** @Test in a javadoc */
+  void docDecoy() {}
+
+  /* a comment */ @Test
+  void realAfterComment() {}
+}
+"""
+open(p, "w").write(s)
+PY
+  mkdir -p "$W/snd"; "$CHECK" --snapshot "$W/snd" "$U" >/dev/null 2>&1
+  if grep -q ' realAfterComment$' "$W/snd/expected.txt" && ! grep -Eq ' (lineDecoy|blockDecoy|docDecoy)$' "$W/snd/expected.txt"; then ok; else bad "declared-set parser: a commented @Test entered the set, or a real one after a comment did not: $(grep -E 'Decoy|realAfter' "$W/snd/expected.txt" | tr '\n' ' ')"; fi
 fi
 
 # native mode never produces a verdict that counts: advisory, and refused under CI=true

@@ -8,7 +8,9 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.AccessTarget;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaConstructorCall;
 import com.tngtech.archunit.core.domain.properties.HasName;
 import com.tngtech.archunit.lang.ArchRule;
 import java.util.List;
@@ -48,46 +50,120 @@ final class TestPurity {
           "MethodHandle",
           "MethodType",
           "CallSite");
-  private static final Set<String> JAVA_IO_DENIED =
+  private static final Set<String> JAVA_IO_TYPES =
       Set.of(
-          "FileOutputStream",
-          "FileWriter",
-          "RandomAccessFile",
-          "FileDescriptor",
-          "File",
-          "FileInputStream",
-          "FileReader",
-          "Console");
-  private static final Set<String> JUNIT_DENIED = Set.of("Assumptions");
+          "ByteArrayOutputStream",
+          "ByteArrayInputStream",
+          "IOException",
+          "UncheckedIOException",
+          "Serializable",
+          "Closeable",
+          "Flushable",
+          "StringWriter",
+          "StringReader",
+          "PrintStream",
+          "PrintWriter",
+          "InputStream",
+          "OutputStream",
+          "Reader",
+          "Writer",
+          "BufferedReader",
+          "BufferedWriter",
+          "InputStreamReader",
+          "OutputStreamWriter");
+  private static final Set<String> JAVA_UTIL_DENIED =
+      Set.of(
+          "ServiceLoader",
+          "Scanner",
+          "Formatter",
+          "Formattable",
+          "ResourceBundle",
+          "PropertyResourceBundle",
+          "ListResourceBundle");
+  private static final Set<String> JUNIT_TYPES =
+      Set.of(
+          "Test",
+          "Assertions",
+          "DisplayName",
+          "BeforeEach",
+          "AfterEach",
+          "BeforeAll",
+          "AfterAll",
+          "Nested");
+  private static final Set<String> JAVA_NET_TYPES =
+      Set.of(
+          "URI",
+          "URLEncoder",
+          "URLDecoder",
+          "InetSocketAddress",
+          "InetAddress",
+          "ConnectException",
+          "SocketTimeoutException",
+          "UnknownHostException");
+  private static final Set<String> NIO_FILE_TYPES = Set.of("Path", "Files");
+  private static final Set<String> HTTP_TYPES =
+      Set.of(
+          "HttpClient",
+          "HttpHeaders",
+          "HttpRequest",
+          "HttpResponse",
+          "HttpTimeoutException",
+          "HttpConnectTimeoutException");
   private static final Set<String> PRIMITIVES =
       Set.of("void", "long", "int", "boolean", "byte", "short", "char", "float", "double");
-  private static final String[] ALLOWED_PACKAGES = {
-    "java.util",
+  // Whole packages only where every type in them is pure value code or an in-memory library; every
+  // package that can reach a file, a socket or a class loader is listed by TYPE above instead.
+  private static final String[] PURE_PACKAGES = {
     "java.time",
     "java.math",
-    "java.text",
-    "java.net",
-    "java.nio.file",
+    "java.util.regex",
+    "java.util.function",
+    "java.util.stream",
+    "java.util.concurrent",
     "java.nio.charset",
-    "java.security",
     "java.lang.annotation",
     "java.lang.runtime",
-    "javax.net.ssl",
-    "com.sun.net.httpserver",
-    "org.junit.jupiter.api",
-    "org.junit.jupiter.params",
-    "net.jqwik.api",
-    "io.opentelemetry",
+    "org.junit.jupiter.api.function",
+    "net.jqwik.api.constraints",
+    "net.jqwik.api.arbitraries",
+    "io.opentelemetry.api",
+    "io.opentelemetry.context",
+    "io.opentelemetry.sdk",
     "io.micrometer",
     "io.prometheus",
     "org.jspecify.annotations"
   };
+  // The pinned rule classes: the only test classes that may use ArchUnit's own API. Named by
+  // fully-qualified name (never by package), and each is a pinned file of the unit.
+  private static final Set<String> RULE_CLASSES =
+      Set.of(
+          "service.architecture.ArchitectureTest",
+          "service.architecture.CorePurity",
+          "service.architecture.PurityNegativeTest",
+          "service.architecture.TestPurity",
+          "service.architecture.TestPurityTest");
+  // The one test that reads a file (the observability registry), by fully-qualified name.
+  private static final String REGISTRY_READER = "service.shell.ObservabilityContractTest";
 
   private static String outer(JavaClass c) {
     String name = c.getName();
     String pkg = c.getPackageName();
     String rest = name.substring(pkg.isEmpty() ? 0 : pkg.length() + 1);
     return rest.contains("$") ? rest.substring(0, rest.indexOf('$')) : rest;
+  }
+
+  private static String outerName(JavaClass c) {
+    String name = c.getName();
+    return name.contains("$") ? name.substring(0, name.indexOf('$')) : name;
+  }
+
+  /** True for a pinned rule class (by fully-qualified name, nested classes included). */
+  static boolean isRuleClass(JavaClass c) {
+    return RULE_CLASSES.contains(outerName(c));
+  }
+
+  static boolean isRegistryReader(JavaClass c) {
+    return REGISTRY_READER.equals(outerName(c));
   }
 
   static boolean allowed(JavaClass c) {
@@ -105,23 +181,36 @@ final class TestPurity {
     return switch (pkg) {
       case "java.lang" -> !JAVA_LANG_DENIED.contains(outer);
       case "java.lang.invoke" -> INVOKE_BOOTSTRAP.contains(outer);
-      case "java.io" -> !JAVA_IO_DENIED.contains(outer);
+      case "java.io" -> JAVA_IO_TYPES.contains(outer);
       case "java.nio" -> true;
-      default -> allowedElsewhere(pkg, outer);
+      case "java.nio.file" -> NIO_FILE_TYPES.contains(outer);
+      case "java.net" -> JAVA_NET_TYPES.contains(outer);
+      case "java.net.http" -> HTTP_TYPES.contains(outer);
+      case "java.util" -> !JAVA_UTIL_DENIED.contains(outer);
+      case "java.util.concurrent.atomic", "java.util.concurrent.locks" -> true;
+      case "org.junit.jupiter.api" -> JUNIT_TYPES.contains(outer);
+      case "net.jqwik.api" ->
+          Set.of(
+                  "Property",
+                  "ForAll",
+                  "Provide",
+                  "Arbitraries",
+                  "Arbitrary",
+                  "Example",
+                  "Combinators",
+                  "AfterFailureMode",
+                  "EdgeCasesMode",
+                  "FixedSeedMode",
+                  "GenerationMode",
+                  "ShrinkingMode",
+                  "ArbitrarySupplier")
+              .contains(outer);
+      default -> pureEverywhere(pkg);
     };
   }
 
-  private static boolean allowedElsewhere(String pkg, String outer) {
-    if (pkg.equals("java.util") && outer.equals("ServiceLoader")) {
-      return false;
-    }
-    if (pkg.equals("org.junit.jupiter.api") && JUNIT_DENIED.contains(outer)) {
-      return false;
-    }
-    if (pkg.startsWith("org.junit.jupiter.api.condition")) {
-      return false;
-    }
-    for (String allowed : ALLOWED_PACKAGES) {
+  private static boolean pureEverywhere(String pkg) {
+    for (String allowed : PURE_PACKAGES) {
       if (pkg.equals(allowed) || pkg.startsWith(allowed + ".")) {
         return true;
       }
@@ -199,8 +288,10 @@ final class TestPurity {
         noClasses()
             .that()
             .resideInAPackage(scope)
-            .and()
-            .doNotHaveSimpleName("ObservabilityContractTest")
+            .and(
+                DescribedPredicate.not(
+                    DescribedPredicate.describe(
+                        "the registry reader", TestPurity::isRegistryReader)))
             .should()
             .callMethodWhere(targetOwner(simpleName("Files")))
             .as("tests read no file but the observability registry"),
@@ -224,11 +315,63 @@ final class TestPurity {
                                 "setDefaultUncaughtExceptionHandler|getAllStackTraces|getStackTrace"
                                     + "|setContextClassLoader|getContextClassLoader"))))
             .as("tests touch no process-wide state: no thread hooks"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .callMethodWhere(
+                targetOwner(simpleName("BodyHandlers").or(simpleName("BodyPublishers")))
+                    .and(target(HasName.Predicates.nameMatching("ofFile.*")))
+                    .or(
+                        targetOwner(simpleName("Path"))
+                            .and(target(HasName.Predicates.nameMatching("toFile|toUri")))))
+            .as("tests write no files: no file body handler, no Path.toFile"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .callConstructorWhere(
+                DescribedPredicate.describe(
+                    "a stream or writer built on a file name",
+                    (JavaConstructorCall c) ->
+                        Set.of("PrintStream", "PrintWriter", "Formatter", "Scanner")
+                                .contains(c.getTargetOwner().getSimpleName())
+                            && !c.getTarget().getRawParameterTypes().isEmpty()
+                            && Set.of("java.lang.String", "java.io.File", "java.nio.file.Path")
+                                .contains(c.getTarget().getRawParameterTypes().get(0).getName())))
+            .as("tests write no files: no writer on a path"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .accessTargetWhere(
+                DescribedPredicate.describe(
+                    "a method reference to exit, halt, a reflection call or Runtime",
+                    (com.tngtech.archunit.core.domain.JavaAccess<?> a) ->
+                        a.getTarget() instanceof AccessTarget.MethodReferenceTarget
+                            && (a.getTarget().getOwner().getSimpleName().equals("Runtime")
+                                || (a.getTarget().getOwner().getSimpleName().equals("System")
+                                    && a.getTarget()
+                                        .getName()
+                                        .matches(
+                                            "exit|load|loadLibrary|getenv|getProperty|setProperty"))
+                                || a.getTarget()
+                                    .getOwner()
+                                    .getName()
+                                    .startsWith("java.lang.reflect")
+                                || a.getTarget().getOwner().getSimpleName().equals("ClassLoader")
+                                || (a.getTarget().getOwner().getSimpleName().equals("Class")
+                                    && a.getTarget()
+                                        .getName()
+                                        .matches(
+                                            "forName|newInstance|getMethod.*|getDeclared.*|getField.*|getConstructor.*|getClassLoader|getResource.*")))))
+            .as("tests never exit or halt the JVM, not even by method reference"),
         classes()
             .that()
             .resideInAPackage(scope)
-            .and()
-            .resideOutsideOfPackage("service.architecture..")
+            .and(
+                DescribedPredicate.not(
+                    DescribedPredicate.describe("a pinned rule class", TestPurity::isRuleClass)))
             .should()
             .onlyDependOnClassesThat(allowedDependency)
             .as("tests depend only on the allowlist"));

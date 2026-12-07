@@ -69,32 +69,45 @@ cannot be edited away in the same PR (a PR that edits the workflow itself runs i
 
 `make check-fast` does not take the verdict from files the tests can write. Before Gradle runs, the gate and the set
 of declared tests (`@Test`, `@ParameterizedTest`, `@Property`, `@ArchTest` in top-level classes, parsed from the
-sources) are copied to a temp directory outside the unit. After Gradle exits 0 that COPY requires the runner's XML
-to report exactly that set (class and method), nothing skipped, aborted, failed, extra or missing, and every test
-`production.yaml` cites. Then a CANARY: the unit is copied outside the tree, the gate checks the copy still passes its own
-rules, one fixed edit is applied to `core/Ledger.java` (a deposit subtracts), and `gradlew test` on the copy must
-FAIL with at least one failed test; a suite that stays green cannot fail ("the test run cannot fail"). The
-canary costs one more compile and test run (see timings). Test classes are held to an ArchUnit allowlist over
-BYTECODE (`TestPurity`: own packages, JUnit, jqwik, `java.util`/`time`/`math`/`net`, read-only `Files`; no
-`System.exit`, `Runtime`, reflection, method handles, processes, file writes, `opentest4j` aborts or `Assumptions`;
-the text rule in the check is only the early gate). The JDK's Security Manager is gone, so nothing stops a test from
-calling `System.exit`: it is caught because the executed set no longer equals the declared one.
-What a test can still write, in container mode (the default): the unit tree and `build/` inside the container (sources,
-`production.yaml`, the XML reports before Gradle writes its own), and `/tmp` there. It cannot reach the host: the
-snapshot directory holding the gate copy and the expected-test set, the canary copy and the verdict step all live
-on the host side of the container boundary, and the verdict never reads a file the test wrote without comparing it
-with the host-side set. Forging a report adds an undeclared test (RED), hiding a test removes a declared one (RED),
-rewriting the tree is caught when the canary copy must still pass the gate, and a suite that cannot fail is RED at the
-canary. Threat model, said plainly: the canary only catches a suite that cannot fail BY MISTAKE (hollow, or tests that
-never reach the core). A test that detects it is running on the patched copy (reads the core source or class, a
-process-wide property, `/proc`, the JVM beans) and behaves honestly only there can pass the canary; what stops it is
-the ArchUnit allowlist over test bytecode (`TestPurity`: no file reads outside the observability test, no
-`java.io.File`, no `ProcessHandle`, no `java.lang.management`, no `System` properties, environment or standard
-streams, no thread hooks, no `getResource*`), each with a planted fixture. With that allowlist disabled it is not
-stopped; string literals such as `/proc` are invisible to bytecode rules and only the missing APIs keep them harmless.
+sources) are copied to a directory outside the unit. Each test task then runs in its OWN Gradle invocation
+(`spotlessCheck test`, then `architectureTest`), and on the host side, as soon as a task ends and before the next one
+starts, its XML is copied into that directory. The verdict (`--test-reports --results`) reads only those copies, so a
+test of the later task cannot rewrite what the earlier one reported: it requires exactly the declared set (class and
+method), nothing skipped, aborted, failed, extra or missing (a test disabled at run time by an extension is a
+skipped testcase: RED), and every test `production.yaml` cites. Then a CANARY: the unit is copied outside the tree,
+the gate checks the copy still passes its own rules, one fixed edit is applied to `core/Ledger.java` (a deposit
+subtracts), and `gradlew test` on the copy must FAIL with at least one failed test; a suite that stays green cannot
+fail ("the test run cannot fail"). The canary costs one more compile and test run (see timings).
+Test classes are held to an ArchUnit allowlist over BYTECODE (`TestPurity`) that names TYPES, not packages: the
+unit's own packages, a short list of JUnit and jqwik types (`Test`, `Assertions`, `Property`, `ForAll`, ...), pure
+value packages (`java.time`, `java.math`, `java.util.regex|function|stream|concurrent`), a few `java.io`, `java.net`
+and `java.nio.file` types by name (`Path` and `Files`; no `File*`, `URL`, `FileChannel`, `Scanner`, `Formatter`,
+`ServiceLoader`, `java.util.logging`), and nothing from `org.junit.jupiter.api.extension`, `TestFactory`, `Tag`, or
+the `condition` annotations, so no extension, condition or factory can disable or rewrite a test at run time. Call
+rules cover what an allowed type can still do: no `System.exit` (also as a method reference), `Runtime`, reflection,
+method handles, processes, file writes (`Files`, `PrintWriter(path)`, file body handlers), `opentest4j` aborts or
+`Assumptions`; only the observability test, by fully-qualified name, reads a file. No class is exempt by package:
+the five rule classes in `service.architecture` that must use ArchUnit's own API are exempt by name (and are pinned
+files), so a new class there is held to the same allowlist. The text rule in the check is only the early gate. The
+JDK's Security Manager is gone, so nothing stops a test from calling `System.exit`: it is caught because the
+executed set no longer equals the declared one.
+What a test can still write, in container mode (the default): the unit tree and `build/` inside the container
+(sources, `production.yaml`, other tasks' reports) and `/tmp` there, if it got past the allowlist. It cannot reach
+the host: the snapshot directory (gate copy, expected set, copied reports), the canary copy and the verdict step
+live on the host side of the container boundary. The tree itself is writable (a read-only mount of the unit is NOT
+done), so a test that got past the allowlist could still rewrite sources for the next invocation; the allowlist and
+the canary copy's own gate run are what stop that, not the filesystem. Forging a report adds an undeclared test
+(RED) or changes nothing the verdict reads, hiding a test removes a declared one (RED), and a suite that cannot fail
+is RED at the canary. Threat model, said plainly: the canary only catches a suite that cannot fail BY MISTAKE (hollow,
+or tests that never reach the core). A test that detects it is running on the patched copy (reads the core source or
+class, a process-wide property, `/proc`, the JVM beans) and behaves honestly only there can pass the canary; what
+stops it is the allowlist over test bytecode, each rule with a planted fixture. With that allowlist disabled it is
+not stopped; string literals such as `/proc` are invisible to bytecode rules and only the missing APIs keep them
+harmless.
 Native mode (`JAVA_NATIVE=1`) has no such boundary (the tests run as the gate's user and own the snapshot
 directory), so it is ADVISORY: it prints that the result does not count and `make check-fast` exits non-zero under
-`CI=true`. Measured warm, the Gradle part took 22 s and the canary 22 s (`make check-fast` 47 s end to end).
+`CI=true`. Measured warm, the Gradle part took 22 s and the canary 22 s (`make check-fast` 47 s end to end; the
+second Gradle invocation adds a JVM start of a few seconds).
 
 ## Changing the unit
 

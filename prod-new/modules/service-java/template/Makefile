@@ -19,7 +19,9 @@ preflight:
 # reports are removed first. The verdict is NOT read from files the test JVM can write: before the run the gate and
 # the expected test set (parsed from the sources) are copied to a directory outside the unit; once Gradle exits 0
 # that COPY compares the runner's XML with the expected set, class by class, and refuses skipped, aborted, extra
-# or missing tests. Last, a CANARY: the unit is copied outside the tree, one fixed behaviour-changing edit is applied
+# or missing tests. Each test task runs in its OWN Gradle invocation and its XML is copied into the snapshot
+# directory (outside the unit) before the next task starts, so a test of a later task cannot rewrite what an
+# earlier one reported; the verdict reads only those copies. Last, a CANARY: the unit is copied outside the tree, one fixed behaviour-changing edit is applied
 # to the core there, and the same test task must FAIL on it: a suite that stays green cannot fail (hollow, or forging).
 # The canary costs one more compile and test run (measured in README).
 # Gradle part: format check (Spotless / google-java-format), compile with Error Prone + NullAway at
@@ -28,8 +30,12 @@ check-fast: preflight
 	@if [ -n "$$JAVA_NATIVE" ]; then echo "check-fast: ADVISORY: JAVA_NATIVE=1 runs the tests as the gate's own user, so a test could forge the verdict; this result does not count" >&2; if [ "$$CI" = true ]; then echo "check-fast: refused under CI=true in native mode (run it in the container)" >&2; exit 1; fi; fi
 	rm -rf $(UNIT_DIR)build/test-results
 	snap="$$(mktemp -d)" && $(UNIT_DIR)gates/unit-check.sh --snapshot "$$snap" && { \
-	  $(IN) ./gradlew --no-daemon --console=plain spotlessCheck test architectureTest; rc=$$?; \
-	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --test-reports --expected "$$snap/expected.txt" $(UNIT_DIR); rc=$$?; fi; \
+	  mkdir -p "$$snap/results"; \
+	  $(IN) ./gradlew --no-daemon --console=plain spotlessCheck test; rc=$$?; \
+	  if [ $$rc -eq 0 ]; then cp -R $(UNIT_DIR)build/test-results/test "$$snap/results/test"; rc=$$?; fi; \
+	  if [ $$rc -eq 0 ]; then $(IN) ./gradlew --no-daemon --console=plain architectureTest; rc=$$?; fi; \
+	  if [ $$rc -eq 0 ]; then cp -R $(UNIT_DIR)build/test-results/architectureTest "$$snap/results/architectureTest"; rc=$$?; fi; \
+	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --test-reports --expected "$$snap/expected.txt" --results "$$snap/results" $(UNIT_DIR); rc=$$?; fi; \
 	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --canary "$$snap" $(UNIT_DIR); rc=$$?; fi; \
 	  rm -rf "$$snap"; exit $$rc; }
 	@echo "check-fast: ok (preflight, spotless, error prone + nullaway, junit + jqwik, archunit, runner totals)"

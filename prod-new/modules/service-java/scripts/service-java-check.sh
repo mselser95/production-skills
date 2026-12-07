@@ -86,13 +86,14 @@
 #   manifest         (--manifest only) module.json: id == directory, every template file matches a placement glob
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-manifest=0; only=""; dir=""; repin=0; reports=0; expected=""; snapshot=""; split=""; split_rest=""; split_table=""; canary_mode=""; canary_arg=""
+manifest=0; only=""; dir=""; repin=0; reports=0; expected=""; snapshot=""; split=""; split_rest=""; split_table=""; canary_mode=""; canary_arg=""; results=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --manifest) manifest=1; shift ;;
     --repin) repin=1; shift ;;
     --test-reports) reports=1; shift ;;
     --expected) [ "$#" -ge 2 ] || exit 2; expected="$2"; shift 2 ;;
+    --results) [ "$#" -ge 2 ] || exit 2; results="$2"; shift 2 ;;
     --snapshot) [ "$#" -ge 2 ] || exit 2; snapshot="$2"; shift 2 ;;
     --canary) [ "$#" -ge 2 ] || exit 2; canary_mode="run"; canary_arg="$2"; shift 2 ;;
     --canary-patch) [ "$#" -ge 2 ] || exit 2; canary_mode="patch"; canary_arg="$2"; shift 2 ;;
@@ -104,14 +105,14 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ -n "$dir" ]; then d="$dir"; elif [ -d "$here/template" ]; then d="$here/template"; else d="$here"; fi
-exec python3 -I -B - "$d" "$manifest" "$only" "$here" "$repin" "${BASH_SOURCE[0]}" "$reports" "$expected" "$snapshot" "$split" "$split_rest" "$split_table" "$canary_mode" "$canary_arg" <<'PY'
+exec python3 -I -B - "$d" "$manifest" "$only" "$here" "$repin" "${BASH_SOURCE[0]}" "$reports" "$expected" "$snapshot" "$split" "$split_rest" "$split_table" "$canary_mode" "$canary_arg" "$results" <<'PY'
 import fnmatch, hashlib, json, os, re, sys, tomllib
 import xml.etree.ElementTree as ET
 
 d, manifest, only, here = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4]
 repin, selfpath, reports = sys.argv[5] == "1", os.path.abspath(sys.argv[6]), sys.argv[7] == "1"
 expected_f, snapshot_d, split_f, split_rest, split_table = sys.argv[8:13]
-canary_mode, canary_arg = sys.argv[13:15]
+canary_mode, canary_arg, results_d = sys.argv[13:16]
 fails = []
 RULES = ["files", "wrapper-pin", "exact-pins", "build-no-version", "locking", "verification", "toolchain",
          "image-digest", "dockerfile", "targets", "static-analysis", "forbidden-deps", "zones", "arch-test",
@@ -291,10 +292,10 @@ if reports:
     seen_names = set()
     seen_keys = set()
     for task in ("test", "architectureTest"):
-        rdir = os.path.join(d, "build/test-results", task)
+        rdir = os.path.join(results_d, task) if results_d else os.path.join(d, "build/test-results", task)
         xmls = sorted(x for x in (os.listdir(rdir) if os.path.isdir(rdir) else []) if x.startswith("TEST-") and x.endswith(".xml"))
         if not xmls:
-            fail("test-reports", "no TEST-*.xml under build/test-results/%s: the task did not run, or ran nothing" % task); continue
+            fail("test-reports", "no TEST-*.xml for task %s in the copied results: the task did not run, or ran nothing" % task); continue
         tot = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
         for x in xmls:
             try:
@@ -566,11 +567,23 @@ for t in ("check-fast", "verify", "test", "preflight"):
         fail("targets", "missing target " + t)
 if "check-fast" in rules:
     rec = " ".join(rules["check-fast"]["rec"])
+    gtoks = set()
+    for seg in rec.split(";"):
+        if "gradlew" in seg:
+            gtoks |= set(seg.split())
     for tok in ("spotlessCheck", "test", "architectureTest"):
-        if tok not in rec:
+        if tok not in gtoks:
             fail("targets", "check-fast does not run " + tok)
     if "preflight" not in rules["check-fast"]["pre"]:
         fail("targets", "check-fast must depend on preflight")
+    # each test task in its own Gradle invocation, its XML copied out before the next one starts, and the verdict reads the copies
+    for l in rec.split(";"):
+        if "gradlew" in l and re.search(r"\btest\b", l) and "architectureTest" in l:
+            fail("targets", "check-fast runs test and architectureTest in ONE Gradle invocation: a later task's tests could rewrite the earlier task's reports")
+    if not re.search(r"cp -R [^;]*build/test-results/test [^;]*results/test.*gradlew[^;]*architectureTest", rec, re.S):
+        fail("targets", "check-fast must copy the test task's XML out of the unit BEFORE the architectureTest invocation")
+    if "--results" not in rec:
+        fail("targets", "check-fast must give --results (the copied reports) to the verdict step: it may not read the tree's build/test-results")
 if "verify" in rules:
     for p in ("check-fast", "mutation"):
         if p not in rules["verify"]["pre"]:
@@ -777,7 +790,10 @@ def elide_dependencies(t):
     return t, None
 PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", "gates/in-jdk.sh", "gates/base-check.sh", "settings.gradle.kts", "gradle.properties", "gradlew",
              "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar", "image.lock",
-             ".dockerignore", ".gitignore", ".editorconfig", "src/test/resources/jqwik.properties", "build.gradle.kts"]
+             ".dockerignore", ".gitignore", ".editorconfig", "src/test/resources/jqwik.properties", "build.gradle.kts",
+             "src/test/java/service/architecture/ArchitectureTest.java", "src/test/java/service/architecture/CorePurity.java",
+             "src/test/java/service/architecture/PurityNegativeTest.java", "src/test/java/service/architecture/TestPurity.java",
+             "src/test/java/service/architecture/TestPurityTest.java"]
 WF = ".github/workflows/java-unit.yml"
 def find_workflow():
     for c in (os.path.join(d, WF), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(d))), WF)):
@@ -809,7 +825,7 @@ PINS = {
     ".github/workflows/java-unit.yml": "1f0f4c4925bf7c70bac7b8a42ede11029ce633c4c5a8cfbb04010d1050c99d90",
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
-    "Makefile": "365145f6943740abd4da7cda522705ff6d7a76ff98ce5ab26b7c8e5f33b00917",
+    "Makefile": "cdcf3e2660ee5dc53b0ffc1f04801499774a31e5893ac0625820ebc0cb3e3dfa",
     "build.gradle.kts": "8547951257726ed47227d089a953d6f40566c0699ad02dc2e048450e1392a90a",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
     "gates/in-jdk.sh": "be48360d101fee55af4cac305d63a88e682071f0c71b430303e5221bc6acac57",
@@ -820,6 +836,11 @@ PINS = {
     "gradlew.bat": "ad2fac6060c5b929bed15d428e09483e52747d0120874346861ad4ec324af64c",
     "image.lock": "1ad50c2724f5db4f5b08741bfbcf0a25ea265331353ebca62a89a8f9a4cf0dde",
     "settings.gradle.kts": "a7932bbaa4f2ed58cd2e82a77c0ed13bb2e6749c9029795e4e2be88c63109378",
+    "src/test/java/service/architecture/ArchitectureTest.java": "3ed11a0e4a671515c82f47e3898011c697566fb955d3be5403635ce2d15d9ee2",
+    "src/test/java/service/architecture/CorePurity.java": "c6f58a6e67cdd9b24bd07e7525ae6dcac27f3d99a88dfc3cf14294a3b148f6cc",
+    "src/test/java/service/architecture/PurityNegativeTest.java": "7da155912b3f593b740a19ed727dddef70447bdbe88b285202031a0b76baca4f",
+    "src/test/java/service/architecture/TestPurity.java": "153932d32f2ed84679d37969c33dc19ced8b21aae335d2f7d8f4ec67c51963c7",
+    "src/test/java/service/architecture/TestPurityTest.java": "5a743f939c31da1aa5a82ce89fd9613926fae97c328f84d7158f0ee101ae39dd",
     "src/test/resources/jqwik.properties": "de0961a430a01e9c1a66133dc730aca79ae6d47c50b90300b2ad9989dd968a33",
     "unit.mk": "def3ed313d1ed2ba522404f69956518855664c004e3ff5e6af1e978629022403",
 }
@@ -1102,6 +1123,11 @@ BAN = [(r"\bSystem\s*\.\s*exit\s*\(", "System.exit"), (r"\bRuntime\b", "Runtime 
        (r"\bProcessBuilder\b|\bProcessHandle\b|\.\s*halt\s*\(|\bsun\.|\bjdk\.internal\b", "a process, a halt or an internal API"),
        (r"\bfail\s*\(\s*\)\s*;\s*//", "x")]
 BAN = BAN[:-1]
+BAN += [(r"\borg\.junit\.jupiter\.api\.extension\b|@\s*(\w+\.)*(ExtendWith|RegisterExtension|TestFactory|TestTemplate|AddLifecycleHook)\b|\b(ExecutionCondition|TestExecutionListener|LauncherSessionListener)\b|\bnet\.jqwik\.api\.lifecycle\b",
+         "the JUnit extension surface (extensions, conditions, factories, templates, lifecycle hooks) that can disable or rewrite a test at run time"),
+        (r"\bServiceLoader\b", "ServiceLoader (it loads engines and extensions by name)"),
+        (r"\b(FileWriter|FileOutputStream|FileInputStream|FileReader|RandomAccessFile|FileChannel|FileHandler)\b|\bFiles\s*\.\s*(write\w*|newOutputStream|newBufferedWriter|copy|move|delete\w*|createFile|createTemp\w*|createDirector\w*|setLastModifiedTime|setPosixFilePermissions)\b",
+         "a file write (the verdict's inputs live on a disk a test could reach)")]
 for f in TESTS:
     rel = os.path.relpath(f, d)
     code = strip_java_strings(open(f, encoding="utf-8", errors="replace").read())
@@ -1203,7 +1229,7 @@ for f in java_files("src/main/java/service/core"):
 for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray"):
     if not os.path.isfile(os.path.join(d, "src/test/java/service/archfixtures/%s/Bad.java" % need)):
         fail("core-purity", "no planted violation fixture for the %s family" % need)
-for need in ("exit", "halt", "forname", "reflect", "invoke", "abort", "assume", "filewrite", "process", "channel", "fileread", "sysprop", "getenv", "stdout", "threadhook", "management", "ioclass", "getresource", "processhandle"):
+for need in ("exit", "halt", "forname", "reflect", "invoke", "abort", "assume", "filewrite", "process", "channel", "fileread", "sysprop", "getenv", "stdout", "threadhook", "management", "ioclass", "getresource", "processhandle", "writestring", "printwriter", "formatter", "logging", "urlfile", "newoutputstream", "serviceloader", "methodref", "testfactory", "extension", "obsread", "httpfile", "tofile"):
     if not os.path.isfile(os.path.join(d, "src/test/java/service/archfixtures/tests/%s/Bad.java" % need)):
         fail("core-purity", "no planted violation fixture for the test-code family %s" % need)
     if '"%s"' % need not in (rd("src/test/java/service/architecture/TestPurityTest.java") or ""):
