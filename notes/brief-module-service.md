@@ -61,3 +61,13 @@ Three "independent" sources (exit status, console summary, report file) were all
 - **Test sources are an allowlist of calls, not a list of forbidden names**: the unit's own code, the assertion API, a short list of pure builtins. A scanner that crashes on new syntax must fail cleanly, naming file and line.
 - **The gate script the verdict step executes must not be writable by the tests** (a test rewrote it and the run printed ok).
 - **In a monorepo the unit must say who runs its gate, structurally** (the root matrix workflow covering it), and a freshly assembled repository in either layout must pass the unit's own gate — that is a selftest case, with a sibling service present.
+
+## Addendum to the sixth lesson (2026-12-07, fourth review of service-ruby): nothing inside the test process is sealed, and a canary is detectable
+
+One ordinary test file read the nonce out of its own process memory, reopened the verdict descriptor through the process filesystem, daemonised to exit 0, and forged only when the core still had its unpatched text, so the canary copy saw honest tests. Consequences:
+
+- **The load-bearing layer is what test code is ALLOWED to express**: an allowlist of constants and calls (the unit's own code, the assertion API, pure value classes, one pinned temp-dir helper). Process, file, directory, reflection, globals, output and any path literal are refused by construction. Build this first, not last.
+- The canary and the parent-side checks are defence in depth and catch honest mistakes (a suite that cannot fail); they do not stop a test that can inspect the core or its own process.
+- Run the suite sandboxed anyway (read-only root, own pid namespace, no capabilities), and treat a child that forked or daemonised as red.
+- A test of a gate's check must be behavioural (a hostile suite that turns green when the check is gone), not "the patch text did not apply".
+- State the threat model in the README: an attacker who gets arbitrary code past the test-source rule can forge the verdict, which is why that rule is pinned infrastructure covered by the base-ref check.
