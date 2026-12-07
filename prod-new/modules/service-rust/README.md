@@ -52,6 +52,14 @@ name that is not declared does not compile. `observability/*.yaml` is compared
 with that table in both directions: name, type and label keys
 (`tests/observability_contract.rs`).
 
+Alert rules live in `observability/alerts/service.rules.yml` over exactly those
+series (HTTP 5xx ratio, rejected-events ratio, units-conservation violation,
+telemetry errors, head evictions, build-info absent), each with a firing and a
+quiet case in `service.rules.test.yml` (run by CI's `module-rules` job under
+promtool; the image is pinned in `observability/image.lock`). Every alert links
+to its entry in `observability/RUNBOOK.md`. The two ratio alerts need a minimum
+request rate, so zero traffic never alerts.
+
 ## HTTP surface, auth and limits
 
 `GET /healthz`, `GET /metrics`, `GET /balance` are open. `POST /deposit` and
