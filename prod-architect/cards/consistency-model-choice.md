@@ -28,6 +28,7 @@ operations:
 - A single global consistency setting for every operation. [own: costs and needs differ per operation]
 - Promising both full consistency and availability during a partition. [cite: paper:brewer-s-conjecture-feasibility]
 - Assuming eventual consistency is safe for invariants that span objects. [cite: paper:highly-available-transactions]
+- Treating every inconsistency alike: a stale read is a timeliness fault that waiting repairs, while a lost, duplicated or contradictory record is an integrity fault that never heals and needs checking and repair; spend coordination on integrity first, and give an invariant strong timeliness only when users act on it immediately. [cite: ddia1:ch12]
 ## Trade-offs
 Reverse when measured p99 latency or partition errors cost more than the anomalies of a weaker model, or the reverse for the stronger one.
 Stronger models cost latency and availability and simplify application code; weaker models invert both. The failure case to price is the partition, and the common case to price is the extra round trip.

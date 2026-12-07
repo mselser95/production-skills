@@ -19,6 +19,7 @@ Scale: Jobs lasting more than a few minutes on more than 10 workers, where a wor
 - Read inputs from a replayable source (an object store file, a log with retention) so the root of the lineage exists. [own: lineage ends at an input that can be read again] [tools: broker-kafka]
 - Make every transformation deterministic and side-effect free, or tag it, as a retried task must give the same output. [own: a non-deterministic task changes output between attempts]
 - Expect recompute to reach past the failed step when intermediate output lives on worker local disk: a lost worker reruns even its completed tasks; and launch backup copies of the last running tasks so one slow machine does not set the job's finish time. [cite: paper:mapreduce]
+- Pick the recovery unit from the preemption odds when batch tasks share capacity with higher-priority work: with per-task loss probability q and n tasks, the chance that some task is lost is 1 - (1 - q)^n, so q = 1% and n = 200 gives about 87%; restart a whole job only when that figure is small, otherwise retry per task. [cite: ddia1:ch10] [own: 1 - 0.99^200 is about 0.87; q is an assumed figure to measure]
 ## Avoid
 - Using lineage for fine-grained updates of shared state, such as a counter updated by many tasks; no coarse recorded transformation describes them. [cite: paper:resilient-distributed-datasets]
 - Writing results to an external system from inside a transformation; a recomputation repeats the write. [own: recompute turns each side effect into a duplicate]
