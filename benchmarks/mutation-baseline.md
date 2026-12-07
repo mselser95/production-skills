@@ -63,7 +63,7 @@ here would be a threshold nobody derived.
 | `changeset-check-selftest.sh` | 49 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 252 |
-| `evidence-cache-ci-selftest.sh` | 41 |
+| `evidence-cache-ci-selftest.sh` | 48 |
 | `evidence-record-selftest.sh` | 94 |
 | `evidence-shard-selftest.sh` | 107 |
 | `gate-cache-wiring-selftest.sh` | 122 |
@@ -85,7 +85,7 @@ here would be a threshold nobody derived.
 | `monorepo-root-tail-selftest.sh` | 222 |
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
-| `pr-workflow-graph-selftest.sh` | 67 |
+| `pr-workflow-graph-selftest.sh` | 80 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 186 |
 | `selection-to-assemble-selftest.sh` | 89 |
@@ -102,4 +102,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7697** |
+| **total** | **7717** |
