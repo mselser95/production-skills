@@ -3253,3 +3253,11 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - PR #100 merged (e1f21c63): 25 cards, 150/150 sources covered, ledger 1 row; accuracy review fixed 2 blockers + 6 warnings. Master: card-lint 136 ok.
 - service-ruby round 4 NOT OK (canary detectable, in-process seal broken via process memory). Addendum to lesson six: test-source allowlist is the load-bearing layer. Fifth pass running; PHP and Java told.
 - Open: PR #99 (dotnet, CI 23/23 on 048cd4a9, Opus review running); db-cassandra-reg merging master; service-java closing four items; service-php fourth pass; db-sqlserver module.
+
+### 2026-12-07 (later) — PR #101 merged; PHP accepted
+- PR #101 merged (b1763f19): db-cassandra registered. Heap guard strict (leading zero refused), own-prefixed scripts pinned, repo.yaml block style parsed, parity guards library rows (70). Follow-ups: HEAP_NEWSIZE > MAX_HEAP not refused; the unit's repo.yaml reader is lenient (root check is strict).
+- service-php: Opus OK to register after five rounds (13/13 real attacks RED; read-only copy, judge loaded and pinned first, allowlist by class). `make verify` not validated on the last head (host load). Registration running on b13/service-php-reg.
+- service-ruby: sixth pass (one owner per test class, fixed test-class shape, sandbox argument validation) at 000523ab, Opus round 6 running against its own exit criterion.
+- service-java: three layers staged, real Gradle proof still owed (agent finishing). service-dotnet (PR #99): hardened head ff1b6ce9 in Opus re-review; open security finding: base-check runs from the head ref.
+- db-sqlserver module at 1ac122b0 (b13/db-sqlserver), Opus first review running. OWNER decision pending: may agents accept the vendor licence for the live lane.
+- Seventh lesson + addendum in notes/brief-module-service.md.
