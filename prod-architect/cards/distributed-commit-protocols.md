@@ -9,7 +9,7 @@ related: cross-service-transactions, isolation-level-choice, consensus-when-you-
 ---
 ## When
 Preconditions: One transaction must change data in two or more databases you operate, each database supports a prepare step, and you know the coordinator's round trip to every participant and its log sync time. [own: prepare support and the two latencies size the protocol]
-Scale: Locks are held from prepare until the decision arrives, about 2 x RTT + 2 x sync_ms longer than a local commit; on one hot row that caps throughput near 1 / hold time (RTT 1 ms and sync 1 ms gives about 250 commits per second per row). [own: arithmetic, two message rounds and two log syncs assumed]
+Scale: From its own prepare a participant holds locks for about one round trip to the coordinator plus two log syncs (the coordinator's decision and its own commit) beyond a local commit, plus the wait for the slowest other participant; on one hot row that caps throughput near 1 / hold time (RTT 1 ms and 1 ms syncs gives about 3 ms, so roughly 330 commits per second per row). [own: arithmetic on one message round trip and two syncs]
 ## Choose
 - Use two-phase commit only when all participants are databases under your control, the transactions are short and the rows are not hot; the participants vote, the coordinator logs the decision, then they finish. [own: restricts the protocol to where its locking cost is bounded]
 - Use the prepare facility of the engine itself (a prepared transaction in the first named engine, XA in the second) and set the cap on prepared transactions above zero, since the first engine's default disables it. [own: the feature must be enabled before use]
@@ -20,6 +20,7 @@ Scale: Locks are held from prepare until the decision arrives, about 2 x RTT + 2
 ## Avoid
 - Two-phase commit over a link or participant with unbounded latency. [own: lock hold time becomes unbounded]
 - Heuristic commit or abort by an operator without recording it. [own: participants can end up with different outcomes]
+- Three-phase commit as a fix for blocking: it assumes bounded message delay and no partitions, so on a real network a slow node is indistinguishable from a dead one and participants can decide differently; use consensus-backed commit instead. [own: the extra phase removes blocking only under timing assumptions a network does not give]
 - Prepared transactions left to accumulate. [own: they hold locks and block vacuum or log truncation]
 ## Trade-offs
 Atomic commit hides intermediate states and costs two rounds, held locks and a blocking window if the coordinator dies between phases; consensus-backed commit removes the blocking at the price of a majority round and more infrastructure; a saga gives availability and exposes intermediate states. Reverse from 2PC to a saga when hold time x row rate approaches 1 (contention) or in-doubt incidents recur.

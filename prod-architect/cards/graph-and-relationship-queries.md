@@ -17,7 +17,7 @@ Scale: A traversal examines about f^d edges: f = 50 at depth 3 is 125000, at dep
 - For read-heavy social-style graphs serve one-hop neighbour lists from a cache keyed by node, invalidated on edge writes. [cite: paper:tao] [tools: cache-redis]
 - Precompute reachability or closures only when edge writes are rare, since each write can touch every pair across it. [own: update cost grows with the number of affected pairs]
 - Adopt a dedicated graph engine only if variable-length path queries over deep graphs are the main workload and indexed relational p99 misses your budget at depth 4 or more. [own: adoption trigger tied to the f^d cost]
-- Authorization relations are a graph problem with latency needs; see authorization-model-choice. [own: cross-reference to the card that owns it]
+- Authorization relations are a graph problem with latency needs; see authorization-model-choice. [own: authorization checks are multi-hop relationship traversals with a latency budget, which that card sizes]
 ## Avoid
 - Unbounded recursion in production queries. [own: runaway cost per the f^d growth]
 - Super-nodes with millions of edges returned in one query; paginate by edge cursor. [own: one node's fan-out dominates the total]

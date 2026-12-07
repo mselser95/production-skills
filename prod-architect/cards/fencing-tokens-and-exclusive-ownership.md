@@ -16,7 +16,7 @@ Scale: A pause after the holder last checked its lease and before its write open
 - Object or key-value store: use the store's conditional write on a version or entity tag, with the token inside the guarded record. [own: conditional writes are the store's compare-and-set]
 - Message consumers: stamp each produced message with the token and let the downstream consumer drop stale-token messages. [own: the consumer is the guarded resource]
 - Resources with no conditional write: make the operation idempotent, or route writes through one gatekeeper that checks tokens. [own: fallback when the resource cannot compare]
-- Renew the lease at one third of its term so two renewals can fail before expiry, and treat the lease as expired a clock-skew bound early, judged by the holder's monotonic clock. [own: tolerates lost renewals and skew]
+- Renew the lease at one third of its term so two renewals can fail before expiry, and have the holder treat it as expired early by a margin for clock-rate drift: the holder's monotonic clock and the grantor's can run at rates differing by a small fraction e, so margin = e x term. [own: a rate difference accumulates over the term, so the margin scales with the term]
 - For efficiency-only locks that avoid duplicate work, an expiring key suffices if a double run is cheap and harmless. [own: classification by cost of failure]
 ## Avoid
 - Assuming a lock is still held after any pause without re-checking at the resource. [own: the lease may have expired during the pause]

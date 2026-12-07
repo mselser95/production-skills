@@ -9,7 +9,7 @@ related: partitioning-and-rebalancing, index-and-access-path-choice, load-balanc
 ---
 ## When
 Preconditions: Data is partitioned by a primary key, queries exist on another attribute, and you know their rate and the partition count N. [own: N and the query rate set the cost of scattering]
-Scale: A scatter query waits for the slowest of N shards: if each is slow with probability p, the chance at least one is slow is 1 - (1-p)^N, so p = 1% and N = 10 gives about 9.6%, N = 100 gives about 63%. [own: probability arithmetic that assumes shards are independent]
+Scale: A scatter query waits for the slowest of N shards: if each is slow with probability p, the chance at least one is slow is 1 - (1-p)^N, so p = 0.5% with N = 20 gives 1 - 0.995^20, about 9.5%, and N = 60 gives about 26%. [own: probability arithmetic that assumes shards are independent]
 ## Choose
 - Local indexes (each partition indexes its own rows): cheap writes, but reads must scatter to all N partitions. Use for rare or batch queries. [own: the write cost stays on one shard] [tools: db-mongo]
 - Global indexes (partitioned by the indexed value): reads touch one partition and writes touch a second one. Update them asynchronously and accept lag, or transactionally (several distributed SQL stores do) and pay an atomic commit across two partitions on every write (see distributed-commit-protocols). [own: the cost moves from reads to writes either as lag or as commit latency]
@@ -19,7 +19,7 @@ Scale: A scatter query waits for the slowest of N shards: if each is slow with p
 - Use consistent hashing or a fixed pool of virtual shards: adding the Nth node then moves about 1/N of keys, and many virtual shards per node make the moved unit small. [cite: paper:consistent-hashing-random-trees]
 ## Avoid
 - Scatter queries on the user-facing hot path. [own: tail latency per the Scale-line formula]
-- Synchronous cross-partition index updates inside one request. [own: couples availability of two shards]
+- Synchronous cross-partition index updates inside one request, unless the store commits them atomically (then accept that latency, see distributed-commit-protocols); a hand-made two-step update can leave index and data different after a crash. [own: without atomic commit a crash between the two writes leaves them inconsistent]
 - A shard map hard coded in clients. [own: every rebalance would need a client release]
 ## Trade-offs
 Local indexes shift cost to reads, global ones to writes and lag. Reverse a global index when its lag exceeds the staleness users accept; reverse a local one when scatter p99 misses the budget.

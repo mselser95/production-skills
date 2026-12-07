@@ -18,7 +18,7 @@ Scale: State = keys x bytes per key x retention window; restore time after a fai
 - Event-event joins: join within a window equal to the largest expected gap between matching events plus the lateness bound, then drop the state. [cite: paper:dataflow-model]
 - Co-partition the inputs by the join key with the same partition count. [own: matching keys must meet in one task] [tools: broker-kafka]
 - Use event time with a watermark and choose a lateness policy per pipeline: drop, side output, or update the result. [cite: paper:millwheel]
-- Choose the checkpoint interval from the replay you can tolerate: after a failure the task reprocesses interval x event rate events. [own: replay after recovery equals interval times rate]
+- Choose the checkpoint interval from the replay you can tolerate: after a failure the task reprocesses at most interval x event rate events, about half of that on average if failures fall uniformly between checkpoints. [own: replay is bounded by the distance back to the last checkpoint]
 ## Avoid
 - A database call per event in the hot path. [own: throughput becomes bounded by the database's latency]
 - State with no time to live. [own: the state would grow without any bound]
