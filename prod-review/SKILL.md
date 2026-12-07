@@ -1,9 +1,12 @@
 ---
 name: prod-review
 description: >
-  Hard senior review of a diff against its resolved context: recompute
-  obligations, discover gaps, audit test provenance, plus a deep audit pass.
-  Emits classified findings with file:line citations; fixes nothing.
+  Hard senior review of a diff against its resolved context: recomputes
+  obligations, finds gaps, audits test provenance, deep audit pass; classified
+  findings with file:line, fixes nothing. Use when an implemented change needs
+  review ("review this against the contract", post-implement step, a PR
+  carrying a resolved-context artifact); not for ad-hoc review of local
+  changes without a resolved context.
 ---
 ## When to use
 

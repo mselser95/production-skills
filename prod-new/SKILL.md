@@ -1,14 +1,17 @@
 ---
 name: prod-new
 description: >
-  Greenfield: scaffold a NEW service repo born at the standard
+  Greenfield: scaffolds a NEW service repo born at the standard
   (core/orchestration/shell zones, tracing, metrics, registries, every gate
   wired in CI and Makefile), deriving only the machinery the service needs.
+  Use when no repo or code exists yet ("create a new service", "start a repo
+  for X", "armemos el repo nuevo de X"); an existing repo goes through prod-
+  bootstrap.
 ---
 ## When to use
 
 - What it is: Greenfield: creates a new service repo born at the standard instead of retrofitted to it, so the easiest code to write in the repo is already the compliant code.
-- Use when: a new service or repo is being created ("new service", "start a repo for X", "bootstrap a greenfield service", "scaffold a new Go service at the standard", "armemos el repo nuevo de X").
+- Use when: a new service or repo is being created ("new service", "start a repo for X", "scaffold a greenfield service", "scaffold a new Go service at the standard", "armemos el repo nuevo de X").
 - Do not use when: the repo already exists — that is prod-bootstrap (brownfield onboarding, which inventories and ratchets instead of scaffolding); or the ask is a task inside an existing governed repo (prod-spec).
 
 # prod-new — a repo born at the standard
@@ -363,6 +366,8 @@ under the same condition), `CODEOWNERS` with a real owner,
 `.prod/evidence/` record the probe writes per commit.
 
 ## Phase 3 — Prove it, then hand it over
+
+Check the scaffold against `references/acceptance.md` (27 mechanism rows, 10 traps).
 
 1. Run `make verify` and `make verify-standard`. **The standard's own probe
    must report zero FAIL on the empty service** — the SERVICE, after this phase
