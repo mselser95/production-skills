@@ -76,7 +76,7 @@ here would be a threshold nobody derived.
 | `evidence-record-selftest.sh` | 94 |
 | `evidence-shard-selftest.sh` | 107 |
 | `gate-cache-wiring-selftest.sh` | 122 |
-| `gate-run-cached-selftest.sh` | 99 |
+| `gate-run-cached-selftest.sh` | 101 |
 | `go-unit-root-selftest.sh` | 145 |
 | `host-live-smoke-selftest.sh` | 33 |
 | `install-hosts-mutations-selftest.sh` | 41 |
@@ -113,4 +113,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8324** |
+| **total** | **8326** |

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# NEVER EXECUTED: the Resource Governor probes (section GOVERNOR below) and the trace-flag probe were written without a running SQL Server and have not run once;
+# the first owner-run lane is their first run. Do not read a green here as proof until it has been run.
 # sqlserver-live.sh - NEEDS DOCKER and an accepted licence (ACCEPT_EULA=Y exported by you). Brings up its OWN compose project (SQLSERVER_LIVE_PREFIX, default
 # sqlsrvlive), bootstraps, and probes the RUNNING server: settings.table read back from the catalog, the grant set (both directions), every denied
 # statement, verified TLS, TLS 1.1 refusal, the BACKUP -> RESTORE drill (counts + checksum), two migrators at once, a migration failing halfway. Then it tears
@@ -145,6 +147,33 @@ MON=$(ADM -Q "SET NOCOUNT ON; SELECT p.permission_name FROM sys.server_permissio
 [ "$MON" = "VIEW SERVER STATE" ] && ok "monitor holds exactly VIEW SERVER STATE" || bad "monitor holds '$MON'"
 chk "monitor positive control: reads server state" DC exec -T sqlserver bash /bootstrap/sql.sh monitor -Q "SELECT COUNT(*) FROM sys.dm_exec_connections"
 MD=$(DC exec -T sqlserver bash /bootstrap/sql.sh monitor -Q "SELECT COUNT(*) FROM app.app.customers" 2>&1 </dev/null); grep -qiE "not able to access|permission|denied" <<<"$MD" && ok "monitor cannot read application data" || bad "monitor cannot read application data: $MD"
+
+dl "GOVERNOR"
+# ---------- Resource Governor (query limits). NEVER EXECUTED: these lines were written without a running SQL Server and have not run once.
+# The classifier reads SUSER_SNAME() for CONTAINED users (no server login exists); whether that returns the user name is NOT confirmed by any
+# documentation read for this module: a RED on "an app login session lands in g_app" is the first thing the owner-run lane may show.
+GOVQ="SET NOCOUNT ON; SELECT g.name FROM sys.dm_exec_sessions s JOIN sys.dm_resource_governor_workload_groups g ON g.group_id = s.group_id WHERE s.login_name = N"
+gov_row=$(ADM -Q "SET NOCOUNT ON; SELECT CONCAT(is_enabled, N'|', OBJECT_NAME(classifier_function_id, 1)) FROM sys.resource_governor_configuration" | tr -d '\r' | head -1)
+[ "$gov_row" = "1|fn_rg_classifier" ] && ok "resource governor is enabled with the classifier" || bad "resource governor is enabled with the classifier (got '$gov_row')"
+gov_lim=$(ADM -Q "SET NOCOUNT ON; SELECT CONCAT(request_max_cpu_time_sec, N'|', request_memory_grant_timeout_sec, N'|', max_dop) FROM sys.resource_governor_workload_groups WHERE name = N'g_app'" | tr -d '\r' | head -1)
+[ "$gov_lim" = "30|10|4" ] && ok "g_app carries 30 s CPU, 10 s grant wait, DOP 4" || bad "g_app limits (got '$gov_lim')"
+tf_row=$(ADM -Q "DBCC TRACESTATUS(2422, -1) WITH NO_INFOMSGS" | tr -d '\r' | head -1)
+case $tf_row in 2422\|1\|1\|*) ok "trace flag 2422 is on";; *) bad "trace flag 2422 is on (got '$tf_row')";; esac
+# a long-lived session per login, then read its group from the administrator's session
+for who in app_rw app_migrator; do
+  ( RUNQ "$who" -Q "WAITFOR DELAY '00:00:20'" >/dev/null 2>&1 & )
+done
+dl "GOVERNOR sessions"
+gov_group() { ADM -Q "$GOVQ N'$1'" | tr -d '\r' | head -1; }
+GOV_DEADLINE=$((SECONDS + 20))
+until { [ -n "$(gov_group app_rw)" ] && [ -n "$(gov_group app_migrator)" ]; } || [ "$SECONDS" -ge "$GOV_DEADLINE" ]; do sleep 1; done
+g_rw=$(gov_group app_rw)
+g_mig=$(gov_group app_migrator)
+[ "$g_rw" = "g_app" ] && ok "an app login session lands in g_app" || bad "an app login session lands in g_app (got '$g_rw')"
+[ "$g_mig" = "default" ] && ok "the migrator session stays in default" || bad "the migrator session stays in default (got '$g_mig')"
+# the limit itself: a CPU loop past 30 s of CPU is aborted with error 10961 (only because trace flag 2422 is on)
+cpu_out=$(timeout 150 bash "$U/bootstrap/dc.sh" run --rm -T --entrypoint bash bootstrap /bootstrap/sql.sh app_rw -Q "DECLARE @i bigint = 0; WHILE @i < 20000000000 SET @i += 1;" 2>&1 </dev/null)
+case $cpu_out in *10961*) ok "a request past REQUEST_MAX_CPU_TIME_SEC is aborted (10961)";; *) bad "a request past REQUEST_MAX_CPU_TIME_SEC is aborted (10961): $(printf '%s' "$cpu_out" | head -c 200)";; esac
 
 dl "TLS"
 # ---------- TLS ----------
