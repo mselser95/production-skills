@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: what a content delivery network or shared cache stores, under which key, for how long, and which responses must never be shared
 tools: cache-redis, cache-memcached
-related: cache-aside-and-invalidation, cache-consistency-at-scale, stale-while-revalidate-and-origin-shield, cache-sizing-and-admission
+related: cache-aside-and-invalidation, cache-consistency-at-scale, stale-while-revalidate-and-origin-shield, cache-sizing-and-admission, ttl-budget-and-jitter, cache-key-design-and-versioning, per-user-and-authorization-caching, conditional-requests-and-targeted-purge
 ---
 ## When
 Preconditions: Responses are requested by many clients, change slower than they are read (read to change ratio above 100 to 1), and the origin can state which parts of a request change the response. [own: a ratio under that leaves little to share]
