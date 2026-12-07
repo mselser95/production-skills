@@ -1,0 +1,13 @@
+# opensearch/image.lock - the ONE tested OpenSearch image. Line oriented `key = value`, `#` comments.
+# Read by scripts/opensearch-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
+#
+# Policy: OpenSearch (Apache-2.0), the 3.x line. On 2026-12-07 the registry's `3` tag resolves to 3.10.1 (published
+# 2026-11-24). The pin is the newest patch that is at least 7 days old. Digest = `docker buildx imagetools inspect
+# opensearchproject/opensearch:3.10.1` (the INDEX digest, multi-arch). 2.19.x is the previous major and stays supported.
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-07
+
+opensearch.image = opensearchproject/opensearch
+opensearch.tag = 3.10.1
+opensearch.digest = sha256:02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464

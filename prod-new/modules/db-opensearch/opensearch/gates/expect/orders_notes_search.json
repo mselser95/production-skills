@@ -1,0 +1,1 @@
+{"fields": {"notes": "text", "status": "keyword"}, "explain_contains": ["notes:fragile"], "profile_types_any": ["BooleanQuery"], "forbid_profile_types": ["WildcardQuery", "ScriptScoreQuery", "MatchAllDocsQuery", "RegexpQuery"], "min_hits": 1}

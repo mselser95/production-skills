@@ -1,0 +1,46 @@
+# settings.table - ONE table of required settings, read by scripts/opensearch-check.sh (against conf/opensearch.yml, parsed)
+# AND by scripts/opensearch-live.sh (against the RUNNING node: _nodes/settings and _cluster/settings?include_defaults), so a
+# parse-versus-semantics mismatch shows up live. Format: key <TAB> value (lists are comma-joined). The checker pins this
+# file's checksum, so a quietly weakened row fails by itself.
+discovery.type	single-node
+action.destructive_requires_name	true
+action.auto_create_index	+.opendistro-*,+.opensearch-*,+.plugins-*,-*
+cluster.routing.allocation.disk.threshold_enabled	true
+cluster.routing.allocation.disk.watermark.low	85%
+cluster.routing.allocation.disk.watermark.high	90%
+cluster.routing.allocation.disk.watermark.flood_stage	95%
+plugins.security.disabled	false
+plugins.security.allow_default_init_securityindex	false
+plugins.security.allow_unsafe_democertificates	false
+plugins.security.ssl.http.enabled	true
+plugins.security.ssl.http.clientauth_mode	OPTIONAL
+plugins.security.ssl.http.enabled_protocols	TLSv1.3,TLSv1.2
+plugins.security.ssl.transport.enforce_hostname_verification	true
+plugins.security.ssl.transport.enabled_protocols	TLSv1.3,TLSv1.2
+plugins.security.check_snapshot_restore_write_privileges	true
+cluster.name	dbopensearch
+node.name	os-1
+network.host	0.0.0.0
+bootstrap.memory_lock	false
+path.repo	/usr/share/opensearch/snapshots
+cluster.max_shards_per_node	1000
+search.max_buckets	10000
+indices.query.bool.max_clause_count	1024
+http.max_content_length	20mb
+plugins.security.ssl.http.pemcert_filepath	/run/secrets/os_node_cert
+plugins.security.ssl.http.pemkey_filepath	/run/secrets/os_node_key
+plugins.security.ssl.http.pemtrustedcas_filepath	/run/secrets/os_ca
+plugins.security.ssl.transport.pemcert_filepath	/run/secrets/os_node_cert
+plugins.security.ssl.transport.pemkey_filepath	/run/secrets/os_node_key
+plugins.security.ssl.transport.pemtrustedcas_filepath	/run/secrets/os_ca
+plugins.security.authcz.admin_dn	CN=sec-admin,O=db-opensearch
+plugins.security.restapi.roles_enabled	
+env.opensearch.HOME	/tmp
+env.opensearch.OPENSEARCH_JAVA_OPTS	-Xms512m -Xmx512m
+env.opensearch.DISABLE_INSTALL_DEMO_CONFIG	true
+env.opensearch.DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI	true
+env.hasher.HOME	/tmp
+env.hasher.OPENSEARCH_JAVA_OPTS	-Xms64m -Xmx128m
+env.securityadmin.HOME	/tmp
+env.securityadmin.OPENSEARCH_JAVA_OPTS	-Xms64m -Xmx128m
+compose.opensearch.mem_limit	1536m

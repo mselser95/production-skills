@@ -1,0 +1,1 @@
+{"index":"app-orders","body":{"size":10,"query":{"term":{"no_such_field":"x"}}}}
