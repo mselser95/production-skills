@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: whether the service runs on a few automation-configured hosts, on a container orchestrator, or as functions
 tools: infra-kubernetes, infra-ansible, infra-terraform
-related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed, cold-start-and-image-distribution, configuration-and-safe-rollout, declarative-reconciliation-controllers, infrastructure-as-code-boundaries, managed-vs-self-hosted-data-system, reliability-and-fault-tolerance-budgeting
+related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed, cold-start-and-image-distribution, configuration-and-safe-rollout, declarative-reconciliation-controllers, infrastructure-as-code-boundaries, managed-vs-self-hosted-data-system, reliability-and-fault-tolerance-budgeting, autoscaling-and-resource-limits, workload-isolation-boundary
 ---
 ## When
 Preconditions: You know how many distinct services you deploy, the p99 latency target, whether traffic is steady or spiky, and whether a platform team exists to run a scheduler. [own: these four inputs decide the substrate]
 Scale: Below roughly 10 deployable services on steady traffic, plain hosts usually cost less to operate than a cluster; above that, or with bursty load, a scheduler starts paying for itself. [own: planning heuristic, depends on team size]
 ## Choose
+- Run untrusted or customer-supplied code behind a hardware virtualization boundary such as a minimal virtual machine, not only a container on a shared kernel. [cite: paper:firecracker]
 - Start with a few hosts configured by automation when services are few, load is steady and nobody owns a cluster; a rolling restart script plus a load balancer health check is enough. [own: operating a scheduler is a standing cost] [tools: infra-ansible]
 - Move to an orchestrator when you run many services and need bin packing, automatic restart of failed tasks and controlled rollouts, since a scheduler places work by declared resource needs and keeps the machines busy. [cite: paper:large-scale-cluster-management] [tools: infra-kubernetes]
 - Describe the desired state of each workload declaratively and let controllers converge to it, instead of scripting imperative steps. [cite: paper:borg-omega-kubernetes] [tools: infra-kubernetes]

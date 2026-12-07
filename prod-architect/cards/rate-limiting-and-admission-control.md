@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: where a request is limited or refused, by what signal, and in what priority order when the system is short of capacity
 tools: cache-redis, service-go, service-node
-related: backpressure-and-overload, tail-latency-and-fanout, idempotency-and-retries, hot-key-and-skew-mitigation, latency-percentiles-and-slo-budgets, queue-delay-target-and-drop-policy
+related: backpressure-and-overload, tail-latency-and-fanout, idempotency-and-retries, hot-key-and-skew-mitigation, latency-percentiles-and-slo-budgets, queue-delay-target-and-drop-policy, operations-friendly-service-design, per-tenant-capacity-and-admission
 ---
 ## When
 Preconditions: Several tenants or request classes share one capacity pool, you can measure each hop's queueing time, and requests have a business importance you can name before the work starts (a payment versus a report). [own: priority and the signal need both to be known]
 Scale: Planning is useful once one tenant can use more than its fair share of a dependency, or once a call chain is more than two services deep; below that, a single concurrency cap per dependency is enough. [own: planning condition, not a source figure]
 ## Choose
+- Refuse work at the service entry when it cannot be finished in time, and keep a tested switch that sheds optional features during a crisis. [cite: paper:designing-deploying-internet-scale-services]
 - Limit in three places for three reasons: at the edge to protect the whole system, per tenant to protect tenants from each other, and per dependency to protect the dependency from its callers. [own: each place guards a different resource]
 - Use a token bucket for a contractual rate (a tenant's allowed requests per second, with a burst); use a concurrency limit for a dependency, because in-flight work, not arrival rate, is what exhausts it. [own: rate bounds arrivals, concurrency bounds simultaneous work]
 - Shed on queue delay, not queue length: refuse when even the shortest wait seen over a recent interval stays above a target, since that means a standing queue; a long queue that drains fast is healthy. [cite: paper:controlling-queue-delay]

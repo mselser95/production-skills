@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the relational store runs inside the application process (file on local disk) or as a separate database server
 tools: db-sqlite, db-postgres, db-mysql
-related: single-node-before-distributed, durability-and-recovery, oltp-vs-analytics-store, leader-follower-read-consistency, atomic-file-update-and-fsync-discipline
+related: single-node-before-distributed, durability-and-recovery, oltp-vs-analytics-store, leader-follower-read-consistency, atomic-file-update-and-fsync-discipline, local-first-client-data
 ---
 ## When
 Preconditions: You know the peak write transactions per second, how many hosts must write, the data size in GB, the disk's sync latency in ms, and the recovery point objective in seconds. [own: these five inputs feed the formulas below, so intake collects them]

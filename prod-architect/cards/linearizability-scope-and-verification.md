@@ -5,12 +5,13 @@ evidence: strong
 thresholds: derived
 decision: which operations in a system must be linearizable, how to state that precisely, and how to check an implementation against it
 tools: db-postgres
-related: consistency-model-choice, consensus-when-you-need-it
+related: consistency-model-choice, consensus-when-you-need-it, isolation-verification-by-history-checking
 ---
 ## When
 Preconditions: You can name the objects whose operations must appear in one real-time order (a lock, a counter, a uniqueness key), and for each the longest stale read tolerated in seconds. [own: staleness budget picks the object set]
 Scale: Applies per object, so cost scales with the number of objects needing it, not data volume; above a few thousand unbatched writes per second per object a single order is the limit. [own: assuming one quorum round trip per write, about 1 ms to 100 ms, and no batching]
 ## Choose
+- For multi-key transactional guarantees, record histories whose values reveal version order (list appends) and search the dependency graph for cycles; each cycle names the anomaly. [cite: paper:elle]
 - State the requirement per object: every operation takes effect at one instant between its call and its return, and the order respects real time. [cite: paper:linearizability]
 - Rely on locality: a system is linearizable if each object is, so you may implement and verify objects one at a time. [cite: paper:linearizability]
 - Spend linearizable operations on leases, unique constraints and leader pointers; keep the rest on cheaper levels. [own: each such operation pays a quorum round trip]

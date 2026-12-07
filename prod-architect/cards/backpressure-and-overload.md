@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: how a service bounds queues, sheds load and retries so an overload does not become a sustained outage
 tools: broker-sqs, cache-redis
-related: cache-aside-and-invalidation, log-vs-queue-messaging, cache-sizing-and-admission, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, queue-delay-target-and-drop-policy, rate-limiting-and-admission-control, reliability-and-fault-tolerance-budgeting
+related: cache-aside-and-invalidation, log-vs-queue-messaging, cache-sizing-and-admission, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, queue-delay-target-and-drop-policy, rate-limiting-and-admission-control, reliability-and-fault-tolerance-budgeting, staged-event-driven-concurrency
 ---
 ## When
 Preconditions: You know each dependency's capacity, the request deadline in ms, and which requests can be dropped or degraded. [own: shedding needs a priority order]
 Scale: Apply to any path where peak demand can exceed capacity, or retries multiply load by more than 2x. [own: planning heuristic, tune per workload]
 ## Choose
+- Give each slow phase or dependency its own bounded queue with admission control at its entry, so that phase rejects early instead of tying up every worker. [cite: paper:seda]
 - Bound every in-process queue by size and age, and reject when full; for a managed queue, which is effectively unbounded, alarm on the age of the oldest message. [own: unbounded queues turn overload into latency] [tools: broker-sqs]
 - Drop requests whose deadline has already expired instead of working on them. [own: the caller has given up]
 - Shed load early at the edge and keep serving a degraded answer, trading completeness for availability. [cite: paper:harvest-yield-scalable-tolerant]
