@@ -14,12 +14,17 @@ Scale: Transactions add a commit per batch, so with a 100 ms commit interval out
 - Commit the consumed input offsets, the state changes and the produced output in one transaction on the log, so after a crash either all three advance or none does. [cite: paper:kafka-consistency-completeness]
 - Keep processor state as a changelog topic in the same log, so restoring state is replaying a log that the same transactions protect. [cite: paper:kafka-consistency-completeness]
 - Have downstream consumers read only committed records, otherwise they see output from aborted attempts. [cite: paper:kafka-consistency-completeness] [tools: broker-kafka]
-- Handle late, out-of-order input by emitting revised results for a window rather than blocking until all input has arrived, and bound how late a revision may come with a grace period. [cite: paper:kafka-consistency-completeness]
+- Handle late, out-of-order input by emitting revised results for a window rather than blocking until all input has arrived, [cite: paper:kafka-consistency-completeness]
+- Bound how late input may still revise a window, and drop or side-log anything later, so state for old windows can be freed. [own: unbounded lateness keeps every window's state forever]
 - When the sink is outside the log (a database, an external API), switch to at-least-once with an idempotent write keyed by input offset or event id. [own: no shared transaction spans both systems] [tools: db-postgres]
-- Give each processor instance a stable transactional identity so a restarted instance fences the zombie copy of itself. [own: two live copies would both commit otherwise]
+- Make sure a zombie copy of a processor cannot commit: the older exactly-once mode fences by a stable transactional id per input partition, while the current mode fences through the consumer group generation attached to each offset commit. [own: two live copies would both commit otherwise]
 ```yaml
+# stream processor
 processing.guarantee: exactly_once_v2
 commit.interval.ms: 100
+```
+```yaml
+# plain downstream consumer
 isolation.level: read_committed
 ```
 ## Avoid

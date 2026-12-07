@@ -12,7 +12,7 @@ Preconditions: Analytical queries need data fresher than a batch pipeline can gi
 Scale: Consider it when analytics must be fresher than about 1 minute and scans read more than about 1 million rows each; with hourly freshness a pipeline to a warehouse is simpler. [own: hourly batches meet most reporting needs]
 ## Choose
 - Add a columnar copy of the data as a non-voting replica that follows the transactional log asynchronously, so analytics read fresh data without slowing commits. [cite: paper:tidb]
-- Serve consistent analytical reads from that replica by having it catch up to a read timestamp before answering, instead of reading whatever it has applied. [cite: paper:tidb]
+- Serve consistent analytical reads from that replica by having it ask the leader for its current commit index, apply the log up to that index, and then read the snapshot at the query's timestamp, instead of reading whatever it has applied. [cite: paper:tidb]
 - Run analytical work on separate hardware from the transactional replicas so a large scan cannot steal their CPU or I/O. [cite: paper:tidb]
 - Let the planner choose per query between the row store and the column store, based on the access pattern. [cite: paper:tidb]
 - Without an HTAP database, approximate it with change data capture from the primary into a column store, and publish the lag as a freshness number in the dashboard. [own: users need to know how old the numbers are] [tools: broker-kafka, db-clickhouse]

@@ -18,9 +18,11 @@ Scale: Any rule checked in code with more than 1 concurrent writer can be violat
 - For a rule that spans rows and that no declarative constraint expresses (a sum limit), use a serializable transaction or an explicit row lock on a guard row. [own: only serialization prevents cross-row races]
 - Audit existing code for check-then-write validations and count which ones have a matching database constraint. [own: the unmatched ones are the exposure list]
 ```sql
-ALTER TABLE account ADD CONSTRAINT account_email_key UNIQUE (email);
+CREATE UNIQUE INDEX CONCURRENTLY account_email_key ON account (email);
+ALTER TABLE account ADD CONSTRAINT account_email_key UNIQUE USING INDEX account_email_key;
 ALTER TABLE orders ADD CONSTRAINT orders_customer_fk
-  FOREIGN KEY (customer_id) REFERENCES customer (id) ON DELETE RESTRICT;
+  FOREIGN KEY (customer_id) REFERENCES customer (id) ON DELETE RESTRICT NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_fk;
 ```
 ## Avoid
 - Trusting framework uniqueness validation alone; it runs as a separate query before the insert. [own: the window between query and insert is open]

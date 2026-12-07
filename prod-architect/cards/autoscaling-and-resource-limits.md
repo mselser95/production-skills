@@ -11,7 +11,7 @@ related: load-parameters-and-scaling-path, deployment-substrate-choice, cold-sta
 Preconditions: Services run on a shared orchestrator with per-container requests and limits, you keep at least a few days of per-container usage history, and you can tolerate occasional restarts when limits change. [own: changing vertical limits usually restarts the container]
 Scale: Worth automating once you run more than about 20 services or once measured slack (reserved minus used) exceeds 30 % of the reserved capacity. [own: 30 % slack on 100 cores wastes 30 cores]
 ## Choose
-- Set container limits from a recommender that looks at a window of past usage, typically a high percentile for CPU and a peak for memory, instead of a number an engineer guessed at launch. [cite: paper:autopilot]
+- Set container limits from a recommender that looks at a window of past usage, typically a high percentile of usage over that window, instead of a number an engineer guessed at launch. [cite: paper:autopilot]
 - Size memory more conservatively than CPU, because running out of memory kills the task while running out of CPU only slows it. [cite: paper:autopilot]
 - Combine vertical scaling of each replica with horizontal scaling of the replica count, and do not let both react to the same signal at once. [own: two loops on one signal oscillate] [tools: infra-kubernetes]
 - Let engineers opt out per service with an explicit fixed setting, and track which services opted out. [own: some services need fixed sizing]

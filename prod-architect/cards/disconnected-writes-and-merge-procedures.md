@@ -28,6 +28,6 @@ You gain writes that never block on the network and conflict handling that knows
 - The ordering replica is unreachable, so tentative writes pile up and never commit. Detect with the age of the oldest tentative write per replica.
 - Users act on tentative results that later change. Detect with a count of tentative writes rewritten by their fallback, per write type.
 ## Alternatives
-- Embedded store on the device with a sync log, built with db-sqlite: wins when the client is the disconnected replica.
+- Embedded store and write-log table on each small replica server (a branch-office or field server), built with db-sqlite: wins when replicas are small sites; storage on end-user devices has no module in tree.
 - Server-side ordering point with an outbox of client writes, built with db-postgres: wins when disconnections are short.
 - Convergent data types that need no fallback code: none in tree.

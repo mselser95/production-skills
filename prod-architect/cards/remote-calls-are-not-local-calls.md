@@ -13,12 +13,14 @@ Scale: A local call costs well under 1 microsecond and a same-zone network call 
 ## Choose
 - Design remote interfaces knowing that latency, separate address spaces, partial failure and concurrency differ in kind from a local call, and that hiding them behind a uniform object model does not make them go away. [cite: paper:note-on-distributed-computing]
 - Make the possibility of an unknown outcome explicit: every remote call returns success, a definite failure, or an indeterminate result the caller must resolve. [cite: paper:note-on-distributed-computing] [own: the third outcome is where retries double effects]
-- Pass data by value in coarse messages rather than handing out references to remote objects, because a remote pointer cannot be dereferenced cheaply or safely. [cite: paper:note-on-distributed-computing]
+- Do not hand out pointers or references into one address space as if they were valid in another; a local address means nothing to a remote process. [cite: paper:note-on-distributed-computing]
+- Send data by value in coarse messages, one per user action, rather than references to remote objects. [own: each remote dereference costs a full round trip]
 - Put a deadline on every remote call and propagate it to downstream calls, so a caller never waits on a peer that has already given up. [own: an expired caller wastes the callee's work]
 - Make writes idempotent with a request key so the indeterminate outcome can be resolved by retrying. [own: a key turns maybe-twice into exactly one effect] [tools: service-go]
 - Keep calls inside one process as plain function calls until a measured reason to split appears; the boundary is cheap to keep honest and costly to cross. [own: in-process calls cannot partially fail]
 ## Avoid
-- Frameworks that make a remote call look identical to a local method call with no deadline, error type or retry policy in the signature. [cite: paper:note-on-distributed-computing]
+- Frameworks that make a remote call look identical to a local method call, so partial failure never appears in the interface. [cite: paper:note-on-distributed-computing]
+- Remote signatures with no deadline, error type or retry policy. [own: callers then improvise each policy separately]
 - Chatty interfaces that issue one call per field or per row; batch them into one request per user action. [own: round trips dominate latency once remote]
 - Assuming the callee's state is unchanged after a timeout; it may have completed, failed, or still be running. [own: a timeout reports the caller's patience only]
 ## Trade-offs

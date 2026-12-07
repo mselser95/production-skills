@@ -4,7 +4,7 @@ cite: paper:local-first-software
 evidence: moderate
 thresholds: derived
 decision: whether an application's primary copy of user data lives on the user's devices with sync between them, or on a server with the client as a cache
-tools: web-react, db-sqlite, db-postgres
+tools: web-react, db-postgres
 related: conflict-resolution-multi-writer, disconnected-writes-and-merge-procedures, embedded-vs-server-relational-store
 ---
 ## When
@@ -13,8 +13,8 @@ Scale: Fits when one user's working set is under about 1 GB and a shared documen
 ## Choose
 - Keep the primary copy on the device so reads and writes never wait for the network, and treat servers as sync and backup peers. [cite: paper:local-first-software]
 - Merge concurrent edits with convergent replicated data types, so devices that saw the same edits reach the same state without a central arbiter. [cite: paper:local-first-software] [cite: paper:comprehensive-study-convergent-commutative]
-- Judge the design against the user's ability to work offline, collaborate, keep data long term and control it, and say which of those you give up. [cite: paper:local-first-software]
-- Store the local copy in an embedded database on the device and sync a change log, not whole snapshots. [own: change logs keep sync cost proportional to edits] [tools: db-sqlite, web-react]
+- Judge the design against ideals such as the user's ability to work offline, collaborate, keep data long term and control it, and say which of those you give up. [cite: paper:local-first-software]
+- Store the local copy in an embedded database on the device and sync a change log, not whole snapshots. [own: change logs keep sync cost proportional to edits]
 - Keep a server-side copy for backup, sharing links and search across users, even when the device holds the primary. [own: lost devices otherwise mean lost data] [tools: db-postgres]
 - Where an edit must respect a rule that merging cannot preserve (a seat booked once), route that one operation through a server and show its result as pending. [cite: paper:bayou] [own: convergence does not enforce global invariants]
 ## Avoid
@@ -28,6 +28,6 @@ Local-first gives instant interaction, offline work and data the user keeps, at 
 - Sync backlog on a device that was offline for weeks. Detect with pending change count and age per device.
 - Schema change breaks old clients that still hold data. Detect with sync errors by client version.
 ## Alternatives
-- Embedded store on the client with sync, built with db-sqlite and web-react: wins for single-user and small-group editing.
-- Server-primary with client cache, built with db-postgres: wins when cross-user queries and invariants dominate.
+- Client-side store with sync of a change log: none in tree; wins for single-user and small-group editing, and the tree has no device storage or sync module.
+- Server-primary web application, built with web-react over its typed API client and db-postgres on the server: wins when cross-user queries and invariants dominate.
 - Hosted sync engine for convergent types: none in tree.
