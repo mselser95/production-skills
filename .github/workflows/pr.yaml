@@ -532,7 +532,7 @@ jobs:
   # are re-checked even though `attest` already needs them, so `gates` stays red on its own if
   # `attest` is ever edited to need less.
   gates:
-    needs: [selftests, eval, fast, attest, suite-inputs]
+    needs: [selftests, eval, fast, attest, suite-inputs, module-rules]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -547,7 +547,7 @@ jobs:
           bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
           for k in sorted(needs):
               print(k, needs[k]["result"])
-          if set(needs) != {"selftests", "eval", "fast", "attest", "suite-inputs"} or bad:
+          if set(needs) != {"selftests", "eval", "fast", "attest", "suite-inputs", "module-rules"} or bad:
               print("FAIL: not every needed job succeeded:", bad or sorted(needs), file=sys.stderr)
               sys.exit(1)
           PY
@@ -626,6 +626,62 @@ jobs:
       - name: db-postgres bootstrap test (${{ matrix.variant }})
         if: steps.changed.outputs.run == 'true'
         run: make db-test
+
+  # THE REAL promtool ON EVERY MODULE'S ALERT RULES. Added 2026-12-07.
+  #
+  # The assembled-unit suites run each unit's `make verify` under a docker SHIM that only records the promtool call, and only
+  # db-postgres ran the real one (job `db`). A rules file whose test failed, or did not parse, was green here and red only in a
+  # generated repository's CI. scripts/module-rules-test.sh discovers every <module>/observability/alerts/*.rules.yml, requires its
+  # .rules.test.yml, takes the image from the module's own image.lock and runs the real `promtool check rules` and `test rules`.
+  #
+  # Same shape as `db`: the path filter is a STEP, so the job always starts, always reports, and is a required need of `gates`. With no
+  # rules/lock/script change it says so on one line and ends green; on a push to master it always runs.
+  module-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: did a module's rules, its image pin or the script change?
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "module-rules: running (event $EVENT)"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE" HEAD) || { echo "module-rules: cannot diff against $BASE" >&2; exit 1; }
+          if grep -qE '^(prod-new/modules/.*/observability/|prod-new/modules/[^/]+/[^/]+/image\.lock$|scripts/module-rules-test\.sh$|\.github/workflows/pr\.yaml$)' <<<"$files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "module-rules: running (rules, image pin, script or workflow changed)"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "module-rules: skipped: no rules change"
+          fi
+
+      # A cold pull must not count against the per-call timeout of the script. The refs come from the same locks the script reads.
+      - name: pre-pull the pinned prometheus image(s)
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          refs=$(for lock in prod-new/modules/*/*/image.lock prod-new/modules/*/*/observability/image.lock; do
+            [ -f "$lock" ] || continue
+            for k in prometheus promtool; do
+              image=$(sed -n "s/^$k\.image = //p" "$lock"); tag=$(sed -n "s/^$k\.tag = //p" "$lock"); digest=$(sed -n "s/^$k\.digest = //p" "$lock")
+              if [ -n "$image" ] && [ -n "$tag" ] && [ -n "$digest" ]; then echo "$image:$tag@$digest"; fi
+            done
+          done | sort -u)
+          if [ -z "$refs" ]; then echo "module-rules: no pinned prometheus image in any lock" >&2; exit 1; fi
+          for ref in $refs; do docker pull --quiet "$ref"; done
+
+      - name: real promtool check/test rules, every module
+        if: steps.changed.outputs.run == 'true'
+        run: bash scripts/module-rules-test.sh
 
   # THE VENDED PRODUCT, BUILT. Added 2026-08-29.
   #

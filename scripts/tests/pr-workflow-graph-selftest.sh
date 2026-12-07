@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pr-workflow-graph-selftest.sh -- the job graph of .github/workflows/pr.yaml is wired fail-closed:
-#   * `gates` (the required check) needs exactly selftests, eval, fast, attest, runs on !cancelled() and its
+#   * `gates` (the required check) needs exactly selftests, eval, fast, attest, suite-inputs, module-rules, runs on !cancelled() and its
 #     "every needed job succeeded" step names exactly that set;
 #   * `attest` needs exactly selftests, fast, with the same kind of check naming exactly that set;
 #   * `eval` is a matrix whose legs are exactly the Makefile's EVAL_PARTS plus `extras` (a part left out of the matrix is never run);
@@ -111,7 +111,7 @@ def problems(text, execute=False):
         return "\n".join(s.get("run", "") for s in jobs[j]["steps"])
     def uses(j):
         return [(s.get("uses", ""), s.get("with", {})) for s in jobs[j]["steps"]]
-    want = {"gates": {"selftests", "eval", "fast", "attest", "suite-inputs"}, "attest": {"selftests", "fast"}}
+    want = {"gates": {"selftests", "eval", "fast", "attest", "suite-inputs", "module-rules"}, "attest": {"selftests", "fast"}}
     for j, w in want.items():
         if needs(j) != w:
             p.append("%s.needs is %s, want %s" % (j, sorted(needs(j)), sorted(w)))
@@ -135,6 +135,29 @@ def problems(text, execute=False):
         p.append("db: strategy must be fail-fast false over exactly the variants plain and timescale, got %r" % (_dbs,))
     if (jobs["db"].get("env") or {}).get("DB_VARIANT") != "${{ matrix.variant }}":
         p.append("db: env DB_VARIANT must be ${{ matrix.variant }}")
+    # the module-rules job runs the REAL promtool on every module's rules (scripts/module-rules-test.sh): present, never skipped by an
+    # `if`, never continue-on-error, its run step gated only by the path-filter step's output and ending in the script's own exit status
+    _mr = jobs.get("module-rules")
+    if not isinstance(_mr, dict):
+        p.append("module-rules: job missing")
+    else:
+        if "if" in _mr:
+            p.append("module-rules: the job must not carry an `if` (a skipped required job is a pass in disguise)")
+        if "continue-on-error" in _mr or any("continue-on-error" in x for x in _mr.get("steps") or []):
+            p.append("module-rules: no step or job may be continue-on-error")
+        _mrs = [x for x in _mr.get("steps") or [] if "scripts/module-rules-test.sh" in str(x.get("run", ""))]
+        _filt = [x for x in _mr.get("steps") or [] if x.get("id") == "changed"]
+        if len(_mrs) != 1:
+            p.append("module-rules: needs exactly one step that runs scripts/module-rules-test.sh")
+        else:
+            if str(_mrs[0].get("run", "")).strip() != "bash scripts/module-rules-test.sh":
+                p.append("module-rules: the run step must be exactly `bash scripts/module-rules-test.sh` (no pipe, no `|| true`), is %r" % _mrs[0].get("run"))
+            if str(_mrs[0].get("if", "")).strip() != "steps.changed.outputs.run == 'true'":
+                p.append("module-rules: the run step `if` must be exactly the path filter's output, is %r" % _mrs[0].get("if"))
+        if len(_filt) != 1 or "scripts/module-rules-test" not in str(_filt[0].get("run", "")) or "prod-new/modules/.*/observability/" not in str(_filt[0].get("run", "")):
+            p.append("module-rules: the path-filter step (id changed) must name the rules directories and the script")
+        elif 'EVENT" != "pull_request"' not in str(_filt[0].get("run", "")):
+            p.append("module-rules: the path-filter step must run everything on a push (event != pull_request)")
     # the shard count: matrix.shard is exactly 0..N-1 and `selftests` and `attest` carry the same EVIDENCE_SHARDS = N
     _sh = ((jobs["selftests"].get("strategy") or {}).get("matrix") or {}).get("shard")
     _ns = [str((jobs[j].get("env") or {}).get("EVIDENCE_SHARDS")) for j in ("selftests", "attest")]
@@ -261,14 +284,14 @@ mutants = {
     "selftests matrix loses a shard": mutate("shard: [0, 1, 2, 3, 4, 5, 6, 7]", "shard: [0, 1, 2, 3, 4, 5, 6]"),
     "selftests EVIDENCE_SHARDS disagrees with the matrix": mutate('EVIDENCE_SHARDS: "8"', 'EVIDENCE_SHARDS: "6"'),
     "attest EVIDENCE_SHARDS disagrees with the matrix": mutate('timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "8"', 'timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "6"'),
-    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, attest, suite-inputs]"),
-    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, fast, suite-inputs]"),
-    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, fast, attest, suite-inputs]"),
-    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest", "suite-inputs"}', '{"selftests", "eval", "attest", "suite-inputs"}'),
+    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, attest, suite-inputs, module-rules]"),
+    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, suite-inputs, module-rules]"),
+    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, fast, attest, suite-inputs, module-rules]"),
+    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest", "suite-inputs", "module-rules"}', '{"selftests", "eval", "attest", "suite-inputs", "module-rules"}'),
     "attest.needs drops fast": mutate("needs: [selftests, fast]", "needs: [selftests]"),
     "attest success check forgets fast": mutate('{"selftests", "fast"}', '{"selftests"}'),
-    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]"),
-    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() && false }}"),
+    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs, module-rules]"),
+    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs, module-rules]\n    if: ${{ !cancelled() && false }}"),
     "attest loses if !cancelled()": mutate("needs: [selftests, fast]\n    if: ${{ !cancelled() }}", "needs: [selftests, fast]"),
     "scaffold loses its make check-fast": mutate("stamp-template-provenance.sh\n          make check-fast\n", "stamp-template-provenance.sh\n"),
     "scaffold loses its make coverage": mutate("\n      - name: the scaffold's own coverage ratchet\n        working-directory: ${{ runner.temp }}/scaffold\n        run: make coverage\n", ""),
@@ -293,7 +316,17 @@ mutants = {
     "selftests loses its setup-node step": mutate("uses: actions/setup-node@", "uses: actions/checkout@"),
     "selftests setup-node pinned by a tag": mutate("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "actions/setup-node@v7"),
     "selftests setup-node on node 22": mutate('node-version: "24"', 'node-version: "22"'),
-    "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, fast, attest]"),
+    "gates.needs drops module-rules": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, attest, suite-inputs]"),
+    "gates success check forgets module-rules": mutate('"attest", "suite-inputs", "module-rules"}', '"attest", "suite-inputs"}'),
+    "module-rules job is skipped (if: false)": mutate("  module-rules:\n    runs-on: ubuntu-latest\n", "  module-rules:\n    if: false\n    runs-on: ubuntu-latest\n"),
+    "module-rules job is continue-on-error": mutate("  module-rules:\n    runs-on: ubuntu-latest\n", "  module-rules:\n    continue-on-error: true\n    runs-on: ubuntu-latest\n"),
+    "module-rules run step is continue-on-error": mutate("      - name: real promtool check/test rules, every module\n", "      - name: real promtool check/test rules, every module\n        continue-on-error: true\n"),
+    "module-rules run step swallows the exit status": mutate("run: bash scripts/module-rules-test.sh\n", "run: bash scripts/module-rules-test.sh || true\n"),
+    "module-rules run step is replaced by true": mutate("run: bash scripts/module-rules-test.sh\n", "run: true\n"),
+    "module-rules run step is never run (if: false)": mutate("        if: steps.changed.outputs.run == 'true'\n        run: bash scripts/module-rules-test.sh\n", "        if: false\n        run: bash scripts/module-rules-test.sh\n"),
+    "module-rules path filter forgets the rules directories": mutate("^(prod-new/modules/.*/observability/|", "^("),
+    "module-rules path filter skips a push": mutate('if [ "$EVENT" != "pull_request" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running', 'if [ "$EVENT" = "push_never" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running'),
+    "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, attest, module-rules]"),
     "suite-inputs tracer call replaced by true": mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', "true"),
     "suite-inputs trace step is continue-on-error": mutate("      - name: trace the cached rows\n", "      - name: trace the cached rows\n        continue-on-error: true\n"),
     "suite-inputs job is skipped (if: false)": mutate("    name: suite inputs (trace the cached rows)\n", "    name: suite inputs (trace the cached rows)\n    if: false\n"),
