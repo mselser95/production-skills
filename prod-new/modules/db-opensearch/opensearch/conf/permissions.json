@@ -70,6 +70,8 @@
    "cluster": [
     "cluster:admin/component_template/get",
     "cluster:admin/component_template/put",
+    "cluster:admin/opendistro/ism/managedindex/add",
+    "cluster:admin/opendistro/ism/managedindex/explain",
     "cluster:admin/opendistro/ism/policy/get",
     "cluster:admin/opendistro/ism/policy/write",
     "cluster:admin/repository/get",
@@ -151,19 +153,34 @@
    "cluster": [
     "cluster:admin/repository/get",
     "cluster:admin/repository/verify",
-    "cluster:admin/snapshot/*",
+    "cluster:admin/snapshot/create",
+    "cluster:admin/snapshot/get",
+    "cluster:admin/snapshot/restore",
+    "cluster:admin/snapshot/status*",
     "cluster_monitor"
    ],
    "index": [
     [
      [
-      "app-*",
+      "app-*"
+     ],
+     [
+      "indices:data/read/*",
+      "indices:monitor/*"
+     ]
+    ],
+    [
+     [
       "restore-*"
      ],
      [
-      "indices:admin/*",
+      "indices:admin/create",
+      "indices:admin/get",
+      "indices:admin/mapping/put",
+      "indices:admin/settings/update",
       "indices:data/read/*",
-      "indices:data/write/*",
+      "indices:data/write/bulk*",
+      "indices:data/write/index",
       "indices:monitor/*"
      ]
     ]

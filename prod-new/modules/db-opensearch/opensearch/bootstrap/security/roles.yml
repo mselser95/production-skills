@@ -7,6 +7,8 @@ migrator:
     - "cluster:admin/component_template/get"
     - "cluster:admin/component_template/put"
     - "cluster:admin/opendistro/ism/policy/get"
+    - "cluster:admin/opendistro/ism/managedindex/add"
+    - "cluster:admin/opendistro/ism/managedindex/explain"
     - "cluster:admin/opendistro/ism/policy/write"
     - "cluster:admin/repository/get"
     - "cluster:admin/repository/put"
@@ -47,7 +49,16 @@ monitor:
 # snapshot: create / list / restore snapshots of the application indices. Cannot register a repository.
 snapshot:
   description: snapshot
-  cluster_permissions: ["cluster:admin/snapshot/*", "cluster:admin/repository/get", "cluster:admin/repository/verify", cluster_monitor]
+  cluster_permissions:
+    - "cluster:admin/repository/get"
+    - "cluster:admin/repository/verify"
+    - "cluster:admin/snapshot/create"
+    - "cluster:admin/snapshot/get"
+    - "cluster:admin/snapshot/restore"
+    - "cluster:admin/snapshot/status*"
+    - "cluster_monitor"
   index_permissions:
-    - index_patterns: ["app-*", "restore-*"]
-      allowed_actions: ["indices:admin/*", "indices:data/write/*", "indices:data/read/*", "indices:monitor/*"]
+    - index_patterns: ["app-*"]
+      allowed_actions: ["indices:data/read/*", "indices:monitor/*"]
+    - index_patterns: ["restore-*"]
+      allowed_actions: ["indices:admin/create", "indices:admin/get", "indices:admin/mapping/put", "indices:admin/settings/update", "indices:data/read/*", "indices:data/write/bulk*", "indices:data/write/index", "indices:monitor/*"]

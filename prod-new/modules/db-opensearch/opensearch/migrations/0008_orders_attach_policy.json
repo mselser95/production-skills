@@ -1,0 +1,1 @@
+{"description": "attach the lifecycle policy to the first index now: ISM template matching waits for the coordinator sweep, which can take minutes", "ops": [{"method": "POST", "path": "/_plugins/_ism/add/app-orders-000001", "body": {"policy_id": "app-orders-lifecycle"}}]}

@@ -5,6 +5,8 @@ environment. TLS is always verified against the given CA and plain http:// is re
 """
 import base64
 import json
+import sys
+sys.dont_write_bytecode = True
 import ssl
 import urllib.error
 import urllib.request

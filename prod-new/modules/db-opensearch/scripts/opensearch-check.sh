@@ -189,9 +189,18 @@ def _main(R, MANIFEST, ONLY):
             for x in v: yield from ystrings(x)
 
     PERMS = json.loads(rd(U + "/conf/permissions.json") or "{}")
-    if hashlib.sha256(rd(U + "/conf/permissions.json").encode()).hexdigest() != "190b6ae139d0b6248b0006976ba55b2f27bbfe348b57d611551b1c123cf60bfe": fail("SECURITY", "conf/permissions.json does not match its pinned checksum")
+    if hashlib.sha256(rd(U + "/conf/permissions.json").encode()).hexdigest() != "8f75deadaabdeb96dc6e0c2f809bcc9a46336adebcf01f140c7fd9758925f3fd": fail("SECURITY", "conf/permissions.json does not match its pinned checksum")
     ROLES = PERMS.get("roles", {})
     MAPPING = json.loads(r'''{"created_at": "date", "currency": "keyword", "customer_email": "keyword", "customer_id": "keyword", "notes": "text", "order_no": "keyword", "status": "keyword", "total_cents": "long"}''')
+    TBL = {}
+    for _l in rd(U + "/conf/settings.table").splitlines():
+        if _l.strip() and not _l.startswith("#") and len(_l.split("\t")) == 2: TBL[_l.split("\t")[0]] = _l.split("\t")[1]
+    EXEC = {"opensearch": {"healthcheck": ["CMD", "sh", "/bootstrap/healthcheck.sh"]}, "hasher": {"entrypoint": ["sh", "/bootstrap/hash-passwords.sh"]},
+            "securityadmin": {"entrypoint": ["sh", "/bootstrap/secadmin.sh"]},
+            "exporter": {"command": ["--web.listen-address=:9114", "--es.uri=https://opensearch:9200", "--es.ca=/run/secrets/os_ca", "--es.client-cert=/run/secrets/os_monitor_cert",
+                                     "--es.client-private-key=/run/secrets/os_monitor_key", "--es.all", "--es.indices", "--es.shards", "--es.indices_settings", "--collector.snapshots",
+                                     "--collector.clustersettings", "--es.timeout=10s"]}}
+    EXPECT_CFG = json.loads(r'''{"_meta": {"config_version": 2, "type": "config"}, "config": {"dynamic": {"authc": {"basic_internal_auth_domain": {"authentication_backend": {"type": "intern"}, "description": "Internal users (hashed passwords, generated at bring-up).", "http_authenticator": {"challenge": true, "type": "basic"}, "http_enabled": true, "order": 2, "transport_enabled": true}, "clientcert_auth_domain": {"authentication_backend": {"type": "noop"}, "description": "Client certificate; the CN becomes the user name (the exporter and the health check).", "http_authenticator": {"challenge": false, "config": {"username_attribute": "cn"}, "type": "clientcert"}, "http_enabled": true, "order": 1, "transport_enabled": false}}, "http": {"anonymous_auth_enabled": false, "xff": {"enabled": false}}}}}''')
     LOCK = lock(U + "/image.lock"); OLOCK = lock(O + "/image.lock")
     def y(p, rule):
         try: return yaml_load(rd(p))
@@ -207,8 +216,8 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- LISTING ----------
     ALLOWED = [r"\.gitignore", r"CLIENT\.md", r"Makefile", r"README\.md", r"compose\.yml", r"compose\.observability\.yml", r"image\.lock",
-               r"conf/(opensearch\.yml|settings\.table|permissions\.json)", r"backups/(\.gitignore|README\.md)", r"secrets/(\.gitignore|README\.md|os_[a-z_]+\.example)",
-               r"bootstrap/(lib|dc|tls-init|security-init|hash-passwords|secadmin|healthcheck)\.sh", r"bootstrap/(migrate|osclient)\.py",
+               r"conf/(opensearch\.yml|settings\.table|permissions\.json|migration-limits\.json)", r"backups/(\.gitignore|README\.md)", r"secrets/(\.gitignore|README\.md|os_[a-z_]+\.example)",
+               r"bootstrap/(lib|dc|tls-init|security-init|hash-passwords|secadmin|healthcheck)\.sh", r"bootstrap/(migrate|osclient|classify)\.py",
                r"bootstrap/security/(config|roles|roles_mapping|action_groups|tenants|allowlist|nodes_dn)\.yml",
                r"migrations/README\.md", r"migrations/\d{4}_[a-z0-9_]+\.json", r"schemas/[a-z0-9._-]+\.json", r"queries/[a-z0-9_]+\.json",
                r"gates/(query_gate|query_lint|restore_drill)\.py", r"gates/(expect|negative)/[a-z0-9_]+\.json", r"observability/(RUNBOOK\.md|image\.lock|required-metrics\.txt)",
@@ -279,8 +288,13 @@ def _main(R, MANIFEST, ONLY):
         if not isinstance(env, dict): fail("COMPOSE", "%s: environment must be a mapping" % sn); env = {}
         for k in env:
             if k not in ENVOK[sn]: fail("SECRETS", "%s: environment variable %s is not in the allowlist" % (sn, k))
+        for k, v in env.items():
+            if TBL.get("env.%s.%s" % (sn, k)) != str(v): fail("COMPOSE", "%s: environment %s=%r differs from the pinned settings.table row %r (free-text JVM or plugin options are refused)" % (sn, k, v, TBL.get("env.%s.%s" % (sn, k))))
+        for k in ("command", "entrypoint"):
+            if sv.get(k) != EXEC.get(sn, {}).get(k): fail("COMPOSE", "%s: %s %r is not the pinned value %r (an override can switch the security plugin off)" % (sn, k, sv.get(k), EXEC.get(sn, {}).get(k)))
+        if (sv.get("healthcheck") or {}).get("test") != EXEC.get(sn, {}).get("healthcheck"): fail("COMPOSE", "%s: healthcheck test differs from the pinned command" % sn)
         for s in ystrings({k: v for k, v in sv.items() if k != "secrets"}):
-            if re.search(r"(?i)(pass(word|wd)?|pwd|secret|token)\s*=|--password|(?:^|\s)-p\S+|://[^/\s:@]+:[^/\s@]+@", s) and "_FILE" not in s: fail("SECRETS", "%s: a credential-looking string in %r" % (sn, s[:60]))
+            if re.search(r"(?i)(pass(word|wd)?|pwd|secret|token)\s*=|--password|(?:^|\s)-p\S+|://[^/\s:@]+:[^/\s@]+@|\bAuthorization\b|\s-u\s*\S+:\S+", s) and "_FILE" not in s: fail("SECRETS", "%s: a credential-looking string in %r" % (sn, s[:60]))
         for p in sv.get("ports") or []:
             if isinstance(p, dict):
                 if str(p.get("host_ip")) != "127.0.0.1": fail("COMPOSE", "%s: published port without host_ip 127.0.0.1" % sn)
@@ -354,6 +368,7 @@ def _main(R, MANIFEST, ONLY):
         if isinstance(v, list): return ",".join(str(norm(x)) for x in v)
         if isinstance(v, bool): return "true" if v else "false"
         return str(v)
+    if set(ALLOWKEYS) != {k for k in TBL if not k.startswith("env.")}: fail("CONF", "every allowlisted key needs a pinned settings.table row and vice versa: %s" % sorted(set(ALLOWKEYS) ^ {k for k in TBL if not k.startswith("env.")}))
     for k in conf:
         if k not in ALLOWKEYS: fail("CONF", "setting %s is not in the allowlist" % k)
         if k.endswith("_filepath") and not str(conf[k]).startswith("/run/secrets/"): fail("CONF", "%s must point under /run/secrets (no demo certificate, nothing committed)" % k)
@@ -363,8 +378,9 @@ def _main(R, MANIFEST, ONLY):
             parts = l.split("\t")
             if len(parts) != 2: fail("CONF", "settings.table: malformed row %r" % l); continue
             rows.append(tuple(parts))
-    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "3e7110bc1208c1340da188d876bf04abb1f0d89a008cd241fbf6fd0f75892864": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
+    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "4bb11cdc929cc502517b70929dd651d399726b767ebe4b59dbe04584ab42686e": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
     for k, v in rows:
+        if k.startswith("env."): continue
         if k not in conf: fail("CONF", "required setting %s is absent from opensearch.yml" % k)
         elif norm(conf[k]) != v: fail("CONF", "%s is %r, the table requires %r" % (k, norm(conf[k]), v))
     if "demo" in rd(U + "/conf/opensearch.yml").lower().replace("allow_unsafe_democertificates", "").replace("allow_default_init_securityindex", ""): fail("CONF", "opensearch.yml mentions demo configuration")
@@ -373,6 +389,7 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- SECURITY ----------
     cfg = y(U + "/bootstrap/security/config.yml", "SECURITY"); dyn = ((cfg.get("config") or {}).get("dynamic") or {}) if isinstance(cfg, dict) else {}
+    if cfg != EXPECT_CFG: fail("SECURITY", "config.yml differs from the pinned authentication configuration (xff, domains, anonymous auth, order)")
     if (dyn.get("http") or {}).get("anonymous_auth_enabled") is not False: fail("SECURITY", "config.yml: anonymous_auth_enabled must be false")
     for dn, d in (dyn.get("authc") or {}).items():
         if (d.get("http_authenticator") or {}).get("type") not in ("basic", "clientcert"): fail("SECURITY", "authc domain %s: authenticator type is not allowed" % dn)
@@ -440,26 +457,37 @@ def _main(R, MANIFEST, ONLY):
     except (KeyError, TypeError): fail("SCHEMA", "ISM policy lacks hot/delete states")
 
     # ---------- MIGRATION ----------
-    mg = load_py(U + "/bootstrap/migrate.py", "os_migrate")
+    mg = load_py(U + "/bootstrap/migrate.py", "os_migrate"); kk = sys.modules.get("classify")
+    if hashlib.sha256(rd(U + "/conf/migration-limits.json").encode()).hexdigest() != "6abdf28082ad4b8ef797c3e6c34d66c47214bd98cbf0f5b04c08ba6d286862d7": fail("MIGRATION", "conf/migration-limits.json does not match its pinned checksum")
     files = sorted(f for f in seen if re.fullmatch(r"migrations/\d{4}_[a-z0-9_]+\.json", f))
+    state = {}  # hermetic replay: the last body of every template / policy, so a replace is compared with its predecessor
     for i, f in enumerate(files, 1):
         if int(f.split("/")[1][:4]) != i: fail("MIGRATION", "%s: numbers must be contiguous from 0001" % f)
         d = jl(U + "/" + f)
-        if mg and isinstance(d, dict):
-            try:
-                ops = [dict(o) for o in d["ops"]]
-                for o in ops:
-                    if "body_file" in o:
-                        if not os.path.isfile(U + "/" + o["body_file"]): fail("MIGRATION", "%s: body_file %s is missing" % (f, o["body_file"]))
-                        else: o["body"] = json.loads(rd(U + "/" + o["body_file"]))
-                import io
-                _e = sys.stderr; sys.stderr = io.StringIO()
-                try: mg.validate(f, d, ops, False)
-                except SystemExit as e: fail("MIGRATION", "%s: the runner's own validation refuses it (exit %s): %s" % (f, e.code, sys.stderr.getvalue().strip().replace("migrate: ", "")))
-                finally: sys.stderr = _e
-            except (KeyError, TypeError): fail("MIGRATION", "%s: not a migration file" % f)
+        if not (mg and kk and isinstance(d, dict)): continue
+        try:
+            ops = [dict(o) for o in d["ops"]]
+            for o in ops:
+                if "body_file" in o:
+                    if not os.path.isfile(U + "/" + o["body_file"]): fail("MIGRATION", "%s: body_file %s is missing" % (f, o["body_file"]))
+                    else: o["body"] = json.loads(rd(U + "/" + o["body_file"]))
+            import io
+            _e = sys.stderr; sys.stderr = io.StringIO()
+            try: kinds = mg.validate(f, d, ops)
+            except SystemExit as e:
+                fail("MIGRATION", "%s: the classifier refuses it (exit %s): %s" % (f, e.code, sys.stderr.getvalue().strip().replace("migrate: ", ""))); continue
+            finally: sys.stderr = _e
+            for op, (kind, obj) in zip(ops, kinds):
+                why = kk.static_destructive(kind, op)
+                if kind in ("component_template", "index_template", "ism_policy"):
+                    old = state.get((kind, obj))
+                    why = why or (kk.ism_loss(old, op["body"]) if kind == "ism_policy" else kk.template_loss(old, op["body"]))
+                    state[(kind, obj)] = op["body"]
+                g = d.get("guard") or {}
+                if why and (d.get("destructive") is not True or g.get("index") != kk.touched(kind, obj, op)): fail("MIGRATION", "%s: %s %s %s but the file is not destructive:true with a guard naming %s" % (f, op["method"], op["path"], why, kk.touched(kind, obj, op)))
+        except (KeyError, TypeError, ValueError) as e: fail("MIGRATION", "%s: not a migration file (%s)" % (f, e))
     mt = rd(U + "/bootstrap/migrate.py")
-    for tok in ("_create/_lock", "--retry-dirty", "--destructive", "guard", "max_docs", '"status": "started"', "checksum", "os_migrations", "die(4", "def validate", '"dynamic": "strict"', "not an allowed migration operation"):
+    for tok in ("_create/_lock", "--retry-dirty", "--destructive", "guard", "max_docs", '"status": "started"', "checksum", "os_migrations", "die(4", "def validate", '"dynamic": "strict"'):
         if tok not in mt: fail("MIGRATION", "migrate.py lost %r" % tok)
     if "NOTHING IS TRANSACTIONAL" not in mt or "transactional" not in rd(U + "/migrations/README.md"): fail("MIGRATION", "the non-transactional warning is missing")
     if "https://" not in rd(U + "/bootstrap/osclient.py") or "create_default_context(cafile" not in rd(U + "/bootstrap/osclient.py"): fail("MIGRATION", "osclient.py must verify TLS and refuse http")
