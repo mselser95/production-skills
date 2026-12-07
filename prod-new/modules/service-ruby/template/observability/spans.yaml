@@ -1,0 +1,21 @@
+# Checked-in manifest of every tracing span this service emits.
+#
+# Contract: test/contract/test_observability.rb compares this file with the 'svc.*' span names in lib/,
+# in both directions, and checks that `emitted_by` names a file that exists. Trace context is propagated
+# (W3C traceparent in, spans nested under it). Export: OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+
+- name: svc.http.request
+  emitted_by: lib/svc/shell/http_app.rb (HttpApp#call)
+  attrs: []
+  note: Server span around every request; continues the caller's trace from `traceparent`.
+
+- name: svc.deposit
+  emitted_by: lib/svc/orchestration/ledger_service.rb (LedgerService#deposit)
+  attrs: [event_type]
+  note: >
+    Wraps the full deposit command (parse, decide, journal, advance the state).
+
+- name: svc.withdraw
+  emitted_by: lib/svc/orchestration/ledger_service.rb (LedgerService#withdraw)
+  attrs: [event_type]
+  note: Same pipeline as svc.deposit, for the withdrawal command.

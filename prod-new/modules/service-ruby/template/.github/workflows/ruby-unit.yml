@@ -1,0 +1,194 @@
+# ruby-unit.yml -- CI for this Ruby unit: the ONE copy of the workflow, placed at the repository root by the
+# assembler. It never names a unit, so it is byte-identical for every unit (pinned by content in
+# gates/unit-check.sh) and works in the single layout (the unit IS the root) and the monorepo layout.
+# NEVER SKIPS TO GREEN: when the workspace is neither a Ruby unit nor a monorepo root (a marker file is
+# missing) the guard step FAILS; only a monorepo root, where monorepo-ci.yml runs each unit, is skipped.
+# Every gate runs through gates/in-ruby.sh in the Ruby image pinned by digest in image.lock. No tokens or
+# credentials are used. A change to this file or to gates/ needs the pins in gates/unit-check.sh updated in the
+# same change (README "Changing the unit"); branch protection and CODEOWNERS on gates/ and .github/ are the
+# enforcement outside this code.
+name: ruby-unit
+
+on:
+  pull_request:
+    paths:
+      - "lib/**"
+      - "test/**"
+      - "sig/**"
+      - "config/**"
+      - "config.ru"
+      - "gates/**"
+      - "observability/**"
+      - "Gemfile"
+      - "Gemfile.lock"
+      - ".ruby-version"
+      - ".bundle/config"
+      - ".rubocop.yml"
+      - "Steepfile"
+      - "image.lock"
+      - "Dockerfile"
+      - "Makefile"
+      - "unit.mk"
+      - ".github/workflows/ruby-unit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "lib/**"
+      - "test/**"
+      - "sig/**"
+      - "config/**"
+      - "config.ru"
+      - "gates/**"
+      - "observability/**"
+      - "Gemfile"
+      - "Gemfile.lock"
+      - ".ruby-version"
+      - ".bundle/config"
+      - ".rubocop.yml"
+      - "Steepfile"
+      - "image.lock"
+      - "Dockerfile"
+      - "Makefile"
+      - "unit.mk"
+      - ".github/workflows/ruby-unit.yml"
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruby-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-fast:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: guard (is this directory a Ruby unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f Gemfile ] && [ -f Gemfile.lock ] && [ -f image.lock ] && [ -f config.ru ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f .github/workflows/monorepo-ci.yml ]; then
+            echo "::notice::This repository is a monorepo: its root is not a Ruby unit; monorepo-ci.yml runs each unit's gates."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Not a Ruby unit and not a monorepo root: a unit marker file is missing. Failing instead of skipping to green."
+            exit 1
+          fi
+      - name: base-ref check (the check that decides is the BASE's)
+        if: steps.guard.outputs.unit == 'true' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -eu
+          prefix="$(git rev-parse --show-prefix)"
+          base="$RUNNER_TEMP/base-unit-check.sh"
+          if ! git show "$BASE_SHA:${prefix}gates/unit-check.sh" > "$base" 2>/dev/null; then
+            echo "::notice::The base ref has no gates/unit-check.sh: a new unit, nothing to compare against."
+            exit 0
+          fi
+          for f in "$base" gates/unit-check.sh; do
+            if [ "$(grep -c '^# PINS-BEGIN$' "$f")" != 1 ] || [ "$(grep -c '^# PINS-END$' "$f")" != 1 ]; then
+              echo "::error::$f must hold exactly one pin table"
+              exit 1
+            fi
+            if sed -n '/^# PINS-BEGIN$/,/^# PINS-END$/p' "$f" | sed '1d;$d' | grep -vE '^(PINS = \{|\}|    "[A-Za-z0-9_./-]+": "[0-9a-f]{64}",)$'; then
+              echo "::error::$f: a line inside the pin table is not a pin"
+              exit 1
+            fi
+          done
+          strip() { sed '/^# PINS-BEGIN$/,/^# PINS-END$/d' "$1"; }
+          if ! diff <(strip "$base") <(strip gates/unit-check.sh) > /dev/null; then
+            echo "::error::gates/unit-check.sh differs from the base ref OUTSIDE its pin table. The check is not changed in a pull request that it judges; land the change through a reviewed change of the template (README: Changing the unit)."
+            exit 1
+          fi
+          diff <(sed -n '/^# PINS-BEGIN$/,/^# PINS-END$/p' "$base") <(sed -n '/^# PINS-BEGIN$/,/^# PINS-END$/p' gates/unit-check.sh) | grep '^[<>]' | while IFS= read -r line; do
+            echo "::warning title=pin moved::$line"
+          done
+      - if: steps.guard.outputs.unit == 'true'
+        run: make check-fast IN=./gates/in-ruby.sh
+
+  verify:
+    if: github.event_name != 'schedule'
+    needs: check-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard (is this directory a Ruby unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f Gemfile ] && [ -f Gemfile.lock ] && [ -f image.lock ] && [ -f config.ru ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f .github/workflows/monorepo-ci.yml ]; then
+            echo "::notice::This repository is a monorepo: its root is not a Ruby unit; monorepo-ci.yml runs each unit's gates."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Not a Ruby unit and not a monorepo root: a unit marker file is missing. Failing instead of skipping to green."
+            exit 1
+          fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify IN=./gates/in-ruby.sh
+      - if: steps.guard.outputs.unit == 'true'
+        run: make audit-update audit IN=./gates/in-ruby.sh
+
+  nightly:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard (is this directory a Ruby unit?)
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f Gemfile ] && [ -f Gemfile.lock ] && [ -f image.lock ] && [ -f config.ru ]; then
+            echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f .github/workflows/monorepo-ci.yml ]; then
+            echo "::notice::This repository is a monorepo: its root is not a Ruby unit; monorepo-ci.yml runs each unit's gates."
+            echo "unit=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Not a Ruby unit and not a monorepo root: a unit marker file is missing. Failing instead of skipping to green."
+            exit 1
+          fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make audit-update audit IN=./gates/in-ruby.sh

@@ -15,7 +15,7 @@ Each unit has exactly `id`, `kind`, `language`, `path`; `id` and `path` are uniq
 
 | kind | language | path | the root delegates through |
 |------|----------|------|----------------------------|
-| service | go, rust, python, node, php | `services/<name>` | the unit's `Makefile` (`check-fast` and `verify` are mandatory, `test` optional) |
+| service | go, rust, python, node, php, ruby | `services/<name>` | the unit's `Makefile` (`check-fast` and `verify` are mandatory, `test` optional) |
 | app | ts | `apps/<name>` | `package.json` scripts (`typecheck` and `test` mandatory: the `check-fast` target of a TypeScript unit is its `typecheck` script, `tsc`; its `verify` is `typecheck` then `test`) |
 | package | ts | `packages/<name>` | the same |
 | database | sql | `db` | the unit's `Makefile`, whichever of the targets it defines (none mandatory) |

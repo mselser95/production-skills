@@ -286,8 +286,10 @@ if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = workflow-caller ]; then
     sed -i.b -e 's/, "php"//' "$nr/scripts/monorepo_check.py" "$nr/scripts/monorepo-ci-matrix.py"
     o="$(wcall)"; grep -q "^FAIL workflow-caller: the root matrix does not include this unit: register the kind" <<<"$o" && ok "the root matrix script refusing a php unit -> RED (workflow-caller names the missing registration)" || no "unregistered kind stayed green: $(head -c 240 <<<"$o")"
     # the exact change registration must make: php is an allowed service language, and its verify runs check-fast
-    sed -i.b -e 's/("go", "rust", "python", "node")),/("go", "rust", "python", "node", "php")),/' "$nr/scripts/monorepo_check.py"
+    cp "$nr/scripts/monorepo_check.py" "$nr/mc.pre"; cp "$nr/scripts/monorepo-ci-matrix.py" "$nr/mx.pre"
+    sed -i.b -e 's/("go", "rust", "python", "node"/&, "php"/' "$nr/scripts/monorepo_check.py"
     sed -i.b -e 's/^VERIFY_RUNS_CHECK_FAST = ("go", /VERIFY_RUNS_CHECK_FAST = ("go", "php", /' "$nr/scripts/monorepo-ci-matrix.py"
+    if cmp -s "$nr/mc.pre" "$nr/scripts/monorepo_check.py" || cmp -s "$nr/mx.pre" "$nr/scripts/monorepo-ci-matrix.py"; then no "precondition: the registration patch of the temp root scripts did not apply (the list literals moved)"; fi
     o="$(wcall)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a registered root matrix that lists the unit is red: $(head -c 240 <<<"$o")" || ok "the root matrix script, patched as registration will patch it, lists the unit -> workflow-caller satisfied"
     rm -rf "$nr/scripts"
   elif [ -n "$MANI" ]; then   # the module tree (module.json present) always has its sibling root module; an assembled repository has none

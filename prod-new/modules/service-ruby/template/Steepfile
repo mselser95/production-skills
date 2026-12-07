@@ -1,0 +1,12 @@
+# frozen_string_literal: true
+
+# Steep type check. Strict diagnostics for everything under lib/; the vendor stubs in sig/vendor
+# declare only the third-party surface this service touches.
+D = Steep::Diagnostic
+
+target :lib do
+  signature 'sig'
+  check 'lib'
+  library 'json', 'time', 'monitor'
+  configure_code_diagnostics(D::Ruby.strict)
+end

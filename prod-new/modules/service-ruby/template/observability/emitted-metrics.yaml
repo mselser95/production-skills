@@ -1,0 +1,35 @@
+# Checked-in manifest of every metric series this service emits.
+#
+# Contract: test/contract/test_observability.rb compares this file with Shell::Metrics::DECLARED and with
+# a real /metrics scrape, in both directions: a series declared in code and absent here fails, and a
+# series listed here and never exposed fails. Same schema and names as the other service templates, so
+# one dashboard or alert rule serves every language.
+#
+# Fields: name (exactly as emitted), type (counter | gauge), labels (closed set, [] if none), note.
+
+- name: svc_build_info
+  type: gauge
+  labels: [revision]
+  note: >
+    Build-info convention: the value is always 1 and the signal lives in the label.
+    `revision` is SVC_REVISION, one distinct value per running process.
+
+- name: svc_commands_total
+  type: counter
+  labels: [command, outcome]
+  note: >
+    Ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid).
+    A rising `rejected` share is overdraft pressure, not a fault.
+
+- name: svc_http_request_duration_seconds
+  type: histogram
+  labels: [route]
+  note: >
+    Request duration in seconds by route (healthz, readyz, metrics, balance, deposit, withdraw, other; a
+    closed set, so the cardinality is fixed). Exposed as `_bucket{le=...}` (cumulative, ending in +Inf),
+    `_sum` and `_count`.
+
+- name: svc_ledger_balance_minor
+  type: gauge
+  labels: []
+  note: The ledger balance in minor units after the last command. Integer by construction.

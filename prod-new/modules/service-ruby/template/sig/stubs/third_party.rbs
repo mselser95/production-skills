@@ -1,0 +1,44 @@
+# Only the third-party surface this service touches, nothing more.
+module Rack
+  module Utils
+    def self.secure_compare: (String a, String b) -> bool
+  end
+end
+
+module OpenTelemetry
+  module SDK
+    module Trace
+      module Export
+        SUCCESS: Integer
+        class SimpleSpanProcessor
+          def initialize: (untyped exporter) -> void
+        end
+        class BatchSpanProcessor
+          def initialize: (untyped exporter) -> void
+        end
+      end
+    end
+    def self.configure: () { (untyped) -> void } -> void
+  end
+
+  module Exporter
+    module OTLP
+      class Exporter
+        def initialize: () -> void
+      end
+    end
+  end
+
+  module Common
+    module Propagation
+      def self.rack_env_getter: () -> untyped
+    end
+  end
+
+  module Context
+    def self.with_current: [T] (untyped context) { () -> T } -> T
+  end
+
+  def self.tracer_provider: () -> untyped
+  def self.propagation: () -> untyped
+end
