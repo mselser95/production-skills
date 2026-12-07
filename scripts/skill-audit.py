@@ -36,16 +36,20 @@ NEGATED_RE = re.compile(r"\b(do not|don't|never|not|no)\s+(trigger|invoke|use)\b
 WHEN_RE = re.compile(r"\b(use when|use this when|trigger when|invoke when|when the user|first step)\b", re.I)
 # desc-no-exclusion: a routing exclusion is one of these phrasings (the ones the eleven real descriptions use), or a
 # hand-off "<what>: prod-<other>" naming a different skill. A bare "never"/"only" is NOT enough.
-EXCL_RE = re.compile(r"\b(not for|not to|not when|do not use|don't use|do not trigger|do not invoke|not the right)\b", re.I)
-HANDOFF_RE = re.compile(r"[\w)\"]:\s*(prod-[a-z0-9-]+)")
+EXCL_CLAUSE_RE = re.compile(r"(?:^|[.;(,]\s*)(?:not for|not meant for|do not use (?:when|for)|don't use (?:when|for)|not when)\s+([^.;)]+)", re.I)
+EXCL_JUNK_RE = re.compile(r"^(?:the faint|anyone|everyone|everybody|people|those|you|us|me|kids|children|beginners?)\b", re.I)
+SKILLSET = set()  # skill dir names of the audited tree, set in main()
 # stale-path: a backticked token is a repo path only if its first segment is a top-level dir of the audited tree
 # (derived, never hardcoded) or it is references/<file> relative to the skill. These never are repo paths:
 BT_RE = re.compile(r"`([^`\n]+)`")
-GEN_RE = re.compile(r"\b(generated|gitignored|git-ignored|created|writes?|written|emitted|output|produced)\b", re.I)
+GEN_VERBS = r"(?:writes?|written|emits?|emitted|generates?|generated|creates?|created|produces?|produced|outputs?)"
+GEN_BEFORE_RE = re.compile(r"\b" + GEN_VERBS + r"(?:\s+(?:to|into|as))?(?:\s+(?:the|a|an|new))?\s*$", re.I)
+GEN_AFTER_RE = re.compile(r"[\s)]*(?:\(|\bis |\bare |\bgets )?\s*(?:generated|gitignored|git-ignored|created|written)\b", re.I)
+NS_RE = re.compile(r"^(?:prod-[a-z0-9-]+|_[a-z0-9-]+)$")
 # Only namespaces that are unambiguously THIS repo's are checked: top-level dirs named _* (_shared) or prod-* (a skill).
 # scripts/ benchmarks/ registries/ verification/ ... are ALSO the layout of the TARGET repo a skill describes
 # (scripts/verify-standard.sh, benchmarks/load/baseline.md), so a miss there is not evidence of staleness.
-TOPS = set()  # top-level dirs of the audited tree, set in main()
+STATS = [0, 0]  # stale-path tokens [checked, skipped]
 FINDINGS = []
 
 
@@ -142,29 +146,58 @@ def local_refs(text):
     return sorted(out)
 
 
-def stale_paths(root, sd, rel_file, text):
-    """Yield (token) for each backticked repo-path token in text that does not exist."""
-    for line in text.split("\n"):
-        if GEN_RE.search(line):
-            continue
+def _joined_lines(text):
+    """Lines of text; a backticked token wrapped across a line break is re-joined ('/' or '-' wraps without a space)."""
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        ln = lines[i]
+        while ln.count("`") % 2 == 1 and not ln.lstrip().startswith("```") and i + 1 < len(lines) and lines[i + 1].strip() \
+                and not lines[i + 1].lstrip().startswith("```"):
+            i += 1
+            ln = ln + ("" if ln.endswith(("/", "-")) else " ") + lines[i].strip()
+        out.append(ln)
+        i += 1
+    return out
+
+
+def stale_paths(root, sd, rel_file, text, stats=None):
+    """Yield each backticked repo-path token in text that does not exist. Counts checked/skipped tokens in stats."""
+    for line in _joined_lines(text):
         for m in BT_RE.finditer(line):
+            # only the token that is the direct object of a generating verb is skipped, never the whole line
+            if GEN_BEFORE_RE.search(line[:m.start()]) or GEN_AFTER_RE.match(line[m.end():]):
+                if stats is not None and "/" in m.group(1):
+                    stats[1] += 1
+                continue
             for tok in m.group(1).split():
                 tok = tok.strip("\"',;()").rstrip(".:")
                 tok = re.sub(r"(:\d+(-\d+)?|#.*)$", "", tok)
-                if "/" not in tok or tok.endswith("/") or re.search(r"[<>*$\u2026{}\[\]|=~]|://|\.\.\.|^[/.-]|//", tok):
+                if "/" not in tok or tok.endswith("/") or re.search(r"[<>*$…{}\[\]|=~]|://|\.\.\.|^[/.-]|//", tok):
                     continue
                 first = tok.split("/")[0]
                 if first == "references":
                     base = sd
-                elif first in TOPS:
+                elif NS_RE.match(first):  # any prod-*/_* namespace is this repo's, even if its dir was renamed or deleted
                     base = root
                 else:
+                    if stats is not None:
+                        stats[1] += 1
                     continue
+                if stats is not None:
+                    stats[0] += 1
                 full = os.path.join(base, tok)
                 stem, ext = os.path.splitext(full)
                 # an org-specific optional file ships only as X.example.Y (gitignored copy target): not stale
                 if not os.path.exists(full) and not os.path.exists(stem + ".example" + ext):
                     yield tok
+
+
+def has_exclusion(desc, me):
+    """True when desc routes away: it names an EXISTING OTHER skill as a hand-off, or has an explicit 'not for <noun phrase>' clause."""
+    others = sorted(SKILLSET - {me}, key=len, reverse=True)
+    handoff = bool(others) and bool(re.search(r"(?:[:\u2192(]|->|\buse|\binstead of)\s*(?:" + "|".join(map(re.escape, others)) + r")(?![\w-])", desc, re.I))
+    clause = any(len(m.group(1).split()) >= 2 and not EXCL_JUNK_RE.match(m.group(1).strip()) for m in EXCL_CLAUSE_RE.finditer(desc))
+    return handoff or clause
 
 
 def audit_skill(root, s, corpus):
@@ -187,8 +220,8 @@ def audit_skill(root, s, corpus):
             add(p, "desc-len", "description %d chars > %d" % (len(desc), DESC_MAX))
         if not WHEN_RE.search(NEGATED_RE.sub(" ", desc)):
             add(p, "desc-when", "description never says WHEN to use it (no 'Use when'/'TRIGGER when'/'first step' cue)")
-        if not (EXCL_RE.search(desc) or any(m.group(1) != name for m in HANDOFF_RE.finditer(desc))):
-            add(p, "desc-no-exclusion", "description never says when NOT to use it (no 'not for'/'not to' clause or ': prod-<other>' hand-off)")
+        if not has_exclusion(desc, name or s):
+            add(p, "desc-no-exclusion", "description never says when NOT to use it (no 'not for <noun phrase>' clause and no hand-off naming another existing skill)")
         if re.search(r"</?[a-z]+>", desc):
             add(p, "desc-xml", "description contains an XML tag")
     if name and (len(name) > 64 or not re.fullmatch(r"[a-z0-9-]+", name) or re.search("anthropic|claude", name)):
@@ -206,7 +239,7 @@ def audit_skill(root, s, corpus):
             if f.endswith(".md"):
                 docs.append((s + "/" + os.path.relpath(os.path.join(dp, f), sd), read(os.path.join(dp, f)) or ""))
     for dp_, dt in docs:
-        for tok in sorted(set(stale_paths(root, sd, dp_, dt))):
+        for tok in sorted(set(stale_paths(root, sd, dp_, dt, STATS))):
             add(dp_, "stale-path", "names %s which does not exist in the tree" % tok)
     # reachability of reference files
     rd = os.path.join(sd, "references")
@@ -346,8 +379,8 @@ def main(argv):
     if ledger is None:
         ledger = os.path.join(root, "benchmarks", "skill-audit-ledger.tsv")
     skills, nested = discover(root)
-    TOPS.clear()
-    TOPS.update(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and (d.startswith("_") or d.startswith("prod-")))
+    SKILLSET.clear()
+    SKILLSET.update(os.path.basename(x) for x in skills)
     for n in nested:
         add(n + "/SKILL.md", "skill-nested", "SKILL.md below the top level is invisible to install.sh and the loader")
     corpus = [read(os.path.join(root, "install.sh")) or ""]
