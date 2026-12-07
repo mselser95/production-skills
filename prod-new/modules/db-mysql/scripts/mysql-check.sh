@@ -535,6 +535,12 @@ def _main(R, MANIFEST, ONLY):
             if PRIV.search(ln): fail("ROLE", "%s: SQL privilege statement in a shell file (only bootstrap/10-roles.sql may): %s" % (p[len(R)+1:], ln.strip()[:60]))
 
     # ---------- TREE: the unit's directory listing is an allowlist (compose reads override/.env files, mariadbd reads option files) ----------
+    MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh"]
+    if MANIFEST and ONLY in ("", "TREE"):
+        for dp, dn, fn in os.walk(R + "/scripts"):
+            for f in fn:
+                rel = os.path.relpath(os.path.join(dp, f), R)
+                if rel not in MODULE_SCRIPTS: fail("TREE", "%s is placed by module.json (scripts/**) but is not on the module's script list in this check: add it there so it is scanned" % rel)
     if ONLY in ("", "TREE"):
         # backups/ is runtime output (git-ignored, EMPTY in a checkout): mariadb-backup --prepare reads backup-my.cnf from its target dir, so nothing under backups/ is trusted or listed here
         TREE = [r"\.gitignore", r"CLIENT\.md", r"Makefile", r"README\.md", r"compose\.yml", r"compose\.observability\.yml", r"image\.lock",
@@ -586,9 +592,15 @@ def _main(R, MANIFEST, ONLY):
         return hits
     if ONLY in ("", "COMPOSE"):
         files_ = [M + "/Makefile"]
-        for base_ in (M, R + "/scripts"):
-            for dp, dn, fn in os.walk(base_):
-                files_ += [os.path.join(dp, f) for f in fn if f.endswith(".sh") and (base_ == M or f.startswith("mysql-"))]
+        for dp, dn, fn in os.walk(M):
+            files_ += [os.path.join(dp, f) for f in fn if f.endswith(".sh")]
+        # scripts/ is shared with other units in an assembled repo: scan the files THIS module ships (the fixed list below); in the module tree
+        # (--manifest) scan every scripts/**.sh, and the TREE rule refuses any file that is not on the list, so a new script cannot ship unscanned
+        for f_ in MODULE_SCRIPTS: files_.append(R + "/" + f_)
+        if MANIFEST:
+            for dp, dn, fn in os.walk(R + "/scripts"):
+                files_ += [os.path.join(dp, f) for f in fn if f.endswith(".sh")]
+        files_ = [f for f in files_ if os.path.isfile(f)]
         for p_ in sorted(set(files_)):
             for h_ in compose_hits(rd(p_), p_.endswith("/bootstrap/lib.sh")): fail("COMPOSE", "%s: `compose` as an argument of a command outside lib.sh dc(): %s" % (p_[len(R)+1:], h_))
     if ONLY in ("", "COMPOSE"):

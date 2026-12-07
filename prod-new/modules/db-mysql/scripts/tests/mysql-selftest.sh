@@ -318,6 +318,12 @@ mut CONF         'sub $CNF "character_set_collations = utf8mb4=utf8mb4_unicode_c
 mut CONF         'sub $ST "character_set_collations|1|utf8mb4=utf8mb4_unicode_ci|" "character_set_collations|1|.*utf8mb4=utf8mb4_unicode_ci.*|"'
 mut CONF         'sub $ST "binlog_format|1|ROW|" "binlog_format|1|R.*|"'
 
+# ---- round 6: scripts the module ships but the scan skipped ----
+mutm COMPOSE     'printf "#!/usr/bin/env bash\ndocker compose up\n" > scripts/helper.sh'
+mutm COMPOSE     'mkdir -p scripts/tests && printf "#!/usr/bin/env bash\n\$D compose up\n" > scripts/tests/run-all.sh'
+mutm TREE        'printf "#!/usr/bin/env bash\ntrue\n" > scripts/helper.sh'
+mutm TREE        'printf "x\n" > scripts/notes.txt'
+
 # static: every call of "$CHECK" in this selftest passes the manifest flag array (empty when module.json is absent); the assembled case uses $CHECK_ASM
 calls=$(grep 'bash "[$]CHECK"' "$0"); nomf=$(grep -v -e 'MF\[@\]' -e '--batch' <<<"$calls")
 if [ "$(grep -c 'bash "[$]CHECK"' "$0")" -ge 2 ] && [ -z "$nomf" ] && grep -q '^if \[ -f "[$]MOD/module.json" \]; then MF=(--manifest)' "$0"; then n=$((n+1)); : > "$T/r.static.ok"; echo "PASS selftest passes --manifest (when module.json exists) on its check calls"; else n=$((n+1)); : > "$T/r.static.bad"; echo "FAIL a check call lacks the manifest flag array"; fi
