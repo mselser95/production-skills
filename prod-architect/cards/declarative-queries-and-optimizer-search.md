@@ -1,0 +1,27 @@
+---
+id: declarative-queries-and-optimizer-search
+cite: paper:cascades
+evidence: strong
+thresholds: derived
+decision: whether data access goes through a declarative query language with a cost-based optimizer or through hand-written access code, and what the optimizer must track to make that worth it
+tools: db-postgres
+related: query-planner-trust-and-limits, optimizer-search-and-extensibility, data-model-choice, index-and-access-path-choice
+---
+## When
+Preconditions: Queries vary by parameter or are written by many people, table statistics are refreshed on a schedule you know, and you can capture a plan for any slow query. [own: all three decide whether to trust the optimizer]
+Scale: Hand-pinned plans start to cost more than they save once a query joins more than 3 tables or its data volume changes by an order of magnitude a year. [own: assuming each pin costs a review per data shape change]
+## Choose
+- Keep a declarative layer so the engine picks join order and operators per data size; the same text then improves when statistics or the engine improve. [cite: ddia2:ch03] [tools: db-postgres]
+- Understand the optimizer as a rule-driven search over equivalent plans that remembers sub-results in a memo and discards branches costlier than the best plan so far. [cite: paper:cascades]
+- Check that the required output order of a query is a property the search tracks, so an index scan that gives sorted rows can beat a sort. [cite: paper:cascades]
+## Avoid
+- Rewriting a query by hand to dodge the optimizer before looking at its estimates against actual row counts. [own: the usual cause is stale statistics, which a rewrite does not fix]
+- Embedding access order in application loops over a store that offers joins. [cite: ddia2:ch03]
+## Trade-offs
+A declarative layer gives adaptivity and loses predictability: a plan can change after a statistics refresh. Pinning gives stability and loses adaptation.
+## Failure modes
+- Plan regression after statistics change. Detect it with per-query latency against its baseline and plan hash changes.
+## Alternatives
+- Planner-trust rules in db-postgres with plan capture (see query-planner-trust-and-limits for when to trust or pin).
+- Hand-coded access in a key-value tier on cache-redis.
+- Rule-based rewrite only without costing; none in tree.

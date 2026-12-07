@@ -1,5 +1,5 @@
 # Ratchets for the card gates. Each max-* may fall and never rise past the value on the base ref (card-coverage.sh compares);
 # a rise needs a line "# raise: <key> <old>-><new> <reason of 5+ words>" in this file. Duplicate keys are an error.
 # max-filler: 45
-# max-thin: 37
+# max-thin: 25
 # max-header-unbacked: 14
