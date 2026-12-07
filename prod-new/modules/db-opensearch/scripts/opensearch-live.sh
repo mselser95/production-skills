@@ -190,16 +190,29 @@ chk "effective search.cancel_after_time_interval is 60s" "$(python3 -I -c 'impor
 # a plain search is untouched by the limits
 plain_code=$(req app_ro POST "/app-orders/_search" '{"size":1}'); chk "an ordinary search still answers 200" "$plain_code" 200
 chk "an ordinary search is not timed out" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("timed_out"))' "$TMP/out")" False
-# a deliberately slow search (painless busy loop per document) under a per-request 1ms timeout AND a 1ms cancel: it must not come back as a
-# complete 200 (timed_out false). Docs support either outcome: HTTP 200 with timed_out true (soft), or an error after cancellation (hard).
-slow='{"size":1,"timeout":"1ms","query":{"script_score":{"query":{"match_all":{}},"script":{"source":"long x=0; for (long i=0;i<400000000L;i++){x+=i;} return x>0?1:0;"}}}}'
+# a deliberately slow search under a per-request 1ms timeout AND a 1ms cancel. NEVER EXECUTED. Painless caps the CUMULATIVE statements of all loops of one
+# script run (CompilerSettings.maxLoopCounter, default 1,000,000, in the OpenSearch source), so the loop below stays far under that cap (200000 iterations per
+# document): a loop past the cap would fail at once with a script_exception, which is NOT a cut. Slow = that loop on every document of the seeded index.
+# ONLY two outcomes pass: HTTP 200 with timed_out true (soft), or an error whose type chain holds task_cancelled_exception (hard cancel). Anything else,
+# a script_exception above all, is RED and its body is printed.
+slow='{"size":1,"timeout":"1ms","query":{"script_score":{"query":{"match_all":{}},"script":{"source":"long x=0; for (int i=0;i<200000;i++){x+=i;} return x>0?1:0;"}}}}'
 slow_code=$(req app_ro POST "/app-orders/_search?cancel_after_time_interval=1ms" "$slow")
 slow_verdict=$(python3 -I -c 'import json,sys
 code=sys.argv[2]
 try: d=json.load(open(sys.argv[1]))
 except Exception: d={}
-print("cut" if code != "200" or d.get("timed_out") is True else "COMPLETE")' "$TMP/out" "$slow_code")
-chk "a slow search with a 1ms bound is cut (timed_out true or cancelled), never a complete 200" "$slow_verdict" cut
+def types(v):
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k == "type" and isinstance(x, str): yield x
+            else: yield from types(x)
+    elif isinstance(v, list):
+        for x in v: yield from types(x)
+t = set(types(d.get("error", {})))
+if code == "200" and d.get("timed_out") is True: print("cut-soft")
+elif code != "200" and "task_cancelled_exception" in t and "script_exception" not in t: print("cut-hard")
+else: print("RED")' "$TMP/out" "$slow_code")
+case $slow_verdict in cut-soft|cut-hard) ok "a slow search with a 1ms bound is cut ($slow_verdict)";; *) ko "a slow search with a 1ms bound is NOT cut as documented (HTTP $slow_code): $(head -c 600 "$TMP/out")";; esac
 echo "slow search answered HTTP $slow_code"
 sleep 6; curl -s "http://127.0.0.1:$EPORT/metrics" >"$TMP/metrics.txt"
 chk "exporter reports elasticsearch_clusterinfo_up 1" "$(grep -c '^elasticsearch_clusterinfo_up{.*} 1$' "$TMP/metrics.txt")" 1

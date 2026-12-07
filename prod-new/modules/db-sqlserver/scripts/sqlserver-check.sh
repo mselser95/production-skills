@@ -467,21 +467,24 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- GOVERNOR: the one server-side limit on a user's queries (Resource Governor) ----------
     if not re.search(r"(?m)^\s*sq ops_admin -d master -i /bootstrap/12-governor\.sql", code(rd(M + "/bootstrap/init.sh"))): fail("GOVERNOR", "init.sh must run 12-governor.sql as ops_admin in master")
-    GOV = [r"ALTER RESOURCE GOVERNOR WITH \(CLASSIFIER_FUNCTION = NULL\)", r"ALTER RESOURCE GOVERNOR RECONFIGURE",
-           r"IF OBJECT_ID ?\(N'dbo\.fn_rg_classifier', N'FN'\) IS NOT NULL DROP FUNCTION dbo\.fn_rg_classifier",
-           r"IF NOT EXISTS \(SELECT 1 FROM sys\.resource_governor_workload_groups WHERE name = N'g_app'\) CREATE WORKLOAD GROUP g_app USING \[?default\]?",
-           r"ALTER WORKLOAD GROUP g_app WITH \(REQUEST_MAX_CPU_TIME_SEC = 30, REQUEST_MEMORY_GRANT_TIMEOUT_SEC = 10, MAX_DOP = 4\)",
-           r"EXEC \(N'CREATE FUNCTION dbo\.fn_rg_classifier\(\) RETURNS sysname WITH SCHEMABINDING AS BEGIN DECLARE @g sysname = N''default''; IF SUSER_SNAME\(\) IN \(N''app_rw'', N''app_ro''\) SET @g = N''g_app''; RETURN @g; END'\)",
-           r"ALTER RESOURCE GOVERNOR WITH \(CLASSIFIER_FUNCTION = dbo\.fn_rg_classifier\)", r"ALTER RESOURCE GOVERNOR RECONFIGURE"]
+    GOV = [r"DECLARE @rg int = CASE WHEN CAST ?\(SERVERPROPERTY ?\(N'EngineEdition'\) AS int\) = 3 THEN 1 ELSE 0 END",
+           r"IF @rg = 1 ALTER RESOURCE GOVERNOR WITH \(CLASSIFIER_FUNCTION = NULL\)", r"IF @rg = 1 ALTER RESOURCE GOVERNOR RECONFIGURE",
+           r"IF @rg = 1 AND OBJECT_ID ?\(N'dbo\.fn_rg_classifier', N'FN'\) IS NOT NULL DROP FUNCTION dbo\.fn_rg_classifier",
+           r"IF @rg = 1 AND NOT EXISTS \(SELECT 1 FROM sys\.resource_governor_workload_groups WHERE name = N'g_app'\) CREATE WORKLOAD GROUP g_app USING \[?default\]?",
+           r"IF @rg = 1 ALTER WORKLOAD GROUP g_app WITH \(REQUEST_MAX_CPU_TIME_SEC = 30, REQUEST_MEMORY_GRANT_TIMEOUT_SEC = 10, MAX_DOP = 4\)",
+           r"IF @rg = 1 EXEC \(N'CREATE FUNCTION dbo\.fn_rg_classifier\(\) RETURNS sysname WITH SCHEMABINDING AS BEGIN DECLARE @g sysname = N''default''; IF SUSER_SNAME\(\) IN \(N''app_rw'', N''app_ro''\) SET @g = N''g_app''; RETURN @g; END'\)",
+           r"IF @rg = 1 ALTER RESOURCE GOVERNOR WITH \(CLASSIFIER_FUNCTION = dbo\.fn_rg_classifier\)", r"IF @rg = 1 ALTER RESOURCE GOVERNOR RECONFIGURE",
+           r"IF @rg = 0 PRINT N'resource governor is unavailable in this edition: no server-side CPU limit'"]
     g12 = stmts("bootstrap/12-governor.sql")
     if len(g12) != len(GOV) or not all(re.fullmatch(p_, st_, re.I) for p_, st_ in zip(GOV, g12)):
         bad_ = [st_[:90] for st_ in g12 if not any(re.fullmatch(p_, st_, re.I) for p_ in GOV)]
-        fail("GOVERNOR", "12-governor.sql must be exactly the pinned statement list (limits 30 s CPU / 10 s grant wait / DOP 4, schema-bound classifier in master, reconfigure last); %d statements, off-list: %s" % (len(g12), bad_ or "order or count"))
-    CLASSIFIED, EXEMPT = {"app_rw", "app_ro"}, {"app_migrator", "app_backup"}
-    cl_names = {n_ for st_ in g12 if st_.startswith("EXEC (N'CREATE FUNCTION") for n_ in re.findall(r"N''(\w+)''", st_.split(" IN (", 1)[-1].split(")", 1)[0])}
+        fail("GOVERNOR", "12-governor.sql must be exactly the pinned statement list (edition guard on every statement, limits 30 s CPU / 10 s grant wait / DOP 4, schema-bound classifier in master, reconfigure last); %d statements, off-list: %s" % (len(g12), bad_ or "order or count"))
+    CLASSIFIED, EXEMPT = {"app_rw", "app_ro"}, {"app_migrator", "app_backup", "monitor", "ops_admin", "mig_owner"}
+    cl_names = {n_ for st_ in g12 if "CREATE FUNCTION" in st_ for n_ in re.findall(r"N''(\w+)''", st_.split(" IN (", 1)[-1].split(")", 1)[0])}
     if cl_names != CLASSIFIED: fail("GOVERNOR", "the classifier must map exactly %s to g_app (got %s): the migrator and the backup login stay exempt" % (sorted(CLASSIFIED), sorted(cl_names)))
-    made_ = {m_ for st_ in stmts("bootstrap/30-roles.sql") for m_ in re.findall(r"CREATE USER (\w+) WITH", st_)}
-    if made_ and made_ != CLASSIFIED | EXEMPT: fail("GOVERNOR", "every application user must be classified or exempt on purpose: unclassified %s" % sorted(made_ - CLASSIFIED - EXEMPT))
+    made_ = {m_ for f_ in sorted(x_ for x_ in present if x_.startswith("bootstrap/") and x_.endswith(".sql")) for st_ in stmts(f_) for m_ in re.findall(r"CREATE (?:USER|LOGIN) (\w+)", st_)}
+    if not made_: fail("GOVERNOR", "no CREATE USER / CREATE LOGIN found in any bootstrap SQL file: the user scan matched nothing, so it proves nothing")
+    elif made_ != CLASSIFIED | EXEMPT: fail("GOVERNOR", "every application user must be classified or exempt on purpose: unclassified %s, expected but never created %s" % (sorted(made_ - CLASSIFIED - EXEMPT), sorted((CLASSIFIED | EXEMPT) - made_)))
     if re.search(r"(?i)DROP WORKLOAD GROUP|DISABLE|CAP_CPU|MAX_CPU_PERCENT", " ".join(g12)): fail("GOVERNOR", "12-governor.sql: drop/disable/cpu-cap statements are not on the allowlist")
 
     # ---------- database file spec and settings ----------
@@ -679,7 +682,7 @@ def _main(R, MANIFEST, ONLY):
     first_ = rm.split("\n## ")[1].split("\n## ")[0].lower() if "\n## " in rm else ""
     if not h1_ or not h1_[0].lower().startswith("licence") or not all(t_ in first_ for t_ in ("proprietary", "development and test", "accept", "production", "terms")): fail("DOCS", "README.md: the FIRST section must be the licence statement (proprietary engine, Developer edition for development and test only, the runner accepts the vendor's terms, what to change for production)")
     if not re.search(r"(?i)the live lane has never been executed; it is owner-run; hermetic acceptance only", first_): fail("DOCS", "README.md first section must say: the live lane has never been executed; it is owner-run; hermetic acceptance only")
-    for tok in ("Query time limits", "no server-side per-login statement timeout", "REQUEST_MAX_CPU_TIME_SEC", "trace flag 2422", "LOCK_TIMEOUT", "logon trigger", "command timeout", "query governor cost limit", "Enterprise"):
+    for tok in ("Query time limits", "no server-side per-login statement timeout", "REQUEST_MAX_CPU_TIME_SEC", "trace flag 2422", "LOCK_TIMEOUT", "logon trigger", "command timeout", "query governor cost limit", "Enterprise", "Standard, Web and Express have no Resource Governor", "five seconds", "does not bind in this module"):
         if tok.lower() not in re.sub(r"(?s)<!--.*?-->", "", rm).lower(): fail("DOCS", "README.md (outside HTML comments) must document the query limits: %s" % tok)
     pr = rd(M + "/PRACTICES.md")
     for tok in ("Developer", "not licensed for production", "ACCEPT_EULA", "READ_COMMITTED_SNAPSHOT", "contained", "Query Store", "TLS 1.2", "health-queries.sql", "PRACTICES.md", "backup", "clustered", "XACT_ABORT", "sa"):

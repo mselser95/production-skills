@@ -112,8 +112,9 @@ schema-bound classifier function in master, with `REQUEST_MAX_CPU_TIME_SEC = 30`
 Exempt on purpose (they stay in the `default` group, which is unlimited): `app_migrator` (index builds and DDL inside `migrate.sh` legitimately run long), `app_backup` (`BACKUP DATABASE`),
 `monitor` (the exporter's DMV queries) and `ops_admin`. The check pins the classifier to exactly `app_rw` and `app_ro` and fails when a new application user is neither classified nor exempt.
 A session already open when the classifier changes keeps its old group. A classifier error puts a session into `default`, silently: the live lane proves the grouping.
-Resource Governor is an Enterprise-class feature; the Developer edition this module runs includes it. Whether the edition you license has it was not verified here: check the editions
-table before relying on this in production. Not verified at all (no server was started for this module): that `SUSER_SNAME()` returns the contained user's name inside the classifier; the owner-run live lane tests it.
+**Edition:** SQL Server 2022 Standard, Web and Express have no Resource Governor (the 2022 editions table row reads "Resource governor | Yes | No | No | No | No", Enterprise first; Developer carries the Enterprise features). On those editions `12-governor.sql` skips every statement behind an `EngineEdition = 3` guard (one `@rg` variable on each statement; `CREATE FUNCTION` stays inside `EXEC`), `init.sh` still succeeds, and there is NO server-side query limit at all: the client command timeout is the only bound. The `[traceflag] traceflag0 = 2422` line is kept on every edition; that it is inert without Resource Governor was not verified.
+The CPU check is not instant: the docs say "The detection interval for CPU time usage is five seconds", so an abort can come several seconds past 30 s of CPU. `MAX_DOP = 4` does not bind in this module (`compose.yml` gives the server 2 CPUs); it is the value for a host with more cores.
+Not verified at all (no server was started for this module): that `SUSER_SNAME()` returns the contained user's name inside the classifier; the owner-run live lane tests it.
 
 ## Observability (overlay)
 

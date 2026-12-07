@@ -60,7 +60,7 @@ the engine honours it over the default, so these settings protect against forgot
 unless a partial answer is acceptable). Module actors that must exceed the defaults: the restore drill (`gates/restore_drill.py`) passes its own 5m body `timeout` and
 `cancel_after_time_interval=5m` and refuses a page with `timed_out` true (a partial page would corrupt the digest); the check pins this in code. Snapshot and restore requests are not searches and are
 not bounded by these settings; the exporter and the health check call cluster and node statistics, not searches; the migrator's ledger `_search` and `_count` (default 30s HTTP client timeout)
-fit inside both. `_reindex` is not used by any script here; its interaction with these settings was not verified, so a future reindex step must pass its own per-request bounds and be tested.
+fit inside both. No module script runs `_reindex`, but `bootstrap/classify.py` and `bootstrap/migrate.py` let a migration run it. Whether a reindex's internal scroll inherits these search limits was NOT verified; a migration that reindexes must carry its own per-request bounds and be tested. The drill's client socket timeout is 330 s so its 5m server-side bounds can take effect (the default 30 s client timeout would cut the call first).
 
 ## Going to a 3-node cluster
 Remove `discovery.type: single-node`; set `cluster.initial_cluster_manager_nodes` (first start only) and `discovery.seed_hosts`. Run three

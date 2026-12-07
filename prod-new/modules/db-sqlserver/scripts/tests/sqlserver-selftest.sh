@@ -58,6 +58,12 @@ def many(*fs):
     return f
 CO, CF, SH = S + "compose.yml", S + "conf/mssql.conf", S + "bootstrap/"
 G12 = SH + "12-governor.sql"
+def no_user_creation(root):
+    d = os.path.join(root, S, "bootstrap")
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".sql"):
+            q = os.path.join(d, f); t = open(q).read()
+            open(q, "w").write(t.replace("CREATE USER ", "CREATE USR ").replace("CREATE LOGIN ", "CREATE LGN "))
 R30, R10, D20, LED = SH + "30-roles.sql", SH + "10-server.sql", SH + "20-database.sql", SH + "ledger.sql"
 M1, M2, M5 = S + "migrations/0001_customers.sql", S + "migrations/0002_orders.sql", S + "migrations/0005_customer_order_totals.sql"
 LIVE, MUTS, RM = "scripts/sqlserver-live.sh", "scripts/tests/sqlserver-live-mutants.sh", S + "README.md"
@@ -86,7 +92,7 @@ RED = [
  ('governor: classifier also limits the migrator', 'GOVERNOR', sub(G12, "N''app_ro''", "N''app_ro'', N''app_migrator''"), 'must map exactly', False),
  ('governor: classifier forgets app_ro', 'GOVERNOR', sub(G12, "IN (N''app_rw'', N''app_ro'')", "IN (N''app_rw'')"), 'must map exactly', False),
  ('governor: classifier not schema-bound', 'GOVERNOR', sub(G12, "WITH SCHEMABINDING ", ""), 'must be exactly the pinned statement list', False),
- ('governor: final RECONFIGURE missing', 'GOVERNOR', sub(G12, "CLASSIFIER_FUNCTION = dbo.fn_rg_classifier);\nALTER RESOURCE GOVERNOR RECONFIGURE;", "CLASSIFIER_FUNCTION = dbo.fn_rg_classifier);"), 'must be exactly the pinned statement list', False),
+ ('governor: final RECONFIGURE missing', 'GOVERNOR', sub(G12, "IF @rg = 1 ALTER RESOURCE GOVERNOR RECONFIGURE;\nIF @rg = 0", "IF @rg = 0"), 'must be exactly the pinned statement list', False),
  ('governor: the limits statement only in a comment', 'GOVERNOR', sub(G12, "ALTER WORKLOAD GROUP g_app WITH", "-- ALTER WORKLOAD GROUP g_app WITH"), 'must be exactly the pinned statement list', False),
  ('governor: resource governor disabled', 'GOVERNOR', append(G12, "ALTER RESOURCE GOVERNOR DISABLE;"), 'drop/disable/cpu-cap', False),
  ('governor: init.sh no longer runs it', 'GOVERNOR', sub(SH + "init.sh", "sq ops_admin -d master -i /bootstrap/12-governor.sql", "# sq ops_admin -d master -i /bootstrap/12-governor.sql"), 'init.sh must run 12-governor.sql', False),
@@ -94,6 +100,12 @@ RED = [
  ('governor: trace flag 2422 only in a comment', 'CONF', sub(CF, "traceflag0 = 2422", "# traceflag0 = 2422"), 'traceflag.traceflag0 must be 2422', False),
  ('governor: trace flag section removed', 'CONF', sub(CF, "[traceflag]\ntraceflag0 = 2422\n", ""), 'traceflag.traceflag0 must be 2422', False),
  ('governor: README claims a timeout only in an HTML comment', 'DOCS', sub(S + "README.md", "no server-side per-login statement timeout", "<!-- no server-side per-login statement timeout -->"), 'must document the query limits', False),
+ ('governor: edition guard declaration removed', 'GOVERNOR', sub(G12, "DECLARE @rg int = CASE WHEN CAST(SERVERPROPERTY(N'EngineEdition') AS int) = 3 THEN 1 ELSE 0 END;\n", ""), 'must be exactly the pinned statement list', False),
+ ('governor: guard widened to every edition', 'GOVERNOR', sub(G12, "AS int) = 3 THEN", "AS int) >= 1 THEN"), 'must be exactly the pinned statement list', False),
+ ('governor: one statement runs unguarded', 'GOVERNOR', sub(G12, "IF @rg = 1 ALTER WORKLOAD GROUP", "ALTER WORKLOAD GROUP"), 'must be exactly the pinned statement list', False),
+ ('governor: a user created in another bootstrap file, unclassified', 'GOVERNOR', append(SH + "15-msdb.sql", "CREATE USER app_extra FOR LOGIN monitor;"), "unclassified ['app_extra']", False),
+ ('governor: the user scan matches nothing', 'GOVERNOR', no_user_creation, 'the user scan matched nothing', False),
+ ('governor: README forgets the edition limit', 'DOCS', sub(S + "README.md", "Standard, Web and Express have no Resource Governor", "Some editions differ"), 'must document the query limits', False),
  ("conf mounted writable", "HARDENING", sub(CO, "mssql.conf:ro", "mssql.conf"), "volumes must be exactly", False),
  ("licence preset in compose", "HARDENING", sub(CO, "ACCEPT_EULA: ${ACCEPT_EULA:-}", "ACCEPT_EULA: Y"), "accepted by the operator", False),
  ("healthcheck without the wrapper", "HARDENING", sub(CO, '["CMD", "bash", "/bootstrap/healthcheck.sh"]', '["CMD", "true"]'), "healthcheck", False),
