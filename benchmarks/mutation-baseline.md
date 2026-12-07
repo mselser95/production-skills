@@ -23,7 +23,7 @@ here would be a threshold nobody derived.
 | `check-registries-selftest.sh` | 65 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
-| `doc-templates-selftest.sh` | 54 |
+| `doc-templates-selftest.sh` | 70 |
 | `fuzz-row-selftest.sh` | 8 |
 | `gate-hygiene-fitness-selftest.sh` | 23 |
 | `gate-run-selftest.sh` | 17 |
@@ -113,4 +113,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8250** |
+| **total** | **8266** |

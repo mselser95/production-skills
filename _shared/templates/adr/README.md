@@ -43,4 +43,8 @@ and fails the checker, as does a record that names itself.
 an unfilled `{{...}}` placeholder, a missing or empty section, a status outside
 the set above, a file name not of the form `NNNN-slug.md`, a `superseded`
 record without `Superseded by:`, fewer than two options or an option without
-`rejected because`, and a reversal trigger of none / n/a.
+`rejected because`, and a reversal trigger that starts with none / n/a / no / nil / nothing /
+tbd / unknown and names no condition (a condition word such as if, when,
+unless, once, after, exceeds, above, below, more than, less than, or a < / >
+sign). "None at this time." fails; "None until p99 exceeds 200 ms for a week."
+passes.

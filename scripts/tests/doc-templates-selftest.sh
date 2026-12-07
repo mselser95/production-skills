@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # doc-templates-selftest.sh -- scripts/doc-template-check.py against the real blank templates (must be red), the same
-# templates filled in (must be green), and one RED fixture per rule; then four neuter mutations of the checker, each of
-# which must let its red fixture through (proof the case is not vacuous).
+# templates filled in (must be green), and one RED fixture per rule; then neuter mutations of the checker (applied, compiling, red fixture
+# now green, unmutated checker red).
 # Hermetic (private temp dir, no network). Optional $1 = another copy of the checker. Final line "<N> ok" or "<M> failed".
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -155,32 +155,73 @@ red adr-status-trailing-text "adr-status" adr "$tmp/adr-trailing/0001-use-x.md"
 mut adr-self "$tmp/g/0001-use-x.md" 's/^Status: accepted/Status: superseded\
 Superseded by: ADR-0001/'
 red adr-superseded-by-itself "points at the record itself" adr "$tmp/adr-self/0001-use-x.md"
-mut adr-oneopt "$tmp/g/0001-use-x.md" 's/^- filled text: rejected because filled text$/- not an option/'
-red adr-one-option "fewer than two options" adr "$tmp/adr-oneopt/0001-use-x.md"
+mut adr-oneopt "$tmp/g/0001-use-x.md" '/^- filled text: rejected because filled text$/d'
+red adr-no-options "fewer than two options" adr "$tmp/adr-oneopt/0001-use-x.md"
 mut adr-noreason "$tmp/g/0001-use-x.md" 's/: rejected because filled text$/: not great/'
 red adr-option-no-reason "without 'rejected because" adr "$tmp/adr-noreason/0001-use-x.md"
 mut adr-none "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/None/'
 red adr-reversal-none "adr-reversal" adr "$tmp/adr-none/0001-use-x.md"
 
-# neuter mutations: the guarded rule is gone, so its red fixture must now pass (rc 0)
-neuter() { local n="$1" expr="$2" kind="$3"; shift 3; cp "$chk" "$tmp/mut-$n.py"; sed -i.bak "$expr" "$tmp/mut-$n.py"; rm -f "$tmp/mut-$n.py.bak"
-  if cmp -s "$chk" "$tmp/mut-$n.py"; then note bad "neuter $n: not applied"; return; fi
+mkdir -p "$tmp/super-dangling"; cp "$tmp/adr-super/0001-use-x.md" "$tmp/super-dangling/0001-use-x.md"
+# unclosed fences hide everything after them: a FAIL, not a pass
+mkdir -p "$tmp/fo"; { cat "$tmp/g/pr.md"; printf '\n```\n{{unfilled}}\n'; } > "$tmp/fo/pr.md"
+red fence-open-pr "fence-open" pr "$tmp/fo/pr.md"
+{ cat "$tmp/g/RUNBOOK.md"; printf '\n```\nstray\n'; } > "$tmp/fo/RUNBOOK.md"
+red fence-open-runbook "fence-open" runbook "$tmp/fo/RUNBOOK.md"
+printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          runbook_url: "https://example.invalid/RUNBOOK.md#filled-text"\n' > "$tmp/ext.rules.yml"
+red alert-external-link "external link not checkable" alerts "$tmp/ext.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          runbook: "x/RUNBOOK.md#filled.text"\n' > "$tmp/punct.rules.yml"
+red alert-anchor-punctuation "does not resolve" alerts "$tmp/punct.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          runbook: "x/RUNBOOK.md#impact"\n' > "$tmp/h3.rules.yml"
+red alert-anchor-level-three "does not resolve" alerts "$tmp/h3.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+mkdir -p "$tmp/dup"; { cat "$tmp/g/RUNBOOK.md"; printf '\n## Filled Text\n\n### What fired\nx\n'; } > "$tmp/dup/RUNBOOK.md"
+red runbook-duplicate-heading "duplicate level-two heading" alerts "$tmp/g/a.rules.yml" --runbook "$tmp/dup/RUNBOOK.md"
+printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          description: |\n            runbook: "x/RUNBOOK.md#filled-text"\n' > "$tmp/scalar.rules.yml"
+red alert-link-inside-block-scalar "X has no runbook annotation" alerts "$tmp/scalar.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+mut adr-none2 "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/None at this time./'
+red adr-reversal-none-at-this-time "adr-reversal" adr "$tmp/adr-none2/0001-use-x.md"
+mut adr-cond "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/None until p99 exceeds 200 ms for a week./'
+green adr-reversal-none-with-condition adr "$tmp/adr-cond/0001-use-x.md"
+cp "$tmp/g/pr.md" "$tmp/midline.md"; printf '\nSome TODO mid-line.\n' >> "$tmp/midline.md"
+red placeholder-midline "placeholder" pr "$tmp/midline.md"
+
+# neuter mutations: the guarded rule is gone, so its red fixture must now pass (rc 0), the unmutated checker must be red on
+# it, and the mutation itself must have applied (cmp) and still compile. The mutation is a literal python replace (the same
+# on GNU and BSD hosts). neuter NAME OLD NEW KIND ARGS...   (GONE=text: assert the output no longer says text instead of rc 0; WANT_RC=n: the unmutated rc, default 1)
+neuter() { local n="$1" old="$2" new="$3" kind="$4" rc; shift 4
+  if ! python3 -I -B -c '
+import sys
+s = open(sys.argv[1]).read()
+if sys.argv[3] not in s:
+    sys.exit(3)
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))' "$chk" "$tmp/mut-$n.py" "$old" "$new" || cmp -s "$chk" "$tmp/mut-$n.py"; then note bad "neuter $n: mutation did not apply"; return; fi
+  if ! python3 -I -B -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$tmp/mut-$n.py" 2>/dev/null; then note bad "neuter $n: mutated copy does not compile"; return; fi
+  run "$kind" "$@" >/dev/null; rc=$?
+  if [ $rc -ne "${WANT_RC:-1}" ]; then note bad "neuter $n: unmutated checker rc=$rc on its fixture, want ${WANT_RC:-1}"; return; fi
+  if [ -n "${GONE:-}" ]; then
+    if python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" 2>&1 | grep -q -- "$GONE"; then note bad "neuter $n: rule still fires"; else note ok; fi
+    return
+  fi
   if python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" >/dev/null 2>&1; then note ok; else note bad "neuter $n: red fixture still red (case vacuous)"; fi; }
-neuter placeholder 's/^PLACEHOLDER = .*/PLACEHOLDER = re.compile(r"(?!x)x")/' adr "$tmp/ph-adr/0001-use-x.md" 
-# ph-adr also carries a TODO line and an unfilled token, both covered by the one regex
-neuter status 's/if st not in STATUS:/if False:/' adr "$tmp/adr-badstatus/0001-use-x.md"
-neuter section 's/elif not got\[n\].strip():/elif False:/' pr "$tmp/pr-empty/pr.md"
-neuter alert-link 's/or a not in anchors/or False/' alerts "$tmp/al-bad-anchor/a.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
-neuter adr-name 's/if not nm:/if False:/' adr "$tmp/badname/adr-1.md"
-neuter adr-supersede 's/if st == "superseded" and not/if False and not/' adr "$tmp/adr-super/0001-use-x.md"
-neuter runbook-entry 's/need_sections("## %s/(lambda *a: None)("## %s/' runbook "$tmp/rb-no-rollback/RUNBOOK.md"
-neuter missing-section 's/if n not in got:/if False:/' pr "$tmp/pr-no-notval/pr.md"
-neuter zero-files 's/if not files:/if False:/' alerts --runbook "$tmp/g/RUNBOOK.md"
-neuter options 's/if len(bullets) < 2:/if False:/' adr "$tmp/adr-oneopt/0001-use-x.md"
-# flow-style: with its detector removed the file still fails (no alert found), so assert the detector's own message is gone
-cp "$chk" "$tmp/mut-flow.py"; sed -i.bak 's/ln) and re.search/ln) and False and re.search/' "$tmp/mut-flow.py"; rm -f "$tmp/mut-flow.py.bak"
-if cmp -s "$chk" "$tmp/mut-flow.py"; then note bad "neuter flow: not applied"
-elif python3 -I -B "$tmp/mut-flow.py" alerts "$tmp/flow.rules.yml" --runbook "$tmp/g/RUNBOOK.md" 2>&1 | grep -q 'flow-style'; then note bad "neuter flow: detector still fires"; else note ok; fi
+neuter placeholder 'PLACEHOLDER = re.compile(' 'PLACEHOLDER = re.compile(r"(?!x)x") if True else re.compile(' adr "$tmp/ph-adr/0001-use-x.md"
+neuter status 'if st not in STATUS:' 'if False:' adr "$tmp/adr-badstatus/0001-use-x.md"
+neuter section-empty 'elif not COMMENT.sub("", got[n]).strip():' 'elif False:' pr "$tmp/pr-empty/pr.md"
+neuter section-missing 'if n not in got:' 'if n not in got:
+            continue
+        elif False:' pr "$tmp/pr-no-notval/pr.md"
+neuter alert-link 'a.lower() in anchors' 'True' alerts "$tmp/al-bad-anchor/a.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+neuter adr-name 'if not nm:' 'if False:' adr "$tmp/badname/adr-1.md"
+neuter adr-supersede 'if st == "superseded" and not' 'if False and not' adr "$tmp/super-dangling/0001-use-x.md"
+neuter runbook-entry 'need_sections("## %s' '(lambda *a: None)("## %s' runbook "$tmp/rb-no-rollback/RUNBOOK.md"
+WANT_RC=2 neuter zero-files 'if not files:' 'if False:' alerts --runbook "$tmp/g/RUNBOOK.md"
+neuter options 'if len(bullets) < 2:' 'if False:' adr "$tmp/adr-oneopt/0001-use-x.md"
+neuter fence-open 'if fence_open(raw):' 'if False:' pr "$tmp/fo/pr.md"
+neuter reversal 'if raw_t and (not t or' 'if False and (not t or' adr "$tmp/adr-none/0001-use-x.md"
+neuter external-link 'if "://" in val:' 'if False:' alerts "$tmp/ext.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+neuter annotation-scope 'if k and bi == ci:' 'if k:' alerts "$tmp/scalar.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+neuter heading-level 'r"^##\s+(.*?)\s*$"' 'r"^#{2,3}\s+(.*?)\s*$"' alerts "$tmp/h3.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+neuter duplicate-heading 'for d in dups:' 'for d in []:' alerts "$tmp/g/a.rules.yml" --runbook "$tmp/dup/RUNBOOK.md"
+GONE=flow-style neuter flow-style 'ln) and re.search' 'ln) and False and re.search' alerts "$tmp/flow.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
 
 if [ $bad -eq 0 ]; then echo "$ok ok"; exit 0; fi
 echo "$bad failed ($ok ok)"; exit 1
