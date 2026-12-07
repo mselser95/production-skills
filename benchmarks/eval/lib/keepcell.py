@@ -82,11 +82,35 @@ def _looks_random(v):
     return _entropy(v) >= 3.0 and not _wordy(v)
 
 
+DIRWORDS = frozenset("""
+    adapter adapters admin alerts ansible api apis app application apps archive archives assets auth
+    backend backup backups base bases bench benchmark benchmarks bin build cache cargo certs chart
+    charts cli client clients cmd cmds command commands common component components compose conf config
+    config-map configs contrib controller controllers core dashboards data database databases db default defaults deploy
+    deployment deployments deprecated desktop dev device devices dist dist-packages doc docker docs documentation domain
+    driver drivers e2e engine engines entities entity env environments event events example examples external
+    extra extras fixture fixtures fonts frontend gen generated github gitlab golang gradle guide guides
+    hack handler handlers helm helper helpers hooks i18n icons image images include includes infra
+    infrastructure integration internal java jobs kernel keys kotlin kubernetes lang layout layouts legacy lib
+    libs load local locales log logs main manifest manifests maven memory message messages metrics
+    middleware migration migrations misc mobile mock mocks model models module modules monitoring net network
+    networking new node node_modules npm observability old ops other output outputs overlays package packages
+    pages perf pkg platform platforms plugin plugins policies policy port ports process processes prod
+    profile profiles proto protos public python queue queues reference references release releases report reports
+    repositories repository resource resources result results router routes ruby rules runtime rust sample samples
+    scala schema schemas scratch script scripts secrets security server servers service services settings shared
+    shell site-packages smoke snapshot snapshots spec specs src staging static storage store stress style
+    styles support system systems target telemetry temp template templates terraform test testdata tests third_party
+    thirdparty tmp tooling tools tracing tutorials types unit usecases user users util utils vendor
+    venv view views web webpack worker workers workflows www
+""".split())
+
+
 def _segment_ok(seg):
     """A `/` segment a deep path may have: empty (leading slash), 1-4 digits, 1-3 alphanumerics (v2, x86, src), or word-like."""
     if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}|[a-z]{2,8}[0-9]{1,3}", seg):   # the last: lib64, amd64, arm64, python3
         return True
-    if re.fullmatch(r"[a-z]{4,}", seg):   # config, scripts, vendor: an all-lowercase-letters directory name of 4+ chars (measured: no secret shape loses > 1 point)
+    if seg.lower() in DIRWORDS:   # a common directory / file-stem word (a LIST, not a shape: `[a-z]{4,}` spared 1 % of lowercase base32 secrets cut in 4-char pieces)
         return True
     pairs = [seg[i:i + 2].lower() for i in range(len(seg) - 1) if seg[i].isalpha() and seg[i + 1].isalpha()]
     return bool(pairs) and sum(c.isdigit() for c in seg) <= 0.15 * len(seg) and sum(p in BIGRAMS for p in pairs) / len(pairs) >= 0.45
@@ -114,7 +138,7 @@ SHORTDIRS = frozenset("""usr lib bin etc var opt src pkg cmd api db sql tx io fs
 
 
 def _dirlike(seg):
-    return seg.lower() in SHORTDIRS or re.fullmatch(r"v[0-9]{1,2}|x[0-9]{2}", seg) is not None
+    return seg.lower() in SHORTDIRS or re.fullmatch(r"v[0-9]{1,2}|x[0-9]{2}|[a-z][0-9]{1,2}", seg) is not None
 
 
 def _chunked(run):

@@ -521,6 +521,10 @@ SH = {
 def shortpath():  # a path of 16 short segments: 8 of 1-3 alphanumerics and 8 of 1-4 digits (<= 8 chunks, so a lowercase extension spares it; mutant bi
     L = [g(A, r.randint(1, 3)) for _ in range(8)] + [g(string.digits, r.randint(1, 4)) for _ in range(8)]   # spares it with ANY extension).
     r.shuffle(L); return "/".join(L)   # 9+ letter-bearing short segments and no word-like one is a chunked secret instead (chunk3-*)
+# lowercase base32 of 32 chars cut by "/" into 4- and 5-char pieces + .json: the `[a-z]{4,}` word rule spared ~1.1 % of these (a piece has no digit 44 % of the
+# time, so some secrets are ALL "words"); the word LIST does not (measured 0.2 % kept = master's rate). 2000 per width, floor 99.5 %.
+def lb32cut(w):
+    t = g(string.ascii_lowercase + "234567", 32); return "/".join(t[i:i + w] for i in range(0, 32, w)) + ".json"
 def gone(sec, out):
     return all(x[:16] not in out and x[-16:] not in out for x in sec)
 def tally(label, hit, n=N):
@@ -599,6 +603,10 @@ for word in (0, 1):
             if word:
                 sg[r.randrange(d)] = r.choice("internal handlers service positions config models vendor scripts public static assets tests docs build dist target migrations templates utils common".split())
             real.append("/".join(sg) + "/" + r.choice(["main.go", "tx.go", "report.json", "index.js", "schema.sql", "lib.rs"]))
+# word dirs NOT in keepcell's DIRWORDS (they go through the bigram test, as on master): measured 0/18000 redacted at depth 6-14 (master 23 %, old head 72 %)
+for _ in range(300):
+    sg = [r.choice(RN) for _ in range(r.randint(6, 14))]; sg[r.randrange(len(sg))] = r.choice("billing invoices reconciler ledger onboarding checkout scheduler notifier".split())
+    real.append("/".join(sg) + "/main.go")
 # UNIFORM-width real paths: every dir 3 chars, all common names (usr/lib/bin/etc/var/opt/src/pkg/cmd/app/x.go): a uniform cut of real names must survive;
 # this is what the dir-name share is for (mutant br)
 for _ in range(200):
@@ -610,6 +618,13 @@ hit = sum(1 for p in real if k.scrub("see %s for the finding" % p) == "see %s fo
 rates.write("survive realistic %d/%d\n" % (hit, len(real)))
 if hit < 0.98 * len(real):
     bad.append("survive-realistic")
+for w in (4, 5):
+    hit = 0
+    for _ in range(2000):
+        c = lb32cut(w); hit += (c not in k.scrub("the value %s was seen" % c))
+    rates.write("lb32-%dpiece redacted %d/2000\n" % (w, hit))
+    if hit < 1990:
+        bad.append("lb32-%dpiece" % w)
 survive("numpath-ext", [mknumpath() for _ in range(N)], "see %s for the finding")
 survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
 lit = []
@@ -617,7 +632,7 @@ for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKE
     for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
         os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
 for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "password=${DB_PASSWORD}", "token: <your-token>", "password: ********",
-          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "password=$(/usr/bin/cat /run/secrets/db)", "password=$(cat /run/secrets/db)", "password=$(vault kv get -field=password secret/app/db)", "password=$(aws ssm get-parameter --name /app/db/password --with-decryption)", "password=$db_pass_file",
+          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "see y24/m07/d15/y24/m08/d16/y24/m09/d17/y25/m01/d03/log.txt ok", "see y09/m12/d01/y10/m01/d02/y11/m02/d03/y12/m03/d04/x.json ok", "password=$(/usr/bin/cat /run/secrets/db)", "password=$(cat /run/secrets/db)", "password=$(vault kv get -field=password secret/app/db)", "password=$(aws ssm get-parameter --name /app/db/password --with-decryption)", "password=$db_pass_file",
           "see 2026/12/07/0042/report.json ok", "see src/v2/x86/internal/handlers/user_service.go ok"):
     lit.append(k.scrub(s) == s)
 rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
@@ -649,7 +664,9 @@ kppmut bl 's|VARREF.fullmatch(val) or _cmdsubst(val)|val.startswith("$")|' dolla
 kppmut bm 's|^JOIN_MIN = 24|JOIN_MIN = 200|' chunk3-b32
 kppmut bq 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if False:|' survive-realistic
 kppmut bs 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if not all(len(seg) == len(core[0]) for seg in core[:-1]):|' chunk3-ragged
-kppmut bt 's|if re.fullmatch(r"\[a-z\]{4,}", seg):|if False:|' survive-realistic
+kppmut bt 's|if seg.lower() in DIRWORDS:|if False:|' survive-realistic
+kppmut bv 's|if seg.lower() in DIRWORDS:|if re.fullmatch(r"[a-z]{4,}", seg):|' lb32-4piece
+kppmut bw 's#|x\[0-9\]{2}|\[a-z\]\[0-9\]{1,2}", seg)#|x[0-9]{2}", seg)#' survive-literals
 kppmut bu 's|(_wordy(run) and not _chunked(run))|_wordy(run)|' chunk3-ragged
 kppmut br 's|return sum(_dirlike(seg) for seg in core) \* 2 < len(core) and _looks_random(joined)|return _looks_random(joined)|' survive-realistic
 kppmut bo 's|< len(core) and _looks_random(joined)|< len(core)|' survive-single-letter
