@@ -229,18 +229,32 @@ PY
 DRV='import contextlib, io, os, sys
 src, lst = sys.argv[1], sys.argv[2]
 code = compile(src, "sqlite-check", "exec")
-for ln in open(lst):
-    saved_path, saved_mods, saved_env, saved_cwd = list(sys.path), set(sys.modules), dict(os.environ), os.getcwd()
-    root, man, only = ln.rstrip("\n").split("\t")
+FORK = 1   # each line runs in its OWN child process: nothing it imports, patches, sets or changes can reach the next line
+def one(root, man, only):
     os.environ["SQLITE_CHECK_ONLY"] = only; os.environ["SQLITE_CHECK_MANIFEST"] = man
     sys.argv = ["-c", root]; buf = io.StringIO(); rc = 0
     with contextlib.redirect_stdout(buf):
         try: exec(code, {"__name__": "__main__"})
         except SystemExit as e: rc = e.code or 0
         except Exception as x: rc = 99; print("FAIL CHECK-CRASH: %r" % x)
-    sys.path[:] = saved_path; os.chdir(saved_cwd)   # RESTORE: nothing one line imported (migrate, repo_units), changed or set may reach the next
-    for m_ in set(sys.modules) - saved_mods: del sys.modules[m_]
-    os.environ.clear(); os.environ.update(saved_env)
-    print("### %s %s" % (root, rc)); print(buf.getvalue(), end="")'
+    return rc, buf.getvalue()
+for ln in open(lst):
+    root, man, only = ln.rstrip("\n").split("\t")
+    if FORK:
+        rd_, wr_ = os.pipe(); pid = os.fork()
+        if pid == 0:
+            try:
+                os.close(rd_); rc, txt = one(root, man, only)
+                with os.fdopen(wr_, "wb") as f_: f_.write(("%s\n%s" % (rc, txt)).encode("utf-8", "replace"))
+            finally: os._exit(0)
+        os.close(wr_)
+        with os.fdopen(rd_, "rb") as f_: raw = f_.read()
+        _, st = os.waitpid(pid, 0)
+        head, _, body = raw.decode("utf-8", "replace").partition("\n")
+        if st != 0 or not head:
+            rc, txt = 98, "FAIL CHECK-CRASH: the child for this line died (wait status %d) without a result\n" % st
+        else: rc, txt = head, body
+    else: rc, txt = one(root, man, only)
+    print("### %s %s" % (root, rc)); print(txt, end="")'
 if [ -n "$BATCH" ]; then exec python3 -I -B -c "$DRV" "$SRC" "$BATCH"; fi
 exec python3 -I -B -c "$SRC" "$R"

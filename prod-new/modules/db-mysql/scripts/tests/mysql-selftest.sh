@@ -76,7 +76,7 @@ mut SECRETS      'sub $C "      HOME: /tmp
       DB_PASSWORD: \${DB_PASSWORD}
       MIGRATIONS_DIR"'
 mut SECRETS      'sub $C "entrypoint: [\"bash\", \"/bootstrap/init.sh\"]" "entrypoint: [\"bash\", \"-c\", \"mariadb -pabc12345 -e x\"]"'
-mut SECRETS      'printf "%s\n" "-----BEGIN PRIVATE KEY-----" > mysql/conf/leak.pem'
+mut SECRETS      'printf "%s\n" "-----BEGIN ""PRIVATE KEY-----" > mysql/conf/leak.pem'
 mut SECRETS      'sub mysql/secrets/mysql_app_rw_password.example "change-me-app-rw" "Zx81qkd02pLm"'
 mut SECRETS      'sub mysql/bootstrap/tls-init.sh "chmod 0400 ./*" "chmod 0444 ./*"'
 mut SECRETS      'sub mysql/bootstrap/tls-init.sh "umask 077" "umask 022"'

@@ -99,7 +99,7 @@ prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	4
 prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	4
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	11
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	9
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	5
+prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	49
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	6
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	6
