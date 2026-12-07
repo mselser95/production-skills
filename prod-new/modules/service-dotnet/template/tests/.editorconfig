@@ -10,3 +10,13 @@ dotnet_diagnostic.CA1822.severity = none
 dotnet_diagnostic.MA0002.severity = none
 dotnet_diagnostic.MA0006.severity = none
 dotnet_diagnostic.MA0023.severity = none
+
+# The test ban list (tests/BannedSymbols.Tests.txt) is the compiled-level layer of the test-source defences: a violation is an
+# ERROR, never a warning. Not suppressible: the check refuses #pragma, SuppressMessage, NoWarn and any other severity line.
+dotnet_diagnostic.RS0030.severity = error
+dotnet_diagnostic.RS0031.severity = error
+
+# The ONE file allowed to touch files, the process directory and reflection: narrow read-only functions for the pinned
+# boundary and observability tests. A contributor test file cannot opt itself in: this section names exactly one pinned path.
+[Svc.Tests/Support/UnitFiles.cs]
+dotnet_diagnostic.RS0030.severity = none

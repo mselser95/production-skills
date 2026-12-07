@@ -26,3 +26,6 @@ dotnet_diagnostic.CA1303.severity = none
 # CA2007/MA0004 ConfigureAwait: ASP.NET Core has no synchronization context.
 dotnet_diagnostic.CA2007.severity = none
 dotnet_diagnostic.MA0004.severity = none
+# RS0030/RS0031 (banned symbols, root BannedSymbols.txt and the test ban list) are errors everywhere.
+dotnet_diagnostic.RS0030.severity = error
+dotnet_diagnostic.RS0031.severity = error

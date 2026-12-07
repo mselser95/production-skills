@@ -2,7 +2,7 @@
 # service-dotnet-neuter.sh: proves the selftest is not vacuous. For EACH rule of the check it keeps the rule
 # REGISTERED and its name unchanged but makes its function return at once (finds nothing: the realistic failure of
 # a silently broken rule, the pins rule included), then requires the selftest, restricted to that rule's cases, to
-# go RED on at least one of that rule's own cases. Then it breaks the bash WRAPPER five ways (exit code swallowed,
+# go RED on at least one of that rule's own cases. Then it breaks the bash WRAPPER seven ways (exit code swallowed,
 # directory argument ignored, wrong directory, --only ignored, the assembled gates copy neutered) and requires the
 # wrapper cases to go RED. A mutation that was not applied, or a survivor, fails this script. Every mutant runs in
 # its own temp tree, 8 at a time. Hermetic.
@@ -56,4 +56,4 @@ printf '%s\n' "$res" | grep -v '^KILLED' || true
 rk="$(printf '%s\n' "$res" | grep -c '^KILLED rule ')"; wk="$(printf '%s\n' "$res" | grep -c '^KILLED wrapper ')"
 bad="$(printf '%s\n' "$res" | grep -vc '^KILLED')"
 echo "service-dotnet-neuter: rules killed $rk, wrapper mutants killed $wk, survivors or unapplied $bad"
-[ "$bad" -eq 0 ] && [ "$rk" -ge 16 ] && [ "$wk" -eq 5 ]
+[ "$bad" -eq 0 ] && [ "$rk" -ge 16 ] && [ "$wk" -eq 7 ]

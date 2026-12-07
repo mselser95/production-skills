@@ -1,0 +1,70 @@
+// Symbols a TEST may not touch (Microsoft.CodeAnalysis.BannedApiAnalyzers, RS0030 raised to error in tests/.editorconfig).
+// This is the load-bearing layer: the compiler resolves symbols, so no spelling trick (unicode escapes, verbatim identifiers,
+// aliases, global usings, reflection-free renames) reaches a banned symbol without a diagnostic. It applies to every test
+// project (Directory.Build.targets wires it) ON TOP of the root BannedSymbols.txt. The only file exempt is the pinned
+// tests/Svc.Tests/Support/UnitFiles.cs (tests/.editorconfig), which exposes narrow read-only functions.
+// xunit extension surface (xunit 2.9.x: custom frameworks, discoverers, sinks, orderers, data attributes, before/after hooks)
+N:Xunit.Sdk;The xunit extension surface can rewrite a test outcome
+N:Xunit.Abstractions;The xunit extension surface can rewrite a test outcome
+T:Xunit.TestFrameworkAttribute;A custom test framework can turn a failing test into a pass
+T:Xunit.TestCaseOrdererAttribute;Test ordering is not configurable by a test
+T:Xunit.TestCollectionOrdererAttribute;Test ordering is not configurable by a test
+// reflection and dynamic code
+// not N:System.Reflection as a whole: the compiler-generated AssemblyInfo.cs names its attribute types (AssemblyCompany, ...)
+T:System.Reflection.Assembly;Reflection can reach anything the compiler refuses
+T:System.Reflection.AssemblyName;Reflection can reach anything the compiler refuses
+T:System.Reflection.MemberInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.MethodBase;Reflection can reach anything the compiler refuses
+T:System.Reflection.MethodInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.ConstructorInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.FieldInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.PropertyInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.EventInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.ParameterInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.TypeInfo;Reflection can reach anything the compiler refuses
+T:System.Reflection.Module;Reflection can reach anything the compiler refuses
+T:System.Reflection.BindingFlags;Reflection can reach anything the compiler refuses
+T:System.Reflection.CustomAttributeData;Reflection can reach anything the compiler refuses
+T:System.Reflection.Pointer;Reflection can reach anything the compiler refuses
+T:System.Reflection.TargetInvocationException;Reflection can reach anything the compiler refuses
+N:System.Reflection.Metadata;Metadata reading
+N:System.Reflection.Emit;Dynamic code generation
+N:System.Runtime.Loader;Assembly loading
+T:System.Activator;Reflection-based construction
+T:System.AppDomain;The app domain is infrastructure
+T:System.AppContext;Process-wide switches and the base directory
+M:System.Type.GetType(System.String);Type loading by name
+M:System.Type.GetType(System.String,System.Boolean);Type loading by name
+M:System.Type.GetType(System.String,System.Boolean,System.Boolean);Type loading by name
+M:System.Object.GetType;Reflection entry point
+P:System.Type.Assembly;Reflection entry point
+// process, environment, native code, threads
+T:System.Environment;Ambient environment
+T:System.Diagnostics.Process;Starting or inspecting processes
+T:System.Diagnostics.ProcessStartInfo;Starting processes
+T:System.Diagnostics.Debugger;Debugger hooks
+T:System.Console;Standard streams belong to the test host
+T:System.GC;Process-wide memory control
+T:System.Runtime.CompilerServices.ModuleInitializerAttribute;Runs code at module load
+T:System.Runtime.CompilerServices.RuntimeHelpers;Static-constructor and runtime control
+T:System.Runtime.CompilerServices.Unsafe;Unsafe memory access
+T:System.Runtime.InteropServices.Marshal;Native memory
+T:System.Runtime.InteropServices.NativeLibrary;Native code
+T:System.Runtime.InteropServices.DllImportAttribute;Native code
+T:System.Runtime.InteropServices.LibraryImportAttribute;Native code
+T:System.Threading.Thread;Raw threads
+T:System.Threading.ThreadPool;Raw thread pool control
+// files, pipes, sockets
+T:System.IO.File;File access
+T:System.IO.FileStream;File access
+T:System.IO.FileInfo;File access
+T:System.IO.Directory;Directory access
+T:System.IO.DirectoryInfo;Directory access
+T:System.IO.FileSystemInfo;File access
+T:System.IO.FileSystemWatcher;File access
+M:System.IO.Path.GetTempPath;Temp files
+M:System.IO.Path.GetTempFileName;Temp files
+M:System.IO.Path.GetRandomFileName;Temp files
+N:System.IO.Pipes;Inter-process channels
+N:System.IO.MemoryMappedFiles;Shared memory
+N:System.Net.Sockets;Raw sockets

@@ -1,6 +1,7 @@
 // verifies: units_ledger/observability_contract
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Svc.Tests.Support;
 
 namespace Svc.Tests.Http;
 
@@ -13,7 +14,7 @@ public static partial class ObservabilityContractTests
     private static partial Regex HelpLine();
 
     private static string[] Declared(string file) =>
-        [.. NameLine().Matches(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "observability", file))).Select(static m => m.Groups[1].Value).Order(StringComparer.Ordinal)];
+        [.. NameLine().Matches(UnitFiles.ReadObservability(file)).Select(static m => m.Groups[1].Value).Order(StringComparer.Ordinal)];
 
     [Fact]
     public static async Task A_real_scrape_exposes_exactly_the_declared_series()
@@ -25,7 +26,7 @@ public static partial class ObservabilityContractTests
             .Where(static l => l.StartsWith("# TYPE ", StringComparison.Ordinal))
             .Select(static l => l.Split(' ')[2]).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(Declared("emitted-metrics.yaml"), scraped);
-        var manifest = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "observability", "emitted-metrics.yaml"));
+        var manifest = UnitFiles.ReadObservability("emitted-metrics.yaml");
         foreach (Match m in HelpLine().Matches(manifest))
         {
             Assert.Contains("# HELP " + m.Groups[1].Value + " " + m.Groups[2].Value.Trim() + "\n", text, StringComparison.Ordinal);

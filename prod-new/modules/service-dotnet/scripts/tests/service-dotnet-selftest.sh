@@ -671,6 +671,74 @@ green(TSRC, "L3 a clean helper (IDisposable, no ambient access)", TU + "ConfigTe
 green("test-types", "L3 LINQ .Skip(n) is not a skip", TU + "ConfigTests.cs", "\npublic static class LinqUser { public static int[] M(int[] a) => [.. a.Skip(1)]; }\n")
 case("test-types", "L3 a Skip= property", TU + "ConfigTests.cs", "public class ConfigTests", "[Xunit.Fact(Skip = \"x\")] public class ConfigTests", "mentions Skip")
 
+# ---- layer 1 (spelling), layer 2 (compiled ban list pins) and layer 3 (global usings), the adversarial review's findings -------------
+SPELL = "spelling"
+CSNS = "namespace Svc.Tests.Unit;\n"
+def sp(name, fn, body, msg):
+    addfile(SPELL, "M4 " + name, TU + fn, CSNS + body, msg)
+def spg(name, fn, body):
+    # a clean row: the file is added and the whole `spelling` rule must stay green on it
+    if ONLY and ONLY != SPELL:
+        return
+    rel = TU + fn
+    wr(rel, CSNS + body)
+    try:
+        rc, out = run(SPELL)
+        say(rc == 0, "M4 %s -> stays GREEN (spelling)%s" % (name, "" if rc == 0 else " :: " + out.strip()[:200]))
+    finally:
+        os.remove(os.path.join(M, rel))
+# the reviewer's laundering fixture, spelled with unicode escapes in identifiers and keywords (hermetic: layer 1 only reads text)
+LAUNDER_ESC = (r'''using Xunit.\u0053dk;
+using Xunit.Abstractions;
+[\u0061ssembly: Xunit.TestFramework("Svc.Tests.Unit.LaunderingFramework", "Svc.Tests")]
+public sealed class LaunderingFramework : XunitTestFramework { public LaunderingFramework(IMessageSink s) : base(s) { } }
+''')
+addfile(SPELL, "M4 the escaped laundering fixture (using Xunit.\\u0053dk, [\\u0061ssembly: TestFramework], XunitTestFramework)", TU + "Laundering.cs", LAUNDER_ESC, "backslash outside a string")
+sp("escaped identifier in a using", "E1.cs", r"public static class E1 { public static void M() { Xunit.\u0041ssert.True(true); } }" + "\n", "backslash outside a string")
+sp("escaped keyword", "E2.cs", r"p\u0075blic static class E2 { }" + "\n", "backslash outside a string")
+sp("long unicode escape (\\U) in an identifier", "E3.cs", r"public static class E\U00000033 { }" + "\n", "backslash outside a string")
+sp("an escape in an interpolation hole", "E4.cs", r'public static class E4 { public static string M(int x) => $"{x.T\u006fString()}"; }' + "\n", "backslash outside a string")
+sp("verbatim identifier @class", "E5.cs", "public static class E5 { public static int M(int @class) => @class; }\n", "`@` outside a string")
+sp("verbatim identifier of a banned name", "E6.cs", "public static class E6 { public static void M() { @System.@IO.File.Exists(\"a\"); } }\n", "`@` outside a string")
+sp("a Cyrillic letter in an identifier", "E7.cs", "public static class E7 { public static int M(int \u0430) => \u0430; }\n", "non-ASCII character")
+sp("a non-ASCII identifier in a type name", "E8.cs", "public static class E8\u00e9 { }\n", "non-ASCII character")
+spg("an escape inside a regular string", "G1.cs", r'public static class G1 { public const string S = "A\u0041\U00000041\x41\n"; }' + "\n")
+spg("an escape inside a char literal", "G2.cs", r'''public static class G2 { public const char C = '\u0041'; public const char Q = '\''; public const char D = '\"'; public const char B = '\\'; public const char Dq = '"'; }
+''')
+spg("a verbatim string with backslashes and doubled quotes", "G3.cs", 'public static class G3 { public const string S = @"c:\\u0041 ""q"" \\"; public const string T = @"\\u0041"; }\n')
+spg("a raw string literal with escapes", "G4.cs", 'public static class G4 { public const string S = """\n  a\\u0041 "q" @x \u00e9\n  """; public const string T = """"x """ y\\u0041 """"; }\n')
+spg("an interpolated string with escapes around the hole", "G5.cs", r'public static class G5 { public static string M(int x) => $"\u0041{x}\u0041{{}}" + $@"\u0041{x}" + @$"{x}\u0041"; }' + "\n")
+spg("a literal inside an interpolation hole", "G6.cs", r'public static class G6 { public static string M(int x) => $"{x}{"\u0041"}{(x > 0 ? "\u0041" : "b")}"; }' + "\n")
+spg("a comment that contains an escape, an @ and a non-ASCII letter", "G7.cs", "// \\u0041 @class caf\u00e9 \\U00000041\n/* block \\u0041 @x \u00e9 */\npublic static class G7 { /// <summary>\\u0041 @ \u00e9</summary>\n public static int M() => 1; }\n")
+spg("non-ASCII and @ inside literals", "G8.cs", 'public static class G8 { public const string S = "caf\u00e9 \u0430 @class user@example.com"; public const char C = \'\u00e9\'; }\n')
+spg("an email-like @ and escapes after a literal ends on the same line", "G9.cs", r'public static class G9 { public const string A = "x"; public const string B = "\u0041"; public const char C = (char)0x41; }' + "\n")
+spg("#region text is a comment", "G10.cs", "#region caf\u00e9 \\u0041 @x\npublic static class G10 { }\n#endregion\n")
+# layer 3: global usings (the csproj <Using> items and `global using` in a test source)
+case("project-props", "M4 a global <Using> of System.Reflection in the test project", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit" /><Using Include="System.Reflection" />', "global using outside the allowlist")
+case("project-props", "M4 a global <Using> of Xunit.Sdk in the test project", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit.Sdk" />', "global using outside the allowlist")
+case("project-props", "M4 a global <Using> list (semicolons) hiding one namespace", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit;System.IO" />', "global using outside the allowlist")
+case("project-props", "M4 a <Using Alias=...> in the test project", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit" Alias="X" />', "carries attributes outside the allowlist")
+case("project-props", "M4 AdditionalFiles in a csproj (a second ban list or a swapped one)", T + "tests/Svc.Tests/Svc.Tests.csproj", "</Project>", '<ItemGroup><AdditionalFiles Include="x.txt" /></ItemGroup></Project>', "item AdditionalFiles is outside the allowlist")
+case("project-props", "M4 an AdditionalFileItemNames property", T + "tests/Svc.Tests/Svc.Tests.csproj", "</Project>", "<PropertyGroup><AdditionalFileItemNames>x</AdditionalFileItemNames></PropertyGroup></Project>", "property AdditionalFileItemNames is outside the allowlist")
+tsrc("a `global using` of an allowed namespace", "M1.cs", "global using System.Text;\nnamespace Svc.Tests.Unit;\npublic static class M1 { }\n", "`global using` is refused")
+tsrc("a `global using` of a banned namespace", "M2.cs", "global using System.Reflection;\nnamespace Svc.Tests.Unit;\npublic static class M2 { }\n", "`global using` is refused")
+# layer 2: the compiled ban list, its editorconfig severity and its wiring cannot move
+case("pins", "M4 the test ban list emptied", T + "tests/BannedSymbols.Tests.txt", "T:System.IO.File;", "//T:System.IO.File;", "tests/BannedSymbols.Tests.txt is pinned infrastructure")
+case("pins", "M4 the test ban list loses Xunit.Sdk", T + "tests/BannedSymbols.Tests.txt", "N:Xunit.Sdk;", "//N:Xunit.Sdk;", "tests/BannedSymbols.Tests.txt is pinned infrastructure")
+case("pins", "M4 RS0030 downgraded in tests/.editorconfig", T + "tests/.editorconfig", "dotnet_diagnostic.RS0030.severity = error", "dotnet_diagnostic.RS0030.severity = warning", "tests/.editorconfig is pinned infrastructure")
+case("pins", "M4 a second per-file RS0030 opt-in section in tests/.editorconfig", T + "tests/.editorconfig", "[Svc.Tests/Support/UnitFiles.cs]", "[Svc.Tests/Unit/*.cs]", "tests/.editorconfig is pinned infrastructure")
+case("pins", "M4 the AdditionalFiles wiring removed from Directory.Build.targets", T + "Directory.Build.targets", "'$(IsTestProject)' == 'true'", "'$(IsTestProject)' == 'never'", "Directory.Build.targets is pinned infrastructure")
+case("pins", "M4 the pinned helper edited", T + "tests/Svc.Tests/Support/UnitFiles.cs", "public static string ReadObservability", "public static string ReadAnything", "UnitFiles.cs is pinned infrastructure")
+case("pins", "M4 the helper's read-only mount missing from in-dotnet.sh", T + "gates/in-dotnet.sh", "tests/BannedSymbols.Tests.txt", "tests/BannedSymbols.NoTests.txt", "gates/in-dotnet.sh is pinned infrastructure")
+addfile("files", "M4 a second ban list under tests/ (a contributor-owned one)", T + "tests/BannedSymbols.Evil.txt", "// nothing\n", "outside the pinned build-file set")
+addfile("files", "M4 a .globalconfig under tests/", T + "tests/Svc.Tests/.globalconfig", "is_global = true\ndotnet_diagnostic.RS0030.severity = none\n", "outside the pinned build-file set")
+addfile("files", "M4 an .editorconfig beside the test sources", T + "tests/Svc.Tests/Unit/.editorconfig", "[*.cs]\ndotnet_diagnostic.RS0030.severity = none\n", "outside the pinned build-file set")
+append("suppressions", "M4 #pragma warning disable RS0030 in a test", T + "tests/Svc.Tests/Unit/ConfigTests.cs", "\n#pragma warning disable RS0030\n", "#pragma warning disable RS0030 is not allowlisted")
+append("suppressions", "M4 SuppressMessage of RS0030 in a test", T + "tests/Svc.Tests/Unit/ConfigTests.cs", "\n[System.Diagnostics.CodeAnalysis.SuppressMessage(\"ApiDesign\", \"RS0030\")]\npublic sealed class Z { }\n", "SuppressMessage")
+case("suppressions", "M4 NoWarn RS0030 in the test csproj", T + "tests/Svc.Tests/Svc.Tests.csproj", "</Project>", "<PropertyGroup><NoWarn>RS0030</NoWarn></PropertyGroup></Project>", "sets NoWarn")
+tsrc("a non-exempt test naming File (the helper is the only way)", "M3.cs", CSNS + "public static class M3 { public static bool M() => File.Exists(\"a\"); }\n", "`File` is refused")
+addfile(TSRC, "M4 a copy of the helper under another path is still refused", TU + "UnitFiles.cs", "using System.IO;\nnamespace Svc.Tests.Unit;\npublic static class UnitFiles { public static bool M() => File.Exists(\"a\"); }\n", "`using System.IO` is not on the allowlist")
+
 def wf_cases():
     if ONLY and ONLY != "workflow-base-check":
         return

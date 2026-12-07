@@ -33,6 +33,8 @@
 #                    [module:], no static constructor, base types from a short list, no process/environment/dynamic/threads, no
 #                    file or reflection access except in the two pinned boundary/observability test files, no process/temp/gate
 #                    path literal, no runner/props/targets files under tests/
+#   spelling         no backslash, `@` or non-ASCII character outside string/char literals and comments (unicode-escaped or verbatim
+#                    identifiers would hide a name from every text rule); test projects: <Using> items and `global using` held to the using allowlist
 #   workflow-base-check  the workflow runs the BASE ref's copy of gates/base-check.sh (the head copy only as the fallback)
 #   results          (--trx FILE) the verdict: the TRX report lists exactly the test methods the sources declare, every one
 #                    passed, none skipped, counters consistent (the test process cannot be trusted to say so itself)
@@ -150,20 +152,21 @@ PINNED.update({l: "lock-files" for l in LOCKS})
 PIN_FILES = ["Directory.Build.targets", "Makefile", "unit.mk", "Dockerfile", ".dockerignore", ".editorconfig", "tests/.editorconfig", "nuget.config", "global.json",
              "Directory.Build.props", "BannedSymbols.txt", "image.lock", ".config/dotnet-tools.json", "tests/Svc.Tests/stryker-core.json",
              "tests/Svc.Tests/stryker-orchestration.json", "gates/in-dotnet.sh", "gates/audit.sh", "gates/canary.sh", "gates/base-check.sh", ".github/workflows/dotnet-unit.yml",
-             "tests/Svc.Tests/Architecture/BoundaryTests.cs", "tests/Svc.Tests/Http/ObservabilityContractTests.cs"]
+             "tests/Svc.Tests/Architecture/BoundaryTests.cs", "tests/Svc.Tests/Http/ObservabilityContractTests.cs",
+             "tests/BannedSymbols.Tests.txt", "tests/Svc.Tests/Support/UnitFiles.cs"]
 # Files whose template content carries the service-name slot: the digest is taken with the service name put back to
 # the slot token (normalised EXACTLY that, nothing wider). None of the pinned files carries it today.
 PIN_SLOTTED = set()
 INFRA_DIRS = {"gates": {"in-dotnet.sh", "audit.sh", "canary.sh", "base-check.sh", "unit-check.sh"}}  # other workflows may exist beside ours
 # BEGIN PINS
 PINS = {
-    "Directory.Build.targets": "17284cb74605517cbec8a8153505da71a685b28694b67b5ef80608cd79b1c0ea",
+    "Directory.Build.targets": "366a2a40be95a7133dfbad82c8372605a1249fef2d7a25bbec27effe9b508176",
     "Makefile": "5d3b4a431ebb9b0b81e424d7ca92dc477f71343885c379697abcd0e32564d73a",
     "unit.mk": "472311a9c290172841cba7dd86391aeabcd26ba8e8a431f4ae5e96c064ea2bf7",
     "Dockerfile": "bd7579a7b7037adb8aebc2468e413e121a7aef4a9f543b092018a80bfd197e73",
     ".dockerignore": "29ba4faa0f883946d25f5fa52eb54c80dfc494862258c0aa16a7e1285b2eee93",
-    ".editorconfig": "6d3a75c1047f02579b8187c9fd3c8ff8a7d4e5d1436e87c0a3200089df66bd9c",
-    "tests/.editorconfig": "9f4e477e97d3af431eec555496d59560c733bffa1bce86686eb396ab9a9480ee",
+    ".editorconfig": "763e6b8c9bdc51b82cc7290401551cfb17c11389e95d267f86ec7d568ba99778",
+    "tests/.editorconfig": "29bbb9f58b1f03bff77aa268f0f3b4f97cac857e737efad776e43fddac218d54",
     "nuget.config": "cb93c65e28718aa9075fce221e9f9cea9e72d3fe1b30462383448a591f5b3aa1",
     "global.json": "1611fd8a78391a91ae11893b73f5eb4ab1ba64787a6d492d025a2ca5767de380",
     "Directory.Build.props": "89746b1c63c1968af9e5a8c68728b88050685871da231f76394855b9d1e095f5",
@@ -172,13 +175,15 @@ PINS = {
     ".config/dotnet-tools.json": "8fdaae41f6a50eb3df9ce205782b1498120061aee6a5854cd05d3c1a7923725f",
     "tests/Svc.Tests/stryker-core.json": "f40d20ab8d919372cad14408b01e9be36cfa2da15c3b996bd2d4b5c10dbc0fdb",
     "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
-    "gates/in-dotnet.sh": "b4808cebc9027cec608f1cd3d07530c889636c1d964d8f15a48d362e16b6b67f",
+    "gates/in-dotnet.sh": "bbe82a821ecc3d59a0459a25364bbba8582814ccfbbf098b32e26e67652c2134",
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
     "gates/canary.sh": "65cd5d0b62ac64430415c6612eb5920a6ae82a408f8ef0718a5e55484156e9af",
     "gates/base-check.sh": "e03a7f5c12ff854b91cf5eb3a0ce85be74202ab78976c16d5720acab938aff51",
     ".github/workflows/dotnet-unit.yml": "83772991c3c3f0b40c255a6626b4807debfc2b21d49f35046bdbe4eaeaaba9ce",
-    "tests/Svc.Tests/Architecture/BoundaryTests.cs": "23123ac6c3eb8e53165a77c1ce4c2767cbaa6992490b5c324d421d1d8b78b6db",
-    "tests/Svc.Tests/Http/ObservabilityContractTests.cs": "c731f1e5c9187481831cc55dee8b87e7d5427eb13b33e00242460cfc3cdd1127",
+    "tests/Svc.Tests/Architecture/BoundaryTests.cs": "740d37af962a67c4da0f3ca8bfc815fb66041b8c4e2d69c192e31f25201d737a",
+    "tests/Svc.Tests/Http/ObservabilityContractTests.cs": "6ff9aa8b20688fcdda70ab4fb439c2a885e8127a8544eda82c3c9a26c211e8a5",
+    "tests/BannedSymbols.Tests.txt": "59d95fc7aeda9df2a0bbb39c9215f6790f69a2aad4a83d8d0b43a349987754ef",
+    "tests/Svc.Tests/Support/UnitFiles.cs": "651ef1402f8fe38b35e74c0ecd4ec5c089f6b2ce7f5f0ec6198c9ab9f80510eb",
 }
 # END PINS
 # ORIGINS: where the unit's toolchain and packages come from. `make repin` NEVER rewrites this block, and gates/base-check.sh
@@ -433,6 +438,10 @@ def _():
                         fail("project-props", "%s: %s carries attributes outside the allowlist (%s) (versions are central)" % (rel, it.tag, sorted(set(it.attrib) - ITEM_ATTRS[it.tag])))
                     if it.tag == "FrameworkReference" and not (rel.endswith("Svc.Shell.csproj") or (rel.endswith("Svc.Tests.csproj") and it.get("Include") == "Microsoft.AspNetCore.App")):
                         fail("project-props", "%s: FrameworkReference is allowed in the shell project only (and Microsoft.AspNetCore.App in the test project, which hosts the shell)" % rel)
+                    if it.tag == "Using" and "tests/" in rel:
+                        for tok in include_tokens(it):
+                            if tok not in USING_OK and not tok.startswith("Svc."):
+                                fail("project-props", "%s: <Using Include=%r> is a global using outside the allowlist of namespaces a test may use (the same list as a `using` directive)" % (rel, tok))
                     if it.tag == "Content":
                         if dict(it.attrib) != CONTENT_PIN or "tests/" not in rel:
                             fail("project-props", "%s: Content must be exactly the pinned observability copy in the test project" % rel)
@@ -470,7 +479,8 @@ def _():
         if rel not in sl:
             fail("zones", "Svc.slnx does not list %s" % rel)
     t = rd("tests/Svc.Tests/Architecture/BoundaryTests.cs")
-    if t is None or "GetReferencedAssemblies" not in t or "DoesNotContain" not in t:
+    u = rd("tests/Svc.Tests/Support/UnitFiles.cs") or ""
+    if t is None or "ReferencedAssemblyNames" not in t or "DoesNotContain" not in t or "GetReferencedAssemblies" not in u:
         fail("zones", "no boundary test (tests/Svc.Tests/Architecture/BoundaryTests.cs must assert the referenced assemblies)")
 
 def hole_end(s, j):
@@ -738,8 +748,9 @@ def _():
 # types and the test host types the shipped tests use. The two files that need files and reflection are exempt BY FILE and pinned
 # by digest (PIN_FILES): editing one moves a pin, which the base-ref check refuses in a unit change.
 TEST_EXEMPT = {
-    "tests/Svc.Tests/Architecture/BoundaryTests.cs": {"System.Reflection", "System.Xml.Linq", "System.IO"},
-    "tests/Svc.Tests/Http/ObservabilityContractTests.cs": {"System.IO"},
+    "tests/Svc.Tests/Architecture/BoundaryTests.cs": set(),
+    "tests/Svc.Tests/Http/ObservabilityContractTests.cs": set(),
+    "tests/Svc.Tests/Support/UnitFiles.cs": {"System.Reflection", "System.Xml.Linq", "System.IO"},
 }
 USING_OK = {"System", "System.Collections.Generic", "System.Linq", "System.Threading.Tasks", "System.Text", "System.Text.RegularExpressions",
     "System.Globalization", "System.Diagnostics", "System.Diagnostics.Metrics", "System.Net", "System.Net.Http", "System.Collections.Immutable",
@@ -769,7 +780,9 @@ def _():
         extra = TEST_EXEMPT.get(f, set())
         for m in re.finditer(r"\b(global\s+)?using\s+(static\s+)?(\w+\s*=\s*)?([\w.]+)\s*;", code):
             ns = m.group(4)
-            if m.group(2) or m.group(3):
+            if m.group(1) and f not in TEST_EXEMPT:
+                fail("test-sources", "%s: `global using` is refused in test sources (it widens every file's namespaces; only the csproj Using allowlist may): %s" % (f, m.group(0).strip()))
+            elif m.group(2) or m.group(3):
                 fail("test-sources", "%s: `using static` and using aliases are refused in test sources (%s)" % (f, m.group(0).strip()))
             elif ns not in USING_OK and not ns.startswith("Svc.") and ns not in extra:
                 fail("test-sources", "%s: `using %s` is not on the allowlist of namespaces a test may use" % (f, ns))
@@ -800,6 +813,24 @@ def _():
         m = LIT_RX.search(raw)
         if m:
             fail("test-sources", "%s: the string literal %s names a process-filesystem, temp or gate path" % (f, m.group(0)[:40]))
+
+# ---- spelling: the text rules above read SOURCE TEXT, and C# lets one symbol be spelled many ways. Outside string/char literals and
+# comments (strip_cs blanks both, keeps interpolation holes) a unit has no use for a backslash (the only legal one there is a
+# unicode escape in an identifier or keyword: `using Xunit.\u0053dk;`), for `@` (a verbatim identifier: `@class`, `@Xunit`) or for a
+# non-ASCII character (homoglyphs). #region/#endregion text is a comment. The compiled-level ban list is the load-bearing layer;
+# this one keeps the text rules honest and the sources readable.
+@rule("spelling")
+def _():
+    for f in all_cs():
+        for n, ln in enumerate(strip_cs(rd(f) or "").split("\n"), 1):
+            if re.match(r"\s*#\s*(region|endregion)\b", ln):
+                continue
+            if "\\" in ln:
+                fail("spelling", "%s:%d: a backslash outside a string, char literal or comment (a unicode escape in an identifier or keyword hides a name from every text rule): spell it out" % (f, n))
+            if "@" in ln:
+                fail("spelling", "%s:%d: `@` outside a string literal (a verbatim identifier such as @class hides a name from every text rule): rename it" % (f, n))
+            if re.search(r"[^\x00-\x7f]", ln):
+                fail("spelling", "%s:%d: a non-ASCII character outside a string literal or comment (homoglyph identifiers): use ASCII identifiers" % (f, n))
 
 @rule("workflow-base-check")
 def _():
@@ -975,7 +1006,7 @@ def _():
         elif re.search(r"\bSkip\s*=|\bAssert\s*\.\s*Skip|\bSkip\s*\.\s*(If|Unless)|\[\s*(Fact|Theory)\w*\([^\]]*Skip", strip_cs_keep(body)):
             fail("production-yaml", "%s -> %s carries a Skip (Skip=, Assert.Skip): a test cited by production.yaml cannot be skipped" % (k, f))
     for f in walk("tests", ".cs"):
-        if f.endswith("Harness.cs"):
+        if f.endswith("Harness.cs") or f == "tests/Svc.Tests/Support/UnitFiles.cs":
             continue
         first = (rd(f) or "").split("\n", 1)[0]
         m = re.fullmatch(r"// verifies: (units_ledger/[a-z_]+(?:, units_ledger/[a-z_]+)*)", first)

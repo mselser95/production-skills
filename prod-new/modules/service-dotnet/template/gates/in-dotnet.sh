@@ -32,7 +32,8 @@ ro=()
 for p in gates Makefile unit.mk Dockerfile .dockerignore image.lock global.json nuget.config Directory.Build.props \
   Directory.Build.targets Directory.Packages.props BannedSymbols.txt .editorconfig tests/.editorconfig .config .github \
   production.yaml Svc.slnx tests/Svc.Tests/stryker-core.json tests/Svc.Tests/stryker-orchestration.json \
-  tests/Svc.Tests/Architecture/BoundaryTests.cs tests/Svc.Tests/Http/ObservabilityContractTests.cs; do
+  tests/Svc.Tests/Architecture/BoundaryTests.cs tests/Svc.Tests/Http/ObservabilityContractTests.cs tests/BannedSymbols.Tests.txt \
+  tests/Svc.Tests/Support/UnitFiles.cs; do
   [ -e "$unit/$p" ] && ro+=(-v "$unit/$p:/work/$p:ro")
 done
 # IN_DOTNET_RO_BUILD=1 (the test lanes): src/ and the test project's obj/ and bin/ are read-only too, so a test cannot rewrite a core

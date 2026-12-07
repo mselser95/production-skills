@@ -29,7 +29,7 @@ with endpoint filters) per bounded area, not wholesale.
   and `EnforceCodeStyleInBuild=true` so the style rules also run in `dotnet build`.
 - Added analyzers, because the built-ins do not cover them: **Meziantou.Analyzer** (API-misuse rules: ordinal
   string comparison, regex timeouts, file-name-equals-type-name) and **Microsoft.CodeAnalysis.BannedApiAnalyzers**
-  with `BannedSymbols.txt` (no ambient clock, randomness, GUID or environment read: the dependency is injected).
+  with `BannedSymbols.txt` (no ambient clock, randomness, GUID or environment read: the dependency is injected) and, for test projects only, `tests/BannedSymbols.Tests.txt` (no xunit extension surface, reflection, files, process: the compiled-level layer of the test-source defences).
   Not added: StyleCop (formatting is `dotnet format`'s job and overlaps), SonarAnalyzer (large, noisy, overlaps
   the two above at this size). Reversal trigger: a recurring defect class neither set can name.
 - Switched-off rules are an allowlist in `.editorconfig` with a reason on each (`CA1303` localisation,
