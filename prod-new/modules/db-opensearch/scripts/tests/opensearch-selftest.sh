@@ -89,6 +89,19 @@ qt_drill_dead_constant|QUERY|the _search call's path lacks cancel_after_time_int
 qt_drill_bound_on_other_call|QUERY|the _search call's path lacks cancel_after_time_interval=5m|sub opensearch/gates/restore_drill.py '/_search?cancel_after_time_interval=5m" % index, body)' '/_search" % index, body)\n        c.call("GET", "/x?cancel_after_time_interval=5m")'
 qt_drill_body_dict_not_passed|QUERY|must have "timeout": "5m"|sub opensearch/gates/restore_drill.py 'track_total_hits": False, "timeout": "5m"}' 'track_total_hits": False}\n        other = {"timeout": "5m"}'
 qt_drill_short_socket|QUERY|Client(...) must be built with timeout >= 330|sub opensearch/gates/restore_drill.py 'timeout=330' 'timeout=30'
+qt_drill_two_arg_search|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", "/x/_search")\n        s, r = c.call("POST",'
+qt_drill_alias_call|QUERY|is used other than as a direct call|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'f = c.call\n        s, r = c.call("POST",'
+qt_drill_getattr_call|QUERY|hides the search call from the check|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'getattr(c, "call")("POST", "/x/_search", {})\n        s, r = c.call("POST",'
+qt_drill_starred_call|QUERY|starred or missing positional arguments|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call(*["POST", "/x/_search"])\n        s, r = c.call("POST",'
+qt_drill_no_shard_check|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' 'if False:'
+qt_drill_second_search_concat|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", "/" + index + "/_search", {})\n        s, r = c.call("POST",'
+qt_drill_second_search_fstring|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", f"/{index}/_search", {})\n        s, r = c.call("POST",'
+qt_drill_body_rekeyed|QUERY|keys may not be changed after the literal|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body["timeout"] = "1ms"\n        s, r = c.call("POST",'
+qt_drill_body_rebound|QUERY|must be ONE dict literal|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body = dict(size=100)\n        s, r = c.call("POST",'
+qt_drill_body_method|QUERY|a method call on the body|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body.update(timeout="1ms")\n        s, r = c.call("POST",'
+qt_drill_if_in_dead_function|QUERY|among the direct statements after the _search call|sub opensearch/gates/restore_drill.py 'if r.get("timed_out"):' 'def _never():\n            if r.get("timed_out"):\n                raise SystemExit("x")\n        if False:'
+qt_drill_unused_client|QUERY|Client(...) must be built with timeout >= 330|sub opensearch/gates/restore_drill.py 'c = Client(a.url, a.ca, a.user, a.password_file, timeout=330)' '_u = Client(a.url, a.ca, a.user, a.password_file, timeout=330)\n    import osclient\n    c = osclient.Client(a.url, a.ca, a.user, a.password_file)'
+qt_drill_client_built_elsewhere|QUERY|must be one Client(..., timeout >= 330)|sub opensearch/gates/restore_drill.py 'c = Client(a.url, a.ca, a.user, a.password_file, timeout=330)' '_u = Client(a.url, a.ca, a.user, a.password_file, timeout=330)\n    c = dict(url=a.url)'
 demo_installer|CONF|the demo installer must be disabled (DISABLE_INSTALL_DEMO_CO|sub opensearch/compose.yml 'DISABLE_INSTALL_DEMO_CONFIG: "true"' 'DISABLE_INSTALL_DEMO_CONFIG: "false"'
 anon|SECURITY|config.yml: anonymous_auth_enabled must be false|sub opensearch/bootstrap/security/config.yml 'anonymous_auth_enabled: false' 'anonymous_auth_enabled: true'
 ro_write|SECURITY|role app_ro differs from the allowlist (least privilege cont|sub opensearch/bootstrap/security/roles.yml '"indices:admin/validate/query*"' '"indices:admin/validate/query*", "indices:data/write/*"'
@@ -229,7 +242,8 @@ SIBS="sibling_compose|services/catalog/scripts/verify-standard.sh|docker compose
 sibling_cred|services/catalog/scripts/tests/load-rows-selftest.sh|curl -u \$CRED https://x
 foreign_compose|scripts/root-tool.sh|docker compose ps
 foreign_cred|scripts/cache-live.sh|curl -u \$CRED https://x"
-if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + 1 )) ok"; exit 0; fi
+DRILL_N=0; command -v openssl >/dev/null 2>&1 && DRILL_N=6  # the drill-http cases run only with openssl; the hook and the real run count them under this ONE condition
+if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + 1 + DRILL_N )) ok"; exit 0; fi
 ctl=$(bash "$CHECK" --root "$T/pristine" "${MF[@]}" 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
 run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending file in a sibling directory must stay green
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"; mkdir -p "$d/$(dirname "$2")"; printf '%s\n' "$3" > "$d/$2"
@@ -244,10 +258,76 @@ while IFS='|' read -r name rule msg cmd; do
   run_one "$name" "$rule" "$msg" "$cmd" >"$T/m/$name.res" 2>&1 &
   N=$((N + 1))
 done <<<"$MUTS"
+# DRIVEN drill: the real restore_drill.py runs against a stdlib TLS stub (127.0.0.1, no engine) that RECORDS every request it is sent. The AST rule above reads
+# the source; this one watches what goes over the wire: each _search carries cancel_after_time_interval=5m in its query string and "timeout": "5m" in its body, a
+# page answered with timed_out true or with a shard failure makes the drill exit non-zero. Three mutated drills prove each case CAN go red. Needs openssl for a
+# throwaway certificate; without it the 6 cases are a COUNTED skip (DRILL_N is 0, SK grows by 6), the same condition the count-only hook uses.
+mkdir -p "$T/m"
+if [ "$DRILL_N" -gt 0 ]; then
+  cat >"$T/drivehttp.py" <<'PYD'
+import http.server, json, os, ssl, subprocess, sys, threading
+wd, label, expect = sys.argv[1], sys.argv[2], sys.argv[3]  # expect: "green", or the name of the ONE case that must go red
+os.makedirs(wd, exist_ok=True)
+crt, key, pwf = wd + "/c.pem", wd + "/k.pem", wd + "/pw"
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "1", "-subj", "/CN=localhost",
+                "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], check=True, capture_output=True)
+open(pwf, "w").write("pw\n")
+rec = []; mode = {"m": "clean"}
+HIT = lambda n: {"_source": {"order_no": n}, "sort": [n]}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        rec.append((self.path, body))
+        if "search_after" in body: out = {"timed_out": False, "hits": {"hits": []}}
+        elif mode["m"] == "timed_out": out = {"timed_out": True, "hits": {"hits": [HIT("o1")]}}
+        elif mode["m"] == "shards": out = {"timed_out": False, "_shards": {"total": 2, "failed": 1, "failures": [{"reason": {"type": "task_cancelled_exception"}}]}, "hits": {"hits": [HIT("o1")]}}
+        else: out = {"timed_out": False, "_shards": {"total": 2, "failed": 0}, "hits": {"hits": [HIT("o1"), HIT("o2")]}}
+        raw = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(crt, key); srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+env = {k: v for k, v in os.environ.items() if "proxy" not in k.lower()}
+def drill():
+    try:
+        r = subprocess.run([sys.executable, "-I", os.environ["DRILL"], "--url", "https://127.0.0.1:%d" % srv.server_address[1], "--ca", crt, "--user", "u", "--password-file", pwf,
+                            "--source", "a", "--restored", "b"], capture_output=True, text=True, timeout=60, env=env)
+        return r.returncode, r.stdout + r.stderr
+    except subprocess.TimeoutExpired: return 99, "drill did not finish in 60 s"
+def case_bounds():
+    rec.clear(); mode["m"] = "clean"; rc, o = drill(); bad = []
+    if rc != 0: bad.append("a clean run exited %d: %s" % (rc, o[-160:]))
+    if len(rec) < 4: bad.append("expected >= 4 search requests, saw %d" % len(rec))
+    for path, body in rec:
+        if "cancel_after_time_interval=5m" not in path.split("?", 1)[-1] or "/_search" not in path: bad.append("path %r lacks cancel_after_time_interval=5m" % path)
+        if body.get("timeout") != "5m": bad.append("body for %s lacks timeout 5m" % path)
+    return bad
+def refusal(m, word):
+    def f():
+        mode["m"] = m; rc, o = drill()
+        return [] if rc != 0 and word in o else ["a %s page did not fail the drill (exit %d): %s" % (m, rc, o[-120:])]
+    return f
+CASES = {"bounds": case_bounds, "timed_out": refusal("timed_out", "timed out"), "shards": refusal("shards", "shard")}
+for name, fn in CASES.items():
+    if expect not in ("green", name): continue
+    bad = fn()
+    if expect == "green": print(("ok  %s_%s -> the stub saw what the drill must send / refuse" % (label, name)) if not bad else "BAD %s_%s: %s" % (label, name, "; ".join(bad[:2])))
+    else: print(("ok  %s_%s -> the stub test went RED under the mutation: %s" % (label, name, bad[0][:70])) if bad else "BAD %s_%s: the stub test stayed GREEN under the mutation" % (label, name))
+PYD
+  mkdrill() { local d="$T/dm/$1"; mkdir -p "$d/gates" "$d/bootstrap"; cp "$MOD/opensearch/gates/restore_drill.py" "$d/gates/"; cp "$MOD/opensearch/bootstrap/osclient.py" "$d/bootstrap/"
+              sub "$d/gates/restore_drill.py" "$2" "$3" || echo "BAD $1: the mutation could not be applied"; }
+  { DRILL="$MOD/opensearch/gates/restore_drill.py" python3 -I "$T/drivehttp.py" "$T/dh0" drill_http green || echo "BAD drill_http: the driver crashed"
+    mkdrill nocancel '?cancel_after_time_interval=5m' '' >&2
+    DRILL="$T/dm/nocancel/gates/restore_drill.py" python3 -I "$T/drivehttp.py" "$T/dh1" drill_mut_nocancel bounds || echo "BAD drill_mut_nocancel: the driver crashed"
+    mkdrill notimedout 'if r.get("timed_out"):' 'if False:' >&2
+    DRILL="$T/dm/notimedout/gates/restore_drill.py" python3 -I "$T/drivehttp.py" "$T/dh2" drill_mut_notimedout timed_out || echo "BAD drill_mut_notimedout: the driver crashed"
+    mkdrill noshards 'if (r.get("_shards") or {}).get("failed"):' 'if False:' >&2
+    DRILL="$T/dm/noshards/gates/restore_drill.py" python3 -I "$T/drivehttp.py" "$T/dh3" drill_mut_noshards shards || echo "BAD drill_mut_noshards: the driver crashed"; } >"$T/m/drill_http.res" 2>&1
+else echo "skip drill_http: openssl not installed (6 cases skipped, counted)"; fi
 wait
 cat "$T"/m/*.res | sort
 OK=$(cat "$T"/m/*.res | grep -c '^ok'); BAD=$(cat "$T"/m/*.res | grep -c '^BAD')
 [ "$ctl" = "FAIL 0" ] && OK=$((OK + 1)) || BAD=$((BAD + 1))
-SK=0; [ "${#MF[@]}" -gt 0 ] || SK=1
+SK=0; [ "${#MF[@]}" -gt 0 ] || SK=1; [ "$DRILL_N" -gt 0 ] || SK=$((SK + 6))
 echo "$OK ok, $BAD failed, $SK skipped"
 [ "$BAD" -eq 0 ]
