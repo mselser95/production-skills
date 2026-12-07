@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how to run a long multi-step process that must survive crashes - durable workflow engine, hand-coded saga, or state table plus queue
 tools: db-postgres, broker-sqs, broker-kafka
-related: cross-service-transactions, idempotency-and-retries, job-queue-priority-lanes-and-leases
+related: cross-service-transactions, idempotency-and-retries, job-queue-priority-lanes-and-leases, faas-fit-for-data-heavy-workloads
 ---
 ## When
 Preconditions: A business process spans several steps or services, lasts longer than one request (minutes to days, with waits for people or timers), and a crash midway must resume rather than restart. Check it by listing the steps, which ones have side effects outside your database, and the longest wait.

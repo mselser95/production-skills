@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how to run long reports, backups and migrations that need a consistent view without bloating the primary
 tools: db-postgres
-related: htap-replica-for-analytics, snapshot-isolation-anomaly-handling, serializable-snapshot-retry-design, online-schema-change, leader-follower-read-consistency
+related: htap-replica-for-analytics, snapshot-isolation-anomaly-handling, serializable-snapshot-retry-design, online-schema-change, leader-follower-read-consistency, lock-granularity-and-intention-locks
 ---
 ## When
 Preconditions: A reader needs a consistent view of data for minutes or hours, the engine keeps old row versions for the oldest open snapshot, and you can see the age of the oldest open transaction and the dead-row count per table. [own: the oldest snapshot pins cleanup]

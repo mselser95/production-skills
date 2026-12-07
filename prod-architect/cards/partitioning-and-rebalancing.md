@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether to partition data, by hash or by range, and how to rebalance without a storm
 tools: db-postgres, broker-kafka
-related: btree-vs-lsm, cross-service-transactions, blob-and-object-storage, hot-key-and-skew-mitigation, load-balancing-strategy, load-parameters-and-scaling-path, multi-region-write-topology, multi-tenancy-data-isolation, shard-assignment-function, sharded-secondary-indexes-and-routing, time-series-storage, unique-id-generation, read-repair-and-anti-entropy-cadence, shard-key-choice-by-access-pattern, partition-count-and-size-targets
+related: btree-vs-lsm, cross-service-transactions, blob-and-object-storage, hot-key-and-skew-mitigation, load-balancing-strategy, load-parameters-and-scaling-path, multi-region-write-topology, multi-tenancy-data-isolation, shard-assignment-function, sharded-secondary-indexes-and-routing, time-series-storage, unique-id-generation, read-repair-and-anti-entropy-cadence, shard-key-choice-by-access-pattern, partition-count-and-size-targets, small-object-packing-and-in-memory-index
 ---
 ## When
 Preconditions: One node cannot hold the working set or write rate after vertical scaling and replicas, and you know whether access is by point key or by range scan. [own: exhaustion-first rule is our practice]
@@ -19,6 +19,7 @@ Scale: Consider it when one node stays above 70 percent of CPU, disk or memory a
 - For range partitions, split ranges that grow or heat and keep a metadata layer for placement. [cite: paper:bigtable] [cite: paper:foundationdb] [cite: paper:cockroachdb]
 - Make the partition the unit of transaction: keep what changes together inside one entity group. [cite: paper:megastore]
 - Reverse to fewer, larger partitions when cross-partition transactions dominate the workload. [own: reversal rule from operating practice]
+- Make replica placement failure-domain aware: state rules such as copies in different racks against a hierarchy of rows, cabinets and shelves, so one rack loss cannot take every copy. [cite: paper:crush]
 ## Avoid
 - A monotonically increasing shard key, such as a time-ordered id, which sends all writes to one partition. [own: standard hot-spot reasoning for sequential keys]
 - Raising a log topic's partition count while per-key order matters: keys remap and order breaks. [own: broker behaviour known from its documentation] [tools: broker-kafka]

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which replica a failover promotes, and which acknowledgement rule makes that promotion lose nothing the clients were told was committed
 tools:
-related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, replication-protocol-fault-model, shared-storage-replicas-for-relational-primary, storage-layers-and-geo-replication, replica-apply-capacity-and-lag-ceiling
+related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, replication-protocol-fault-model, shared-storage-replicas-for-relational-primary, storage-layers-and-geo-replication, replica-apply-capacity-and-lag-ceiling, read-from-any-chain-replica
 ---
 ## When
 Preconditions: You have a written recovery point objective (RPO) and recovery time objective (RTO), and you measure replication lag per replica and the acknowledgement rule (which replicas must confirm before a commit returns). [own: the promotion rule must match the acknowledgement rule]
@@ -17,6 +17,8 @@ Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writ
 - RPO of seconds: asynchronous replicas with an alert when lag approaches the RPO, and a recorded lost range after each promotion. [own: lag is the loss window]
 - Automate failover through an external coordinator; fence the old leader before promoting (see fencing-tokens-and-exclusive-ownership) and rebuild or rewind it as a follower. [own: the rebuild step needs engine tooling you must provide]
 - The durability-and-recovery card covers the commit setting and log archiving; this card covers only the promotion rule. [own: avoids restating the neighbouring card]
+- A chain may also serve reads from non-tail nodes: a node holding a newer uncommitted version asks the tail which version is committed and answers with that, so read-mostly keys scale reads with chain length while reads stay strongly consistent. [cite: paper:craq]
+- Require that the set of replicas consulted at failover intersects every set that acknowledged a commit, which is the only intersection the safety argument needs between the two phases; the acknowledgement set and the failover set can then be sized unequally. [cite: paper:flexible-paxos]
 ## Avoid
 - Two nodes that both accept writes after a partition. [own: the histories diverge and cannot be merged without loss]
 - Promoting a lagging replica without recording the lost range. [own: the loss would be silent and unrecoverable]

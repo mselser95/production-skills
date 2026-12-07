@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether geo-replicated data that every region may write should be causally consistent, which keeps local-latency writes but makes a reply never appear before the post it answers
 tools: db-postgres
-related: consistency-model-choice, multi-region-write-topology, partition-mode-and-recovery, multi-leader-replication-topology
+related: consistency-model-choice, multi-region-write-topology, partition-mode-and-recovery, multi-leader-replication-topology, per-record-mastership-and-migration
 ---
 ## When
 Preconditions: Every region must accept writes locally with no cross-region wait, and the visible anomalies users complain about are ordering ones (a reply before its post, an access change applied after the content it was meant to hide). [own: causal order fixes exactly that class]
