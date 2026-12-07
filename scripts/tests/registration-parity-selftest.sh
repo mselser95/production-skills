@@ -283,6 +283,14 @@ def run(overlay=None):
     loop = set(g.group(1).split()) if g else set()
     need("module-rules-test.loop", " " + " ".join(sorted(loop)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database"}, "database modules")
 
+    # scripts/tests/lib/assembled-unit.sh: every database module has a RUN row (check-fast cases) and a ROWS row (make verify cases); db-postgres is
+    # covered by its own suite (assembled-unit-db-selftest.sh), not by a lib row
+    lib = t.rd("scripts/tests/lib/assembled-unit.sh")
+    for arr in ("RUN", "ROWS"):
+        blk = re.search(r"(?m)^%s=\(\n(.*?)^\)" % arr, lib, re.S)
+        have = set(re.findall(r'(?m)^ "(db-[a-z]+)\|', blk.group(1))) if blk else set()
+        need("assembled-unit.sh " + arr, " " + " ".join(sorted(have)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and u["mod"] != "db-postgres"}, "database modules")
+
     # docs: repo-schema.md names each database language in its kinds row and each fixed path in the fixed-path sentence
     rs = t.rd(MR + "/docs/repo-schema.md")
     cells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| database |")]
@@ -312,27 +320,27 @@ MUT = [
     ("assemble.FIXED_PATHS", F_ASM, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
     ("assemble.UNIT_DIRS", F_ASM, '"broker": None, "infra": None}', '"broker": None}', "infra", "remove"),
     ("assemble.UNIT_DIRS", F_ASM, '"infra": None}', '"infra": None, "queue": None}', "queue", "phantom"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch")', '"sqlite", "opensearch")', "clickhouse", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch")', '"sqlite", "clickhouse")', "opensearch", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch")', '"sqlite", "clickhouse", "opensearch", "phantomdb")', "phantomdb", "phantom"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra")', '"sqlite", "opensearch", "cassandra")', "clickhouse", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra")', '"sqlite", "clickhouse", "cassandra")', "opensearch", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra")', '"sqlite", "clickhouse", "opensearch", "cassandra", "phantomdb")', "phantomdb", "phantom"),
     ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
     ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "opensearch"): "opensearch"', "", "opensearch", "remove"),
     ("monorepo_check.FIXED_PATHS", F_MC, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "redis"', '"sqlite", "opensearch", "redis"', "clickhouse", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "redis"', '"sqlite", "clickhouse", "redis"', "opensearch", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "redis"', '"sqlite", "opensearch", "cassandra", "redis"', "clickhouse", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "redis"', '"sqlite", "clickhouse", "cassandra", "redis"', "opensearch", "remove"),
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"terraform")', '"terraform", "phantomdb")', "phantomdb", "phantom"),
-    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|opensearch|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|opensearch|cassandra|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|opensearch|cassandra|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
     ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqs|infra/terraform", "|sqs|phantomdb|infra/terraform", "phantomdb", "phantom"),
-    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|opensearch|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
     ("monorepo-ci.yml language case", F_WF, "|sqs|terraform|ansible", "|sqs|phantomdb|terraform|ansible", "phantomdb", "phantom"),
     ("monorepo-ci.yml language case", F_WF, 'kubernetes) make -C "$UNIT_PATH" "$t";;', 'kubernetes) true;;', "clickhouse", "body emptied, label kept"),
-    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
-     '|sqlite|opensearch|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
+    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
+     '|sqlite|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
     ("monorepo-ci.yml second unit-path regex (unit dirs)", F_WF, "(services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$", "(services|apps|packages|phantomdir)/[a-z0-9][a-z0-9._-]*|db)$", "phantomdir", "phantom"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'clickhouse'", "if: matrix.language == 'clickhouse' && false", "clickhouse", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'opensearch'", "if: matrix.language == 'opensearch' && false", "opensearch", "remove"),
-    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|infra/terraform", "|clickhouse|redis|memcached|kafka|nats|sqs|infra/terraform", "opensearch", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|terraform", "|clickhouse|redis|memcached|kafka|nats|sqs|terraform", "opensearch", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|clickhouse|opensearch|cassandra|redis|memcached|kafka|nats|sqs|infra/terraform", "|clickhouse|cassandra|redis|memcached|kafka|nats|sqs|infra/terraform", "opensearch", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|clickhouse|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform", "|clickhouse|cassandra|redis|memcached|kafka|nats|sqs|terraform", "opensearch", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "      - name: run the unit's targets\n",
      "      - name: phantomdb toolchain\n        if: matrix.language == 'phantomdb'\n        run: docker version --format x\n      - name: run the unit's targets\n", "phantomdb", "phantom"),
 ]
@@ -343,10 +351,25 @@ MUT += [
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh.bak]=", "opensearch-live.sh", "a longer name does not satisfy it"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh\t", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftestX.sh\t", "opensearch-selftest.sh", "remove"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-opensearch-selftest.sh\t", "\nscripts/tests/assembled-unit-opensearch-selftestX.sh\t", "assembled-unit-opensearch-selftest.sh", "remove"),
-    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-clickhouse db-opensearch ", " db-clickhouse ", "db-opensearch", "remove"),
-    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "sqlite, clickhouse, opensearch |", "sqlite, clickhouse |", "opensearch", "remove"),
-    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`mysql`, `sqlite`, `clickhouse`, `opensearch` |", "`mysql`, `sqlite`, `clickhouse` |", "opensearch", "remove"),
-    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`clickhouse`, `opensearch`, `redis`", "`clickhouse`, `redis`", "opensearch", "remove"),
+    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-clickhouse db-opensearch db-cassandra ", " db-clickhouse db-cassandra ", "db-opensearch", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "sqlite, clickhouse, opensearch, cassandra |", "sqlite, clickhouse, cassandra |", "opensearch", "remove"),
+    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`mysql`, `sqlite`, `clickhouse`, `opensearch`, `cassandra` |", "`mysql`, `sqlite`, `clickhouse`, `cassandra` |", "opensearch", "remove"),
+    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`clickhouse`, `opensearch`, `cassandra`, `redis`", "`clickhouse`, `cassandra`, `redis`", "opensearch", "remove"),
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "cassandra"): "cassandra"', "", "cassandra", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "cassandra"): "cassandra"', "", "cassandra", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"opensearch", "cassandra")', '"opensearch")', "cassandra", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"opensearch", "cassandra", "redis"', '"opensearch", "redis"', "cassandra", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|opensearch|cassandra|redis|memcached|kafka|nats|sqs|infra/terraform", "|opensearch|redis|memcached|kafka|nats|sqs|infra/terraform", "cassandra", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform", "|opensearch|redis|memcached|kafka|nats|sqs|terraform", "cassandra", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'cassandra'", "if: matrix.language == 'cassandra' && false", "cassandra", "remove"),
+]
+MUT += [
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-cassandra/scripts/cassandra-check.sh]=", "[prod-new/modules/db-cassandra/scripts/cassandra-checkX.sh]=", "cassandra-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh\t", "\nprod-new/modules/db-cassandra/scripts/tests/cassandra-selftestX.sh\t", "cassandra-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-cassandra-selftest.sh\t", "\nscripts/tests/assembled-unit-cassandra-selftestX.sh\t", "assembled-unit-cassandra-selftest.sh", "row renamed"),
+    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-opensearch db-cassandra ", " db-opensearch ", "db-cassandra", "remove"),
+    ("assembled-unit.sh RUN", "scripts/tests/lib/assembled-unit.sh", ' "db-cassandra|cassandra|cassandra-check.sh|', ' "db-cassandraX|cassandra|cassandra-check.sh|', "db-cassandra", "row renamed"),
+    ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-cassandra|cassandra|cassandra-selftest.sh|', ' "db-cassandraX|cassandra|cassandra-selftest.sh|', "db-cassandra", "row renamed"),
 ]
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     src = open(os.path.join(ROOT, rel)).read()

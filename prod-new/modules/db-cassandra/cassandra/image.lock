@@ -1,0 +1,13 @@
+# cassandra/image.lock - the ONE tested Apache Cassandra image. Line oriented `key = value`, `#` comments.
+# Read by scripts/cassandra-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
+#
+# Policy: Apache Cassandra 5.0 (Apache-2.0), the current stable 5.x line. On 2026-12-07 the registry's `5.0` tag
+# resolves to 5.0.9 (published 2026-12-02); the pin is the newest 5.0.x patch that is at least 7 days old: 5.0.8.
+# Digest = `docker buildx imagetools inspect cassandra:5.0.8`. 6.0 exists as an alpha/new line: not adopted here.
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-07
+
+cassandra.image = cassandra
+cassandra.tag = 5.0.8
+cassandra.digest = sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5

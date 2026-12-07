@@ -1,0 +1,83 @@
+# Dev / CI topology: ONE Cassandra node. TLS required for every native-protocol client, secrets are files, never env.
+# At 3+ nodes see README "Going to 3+ nodes" (replication factor, NetworkTopologyStrategy, consistency levels, repair, seeds).
+services:
+  cassandra:
+    image: cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5
+    user: "999:999"
+    entrypoint: ["/bootstrap/entrypoint.sh"]
+    environment:
+      MAX_HEAP_SIZE: "${CASSANDRA_HEAP:-512M}"
+      HEAP_NEWSIZE: 128M
+      HOME: /tmp
+      CASSANDRA_LOG_DIR: /var/log/cassandra
+    ports:
+      - "127.0.0.1:${CASSANDRA_PORT:-9042}:9042"
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+      - ./bootstrap/entrypoint.sh:/bootstrap/entrypoint.sh:ro
+      - ./bootstrap/healthcheck.sh:/bootstrap/healthcheck.sh:ro
+      - ./conf/cassandra.yaml:/conf/cassandra.yaml:ro
+      - ./conf/jmxremote.access:/conf/jmxremote.access:ro
+    tmpfs: ["/tmp:size=64m,exec,uid=999,gid=999,mode=1777", "/run/cass:size=4m,uid=999,gid=999,mode=0700", "/var/log/cassandra:size=128m,uid=999,gid=999,mode=0750"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.5
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 1000
+    healthcheck:
+      test: ["CMD", "/bootstrap/healthcheck.sh"]
+      interval: 10s
+      timeout: 20s
+      retries: 20
+      start_period: 60s
+    secrets: [cassandra_ca, cassandra_keystore, cassandra_keystore_password, cassandra_jmx_monitor_password, cassandra_jmx_backup_password, cassandra_jmx_admin_password]
+  # Operator tools: init (roles, keyspaces), migrate, backup, restore drill. They share the database's network namespace, so
+  # JMX (authenticated, never published) and the native port are reached on 127.0.0.1. Start with: bootstrap/dc.sh run --rm tools <script>
+  tools:
+    image: cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5
+    user: "999:999"
+    entrypoint: ["/bin/bash", "-eu"]
+    profiles: [tools]
+    network_mode: "service:cassandra"
+    environment:
+      HOME: /tmp
+      CQL_HISTORY: /dev/null
+      SSL_CERTFILE: /run/secrets/cassandra_ca
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+      - "${CASSANDRA_BACKUP_DIR:-./backups}:/backups"
+      - "${CASSANDRA_SECRETS_DIR:-./secrets}/roles:/run/role-secrets:ro"
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+      - ./schemas:/schemas:ro
+      - ./queries:/queries:ro
+      - ./observability:/obs:ro
+      - ./conf:/conf:ro
+    tmpfs: ["/tmp:size=64m,uid=999,gid=999,mode=0700"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 300
+    depends_on:
+      cassandra:
+        condition: service_healthy
+    secrets: [cassandra_ca, cassandra_admin_password, cassandra_app_rw_password, cassandra_app_ro_password, cassandra_migrator_password, cassandra_monitor_password, cassandra_backup_password, cassandra_jmx_backup_password, cassandra_jmx_admin_password, cassandra_jmx_monitor_password]
+volumes:
+  cassandra-data: {}
+secrets:
+  cassandra_ca:                   { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_ca" }
+  cassandra_keystore:             { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_keystore" }
+  cassandra_keystore_password:    { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_keystore_password" }
+  cassandra_admin_password:       { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_admin_password" }
+  cassandra_app_rw_password:      { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_app_rw_password" }
+  cassandra_app_ro_password:      { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_app_ro_password" }
+  cassandra_migrator_password:    { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_migrator_password" }
+  cassandra_monitor_password:     { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_monitor_password" }
+  cassandra_backup_password:      { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_backup_password" }
+  cassandra_jmx_monitor_password: { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_jmx_monitor_password" }
+  cassandra_jmx_backup_password:  { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_jmx_backup_password" }
+  cassandra_jmx_admin_password:   { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_jmx_admin_password" }

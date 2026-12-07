@@ -1,0 +1,111 @@
+# cassandra - Apache Cassandra 5.0, one node, secure by default
+
+Engine: Apache Cassandra 5.0.8 (**Apache-2.0**, a wide-column store), the official image pinned by digest in `image.lock`. One node for
+development and CI; `README` section "Going to 3+ nodes" says what changes. No account, no network service beyond Docker needed.
+
+## What is shipped
+| Path | Purpose |
+|---|---|
+| `compose.yml` | database (uid 999, read-only root, caps dropped, 1.5 GiB limit, 512 MiB heap) and a `tools` service sharing its network namespace |
+| `conf/cassandra.yaml` | the overrides; `conf/settings.table` is the ONE table of expected values (hermetic check AND live read-back from `system_views.settings`) |
+| `conf/grants.table`, `conf/denials.table` | roles and privileges (parsed against invariants, set equality with `10-roles.cql`) and statements that must be refused |
+| `bootstrap/` | `tls-init.sh`, `init.sh`, `migrate.sh`, `cqlclass.py` (the ONE CQL classifier), `backup.sh`, `probe.sh`, `trace-queries.sh` |
+| `migrations/`, `schemas/`, `queries/`, `gates/` | forward-only `.cql`, index declarations, the hot queries, the static query gate |
+| `observability/` | JMX exporter, `required-metrics.txt`, alert rules with a rules test, `RUNBOOK.md` |
+
+## Bring-up
+```
+bash cassandra/bootstrap/tls-init.sh                     # throwaway CA + keystore + random passwords into secrets/ (0400, git-ignored)
+bash cassandra/bootstrap/dc.sh --obs up -d --wait cassandra exporter
+bash cassandra/bootstrap/dc.sh --obs run --rm tools /bootstrap/init.sh      # superuser from its secret file, roles, keyspaces; DROPs cassandra/cassandra
+bash cassandra/bootstrap/dc.sh --obs run --rm tools /bootstrap/migrate.sh   # forward-only migrations, as app_migrator
+```
+`dc.sh` is the only compose entry point: explicit `-f` files, no implicit `.env`, no `COMPOSE_*` from the caller. The native port is published on
+127.0.0.1 only; JMX (authenticated, `monitor` read-only, `backup` and `admin` read-write) is never published.
+
+## Security model
+- Native protocol: TLS required (`client_encryption_options.enabled: true, optional: false`); plaintext clients are refused. The CA is generated at
+  bring-up by `tls-init.sh` (keytool in the pinned image) and lives only in `secrets/`; the keystore password is rendered into a tmpfs copy of the yaml.
+- `PasswordAuthenticator` + `CassandraAuthorizer` + `CassandraNetworkAuthorizer` (roles limited to `datacenter1`). `init.sh` creates the `admin`
+  superuser from a secret file, then **drops the default `cassandra` role** (the live run proves the default login is refused).
+- Roles (`conf/grants.table`): `app_migrator` (CREATE and SELECT on `app`, ALTER per table; SELECT + MODIFY on the two ledger tables), `app_rw`, `app_ro`, `monitor`,
+  `backup`. Cassandra grants a creator ALL permissions on a table it creates (DROP, AUTHORIZE...): the runner REVOKEs them right after each `CREATE TABLE`.
+- Guardrails (`conf/cassandra.yaml`): `allow_filtering_enabled`, `materialized_views_enabled`, `sasi_indexes_enabled`, `user_defined_functions_enabled`,
+  `transient_replication_enabled`, `drop_compact_storage_enabled`, `simplestrategy_enabled`, `drop_truncate_table_enabled`, `drop_keyspace_enabled` all `false`;
+  tombstone warn 1000 / fail 10000; partition size warn 50 MiB / fail 100 MiB; IN and batch limits. **Guardrails do not bind superusers**: the destructive lane
+  runs as `admin`, and every other role is bound (the live run proves TRUNCATE by `app_rw` is refused). Thrift does not exist in 5.0.
+
+## Data model (query first)
+One table per query; the partition key is chosen so each partition stays bounded, the clustering order serves the sort the query needs.
+`readings_by_device_day` ((device_id, day), ts DESC) TWCS 1 day + TTL 30 days: append-only, expires together, so sstables drop whole and TTL
+creates no tombstone storm. `orders_by_customer_month` ((customer_id, month), created_at DESC, order_id): a month bucket bounds the partition;
+a plain index on the 4-valued `status`, used only with the full partition key (`schemas/indexes.json` declares its cardinality). `customers_by_id`: a point lookup.
+`gates/query_check.py` reads `queries/*.cql` against the schema the migrations build and refuses: a partition key not fully bound, ALLOW FILTERING,
+an unbounded `IN`, a missing or large LIMIT, an unindexed or high-cardinality-index condition, a consistency other than LOCAL_QUORUM / QUORUM; seven
+negative fixtures in `gates/negative/` must be refused. The live run TRACEs every query and requires a single-partition read at the declared consistency.
+
+## Migrations
+Forward-only `NNNN_name.cql` run by `migrate.sh` under ONE lock (a lightweight-transaction row with a TTL, renewed per statement) with a ledger
+(`app_ledger.schema_migrations`: version, checksum, state). **DDL is not transactional**: a file that fails halfway keeps its earlier statements and
+its ledger row stays `started`; later runs refuse it until an operator repairs it. **Concurrent schema changes cause schema disagreement**, so the runner
+waits for agreement (`system.local` vs `system.peers_v2`) after every statement. The classifier (`bootstrap/cqlclass.py`, the same file the check imports)
+allows `CREATE TABLE`, `CREATE INDEX` (plain), `ALTER TABLE ... ADD`, and `WITH` options only from an allowlist (clustering order, compaction class,
+`default_time_to_live`, `gc_grace_seconds`, comment); everything else is refused. The destructive lane
+(`migrate.sh --destructive FILE|- --table app.T --expect-count N`) takes TRUNCATE, DROP TABLE, ALTER ... DROP, ALTER ... WITH on exactly the named
+table, and only when `SELECT count(*)` equals the operator's count. `DROP/ALTER KEYSPACE` is never run by the runner.
+
+## Backup and restore drill
+`bootstrap/backup.sh backup ID` takes `nodetool snapshot` (JMX user `backup`), the schema (`DESCRIBE KEYSPACE`) and per-table rows + sha256 over the sorted
+rows into `/backups/ID`; `restore ID KEYSPACE` loads it into a FRESH keyspace on the node (`nodetool refresh`) and compares rows and checksum. The
+checksum proves visible rows, not sstable bytes. Copy `/backups` off the host; `backup_last_success.prom` feeds the freshness alert.
+
+## Going to 3+ nodes
+- **Replication factor** 3 per datacenter for `app`, `app_ledger` and `system_auth`, `system_traces`, `system_distributed` (they are 1 here), with
+  `NetworkTopologyStrategy` (never SimpleStrategy) and the datacenter names your snitch reports; `ALTER KEYSPACE` then `nodetool repair`.
+- Snitch `GossipingPropertyFileSnitch` with `cassandra-rackdc.properties`; **seeds**: 2-3 stable addresses per datacenter, never every node, never itself alone.
+- **Consistency levels**: LOCAL_QUORUM reads and writes (R + W > RF), the gate allows only LOCAL_QUORUM and QUORUM; ONE/ANY give up read-your-writes.
+- **Repair**: `nodetool repair -pr` on every node within `gc_grace_seconds` (10 days), or schedule incremental repair; lowering `gc_grace_seconds` needs a faster cycle.
+- Internode encryption `all` (`server_encryption_options`), the exporter and JMX per node, JMX still authenticated and unpublished, `auth_*` caches tuned.
+- `app_migrator` holds ALTER per TABLE only: the runner grants it after each CREATE TABLE and revokes the creator's DROP/MODIFY/SELECT/AUTHORIZE (`cqlclass.py split`, the `.post` file).
+  It has NO keyspace-level ALTER, so `ALTER KEYSPACE app WITH replication` outside the runner is refused by the server (live probe `alter-probe.sh`); the replication read-back
+  (`readback.sh replication` vs the value pinned in `10-roles.cql`) stays as the detective control. What a per-table ALTER still allows around the runner: ALTER TABLE ... DROP/ADD
+  columns and CREATE/DROP INDEX on a table it created; Cassandra has no finer split. The migrator also holds MODIFY on the two ledger tables: INSERT cannot be split from UPDATE/DELETE
+  in Cassandra permissions (they are per table), so a person with the migrator login could rewrite the ledger; only the runner's classifier guards that. Keep the login out of application hands.
+- Infrastructure is pinned BY CONTENT (the PIN rule: compose, engine yaml, bootstrap, gates, alert rules and their tests, the live/selftest scripts) and the file set is closed. After an intended
+  change run `bash scripts/cassandra-check.sh --repin` (prints what moved, rewrites the pin block) and review the diff. Users edit only migrations (every table needs a bounded
+  `default_time_to_live` of 1 day..2 years or a `-- ttl-reviewed: <reason>` line), `conf/grants.table`, queries and schemas.
+
+## Changing the unit
+PIN what a user of the unit never touches; PARSE (typed, bounded) what they ordinarily change. An ordinary change needs no repin and no edit of the check.
+
+| Ordinary change | Files to touch | Command |
+|---|---|---|
+| a new table or column | `migrations/NNNN_*.cql` (a table states its compaction class AND a comment option, the check requires both; a table with clustering columns also `CLUSTERING ORDER BY`; it needs `default_time_to_live` of 1 day..2 years, or `-- ttl-reviewed: <table> <reason>` on the line directly above its CREATE TABLE) | `bash scripts/cassandra-check.sh`; the migrator's per-table ALTER grant is derived from the migrations (check and runner), nothing else to edit |
+| a new application role | `bootstrap/10-roles.cql` (CREATE ROLE + GRANTs), `conf/grants.table` row(s), `secrets/roles/cassandra_<name>_password.example` | `bash scripts/cassandra-check.sh`; invariants: only admin holds AUTHORIZE or keyspace ALTER/DROP/CREATE; application roles hold SELECT/MODIFY on keyspace `app` or named app tables; nothing on `system*`/ALL KEYSPACES/ALL ROLES; one superuser (admin) |
+| JVM heap | env `CASSANDRA_HEAP` (default 512M; check bounds 256M..640M, at most half of the 1536m limit) | `CASSANDRA_HEAP=384M docker compose ...` via `bootstrap/dc.sh` |
+| host port, backup dir, secrets dir | env `CASSANDRA_PORT`, `CASSANDRA_BACKUP_DIR`, `CASSANDRA_SECRETS_DIR` | none |
+| queries and indexes | `queries/*.cql`, `schemas/indexes.json` | `bash scripts/cassandra-check.sh` |
+| anything pinned (compose, engine yaml, bootstrap, gates, alert rules and their tests, `conf/settings.table`, `conf/denials.table`, live and neuter scripts) | the file | `bash scripts/cassandra-check.sh --repin` prints every moved hash and rewrites the block; review that diff. The pin exists because these files ARE the guarantees (auth, TLS, entrypoint, alert thresholds): a repin is a deliberate act, and the selftest holds a WITNESS of the pin block, so a repin shows up in two places |
+
+A minimal valid migration for a new table (the selftest drops exactly this block in as the next version and requires it green, so it cannot rot):
+
+<!-- example-migration:begin -->
+```cql
+-- ttl-reviewed: widgets_by_id kept until the owner deletes them (a reference table, no retention window)
+CREATE TABLE IF NOT EXISTS app.widgets_by_id (
+  widget_id uuid PRIMARY KEY,
+  label text
+) WITH compaction = {'class': 'SizeTieredCompactionStrategy'}
+  AND comment = 'widget by id; updated in place, so size-tiered fits';
+```
+<!-- example-migration:end -->
+
+Security-critical engine values (authenticator, authorizer, role manager, TLS enabled/not optional, accepted protocols, AEAD cipher suites, `auto_snapshot`) are also RULES in the check, independent of the pins: repinning a weakened file stays red.
+
+## Known limits (stated, not hidden)
+Single node: no replication, no repair, no real consistency trade-off is exercised. The exporter image is `bitnamilegacy/jmx-exporter:1.3.0` (Prometheus JMX exporter 1.3.0, Apache 2 licensed; a legacy third-party packaging (frozen since 2025-06, no
+official versioned image exists; REVISIT when a CVE lands in that image or upstream ships an image: then fetch the upstream agent jar by sha256 into a small pinned base image); bump procedure in `observability/image.lock`); JMX has no numeric schema-version metric, so schema disagreement has a runbook section but no alert. Backup freshness is a textfile
+metric the operator's collector must scrape. TRACE proves the plan for the seeded data; a production partition distribution can differ. The `ALTER` privilege caveat above.
+Measured in `scripts/cassandra-live.sh` on Docker Desktop (arm64); the README of the repo records versions.
+
+The live lane (`scripts/cassandra-live.sh`) takes about 8-10 minutes wall under load (5.5 minutes quiet); each live mutant is one full run.
