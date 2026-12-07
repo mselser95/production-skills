@@ -330,6 +330,27 @@ case_ "duplicate metric key"        observability "duplicate key" observability/
   labels: [revision]' '  type: gauge
   type: counter
   labels: [revision]'
+# case_rm <name> <rule> <message fragment> <file>: the file is deleted (a missing file must be RED, never skipped)
+case_rm() {
+  local name="$1" rule="$2" frag="$3" f="$4"
+  [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = "$rule" ] || return 0
+  cp -p "$u/$f" "$work/orig"; rm -f "${u:?}/${f:?}"
+  local o; o="$(run)"
+  if grep -E -q "^FAIL $rule: .*($frag)" <<<"$o"; then ok "$name -> RED ($rule)"; else no "$name stayed green or lacks '$rule: $frag': $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
+  cp -p "$work/orig" "$u/$f"
+}
+case_add "a stray file in alerts/"  file-allowlist "not in the pinned file set" observability/alerts/x.txt 'x'
+case_add "a second rules file"      file-allowlist "not in the pinned file set" observability/alerts/other.rules.yml 'groups: []
+'
+case_rm  "alert test file removed"  alert-rules "svc.rules.test.yml is missing" observability/alerts/svc.rules.test.yml
+case_rm  "runbook removed"          alert-rules "RUNBOOK.md is missing" observability/RUNBOOK.md
+case_rm  "alert lock removed"       alert-rules "image.lock is missing" observability/image.lock
+case_ "runbook heading renamed"     alert-rules "SvcMetricsAbsent has no" observability/RUNBOOK.md '## SvcMetricsAbsent' '## Renamed'
+case_ "runbook annotation moved"    alert-rules "points at #svcmetricsabsent2, want #svcmetricsabsent" observability/alerts/svc.rules.yml 'RUNBOOK.md#svcmetricsabsent"' 'RUNBOOK.md#svcmetricsabsent2"'
+case_ "runbook annotation dropped"  alert-rules "SvcHttp5xxRatioHigh has no runbook annotation" observability/alerts/svc.rules.yml 'runbook: "RUNBOOK.md#svchttp5xxratiohigh"' 'note: "none"'
+case_ "alert quiet case dropped"    alert-rules "SvcMetricsAbsent needs at least two cases" observability/alerts/svc.rules.test.yml 'alertname: SvcMetricsAbsent' 'alertname: SvcMetricsAbsentX' all
+case_ "prometheus digest truncated" alert-rules "64 hex" observability/image.lock 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd' 'sha256:93320545232'
+case_ "prometheus tag dropped"      alert-rules "prometheus.tag exactly once" observability/image.lock 'prometheus.tag = v3.16.0' ''
 PEM="$(printf '%s%s' '-----BEGIN RSA PRIVA' 'TE KEY-----')"
 case_ "private key in the tree"     secrets "credential pattern" README.md '# <SERVICE>' "# <SERVICE>
 $PEM"

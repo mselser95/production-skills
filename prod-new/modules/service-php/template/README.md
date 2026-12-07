@@ -24,6 +24,14 @@ FrankenPHP in worker mode: the application boots once and serves many requests i
 between requests by design: the shell keeps no per-request state in properties (`RequestState` lives in a request attribute),
 and the worker exits after `APP_MAX_REQUESTS` requests so a slow leak is bounded. Readiness during drain is a flag file, observed on every request (`tests/Unit/HttpApiTest.php` creates the file and sees the 503): the operator's pre-stop hook runs `touch $APP_DRAIN_FILE`, waits for the load balancer to react, then stops the container. A worker cannot react to SIGTERM itself (no `pcntl`), so there is no automatic flip; on SIGTERM FrankenPHP stops accepting and drains in-flight requests for `grace_period 10s`.
 
+## Alerts
+
+`observability/alerts/svc.rules.yml` holds three Prometheus alerts on the metrics in `observability/emitted-metrics.yaml` (5xx ratio,
+rejected-commands ratio, `svc_build_info` absent), `svc.rules.test.yml` their promtool cases (one firing and one quiet each), and
+`observability/RUNBOOK.md` one section per alert. `observability/image.lock` pins the promtool image. The unit check (rule `alert-rules`)
+requires every alert to have a runbook section, a test case and a pinned digest. The counters live in one worker and reset when it
+recycles; the runbook explains what that does to `rate()`.
+
 ## Endpoints
 
 `GET /healthz` liveness, `GET /readyz` readiness, `GET /metrics` Prometheus text, `GET /v1/balance`,

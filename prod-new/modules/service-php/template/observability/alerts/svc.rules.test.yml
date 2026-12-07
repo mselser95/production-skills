@@ -1,0 +1,117 @@
+# promtool unit tests for svc.rules.yml: every rule has a firing and a quiet case (the ratio rules also a low-traffic quiet case).
+rule_files:
+- svc.rules.yml
+evaluation_interval: 1m
+tests:
+# 5xx ratio. Firing: 5xx 0.1/s and 2xx 0.1/s, ratio 0.5 > 0.05, total 0.2/s > 0.05; true from the first evaluations, so it fires 10m later (<= 20m).
+- name: http5xx-fires
+  interval: 1m
+  input_series:
+  - series: svc_http_requests_total{instance="p:8080",route="deposit",status="500"}
+    values: 0+6x30
+  - series: svc_http_requests_total{instance="p:8080",route="deposit",status="200"}
+    values: 0+6x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttp5xxRatioHigh
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        instance: p:8080
+      exp_annotations:
+        summary: 'p:8080 answers more than 5% of its requests with a 5xx'
+        description: 'Only fires above 0.05 requests/s (3 per minute): an idle instance has no ratio, so 0 requests never alert. The status label is the full code, so 5.. matches 500-599.'
+        runbook: RUNBOOK.md#svchttp5xxratiohigh
+# Quiet: the 5xx counter is flat (rate 0), ratio 0.
+- name: http5xx-quiet
+  interval: 1m
+  input_series:
+  - series: svc_http_requests_total{instance="p:8080",route="deposit",status="500"}
+    values: 0x30
+  - series: svc_http_requests_total{instance="p:8080",route="deposit",status="200"}
+    values: 0+6x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttp5xxRatioHigh
+    exp_alerts: []
+# Quiet by the traffic guard: ratio 1.0 but the total is 1/60 = 0.0167 requests/s < 0.05.
+- name: http5xx-low-traffic-quiet
+  interval: 1m
+  input_series:
+  - series: svc_http_requests_total{instance="p:8080",route="deposit",status="500"}
+    values: 0+1x30
+  - series: svc_http_requests_total{instance="p:8080",route="deposit",status="200"}
+    values: 0x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttp5xxRatioHigh
+    exp_alerts: []
+# Rejected ratio. Firing: rejected 0.15/s, applied 0.05/s, ratio 0.75 > 0.5, total 0.2/s > 0.05; for 15m, eval at 30m.
+- name: rejected-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{instance="p:8080",command="withdraw",outcome="rejected"}
+    values: 0+9x40
+  - series: svc_commands_total{instance="p:8080",command="withdraw",outcome="applied"}
+    values: 0+3x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: p:8080
+      exp_annotations:
+        summary: 'p:8080 rejects more than half of its ledger commands'
+        description: 'Only fires above 0.05 commands/s: an idle instance has no ratio, so 0 commands never alert. A rising rejected share is overdraft pressure from callers, not necessarily a fault.'
+        runbook: RUNBOOK.md#svccommandsrejectedratiohigh
+# Quiet: nothing rejected (rate 0), applied 0.1/s.
+- name: rejected-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{instance="p:8080",command="withdraw",outcome="rejected"}
+    values: 0x40
+  - series: svc_commands_total{instance="p:8080",command="withdraw",outcome="applied"}
+    values: 0+6x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts: []
+# Quiet by the traffic guard: ratio 1.0 but the total is 0.0167 commands/s < 0.05.
+- name: rejected-low-traffic-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{instance="p:8080",command="withdraw",outcome="rejected"}
+    values: 0+1x40
+  - series: svc_commands_total{instance="p:8080",command="withdraw",outcome="applied"}
+    values: 0x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts: []
+# Absent. Firing: only an unrelated series exists, absent(svc_build_info) is true from t=0, fires at 5m, eval at 10m; the output has no
+# labels (the selector has no equality matcher), so the alert carries only the rule's severity.
+- name: absent-fires
+  interval: 1m
+  input_series:
+  - series: up{job="x"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: page
+      exp_annotations:
+        summary: 'No svc_build_info series: the service is not being scraped or is down'
+        description: 'svc_build_info is recorded once when a worker boots, so a missing series means no worker answered /metrics. It cannot say which instance, because an absent series has no labels.'
+        runbook: RUNBOOK.md#svcmetricsabsent
+- name: absent-quiet
+  interval: 1m
+  input_series:
+  - series: svc_build_info{instance="p:8080",revision="r1"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts: []
