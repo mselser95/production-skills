@@ -84,7 +84,7 @@ def _looks_random(v):
 
 def _segment_ok(seg):
     """A `/` segment a deep path may have: empty (leading slash), 1-4 digits, 1-3 alphanumerics (v2, x86, src), or word-like."""
-    if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}", seg):
+    if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}|[a-z]{2,8}[0-9]{1,3}", seg):   # the last: lib64, amd64, arm64, python3
         return True
     pairs = [seg[i:i + 2].lower() for i in range(len(seg) - 1) if seg[i].isalpha() and seg[i + 1].isalpha()]
     return bool(pairs) and sum(c.isdigit() for c in seg) <= 0.15 * len(seg) and sum(p in BIGRAMS for p in pairs) / len(pairs) >= 0.45
@@ -98,22 +98,40 @@ def _segments_ok(run):
     included) are joined without the slashes; if the join is JOIN_MIN (24)+ chars AND _looks_random (entropy, a digit, not
     wordy) the run is not spared (a join of digits ONLY is a numeric path: spared). A chunked base32 / [a-z0-9] / base64url secret joins back to the secret; `a/b/c/.../x.go`, `v2/x86/api/v1/db`,
     `2026/12/07/0042/a/b/report.json` join to a short or low-entropy string. BELOW 24 joined chars a chunked secret is spared (accepted: a run of
-    32+ chars with so few secret chars is mostly slashes). MEASURED (200 generated runs per cell, `.json` after the run): chunked base32 / [a-z0-9] / base64url secrets of 32-64 chars in 1-, 2- and
-    3-char segments, with 0, 1 or 2 digit-only segments inserted: 200/200 redacted in 26 of 27 cells, 199 in one (base64url, 2-char); 24- and 27-char
-    secrets in 8 and 9 3-char segments (joined 24/27, 0-2 digit segments): 165-200 per cell BEFORE the join counted digit-only segments, 195-200 after
-    (the misses are base64url joins with no digit: _looks_random needs one); a 7x3 join (21 chars) is spared, 0/200 redacted. Counter-set, 200 each: 9-40
-    single lowercase letters, 3-6 short dirs (v2 x86 api v1 db) + 2 word dirs, dated paths with short dirs, 1-4 digit numeric paths: 200/200 survive.
-    KNOWN COST: 9-14 segments drawn ONLY from ~20 tiny dir names (v2 x86 api db src ...) join to 24-30 random-looking chars: 46/200 survive."""
+    32+ chars with so few secret chars is mostly slashes). MEASURED (_chunked below): 27 cells of 200 chunked base32 / [a-z0-9] / base64url secrets of 32-64 chars in 1-, 2-, 3-char segments with 0-2 digit-only
+    segments inserted, plus 8 and 9 x 3-char secrets (joined 24/27, 0-2 digit segments): every cell >= 198/200 redacted (7x3 = 21 joined chars: spared).
+    Realistic paths from common short dir names (usr lib lib64 bin etc var opt src pkg cmd api v1 v2 db sql tx io fs net os ui js css img doc app x86 arm
+    amd64 go rs py rb) + a real file name, depth 6-14, 45 per depth, with and without one 4+-letter word dir: 810/810 survive. Counter-set, 200 each:
+    single lowercase letters, short dirs + word dirs, dated paths, numeric paths: 200/200. Non-uniform chunking (random widths 1-3): 0/200 redacted
+    (accepted gap, see _chunked)."""
     return "/" in run and all(_segment_ok(seg) for seg in run.split("/")) and not _chunked(run)
 
 
+SHORTDIRS = frozenset("""usr lib bin etc var opt src pkg cmd api db sql tx io fs net os ui js css img doc app x86 x64 arm go rs py rb tmp dev srv mnt sys run man log www web cfg
+    conf inc gen out obj vm npm pip env ops cli sdk dat bak old new ts md sh vfs ci cd k8s aws gcp gui lua php cpp hpp dsl rpc cgi res rsc ext std mod gem jar war ear dist""".split())
+
+
+def _dirlike(seg):
+    return seg.lower() in SHORTDIRS or re.fullmatch(r"v[0-9]{1,2}|x[0-9]{2}", seg) is not None
+
+
 def _chunked(run):
-    """The join (see _segments_ok) of a run that has `/`: JOIN_MIN+ chars, not digits only, _looks_random. Also redacts a chunked run with NO extension
-    or whose own entropy is low (half of its chars are slashes: a 1-char-segment base32 secret reads 2.8 bits/char as a run, 3.6 joined)."""
+    """A run cut into short pieces that join back to ONE random string: the 1-3 char segments joined without slashes are JOIN_MIN+ chars, not digits
+    only, `_looks_random`, AND the cutting is UNIFORM (every segment but the last has the width of the first; digit-only segments are ignored for this
+    test, so an inserted `042` does not hide the secret) AND fewer than half of the segments are common short directory names (SHORTDIRS, `v2`, `x86`).
+    A directory path has varied widths and dictionary names; a pasted credential is cut at one width. Also redacts such a run with NO extension or whose
+    own entropy is low (half of its chars are slashes: a 1-char-segment base32 secret reads 2.8 bits/char as a run, 3.6 joined).
+    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names."""
     if "/" not in run:
         return False
-    joined = "".join(seg for seg in run.split("/") if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg))
-    return len(joined) >= JOIN_MIN and not joined.isdigit() and _looks_random(joined)
+    segs = [seg for seg in run.split("/") if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg)]
+    core = [seg for seg in segs if not seg.isdigit()]
+    joined = "".join(segs)
+    if not core or len(joined) < JOIN_MIN or joined.isdigit():
+        return False
+    if not (all(len(seg) == len(core[0]) for seg in core[:-1]) and len(core[-1]) <= len(core[0])):
+        return False
+    return sum(_dirlike(seg) for seg in core) * 2 < len(core) and _looks_random(joined)
 
 
 def _glued_path(run, t, e0):

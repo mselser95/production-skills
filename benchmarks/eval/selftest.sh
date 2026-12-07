@@ -61,6 +61,16 @@ exit "\$rc"
 EOF
 else printf '#!/bin/bash\nexec "$@"\n' >"$GUARD"; fi
 chmod +x "$GUARD"
+# WATCHDOG for the signal/pid cases (26d/26e/26j), which cannot sit behind GUARD (the pid they signal must be run.sh's own): a SIDECAR, not in the
+# process chain. wdstart <pid> [-]: after $SELFTEST_WD_SECS (30) it records the hang in $tmp/timedout (the next `note` FAILs by name) and KILLs the pid
+# (`-` as 2nd arg: its process group). wdstop kills the sidecar and its sleep (no orphan).
+wdstart() {
+  local pid="$1" grp="${2:-}" secs="${SELFTEST_WD_SECS:-30}"
+  ( trap 'kill "$sp" 2>/dev/null; exit 0' TERM; sleep "$secs" & sp=$!; wait "$sp"
+    printf 'watchdog: pid %s still running after %ss\n' "$pid" "$secs" >>"$tmp/timedout"; kill -KILL -- "${grp}${pid}" 2>/dev/null ) &
+  WDPID=$!
+}
+wdstop() { kill "$WDPID" 2>/dev/null; wait "$WDPID" 2>/dev/null; return 0; }
 # A case lost to a helper that this part never defined ("command not found") registers NO note, so nothing would fail. bash 4+ calls this
 # handler for every unknown command (also inside $(...) and ( ... ) subshells, which inherit it): it records the name, still reports and returns
 # 127, and case 17c fails the part if any name was recorded. On bash 3.2 (macOS /bin/bash) the handler is never called: there 17c passes vacuously
@@ -572,6 +582,28 @@ if hit < 190:
 survive("single-letter", ["/".join(g(string.ascii_lowercase, 1) for _ in range(r.randint(9, 40))) + ".go" for _ in range(N)], "see %s for the finding")
 survive("short-dirs", ["/".join([r.choice(["v2", "x86", "api", "v1", "db", "sql", "tx", "io", "src", "pkg"]) for _ in range(r.randint(3, 6))] + [r.choice(["handlers", "internal", "service"]) for _ in range(2)] + ["tx.go"]) for _ in range(N)], "see %s for the finding")
 survive("dated", ["/".join([str(r.randint(2020, 2026)), "%02d" % r.randint(1, 12), "%02d" % r.randint(1, 28), "%04d" % r.randint(0, 9999)] + [r.choice(["a", "b", "v2", "db", "x86", "api"]) for _ in range(r.randint(1, 6))] + ["report"]) + ".json" for _ in range(N)], "see %s for the finding")
+# realistic deep paths from common SHORT dir names (a few NOT in keepcell's SHORTDIRS), depth 6-14, with and without one 4+-letter word dir:
+# measured 810/810; floor 98 %. Without it a uniform-width dictionary of dir names would read as a chunked secret.
+RN = "usr lib lib64 bin etc var opt src pkg cmd api v1 v2 db sql tx io fs net os ui js css img doc app x86 arm amd64 go rs py rb foo bar baz qa ml".split()
+real = []
+for word in (0, 1):
+    for d in range(6, 15):
+        for _ in range(45):
+            sg = [r.choice(RN) for _ in range(d)]
+            if word:
+                sg[r.randrange(d)] = r.choice(["internal", "handlers", "service", "positions"])
+            real.append("/".join(sg) + "/" + r.choice(["main.go", "tx.go", "report.json", "index.js", "schema.sql", "lib.rs"]))
+# UNIFORM-width real paths: every dir 3 chars, all common names (usr/lib/bin/etc/var/opt/src/pkg/cmd/app/x.go): a uniform cut of real names must survive;
+# this is what the dir-name share is for (mutant br)
+for _ in range(200):
+    real.append("/".join(r.choice("usr lib bin etc var opt src pkg cmd app api sql x86 x64 k8s v10 v11 v12".split()) for _ in range(r.randint(9, 14))) + "/x.go")
+# project-specific short dir names (NOT in the dictionary), widths 1-3 mixed: only the uniform-width test spares them (mutant bq)
+for _ in range(200):
+    real.append("/".join(r.choice("foo bar baz qa ml ab k8 z9 pq rs1 x ty zed mq".split()) for _ in range(r.randint(9, 14))) + "/x.go")
+hit = sum(1 for p in real if k.scrub("see %s for the finding" % p) == "see %s for the finding" % p)
+rates.write("survive realistic %d/%d\n" % (hit, len(real)))
+if hit < 0.98 * len(real):
+    bad.append("survive-realistic")
 survive("numpath-ext", [mknumpath() for _ in range(N)], "see %s for the finding")
 survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
 lit = []
@@ -609,7 +641,9 @@ kppmut bi 's|\[a-z\]{1,5}(?!\[A-Za-z0-9\])|[A-Za-z0-9]|' numpath-.J7q9
 kppmut bk 's|_wordy(run) or _segments_ok(run))|_wordy(run) or run.count("/") >= 4)|' slash64-json
 kppmut bl 's|VARREF.fullmatch(val) or _cmdsubst(val)|val.startswith("$")|' dollar-15
 kppmut bm 's|^JOIN_MIN = 24|JOIN_MIN = 200|' chunk3-b32
-kppmut bo 's|and not joined.isdigit() and _looks_random(joined)|and not joined.isdigit()|' survive-single-letter
+kppmut bq 's|if not (all(len(seg) == len(core\[0\]) for seg in core\[:-1\]) and len(core\[-1\]) <= len(core\[0\])):|if False:|' survive-realistic
+kppmut br 's|return sum(_dirlike(seg) for seg in core) \* 2 < len(core) and _looks_random(joined)|return _looks_random(joined)|' survive-realistic
+kppmut bo 's|< len(core) and _looks_random(joined)|< len(core)|' survive-single-letter
 kppmut bp 's|any(_arg_random(tok) for tok in|any(False for tok in|' cmdsub-echo-20
 kppmut bn 's|or _cmdsubst(val) or|or val.startswith("$(") or|' cmdsub-15
 kppmut bj 's|    text = NAMEVAL.sub(_nameval, text)|    pass|' text-rule
@@ -2950,7 +2984,8 @@ runhang26() {
   local pid=$!
   if read -r -t 20 -u 7 _r; then R26READY=yes; else R26READY=never-started; fi
   if [[ "$tgt" == group ]]; then kill -s "$sig" -- "-$pid" 2>/dev/null; else kill -s "$sig" "$pid" 2>/dev/null; fi
-  wait "$pid"; R26RC=$?; exec 7<&-; rm -f "$S26/hang"
+  if [[ "$tgt" == group ]]; then wdstart "$pid" -; else wdstart "$pid"; fi
+  wait "$pid"; R26RC=$?; wdstop; exec 7<&-; rm -f "$S26/hang"
   cxpid="$(cat "$S26/cli.pid" 2>/dev/null)"; R26ALIVE=no
   if [[ -n "$cxpid" ]] && kill -0 "$cxpid" 2>/dev/null; then R26ALIVE=yes; kill -TERM "$cxpid" 2>/dev/null; fi
 }
@@ -3072,7 +3107,7 @@ cell="$(dirname "$1")"; cp "$cell/.eval-live" "$S26M/marker.copy"; pid="$(head -
 LC_ALL=C ps -o lstart= -p "$pid" | sed 's/^ *//' >"$S26M/marker.start"; echo "$pid" >"$S26M/marker.pid"
 EOF
 inroot; rm -f "$S26/marker."*; env S26M="$S26" STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-marker.sh" TMPDIR="$S26/t7" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7m.jsonl" >/dev/null 2>&1 &
-mp=$!; wait "$mp"
+mp=$!; wdstart "$mp"; wait "$mp"; wdstop
 if [[ "$(sed -n 1p "$S26/marker.copy" 2>/dev/null)" == "$mp" && "$(sed -n 1p "$S26/marker.pid" 2>/dev/null)" == "$mp" && -n "$(sed -n 2p "$S26/marker.copy")" && "$(sed -n 2p "$S26/marker.copy")" == "$(cat "$S26/marker.start")" ]] \
    && [[ -z "$(find "$S26/t7" -maxdepth 1 -name 'eval-cell.*' -newer "$S26/marker.pid" | head -1)" ]]; then ok=0; else ok=1; fi
 note "26j run.sh writes its cell's .eval-live: its own pid and that pid's start time (as ps reports it while alive), and the cell is removed at the end" $ok "marker: $(tr '\n' '|' <"$S26/marker.copy" 2>&1) pid=$mp"
@@ -3282,6 +3317,21 @@ kp="$(guardcheck "$GUARD")"; note "17g a command that outlives its limit (fake h
 sed 's/-eq 124/-eq 999/; s/-eq 137/-eq 999/' "$GUARD" >"$tmp/guard-mut.sh"; chmod +x "$tmp/guard-mut.sh"
 cmp -s "$GUARD" "$tmp/guard-mut.sh" && { [[ -z "$tbin" ]] || note "17h mutation applied" 1 "sed changed nothing"; }
 if [[ -n "$tbin" ]]; then kp="$(guardcheck "$tmp/guard-mut.sh")"; if [[ "$kp" == *nomarker* ]]; then r=0; else r=1; fi; note "17h mutant guard (timeout never recorded) is RED on 'nomarker'" "$r" "got: $kp"; fi
+
+# 17i the sidecar watchdog (wdstart): a runner that outlives its limit (here: sleep 6 against SELFTEST_WD_SECS=3, in its own session like case 26e) is KILLed at
+# ~3 s (rc 137), the hang is recorded and `note` FAILs the next case by name. The mutant (wdstart does nothing) lets it run to the end: no kill, no record.
+wdcheck() { # wdcheck [mutant] -> failing ids
+  local bad="" t0 pid rc el mk
+  [[ "${1:-}" == mutant ]] && wdstart() { WDPID=; }
+  : >"$tmp/timedout"; t0=$SECONDS
+  python3 -I -B -c 'import os,sys;os.setsid();os.execvp(sys.argv[1],sys.argv[1:])' sleep 6 >/dev/null 2>&1 & pid=$!
+  SELFTEST_WD_SECS=3 wdstart "$pid" -; wait "$pid"; rc=$?; wdstop; el=$((SECONDS - t0))
+  mk="$(cat "$tmp/timedout")"; : >"$tmp/timedout"
+  [[ $rc -eq 137 ]] || bad="$bad rc=$rc"; (( el <= 5 )) || bad="$bad wall=${el}s"; [[ "$mk" == *"watchdog: pid $pid"* ]] || bad="$bad norecord"
+  echo "$bad"
+}
+kp="$(wdcheck)"; note "17i the sidecar watchdog KILLs a runner that outlives its limit (3 s override vs sleep 6): rc 137 in <= 5 s, the hang recorded for the next case" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+kp="$(wdcheck mutant)"; if [[ "$kp" == *norecord* ]]; then r=0; else r=1; fi; note "17j mutant watchdog (no kill, no record) is RED on 'norecord'" "$r" "got: $kp"
 
 # part accounting (17p): the owner map is a partition of ALL_GROUPS, every region's guard ran here, this part ran exactly its groups
 sorted_ids() { printf '%s\n' "$@" | grep . | sort | tr '\n' ' ' || true; }
