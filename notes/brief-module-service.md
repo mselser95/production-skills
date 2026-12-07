@@ -1,0 +1,14 @@
+# Brief addendum: service (language) modules — lessons from the first review (service-dotnet, 2026-12-07)
+
+The first .NET module was rejected: 23 of 32 bypasses passed its hermetic check and its selftest never ran the shipped wrapper. Every new service module applies these from the first line.
+
+1. The hermetic check DISCOVERS and ALLOWLISTS. Walk the unit; the set of build-relevant files (build scripts, settings, version catalogs, lock/verification files, wrapper files, lint/analysis configs, CI workflow) must EQUAL a pinned list. An extra build file (nested settings, an included fragment, a new subproject, a nested lint config) fails. Every subproject found is checked; no hard-coded project list.
+2. Build invocations in Makefile/unit.mk, Dockerfile, gate scripts and the workflow are parsed into argv and matched against a pinned allowlist of commands and flags. Extra properties/flags, `|| true`, `|| :`, a leading `-` on a recipe line, `continue-on-error` fail, case-insensitively.
+3. Suppressions are found after stripping comments and strings, in every spelling.
+4. Zone graph computed from ALL dependency declarations (split multi-valued entries); no reflection/loading by name and no environment/config access in core; config access in exactly one file.
+5. Images: every FROM is `<pinned registry>/<pinned repo>@sha256:<digest in image.lock>`; final stage is the runtime one; no root after the non-root line.
+6. Workflow parsed as YAML: minimal top-level permissions, no wider job-level ones; every `uses:` pinned to a 40-hex SHA; no secrets in any spelling; `paths` filter derived from the pinned file list.
+7. The selftest exercises the SHIPPED wrapper end to end (clean rc 0; broken rc 1 + message). Wrapper mutants (swallow the failure rc; ignore the directory argument) must turn it RED. A neuter keeps the rule registered and makes it return nothing; unregistering proves nothing.
+8. `make verify` whole, the audit target and the image targets are RUN at least once; never-run is reported as never-run.
+9. Shutdown test holds a request in flight; config rejects drain > shutdown timeout. A hand-rendered metrics endpoint needs correct exposition for counters, gauges, histograms, with tests; prefer the maintained exporter.
+10. The author tries ten bypasses of their own and reports them.
