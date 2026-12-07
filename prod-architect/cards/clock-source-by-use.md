@@ -17,6 +17,7 @@ Scale: Time sync can step a wall clock by seconds after a fault, and by up to 1 
 - Ordering of events across nodes uses a logical or hybrid timestamp: a physical part joined with a counter, so order respects causality and stays near wall time. [cite: paper:logical-physical-clocks]
 - Bound the physical part of a hybrid timestamp against the local wall clock and alarm on messages far ahead of it; the bound a given deployment can promise should be measured, not assumed. [own: one node with a fast clock can drag the others ahead; the paper's bound is not relied on here]
 - Run the sync daemon in a mode that smears leap seconds, or step only at boot, and alert when offset leaves its band; apply the same smearing on every host, because mixing smeared and stepped hosts puts up to about half a second between them. [own: a single policy removes mid-run steps]
+- Never send a monotonic reading to another machine or keep it across a restart: its zero point is arbitrary, so only the difference of two reads on one node means anything; ship a wall or hybrid stamp when another node must compare. [cite: ddia1:ch08 §Monotonic Versus Time-of-Day Clocks]
 ## Avoid
 - Elapsed time as the difference of two wall readings. [own: a step between readings corrupts the result]
 - Ordering writes from different machines by wall timestamp. [cite: paper:logical-physical-clocks]
