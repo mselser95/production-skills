@@ -21,7 +21,7 @@ SELECT current_database() AS db \gset
 -- Create what is missing, then ALTER with the full attribute list so a re-run
 -- also repairs drift.
 SELECT format('CREATE ROLE %I', r)
-  FROM unnest(ARRAY['app_owner', 'app_migrator', 'app_rw', 'app_ro', 'app_monitor']) AS r
+  FROM unnest(ARRAY['app_owner', 'app_migrator', 'app_rw', 'app_ro', 'app_monitor', 'app_backup']) AS r
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r)
 \gexec
 
@@ -39,22 +39,28 @@ ALTER ROLE app_ro LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPA
 -- monitoring: pg_monitor and nothing else.
 ALTER ROLE app_monitor LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
   CONNECTION LIMIT 5;
+-- backup: reads every table (pg_read_all_data, below) for pg_dump and nothing else:
+-- no write, no DDL, no REPLICATION (the hba file rejects replication for everyone).
+ALTER ROLE app_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+  CONNECTION LIMIT 2;
 
 -- Passwords: stdin carries two lines per role (new + confirmation), in this order.
 \password app_migrator
 \password app_rw
 \password app_ro
 \password app_monitor
+\password app_backup
 
 -- Memberships. The migrator inherits the owner so it can `SET ROLE app_owner`
 -- for owner-owned objects. Nobody else is a member of anything but the
 -- monitor of pg_monitor.
 GRANT app_owner TO app_migrator WITH INHERIT TRUE, SET TRUE;
 GRANT pg_monitor TO app_monitor;
+GRANT pg_read_all_data TO app_backup;
 
 -- ---- database and schemas --------------------------------------------------
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"db" TO app_migrator, app_rw, app_ro, app_monitor;
+GRANT CONNECT ON DATABASE :"db" TO app_migrator, app_rw, app_ro, app_monitor, app_backup;
 -- The other two databases: PUBLIC keeps CONNECT and TEMP on them by default, which
 -- would let an application role connect and create temp tables there. The
 -- superuser and the owner are unaffected. (Database ACLs are NOT copied by
@@ -118,3 +124,15 @@ ALTER ROLE app_monitor SET search_path = public;
 ALTER ROLE app_monitor SET statement_timeout = '5s';
 ALTER ROLE app_monitor SET lock_timeout = '1s';
 ALTER ROLE app_monitor SET idle_in_transaction_session_timeout = '10s';
+-- backup: NO limit may cut a dump. A dump is one long read-only transaction (hours on
+-- a big database), and pg_dump itself waits for table locks with --lock-wait-timeout=60s
+-- (backup.sh), so the role carries no lock_timeout either. Zero here is deliberate and
+-- asserted live. The role has no write grant: an unlimited session can hold a snapshot
+-- (vacuum is held back while it runs, and the PostgresLongRunningTransaction alert can
+-- fire) but can change nothing. Set on no role: transaction_timeout (it would cap a
+-- whole migration or dump) and idle_session_timeout (kills pooled connections; no
+-- pooler ships).
+ALTER ROLE app_backup SET search_path = public;
+ALTER ROLE app_backup SET statement_timeout = 0;
+ALTER ROLE app_backup SET lock_timeout = 0;
+ALTER ROLE app_backup SET idle_in_transaction_session_timeout = 0;

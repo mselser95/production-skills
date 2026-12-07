@@ -14,8 +14,8 @@ idempotent, so it can also be re-run by hand against a live database.
 
 ## Secrets
 
-Five files in `db/secrets/` (git-ignored; `secrets/*.example` are the tracked templates), mounted by Compose
-`secrets:` at `/run/secrets/db_{superuser,migrator,app,readonly,monitor}_password`. No password is in the
+Six files in `db/secrets/` (git-ignored; `secrets/*.example` are the tracked templates), mounted by Compose
+`secrets:` at `/run/secrets/db_{superuser,migrator,app,readonly,monitor,backup}_password`. No password is in the
 container environment, so `docker inspect` and `/proc/<pid>/environ` show none (asserted by the test).
 `POSTGRES_PASSWORD_FILE` is the image's own file variable. Create them with random values:
 
@@ -108,6 +108,55 @@ function and the grants specific to one object. A migration runs as
 | `app_rw` | yes | SELECT/INSERT/UPDATE/DELETE on `app` tables, sequence use; cannot create anything |
 | `app_ro` | yes | SELECT on `app` |
 | `app_monitor` | yes | member of `pg_monitor`, nothing else; reads statistics |
+| `app_backup` | yes | member of `pg_read_all_data`, nothing else; `pg_dump` only (see Backup); connection limit 2; no statement, lock or idle-in-transaction limit |
 
 None is superuser, createdb, createrole, replication or bypassrls. Only the
 bootstrap superuser (`postgres`) is superuser.
+
+## Backup
+
+Logical, per database: `pg_dump -Fc` as `app_backup` (read-only, no REPLICATION, no write grant), over TLS,
+by `bootstrap/backup.sh`, run as the on-demand compose service `backup` (profile `backup`, so `up` never
+starts it). RPO is the interval between runs; there is no point-in-time recovery (that would need
+`REPLICATION`, a WAL archive and an hba rule this module rejects on purpose: the reversal trigger).
+
+Run it (host directory `DB_BACKUP_DIR`, default `./backups`, must exist and be writable by uid 70):
+
+```
+mkdir -p backups && chmod 0777 backups     # or chown 70:70 backups; the archives inside are 0600
+docker compose run --rm backup
+```
+
+What one run does, in this order, and stops at the first failure with nothing stamped: `pg_dump` into a
+temporary name (`--lock-wait-timeout=60s`, so a table lock held by someone else fails the run after 60 s
+instead of waiting forever) · the archive must be non-empty and `pg_restore --list` must read it (an image
+without `pg_restore` fails the run, it does not skip the check) · rename to `app-<UTC time>.dump` (mode
+0600) · write `postgres_backup_last_success_timestamp_seconds` to `backup_last_success.prom` through a
+temporary file in the same directory, `chmod 0644`, rename. The stamp is world-readable on purpose: the
+node textfile collector runs as another uid. Keep the directory itself 0755 (or tighter, with the
+collector's uid in the group). The password reaches `pg_dump` through `PGPASSWORD`, read from the secret
+file, never argv.
+
+Schedule it from the host (cron or a systemd timer, daily is what the alert thresholds assume), shipping
+the archive OFF the host (object storage, another machine) is the operator's job and is not done here: an
+archive on the database's own disk survives nothing that kills the disk. Pruning old archives is the
+operator's job too. Point the node exporter's textfile collector at `DB_BACKUP_DIR`.
+
+A long dump is one long transaction: expect `PostgresLongRunningTransaction` (open for more than five
+minutes) to fire while it runs. The exporter series is not per user, so the alert cannot exclude
+`app_backup`; schedule the dump outside business hours or accept the page, and do not silence the alert
+for the rest of the day.
+
+Restore (the drill, and the real thing): create an empty database, then restore the archive into it.
+
+```
+docker compose exec -T db createdb -U postgres app_restore
+docker compose exec -T db pg_restore --no-owner --no-acl -U postgres -d app_restore < backups/app-<time>.dump
+```
+
+(Run the second command with the host's access to the archive: it is 0600 owned by uid 70, so read it as
+that user or copy it with its owner.) The Timescale variant needs `SELECT timescaledb_pre_restore();`
+before `pg_restore` and `SELECT timescaledb_post_restore();` after it, in the target database. Passwords
+and roles are not in the archive: roles come from `roles.sql` on a fresh cluster. CI restores the schemas
+`app` and `dbboot_other` into a scratch database and compares row counts; a restore of a production-size
+archive, and the textfile collector actually scraping the stamp, are the operator's to prove.
