@@ -7,16 +7,20 @@ R=/run/cass; S=/run/secrets
 # Heap guard: the compose default is bounded by the check, but CASSANDRA_HEAP at runtime is not. Refuse to start outside 256M..640M, or
 # above half of the container memory limit (heap + memtables + off-heap must fit; 768M was OOM-killed under a 1536m limit).
 heap_guard() {
-  local h=${MAX_HEAP_SIZE:-} n u lim lf
-  case $h in [0-9]*[MG]) ;; *) echo "entrypoint: MAX_HEAP_SIZE=${h:-<unset>} is not <number>M or <number>G; refusing to start" >&2; return 1;; esac
-  n=${h%[MG]}; u=${h#"$n"}; case $n in *[!0-9]*) echo "entrypoint: MAX_HEAP_SIZE=$h is not <number>M or <number>G; refusing to start" >&2; return 1;; esac
-  [ "$u" = G ] && n=$((n * 1024))
+  local h=${MAX_HEAP_SIZE:-} nh=${HEAP_NEWSIZE:-} n u lim lf
+  # strict shape first (no sign, no leading zero, no prefix, no space, no suffix): the arithmetic below then cannot read octal or hex
+  [[ $h =~ ^[1-9][0-9]{0,5}[MmGg]$ ]] || { echo "entrypoint: MAX_HEAP_SIZE='${h}' is not <number>M or <number>G (digits only, no leading zero); refusing to start" >&2; return 1; }
+  [ -z "$nh" ] || [[ $nh =~ ^[1-9][0-9]{0,5}[MmGg]$ ]] || { echo "entrypoint: HEAP_NEWSIZE='${nh}' is not <number>M or <number>G; refusing to start" >&2; return 1; }
+  n=${h%?}; u=${h#"$n"}; n=$((10#$n)) || return 1
+  case $u in G|g) n=$((n * 1024)) || return 1;; esac
   if [ "$n" -lt 256 ] || [ "$n" -gt 640 ]; then echo "entrypoint: heap ${n}M is outside 256M..640M; refusing to start (the 1536m limit holds heap + memtables + off-heap)" >&2; return 1; fi
   lim=
   for lf in "${CASS_MEMLIMIT_FILE:-/sys/fs/cgroup/memory.max}" /sys/fs/cgroup/memory/memory.limit_in_bytes; do
-    [ -r "$lf" ] || continue; lim=$(cat "$lf"); break
+    [ -r "$lf" ] || continue; lim=$(cat "$lf") || return 1; break
   done
-  case $lim in ''|*[!0-9]*) return 0;; esac   # no readable numeric limit ("max"): the compose check bounds it
+  [ -n "$lim" ] && [ "$lim" != max ] || return 0   # no readable limit, or "max": the compose check bounds the heap
+  [[ $lim =~ ^[0-9]{1,19}$ ]] || { echo "entrypoint: memory limit '${lim}' is neither a number nor max; refusing to start" >&2; return 1; }
+  lim=$((10#$lim)) || return 1
   if [ $((n * 2 * 1048576)) -gt "$lim" ]; then echo "entrypoint: heap ${n}M exceeds half of the container memory limit ($((lim / 1048576))M); refusing to start" >&2; return 1; fi
 }
 heap_guard || exit 1

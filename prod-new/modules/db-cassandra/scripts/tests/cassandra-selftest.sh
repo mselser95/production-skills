@@ -27,7 +27,7 @@ n=0; ok=0; bad=0
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; ok=$((ok+1)); else echo "FAIL control: $(head -n 6 <<<"$out")"; bad=$((bad+1)); fi
 # witness: the pin block (every hash the check holds) is attested HERE; a module change that repins moves it, so the diff shows it twice
-WITNESS=14c2bc0b00abfb460f65655d3cd709f893bc53d3efb595a3265cf2a38dc165b6
+WITNESS=049c85d24f945468e28f4423d0831c06af3d247b9569f3f001d31b2d3103a48a
 w=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" --witness 2>&1)
 if [ "$w" = "$WITNESS" ]; then echo "PASS witness: the pin block is the one this selftest attests"; ok=$((ok+1)); else echo "FAIL witness: the pin block moved ($w); if the repin is intended, update WITNESS in this file in the same change"; bad=$((bad+1)); fi
 hg=$(CASSANDRA_HEAP=384M bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q '^FAIL 0$' <<<"$hg"; then echo "GREEN heap 384M within bounds (env var, no edit)"; ok=$((ok+1)); else echo "FAIL GREEN heap 384M: $(grep -m1 '^FAIL' <<<"$hg")"; bad=$((bad+1)); fi
@@ -41,6 +41,11 @@ hguard ok 384M "$T/memlimit"; hguard ok 640M "$T/memlimit"; hguard ok 512M "$T/m
 hguard "outside 256M..640M" 1400M "$T/memlimit"; hguard "outside 256M..640M" 2G "$T/memlimit"; hguard "outside 256M..640M" 100M "$T/memlimit"
 hguard "not <number>M or <number>G" junk "$T/memlimit"; hguard "not <number>M or <number>G" "" "$T/memlimit"
 printf '1000000000\n' > "$T/memsmall"; hguard "half of the container memory limit" 512M "$T/memsmall"
+printf '1258291200\n' > "$T/mem1200"; printf '1048576000\n' > "$T/mem1000"
+hguard "not <number>M or <number>G" 0640M "$T/mem1200"; hguard "not <number>M or <number>G" 0590M "$T/mem1000"; hguard "not <number>M or <number>G" 08M "$T/memlimit"
+hguard "not <number>M or <number>G" 0x280M "$T/memlimit"; hguard "not <number>M or <number>G" " 640M" "$T/memlimit"; hguard "not <number>M or <number>G" 640MB "$T/memlimit"
+printf 'abc\n' > "$T/membad"; hguard "neither a number nor max" 512M "$T/membad"
+HEAP_NEWSIZE=0128M hguard "HEAP_NEWSIZE" 512M "$T/memlimit"
 # case_ ID RULE FRAGMENT CMD: build ONE mutated copy and assert it differs (the check runs later, in two batch processes)
 case_() {
   local id=$1 rule=$2 frag=$3 cmd=$4 d=$T/m$1
@@ -216,6 +221,10 @@ R:CONF|auto_snapshot|sub $CNF 'auto_snapshot: true' 'auto_snapshot: false'; sub 
 R:CONF|optional|sub $CNF '  optional: false' '  optional: true'; sub $C/conf/settings.table 'client_encryption_options.optional | false' 'client_encryption_options.optional | true'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 SECRETS|not an example file|printf 'k8Jd92hf73hdkw82hd7s\n' > $C/secrets/cassandra_admin_password
 TABLE|needs 5 columns|sub $C/conf/grants.table 'app_ro | true | false | SELECT | <keyspace app>' 'app_ro | true | false | SELECT'
+GREEN|repo.yaml in block style|printf 'units:\n  - id: "cassandra"\n    kind: "database"\n    language: "cassandra"\n    path: "cassandra"\n' > repo.yaml
+GREEN|repo.yaml with reordered keys|printf 'units:\n  - { path: "cassandra", language: "cassandra", kind: "database", id: "cassandra" }\n' > repo.yaml
+REPO-YAML|has no unit database/database/cassandra|printf 'units:\n  - id: "cassandra"\n    kind: "database"\n    language: "mysql"\n    path: "cassandra"\n' > repo.yaml
+PIN|is not pinned|printf '#!/bin/bash\n' > scripts/cassandra-extra.sh
 REPO-YAML|has no unit database/database/cassandra|printf 'units:\n  - { id: "x", kind: "database", language: "mysql", path: "x" }\n' > repo.yaml
 GREEN|repo.yaml listing this unit|printf 'units:\n  - { id: "cassandra", kind: "database", language: "cassandra", path: "cassandra" }\n' > repo.yaml
 MISSING|jmxremote.access|mv $C/conf/jmxremote.access $C/conf/jmxremote.access.gone
@@ -235,7 +244,7 @@ wait
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the same count the full run ends with) and stop before the batch checks run. N = the mutation
 # cases read above + the fixed cases (control, witness, heap, entrypoint guard) + the git-tree pair + the two layout cases.
 if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then
-  fixed=15; if [ -z "${ONLY_RULE:-}" ]; then command -v git >/dev/null 2>&1 && fixed=$((fixed+2)); [ "${#MF[@]}" -gt 0 ] && fixed=$((fixed+3)); fi
+  fixed=23; if [ -z "${ONLY_RULE:-}" ]; then command -v git >/dev/null 2>&1 && fixed=$((fixed+2)); [ "${#MF[@]}" -gt 0 ] && fixed=$((fixed+5)); fi
   echo "would run: $((n + fixed)) ok"; exit 0
 fi
 t_cases=$SECONDS
@@ -277,6 +286,10 @@ fi
 if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
   mkdir -p "$T/mono"; cp -R "$PRIST/." "$T/mono/"; rm -f "$T/mono/module.json"; printf 'x\n' > "$T/mono/scripts/monorepo_check.py"; printf 'x\n' > "$T/mono/scripts/tests/mongo-selftest.sh"; mkdir -p "$T/mono/services/catalog/scripts"; printf '#!/bin/bash\ndocker compose up -d\ncurl -u $CRED https://x\nSKIP_ALL=1\n' > "$T/mono/services/catalog/scripts/verify-standard.sh"; printf '#!/bin/bash\ndocker compose ps\nSKIP_ALL=1\n' > "$T/mono/scripts/cache-live.sh"; printf '#!/bin/bash\ndocker compose ps\n' > "$T/mono/scripts/root-tool.sh";
   a=$(bash "$CHECK" --root "$T/mono" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled monorepo: foreign files in a shared scripts/ are green"; ok=$((ok+1)); else echo "FAIL assembled monorepo: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
+  mkdir -p "$T/mono2"; cp -R "$T/mono/." "$T/mono2/"; printf '#!/bin/bash\n' > "$T/mono2/scripts/cassandra-extra.sh"
+  a=$(bash "$CHECK" --root "$T/mono2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled monorepo (foreign scripts/cache-live.sh stays green)"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a monorepo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
+  mkdir -p "$T/asm2"; cp -R "$T/asm/." "$T/asm2/"; printf '#!/bin/bash\n' > "$T/asm2/scripts/cassandra-extra.sh"
+  a=$(bash "$CHECK" --root "$T/asm2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled single repo"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a single repo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
   a=$(bash "$CHECK" --manifest --root "$T/mono" 2>&1); if grep -q 'FAIL TREE: unexpected file scripts/monorepo_check.py' <<<"$a"; then echo "RED  TREE: in the module tree (--manifest) a foreign scripts/ file is still refused"; ok=$((ok+1)); else echo "FAIL TREE: foreign scripts/ file accepted under --manifest"; bad=$((bad+1)); fi
 fi
 echo "$ok ok, $bad failed"

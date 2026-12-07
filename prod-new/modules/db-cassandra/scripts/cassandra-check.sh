@@ -201,8 +201,18 @@ def _main(R, MANIFEST, ONLY):
                 "units": [{"id": "cassandra", "kind": "database", "language": "cassandra", "path": "cassandra"}]}
         if mj != want: fail("MODULE-JSON", "module.json differs from the contract (id, unit_kind, placement, one unit: kind database, language cassandra, path cassandra)")
         if os.path.basename(R) != "db-cassandra" and "SELFTEST" not in os.environ: pass
-    if os.path.isfile(R + "/repo.yaml"):   # an assembled monorepo: its inventory must list THIS unit (flow style, as the assembler writes it)
-        if not re.search(r"^\s*-\s*\{\s*id:\s*\"cassandra\",\s*kind:\s*\"database\",\s*language:\s*\"cassandra\",\s*path:\s*\"cassandra\"\s*\}", rd(R + "/repo.yaml"), re.M):
+    if os.path.isfile(R + "/repo.yaml"):   # an assembled monorepo: its inventory must list THIS unit (flow or block style, any key order)
+        units_, cur_ = [], None
+        for ln_ in rd(R + "/repo.yaml").splitlines():
+            ln_ = re.sub(r"\s+#.*$", "", ln_).rstrip()
+            fm_ = re.match(r"^\s*-\s*\{(.*)\}$", ln_)
+            if fm_: units_.append(dict((k_.strip(), v_.strip().strip("\"'")) for k_, v_ in (kv_.split(":", 1) for kv_ in fm_.group(1).split(",") if ":" in kv_))); cur_ = None; continue
+            bm_ = re.match(r"^\s*-\s+(\w+):\s*(.*)$", ln_)
+            if bm_: cur_ = {bm_.group(1): bm_.group(2).strip().strip("\"'")}; units_.append(cur_); continue
+            km_ = re.match(r"^\s+(\w+):\s*(.*)$", ln_)
+            if km_ and cur_ is not None: cur_[km_.group(1)] = km_.group(2).strip().strip("\"'")
+            elif ln_ and not ln_.startswith(" "): cur_ = None
+        if {"id": "cassandra", "kind": "database", "language": "cassandra", "path": "cassandra"} not in [{k_: u_.get(k_) for k_ in ("id", "kind", "language", "path")} for u_ in units_]:
             fail("REPO-YAML", "repo.yaml has no unit database/database/cassandra path cassandra")
 
     # ---------- TREE: the unit's directory listing is an allowlist ----------
@@ -237,7 +247,7 @@ b0a6f50c09140374f5223c8fb51f8027bc73456ddf6b013219be3db39eeea8f5  cassandra/boot
 1d2c86ae66fb361b0f0e27d7be0914d0bbeda8a9696c6abb92b3256156b9b957  cassandra/bootstrap/backup.sh
 cef1fa10dee9a57c5c92f0c0052d42d89d203cea5beb4b064f10155e3a3feca2  cassandra/bootstrap/cqlclass.py
 496a0f550837754101d6c2ba5d6eeed8321b9d0bf68de85ecf88d215cb512072  cassandra/bootstrap/dc.sh
-93a568375117bd148fb127d6f521c16ad9d4abe75e69b2c7932dc82e54f29fa4  cassandra/bootstrap/entrypoint.sh
+cf52a6c7625cae364e802b31e660845a097442cb2dd782b3c4c3fd21c355c3fe  cassandra/bootstrap/entrypoint.sh
 601f81c5891667d5a7251efbfc6be612a641c77ba37d890a99b50359623d30b4  cassandra/bootstrap/healthcheck.sh
 d21c2fc90f129403941ad17a69ad2c6bd57142d92ec45374b3efb4eb4a1994ed  cassandra/bootstrap/init.sh
 a9fb4c75c0d92131c043eeaaeaac126152c5bedf149b52bd74c14fa4d47ad024  cassandra/bootstrap/lib.sh
@@ -269,7 +279,7 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
     PIN_SPECS = [("cassandra", r"^(Makefile|compose\.yml|compose\.observability\.yml|image\.lock)$"), ("cassandra/conf", r"^(cassandra\.yaml|jmx_exporter\.yml|jmxremote\.access)$"),
       ("cassandra/bootstrap", r"^(?!10-roles\.cql$).*$"), ("cassandra/gates", r"^(query_check\.py|classifier\.cases)$"),
       ("cassandra/observability", r"^(image\.lock|required-metrics\.txt|external-metrics\.txt)$"), ("cassandra/observability/alerts", r"^.*$"),
-      ("scripts", r"^cassandra-live\.sh$"), ("scripts/tests", r"^(?!cassandra-selftest\.sh$)cassandra-.*$")]   # scripts/tests: only THIS module's files (an assembled repo shares it with other units)
+      ("scripts", r"^(?!cassandra-check\.sh$)cassandra-.*$"), ("scripts/tests", r"^(?!cassandra-selftest\.sh$)cassandra-.*$")]   # scripts/tests: only THIS module's files (an assembled repo shares it with other units)
     cur = {}
     for d_, rx_ in PIN_SPECS:
         if os.path.isdir(R + "/" + d_):

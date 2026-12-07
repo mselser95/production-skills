@@ -56,7 +56,7 @@ here would be a threshold nobody derived.
 | `assembled-unit-mongo-verify-selftest.sh` | 6 |
 | `assembled-unit-clickhouse-selftest.sh` | 24 |
 | `assembled-unit-clickhouse-verify-selftest.sh` | 6 |
-| `assembled-unit-cassandra-selftest.sh` | 24 |
+| `assembled-unit-cassandra-selftest.sh` | 26 |
 | `assembled-unit-cassandra-verify-selftest.sh` | 6 |
 | `assembled-unit-opensearch-selftest.sh` | 13 |
 | `assembled-unit-opensearch-verify-selftest.sh` | 6 |
@@ -92,7 +92,7 @@ here would be a threshold nobody derived.
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
 | `pr-workflow-graph-selftest.sh` | 80 |
-| `registration-parity-selftest.sh` | 66 |
+| `registration-parity-selftest.sh` | 70 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 186 |
@@ -110,4 +110,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8062** |
+| **total** | **8068** |
