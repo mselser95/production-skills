@@ -30,6 +30,7 @@
     "global.json": "unit",
     "nuget.config": "unit",
     "Directory.Build.props": "unit",
+    "Directory.Build.targets": "unit",
     "Directory.Packages.props": "unit",
     "BannedSymbols.txt": "unit",
     "Svc.slnx": "unit",

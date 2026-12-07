@@ -9,39 +9,32 @@
 # file; every project, props file, editorconfig, Makefile variable, Dockerfile instruction, `dotnet` command line
 # (parsed into argv and matched exactly) and workflow key is an allowlist, so an unknown thing is a failure.
 #
-# RULES
-#   files            the discovered MSBuild-relevant file set == the pinned set (a nested Directory.Build.props, a
-#                    root .targets/.rsp, a nested .editorconfig, a new csproj all fail until the list is extended)
-#   global-json      exact SDK pin, rollForward disable, no prerelease
-#   nuget-config     one https source (nuget.org), cleared, package source mapping, nothing else
-#   central-packages Directory.Packages.props: central + transitive pinning, exact versions, no Condition
-#   build-props      Directory.Build.props: exactly the pinned properties and items, no Import/Target/Condition
-#   editorconfig     each .editorconfig line is allowlisted (sections, keys, the few switched-off rules)
-#   project-props    EVERY csproj found: element/property/item/attribute allowlists, Include values split on `;`,
-#                    normalised, no wildcards or paths leaving the unit, no Condition/Import/Target/UsingTask/Choose
-#   zones            the zone graph computed from ALL references (Core -> none, Orchestration -> Core, Shell -> both),
-#                    InternalsVisibleTo only for the test project, a boundary test exists
-#   zone-sources     core / orchestration sources (comments and strings stripped): no ambient I/O, clock, env, reflection
-#   suppressions     #pragma / SuppressMessage (any spelling) / #nullable / other directives / NoWarn: allowlist only
+# RULES (closed world: every tracked file is pinned, parsed, or in a named class; anything else FAILS)
+#   pins             sha256 per infrastructure file (Makefile, unit.mk, Dockerfile, gates, workflow, props, configs, ...);
+#                    `make repin` rewrites the table and prints the diff. gates/unit-check.sh cannot hold its own hash.
+#   closed-world     every file of the unit is pinned, parsed (csproj, lock, source under src/Svc.*/ or tests/Svc.Tests/,
+#                    observability and registries yaml, docs/*.md, README, production.yaml) or FAILS naming the file
+#   readable         a file that does not decode as UTF-8 (UTF-16 sources!), has a NUL, is a symlink (file or directory)
+#                    or a special file FAILS: it is never treated as empty
+#   build-output     ANY tracked file under bin/ obj/ .cache/ TestResults/ StrykerOutput/ FAILS (git work tree: tracked
+#                    files; otherwise one summarised finding)
+#   ancestors        monorepo layout: build/package/lint convention files in the directories ABOVE the unit up to the
+#                    repository root FAIL naming the file (the unit ships stoppers for props/targets/editorconfig/tools)
+#   files            the discovered MSBuild-relevant file set == the pinned set (nested props, .rsp, csproj ... fail)
+#   central-packages Directory.Packages.props: exact PackageVersion entries only, no Condition
+#   project-props    EVERY csproj: element/property/item/attribute allowlists, Include split on `;`, no wildcards,
+#                    FrameworkReference only in the shell (and AspNetCore in the test project)
+#   zones            zone graph from ALL references; InternalsVisibleTo for the tests only; a boundary test exists
+#   zone-sources     core / orchestration sources (comments and strings stripped, interpolation holes KEPT)
+#   suppressions     #pragma / SuppressMessage / #nullable / directives; generated-code escapes (Roslyn's heuristics)
 #   env-one-place    environment and configuration access in exactly ONE file
-#   lock-files       a lock per project; Direct entries == central versions; every entry has a contentHash and an
-#                    exact resolved version; one version and hash per package across locks; dependents' lower bounds
+#   lock-files       a lock per project, consistent with the central versions
 #   config-keys      README config keys == ServiceConfig.Keys
-#   image-digest     image.lock: pinned registry and repository, tag, sha256 digest; nothing else
-#   dockerfile       instruction allowlist, FROM ${SDK_IMAGE}/${RUNTIME_IMAGE} only, runtime stage last, non-root USER
-#   commands         every `dotnet` invocation in Makefile/unit.mk/Dockerfile/gates/workflow parsed into argv and
-#                    matched EXACTLY against the pinned command list (any extra -p:/--property fails, any case)
-#   makefile         variables allowlisted, targets and prerequisites, per-target commands, no failure swallowing
-#   tools            dotnet-tools.json exact versions; stryker configs: key allowlist, thresholds, mutation level
-#   banned-symbols   BannedSymbols.txt parsed per line: the required entries exist as ENTRIES (not in comments)
-#   observability    metric and span manifests == the names in src/, both directions; endpoints; log methods
-#   production-yaml  every test id names an existing file and method; every test file has a verifies header
+#   observability    metric/span manifests == src names, both directions; endpoints; log methods
+#   production-yaml  every test id exists, carries no Skip, every test file has a verifies header
 #   gitignore        build output and caches are ignored
-#   dockerignore     bin/obj (any depth), caches and .git stay out of the image build context
-#   workflow         YAML parsed: pinned permissions, no job permissions, every uses pinned by SHA, no secrets, no
-#                    continue-on-error/if false, run steps allowlisted, paths filter covers the pinned file set
 #   secrets          no secret-looking material in the tree
-#   manifest         (only with --manifest) module.json: id, unit, slots, placement covers every template file
+#   manifest         (--manifest) module.json and the byte copy gates/unit-check.sh
 #
 # WHAT A TOKEN-LEVEL SOURCE CHECK CANNOT CATCH (stated, not hidden): code reached through interpolation holes
 # ($"{...}") is blanked with the string; reflection through a string built at run time; a banned API called via a
@@ -69,7 +62,8 @@ SLOT = "<" + "SERVICE" + ">"  # never written literally: the assembler substitut
 import hashlib, subprocess
 FAILS = []
 RULES = {}
-SKIP_DIRS = {"bin", "obj", ".cache", "TestResults", "StrykerOutput", ".git"}
+BUILD_DIRS = {"bin", "obj", ".cache", "TestResults", "StrykerOutput"}  # skipped while walking AND must hold no tracked file
+SKIP_DIRS = BUILD_DIRS | {".git"}
 
 def rule(name):
     def deco(f):
@@ -138,7 +132,7 @@ PINNED.update({l: "lock-files" for l in LOCKS})
 # INFRASTRUCTURE nobody has a reason to edit in a feature change is pinned by CONTENT (sha256, see the pins rule),
 # not parsed: a parser can be walked around one construct at a time, a hash cannot. The table is rewritten by
 # `make repin` (--repin), which prints every changed pin. gates/unit-check.sh itself cannot hold its own hash.
-PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", ".dockerignore", ".editorconfig", "tests/.editorconfig", "nuget.config", "global.json",
+PIN_FILES = ["Directory.Build.targets", "Makefile", "unit.mk", "Dockerfile", ".dockerignore", ".editorconfig", "tests/.editorconfig", "nuget.config", "global.json",
              "Directory.Build.props", "BannedSymbols.txt", "image.lock", ".config/dotnet-tools.json", "tests/Svc.Tests/stryker-core.json",
              "tests/Svc.Tests/stryker-orchestration.json", "gates/in-dotnet.sh", "gates/audit.sh", ".github/workflows/dotnet-unit.yml"]
 # Files whose template content carries the service-name slot: the digest is taken with the service name put back to
@@ -147,6 +141,7 @@ PIN_SLOTTED = set()
 INFRA_DIRS = {"gates": {"in-dotnet.sh", "audit.sh", "unit-check.sh"}}  # other workflows may exist beside ours
 # BEGIN PINS
 PINS = {
+    "Directory.Build.targets": "17284cb74605517cbec8a8153505da71a685b28694b67b5ef80608cd79b1c0ea",
     "Makefile": "afe21e850092b582ec7d80546608c3a937116ece284011a6feb723a77c35e54e",
     "unit.mk": "eaa4eacb97240aba92d320f5c6a431b6af7e5ac989aad250b18c4e8cf7e6d59a",
     "Dockerfile": "bd7579a7b7037adb8aebc2468e413e121a7aef4a9f543b092018a80bfd197e73",
@@ -163,7 +158,7 @@ PINS = {
     "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
     "gates/in-dotnet.sh": "ada184e91c5f8cefa25e039bacfb247971708ce7682b7aef4f43d15d1b1db676",
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
-    ".github/workflows/dotnet-unit.yml": "5972fcdd214574e40313f21ef0ecdc223c7fc106d9f9ead20b3a144e05a265d3",
+    ".github/workflows/dotnet-unit.yml": "b59e1451d8a69f43dd3230fd0a30cb4ae72d5cea1a774e711fdcd73c2b910a85",
 }
 # END PINS
 # Files that are not MSBuild inputs but must exist.
@@ -222,18 +217,85 @@ def _():
 
 @rule("build-output")
 def _():
-    """MSBuild auto-imports obj/<project>.*.props|targets: a TRACKED file under bin/ or obj/ is a build-config escape."""
+    """MSBuild auto-imports obj/<project>.*.props|targets, a .cs under TestResults/ is compiled, .cache/ holds the user-level
+    NuGet config and the trusted packages folder: ANY tracked file under a directory the walk skips is an escape."""
     inside = subprocess.run(["git", "-C", D, "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True).stdout.strip() == "true"
+    files = []
     if inside:
         tracked = subprocess.run(["git", "-C", D, "ls-files", "-z", "--", "."], capture_output=True, text=True).stdout.split("\0")
         files = [f for f in tracked if f]
     else:
-        files = []
-        for root, _d, fs in os.walk(D):
+        for root, dirs, fs in os.walk(D):
+            dirs[:] = [x for x in dirs if x != ".git"]
             files += [os.path.relpath(os.path.join(root, f), D).replace(os.sep, "/") for f in fs]
-    for f in sorted(files):
-        if {"bin", "obj"} & set(f.split("/")[:-1]):
-            fail("build-output", "%s is a file under bin/ or obj/ (MSBuild imports obj/*.props and *.targets automatically): remove it" % f)
+    bad = sorted(f for f in files if BUILD_DIRS & set(f.split("/")[:-1]))
+    if inside:
+        for f in bad:
+            fail("build-output", "%s is a TRACKED file under %s/ (build output, caches and tool output must hold no tracked file): remove it" % (f, "/".join(sorted(BUILD_DIRS & set(f.split("/")[:-1])))))
+    elif bad:
+        fail("build-output", "%d file(s) under bin/ obj/ .cache/ TestResults/ StrykerOutput/ (first: %s) in a tree that is not a git work tree: clean the build output or check from a git checkout" % (len(bad), bad[0]))
+
+ANCESTOR_RE = re.compile(r"(?i)^(directory\.(build|packages|solution)\.[a-z]+|nuget\.config|global\.json|\.editorconfig|\.globalconfig|msbuild\.rsp)$")
+
+def ancestor_dirs():
+    d = os.path.abspath(D)
+    if d == os.path.join(os.path.abspath(HERE), "template") or os.path.exists(os.path.join(d, ".git")):
+        return []  # the module's own template, or the repository root itself
+    chain, cur = [], os.path.dirname(d)
+    while cur != os.path.dirname(cur):
+        chain.append(cur)
+        if os.path.exists(os.path.join(cur, ".git")):
+            return chain
+        cur = os.path.dirname(cur)
+    return chain[:2] if os.path.basename(os.path.dirname(d)) == "services" else []
+
+@rule("ancestors")
+def _():
+    for a in ancestor_dirs():
+        for n in sorted(os.listdir(a)):
+            if ANCESTOR_RE.match(n) or n.lower() == "directory.build.rsp":
+                fail("ancestors", "%s is a build/package/lint convention file above the unit: MSBuild, NuGet or the SDK reads it (the unit's own copy only stops the walk for props, targets, .editorconfig and tool manifests): remove it" % os.path.join(a, n))
+        if os.path.isfile(os.path.join(a, ".config", "dotnet-tools.json")):
+            fail("ancestors", "%s is a tool manifest above the unit: remove it" % os.path.join(a, ".config", "dotnet-tools.json"))
+
+def entries():
+    """Every directory entry of the unit outside the build-output directories (those are build-output's business)."""
+    out = []
+    for root, dirs, fs in os.walk(D):
+        for x in list(dirs):
+            if os.path.islink(os.path.join(root, x)):
+                out.append((os.path.relpath(os.path.join(root, x), D).replace(os.sep, "/"), "dir"))
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not os.path.islink(os.path.join(root, x)))
+        for f in sorted(fs):
+            out.append((os.path.relpath(os.path.join(root, f), D).replace(os.sep, "/"), "file"))
+    return out
+
+@rule("readable")
+def _():
+    import stat
+    for rel, kind in entries():
+        pth = os.path.join(D, rel)
+        if os.path.islink(pth):
+            fail("readable", "%s is a symbolic link (the build and the check could read different files): remove it" % rel); continue
+        if kind == "dir" or not stat.S_ISREG(os.lstat(pth).st_mode):
+            fail("readable", "%s is not a regular file" % rel); continue
+        data = open(pth, "rb").read()
+        try:
+            data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            fail("readable", "%s does not decode as UTF-8 (UTF-16/UTF-32 or another encoding): the check would read it as empty while the compiler reads it. Re-save it as UTF-8" % rel); continue
+        if b"\0" in data:
+            fail("readable", "%s contains a NUL byte" % rel)
+
+CLASSES = [re.compile(p) for p in (r"src/Svc\.(Core|Orchestration|Shell)/.+\.cs", r"tests/Svc\.Tests/.+\.cs", r"docs/.+\.md",
+    r"registries/[a-z-]+\.yaml", r"observability/[a-z-]+\.yaml")]
+
+@rule("closed-world")
+def _():
+    known = set(PINNED) | set(PIN_FILES) | set(OTHER_REQUIRED)
+    for rel, kind in entries():
+        if kind == "file" and rel not in known and not any(c.fullmatch(rel) for c in CLASSES):
+            fail("closed-world", "%s is neither pinned, parsed nor in an allowlisted class (sources under src/Svc.*/ and tests/Svc.Tests/, docs/*.md, registries/ and observability/ yaml): remove it or extend the check first" % rel)
 
 @rule("files")
 def _():
@@ -437,6 +499,10 @@ def strip_cs(s):
             out.append(c); i += 1
     return "".join(out)
 
+def strip_cs_keep(t):
+    """Like strip_cs but the Skip reason string is blanked too: only the marker matters."""
+    return strip_cs(t)
+
 def all_cs():
     return [f for f in walk_all() if f.endswith(".cs")]
 
@@ -466,10 +532,13 @@ PRAGMA_OK = {("src/Svc.Shell/Platform/ServiceConfig.cs", "RS0030")}
 def _():
     for f in all_cs():
         raw = rd(f) or ""
-        if re.search(r"(?i)(//|/\*)\s*<\s*auto-?generated", raw):
+        # Roslyn's generated-code heuristics (Microsoft.CodeAnalysis GeneratedCodeUtilities.IsGeneratedCode): file names
+        # TemporaryGeneratedFile_*, *.designer.cs, *.generated.cs, *.g.cs, *.g.i.cs, and a leading comment containing
+        # "<autogenerated" or "<auto-generated" (case-insensitive); plus [GeneratedCode]/[CompilerGenerated] below.
+        if re.search(r"(?i)<\s*auto-?generated", raw):
             fail("suppressions", "%s carries an <auto-generated> header (Roslyn skips analyzers and nullable analysis there)" % f)
-        if re.search(r"(?i)\.(g|generated|designer)\.cs$", f):
-            fail("suppressions", "%s is a generated-code file name (*.g.cs, *.generated.cs, *.designer.cs are skipped by the analyzers)" % f)
+        if re.search(r"(?i)(\.(g|g\.i|generated|designer)\.cs$|(^|/)TemporaryGeneratedFile_[^/]*$)", f):
+            fail("suppressions", "%s is a generated-code file name (*.g.cs, *.generated.cs, *.designer.cs are skipped by the analyzers; also *.g.i.cs and TemporaryGeneratedFile_*)" % f)
         code = strip_cs(raw)
         if re.search(r"\b(GeneratedCode|CompilerGenerated)(Attribute)?\b", code):
             fail("suppressions", "%s uses GeneratedCode/CompilerGenerated (generated-code attributes exempt a type from the analyzers)" % f)
@@ -613,6 +682,8 @@ def _():
         body = rd(f)
         if body is None or not re.search(r"\b%s\s*\(" % re.escape(name), body):
             fail("production-yaml", "%s -> %s::%s does not exist" % (k, f, name))
+        elif re.search(r"\bSkip\s*=|\bAssert\s*\.\s*Skip|\bSkip\s*\.\s*(If|Unless)|\[\s*(Fact|Theory)\w*\([^\]]*Skip", strip_cs_keep(body)):
+            fail("production-yaml", "%s -> %s carries a Skip (Skip=, Assert.Skip): a test cited by production.yaml cannot be skipped" % (k, f))
     for f in walk("tests", ".cs"):
         if f.endswith("Harness.cs"):
             continue

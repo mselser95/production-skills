@@ -64,7 +64,7 @@ every pin that moved (`file old -> new`), and rewrites `gates/unit-check.sh`; th
 ## What protects the gates
 
 The check pins the workflow and the gate scripts by content, so a PR that edits them must also edit the pin table.
-Nothing in the workflow pins the check itself, and `gates/unit-check.sh` cannot hold its own hash. What guards the
+The workflow adds a `::warning` annotation on every pull request listing the pins that moved against the base ref, so a re-pin is visible (it is an annotation, not a block). Nothing in the workflow pins the check itself, and `gates/unit-check.sh` cannot hold its own hash. What guards the
 check is review: **require CODEOWNERS on `gates/`, `.github/`, `Makefile` and `unit.mk` and enable branch
 protection that requires that review.** This is a required repository setting and is NOT enforced by code here (the
 assembler has no per-module CODEOWNERS entry that reaches the repository root). The workflow never goes green by

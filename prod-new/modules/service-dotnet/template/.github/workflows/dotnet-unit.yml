@@ -82,6 +82,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: pin table vs the base ref (annotation only)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          prefix="$(git rev-parse --show-prefix)"
+          block() { sed -n '/^# BEGIN PINS/,/^# END PINS/p'; }
+          git show "origin/${BASE_REF}:${prefix}gates/unit-check.sh" 2>/dev/null | block > "$RUNNER_TEMP/base.pins" || true
+          block < gates/unit-check.sh > "$RUNNER_TEMP/head.pins"
+          moved="$(diff "$RUNNER_TEMP/base.pins" "$RUNNER_TEMP/head.pins" | sed -n 's/^> *"\([^"]*\)".*/\1/p' | paste -sd, -)"
+          if [ -n "$moved" ]; then echo "::warning title=pinned infrastructure moved::pins changed for: ${moved}. CODEOWNERS review of gates/ and .github/ is still required."; fi
       - name: guard (is this directory a .NET unit?)
         id: guard
         env:

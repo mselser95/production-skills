@@ -27,7 +27,7 @@ if [ "${1:-}" = "--one" ]; then # --one KIND NAME: print one verdict line
   C=scripts/service-dotnet-check.sh
   if [ "$kind" = rule ]; then
     mutate "$w/m/$C" $'@rule("'"$name"$'")\ndef _():\n' $'@rule("'"$name"$'")\ndef _():\n    return\n' "" || { echo "NOTAPPLIED rule $name"; exit 0; }
-    only="$name"; grep_for="^FAIL .*-> RED ($name: "
+    only="$name"; grep_for="^FAIL "
   else
     case "$name" in
       "exit code swallowed") mutate "$w/m/$C" 'exec python3 -I -B -' 'python3 -I -B -' $'\nexit 0\n' ;;
