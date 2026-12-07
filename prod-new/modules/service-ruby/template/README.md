@@ -97,9 +97,13 @@ through narrow named operations in `test/support/sandbox.rb`, the one place allo
 are `SVC_[A-Z0-9_]+` with a one-line value, so a path hidden from the source rule by concatenation or an escape still reaches nothing). (ii) THE CANARY above. What the canary proves, exactly: the suite AS A WHOLE can fail (one edit in `amount.rb`; some test notices). It does not prove
 that every test class can fail, and it does not neuter per class (one edit per owner class would cost a suite run each). Per-class neutering is covered by
 two independent layers instead: (a) no test may read or change the framework's record of its run (`failures`, `assertions`, `passed?`, `time`, `metadata`,
-`@failures`, `@assertions`, `@NAME` ... and the other non-assertion Minitest methods are refused by name), and (b) the child counts each failure when it is
-RAISED (a wrapper on `capture_exceptions`, installed by the pinned gate before any test file loads) and the parent requires `recorded == reported` per test:
-a test that raised a failure but reports a pass is red, naming it. Residual, stated: a teardown or helper in a separate class that swallows only ITS OWN
+`@failures`, `@assertions`, `@NAME` ... and the other non-assertion Minitest methods are refused by name), and (b) the child counts, in a frozen
+wrapper on `capture_exceptions` installed by the pinned gate before any test file loads, the growth of Minitest's own `failures` at the moment it happens plus every
+exception that passes through (whatever its class), and the parent requires: a test that recorded a failure is not reported as a pass, every test went through the
+wrapper, and at the end the wrapper is still the owner of `capture_exceptions` and Minitest's mutable tables (`SETUP_METHODS`, `TEARDOWN_METHODS`,
+`PASSTHROUGH_EXCEPTIONS`, `SIGNALS`) are frozen. On the source side, dynamic dispatch is refused as a syntax class, not as a list of spellings: a block-pass that is not a
+literal `&:name`, string or symbol literals (adjacent ones joined) whose whole content names the framework's state, numeric escapes in strings, and `Minitest::Test::X`
+constants. A drift row fails when Minitest grows a method on neither the refused nor the allowed list. Residual, stated: a teardown or helper in a separate class that swallows only ITS OWN
 class's failures is exactly what layer (b) catches; code past the pinned allowlist that replaces the wrapper itself is the documented limit. (iii) THE SANDBOX: the gate runs in a container with a read-only root, a private
 tmpfs, its own pid namespace, no capabilities and no-new-privileges, and the parent requires the end event to carry the pid it spawned. Nothing kept
 inside the test process is sealed against code running in it, and a test can detect the canary copy by reading the core; so an attacker who gets

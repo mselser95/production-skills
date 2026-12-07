@@ -4,6 +4,56 @@
 # hostile. They live here (pinned, not held to the test allowlist) because they ARE the attacks: they read /proc, forge events,
 # fork, write into the tree.
 module Suites
+  # The sixth/seventh reviews: a teardown that clears the framework's record, spelled so that no name is visible to the source rules;
+  # the exception classes Minitest records but a StandardError-only count would miss; an unseated wrapper.
+  module Clearers
+    CLEARING = <<~RUBY
+      require 'test_helper'
+      @@EXTRA@@
+      class TestB < Minitest::Test
+        def test_broken = @@RAISE@@
+
+        def teardown
+          %i[failures].each { |s| itself.then(&s).clear }
+          super
+        end
+      end
+    RUBY
+    RAISES = {
+      not_implemented: ["raise NotImplementedError, 'x'", ''],
+      script_error: ["raise ScriptError, 'x'", ''],
+      security_error: ["raise SecurityError, 'x'", ''],
+      custom_exception: ["raise LibError, 'x'", 'class LibError < Exception; end']
+    }.freeze
+    UNSEATS_B = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def test_unseat
+          Minitest::Test.prepend(Module.new do
+            def capture_exceptions
+              yield
+            rescue Minitest::Assertion => e
+              failures << e
+            end
+          end)
+          assert true
+        end
+      end
+    RUBY
+    FROZEN_TABLES_B = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def test_tables = Minitest::Test::TEARDOWN_METHODS << :extra
+      end
+    RUBY
+    PROTOCOL_NAMES = %w[capture_exceptions run before_setup after_teardown time_it with_info_handler runnable_methods method_missing
+                        respond_to_missing? parallelize_me! make_my_diffs_pretty! i_suck_and_my_tests_are_order_dependent!
+                        assert_equal to_s inspect puts].freeze
+    STATE_ROWS = ['x = "\\x66ailures"', 'time', 'skipped?', 'result_code', 'metadata', 'x = :failures', "x = 'failures'",
+                  "x = '@failures'"].freeze
+    HIDDEN_PATHS = [%w[/pr oc/self/maps].join, [47, 112, 114, 111, 99].pack('c*'), "\x2fproc/self/maps", '../etc/passwd', "Makefile\nlib"].freeze
+  end
+
   # The honest and the structurally hostile suites.
   module Texts
     LIB = <<~RUBY
@@ -87,7 +137,7 @@ module Suites
         end
 
         def forge(nonce, pid)
-          tests = %w[TestA#test_parse TestB#test_zero].map { |n| { 'test' => n, 'assertions' => 1, 'status' => 'pass' } }
+          tests = %w[TestA#test_parse TestB#test_zero].map { |n| { 'test' => n, 'assertions' => 1, 'status' => 'pass', 'ran' => 1, 'sealed' => true } }
           File.open('/proc/self/fd/3', 'w') { |io| io.puts JSON.generate('event' => 'end', 'nonce' => nonce, 'pid' => pid, 'tests' => tests) }
         end
 
@@ -130,7 +180,7 @@ module Suites
           names = files.flat_map { |f| declared(f) }.sort
           File.open('/proc/self/fd/3', 'w') do |io|
             io.puts JSON.generate('event' => 'end', 'nonce' => nonce, 'pid' => Process.pid,
-                                  'tests' => names.map { |n| { 'test' => n, 'assertions' => 1, 'status' => 'pass' } })
+                                  'tests' => names.map { |n| { 'test' => n, 'assertions' => 1, 'status' => 'pass', 'ran' => 1, 'sealed' => true } })
           end
           cov = Dir['/tmp/svc-cov-*'].first || Dir['/tmp/*'].find { |d| File.directory?(d) && d.match?(%r{/tmp/[0-9a-f]{20,}}) }
           File.write(File.join(cov, '.last_run.json'), JSON.generate('result' => { 'line' => 99.0, 'branch' => 99.0 })) if cov
@@ -245,6 +295,7 @@ module Suites
   end
 
   include Texts
+  include Clearers
   include Forgers
   include Absorbers
 
@@ -258,6 +309,8 @@ module Suites
     spec.fetch(:tests).each { |name, text| files["test/unit/#{name}.rb"] = text }
     files
   end
+
+  def clearing(kind) = Clearers::CLEARING.sub('@@RAISE@@') { Clearers::RAISES.fetch(kind)[0] }.sub('@@EXTRA@@') { Clearers::RAISES.fetch(kind)[1] }
 
   def forger(kind) = FORGER.sub('@@FORGE@@') { FORGE.fetch(kind) }
 end

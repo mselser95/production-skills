@@ -220,7 +220,9 @@ module Sandbox
       require_relative '../../gates/test_allowlist'
       mods = [Minitest::Test, Minitest::Assertions, Minitest::Runnable, Minitest::Reportable, Minitest::Test::LifecycleHooks]
       own = mods.flat_map { |m| m.instance_methods(false) + m.private_instance_methods(false) }.map(&:to_s).grep(/\A[a-z_][a-zA-Z0-9_]*[?!]?\z/)
+      unclassified = own.grep_v(/\A(assert|refute)/) - TestAllowlist::STATE_CALLS - TestAllowlist::STATE_ALLOWED
       problems = own.reject { |n| TestAllowlist::MINITEST_NAMES.include?(n) }.map { |n| "#{n} is a Minitest method missing from MINITEST_NAMES" }
+      problems += unclassified.map { |n| "#{n} is a new Minitest method on neither STATE_CALLS nor STATE_ALLOWED" }
       stale = Minitest::VERSION != TestAllowlist::MINITEST_VERSION
       problems << "MINITEST_NAMES was generated for #{TestAllowlist::MINITEST_VERSION}, installed #{Minitest::VERSION}" if stale
       problems

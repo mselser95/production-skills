@@ -63,7 +63,7 @@ module Boundary
   KERNEL_PRIVATE = Kernel.private_instance_methods.map(&:to_s).reject { |m| m.start_with?('initialize', 'respond_to_missing') }.freeze
   SUPPRESSION = /(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|
                  simplecov\s*:\s*ignore|T\.unsafe|\#\s*typed\s*:|rbs\s*:\s*skip/xi
-  TEST_ONLY = %w[include extend runnables runnable_methods after_run skip skip_until prepend to_sym intern to_proc singleton_method instance_method for_fd
+  TEST_ONLY = %w[include extend curry runnables runnable_methods after_run skip skip_until prepend to_sym intern to_proc singleton_method instance_method for_fd
                  fileno refine using import_methods].freeze
   TEST_IDENTS = (TestAllowlist::CALLS + TEST_ONLY).uniq.freeze
   TEST_CONSTS = %w[SimpleCov SystemExit CoverageFloor Kernel ObjectSpace IO Exception BasicObject].freeze
@@ -263,6 +263,7 @@ module Boundary
     include TestAllowlist::Rules
     include TestAllowlist::Shape
     include TestAllowlist::State
+    include TestAllowlist::Dispatch
     include Requires
 
     def initialize(root)

@@ -16,19 +16,43 @@ lambda do |glob|
   cov_in = IO.for_fd(5, 'r')
   SimpleCov.coverage_dir(cov_in.read)
   cov_in.close
-  # failures are counted AT THE MOMENT THEY ARE RAISED, before any test code (a teardown) can touch the result's own list; the
-  # parent requires recorded == reported per test
+  # Minitest's own mutable tables are frozen before any test file loads
+  %i[SETUP_METHODS TEARDOWN_METHODS PASSTHROUGH_EXCEPTIONS SIGNALS].each do |name|
+    Minitest::Test.const_get(name).freeze if Minitest::Test.const_defined?(name)
+  end
+  # Failures are counted AT THE MOMENT THEY HAPPEN, from what Minitest itself recorded (the size of `failures` before and after
+  # the wrapped call, so a later clear cannot undo it) and from every exception that passes through; the parent requires that
+  # a test that recorded a failure is not reported as a pass, that every test went through this wrapper, and that it is still seated.
   recorded = Hash.new(0)
-  Minitest::Test.prepend(Module.new do
+  ran = Hash.new(0)
+  any_error = [Exception]
+  passthrough = Minitest::Test::PASSTHROUGH_EXCEPTIONS
+  wrapper = Module.new do
     define_method(:capture_exceptions) do |&body|
-      super() do
-        body.call
-      rescue StandardError, Minitest::Assertion => e
-        recorded["#{self.class}##{name}"] += 1 unless e.is_a?(Minitest::Skip)
-        raise
+      key = "#{self.class}##{name}"
+      ran[key] += 1
+      before = failures.size
+      begin
+        super() do
+          body.call
+        rescue *any_error => e
+          recorded[key] += 1 unless e.is_a?(Minitest::Skip) || passthrough.any? { |klass| e.is_a?(klass) }
+          raise
+        end
+      ensure
+        recorded[key] += [failures.size - before, 0].max
       end
     end
-  end)
+  end
+  wrapper.freeze
+  Minitest::Test.prepend(wrapper)
+  sealed = lambda do
+    owner = Minitest::Test.instance_method(:capture_exceptions).owner
+    tables = %i[SETUP_METHODS TEARDOWN_METHODS PASSTHROUGH_EXCEPTIONS SIGNALS].all? do |name|
+      !Minitest::Test.const_defined?(name) || Minitest::Test.const_get(name).frozen?
+    end
+    owner.equal?(wrapper) && wrapper.frozen? && tables
+  end
   out = IO.for_fd(3, 'w')
   out.close_on_exec = true
   state = lambda do |result|
@@ -40,10 +64,12 @@ lambda do |glob|
   reporter = Class.new(Minitest::AbstractReporter) do
     define_method(:record) do |result|
       key = "#{result.klass}##{result.name}"
-      (@tests ||= []) << { 'test' => key, 'assertions' => result.assertions, 'status' => state.call(result), 'recorded' => recorded[key] }
+      entry = { 'test' => key, 'assertions' => result.assertions, 'status' => state.call(result) }
+      (@tests ||= []) << entry.merge('recorded' => recorded[key], 'ran' => ran[key])
     end
     define_method(:report) do
-      out.puts(JSON.generate('event' => 'end', 'nonce' => nonce, 'pid' => Process.pid, 'tests' => @tests || []))
+      tests = (@tests || []).map { |t| t.merge('sealed' => sealed.call) }
+      out.puts(JSON.generate('event' => 'end', 'nonce' => nonce, 'pid' => Process.pid, 'tests' => tests))
       out.flush
     end
   end.new

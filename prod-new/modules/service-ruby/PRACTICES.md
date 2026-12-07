@@ -222,3 +222,12 @@ decisions are the template's, the reasons are ours.
   neuter script cannot run Ruby): each hostile file is red with the rule on and not reported by that family with exactly that method off.
 - The README says what the canary proves (the suite as a whole can fail) and what it does not (every class); per-class neutering is the two layers.
 
+## Tenth review lesson: refuse the class, not the spelling
+- `raise NotImplementedError` in the lib plus a teardown spelled `%i[failures].each { |s| itself.then(&s).clear }` evaded both layers: the token denylist saw no
+  ident, and the child rescued only StandardError and Minitest::Assertion. Fix at the class: (1) the child's frozen wrapper adds the growth of Minitest's own
+  `failures` (measured at the call, so a later clear cannot undo it) to every exception that passes, records that every test went through the wrapper, and the
+  parent checks the wrapper is still seated and Minitest's tables frozen; (2) the source gate refuses dynamic dispatch by node shape (block-pass other than a literal
+  `&:name`, literal contents naming framework state, numeric escapes, `Minitest::Test::` chains); (3) a drift row for STATE_CALLS. Each layer is proved alone with a
+  hermetic fixture and the other switched off through a driver that prepends an override on one named method.
+- Side effect, wanted: the A2 absorb files are now also red for the runner alone (the overriding test never went through the wrapper).
+- Residual, stated: code past the pinned allowlist that replaces the wrapper before it runs; no per-class canary; no mutation step.

@@ -13,12 +13,19 @@ class TestRunTestsGate < Minitest::Test
   HONEST = { test_a: Suites::HONEST_A, test_b: Suites::HONEST_B }.freeze
   OK = /run_tests: ok/
   LEFT = /no signed verdict|the test process exited/
-  CLEARED = { test_a: Suites::HONEST_A, test_b: Suites::CLEARS_FAILURES_B }.freeze
+  CLEARED_BY = Suites::Clearers::RAISES.keys.to_h { |kind| [kind, { test_a: Suites::HONEST_A, test_b: Suites.clearing(kind) }] }.freeze
   CASES = {
-    cleared_failures: [{ tests: CLEARED }, /raised a failure but report a pass/],
-    cleared_failures_off: [{ tests: CLEARED, disable: %i[record] }, OK],
-    absorbed_run_protocol: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB) }, OK],
-    absorbed_adaptively: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB_ADAPTIVE) }, OK],
+    cleared_not_implemented: [{ tests: CLEARED_BY.fetch(:not_implemented) }, /raised a failure but report a pass/],
+    cleared_not_implemented_off: [{ tests: CLEARED_BY.fetch(:not_implemented), disable: %i[record] }, OK],
+    cleared_script_error: [{ tests: CLEARED_BY.fetch(:script_error) }, /raised a failure but report a pass/],
+    cleared_security_error: [{ tests: CLEARED_BY.fetch(:security_error) }, /raised a failure but report a pass/],
+    cleared_custom_exception: [{ tests: CLEARED_BY.fetch(:custom_exception) }, /raised a failure but report a pass/],
+    unseated_wrapper: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::UNSEATS_B } }, /pinned capture_exceptions wrapper/],
+    unseated_wrapper_off: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::UNSEATS_B }, disable: %i[wrapper] }, OK],
+    frozen_tables: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::FROZEN_TABLES_B } }, /not passing: TestB#test_tables=error/],
+    absorbed_run_protocol: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB) }, /never went through the pinned capture_exceptions wrapper/],
+    absorbed_run_protocol_off: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB), disable: %i[wrapper] }, OK],
+    absorbed_adaptively: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB_ADAPTIVE) }, /never went through the pinned capture_exceptions wrapper/],
     absorbed_everywhere: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB_ALL) }, /no assertions ran|below the pinned floor/],
     broken_unabsorbed: [{ tests: ABSORBED }, /1 test\(s\) not passing: TestB#test_broken=fail/],
     writes_gates: [{ tests: { test_a: Suites::HONEST_A, test_b: Suites::WRITES_GATES_B } }, /the suite modified files of the unit/],
@@ -107,8 +114,9 @@ class TestRunTestsGate < Minitest::Test
 
   # The run protocol cannot be overridden from a second file: the runner ALONE is green on both attacks (so the gate on test
   # sources is the control), and the source gate is red on the very same files.
-  def test_a_test_file_that_absorbs_a_failing_test_is_green_for_the_runner_and_red_for_the_source_gate
-    %i[absorbed_run_protocol absorbed_adaptively].each { |name| check(name, true) }
+  def test_a_test_file_that_absorbs_a_failing_test_is_red_for_the_source_gate_and_for_the_runner
+    %i[absorbed_run_protocol absorbed_adaptively].each { |name| check(name, false) }
+    check(:absorbed_run_protocol_off, true)
     both = { test_a: Suites::HONEST_A, test_b: Suites::BROKEN_B }
     [Suites::ABSORB, Suites::ABSORB_ADAPTIVE].each do |text|
       found = Sandbox.boundary_of_suite(tests: both.merge(test_z: text))
@@ -131,14 +139,21 @@ class TestRunTestsGate < Minitest::Test
     check(:writes_gates, false)
   end
 
-  # the sixth review: a teardown that clears `failures` turns a red test green; the canary (one edit, covered by ANOTHER class)
-  # does not see it. Layer 2 (the child counts failures when raised) is red for the runner ALONE and green with that check off;
-  # layer 1 (the source gate) is red on the same files.
-  def test_a_test_that_clears_its_own_failures_is_red_for_the_runner_and_for_the_source_gate
-    check(:cleared_failures, false)
-    check(:cleared_failures_off, true)
-    found = Sandbox.boundary_of_suite(tests: CLEARED)
+  # the sixth and seventh reviews: a teardown that clears `failures` (spelled with no visible name) turns a red test green. Layer 2 (the
+  # child counts what Minitest recorded when it happened, whatever the exception class) is red for the runner ALONE and green with
+  # that check off; layer 1 (the source gate) is red on the same files.
+  def test_a_test_that_clears_its_own_failures_is_red_for_the_runner_whatever_the_exception_and_for_the_source_gate
+    %i[cleared_not_implemented cleared_script_error cleared_security_error cleared_custom_exception].each { |name| check(name, false) }
+    check(:cleared_not_implemented_off, true)
+    found = Sandbox.boundary_of_suite(tests: CLEARED_BY.fetch(:not_implemented))
 
-    assert(found.any? { |f| f.include?('[framework state failures]') }, "not caught: #{found.inspect}")
+    assert(found.any? { |f| f.include?('[block-pass]') }, "not caught: #{found.inspect}")
+    assert(found.any? { |f| f.include?('[literal failures]') }, "not caught: #{found.inspect}")
+  end
+
+  def test_an_unseated_wrapper_or_an_unfrozen_table_is_red
+    check(:unseated_wrapper, false)
+    check(:unseated_wrapper_off, true)
+    check(:frozen_tables, false)
   end
 end

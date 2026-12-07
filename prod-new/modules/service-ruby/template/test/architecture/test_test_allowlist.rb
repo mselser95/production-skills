@@ -38,9 +38,12 @@ class TestTestAllowlist < Minitest::Test
               'puts 1', 'print 1', 'p 1', 'warn "x"', 'printf("x")', 'require "socket"', 'require "ripper"', 'require_relative "../x"',
               'x = ::Process', 'x = Marshal', 'raise Interrupt', 'raise SystemExit', "raise SignalException, 'TERM'", 'x = NoMemoryError',
               'failures.clear', 'self.failures.clear', '@failures = []', 'failures.replace([])', 'self.assertions = 0', '@assertions = 0',
-              'passed? ? 1 : 2', 'skipped?', 'result_code', 'time', 'metadata', '@NAME = 1', '@time = 0', '@metadata = {}',
+              'passed? ? 1 : 2', '@NAME = 1', '@time = 0', '@metadata = {}', 'x = %i[failures]', 'x = :failures.to_proc.call(self)',
+              'method(:failures).call', 'public_send("fail" + "ures")', 's = :x; itself.then(&s)', 'instance_variable_get("@fail" "ures")',
+              'x = "fail" "ures"', 'x = [1].map(&method(:puts))', 'x = [1].each(&proc { 1 })', 'x = Minitest::Test::SIGNALS',
               'begin; 1; ensure; failures.clear; end', 'define_singleton_method(:x) { 1 }', 'capture_exceptions { 1 }'] +
-             Suites::PATHS.map { |path| "x = \"#{path}\"" }).freeze
+             Suites::PATHS.map { |path| "x = \"#{path}\"" } +
+             Suites::STATE_ROWS.map { |row| row.start_with?('x =') ? row : "x = #{row}" }).freeze
 
   def test_every_construct_a_test_may_not_express_is_refused_by_the_allowlist
     REFUSED.each { |code| assert_caught(lane(code)) }
@@ -58,7 +61,7 @@ class TestTestAllowlist < Minitest::Test
 
   def test_what_the_shipped_tests_use_is_allowed
     ok = ["x = Sandbox.read('a')", 'y = Svc::Core::Amount', 'z = [Integer, BigDecimal, Time, Scratch::TOKEN]', 'io = StringIO.new',
-          'io.puts 1'].join("\n    ")
+          'io.puts 1', 'x = [1].map(&:to_s)', 'x = [1].map { |v| v.to_s }', 'y = 1.then { |v| v + 1 }'].join("\n    ")
 
     assert_empty run_gate(lane(ok))
   end
@@ -79,10 +82,7 @@ class TestTestAllowlist < Minitest::Test
   end
 
   def test_a_test_class_may_not_override_minitests_protocol_or_object_methods
-    %w[capture_exceptions run before_setup after_teardown time_it with_info_handler runnable_methods method_missing respond_to_missing?
-       parallelize_me! make_my_diffs_pretty! i_suck_and_my_tests_are_order_dependent! assert_equal setup_x to_s inspect puts].each do |name|
-      next if name == 'setup_x'
-
+    Suites::PROTOCOL_NAMES.each do |name|
       assert_caught('test/unit/test_x.rb' => klass('TestX', "  def #{name} = 1"))
     end
   end

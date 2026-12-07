@@ -60,6 +60,9 @@ module TestAllowlist
                    capture_subprocess_io class_name error? exception_details fail_after failure failures location metadata metadata?
                    mu_pp_for_diff neuter_exception new_exception pass passed? result_code run sanitize_exception skip skip_until skipped?
                    things_to_diff time time_it assertions].freeze
+  # the non-assertion Minitest methods a test MAY name (everything else the pinned Minitest defines is in STATE_CALLS: a drift row
+  # fails when Minitest grows a method on neither list)
+  STATE_ALLOWED = %w[flunk name message diff mu_pp setup teardown initialize].freeze
   FRAMEWORK_IVARS = %w[@NAME @failures @assertions @time @metadata @passed @skipped @klass @source_location].freeze
   VISIBILITY = %w[private protected public].freeze
   STRING = %r{/proc|/dev/fd|/tmp/}
@@ -206,6 +209,48 @@ module TestAllowlist
     end
   end
 
+  # Dynamic dispatch as a SYNTAX class, not a list of spellings: a block built from a value, and string or symbol literals whose
+  # whole content names the framework's state (adjacent literals are joined; numeric escapes are refused).
+  module Dispatch
+    GLUE = %i[on_tstring_beg on_tstring_end on_symbeg].freeze
+
+    def dispatch_rule(tree, toks, rel)
+      walk(tree) { |n| block_pass_rule(n, rel) if n[0] == :args_add_block && n[2] }
+      buffer = +''
+      line = 0
+      toks.each do |(pos, kind, text)|
+        if kind == :on_tstring_content
+          line = pos[0] if buffer.empty?
+          buffer << text
+        elsif !GLUE.include?(kind)
+          literal_rule(buffer, line, rel)
+          buffer = +''
+        end
+      end
+      literal_rule(buffer, line, rel)
+    end
+
+    def block_pass_rule(node, rel)
+      blk = node[2]
+      name = blk.is_a?(Array) && blk[0] == :symbol_literal && blk[1][0] == :symbol ? blk[1][1] : nil
+      named = name && name[0] == :@ident && (TestAllowlist::STATE_CALLS + TestAllowlist::CALLS).include?(name[1])
+      return if name && !named && %i[@ident @op].include?(name[0])
+
+      fail!('test-allowlist', rel, line_of(blk),
+            '[block-pass] only a literal &:name of an ordinary method is allowed: a block built from a value picks a method by data')
+    end
+
+    def literal_rule(text, line, rel)
+      return if text.empty?
+
+      if text.match?(/\\[xu0-7]/)
+        fail!('test-allowlist', rel, line, '[escape] a numeric escape in a string can spell a name the rules look for')
+      elsif (TestAllowlist::STATE_CALLS + TestAllowlist::FRAMEWORK_IVARS).include?(text)
+        fail!('test-allowlist', rel, line, "[literal #{text}] a string or symbol that names the framework's state")
+      end
+    end
+  end
+
   module Rules
     def test_allowlist(src, tree, rel)
       toks = Ripper.lex(src).reject { |(_, kind, _)| kind == :on_sp }
@@ -213,6 +258,7 @@ module TestAllowlist
       toks.each { |(pos, kind, text)| token_rule(pos[0], kind, text, rel) }
       const_chains(toks).each { |c| chain_rule(c, mine, rel) }
       state_rule(toks, rel)
+      dispatch_rule(tree, toks, rel)
       test_requires(tree, toks, rel)
     end
 
@@ -235,8 +281,8 @@ module TestAllowlist
       return if entry[:defn] || entry[:assign]
       return fail!('test-allowlist', rel, line, "[top-level ::#{chain.first}] a ::-prefixed constant") if entry[:lead]
 
-      if chain == %w[Minitest Test] && !entry[:sup]
-        return fail!('test-allowlist', rel, line, '[Minitest::Test] named outside a `class X < Minitest::Test` declaration')
+      if chain.first(2) == %w[Minitest Test] && (chain.length > 2 || !entry[:sup])
+        return fail!('test-allowlist', rel, line, '[Minitest::Test] allowed only as the superclass in `class X < Minitest::Test`')
       end
       return if chain_allowed?(chain, mine)
 

@@ -22,6 +22,8 @@ class TestGateNeuter < Minitest::Test
      [:chain_rule, '[const File]', lane('File.read(1)')],
      [:token_rule, '[global', lane('$stdout')],
      [:test_requires, '[require', lane('require "socket"')],
+     [:block_pass_rule, '[block-pass]', lane('s = :x; itself.then(&s)')],
+     [:literal_rule, '[literal', lane('x = %i[failures]')],
      [:state_token, '[framework state', lane('failures.clear')]]
   end
 

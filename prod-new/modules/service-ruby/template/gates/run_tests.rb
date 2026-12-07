@@ -136,6 +136,17 @@ module RunTests
       ["#{cleared.length} test(s) raised a failure but report a pass (the test rewrote its own result): #{cleared.first(3).map { |t| t['test'] }.join(', ')}"]
     end
 
+    # every test went through the pinned capture_exceptions wrapper, and it (and Minitest's frozen tables) was still seated at the end
+    def wrapper_problems(tests)
+      unran = tests.select { |t| t['ran'].to_i < 1 }
+      problems = []
+      unless unran.empty?
+        problems << "#{unran.length} test(s) never went through the pinned capture_exceptions wrapper: #{unran.first(3).map { |t| t['test'] }.join(', ')}"
+      end
+      problems << 'the pinned capture_exceptions wrapper was replaced or a Minitest table unfrozen during the run' unless tests.all? { |t| t['sealed'] == true }
+      problems
+    end
+
     def tree_problems(before, after)
       before == after ? [] : ['the suite modified files of the unit (a test wrote into the tree)']
     end
@@ -150,6 +161,7 @@ module RunTests
       end
       problems.concat(set_problems(tests.map { |t| t['test'] }.sort, declared))
       problems.concat(record_problems(tests))
+      problems.concat(wrapper_problems(tests))
       bad = tests.reject { |t| t['status'] == 'pass' }
       problems << "#{bad.length} test(s) not passing: #{bad.first(3).map { |t| "#{t['test']}=#{t['status']}" }.join(', ')}" unless bad.empty?
       problems << 'no assertions ran' unless tests.sum { |t| t['assertions'].to_i }.positive?

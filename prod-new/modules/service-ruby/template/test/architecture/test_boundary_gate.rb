@@ -98,7 +98,7 @@ class TestBoundaryGate < Minitest::Test
   end
 
   def test_test_sources_cannot_make_a_run_exit_green
-    ['at_exit { exit!(0) }', 'Minitest.after_run { exit(0) }', 'skip', 'exit 0', 'abort', 'SimpleCov.minimum_coverage line: 0',
+    ['at_exit { exit!(0) }', 'Minitest.after_run { exit(0) }', 'skip "later"', 'exit 0', 'abort', 'SimpleCov.minimum_coverage line: 0',
      'Minitest::Test.prepend(Module.new)', 'class Integer; end'].each do |code|
       assert_caught(RED, { 'test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n" })
     end

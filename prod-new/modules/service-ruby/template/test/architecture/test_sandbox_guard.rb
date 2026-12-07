@@ -7,7 +7,7 @@ require 'test_helper'
 # test/support/sandbox.rb validates ARGUMENTS, not only names: a hostile argument must be refused, including the forms that hide
 # a path from the source allowlist (a concatenation, pack, an escape), which the allowlist cannot see.
 class TestSandboxGuard < Minitest::Test
-  HIDDEN = [%w[/pr oc/self/maps].join, [47, 112, 114, 111, 99].pack('c*'), "\x2fproc/self/maps", '../etc/passwd', "Makefile\nlib"].freeze
+  HIDDEN = Suites::HIDDEN_PATHS
 
   def refused(&) = assert_raises(ArgumentError, &)
 
