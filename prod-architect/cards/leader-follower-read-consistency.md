@@ -27,6 +27,8 @@ read_routing:
   latest_value: leader
   eject_replica_when_lag_over_s: 10
 ```
+- A follower may serve a strongly consistent read of a key it holds an unapplied newer write for, if it first asks the leader which version is committed and returns that one. [cite: paper:craq]
+
 ## Avoid
 - Sending a read that follows a write by the same user to a random replica. [cite: paper:session-guarantees-weakly-consistent]
 - Reading a decision input (balance, stock, permission) from a replica and then writing based on it. [own: this is check-then-act on stale data, a recurring production bug]

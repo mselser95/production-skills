@@ -11,7 +11,7 @@ related: leader-failover-and-sync-replication, leader-follower-read-consistency,
 Preconditions: Data is replicated down an ordered chain where writes enter at the head and commit at the tail, reads dominate writes per key, and you can measure the write rate per key and the chain length. [own: the read to write ratio is the deciding input]
 Scale: With a chain of 5 nodes and tail-only reads, 4 of the 5 nodes serve no reads; any-node reads can use all 5. [own: 5 nodes with 1 serving reads leaves 4 idle]
 ## Choose
-- Serve reads at the tail only when the simplest protocol matters more than read throughput, or when per-key version bookkeeping on every node is unwanted; the paper still measured any-node reads ahead of tail-only reads with writes saturating the chain, so write rate alone is not a reason to prefer the tail. [own: the choice is simplicity versus throughput, not write rate]
+- Serve reads at the tail only when the simplest protocol matters more than read throughput, or when per-key version bookkeeping on every node is unwanted. [own: the choice is simplicity versus read throughput]
 - For read-mostly keys, let every node answer: a node holding only the committed version returns it at once, and a node holding a newer uncommitted version asks the tail which version is committed and returns that one, so reads stay strongly consistent. [cite: paper:craq]
 - Mark each stored version clean when the tail's acknowledgement has passed back up the chain and dirty before then, and drop older versions once a newer one is clean. [cite: paper:craq]
 - Allow a relaxed read mode, returning the newest local version with an age or version-count bound, for callers who can accept bounded inconsistency in return for never contacting the tail. [cite: paper:craq]
