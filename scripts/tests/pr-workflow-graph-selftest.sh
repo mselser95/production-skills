@@ -50,7 +50,7 @@ def problems(text):
         return "\n".join(s.get("run", "") for s in jobs[j]["steps"])
     def uses(j):
         return [(s.get("uses", ""), s.get("with", {})) for s in jobs[j]["steps"]]
-    want = {"gates": {"selftests", "eval", "fast", "attest"}, "attest": {"selftests", "fast"}}
+    want = {"gates": {"selftests", "eval", "fast", "attest", "suite-inputs"}, "attest": {"selftests", "fast"}}
     for j, w in want.items():
         if needs(j) != w:
             p.append("%s.needs is %s, want %s" % (j, sorted(needs(j)), sorted(w)))
@@ -200,14 +200,14 @@ mutants = {
     "selftests matrix loses a shard": mutate("shard: [0, 1, 2, 3, 4, 5, 6, 7]", "shard: [0, 1, 2, 3, 4, 5, 6]"),
     "selftests EVIDENCE_SHARDS disagrees with the matrix": mutate('EVIDENCE_SHARDS: "8"', 'EVIDENCE_SHARDS: "6"'),
     "attest EVIDENCE_SHARDS disagrees with the matrix": mutate('timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "8"', 'timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "6"'),
-    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, attest]"),
-    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, eval, fast]"),
-    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest]", "needs: [selftests, fast, attest]"),
-    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest"}', '{"selftests", "eval", "attest"}'),
+    "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, attest, suite-inputs]"),
+    "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, eval, fast, suite-inputs]"),
+    "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest, suite-inputs]", "needs: [selftests, fast, attest, suite-inputs]"),
+    "gates success check forgets fast": mutate('{"selftests", "eval", "fast", "attest", "suite-inputs"}', '{"selftests", "eval", "attest", "suite-inputs"}'),
     "attest.needs drops fast": mutate("needs: [selftests, fast]", "needs: [selftests]"),
     "attest success check forgets fast": mutate('{"selftests", "fast"}', '{"selftests"}'),
-    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest]"),
-    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest]\n    if: ${{ !cancelled() && false }}"),
+    "gates loses if !cancelled()": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]"),
+    "gates if becomes `!cancelled() && false`": mutate("needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() }}", "needs: [selftests, eval, fast, attest, suite-inputs]\n    if: ${{ !cancelled() && false }}"),
     "attest loses if !cancelled()": mutate("needs: [selftests, fast]\n    if: ${{ !cancelled() }}", "needs: [selftests, fast]"),
     "scaffold loses its make check-fast": mutate("stamp-template-provenance.sh\n          make check-fast\n", "stamp-template-provenance.sh\n"),
     "scaffold loses its make coverage": mutate("\n      - name: the scaffold's own coverage ratchet\n        working-directory: ${{ runner.temp }}/scaffold\n        run: make coverage\n", ""),

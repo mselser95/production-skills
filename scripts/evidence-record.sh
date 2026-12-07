@@ -388,14 +388,14 @@ ROW=()
 tsv_row() { # SUITE: ROW = the declared fields of its row in $SUITE_TSV (suite first); fails when there is no usable row. A row is
   # CACHEABLE only when it is MEASURED: no `.` (whole repo = "not yet measured": run uncached) and no `@git` (HEAD/index reads the wrapper does not key).
   # `tool:<name>` columns and the shared `@tools` row become --tool keys; every other column is a pathspec.
-  local f line w
+  local flds line w
   ROW=(); TSV_TOOLS=()
   [[ -r "$SUITE_TSV" ]] || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in '#'* | '') continue ;; esac
-    IFS=$'\t' read -ra f <<<"$line"
-    if [[ "${f[0]}" == @tools ]]; then for w in "${f[@]:1}"; do [[ "$w" == tool:* ]] && TSV_TOOLS+=("${w#tool:}"); done; continue; fi # MUT:tsvtools
-    [[ "${f[0]}" == "$1" ]] && ROW=("${f[@]}")
+    IFS=$'\t' read -ra flds <<<"$line"
+    if [[ "${flds[0]}" == @tools ]]; then for w in "${flds[@]:1}"; do [[ "$w" == tool:* ]] && TSV_TOOLS+=("${w#tool:}"); done; continue; fi # MUT:tsvtools
+    [[ "${flds[0]}" == "$1" ]] && ROW=("${flds[@]}")
   done <"$SUITE_TSV"
   (( ${#ROW[@]} >= 2 )) || return 1 # MUT:tsvnorow
   for w in "${ROW[@]:1}"; do case "$w" in . | @git) return 1 ;; esac; done # MUT:tsvdot
@@ -422,8 +422,11 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   for w in ${TSV_TOOLS[@]+"${TSV_TOOLS[@]}"} "${ROW[@]:1}"; do
     case "$w" in tool:*) w=${w#tool:} ;; *) continue ;; esac
     case "$seen" in *" tool:$w "*) continue ;; esac
-    seen+="tool:$w "; CFLAGS+=(--tool "$w --version 2>&1 | head -n 1")
+    seen+="tool:$w "; CFLAGS+=(--tool "$w\${IFS}--version\${IFS}2>&1||true") # no whitespace: --list cached prints the arguments space-joined
   done
+  # The environment: run-once.sh runs the suite under `env -i` + its ALLOW list, so the suite sees nothing else. Of that list the ones that change what a
+  # suite does (where tools are found, collation) are keyed; locations (HOME, TMPDIR, GO*) and tool conventions (CI) are not, or the cache would not travel.
+  for w in PATH LANG LC_ALL LC_CTYPE; do CFLAGS+=(--env "$w"); done
   return 0
 }
 WARGS=()
@@ -838,6 +841,33 @@ attest_prepare() {
 RESLINE=""
 res_for() { local i; RESLINE=""; for (( i = 0; i < ${#RID[@]}; i++ )); do [[ "${RID[$i]}" == "$1" ]] && { RESLINE="${RREST[$i]}"; return 0; }; done; return 1; }
 
+# CACHE HITS IN THE ATTEST. A suite served from the cache in CI mode has no results line: its record is a line `v1 suite key12 run mode` in
+# cache-hits.tsv beside the results file (record_cache_hit). The attest accepts, for a suite, EITHER an executed line OR exactly one hit record
+# that is well-formed (12 hex key, THIS run id, mode readonly or verify), under GATE_CACHE_CI=1, for a suite the CURRENT rule says is cacheable.
+# Both for one suite, a record for a suite that is not cacheable (forged or stale sidecar), or a malformed record: the attest FAILS.
+suite_cacheable() { # SUITE: 0 when the current rule caches it (an explicit CACHED_SUITES entry, or a measured module-local row)
+  local e
+  for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do [[ "${e%%|*}" == "$1" ]] && return 0; done
+  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac
+  tsv_row "$1"
+}
+hits_file() { local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}"; case "$f" in */*) printf '%s' "${f%/*}/cache-hits.tsv" ;; *) printf 'cache-hits.tsv' ;; esac; }
+hit_for() { # SUITE: 0 when exactly one well-formed hit record of this run names it (and CI mode is on)
+  local f n; f=$(hits_file)
+  [[ -f "$f" && "${GATE_CACHE_CI:-}" == 1 && -n "${EVIDENCE_RUN_ID:-}" ]] || return 1
+  n=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 5 && $1 == "v1" && $2 == t && $3 ~ /^[0-9a-f]{12}$/ && $4 == run && ($5 == "readonly" || $5 == "verify") { c++ } END { print c + 0 }' "$f")
+  [[ "$n" == 1 ]]
+}
+hits_forged() { # 0 (and HITS_WHY set) when the sidecar holds a malformed record or one for a suite the current rule does not cache
+  local f k t rest
+  f=$(hits_file); HITS_WHY=""
+  [[ -s "$f" ]] || return 1
+  while IFS=$'\t' read -r k t rest || [[ -n "$k" ]]; do
+    if [[ "$k" != v1 || -z "$t" ]]; then HITS_WHY="cache-hits.tsv: malformed record"; return 0; fi
+    suite_cacheable "$t" || { HITS_WHY="cache-hits.tsv: record for $t, which the current rule does not cache (forged or stale sidecar)"; return 0; } # MUT:hitforged
+  done <"$f"
+  return 1
+}
 # attest_selftests: `probe-selftests` is never taken from an aggregate line (there is none).
 # It is attested only when EVERY suite of the resolved list has its own trusted line
 # of this run (same id, command `bash <suite>`, tree, run id, in time, no conflict), and its
@@ -847,7 +877,14 @@ attest_selftests() {
   [[ -z "$SUITE_ERR" ]] || { why="suite-list: $SUITE_ERR"; return 1; }
   (( ${#SUITES[@]} > 0 )) || { why="no-suite-list"; return 1; }
   ST_DUR=0; ST_UTC=""; ST_N=0
+  local have hits=() HITS_WHY=""
+  if hits_forged; then why="$HITS_WHY"; return 1; fi
   for t in "${SUITES[@]}"; do
+    have=0; if res_for "selftest:$t"; then have=1; [[ "${RESLINE%%$'\t'*}" != miss ]] || have=0; fi # a `miss` row is resolve_set's "no line of this run"
+    if hit_for "$t"; then # MUT:hitused
+      if (( have )); then why="suite $t: has an executed line AND a cache hit record"; return 1; fi # MUT:hitboth
+      hits+=("$t"); ST_N=$((ST_N+1)); continue
+    fi
     res_for "selftest:$t" || { why="suite $t: not-asked"; return 1; }
     IFS=$'\t' read -r kind r1 r2 r3 r4 r5 r6 <<<"$RESLINE"
     if [[ "$kind" != attested ]]; then why="suite $t: ${r1:-unresolved}"; return 1; fi
@@ -855,6 +892,10 @@ attest_selftests() {
     ST_DUR=$((ST_DUR + r3)); ST_UTC="$r5"; ST_N=$((ST_N+1))
   done
   if [[ -n "$failed" ]]; then ST_RC=1; ST_EV="failing suite(s): $failed"; else ST_RC=0; ST_EV="${ST_N} suites, each with its own passing line of this run"; fi
+  if (( ${#hits[@]} > 0 )); then
+    printf 'attested from cache: %d suite(s): %s\n' "${#hits[@]}" "${hits[*]}" >&2
+    ST_EV+="; attested from cache (NOT executed in this run): ${#hits[@]} suite(s): ${hits[*]}"
+  fi
   return 0
 }
 

@@ -196,7 +196,88 @@ t_dguard() { # (d) the guard for (c): suite-inputs-check fails a suite that read
   o=$(cd "$R" && capped 120 bash scripts/suite-inputs-check.sh prod-new/modules/m1/scripts/tests/fake-selftest.sh </dev/null 2>&1); rc=$?
   check "contrast: declaring it makes the same suite pass the check" "0" "$rc"
 }
-CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard"
+# ---- the ATTEST accepts a cache hit (blocker 1): shards in CI readonly mode, then --attest on the collected evidence ----
+mkrec3() { # DEST: the real recorder with ONE aggregate gate, the module-local glob, an empty CACHED_SUITES (the tsv decides)
+  R_GATES='  "probe-selftests|bash gates/agg.sh"' R_GLOBS="  'prod-new/modules/*/scripts/tests/*-selftest.sh'" awk '
+    /^(GATES|SUITE_GLOBS|SUITE_TEMPLATE|SUITE_REQUIRED|CACHED_SUITES)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=("
+      if (n == "GATES") print ENVIRON["R_GATES"]; if (n == "SUITE_GLOBS") print ENVIRON["R_GLOBS"]; print ")"; skip = 1; next }
+    skip { if ($0 ~ /^\)/) skip = 0; next }
+    /^(PRE_IDS|POST_IDS|AGG_IDS)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=(" (n == "AGG_IDS" ? "probe-selftests" : "") ")"; next }
+    { print }' "$ER_SUBJECT" > "$1"
+}
+newcase3() { # NAME: three module suites (a, b measured; dot unmeasured), warm cache, no run yet
+  local s M=prod-new/modules/m1/scripts/tests
+  C="$T/$1"; R="$C/repo"
+  case $C in "$T"/?*) rm -rf -- "$C" ;; esac
+  mkdir -p "$R/$M" "$R/scripts" "$R/benchmarks" "$R/data" "$R/gates" "$C/xdg" "$C/ev"; export XDG_CACHE_HOME="$C/xdg"
+  cp "$root/scripts/run-once.sh" "$R/scripts/run-once.sh"; cp "$WRAPPER" "$R/scripts/gate-run-cached.sh"; mkrec3 "$R/scripts/evidence-record.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$R/gates/agg.sh"; printf 'one\n' > "$R/data/in.txt"
+  for s in a b dot; do printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/$M/$s-selftest.sh"; done
+  printf '# test table\n%s/a-selftest.sh\tdata/in.txt\n%s/b-selftest.sh\tdata/in.txt\n%s/dot-selftest.sh\t.\n' "$M" "$M" "$M" > "$R/benchmarks/suite-inputs.tsv"
+  printf '# w\n%s/a-selftest.sh\t5\n%s/b-selftest.sh\t4\n%s/dot-selftest.sh\t3\n' "$M" "$M" "$M" > "$R/benchmarks/selftest-weights.tsv"
+  ( cd "$R" && git init -q . && printf '.evidence/\n.prod/\n' >> .git/info/exclude && git add -A && git commit -qm base ) >/dev/null 2>&1
+  ( cd "$R" && capped 60 env GATE_CACHE=on bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/warm.out" 2>&1
+}
+shards3() { # both shards of a 2-way split, CI readonly mode, run id r1
+  local i
+  for i in 0 1; do ( cd "$R" && capped 60 env EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$C/ev/results.tsv" GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1 bash scripts/evidence-record.sh --run selftests --shard "$i/2" ) </dev/null >"$C/sh$i.out" 2>&1; done
+}
+attest3() { # sets ARC (exit code) and AREC (the record text + stderr)
+  ( cd "$R" && rm -f .prod/evidence/*.json && capped 60 env CI=1 GATE_CACHE_CI=1 EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$C/ev/results.tsv" bash scripts/evidence-record.sh --attest ) </dev/null >"$C/aout" 2>"$C/aerr"
+  ARC=$?; AREC="$(cat "$R"/.prod/evidence/*.json 2>/dev/null) $(<"$C/aerr")"
+}
+has() { [[ "$AREC" == *"$1"* ]] && echo yes || echo no; }
+t_attest() { # hits + executed lines together are enough: attested, with the summary line naming what did not run
+  newcase3 attest; shards3; attest3
+  check "shards: the two cacheable suites were HIT (2 records), the unmeasured one executed (1 line)" "2 1" "$(nlines "$(HITS)") $(nlines "$(RES)")"
+  check "attest on the collected evidence: green, and says what came from the cache" "0 yes yes" "$ARC $(has 'attested from cache: 2 suite(s)') $(has 'attested from cache (NOT executed in this run)')"
+  rm -f "$(HITS)"; attest3
+  check "sidecar dropped: the attest is RED, the hit suites have no line of this run (not-asked)" "1 yes" "$ARC $(has 'no-line-for-this-id-command-tree-run')"
+}
+t_attestforged() { # a hit record for a suite the rule does not cache (a `.` row) is a forged or stale sidecar: RED
+  newcase3 attestforged; shards3
+  printf 'v1\tprod-new/modules/m1/scripts/tests/dot-selftest.sh\t0123456789ab\tr1\treadonly\n' >> "$(HITS)"; attest3
+  check "hit record for an uncacheable suite: RED, named" "1 yes" "$ARC $(has 'does not cache')"
+}
+t_attestboth() { # an executed line AND a hit record for one suite is contradictory evidence: RED
+  newcase3 attestboth; printf 'two\n' > "$R/data/in.txt"; ( cd "$R" && git add -A && git commit -qm edit ) >/dev/null 2>&1; shards3
+  printf 'v1\tprod-new/modules/m1/scripts/tests/a-selftest.sh\t0123456789ab\tr1\treadonly\n' >> "$(HITS)"; attest3
+  check "an executed line and a hit record for the same suite: RED" "1 yes" "$ARC $(has 'AND a cache hit record')"
+}
+
+# ---- the tracer step (blocker 2): scripts/suite-inputs-ci.sh picks the rows to trace ----
+newcase4() { # NAME: a scratch repo with the CI script, two module suites with rows, a base commit tagged base
+  local s M=prod-new/modules/m1/scripts/tests
+  C="$T/$1"; R="$C/repo"
+  case $C in "$T"/?*) rm -rf -- "$C" ;; esac
+  mkdir -p "$R/$M" "$R/scripts" "$R/benchmarks" "$R/data"
+  cp "$root/scripts/suite-inputs-ci.sh" "$root/scripts/suite-inputs-check.sh" "$R/scripts/"
+  : > "$R/scripts/evidence-record.sh"; : > "$R/scripts/gate-run-cached.sh"; : > "$R/scripts/run-once.sh"
+  printf 'one\n' > "$R/data/in.txt"; printf 'two\n' > "$R/data/other.txt"
+  for s in a b; do printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/$M/$s-selftest.sh"; done
+  printf '# t\n@tools\ttool:bash\n%s/a-selftest.sh\t%s/a-selftest.sh\tdata/in.txt\ttool:bash\n%s/b-selftest.sh\t%s/b-selftest.sh\tdata/other.txt\ttool:bash\n' "$M" "$M" "$M" "$M" > "$R/benchmarks/suite-inputs.tsv"
+  ( cd "$R" && git init -q . && git add -A && git commit -qm base && git tag base ) >/dev/null 2>&1
+}
+cilist() { ( cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base --list 2>&1 </dev/null | sed 's#prod-new/modules/m1/scripts/tests/##' | tr '\n' ' '; ) }
+t_cilist() { # which rows are traced: none when nothing relevant changed, the changed one, all when the tsv or the tracer changed
+  newcase4 cilist
+  check "nothing changed: nothing to trace" "yes" "$([[ "$(cilist)" == *"nothing to trace"* ]] && echo yes || echo no)"
+  printf 'x\n' >> "$R/data/in.txt"; ( cd "$R" && git commit -qam in ) >/dev/null 2>&1
+  check "a declared input of ONE row changed: only that suite is traced" "a-selftest.sh " "$(cilist)"
+  printf 'x\n' >> "$R/data/in.txt"; ( cd "$R" && git reset -q --hard base && printf 'x\n' >> data/third.txt && git add -A && git commit -qm t ) >/dev/null 2>&1
+  check "a file no row declares changed: nothing to trace" "yes" "$([[ "$(cilist)" == *"nothing to trace"* ]] && echo yes || echo no)"
+  ( cd "$R" && git reset -q --hard base && printf '# c\n' >> benchmarks/suite-inputs.tsv && git commit -qam tsv ) >/dev/null 2>&1
+  check "the tsv changed: every cached row is traced" "a-selftest.sh b-selftest.sh " "$(cilist)"
+}
+t_citrace() { # the step is RED naming the file when a suite reads something its row does not declare (needs strace; a missing strace is exit 2)
+  if ! command -v strace >/dev/null 2>&1; then echo "  SKIP citrace: strace is not installed here (not counted; the CI job installs it)"; return 0; fi
+  newcase4 citrace
+  printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\nexit 0\n' > "$R/prod-new/modules/m1/scripts/tests/a-selftest.sh"; ( cd "$R" && git commit -qam leak ) >/dev/null 2>&1
+  local o rc; o=$(cd "$R" && capped 120 bash scripts/suite-inputs-ci.sh --base base 2>&1 </dev/null); rc=$?
+  check "a changed cached suite that reads an undeclared file: RED, names the file" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
+}
+
+CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestboth cilist citrace"
 
 run_cases() {
   local c
@@ -217,6 +298,9 @@ no-row-accepted@@tsvnorow=  :@@dnorow
 readonly-upgraded-to-on@@modepass=      tl=$(GATE_CACHE=on bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?@@dmiss
 verify-downgraded-to-readonly@@modepass=      tl=$(GATE_CACHE=readonly bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?@@dverify
 slice-glob-removed@@slice=  :@@dslice
+attest-ignores-hits@@hitused=    if false; then@@attest
+forged-record-accepted@@hitforged=    :@@attestforged
+both-evidence-accepted@@hitboth=      :@@attestboth
 derived-rule-removed@@tsvlookup=  return 1@@dhit dout'
 
 mutate_line() { # file id replacement

@@ -192,6 +192,7 @@ jobs:
           name: shard-${{ matrix.shard }}
           path: |
             .evidence/results.tsv
+            .evidence/cache-hits.tsv
             .evidence/shard-*.tsv
           include-hidden-files: true
           if-no-files-found: error
@@ -401,11 +402,13 @@ jobs:
           n=0
           for i in $(seq 0 $((EVIDENCE_SHARDS - 1))); do
             d="$RUNNER_TEMP/shards/shard-$i"
-            if [ ! -s "$d/results.tsv" ] || [ ! -f "$d/shard-$i-of-$EVIDENCE_SHARDS.tsv" ]; then
-              echo "FAIL: shard $i of $EVIDENCE_SHARDS delivered no results.tsv or no manifest" >&2
+            # a shard whose suites were ALL served from the gate cache has hits and no results lines
+            if { [ ! -s "$d/results.tsv" ] && [ ! -s "$d/cache-hits.tsv" ]; } || [ ! -f "$d/shard-$i-of-$EVIDENCE_SHARDS.tsv" ]; then
+              echo "FAIL: shard $i of $EVIDENCE_SHARDS delivered no results.tsv, no cache-hits.tsv or no manifest" >&2
               exit 1
             fi
-            cat "$d/results.tsv" >> .evidence/results.tsv
+            [ ! -s "$d/results.tsv" ] || cat "$d/results.tsv" >> .evidence/results.tsv
+            [ ! -s "$d/cache-hits.tsv" ] || cat "$d/cache-hits.tsv" >> .evidence/cache-hits.tsv
             cp "$d/shard-$i-of-$EVIDENCE_SHARDS.tsv" .evidence/
             n=$((n + 1))
           done
@@ -475,6 +478,8 @@ jobs:
       - name: evidence record (dimension 11)
         env:
           CLAUDE_CONFIG_DIR: ${{ runner.temp }}/cfg
+          # lets the attest accept the shards' cache-hit records (cache-hits.tsv); without it a hit is "not-asked" and the attest is red
+          GATE_CACHE_CI: "1"
         run: |
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
@@ -488,6 +493,36 @@ jobs:
           path: .prod/evidence/*.json
           if-no-files-found: error
 
+  # THE TRACER ON THE CACHED ROWS. The gate cache serves a module selftest when none of its DECLARED inputs
+  # changed; a PR that makes the suite read an undeclared file would be served a stale green until master's
+  # verify run goes red after the merge. This job runs the strace tracer (scripts/suite-inputs-check.sh) on the
+  # cached rows before that can happen: every row when the tsv, the tracer, the recorder or the wrapper changed,
+  # otherwise only the rows whose module or declared inputs changed in this PR (a changed suite is a cache miss
+  # and runs anyway). Measured: the 10 rows traced serially take ~15 minutes (terraform and kafka ~4.5 min each),
+  # so it is its own job, off the critical path, not a step of `fast`. strace is not on the runner image; without
+  # it the tracer exits 2 = RED, never a pass.
+  suite-inputs:
+    name: suite inputs (trace the cached rows)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: strace (the tracer needs it)
+        run: sudo apt-get install -y --no-install-recommends strace
+      - name: trace the cached rows
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            args=(--base "origin/${{ github.base_ref }}")
+          else
+            args=(--all)
+          fi
+          mapfile -t suites < <(bash scripts/suite-inputs-ci.sh "${args[@]}" --list)
+          if [ "${#suites[@]}" -eq 0 ]; then echo "no cached row to trace"; exit 0; fi
+          bash scripts/suite-inputs-check.sh "${suites[@]}"
+
   # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
   # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.
   # `if: !cancelled()` makes it report on every outcome but a cancelled workflow; without it a
@@ -496,7 +531,7 @@ jobs:
   # are re-checked even though `attest` already needs them, so `gates` stays red on its own if
   # `attest` is ever edited to need less.
   gates:
-    needs: [selftests, eval, fast, attest]
+    needs: [selftests, eval, fast, attest, suite-inputs]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -511,7 +546,7 @@ jobs:
           bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
           for k in sorted(needs):
               print(k, needs[k]["result"])
-          if set(needs) != {"selftests", "eval", "fast", "attest"} or bad:
+          if set(needs) != {"selftests", "eval", "fast", "attest", "suite-inputs"} or bad:
               print("FAIL: not every needed job succeeded:", bad or sorted(needs), file=sys.stderr)
               sys.exit(1)
           PY
