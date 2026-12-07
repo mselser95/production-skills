@@ -3169,3 +3169,9 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Follow-ups #85: (a) rule tests are shim-only in this repo for sqlite/mongo/mysql/nats/redis — add a Docker CI job running `make verify` with the real promtool; (b) sqlite-behaviour-test.py: ready-file instead of "file open" + settle, same for the 8-process case (~line 206); (c) three assembled-unit suites over 15 s (19/21/40 s): reuse the module selftest's count instead of re-running the tree; (d) db-mysql repo.yaml rule flow-only.
 - RULE learned twice today: every new suite under scripts/tests needs its row in benchmarks/mutation-baseline.md (attest fails on a missing row); two PRs touching that file conflict on the total — second one merges master and recomputes the sum.
 - PR #82 (head ed1700a6): Opus OK on the scrubber (6th round), but CI CANCELLED the eval `core` leg at its 10-min limit: the 7ay mutants (~27 × 17 s) re-run the whole property case. Writer is making each mutant run only its target cell; keepcell.py untouched.
+
+## 2026-12-07 — PR #85 merged (master c0f1a690): batch 10 = db-sqlite + db-mysql + assembled-unit suites
+- CI 19/19 on ddfcb76f, CLEAN, Opus OK. Follow-ups listed in the previous entry stay open.
+- Cache: master run 47790251470 (5eaae90c) saved gate-cache-v1-Linux-shardN-<sha> for 6 of 8 shards (~600-870 B each). First restore expected on master's run for c0f1a690: read it.
+- Batch 11 dispatched (Sonnet, worktrees .wt/b11-clickhouse, .wt/b11-opensearch, based on ddfcb76f): db-clickhouse, db-opensearch. CockroachDB deferred: its licence is no longer open source (house rule) — owner asked; candidates YugabyteDB / TiDB.
+- Housekeeping: ~25 old worktrees b8/* b9/* to remove after checking each branch is merged.
