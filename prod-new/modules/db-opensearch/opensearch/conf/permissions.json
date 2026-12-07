@@ -1,0 +1,180 @@
+{
+ "admin_dn": [
+  "CN=sec-admin,O=db-opensearch"
+ ],
+ "mappings": {
+  "app_ro": [
+   "app_ro"
+  ],
+  "app_rw": [
+   "app_rw"
+  ],
+  "migrator": [
+   "migrator"
+  ],
+  "monitor": [
+   "monitor"
+  ],
+  "snapshot": [
+   "snapshot"
+  ]
+ },
+ "roles": {
+  "app_ro": {
+   "cluster": [
+    "indices:data/read/mget*",
+    "indices:data/read/msearch*",
+    "indices:data/read/point_in_time/*",
+    "indices:data/read/scroll*"
+   ],
+   "index": [
+    [
+     [
+      "app-orders*"
+     ],
+     [
+      "indices:admin/mappings/fields/get*",
+      "indices:admin/mappings/get",
+      "indices:admin/resolve/index",
+      "indices:admin/validate/query*",
+      "indices:data/read/*"
+     ]
+    ]
+   ]
+  },
+  "app_rw": {
+   "cluster": [
+    "indices:data/read/mget*",
+    "indices:data/read/msearch*",
+    "indices:data/read/point_in_time/*",
+    "indices:data/read/scroll*",
+    "indices:data/write/bulk"
+   ],
+   "index": [
+    [
+     [
+      "app-orders*"
+     ],
+     [
+      "indices:admin/mappings/fields/get*",
+      "indices:admin/mappings/get",
+      "indices:admin/refresh*",
+      "indices:admin/resolve/index",
+      "indices:data/read/*",
+      "indices:data/write/*"
+     ]
+    ]
+   ]
+  },
+  "migrator": {
+   "cluster": [
+    "cluster:admin/component_template/get",
+    "cluster:admin/component_template/put",
+    "cluster:admin/opendistro/ism/policy/get",
+    "cluster:admin/opendistro/ism/policy/write",
+    "cluster:admin/repository/get",
+    "cluster:admin/repository/put",
+    "cluster_monitor",
+    "indices:admin/index_template/get",
+    "indices:admin/index_template/put",
+    "indices:data/read/mget*",
+    "indices:data/read/msearch*",
+    "indices:data/read/scroll*",
+    "indices:data/write/bulk*",
+    "indices:data/write/reindex"
+   ],
+   "index": [
+    [
+     [
+      "app-*"
+     ],
+     [
+      "indices:admin/aliases",
+      "indices:admin/aliases/get",
+      "indices:admin/create",
+      "indices:admin/delete",
+      "indices:admin/exists",
+      "indices:admin/get",
+      "indices:admin/mapping/put",
+      "indices:admin/mappings/fields/get*",
+      "indices:admin/mappings/get",
+      "indices:admin/refresh*",
+      "indices:admin/resolve/index",
+      "indices:admin/settings/update",
+      "indices:data/read/*",
+      "indices:data/write/bulk*",
+      "indices:data/write/index",
+      "indices:data/write/reindex",
+      "indices:data/write/update",
+      "indices:monitor/*"
+     ]
+    ],
+    [
+     [
+      "os_migrations"
+     ],
+     [
+      "indices:admin/create",
+      "indices:admin/get",
+      "indices:admin/mappings/get",
+      "indices:admin/refresh*",
+      "indices:data/read/*",
+      "indices:data/write/bulk*",
+      "indices:data/write/delete",
+      "indices:data/write/index",
+      "indices:monitor/*"
+     ]
+    ]
+   ]
+  },
+  "monitor": {
+   "cluster": [
+    "cluster:admin/repository/get",
+    "cluster:admin/snapshot/get",
+    "cluster_monitor"
+   ],
+   "index": [
+    [
+     [
+      "*"
+     ],
+     [
+      "indices:admin/aliases/get",
+      "indices:admin/mappings/get",
+      "indices:admin/settings/get",
+      "indices:monitor/*"
+     ]
+    ]
+   ]
+  },
+  "snapshot": {
+   "cluster": [
+    "cluster:admin/repository/get",
+    "cluster:admin/repository/verify",
+    "cluster:admin/snapshot/*",
+    "cluster_monitor"
+   ],
+   "index": [
+    [
+     [
+      "app-*",
+      "restore-*"
+     ],
+     [
+      "indices:admin/*",
+      "indices:data/read/*",
+      "indices:data/write/*",
+      "indices:monitor/*"
+     ]
+    ]
+   ]
+  }
+ },
+ "users": [
+  "app_ro",
+  "app_rw",
+  "migrator",
+  "monitor",
+  "snapshot"
+ ]
+}

@@ -188,7 +188,9 @@ def _main(R, MANIFEST, ONLY):
         elif isinstance(v, list):
             for x in v: yield from ystrings(x)
 
-    ROLES = json.loads(r'''{"app_ro": {"cluster": ["indices:data/read/mget*", "indices:data/read/msearch*", "indices:data/read/point_in_time/*", "indices:data/read/scroll*"], "index": [[["app-orders*"], ["indices:admin/mappings/fields/get*", "indices:admin/mappings/get", "indices:admin/resolve/index", "indices:admin/validate/query*", "indices:data/read/*"]]]}, "app_rw": {"cluster": ["indices:data/read/mget*", "indices:data/read/msearch*", "indices:data/read/point_in_time/*", "indices:data/read/scroll*", "indices:data/write/bulk"], "index": [[["app-orders*"], ["indices:admin/mappings/fields/get*", "indices:admin/mappings/get", "indices:admin/refresh*", "indices:admin/resolve/index", "indices:data/read/*", "indices:data/write/*"]]]}, "migrator": {"cluster": ["cluster:admin/component_template/*", "cluster:admin/opendistro/ism/*", "cluster:admin/opensearch/ism/*", "cluster:admin/repository/*", "cluster_monitor", "indices:admin/index_template/*", "indices:data/read/mget*", "indices:data/read/msearch*", "indices:data/read/scroll*", "indices:data/write/bulk*"], "index": [[["app-*"], ["indices:admin/*", "indices:data/*", "indices:monitor/*"]], [["os_migrations"], ["indices:admin/create", "indices:admin/get", "indices:admin/mappings/fields/get*", "indices:admin/mappings/get", "indices:admin/refresh*", "indices:data/*", "indices:monitor/*"]]]}, "monitor": {"cluster": ["cluster:admin/repository/get", "cluster:admin/snapshot/get", "cluster_monitor"], "index": [[["*"], ["indices:admin/aliases/get", "indices:admin/mappings/get", "indices:admin/settings/get", "indices:monitor/*"]]]}, "snapshot": {"cluster": ["cluster:admin/repository/get", "cluster:admin/repository/verify", "cluster:admin/snapshot/*", "cluster_monitor"], "index": [[["app-*", "restore-*"], ["indices:admin/*", "indices:data/read/*", "indices:data/write/*", "indices:monitor/*"]]]}}''')
+    PERMS = json.loads(rd(U + "/conf/permissions.json") or "{}")
+    if hashlib.sha256(rd(U + "/conf/permissions.json").encode()).hexdigest() != "190b6ae139d0b6248b0006976ba55b2f27bbfe348b57d611551b1c123cf60bfe": fail("SECURITY", "conf/permissions.json does not match its pinned checksum")
+    ROLES = PERMS.get("roles", {})
     MAPPING = json.loads(r'''{"created_at": "date", "currency": "keyword", "customer_email": "keyword", "customer_id": "keyword", "notes": "text", "order_no": "keyword", "status": "keyword", "total_cents": "long"}''')
     LOCK = lock(U + "/image.lock"); OLOCK = lock(O + "/image.lock")
     def y(p, rule):
@@ -205,7 +207,7 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- LISTING ----------
     ALLOWED = [r"\.gitignore", r"CLIENT\.md", r"Makefile", r"README\.md", r"compose\.yml", r"compose\.observability\.yml", r"image\.lock",
-               r"conf/(opensearch\.yml|settings\.table)", r"backups/(\.gitignore|README\.md)", r"secrets/(\.gitignore|README\.md|os_[a-z_]+\.example)",
+               r"conf/(opensearch\.yml|settings\.table|permissions\.json)", r"backups/(\.gitignore|README\.md)", r"secrets/(\.gitignore|README\.md|os_[a-z_]+\.example)",
                r"bootstrap/(lib|dc|tls-init|security-init|hash-passwords|secadmin|healthcheck)\.sh", r"bootstrap/(migrate|osclient)\.py",
                r"bootstrap/security/(config|roles|roles_mapping|action_groups|tenants|allowlist|nodes_dn)\.yml",
                r"migrations/README\.md", r"migrations/\d{4}_[a-z0-9_]+\.json", r"schemas/[a-z0-9._-]+\.json", r"queries/[a-z0-9_]+\.json",
@@ -393,6 +395,8 @@ def _main(R, MANIFEST, ONLY):
         if rn == "_meta": continue
         if rv != {"users": [rn]}: fail("SECURITY", "role mapping %s must map exactly the user %s (no backend_roles, hosts, wildcards)" % (rn, rn))
     if set(k for k in (rm or {}) if k != "_meta") != set(ROLES): fail("SECURITY", "role mappings do not cover exactly the roles")
+    if {k: v.get("users") for k, v in (rm or {}).items() if k != "_meta"} != PERMS.get("mappings"): fail("SECURITY", "role mappings differ from conf/permissions.json")
+    if conf.get("plugins.security.authcz.admin_dn") != PERMS.get("admin_dn"): fail("SECURITY", "admin_dn differs from conf/permissions.json")
     for tpl, cnt in (("migrator", 1),):
         pass
 
@@ -445,9 +449,14 @@ def _main(R, MANIFEST, ONLY):
             try:
                 ops = [dict(o) for o in d["ops"]]
                 for o in ops:
-                    if "body_file" in o and not os.path.isfile(U + "/" + o["body_file"]): fail("MIGRATION", "%s: body_file %s is missing" % (f, o["body_file"]))
+                    if "body_file" in o:
+                        if not os.path.isfile(U + "/" + o["body_file"]): fail("MIGRATION", "%s: body_file %s is missing" % (f, o["body_file"]))
+                        else: o["body"] = json.loads(rd(U + "/" + o["body_file"]))
+                import io
+                _e = sys.stderr; sys.stderr = io.StringIO()
                 try: mg.validate(f, d, ops, False)
-                except SystemExit as e: fail("MIGRATION", "%s: the runner's own validation refuses it (exit %s)" % (f, e.code))
+                except SystemExit as e: fail("MIGRATION", "%s: the runner's own validation refuses it (exit %s): %s" % (f, e.code, sys.stderr.getvalue().strip().replace("migrate: ", "")))
+                finally: sys.stderr = _e
             except (KeyError, TypeError): fail("MIGRATION", "%s: not a migration file" % f)
     mt = rd(U + "/bootstrap/migrate.py")
     for tok in ("_create/_lock", "--retry-dirty", "--destructive", "guard", "max_docs", '"status": "started"', "checksum", "os_migrations", "die(4", "def validate", '"dynamic": "strict"', "not an allowed migration operation"):

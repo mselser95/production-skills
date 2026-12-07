@@ -14,6 +14,7 @@ fi
 printf '_meta: {type: internal_users, config_version: 2}\n'
 for u in migrator app_rw app_ro monitor snapshot; do
   h=$(OS_PW=$(cat "/run/secrets/os_${u}_password") /usr/share/opensearch/plugins/opensearch-security/tools/hash.sh -env OS_PW | tail -n 1)
+  # shellcheck disable=SC2016  # a literal BCrypt prefix
   case $h in '$2'*) ;; *) echo "hash-passwords: no bcrypt hash for $u" >&2; exit 1;; esac
   printf '%s:\n  hash: "%s"\n  reserved: false\n  description: "generated at bring-up"\n' "$u" "$h"
 done

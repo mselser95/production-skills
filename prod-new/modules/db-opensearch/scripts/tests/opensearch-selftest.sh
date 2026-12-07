@@ -25,93 +25,124 @@ PY
 }
 mkdir -p "$T/pristine"; cp -R "$MOD/." "$T/pristine/"
 OK=0; BAD=0
-run_one() {  # run_one NAME RULE 'bash snippet run inside the copy'
-  local n=$1 rule=$2 cmd=$3 d=$T/m/$1 out
+run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
+  local n=$1 rule=$2 msg=$3 cmd=$4 d=$T/m/$1 out
   mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   ( cd "$d" && eval "$cmd" ) >"$T/m/$n.log" 2>&1 || { echo "BAD $n: mutation could not be applied: $(head -c 200 "$T/m/$n.log")"; return 1; }
   if diff -rq "$T/pristine" "$d" >/dev/null 2>&1; then echo "BAD $n: mutation changed nothing"; return 1; fi
   out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1); local rc=$?
-  if [ "$rc" -ne 0 ] && grep -q "^FAIL $rule:" <<<"$out"; then echo "ok  $n -> $rule"; else echo "BAD $n: expected FAIL $rule (rc=$rc): $(head -c 160 <<<"$out")"; return 1; fi
+  if [ "$rc" -ne 0 ] && grep -qF -- "FAIL $rule:" <<<"$out" && grep -F -- "FAIL $rule:" <<<"$out" | grep -qF -- "$msg"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
 }
 mkdir -p "$T/m"
 ctl=$(bash "$CHECK" --root "$T/pristine" "${MF[@]}" 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
 MUTS=$(cat <<'LIST'
-override|LISTING|printf 'services: {}\n' > opensearch/compose.override.yml
-dotenv|LISTING|printf 'COMPOSE_FILE=x\n' > opensearch/.env
-internal_users|LISTING|printf 'admin: {}\n' > opensearch/secrets/os_internal_users
-manifest|MODULE-JSON|sub module.json '"language": "opensearch"' '"language": "mysql"'
-pin_digest|IMAGE-PIN|sub opensearch/compose.yml 02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464 0000000000000000000000000000000000000000000000000000000000000000
-pin_latest|IMAGE-PIN|sub opensearch/image.lock 'opensearch.tag = 3.10.1' 'opensearch.tag = latest'
-stale|STALE|sub opensearch/image.lock 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
-env_password|SECRETS|sub opensearch/compose.yml '      DISABLE_INSTALL_DEMO_CONFIG: "true"' '      DISABLE_INSTALL_DEMO_CONFIG: "true"\n      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "x"'
-argv_password|SECRETS|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --password=abc'
-url_password|SECRETS|sub opensearch/compose.observability.yml '--es.uri=https://opensearch:9200' '--es.uri=https://u:p@opensearch:9200'
-example_real|SECRETS|printf 'hunter2hunter2' > opensearch/secrets/os_app_ro_password.example
-hash_argv|SECRETS|sub opensearch/bootstrap/hash-passwords.sh '-env OS_PW' '-p secretvalue'
-curl_u|SECRETS|printf 'curl -%s admin:%s https://x\n' u admin >> opensearch/bootstrap/healthcheck.sh
-privileged|COMPOSE|sub opensearch/compose.yml '    entrypoint: ["sh", "/bootstrap/secadmin.sh"]' '    entrypoint: ["sh", "/bootstrap/secadmin.sh"]\n    privileged: true'
-hostnet|COMPOSE|sub opensearch/compose.yml '    entrypoint: ["sh", "/bootstrap/hash-passwords.sh"]' '    entrypoint: ["sh", "/bootstrap/hash-passwords.sh"]\n    network_mode: host'
-port_all|COMPOSE|sub opensearch/compose.yml '"127.0.0.1:${OS_PORT:-}:9200"' '"${OS_PORT:-}:9200"'
-port_flow|COMPOSE|sub opensearch/compose.yml '      - "127.0.0.1:${OS_PORT:-}:9200"' '      - { target: 9200, published: 9200 }'
-heap|COMPOSE|sub opensearch/compose.yml '-Xmx512m' '-Xmx900m'
-caps|COMPOSE|sub opensearch/compose.observability.yml 'cap_drop: [ALL]' 'cap_drop: [NET_RAW]'
-rootuser|COMPOSE|sub opensearch/compose.yml 'user: "1000:1000"' 'user: "0:0"'
-docker_sock|COMPOSE|sub opensearch/compose.yml '      - ./bootstrap:/bootstrap:ro' '      - ./bootstrap:/bootstrap:ro\n      - /var/run/docker.sock:/var/run/docker.sock'
-extra_service|COMPOSE|sub opensearch/compose.observability.yml 'secrets: [os_ca, os_monitor_cert, os_monitor_key]' 'secrets: [os_ca, os_monitor_cert, os_monitor_key]\n  extra:\n    image: x'
-skip_verify|COMPOSE|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --es.ssl-skip-verify'
-bare_compose|WRAPPER|printf 'docker compose up -d\n' >> opensearch/bootstrap/healthcheck.sh
-wrapper_env|WRAPPER|sub opensearch/bootstrap/lib.sh '--env-file /dev/null' '--env-file .env'
-sec_off|CONF|sub opensearch/conf/opensearch.yml 'plugins.security.disabled: false' 'plugins.security.disabled: true'
-sec_off_nested|CONF|sub opensearch/conf/opensearch.yml 'plugins.security.disabled: false' 'plugins:\n  security:\n    disabled: true'
-dup_key|CONF|printf 'action.destructive_requires_name: false\n' >> opensearch/conf/opensearch.yml
-destructive|CONF|sub opensearch/conf/opensearch.yml 'action.destructive_requires_name: true' 'action.destructive_requires_name: false'
-autocreate|CONF|sub opensearch/conf/opensearch.yml 'action.auto_create_index: "+.opendistro-*,+.opensearch-*,+.plugins-*,-*"' 'action.auto_create_index: true'
-tls_off|CONF|sub opensearch/conf/opensearch.yml 'plugins.security.ssl.http.enabled: true' 'plugins.security.ssl.http.enabled: false'
-demo_cert|CONF|sub opensearch/conf/opensearch.yml 'plugins.security.ssl.http.pemcert_filepath: /run/secrets/os_node_cert' 'plugins.security.ssl.http.pemcert_filepath: config/esnode.pem'
-unknown_key|CONF|printf 'plugins.security.audit.type: debug\n' >> opensearch/conf/opensearch.yml
-table_weak|CONF|sub opensearch/conf/settings.table 'plugins.security.disabled	false' 'plugins.security.disabled	true'
-demo_installer|CONF|sub opensearch/compose.yml 'DISABLE_INSTALL_DEMO_CONFIG: "true"' 'DISABLE_INSTALL_DEMO_CONFIG: "false"'
-anon|SECURITY|sub opensearch/bootstrap/security/config.yml 'anonymous_auth_enabled: false' 'anonymous_auth_enabled: true'
-ro_write|SECURITY|sub opensearch/bootstrap/security/roles.yml '"indices:admin/validate/query*"' '"indices:admin/validate/query*", "indices:data/write/*"'
-role_star|SECURITY|sub opensearch/bootstrap/security/roles.yml 'cluster_permissions: [cluster_monitor, "cluster:admin/snapshot/get"' 'cluster_permissions: ["*", "cluster:admin/snapshot/get"'
-map_extra|SECURITY|sub opensearch/bootstrap/security/roles_mapping.yml 'app_ro: {users: [app_ro]}' 'app_ro: {users: [app_ro, app_rw]}'
-admin_user|SECURITY|sub opensearch/bootstrap/security/roles_mapping.yml 'monitor: {users: [monitor]}' 'monitor: {users: [monitor, admin]}'
-strict_off|SCHEMA|sub opensearch/schemas/app-orders.mappings.json '"dynamic": "strict"' '"dynamic": true'
-fields_limit|SCHEMA|sub opensearch/schemas/app-orders.settings.json '"limit": 40' '"limit": 100000'
-float_money|SCHEMA|sub opensearch/schemas/app-orders.mappings.json '"type": "long"' '"type": "double"'
-no_retention|SCHEMA|sub opensearch/schemas/app-orders.ism.json '{ "delete": {} }' '{ "read_only": {} }'
-oversharded|SCHEMA|sub opensearch/schemas/app-orders.settings.json '"number_of_shards": 1' '"number_of_shards": 50'
-text_no_analyzer|SCHEMA|sub opensearch/schemas/app-orders.mappings.json '"analyzer": "app_text"' '"analyzer": "nope"'
-window|SCHEMA|sub opensearch/schemas/app-orders.settings.json '"max_result_window": 1000' '"max_result_window": 1000000'
-remove_index|MIGRATION|printf '{"description":"x","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove_index":{"index":"app-orders-000001"}}]}}]}\n' > opensearch/migrations/0008_rm.json
-create_settings|MIGRATION|printf '{"description":"x","ops":[{"method":"PUT","path":"/app-x-1","body":{"settings":{"number_of_replicas":0}}}]}\n' > opensearch/migrations/0008_s.json
-replicas|SCHEMA|sub opensearch/schemas/app-orders.settings.json '"auto_expand_replicas": "0-1"' '"auto_expand_replicas": "0-0"'
-gap|MIGRATION|mv opensearch/migrations/0003_orders_index_template.json opensearch/migrations/0009_orders_index_template.json
-bad_op|MIGRATION|printf '{"description":"x","ops":[{"method":"PUT","path":"/_cluster/settings","body":{}}]}\n' > opensearch/migrations/0008_cluster_settings.json
-ledger_op|MIGRATION|printf '{"description":"x","ops":[{"method":"PUT","path":"/app-os_migrations","body":{}},{"method":"POST","path":"/os_migrations/_delete_by_query","body":{}}]}\n' > opensearch/migrations/0008_ledger.json
-no_lock|MIGRATION|sub opensearch/bootstrap/migrate.py '_create/_lock' '_doc/_lock'
-no_guard|MIGRATION|sub opensearch/bootstrap/migrate.py 'max_docs' 'max_documents'
-http_ok|MIGRATION|sub opensearch/bootstrap/osclient.py 'create_default_context(cafile' 'create_default_context(capath'
-leading_wc|QUERY|printf '{"index":"app-orders","body":{"size":10,"query":{"wildcard":{"customer_email":{"value":"*example.com"}}}}}\n' > opensearch/queries/bad.json; cp opensearch/gates/expect/order_by_number.json opensearch/gates/expect/bad.json
-type_mismatch|QUERY|sub opensearch/gates/expect/orders_by_customer_recent.json '"customer_id": "keyword"' '"customer_id": "text"'
-no_negative|QUERY|rm opensearch/gates/negative/leading_wildcard.json opensearch/gates/negative/script_score.json opensearch/gates/negative/deep_from.json
-gate_lost|QUERY|sub opensearch/gates/query_gate.py 'strict_dynamic_mapping_exception' 'something_else'
-lint_size|QUERY|sub opensearch/gates/query_lint.py 'MAX_SIZE = 100' 'MAX_SIZE = 10000000'
-orphan_metric|METRICS|printf 'elasticsearch_orphan_total   # nothing\n' >> opensearch/observability/required-metrics.txt
-unknown_metric|METRICS|sub opensearch/observability/alerts/opensearch.rules.yml 'expr: elasticsearch_clusterinfo_up == 0' 'expr: elasticsearch_made_up == 0'
-no_alert_test|ALERT-TEST|sub opensearch/observability/alerts/opensearch.rules.yml 'alert: OpenSearchDown' 'alert: OpenSearchDownX'
-no_annotation|ALERT-TEST|sub opensearch/observability/alerts/opensearch.rules.yml '          summary: "OpenSearch is not reachable by its exporter"' '          sum: "x"'
-runbook_anchor|RUNBOOK|sub opensearch/observability/RUNBOOK.md '## OpenSearchDown' '## OpenSearchDownn'
-no_restore|BACKUP|sub opensearch/README.md 'rename_pattern' 'rename'
-no_repo|BACKUP|sub opensearch/conf/opensearch.yml 'path.repo: ["/usr/share/opensearch/snapshots"]' 'path.repo: ["/tmp"]'
-client_tls|CLIENT|sub opensearch/CLIENT.md 'VERIFY' 'skip'
+override|LISTING|unexpected file opensearch/compose.override.yml|printf 'services: {}\n' > opensearch/compose.override.yml
+dotenv|LISTING|unexpected file opensearch/.env|printf 'COMPOSE_FILE=x\n' > opensearch/.env
+internal_users|LISTING|unexpected file opensearch/secrets/os_internal_users|printf 'admin: {}\n' > opensearch/secrets/os_internal_users
+manifest|MODULE-JSON|module.json is not the database/opensearch unit|sub module.json '"language": "opensearch"' '"language": "mysql"'
+pin_digest|IMAGE-PIN|opensearch: image opensearchproject/opensearch:3.10.1@sha256|sub opensearch/compose.yml 02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464 0000000000000000000000000000000000000000000000000000000000000000
+pin_latest|IMAGE-PIN|image.lock: opensearch.tag is 'latest'|sub opensearch/image.lock 'opensearch.tag = 3.10.1' 'opensearch.tag = latest'
+stale|STALE|image.lock verified_utc is 2532 days old|sub opensearch/image.lock 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
+env_password|SECRETS|opensearch: environment variable OPENSEARCH_INITIAL_ADMIN_PA|sub opensearch/compose.yml '      DISABLE_INSTALL_DEMO_CONFIG: "true"' '      DISABLE_INSTALL_DEMO_CONFIG: "true"\n      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "x"'
+argv_password|SECRETS|exporter: a credential-looking string in '--password=abc'|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --password=abc'
+url_password|SECRETS|exporter: a credential-looking string in '--es.uri=https://u|sub opensearch/compose.observability.yml '--es.uri=https://opensearch:9200' '--es.uri=https://u:p@opensearch:9200'
+example_real|SECRETS|opensearch/secrets/os_app_ro_password.example is not a chang|printf 'hunter2hunter2' > opensearch/secrets/os_app_ro_password.example
+hash_argv|SECRETS|hash-passwords.sh must hand the password to hash.sh through |sub opensearch/bootstrap/hash-passwords.sh '-env OS_PW' '-p secretvalue'
+curl_u|SECRETS|opensearch/bootstrap/healthcheck.sh puts a credential on a c|printf 'curl -%s admin:%s https://x\n' u admin >> opensearch/bootstrap/healthcheck.sh
+privileged|COMPOSE|securityadmin: key privileged is not allowed (privileged, ne|sub opensearch/compose.yml '    entrypoint: ["sh", "/bootstrap/secadmin.sh"]' '    entrypoint: ["sh", "/bootstrap/secadmin.sh"]\n    privileged: true'
+hostnet|COMPOSE|hasher: key network_mode is not allowed (privileged, network|sub opensearch/compose.yml '    entrypoint: ["sh", "/bootstrap/hash-passwords.sh"]' '    entrypoint: ["sh", "/bootstrap/hash-passwords.sh"]\n    network_mode: host'
+port_all|COMPOSE|opensearch: port '${OS_PORT:-}:9200' must bind 127.0.0.1 wit|sub opensearch/compose.yml '"127.0.0.1:${OS_PORT:-}:9200"' '"${OS_PORT:-}:9200"'
+port_flow|COMPOSE|opensearch: published port without host_ip 127.0.0.1|sub opensearch/compose.yml '      - "127.0.0.1:${OS_PORT:-}:9200"' '      - { target: 9200, published: 9200 }'
+heap|COMPOSE|opensearch: -Xms and -Xmx must both be set and equal|sub opensearch/compose.yml '-Xmx512m' '-Xmx900m'
+caps|COMPOSE|exporter: cap_drop must be [ALL]|sub opensearch/compose.observability.yml 'cap_drop: [ALL]' 'cap_drop: [NET_RAW]'
+rootuser|COMPOSE|opensearch: user must be a non-root uid|sub opensearch/compose.yml 'user: "1000:1000"' 'user: "0:0"'
+docker_sock|COMPOSE|opensearch: mount '/var/run/docker.sock:/var/run/docker.sock|sub opensearch/compose.yml '      - ./bootstrap:/bootstrap:ro' '      - ./bootstrap:/bootstrap:ro\n      - /var/run/docker.sock:/var/run/docker.sock'
+extra_service|COMPOSE|service extra is not in the allowlist|sub opensearch/compose.observability.yml 'secrets: [os_ca, os_monitor_cert, os_monitor_key]' 'secrets: [os_ca, os_monitor_cert, os_monitor_key]\n  extra:\n    image: x'
+skip_verify|COMPOSE|exporter must use verified https|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --es.ssl-skip-verify'
+bare_compose|WRAPPER|opensearch/bootstrap/healthcheck.sh calls docker compose dir|printf 'docker compose up -d\n' >> opensearch/bootstrap/healthcheck.sh
+wrapper_env|WRAPPER|lib.sh dc() lost '--env-file /dev/null'|sub opensearch/bootstrap/lib.sh '--env-file /dev/null' '--env-file .env'
+sec_off|CONF|plugins.security.disabled is 'true', the table requires 'fal|sub opensearch/conf/opensearch.yml 'plugins.security.disabled: false' 'plugins.security.disabled: true'
+sec_off_nested|CONF|plugins.security.disabled is 'true', the table requires 'fal|sub opensearch/conf/opensearch.yml 'plugins.security.disabled: false' 'plugins:\n  security:\n    disabled: true'
+dup_key|CONF|opensearch/conf/opensearch.yml: duplicate key action.destruc|printf 'action.destructive_requires_name: false\n' >> opensearch/conf/opensearch.yml
+destructive|CONF|action.destructive_requires_name is 'false', the table requi|sub opensearch/conf/opensearch.yml 'action.destructive_requires_name: true' 'action.destructive_requires_name: false'
+autocreate|CONF|action.auto_create_index is 'true', the table requires '+.op|sub opensearch/conf/opensearch.yml 'action.auto_create_index: "+.opendistro-*,+.opensearch-*,+.plugins-*,-*"' 'action.auto_create_index: true'
+tls_off|CONF|plugins.security.ssl.http.enabled is 'false', the table requ|sub opensearch/conf/opensearch.yml 'plugins.security.ssl.http.enabled: true' 'plugins.security.ssl.http.enabled: false'
+demo_cert|CONF|plugins.security.ssl.http.pemcert_filepath must point under |sub opensearch/conf/opensearch.yml 'plugins.security.ssl.http.pemcert_filepath: /run/secrets/os_node_cert' 'plugins.security.ssl.http.pemcert_filepath: config/esnode.pem'
+unknown_key|CONF|setting plugins.security.audit.type is not in the allowlist|printf 'plugins.security.audit.type: debug\n' >> opensearch/conf/opensearch.yml
+table_weak|CONF|settings.table does not match its pinned checksum (a row was|sub opensearch/conf/settings.table 'plugins.security.disabled	false' 'plugins.security.disabled	true'
+demo_installer|CONF|the demo installer must be disabled (DISABLE_INSTALL_DEMO_CO|sub opensearch/compose.yml 'DISABLE_INSTALL_DEMO_CONFIG: "true"' 'DISABLE_INSTALL_DEMO_CONFIG: "false"'
+anon|SECURITY|config.yml: anonymous_auth_enabled must be false|sub opensearch/bootstrap/security/config.yml 'anonymous_auth_enabled: false' 'anonymous_auth_enabled: true'
+ro_write|SECURITY|role app_ro differs from the allowlist (least privilege cont|sub opensearch/bootstrap/security/roles.yml '"indices:admin/validate/query*"' '"indices:admin/validate/query*", "indices:data/write/*"'
+role_star|SECURITY|role monitor differs from the allowlist (least privilege con|sub opensearch/bootstrap/security/roles.yml 'cluster_permissions: [cluster_monitor, "cluster:admin/snapshot/get"' 'cluster_permissions: ["*", "cluster:admin/snapshot/get"'
+map_extra|SECURITY|role mapping app_ro must map exactly the user app_ro (no bac|sub opensearch/bootstrap/security/roles_mapping.yml 'app_ro: {users: [app_ro]}' 'app_ro: {users: [app_ro, app_rw]}'
+admin_user|SECURITY|role mapping monitor must map exactly the user monitor (no b|sub opensearch/bootstrap/security/roles_mapping.yml 'monitor: {users: [monitor]}' 'monitor: {users: [monitor, admin]}'
+strict_off|SCHEMA|mappings: dynamic must be strict|sub opensearch/schemas/app-orders.mappings.json '"dynamic": "strict"' '"dynamic": true'
+fields_limit|SCHEMA|mapping.total_fields.limit must be set and <= 1000|sub opensearch/schemas/app-orders.settings.json '"limit": 40' '"limit": 100000'
+float_money|SCHEMA|mappings.total_cents is double (money and quantities are int|sub opensearch/schemas/app-orders.mappings.json '"type": "long"' '"type": "double"'
+no_retention|SCHEMA|ISM has no delete (retention) state|sub opensearch/schemas/app-orders.ism.json '{ "delete": {} }' '{ "read_only": {} }'
+oversharded|SCHEMA|number_of_shards must be exactly 1 and auto_expand_replicas |sub opensearch/schemas/app-orders.settings.json '"number_of_shards": 1' '"number_of_shards": 50'
+text_no_analyzer|SCHEMA|mappings.notes is text without a defined analyzer|sub opensearch/schemas/app-orders.mappings.json '"analyzer": "app_text"' '"analyzer": "nope"'
+window|SCHEMA|max_result_window must be <= 10000 (deep from+size)|sub opensearch/schemas/app-orders.settings.json '"max_result_window": 1000' '"max_result_window": 1000000'
+remove_index|MIGRATION|migrations/0008_rm.json: aliases: only add / remove actions |printf '{"description":"x","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove_index":{"index":"app-orders-000001"}}]}}]}\n' > opensearch/migrations/0008_rm.json
+create_settings|MIGRATION|migrations/0008_s.json: create_index: an index create may ca|printf '{"description":"x","ops":[{"method":"PUT","path":"/app-x-1","body":{"settings":{"number_of_replicas":0}}}]}\n' > opensearch/migrations/0008_s.json
+replicas|SCHEMA|number_of_shards must be exactly 1 and auto_expand_replicas |sub opensearch/schemas/app-orders.settings.json '"auto_expand_replicas": "0-1"' '"auto_expand_replicas": "0-0"'
+mig_close|MIGRATION|migrations/0008_x.json: POST /app-orders-000001/_close is no|printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/app-orders-000001/_close"}]}' > opensearch/migrations/0008_x.json
+mig_delete_by_query|MIGRATION|migrations/0008_x.json: POST /app-orders-000001/_delete_by_q|printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/app-orders-000001/_delete_by_query","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_update_by_query|MIGRATION|migrations/0008_x.json: POST /app-orders-000001/_update_by_q|printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/app-orders-000001/_update_by_query","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_forcemerge|MIGRATION|migrations/0008_x.json: POST /app-orders-000001/_forcemerge |printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/app-orders-000001/_forcemerge"}]}' > opensearch/migrations/0008_x.json
+mig_snapshot_delete|MIGRATION|migrations/0008_x.json: DELETE /_snapshot/fs-local/s1 is not|printf '%s\n' '{"description":"x","ops":[{"method":"DELETE","path":"/_snapshot/fs-local/s1"}]}' > opensearch/migrations/0008_x.json
+mig_security_api|MIGRATION|migrations/0008_x.json: PUT /_plugins/_security/api/roles/x |printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/_plugins/_security/api/roles/x","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_cluster_settings|MIGRATION|migrations/0008_x.json: PUT /_cluster/settings is not an all|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/_cluster/settings","body":{"persistent":{}}}]}' > opensearch/migrations/0008_x.json
+mig_reindex_remote|MIGRATION|migrations/0008_x.json: reindex: only {source: {index}, dest|printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/_reindex","body":{"source":{"index":"app-a-1","remote":{"host":"http://x:9200"}},"dest":{"index":"app-b-1"}}}]}' > opensearch/migrations/0008_x.json
+mig_reindex_query|MIGRATION|migrations/0008_x.json: reindex: only {source: {index}, dest|printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/_reindex","body":{"source":{"index":"app-a-1","query":{"match_all":{}}},"dest":{"index":"app-b-1"}}}]}' > opensearch/migrations/0008_x.json
+mig_percent|MIGRATION|path '/app-%6Frders-000009': percent-encoding, query strings|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-%6Frders-000009","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_double_slash|MIGRATION|path '//app-x-1': percent-encoding, query strings, double or|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"//app-x-1","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_trailing_slash|MIGRATION|path '/app-x-1/': percent-encoding, query strings, double or|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-x-1/","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_lower_method|MIGRATION|migrations/0008_x.json: method 'put' must be an exact upper-|printf '%s\n' '{"description":"x","ops":[{"method":"put","path":"/app-x-1","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_comma_names|MIGRATION|path '/app-a,app-b/_settings': percent-encoding, query strin|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-a,app-b/_settings","body":{"index.refresh_interval":"5s"}}]}' > opensearch/migrations/0008_x.json
+mig_wildcard_name|MIGRATION|path '/app-*/_settings': percent-encoding, query strings, do|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-*/_settings","body":{"index.refresh_interval":"5s"}}]}' > opensearch/migrations/0008_x.json
+mig_all|MIGRATION|path '/_all/_settings': percent-encoding, query strings, dou|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/_all/_settings","body":{"index.refresh_interval":"5s"}}]}' > opensearch/migrations/0008_x.json
+mig_dot_segment|MIGRATION|path '/app-x-1/../_cluster/settings': percent-encoding, quer|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-x-1/../_cluster/settings","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_query_string|MIGRATION|path '/app-x-1?wait_for_active_shards=0': percent-encoding, |printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-x-1?wait_for_active_shards=0","body":{}}]}' > opensearch/migrations/0008_x.json
+mig_mapping_dynamic|MIGRATION|migrations/0008_x.json: add_mapping: only {properties: {...}|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-orders-000001/_mapping","body":{"properties":{"f":{"type":"keyword"}},"dynamic":true}}]}' > opensearch/migrations/0008_x.json
+mig_untyped_field|MIGRATION|migrations/0008_x.json: add_mapping: field f needs an explic|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-orders-000001/_mapping","body":{"properties":{"f":{}}}}]}' > opensearch/migrations/0008_x.json
+mig_settings_key|MIGRATION|migrations/0008_x.json: update_settings: setting key(s) ['in|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-orders-000001/_settings","body":{"index":{"blocks":{"write":false}}}}]}' > opensearch/migrations/0008_x.json
+mig_remove_index|MIGRATION|migrations/0008_x.json: aliases: only add / remove actions (|printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove_index":{"index":"app-orders-000001"}}]}}]}' > opensearch/migrations/0008_x.json
+mig_alias_wildcard_remove|MIGRATION|migrations/0008_x.json: aliases: index must be an app-* name|printf '%s\n' '{"description":"x","ops":[{"method":"POST","path":"/_aliases","body":{"actions":[{"remove":{"index":"app-*","alias":"app-x"}}]}}]}' > opensearch/migrations/0008_x.json
+mig_repo_type|MIGRATION|migrations/0008_x.json: snapshot_repo: only an fs repository|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/_snapshot/r","body":{"type":"url","settings":{"url":"http://x"}}}]}' > opensearch/migrations/0008_x.json
+mig_template_foreign|MIGRATION|migrations/0008_x.json: index_template: index_patterns must |printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/_index_template/t","body":{"index_patterns":["*"],"template":{}}}]}' > opensearch/migrations/0008_x.json
+mig_delete_noguard|MIGRATION|migrations/0008_x.json: DELETE needs destructive:true and gu|printf '%s\n' '{"description":"x","ops":[{"method":"DELETE","path":"/app-orders-000001"}]}' > opensearch/migrations/0008_x.json
+mig_delete_wild|MIGRATION|path '/app-*': percent-encoding, query strings, double or tr|printf '%s\n' '{"description":"x","ops":[{"method":"DELETE","path":"/app-*"}]}' > opensearch/migrations/0008_x.json
+role_index_only|SECURITY|role app_ro differs from the allowlist (least privilege cont|sub opensearch/bootstrap/security/roles.yml '"indices:admin/validate/query*"' '"indices:admin/validate/query*", "indices:data/write/*"'
+perm_table|SECURITY|conf/permissions.json does not match its pinned checksum|sub opensearch/conf/permissions.json 'indices:data/read/mget*' 'indices:data/read/mget'
+mig_role_wide|SECURITY|role migrator differs from the allowlist (least privilege co|sub opensearch/bootstrap/security/roles.yml '"indices:admin/delete"' '"indices:admin/delete", "indices:admin/close*"'
+mig_ignore_other|MIGRATION|ignore_error_types may only name resource_already_exists_exception|printf '%s\n' '{"description":"x","ops":[{"method":"PUT","path":"/app-x-1","body":{},"ignore_error_types":["security_exception"]}]}' > opensearch/migrations/0008_x.json
+gap|MIGRATION|migrations/0004_orders_ism_policy.json: numbers must be cont|mv opensearch/migrations/0003_orders_index_template.json opensearch/migrations/0009_orders_index_template.json
+bad_op|MIGRATION|migrations/0008_cluster_settings.json: PUT /_cluster/setting|printf '{"description":"x","ops":[{"method":"PUT","path":"/_cluster/settings","body":{}}]}\n' > opensearch/migrations/0008_cluster_settings.json
+ledger_op|MIGRATION|migrations/0008_ledger.json: POST /os_migrations/_delete_by_|printf '{"description":"x","ops":[{"method":"PUT","path":"/app-os_migrations","body":{}},{"method":"POST","path":"/os_migrations/_delete_by_query","body":{}}]}\n' > opensearch/migrations/0008_ledger.json
+no_lock|MIGRATION|migrate.py lost '_create/_lock'|sub opensearch/bootstrap/migrate.py '_create/_lock' '_doc/_lock'
+no_guard|MIGRATION|migrate.py lost 'max_docs'|sub opensearch/bootstrap/migrate.py 'max_docs' 'max_documents'
+http_ok|MIGRATION|osclient.py must verify TLS and refuse http|sub opensearch/bootstrap/osclient.py 'create_default_context(cafile' 'create_default_context(capath'
+leading_wc|QUERY|queries/bad.json: leading wildcard on customer_email: it can|printf '{"index":"app-orders","body":{"size":10,"query":{"wildcard":{"customer_email":{"value":"*example.com"}}}}}\n' > opensearch/queries/bad.json; cp opensearch/gates/expect/order_by_number.json opensearch/gates/expect/bad.json
+type_mismatch|QUERY|queries/orders_by_customer_recent.json: field customer_id is|sub opensearch/gates/expect/orders_by_customer_recent.json '"customer_id": "keyword"' '"customer_id": "text"'
+no_negative|QUERY|fewer than five negative queries|rm opensearch/gates/negative/leading_wildcard.json opensearch/gates/negative/script_score.json opensearch/gates/negative/deep_from.json
+gate_lost|QUERY|query_gate.py lost 'strict_dynamic_mapping_exception'|sub opensearch/gates/query_gate.py 'strict_dynamic_mapping_exception' 'something_else'
+lint_size|QUERY|negative gates/negative/unbounded_size.json is not refused b|sub opensearch/gates/query_lint.py 'MAX_SIZE = 100' 'MAX_SIZE = 10000000'
+orphan_metric|METRICS|elasticsearch_orphan_total is used by no alert and is not ma|printf 'elasticsearch_orphan_total   # nothing\n' >> opensearch/observability/required-metrics.txt
+unknown_metric|METRICS|OpenSearchDown uses elasticsearch_made_up which is not in re|sub opensearch/observability/alerts/opensearch.rules.yml 'expr: elasticsearch_clusterinfo_up == 0' 'expr: elasticsearch_made_up == 0'
+no_alert_test|ALERT-TEST|OpenSearchDownX has no test where it fires|sub opensearch/observability/alerts/opensearch.rules.yml 'alert: OpenSearchDown' 'alert: OpenSearchDownX'
+no_annotation|ALERT-TEST|OpenSearchDown lacks annotation summary|sub opensearch/observability/alerts/opensearch.rules.yml '          summary: "OpenSearch is not reachable by its exporter"' '          sum: "x"'
+runbook_anchor|RUNBOOK|OpenSearchDown: runbook anchor is not a heading of RUNBOOK.m|sub opensearch/observability/RUNBOOK.md '## OpenSearchDown' '## OpenSearchDownn'
+no_restore|BACKUP|README.md lost 'rename_pattern'|sub opensearch/README.md 'rename_pattern' 'rename'
+no_repo|BACKUP|path.repo must be the snapshots mount|sub opensearch/conf/opensearch.yml 'path.repo: ["/usr/share/opensearch/snapshots"]' 'path.repo: ["/tmp"]'
+client_tls|CLIENT|CLIENT.md lost 'VERIFY'|sub opensearch/CLIENT.md 'VERIFY' 'skip'
 LIST
 )
 N=0
-while IFS='|' read -r name rule cmd; do
+while IFS='|' read -r name rule msg cmd; do
   [ -n "$name" ] || continue
   while [ "$(jobs -r | wc -l)" -ge 4 ]; do wait -n; done
-  run_one "$name" "$rule" "$cmd" >"$T/m/$name.res" 2>&1 &
+  run_one "$name" "$rule" "$msg" "$cmd" >"$T/m/$name.res" 2>&1 &
   N=$((N + 1))
 done <<<"$MUTS"
 wait

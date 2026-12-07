@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opensearch-live.sh - needs Docker; NOT run in CI. Brings the module's single-node stack up in its OWN compose project (unique name),
-# shellcheck disable=SC2015,SC2016,SC2181  # ok/ko never fail, so A && B || C is an if/else here; the JSON bodies are single-quoted on purpose
+# shellcheck disable=SC2016  # the JSON bodies are single-quoted on purpose
 # loads the security configuration, applies the migrations, then proves against the RUNNING node:
 #   settings   every row of conf/settings.table read back from _nodes/settings (security rows by behaviour: the plugin hides them)
 #   auth       anonymous 401, plain HTTP refused, TLS 1.1 refused, default admin:admin refused, client-certificate login works,
@@ -16,9 +16,10 @@ ROOT=${OS_LIVE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 U=$ROOT/opensearch
 # shellcheck source=/dev/null
 . "$U/bootstrap/lib.sh"
-PASS=0; FAILN=0
+PASS=0; FAILN=0; SKIPN=0
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 ko() { FAILN=$((FAILN + 1)); printf 'FAIL %s\n' "$1"; }
+skip() { SKIPN=$((SKIPN + 1)); printf 'SKIP %s\n' "$1"; }
 chk() { if [ "$2" = "$3" ]; then ok "$1"; else ko "$1 (got '$2', want '$3')"; fi; }
 for t in docker curl python3 openssl; do command -v "$t" >/dev/null || { echo "FAIL missing tool $t"; exit 1; }; done
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/os-live.XXXXXX"); chmod 0700 "$TMP"
@@ -36,7 +37,7 @@ bash "$U/bootstrap/security-init.sh" "$TMP/sec" >/dev/null 2>"$TMP/init.err" || 
 S=$TMP/sec; CA=$S/os_ca
 D up -d opensearch >"$TMP/up.log" 2>&1 || { cat "$TMP/up.log"; die "compose up"; }
 D run --rm -T securityadmin >"$TMP/sa.log" 2>&1 || { tail -5 "$TMP/sa.log"; die "securityadmin"; }
-D up -d --wait opensearch exporter >"$TMP/up2.log" 2>&1 || { tail -5 "$TMP/up2.log"; die "node never became healthy"; }
+D up -d --wait --wait-timeout 90 opensearch exporter >"$TMP/up2.log" 2>&1 || { tail -5 "$TMP/up2.log"; die "node never became healthy"; }
 PORT=$(D port opensearch 9200 | head -1 | sed 's/.*://'); EPORT=$(D port exporter 9114 | head -1 | sed 's/.*://')
 URL=https://127.0.0.1:$PORT
 ok "stack up (project $PROJ, TLS on $PORT)"
@@ -64,7 +65,8 @@ PY
 done < "$U/conf/settings.table"
 # ---- auth and TLS behaviour
 chk "anonymous request is 401" "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" "$URL/")" 401
-curl -s -o /dev/null --max-time 5 "http://127.0.0.1:$PORT/"; [ $? -ne 0 ] && ok "plain HTTP is refused" || ko "plain HTTP answered"
+curl -s -o /dev/null --max-time 5 "http://127.0.0.1:$PORT/"; rc=$?
+case $rc in 52|56|35) ok "plain HTTP is refused (curl rc $rc: the TLS port rejects a cleartext request)";; *) ko "plain HTTP probe rc $rc (0 = answered, 7 = nothing listening, 28 = timeout): not a refusal";; esac
 tlsv() { python3 -I - "$PORT" "$CA" "$1" <<'PY'
 import socket, ssl, sys
 v = {"1.3": ssl.TLSVersion.TLSv1_3, "1.2": ssl.TLSVersion.TLSv1_2}[sys.argv[3]]
@@ -76,13 +78,65 @@ PY
 }
 chk "TLS 1.3 is served" "$(tlsv 1.3)" TLSv1.3
 chk "TLS 1.2 is served" "$(tlsv 1.2)" TLSv1.2
-echo | timeout 8 openssl s_client -connect "127.0.0.1:$PORT" -tls1_1 -CAfile "$CA" >/dev/null 2>&1; [ $? -ne 0 ] && ok "TLS 1.1 is refused (a local refusal by an old client also passes: see README limits)" || ko "TLS 1.1 accepted"
-curl -s -o /dev/null --max-time 5 "$URL/"; [ $? -ne 0 ] && ok "an unverified client (no CA) is refused by curl" || ko "server certificate accepted without the CA"
+tlsold() { python3 -I - "$PORT" "$CA" <<'PY'
+import socket, ssl, sys
+try:
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); c.load_verify_locations(sys.argv[2]); c.check_hostname = False
+    c.set_ciphers("ALL:@SECLEVEL=0"); c.minimum_version = ssl.TLSVersion.TLSv1; c.maximum_version = ssl.TLSVersion.TLSv1_1
+except (ValueError, ssl.SSLError) as e:
+    print("skip local client cannot speak TLS 1.0/1.1: %s" % e); sys.exit()
+try:
+    with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5) as s, c.wrap_socket(s) as t: print("accepted " + str(t.version()))
+except ssl.SSLError as e:
+    m = str(e).lower(); print("refused" if ("protocol version" in m or "alert" in m or "wrong version" in m) else "skip local handshake failure: %s" % e)
+except OSError as e: print("error %s" % e)
+PY
+}
+r11=$(tlsold); case $r11 in refused) ok "TLS 1.0/1.1 is refused by the server (protocol-version alert)";; skip*) skip "TLS 1.0/1.1 refusal NOT proven: $r11";; *) ko "TLS 1.0/1.1 probe: $r11";; esac
+curl -s -o /dev/null --max-time 5 "$URL/"; rc=$?; chk "an unverified client (no CA) is refused by curl (rc 60)" "$rc" 60
 chk "default admin:admin is refused" "$(printf 'user = "admin:admin"\n' | curl -s -K - -o /dev/null -w '%{http_code}' --cacert "$CA" "$URL/")" 401
 chk "client-certificate login (CN=monitor) works" "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" --cert "$S/os_monitor_cert" --key "$S/os_monitor_key" "$URL/_cluster/health")" 200
 chk "app_rw login works with a password made of & ' \\ \$ \" and a space" "$(req app_rw GET /_cluster/health)" 403
 chk "config.yml: anonymous auth is off (cluster health without credentials)" "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" "$URL/_cluster/health")" 401
-req app_rw GET "/_plugins/_security/authinfo" >/dev/null; grep -q '"user_name":"app_rw"' "$TMP/out" && ok "app_rw authenticates as app_rw" || ko "app_rw did not authenticate"
+req app_rw GET "/_plugins/_security/authinfo" >/dev/null
+if grep -q '"user_name":"app_rw"' "$TMP/out"; then ok "app_rw authenticates as app_rw"; else ko "app_rw did not authenticate: $(head -c 200 "$TMP/out")"; fi
+# ---- the pinned permission set: every role, mapping and user read back through the security API with the admin certificate
+adm() { curl -sS --max-time 20 --cacert "$CA" --cert "$S/os_secadmin_cert" --key "$S/os_secadmin_key" "$URL$1" -o "$2" -w '%{http_code}'; }
+for e in roles rolesmapping internalusers; do chk "security API $e readable with the admin certificate" "$(adm "/_plugins/_security/api/$e" "$TMP/sec_$e.json")" 200; done
+chk "whoami with the admin certificate" "$(adm /_plugins/_security/whoami "$TMP/who_admin.json")" 200
+chk "whoami with the monitor certificate" "$(curl -sS --max-time 20 --cacert "$CA" --cert "$S/os_monitor_cert" --key "$S/os_monitor_key" "$URL/_plugins/_security/whoami" -o "$TMP/who_mon.json" -w '%{http_code}')" 200
+python3 -I - "$U/conf/permissions.json" "$TMP" >"$TMP/perm.out" 2>&1 <<'PY'
+import json, sys
+t = json.load(open(sys.argv[1])); d = sys.argv[2]
+L = lambda n: json.load(open("%s/%s.json" % (d, n)))
+roles, maps, users, wa, wm = L("sec_roles"), L("sec_rolesmapping"), L("sec_internalusers"), L("who_admin"), L("who_mon")
+bad, got = [], {}
+for n, r in roles.items():
+    if r.get("static"):
+        continue  # built-in roles shipped by the plugin, allowlisted by the flag the API itself sets
+    if r.get("tenant_permissions") or any(x.get(k) for x in r.get("index_permissions", []) for k in ("dls", "fls", "masked_fields")):
+        bad.append("role %s carries tenant / dls / fls / masking permissions" % n)
+    got[n] = {"cluster": sorted(r.get("cluster_permissions", [])), "index": sorted([sorted(x["index_patterns"]), sorted(x["allowed_actions"])] for x in r.get("index_permissions", []))}
+for n in sorted(set(got) | set(t["roles"])):
+    if n not in got: bad.append("role %s is MISSING from the cluster" % n)
+    elif n not in t["roles"]: bad.append("role %s is EXTRA on the cluster" % n)
+    elif got[n] != t["roles"][n]:
+        gc, tc = set(got[n]["cluster"]), set(t["roles"][n]["cluster"])
+        gi = {(tuple(p), a) for p, ac in got[n]["index"] for a in ac}; ti = {(tuple(p), a) for p, ac in t["roles"][n]["index"] for a in ac}
+        bad.append("role %s differs: cluster extra %s missing %s; index extra %s missing %s" % (n, sorted(gc - tc), sorted(tc - gc), sorted(gi - ti), sorted(ti - gi)))
+gm = {n: m for n, m in maps.items() if not roles.get(n, {}).get("static")}
+if {n: m.get("users") for n, m in gm.items()} != t["mappings"]: bad.append("role mappings differ: %s vs %s" % ({n: m.get("users") for n, m in gm.items()}, t["mappings"]))
+for n, m in gm.items():
+    if m.get("backend_roles") or m.get("hosts") or m.get("and_backend_roles"): bad.append("mapping %s carries backend_roles / hosts" % n)
+if sorted(users) != sorted(t["users"]): bad.append("internal users differ: %s vs %s" % (sorted(users), sorted(t["users"])))
+for n, u in users.items():
+    if u.get("backend_roles") or u.get("attributes"): bad.append("user %s carries backend_roles / attributes" % n)
+if wa.get("is_admin") is not True or "".join(wa.get("dn", "").split()) != t["admin_dn"][0]: bad.append("admin certificate whoami: %s" % wa)
+if wm.get("is_admin") is not False: bad.append("the monitor certificate is an admin: %s" % wm)
+print("\n".join(bad) or "equal")
+sys.exit(1 if bad else 0)
+PY
+pr=$?; chk "roles, role mappings, users and admin DN equal conf/permissions.json (set equality, both directions)" "$pr" 0; [ "$pr" -eq 0 ] || sed 's/^/  /' "$TMP/perm.out"
 # ---- migrations
 mig >"$TMP/mig.out" 2>&1; chk "migrations apply (rc)" "$?" 0
 chk "migrations are idempotent (second run applies nothing)" "$(mig 2>&1 | grep -c applied)" 0
@@ -110,7 +164,9 @@ DR=$?; cat "$TMP/drill.out"; chk "restored count and sha256 match the source" "$
 # ---- metrics
 sleep 6; curl -s "http://127.0.0.1:$EPORT/metrics" >"$TMP/metrics.txt"
 chk "exporter reports elasticsearch_clusterinfo_up 1" "$(grep -c '^elasticsearch_clusterinfo_up{.*} 1$' "$TMP/metrics.txt")" 1
-while read -r m _; do case $m in ''|'#'*) continue;; esac; grep -q "^${m}[{ ]" "$TMP/metrics.txt" && ok "metric $m present" || ko "metric $m ABSENT from the scrape"; done < "$U/observability/required-metrics.txt"
+while read -r m _; do case $m in ''|'#'*) continue;; esac
+  if grep -q "^${m}[{ ]" "$TMP/metrics.txt"; then ok "metric $m present"; else ko "metric $m ABSENT from the scrape"; fi
+done < "$U/observability/required-metrics.txt"
 # ---- migration runner under stress, on a scratch copy of the unit
 W=$TMP/w; mkdir -p "$W/migrations" "$W/schemas"; cp "$U"/migrations/*.json "$W/migrations/"; cp "$U"/schemas/*.json "$W/schemas/"
 mig --dir "$W/migrations" --after-lock "$TMP/lock.ready" --hold 6 >"$TMP/a.out" 2>&1 &
@@ -130,14 +186,29 @@ chk "the guarded index is still there" "$(req migrator GET /app-scratch-1/_count
 printf '%s\n' '{"description":"drop scratch","destructive":true,"guard":{"max_docs":10},"ops":[{"method":"DELETE","path":"/app-scratch-1"}]}' >"$W/migrations/0009_drop_scratch.json"
 mig --dir "$W/migrations" --destructive >/dev/null 2>&1; chk "DELETE within the guard succeeds" "$?" 0
 chk "the index is gone" "$(req migrator GET /app-scratch-1/_count)" 404
-printf '%s\n' '{"description":"half","ops":[{"method":"PUT","path":"/_component_template/half-ok","body":{"template":{"settings":{"index":{"number_of_shards":1}}}}},{"method":"PUT","path":"/_component_template/half-bad","body":{"template":{"mappings":{"properties":{"x":{"type":"nonsense"}}}}}}]}' >"$W/migrations/0010_half_failed.json"
+wf() { printf '%s\n' "$2" >"$W/migrations/$1"; }
+wf 0010_scratch2_index.json '{"description":"scratch2","ops":[{"method":"PUT","path":"/app-scratch-2","body":{}}]}'
+wf 0011_scratch2_field.json '{"description":"add a field","ops":[{"method":"PUT","path":"/app-scratch-2/_mapping","body":{"properties":{"f1":{"type":"keyword"}}}}]}'
+mig --dir "$W/migrations" >/dev/null 2>&1; chk "an index create and an ADD-field mapping change apply" "$?" 0
+wf 0012_retype.json '{"description":"retype","ops":[{"method":"PUT","path":"/app-scratch-2/_mapping","body":{"properties":{"f1":{"type":"text"}}}}]}'
+mig --dir "$W/migrations" >"$TMP/retype.out" 2>&1; chk "retyping an existing field is refused (exit 5)" "$?" 5
+rm -f "$W/migrations/0012_retype.json"
+wf 0012_lower.json '{"description":"lower replicas","ops":[{"method":"PUT","path":"/app-scratch-2/_settings","body":{"index":{"number_of_replicas":0}}}]}'
+mig --dir "$W/migrations" >/dev/null 2>&1; chk "lowering number_of_replicas needs the destructive mode (exit 5)" "$?" 5
+rm -f "$W/migrations/0012_lower.json"
+wf 0012_reindex.json '{"description":"reindex onto an existing index","ops":[{"method":"POST","path":"/_reindex","body":{"source":{"index":"app-scratch-2"},"dest":{"index":"app-orders-000001"}}}]}'
+mig --dir "$W/migrations" >/dev/null 2>&1; chk "a reindex whose destination exists needs the destructive mode (exit 5)" "$?" 5
+rm -f "$W/migrations/0012_reindex.json"
+printf '%s\n' '{"description":"half","ops":[{"method":"PUT","path":"/_component_template/half-ok","body":{"template":{"settings":{"index":{"number_of_shards":1}}}}},{"method":"PUT","path":"/_component_template/half-bad","body":{"template":{"mappings":{"dynamic":"strict","properties":{"x":{"type":"nonsense"}}}}}}]}' >"$W/migrations/0012_half_failed.json"
 mig --dir "$W/migrations" >"$TMP/half.out" 2>&1; chk "a migration failing halfway exits 1" "$?" 1
 chk "its first op stays applied (nothing is transactional)" "$(req migrator GET /_component_template/half-ok)" 200
 chk "its second op did not land" "$(req migrator GET /_component_template/half-bad)" 404
 mig --dir "$W/migrations" >/dev/null 2>&1; chk "the next run refuses the DIRTY file (exit 6)" "$?" 6
-req migrator POST /os_migrations/_refresh >/dev/null; req migrator GET /os_migrations/_doc/0010 >/dev/null; grep -Eq "\"status\": ?\"started\"" "$TMP/out" && ok "ledger shows 0010 as started" || { ko "ledger lost the dirty state"; head -c 300 "$TMP/out"; echo; }
+req migrator POST /os_migrations/_refresh >/dev/null; chk "ledger doc 0012 readable" "$(req migrator GET /os_migrations/_doc/0012)" 200
+if grep -Eq "\"status\": ?\"started\"" "$TMP/out"; then ok "ledger shows 0012 as started"; else ko "ledger lost the dirty state: $(head -c 300 "$TMP/out")"; fi
 sed -i.bak 's/orders settings/ORDERS/; s/"description": "component template: settings and analysis for orders"/"description": "edited"/' "$W/migrations/0001_orders_settings_component.json"; rm -f "$W/migrations/"*.bak
-rm -f "$W/migrations/0010_half_failed.json"; mig --dir "$W/migrations" >/dev/null 2>&1; chk "an edited applied file is refused (checksum drift, exit 4)" "$?" 4
+rm -f "$W/migrations/0012_half_failed.json"; mig --dir "$W/migrations" >/dev/null 2>&1; chk "an edited applied file is refused (checksum drift, exit 4)" "$?" 4
 mig --unlock >/dev/null 2>&1; chk "--unlock is idempotent" "$?" 0
-echo "live: $PASS PASS, $FAILN FAIL"
+[ "$FAILN" -eq 0 ] || dump
+echo "live: $PASS PASS, $FAILN FAIL, $SKIPN SKIP"
 [ "$FAILN" -eq 0 ] && { echo "FAIL 0"; exit 0; } || exit 1

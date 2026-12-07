@@ -32,21 +32,119 @@ from osclient import Client  # noqa: E402
 
 LEDGER = "os_migrations"
 NAME = r"[a-z][a-z0-9_-]{0,60}"
-ALLOWED = [  # (method, path regex): an ALLOWLIST; anything else is refused before anything runs
-    ("PUT", r"^/_component_template/%s$" % NAME),
-    ("PUT", r"^/_index_template/%s$" % NAME),
-    ("PUT", r"^/_plugins/_ism/policies/%s$" % NAME),
-    ("PUT", r"^/app-%s$" % NAME),
-    ("POST", r"^/_aliases$"),
-    ("PUT", r"^/_snapshot/%s$" % NAME),
+ANAME = r"app-[a-z0-9][a-z0-9_-]{0,60}"
+# The ALLOWLIST: every operation kind this runner supports, as (kind, METHOD, path regex over the PARSED path). Anything else is refused
+# before the cluster is touched: _close, _delete_by_query, _update_by_query, _forcemerge, snapshot delete, security API calls,
+# _cluster/settings writes, wildcard / comma / _all index names, percent-encoded or double-slash or trailing-slash spellings.
+KINDS = [
+    ("component_template", "PUT", r"^/_component_template/%s$" % NAME),
+    ("index_template", "PUT", r"^/_index_template/%s$" % NAME),
+    ("ism_policy", "PUT", r"^/_plugins/_ism/policies/%s$" % NAME),
+    ("create_index", "PUT", r"^/%s$" % ANAME),
+    ("aliases", "POST", r"^/_aliases$"),
+    ("add_mapping", "PUT", r"^/%s/_mapping$" % ANAME),
+    ("update_settings", "PUT", r"^/%s/_settings$" % ANAME),
+    ("reindex", "POST", r"^/_reindex$"),
+    ("snapshot_repo", "PUT", r"^/_snapshot/%s$" % NAME),
+    ("delete_index", "DELETE", r"^/%s$" % ANAME),
 ]
-DESTRUCTIVE = [("DELETE", r"^/app-%s$" % NAME)]
+SETTINGS_OK = {"index.refresh_interval", "index.number_of_replicas", "index.search.slowlog.threshold.query.warn",
+               "index.search.slowlog.threshold.query.info", "index.search.slowlog.threshold.fetch.warn"}
 FILE_RE = re.compile(r"^(\d{4})_([a-z][a-z0-9_]*)\.json$")
+DUR = {"m": 60, "h": 3600, "d": 86400}
 
 
-def die(code, msg):
-    print("migrate: " + msg, file=sys.stderr)
-    sys.exit(code)
+def flat(d, pre=""):
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict) and v:
+            out.update(flat(v, pre + k + "."))
+        else:
+            out[pre + k] = v
+    return out
+
+
+def norm_path(p):
+    """Refuse (fail closed) every spelling that a matcher and the server might read differently."""
+    if not isinstance(p, str) or not p.startswith("/") or len(p) > 200:
+        die(2, "path %r is not a plain absolute path" % (p,))
+    if re.search(r"[%?#\\\s\x00-\x1f,*]|//|/\.{1,2}(/|$)", p) or (len(p) > 1 and p.endswith("/")) or "_all" in p.split("/"):
+        die(2, "path %r: percent-encoding, query strings, double or trailing slashes, dot segments, commas, wildcards and _all are refused" % p)
+    return p
+
+
+def classify(name, op):
+    m, p = op["method"], norm_path(op["path"])
+    if m != m.upper() or m not in ("PUT", "POST", "DELETE"):
+        die(2, "%s: method %r must be an exact upper-case PUT, POST or DELETE" % (name, m))
+    for kind, km, rx in KINDS:
+        if m == km and re.match(rx, p):
+            return kind
+    die(2, "%s: %s %s is not an allowed migration operation" % (name, m, p))
+
+
+def check_body(name, kind, op, doc):
+    b = op.get("body")
+    if kind != "delete_index" and not isinstance(b, dict):
+        die(2, "%s: %s needs an object body" % (name, kind))
+    bad = lambda why: die(2, "%s: %s: %s" % (name, kind, why))
+    if op.get("ignore_error_types", ["resource_already_exists_exception"]) != ["resource_already_exists_exception"]:
+        bad("ignore_error_types may only name resource_already_exists_exception")
+    if kind == "create_index":
+        if set(b) - {"aliases"} or any(set(v or {}) - {"is_write_index"} for v in (b.get("aliases") or {}).values()):
+            bad("an index create may carry only aliases (settings and mappings come from the template)")
+    elif kind == "aliases":
+        if set(b) != {"actions"}:
+            bad("only {actions: [...]}")
+        for act in b["actions"]:
+            if list(act) not in (["add"], ["remove"]):
+                bad("only add / remove actions (remove_index would delete an index)")
+            kk, v = next(iter(act.items()))
+            if set(v) - {"index", "alias", "is_write_index"} or not re.fullmatch(r"app-[a-z0-9][a-z0-9_-]*", str(v.get("alias", ""))):
+                bad("add/remove take index, alias (app-*), is_write_index only")
+            if not re.fullmatch(r"app-[a-z0-9][a-z0-9_-]*" + (r"\*?" if kk == "add" else ""), str(v.get("index", ""))):
+                bad("index must be an app-* name (a trailing * only on add)")
+    elif kind == "add_mapping":
+        if set(b) != {"properties"}:
+            bad("only {properties: {...}}: dynamic and other mapping keys are not changed here")
+        def walk(props):
+            for f, d in props.items():
+                if not isinstance(d, dict) or ("type" not in d and "properties" not in d) or d.get("dynamic", "strict") != "strict":
+                    bad("field %s needs an explicit type (objects: dynamic strict)" % f)
+                if "properties" in d:
+                    walk(d["properties"])
+        walk(b["properties"])
+    elif kind == "update_settings":
+        fl = flat(b)
+        if not fl or set(fl) - SETTINGS_OK:
+            bad("setting key(s) %s are not allowlisted" % sorted(set(fl) - SETTINGS_OK))
+    elif kind == "reindex":
+        s, d = b.get("source"), b.get("dest")
+        if set(b) != {"source", "dest"} or not isinstance(s, dict) or not isinstance(d, dict) or set(s) != {"index"} or set(d) != {"index"}:
+            bad("only {source: {index}, dest: {index}}: a remote or query source is refused")
+        if not (isinstance(s["index"], str) and isinstance(d["index"], str) and re.fullmatch(ANAME, s["index"]) and re.fullmatch(ANAME, d["index"]) and s["index"] != d["index"]):
+            bad("source and dest must be two distinct concrete app-* indices")
+    elif kind == "component_template":
+        if set(b) - {"template", "_meta", "version"} or set(b.get("template", {})) - {"settings", "mappings"}:
+            bad("only template.settings / template.mappings")
+        if "mappings" in b.get("template", {}) and b["template"]["mappings"].get("dynamic") != "strict":
+            bad("template mappings must be dynamic strict")
+    elif kind == "index_template":
+        if set(b) - {"index_patterns", "composed_of", "priority", "template", "_meta", "version"} or "data_stream" in b:
+            bad("keys outside index_patterns, composed_of, priority, template, _meta, version")
+        if not b.get("index_patterns") or any(not re.fullmatch(r"app-[a-z0-9][a-z0-9_-]*-?\*?", x) for x in b["index_patterns"]):
+            bad("index_patterns must be app-* patterns")
+    elif kind == "ism_policy":
+        if set(b) != {"policy"} or any(not str(x.get("index_patterns", [""])[0]).startswith("app-") for x in b["policy"].get("ism_template", [])):
+            bad("only {policy} whose ism_template patterns are app-*")
+    elif kind == "snapshot_repo":
+        st = b.get("settings", {})
+        if b.get("type") != "fs" or set(b) != {"type", "settings"} or set(st) - {"location", "compress", "max_snapshot_bytes_per_sec"} or not str(st.get("location", "")).startswith("/usr/share/opensearch/snapshots/") or ".." in st.get("location", ""):
+            bad("only an fs repository under the snapshots path")
+    elif kind == "delete_index":
+        g = doc.get("guard") or {}
+        if doc.get("destructive") is not True or not isinstance(g.get("max_docs"), int) or g["max_docs"] < 0:
+            die(5, "%s: DELETE needs destructive:true and guard.max_docs" % name)
 
 
 def load(unit, path):
@@ -57,8 +155,10 @@ def load(unit, path):
     h = hashlib.sha256(raw)
     ops = []
     for op in doc["ops"]:
-        if set(op) - {"method", "path", "body", "body_file", "ignore_error_types"} or "method" not in op or "path" not in op:
+        if not isinstance(op, dict) or set(op) - {"method", "path", "body", "body_file", "ignore_error_types"} or "method" not in op or "path" not in op:
             die(2, "%s: bad op %r" % (path, op))
+        if op.get("ignore_error_types", ["resource_already_exists_exception"]) != ["resource_already_exists_exception"]:
+            die(2, "%s: ignore_error_types may only name resource_already_exists_exception" % path)
         if "body_file" in op:
             bf = os.path.realpath(os.path.join(unit, op["body_file"]))
             if not bf.startswith(os.path.realpath(unit) + os.sep) or not bf.endswith(".json"):
@@ -72,24 +172,79 @@ def load(unit, path):
 
 def validate(name, doc, ops, destructive):
     for op in ops:
-        m, p = op["method"], op["path"].split("?")[0]
-        if LEDGER in p or p.startswith("/.") or "*" in p or "_all" in p.split("/"):
-            die(2, "%s: path %s is refused (ledger, system index or wildcard)" % (name, p))
-        if any(m == mm and re.match(rx, p) for mm, rx in ALLOWED):
-            b = op.get("body")
-            if m == "PUT" and p.startswith("/app-") and set(b or {}) - {"aliases"}:
-                die(2, "%s: an index create may carry only aliases (settings and mappings come from the template)" % name)
-            if p == "/_aliases":  # alias add / switch only: remove_index would delete an index
-                for act in (b or {}).get("actions", []):
-                    if list(act) not in (["add"], ["remove"]) or set(next(iter(act.values()))) - {"index", "alias", "is_write_index"}:
-                        die(2, "%s: _aliases accepts add/remove with index, alias, is_write_index only" % name)
-            continue
-        if any(m == mm and re.match(rx, p) for mm, rx in DESTRUCTIVE):
-            g = doc.get("guard") or {}
-            if not (doc.get("destructive") is True and isinstance(g.get("max_docs"), int) and g["max_docs"] >= 0):
-                die(5, "%s: DELETE needs destructive:true and guard.max_docs" % name)
-            continue  # the --destructive flag and the document count are checked when the file is about to RUN (applied files are skipped)
-        die(2, "%s: %s %s is not an allowed migration operation" % (name, m, p))
+        check_body(name, classify(name, op), op, doc)
+
+
+def dur(x):
+    return int(x[:-1]) * DUR[x[-1]] if re.fullmatch(r"\d+[mhd]", str(x)) else None
+
+
+def lowering(c, kind, op):
+    """Return a reason when this op, applied to the LIVE cluster, would destroy or shorten something; None when it only adds."""
+    p, b = op["path"], op.get("body") or {}
+    if kind == "update_settings":
+        s, r = c.call("GET", p.replace("/_settings", "/_settings/index.number_of_replicas?flat_settings=true"))
+        cur = next(iter(r.values()))["settings"].get("index.number_of_replicas") if s == 200 and isinstance(r, dict) and r else None
+        new = flat(b).get("index.number_of_replicas")
+        if new is not None and (cur is None or int(new) < int(cur)):
+            return "lowers number_of_replicas"
+    if kind == "add_mapping":
+        s, r = c.call("GET", p.replace("/_mapping", "/_mapping"))
+        if s != 200:
+            return "cannot read the current mapping (HTTP %s)" % s
+        cur = next(iter(r.values()))["mappings"].get("properties", {})
+        def conflict(old, new):
+            for f, d in new.items():
+                if f in old:
+                    if "properties" in d and "properties" in old[f]:
+                        x = conflict(old[f]["properties"], d["properties"])
+                        if x:
+                            return x
+                    elif {k: v for k, v in d.items() if k != "properties"} != {k: v for k, v in old[f].items() if k != "properties"}:
+                        return "retypes field %s" % f
+            return None
+        return conflict(cur, b["properties"])
+    if kind == "component_template":
+        s, r = c.call("GET", p)
+        if s == 200:
+            old = r["component_templates"][0]["component_template"]["template"]
+            new = b.get("template", {})
+            def lost(o, n):
+                for f, d in o.items():
+                    if f not in n:
+                        return "drops field %s" % f
+                    if "properties" in d and "properties" in n[f]:
+                        x = lost(d["properties"], n[f]["properties"])
+                        if x:
+                            return x
+                    elif {k: v for k, v in d.items() if k != "properties"} != {k: v for k, v in n[f].items() if k != "properties"}:
+                        return "retypes field %s" % f
+                return None
+            x = lost(old.get("mappings", {}).get("properties", {}), new.get("mappings", {}).get("properties", {}))
+            if x:
+                return x
+            fo, fn = flat(old.get("settings", {})), flat(new.get("settings", {}))
+            for k in ("index.number_of_replicas", "index.auto_expand_replicas"):
+                if k in fo and (k not in fn or str(fn[k]) < str(fo[k])):
+                    return "lowers or drops %s" % k
+    if kind == "ism_policy":
+        s, r = c.call("GET", p)
+        if s == 200:
+            def ret(pol):
+                return [dur(t.get("conditions", {}).get("min_index_age")) for st in pol["states"] for t in st.get("transitions", []) if st.get("name") == "delete" or t.get("state_name") == "delete"]
+            o, n = ret(r["policy"]), ret(b["policy"])
+            if any(x is not None for x in o) and (not n or min(x or 0 for x in n) < min(x or 0 for x in o)):
+                return "shortens retention"
+    if kind == "reindex":
+        s, r = c.call("GET", "/" + b["dest"]["index"])
+        if s == 200:
+            return "the destination index exists"
+    return None
+
+
+def die(code, msg):
+    print("migrate: " + msg, file=sys.stderr)
+    sys.exit(code)
 
 
 def main():
@@ -159,14 +314,21 @@ def main():
                 continue
             if row and row["status"] == "started" and not a.retry_dirty:
                 die(6, "%s is DIRTY (started, never finished): inspect the cluster, then re-run with --retry-dirty" % f)
-            if any(op["method"] == "DELETE" for op in ops) and not a.destructive:
-                die(5, "%s: DELETE refused without --destructive" % f)
-            for op in ops:  # the document-count guard runs BEFORE the ledger says `started`: a refusal leaves nothing dirty
-                if op["method"] == "DELETE":
-                    idx = op["path"].split("?")[0].lstrip("/")
-                    s, r = c.call("GET", "/%s/_count" % idx)
-                    if s != 200 or r["count"] > doc["guard"]["max_docs"]:
-                        die(5, "%s: %s holds %s documents, guard.max_docs is %s: refused" % (f, idx, r.get("count") if s == 200 else "?", doc["guard"]["max_docs"]))
+            for op in ops:  # classify against the LIVE cluster BEFORE the ledger says `started`: a refusal leaves nothing dirty
+                kind = classify(f, op)
+                why = "deletes an index" if kind == "delete_index" else lowering(c, kind, op)
+                if why:
+                    g = doc.get("guard") or {}
+                    if doc.get("destructive") is not True or not a.destructive or not isinstance(g.get("max_docs"), int):
+                        die(5, "%s: %s %s %s: only a file with destructive:true and guard.max_docs, run with --destructive, may do that" % (f, op["method"], op["path"], why))
+                    tgt = g.get("index") or op["path"].split("?")[0].strip("/").split("/")[0]
+                    if kind in ("reindex",):
+                        tgt = op["body"]["dest"]["index"]
+                    s2, r2 = c.call("GET", "/%s/_count" % tgt)
+                    if s2 == 200 and r2["count"] > g["max_docs"]:
+                        die(5, "%s: %s holds %s documents, guard.max_docs is %s: refused" % (f, tgt, r2["count"], g["max_docs"]))
+                    if s2 not in (200, 404):
+                        die(5, "%s: cannot count %s (HTTP %s): refused" % (f, tgt, s2))
             now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             led_doc = {"version": ver, "name": f, "checksum": cks, "status": "started", "started_at": now}
             s, r = c.call("PUT", "/%s/_doc/%s?refresh=true" % (LEDGER, ver), led_doc)
