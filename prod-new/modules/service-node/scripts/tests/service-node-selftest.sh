@@ -86,7 +86,7 @@ amutant() { # name file old new why: the literal mutation must apply and go RED 
   fresh
   if ! rsub "$2" "$3" "$4"; then bad "$1: the mutation did not apply"; return; fi
   out="$("$check" "$work/u" || true)"
-  if grep '^FAIL alert-rules' <<<"$out" | grep -qF -- "$5"; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
+  if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$5"* ]]; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
 }
 amutant "runbook heading removed"        observability/RUNBOOK.md '## SvcMetricsAbsent' '## Gone' 'SvcMetricsAbsent runbook anchor'
 amutant "alert heading only in a code fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'```\n## SvcMetricsAbsent\n```' 'SvcMetricsAbsent runbook anchor'
@@ -101,16 +101,16 @@ amutant "alert with only a firing case"  observability/alerts/node.rules.test.ym
 amutant "alert with only a quiet case"   observability/alerts/node.rules.test.yml $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: Other\n    exp_alerts:\n    - exp_labels:' 'SvcMetricsAbsent has no firing case'
 fresh; rm "$work/u/observability/alerts/node.rules.test.yml"
 out="$("$check" "$work/u" || true)"
-if grep '^FAIL alert-rules' <<<"$out" | grep -qF 'has no sibling node.rules.test.yml'; then ok "rules file without its test -> RED (alert-rules)"; else bad "rules file without its test stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling node.rules.test.yml'* ]]; then ok "rules file without its test -> RED (alert-rules)"; else bad "rules file without its test stayed green: $out"; fi
 fresh; rm "$work/u/observability/alerts/node.rules.yml"
 out="$("$check" "$work/u" || true)"
-if grep '^FAIL alert-rules' <<<"$out" | grep -qF 'has no sibling rules file'; then ok "test file without its rules -> RED (alert-rules)"; else bad "test file without its rules stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling rules file'* ]]; then ok "test file without its rules -> RED (alert-rules)"; else bad "test file without its rules stayed green: $out"; fi
 fresh; printf 'x\n' >"$work/u/observability/alerts/extra.txt"
 out="$("$check" "$work/u" || true)"
-if grep '^FAIL alert-rules' <<<"$out" | grep -qF 'extra.txt is not'; then ok "stray file in observability/alerts -> RED (alert-rules)"; else bad "stray file in alerts stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'extra.txt is not'* ]]; then ok "stray file in observability/alerts -> RED (alert-rules)"; else bad "stray file in alerts stayed green: $out"; fi
 fresh; printf 'x\n' >"$work/u/observability/notes.md"
 out="$("$check" "$work/u" || true)"
-if grep '^FAIL alert-rules' <<<"$out" | grep -qF 'notes.md is outside the allowlist'; then ok "stray file in observability -> RED (alert-rules)"; else bad "stray file in observability stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'notes.md is outside the allowlist'* ]]; then ok "stray file in observability -> RED (alert-rules)"; else bad "stray file in observability stayed green: $out"; fi
 
 lanes() { (cd "$work/u" && gates/lanes-cover.sh >/dev/null 2>&1); }
 fresh; if lanes; then ok "control: every test is in a lane"; else bad "lanes control red"; fi
