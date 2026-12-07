@@ -30,6 +30,12 @@ mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
   if [[ -z $3 ]]; then rm -f "$f"; else cp "$work/orig" "$f"; fi
   if grep -q "^FAIL $rule:" <<<"$out"; then echo "RED   $rule  ($2: ${3:0:40})"; pass=$((pass + 1)); else echo "NOT-RED $rule ($2): ${out:0:200}"; fail=$((fail + 1)); fi
 }
+keep() { # keep <relfile> <from> <to>: a LEGITIMATE edit; the check must stay green (guards the rule against false reds)
+  local f="$t/kafka/$1" out c; cp "$f" "$work/orig"; c="$(<"$f")"
+  [[ $c == *"$2"* ]] || { echo "  vacuous: '$2' not in $1"; fail=$((fail + 1)); return; }
+  printf '%s\n' "${c/"$2"/"$3"}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
+  if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN ok-edit ($1: ${2:0:40})"; pass=$((pass + 1)); else echo "FALSE-RED ($1): ${out:0:200}"; fail=$((fail + 1)); fi
+}
 mut PIN-LOCK image.lock 'kafka.digest = sha256:833b' 'kafka.digest = sha256:83'
 mut PIN-COMPOSE compose.yml '4.4.0@sha256:833b867a' '4.4.0@sha256:933b867a'
 mut PIN-COMPOSE compose.observability.yml 'v1.11.0@sha256:54d4296c5b8ce01232f6762e06cbc3eec25887c0b5c5940ccb9e891ac7fc51d8' 'latest'
@@ -65,6 +71,15 @@ mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md
 mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' 'runbook_url: "RUNBOOK.md#KafkaExporterDown"'
 mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' "runbook_url: \"RUNBOOK.md#KafkaBrokerDown\"${NL}          runbook_url: \"RUNBOOK.md#KafkaBrokerDown\""
 mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' 'runbook_url: "RUNBOOK.md#KafkaExporterDown"'
+# a runbook_url inside a `description: |` block scalar is text, not the key (the real key replaced by it)
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' "description: |${NL}            runbook_url: \"RUNBOOK.md#KafkaBrokerDown\""
+# a firing case for an alert the rules file does not define
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml '        exp_alerts: []' "        exp_alerts: []${NL}      - eval_time: 1m${NL}        alertname: GhostAlert${NL}        exp_alerts:${NL}          - exp_labels: {severity: warning}${NL}            exp_annotations:${NL}              runbook_url: \"RUNBOOK.md#GhostAlert\""
+# a second exp_alerts entry (another label set) WITHOUT the link is red; with it the case stays green
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaOfflinePartitions"' "runbook_url: \"RUNBOOK.md#KafkaOfflinePartitions\"${NL}          - exp_labels: {severity: critical, p: b}${NL}            exp_annotations:${NL}              summary: x"
+keep observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaOfflinePartitions"' "runbook_url: \"RUNBOOK.md#KafkaOfflinePartitions\"${NL}          - exp_labels: {severity: critical, p: b}${NL}            exp_annotations:${NL}              runbook_url: \"RUNBOOK.md#KafkaOfflinePartitions\""
+# the same in the test file: a runbook_url inside a `description: |` scalar under exp_annotations is text, not the key
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitions"' "description: |${NL}                runbook_url: \"RUNBOOK.md#KafkaUnderReplicatedPartitions\""
 mut EXPORTER-LP compose.observability.yml '--sasl.username=exporter' '--sasl.username=admin'
 mut CI-WIRED Makefile 'test rules' 'tst rules'
 mut CI-WIRED Makefile 'check-fast:' "check-fast:${NL}	bash ../scripts/kafka-check.sh .. --skip-conf"

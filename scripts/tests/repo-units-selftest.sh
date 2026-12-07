@@ -22,7 +22,7 @@ identity() {
 }
 cp_modules() { mkdir -p "$1"; for f in "$root"/prod-new/modules/*/scripts/repo_units.py; do m=${f%/scripts/repo_units.py}; m=${m##*/}; mkdir -p "$1/$m/scripts"; cp "$f" "$1/$m/scripts/"; done; }
 
-r=$(identity "$root/prod-new/modules")
+r=$(identity "${root}/prod-new/modules")
 n=${r#count=}; n=${n%% *}
 note "IDENTITY every module copy is byte-identical" "$([[ "$r" == *"differ: none" && "$n" -ge 5 ]] && echo 0 || echo 1)" "$r"
 cp_modules "$T/ok"; r2=$(identity "$T/ok"); note "IDENTITY gate is green on a scratch copy of the copies" "$([[ "$r2" == *"differ: none" ]] && echo 0 || echo 1)" "$r2"
