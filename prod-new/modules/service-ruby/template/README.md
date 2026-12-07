@@ -75,6 +75,21 @@ floors in `gates/coverage_floor.rb`. The hermetic `gates/unit-check.sh` pins eve
 CLOSES THE FILE SET: every file of the unit must be pinned, parsed or in a named class; symlinks, binary or undecodable files and
 anything under `vendor/`, `coverage/`, `.steep/` or `test/minitest/` fail. Residuals, not enforced: a dependency that monkeypatches a
 value class at load time, refinements from a gem, native extensions run at install (the lock's checksums fix the bytes).
+Who writes the test verdict: not the tests. `gates/run_tests.rb` (the parent) requires the child's exit status 0, a record carrying
+a per-run nonce that arrives on a pipe the parent made (the nonce lives in the reporter, tests may not name the constructs that reach it),
+that record's test list EQUAL to the `def test_*` methods the parent finds by parsing the test files, every result a pass, and line and
+branch coverage read from SimpleCov's own result file in a directory the parent made. Test sources have an allowlist too: no
+`define_method`, `method`, `send` family, `to_sym`, `to_proc`, `eval` family, `IO`, `Kernel`, `Exception`, no `rescue` but for named
+environment errors, no top-level code in a test file. NOT proven by any of this: that a test CAN fail. A test that asserts nothing real
+passes every gate here; mutation testing would catch it and this template has none (the maintained tool is commercially licensed), so
+review of the tests is the control.
+Calls WITH a receiver in core and orchestration are a closed set of value-class methods plus the zone's own and the injected ports'
+(`gates/boundary.rb` RECEIVER_OK); `class ::X`, a definition named like a builtin, a method named like a Kernel method, refinements and
+`using` fail at any depth. Lock: `BUNDLED WITH` must equal `BUNDLER_VERSION` in `image.lock` (an older version makes Bundler install it and
+skip CHECKSUMS), the gates run with `BUNDLE_VERSION=system` and `BUNDLE_FROZEN=true`, and the default gem volume is keyed on the lock's
+sha256, so a changed lock is always a cold install that Bundler verifies against the CHECKSUMS (old volumes: `docker volume rm`).
+Residual: a caller that overrides the container wrapper on the command line (`make check-fast IN=true`) runs nothing in the container;
+the shipped workflow passes `IN=./gates/in-ruby.sh` explicitly, a developer machine is not a gate.
 `gates/unit-check.sh` cannot pin itself. On a pull request the workflow takes the check from the BASE ref and fails when the copy
 differs outside its pin table (moved pins are annotated); a pull request that edits the workflow itself is not covered by code and needs
 repository settings: CODEOWNERS and a required review on `.github/` and `gates/`. `gates/*` (except the check) and the workflow ARE pinned.

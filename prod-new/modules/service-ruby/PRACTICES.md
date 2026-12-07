@@ -152,3 +152,20 @@ decisions are the template's, the reasons are ours.
   second run needs no network (`IN_RUBY_NETWORK=none make check-fast` passes warm). `BUNDLE_FROZEN=true` is in the gate's environment
   allowlist: the official image's `BUNDLE_APP_CONFIG` hides `.bundle/config`, so a bare `docker run ... bundle exec` is NOT frozen and
   re-resolves a drifted lock silently; through `gates/in-ruby.sh` the same drift is a failure and the lock is left untouched.
+
+## Fifth review lesson: who writes the verdict
+- The runner's verdict is not text. `gates/run_tests.rb` spawns the suite with a pipe (fd 3) and a nonce pipe (fd 4); the reporter in
+  `gates/child_run.rb` signs one JSON record; the parent requires exit 0, the nonce, a test list equal to the `def test_*` set found with Ripper,
+  all passes, and coverage from SimpleCov's result file in a parent-made directory (never stdout). A forged console summary, a redefined
+  `assert`, a swallowed exception list or an early exit each leave a missing record, a different test set or a failing result.
+- Test sources get the allowlist treatment (no dynamic callables, no process or output hooks, `rescue` only for named environment errors).
+  Residual, stated: nothing here shows a test CAN fail. A test that asserts nothing real is caught only by mutation testing, which this
+  template does not have (commercial licence), so test review is the control. Seeded faults in a copy (PRACTICES, earlier section) are
+  evidence, not a gate.
+- Receiver calls in core and orchestration are a closed method set, generated from the shipped zones and frozen. Names that shadow a Kernel
+  method are refused, because the receiverless allowlist includes the zone's own `def` names.
+- Lock: `BUNDLED WITH` pinned to the image's Bundler (image.lock BUNDLER_VERSION), `BUNDLE_VERSION=system` in the gate environment
+  (reproduced: with a lock saying 2.3.27 and one altered checksum, Bundler 4.0.20 downloads 2.3.27 and installs; with `system` it reports the
+  checksum mismatch), and the gem volume key includes the lock hash so an altered checksum cannot ride a warm cache.
+- The base-ref comparison accepts exactly one pin table with a strict line grammar. A repin moves hashes only; origins (rubygems.org
+  remote, lock sections) are checked by rules, not by the table. Every zone file holds the one module its path implies.

@@ -13,6 +13,7 @@
 #   lock-sources     the lock has one GEM section from rubygems.org, no GIT / PATH / PLUGIN sections
 #   lock-platforms   PLATFORMS is exactly {aarch64-linux-gnu, x86_64-linux-gnu}
 #   lock-checksums   a CHECKSUMS section covers every locked spec with a sha256, no extras
+#   lock-bundler     BUNDLED WITH equals BUNDLER_VERSION in image.lock (a lower version makes Bundler switch to it and ignore CHECKSUMS)
 #   lock-match       every Gemfile pin equals the locked version, every DEPENDENCIES entry is a Gemfile gem
 #   bundle-config    .bundle/config keys allowlisted (BUNDLE_PATH is NOT one: a local value beats the gate's env and defeats the gem cache); BUNDLE_FROZEN true; no BUNDLE_WITHOUT / mirror in dev
 #   magic-comment    `# frozen_string_literal: true` is the first line of every Ruby file
@@ -62,7 +63,7 @@ def read(rel):
 
 REQUIRED = ["Gemfile", "Gemfile.lock", ".ruby-version", ".bundle/config", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk",
             "Dockerfile", "image.lock", "production.yaml", "README.md", "config.ru", "config/puma.rb", "gates/boundary.rb",
-            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "observability/emitted-metrics.yaml", "observability/spans.yaml",
+            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "observability/emitted-metrics.yaml", "observability/spans.yaml",
             "sig/svc.rbs", "test/test_helper.rb", ".gitignore", ".dockerignore"]
 for r in REQUIRED:
     if read(r) is None: fail("files", "missing %s" % r)
@@ -82,7 +83,7 @@ def code_lines(src):
 
 # ---- pinned-infrastructure: files nobody edits are pinned by sha256 (parsers are NOT the control for them)
 INFRA = [".bundle/config", ".dockerignore", ".gitignore", ".rubocop.yml", ".ruby-version", "Dockerfile", "Makefile", "Steepfile", "image.lock",
-         "unit.mk", "config.ru", "config/puma.rb", "gates/boundary.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb"]
+         "unit.mk", "config.ru", "config/puma.rb", "gates/boundary.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb"]
 WORKFLOW = ".github/workflows/ruby-unit.yml"
 def sha(rel):
     try:
@@ -92,7 +93,7 @@ def sha(rel):
 PINS = {
     ".bundle/config": "85965b5630d46dde45d8aa138ba8faee97fa6d8a490e1ec7fb1c4569c62cd0cb",
     ".dockerignore": "186341b2045c5fe13a54c6263175b81fb99e936b73c9a01a3cc9359e145d51df",
-    ".github/workflows/ruby-unit.yml": "c4b76f74ac7614e9471c860b9d0a41d715c5e1e0e3d06cfdc176d65e52fe3847",
+    ".github/workflows/ruby-unit.yml": "eea9f901f09a081d5f8fe0d554f85cca97afa17c48436540d54c3668fbd581be",
     ".gitignore": "d42f99abdd19051fce0baa7b58d9273c9fafe04ad05346529a475288d2f8476b",
     ".rubocop.yml": "d4af8e8bb7163eb50c3f75b417da48803bfe121d0b5d18c419d7e606189a1d27",
     ".ruby-version": "5e6d0de69c342ec48070e2bdd9c68fe4c7ae9d59a01d1e3d5ddbff022da32828",
@@ -101,14 +102,15 @@ PINS = {
     "Steepfile": "c118338844281e8b8b722d4da8b07a2e16da3cc0e5603fcbfe9de79e8249554a",
     "config.ru": "f4f36eed77be529866f6ad1c65f45eb9beef49dd515d3aae609f2b4b302a88d8",
     "config/puma.rb": "4daec400d4b3793366e8afcf8b645b63fa84110113fda83e4b3fc817e21c6049",
-    "gates/boundary.rb": "dc0b4f71d1c23657b6bf4c0df20d9d7a174ead3deec577af2aba1b04ad7b7e38",
-    "gates/coverage.rb": "cf5a8049dcc694521b89bc54cd333e0d5a101d9a80664bffc28e9141a006b6ea",
+    "gates/boundary.rb": "f1b22c37391e28c111b06aa749d2263cded6049a648ec2d5fd7495e58df5d9e3",
+    "gates/child_run.rb": "f5c504b3ab5ef8ba7be05159fed29fb0981c59d0ef7c2172c017e3d18661e517",
+    "gates/coverage.rb": "2cb453353fb445e66dba38ae57df39ebac7c27b20489f9c54b79efd3d1fb867a",
     "gates/coverage_floor.rb": "efacbf606a4b401028289eb6715cec107d72c797d2239a200fc1f84156c19fe3",
     "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
-    "gates/in-ruby.sh": "dea359ff40e0ce081e6d66fb6ccfdd72808b7ce4def0c4908c193f494ccdb87c",
+    "gates/in-ruby.sh": "8efedd1561259f4a1d2887d5c234e35da94dc2d44ef60c3c3823cf79087840fd",
     "gates/live.sh": "cd65d8de33a75e63ac295d7c7009a9827cffd70bfb8665b6e222924411546296",
-    "gates/run_tests.rb": "0d63d25449143cdc4298feb3eb60ed218a7243698589928b95ba9f5d9ec5e69a",
-    "image.lock": "83fca991c297e2c38b07079e03f368bdfec7148280eb92ae31f8e928a26c5d95",
+    "gates/run_tests.rb": "ff652215e8c8b71aae61d0d659c15b4656d11b3493083a883923c4469a59a2a5",
+    "image.lock": "455b392d6a35f048813a7e897f031ef8b630b04ad142b095a97933a4c169e456",
     "unit.mk": "8f0a84731901cfdde10f788588b66a49a40d3f43b2ff477b7e97a1ee76abb64b",
 }
 # PINS-END
@@ -239,9 +241,12 @@ for ln in il.splitlines():
     k, _, v = ln.partition("=")
     images.setdefault(k, []).append(v)
 # ---- image-digest
-if sorted(images) != ["RUBY_BUILD_IMAGE", "RUBY_IMAGE"]: fail("image-digest", "image.lock keys are %s (want RUBY_BUILD_IMAGE and RUBY_IMAGE)" % sorted(images))
+if sorted(images) != ["BUNDLER_VERSION", "RUBY_BUILD_IMAGE", "RUBY_IMAGE"]: fail("image-digest", "image.lock keys are %s (want BUNDLER_VERSION, RUBY_BUILD_IMAGE and RUBY_IMAGE)" % sorted(images))
 for k, vs in images.items():
     if len(vs) != 1: fail("image-digest", "%s appears %d times" % (k, len(vs))); continue
+    if k == "BUNDLER_VERSION":
+        if not re.fullmatch(r"\d+\.\d+\.\d+", vs[0]): fail("image-digest", "BUNDLER_VERSION is not X.Y.Z")
+        continue
     mt = re.fullmatch(r"ruby:(\d+\.\d+)(?:\.\d+)?-([a-z0-9-]+)@sha256:[0-9a-f]{64}", vs[0])
     if not mt: fail("image-digest", "%s is not ruby:<tag>@sha256:<64 hex>" % k); continue
     if mt.group(1) != mm: fail("ruby-version", "%s tag is Ruby %s, .ruby-version is %s" % (k, mt.group(1), mm))
@@ -291,9 +296,10 @@ if plat != ["aarch64-linux-gnu", "x86_64-linux-gnu"]: fail("lock-platforms", "PL
 if "CHECKSUMS" not in secs: fail("lock-checksums", "the lock has no CHECKSUMS section (Bundler 4 writes it; regenerate with bundle lock)")
 else:
     sums = {}
+    nsums = 0
     for l in secs["CHECKSUMS"]:
         mt = re.fullmatch(r"  ([A-Za-z0-9_.-]+) \((\d[^)]*)\) sha256=([0-9a-f]{64})", l)
-        if mt: sums[(mt.group(1), mt.group(2))] = 1
+        if mt: sums[(mt.group(1), mt.group(2))] = 1; nsums += 1
         elif l.strip(): fail("lock-checksums", "malformed checksum line: %s" % l.strip()[:50])
     if set(sums) != set(specs): fail("lock-checksums", "CHECKSUMS and GEM specs differ: %s" % sorted(set(sums) ^ set(specs))[:3])
 if len(specs) < 40: fail("lock-sources", "only %d locked specs found (an unparsed lock proves nothing)" % len(specs))
@@ -312,7 +318,11 @@ for l in deps:
 for n, v in pins.items():
     if n not in depnames: fail("lock-match", "Gemfile gem %s is not a lock dependency" % n)
     if locked.get(n) != v: fail("lock-match", "Gemfile pins %s %s, the lock has %s" % (n, v, locked.get(n)))
+bw = [l.strip() for l in secs.get("BUNDLED WITH", []) if l.strip()]
+pinned_bundler = (images.get("BUNDLER_VERSION") or [None])[0]
 if "BUNDLED WITH" not in secs: fail("lock-sources", "no BUNDLED WITH")
+elif bw != [pinned_bundler]: fail("lock-bundler", "BUNDLED WITH is %s, the pinned image's Bundler is %s (a different version makes Bundler switch to it and skip CHECKSUMS)" % (bw, pinned_bundler))
+if "CHECKSUMS" in secs and nsums != len(specs): fail("lock-checksums", "%d checksum lines for %d locked gem+platform specs" % (nsums, len(specs)))
 
 # ---- bundle-config
 cfg = {}

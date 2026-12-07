@@ -109,6 +109,16 @@ jobs:
             echo "::notice::The base ref has no gates/unit-check.sh: a new unit, nothing to compare against."
             exit 0
           fi
+          for f in "$base" gates/unit-check.sh; do
+            if [ "$(grep -c '^# PINS-BEGIN$' "$f")" != 1 ] || [ "$(grep -c '^# PINS-END$' "$f")" != 1 ]; then
+              echo "::error::$f must hold exactly one pin table"
+              exit 1
+            fi
+            if sed -n '/^# PINS-BEGIN$/,/^# PINS-END$/p' "$f" | sed '1d;$d' | grep -vE '^(PINS = \{|\}|    "[A-Za-z0-9_./-]+": "[0-9a-f]{64}",)$'; then
+              echo "::error::$f: a line inside the pin table is not a pin"
+              exit 1
+            fi
+          done
           strip() { sed '/^# PINS-BEGIN$/,/^# PINS-END$/d' "$1"; }
           if ! diff <(strip "$base") <(strip gates/unit-check.sh) > /dev/null; then
             echo "::error::gates/unit-check.sh differs from the base ref OUTSIDE its pin table. The check is not changed in a pull request that it judges; land the change through a reviewed change of the template (README: Changing the unit)."
@@ -118,7 +128,7 @@ jobs:
             echo "::warning title=pin moved::$line"
           done
       - if: steps.guard.outputs.unit == 'true'
-        run: make check-fast
+        run: make check-fast IN=./gates/in-ruby.sh
 
   verify:
     if: github.event_name != 'schedule'
@@ -149,9 +159,9 @@ jobs:
             exit 1
           fi
       - if: steps.guard.outputs.unit == 'true'
-        run: make verify
+        run: make verify IN=./gates/in-ruby.sh
       - if: steps.guard.outputs.unit == 'true'
-        run: make audit-update audit
+        run: make audit-update audit IN=./gates/in-ruby.sh
 
   nightly:
     if: github.event_name == 'schedule'
@@ -181,4 +191,4 @@ jobs:
             exit 1
           fi
       - if: steps.guard.outputs.unit == 'true'
-        run: make audit-update audit
+        run: make audit-update audit IN=./gates/in-ruby.sh

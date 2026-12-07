@@ -10,7 +10,7 @@ module Svc
     module Amount
       PATTERN: Regexp
       def self.parse: (String text) -> Integer
-      def self.format: (Integer minor) -> String
+      def self.to_text: (Integer minor) -> String
     end
 
     class Event

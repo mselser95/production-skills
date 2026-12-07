@@ -47,13 +47,23 @@ module Boundary
                     singleton_method instance_method instance_methods bind bind_call unbind instance_variable_get
                     instance_variable_set define_method define_singleton_method alias_method remove_method undef_method
                     autoload binding system exec spawn fork open popen require_dependency constantize safe_constantize
-                    method_missing singleton_class extend_object prepend_features append_features ObjectSpace].freeze
+                    method_missing singleton_class extend_object prepend_features append_features ObjectSpace to_proc ancestors included_modules
+                    prepend refine using import_methods].freeze
   REQUIRES = %w[require require_relative load autoload].freeze
+  # Methods a RECEIVER call may name in core and orchestration (generated from the shipped zones, then frozen; the zone's
+  # own methods are added at run time). Anything else fails naming the call.
+  RECEIVER_OK = %w[append events span count dup fetch first freeze include? is_a? key? ljust match match? merge negative? new positive? reduce rjust
+                   size synchronize to_s zero?].freeze # append/events/span: the injected journal and tracer ports
+  ALWAYS_DENIED = %w[refine using import_methods].freeze
+  KERNEL_PRIVATE = Kernel.private_instance_methods.map(&:to_s).reject { |m| m.start_with?('initialize', 'respond_to_missing') }.freeze
   SUPPRESSION = /(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|
                  simplecov\s*:\s*ignore|T\.unsafe|\#\s*typed\s*:|rbs\s*:\s*skip/xi
-  TEST_IDENTS = %w[exit exit! abort at_exit after_run skip skip_until prepend class_eval module_eval].freeze
+  TEST_IDENTS = %w[exit exit! abort at_exit after_run skip skip_until prepend class_eval module_eval instance_eval instance_exec class_exec
+                   module_exec eval binding define_method define_singleton_method method public_method singleton_method instance_method
+                   send public_send __send__ to_sym intern to_proc const_get const_set instance_variable_get instance_variable_set
+                   remove_method undef_method singleton_class for_fd fileno refine using import_methods].freeze
+  TEST_CONSTS = %w[SimpleCov SystemExit CoverageFloor Kernel ObjectSpace IO Exception BasicObject].freeze
   TEST_DEFS = %w[run run_one_method runnable_methods methods_matching run_tests].freeze
-  PINNED_CONSTS = %w[SimpleCov SystemExit CoverageFloor].freeze
   RESERVED = %w[Minitest SimpleCov Rack Puma OpenTelemetry Svc PropCheck Prop].freeze
 
   module_function
@@ -145,7 +155,7 @@ module Boundary
     def test_rules(tree, src, rel)
       Ripper.lex(src).each do |(pos, kind, text)|
         fail!('test-exit-green', rel, pos[0], "#{text} can end the run green or skip checks") if kind == :on_ident && TEST_IDENTS.include?(text)
-        fail!('test-exit-green', rel, pos[0], "#{text} belongs to the pinned gates") if kind == :on_const && PINNED_CONSTS.include?(text)
+        fail!('test-exit-green', rel, pos[0], "#{text} belongs to the pinned gates") if kind == :on_const && TEST_CONSTS.include?(text)
       end
       mentions = paths = 0
       walk(tree) do |n|
@@ -153,8 +163,42 @@ module Boundary
         paths += 1 if n[0] == :const_path_ref && const_names(n) == %w[Minitest Test]
         fail!('test-exit-green', rel, line_of(n), "defines #{n[1][1]}: a runner entry point") if n[0] == :def && TEST_DEFS.include?(n[1][1])
         test_definition(n, rel) if %i[class module].include?(n[0])
+        test_structure(n, rel)
+      end
+      tree[1].each do |stmt|
+        next unless rel.start_with?('test/unit/', 'test/contract/', 'test/architecture/')
+
+        ok = %i[class module void_stmt].include?(stmt[0]) || (stmt[0] == :command && %w[require require_relative].include?(ident_of(stmt[1])&.at(1)))
+        fail!('test-exit-green', rel, line_of(stmt), "top-level #{stmt[0]} in a test file (only classes, modules and requires)") unless ok
       end
       fail!('test-exit-green', rel, 1, 'Minitest may only be named as Minitest::Test') if mentions != paths
+    end
+
+    def test_structure(node, rel)
+      case node[0]
+      when :rescue_mod then fail!('test-exit-green', rel, line_of(node), 'a rescue modifier in a test can swallow a failed assertion')
+      when :rescue then rescue_rule(node, rel)
+      when :ensure then walk(node[1]) do |s|
+        fail!('test-exit-green', rel, line_of(node), 'return/break/next in an ensure swallows a failure') if %i[return break next].include?(s[0])
+      end
+      when :call, :command_call
+        meth = node[3]
+        reaches = meth.is_a?(Array) && %w[include extend].include?(meth[1])
+        fail!('test-exit-green', rel, line_of(node), "#{meth[1]} with a receiver reaches into another class") if reaches
+      end
+    end
+
+    # rescue is allowed only for a named list of environment errors (SystemCallError, Errno::*, the unit's own domain errors):
+    # bare, splat, Exception, StandardError and constants holding lists fail, so a failed assertion cannot be swallowed.
+    def rescue_rule(node, rel)
+      list = node[1]
+      items = list.is_a?(Array) && list[0] == :mrhs_new_from_args ? [*list[1], list[2]].compact : list
+      names = items.is_a?(Array) && items.all? { |e| e.is_a?(Array) && const_names(e) } ? items.map { |e| const_names(e).join('::') } : nil
+      ok = names&.all? { |n| n.match?(/\A(SystemCallError|Errno::[A-Z0-9]+|Svc::\w+(::\w+)*)\z/) }
+      return if ok
+
+      fail!('test-exit-green', rel, line_of(node),
+            'rescue in a test must name SystemCallError, Errno::* or a Svc:: error (no bare, splat, Exception or StandardError)')
     end
 
     def test_definition(node, rel)
@@ -222,7 +266,7 @@ module Boundary
       end
       ZONES.each do |zone|
         group = trees.select { |rel, _| zone_of(rel) == zone }
-        @own = own_names(group.values)
+        @own = own_names(trees.select { |rel, _| MAY_USE.fetch(zone).include?(zone_of(rel)) }.values)
         @defined = defined_names(group.values)
         group.each { |rel, tree| zone_rules(zone, rel, tree) }
       end
@@ -239,7 +283,7 @@ module Boundary
 
         trees[rel] = tree
         comments(src, rel)
-        test_rules(tree, src, rel) if rel.start_with?('test/')
+        test_rules(tree, src, rel) if rel.match?(%r{\Atest/(test_helper\.rb|(unit|contract|architecture)/test_\w+\.rb)\z})
         fail!('test-exit-green', rel, 1, 'a Minitest plugin file is auto-loaded by the runner') if rel.match?(%r{(\A|/)minitest/|_plugin\.rb\z})
       end
     end
@@ -263,10 +307,50 @@ module Boundary
       when :@float then fail!('no-float', @rel, node[2][0], "float literal #{node[1]} in #{@zone}") if @strict
       when :alias, :var_alias, :undef, :BEGIN, :END then fail!('zone-define', @rel, line_of(node), "#{node[0]} rewrites names the gate follows") if @strict
       when :command, :fcall, :vcall, :method_add_arg then call_rule(node)
+      when :call, :command_call then receiver_rule(node)
+      when :args_add_block then block_symbol_rule(node)
+      when :def, :defs then def_rule(node)
       end
     end
 
+    def receiver_rule(node)
+      meth = node[3]
+      return unless meth.is_a?(Array) && %i[@ident @const].include?(meth[0])
+
+      name = meth[1]
+      return fail!('zone-purity-refinement', @rel, meth[2][0], "#{name} is refused everywhere") if ALWAYS_DENIED.include?(name)
+      return unless @strict && !RECEIVER_OK.include?(name) && !@own.include?(name)
+
+      fail!('core-purity', @rel, meth[2][0], ".#{name} is not an allowed method call in #{@zone} (closed set of value-class methods and the zone's own)")
+    end
+
+    def block_symbol_rule(node)
+      sym = node[2]
+      return unless @strict && sym.is_a?(Array) && sym[0] == :symbol_literal
+
+      name = sym[1][1][1]
+      return if RECEIVER_OK.include?(name) || @own.include?(name)
+
+      fail!('core-purity', @rel, sym[1][1][2][0],
+            "&:#{name} calls a method by name; not in the closed set")
+    end
+
+    def def_rule(node)
+      name = node[0] == :def ? node[1] : node[3]
+      return unless @strict && name.is_a?(Array) && KERNEL_PRIVATE.include?(name[1])
+
+      fail!('zone-define', @rel, name[2][0], "def #{name[1]} shadows a Kernel method, so a receiverless call of it would pass the allowlist")
+    end
+
     def reopen_rule(node)
+      lead = node[1]
+      top = lead[0] == :top_const_ref || lead.flatten.include?(:top_const_ref)
+      fail!('zone-define', @rel, line_of(lead), '::-prefixed definition at any depth reopens a top-level constant') if top
+      first = (const_names(lead) || []).first
+      if first && first != 'Svc' && Object.const_defined?(first)
+        fail!('zone-define', @rel, line_of(lead),
+              "#{first} is a constant that exists outside the unit (builtin or stdlib): a zone does not define it")
+      end
       names = const_names(node[1]) || []
       names = names.drop(1) if names.first == 'Svc'
       other = ZONE_NAME[names.first]

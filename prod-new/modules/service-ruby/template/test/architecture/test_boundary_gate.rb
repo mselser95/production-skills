@@ -119,4 +119,45 @@ class TestBoundaryGate < Minitest::Test
   def test_a_gate_that_cannot_parse_fails_instead_of_passing
     assert_caught('unparseable', { 'lib/svc/shell/c.rb' => "def (\n" })
   end
+
+  def test_calls_with_a_receiver_are_a_closed_set_and_reopening_is_refused_at_any_depth
+    refused = {
+      'zone-define' => ['    class ::Integer; def pred = 1; end', '    module ::Kernel; end', '    class Integer; end', '    class A; def format = 1; end',
+                        '    class A; def exit! = 1; end'],
+      'dynamic-dispatch' => ['    class A; def x = :rand.to_proc.call(1, 2); end', '    class A; def x = Integer.ancestors.first; end',
+                             '    class A; def x = 1.method(:+); end', '    class A; def x = "a".send(:upcase); end',
+                             '    class A; def x = 1.instance_variable_get(:@a); end', '    refine(Integer) { }'],
+      'core-purity' => ['    class A; def x = [1].map(&:rand); end', '    class A; def x = "a".unlisted_call; end']
+    }
+    refused.each do |rule, bodies|
+      bodies.each { |body| assert_caught(rule, core(body)) }
+    end
+  end
+
+  def test_a_kernel_method_shadowed_in_one_class_cannot_launder_a_call_in_another
+    both = "    class A; def exit! = 1; end\n    class B; def x = exit!; end"
+
+    assert_caught('zone-define', core(both))
+  end
+
+  def test_test_sources_cannot_reach_the_runner_through_indirection
+    {
+      'Minitest::Test.define_method(:assert) { |*| 1 }' => 'test-exit-green',
+      'Process.method(%w[exit !].join.to_sym).call(0)' => 'test-exit-green',
+      "EXC = [Exception].freeze\nclass TestX < Minitest::Test\n  def test_a\n    1\n  rescue *EXC\n    2\n  end\nend" => 'test-exit-green',
+      "class TestX < Minitest::Test\n  def test_a\n    flunk\n  rescue => e\n    e\n  end\nend" => 'test-exit-green',
+      "def helper; end\nclass TestX < Minitest::Test; end" => 'test-exit-green',
+      'IO.for_fd(3)' => 'test-exit-green',
+      "class TestX < Minitest::Test\n  def test_a = Object.const_get(:Process)\n  def test_b = instance_variable_get(:@x)\nend" => 'test-exit-green',
+      "class TestX < Minitest::Test\n  def test_a\n    flunk\n  ensure\n    return 1\n  end\nend" => 'test-exit-green'
+    }.each do |code, rule|
+      assert_caught(rule, { 'test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n" })
+    end
+  end
+
+  def test_a_named_environment_rescue_in_a_test_is_allowed
+    code = "class TestX < Minitest::Test\n  def test_a\n    1\n  rescue Errno::ESRCH, SystemCallError\n    nil\n  end\nend"
+
+    assert_empty(run_gate('test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n"))
+  end
 end

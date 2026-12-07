@@ -18,7 +18,7 @@ module Svc
         value
       end
 
-      def self.format(minor)
+      def self.to_text(minor)
         raise InvalidAmount, 'amount must not be negative' if minor.negative?
 
         "#{minor / 100}.#{(minor % 100).to_s.rjust(2, '0')}"

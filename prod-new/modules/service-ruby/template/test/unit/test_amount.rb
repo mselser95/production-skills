@@ -21,10 +21,10 @@ class TestAmount < Minitest::Test
   end
 
   def test_format_refuses_a_negative_amount
-    assert_raises(Svc::Core::InvalidAmount) { A.format(-1) }
+    assert_raises(Svc::Core::InvalidAmount) { A.to_text(-1) }
   end
 
   def test_format_then_parse_is_the_identity
-    PropCheck.forall(G.choose(1..(10**15))) { |minor| assert_equal minor, A.parse(A.format(minor)) }
+    PropCheck.forall(G.choose(1..(10**15))) { |minor| assert_equal minor, A.parse(A.to_text(minor)) }
   end
 end

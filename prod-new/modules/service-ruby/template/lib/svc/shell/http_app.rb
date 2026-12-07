@@ -44,7 +44,7 @@ module Svc
         when '/healthz' then only(method, 'GET') { [200, TEXT, ["ok\n"]] }
         when '/readyz' then only(method, 'GET') { readiness }
         when '/metrics' then only(method, 'GET') { [200, { 'content-type' => 'text/plain; version=0.0.4' }, [@metrics.render]] }
-        when '/v1/balance' then only(method, 'GET') { json(200, { 'balance' => Core::Amount.format(@service.balance) }) }
+        when '/v1/balance' then only(method, 'GET') { json(200, { 'balance' => Core::Amount.to_text(@service.balance) }) }
         when '/v1/deposit' then only(method, 'POST') { write(env, :deposit) }
         when '/v1/withdraw' then only(method, 'POST') { write(env, :withdraw) }
         else json(404, { 'error' => 'not_found' })
@@ -71,7 +71,7 @@ module Svc
         return json(400, { 'error' => 'bad_request' }) unless fields
 
         outcome, balance = @service.public_send(kind, fields.fetch('id'), fields.fetch('amount'))
-        json(STATUS.fetch(outcome.to_s), { 'outcome' => outcome.to_s, 'balance' => Core::Amount.format(balance) })
+        json(STATUS.fetch(outcome.to_s), { 'outcome' => outcome.to_s, 'balance' => Core::Amount.to_text(balance) })
       end
 
       def authorized?(env)

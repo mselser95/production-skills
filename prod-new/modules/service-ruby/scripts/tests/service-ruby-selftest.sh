@@ -238,6 +238,12 @@ mutant "config/puma.rb edited"   pinned-infra  config/puma.rb "# Puma reads" "pu
 # Puma reads" 'config/puma.rb changed'
 mutant "config.ru edited"        pinned-infra  config.ru "require_relative 'lib/svc/shell/boot'" "require_relative 'lib/svc/shell/boot'
 puts Time.now" 'config.ru changed'
+mutant "BUNDLED WITH an older Bundler" lock-bundler Gemfile.lock '  4.0.20' '  2.3.27' 'BUNDLED WITH is'
+mutant "BUNDLER_VERSION moved" lock-bundler image.lock 'BUNDLER_VERSION=4.0.20' 'BUNDLER_VERSION=4.0.19' 'BUNDLED WITH is'
+mutant "duplicate checksum line" lock-checksums Gemfile.lock 'CHECKSUMS
+' 'CHECKSUMS
+  rack (3.2.9) sha256=0000000000000000000000000000000000000000000000000000000000000000
+' 'checksum lines for'
 # ---- signatures
 fresh; add sig/stubs/third_party.rbs 'class Integer
   def +: (untyped) -> untyped
@@ -278,11 +284,11 @@ mutate_wrapper "prints ok regardless" 'print("service-ruby-check: ok" if not fai
 repo="$here"; while [ "$repo" != / ] && [ ! -f "$repo/scripts/assemble.py" ]; do repo="$(dirname "$repo")"; done
 if [ -f "$repo/scripts/assemble.py" ] && command -v git >/dev/null 2>&1 && [ -f "$here/module.json" ]; then
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-  for layout in single monorepo; do
+  gitcase() { local layout="$1" d unit sel out; ok() { echo "ok   $1"; }; bad() { echo "FAIL $1"; }
     d="$work/git-$layout"; rm -rf "$d"
     if [ "$layout" = single ]; then unit="$d"; sel=(--layout single --module service-ruby --slot SERVICE=billing-api --slot OWNER=acme)
     else unit="$d/services/billing-api"; sel=(--layout monorepo --unit service-ruby:billing-api --slot OWNER=acme); fi
-    if ! python3 -I -B "$repo/scripts/assemble.py" --modules-dir "$(dirname "$here")" --dest "$d" "${sel[@]}" >"$work/asm.log" 2>&1; then bad "assemble ($layout): $(tail -2 "$work/asm.log" | tr '\n' ' ')"; continue; fi
+    if ! python3 -I -B "$repo/scripts/assemble.py" --modules-dir "$(dirname "$here")" --dest "$d" "${sel[@]}" >"$work/asm-$layout.log" 2>&1; then bad "assemble ($layout): $(tail -2 "$work/asm-$layout.log" | tr '\n' ' ')"; return; fi
     git -C "$d" init -q && git -C "$d" add -A
     if out="$("$check" "$unit" 2>&1)"; then ok "inside git ($layout, assembled as another service name): the unit's own gate is green"; else bad "inside git ($layout) gate: $(head -c 300 <<<"$out" | tr '\n' ' ')"; fi
     mkdir -p "$unit/vendor/bundle"; echo '# frozen_string_literal: true' >"$unit/vendor/bundle/x.rb"; git -C "$d" add -f "$unit/vendor/bundle/x.rb"
@@ -292,7 +298,14 @@ if [ -f "$repo/scripts/assemble.py" ] && command -v git >/dev/null 2>&1 && [ -f 
     ln -s ../shell "$unit/lib/svc/core/sub"; git -C "$d" add -f "$unit/lib/svc/core/sub"
     out="$("$check" "$unit" 2>&1 || true)"
     if grep -q '^FAIL closed-world: .*lib/svc/core/sub.*symbolic link' <<<"$out"; then ok "inside git ($layout): a tracked core/sub -> ../shell symlink -> RED"; else bad "tracked symlink not caught ($layout): $(head -c 200 <<<"$out" | tr '\n' ' ')"; fi
-  done
+  }
+  gitcase single >"$work/g1" 2>&1 &
+  gitcase monorepo >"$work/g2" 2>&1 &
+  wait
+  while IFS= read -r line; do
+    echo "$line"
+    case "$line" in ok*) pass=$((pass + 1)) ;; FAIL*) fail=$((fail + 1)) ;; esac
+  done < <(cat "$work/g1" "$work/g2")
 else echo "skip inside-git cases (no scripts/assemble.py above the module, or not the module checkout)"; fi
 echo "service-ruby-selftest: $pass ok, $fail failed, $((SECONDS - t0))s"
 [ "$fail" -eq 0 ]
