@@ -90,7 +90,7 @@ Stop at the first rung meeting the goal. A rung changing an API or data contract
 4. Scoped settings (`SET LOCAL work_mem = '64MB'`): memory multiplies by concurrent sort nodes times connections: compute it. Rollback: `RESET`. No module conf edit unless capacity is the finding.
 5. Schema change: lock and rewrite risk per `references/locks-vacuum-bloat.md`; partitioning per `partitioning-and-rebalancing`.
 6. Materialisation (`references/views-and-materialisation.md`): a staleness contract plus refresh load. Order versus moving off the primary: `analytical-query-execution`, then `oltp-vs-analytics-store`.
-7. Other store or replica: prod-architect; the module has no replica or pooler (gap).
+7. Other store or replica: prod-architect; no replica/pooler (gap; lag alert idle).
 
 ### 5. Prove it
 
