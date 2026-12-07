@@ -29,28 +29,8 @@ for f in redis/image.lock redis/observability/image.lock redis/compose.yml redis
          redis/secrets/.gitignore; do need "$ROOT/$f" || exit_missing=1; done
 [ -z "$MANIFEST" ] || need "$ROOT/module.json" || exit_missing=1
 if [ -f "$ROOT/repo.yaml" ]; then   # an assembled monorepo: its units list (flow or block entries) must carry this unit
-  python3 -I - "$ROOT/repo.yaml" <<'PYREPO' || fail REPO-YAML 'repo.yaml has no unit cache/redis path redis'
-import re, sys
-def repo_units(text):
-    """The `units:` list of a repo.yaml, flow ({ k: "v", ... }) or block (- k: v / k: v) entries, keys in any order."""
-    units, cur, inu = [], None, False
-    for raw in text.splitlines():
-        l = re.sub(r"\s+#.*$", "", raw).rstrip()
-        if not l.strip() or l.lstrip().startswith("#"): continue
-        if re.match(r"^units:\s*$", l): inu = True; continue
-        if not inu: continue
-        if not l[0].isspace() and not l.startswith("-"): inu = False; continue
-        kv = lambda s: {k: v.strip().strip("\"'") for k, v in re.findall(r"([A-Za-z_]+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)", s)}
-        m = re.match(r"^\s*-\s*\{(.*)\}\s*$", l)
-        if m: units.append(kv(m.group(1))); cur = None; continue
-        m = re.match(r"^\s*-\s*([A-Za-z_]+:.*)$", l)
-        if m: cur = kv(m.group(1)); units.append(cur); continue
-        m = re.match(r"^\s+([A-Za-z_]+:.*)$", l)
-        if m and cur is not None: cur.update(kv(m.group(1)))
-    return units
-want = {"id": "redis", "kind": "cache", "language": "redis", "path": "redis"}
-sys.exit(0 if any(all(x.get(k) == v for k, v in want.items()) for x in repo_units(open(sys.argv[1]).read())) else 1)
-PYREPO
+  ru_rc=0; ru_err=$(python3 -I -B "$(dirname "$0")/repo_units.py" "$ROOT/repo.yaml" id=redis kind=cache language=redis path=redis 2>&1) || ru_rc=$?
+  case "$ru_rc" in 0) ;; 1) fail REPO-YAML 'repo.yaml has no unit cache/redis path redis' ;; *) fail REPO-YAML "repo.yaml refused: $ru_err" ;; esac
 fi
 [ "${exit_missing:-0}" = 1 ] && { echo "cache-check: FAIL $fails"; exit 1; }
 

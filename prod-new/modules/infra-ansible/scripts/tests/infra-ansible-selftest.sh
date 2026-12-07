@@ -73,7 +73,7 @@ mut inv-hosts "inventories/prod/hosts.yml missing" "rm inventories/prod/hosts.ym
 mut inv-gv "inventories/staging/group_vars missing" "rm -r inventories/staging/group_vars"
 mut vault-clear "vault file is not encrypted" "printf 'db_password: hunter2\n' > inventories/prod/group_vars/all/vault.yml"
 mut noqa "noqa / ansible-lint ignore" "printf '%s\n' '# noqa: fqcn' >> roles/base_hardening/tasks/main.yml"
-mut privkey "private key material" "printf -- '-----BEGIN RSA PRIVATE KEY-----\n' > roles/base_hardening/templates/k.j2"
+mut privkey "private key material" "printf -- '-----BEGIN %s-----\n' 'RSA PRIVATE KEY' > roles/base_hardening/templates/k.j2"
 mut yaml-ext "playbooks must use the .yml extension" "cp playbooks/site.yml playbooks/other.yaml"
 mut nolog "task carries a secret but has no" "sed -i.bak '/^  no_log: true/d' roles/base_hardening/tasks/main.yml && rm roles/base_hardening/tasks/main.yml.bak"
 mut secret-default "holds a literal value" "sed -i.bak 's/^base_hardening_api_token: \"\"/base_hardening_api_token: hunter2/' roles/base_hardening/defaults/main.yml && rm roles/base_hardening/defaults/main.yml.bak"
