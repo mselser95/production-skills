@@ -255,7 +255,10 @@ fn every_declared_metric_is_scrapeable_right_after_start() {
     );
     // Renderer format: `name{k="v",k="v"} value`; the gauge is set to 1 at start.
     assert!(out.contains("svc_build_info{revision=\""), "{out}");
-    assert!(out.contains("\"} 1\n"), "{out}");
+    assert!(
+        out.lines().any(|l| l.starts_with("svc_build_info{revision=\"") && l.ends_with("\"} 1")),
+        "{out}"
+    );
 }
 
 #[test]
