@@ -59,7 +59,7 @@ mutant alt-without-module $a 's/, built with db-postgres//' 'names no module id'
 mutant no-preconditions $a '/^Preconditions:/d' "'Preconditions:'"
 mutant na-without-reason $b 's/^Scale: .*/Scale: n\/a/' 'needs a reason'
 mutant choose-bullet-no-cite $a '/^- Route/s/ \[cite: .*$//' 'Choose bullet without [cite'
-mutant bullet-cite-not-in-index $a '/^- Route/s/ddia2:ch05.2/ddia2:ch09/' 'bullet cite ddia2:ch09'
+mutant bullet-cite-not-in-index $a '/^- Route/s/ddia2:ch05.2/ddia2:ch09/' 'cite ddia2:ch09 unknown'
 mutant fenced-heading $a 's/^## Avoid/```\n## Avoid\n```/' "section 'Avoid'"
 
 L="one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix"
@@ -115,7 +115,50 @@ mutant html-comment $a "s/^## Trade-offs/<!-- $L -->\n&/" 'quoted span of'
 # --- thresholds / own marker
 mutant no-thresholds $a '/^thresholds:/d' 'missing field thresholds'
 mutant bad-thresholds $a 's/^thresholds: .*/thresholds: guessed/' 'thresholds'
-mutant derived-numbers-no-own $a '/^- Route/s/ \[own: [^]]*\]//' 'has numbers but no [own'
+mutant derived-numbers-no-own $a '/^- Route/s/ \[own: [^]]*\]//;/^- Route/s/ \[cite: [^]]*\]//' 'Choose bullet without [cite'
+mutant derived-when-numbers-no-own-no-cite $a '/^Scale:/s/ \[own: [^]]*\]//' 'has numbers but neither [cite'
+fresh whencite; sed -i.bak '/^Scale:/s/\[own: [^]]*\]/[cite: ddia2:ch05.2]/' "$tmp/whencite/$a" && rm -f "$tmp"/whencite/*.bak
+accepts "derived Scale with a cite and no own refused" "$tmp/whencite" --index "$idx"
+fresh citeonly; sed -i.bak '/^- Route/s/ \[own: [^]]*\]//' "$tmp/citeonly/$a" && rm -f "$tmp"/citeonly/*.bak
+accepts "derived bullet with a cite and no own refused" "$tmp/citeonly" --index "$idx"
+# every [cite:] anywhere is checked against the index (one function), not only bullet cites
+mutant bogus-cite-scale $a '/^Scale:/s/\[own: [^]]*\]/[cite: paper:bogus-xyz]/' 'cite paper:bogus-xyz unknown'
+mutant bogus-cite-preconditions $a '/^Preconditions:/s/\[own: [^]]*\]/[cite: paper:bogus-xyz]/' 'cite paper:bogus-xyz unknown'
+mutant bogus-cite-failure-mode $a 's/^## Failure modes/&\nSee also [cite: paper:bogus-xyz] for the detail./' 'cite paper:bogus-xyz unknown'
+# a number on a Preconditions/Scale line needs a cite or an own, whichever thresholds says
+mutant stated-when-bare-number $a 's/^thresholds: .*/thresholds: stated/;/^Scale:/s/ \[own: [^]]*\]//' "has numbers but neither [cite"
+mutant derived-when-bare-number $a '/^Preconditions:/s/ \[own: [^]]*\]//' "has numbers but neither [cite"
+# the header is a declaration checked for consistency with the tags
+mutant stated-no-cited-number $a 's/^thresholds: .*/thresholds: stated/;s/ \[cite: ddia2:ch05.2\]//' 'thresholds: stated but no numeric line carries'
+mutant derived-no-own-at-all $a 's/ \[own: [^]]*\]//' 'thresholds: derived but the card carries no [own'
+# derived whose only [own:] sits on a non-numeric line passes (the header declares a planning judgement exists)
+fresh ownnonnum; sed -i.bak 's/ \[own: [^]]*\]//;/^Preconditions:/s/$/ [cite: ddia2:ch05.2]/;/^Scale:/s/$/ [cite: ddia2:ch05.2]/;s/^## Failure modes/&\nWatch the lag graph for drift. [own: this signal is our own planning judgement]/' "$tmp/ownnonnum/$a" && rm -f "$tmp"/ownnonnum/*.bak
+accepts "derived with own only on a non-numeric line refused" "$tmp/ownnonnum" --index "$idx"
+# dotfile .md: skipped but announced on stderr
+fresh dotnote; cp "$fx/$a" "$tmp/dotnote/.hidden.md"
+dn="$(run "$tmp/dotnote" --index "$idx")"
+if grep -q '^NOTE skipped dotfile .hidden.md' <<<"$dn"; then pass; else fail "dotfile NOTE missing"; fi
+# static: every find over the cards dir in the skill text excludes dotfiles
+findcheck() { local f bad=0; for f in "$@"; do grep -n 'find .*cards' "$f" | grep -vF "! -name '.*'" | grep -q . && bad=1; done; return $bad; }
+if findcheck "$here/prod-architect/SKILL.md" "$here"/prod-architect/references/*; then pass; else fail "SKILL.md/references: cards find without dotfile exclusion"; fi
+mkdir -p "$tmp/skillmut"; sed "s/ ! -name '\.\*'//" "$here/prod-architect/SKILL.md" > "$tmp/skillmut/SKILL.md"
+if cmp -s "$tmp/skillmut/SKILL.md" "$here/prod-architect/SKILL.md"; then fail "skill find mutation not applied"; elif findcheck "$tmp/skillmut/SKILL.md"; then fail "skill find mutant not caught"; else pass; fi
+# unreadable card: that file is a finding, the others are still linted, the run does not stop
+fresh unread; chmod 000 "$tmp/unread/$a"
+if [ -r "$tmp/unread/$a" ]; then fail "unreadable: chmod 000 file still readable (root?)"; else
+  expect unreadable-card "$a: unreadable: PermissionError" "$tmp/unread" --index "$idx"
+  fresh unread2; chmod 000 "$tmp/unread2/$a"; sed -i.bak 's/^decision: .*//' "$tmp/unread2/$b" && rm -f "$tmp"/unread2/*.bak
+  expect unreadable-others-still-linted "missing field decision" "$tmp/unread2" --index "$idx"
+  fresh unread3; chmod 000 "$tmp/unread3/$a"
+  u3="$(run "$tmp/unread3" --index "$idx")"
+  if grep -q 'internal error\|broken related' <<<"$u3"; then fail "unreadable: run stopped or cascaded"; else pass; fi
+fi
+fresh dotfile; : > "$tmp/dotfile/.$a.swp"; : > "$tmp/dotfile/.#$a"; cp "$fx/$a" "$tmp/dotfile/.hidden.md"
+exact "dotfiles are not cards" "card-lint: 2 ok" "$tmp/dotfile" --index "$idx"
+fresh straymd; printf 'not a card\n' > "$tmp/straymd/notes.md"
+expect stray-nondot-md-still-fails 'notes.md: no or unterminated header' "$tmp/straymd" --index "$idx"
+fresh straytxt; cp "$fx/$a" "$tmp/straytxt/stray.txt"
+expect stray-nondot-not-a-card 'stray.txt: not a card' "$tmp/straytxt" --index "$idx"
 mutant own-too-short $a '/^- Route/s/\[own: [^]]*\]/[own: ours]/' 'reason under 5 words'
 fresh statedok; sed -i.bak 's/^thresholds: .*/thresholds: stated/;/^- Route/s/ \[own: [^]]*\]//' "$tmp/statedok/$a" && rm -f "$tmp"/statedok/*.bak
 accepts "stated thresholds with numbers refused" "$tmp/statedok" --index "$idx"
@@ -146,7 +189,6 @@ mutant fence-sql-dollar $a "s/^## Trade-offs/${BT}sql\nDO \$\$ $w11 more \$\$;\n
 mutant fence-sh-heredoc $a "s/^## Trade-offs/${BT}sh\ncat <<EOF\n$w11 more\nEOF\n${BT}\n&/" 'max 10 in one'
 mutant fence-comment-12 $a "s/^## Trade-offs/${BT}yaml\n# $w12\n${BT}\n&/" 'max 10 in one'
 mutant fence-comments-61 $a "s/^## Trade-offs/${BT}yaml\n# $w9\n# $w9\n# $w9\n# $w9\n# $w9\n# $w9\n# $w9\n${BT}\n&/" 'natural-language words'
-mutant derived-when-numbers $a '/^Scale:/s/ \[own: [^]]*\]//' "has numbers but no [own"
 mutant when-own-short $a '/^Preconditions:/s/\[own: [^]]*\]/[own: ours]/' 'reason under 5 words'
 { echo "${BT}ini"; for i in $(seq 1 25); do if [ $i -le 11 ]; then echo "setting_$i = $i   # keep the value very low"; else echo "setting_$i = $i"; fi; done; echo "${BT}"; } > "$tmp/ini.snip"
 cat > "$tmp/k8s.snip" <<'K8S'

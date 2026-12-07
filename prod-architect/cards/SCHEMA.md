@@ -6,7 +6,7 @@ chapter/section or the paper id instead. `scripts/card-lint.py` enforces everyth
 
 Layout: `<id>.md` anywhere under a cards directory (`ddia/`, `papers/`; subdirectories are walked).
 The file stem equals the `id`. The only other files allowed, by exact name, are `SCHEMA.md` and
-`index.tsv` and `coverage-ledger.tsv`. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
+`index.tsv` and `coverage-ledger.tsv`. Dotfiles (names starting with `.`, such as editor swap files) are not cards: the lint skips them and prints `NOTE skipped dotfile <path>` to stderr for each `.md`; anything that lists cards must exclude them too (`! -name '.*'`). A card file that cannot be read (permissions, or gone mid-run) is reported as `<path>: unreadable: <ErrorType>`; the other cards are still linted and the run exits 1. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
 
 ## Header (between two `---` lines, `key: value`, one line each; a repeated or unknown key fails)
 
@@ -16,7 +16,7 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
 | `cite` | the card's primary source: `ddia<E>:ch<NN>[.<section>]` (E = edition digit, `ddia2:ch03`) or `paper:<id>`. Must be a row of the index (`--index`); the base before the first `.` is looked up |
 | `edition` | required when `cite` starts with `ddia`; `<E>e` and equal to the cite's edition (`2e`) |
 | `evidence` | `strong`, `moderate`, `anecdotal` or `contested` |
-| `thresholds` | `stated` (every number in Choose/Avoid bullets is in the cited source) or `derived` (the card's own heuristics: then every bullet, and every `Preconditions:`/`Scale:` line, with a digit must carry `[own: ...]`) |
+| `thresholds` | `stated` or `derived`: a declaration, checked for consistency with the tags, not a gate on them. Every numeric claim (a digit on a `Preconditions:`/`Scale:` line or in a Choose/Avoid bullet) needs a `[cite: ...]` or an `[own: ...]` on that same line, whichever value the header holds. `stated` additionally requires at least one numeric line that carries a `[cite:]`; `derived` (the card holds planning judgements of its own) requires at least one `[own: ...]` tag anywhere in the card body. A number under a `[cite:]` that does not contain it stays a review duty |
 | `decision` | one line: the design decision the card informs |
 | `tools` | comma-separated module ids of `prod-new/modules/` that implement the choice; read from the tree; may be empty |
 | `related` | comma-separated ids of other cards; every one must exist; may be empty |
@@ -29,7 +29,7 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
   (`n/a`, `tbd`, `todo`, `none`, `-`) fails unless a reason of at least 5 words follows it.
 - `## Choose` (at least 3 bullets) and `## Avoid` (at least 2): BULLETS ONLY. A non-blank line that is
   neither a bullet nor an indented continuation of one fails. Every bullet, nested ones included, ends
-  with its own `[cite: <id>[ §section]]` (id grammar and index as for the header `cite`) or `[own: <reason, 5+ words>]` for the card's own heuristic, never a number under a `[cite:]` that does not contain it, and may add
+  with its own `[cite: <id>[ §section]]` (id grammar and index as for the header `cite`) or `[own: <reason, 5+ words>]` for the card's own heuristic. A `[cite: ...]` anywhere in a card (When lines, Trade-offs, Failure modes included) is checked against the index. Never a number under a `[cite:]` that does not contain it, and may add
   `[tools: id, id]`, checked against the module tree. A tagged code fence may sit in the section.
 - `## Trade-offs`, `## Failure modes`: prose or bullets.
 - `## Alternatives`: bullets naming what else was considered. Each names a module id of the tree or the
@@ -42,8 +42,9 @@ A card is a rule someone can apply on Monday, not generic advice. So: the `Scale
 a comparison word (digit, above, below, over, under, more than, less than, at least, at most, exceeds,
 beyond, per), unless it is the `n/a` form with a reason; `Preconditions:` names the checkable state
 (read to write ratio, staleness budget in seconds, replica lag bound); every failure mode says how to
-detect it (the metric or alert); Alternatives point at real modules; one tagged config snippet shows the
-choice as settings.
+detect it (the metric or alert); Alternatives point at real modules; where a tool exists, one tagged config
+snippet shows the choice as settings. The lint does NOT check that a snippet is present (some decisions have no tool, so none is
+mandatory); that it is real configuration of a real tool, not pseudo-config, is a REVIEW duty, as is its originality.
 
 ## Code in cards
 

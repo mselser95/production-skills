@@ -100,6 +100,10 @@ def walk(top, findings):
                 findings.append("%s: symlink" % os.path.relpath(os.path.join(root, dn), top))
                 dirs.remove(dn)
         for f in sorted(files):
+            if f.startswith("."):  # dotfiles (editor swap/temp files) are not cards, but never silent
+                if f.endswith(".md"):
+                    print("NOTE skipped dotfile %s" % os.path.relpath(os.path.join(root, f), top), file=sys.stderr)
+                continue
             p = os.path.join(root, f)
             rel = os.path.relpath(p, top)
             if os.path.islink(p):
@@ -347,6 +351,10 @@ def check_card(rel, hdr, body, ctx, findings):
             if r not in allids:
                 add("broken %s link %s" % (k, r))
     sec = sections(body)
+    numeric = []  # (has cite, has own, has number) per Preconditions/Scale line and Choose/Avoid bullet
+    for c in BULLET_CITE_RE.findall(body):  # every [cite:] anywhere in the card, one check
+        if not CITE_RE.match(c) or (index is not None and c.split(".")[0] not in index):
+            add("cite %s unknown" % c)
     for s in SECTIONS:
         if sec[s] is None or not sec[s].strip():
             add("missing or empty section '%s'" % s)
@@ -367,8 +375,9 @@ def check_card(rel, hdr, body, ctx, findings):
             for o in owns:
                 if len(o.split()) < 5:
                     add("When '%s' [own: ...] reason under 5 words" % key)
-            if hdr.get("thresholds") == "derived" and not owns and re.search(r"\d", vc):
-                add("When '%s' has numbers but no [own: ...] (thresholds: derived)" % key)
+            numeric.append((bool(BULLET_CITE_RE.search(v)), bool(owns), re.search(r"\d", vc) is not None))
+            if numeric[-1][2] and not numeric[-1][0] and not owns:
+                add("When '%s' has numbers but neither [cite: ...] nor [own: ...]" % key)
     for s in ("Choose", "Avoid"):
         if not sec[s]:
             continue
@@ -385,16 +394,16 @@ def check_card(rel, hdr, body, ctx, findings):
             for o in owns:
                 if len(o.split()) < 5:
                     add("%s bullet [own: ...] reason under 5 words" % s)
-            if hdr.get("thresholds") == "derived" and not owns and re.search(r"\d", re.sub(r"\[[^\]]*\]", "", b)):
-                add("%s bullet has numbers but no [own: ...] (thresholds: derived): %s" % (s, b.strip()[:40]))
-            for c in cs:
-                cc = CITE_RE.match(c)
-                if not cc or (index is not None and c.split(".")[0] not in index):
-                    add("%s bullet cite %s unknown" % (s, c))
+            numeric.append((bool(cs), bool(owns), re.search(r"\d", re.sub(r"\[[^\]]*\]", "", b)) is not None))
             for tl in BULLET_TOOLS_RE.findall(b):
                 for t in csv(tl):
                     if t not in mids:
                         add("unknown module id %s" % t)
+    th = hdr.get("thresholds")
+    if th == "stated" and not any(c and n for c, o, n in numeric):
+        add("thresholds: stated but no numeric line carries a [cite: ...]")
+    if th == "derived" and not BULLET_OWN_RE.search(body):
+        add("thresholds: derived but the card carries no [own: ...] tag")
     if hdr.get("alternatives", "none") != "none" and "alternatives" in hdr:
         add("alternatives header must be 'none' or absent")
     if sec["Alternatives"] and hdr.get("alternatives") == "none":
@@ -472,6 +481,12 @@ def run(argv, findings):
                 if main:
                     n += 1
                     findings.append("%s: invalid UTF-8" % rel)
+                continue
+            except OSError as e:  # unreadable, or gone between the walk and the open
+                if main:
+                    n += 1
+                    findings.append("%s: unreadable: %s" % (rel, type(e).__name__))
+                    seen.setdefault(os.path.basename(rel)[:-3], rel)  # its id still exists: no cascade of broken links
                 continue
             hdr, body = parse(text, rel, sink)
             if main:

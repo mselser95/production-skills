@@ -42,7 +42,7 @@ tenancy) are asked twice, once now and once at step 5.
 You do not recite books or papers. You select cards.
 
 1. Discover. `index.tsv` is the SOURCE index (books and papers), not the card index. List the cards:
-   `find prod-architect/cards -name '*.md' ! -name SCHEMA.md`. Per concern, grep the header keys (`decision:`,
+   `find prod-architect/cards -name '*.md' ! -name SCHEMA.md ! -name '.*'`. Per concern, grep the header keys (`decision:`,
    `tools:`, `related:`, `superseded_by:`, `thresholds:`) for the concern's words; collect candidates. Follow each
    candidate's `related:`; drop any card with `superseded_by:` and take its successor instead.
 2. Read each selected card in full: `## When` (Preconditions, Scale), `## Choose`, `## Avoid`, `## Trade-offs`,
