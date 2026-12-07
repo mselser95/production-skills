@@ -51,3 +51,13 @@ Pinning infrastructure and parsing sources still left bypasses, all of one shape
 - **A repin may move hashes, never origins.** Which repository a locked package comes from, whether it runs code at load, and whether it is reachable from the declared dependencies live in a reviewed table that the repin command does not rewrite.
 - **One namespace or module per file, equal to the one its path implies.** Otherwise a file in the outer zone defines a function inside the core's namespace and shadows a builtin there.
 - A threshold in a gate helper needs its own test and mutation; "the selftest is green" said nothing about it.
+
+## Sixth lesson (2026-12-07, third review of service-php, first of service-java): agreement between channels the judged process can all write proves nothing
+
+Three "independent" sources (exit status, console summary, report file) were all forged by one test, twice, once the name denylist was sidestepped. And a unit that fails its own gate right after assembly cannot be registered.
+
+- **Prove the suite can fail.** After the normal run the gate runs the same suite against a private copy with one fixed, behaviour-changing edit to the core (asserted applied) and requires a failure. A suite that stays green on the canary is red: it forges its verdict or asserts nothing. This holds even if every source rule is bypassed.
+- **Discovery equality in the parent**: the set of test methods the parent parses from the files must all appear, passed, in the report.
+- **Test sources are an allowlist of calls, not a list of forbidden names**: the unit's own code, the assertion API, a short list of pure builtins. A scanner that crashes on new syntax must fail cleanly, naming file and line.
+- **The gate script the verdict step executes must not be writable by the tests** (a test rewrote it and the run printed ok).
+- **In a monorepo the unit must say who runs its gate, structurally** (the root matrix workflow covering it), and a freshly assembled repository in either layout must pass the unit's own gate — that is a selftest case, with a sibling service present.
