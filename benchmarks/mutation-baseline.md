@@ -54,6 +54,8 @@ here would be a threshold nobody derived.
 | `assembled-unit-broker-cache-selftest.sh` | 47 |
 | `assembled-unit-db-selftest.sh` | 35 |
 | `assembled-unit-mongo-verify-selftest.sh` | 6 |
+| `assembled-unit-clickhouse-selftest.sh` | 15 |
+| `assembled-unit-clickhouse-verify-selftest.sh` | 6 |
 | `assembled-unit-mysql-selftest.sh` | 17 |
 | `assembled-unit-mysql-verify-selftest.sh` | 6 |
 | `assembled-unit-sqlite-verify-selftest.sh` | 6 |
@@ -79,7 +81,7 @@ here would be a threshold nobody derived.
 | `lint-parallel-selftest.sh` | 49 |
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 354 |
+| `monorepo-root-ci-selftest.sh` | 356 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 287 |
 | `monorepo-root-tail-selftest.sh` | 222 |
@@ -103,4 +105,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7753** |
+| **total** | **7776** |

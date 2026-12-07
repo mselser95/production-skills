@@ -1,0 +1,3 @@
+{"query": "events_by_user",
+ "params": {"user": "77"},
+ "reads": [{"table": "app.events", "node": "by_user", "index": "PrimaryKey", "projection": "by_user", "keys": ["user_id"], "max_selected_ratio": 0.35}]}
