@@ -79,10 +79,22 @@ BYTECODE (`TestPurity`: own packages, JUnit, jqwik, `java.util`/`time`/`math`/`n
 `System.exit`, `Runtime`, reflection, method handles, processes, file writes, `opentest4j` aborts or `Assumptions`;
 the text rule in the check is only the early gate). The JDK's Security Manager is gone, so nothing stops a test from
 calling `System.exit`: it is caught because the executed set no longer equals the declared one.
-What a test can still write (partial isolation, stated plainly): in docker mode the unit tree and its build directory
-inside the container, including the XML reports before Gradle writes its own; not the host-side snapshot, the gate copy
-or the host. In native mode (`JAVA_NATIVE=1`, CI) the same user also owns the snapshot directory. The canary and the set
-equality, not file permissions, are what make a forged green fail.
+What a test can still write, in container mode (the default): the unit tree and `build/` inside the container (sources,
+`production.yaml`, the XML reports before Gradle writes its own), and `/tmp` there. It cannot reach the host: the
+snapshot directory holding the gate copy and the expected-test set, the canary copy and the verdict step all live
+on the host side of the container boundary, and the verdict never reads a file the test wrote without comparing it
+with the host-side set. Forging a report adds an undeclared test (RED), hiding a test removes a declared one (RED),
+rewriting the tree is caught when the canary copy must still pass the gate, and a suite that cannot fail is RED at the
+canary. Threat model, said plainly: the canary only catches a suite that cannot fail BY MISTAKE (hollow, or tests that
+never reach the core). A test that detects it is running on the patched copy (reads the core source or class, a
+process-wide property, `/proc`, the JVM beans) and behaves honestly only there can pass the canary; what stops it is
+the ArchUnit allowlist over test bytecode (`TestPurity`: no file reads outside the observability test, no
+`java.io.File`, no `ProcessHandle`, no `java.lang.management`, no `System` properties, environment or standard
+streams, no thread hooks, no `getResource*`), each with a planted fixture. With that allowlist disabled it is not
+stopped; string literals such as `/proc` are invisible to bytecode rules and only the missing APIs keep them harmless.
+Native mode (`JAVA_NATIVE=1`) has no such boundary (the tests run as the gate's user and own the snapshot
+directory), so it is ADVISORY: it prints that the result does not count and `make check-fast` exits non-zero under
+`CI=true`. Measured warm, the Gradle part took 22 s and the canary 22 s (`make check-fast` 47 s end to end).
 
 ## Changing the unit
 

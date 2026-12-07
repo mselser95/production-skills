@@ -26,7 +26,16 @@ class TestPurityTest {
           new String[] {"assume", "tests raise no abort"},
           new String[] {"filewrite", "tests write no files"},
           new String[] {"process", "tests start no process"},
-          new String[] {"channel", "tests depend only on the allowlist"});
+          new String[] {"channel", "tests depend only on the allowlist"},
+          new String[] {"fileread", "tests read no file but the observability registry"},
+          new String[] {"sysprop", "tests never exit"},
+          new String[] {"getenv", "tests never exit"},
+          new String[] {"stdout", "no standard streams"},
+          new String[] {"threadhook", "no thread hooks"},
+          new String[] {"management", "tests depend only on the allowlist"},
+          new String[] {"ioclass", "tests depend only on the allowlist"},
+          new String[] {"getresource", "tests use no reflection"},
+          new String[] {"processhandle", "tests start no process"});
 
   @Test
   void theRealTestsStayInsideTheAllowlist() {

@@ -49,7 +49,15 @@ final class TestPurity {
           "MethodType",
           "CallSite");
   private static final Set<String> JAVA_IO_DENIED =
-      Set.of("FileOutputStream", "FileWriter", "RandomAccessFile", "FileDescriptor");
+      Set.of(
+          "FileOutputStream",
+          "FileWriter",
+          "RandomAccessFile",
+          "FileDescriptor",
+          "File",
+          "FileInputStream",
+          "FileReader",
+          "Console");
   private static final Set<String> JUNIT_DENIED = Set.of("Assumptions");
   private static final Set<String> PRIMITIVES =
       Set.of("void", "long", "int", "boolean", "byte", "short", "char", "float", "double");
@@ -134,7 +142,7 @@ final class TestPurity {
                     .and(
                         target(
                             HasName.Predicates.nameMatching(
-                                "exit|setSecurityManager|load|loadLibrary|setProperty|clearProperty"
+                                "exit|setSecurityManager|load|loadLibrary|setProperty|clearProperty|getProperty|getenv|getProperties|console"
                                     + "|setProperties|setOut|setErr|setIn")))
                     .or(targetOwner(simpleName("Runtime"))))
             .as("tests never exit or halt the JVM"),
@@ -188,6 +196,34 @@ final class TestPurity {
                     .or(simpleName("ProcessBuilder"))
                     .or(simpleName("ProcessHandle")))
             .as("tests start no process"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .and()
+            .doNotHaveSimpleName("ObservabilityContractTest")
+            .should()
+            .callMethodWhere(targetOwner(simpleName("Files")))
+            .as("tests read no file but the observability registry"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .accessFieldWhere(
+                targetOwner(simpleName("System"))
+                    .and(target(HasName.Predicates.nameMatching("out|err|in"))))
+            .as("tests touch no process-wide state: no standard streams"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .callMethodWhere(
+                targetOwner(simpleName("Thread"))
+                    .and(
+                        target(
+                            HasName.Predicates.nameMatching(
+                                "setDefaultUncaughtExceptionHandler|getAllStackTraces|getStackTrace"
+                                    + "|setContextClassLoader|getContextClassLoader"))))
+            .as("tests touch no process-wide state: no thread hooks"),
         classes()
             .that()
             .resideInAPackage(scope)

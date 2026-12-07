@@ -26,6 +26,7 @@ s = s.replace(anchor, anchor + "    if rule == %r:\n        return\n" % rule, 1)
 open(dst, "w").write(s)
 PY
   chmod +x "$n"
+  if cmp -s "$CHECK" "$n"; then echo "neuter: the edit for $r did not apply" >&2; exit 2; fi
   # the neutered copy must not be a no-op: it must still be green on the template
   out="$(SELFTEST_ONLY="$r" SELFTEST_CHECK="$n" "$MOD/scripts/tests/service-java-selftest.sh" 2>&1)"; rc=$?
   cases="$(grep -c 'stayed green' <<<"$out")"

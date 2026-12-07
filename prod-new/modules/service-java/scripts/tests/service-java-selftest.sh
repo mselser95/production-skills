@@ -505,7 +505,7 @@ bcase() { local name="$1" want="$2" rx="$3" fn="$4" pre="${5:-}"
     if [ -n "$pre" ]; then "$pre"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m repin >/dev/null 2>&1; fi
     "$fn"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m pr >/dev/null 2>&1
     out="$(cd "$U" && timeout 120 gates/base-check.sh HEAD~1 2>&1)"; rc=$?
-    if [ "$rc" = "$want" ] && grep -Eq "$rx" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL base-split: $name (rc=$rc want $want / $rx): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+    if [ "$rc" = "$want" ] && grep -Eq "$rx" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL base-split: $name stayed green or lost its message (rc=$rc want $want / $rx): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
 uc() { python3 -I -B - "$U/gates/unit-check.sh" "$1" <<'PY'
 import re, sys
 p, mode = sys.argv[1:3]
@@ -541,15 +541,15 @@ b_comment() { uc comment; }
 b_repin() { uc repin; }
 b_unsorted() { uc unsorted; }
 bcase "an unchanged check runs the base check on the tree" 0 "service-java-check: ok" b_nop
-bcase "a second fake table with a violation" 1 "exactly one .*PINS" b_second
-bcase "code inside the table body" 1 "outside the grammar" b_code
-bcase "a duplicated end marker" 1 "exactly one" b_dup
-bcase "reordered markers" 1 "exactly one" b_swap
-bcase "a marker inside a string" 1 "exactly one" b_string
+bcase "a second fake table with a violation" 1 "FAIL base-split: .*exactly one .*PINS" b_second
+bcase "code inside the table body" 1 "FAIL base-split: .*outside the grammar" b_code
+bcase "a duplicated end marker" 1 "FAIL base-split: .*exactly one" b_dup
+bcase "reordered markers" 1 "FAIL base-split: .*exactly one" b_swap
+bcase "a marker inside a string" 1 "FAIL base-split: .*exactly one" b_string
 bcase "any change outside the table" 1 "changed beyond its pin table" b_comment
 bcase "a legitimate repin moves pins and annotates them" 0 "::warning::pin" b_repin
-bcase "rows out of order" 1 "unique and sorted" b_unsorted
-bcase "the change AFTER a legitimate repin is still gated" 1 "exactly one" b_second b_repin
+bcase "rows out of order" 1 "FAIL base-split: .*unique and sorted" b_unsorted
+bcase "the change AFTER a legitimate repin is still gated" 1 "FAIL base-split: .*exactly one" b_second b_repin
 
 # tests: an indirection to exit is bytecode-visible, a forged hidden or nested test is not discovered
 T2=src/test/java/service/core/LedgerTest.java
@@ -673,6 +673,12 @@ if [ -f "$ASM" ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = ancest
   done
 else
   echo "assembled-repository cases: skipped (no scripts/assemble.py beside the module)"
+fi
+
+# native mode never produces a verdict that counts: advisory, and refused under CI=true
+if [ -z "${SELFTEST_ONLY:-}" ] && command -v make >/dev/null 2>&1; then
+  fresh; o="$(cd "$U" && JAVA_NATIVE=1 CI=true make check-fast 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ] && grep -q "ADVISORY" <<<"$o" && grep -q "refused under CI=true" <<<"$o"; then ok; else bad "native mode under CI=true is not refused (rc=$rc): $(head -c 300 <<<"$o")"; fi
 fi
 
 # usage errors are exit 2, not a silent green

@@ -25,6 +25,7 @@ preflight:
 # Gradle part: format check (Spotless / google-java-format), compile with Error Prone + NullAway at
 # error level, every unit and property test, and the architecture test.
 check-fast: preflight
+	@if [ -n "$$JAVA_NATIVE" ]; then echo "check-fast: ADVISORY: JAVA_NATIVE=1 runs the tests as the gate's own user, so a test could forge the verdict; this result does not count" >&2; if [ "$$CI" = true ]; then echo "check-fast: refused under CI=true in native mode (run it in the container)" >&2; exit 1; fi; fi
 	rm -rf $(UNIT_DIR)build/test-results
 	snap="$$(mktemp -d)" && $(UNIT_DIR)gates/unit-check.sh --snapshot "$$snap" && { \
 	  $(IN) ./gradlew --no-daemon --console=plain spotlessCheck test architectureTest; rc=$$?; \

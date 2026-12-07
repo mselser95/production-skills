@@ -809,7 +809,7 @@ PINS = {
     ".github/workflows/java-unit.yml": "1f0f4c4925bf7c70bac7b8a42ede11029ce633c4c5a8cfbb04010d1050c99d90",
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
-    "Makefile": "afbe545f62d9aa66e55944d8d66fa67200108296fe713afa6487377a570d5aed",
+    "Makefile": "365145f6943740abd4da7cda522705ff6d7a76ff98ce5ab26b7c8e5f33b00917",
     "build.gradle.kts": "8547951257726ed47227d089a953d6f40566c0699ad02dc2e048450e1392a90a",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
     "gates/in-jdk.sh": "be48360d101fee55af4cac305d63a88e682071f0c71b430303e5221bc6acac57",
@@ -1203,7 +1203,7 @@ for f in java_files("src/main/java/service/core"):
 for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray"):
     if not os.path.isfile(os.path.join(d, "src/test/java/service/archfixtures/%s/Bad.java" % need)):
         fail("core-purity", "no planted violation fixture for the %s family" % need)
-for need in ("exit", "halt", "forname", "reflect", "invoke", "abort", "assume", "filewrite", "process", "channel"):
+for need in ("exit", "halt", "forname", "reflect", "invoke", "abort", "assume", "filewrite", "process", "channel", "fileread", "sysprop", "getenv", "stdout", "threadhook", "management", "ioclass", "getresource", "processhandle"):
     if not os.path.isfile(os.path.join(d, "src/test/java/service/archfixtures/tests/%s/Bad.java" % need)):
         fail("core-purity", "no planted violation fixture for the test-code family %s" % need)
     if '"%s"' % need not in (rd("src/test/java/service/architecture/TestPurityTest.java") or ""):
