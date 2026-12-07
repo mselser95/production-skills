@@ -141,9 +141,9 @@ for junk in 'Not for the faint of heart.' 'Remember not to skip.' 'Not when tire
 done
 # genuine forms are green
 n=0
-for ok in 'Use prod-b instead.' 'Gadgets (prod-b).' 'Not meant for live debugging.' 'Gadgets -> prod-b.' 'Do not use when idle at night.'; do
-  n=$((n + 1)); ex "genuine$n" "s/Not for gadgets: prod-b\\./$ok/"
-  [[ $rc -eq 0 ]] && pass || fail "genuine exclusion rejected ($ok): $out"
+for form in 'Use prod-b instead.' 'Gadgets (prod-b).' 'Not meant for live debugging.' 'Gadgets -> prod-b.' 'Do not use when idle at night.'; do
+  n=$((n + 1)); ex "genuine$n" "s/Not for gadgets: prod-b\\./$form/"
+  [[ $rc -eq 0 ]] && pass || fail "genuine exclusion rejected ($form): $out"
 done
 ex bare-never 's/ Not for gadgets: prod-b\./ Never forget widgets./'
 [[ $rc -eq 1 && "$out" == *"[desc-no-exclusion]"* ]] && pass || fail "bare 'never' counted as an exclusion: $out"
