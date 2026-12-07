@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how derived copies (indexes, caches, search, warehouse tables) are kept in sync with the source of truth and rebuilt after a bug
 tools: broker-kafka, db-postgres, cache-redis
-related: change-data-capture, event-sourcing-and-cqrs, batch-pipeline-design, stream-joins-and-state, audit-trail-privacy-and-erasure, change-stream-bootstrap-and-catch-up, essential-state-and-accidental-complexity, lineage-recompute-vs-replicate
+related: change-data-capture, event-sourcing-and-cqrs, batch-pipeline-design, stream-joins-and-state, audit-trail-privacy-and-erasure, change-stream-bootstrap-and-catch-up, essential-state-and-accidental-complexity, lineage-recompute-vs-replicate, read-your-writes-over-derived-views, materialised-view-refresh-strategy, derived-data-reconciliation-audit
 ---
 ## When
 Preconditions: Each derived store has a named source of truth, a freshness budget in seconds and a rebuild procedure that has been run at least once. [own: an unrun rebuild has unknown duration]

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether integrity rules (uniqueness, foreign keys, value ranges) are enforced by application code that reads then writes, or declared in the database so concurrent requests cannot break them
 tools: db-postgres, db-mysql, service-python, service-node
-related: isolation-level-choice, snapshot-isolation-anomaly-handling, idempotency-and-retries, lost-update-prevention-choice, phantom-and-overlap-constraint-choice, global-limits-and-aggregates-across-shards
+related: isolation-level-choice, snapshot-isolation-anomaly-handling, idempotency-and-retries, lost-update-prevention-choice, phantom-and-overlap-constraint-choice, global-limits-and-aggregates-across-shards, uniqueness-across-partitions-via-log
 ---
 ## When
 Preconditions: The application runs more than one concurrent request or more than one instance against one database, and some rule must hold for all rows (no two accounts with one email, no order without its customer). [own: concurrency is what breaks check-then-write]
