@@ -53,12 +53,18 @@ with that table in both directions: name, type and label keys
 (`tests/observability_contract.rs`).
 
 Alert rules live in `observability/alerts/service.rules.yml` over exactly those
-series (HTTP 5xx ratio, rejected-events ratio, units-conservation violation,
-telemetry errors, head evictions, build-info absent), each with a firing and a
-quiet case in `service.rules.test.yml` (run by CI's `module-rules` job under
-promtool; the image is pinned in `observability/image.lock`). Every alert links
-to its entry in `observability/RUNBOOK.md`. The two ratio alerts need a minimum
-request rate, so zero traffic never alerts.
+series (HTTP 5xx ratio and rejected-events ratio per scrape job, units-conservation
+violation, telemetry errors, head evictions, fleet-wide build-info absent), each with
+a firing and a quiet case in `service.rules.test.yml`. Every alert links to its entry
+in `observability/RUNBOOK.md`. The two ratio alerts need a minimum request rate, so
+zero traffic never alerts. The tests run in CI's `module-rules` job of the
+production-skills repository ONLY; a generated repo does not run them. From the
+service directory a generated repo runs them with the image pinned in
+`observability/image.lock`:
+
+    docker run --rm --network none --entrypoint promtool -v "$PWD/observability/alerts:/a:ro" \
+      quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd \
+      test rules /a/service.rules.test.yml
 
 ## HTTP surface, auth and limits
 

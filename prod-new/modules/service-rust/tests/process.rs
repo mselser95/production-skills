@@ -253,6 +253,9 @@ fn every_declared_metric_is_scrapeable_right_after_start() {
         out.contains("svc_units_conserved_violations_total 0\n"),
         "{out}"
     );
+    // Renderer format: `name{k="v",k="v"} value`; the gauge is set to 1 at start.
+    assert!(out.contains("svc_build_info{revision=\""), "{out}");
+    assert!(out.contains("\"} 1\n"), "{out}");
 }
 
 #[test]
