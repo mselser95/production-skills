@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how to review, validate and roll out configuration changes, and when to use a flag or kill switch instead of a deploy
 tools: infra-kubernetes, infra-terraform, infra-ansible
-related: infrastructure-as-code-boundaries, deployment-substrate-choice
+related: infrastructure-as-code-boundaries, deployment-substrate-choice, declarative-reconciliation-controllers, incident-class-triage-and-prevention, reliability-and-fault-tolerance-budgeting
 ---
 ## When
 Preconditions: Behaviour of a running service can be changed by configuration, flags or infrastructure settings that ship separately from code, and a bad value can reach all instances quickly. Check it by listing which settings change without a code deploy and how long a bad value takes to reach every instance.

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how writes are accepted across regions: one home region per record, multi-leader with merge, or a globally consensus-replicated store
 tools:
-related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks
+related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks, partition-behavior-per-operation, storage-layers-and-geo-replication, transaction-scope-and-entity-groups
 ---
 ## When
 Preconditions: Users or data sit in at least two regions, you have measured the round trip time (RTT) between each pair, and you know which records tolerate conflicts. [own: RTT sets the latency of every cross-region option]

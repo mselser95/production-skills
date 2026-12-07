@@ -6,7 +6,7 @@ chapter/section or the paper id instead. `scripts/card-lint.py` enforces everyth
 
 Layout: `<id>.md` anywhere under a cards directory (`ddia/`, `papers/`; subdirectories are walked).
 The file stem equals the `id`. The only other files allowed, by exact name, are `SCHEMA.md` and
-`index.tsv` and `coverage-ledger.tsv`. Dotfiles (names starting with `.`, such as editor swap files) are not cards: the lint skips them and prints `NOTE skipped dotfile <path>` to stderr for each `.md`; anything that lists cards must exclude them too (`! -name '.*'`). A card file that cannot be read (permissions, or gone mid-run) is reported as `<path>: unreadable: <ErrorType>`; the other cards are still linted and the run exits 1. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
+`index.tsv`, `coverage-ledger.tsv` and `ratchet.tsv`. Dotfiles (names starting with `.`, such as editor swap files) are not cards: the lint skips them and prints `NOTE skipped dotfile <path>` to stderr for each `.md`; anything that lists cards must exclude them too (`! -name '.*'`). A card file that cannot be read (permissions, or gone mid-run) is reported as `<path>: unreadable: <ErrorType>`; the other cards are still linted and the run exits 1. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
 
 ## Header (between two `---` lines, `key: value`, one line each; a repeated or unknown key fails)
 
@@ -19,8 +19,8 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
 | `thresholds` | `stated` or `derived`: a declaration, checked for consistency with the tags, not a gate on them. Every numeric claim (a digit on a `Preconditions:`/`Scale:` line or in a Choose/Avoid bullet) needs a `[cite: ...]` or an `[own: ...]` on that same line, whichever value the header holds. `stated` additionally requires at least one numeric line that carries a `[cite:]`; `derived` (the card holds planning judgements of its own) requires at least one `[own: ...]` tag anywhere in the card body. A number under a `[cite:]` that does not contain it stays a review duty |
 | `decision` | one line: the design decision the card informs |
 | `tools` | comma-separated module ids of `prod-new/modules/` that implement the choice; read from the tree; may be empty |
-| `related` | comma-separated ids of other cards; every one must exist; may be empty |
-| `superseded_by` | optional; an existing card id, never the card itself and never a cycle |
+| `related` | comma-separated ids of other cards; every one must exist and must list this card back (reciprocal); may be empty |
+| `superseded_by` | optional; an existing card id, never the card itself and never a cycle; the near-copy check skips that one pair (a card and the card it names), never a third card |
 | `alternatives` | optional; only the value `none`, which replaces the module-naming rule of `## Alternatives` (see below) |
 
 ## Body (second-level headings, each non-empty; headings inside a fence do not count)
@@ -63,6 +63,39 @@ At most 10 in any one comment line, literal or value, 60 in the whole fence, and
 such words across all fences. Keys, identifiers and keywords outside comments and literals are not counted. Every other
 fence (untagged, `text`, an unknown tag, `~~~`), every indented code block (4 spaces or a tab after a
 blank line) and every HTML comment is a quoted span with the 25-word cap below.
+
+## Reasons (`[own: ...]`), checked across the whole library
+
+A reason is arithmetic (two operands and an operator that changes the value, such as `30 x 24`; `x1`, `+0`, `/1` do not count),
+a mechanism (what breaks and why) or a stated assumption (`assuming X`). It is not a status label. The 5-word floor is backed by
+two library-wide rules, which are TRIPWIRES against mass padding and not proof of quality: the technical review is the control.
+- No clause of 3 or more words may START or END more than 10 reasons across all cards (case-insensitive; measured maximum on the
+  69 cards when the rule landed: 10 for a tail, 7 for a head). A clause repeated verbatim is padding. Padding with unique clauses, 2-word clauses, rotating
+  many distinct clauses, or paraphrases still passes: that is the stated limit of a tripwire.
+- A reason is filler when, after removing numbers and units, what is left is SOLELY one of a short pinned list of stock label
+  phrases (`FILLER_PHRASES` in the lint, the ones measured on the cards: "planning heuristic, tune per workload", "reversal rule
+  from operating practice", ...). A stated assumption or a derivation in words ("assumed 1000 rps per workload", "the target is
+  99.9% per 30 days") is never filler. A REWORDED stock label is not caught either; only the exact list is. Filler reasons are
+  capped by `# max-filler: N` in `ratchet.tsv` (45 on landing: they exist and are not rewritten here).
+- The header `cite:` source must be cited by at least one Choose/Avoid/Failure-modes bullet of the same card, otherwise it is a label
+  and not a basis. Cards that do not yet comply are capped by `# max-header-unbacked: N` (14 on landing).
+
+`ratchet.tsv` holds the numbers. Every `max-*` there (and the ledger's `max-rows`) may fall and never rise past the value on the
+base ref (`card-coverage.sh --base REF`, default `origin/master`; unreadable base is a NOTE locally and a FAIL when `CI=true`);
+a rise needs a line `# raise: <key> <old>-><new> <reason of 5+ words>` in the same file, which the gate prints. The line authorises a rise only in the change that makes it: it must be NEW (absent on the base ref) and its numbers must equal base -> current. A new line that matches no change (parked for later, or reworded) is an error; a line already on the base authorises nothing and only prints a NOTE (delete it at leisure), so master stays green after a merge. Duplicate keys,
+non-digit and absurd (over 6 digits) values are errors. When a count falls below its ratchet the lint prints a NOTE: tighten it.
+
+- A card may not share more than 60% of its decision bullets (tags stripped, identical or within 2 words) with ONE other card:
+  a near copy covers nothing and is not a card (measured maximum on the 69 cards: 8%). Tripwire: a real rewrite passes.
+
+## Source coverage (`scripts/card-coverage.sh`)
+
+A source of `index.tsv` is covered iff (a) decision bullets (Choose, Avoid, Failure modes) cite it in 2 or more DISTINCT live
+cards, or (b) it is the header `cite:` of a live card that also cites it in one of its own decision bullets. A bullet counts once
+per source whatever its number of tags; an identical bullet counts once across the whole library (a card copied under a new id covers nothing); struck-through (`~~..~~`), backticked
+or double-quoted text, Alternatives, Trade-offs and When lines never count. Everything else needs a dated ledger row (expiries are
+staggered in cohorts; `max-rows` is a pin equal to the row count). Sources covered by exactly the minimum are listed as `THIN` and
+capped by `# max-thin: N`. `--report` prints one line per source with the cards that made it covered.
 
 ## Own words
 

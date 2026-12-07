@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: when a system needs consensus and whether to adopt a coordination service instead of building one
 tools: infra-kubernetes, db-postgres
-related: ordering-and-clocks, consistency-model-choice
+related: ordering-and-clocks, consistency-model-choice, consensus-engineering-gap, consensus-timeouts-leases-and-coordination-service, distributed-commit-protocols, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, leader-failover-and-sync-replication, linearizability-scope-and-verification, multi-region-write-topology, replicated-state-machine-scope, replication-protocol-fault-model
 ---
 ## When
 Preconditions: You need a single agreed value across nodes, such as one leader, one lock holder, one configuration version or one membership list, and a wrong answer costs data or money. [own: this is our test for needing agreement]

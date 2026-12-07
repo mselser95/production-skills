@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how to store metrics and events over time: a partitioned relational table, a time-series extension, or a dedicated in-memory plus long-term store
 tools: db-postgres
-related: observability-from-day-one, partitioning-and-rebalancing, oltp-vs-analytics-store
+related: observability-from-day-one, partitioning-and-rebalancing, oltp-vs-analytics-store, columnar-storage-layout, metrics-store-availability-over-consistency
 ---
 ## When
 Preconditions: Data arrives mostly in time order and is rarely updated, queries ask for recent windows and for rollups, and you can state the retention per resolution (raw, hourly, daily) and the number of distinct series. [own: retention and series count drive every choice below]

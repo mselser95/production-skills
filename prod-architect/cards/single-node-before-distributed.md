@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: measure what one well-configured node achieves before adding nodes, and distribute only past a proven single-node ceiling
 tools: db-postgres, infra-kubernetes
-related: monolith-first-module-boundaries, oltp-vs-analytics-store
+related: monolith-first-module-boundaries, oltp-vs-analytics-store, deployment-substrate-choice, embedded-vs-server-relational-store, load-parameters-and-scaling-path, managed-vs-self-hosted-data-system
 ---
 ## When
 Preconditions: A workload feels slow or is forecast to outgrow one machine, and nobody has yet profiled one node with a tuned configuration. Checkable state: CPU, memory bandwidth and IO utilization of the single node at peak, plus the cost per unit of work.

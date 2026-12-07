@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which replica a failover promotes, and which acknowledgement rule makes that promotion lose nothing the clients were told was committed
 tools:
-related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership
+related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, replication-protocol-fault-model, shared-storage-replicas-for-relational-primary, storage-layers-and-geo-replication
 ---
 ## When
 Preconditions: You have a written recovery point objective (RPO) and recovery time objective (RTO), and you measure replication lag per replica and the acknowledgement rule (which replicas must confirm before a commit returns). [own: the promotion rule must match the acknowledgement rule]

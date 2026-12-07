@@ -5,7 +5,7 @@ evidence: anecdotal
 thresholds: derived
 decision: write the application as logical components with explicit interfaces and decide separately which are co-located in one process
 tools: monorepo-root, service-go, service-rust
-related: monolith-first-module-boundaries, cross-service-transactions
+related: monolith-first-module-boundaries, cross-service-transactions, team-structure-and-module-boundaries
 ---
 ## When
 Preconditions: The code already has, or can get, components with narrow interfaces, and the question is which run in one process and which in separate ones. Check it by listing, for each component pair, call rate, payload size and whether one needs to scale or fail independently of the other.

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: which transaction isolation level each workload runs at, and whether to pay for serializable
 tools: db-postgres, db-mongo
-related: idempotency-and-retries, cross-service-transactions
+related: idempotency-and-retries, cross-service-transactions, distributed-commit-protocols, serializable-implementation-choice, serializable-snapshot-retry-design, snapshot-isolation-anomaly-handling, transaction-unit-and-savepoints
 ---
 ## When
 Preconditions: One relational database holds the invariant, you can list the read-then-write sequences that must not interleave, and the application can re-run a whole transaction after an abort. [own: the checklist is our review practice]

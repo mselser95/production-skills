@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: start as one deployable with strong internal module boundaries and split a service out only when a named force demands it
 tools: monorepo-root, service-go, service-node, service-python, service-rust
-related: single-node-before-distributed, end-to-end-and-layering
+related: single-node-before-distributed, end-to-end-and-layering, essential-state-and-accidental-complexity, modular-monolith-runtime-split, team-structure-and-module-boundaries
 ---
 ## When
 Preconditions: One team or a few teams share a codebase, deploys are coupled by one release train today, and no module has a different scaling, availability or compliance need that you can measure. Check it by listing, per module, its peak request rate, its error budget and its data class.
