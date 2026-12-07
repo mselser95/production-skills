@@ -4,7 +4,9 @@
 
 SQL Server is **proprietary** software, not open source. The Developer edition this module runs is free for **development and test only**; it may not
 serve production traffic. **Whoever runs the container must read and accept the vendor's licence terms themselves** (`ACCEPT_EULA=Y` is that act; this
-repository never sets it for you). For production you change three things: buy or choose a licensed edition (set `MSSQL_PID` to it, or use a licensed
+repository never sets it for you). Status, in one line: the live lane has never been executed; it is owner-run; hermetic acceptance only.
+
+For production you change three things: buy or choose a licensed edition (set `MSSQL_PID` to it, or use a licensed
 managed service), replace the throwaway TLS material and passwords with your own, and put the data on storage you back up and monitor.
 
 - The image runs the **Developer** edition (`MSSQL_PID=Developer`). Developer is free for development and test and is **not licensed for production**.
@@ -96,7 +98,7 @@ transient errors (deadlock victim 1205, timeout); never retry a write you cannot
 
 `bash bootstrap/dc.sh --obs up -d` adds a pinned SQL exporter and a pinned Prometheus (`compose.observability.yml`, images in `observability/image.lock`) in the
 server's network namespace; nothing is published. The exporter logs in as `monitor` (VIEW SERVER STATE only) over verified TLS; its whole configuration, DSN
-included, is the secret file `mssql_exporter_config` written by `tls-init.sh`. The metric contract is `observability/required-metrics.txt`, the ten alerts
+included, is the secret file `mssql_exporter_config` written by `tls-init.sh`. The metric contract is `observability/required-metrics.txt`, the nine alerts
 and their fire/quiet tests are in `observability/alerts/`, and every alert has a heading in `observability/RUNBOOK.md`. `make verify` runs promtool on them.
 Status: the alert rules are validated with promtool; the exporter's scrape of a live server is written but not yet validated against a running server.
 

@@ -116,7 +116,7 @@ RED = [
  ("an application login", "ROLE", append(R30, "CREATE LOGIN backdoor WITH PASSWORD = 'x';"), "not on the allowlist", False),
  ("monitor made sysadmin", "ROLE", append(R10, "ALTER SERVER ROLE sysadmin ADD MEMBER monitor;"), "sysadmin", False),
  ("sa left enabled (ENABLE)", "SA-DISABLED", sub(R10, "ALTER LOGIN sa DISABLE;", "ALTER LOGIN sa ENABLE;"), "ALTER LOGIN sa DISABLE", False),
- ("a second sa login in init.sh", "SA-DISABLED", sub(SH + "init.sh", "sq ops_admin -i /bootstrap/10-server.sql", "sq sa -i /bootstrap/10-server.sql"), "sa exactly once", False),
+ ("a second sa login in init.sh", "SA-DISABLED", sub(SH + "init.sh", "sq --subst ops_admin -i /bootstrap/10-server.sql", "sq sa -i /bootstrap/10-server.sql"), "sa exactly once", False),
  ("sa used in the backup script", "SA-DISABLED", append(SH + "backup.sh", "bash /bootstrap/sql.sh sa -Q x"), "sa principal appears", False),
  ("file growth as a percentage", "DB-FILES", sub(D20, "FILEGROWTH = 64MB)", "FILEGROWTH = 10%)"), "FILEGROWTH in MB", False),
  ("no MAXSIZE", "DB-FILES", sub(D20, "MAXSIZE = 4096MB, ", ""), "FILEGROWTH in MB", False),
@@ -175,7 +175,7 @@ RED = [
  ("backup without CHECKSUM", "BACKUP", sub(SH + "backup.sh", "WITH CHECKSUM, COMPRESSION", "WITH COMPRESSION"), "CHECKSUM, COMPRESSION", False),
  ("backup as the administrator", "BACKUP", sub(SH + "backup.sh", "sql.sh app_backup", "sql.sh ops_admin"), "app_backup only", False),
  ("a probe deleted from the live script", "PROBE", sub(LIVE, "backup restore drill", "backup drill", True), "lacks the probe", False),
- ("the live-mutants lane shrinks", "PROBE", many(*[sub(MUTS, 'mutant "%s' % n, '# m "%s' % n) for n in ("TLS 1.0", "read-only role", "migrator granted", "app role granted", "app_rw made", "backup user", "monitor granted")]), "at least eight", False),
+ ("the live-mutants lane shrinks", "PROBE", many(*[sub(MUTS, 'mutant "%s' % n, '# m "%s' % n) for n in ("TLS 1.1", "read-only role", "migrator granted", "app role granted", "app_rw made", "backup user", "monitor granted")]), "at least eight", False),
  ("a mutant that is not an anchored sub", "PROBE", append(MUTS, 'mutant "x" "y" rm -rf nothing'), "anchored", False),
  ("an unbounded wait in the live script", "LIVE-WAITS", append(LIVE, "while true; do sleep 1; done"), "without a DEADLINE", False),
  ("compose calls without a timeout", "LIVE-WAITS", sub(LIVE, "DC() { timeout 420 ", "DC() { "), "timeout", False),
@@ -216,14 +216,14 @@ RED += [
  ("an extra sa login in init.sh", "SA-DISABLED", sub(INITSH, "exec bash /bootstrap/migrate.sh", "bash /bootstrap/sql.sh sa -Q 'SELECT 1'\nexec bash /bootstrap/migrate.sh"), "sa principal appears", False),
  ("sa through a shell variable in init.sh", "SA-DISABLED", sub(INITSH, "exec bash /bootstrap/migrate.sh", "A=sa; sq $A -Q 'SELECT 1'\nexec bash /bootstrap/migrate.sh"), "sa principal appears", False),
  ("sa chosen by -U in migrate.sh", "SA-DISABLED", sub(MIGSH, 'echo "migrate: $applied applied', 'sqlcmd_x -U sa; echo "migrate: $applied applied'), "-U / SQLCMDUSER", False),
- ("sql.sh stops refusing sa", "SA-DISABLED", sub(SQLSH, '[ "${SQLSH_ALLOW_SA:-}" = 1 ] || ', ''), "must refuse the sa principal", False),
+ ("sql.sh stops refusing sa", "SA-DISABLED", sub(SQLSH, '[ "$allow_sa" = 1 ] || ', ''), "must refuse the sa principal", False),
  ("sql.sh optional encryption (-N o)", "TLS", sub(SQLSH, "-N -U", "-N o -U"), "sql.sh must call", False),
  ("sql.sh drops -N", "TLS", sub(SQLSH, " -N -U", " -U"), "sql.sh must call", False),
  ("README Encrypt = False", "CLIENT", append(RM, "Local shortcut: `Encrypt = False`."), "never suggest", False),
  ("README TrustServerCertificate = 1", "CLIENT", append(RM, "Or `TrustServerCertificate = 1`."), "never suggest", False),
  ("README loses TrustServerCertificate=False", "CLIENT", sub(RM, "Encrypt=True;TrustServerCertificate=False;", "Encrypt=True;"), "client guidance", False),
  ("sql.sh loses -x", "RUNNER", sub(SQLSH, "SUBST=(-x);", "SUBST=();"), "must pass -x", False),
- ("migrate.sh turns substitution on", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh", "if out=$(SQLSH_SUBST=1 bash /bootstrap/sql.sh"), "may not switch variable substitution", False),
+ ("migrate.sh turns substitution on", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh", "if out=$(bash /bootstrap/sql.sh --subst"), "may pass", False),
  ("migrate.sh echoes the server's error text", "RUNNER", sub(MIGSH, 'echo "migrate: $applied applied, ${#files[@]} total"', 'echo "migrate: $applied applied, ${#files[@]} total"; echo "$out"'), "echoes the server", False),
  ("migrate.sh loses the directive refusal", "RUNNER", sub(MIGSH, "grep -qE", "grep -qF"), "refuse client directives", False),
  # --- ledger owner ---
@@ -234,14 +234,14 @@ RED += [
  ("a required metric no alert uses", "METRICS", append(OREQ, "mssql_orphan_thing   # no reason"), "used by no alert", False),
  ("a required metric the collector does not define", "METRICS", sub(OREQ, "mssql_connections ", "mssql_connections_x "), "not defined by mssql.collector.yml", False),
  ("an alert without its firing test", "ALERT-TEST", sub(OT, "alertname: MssqlDown", "alertname: MssqlDownX"), "no test where it fires", False),
- ("an alert whose runbook anchor is gone", "RUNBOOK", sub(RB, "## mssqlbackupstale", "## backupstale"), "runbook anchor", False),
+ ("an alert whose runbook anchor is gone", "RUNBOOK", sub(RB, "## mssqlquerystoreoff", "## querystoreoff"), "runbook anchor", False),
  ("observability image on latest", "IMAGE-PIN", sub(OL, "prometheus.tag = v3.16.0", "prometheus.tag = latest"), "prometheus", False),
  ("overlay image drifts from the lock", "IMAGE-PIN", sub(OC, "prometheus:v3.16.0@", "prometheus:v3.15.0@"), "overlay prometheus image", False),
  ("overlay writable root filesystem", "HARDENING", sub(OC, "    read_only: true\n", "    read_only: false\n"), "overlay", False),
  ("overlay publishes a port", "PORTS", sub(OC, '    network_mode: "service:sqlserver"\n', '    network_mode: "service:sqlserver"\n    ports: ["9090:9090"]\n'), "publishes a port", False),
  ("overlay carries a credential variable", "SECRETS", sub(OC, '    user: "65534:65534"\n', '    user: "65534:65534"\n    environment: {MSSQL_SA_PASSWORD: x}\n'), "credential", False),
  ("an unlisted file in observability", "TREE", write(S + "observability/extra.yml", "x: 1\n"), "allowlist", False),
- ("a live mutant that names no expected observation", "PROBE", sub(MUTS, 'mutant "TLS 1.0 allowed" "TLS" sub', 'mutant "TLS 1.0 allowed" sub'), "must name the observation", False),
+ ("a live mutant that names no expected observation", "PROBE", sub(MUTS, 'mutant "TLS 1.1 allowed" "TLS 1.1 is refused" sub', 'mutant "TLS 1.1 allowed" sub'), "must name the observation", False),
  ("README no longer opens with the licence", "DOCS", sub(RM, "## Licence and edition: read before you use it", "## Overview"), "FIRST section", False),
 ]
 
@@ -263,6 +263,45 @@ OKS += [
  ("ordinary: a heap with its stated reason", mig(6, "-- heap: staging rows are loaded once and scanned whole\nCREATE TABLE app.stage (id int NOT NULL, CONSTRAINT pk_stage PRIMARY KEY NONCLUSTERED (id));\n")),
  ("ordinary: a nested comment and a join view", mig(6, "/* outer /* inner */ still a comment */\nGO\nCREATE VIEW app.v_j AS SELECT c.customer_id AS id, o.status AS s FROM app.customers AS c INNER JOIN app.orders AS o ON o.customer_id = c.customer_id;\nGO\n")),
  ("ordinary: one added column", mig(6, "ALTER TABLE app.customers ADD nickname nvarchar(40) NULL;\n")),
+]
+
+CO2 = S + "observability/mssql.collector.yml"
+def view(body): return mig(6, "GO\n" + body + "\nGO\n")
+RED += [
+ # --- round 3: the control-character directive, the column tail, every table source, caller-checked opt-outs ---
+ ("a vertical tab leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\n\x0b:r /run/secrets/mssql_sa_password\n;\n"), "control or line-separator", False),
+ ("a form feed leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\n\x0c:r /run/secrets/mssql_sa_password\n;\n"), "control or line-separator", False),
+ ("a NUL leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\n\x00:r /run/secrets/mssql_sa_password\n;\n"), "control or line-separator", False),
+ ("a bare CR leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\r:r /run/secrets/mssql_sa_password\n;\n"), "bare CR", False),
+ ("a Unicode line separator", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int :r /x\n;\n"), "control or line-separator", False),
+ ("a BOM in the middle of a file", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int﻿;\n"), "control or line-separator", False),
+ ("a colon token that is not ::", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int NULL : y;\n"), "`:` token", False),
+ ("free tokens in a column tail", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD x int NULL foo bar baz qux;\n"), "not allowed after the type", False),
+ ("a computed column", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD c AS (1);\n"), "type as is not on the allowlist", False),
+ ("a DEFAULT naming an unlisted function", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD x int NULL DEFAULT OBJECT_ID(N'x');\n"), "DEFAULT function", False),
+ ("a CHECK naming an unlisted function", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD CONSTRAINT ck_x CHECK (OBJECT_ID(N'migrations.ledger') IS NOT NULL);\n"), "contains the function", False),
+ ("a foreign key into the ledger", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD CONSTRAINT fk_l FOREIGN KEY (customer_id) REFERENCES migrations.ledger (version);\n"), "must REFERENCES app", False),
+ ("a view with a comma join into msdb", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c, msdb..backupset AS b;"), "after a table source", False),
+ ("a view with a comma join into sysobjects", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c, sysobjects AS o;"), "after a table source", False),
+ ("a view with CROSS APPLY fn_dblog", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c CROSS APPLY fn_dblog(NULL, NULL) AS l;"), "APPLY is not allowed", False),
+ ("a view with an alias spelled app", "MIGRATION", view("CREATE VIEW app.v AS SELECT app.name AS n FROM app.customers AS c, sysusers AS app;"), "after a table source", False),
+ ("a view with UNION into sysusers", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.email AS n FROM app.customers AS c UNION SELECT name FROM sysusers;"), "two-part app", False),
+ ("a view with a function off the allowlist", "MIGRATION", view("CREATE VIEW app.v AS SELECT OBJECT_ID(N'x') AS n FROM app.customers AS c;"), "not on the view allowlist", False),
+ ("a view with a table hint", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c WITH (TABLOCKX);"), "WITH", False),
+ ("export SQLSH_ with a split name in migrate.sh", "RUNNER", sub(MIGSH, "set -uo pipefail", 'set -uo pipefail\nexport SQLSH_SUB""ST=1'), "SQLSH_", False),
+ ("declare -x with a split name in lib.sh", "RUNNER", append(SH + "lib.sh", 'declare -x "SQLSH_ALLOW"_SA=1'), "SQLSH_", False),
+ ("--subst passed by the backup script", "RUNNER", append(SH + "backup.sh", "bash /bootstrap/sql.sh --subst app_backup -Q x"), "may pass", False),
+ ("--allow-sa passed by migrate.sh", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh app_migrator", "if out=$(bash /bootstrap/sql.sh --allow-sa app_migrator"), "may pass", False),
+ ("sql.sh stops reading its caller", "RUNNER", sub(SQLSH, "/proc/$PPID/cmdline", "/proc/self/cmdline"), "by CALLER", False),
+ ("init.sh passes --subst to a non-bootstrap file", "RUNNER", sub(INITSH, "sq ops_admin -i /bootstrap/20-database.sql", "sq --subst ops_admin -i /bootstrap/20-database.sql"), "variable substitution is allowed only", False),
+ ("the collector runs EXEC", "METRICS", sub(CO2, "FROM sys.dm_exec_connections WHERE encrypt_option", "FROM sys.dm_exec_connections EXEC('x') WHERE encrypt_option"), "a query uses EXEC", False),
+ ("the collector reads msdb", "METRICS", sub(CO2, "FROM sys.databases WHERE database_id > 4", "FROM msdb.sys.databases WHERE database_id > 4"), "msdb", False),
+ ("README drops the live-lane statement", "DOCS", sub(RM, "the live lane has never been executed; it is owner-run; hermetic acceptance only.", "the live lane is fine."), "first section must say", False),
+]
+OKS += [
+ ("ordinary: a column with a named DEFAULT", mig(6, "ALTER TABLE app.customers ADD score int NOT NULL CONSTRAINT df_customers_score DEFAULT 0;\n")),
+ ("ordinary: a CRLF migration", write(S + "migrations/0006_x_6.sql", "SET XACT_ABORT ON;\r\nALTER TABLE app.customers ADD tagline nvarchar(80) NULL;\r\n")),
+ ("ordinary: a view with an explicit join and an aliased table", view("CREATE VIEW app.v_pairs AS SELECT c.customer_id AS id, COUNT(*) AS n FROM app.customers AS c LEFT JOIN app.orders AS o ON o.customer_id = c.customer_id GROUP BY c.customer_id;")),
 ]
 
 cases, n = [], 0

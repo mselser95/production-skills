@@ -158,17 +158,87 @@ def qname(toks, i):
     return None
 
 
+FUNCS = {"SYSUTCDATETIME", "SYSDATETIMEOFFSET", "SYSDATETIME", "NEWID", "NEWSEQUENTIALID", "GETUTCDATE", "GETDATE", "CAST", "COALESCE", "ISNULL", "LEN", "LOWER", "UPPER", "ABS", "ORIGINAL_LOGIN"}
+EXPR_KW = {"IN", "AND", "OR", "NOT", "LIKE", "AS", "IS", "BETWEEN", "NULL", "WHEN", "THEN", "ELSE", "CASE", "END", "DEFAULT"}
+
+
+def expr_ok(toks, where, out, what):
+    """a restricted expression (DEFAULT / CHECK): literals, operators, column names of this table, allowlisted scalar functions. No dots, no `:`,
+    no variables, no sub-selects, no other function (OBJECT_ID, fn_dblog, ...)."""
+    for i, t in enumerate(toks):
+        bad = None
+        if t[0] == "v": bad = "a sqlcmd variable"
+        elif t[0] == "p" and t[1] in ".:;[]{}\\@$": bad = "the character %r" % t[1]
+        elif t[0] == "w":
+            u = t[1].upper()
+            if u in FORBIDDEN or u in ("SELECT", "FROM", "JOIN", "APPLY", "OVER", "OPENROWSET"): bad = "the keyword %s" % u
+            elif i + 1 < len(toks) and toks[i + 1][0] == "p" and toks[i + 1][1] == "(" and u not in FUNCS and u not in EXPR_KW and name(t) not in TYPES:
+                bad = "the function %s (allowed: %s)" % (u, ", ".join(sorted(FUNCS)))
+        if bad: out.append(("SCHEMA", "%s: %s expression contains %s" % (where, what, bad))); return False
+    return True
+
+
+def cols_group(item, j, where, out, what):
+    """( name [ASC|DESC], ... ) at item[j]; -> index after the closing paren, or -1"""
+    if j >= len(item) or item[j][1] != "(": out.append(("SCHEMA", "%s: %s needs a column list in parentheses" % (where, what))); return -1
+    e = match_paren(item, j)
+    if e < 0: out.append(("SCHEMA", "%s: %s has an unbalanced parenthesis" % (where, what))); return -1
+    for it in split_commas(item[j + 1:e]):
+        if not (1 <= len(it) <= 2 and name(it[0]) and (len(it) == 1 or U(it[1]) in ("ASC", "DESC"))):
+            out.append(("SCHEMA", "%s: %s column list must be plain column names" % (where, what))); return -1
+    return e + 1
+
+
+def default_expr(item, j, where, out):
+    """one DEFAULT value starting at item[j]: ( expr ) | FUNC(...) | -number | literal | NULL; -> next index or -1"""
+    if j >= len(item): out.append(("SCHEMA", "%s: DEFAULT without a value" % where)); return -1
+    t = item[j]
+    if t[1] == "(":
+        e = match_paren(item, j)
+        if e < 0 or not expr_ok(item[j + 1:e], where, out, "DEFAULT"): return -1
+        return e + 1
+    if t[0] == "w" and j + 1 < len(item) and item[j + 1][1] == "(":
+        e = match_paren(item, j + 1)
+        if e < 0 or t[1].upper() not in FUNCS or not expr_ok(item[j + 2:e], where, out, "DEFAULT"):
+            out.append(("SCHEMA", "%s: DEFAULT function %s is not on the allowlist" % (where, t[1]))); return -1
+        return e + 1
+    if t[1] == "-" and j + 1 < len(item) and item[j + 1][0] == "w" and item[j + 1][1][0].isdigit(): return j + 2
+    if t[0] == "s" or (t[0] == "w" and (t[1][0].isdigit() or t[1].upper() == "NULL")): return j + 1
+    out.append(("SCHEMA", "%s: DEFAULT value %r is not a literal, an allowlisted function or a parenthesised expression" % (where, t[1]))); return -1
+
+
 def column_or_constraint(item, where, out):
-    """-> (kind, clustered): kind 'pk' for the primary key constraint; clustered True for a CLUSTERED primary key or unique constraint."""
+    """-> (kind, clustered): 'pk' for the primary key; clustered True for a CLUSTERED primary key or unique constraint. Every token is accounted for."""
     if not item: out.append(("SCHEMA", "%s: empty item" % where)); return None, False
     if U(item[0]) == "CONSTRAINT":
         w = [U(t) for t in item]
-        if len(item) < 3: out.append(("SCHEMA", "%s: bad constraint" % where)); return None, False
+        if len(item) < 4 or not name(item[1]): out.append(("SCHEMA", "%s: bad constraint" % where)); return None, False
         if w[2:4] == ["PRIMARY", "KEY"]:
-            if len(w) < 5 or w[4] not in ("CLUSTERED", "NONCLUSTERED"): out.append(("SCHEMA", "%s: PRIMARY KEY must say CLUSTERED or NONCLUSTERED (the clustering decision is stated)" % where))
-            return "pk", len(w) > 4 and w[4] == "CLUSTERED"
-        if w[2] == "UNIQUE": return None, len(w) > 3 and w[3] == "CLUSTERED"
-        if w[2:4] == ["FOREIGN", "KEY"] or w[2] in ("CHECK", "DEFAULT"): return None, False
+            if len(w) < 5 or w[4] not in ("CLUSTERED", "NONCLUSTERED"): out.append(("SCHEMA", "%s: PRIMARY KEY must say CLUSTERED or NONCLUSTERED (the clustering decision is stated)" % where)); return "pk", False
+            j = cols_group(item, 5, where, out, "PRIMARY KEY")
+            if j != -1 and j != len(item): out.append(("SCHEMA", "%s: tokens after the PRIMARY KEY column list" % where))
+            return "pk", w[4] == "CLUSTERED"
+        if w[2] == "UNIQUE":
+            k = 4 if w[3] in ("CLUSTERED", "NONCLUSTERED") else 3
+            j = cols_group(item, k, where, out, "UNIQUE")
+            if j != -1 and j != len(item): out.append(("SCHEMA", "%s: tokens after the UNIQUE column list" % where))
+            return None, w[3] == "CLUSTERED"
+        if w[2:4] == ["FOREIGN", "KEY"]:
+            j = cols_group(item, 4, where, out, "FOREIGN KEY")
+            if j == -1: return None, False
+            q = qname(item, j + 1) if j < len(item) and w[j] == "REFERENCES" else None
+            if not q or q[0] != "app": out.append(("SCHEMA", "%s: a foreign key must REFERENCES app.<table> (found %s)" % (where, canon(item[j:j + 4])))); return None, False
+            j2 = cols_group(item, q[2], where, out, "REFERENCES")
+            if j2 != -1 and j2 != len(item): out.append(("SCHEMA", "%s: tokens after the REFERENCES column list (referential actions are not allowed)" % where))
+            return None, False
+        if w[2] == "CHECK":
+            e = match_paren(item, 3) if item[3][1] == "(" else -1
+            if e != len(item) - 1: out.append(("SCHEMA", "%s: CHECK must be one parenthesised expression and nothing after it" % where)); return None, False
+            expr_ok(item[4:e], where, out, "CHECK"); return None, False
+        if w[2] == "DEFAULT":
+            j = default_expr(item, 3, where, out)
+            if j != -1 and not (j + 1 < len(item) and w[j] == "FOR" and name(item[j + 1]) and j + 2 == len(item)): out.append(("SCHEMA", "%s: table-level DEFAULT is `DEFAULT <value> FOR <column>`" % where))
+            return None, False
         out.append(("SCHEMA", "%s: constraint kind %r is not on the allowlist" % (where, item[2][1]))); return None, False
     cname = name(item[0]); ty = name(item[1]) if len(item) > 1 else None
     if not cname or not ty: out.append(("SCHEMA", "%s: unreadable column definition" % where)); return None, False
@@ -176,8 +246,42 @@ def column_or_constraint(item, where, out):
     elif ty not in TYPES: out.append(("SCHEMA", "%s: column %s type %s is not on the allowlist (datetime2 not datetime, no text/image/timestamp)" % (where, cname, ty)))
     elif MONEY_NAME.search(cname) and ty not in ("decimal", "numeric", "int", "bigint", "smallint", "tinyint") and not re.search(r"(rate|tax)", cname):
         out.append(("SCHEMA", "%s: money-like column %s must be decimal" % (where, cname)))
-    ws = [U(t) for t in item[2:]]
-    if "PRIMARY" in ws or "REFERENCES" in ws or "UNIQUE" in ws: out.append(("SCHEMA", "%s: column %s carries an inline key; name it as a table-level CONSTRAINT" % (where, cname)))
+    j = 2
+    if j < len(item) and item[j][1] == "(":
+        e = match_paren(item, j)
+        if e < 0 or any(not (t[0] == "p" and t[1] == ",") and not (t[0] == "w" and (t[1].isdigit() or t[1].upper() == "MAX")) for t in item[j + 1:e]):
+            out.append(("SCHEMA", "%s: column %s type arguments must be numbers or MAX" % (where, cname))); return None, False
+        j = e + 1
+    while j < len(item):
+        u = U(item[j])
+        if u == "NULL": j += 1
+        elif u == "NOT" and j + 1 < len(item) and U(item[j + 1]) == "NULL": j += 2
+        elif u == "IDENTITY":
+            j += 1
+            if j < len(item) and item[j][1] == "(":
+                e = match_paren(item, j)
+                if e < 0 or any(not (t[0] == "p" and t[1] in ",-") and not (t[0] == "w" and t[1].isdigit()) for t in item[j + 1:e]): out.append(("SCHEMA", "%s: IDENTITY arguments must be numbers" % where)); return None, False
+                j = e + 1
+        elif u == "COLLATE" and j + 1 < len(item) and item[j + 1][0] == "w" and re.fullmatch(r"[A-Za-z0-9_]+", item[j + 1][1]): j += 2
+        elif u == "DEFAULT":
+            j = default_expr(item, j + 1, where, out)
+            if j == -1: return None, False
+        elif u == "CHECK" and j + 1 < len(item) and item[j + 1][1] == "(":
+            e = match_paren(item, j + 1)
+            if e < 0 or not expr_ok(item[j + 2:e], where, out, "CHECK"): return None, False
+            j = e + 1
+        elif u == "CONSTRAINT" and j + 2 < len(item) and name(item[j + 1]) and U(item[j + 2]) in ("DEFAULT", "CHECK"):
+            if U(item[j + 2]) == "DEFAULT":
+                j = default_expr(item, j + 3, where, out)
+                if j == -1: return None, False
+            else:
+                e = match_paren(item, j + 3) if j + 3 < len(item) and item[j + 3][1] == "(" else -1
+                if e < 0 or not expr_ok(item[j + 4:e], where, out, "CHECK"): out.append(("SCHEMA", "%s: bad named CHECK" % where)); return None, False
+                j = e + 1
+        elif u in ("PRIMARY", "REFERENCES", "UNIQUE"):
+            out.append(("SCHEMA", "%s: column %s carries an inline key; name it as a table-level CONSTRAINT" % (where, cname))); return None, False
+        else:
+            out.append(("SCHEMA", "%s: column %s: %r is not allowed after the type (NULL, NOT NULL, IDENTITY, COLLATE, DEFAULT, CHECK, named DEFAULT/CHECK only)" % (where, cname, item[j][1]))); return None, False
     return None, False
 
 
@@ -202,8 +306,11 @@ def check_create_table(st, i, where, schema_ok, out, heap_ok=False):
 
 
 IDX = re.compile(r"^CREATE (UNIQUE )?((CLUSTERED|NONCLUSTERED) )?INDEX \w+ ON app\.\w+ ?\(\w+( (ASC|DESC))?(, \w+( (ASC|DESC))?)*\)( INCLUDE ?\(\w+(, \w+)*\))?$", re.I)
-VIEW_OK = {"SELECT", "DISTINCT", "FROM", "JOIN", "INNER", "LEFT", "ON", "AS", "WHERE", "GROUP", "BY", "HAVING", "AND", "OR", "NOT", "NULL", "IS", "IN", "COUNT", "SUM", "MIN", "MAX", "AVG",
-           "CASE", "WHEN", "THEN", "ELSE", "END", "CAST", "COALESCE", "ISNULL", "LIKE", "BETWEEN", "ORDER", "TOP", "WITH", "SCHEMABINDING", "COUNT_BIG", "LEFT", "OUTER"}
+VIEW_OK = {"SELECT", "DISTINCT", "FROM", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "ON", "AS", "WHERE", "GROUP", "BY", "HAVING", "AND", "OR", "NOT", "NULL", "IS", "IN", "LIKE", "BETWEEN",
+           "CASE", "WHEN", "THEN", "ELSE", "END", "ORDER", "TOP", "WITH", "SCHEMABINDING", "UNION", "ALL", "EXCEPT", "INTERSECT"}
+VFUNCS = {"COUNT", "COUNT_BIG", "SUM", "MIN", "MAX", "AVG", "CAST", "COALESCE", "ISNULL", "LEN", "LOWER", "UPPER", "ABS", "ROUND", "CONCAT"}
+AFTER_SOURCE = {"JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "ON", "WHERE", "GROUP", "HAVING", "UNION", "EXCEPT", "INTERSECT", "ORDER"}
+NO_VIEW = {"APPLY", "PIVOT", "UNPIVOT", "OVER", "OPENJSON", "OPENXML", "TABLESAMPLE", "FOR"}
 
 
 def check_view(st, where, out):
@@ -218,27 +325,52 @@ def check_view(st, where, out):
     if star_findings(body): out.append(("VIEW-STAR", "%s: SELECT * in a view (list the columns)" % where))
     aliases = set()
     for i, t in enumerate(body):
-        if U(t) in ("FROM", "JOIN"):
-            nx = body[i + 1:i + 6]
+        u = U(t)
+        if u in NO_VIEW: out.append(("MIGRATION", "%s: %s is not allowed in a view (no APPLY, window, table-valued source)" % (where, u)))
+        if t[0] == "w" and i + 1 < len(body) and body[i + 1][1] == "(" and u not in VIEW_OK and u not in VFUNCS and name(t) not in TYPES:
+            out.append(("MIGRATION", "%s: the function %s is not on the view allowlist (%s)" % (where, t[1], ", ".join(sorted(VFUNCS)))))
+        if u in ("FROM", "JOIN"):
+            nx = body[i + 1:]
             if nx and nx[0][1] == "(": continue
-            if len(nx) < 3 or name(nx[0]) != "app" or nx[1][1] != "." or not name(nx[2]):
-                out.append(("MIGRATION", "%s: a view may read only two-part app.<table> names (found %s)" % (where, canon(nx[:4])))); continue
-            if len(nx) > 3 and nx[3][1] == ".": out.append(("MIGRATION", "%s: a three-part name is refused (%s)" % (where, canon(nx[:5])))); continue
-            a = nx[3:5]
-            if a and U(a[0]) == "AS" and len(a) > 1 and name(a[1]): aliases.add(name(a[1]))
-            elif a and name(a[0]) and U(a[0]) not in VIEW_OK: aliases.add(name(a[0]))
+            if len(nx) < 3 or name(nx[0]) != "app" or nx[1][1] != "." or not name(nx[2]) or (len(nx) > 3 and nx[3][1] in (".", "(")):
+                out.append(("MIGRATION", "%s: every table source of a view must be a two-part app.<table> name (found %s)" % (where, canon(nx[:5])))); continue
+            k, alias = 3, None
+            if k < len(nx) and U(nx[k]) == "AS": alias = name(nx[k + 1]) if k + 1 < len(nx) else None; k += 2
+            elif k < len(nx) and nx[k][0] in ("w", "i") and U(nx[k]) not in AFTER_SOURCE and U(nx[k]) not in VIEW_OK: alias = name(nx[k]); k += 1
+            if alias:
+                if alias == "app" or alias in OUTSIDE or alias.startswith("sys") or alias.startswith("fn_"): out.append(("MIGRATION", "%s: the alias %s may not shadow a schema or catalog name" % (where, alias)))
+                aliases.add(alias)
+            after = nx[k] if k < len(nx) else None
+            if after is not None and not ((after[0] == "w" and U(after) in AFTER_SOURCE) or (after[0] == "p" and after[1] == ")")):
+                out.append(("MIGRATION", "%s: after a table source only JOIN/ON/WHERE/GROUP/HAVING/UNION/ORDER or `)` may follow, found %r (no comma join, no table hint, no function call)" % (where, after[1])))
     for i, t in enumerate(body):
         if t[0] in ("w", "i") and i + 2 < len(body) and body[i + 1][1] == "." and name(body[i + 2]):
             first = name(t)
             if i + 3 < len(body) and body[i + 3][1] == ".": out.append(("MIGRATION", "%s: a three-part name is refused" % where))
             elif first in OUTSIDE or (first != "app" and first not in aliases): out.append(("MIGRATION", "%s: %s.%s reaches outside app (sys, INFORMATION_SCHEMA, migrations and other databases are refused)" % (where, t[1], body[i + 2][1])))
+        if t[0] == "p" and t[1] == "." and i + 1 < len(body) and body[i + 1][1] == ".": out.append(("MIGRATION", "%s: `..` (database..object) is refused" % where))
+
+
+def control_findings(text, where, out):
+    """every control character but TAB, LF and a CR that is part of CRLF; the Unicode line/paragraph separators; a BOM anywhere but offset 0.
+    sqlcmd decides what a line start is, not the tokenizer, so the whitespace it treats as a line break must not exist."""
+    for i, ch in enumerate(text):
+        o = ord(ch)
+        if (o < 32 and ch not in "\t\n\r") or o == 0x7f or o in (0x85, 0x2028, 0x2029) or (o == 0xFEFF and i > 0):
+            out.append(("MIGRATION", "%s: control or line-separator character U+%04X at offset %d is refused" % (where, o, i))); return
+        if ch == "\r" and text[i + 1:i + 2] != "\n": out.append(("MIGRATION", "%s: a bare CR at offset %d is refused (only CRLF)" % (where, i))); return
 
 
 def classify_migration(text, where):
     out = []
+    control_findings(text, where, out)
+    toks0 = scan(text)[0]
+    for i, t in enumerate(toks0):
+        if t[0] == "p" and t[1] == ":" and not ((i > 0 and toks0[i - 1][1] == ":" and toks0[i - 1][2] == t[2]) or (i + 1 < len(toks0) and toks0[i + 1][1] == ":" and toks0[i + 1][2] == t[2])):
+            out.append(("MIGRATION", "%s: line %d: a `:` token outside `::` (a sqlcmd directive) is refused" % (where, t[2]))); break
     if "$(" in text: out.append(("MIGRATION", "%s: `$(` (sqlcmd variable substitution) is refused anywhere, strings and comments included" % where))
     if "!!" in text: out.append(("MIGRATION", "%s: `!!` (sqlcmd shell escape) is refused anywhere" % where))
-    if re.search(r"(?m)^[ \t]*:", text): out.append(("MIGRATION", "%s: a line starting with `:` (a sqlcmd directive such as :r) is refused" % where))
+    if re.search(r"(?m)^[^\S\n]*:", text): out.append(("MIGRATION", "%s: a line starting with `:` (a sqlcmd directive such as :r) is refused" % where))
     items, comments, problems = split(text)
     for p in problems: out.append(("MIGRATION", "%s: %s" % (where, p)))
     marks = {ln: c for c, ln in comments if HEAP_MARK.match(c.strip())}
@@ -314,7 +446,7 @@ def classify_dir(mig_dir):
     for n, (v, f) in enumerate(files, 1):
         if v != n: out.append(("MIGRATION", "%s: versions must be contiguous from 0001 (expected %04d)" % (f, n))); break
     for v, f in files:
-        out += classify_migration(open(os.path.join(mig_dir, f), encoding="utf-8").read(), f)
+        out += classify_migration(open(os.path.join(mig_dir, f), encoding="utf-8", newline="").read(), f)
     return out, [f for _, f in files]
 
 

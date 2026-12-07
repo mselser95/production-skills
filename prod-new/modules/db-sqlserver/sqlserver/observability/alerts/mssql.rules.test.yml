@@ -168,30 +168,6 @@ tests:
         exp_alerts: []
   - interval: 1m
     input_series:
-      - series: 'mssql_backup_age_hours{db="app",instance="a"}'
-        values: '30x20'
-    alert_rule_test:
-      - eval_time: 15m
-        alertname: MssqlBackupStale
-        exp_alerts:
-          - exp_labels:
-              db: app
-              instance: a
-              severity: warning
-            exp_annotations:
-              summary: "The last full backup is older than 26 hours"
-              description: "No full backup of app completed in the last 26 hours (100000 means never)."
-              runbook: "sqlserver/observability/RUNBOOK.md#mssqlbackupstale"
-  - interval: 1m
-    input_series:
-      - series: 'mssql_backup_age_hours{db="app",instance="a"}'
-        values: '2x20'
-    alert_rule_test:
-      - eval_time: 15m
-        alertname: MssqlBackupStale
-        exp_alerts: []
-  - interval: 1m
-    input_series:
       - series: 'mssql_query_store_on{db="app",instance="a"}'
         values: '0x20'
     alert_rule_test:

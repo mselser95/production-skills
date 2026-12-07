@@ -69,11 +69,18 @@ q app_migrator denied "app_migrator cannot create a login" "CREATE LOGIN zz_x WI
 q app_backup denied "app_backup cannot read tables" "SELECT COUNT(*) FROM app.customers"
 JOB='while IFS="|" read -r acct expect sql; do out=$(bash /bootstrap/sql.sh "$acct" -h -1 -W -Q "SET NOCOUNT ON; $sql" 2>&1); rc=$?; printf "%s\t%s\t%s\n" "$expect" "$rc" "$(printf %s "$out" | tr "\n" " " | cut -c1-160)"; done'
 if ! DC run --rm -T --entrypoint bash bootstrap -c "$JOB" <"$Q" >"$W/res.txt" 2>"$W/res.err"; then bad "probe job failed"; tail -3 "$W/res.err"; fi
+OBJECTS_EXIST=$(ADM -d app -Q "SET NOCOUNT ON; SELECT CASE WHEN OBJECT_ID(N'app.order_lines') IS NOT NULL AND OBJECT_ID(N'app.customers') IS NOT NULL AND OBJECT_ID(N'migrations.ledger') IS NOT NULL THEN 1 ELSE 0 END" | tr -d '\r\n ')
 i=0
 while IFS=$'\t' read -r expect rc msg; do
   n=${NAMES[$i]:-?}; i=$((i+1))
   if [ "$expect" = ok ]; then { [ "$rc" = 0 ] && ok "$n"; } || { bad "$n: $msg"; }
-  else { [ "$rc" != 0 ] && grep -qE "Msg (229|230|262|297|300|916|3701|15151|15247|33010|4060)\\b" <<<"$msg" && ! grep -qi "login failed" <<<"$msg" && ok "$n"; } || bad "$n: rc=$rc $msg"; fi
+  else
+    # 229/230/262/297/300/916/15247/33010/4060 are permission errors. 3701 and 15151 also mean "does not exist": they count as a denial ONLY because the
+    # targeted objects were proven to exist (as a privileged principal) before the probes ran (OBJECTS_EXIST).
+    if [ "$rc" != 0 ] && grep -qE "Msg (229|230|262|297|300|916|15247|33010|4060)\\b" <<<"$msg" && ! grep -qi "login failed" <<<"$msg"; then ok "$n"
+    elif [ "$rc" != 0 ] && [ "$OBJECTS_EXIST" = 1 ] && grep -qE "Msg (3701|15151)\\b" <<<"$msg" && ! grep -qi "login failed" <<<"$msg"; then ok "$n (object exists, so the error is a permission refusal)"
+    else bad "$n: rc=$rc $msg"; fi
+  fi
 done <"$W/res.txt"
 [ "$i" = "${#NAMES[@]}" ] || bad "probe job returned $i of ${#NAMES[@]} results"
 
@@ -100,7 +107,7 @@ bad = [(k, v, got.get(k)) for k, v in want.items() if got.get(k) != v]
 print("MISMATCH %s" % bad if bad else "OK %d rows" % len(want))
 PY
 if grep -q '^OK' "$W/settings.out"; then ok "settings.table read back from the running server ($(cat "$W/settings.out"))"; else bad "settings.table read back: $(cat "$W/settings.out")"; fi
-SAOUT=$(DC exec -T -e SQLSH_ALLOW_SA=1 sqlserver bash /bootstrap/sql.sh sa -Q 'SELECT 1' 2>&1 </dev/null); grep -qE "Msg 18470|Reason: The account is disabled" <<<"$SAOUT" && ok "sa is disabled (login refused: the account is disabled)" || bad "sa is disabled: $(echo "$SAOUT" | head -c 120)"
+SAOUT=$(DC exec -T sqlserver bash /bootstrap/sa-probe.sh 2>&1 </dev/null); grep -qE "Msg 18470|Reason: The account is disabled" <<<"$SAOUT" && ok "sa is disabled (login refused: the account is disabled)" || bad "sa is disabled: $(echo "$SAOUT" | head -c 120)"
 SYSADM=$(ADM -Q "SET NOCOUNT ON; SELECT m.name FROM sys.server_role_members rm JOIN sys.server_principals r ON r.principal_id = rm.role_principal_id AND r.name = N'sysadmin' JOIN sys.server_principals m ON m.principal_id = rm.member_principal_id ORDER BY m.name" | tr -d '\r' | sed '/^$/d' | paste -sd, -)
 BADSA=$(tr ',' '\n' <<<"$SYSADM" | grep -v -x -e ops_admin -e sa -e 'BUILTIN\\Administrators' -e 'NT AUTHORITY\\NETWORK SERVICE' | paste -sd, -)
 if grep -q -x ops_admin < <(tr ',' '\n' <<<"$SYSADM") && [ -z "$BADSA" ]; then ok "ops_admin is the only sysadmin (besides sa and the image's built-in service principals: $SYSADM)"; else bad "ops_admin is the only sysadmin: got '$SYSADM'"; fi
@@ -132,7 +139,8 @@ UNION ALL
 SELECT N'MEMBER|' + r.name COLLATE DATABASE_DEFAULT + N'|' + m.name COLLATE DATABASE_DEFAULT FROM sys.database_role_members rm JOIN sys.database_principals r ON r.principal_id = rm.role_principal_id JOIN sys.database_principals m ON m.principal_id = rm.member_principal_id WHERE m.name <> N'dbo';
 SQL
 ADMI -d app -i /dev/stdin <"$W/grants.sql" 2>&1 | tr -d '\r' | sed '/^$/d' | LC_ALL=C sort -u >"$W/got_grants.txt"
-if diff -u "$W/want_grants.txt" "$W/got_grants.txt" >"$W/grants.diff"; then ok "grants equal the pinned table (database level, set equality both ways)"; else bad "grants equal the pinned table: $(head -c 300 "$W/grants.diff" | tr '\n' ' ')"; fi
+if [ "${SQLSERVER_MUT_SKIP:-}" = grants ]; then echo "SKIP grants equal the pinned table (mutant run: the behaviour probes must catch it)"
+elif diff -u "$W/want_grants.txt" "$W/got_grants.txt" >"$W/grants.diff"; then ok "grants equal the pinned table (database level, set equality both ways)"; else bad "grants equal the pinned table: $(head -c 300 "$W/grants.diff" | tr '\n' ' ')"; fi
 MON=$(ADM -Q "SET NOCOUNT ON; SELECT p.permission_name FROM sys.server_permissions p JOIN sys.server_principals s ON s.principal_id = p.grantee_principal_id WHERE s.name = N'monitor' AND p.permission_name <> N'CONNECT SQL'" | tr -d '\r' | sed '/^$/d' | paste -sd, -)
 [ "$MON" = "VIEW SERVER STATE" ] && ok "monitor holds exactly VIEW SERVER STATE" || bad "monitor holds '$MON'"
 chk "monitor positive control: reads server state" DC exec -T sqlserver bash /bootstrap/sql.sh monitor -Q "SELECT COUNT(*) FROM sys.dm_exec_connections"

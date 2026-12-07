@@ -197,7 +197,7 @@ def _main(R, MANIFEST, ONLY):
              "migrations/README.md", "observability/health-queries.sql", "compose.observability.yml", "observability/RUNBOOK.md", "observability/image.lock",
              "observability/mssql.collector.yml", "observability/prometheus.yml", "observability/required-metrics.txt", "observability/alerts/mssql.rules.yml",
              "observability/alerts/mssql.rules.test.yml", "secrets/mssql_exporter_config.example", "secrets/.gitignore", "secrets/README.md"}
-    FIXED |= {"bootstrap/%s.sh" % n for n in ("lib", "dc", "entrypoint", "sql", "healthcheck", "tls-init", "init", "backup", "migrate")}
+    FIXED |= {"bootstrap/%s.sh" % n for n in ("lib", "dc", "entrypoint", "sql", "healthcheck", "tls-init", "init", "backup", "migrate", "sa-probe")}
     FIXED |= {"bootstrap/%s.sql" % n for n in ("05-admin", "10-server", "20-database", "ledger", "30-roles")} | {"bootstrap/migration_policy.py"}
     FIXED |= {"secrets/mssql_%s_password.example" % a for a in ACCTS}
     PATTERN = [re.compile(r"^migrations/[0-9]{4}_[a-z][a-z0-9_]*\.sql$"), re.compile(r"^queries/[a-z][a-z0-9_]*\.sql$")]
@@ -425,19 +425,30 @@ def _main(R, MANIFEST, ONLY):
     s10 = stmts("bootstrap/10-server.sql")
     if "ALTER LOGIN sa DISABLE" not in [x.strip() for x in s10]: fail("SA-DISABLED", "10-server.sql must run ALTER LOGIN sa DISABLE")
     ini = code(rd(M + "/bootstrap/init.sh"))
-    sa_calls = re.findall(r"(?m)^.*\bsq sa\b.*$", ini)
+    sa_calls = re.findall(r"(?m)^.*\bsq (?:--[a-z-]+ )*sa\b.*$", ini)
     if len(sa_calls) != 1 or "05-admin.sql" not in sa_calls[0]: fail("SA-DISABLED", "init.sh may log in as sa exactly once, to run 05-admin.sql (found %d)" % len(sa_calls))
     # structural: a standalone `sa` word, a -U flag, SQLCMDUSER or a user held in a variable reaches the server as sa; only sql.sh, one init.sh line and the healthcheck fallback may
     for rel in sorted(f for f in present if f.endswith(".sh") and f != "bootstrap/sql.sh"):
         t = code(rd(M + "/" + rel)); allowed = 1 if rel == "bootstrap/init.sh" else 0
         hits = [l_ for l_ in t.split("\n") if re.search(r"(?<![\w./-])sa(?![\w./-])", re.sub(r"\"[^\"]*\"", "", l_))]
         if rel == "bootstrap/tls-init.sh": hits = [l_ for l_ in hits if not l_.lstrip().startswith("for r in sa ")]
-        if rel == "bootstrap/healthcheck.sh": hits = [l_ for l_ in hits if "SQLSH_ALLOW_SA=1 bash /bootstrap/sql.sh sa " not in l_]; allowed = 0
+        if rel == "bootstrap/healthcheck.sh": hits = [l_ for l_ in hits if "bash /bootstrap/sql.sh --allow-sa sa " not in l_]; allowed = 0
+        if rel == "bootstrap/sa-probe.sh": hits = [l_ for l_ in hits if "bash /bootstrap/sql.sh --allow-sa sa " not in l_]; allowed = 0
         if len(hits) > allowed: fail("SA-DISABLED", "%s: the sa principal appears outside the one allowed call (%s)" % (rel, hits[0].strip()[:60]))
         if re.search(r"SQLCMDUSER|(?<![\w-])-U(?![\w-])", t): fail("SA-DISABLED", "%s: a user is chosen outside sql.sh (-U / SQLCMDUSER)" % rel)
-        if "SQLSH_ALLOW_SA" in t and rel not in ("bootstrap/init.sh", "bootstrap/healthcheck.sh"): fail("SA-DISABLED", "%s: only init.sh and healthcheck.sh may opt in to sa" % rel)
-    if 'SQLSH_ALLOW_SA:-}" = 1' not in sqlsh or "refused" not in sqlsh: fail("SA-DISABLED", "sql.sh must refuse the sa principal unless SQLSH_ALLOW_SA=1")
-    if not re.search(r"(?m)^\s*(SQLSH_SUBST=1 )?sq ops_admin -i /bootstrap/10-server\.sql", ini): fail("SA-DISABLED", "init.sh must run 10-server.sql as ops_admin")
+    if "allow_sa" not in sqlsh or "refused" not in sqlsh or '[ "$allow_sa" = 1 ] ||' not in sqlsh: fail("SA-DISABLED", "sql.sh must refuse the sa principal unless the caller opted in with --allow-sa")
+    if "/proc/$PPID/cmdline" not in sqlsh or "*/bootstrap/init.sh*" not in sqlsh: fail("RUNNER", "sql.sh must decide the opt-outs by CALLER (/proc/$PPID/cmdline), not by an environment variable")
+    # no inheritable switch exists any more: the string SQLSH_ may not appear anywhere in the unit once quotes and backslashes are removed (O1/O2/O5 splits)
+    for rel in sorted(present):
+        if rel.endswith((".sh", ".yml", ".sql", ".md", ".py", "Makefile", ".example")) and re.search(r"(?i)sqlsh_", re.sub(r"[\"'\\]", "", rd(M + "/" + rel))): fail("RUNNER", "%s: SQLSH_ environment switches do not exist; opt-outs are caller-checked flags" % rel)
+    for rel in sorted(f for f in present if f.endswith(".sh")):
+        tn = re.sub(r"[\"'\\]", "", code(rd(M + "/" + rel)))
+        if re.search(r"--subst|--allow-sa", tn) and rel not in ("bootstrap/sql.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/sa-probe.sh"): fail("RUNNER", "%s: only init.sh, healthcheck.sh and sa-probe.sh may pass --subst/--allow-sa" % rel)
+        if rel in ("bootstrap/healthcheck.sh", "bootstrap/sa-probe.sh") and "--subst" in tn: fail("RUNNER", "%s may not pass --subst" % rel)
+    for l_ in code(rd(M + "/bootstrap/init.sh")).split("\n"):
+        if "--subst" in l_ and not re.search(r"/bootstrap/(05-admin|10-server|30-roles)\.sql", l_): fail("RUNNER", "init.sh: variable substitution is allowed only for the three bootstrap SQL files")
+        if "--allow-sa" in l_ and "/bootstrap/05-admin.sql" not in l_: fail("SA-DISABLED", "init.sh: --allow-sa is allowed only for the 05-admin.sql call")
+    if not re.search(r"(?m)^\s*sq (--subst )?ops_admin -i /bootstrap/10-server\.sql", ini): fail("SA-DISABLED", "init.sh must run 10-server.sql as ops_admin")
 
     # ---------- database file spec and settings ----------
     s20 = stmts("bootstrap/20-database.sql")
@@ -516,11 +527,7 @@ def _main(R, MANIFEST, ONLY):
     mg = code(rd(M + "/bootstrap/migrate.sh"))
     for tok in ("sp_getapplock", "N'Exclusive'", "N'Transaction'", "SET XACT_ABORT ON", "MIGRATE_POLICY_RECEIPT", "sha256sum", "ALREADY-APPLIED", "migrations.ledger", "REFUSE:", "sql.sh app_migrator", "changed after it was applied", "COMMIT TRANSACTION"):
         if tok not in mg: fail("RUNNER", "migrate.sh must keep %s" % tok)
-    if not re.search(r"SUBST=\(-x\)", sqlsh) or '${SUBST[@]+"${SUBST[@]}"}' not in sqlsh: fail("RUNNER", "sql.sh must pass -x (no variable substitution) unless SQLSH_SUBST=1")
-    for rel in sorted(f for f in present if f.endswith(".sh") and f != "bootstrap/sql.sh"):
-        if "SQLSH_SUBST" in code(rd(M + "/" + rel)) and rel != "bootstrap/init.sh": fail("RUNNER", "%s may not switch variable substitution on (only the bootstrap SQL needs it)" % rel)
-    for l_ in code(rd(M + "/bootstrap/init.sh")).split("\n"):
-        if "SQLSH_SUBST=1" in l_ and not re.search(r"/bootstrap/(05-admin|10-server|30-roles)\.sql", l_): fail("RUNNER", "init.sh: variable substitution is allowed only for the three bootstrap SQL files")
+    if not re.search(r"SUBST=\(-x\); \[ \"\$subst\" = 1 \] && SUBST=\(\)", sqlsh) or '${SUBST[@]+"${SUBST[@]}"}' not in sqlsh: fail("RUNNER", "sql.sh must pass -x (no variable substitution) unless --subst from init.sh")
     if any(re.search(r"(echo|printf|cat)\b[^\n]*\$\{?out\b", l_) and "grep -o" not in l_ for l_ in code(mg).split("\n")): fail("RUNNER", "migrate.sh echoes the server's error text (it can quote file contents)")
     if "grep -qE" not in mg or "$(|!!" not in mg.replace("\\$\\(", "$("): fail("RUNNER", "migrate.sh must refuse client directives before running a file")
     if re.search(r"sql\.sh (ops_admin|sa|app_rw)", mg): fail("RUNNER", "migrate.sh may only act as app_migrator")
@@ -582,7 +589,11 @@ def _main(R, MANIFEST, ONLY):
     if "mssql_exporter_config" not in ti_ or "TrustServerCertificate=false" not in ti_ or "encrypt=true" not in ti_: fail("TLS", "tls-init.sh must write mssql_exporter_config with encrypt=true and TrustServerCertificate=false")
     col = rd(O + "/mssql.collector.yml"); defined = set(re.findall(r"(?m)^\s*-\s*metric_name:\s*(\w+)", col))
     rules = rd(O + "/alerts/mssql.rules.yml"); tests = rd(O + "/alerts/mssql.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")
-    if re.search(r"(?i)\b(insert|update|delete|drop|alter|exec|execute|xp_)\w*\s", re.sub(r"(?m)^\s*(metric_name|help):.*$", "", col)): fail("METRICS", "mssql.collector.yml: a collector query writes or executes (read-only SELECTs only)")
+    for qb in re.findall(r"(?ms)^\s*query:\s*\|\n(.*?)(?=^\s*-\s*metric_name:|\Z)", col):
+        for tk in MP.scan(qb)[0]:
+            if tk[0] == "w" and (tk[1].upper() in MP.FORBIDDEN or tk[1].lower().startswith(("xp_", "sp_")) or tk[1].lower() in ("msdb", "master", "tempdb", "model")): fail("METRICS", "mssql.collector.yml: a query uses %s (read-only SELECTs over sys.* views only; the monitor login has no msdb/master grant)" % tk[1]); break
+            if tk[0] == "p" and tk[1] == ";": fail("METRICS", "mssql.collector.yml: a query holds a second statement"); break
+    if len(re.findall(r"(?m)^\s*query:", col)) != len(defined): fail("METRICS", "mssql.collector.yml: every metric needs exactly one query")
     req = {}
     for l_ in rd(O + "/required-metrics.txt").splitlines():
         if l_.strip() and not l_.lstrip().startswith("#"): req[l_.split("#")[0].split()[0]] = "dashboard-only" in l_
@@ -614,7 +625,7 @@ def _main(R, MANIFEST, ONLY):
         if not any(a_ == n_ and not qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it fires" % n_)
         if not any(a_ == n_ and qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it stays quiet" % n_)
     if not names: fail("ALERT-TEST", "no alerts")
-    for need_ in ("MssqlDown", "MssqlUnencryptedConnections", "MssqlBlocking", "MssqlLogSpaceHigh", "MssqlBackupStale", "MssqlFailedLogins"):
+    for need_ in ("MssqlDown", "MssqlUnencryptedConnections", "MssqlBlocking", "MssqlLogSpaceHigh", "MssqlFailedLogins"):
         if need_ not in names: fail("ALERT-TEST", "alert %s is required" % need_)
     for h_ in ("read_committed_snapshot", "head blocker", "log_reuse_wait_desc"):
         if h_ not in rb.lower(): fail("RUNBOOK", "RUNBOOK.md must cover %s" % h_)
@@ -624,6 +635,7 @@ def _main(R, MANIFEST, ONLY):
     h1_ = re.findall(r"(?m)^## (.*)$", rm)
     first_ = rm.split("\n## ")[1].split("\n## ")[0].lower() if "\n## " in rm else ""
     if not h1_ or not h1_[0].lower().startswith("licence") or not all(t_ in first_ for t_ in ("proprietary", "development and test", "accept", "production", "terms")): fail("DOCS", "README.md: the FIRST section must be the licence statement (proprietary engine, Developer edition for development and test only, the runner accepts the vendor's terms, what to change for production)")
+    if not re.search(r"(?i)the live lane has never been executed; it is owner-run; hermetic acceptance only", first_): fail("DOCS", "README.md first section must say: the live lane has never been executed; it is owner-run; hermetic acceptance only")
     pr = rd(M + "/PRACTICES.md")
     for tok in ("Developer", "not licensed for production", "ACCEPT_EULA", "READ_COMMITTED_SNAPSHOT", "contained", "Query Store", "TLS 1.2", "health-queries.sql", "PRACTICES.md", "backup", "clustered", "XACT_ABORT", "sa"):
         if tok.lower() not in rm.lower(): fail("DOCS", "README.md must document: %s" % tok)
