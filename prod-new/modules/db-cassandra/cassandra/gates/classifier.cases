@@ -1,0 +1,64 @@
+# classifier.cases - lane | ok/refuse | CQL. scripts/cassandra-check.sh runs every row through bootstrap/cqlclass.py (the same file migrate.sh runs):
+# an `ok` row must classify, a `refuse` row must be refused. This is the allowlist proven in both directions.
+normal | ok | CREATE TABLE app.a (id uuid PRIMARY KEY, v text);
+normal | ok | CREATE TABLE IF NOT EXISTS app.a (k text, c timestamp, v double, PRIMARY KEY ((k), c)) WITH CLUSTERING ORDER BY (c DESC) AND default_time_to_live = 100;
+normal | ok | create table app.a (k text, d date, c timestamp, v int, primary key ((k, d), c)) with compaction = {'class': 'TimeWindowCompactionStrategy', 'compaction_window_unit': 'DAYS', 'compaction_window_size': 1};
+normal | ok | CREATE INDEX i ON app.a (v);
+normal | ok | ALTER TABLE app.a ADD x int;
+normal | ok | -- comment first
+CREATE TABLE app.a (id int PRIMARY KEY); -- trailing
+normal | refuse | DROP TABLE app.a;
+normal | refuse | drop keyspace app;
+normal | refuse | TRUNCATE app.a;
+normal | refuse | TRUNCATE TABLE app.a;
+normal | refuse | ALTER TABLE app.a DROP v;
+normal | refuse | ALTER TABLE app.a RENAME k TO j;
+normal | refuse | ALTER TABLE app.a WITH gc_grace_seconds = 1;
+normal | refuse | ALTER TABLE app.a ADD (x int, y int);
+normal | refuse | ALTER KEYSPACE app WITH replication = {'class': 'NetworkTopologyStrategy', 'datacenter1': 3};
+normal | refuse | CREATE KEYSPACE k WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};
+normal | refuse | USE app;
+normal | refuse | INSERT INTO app.a (id) VALUES (1);
+normal | refuse | UPDATE app.a SET v = 1 WHERE id = 1;
+normal | refuse | DELETE FROM app.a WHERE id = 1;
+normal | refuse | BEGIN BATCH INSERT INTO app.a (id) VALUES (1); APPLY BATCH;
+normal | refuse | CREATE MATERIALIZED VIEW app.m AS SELECT id FROM app.a WHERE id IS NOT NULL PRIMARY KEY (id);
+normal | refuse | CREATE CUSTOM INDEX i ON app.a (v) USING 'StorageAttachedIndex';
+normal | refuse | CREATE INDEX i ON app.a (v) USING 'sai';
+normal | refuse | CREATE INDEX i ON app.a (KEYS(v));
+normal | refuse | CREATE ROLE r WITH PASSWORD = 'x';
+normal | refuse | GRANT ALL ON KEYSPACE app TO r;
+normal | refuse | CREATE TABLE app_ledger.x (id int PRIMARY KEY);
+normal | refuse | CREATE TABLE system.x (id int PRIMARY KEY);
+normal | refuse | CREATE TABLE a (id int PRIMARY KEY);
+normal | refuse | CREATE TABLE "app"."a" (id int PRIMARY KEY);
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY, v list<text>);
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY, v frozen<list<text>>);
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY, v counter);
+normal | refuse | CREATE TABLE app.a (id int, s text static, c int, PRIMARY KEY (id, c));
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY) WITH read_repair = 'NONE';
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY) WITH speculative_retry = 'ALWAYS';
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY) WITH compaction = {'class': 'org.example.Evil'};
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY) WITH compaction = {'class': 'SizeTieredCompactionStrategy', 'tombstone_threshold': '0.01'};
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY) WITH cdc = true;
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY) WITH memtable = 'x';
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY)
+normal | refuse | /* CREATE TABLE app.a (id int PRIMARY KEY); */ DROP TABLE app.a;
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY); DROP TABLE app.a;
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY, v text) WITH comment = 'unterminated;
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY); $$ DROP TABLE app.a; $$ ;
+normal | refuse | CREATE FUNCTION app.f (x int) CALLED ON NULL INPUT RETURNS int LANGUAGE java AS 'return x;';
+normal | refuse | CREATE TYPE app.t (a int);
+normal | refuse | CREATE TRIGGER t ON app.a USING 'x';
+normal | refuse | CREATE TABLE app.a (id int PRIMARY KEY, id int);
+destructive | ok | TRUNCATE app.a;
+destructive | ok | DROP TABLE IF EXISTS app.a;
+destructive | ok | ALTER TABLE app.a DROP v;
+destructive | ok | ALTER TABLE app.a WITH gc_grace_seconds = 3600 AND default_time_to_live = 5;
+destructive | refuse | DROP KEYSPACE app;
+destructive | refuse | ALTER KEYSPACE app WITH replication = {'class': 'NetworkTopologyStrategy', 'datacenter1': 3};
+destructive | refuse | ALTER TABLE app.a WITH read_repair = 'NONE';
+destructive | refuse | TRUNCATE system.local;
+destructive | refuse | DROP TABLE app_ledger.schema_migrations;
+destructive | refuse | DROP ROLE admin;
+destructive | refuse | INSERT INTO app.a (id) VALUES (1);

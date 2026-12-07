@@ -1,0 +1,157 @@
+# Prometheus alert rules for Apache Cassandra 5.0 via the JMX exporter (conf/jmx_exporter.yml names). Thresholds marked TUNABLE are
+# starting points; the tombstone and partition thresholds equal the guardrails in conf/cassandra.yaml. Every alert: severity, summary,
+# description, runbook (a heading of ../RUNBOOK.md) and one firing plus one quiet case in cassandra.rules.test.yml. Descriptions carry no
+# templates on purpose: the rule tests compare annotations literally. Single-line expr.
+groups:
+  - name: cassandra
+    rules:
+      - alert: CassandraScrapeFailing
+        expr: jmx_scrape_error == 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The JMX exporter cannot read Cassandra"
+          description: "jmx_scrape_error has been 1 for 2m: JMX is down, the credentials changed or the node is stopped."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrascrapefailing"
+
+      - alert: CassandraExporterAbsent
+        expr: absent(cassandra_jvm_uptime_ms)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No Cassandra JVM series: the exporter is dead or unscraped"
+          description: "absent() of cassandra_jvm_uptime_ms has been true for 5m. TUNABLE: add a job matcher to scope it."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandraexporterabsent"
+
+      - alert: CassandraRestarted
+        expr: cassandra_jvm_uptime_ms < 300000
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cassandra restarted in the last 5 minutes"
+          description: "cassandra_jvm_uptime_ms is below 300000 ms."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrarestarted"
+
+      - alert: CassandraTombstonesScanned
+        expr: max by (instance, keyspace, table) (cassandra_table_tombstones_scanned_p99) > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reads scan more than 1000 tombstones (p99)"
+          description: "The p99 tombstones scanned per read of a table exceeds the warn guardrail (1000); at 10000 reads start failing."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandratombstonesscanned"
+
+      - alert: CassandraLargePartition
+        expr: max by (instance, keyspace, table) (cassandra_table_max_partition_size_bytes) > 52428800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A partition is larger than 50 MiB"
+          description: "The largest partition of a table passed the 50 MiB warn guardrail: the partition key is not bounded enough."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandralargepartition"
+
+      - alert: CassandraPendingCompactions
+        expr: cassandra_compaction_pending_tasks > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Compactions are falling behind"
+          description: "More than 100 pending compaction tasks for 15m: reads touch ever more sstables."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrapendingcompactions"
+
+      - alert: CassandraDroppedMutations
+        expr: sum by (instance) (rate(cassandra_dropped_messages_total{message=~"MUTATION.*"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Cassandra is dropping mutations"
+          description: "Writes are being dropped before they were applied: the node is overloaded and replicas diverge until repair."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandradroppedmutations"
+
+      - alert: CassandraHintsBacklog
+        expr: cassandra_hints_in_progress > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hints are queued for 15 minutes"
+          description: "Hinted handoff has work in progress for 15m: a replica was down or slow."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrahintsbacklog"
+
+      - alert: CassandraGcPausesHigh
+        expr: sum by (instance) (rate(cassandra_jvm_gc_collection_ms_total[5m])) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 10 percent of the time is spent in GC"
+          description: "GC collection time grows by more than 100 ms per second for 10m."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandragcpauseshigh"
+
+      - alert: CassandraDataLoadHigh
+        expr: cassandra_storage_load_bytes > 107374182400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Data load above 100 GiB on a node"
+          description: "The node holds more than 100 GiB of sstables. TUNABLE: set it to about 50 percent of the data volume (compaction needs free space)."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandradataloadhigh"
+
+      - alert: CassandraNodesDown
+        expr: cassandra_down_endpoints > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The failure detector reports a node down"
+          description: "DownEndpointCount is above 0 for 2m: consistency levels that need that replica fail."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandranodesdown"
+
+      - alert: CassandraReadRepairHigh
+        expr: rate(cassandra_read_repair_blocking_total[10m]) > 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Blocking read repairs above 1 per second"
+          description: "Reads are repairing replicas in the foreground: replicas diverge, run repair and look at dropped mutations and hints."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrareadrepairhigh"
+
+      - alert: CassandraRequestTimeouts
+        expr: sum by (instance) (rate(cassandra_client_request_timeouts_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Client requests are timing out"
+          description: "Coordinator timeouts for reads or writes for 5m: tombstones, large partitions, GC or overload."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrarequesttimeouts"
+
+      - alert: CassandraBackupStale
+        expr: time() - cassandra_backup_last_success_timestamp_seconds > 90000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The last successful backup is older than 25 hours"
+          description: "cassandra_backup_last_success_timestamp_seconds (written by bootstrap/backup.sh into the textfile collector) is stale."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrabackupstale"
+
+      - alert: CassandraBackupMetricAbsent
+        expr: absent(cassandra_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "No backup freshness series"
+          description: "The backup metric has been absent for 1h: no backup ever ran or the textfile collector is not scraping the backup directory."
+          runbook: "cassandra/observability/RUNBOOK.md#cassandrabackupmetricabsent"
+

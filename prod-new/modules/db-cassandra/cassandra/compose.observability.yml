@@ -1,0 +1,21 @@
+# Overlay: the JMX exporter, the only service added. It shares the database's network namespace (JMX is authenticated and
+# never published); its login lives in a generated, git-ignored config file in the secrets dir.
+services:
+  exporter:
+    image: bitnamilegacy/jmx-exporter:1.3.0@sha256:2a3d4a40425182fe9eaa24f24025bec4c43d05c6fddb0dbc0c1a343971d7b361
+    network_mode: "service:cassandra"
+    entrypoint: ["java", "-Xmx128m", "-jar", "/opt/bitnami/jmx-exporter/jmx_prometheus_standalone.jar"]
+    command: ["9404", "/run/secrets/cassandra_exporter_config"]
+    user: "1001:1001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 192m
+    pids_limit: 200
+    depends_on:
+      cassandra:
+        condition: service_healthy
+    secrets: [cassandra_exporter_config]
+secrets:
+  cassandra_exporter_config: { file: "${CASSANDRA_SECRETS_DIR:-./secrets}/cassandra_exporter_config" }

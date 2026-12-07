@@ -1,0 +1,77 @@
+# Prometheus JMX exporter config (standalone). The login (username/password) is appended by bootstrap/tls-init.sh into the
+# git-ignored secret file; this tracked part holds no secret. Explicit rules only: every exported name is listed here and in
+# observability/required-metrics.txt.
+hostPort: 127.0.0.1:7199
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+whitelistObjectNames:
+  - "org.apache.cassandra.metrics:type=Table,name=TombstoneScannedHistogram,*"
+  - "org.apache.cassandra.metrics:type=Table,name=MaxPartitionSize,*"
+  - "org.apache.cassandra.metrics:type=Compaction,name=PendingTasks"
+  - "org.apache.cassandra.metrics:type=DroppedMessage,name=Dropped,*"
+  - "org.apache.cassandra.metrics:type=Storage,name=TotalHints"
+  - "org.apache.cassandra.metrics:type=Storage,name=TotalHintsInProgress"
+  - "org.apache.cassandra.metrics:type=Storage,name=Load"
+  - "org.apache.cassandra.metrics:type=ReadRepair,name=RepairedBlocking"
+  - "org.apache.cassandra.metrics:type=ClientRequest,name=Timeouts,*"
+  - "org.apache.cassandra.metrics:type=ClientRequest,name=Unavailables,*"
+  - "org.apache.cassandra.net:type=FailureDetector"
+  - "java.lang:type=GarbageCollector,*"
+  - "java.lang:type=Runtime"
+  - "java.lang:type=Memory"
+rules:
+  - pattern: 'org.apache.cassandra.metrics<type=Table, keyspace=(\w+), scope=(\w+), name=TombstoneScannedHistogram><>99thPercentile'
+    name: cassandra_table_tombstones_scanned_p99
+    labels: {keyspace: "$1", table: "$2"}
+    type: GAUGE
+  - pattern: 'org.apache.cassandra.metrics<type=Table, keyspace=(\w+), scope=(\w+), name=MaxPartitionSize><>Value'
+    name: cassandra_table_max_partition_size_bytes
+    labels: {keyspace: "$1", table: "$2"}
+    type: GAUGE
+  - pattern: 'org.apache.cassandra.metrics<type=Compaction, name=PendingTasks><>Value'
+    name: cassandra_compaction_pending_tasks
+    type: GAUGE
+  - pattern: 'org.apache.cassandra.metrics<type=DroppedMessage, scope=(\w+), name=Dropped><>Count'
+    name: cassandra_dropped_messages_total
+    labels: {message: "$1"}
+    type: COUNTER
+  - pattern: 'org.apache.cassandra.metrics<type=Storage, name=TotalHints><>Count'
+    name: cassandra_hints_total
+    type: COUNTER
+  - pattern: 'org.apache.cassandra.metrics<type=Storage, name=TotalHintsInProgress><>Count'
+    name: cassandra_hints_in_progress
+    type: GAUGE
+  - pattern: 'org.apache.cassandra.metrics<type=Storage, name=Load><>Count'
+    name: cassandra_storage_load_bytes
+    type: GAUGE
+  - pattern: 'org.apache.cassandra.net<type=FailureDetector><>DownEndpointCount'
+    name: cassandra_down_endpoints
+    type: GAUGE
+  - pattern: 'org.apache.cassandra.metrics<type=ReadRepair, name=RepairedBlocking><>Count'
+    name: cassandra_read_repair_blocking_total
+    type: COUNTER
+  - pattern: 'org.apache.cassandra.metrics<type=ClientRequest, scope=(Read|Write), name=Timeouts><>Count'
+    name: cassandra_client_request_timeouts_total
+    labels: {operation: "$1"}
+    type: COUNTER
+  - pattern: 'org.apache.cassandra.metrics<type=ClientRequest, scope=(Read|Write), name=Unavailables><>Count'
+    name: cassandra_client_request_unavailables_total
+    labels: {operation: "$1"}
+    type: COUNTER
+  - pattern: 'java.lang<type=GarbageCollector, name=(.+)><>CollectionTime'
+    name: cassandra_jvm_gc_collection_ms_total
+    labels: {gc: "$1"}
+    type: COUNTER
+  - pattern: 'java.lang<name=(.+), type=GarbageCollector><>CollectionTime'
+    name: cassandra_jvm_gc_collection_ms_total
+    labels: {gc: "$1"}
+    type: COUNTER
+  - pattern: 'java.lang<type=Runtime><>Uptime'
+    name: cassandra_jvm_uptime_ms
+    type: GAUGE
+  - pattern: 'java.lang<type=Memory><HeapMemoryUsage>used'
+    name: cassandra_jvm_heap_used_bytes
+    type: GAUGE
+  - pattern: 'java.lang<type=Memory><HeapMemoryUsage>max'
+    name: cassandra_jvm_heap_max_bytes
+    type: GAUGE

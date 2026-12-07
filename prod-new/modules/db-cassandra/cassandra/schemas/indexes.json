@@ -1,0 +1,1 @@
+{"indexes": [{"table": "orders_by_customer_month", "column": "status", "cardinality": "low", "note": "four values; only queried together with the full partition key"}]}
