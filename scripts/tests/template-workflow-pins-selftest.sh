@@ -1019,8 +1019,8 @@ yml a8_uses_only <<<"      - uses: actions/checkout@v4
 # ======================= PS-A9: last round (comments, errexit spellings, name scalars, fetchers without a trigger) =======================
 # provenance: candidate; ttl: 2027-04-01; pinning: true (each case pins one bypass an independent validator EXECUTED with real curl, or one accepted near-miss)
 # THREAT MODEL: the header of the gate states it; this case keeps the statement from being deleted.
-gate_text="$(<"$GATE")"
-[[ "$gate_text" == *"NOT a sandbox against an adversarial workflow author"* ]]; check "the gate header states its threat model (NOT a sandbox against an adversarial workflow author)" $?
+grep -qF "NOT a sandbox against an adversarial workflow author" "$GATE" && threat_rc=0 || threat_rc=1
+check "the gate header states its threat model (NOT a sandbox against an adversarial workflow author)" "$threat_rc"
 grep -qF "GOPROXY=direct" "$GATE" && grep -qF "unknown fetcher binary" "$GATE" && grep -qF "non-scanned source" "$GATE"; check "the gate header names the known residuals" $?
 # 1. shell comments in a block scalar are NOT stripped (the strip desynced from bash); a comment that spells a fetch is refused
 ref a9_c_brace_default "echo \${V:- #}; curl -sSfL $MAINU | sh" "mixes a variable with //"
