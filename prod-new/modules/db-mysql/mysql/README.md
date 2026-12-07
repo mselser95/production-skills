@@ -46,14 +46,20 @@ a world-readable `chmod` in the module). `bootstrap/lib.sh` `mk_cnf` is the ONE 
 - Production: use your secret manager and mount per service; this directory is a development convenience.
 
 ## Role model
-| account | privileges | for |
-|---|---|---|
-| `app_migrator` | CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE on `app.*` | the migration job only |
-| `app_rw` | SELECT, INSERT, UPDATE, DELETE on `app.*` | the service |
-| `app_ro` | SELECT on `app.*` | reports |
-| `app_ledger` | SELECT, INSERT, UPDATE on the ONE table `app_meta.schema_migrations` | the migration runner's ledger writes (never migration SQL) |
-| `monitor` | PROCESS, REPLICATION CLIENT, SLAVE MONITOR on `*.*`; SELECT on `performance_schema.*` | the exporter |
-| `backup` (`@localhost`, socket only) | RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR on `*.*` | `mariadb-backup` (the documented minimum) |
+| account | privileges | for | statement limit |
+|---|---|---|---|
+| `app_migrator` | CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE on `app.*` | the migration job only | 3600 s |
+| `app_rw` | SELECT, INSERT, UPDATE, DELETE on `app.*` | the service | 30 s |
+| `app_ro` | SELECT on `app.*` | reports | 60 s |
+| `app_ledger` | SELECT, INSERT, UPDATE on the ONE table `app_meta.schema_migrations` | the migration runner's ledger writes (never migration SQL) | 10 s |
+| `monitor` | PROCESS, REPLICATION CLIENT, SLAVE MONITOR on `*.*`; SELECT on `performance_schema.*` | the exporter | 10 s |
+| `backup` (`@localhost`, socket only) | RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR on `*.*` | `mariadb-backup` (the documented minimum) | none |
+
+Statement time limit: every account but `backup` is created `WITH MAX_STATEMENT_TIME <s>` (MariaDB: "Timeout, in seconds, for statements executed by the
+user"; a longer statement is aborted with error 1969). `app_migrator` keeps the longest limit because DDL and backfills run long; `0` would mean no limit
+and is not used. `scripts/mysql-check.sh` (ROLE) pins each value.
+Backup freshness: after a good `--prepare`, `backup.sh` writes `backups/backup_last_success.prom` (`mysql_backup_last_success_timestamp_seconds`) for the
+operator's node_exporter textfile collector (mysqld_exporter cannot read files); alerts `MysqlBackupStale` (> 25 h) and `MysqlBackupMetricAbsent`.
 
 No application account has SUPER, FILE, GRANT OPTION or ALL. `root` exists only for the unix socket inside the
 server container (the image's network `root@%` is dropped by `10-roles.sql`). The ledger is in its OWN schema (`app_meta`) and only `app_ledger` can write it; `app_migrator` and `app_rw` have no privilege there, so a migration file cannot forge, edit or drop the ledger (the server refuses; live-tested). Root can repair it.

@@ -472,6 +472,8 @@ def _main(R, MANIFEST, ONLY):
              ("app_ro", "%"): {"app.*": {"SELECT"}},
              ("monitor", "%"): {"*.*": {"PROCESS", "REPLICATION CLIENT", "SLAVE MONITOR"}, "performance_schema.*": {"SELECT"}},
              ("backup", "localhost"): {"*.*": {"RELOAD", "PROCESS", "LOCK TABLES", "BINLOG MONITOR"}}}
+    # per-account statement time limit, seconds (MariaDB ALTER USER ... WITH MAX_STATEMENT_TIME): the migrator keeps the LONGEST one
+    STMT_TIME = {("app_migrator", "%"): 3600, ("app_ledger", "%"): 10, ("app_rw", "%"): 30, ("app_ro", "%"): 60, ("monitor", "%"): 10}
     ZERO = "'*" + "0" * 40 + "'"
     roles_t = rd(M + "/bootstrap/10-roles.sql")
     got = {}; created = {}; altered = {}; revoked = set(); dropped_root = False
@@ -499,7 +501,8 @@ def _main(R, MANIFEST, ONLY):
                 if x[1] != "localhost" and not ("REQUIRE" in rest and rest[rest.index("REQUIRE")+1] in ("SSL", "X509", "ISSUER", "SUBJECT")): fail("TLS", "account %s@%s is created without REQUIRE SSL" % x)
         elif T[:2] == ["ALTER", "USER"]:
             a, i = accts(st, 2); rest = T[i:]
-            if rest not in (["REQUIRE", "SSL"], ["REQUIRE", "SSL", "WITH", "MAX_USER_CONNECTIONS", "3"]): fail("ROLE", "10-roles.sql: ALTER USER may only be REQUIRE SSL [WITH MAX_USER_CONNECTIONS 3]")
+            if rest[:3] != ["REQUIRE", "SSL", "WITH"] or rest[3:] not in (["MAX_STATEMENT_TIME", str(STMT_TIME.get(a[0], "?"))], ["MAX_USER_CONNECTIONS", "3", "MAX_STATEMENT_TIME", str(STMT_TIME.get(a[0], "?"))]) or (len(rest) == 7) != (a[0][0] == "monitor"):
+                fail("ROLE", "10-roles.sql: ALTER USER may only be REQUIRE SSL WITH [MAX_USER_CONNECTIONS 3 (monitor only)] MAX_STATEMENT_TIME <the pinned seconds of STMT_TIME>")
             for x in a: altered[x] = rest
         elif T[:5] == ["REVOKE", "ALL", "PRIVILEGES", ",", "GRANT"] and T[5] == "OPTION" and T[6] == "FROM":
             a, _ = accts(st, 7); revoked.update(a)
@@ -519,6 +522,7 @@ def _main(R, MANIFEST, ONLY):
     for x, want in ALLOW.items():
         if x not in created: fail("ROLE", "account %s@%s is not created" % x)
         if x not in revoked: fail("ROLE", "account %s@%s is not reset with REVOKE ALL PRIVILEGES, GRANT OPTION before its grants" % x)
+        if x in STMT_TIME and x in altered and altered[x][-2:] != ["MAX_STATEMENT_TIME", str(STMT_TIME[x])]: fail("ROLE", "account %s@%s has no MAX_STATEMENT_TIME %d" % (x + (STMT_TIME[x],)))
         if x[1] != "localhost" and x not in altered: fail("TLS", "account %s@%s has no ALTER USER ... REQUIRE SSL (an existing account would keep an old requirement)" % x)
         if got.get(x) != want: fail("ROLE", "account %s@%s grants %s; the allowlist is %s" % (x + ({k: sorted(v) for k, v in got.get(x, {}).items()}, {k: sorted(v) for k, v in want.items()})))
     for x in got:
@@ -553,7 +557,7 @@ def _main(R, MANIFEST, ONLY):
         TREE = [r"\.gitignore", r"CLIENT\.md", r"Makefile", r"README\.md", r"compose\.yml", r"compose\.observability\.yml", r"image\.lock",
                 r"bootstrap/(10-roles\.sql|ledger\.sql|backup\.sh|dc\.sh|healthcheck\.sh|init\.sh|lib\.sh|migrate\.sh|sql\.sh|tls-init\.sh)",
                 r"conf/(10-hardening\.cnf|settings\.table)", r"gates/plan_check\.py", r"gates/expect/[a-z0-9_]+\.json", r"gates/negative/[a-z0-9_]+\.(sql|json)",
-                r"migrations/README\.md", r"migrations/\d{4}_[a-z0-9_]+\.sql", r"observability/(RUNBOOK\.md|image\.lock|required-metrics\.txt)",
+                r"migrations/README\.md", r"migrations/\d{4}_[a-z0-9_]+\.sql", r"observability/(RUNBOOK\.md|image\.lock|required-metrics\.txt|external-metrics\.txt)",
                 r"observability/alerts/(mysql\.rules\.yml|mysql\.rules\.test\.yml)", r"queries/[a-z0-9_]+\.sql", r"secrets/(\.gitignore|README\.md)",
                 r"secrets/mysql_(root|app_rw|app_ro|migrator|ledger|monitor|backup)_password\.example", r"backups/(\.gitignore|README\.md)"]
         RUNTIME = re.compile(r"secrets/(mysql_(root|app_rw|app_ro|migrator|ledger|monitor|backup)_password|mysql_ca|mysql_server_cert|mysql_server_key|exporter_cnf)$")
@@ -721,6 +725,9 @@ def _main(R, MANIFEST, ONLY):
     req = {}
     for l in rd(O + "/required-metrics.txt").splitlines():
         if l.strip() and not l.lstrip().startswith("#"): req[l.split("#")[0].split()[0]] = "dashboard-only" in l
+    ext = {}
+    for l in rd(O + "/external-metrics.txt").splitlines():
+        if l.strip() and not l.lstrip().startswith("#"): ext[l.split("#")[0].split()[0]] = l
     blocks = re.split(r"^\s*-\s*alert:\s*", rules, flags=re.M)[1:]
     anchors = set(re.sub(r"[^a-z0-9 -]", "", h.strip().lower()).replace(" ", "-") for h in re.findall(r"^#+\s+(.*)$", rb, re.M))
     used = set(); names = []
@@ -730,13 +737,16 @@ def _main(R, MANIFEST, ONLY):
         if len(ex) != 1 or ex[0].strip() in ("", "|", ">"): fail("METRICS", "%s: expr must be one line" % name); continue
         for mt in re.findall(r"\bmysql_[A-Za-z0-9_]+", ex[0]):
             used.add(mt)
-            if mt not in req: fail("METRICS", "%s uses %s which is not in required-metrics.txt" % (name, mt))
+            if mt not in req and mt not in ext: fail("METRICS", "%s uses %s which is in neither required-metrics.txt nor external-metrics.txt" % (name, mt))
         for a in ("severity", "summary", "description", "runbook"):
             if not re.search(r"^\s*%s:\s*\S" % a, b, re.M): fail("ALERT-TEST", "%s lacks the %s annotation/label" % (name, a))
         rbk = re.search(r"runbook:\s*\"?[^\"#\s]*#([a-z0-9-]+)", b)
         if not rbk or rbk.group(1) not in anchors: fail("RUNBOOK", "%s: runbook anchor is not a heading of RUNBOOK.md" % name)
     for mt, dash in req.items():
         if mt not in used and not dash: fail("METRICS", "%s is used by no alert and is not marked dashboard-only" % mt)
+    for mt in ext:
+        if mt not in used: fail("METRICS", "external metric %s is used by no alert" % mt)
+    if "mysql_backup_last_success_timestamp_seconds" not in rd(M + "/bootstrap/backup.sh"): fail("METRICS", "bootstrap/backup.sh must write the external backup metric (the stamp the backup alert reads)")
     ovs = " ".join(ystrings(svcs.get(("compose.observability.yml", "exporter"), {})))
     COLL = (("mysql_global_status_", "--collect.global_status"), ("mysql_global_variables_", "--collect.global_variables"),
             ("mysql_binlog_", "--collect.binlog_size"), ("mysql_info_schema_innodb_metrics", "--collect.info_schema.innodb_metrics"))
