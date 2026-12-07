@@ -17,6 +17,7 @@ Scale: From its own prepare a participant holds locks for about one round trip t
 - Replicate the coordinator's decision log by consensus when a stuck coordinator is unacceptable: commit then needs a majority and survives its failure. [cite: paper:consensus-on-transaction-commit]
 - Prefer a saga with an outbox (see cross-service-transactions) when participants are services, hold locks across human or network waits, or cross regions; accept visible intermediate states. [own: avoids holding locks across slow hops]
 - Where the only need is a database write plus a message, use the outbox in one local transaction and never 2PC with the broker. [own: this removes the external coordinator entirely]
+- Count the coordinator's log as durable state: a coordinator embedded in a stateless application instance makes that instance stateful, and a cross-engine transaction manager cannot see deadlocks across engines or use snapshot-based serializable checks, while one dead participant fails the whole commit. [cite: ddia1:ch09 §Limitations of distributed transactions]
 ## Avoid
 - Two-phase commit over a link or participant with unbounded latency. [own: lock hold time becomes unbounded]
 - Heuristic commit or abort by an operator without recording it. [own: participants can end up with different outcomes]

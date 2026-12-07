@@ -17,6 +17,7 @@ Scale: With a 1 percent slow rate per backend, the chance that a request sees at
 - Return a partial answer when some shards time out, stating the lost share, and decide per feature whether completeness or availability matters more. [cite: paper:harvest-yield-scalable-tolerant]
 - Trace a slow request across all hops to find which backend made it slow before choosing a mitigation. [cite: paper:dapper-large-scale-distributed] [tools: infra-kubernetes]
 - Express the hedge in the client's service config as a fixed delay set from the measured p95 (it is a duration, not a percentile), with a token budget to cap retries. [own: the gRPC service config is one real place to set this] [tools: service-go]
+- Treat a runtime pause (a full collection) as a planned brief outage: signal the load balancer, stop new requests to that node, let in-flight ones finish, collect, then resume, or restart nodes one at a time before long-lived objects pile up; this hides pauses from the high percentiles. [cite: ddia1:ch08 §Limiting the impact of garbage collection]
 ```json
 {
   "hedgingPolicy": {

@@ -17,6 +17,7 @@ Scale: Cross-region strong consistency adds at least one inter-region round trip
 - Use causal or session-level guarantees where users need to see their own actions in order but not a global order. [cite: paper:highly-available-transactions]
 - When a partition happens, a system chooses between answering and being consistent; in normal operation it chooses between latency and consistency, so budget for both. [cite: paper:consistency-tradeoffs-modern-distributed]
 - Under overload or failure, degrade by returning partial results rather than failing whole requests where the product allows. [cite: paper:harvest-yield-scalable-tolerant]
+- Before paying for linearizability, look for a second channel carrying the same fact (a queue message announcing a stored object): the race between the two channels is the usual hidden need, and passing a version through the second channel, or causal consistency, often meets it without a global order. [cite: ddia1:ch09 §Cross-channel timing dependencies]
 ```yaml
 operations:
   unique_claim: linearizable
