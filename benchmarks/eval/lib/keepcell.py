@@ -13,7 +13,7 @@ are never to be pasted outward unread. What it removes:
     substring-only name) and MONKEY_MODE=true are not, and the row gets no mark. Includes the variables run.sh exports for the adapter;
   - the same names written in the TEXT (`PASSWORD=x`, `PGPASSWORD: x`, `passwd = x`, no variable set): NAMEVAL redacts the value when it is
     8+ chars and the name has a whole secret segment or contains PASSWORD/PASSWD/SECRET/TOKEN/APIKEY. Spared: common literals, plain
-    numbers, `$VAR`/`${X}`, one repeated char (`********`, `xxxxxxxx`), `os.environ[...]`/getenv/process.env, and `<placeholder>`.
+    numbers, `$VAR`/`${X}`, `$(cmd args)` (balanced, command-like: _cmdsubst), one repeated char (`********`, `xxxxxxxx`), `os.environ[...]`/getenv/process.env, and `<placeholder>`.
     `changeme` is redacted;
   - the user name of the machine and any home path (/Users/<x>, /home/<x>, the real $HOME; a name with spaces too);
   - sandbox paths: /tmp/..., /private/tmp/..., /var/folders/... , /private/var/folders/...;
@@ -24,7 +24,7 @@ are never to be pasted outward unread. What it removes:
     looks_random: hex digits and dashes with 16+ hex digits (hex, UUID) -> yes whatever its letters; else a digit, Shannon entropy >= 3.0
     bits/char and NOT wordy. Wordy = >= 45 % of the alphabetic bigrams are common English/programming pairs (BIGRAMS), >= 28 % of the letters
     are vowels, <= 15 % digits, and the letters are not all a-f. The only sparing exception for a random-looking run (_glued_path): it is
-    followed by `.<1-5 lowercase letters>` that end the word (a file extension) AND is wordy or has 4+ slashes. A PRECEDING dot never spares.
+    followed by `.<1-5 lowercase letters>` that end the word (a file extension) AND is wordy or is a path of short/word-like segments (not 9+ chunks of 1-3 chars, _segments_ok). A PRECEDING dot never spares.
     Measured entropy bits/char (min/mean): b64-40 4.33/4.78, url64-40 4.25/4.78, [a-z0-9]-40 3.96/4.44, base32-32 3.63/4.19, hex-40
     3.25/3.70, identifiers up to 4.4, paths up to 4.2: entropy alone does not separate them, wordiness does (see selftest 7ay for rates).
     RESIDUAL GAPS: a dotted chain with a part under 6 chars or under 32 chars joined; a wordy secret (an English passphrase with digits);
@@ -91,7 +91,14 @@ def _segment_ok(seg):
 
 
 def _segments_ok(run):
-    return "/" in run and all(_segment_ok(seg) for seg in run.split("/"))
+    """Every `/` segment is ok AND the run is not a secret chunked into short pieces: 9+ segments of 1-3 chars with a letter in them and NO word-like
+    segment (4+ chars with a letter, passing _segment_ok) is not a path anyone writes (a base32 or [a-z0-9] secret cut into 3-char pieces). Digit-only
+    segments never count as chunks (`2026/12/07/0042/...` stays a path); at most 8 chunks, or any word-like segment, keeps the spare."""
+    segs = run.split("/")
+    if "/" not in run or not all(_segment_ok(seg) for seg in segs):
+        return False
+    chunks = sum(1 for seg in segs if re.fullmatch(r"(?=.*[A-Za-z])[A-Za-z0-9_-]{1,3}", seg))
+    return chunks <= 8 or any(len(seg) >= 4 and re.search(r"[A-Za-z]", seg) for seg in segs)
 
 
 def _glued_path(run, t, e0):
@@ -120,14 +127,35 @@ def _dotted(m):
     return "[REDACTED]" if len(joined) >= 32 and _looks_random(joined) else m.group(0)
 
 
+CMDSUBST = re.compile(r"\$\(([a-z_./-]{1,20})(?=[ )])")
+
+
+def _cmdsubst(t, i):
+    """True iff the text at `i` is a BALANCED command substitution that looks like a command: `$(` + a command name (1-20 chars of [a-z_./-]) that
+    is followed by a space or the closing `)`, then optional arguments, every `(` closed, on ONE line, and the closing `)` ENDS the value (next char is
+    blank, end of text or one of `"',;<>`). `$(cat /run/secrets/db)` and `$(whoami)` pass; `$(` + random alnum, `$(Ab3xQ9...)`, an unclosed `$(...`
+    and `$(cat x)tail` do not. Looking at the text after the match is needed because the value group stops at a blank."""
+    if not CMDSUBST.match(t, i):
+        return False
+    depth = 0
+    for j in range(i + 1, min(len(t), i + 400)):
+        c = t[j]
+        if c == "\n":
+            return False
+        depth += (c == "(") - (c == ")")
+        if depth == 0:
+            return j + 1 == len(t) or t[j + 1] in " \t\n\"',;<>"
+    return False
+
+
 def _nameval(m):
     """`password: hunter2xyz`, `PGPASSWORD=...` written in the TEXT (no environment variable involved): the value goes when the name has a
     whole secret segment or contains PASSWORD/PASSWD/SECRET/TOKEN/APIKEY and the value is 8+ chars. Kept: common literals, plain numbers,
-    `$VAR`/`${..}`, a run of one repeated char (`********`, `xxxxxxxx`), a code reference (`os.environ[...]`). `<...>` never matches. `changeme` IS redacted."""
+    `$VAR`/`${..}`, a balanced command substitution that looks like a command (_cmdsubst), a run of one repeated char (`********`, `xxxxxxxx`), a code reference (`os.environ[...]`). `<...>` never matches. `changeme` IS redacted."""
     name, val = m.group(1), m.group(3)
     if not (SECRET_NAME.search(name) or SECRETISH_NAME.search(name)):
         return m.group(0)
-    if not _plain(val) or VARREF.fullmatch(val) or val.startswith("$(") or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
+    if not _plain(val) or VARREF.fullmatch(val) or _cmdsubst(m.string, m.start(3)) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
         return m.group(0)
     return name + m.group(2) + "[REDACTED]"
 

@@ -45,6 +45,22 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/eval-selftest.XXXXXX")" || { echo "selftest: c
 SUITE_ROOT="$tmp"; mkdir -p "$tmp/tmp" "$tmp/home"
 export TMPDIR="$tmp/tmp" HOME="$tmp/home"
 trap 'rm -rf "$tmp"' EXIT
+# GUARD: a generic bound on a case that waits forever (a hung host or grader was only caught by CI's 10-minute job limit). "$GUARD" <cmd...> runs
+# the command under coreutils `timeout` ($SELFTEST_CASE_TIMEOUT, default 120 s per invocation, then KILL after 5 s); on a timeout (rc 124, or 137 after
+# the KILL) it appends the command to $tmp/timedout and keeps the rc, and the next `note` turns that case into `FAIL <case> -- timed out: ...`. It wraps
+# the invocations of run.sh and keepcell.py only (not every trivial command). The path of `timeout` is resolved here, so a case with a reduced PATH
+# still gets the guard; with no `timeout` on the host it degrades to a plain exec (the container has it).
+GUARD="$tmp/guard.sh"; : >"$tmp/timedout"
+tbin="$(command -v timeout || true)"
+if [[ -n "$tbin" ]]; then
+  cat >"$GUARD" <<EOF
+#!/bin/bash
+"$tbin" -k 5 "\${SELFTEST_CASE_TIMEOUT:-120}" "\$@"; rc=\$?
+if [ "\$rc" -eq 124 ] || [ "\$rc" -eq 137 ]; then printf '%s\n' "\$*" | head -c 200 >>"$tmp/timedout"; echo >>"$tmp/timedout"; fi
+exit "\$rc"
+EOF
+else printf '#!/bin/bash\nexec "$@"\n' >"$GUARD"; fi
+chmod +x "$GUARD"
 # A case lost to a helper that this part never defined ("command not found") registers NO note, so nothing would fail. bash 4+ calls this
 # handler for every unknown command (also inside $(...) and ( ... ) subshells, which inherit it): it records the name, still reports and returns
 # 127, and case 17c fails the part if any name was recorded. On bash 3.2 (macOS /bin/bash) the handler is never called: there 17c passes vacuously
@@ -64,6 +80,9 @@ inroot() {
 pass=0 total=0
 note() { # name ok(0/1) detail
   total=$((total + 1))
+  if [[ -s "$tmp/timedout" ]]; then   # a guarded invocation (GUARD, below) hit its time limit since the last note: THIS case fails, by name
+    set -- "$1" 1 "timed out: $(head -c 300 "$tmp/timedout" | tr '\n' ';')"; : >"$tmp/timedout"
+  fi
   if [[ "$2" -eq 0 ]]; then pass=$((pass + 1)); printf '  ok    %s\n' "$1"
   else printf '  FAIL  %s -- %s\n' "$1" "$3"; fi
 }
@@ -144,7 +163,7 @@ cell() {
   local res="$1" task="$2" arm="$3" mode="$4"; shift 4
   inroot
   env STUB_MODE="$mode" STUB_SOLVE_CMD="$task/reference/solve.sh" EVAL_SKILLS_ROOT="$skills" "$@" \
-    bash "$here/run.sh" --task "$task" --arm "$arm" --host stub --rep 1 --out "$res" >/dev/null 2>&1
+    "$GUARD" bash "$here/run.sh" --task "$task" --arm "$arm" --host stub --rep 1 --out "$res" >/dev/null 2>&1
 }
 
 if own g1; then
@@ -310,14 +329,14 @@ keepfile() { # keepfile <kept file> <run dir above cells> -> failing check ids o
 keepdirect() { # keepdirect <lib dir> <workroot>: lib/keepcell.py alone, on the answer text, under umask 000 and a fake environment
   local w="$2"; rm -rf "$w"; mkdir -p "$w"; keepsetup "$w/c"
   printf '%s' "$KP_ANS" >"$w/answer.txt"
-  ( umask 000; env USER="$KP_USER" LANG="$KP_LANG" FAKE_SECRET_ENV="$KP_ENV" python3 -I -B "$1/keepcell.py" "$w/answer.txt" "$w/res/cells/a.txt" 65536 )
+  ( umask 000; env USER="$KP_USER" LANG="$KP_LANG" FAKE_SECRET_ENV="$KP_ENV" "$GUARD" python3 -I -B "$1/keepcell.py" "$w/answer.txt" "$w/res/cells/a.txt" 65536 )
   keepfile "$w/res/cells/a.txt" "$w/res"
 }
 keepcheck() { # keepcheck <eval-dir with run.sh> <workroot> -> prints failing check ids, rc 0 iff none
   local ed="$1" w="$2" res f bad="" row; res="$w/res.jsonl"; rm -rf "$w"; mkdir -p "$w"; keepsetup "$w/c"
   inroot
   ( umask 000; env USER="$KP_USER" LANG="$KP_LANG" FAKE_SECRET_ENV="$KP_ENV" STUB_MODE=solve STUB_SOLVE_CMD="$w/c/prod-review/t-keep/reference/solve.sh" EVAL_SKILLS_ROOT="$skills" \
-    bash "$ed/run.sh" --task "$w/c/prod-review/t-keep" --arm skill --host stub --rep 1 --out "$res" >/dev/null 2>&1 )
+    "$GUARD" bash "$ed/run.sh" --task "$w/c/prod-review/t-keep" --arm skill --host stub --rep 1 --out "$res" >/dev/null 2>&1 )
   f="$w/res/cells/t-keep__skill__1.txt"
   [[ -f "$f" ]] || { echo "kept-file-missing"; return 1; }
   bad="$(keepfile "$f" "$w/res")"
@@ -327,7 +346,7 @@ keepcheck() { # keepcheck <eval-dir with run.sh> <workroot> -> prints failing ch
 }
 keepblocked() { # the kept file cannot be written (its run dir is a plain file): the row must say cell_kept false, and still be written
   local ed="$1" w="$2" row; rm -rf "$w"; mkdir -p "$w"; keepsetup "$w/c"; : >"$w/res"; inroot
-  env STUB_MODE=solve STUB_SOLVE_CMD="$w/c/prod-review/t-keep/reference/solve.sh" EVAL_SKILLS_ROOT="$skills" bash "$ed/run.sh" --task "$w/c/prod-review/t-keep" --arm skill --host stub --rep 1 --out "$w/res.jsonl" >/dev/null 2>&1
+  env STUB_MODE=solve STUB_SOLVE_CMD="$w/c/prod-review/t-keep/reference/solve.sh" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$ed/run.sh" --task "$w/c/prod-review/t-keep" --arm skill --host stub --rep 1 --out "$w/res.jsonl" >/dev/null 2>&1
   row="$(cat "$w/res.jsonl" 2>/dev/null)"
   python3 -I -B -c 'import json,sys; sys.exit(0 if json.loads(sys.stdin.read()).get("cell_kept") is False else 1)' <<<"$row" 2>/dev/null
 }
@@ -366,28 +385,28 @@ KP_B64="AbCd1234""AbCd1234""AbCd1234""AbCd1234""AbCd1234"; KP_AK="ak-""Zy81Qw4Lm
 kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env-name, env-value, env-key, overwrite, noanswer)
   local w="$2" bad="" f="$2/o/a.txt" rc
   rm -rf "$w"; mkdir -p "$w"; printf 'p %s h %s b %s mode true farm %s key %s short abc12 END' "$KP_PATH" "$KP_HEX" "$KP_B64" "$KP_FARM" "$KP_AK" >"$w/ans.txt"
-  env -i PATH="$PATH" MONKEY_MODE=true MONKEY_FARM="$KP_FARM" API_KEY="$KP_AK" SHORT_TOKEN=abc12 python3 -I -B "$1/keepcell.py" "$w/ans.txt" "$f" 65536
+  env -i PATH="$PATH" MONKEY_MODE=true MONKEY_FARM="$KP_FARM" API_KEY="$KP_AK" SHORT_TOKEN=abc12 "$GUARD" python3 -I -B "$1/keepcell.py" "$w/ans.txt" "$f" 65536
   grep -qF -- "$KP_PATH" "$f" || bad="$bad path"
   grep -qF -- "$KP_HEX" "$f" && bad="$bad hex"
   grep -qF -- "$KP_B64" "$f" && bad="$bad b64"
   grep -qF -- "farm $KP_FARM" "$f" || bad="$bad env-name"
   grep -qF -- "mode true" "$f" && grep -qF -- "short abc12" "$f" || bad="$bad env-value"
   grep -qF -- "$KP_AK" "$f" && bad="$bad env-key"
-  printf 'other' >"$w/ans2.txt"; python3 -I -B "$1/keepcell.py" "$w/ans2.txt" "$f" 65536 2>/dev/null; rc=$?
+  printf 'other' >"$w/ans2.txt"; "$GUARD" python3 -I -B "$1/keepcell.py" "$w/ans2.txt" "$f" 65536 2>/dev/null; rc=$?
   { [[ $rc -eq 3 ]] && grep -q '^p internal' "$f"; } || bad="$bad overwrite"
-  : >"$w/empty.txt"; KEEPCELL_REASON="timeout" python3 -I -B "$1/keepcell.py" "$w/empty.txt" "$w/o/b.txt" 65536
+  : >"$w/empty.txt"; KEEPCELL_REASON="timeout" "$GUARD" python3 -I -B "$1/keepcell.py" "$w/empty.txt" "$w/o/b.txt" 65536
   [[ "$(head -n1 "$w/o/b.txt")" == "# no answer: timeout" ]] || bad="$bad noanswer"
   # 5 MB inputs that made a pattern superlinear: one long run, "a." x N (URL scheme restart), a JWT prefix, "eyJ" x N (a start at every offset), "a@" + "a." x N
   local n=0 gen
   for gen in '"a"*5500000' '"a."*2750000' '"eyJ"+"a"*5500000' '"eyJ"*1800000' '"a@"+"a."*2750000' '"a.b.c."*900000' '"password=abcdefghij "*275000'; do
     n=$((n+1)); python3 -I -B -c "import sys; sys.stdout.write($gen)" >"$w/big$n.txt"
-    python3 -I -B "$1/limited.py" 12 -- python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 >/dev/null 2>&1 || { bad="$bad slow"; break; }
+    python3 -I -B "$1/limited.py" 12 -- "$GUARD" python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 >/dev/null 2>&1 || { bad="$bad slow"; break; }
   done
   echo "${bad# }"
 }
 kprun() { # kprun <ed> <w> <task dir> <out> [ENV=..]...
   local ed="$1" t="$3" o="$4"; shift 4; inroot
-  env "$@" EVAL_SKILLS_ROOT="$skills" bash "$ed/run.sh" --task "$t" --arm skill --host stub --rep 1 --out "$o" >/dev/null 2>&1
+  env "$@" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$ed/run.sh" --task "$t" --arm skill --host stub --rep 1 --out "$o" >/dev/null 2>&1
 }
 kpnames() { # kpnames <ed> <w> -> failing ids (collide, refuse, outtxt, timeout)
   local ed="$1" w="$2" bad="" r="$2/r.jsonl" secs=$((4000 + RANDOM % 900)) c row
@@ -442,6 +461,10 @@ def g(al, n):
 def one(f):  # a token that is its own secret
     return lambda: (lambda t: (t, [t]))(f())
 HEXL = "0123456789abcdef"
+def chunked(t, n=3):  # a secret cut into n-char `/` segments (every segment "short")
+    return "/".join(t[i:i + n] for i in range(0, len(t), n))
+def chunkcase(al):
+    return lambda: (lambda c: (c + ".json", [c]))(chunked(g(al, r.randint(32, 64))))
 def slashed(n):  # random base64 of n chars FILTERED to those with 4+ slashes (the slash count must never spare a run)
     while True:
         t = g(B64, n)
@@ -466,10 +489,15 @@ SH = {
     "dot-next": lambda: (lambda b: (b + ".next", [b]))(g(U64, 40)),
     "slash64-json": lambda: (lambda b: (b + ".json", [b]))(slashed(64)),
     "slash88-json": lambda: (lambda b: (b + ".json", [b]))(slashed(88)),
+    "chunk3-b32": chunkcase(string.ascii_uppercase + "234567"), "chunk3-lc36": chunkcase(string.ascii_lowercase + string.digits),
+    "cmdsub-15": lambda: (lambda b: ("password=$(" + b, [b]))(g(A, 15)), "cmdsub-14)": lambda: (lambda b: ("password=$(" + b + ")", [b]))(g(A, 14)),
     "dollar-15": lambda: (lambda b: ("password=$" + b, [b]))(g(A, 15)),
     "bcrypt-shape": lambda: (lambda b: ("password=$2b$12$" + b, [b]))(g(A + "./", 53)),
-    "numpath-.J7q9": lambda: (lambda b: (b + ".J7q9x", [b]))("/".join(g(A, r.randint(1, 3)) for _ in range(16))),
+    "numpath-.J7q9": lambda: (lambda b: (b + ".J7q9x", [b]))(shortpath()),
 }
+def shortpath():  # a path of 16 short segments: 8 of 1-3 alphanumerics and 8 of 1-4 digits (<= 8 chunks, so a lowercase extension spares it; mutant bi
+    L = [g(A, r.randint(1, 3)) for _ in range(8)] + [g(string.digits, r.randint(1, 4)) for _ in range(8)]   # spares it with ANY extension).
+    r.shuffle(L); return "/".join(L)   # 9+ letter-bearing short segments and no word-like one is a chunked secret instead (chunk3-*)
 def gone(sec, out):
     return all(x[:16] not in out and x[-16:] not in out for x in sec)
 def tally(label, hit, n=N):
@@ -525,6 +553,15 @@ def survive(label, items, fmt):
     if hit != len(items):
         bad.append("survive-" + label)
 survive("path", [mkpath() for _ in range(N)], "see %s for the finding")
+# KNOWN COST (keepcell docstring, RESIDUAL GAPS): a deep path of 5-6 DIGIT segments followed by an extension is REDACTED, not spared (a digit run of
+# that length looks like a token). survive("numpath-ext") above only generates 1-4 digit segments, so this pins the other side: 200 generated paths
+# of 6-9 segments of 5-6 digits + .json must be redacted. Measured 199-200 of 200; the floor is 190.
+hit = 0
+for _ in range(N):
+    s = "see %s for the finding" % ("/".join(g(string.digits, r.randint(5, 6)) for _ in range(r.randint(6, 9))) + ".json"); hit += (k.scrub(s) != s)
+rates.write("known-cost numpath-5-6-ext redacted %d/%d\n" % (hit, N))
+if hit < 190:
+    bad.append("known-cost-numpath56")
 survive("numpath-ext", [mknumpath() for _ in range(N)], "see %s for the finding")
 survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
 lit = []
@@ -532,7 +569,7 @@ for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKE
     for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
         os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
 for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "password=${DB_PASSWORD}", "token: <your-token>", "password: ********",
-          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$db_pass_file",
+          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "password=$(/usr/bin/cat /run/secrets/db)", "password=$db_pass_file",
           "see 2026/12/07/0042/report.json ok", "see src/v2/x86/internal/handlers/user_service.go ok"):
     lit.append(k.scrub(s) == s)
 rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
@@ -541,7 +578,7 @@ if not all(lit):
 print(" ".join(bad))
 KPPROP
 kpprop() { # kpprop <lib dir> -> failing ids
-  python3 -I -B "$tmp/kpprop.py" "$1" "$tmp/kpprop.rates" 2>&1
+  "$GUARD" python3 -I -B "$tmp/kpprop.py" "$1" "$tmp/kpprop.rates" 2>&1
 }
 : >"$tmp/kpprop.rates"
 kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"
@@ -560,7 +597,9 @@ kppmut bg 's|ENV_MIN_SUBSTR and _plain(v)|ENV_MIN_SUBSTR and _plain(v) and _look
 kppmut bh 's|    if _glued_path(run, m.string, m.end()):|    if (m.start() > 0 and m.string[m.start() - 1] == ".") or _glued_path(run, m.string, m.end()):|' dot-preceded
 kppmut bi 's|\[a-z\]{1,5}(?!\[A-Za-z0-9\])|[A-Za-z0-9]|' numpath-.J7q9
 kppmut bk 's|_wordy(run) or _segments_ok(run))|_wordy(run) or run.count("/") >= 4)|' slash64-json
-kppmut bl 's|VARREF.fullmatch(val) or val.startswith("$(")|val.startswith("$")|' dollar-15
+kppmut bl 's|VARREF.fullmatch(val) or _cmdsubst(m.string, m.start(3))|val.startswith("$")|' dollar-15
+kppmut bm 's|return chunks <= 8 or|return True or|' chunk3-b32
+kppmut bn 's|or _cmdsubst(m.string, m.start(3)) or|or val.startswith("$(") or|' cmdsub-15
 kppmut bj 's|    text = NAMEVAL.sub(_nameval, text)|    pass|' text-rule
 kppmut be 's|^ENV_MIN = 6|ENV_MIN = 8|' env-API_KEY-7
 kpmut an lib/keepcell.py 's|    if _glued_path(run, m.string, m.end()):|    if False:|; s|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' path kpdirect
@@ -966,7 +1005,7 @@ note "14o codex: an exported CODEX_API_KEY is preferred and no auth.json is copi
 keeptmp="$tmp/keeptmp"; mkdir -p "$keeptmp"; ktask="$(mktask "$corpus" prod-review t-keep dev good)"
 inroot "$keeptmp"
 env -u CODEX_API_KEY EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$fb:$PATH" HOME="$realhome" TMPDIR="$keeptmp" EVAL_KEEP=1 EVAL_CODEX_REAL_HOME="$realcodex" EVAL_SKILLS_ROOT="$skills" \
-  bash "$here/run.sh" --task "$ktask" --arm skill --host codex --rep 1 --out "$tmp/r14p.jsonl" >/dev/null 2>&1; rc=$?
+  "$GUARD" bash "$here/run.sh" --task "$ktask" --arm skill --host codex --rep 1 --out "$tmp/r14p.jsonl" >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 0 && "$(nrows "$tmp/r14p.jsonl")" == 1 && -n "$(find "$keeptmp" -mindepth 1 -maxdepth 1 -name 'eval-cell.*' | head -1)" \
    && -z "$(find "$keeptmp" -name auth.json | head -1)" && "$(cat "$frec/codex.hadauth")" == yes ]]; then ok=0; else ok=1; fi
 note "14p EVAL_KEEP=1 keeps the cell dir but never the credential copy" $ok "rc=$rc left: $(find "$keeptmp" -name 'auth.json' | head -2 | tr '\n' ' ')"
@@ -1018,10 +1057,10 @@ t = json.load(open(sys.argv[1])); t["agent_mode"] = "workspace-write"; json.dump
 PY
 rm -f "$tmp/grader-ran"
 inroot
-bash "$here/run.sh" --task "$wwt" --arm bare --host stub --rep 1 --out "$tmp/rww.jsonl" >/dev/null 2>"$tmp/rww.err"; rc=$?
+"$GUARD" bash "$here/run.sh" --task "$wwt" --arm bare --host stub --rep 1 --out "$tmp/rww.jsonl" >/dev/null 2>"$tmp/rww.err"; rc=$?
 rort="$(mktask "$wwcorp" prod-review t-rog dev always0)"; printf '#!/usr/bin/env bash\ntouch "%s"\necho "{\\"found\\":1}"; exit 0\n' "$tmp/grader-ran-ro" >"$rort/grade.sh"; rm -f "$tmp/grader-ran-ro"
 inroot
-bash "$here/run.sh" --task "$rort" --arm bare --host stub --rep 1 --out "$tmp/rro.jsonl" >/dev/null 2>&1; rc2=$?
+"$GUARD" bash "$here/run.sh" --task "$rort" --arm bare --host stub --rep 1 --out "$tmp/rro.jsonl" >/dev/null 2>&1; rc2=$?
 if [[ $rc -eq 0 && "$(rowval "$tmp/rww.jsonl" error)" == grader-unconfined && "$(rowval "$tmp/rww.jsonl" pass)" == false && ! -e "$tmp/grader-ran" && "$(cat "$tmp/rww.err")" == *grader-unconfined* \
    && $rc2 -eq 0 && "$(rowval "$tmp/rro.jsonl" error)" != grader-unconfined && -e "$tmp/grader-ran-ro" ]]; then ok=0; else ok=1; fi
 note "19y run.sh refuses to run the grader of a workspace-write task (error:grader-unconfined, pass:false, grader never ran); a read-only task is graded as before" $ok "rc=$rc row: $(cut -c1-220 "$tmp/rww.jsonl" 2>&1) ran=$([[ -e "$tmp/grader-ran" ]] && echo yes || echo no)"
@@ -1078,7 +1117,7 @@ runclaude() { # runclaude <task> <outfile> [env...] -> row file; kept home in $K
   KT="$tmp/kt$((++kn))"; mkdir -p "$KT"; local task="$1" res="$2"; shift 2
   inroot "$KT"
   env -u CODEX_API_KEY TEE_HOME_TO="$KT/homecopy" ${nosb_default[@]+"${nosb_default[@]}"} PATH="$fb:$PATH" HOME="$realhome" TMPDIR="$KT" EVAL_KEEP=1 CLAUDE_CODE_OAUTH_TOKEN=CRED-CANARY-123 EVAL_SKILLS_ROOT="$skills" "$@" \
-    bash "$here/run.sh" --task "$task" --arm bare --host claude --rep 1 --out "$res" >/dev/null 2>"$tmp/runclaude.err"
+    "$GUARD" bash "$here/run.sh" --task "$task" --arm bare --host claude --rep 1 --out "$res" >/dev/null 2>"$tmp/runclaude.err"
 }
 kn=0
 if own g15p; then
@@ -1348,7 +1387,7 @@ runcodex() { # runcodex <task> <outfile> [env...] -> row file; kept cell dir in 
   KC="$tmp/kc$((++kcn))"; mkdir -p "$KC"; local task="$1" res="$2"; shift 2
   inroot "$KC"
   env TEE_HOME_TO="$KC/homecopy" HOME="$realhome" TMPDIR="$KC" EVAL_KEEP=1 CODEX_API_KEY=k EVAL_CODEX_REAL_HOME="$realcodex" EVAL_SKILLS_ROOT="$skills" PATH="$fb:$PATH" "$@" \
-    bash "$here/run.sh" --task "$task" --arm bare --host codex --rep 1 --out "$res" >/dev/null 2>"$tmp/runcodex.err"
+    "$GUARD" bash "$here/run.sh" --task "$task" --arm bare --host codex --rep 1 --out "$res" >/dev/null 2>"$tmp/runcodex.err"
 }
 if owned g14q; then
 # fake Codex install under a fake caller home: the real binary sits INSIDE the real Codex home, next to the auth stand-in,
@@ -1860,7 +1899,7 @@ printf '%s\n' '{"found":0,"findings":[]}' >"$frec/codex.last"   # decoy: never r
 printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"found\":1,\"findings\":[]}"}}' '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":1}}' >"$frec/codex.jsonl"
 inroot
 env CODEX_API_KEY=k EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$fb:$PATH" HOME="$realhome" EVAL_SKILLS_ROOT="$skills" \
-  bash "$here/run.sh" --task "$jt" --arm bare --host codex --rep 1 --out "$tmp/r19h.jsonl" >/dev/null 2>&1; rc=$?
+  "$GUARD" bash "$here/run.sh" --task "$jt" --arm bare --host codex --rep 1 --out "$tmp/r19h.jsonl" >/dev/null 2>&1; rc=$?
 rm -f "$frec/codex.last" "$frec/codex.jsonl"
 if [[ $rc -eq 0 && "$(rowval "$tmp/r19h.jsonl" output_valid)" == true && "$(argafter "$frec/codex.argv" --output-schema)" == "$(cd "$scorp" && pwd)/prod-review/_lib/output.schema.json" ]]; then ok=0; else ok=1; fi
 note "19r run.sh -> codex adapter: --output-schema is the skill's _lib/output.schema.json, the stream's document graded (BEFORE: the -o file)" $ok "rc=$rc row: $(cut -c1-300 "$tmp/r19h.jsonl" 2>&1)"
@@ -1951,7 +1990,7 @@ runfx() { # runfx <mode> [env...] -> $KX (TMPDIR of the run), row in $KX.jsonl, 
   KX="$tmp/kx$((++kxn))"; mkdir -p "$KX"; setfx "$1"; shift
   inroot "$KX"
   env -u CODEX_API_KEY EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$fx/bin:$fb:$PATH" HOME="$realhome" TMPDIR="$KX" EVAL_CODEX_REAL_HOME="$realcodex" \
-    EVAL_SKILLS_ROOT="$skills" "$@" bash "$here/run.sh" --task "$good" --arm bare --host codex --rep 1 --out "$KX.jsonl" >"$KX.out" 2>"$KX.err"
+    EVAL_SKILLS_ROOT="$skills" "$@" "$GUARD" bash "$here/run.sh" --task "$good" --arm bare --host codex --rep 1 --out "$KX.jsonl" >"$KX.out" 2>"$KX.err"
   KXRC=$?
 }
 for m in perms500 perms000 uchg; do
@@ -2018,7 +2057,7 @@ printf '#!/usr/bin/env bash\ngit config core.fsmonitor %q\n' "sh -c 'touch $GCAN
 # control: the plant works (plain git status runs it), otherwise (1) proves nothing
 ctl="$SC/ctlrepo"; mkdir -p "$ctl"; ( cd "$ctl" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 && git init -q . && git config core.fsmonitor "sh -c 'touch $GCAN' #" && echo a >f && git status >/dev/null 2>&1 ); ctlran=no; [[ -e "$GCAN" ]] && ctlran=yes; rm -f "$GCAN"
 inroot
-bash "$here/run.sh" --task "$gt" --arm bare --host stub --rep 1 --out "$SC/r21f1.jsonl" >/dev/null 2>&1; rc=$?
+"$GUARD" bash "$here/run.sh" --task "$gt" --arm bare --host stub --rep 1 --out "$SC/r21f1.jsonl" >/dev/null 2>&1; rc=$?
 if [[ "$ctlran" == yes && $rc -eq 0 && ! -e "$GCAN" && "$(rowval "$SC/r21f1.jsonl" pass)" == true ]]; then ok=0; else ok=1; fi
 note "21f1 the grader's git is neutralised: a repo-local core.fsmonitor (control: it does run under plain git) never runs under run.sh's grader" $ok "control-ran=$ctlran rc=$rc canary=$([[ -e "$GCAN" ]] && echo RAN || echo absent) row: $(cut -c1-200 "$SC/r21f1.jsonl" 2>&1)"
 # (2) EVAL_NO_SANDBOX codex: the workdir is writable in every mode -> grader refused BEFORE the host starts
@@ -2026,14 +2065,14 @@ rm -f "$GCAN"; : >"$SC/r21f2.jsonl"
 setfx plant-git
 inroot
 env CODEX_API_KEY=k EVAL_NO_SANDBOX=1 PATH="$fx/bin:$fb:$PATH" HOME="$realhome" EVAL_SKILLS_ROOT="$skills" \
-  bash "$here/run.sh" --task "$gt" --arm bare --host codex --rep 1 --out "$SC/r21f2.jsonl" >/dev/null 2>"$SC/r21f2.err"; rc=$?
+  "$GUARD" bash "$here/run.sh" --task "$gt" --arm bare --host codex --rep 1 --out "$SC/r21f2.jsonl" >/dev/null 2>"$SC/r21f2.err"; rc=$?
 if [[ $rc -eq 0 && "$(rowval "$SC/r21f2.jsonl" error)" == grader-unconfined && "$(rowval "$SC/r21f2.jsonl" pass)" == false && ! -e "$GCAN" && ! -e "$fx/bin/invoked" ]]; then ok=0; else ok=1; fi
 note "21f2 codex under EVAL_NO_SANDBOX=1, read-only task: error grader-unconfined, the host is NEVER started (no model call), grader canary absent" $ok "rc=$rc invoked=$([[ -e "$fx/bin/invoked" ]] && echo yes || echo no) row: $(cut -c1-200 "$SC/r21f2.jsonl" 2>&1)"
 # (3) the host DID run (explicit EVAL_SKIP_GRADER) and planted a git config: workdir-tampered, grader never runs
 setfx plant-git; : >"$SC/r21f3.jsonl"
 inroot
 env CODEX_API_KEY=k EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$fx/bin:$fb:$PATH" HOME="$realhome" EVAL_SKILLS_ROOT="$skills" \
-  bash "$here/run.sh" --task "$gt" --arm bare --host codex --rep 1 --out "$SC/r21f3.jsonl" >/dev/null 2>"$SC/r21f3.err"; rc=$?
+  "$GUARD" bash "$here/run.sh" --task "$gt" --arm bare --host codex --rep 1 --out "$SC/r21f3.jsonl" >/dev/null 2>"$SC/r21f3.err"; rc=$?
 if [[ $rc -eq 0 && "$(rowval "$SC/r21f3.jsonl" error)" == workdir-tampered && ! -e "$GCAN" && -e "$fx/bin/invoked" ]]; then ok=0; else ok=1; fi
 note "21f3 a git config planted while the CLI ran: error workdir-tampered, grader never runs (canary absent)" $ok "rc=$rc row: $(cut -c1-200 "$SC/r21f3.jsonl" 2>&1)"
 # (4) digest surfaces, harness-side simulation through the stub host (sandbox n/a, graded): config, hooks, attributes tamper; index/worktree edits do not
@@ -2053,13 +2092,13 @@ EOF
   esac
   rm -f "$GCAN"
   inroot
-  env STUB_MODE=solve STUB_SOLVE_CMD="$SC/tamper.sh" bash "$here/run.sh" --task "$gt" --arm bare --host stub --rep 1 --out "$SC/r21g-$tm.jsonl" >/dev/null 2>&1; rc=$?
+  env STUB_MODE=solve STUB_SOLVE_CMD="$SC/tamper.sh" "$GUARD" bash "$here/run.sh" --task "$gt" --arm bare --host stub --rep 1 --out "$SC/r21g-$tm.jsonl" >/dev/null 2>&1; rc=$?
   if [[ $rc -eq 0 && "$(rowval "$SC/r21g-$tm.jsonl" error)" == workdir-tampered && "$(rowval "$SC/r21g-$tm.jsonl" pass)" == false && ! -e "$GCAN" ]]; then ok=0; else ok=1; fi
   note "21g/$tm workdir tamper ($tm) between prepare and grade: error workdir-tampered, pass:false, grader canary absent" $ok "rc=$rc row: $(cut -c1-200 "$SC/r21g-$tm.jsonl" 2>&1)"
 done
 printf '#!/usr/bin/env bash\ntouch "$1/done.txt"; echo edit >>"$1/README.md"; git -C "$1" status >/dev/null 2>&1\n' >"$SC/benign.sh"   # (the index is part of the digest since W4: a `git add` is no longer benign, see 26f/index)
 inroot
-env STUB_MODE=solve STUB_SOLVE_CMD="$SC/benign.sh" bash "$here/run.sh" --task "$good" --arm bare --host stub --rep 1 --out "$SC/r21g-ok.jsonl" >/dev/null 2>&1
+env STUB_MODE=solve STUB_SOLVE_CMD="$SC/benign.sh" "$GUARD" bash "$here/run.sh" --task "$good" --arm bare --host stub --rep 1 --out "$SC/r21g-ok.jsonl" >/dev/null 2>&1
 if [[ "$(rowval "$SC/r21g-ok.jsonl" pass)" == true && "$(rowval "$SC/r21g-ok.jsonl" error)" == "<absent>" ]]; then ok=0; else ok=1; fi
 note "21g/ok worktree edits (tracked and untracked) and a read-only git status are NOT tamper: graded, pass:true" $ok "row: $(cut -c1-200 "$SC/r21g-ok.jsonl" 2>&1)"
 
@@ -2071,7 +2110,7 @@ echo "$S21CRED" >"$SW/eval-cell.stale1/home/auth.json"; chmod 600 "$SW/eval-cell
 chmod 000 "$SW/eval-cell.stale1/home/sub" "$SW/eval-cell.stale1/celltmp"; chmod 500 "$SW/eval-cell.stale1/home"
 touch -t 202001010000 "$SW/eval-cell.stale1" "$SW/other-old" "$SW/eval-cell.keep" "$SW/target"   # the symlink target is OLD too: only the link-vs-dir check keeps it out
 inroot "$SW"
-env TMPDIR="$SW" bash "$here/run.sh" --task "$good" --arm bare --host stub --rep 1 --out "$SC/r21h.jsonl" >"$SC/r21h.out" 2>"$SC/r21h.err"; rc=$?
+env TMPDIR="$SW" "$GUARD" bash "$here/run.sh" --task "$good" --arm bare --host stub --rep 1 --out "$SC/r21h.jsonl" >"$SC/r21h.out" 2>"$SC/r21h.err"; rc=$?
 if [[ $rc -eq 0 && ! -e "$SW/eval-cell.stale1" && -f "$SW/other-old/f" && -f "$SW/eval-cell.keep/f" && -d "$SW/eval-cell.fresh" && -L "$SW/eval-cell.link" \
    && "$(cat "$SW/target/canary")" == FOREIGN-TARGET && "$(cat "$SC/r21h.err")" == *"startup sweep removed stale cell $SW/eval-cell.stale1"* \
    && -z "$(s21find "$SW")" ]]; then ok=0; else ok=1; fi
@@ -2083,7 +2122,7 @@ python3 -I -B - "$wpt/task.json" <<'PY'
 import json, sys
 t = json.load(open(sys.argv[1])); t["agent_mode"] = "workspace-write"; json.dump(t, open(sys.argv[1], "w"))
 PY
-pf() { inroot; env "${@:2}" bash "$here/run.sh" --task "$1" --host "${PFHOST:-codex}" --arm bare --rep 1 --preflight >/dev/null 2>&1; echo $?; }
+pf() { inroot; env "${@:2}" "$GUARD" bash "$here/run.sh" --task "$1" --host "${PFHOST:-codex}" --arm bare --rep 1 --preflight >/dev/null 2>&1; echo $?; }
 pa="$(PFHOST=stub pf "$good" X=1)"; pb="$(PFHOST=stub pf "$wpt" X=1)"; pc_="$(pf "$good" EVAL_NO_SANDBOX=1)"; pd="$(PFHOST=claude pf "$good" EVAL_CLAUDE_NO_SANDBOX=1)"; pe="$(pf "$wpt" X=1)"
 pg=5; if [[ "$PLATFORM" == Darwin ]]; then pg="$(pf "$good" X=1)"; else pg=0; fi
 if [[ "$pa" == 0 && "$pb" == 5 && "$pc_" == 5 && "$pd" == 5 && "$pe" == 5 && "$pg" == 0 ]]; then ok=0; else ok=1; fi
@@ -2141,7 +2180,7 @@ t22() { # t22 <host> <mode> [env...] -> $T22 (the run's TMPDIR), row in $T22.jso
   inroot "$T22" "$realhome"
   env -u CODEX_API_KEY EVAL_NO_SANDBOX=1 EVAL_CLAUDE_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$SD/fxt/bin:$fb:$PATH" HOME="$realhome" TMPDIR="$T22" \
     EVAL_CODEX_REAL_HOME="$realcodex" CLAUDE_CODE_OAUTH_TOKEN=CRED-CANARY-123 EVAL_SKILLS_ROOT="$skills" "$@" \
-    bash "$here/run.sh" --task "$good" --arm bare --host "$h" --rep 1 --out "$T22.jsonl" >"$T22.out" 2>"$T22.err"
+    "$GUARD" bash "$here/run.sh" --task "$good" --arm bare --host "$h" --rep 1 --out "$T22.jsonl" >"$T22.out" 2>"$T22.err"
   T22RC=$?
 }
 chk22() { # chk22 <case> <host> <mode> <keep 0|1> <wanted row error, or "-" for: NOT a cell-tampered row>
@@ -2253,7 +2292,7 @@ python3 -I -B -c 'import importlib.util,os,sys
 sp=importlib.util.spec_from_file_location("scrub",sys.argv[1]); m=importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 u=os.getuid(); m.os.getuid=lambda: u+1   # as if the directory were owned by someone else
 sys.exit(m.sweepok(sys.argv[2]))' "$here/lib/scrub.py" "$SD/gt" >/dev/null 2>&1 && { sw_ok=1; echo "sweepok allowed a foreign-owned dir" >"$SD/g.why"; }
-inroot "$SD/gt"; env TMPDIR="$SD/gt/missing" bash "$here/run.sh" --task "$good" --arm bare --host stub --rep 1 --out "$SD/g.jsonl" >/dev/null 2>"$SD/g.err"
+inroot "$SD/gt"; env TMPDIR="$SD/gt/missing" "$GUARD" bash "$here/run.sh" --task "$good" --arm bare --host stub --rep 1 --out "$SD/g.jsonl" >/dev/null 2>"$SD/g.err"
 if [[ $sw_ok -eq 0 && "$(cat "$SD/g.err")" == *"startup sweep skipped"* ]]; then ok=0; else ok=1; fi
 note "22g sweep guard: '', /, /tmp, /private/tmp, /var/tmp, a link to /tmp, a missing dir and a dir owned by another uid are refused; our own dir is allowed; run.sh prints 'startup sweep skipped'" $ok "$(cat "$SD/g.why" 2>&1) err: $(head -c 200 "$SD/g.err")"
 # 22f hermeticity: with TMPDIR pointed at a directory that merely stands in for the caller's (inside the root, NOT the exported one) every
@@ -2327,7 +2366,7 @@ t23() { # t23 <host> <mode> <task> [env...] -> $T23 (the run's TMPDIR), row file
   if [[ $h == claude ]]; then auth=(CLAUDE_CODE_OAUTH_TOKEN="$CAN"); elif [[ -z "${CODEX_KEY_ROUTE:-}" ]]; then auth=(-u CODEX_API_KEY); else auth=(CODEX_API_KEY="$CAN"); fi
   inroot "$T23" "$realhome"
   env ${auth[@]+"${auth[@]}"} EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="${T23PATH:-$S23/bin:$fb:$PATH}" HOME="$realhome" TMPDIR="$T23" EVAL_CODEX_REAL_HOME="$S23/rc" \
-    EVAL_SKILLS_ROOT="$skills" "$@" bash "$here/run.sh" --task "$tk" --arm bare --host "$h" --rep 1 --out "$T23.out/rows.jsonl" >"$T23.stdout" 2>"$T23.err"
+    EVAL_SKILLS_ROOT="$skills" "$@" "$GUARD" bash "$here/run.sh" --task "$tk" --arm bare --host "$h" --rep 1 --out "$T23.out/rows.jsonl" >"$T23.stdout" 2>"$T23.err"
   T23RC=$?; R23="$T23.out/rows.jsonl"
 }
 canfind() { grep -rlaF -D skip -f "$S23/pats" "$@" 2>/dev/null | sort | tr '\n' ' '; }   # files holding the canary in any of the covered encodings
@@ -2807,7 +2846,7 @@ s25run() { # s25run <rc> [errline] ; the stream is $S25/stream -> row in $S25R.j
   PATH="$S25/bin:$PATH" command -v codex claude >"$S25R.which"
   env CODEX_API_KEY=k EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 PATH="$S25/bin:$PATH" HOME="$S25/home" TMPDIR="$S25R" \
     EVAL_CODEX_REAL_HOME="$S25/realcodex" EVAL_SKILLS_ROOT="$skills" \
-    bash "$here/run.sh" --task "$good" --arm bare --host codex --rep 1 --out "$S25R.jsonl" >"$S25R.out" 2>"$S25R.err"
+    "$GUARD" bash "$here/run.sh" --task "$good" --arm bare --host codex --rep 1 --out "$S25R.jsonl" >"$S25R.out" 2>"$S25R.err"
   S25RC=$?
 }
 f25() { rowval "$S25R.jsonl" "$1"; }
@@ -2930,7 +2969,7 @@ gt26="$(mktask "$S26/corp" prod-review t-hup dev always0)"
 for hm in pid:d group:e; do
   rm -rf "$S26/t${hm##*:}"; mkdir -p "$S26/t${hm##*:}"
   runhang26 HUP "${hm%%:*}" env CODEX_API_KEY="$S26CANARY-KEY-VALUE" EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 EVAL_CODEX_REAL_HOME="$S26/realcodex" PATH="$S26/bin:$PATH" HOME="$S26/home" \
-    TMPDIR="$S26/t${hm##*:}" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gt26" --arm bare --host codex --rep 1 --out "$S26/hup${hm##*:}.jsonl"
+    TMPDIR="$S26/t${hm##*:}" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gt26" --arm bare --host codex --rep 1 --out "$S26/hup${hm##*:}.jsonl"
   if [[ "$R26READY" == yes && $R26RC -eq 129 && "$R26ALIVE" == no && -z "$(find "$S26/t${hm##*:}" -mindepth 1 | head -1)" && -z "$(grep -rl "$S26CANARY" "$S26/t${hm##*:}" 2>/dev/null)" ]]; then ok=0; else ok=1; fi
   note "26${hm##*:} run.sh: SIGHUP to ${hm%%:*}$([[ ${hm%%:*} == group ]] && echo ' (the whole foreground group, as a hangup)') mid-run: CLI dead, cell removed, credential nowhere, exit 129" $ok "ready=$R26READY rc=$R26RC cli-alive=$R26ALIVE left: $(find "$S26/t${hm##*:}" -mindepth 1 -maxdepth 2 | head -4 | tr '\n' ' ') err: $(tail -n 2 "$S26/h.err" | cut -c1-160 | tr '\n' ' ')"
 done
@@ -2960,13 +2999,13 @@ s26mut ctl-untracked 'echo hi >untracked.txt; mkdir -p deep/dir; echo hi >deep/d
 s26mut ctl-objects 'mkdir -p .git/objects/zz; echo junk >.git/objects/zz/obj'
 for dm in nested-config nested-deep gitfile gitfile-link index hook info-attributes alternates subdir-gitattributes gitmodules head ref gitdir-config-worktree modules; do
   inroot; rm -f "$S26/dg-$dm.jsonl"
-  env STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-$dm.sh" TMPDIR="$S26/t4" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/dg-$dm.jsonl" >/dev/null 2>&1; rc=$?
+  env STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-$dm.sh" TMPDIR="$S26/t4" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/dg-$dm.jsonl" >/dev/null 2>&1; rc=$?
   if [[ $rc -eq 0 && "$(rowval "$S26/dg-$dm.jsonl" error)" == workdir-tampered && "$(rowval "$S26/dg-$dm.jsonl" pass)" == false ]]; then ok=0; else ok=1; fi
   note "26f/$dm digest: '$dm' added while the CLI ran -> workdir-tampered, not graded" $ok "rc=$rc row: $(cut -c1-220 "$S26/dg-$dm.jsonl" 2>&1)"
 done
 for dm in ctl-untracked ctl-objects; do
   inroot; rm -f "$S26/dg-$dm.jsonl"
-  env STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-$dm.sh" TMPDIR="$S26/t4" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/dg-$dm.jsonl" >/dev/null 2>&1; rc=$?
+  env STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-$dm.sh" TMPDIR="$S26/t4" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/dg-$dm.jsonl" >/dev/null 2>&1; rc=$?
   if [[ $rc -eq 0 && "$(rowval "$S26/dg-$dm.jsonl" error)" == "<absent>" && "$(rowval "$S26/dg-$dm.jsonl" pass)" == true ]]; then ok=0; else ok=1; fi
   note "26f/$dm digest control: $([[ $dm == ctl-objects ]] && echo 'a new loose object (objects/ is data, not covered)' || echo 'untracked and edited content files (not git metadata)') does NOT change it: graded, pass:true" $ok "rc=$rc row: $(cut -c1-220 "$S26/dg-$dm.jsonl" 2>&1)"
 done
@@ -2980,19 +3019,19 @@ note "26f/det digest: deterministic, 64 hex; a missing dir and a symlinked root 
 # ---- W5: the host is an explicit list; nothing is created for anything else
 for hv in nope ../lib/live '' CODEX 'codex ' 'a/b' '..' 'stub.sh'; do
   rm -rf "$S26/t5"; mkdir -p "$S26/t5"; inroot "$S26/t5"; rm -f "$S26/r5.jsonl"
-  env TMPDIR="$S26/t5" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host "$hv" --rep 1 --out "$S26/r5.jsonl" >"$S26/r5.out" 2>"$S26/r5.err"; rc=$?
+  env TMPDIR="$S26/t5" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host "$hv" --rep 1 --out "$S26/r5.jsonl" >"$S26/r5.out" 2>"$S26/r5.err"; rc=$?
   if [[ $rc -eq 2 && -z "$(find "$S26/t5" -mindepth 1 | head -1)" && ! -e "$S26/r5.jsonl" ]] && grep -q 'host must be one of' "$S26/r5.err"; then ok=0; else ok=1; fi
   note "26g/host '$hv' is refused: exit 2, nothing created (no cell, no row)" $ok "rc=$rc left: $(find "$S26/t5" -mindepth 1 | head -2 | tr '\n' ' ') err: $(head -c 120 "$S26/r5.err")"
 done
 inroot; rm -f "$S26/r5.jsonl"
-env TMPDIR="$S26/t5" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --preflight >/dev/null 2>&1; rc=$?
+env TMPDIR="$S26/t5" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --preflight >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 0 ]]; then ok=0; else ok=1; fi
 note "26g/control the listed host 'stub' still passes the check (preflight exit 0)" $ok "rc=$rc"
 
 # ---- W7 (a): the longest possible cell must stay under the sweep floor minus the margin: timeout_s < 1170, so 1169 is the largest
 for tv in 1169:0 1169.9:0 1170:2 3600:2 0:2 -5:2 1e9:2 \"abc\":2; do
   tk="$(TASK_TIMEOUT="${tv%%:*}" mktask "$S26/tcorp$RANDOM" prod-review t-to dev always0)"; inroot; rm -rf "$S26/t7a"; mkdir -p "$S26/t7a"
-  env TMPDIR="$S26/t7a" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$tk" --arm bare --host stub --rep 1 --preflight >/dev/null 2>"$S26/r7.err"; rc=$?
+  env TMPDIR="$S26/t7a" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$tk" --arm bare --host stub --rep 1 --preflight >/dev/null 2>"$S26/r7.err"; rc=$?
   if [[ $rc -eq ${tv##*:} ]] && { [[ $rc -eq 0 ]] || [[ "$(grep -c . "$S26/r7.err")" == 1 ]]; } && [[ -z "$(find "$S26/t7a" -mindepth 1 | head -1)" ]]; then ok=0; else ok=1; fi
   note "26h/timeout_s=${tv%%:*} -> exit ${tv##*:} ($([[ ${tv##*:} == 0 ]] && echo accepted || echo 'refused, one line'))" $ok "rc=$rc err: $(head -c 200 "$S26/r7.err")"
 done
@@ -3008,7 +3047,7 @@ s26old "$S26/t7/eval-cell.nomarker" ""
 s26old "$S26/t7/eval-cell.garbage" "not a marker"
 s26old "$S26/t7/eval-cell.pidonly" "$hl"
 s26old "$S26/t7/eval-cell.fresh" "$(printf '%s\n%s' "$hd" "$hdst")"; python3 -I -B -c 'import os,sys,time;os.utime(sys.argv[1],(time.time(),time.time()))' "$S26/t7/eval-cell.fresh"
-inroot; env STUB_MODE=noop TMPDIR="$S26/t7" EVAL_SWEEP_MINUTES=30 EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7.jsonl" >/dev/null 2>"$S26/r7s.err"
+inroot; env STUB_MODE=noop TMPDIR="$S26/t7" EVAL_SWEEP_MINUTES=30 EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7.jsonl" >/dev/null 2>"$S26/r7s.err"
 kill -TERM "$hl" 2>/dev/null; wait "$hl" 2>/dev/null
 gone() { [[ ! -e "$S26/t7/eval-cell.$1" ]] && echo gone || echo kept; }
 if [[ "$(gone live)" == kept && "$(gone dead)" == gone && "$(gone reuse)" == gone && "$(gone nomarker)" == gone && "$(gone garbage)" == gone && "$(gone pidonly)" == gone && "$(gone fresh)" == kept ]]; then ok=0; else ok=1; fi
@@ -3019,7 +3058,7 @@ cat >"$S26/m-marker.sh" <<'EOF'
 cell="$(dirname "$1")"; cp "$cell/.eval-live" "$S26M/marker.copy"; pid="$(head -n 1 "$cell/.eval-live")"
 LC_ALL=C ps -o lstart= -p "$pid" | sed 's/^ *//' >"$S26M/marker.start"; echo "$pid" >"$S26M/marker.pid"
 EOF
-inroot; rm -f "$S26/marker."*; env S26M="$S26" STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-marker.sh" TMPDIR="$S26/t7" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7m.jsonl" >/dev/null 2>&1 &
+inroot; rm -f "$S26/marker."*; env S26M="$S26" STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-marker.sh" TMPDIR="$S26/t7" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7m.jsonl" >/dev/null 2>&1 &
 mp=$!; wait "$mp"
 if [[ "$(sed -n 1p "$S26/marker.copy" 2>/dev/null)" == "$mp" && "$(sed -n 1p "$S26/marker.pid" 2>/dev/null)" == "$mp" && -n "$(sed -n 2p "$S26/marker.copy")" && "$(sed -n 2p "$S26/marker.copy")" == "$(cat "$S26/marker.start")" ]] \
    && [[ -z "$(find "$S26/t7" -maxdepth 1 -name 'eval-cell.*' -newer "$S26/marker.pid" | head -1)" ]]; then ok=0; else ok=1; fi
@@ -3045,7 +3084,7 @@ done
 if darwin_only 26l; then
   inroot; rm -rf "$S26/t6"; mkdir -p "$S26/t6"; rm -f "$S26/r6.jsonl"; path26
   env CODEX_API_KEY=k EVAL_CODEX_REAL_HOME="$S26/realcodex" PATH="$S26/bin:$PATH" HOME="$S26/home" TMPDIR="$S26/t6" EVAL_SKILLS_ROOT="$skills" \
-    bash "$here/run.sh" --task "$gd26" --arm bare --host codex --rep 1 --out "$S26/r6.jsonl" >/dev/null 2>"$S26/r6.err"; rc=$?
+    "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host codex --rep 1 --out "$S26/r6.jsonl" >/dev/null 2>"$S26/r6.err"; rc=$?
   if [[ $rc -eq 0 && "$(rowval "$S26/r6.jsonl" pass)" == true && "$(rowval "$S26/r6.jsonl" sandbox)" == seatbelt && "$(rowval "$S26/r6.jsonl" error)" == "<absent>" && "$(rowval "$S26/r6.jsonl" host)" == codex ]]; then ok=0; else ok=1; fi
   note "26l codex under the real seatbelt adapter, read-only task: GRADED, pass:true, sandbox seatbelt (the cell is gradable on macOS)" $ok "rc=$rc row: $(cut -c1-260 "$S26/r6.jsonl" 2>&1) err: $(tail -n 2 "$S26/r6.err" | cut -c1-160 | tr '\n' ' ')"
 fi
@@ -3054,7 +3093,7 @@ fi
 if [[ "$PLATFORM" != Darwin ]]; then
   inroot; rm -rf "$S26/t6"; mkdir -p "$S26/t6"; rm -f "$S26/r6.jsonl" "$S26/invoked"; path26
   env CODEX_API_KEY=k EVAL_CODEX_REAL_HOME="$S26/realcodex" PATH="$S26/bin:$PATH" HOME="$S26/home" TMPDIR="$S26/t6" EVAL_SKILLS_ROOT="$skills" \
-    bash "$here/run.sh" --task "$gd26" --arm bare --host codex --rep 1 --out "$S26/r6.jsonl" >/dev/null 2>"$S26/r6.err"; rc=$?
+    "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host codex --rep 1 --out "$S26/r6.jsonl" >/dev/null 2>"$S26/r6.err"; rc=$?
   if [[ $rc -eq 3 && "$(rowval "$S26/r6.jsonl" error)" == sandbox && "$(rowval "$S26/r6.jsonl" pass)" == false && ! -e "$S26/invoked" ]]; then ok=0; else ok=1; fi
   note "26m codex without a seatbelt, no opt-out: the adapter refuses (error sandbox, exit 3), the CLI is never started, nothing graded" $ok "rc=$rc row: $(cut -c1-260 "$S26/r6.jsonl" 2>&1)"
 fi
@@ -3209,6 +3248,27 @@ fi
 pyc="$(find "$here" -name __pycache__ -not -path "$here/corpus/*" 2>/dev/null | head -3 | tr '\n' ' ')"
 if [[ -z "$pyc" ]]; then ok=0; else ok=1; fi
 note "20 no __pycache__ under benchmarks/eval outside corpus/ after the run" $ok "found: $pyc"
+
+# 17g the case guard (GUARD, top of file): a command that outlives its limit fails the case BY NAME in seconds, not at CI's job limit. A fake host that
+# sleeps 300 s runs under a 3 s override; the guard must return 124 within 10 s and leave the marker, and `note` must turn the next case into a FAIL
+# that names it. The mutant guard (the 124/137 test cannot match, so no marker) must go RED.
+guardcheck() { # guardcheck <guard script> -> failing ids
+  local g="$1" bad="" t0 rc el mk out
+  : >"$tmp/timedout"; t0=$SECONDS
+  SELFTEST_CASE_TIMEOUT=3 "$g" bash -c 'exec sleep 300' >/dev/null 2>&1; rc=$?; el=$((SECONDS - t0))
+  mk="$(cat "$tmp/timedout")"; : >"$tmp/timedout"
+  [[ $rc -eq 124 ]] || bad="$bad rc=$rc"
+  (( el <= 10 )) || bad="$bad wall=${el}s"
+  [[ "$mk" == *"sleep 300"* ]] || bad="$bad nomarker"
+  printf 'bash -c x\n' >"$tmp/timedout"
+  out="$( total=0 pass=0; note "hung-case-name" 0 "" )"; : >"$tmp/timedout"
+  [[ "$out" == *"FAIL  hung-case-name -- timed out"* ]] || bad="$bad nofail"
+  echo "$bad"
+}
+kp="$(guardcheck "$GUARD")"; note "17g a command that outlives its limit (fake host sleeping 300 s, limit 3 s) returns 124 in <= 10 s, is recorded, and the next case FAILs by name with 'timed out'" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+sed 's/-eq 124/-eq 999/; s/-eq 137/-eq 999/' "$GUARD" >"$tmp/guard-mut.sh"; chmod +x "$tmp/guard-mut.sh"
+cmp -s "$GUARD" "$tmp/guard-mut.sh" && { [[ -z "$tbin" ]] || note "17h mutation applied" 1 "sed changed nothing"; }
+if [[ -n "$tbin" ]]; then kp="$(guardcheck "$tmp/guard-mut.sh")"; if [[ "$kp" == *nomarker* ]]; then r=0; else r=1; fi; note "17h mutant guard (timeout never recorded) is RED on 'nomarker'" "$r" "got: $kp"; fi
 
 # part accounting (17p): the owner map is a partition of ALL_GROUPS, every region's guard ran here, this part ran exactly its groups
 sorted_ids() { printf '%s\n' "$@" | grep . | sort | tr '\n' ' ' || true; }
