@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how many partitions a log topic gets and how consumers are sized to it, given that partitions cap parallelism and are hard to change later
 tools: broker-kafka
-related: log-vs-queue-messaging, hot-key-and-skew-mitigation
+related: log-vs-queue-messaging, hot-key-and-skew-mitigation, consumer-group-timeouts-and-rebalance-policy, queue-backlog-based-worker-scaling
 ---
 ## When
 Preconditions: You know the peak message rate, the per-message handling time of the slowest consumer, whether per-key order matters, and the growth you plan for over the next year. [own: these four fix the partition count]

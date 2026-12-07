@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether an interface that may cross a process or network boundary is designed as if it were a local call, or exposes latency, partial failure and separate memory in its signature
 tools: service-go, service-rust, service-python, service-node
-related: transport-and-rpc-choice, modular-monolith-runtime-split, idempotency-and-retries
+related: transport-and-rpc-choice, modular-monolith-runtime-split, idempotency-and-retries, request-reply-over-broker
 ---
 ## When
 Preconditions: An interface is called across processes today, or might be after a planned split, and you can name for each call its timeout, its retry rule and whether a second execution is harmless. [own: unnamed retry rules mean the caller guesses]

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which field a stream is partitioned by, which fixes the scope within which events stay ordered and what state a task can hold locally
 tools: broker-kafka
-related: ordering-and-clocks, hot-key-and-skew-mitigation
+related: ordering-and-clocks, hot-key-and-skew-mitigation, topic-granularity-and-event-routing
 ---
 ## When
 Preconditions: You can list the questions consumers ask of the stream, name for each the smallest group of events whose relative order matters (one account, one order, one device), and know the distribution of events over those groups. [own: the order group is the candidate key]
