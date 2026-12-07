@@ -1,0 +1,104 @@
+# php-unit: the PHP unit's gates. Placed at the repository root by the assembler (the only place GitHub runs a workflow
+# from); it never names a unit, so it is identical for every unit. Every gate runs through gates/in-php.sh in the image
+# pinned by digest in image.lock (docker is preinstalled on the runner). No secrets are used or referenced.
+name: php-unit
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/php-unit.yml"
+      - ".php-cs-fixer.dist.php"
+      - "Dockerfile"
+      - "Makefile"
+      - "composer.json"
+      - "composer.lock"
+      - "deptrac.yaml"
+      - "docker/**"
+      - "gates/**"
+      - "image.lock"
+      - "infection.json5"
+      - "observability/**"
+      - "phpstan.neon"
+      - "phpunit.xml.dist"
+      - "production.yaml"
+      - "public/**"
+      - "src/**"
+      - "stubs/**"
+      - "tests/**"
+      - "unit.mk"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/php-unit.yml"
+      - ".php-cs-fixer.dist.php"
+      - "Dockerfile"
+      - "Makefile"
+      - "composer.json"
+      - "composer.lock"
+      - "deptrac.yaml"
+      - "docker/**"
+      - "gates/**"
+      - "image.lock"
+      - "infection.json5"
+      - "observability/**"
+      - "phpstan.neon"
+      - "phpunit.xml.dist"
+      - "production.yaml"
+      - "public/**"
+      - "src/**"
+      - "stubs/**"
+      - "tests/**"
+      - "unit.mk"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: php-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"; elif [ -f composer.json ] && [ -f image.lock ] && [ -f Dockerfile ]; then echo "unit=true" >> "$GITHUB_OUTPUT"; else echo "::error::no PHP unit here: composer.json, image.lock and Dockerfile are missing and no working-directory was given"; exit 1; fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make check-fast
+
+  verify:
+    needs: check-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"; elif [ -f composer.json ] && [ -f image.lock ] && [ -f Dockerfile ]; then echo "unit=true" >> "$GITHUB_OUTPUT"; else echo "::error::no PHP unit here: composer.json, image.lock and Dockerfile are missing and no working-directory was given"; exit 1; fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify

@@ -1,0 +1,30 @@
+# The zone graph. Core imports nothing outside itself (no framework, no PSR, no SDK); orchestration imports
+# core; the shell imports both and the libraries. A class in no layer fails the run (--fail-on-uncovered).
+deptrac:
+  paths:
+    - ./src
+  layers:
+    - name: Core
+      collectors:
+        - type: classLike
+          value: '^App\\Core\\'
+    - name: Orchestration
+      collectors:
+        - type: classLike
+          value: '^App\\Orchestration\\'
+    - name: Shell
+      collectors:
+        - type: classLike
+          value: '^App\\Shell\\'
+    - name: Vendor
+      collectors:
+        - type: classLike
+          value: '^(Psr|OpenTelemetry|Nyholm)\\'
+  ruleset:
+    Core: []
+    Orchestration:
+      - Core
+    Shell:
+      - Core
+      - Orchestration
+      - Vendor

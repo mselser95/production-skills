@@ -1,0 +1,5 @@
+# Container images, pinned by manifest-list digest (resolved from the registry, `docker image inspect`).
+# gates/in-php.sh and the Dockerfile read these; scripts/service-php-check.sh refuses a tag without a digest.
+# PHP 8.6: released 2026-11-19, active support to 2028-12-31, security fixes to 2030-12-31 (php.net).
+PHP_IMAGE=dunglas/frankenphp:1-php8.6-alpine@sha256:07cef428ae22532886726fc1c5128508db70a68c950c81c7697c701fcd536386
+COMPOSER_IMAGE=composer:2@sha256:5b2137f112f939a92788ceb5e55f54859d9dbf467a44037cf7760bdda949f365
