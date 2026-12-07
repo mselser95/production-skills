@@ -4,7 +4,7 @@ cite: paper:design-implementation-modern-column
 evidence: strong
 thresholds: derived
 decision: whether analytical data is stored column by column with compression, and how it is sorted and partitioned
-tools:
+tools: db-clickhouse
 related: oltp-vs-analytics-store, analytical-query-execution, blob-and-object-storage, time-series-storage, dataframe-and-array-data-model
 ---
 ## When
@@ -28,5 +28,6 @@ Buys scan speed and storage size; costs write latency and point lookups. Reverse
 - Compression degrades after a schema change. Detect with bytes per row over time.
 ## Alternatives
 - Row store with time partitioning and indexes, built with db-postgres; the module pins a time-series extension image, but this card does not rely on its compression.
+- Server columnar store with sorted parts and a partition key, built with db-clickhouse: wins when scans read few columns of many rows and one server holds the data.
 - Embedded analytical engine over files, none in tree.
 - Object storage with columnar files, see blob-and-object-storage; none in tree as a module.

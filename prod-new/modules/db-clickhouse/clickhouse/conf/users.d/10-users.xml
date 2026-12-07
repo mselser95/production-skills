@@ -1,0 +1,46 @@
+<clickhouse>
+    <!-- the users file is preprocessed on its own: it names the substitution file itself -->
+    <include_from>/run/secrets/ch_admin_hash</include_from>
+    <users>
+        <!-- The stock passwordless account is removed. -->
+        <default remove="1"/>
+        <!-- The one administrative account: loopback only (the bootstrap job and the healthcheck share the server's network
+             namespace), password stored as a SHA-256 hash that lives in a secret file, never in this tree. -->
+        <ch_admin>
+            <password_sha256_hex incl="ch_admin_hash"/>
+            <networks>
+                <ip>127.0.0.1</ip>
+            </networks>
+            <profile>admin_p</profile>
+            <quota>default</quota>
+            <access_management>1</access_management>
+        </ch_admin>
+    </users>
+    <profiles>
+        <!-- default_profile of the server: what an account gets when no role-specific profile says otherwise. -->
+        <default>
+            <max_memory_usage>1073741824</max_memory_usage>
+            <max_execution_time>60</max_execution_time>
+            <readonly>1</readonly>
+            <allow_ddl>0</allow_ddl>
+        </default>
+        <admin_p>
+            <max_memory_usage>1073741824</max_memory_usage>
+            <max_execution_time>600</max_execution_time>
+            <readonly>0</readonly>
+            <allow_ddl>1</allow_ddl>
+        </admin_p>
+    </profiles>
+    <quotas>
+        <default>
+            <interval>
+                <duration>3600</duration>
+                <queries>0</queries>
+                <errors>0</errors>
+                <result_rows>0</result_rows>
+                <read_rows>0</read_rows>
+                <execution_time>0</execution_time>
+            </interval>
+        </default>
+    </quotas>
+</clickhouse>
