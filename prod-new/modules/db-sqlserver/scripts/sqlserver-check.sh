@@ -631,7 +631,10 @@ def _main(R, MANIFEST, ONLY):
         for mt in MET.findall(re.sub(r'"[^"]*"', "", ex[0])):
             used.add(mt)
             if mt not in req: fail("METRICS", "%s uses %s which is not in required-metrics.txt" % (name, mt))
-        if name == "MssqlBackupStale" and not re.search(r"\bor\s+absent\(\s*mssql_backup_age_hours\b", re.sub(r'"[^"]*"', "", ex[0])): fail("ALERT-ABSENT", "MssqlBackupStale: expr must keep an `or absent(mssql_backup_age_hours...)` arm (a missing backup series must fire; only promtool, which needs Docker, would otherwise notice)")
+        if name == "MssqlBackupStale":
+            ea_ = re.sub(r"\s#.*$", "", re.sub(r'"[^"]*"', "", ex[0]))  # no strings, no YAML `#` comment: a commented-out arm is not an arm
+            am_ = re.search(r"\bor\s+absent\(\s*mssql_backup_age_hours\b", ea_)
+            if not am_ or re.search(r"\bunless\b", ea_[am_.start():]): fail("ALERT-ABSENT", "MssqlBackupStale: expr must keep an `or absent(mssql_backup_age_hours...)` arm with no `unless` after it (a missing backup series must fire; only promtool, which needs Docker, would otherwise notice)")
         for a_ in ("severity", "summary", "description", "runbook"):
             if not re.search(r"^\s*%s:\s*\S" % a_, b_, re.M): fail("ALERT-TEST", "%s lacks the %s annotation/label" % (name, a_))
         rbk = re.search(r"runbook:\s*\"?[^\"#\s]*#([a-z0-9-]+)", b_)

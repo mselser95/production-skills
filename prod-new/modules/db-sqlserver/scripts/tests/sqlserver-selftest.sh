@@ -315,6 +315,8 @@ RED += [
  ("the backup alert has no firing test", "ALERT-TEST", sub(OT, "alertname: MssqlBackupStale", "alertname: MssqlBackupStaleX", True), "MssqlBackupStale has no test where it fires", False),
  ("the backup alert drops its absent() arm", "ALERT-ABSENT", sub(OR_, ' or absent(mssql_backup_age_hours{db="app"})', ""), "MssqlBackupStale: expr must keep an", False),
  ("the backup alert's absent() arm watches another metric", "ALERT-ABSENT", sub(OR_, 'or absent(mssql_backup_age_hours{db="app"})', 'or absent(up{job="mssql"})'), "MssqlBackupStale: expr must keep an", False),
+ ("the backup alert's absent() arm is only in a YAML comment", "ALERT-ABSENT", sub(OR_, ' or absent(mssql_backup_age_hours{db="app"})', '  # or absent(mssql_backup_age_hours{db="app"})'), "MssqlBackupStale: expr must keep an", False),
+ ("the backup alert silences its absent() arm with unless", "ALERT-ABSENT", sub(OR_, 'or absent(mssql_backup_age_hours{db="app"})', 'or absent(mssql_backup_age_hours{db="app"}) unless up{job="mssql"} == 1'), "MssqlBackupStale: expr must keep an", False),
  ("the backup alert is removed", "ALERT-TEST", sub(OR_, "      - alert: MssqlBackupStale", "      - alert: MssqlBackupStaleRenamed"), "alert MssqlBackupStale is required", False),
  ("the backup metric loses its required line", "METRICS", sub(OREQ, "mssql_backup_age_hours ", "mssql_backup_age_hours_x "), "not defined by mssql.collector.yml", False),
  ("the caller check becomes a glob", "RUNNER", sub(CALLER, 'case "$flag:$2" in', 'case "$flag:$2" in\n    --subst:*/bootstrap/init.sh*) return 0;;'), "caller_ok --subst", False),

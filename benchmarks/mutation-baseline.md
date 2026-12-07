@@ -54,11 +54,11 @@ here would be a threshold nobody derived.
 | `assembled-unit-broker-cache-selftest.sh` | 55 |
 | `assembled-unit-db-selftest.sh` | 35 |
 | `assembled-unit-mongo-verify-selftest.sh` | 6 |
-| `assembled-unit-clickhouse-selftest.sh` | 29 |
+| `assembled-unit-clickhouse-selftest.sh` | 36 |
 | `assembled-unit-clickhouse-verify-selftest.sh` | 6 |
-| `assembled-unit-cassandra-selftest.sh` | 31 |
+| `assembled-unit-cassandra-selftest.sh` | 38 |
 | `assembled-unit-cassandra-verify-selftest.sh` | 6 |
-| `assembled-unit-sqlserver-selftest.sh` | 31 |
+| `assembled-unit-sqlserver-selftest.sh` | 38 |
 | `assembled-unit-sqlserver-verify-selftest.sh` | 5 |
 | `assembled-unit-opensearch-selftest.sh` | 13 |
 | `assembled-unit-opensearch-verify-selftest.sh` | 6 |
@@ -112,4 +112,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8150** |
+| **total** | **8171** |

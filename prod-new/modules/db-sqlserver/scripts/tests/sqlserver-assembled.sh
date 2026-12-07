@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # sqlserver-assembled.sh [REPO_ROOT] - assemble this module with the REAL assembler (scripts/assemble.py of the repository) in the single layout AND in a monorepo
 # (monorepo-root + service-go with SERVICE=catalog OWNER=acme + this module + cache-redis, which owns root scripts), then run the unit's own `make check-fast`
-# in each: rc 0 required. The module is not registered in the assembler's FIXED_PATHS yet, so a patched COPY of the assembler gets the one row it lacks (the
-# same technique the unregistered sibling modules' tests use). Last: a foreign script with offending shapes is dropped into the monorepo's shared root scripts/ and
+# in each: rc 0 required. The module is registered in the assembler's FIXED_PATHS, so the repository's assembler is copied UNPATCHED. Last: a foreign script with offending shapes is dropped into the monorepo's shared root scripts/ and
 # the unit's gate must stay rc 0 (no rule walks the repository root). Refuses to run on the host. Needs python3 and make.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -16,12 +15,6 @@ for m in monorepo-root service-go cache-redis broker-nats; do cp -R "$REPO/prod-
 [ -d "$REPO/prod-new/template" ] && cp -R "$REPO/prod-new/template" "$T/template"
 mkdir -p "$T/modules/db-sqlserver"; tar -C "$MOD" -cf - sqlserver scripts module.json | tar -C "$T/modules/db-sqlserver" -xf -
 cp "$REPO/scripts/assemble.py" "$T/scripts/assemble.py"
-python3 -I - "$T/scripts/assemble.py" <<'PY' || { echo "FAIL: could not register the unit row in the assembler copy"; exit 1; }
-import sys
-p = sys.argv[1]; s = open(p).read(); a = '("database", "clickhouse"): "clickhouse",'
-if a not in s: sys.exit(1)
-open(p, "w").write(s.replace(a, a + ' ("database", "sqlserver"): "sqlserver",', 1))
-PY
 fail=0
 asm() { python3 -I -B "$T/scripts/assemble.py" --modules-dir "$T/modules" --dest "$1" "${@:2}" >"$T/asm.out" 2>&1 || { echo "FAIL assemble $1: $(tail -n 1 "$T/asm.out")"; fail=1; return 1; }; }
 gate() { make -C "$1/sqlserver" check-fast >"$T/gate.out" 2>&1; local rc=$?; echo "$2: make check-fast rc=$rc ($(grep -E "^FAIL [0-9]+" "$T/gate.out" | tail -n 1))"; [ "$rc" = 0 ] || { head -5 "$T/gate.out"; fail=1; }; }
