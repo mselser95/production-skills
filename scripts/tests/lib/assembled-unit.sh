@@ -214,7 +214,7 @@ au_verify_body() {
   if [ "$verify" = 1 ]; then [ "$(cat "$tmp/$m.vout.rc")" = 0 ] && pass "$m: assembled make verify (docker shim) exits 0" || fail "$m: assembled make verify (docker shim) exits 0" "$(tail -n 3 "$tmp/$m.vout" | tr '\n' ' ')"; fi
   [ "$(cat "$tmp/$m.asm.rc")" = 0 ] && pass "$m: the module selftest passes in the assembled repo" || fail "$m: the module selftest passes in the assembled repo" "$(tail -n 3 "$tmp/$m.asm" | tr '\n' ' ')"
   facts "$tmp/vt-$m" "$tmp/$m.tree" "$cnt"
-  guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree announces the manifest cases and would run $(tcount "$tmp/$m.tree") ok, the assembled repo ran $(count "$tmp/$m.asm") (skips them)" \
+  guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree announces the manifest cases$([ -n "$(tcount "$tmp/$m.tree")" ] && echo " and would run $(tcount "$tmp/$m.tree") ok" || echo " (this module has no count hook, so no would-run figure)"), the assembled repo ran $(count "$tmp/$m.asm") (skips them)" \
     || fail "$m: manifest-case guard" "tree=$(tcount "$tmp/$m.tree") asm=$(count "$tmp/$m.asm")"
   if [ "$cnt" = 1 ]; then  # the hook must agree with a real run: counted on the assembled copy, it equals what that copy's full run reported
     facts "$asm" "$tmp/$m.asmfacts" 1

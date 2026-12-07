@@ -34,23 +34,6 @@ def lock(p):
 DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 # MODULE-JSON
-def repo_units(text):
-    """The `units:` list of a repo.yaml, flow ({ k: "v", ... }) or block (- k: v / k: v) entries, keys in any order."""
-    units, cur, inu = [], None, False
-    for raw in text.splitlines():
-        l = re.sub(r"\s+#.*$", "", raw).rstrip()
-        if not l.strip() or l.lstrip().startswith("#"): continue
-        if re.match(r"^units:\s*$", l): inu = True; continue
-        if not inu: continue
-        if not l[0].isspace() and not l.startswith("-"): inu = False; continue
-        kv = lambda s: {k: v.strip().strip("\"'") for k, v in re.findall(r"([A-Za-z_]+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)", s)}
-        m = re.match(r"^\s*-\s*\{(.*)\}\s*$", l)
-        if m: units.append(kv(m.group(1))); cur = None; continue
-        m = re.match(r"^\s*-\s*([A-Za-z_]+:.*)$", l)
-        if m: cur = kv(m.group(1)); units.append(cur); continue
-        m = re.match(r"^\s+([A-Za-z_]+:.*)$", l)
-        if m and cur is not None: cur.update(kv(m.group(1)))
-    return units
 
 # --manifest: module.json at a module root is never placed by the assembler, so the manifest rule belongs to the module tree only.
 # The module's own selftest passes --manifest; the shipped Makefile targets (what a generated repo runs) do not.
@@ -62,8 +45,14 @@ if os.environ.get("MONGO_CHECK_MANIFEST"):
     except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
 # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
 if os.path.isfile(R + "/repo.yaml"):
-    if {"id": "mongo", "kind": "database", "language": "mongodb", "path": "mongo"} not in [{k: x.get(k) for k in ("id", "kind", "language", "path")} for x in repo_units(rd(R + "/repo.yaml"))]:
-        fail("REPO-YAML", "repo.yaml has no unit mongo database/database/mongodb path mongo")
+    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts")
+    try: import repo_units
+    except Exception as e: repo_units = None; fail("REPO-YAML", "scripts/repo_units.py is missing or unreadable (%s); a repo.yaml cannot be checked without it" % e)
+    if repo_units is not None:
+        try:
+            if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "mongo", "kind": "database", "language": "mongodb", "path": "mongo"}):
+                fail("REPO-YAML", "repo.yaml has no unit mongo database/database/mongodb path mongo")
+        except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
 
 # PIN-LOCK / STALE
 il = lock(M + "/image.lock"); ol = lock(O + "/image.lock")

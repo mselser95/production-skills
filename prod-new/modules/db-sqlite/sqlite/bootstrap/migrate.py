@@ -292,10 +292,7 @@ def main(argv):
         nxt = next(((v, n) for v, n in fl if v not in peek), None)
         rebuild = nxt is not None and is_rebuild(open(os.path.join(mdir, nxt[1]), encoding="utf-8").read())
         conn.execute("PRAGMA foreign_keys = %s" % ("OFF" if rebuild else "ON"))   # a no-op inside a transaction
-        ready = os.environ.get("MIGRATE_TEST_READY_FILE")
-        if ready: open(ready, "a").close()   # test-only hook, inert when unset: the ledger peek is done, the next call is the lock wait
         retry(lambda: conn.execute("BEGIN IMMEDIATE"), "write lock")
-        if ready: open(ready + ".locked", "a").close()   # test-only: the write lock is HELD now (only reached after the holder released it)
         try:
             conn.execute(LEDGER)
             applied = read_ledger(conn, fl, mdir)
