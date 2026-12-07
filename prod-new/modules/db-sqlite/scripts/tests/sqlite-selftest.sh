@@ -32,7 +32,7 @@ else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
-BEHAVIOUR_CASES=103
+BEHAVIOUR_CASES=104
 if [ -z "$CNT" ]; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
@@ -41,21 +41,69 @@ if [ -z "$CNT" ]; then
 fi
 seen=" "
 mutnames=()
-mut() { # mut RULE 'shell mutation': the check runs with --only RULE; the first mutation of each rule is ALSO run in full and must agree
+mutpids=()
+# batchpair NAME 'mutation of the check': the batch verdict of every line must equal its separate-run verdict. Line 1 is a copy whose migrate.validate_file
+# returns [] (so a leaked module would hide line 2's problem), line 2 a clean copy plus a migration holding COMMIT; (FAIL 2 run alone).
+batchpair() {  # batchpair NAME 'mutation of the check' [same|differ] [kind]: kind imports (b1 neuters migrate.validate_file) or patch (b3 monkey-patches os.path.isfile at import)
+  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx; mutnames[i]="$1"; throttle
+  (
+    fresh "$i"; if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
+    local c=$T/m$i/scripts/sqlite-check.sh p=$T/p$i want rule; mkdir -p "$p"; cp -R "$T/m$i" "$p/b1"; cp -R "$T/m$i" "$p/b2"
+    if [ "${4:-imports}" = patch ]; then
+      # b1 patches os.path.isfile at import (an already-loaded module cannot be un-patched by restoring sys.modules); b2 has a repo.yaml with the wrong id
+      printf 'import os as _o; _o.path.isfile = lambda p: False\n' >> "$p/b1/sqlite/bootstrap/migrate.py"
+      printf 'units:\n  - id: other\n    kind: database\n    language: sqlite\n    path: sqlite\n' > "$p/b2/repo.yaml"; want="FAIL REPO-YAML"; rule=""
+      sep=$(bash "$c" --root "$p/b2" 2>&1 | grep -m1 '^FAIL' | cut -d: -f1)
+    else
+      ( cd "$p/b1" && sub sqlite/bootstrap/migrate.py $'def validate_file(text):\n' $'def validate_file(text):\n    return []\n' ) 2>>"$T/err$i"
+      printf 'COMMIT;\n' > "$p/b2/sqlite/migrations/0004_zz.sql"; rule=MIGRATION
+      sep=$(bash "$c" --root "$p/b2" --only MIGRATION 2>&1 | tail -n 1)
+    fi
+    printf '%s\t\t%s\n%s\t\t%s\n' "$p/b1" "$rule" "$p/b2" "$rule" > "$p/l"
+    if [ "${4:-imports}" = patch ]; then bat=$(bash "$c" --batch "$p/l" 2>&1 | awk -v r="### $p/b2" 'index($0,r)==1{f=1;next} f' | grep -m1 '^FAIL' | cut -d: -f1); want="FAIL REPO-YAML"
+    else bat=$(bash "$c" --batch "$p/l" 2>&1 | awk -v r="### $p/b2" 'index($0,r)==1{f=1;next} f' | tail -n 1); want="FAIL 2"; fi
+    if [ "${3:-same}" = same ] && [ "$sep" = "$want" ] && [ "$bat" = "$sep" ]; then echo "PASS batch-isolation ${4:-imports}: line 2 of a batch gives its separate-run verdict ($sep)" > "$T/res$i"
+    elif [ "${3:-same}" = differ ] && [ "$sep" = "$want" ] && [ "$bat" != "$sep" ]; then echo "RED  batch-isolation ${4:-imports}: run in-process, line 2 leaks from line 1 (separate '$sep', batch '$bat')" > "$T/res$i"
+    else echo "FAIL batch-isolation $1: separate '$sep' batch '$bat' want '$want'" > "$T/res$i"; fi
+  ) &
+}
+# The mutated copies are built in parallel (the apply step); the check then runs over ALL of them in two `--batch` processes (one python
+# start-up per half, not one per mutation), each with `--only RULE`; the first mutation of each rule is ALSO run in full (a third line of the
+# batch) and must agree with its --only run.
+mut() { # mut RULE 'shell mutation'
   idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx full=0; mutnames[i]="$1"; throttle
   case "$seen" in *" $1 "*) ;; *) full=1; seen="$seen$1 " ;; esac
   (
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"   # test hook: prove a dead mutation job cannot vanish
     fresh "$i"
     if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
-    o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m$i" --only "$1" 2>&1); rc2=$?
-    if [ "$rc2" != 0 ] && grep -q "^FAIL $1:" <<<"$o"; then echo "RED  $1" > "$T/res$i"
-    else echo "FAIL $1: stayed green or named another rule (rc=$rc2)" > "$T/res$i"; fi
-    if [ "$full" = 1 ]; then
-      of=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m$i" 2>&1)
-      if [ "$(grep -c "^FAIL $1:" <<<"$of")" != "$(grep -c "^FAIL $1:" <<<"$o")" ]; then echo "FAIL $1: --only and the full run disagree" >> "$T/res$i"; fi
-    fi
+    printf '%s' "$1" > "$T/job$i"; [ "$full" = 0 ] || : > "$T/full$i"
   ) &
+  mutpids+=("$!")
+}
+# batch_judge: run every applied mutation through the check in two batch processes, then write each one's verdict to res$i
+batch_judge() {
+  local i k=0 man=""; [ -z "$MANI" ] || man=1
+  : > "$T/b1.lst"; : > "$T/b2.lst"
+  for i in $(seq 1 "$idx"); do
+    [ -e "$T/job$i" ] || continue
+    k=$((k+1)); printf '%s\t%s\t%s\n' "$T/m$i" "$man" "$(<"$T/job$i")" >> "$T/b$((k%2+1)).lst"
+    [ ! -e "$T/full$i" ] || printf '%s\t%s\t%s\n' "$T/m$i" "$man" "" >> "$T/b$((k%2+1)).lst"
+  done
+  local h hp=(); for h in 1 2; do bash "$CHECK" --batch "$T/b$h.lst" > "$T/b$h.out" 2>&1 & hp+=("$!"); done; wait "${hp[@]}"
+  # split the per-run blocks: "### ROOT rc" then that run's lines; the key is root + (full|only) by order of appearance
+  cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ id=$2; sub(/.*\/m/, "", id); n[id]++; kind=(n[id]==1 ? "only" : "full"); f=T "/out." kind "." id; print $3 > (T "/rc." kind "." id); close(T "/rc." kind "." id); printf "" > f; next } { if (f != "") print >> f }'
+  local rule rc o of
+  for i in $(seq 1 "$idx"); do
+    [ -e "$T/job$i" ] || continue
+    rule=$(<"$T/job$i"); rc=$(cat "$T/rc.only.$i" 2>/dev/null || echo missing); o=$(cat "$T/out.only.$i" 2>/dev/null || true)
+    if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -q "^FAIL $rule:" <<<"$o"; then echo "RED  $rule" > "$T/res$i"
+    else echo "FAIL $rule: stayed green or named another rule (rc=$rc)" > "$T/res$i"; fi
+    if [ -e "$T/full$i" ]; then
+      of=$(cat "$T/out.full.$i" 2>/dev/null || true)
+      if [ "$(grep -c "^FAIL $rule:" <<<"$of")" != "$(grep -c "^FAIL $rule:" <<<"$o")" ]; then echo "FAIL $rule: --only and the full run disagree" >> "$T/res$i"; fi
+    fi
+  done
 }
 [ -z "$MANI" ] || mut MODULE-JSON 'sub module.json "\"language\":\"sqlite\"" "\"language\":\"sql\""'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA foreign_keys = ON;" "PRAGMA foreign_keys = OFF;"'
@@ -89,6 +137,17 @@ mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "alertname
 mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [{}]" all'
 mut RUNBOOK 'sub sqlite/observability/RUNBOOK.md "## SqliteWalGrowing" "## SqliteWalGrowingg"'
 mut RUNBOOK 'sub sqlite/observability/alerts/sqlite.rules.yml "RUNBOOK.md#sqlitebusyerrors" "RUNBOOK.md#sqlitebusyx"'
+# --- repo.yaml: the shared parser (scripts/repo_units.py) REFUSES wrong input and reads only the unit's own keys; each of these must be red under REPO-YAML
+mut REPO-YAML 'printf "units:\n  - id: other\n    kind: database\n    language: sqlite\n    path: sqlite\n    meta:\n      id: sqlite\n" > repo.yaml'
+mut REPO-YAML 'printf "units:\n  - id: sqlite\n    sub-kind: database\n    language: sqlite\n    path: sqlite\n" > repo.yaml'
+mut REPO-YAML 'printf "units:\n  - id: \"sqlite\047\n    kind: database\n    language: sqlite\n    path: sqlite\n" > repo.yaml'
+mut REPO-YAML 'printf "units:\n  - id: sqlite, kind: database, language: sqlite, path: sqlite\n" > repo.yaml'
+mut REPO-YAML 'printf "units:\n\t- id: sqlite\n" > repo.yaml'
+mut REPO-YAML 'printf "units: []\n---\nunits:\n  - id: sqlite\n    kind: database\n    language: sqlite\n    path: sqlite\n" > repo.yaml'
+mut REPO-YAML 'printf "units:\n  - &u { id: sqlite, kind: database, language: sqlite, path: sqlite }\n" > repo.yaml'
+mut REPO-YAML 'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
+mut REPO-YAML 'printf "\xef\xbb\xbfunits:\n  - id: other\n" > repo.yaml'
+mut REPO-YAML 'printf "units:\n  - id: sqlite\n      x\n    kind: database\n    language: sqlite\n    path: sqlite\n" > repo.yaml'
 # --- rules that introspect: new objects added by a mutated migration (ALTER, quoting, schema prefix, table-level FK)
 mut MIGRATION 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\nCOMMIT;\n" > sqlite/migrations/0004_zz.sql'
 mut MIGRATION 'printf "PRAGMA foreign_keys = OFF;\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\n" > sqlite/migrations/0004_zz.sql'
@@ -157,9 +216,12 @@ bmut refuse refuse-dot 'sub $M "elif tk[0] == (\"p\", \".\"):" "elif False:"'
 bmut refuse refuse-load-extension 'sub $M "t[1].lower() == \"load_extension\"" "t[1].lower() == \"load_extensionx\""'
 bmut refuse keywords-in-comments-strings-triggers-accepted 'sub $M "if first in TXN_WORDS:" "if any(w in st.upper() for w in TXN_WORDS):"'
 bmut race:two two-migrators-both-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
-bmut race:hook ready-hook-signals-when-set 'sub $M "if ready: open(ready, \"a\").close()" "if False: pass"'
-bmut race:hook ready-hook-inert-when-unset 'sub $M "ready = os.environ.get(\"MIGRATE_TEST_READY_FILE\")" "ready = os.environ.get(\"MIGRATE_TEST_READY_FILE\") or \"ready-always\""'
+bmut race:hook runner-signals-ready-and-locked 'sub scripts/tests/sqlite-migrate-runner.py "open(ready, \"a\").close()" "pass"'
+bmut race:hook shipped-migrate-has-no-test-hook 'sub $M "conn = sqlite3.connect(db, isolation_level=None)" "conn = sqlite3.connect(db, isolation_level=None); os.environ.get(\"MIGRATE_TEST_READY_FILE\")"'
 bmut race:hook migrator-blocks-on-the-write-lock-until-released 'sub $M "conn.execute(\"BEGIN IMMEDIATE\"), \"write lock\")" "conn.execute(\"BEGIN\"), \"write lock\")"'
+bmut race:hook migrator-blocks-on-the-write-lock-until-released 'sub scripts/tests/sqlite-migrate-runner.py "open(ready, \"a\").close()" "open(ready, \"a\").close(); open(ready + \".locked\", \"a\").close()"'
+bmut race:hook runner-sees-begin-behind-comments 'sub scripts/tests/sqlite-migrate-runner.py "LEAD.sub(\"\", stmt, count=1).upper()" "stmt.lstrip().upper()"'
+bmut race:two two-migrators-signal-ready 'sub $M "retry(lambda: conn.execute(\"BEGIN IMMEDIATE\"), \"write lock\")" "sys.exit(0)"'
 bmut race:eight eight-migrators-fresh-db-all-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
 bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.0):" "def retry(fn, what, limit=30.0):
     return fn()"'
@@ -170,7 +232,13 @@ bmut seed:unseedable seed-unseedable-table-in-a-query-fails-with-hint 'sub $G "i
 bmut seed:unseedable seed-file-supplies-the-rows 'sub $G "\"seed\", t + \".sql\"" "\"seedx\", t + \".sql\""'
 bmut seed:plan plan-table-not-listed-fails 'sub $G "if t_ not in hot and t_ not in scanok:" "if False:"'
 bmut seed:scanok scan-ok-without-reason-fails 'sub $G "if not why.strip(): fail(" "if False: fail("'
+batchpair batch-isolation ':'
+batchpair batch-isolation ':' same patch
+batchpair batch-isolation-in-process 'sub scripts/sqlite-check.sh "FORK = 1" "FORK = 0"' differ imports
+batchpair batch-isolation-in-process 'sub scripts/sqlite-check.sh "FORK = 1" "FORK = 0"' differ patch
 [ -z "$CNT" ] || { echo "would run: $((2 + idx)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut
+wait "${mutpids[@]}"       # the mutated copies are built; the behaviour suite and the bmut jobs keep running while the batch checks them
+batch_judge
 wait
 # tally: every launched job must have produced a verdict; a job that died without a result file is a failure naming it
 launched=$((2 + idx))                       # control + behaviour suite + every mutation
