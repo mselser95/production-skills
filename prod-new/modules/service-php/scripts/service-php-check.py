@@ -1307,7 +1307,7 @@ def alert_rules():
             fail(r, "%s has no `## %s` heading in observability/RUNBOOK.md" % (name, name))
         if tests is not None and (fires.get(name, 0) < 1 or quiet.get(name, 0) < 1):
             fail(r, "%s needs at least one firing case (non-empty exp_alerts) and one quiet case (empty) in svc.rules.test.yml" % name)
-        if not re.search(r"(?m)^\s*labels:\s*(\{[^}\n]*\bseverity\s*:\s*\S|\n\s+severity\s*:\s*\S)", b):
+        if not re.search(r"(?m)^([ \t]*)labels:[ \t]*(\{[^}\n]*\bseverity\s*:\s*\S|\n(?:\1[ \t]+\S[^\n]*\n)*?\1[ \t]+severity\s*:\s*\S)", b):
             fail(r, "%s has no severity under its labels" % name)
         for key in ("summary", "description"):
             if not re.search(r"(?m)^\s*%s:\s*\S" % key, b):
