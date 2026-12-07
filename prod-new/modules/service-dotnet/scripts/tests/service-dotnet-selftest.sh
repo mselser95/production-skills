@@ -739,6 +739,21 @@ case("suppressions", "M4 NoWarn RS0030 in the test csproj", T + "tests/Svc.Tests
 tsrc("a non-exempt test naming File (the helper is the only way)", "M3.cs", CSNS + "public static class M3 { public static bool M() => File.Exists(\"a\"); }\n", "`File` is refused")
 addfile(TSRC, "M4 a copy of the helper under another path is still refused", TU + "UnitFiles.cs", "using System.IO;\nnamespace Svc.Tests.Unit;\npublic static class UnitFiles { public static bool M() => File.Exists(\"a\"); }\n", "`using System.IO` is not on the allowlist")
 
+# ---- text-layer hardening (the reviewer's warnings): namespaces, primary constructors, <Using> identifiers, $$ raw strings
+tsrc("a nested namespace Xunit { namespace Sdk }", "N1.cs", "namespace Xunit { namespace Sdk { public sealed class N1 { } } }\n", "`namespace Xunit` is refused")
+tsrc("a block namespace outside the test project's own", "N2.cs", "namespace Other.Place { public sealed class N2 { } }\n", "`namespace Other.Place` is refused")
+tsrc("a file-scoped namespace outside the test project's own", "N3.cs", "namespace Xunit.Sdk;\npublic sealed class N3 { }\n", "`namespace Xunit.Sdk` is refused")
+addfile(TSRC, "M4 a primary constructor with nested parentheses hides a base type", TU + "N4.cs", CSNS + "public sealed class N4(int a = (1)) : Xunit.Sdk.XunitTestCaseDiscoverer { }\n", "Xunit.Sdk")
+addfile(TSRC, "M4 a primary constructor with nested parentheses hides a disallowed base type", TU + "N5.cs", CSNS + "public sealed class N5(int a = (1)) : DataAttribute { }\n", "derives from or implements DataAttribute")
+addfile("test-types", "M4 a primary constructor with nested parentheses hides a Fact-derived attribute", TU + "N6.cs", CSNS + "public sealed class N6(int a = (1)) : FactAttribute { }\n", "derived from an xunit attribute type")
+green(TSRC, "M4 a clean primary constructor with nested parentheses and an allowed base", TU + "ConfigTests.cs", "\npublic sealed class N7(int a = (1)) : IDisposable { public int A => a; public void Dispose() { } }\n")
+green(TSRC, "M4 a block namespace inside the test project's own", TU + "ConfigTests.cs", "\nnamespace Svc.Tests.Unit.Inner { public sealed class N8 { } }\n")
+case("project-props", "M4 <Using> token that is not an identifier", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit/../System.IO" />', "not a plain namespace identifier")
+case("project-props", "M4 <Using> of a Svc. namespace the unit does not declare", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Svc.Evil" />', "global using outside the allowlist")
+case("project-props", "M4 <Using> of a namespace the unit's src declares stays allowed", T + "tests/Svc.Tests/Svc.Tests.csproj", '<Using Include="Xunit" />', '<Using Include="Xunit" /><Using Include="Svc.Core" /><Using Include="System.Reflection" />', "System.Reflection")
+sp("a $$ raw interpolated string", "R1.cs", 'public static class R1 { public static string M(int x) => $$"""{{x}} \\u0041""" ; }\n', "raw interpolated string")
+spg("a plain $ and a raw string stay green", "R2.cs", 'public static class R2 { public static string M(int x) => $"{x}" + """a""" + "$$ cost"; }\n')
+
 def wf_cases():
     if ONLY and ONLY != "workflow-base-check":
         return
@@ -800,7 +815,6 @@ def ro_cases():
     p2 = subprocess.run(["bash", M + "/template/gates/in-dotnet.sh", "true"], capture_output=True, text=True, env=dict(env, IN_DOTNET_RO_BUILD="1"))
     need2 = ["/work/src:ro"]
     say(p2.returncode == 0 and all(n in p2.stdout for n in need2) and "/work/src:ro" not in out, "A2 the test lanes (IN_DOTNET_RO_BUILD=1) mount src/ read-only, the other lanes do not")
-    wr("template/src/Svc.Core/obj/.keep", "") if False else None
     # a path of the pinned list that is not mounted read-only is a finding: every PIN_FILES entry except the script that is run by the host must be covered
     pins = [f for f in NS["PIN_FILES"] if f != ".github/workflows/dotnet-unit.yml"]
     unc = [f for f in pins if "/work/" + f + ":ro" not in out and not any(("/work/" + f).startswith(m.split(":")[0].rstrip("/") + "/") for m in re.findall(r"/work/\S+?:ro", out))]

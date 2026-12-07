@@ -412,6 +412,12 @@ def include_tokens(e):
 def resolve(rel, token):
     return posixpath.normpath(posixpath.join(posixpath.dirname(rel), token.replace("\\", "/")))
 
+def unit_namespaces():
+    out = set()
+    for f in walk("src", ".cs"):
+        out |= set(re.findall(r"\bnamespace\s+([A-Za-z_][\w.]*)\s*[;{]", strip_cs(rd(f) or "")))
+    return out
+
 @rule("project-props")
 def _():
     for rel in csprojs():
@@ -440,8 +446,10 @@ def _():
                         fail("project-props", "%s: FrameworkReference is allowed in the shell project only (and Microsoft.AspNetCore.App in the test project, which hosts the shell)" % rel)
                     if it.tag == "Using" and "tests/" in rel:
                         for tok in include_tokens(it):
-                            if tok not in USING_OK and not tok.startswith("Svc."):
-                                fail("project-props", "%s: <Using Include=%r> is a global using outside the allowlist of namespaces a test may use (the same list as a `using` directive)" % (rel, tok))
+                            if not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", tok):
+                                fail("project-props", "%s: <Using Include=%r> is not a plain namespace identifier" % (rel, tok))
+                            elif tok not in USING_OK and tok not in unit_namespaces():
+                                fail("project-props", "%s: <Using Include=%r> is a global using outside the allowlist of namespaces a test may use (the same list as a `using` directive, plus the namespaces the unit's src declares)" % (rel, tok))
                     if it.tag == "Content":
                         if dict(it.attrib) != CONTENT_PIN or "tests/" not in rel:
                             fail("project-props", "%s: Content must be exactly the pinned observability copy in the test project" % rel)
@@ -646,7 +654,7 @@ def _():
                 fail("test-types", "%s declares type %s, a name of the test framework, the base library or the unit's own code: it would shadow that type for the namespace" % (f, n))
         if SKIP_RX.search(code):
             fail("test-types", "%s mentions Skip: no test file may skip, anywhere (a skipped test is a test that cannot fail)" % f)
-        if re.search(r"\bclass\s+\w+\s*(<[^>]*>)?\s*:[^{;]*(Fact|Theory|Data|BeforeAfterTest)\w*", code):
+        if re.search(r"\b(?:class|record(?:\s+class)?)\s+@?\w+\s*(<[^>]*>)?\s*:[^{;]*(Fact|Theory|Data|BeforeAfterTest)\w*", blank_ctor_params(code)):
             fail("test-types", "%s declares a class derived from an xunit attribute type (Fact/Theory/Data): custom test attributes are refused" % f)
         if re.search(r"\busing\s+(static\s+)?\w+\s*=\s*[\w.]*(Fact|Theory)\w*\s*;", code):
             fail("test-types", "%s aliases a Fact/Theory type with a using alias" % f)
@@ -765,6 +773,20 @@ LIT_RX = re.compile(r'"[^"\n]*(/proc|/tmp/|gates/|/dev/)[^"\n]*"')
 TEST_BAD_FILES = re.compile(r"(?i)(^|/)(xunit\.runner[^/]*\.json|[^/]*\.runsettings|[^/]*\.testsettings|[^/]*\.rsp|[^/]*\.props|[^/]*\.targets|Directory\.[^/]*)$")
 HDR = re.compile(r"\b(?:class|struct|record(?:\s+(?:class|struct))?|interface)\s+@?(\w+)\s*(?:<[^>{;]*>)?\s*(?:\([^)]*\))?\s*:\s*([^{;]*)")
 
+def blank_ctor_params(code):
+    """Blank the (balanced, arbitrarily nested) parameter list of a primary constructor / positional record so the header scans see `class L : Base`."""
+    out, i = [], 0
+    for m in re.finditer(r"\b(?:class|struct|record(?:\s+(?:class|struct))?)\s+@?\w+\s*(?:<[^>{;]*>)?\s*\(", code):
+        if m.end() <= i:
+            continue
+        depth, j = 1, m.end()
+        while j < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[j], 0)
+            j += 1
+        out.append(code[i:m.end() - 1]); out.append(re.sub(r"[^\n]", " ", code[m.end() - 1:j])); i = j
+    out.append(code[i:])
+    return "".join(out)
+
 @rule("test-sources")
 def _():
     src_names = set()
@@ -794,11 +816,15 @@ def _():
                 fail("test-sources", "%s: `%s` is a System namespace/type a test may not name" % (f, q))
             elif q.startswith("Microsoft.") and not any(q.startswith(u + ".") or q == u for u in USING_OK):
                 fail("test-sources", "%s: `%s` is not on the allowlist (Microsoft namespaces)" % (f, q))
+        for m in re.finditer(r"\bnamespace\s+([^;{]*?)\s*[;{]", code):
+            nm = re.sub(r"\s+", "", m.group(1))
+            if not re.fullmatch(r"Svc\.Tests(\.[A-Za-z_]\w*)*", nm):
+                fail("test-sources", "%s: `namespace %s` is refused in a test source: a test declares only the test project's own namespace (Svc.Tests...), never Xunit, Xunit.Sdk or another library's" % (f, nm))
         if re.search(r"\[\s*(assembly|module)\s*:", code):
             fail("test-sources", "%s: no [assembly: ...] or [module: ...] attribute in a test project (it configures the test framework itself)" % f)
         if re.search(r"\bstatic\s+[A-Za-z_]\w*\s*\(\s*\)\s*(\{|=>)", code):
             fail("test-sources", "%s: no static constructor in a test project (it runs code at load time)" % f)
-        for m in HDR.finditer(code):
+        for m in HDR.finditer(blank_ctor_params(code)):
             for b in [x.strip() for x in re.split(r",(?![^<]*>)", re.sub(r"\bwhere\b.*$", "", m.group(2), flags=re.S)) if x.strip()]:
                 last = re.sub(r"<.*$", "", b.split(".")[-1].strip(), flags=re.S).strip()
                 if last not in BASE_OK and last not in src_names:
@@ -822,6 +848,8 @@ def _():
 @rule("spelling")
 def _():
     for f in all_cs():
+        if re.search(r'\$\$+"""', rd(f) or ""):
+            fail("spelling", "%s: a `$$\"\"\"` raw interpolated string (its holes are `{{`: the scanner's tokenizer does not model it, so it is refused in unit sources)" % f)
         for n, ln in enumerate(strip_cs(rd(f) or "").split("\n"), 1):
             if re.match(r"\s*#\s*(region|endregion)\b", ln):
                 continue

@@ -101,6 +101,7 @@ prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	pro
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	prod-new/modules/infra-terraform	tool:mv	tool:tar
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	.
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	prod-new/modules/service-node
+prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	.	@git	tool:env	tool:make	tool:mv	tool:tar
 scripts/tests/validate-demo-selftest.sh	.
 scripts/tests/module-rules-test-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-selftest.sh	.
@@ -110,7 +111,7 @@ scripts/tests/assembled-unit-opensearch-verify-selftest.sh	.
 scripts/tests/assembled-unit-cassandra-selftest.sh	.	tool:make	tool:timeout
 scripts/tests/assembled-unit-cassandra-verify-selftest.sh	.	tool:make	tool:timeout	tool:docker
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	.
-prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	prod-new/modules/service-dotnet	tool:tar	tool:id
+prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	.	@git	tool:id	tool:tar
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	.
 prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	.	tool:ln	tool:mv
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	.

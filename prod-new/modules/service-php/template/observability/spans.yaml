@@ -1,0 +1,20 @@
+# Checked-in manifest of every tracing span this service emits.
+#
+# Contract: tests/Contract/ObservabilityTest.php compares this file with the spans a real request emits, in
+# both directions, and checks that `emitted_by` names a file that contains the span name.
+# No network exporter is wired: spans go to the injected SpanExporter (the SDK's, see README).
+
+- name: http.request
+  emitted_by: src/Shell/Http/Observe.php (Observe::process)
+  attrs: [http.route, http.response.status_code]
+  note: SERVER span; continues the caller's W3C traceparent and answers with its own.
+
+- name: svc.deposit
+  emitted_by: src/Orchestration/LedgerService.php (LedgerService::command)
+  attrs: [event_type]
+  note: "Wraps the full deposit command (parse, decide, journal, advance the state)."
+
+- name: svc.withdraw
+  emitted_by: src/Orchestration/LedgerService.php (LedgerService::command)
+  attrs: [event_type]
+  note: Same pipeline as svc.deposit, for the withdrawal command.
