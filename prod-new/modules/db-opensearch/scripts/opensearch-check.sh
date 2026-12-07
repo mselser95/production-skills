@@ -362,7 +362,7 @@ def _main(R, MANIFEST, ONLY):
     # ---------- CONF ----------
     ALLOWKEYS = {"cluster.name", "node.name", "network.host", "discovery.type", "bootstrap.memory_lock", "path.repo", "action.destructive_requires_name",
         "action.auto_create_index", "cluster.routing.allocation.disk.threshold_enabled", "cluster.routing.allocation.disk.watermark.low",
-        "cluster.routing.allocation.disk.watermark.high", "cluster.routing.allocation.disk.watermark.flood_stage", "cluster.max_shards_per_node", "search.max_buckets",
+        "cluster.routing.allocation.disk.watermark.high", "cluster.routing.allocation.disk.watermark.flood_stage", "cluster.max_shards_per_node", "search.max_buckets", "search.default_search_timeout", "search.cancel_after_time_interval",
         "indices.query.bool.max_clause_count", "http.max_content_length", "plugins.security.disabled", "plugins.security.allow_default_init_securityindex",
         "plugins.security.allow_unsafe_democertificates", "plugins.security.ssl.http.enabled", "plugins.security.ssl.http.pemcert_filepath",
         "plugins.security.ssl.http.pemkey_filepath", "plugins.security.ssl.http.pemtrustedcas_filepath", "plugins.security.ssl.http.clientauth_mode",
@@ -394,7 +394,7 @@ def _main(R, MANIFEST, ONLY):
             parts = l.split("\t")
             if len(parts) != 2: fail("CONF", "settings.table: malformed row %r" % l); continue
             rows.append(tuple(parts))
-    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "ef9ac3b83d0c6e4d49ca29c5f0115916efdcba698941c1e9e18ea3b8b5a47854": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
+    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "c1b790625e072ce62d99e30be69c70563dfe4e3e41b35348c1d55a67334f9fdb": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
     for k, v in rows:
         if k.startswith(("env.", "compose.")): continue
         if k not in conf: fail("CONF", "required setting %s is absent from opensearch.yml" % k)
@@ -534,6 +534,37 @@ def _main(R, MANIFEST, ONLY):
     gt = rd(U + "/gates/query_gate.py")
     for tok in ("_validate/query?explain=true", "profile=True", "strict_dynamic_mapping_exception", "total_fields", "forbid_profile_types", "need(refused"):
         if tok not in gt: fail("QUERY", "query_gate.py lost %r" % tok)
+    # restore_drill.py must carry its OWN time bounds and refuse a timed-out page. A real AST walk over the data flow (a string in a dead constant,
+    # a comment or a docstring satisfies nothing): (a) the POST _search call's path carries cancel_after_time_interval=5m; (b) the dict literal bound to
+    # the name PASSED to that call has "timeout": "5m"; (c) an If, after the call, tests exactly r.get("timed_out") on that call's response and raises
+    # SystemExit; (d) the Client is built with timeout >= 330 so the socket outlasts the 5m bounds.
+    import ast
+    _dt = ast.parse(rd(U + "/gates/restore_drill.py"))
+    def _sc(n): return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
+    def drill_findings(tree):
+        out = []
+        calls = [(fn, n) for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef) for n in ast.walk(fn)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "call" and len(n.args) >= 3 and _sc(n.args[0]) == "POST"
+                 and isinstance(n.args[1], ast.BinOp) and "/_search" in (_sc(n.args[1].left) or "")]
+        if len(calls) != 1: return ["exactly one POST .../_search call is expected (found %d)" % len(calls)]
+        fn, call = calls[0]
+        if "cancel_after_time_interval=5m" not in (_sc(call.args[1].left) or ""): out.append("the _search call's path lacks cancel_after_time_interval=5m")
+        bn = call.args[2].id if isinstance(call.args[2], ast.Name) else None
+        dicts = [a.value for a in ast.walk(fn) if isinstance(a, ast.Assign) and len(a.targets) == 1 and isinstance(a.targets[0], ast.Name) and a.targets[0].id == bn and isinstance(a.value, ast.Dict)]
+        if bn is None or not dicts or not all(any(_sc(k) == "timeout" and _sc(v) == "5m" for k, v in zip(d.keys, d.values)) for d in dicts):
+            out.append('the body dict passed to the _search call must have "timeout": "5m"')
+        par = [a for a in ast.walk(fn) if isinstance(a, ast.Assign) and a.value is call and isinstance(a.targets[0], ast.Tuple) and len(a.targets[0].elts) == 2]
+        rn = par[0].targets[0].elts[1].id if par and isinstance(par[0].targets[0].elts[1], ast.Name) else None
+        def tests_timed_out(t): return (isinstance(t, ast.Call) and isinstance(t.func, ast.Attribute) and t.func.attr == "get" and isinstance(t.func.value, ast.Name)
+                                        and t.func.value.id == rn and rn is not None and len(t.args) == 1 and _sc(t.args[0]) == "timed_out")
+        ifs = [i for i in ast.walk(fn) if isinstance(i, ast.If) and i.lineno > call.lineno and tests_timed_out(i.test)
+               and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
+        if not ifs: out.append('no `if <response>.get("timed_out"): raise SystemExit(...)` after the _search call (a partial page must fail the drill)')
+        cl = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Client"]
+        if not cl or not all(any(k.arg == "timeout" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, (int, float)) and k.value.value >= 330 for k in c_.keywords) for c_ in cl):
+            out.append("Client(...) must be built with timeout >= 330 (the 30 s socket default would cut the 5m server bounds first)")
+        return out
+    for f_ in drill_findings(_dt): fail("QUERY", "restore_drill.py: " + f_)
 
     # ---------- METRICS / ALERT-TEST / RUNBOOK ----------
     rules = y(O + "/alerts/opensearch.rules.yml", "METRICS"); tests = y(O + "/alerts/opensearch.rules.test.yml", "ALERT-TEST"); rb = rd(O + "/RUNBOOK.md")
