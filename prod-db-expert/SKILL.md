@@ -20,7 +20,7 @@ Read `references/preamble.md` first, except §1 (its input is the evidence of st
 References (on demand): `references/plan-reading.md` for an unfamiliar node; `references/indexing.md` to design or prune an index;
 `references/query-rewrites.md` when the cause is query shape; `references/statistics-and-planner.md` when estimates are wrong or plans flip;
 `references/views-and-materialisation.md` for any view or summary table; `references/analytics.md` for reports, windows, partitions, Timescale;
-`references/locks-vacuum-bloat.md` for waits, bloat, locking migrations; `references/mongo.md` for every MongoDB task.
+`references/locks-vacuum-bloat.md` for waits, bloat, locking migrations; `references/partitioning.md` to partition, prune, attach/detach or migrate to partitions; `references/connection-pooling.md` for connection counts, pool sizing, a pooler, timeouts; `references/join-strategies.md` when a join node or join order is the problem; `references/mongo.md` for every MongoDB task.
 
 Cards (`prod-architect/cards/`) linked, not restated: `index-and-access-path-choice`, `query-planner-trust-and-limits`, `analytical-query-execution`, `oltp-vs-analytics-store`, `online-schema-change`, `partitioning-and-rebalancing`.
 
