@@ -6,15 +6,15 @@ Alerts link to the headings below (`RUNBOOK.md#<heading>`).
 ## SvcCommandsRejectedRatioHigh
 
 Meaning: for one job, over 10 minutes more than half of the ledger commands ended `outcome="rejected"` (a withdraw above the
-balance, HTTP 409), at more than 0.1 commands/s, for 15 minutes. Rejected is a normal outcome, so this is pressure
+balance, or a deposit past `MaxBalance`; HTTP 409), at more than 0.1 commands/s, for 15 minutes. Rejected is a normal outcome, so this is pressure
 or a bad client, not by itself a fault.
 
 1. `sum by (command, outcome) (rate(svc_commands_total[10m]))`: is it `withdraw` only? Compare with
-   `svc_ledger_balance_minor`: a balance near zero explains every overdraft.
+   `svc_ledger_balance_minor`: a balance near zero explains every overdraft; a balance near `MaxBalance` explains rejected deposits.
 2. A burst of `invalid` next to it points at a client sending bad amounts, not at the ledger.
 3. Identify the caller from your edge or load-balancer logs before touching the service.
 
-Mitigation: top up the balance if the withdrawals are legitimate; otherwise rate-limit or block the offending
+Mitigation: for rejected withdrawals, top up the balance if they are legitimate; rejected deposits mean the balance is at its `MaxBalance` limit, so topping up does not help; otherwise rate-limit or block the offending
 client. Restarting does not help: the ledger and the counters restart from zero, and the ledger state is lost.
 
 ## SvcMetricsAbsent

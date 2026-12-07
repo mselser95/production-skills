@@ -313,6 +313,24 @@ def two_edits(name, rel, e1, e2, msg):
 RB = 'runbook: "RUNBOOK.md#svcmetricsabsent"'
 two_edits("runbook line inside an expr block scalar", AR, (RB, "note: x"), ("expr: absent(svc_build_info)", 'expr: |\n          absent(svc_build_info)\n          ' + RB), "SvcMetricsAbsent has no runbook annotation")
 two_edits("runbook annotation outside annotations", AR, (RB, "note: x"), ("labels: {severity: page}", "labels: {severity: page}\n        " + RB), "SvcMetricsAbsent has no runbook annotation")
+ABS_HEAD, ABS_SWAP = "      - alert: SvcMetricsAbsent\n        expr: absent(svc_build_info)\n", "      - expr: absent(svc_build_info)\n        alert: SvcMetricsAbsent\n"
+two_edits("alert key second in its item, its runbook dropped", AR, (ABS_HEAD, ABS_SWAP), (RB, "note: x"), "SvcMetricsAbsent has no runbook annotation")
+two_edits("alert key second in its item, severity dropped", AR, (ABS_HEAD, ABS_SWAP), ("labels: {severity: page}", "labels: {team: x}"), "SvcMetricsAbsent has no severity")
+case("alert-rules", "runbook link to another alert's heading", AR, RB, 'runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"', "SvcMetricsAbsent links to RUNBOOK.md#svccommandsrejectedratiohigh")
+def edit_green(name, rel, old, new):
+    if ONLY and ONLY != "alert-rules":
+        return
+    src = rd(rel)
+    if old not in src:
+        return say(False, "%s: mutation NOT APPLIED" % name)
+    wr(rel, src.replace(old, new, 1))
+    try:
+        rc, out = run("alert-rules")
+        say(rc == 0, "%s -> stays GREEN (alert-rules)%s" % (name, "" if rc == 0 else " :: " + out.strip()[:200]))
+    finally:
+        wr(rel, src)
+edit_green("alert key second in its item, runbook intact", AR, ABS_HEAD, ABS_SWAP)
+edit_green("exp_alerts written before alertname (promtool accepts either order)", AT, "alertname: SvcMetricsAbsent\n    exp_alerts: []", "exp_alerts: []\n    alertname: SvcMetricsAbsent")
 case("production-yaml", "a test id that does not exist", T + "production.yaml", "A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count", "A_missing_test", "does not exist")
 case("production-yaml", "a header citing an undeclared clause", T + "tests/Svc.Tests/Unit/PrometheusTextTests.cs", "units_ledger/metrics_exposition", "units_ledger/nonexistent", "undeclared clause")
 

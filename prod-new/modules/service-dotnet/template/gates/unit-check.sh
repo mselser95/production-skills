@@ -1053,6 +1053,28 @@ def _():
         mt = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
         if mt:
             anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", mt.group(1).lower())))
+    def list_items(lines, k):
+        """The items of the YAML list under the key at lines[k], each as a list of (indent, text) with the item's first line
+        normalised to its key indent: order of keys inside an item never matters to the caller."""
+        a, out, start = lines[k][0], [], k + 1
+        blk = []
+        for ind, tx in lines[start:]:
+            if ind < a or (ind == a and not tx.startswith("- ")):
+                break
+            blk.append((ind, tx))
+        if not blk or not blk[0][1].startswith("- "):
+            return out
+        ii = blk[0][0]
+        for ind, tx in blk:
+            if ind == ii and tx.startswith("- "):
+                m = re.match(r"- +", tx)
+                out.append([(ind + len(m.group(0)), tx[len(m.group(0)):])])
+            elif out:
+                out[-1].append((ind, tx))
+        return out
+    def children(item, k):
+        """Lines nested under the top key at item[k]."""
+        return [(ind, tx) for ind, tx in item[k + 1:k + 1 + next((n for n, (i2, _) in enumerate(item[k + 1:]) if i2 <= item[k][0]), len(item))] ]
     for rf in rules_files:
         tf, base = rf.replace(".rules.yml", ".rules.test.yml"), os.path.basename(rf)
         tsrc = rd(tf)
@@ -1071,50 +1093,54 @@ def _():
                     entries_rf.append(tx[2:].strip().strip("\"'"))
             if entries_rf != [base]:
                 fail("alert-rules", "%s rule_files must list exactly %s (found %s)" % (tf, base, entries_rf))
-            for i, (ind, tx) in enumerate(tl):
-                mt = re.fullmatch(r"alertname: (\S+)", tx)
-                if not mt:
+            for k, (ind, tx) in enumerate(tl):
+                if tx != "alert_rule_test:":
                     continue
-                for ind2, tx2 in tl[i + 1:]:
-                    if re.fullmatch(r"alertname: \S+", tx2):
-                        break
-                    if tx2.startswith("exp_alerts:"):
-                        rest = tx2[len("exp_alerts:"):].strip()
-                        j = tl.index((ind2, tx2), i + 1)
-                        nxt = tl[j + 1] if j + 1 < len(tl) else (0, "")
-                        if (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ind2):
-                            fired.add(mt.group(1))
-                        if rest == "[]":
-                            quiet.add(mt.group(1))
-                        break
-        cur, ann, lab, scal, seen, sev = None, None, None, None, {}, {}
-        for ind, tx in yml_lines(rd(rf) or ""):
-            if scal is not None:
-                if ind > scal:
-                    continue
-                scal = None
-            mt = re.fullmatch(r"- alert: (\S+)", tx)
-            if mt:
-                cur = mt.group(1); seen[cur] = None; ann = None; lab = None; continue
-            if ann is not None and ind <= ann:
-                ann = None
-            if lab is not None and ind <= lab:
-                lab = None
-            if lab is not None and cur is not None and re.fullmatch(r"severity: (page|warning|critical)", tx):
-                sev[cur] = True
-            if tx.startswith("labels:") and cur is not None:
-                if re.fullmatch(r"labels: \{.*\bseverity: (page|warning|critical)\b.*\}", tx):
-                    sev[cur] = True
-                elif tx == "labels:":
-                    lab = ind
+                for item in list_items(tl, k):
+                    ki, name, ea = item[0][0], None, None
+                    for n, (i2, t2) in enumerate(item):
+                        if i2 != ki:
+                            continue
+                        mt = re.fullmatch(r"alertname: (\S+)", t2)
+                        if mt:
+                            name = mt.group(1)
+                        if t2.startswith("exp_alerts:"):
+                            rest = t2[len("exp_alerts:"):].strip()
+                            nxt = item[n + 1] if n + 1 < len(item) else (0, "")
+                            ea = "[]" if rest == "[]" else ("full" if (rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ki)) else "")
+                    if name and ea == "full":
+                        fired.add(name)
+                    elif name and ea == "[]":
+                        quiet.add(name)
+        seen, sev = {}, {}
+        rl = yml_lines(rd(rf) or "")
+        for k, (ind, tx) in enumerate(rl):
+            if tx != "rules:":
                 continue
-            if tx == "annotations:":
-                ann = ind; continue
-            if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx):
-                scal = ind; continue
-            mt = re.fullmatch(r'runbook: "(\S+)"', tx)
-            if mt and cur is not None and ann is not None:
-                seen[cur] = mt.group(1)
+            for item in list_items(rl, k):
+                ki, name = item[0][0], None
+                for i2, t2 in item:
+                    mt = re.fullmatch(r"alert: (\S+)", t2) if i2 == ki else None
+                    if mt:
+                        name = mt.group(1)
+                if name is None:
+                    continue
+                seen[name] = None
+                for n, (i2, t2) in enumerate(item):
+                    if i2 != ki:
+                        continue
+                    kids = children(item, n)
+                    if t2 == "annotations:" and kids:
+                        for i3, t3 in kids:
+                            mt = re.fullmatch(r'runbook: "(\S+)"', t3)
+                            if mt and i3 == kids[0][0]:
+                                seen[name] = mt.group(1)
+                    if t2 == "labels:" and kids:
+                        for i3, t3 in kids:
+                            if i3 == kids[0][0] and re.fullmatch(r"severity: (page|warning|critical)", t3):
+                                sev[name] = True
+                    if re.fullmatch(r"labels: \{.*\bseverity: (page|warning|critical)\b.*\}", t2):
+                        sev[name] = True
         if not seen:
             fail("alert-rules", "%s holds no alert" % rf)
         for name, rb in seen.items():
@@ -1124,6 +1150,8 @@ def _():
                 fail("alert-rules", "alert %s runbook anchor %s has no matching ## heading in RUNBOOK.md" % (name, rb))
             elif name.lower() not in anchors:
                 fail("alert-rules", "alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
+            elif rb[len("RUNBOOK.md#"):] != name.lower():
+                fail("alert-rules", "alert %s links to %s, which is not its own heading (%s)" % (name, rb, name.lower()))
             if not sev.get(name):
                 fail("alert-rules", "alert %s has no severity (page|warning|critical) under its own labels:" % name)
             if tsrc is not None and name not in fired:
