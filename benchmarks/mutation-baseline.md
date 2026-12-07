@@ -87,14 +87,14 @@ here would be a threshold nobody derived.
 | `lint-parallel-selftest.sh` | 49 |
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 364 |
+| `monorepo-root-ci-selftest.sh` | 368 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 287 |
 | `monorepo-root-tail-selftest.sh` | 222 |
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
 | `pr-workflow-graph-selftest.sh` | 80 |
-| `registration-parity-selftest.sh` | 102 |
+| `registration-parity-selftest.sh` | 123 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 186 |
@@ -112,4 +112,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8171** |
+| **total** | **8196** |

@@ -1,0 +1,10 @@
+.git
+vendor/
+coverage/
+test/
+sig/
+gates/
+scripts/
+observability/
+.advisory-db/
+*.md
