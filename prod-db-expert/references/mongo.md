@@ -13,7 +13,7 @@ reads `mongo/queries/items.json` and FAILS on a COLLSCAN, an in-memory SORT, an 
 - Plan: `db.coll.find(<filter>).sort(<s>).limit(n).explain("executionStats")`; aggregations: `db.coll.explain("executionStats").aggregate([...])`. Use real filter values.
 - Indexes: `db.coll.getIndexes()`; usage: `db.coll.aggregate([{ $indexStats: {} }])` (counters reset on restart: judge over a full cycle).
 - Sizes and counts: `db.coll.stats()` (or `db.coll.aggregate([{ $collStats: { storageStats: {} } }])`); server version `db.version()`.
-- Slow operations: the module sets `operationProfiling.mode: slowOp`, `slowOpThresholdMs: 100` (`mongo/conf/mongod.conf`), i.e. profiling level 1: operations over 100 ms are written to `system.profile` (a capped collection, small write cost) and to the server log. Read `db.system.profile.find().sort({ts:-1})`; `db.setProfilingLevel(2)` (all operations) is a decision for the owner.
+- Slow operations: the module sets `operationProfiling.mode: slowOp`, `slowOpThresholdMs: 100` (`mongo/conf/mongod.conf`), i.e. profiling level 1: operations over 100 ms are written to `system.profile` (a capped collection, small write cost) and to the server log. The collection is per database: `db.getSiblingDB("app").system.profile.find().sort({ts:-1})`. Which module role can read it was NOT run here: reading needs `find` on `system.profile`, which MongoDB documents for `dbAdmin` and `clusterMonitor` and not for custom privileges on collection `""` (`app`, `migrator`, `mongo/bootstrap/10-roles.js`); try `monitor` first, and report an Unauthorized as a module gap. `db.setProfilingLevel(2)` (all operations) is a decision for the owner.
 
 ## Reading executionStats
 
