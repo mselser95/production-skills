@@ -74,6 +74,70 @@ fresh; printf '%s%s\n' '-----BEGIN RSA PRIVA' 'TE KEY-----' >"$work/u/src/key.tx
 out="$("$check" "$work/u" || true)"
 if grep -q '^FAIL secrets' <<<"$out"; then ok "secret in tree -> RED (secrets)"; else bad "secret stayed green"; fi
 
+# alert-rules: literal replacements asserted APPLIED (a mutation that changed nothing is a failure, never a pass)
+rsub() { # file old new: replace the first literal <old> in the unit copy; exit 1 when <old> is absent
+  python3 -I -c 'import sys
+p, o, n = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+if o not in s: sys.exit(1)
+open(p, "w", encoding="utf-8").write(s.replace(o, n, 1))' "$work/u/$1" "$2" "$3"
+}
+amutant() { # name file old new why: the literal mutation must apply and go RED with an alert-rules message containing <why>
+  fresh
+  if ! rsub "$2" "$3" "$4"; then bad "$1: the mutation did not apply"; return; fi
+  out="$("$check" "$work/u" || true)"
+  if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$5"* ]]; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
+}
+amutant "runbook heading removed"        observability/RUNBOOK.md '## SvcMetricsAbsent' '## Gone' 'has no ## SvcMetricsAbsent heading'
+amutant "alert heading only in a code fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'```\n## SvcMetricsAbsent\n```' 'has no ## SvcMetricsAbsent heading'
+amutant "lock digest truncated"          observability/image.lock 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd' 'sha256:9332' 'prometheus.digest is not sha256'
+amutant "prometheus.tag=latest"          observability/image.lock 'prometheus.tag = v3.16.0' 'prometheus.tag=latest' 'must not be latest'
+amutant "second prometheus.image line"   observability/image.lock 'prometheus.image = quay.io/prometheus/prometheus' $'prometheus.image = quay.io/prometheus/prometheus\nprometheus.image = other' 'exactly one prometheus.image'
+amutant "runbook annotation dropped"     observability/alerts/node.rules.yml 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x' 'SvcMetricsAbsent has no runbook annotation'
+amutant "severity dropped from labels"   observability/alerts/node.rules.yml 'labels: {severity: page}' 'labels: {team: x}' 'SvcMetricsAbsent has no severity'
+amutant "severity only under annotations" observability/alerts/node.rules.yml $'labels: {severity: page}\n        annotations:' $'labels: {team: x}\n        annotations:\n          severity: page' 'SvcMetricsAbsent has no severity'
+amutant "rule_files names another file"  observability/alerts/node.rules.test.yml '- node.rules.yml' '- other.rules.yml' 'rule_files must list exactly node.rules.yml'
+amutant "alert with only a firing case"  observability/alerts/node.rules.test.yml $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: Other\n    exp_alerts: []' 'SvcMetricsAbsent has no quiet case'
+amutant "alert with only a quiet case"   observability/alerts/node.rules.test.yml $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: Other\n    exp_alerts:\n    - exp_labels:' 'SvcMetricsAbsent has no firing case'
+fresh; rm "$work/u/observability/alerts/node.rules.test.yml"
+out="$("$check" "$work/u" || true)"
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling node.rules.test.yml'* ]]; then ok "rules file without its test -> RED (alert-rules)"; else bad "rules file without its test stayed green: $out"; fi
+fresh; rm "$work/u/observability/alerts/node.rules.yml"
+out="$("$check" "$work/u" || true)"
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling rules file'* ]]; then ok "test file without its rules -> RED (alert-rules)"; else bad "test file without its rules stayed green: $out"; fi
+fresh; printf 'x\n' >"$work/u/observability/alerts/extra.txt"
+out="$("$check" "$work/u" || true)"
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'extra.txt is not'* ]]; then ok "stray file in observability/alerts -> RED (alert-rules)"; else bad "stray file in alerts stayed green: $out"; fi
+fresh; printf 'x\n' >"$work/u/observability/notes.md"
+out="$("$check" "$work/u" || true)"
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'notes.md is outside the allowlist'* ]]; then ok "stray file in observability -> RED (alert-rules)"; else bad "stray file in observability stayed green: $out"; fi
+
+# alert-rules, second review round: an anchor must be the alert's OWN heading, `alert:` need not be the first key of its
+# item, a missing alerts/ directory is RED, both fence styles, and two spellings promtool accepts stay GREEN
+RULES='observability/alerts/node.rules.yml'; RTEST='observability/alerts/node.rules.test.yml'
+amutant2() { # name file old1 new1 file2 old2 new2 why: two literal mutations, both asserted applied
+  fresh
+  if ! rsub "$2" "$3" "$4"; then bad "$1: the first mutation did not apply"; return; fi
+  if ! rsub "$5" "$6" "$7"; then bad "$1: the second mutation did not apply"; return; fi
+  out="$("$check" "$work/u" || true)"
+  if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$8"* ]]; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
+}
+acontrol() { # name file old new: the literal mutation must apply and the check must STAY green
+  fresh
+  if ! rsub "$2" "$3" "$4"; then bad "$1: the mutation did not apply"; return; fi
+  out="$("$check" "$work/u" || true)"
+  if [ "$out" = "service-node-check: ok" ]; then ok "control: $1 stays green"; else bad "control: $1 went red: $out"; fi
+}
+amutant "runbook anchor of another alert" "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"' 'SvcMetricsAbsent has no runbook annotation RUNBOOK.md#svcmetricsabsent'
+amutant2 "alert key not first in its item, no runbook" "$RULES" $'- alert: SvcMetricsAbsent\n        expr: absent(svc_build_info)' $'- expr: absent(svc_build_info)\n        alert: SvcMetricsAbsent' "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x' 'SvcMetricsAbsent has no runbook annotation'
+acontrol "alert key not first in its item" "$RULES" $'- alert: SvcMetricsAbsent\n        expr: absent(svc_build_info)' $'- expr: absent(svc_build_info)\n        alert: SvcMetricsAbsent'
+amutant "heading only inside a ~~~ fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'~~~\n## SvcMetricsAbsent\n~~~' 'has no ## SvcMetricsAbsent heading'
+fresh; rm -rf "$work/u/observability/alerts"
+out="$("$check" "$work/u" || true)"
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'ships alert rules'* ]]; then ok "alerts directory deleted -> RED (alert-rules)"; else bad "alerts directory deleted stayed green: $out"; fi
+acontrol "exp_alerts written before alertname" "$RTEST" $'- eval_time: 10m\n    alertname: SvcMetricsAbsent\n    exp_alerts: []' $'- eval_time: 10m\n    exp_alerts: []\n    alertname: SvcMetricsAbsent'
+acontrol "single-quoted runbook annotation" "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' "runbook: 'RUNBOOK.md#svcmetricsabsent'"
+
 lanes() { (cd "$work/u" && gates/lanes-cover.sh >/dev/null 2>&1); }
 fresh; if lanes; then ok "control: every test is in a lane"; else bad "lanes control red"; fi
 fresh; printf 'x\n' >"$work/u/tests/stray.test.ts"
