@@ -1,0 +1,86 @@
+# Prometheus alert rules for a SQLite database. Metrics come from observability/collect.py (db side) and from the
+# application (app_sqlite_*). Thresholds marked TUNABLE are starting points. Every alert: severity, summary,
+# description, runbook (a heading of ../RUNBOOK.md) and one firing plus one quiet case in sqlite.rules.test.yml.
+# Descriptions carry no templates: the rule tests compare annotations literally. Single-line expr.
+groups:
+  - name: sqlite
+    rules:
+      - alert: SqliteCollectorDown
+        expr: sqlite_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The SQLite collector cannot open the database"
+          description: "sqlite_up has been 0 for 5m: the file is missing, unreadable or locked beyond busy_timeout."
+          runbook: "sqlite/observability/RUNBOOK.md#sqlitecollectordown"
+
+      - alert: SqliteWalGrowing
+        expr: sqlite_wal_size_bytes > 268435456
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The WAL file is above 256 MiB and not shrinking"
+          description: "sqlite_wal_size_bytes has been above 256 MiB for 15m: checkpoints are not completing, usually a reader that never ends. TUNABLE."
+          runbook: "sqlite/observability/RUNBOOK.md#sqlitewalgrowing"
+
+      - alert: SqliteFreelistBloat
+        expr: sqlite_freelist_count / sqlite_page_count > 0.3
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 30 percent of the database file is free pages"
+          description: "freelist_count / page_count has been above 0.3 for 1h: the file is much larger than its data. TUNABLE."
+          runbook: "sqlite/observability/RUNBOOK.md#sqlitefreelistbloat"
+
+      - alert: SqliteIntegrityStale
+        expr: time() - sqlite_integrity_check_last_success_timestamp_seconds > 604800
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No successful integrity check for 7 days"
+          description: "The last good PRAGMA quick_check is older than 7 days, or there never was one. TUNABLE."
+          runbook: "sqlite/observability/RUNBOOK.md#sqliteintegritystale"
+
+      - alert: SqliteBusyErrors
+        expr: rate(app_sqlite_busy_errors_total[5m]) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The service sees SQLITE_BUSY errors"
+          description: "More than one busy error per 10 s for 10m, after busy_timeout already waited: writers are queueing or a transaction upgrades from read to write. TUNABLE."
+          runbook: "sqlite/observability/RUNBOOK.md#sqlitebusyerrors"
+
+      - alert: SqliteDiskNearlyFull
+        expr: sqlite_disk_free_bytes / sqlite_disk_total_bytes < 0.1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The database filesystem has less than 10 percent free"
+          description: "Free space has been below 10 percent for 10m: a full disk makes every commit fail. Keep room for the WAL and a VACUUM or backup copy. TUNABLE."
+          runbook: "sqlite/observability/RUNBOOK.md#sqlitedisknearlyfull"
+
+      - alert: SqliteCollectorStale
+        expr: time() - sqlite_collect_timestamp_seconds > 600 or absent(sqlite_collect_timestamp_seconds)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The SQLite collector has stopped reporting"
+          description: "No fresh sqlite_collect_timestamp_seconds for 10m (or none at all): every other SQLite alert is blind. TUNABLE."
+          runbook: "sqlite/observability/RUNBOOK.md#sqlitecollectorstale"
+
+      - alert: SqliteBackupStale
+        expr: time() - sqlite_backup_last_success_timestamp_seconds > 129600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No successful backup for 36 hours"
+          description: "The last backup stamp is older than 36h, or there never was one. TUNABLE: set it to your backup interval plus slack."
+          runbook: "sqlite/observability/RUNBOOK.md#sqlitebackupstale"

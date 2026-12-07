@@ -1,0 +1,3 @@
+table: items
+uses: items_sku_uq
+no-temp-btree: yes

@@ -1,0 +1,18 @@
+# required-metrics.txt - the contract. SQLite has no exporter process: observability/collect.py (standard library)
+# emits the db-side names from pragmas and file stats; names marked `application-side` are emitted by the SERVICE
+# itself (it is the only party that sees SQLITE_BUSY / SQLITE_LOCKED) and the collector never produces them.
+# Format: `name   # why`. sqlite-check.sh fails a name that is neither in collect.py nor application-side, and a name
+# no alert or RUNBOOK section mentions.
+sqlite_up                                            # collector could open the database READ-ONLY; alert SqliteCollectorDown
+sqlite_db_size_bytes                                 # main file size; RUNBOOK SqliteDiskNearlyFull
+sqlite_wal_size_bytes                                # -wal file size; alert SqliteWalGrowing
+sqlite_page_count                                    # pages in the file; alert SqliteFreelistBloat
+sqlite_freelist_count                                # free pages; alert SqliteFreelistBloat
+sqlite_schema_version                                # PRAGMA user_version; RUNBOOK SqliteCollectorDown (deploy skew check)
+sqlite_collect_timestamp_seconds                     # unix time of the last collection; alert SqliteCollectorStale
+sqlite_backup_last_success_timestamp_seconds         # written by backup/backup.sh as DB.backup-stamp; alert SqliteBackupStale
+sqlite_integrity_check_last_success_timestamp_seconds # stamp written by `collect.py --integrity`; alert SqliteIntegrityStale
+sqlite_disk_free_bytes                               # free bytes of the filesystem holding the database; alert SqliteDiskNearlyFull
+sqlite_disk_total_bytes                              # size of that filesystem; alert SqliteDiskNearlyFull
+app_sqlite_busy_errors_total                         # application-side counter of SQLITE_BUSY seen by the service; alert SqliteBusyErrors
+app_sqlite_locked_errors_total                       # application-side counter of SQLITE_LOCKED; RUNBOOK SqliteBusyErrors

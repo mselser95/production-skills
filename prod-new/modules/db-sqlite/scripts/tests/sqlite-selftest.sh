@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# sqlite-selftest.sh - hermetic: drives scripts/sqlite-check.sh over a scratch copy of the real module, ONE OR MORE
+# MUTATIONS PER RULE. Each mutation is asserted APPLIED (an absent anchor is a failure, never a silent pass) and must
+# make the check exit non-zero with a `FAIL <RULE>:` line naming its rule. The unmutated control must be green.
+# Needs bash, python3 and coreutils only. Prints `N ok, M failed`; exit 1 on any failure.
+# shellcheck disable=SC2016,SC2034
+export PYTHONDONTWRITEBYTECODE=1
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+MOD=$(cd "$HERE/../.." && pwd)
+CHECK=$MOD/scripts/sqlite-check.sh
+T=$(mktemp -d "${TMPDIR:-/tmp}/sqlite-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+ok=0; failed=0
+# sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation).
+sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
+  [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
+  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  printf '%s\n' "$s" > "$f"; }
+# Mutations run in parallel (at most 5 jobs at once), each in its own scratch copy; results are printed in order afterwards.
+idx=0; running=0
+fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
+throttle() { while [ "$(jobs -rp | wc -l)" -ge 5 ]; do sleep 0.01; done; }
+out=$(bash "$CHECK" --root "$MOD" 2>&1); rc=$?
+if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then ok=$((ok+1)); echo "PASS control: the real module is green"
+else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
+# the full behaviour suite on the real module runs in the background alongside the mutations
+# BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
+BEHAVIOUR_CASES=99
+( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
+  last=$(tail -n 1 <<<"$ob")
+  if [ "$orc" = 0 ] && [ "$last" = "behaviour: $BEHAVIOUR_CASES ok, 0 failed" ]; then echo "PASS behaviour: $last" > "$T/resB"
+  else echo "FAIL behaviour: exit $orc, last line '$last', expected 'behaviour: $BEHAVIOUR_CASES ok, 0 failed' $(grep '^FAIL' <<<"$ob" | head -n 3)" > "$T/resB"; fi ) &
+seen=" "
+mutnames=()
+mut() { # mut RULE 'shell mutation': the check runs with --only RULE; the first mutation of each rule is ALSO run in full and must agree
+  idx=$((idx+1)); local i=$idx full=0; mutnames[i]="$1"; throttle
+  case "$seen" in *" $1 "*) ;; *) full=1; seen="$seen$1 " ;; esac
+  (
+    [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"   # test hook: prove a dead mutation job cannot vanish
+    fresh "$i"
+    if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
+    o=$(bash "$CHECK" --root "$T/m$i" --only "$1" 2>&1); rc2=$?
+    if [ "$rc2" != 0 ] && grep -q "^FAIL $1:" <<<"$o"; then echo "RED  $1" > "$T/res$i"
+    else echo "FAIL $1: stayed green or named another rule (rc=$rc2)" > "$T/res$i"; fi
+    if [ "$full" = 1 ]; then
+      of=$(bash "$CHECK" --root "$T/m$i" 2>&1)
+      if [ "$(grep -c "^FAIL $1:" <<<"$of")" != "$(grep -c "^FAIL $1:" <<<"$o")" ]; then echo "FAIL $1: --only and the full run disagree" >> "$T/res$i"; fi
+    fi
+  ) &
+}
+mut MODULE-JSON 'sub module.json "\"language\":\"sqlite\"" "\"language\":\"sql\""'
+mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA foreign_keys = ON;" "PRAGMA foreign_keys = OFF;"'
+mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA busy_timeout = 5000;" "PRAGMA busy_timeout = 0;"'
+mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA journal_mode = WAL;" "PRAGMA journal_mode = DELETE;"'
+mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA trusted_schema = OFF;" ""'
+mut PRAGMAS 'sub sqlite/CLIENT.md "### wal_autocheckpoint" "### wal_autocheckpointx"'
+mut STRICT 'sub sqlite/migrations/0002_stock_moves.sql ") STRICT;" ");"'
+mut FK 'sub sqlite/migrations/0002_stock_moves.sql " ON DELETE CASCADE" ""'
+mut FK 'sub sqlite/migrations/0002_stock_moves.sql "ON stock_moves (item_id, moved_at DESC)" "ON stock_moves (moved_at DESC)"'
+mut MONEY 'sub sqlite/migrations/0001_items.sql "price_minor INTEGER" "price_minor REAL"'
+mut TIME 'sub sqlite/migrations/0001_items.sql "created_at  INTEGER NOT NULL" "created_at  TEXT NOT NULL"'
+mut MIGRATION 'mv sqlite/migrations/0003_items_created_day.sql sqlite/migrations/0004_items_created_day.sql'
+mut MIGRATION 'cp sqlite/migrations/0002_stock_moves.sql sqlite/migrations/0002_dup.sql'
+mut MIGRATION 'sub sqlite/bootstrap/migrate.py "CREATE TABLE IF NOT EXISTS schema_migrations" "CREATE TABLE IF NOT EXISTS ledger_x" all'
+mut MIGRATION 'sub sqlite/bootstrap/migrate.py "PRAGMA user_version" "PRAGMA user_ver" all'
+mut EXPLAIN 'rm sqlite/queries/by_sku.expect'
+mut EXPLAIN 'sub sqlite/queries/by_sku.sql "WHERE sku = :sku" "WHERE qty = :sku"'
+mut EXPLAIN 'sub sqlite/queries/recent_in_stock.sql "ORDER BY created_at DESC" "ORDER BY price_minor DESC"'
+mut EXPLAIN 'sub sqlite/migrations/0003_items_created_day.sql "((created_at / 86400))" "((created_at))"'
+mut EXPLAIN 'sub sqlite/queries/moves_for_item.expect "stock_moves_item_moved" "no_such_index"'
+# shellcheck disable=SC2016
+mut BACKUP 'printf "cp \"\$1\" \"\$2\"\n" >> sqlite/backup/backup.sh'
+mut BACKUP 'sub sqlite/backup/backup.sh "s.backup(d)" "s.dump(d)"'
+mut BACKUP 'sub sqlite/backup/restore-drill.sh "integrity_check" "integrity_chk" all'
+mut METRICS 'printf "sqlite_orphan_x   # nobody emits or uses me\n" >> sqlite/observability/required-metrics.txt'
+mut METRICS 'sub sqlite/observability/alerts/sqlite.rules.yml "expr: sqlite_up == 0" "expr: sqlite_bogus == 0"'
+mut METRICS 'sub sqlite/observability/required-metrics.txt "# application-side counter of SQLITE_BUSY" "# counter of SQLITE_BUSY"'
+mut ALERT 'sub sqlite/observability/alerts/sqlite.rules.yml "summary:" "sumary:"'
+mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "alertname: SqliteWalGrowing" "alertname: SqliteWalGrowingX" all'
+mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [{}]" all'
+mut RUNBOOK 'sub sqlite/observability/RUNBOOK.md "## SqliteWalGrowing" "## SqliteWalGrowingg"'
+mut RUNBOOK 'sub sqlite/observability/alerts/sqlite.rules.yml "RUNBOOK.md#sqlitebusyerrors" "RUNBOOK.md#sqlitebusyx"'
+# --- rules that introspect: new objects added by a mutated migration (ALTER, quoting, schema prefix, table-level FK)
+mut MIGRATION 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\nCOMMIT;\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "PRAGMA foreign_keys = OFF;\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'sub sqlite/bootstrap/migrate.py "-- migrate: rebuild" "-- migrate: nope" all'
+mut MIGRATION 'printf "ATTACH DATABASE \\"x.db\\" AS aux;\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "PRAGMA writable_schema = ON;\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "DROP TABLE IF EXISTS items;\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf -- "-- migrate: may-delete items, stock_moves\\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf -- "-- migrate: maydelete items\\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\\n" > sqlite/migrations/0004_zz.sql'
+mut HYGIENE "mkdir sqlite/__pycache__ && touch sqlite/__pycache__/m.cpython-312.pyc"
+mut HYGIENE "touch sqlite/app.db"
+mut STRICT 'printf "CREATE TABLE main.\"audit\" (id INTEGER PRIMARY KEY, note TEXT);\n" > sqlite/migrations/0004_audit.sql'
+mut FK 'printf "ALTER TABLE stock_moves ADD COLUMN ref_item INTEGER REFERENCES items (id);\n" > sqlite/migrations/0004_fk.sql'
+mut FK 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY, a INTEGER NOT NULL, FOREIGN KEY (a) REFERENCES items (id) ON DELETE CASCADE) STRICT;\n" > sqlite/migrations/0004_fk.sql'
+mut FK 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY, a INTEGER REFERENCES items) STRICT;\n" > sqlite/migrations/0004_fk.sql'
+mut MONEY 'printf "ALTER TABLE items ADD COLUMN fee_total REAL;\n" > sqlite/migrations/0004_m.sql'
+mut MONEY 'printf "ALTER TABLE items ADD COLUMN notional REAL;\n" > sqlite/migrations/0004_m.sql'
+mut TIME 'printf "ALTER TABLE items ADD COLUMN updated_at TEXT;\n" > sqlite/migrations/0004_t.sql'
+mut EXPLAIN 'sub sqlite/queries/by_sku.sql "FROM items WHERE sku = :sku" "FROM items i WHERE i.qty = :sku"'
+mut EXPLAIN 'sub sqlite/queries/by_sku.expect "table: items" "table: stock_moves"'
+mut EXPLAIN 'sub sqlite/queries/by_sku.expect "uses: items_sku_uq" "uses:"'
+mut EXPLAIN 'sub sqlite/queries/by_sku.expect "uses: items_sku_uq" "uses: items_nope"'
+mut BACKUP 'sub sqlite/backup/backup.sh "s.backup(d)" "s.dump(d)  # s.backup(d)"'
+mut BACKUP 'sub sqlite/backup/backup.sh "d = sqlite3.connect(tmp)" "import shutil; shutil.copyfile(src, tmp); d = sqlite3.connect(tmp)"'
+mut BACKUP 'printf "/bin/cp \"\$1\" \"\$2\"\n" >> sqlite/backup/backup.sh'
+mut BACKUP 'sub sqlite/backup/backup.sh ".backup-stamp" ".backup-x" all'
+mut BACKUP 'sub sqlite/backup/restore-drill.sh "foreign_key_check" "foreign_key_chk" all'
+mut METRICS 'sub sqlite/observability/collect.py "g(\"sqlite_up\"" "#g(\"sqlite_up\"" '
+mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "alertname: SqliteBackupStale" "alertname: SqliteBackupStaleX" all'
+mut RUNBOOK 'sub sqlite/observability/RUNBOOK.md "## SqliteCollectorStale" "## SqliteCollectorStalee"'
+# --- behaviour tests of the runner, the collector and the gate; each mutation must turn a named case RED
+bt=$MOD/scripts/tests/sqlite-behaviour-test.py
+bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / explain-check.py'
+  idx=$((idx+1)); local i=$idx; mutnames[i]="$2"; throttle
+  (
+    [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"
+    fresh "$i"
+    if ! (cd "$T/m$i" && eval "$3") 2>"$T/err$i"; then echo "FAIL $2: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
+    o=$(python3 -I -B "$T/m$i/scripts/tests/sqlite-behaviour-test.py" "$1" 2>&1)
+    if grep -q "^FAIL $2" <<<"$o"; then echo "RED  behaviour $2" > "$T/res$i"; else echo "FAIL $2: stayed green" > "$T/res$i"; fi
+  ) &
+}
+M=sqlite/bootstrap/migrate.py
+G=sqlite/gates/explain-check.py
+bmut drop drop-referenced-without-child-rows-refused 'sub $M "hit = sorted(set(dropped_tables(text)) & referenced_tables(conn))" "hit = []"'
+bmut drop drop-parse 'sub $M "j += 2
+            name, _ = ident(tk, j)" "j += 3
+            name, _ = ident(tk, j)"'
+bmut drop "drop-parse DROP TABLE main.items" 'sub $M "name, j = tk[j + 1][1], j + 2" "name, j = name, j + 2"'
+bmut refuse directive-list-form-refused 'sub $M "probs = directive_problems(text)" "probs = []"'
+bmut refuse directive-typo-table-refused 'sub $M "for t in sorted(declared - {k.lower() for k in before}):" "for t in []:"'
+bmut drop loss-g1-update-exempts-nothing 'sub $M "        elif w[i:i + 2] == [\"DROP\", \"TABLE\"]:" "        elif w[i:i + 1] == [\"UPDATE\"]:
+            j = i + 1
+        elif w[i:i + 2] == [\"DROP\", \"TABLE\"]:"'
+bmut drop loss-g3-subquery-exempts-nothing 'sub $M "if name: out.add(name.lower())" "if name: out |= names_in(st)"'
+bmut drop normal-mode-silent-cascade-fails 'sub $M "gone < n and" "False and"'
+bmut rebuild rebuild-named-table-loss-fails 'sub $M "gone < n and" "False and"'
+bmut rebuild rebuild-declared-loss-allowed 'sub $M "t.lower() not in declared and" "True and"'
+bmut rebuild rebuild-orphaning-leaves-db-unchanged 'sub $M "if viol: raise RuntimeError" "if False: raise RuntimeError"'
+bmut rebuild rebuild-mode-applies 'sub $M "\"OFF\" if rebuild else \"ON\"" "\"ON\""'
+bmut rebuild rebuild-normal-mode-refused 'sub $M "hit = sorted(set(dropped_tables(text)) & referenced_tables(conn))" "hit = []"'
+bmut refuse refuse-commit-db-identical 'sub $M "if first in TXN_WORDS:" "if False:"'
+bmut refuse refuse-pragma-fk 'sub $M "elif first == \"PRAGMA\":" "elif first == \"PRAGMAX\":"'
+bmut refuse refuse-attach 'sub $M "(\"ATTACH\", \"DETACH\", \"VACUUM\")" "(\"DETACH\", \"VACUUM\")"'
+bmut refuse refuse-dot 'sub $M "elif tk[0] == (\"p\", \".\"):" "elif False:"'
+bmut refuse refuse-load-extension 'sub $M "t[1].lower() == \"load_extension\"" "t[1].lower() == \"load_extensionx\""'
+bmut refuse keywords-in-comments-strings-triggers-accepted 'sub $M "if first in TXN_WORDS:" "if any(w in st.upper() for w in TXN_WORDS):"'
+bmut race:two two-migrators-both-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
+bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.0):" "def retry(fn, what, limit=30.0):
+    return fn()"'
+bmut race:retry retry-gives-up-with-a-clean-message 'sub $M "raise SystemExit(\"migrate: %s: the database stayed locked" "raise RuntimeError(\"migrate: %s: the database stayed locked"'
+bmut collector collector-missing-db-up-0 'sub sqlite/observability/collect.py "?mode=ro" "?mode=rwc"'
+bmut seed:hard seed-hard-schema-seeded 'sub $G "if r[6] == 0]" "if True]"'
+bmut seed:unseedable seed-unseedable-table-in-a-query-fails-with-hint 'sub $G "if t_ in unseeded:" "if False:"'
+bmut seed:unseedable seed-file-supplies-the-rows 'sub $G "\"seed\", t + \".sql\"" "\"seedx\", t + \".sql\""'
+bmut seed:plan plan-table-not-listed-fails 'sub $G "if t_ not in hot and t_ not in scanok:" "if False:"'
+bmut seed:scanok scan-ok-without-reason-fails 'sub $G "if not why.strip(): fail(" "if False: fail("'
+wait
+# tally: every launched job must have produced a verdict; a job that died without a result file is a failure naming it
+launched=$((2 + idx))                       # control + behaviour suite + every mutation
+res_of() { # res_of FILE LABEL: one verdict per job
+  if [ ! -s "$1" ]; then echo "FAIL $2: no result (the job died before writing one)"; failed=$((failed+1)); return; fi
+  cat "$1"
+  if grep -q '^FAIL' "$1"; then failed=$((failed+1)); else ok=$((ok+1)); fi
+}
+res_of "$T/resB" behaviour
+for r in $(seq 1 "$idx"); do res_of "$T/res$r" "mutation #$r (${mutnames[$r]})"; done
+if [ $((ok + failed)) != "$launched" ]; then echo "FAIL tally: $ok ok + $failed failed != $launched launched"; failed=$((failed+1)); fi
+echo "$ok ok, $failed failed"
+[ "$failed" = 0 ]

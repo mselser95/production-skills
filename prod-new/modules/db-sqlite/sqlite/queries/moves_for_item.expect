@@ -1,0 +1,3 @@
+table: stock_moves
+uses: stock_moves_item_moved
+no-temp-btree: yes
