@@ -1,0 +1,8 @@
+M:System.DateTime.get_Now();Use the injected TimeProvider
+M:System.DateTime.get_UtcNow();Use the injected TimeProvider
+M:System.DateTimeOffset.get_Now();Use the injected TimeProvider
+M:System.DateTimeOffset.get_UtcNow();Use the injected TimeProvider
+T:System.Random;Randomness is injected, never ambient
+M:System.Guid.NewGuid();Ids come from an injected generator
+M:System.Environment.GetEnvironmentVariable(System.String);Config is read in Platform/ServiceConfig.cs only
+M:System.Environment.GetEnvironmentVariables();Config is read in Platform/ServiceConfig.cs only

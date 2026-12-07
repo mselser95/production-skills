@@ -136,6 +136,9 @@ jobs:
         run: |
           cd "${UNIT_PATH:?}"
           rustup toolchain install --profile minimal
+      - name: dotnet toolchain (the unit's gates run in the SDK image pinned by its image.lock, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'dotnet'
+        run: docker version --format '{{.Server.Version}}'
       - name: python toolchain (uv, hash-pinned by the unit)
         if: matrix.language == 'python'
         env:
@@ -249,7 +252,7 @@ jobs:
                 else
                   make -C "$UNIT_PATH" "$t"
                 fi;;
-              rust|python|sql|node|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;
+              rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;
               ts) pnpm --dir "$UNIT_PATH" run "$t";;
               *) echo "::error::unit $UNIT_PATH: language '$LANGUAGE' has no branch in this workflow"; exit 1;;
             esac
