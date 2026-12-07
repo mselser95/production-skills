@@ -36,5 +36,5 @@ Reverse when the embedded engine on a replica snapshot meets the freshness budge
 ## Alternatives
 - Read replica of the transactional database, built with db-postgres: wins for small data and a freshness budget of seconds.
 - Embedded engine over exported files, built with db-postgres as the source: wins up to one box of data and a freshness budget of hours.
-- Columnar store, built with db-clickhouse as a separate server and fed from db-postgres: wins between 1 TB and 10 TB, or when scans exceed one box, with a freshness budget of minutes.
+- Columnar store, built with db-clickhouse as one separate server (single node, no Keeper, no replication; its README states what changes to scale out): wins when the data fits one box and scans outgrow a replica, with a freshness budget of minutes. Ingestion is the application's, in large batches; the tree ships no feed from db-postgres (no CDC).
 - Open table format on object storage (lakehouse): none in tree; build outside the module set, feeding from db-postgres.
