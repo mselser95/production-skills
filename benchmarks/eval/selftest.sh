@@ -377,8 +377,12 @@ kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env
   { [[ $rc -eq 3 ]] && grep -q '^p internal' "$f"; } || bad="$bad overwrite"
   : >"$w/empty.txt"; KEEPCELL_REASON="timeout" python3 -I -B "$1/keepcell.py" "$w/empty.txt" "$w/o/b.txt" 65536
   [[ "$(head -n1 "$w/o/b.txt")" == "# no answer: timeout" ]] || bad="$bad noanswer"
-  python3 -I -B -c 'import sys; sys.stdout.write("a" * 5500000 + "|" + "b" * 5500000)' >"$w/big.txt"   # a 11 MB capture of one run: the scrub must stay linear (CI hung on a quadratic EMAIL)
-  python3 -I -B "$1/limited.py" 30 -- python3 -I -B "$1/keepcell.py" "$w/big.txt" "$w/o/big.out" 65536 >/dev/null 2>&1 || bad="$bad slow"
+  # 5 MB inputs that made a pattern superlinear: one long run, "a." x N (URL scheme restart), a JWT prefix, "eyJ" x N (a start at every offset), "a@" + "a." x N
+  local n=0 gen
+  for gen in '"a"*5500000' '"a."*2750000' '"eyJ"+"a"*5500000' '"eyJ"*1800000' '"a@"+"a."*2750000'; do
+    n=$((n+1)); python3 -I -B -c "import sys; sys.stdout.write($gen)" >"$w/big$n.txt"
+    python3 -I -B "$1/limited.py" 12 -- python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 >/dev/null 2>&1 || { bad="$bad slow"; break; }
+  done
   echo "${bad# }"
 }
 kprun() { # kprun <ed> <w> <task dir> <out> [ENV=..]...
@@ -413,13 +417,104 @@ kpmut() { # kpmut <id> <file> <sed> <want id> <fn>: mutate a copy, the case fn m
   if [[ "$5" == kpdirect ]]; then out="$(kpdirect "$m/ed/lib" "$m/w" 2>&1)"; else out="$(kpnames "$m/ed" "$m/w" 2>&1)"; fi
   if [[ "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$4'" "$r" "got: $out"
 }
-kpmut an lib/keepcell.py 's|\[A-Za-z0-9_+=-\]{32,}|[A-Za-z0-9_+/=-]{32,}|; s|    return hexish or mixed|    return True|' path kpdirect
-kpmut ax lib/keepcell.py 's|(?<!\[A-Za-z0-9._%+-\])||' slow kpdirect
-kpmut ao lib/keepcell.py 's|    return hexish or mixed|    return False|' hex kpdirect
 kpmut ap lib/keepcell.py 's|^SECRET_NAME = .*|SECRET_NAME = re.compile(r"(?i)KEY\|TOKEN")|' env-name kpdirect
 kpmut aq lib/keepcell.py 's| and _env_secret(v)}| and len(v) >= 4}|' env-value kpdirect
 kpmut ar lib/keepcell.py 's|os.O_EXCL|os.O_TRUNC|' overwrite kpdirect
 kpmut as lib/keepcell.py 's|    if not text.strip():|    if False:|' noanswer kpdirect
+# 7ay-7bd: PROPERTY cases, generated at run time from a fixed seed (no secret-shaped literal here): N=200 tokens per shape embedded in a
+# sentence must be redacted at >= 99 % (>= 198/200; measured 198-200), every env-name form too, and the counter-set (200 nested file paths with
+# digits, 50 snake/camel/kebab identifiers, common literals under MONKEY_MODE-like names) must SURVIVE at 100 %. The measured rates go to $tmp/kpprop.rates.
+cat >"$tmp/kpprop.py" <<'KPPROP'
+import os, random, string, sys
+sys.path.insert(0, sys.argv[1])
+import keepcell as k
+rates = open(sys.argv[2], "a")
+r = random.Random(20261207)
+N = 200
+bad = []
+A = string.ascii_letters + string.digits
+for var in ("USER", "LOGNAME", "HOME"):
+    os.environ.pop(var, None)
+def g(al, n):
+    return "".join(r.choice(al) for _ in range(n))
+SH = {
+    "b64-40": lambda: g(A + "+/", 40), "b64-44=": lambda: g(A + "+/", 43) + "=", "url64-40": lambda: g(A + "-_", 40),
+    "hex-40": lambda: g("0123456789abcdef", 40), "HEX-40": lambda: g("0123456789ABCDEF", 40),
+    "lc36-40": lambda: g(string.ascii_lowercase + string.digits, 40), "b32-32": lambda: g(string.ascii_uppercase + "234567", 32),
+}
+for name, f in SH.items():
+    hit = 0
+    for _ in range(N):
+        t = f(); out = k.scrub("the value %s was seen here" % t); hit += (t[:16] not in out and t[-16:] not in out)
+    rates.write("%s redacted %d/%d\n" % (name, hit, N))
+    if hit < 198:   # the floor: >= 99 %
+        bad.append(name)
+def envcase(label, name, mk):
+    hit = 0
+    for _ in range(N):
+        v = mk(); os.environ[name] = v; out = k.scrub("x %s y" % v); del os.environ[name]; hit += (v not in out)
+    rates.write("env %s redacted %d/%d\n" % (label, hit, N))
+    if hit < 198:
+        bad.append("env-" + label)
+for nm in ("APIKEY", "PASSWD", "SESSIONID"):
+    envcase(nm, nm, lambda: g(A, 31))   # 31, not 32+: a longer value is taken by the LONG rule and would not test the env rule
+envcase("API_KEY-7", "API_KEY", lambda: g(A, 7)); envcase("DB_PASSWORD-6", "DB_PASSWORD", lambda: g(A, 6))
+W = "internal business positions infrastructure persistence validation report final review order trade account margin liquidation funding venue market handler service repository adapter command query domain gateway signer snapshot replay outbox ledger settlement reconcile exposure instrument leverage collateral".split()
+def words(n):
+    ws = [r.choice(W) for _ in range(n)]
+    if r.random() < 0.5:
+        i = r.randrange(n); ws[i] += r.choice(["2", "v2", "64"])
+    return ws
+def mkpath():
+    while True:
+        p = "/".join(words(r.randint(3, 9))) + (r.choice([".go", ".sql.go", ".py", ".md", ".yaml"]) if r.random() < 0.5 else "")
+        if 32 <= len(p) <= 120:
+            return p
+def mkid():
+    while True:
+        ws = words(r.randint(4, 8)); kind = r.choice("skc")
+        x = {"s": "_".join(ws), "k": "-".join(ws), "c": ws[0] + "".join(w.title() for w in ws[1:])}[kind]
+        if 32 <= len(x) <= 80:
+            return x
+def survive(label, items, fmt):
+    hit = 0
+    for t in items:
+        s = fmt % t; hit += (k.scrub(s) == s)
+    rates.write("survive %s %d/%d\n" % (label, hit, len(items)))
+    if hit != len(items):
+        bad.append("survive-" + label)
+survive("path", [mkpath() for _ in range(N)], "see %s for the finding")
+survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
+lit = []
+for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKENIZER_MODE", "SESSIONS_ENABLED"):
+    for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
+        os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
+rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
+if not all(lit):
+    bad.append("survive-literals")
+print(" ".join(bad))
+KPPROP
+kpprop() { # kpprop <lib dir> -> failing ids
+  python3 -I -B "$tmp/kpprop.py" "$1" "$tmp/kpprop.rates" 2>&1
+}
+: >"$tmp/kpprop.rates"
+kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"
+kppmut() { # kppmut <id> <sed> <want id>
+  local m="$tmp/kp-mut-$1" out
+  rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lib/keepcell.py" "$m/lib/"
+  sed -i.bak "$2" "$m/lib/keepcell.py"; rm -f "$m/lib/keepcell.py.bak"
+  if cmp -s "$here/lib/keepcell.py" "$m/lib/keepcell.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
+  out="$(kpprop "$m/lib")"; if [[ "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
+}
+kppmut ba 's|_entropy(v) >= 3.0|_entropy(v) >= 6.5|' b32-32
+kppmut bb 's|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' survive-path
+kppmut bc 's|SECRET_SUBSTR.search(k) and not|False and not|' env-APIKEY
+kppmut bd 's|    if re.fullmatch(r"\[0-9a-fA-F\]+", v) and len(v) >= 16 and|    if False and|' hex-40
+kppmut be 's|^ENV_MIN = 6|ENV_MIN = 8|' env-API_KEY-7
+kpmut an lib/keepcell.py 's|    if (s0 > 0 and t\[s0 - 1\] == ".") or re.match|    if False and re.match|; s|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' path kpdirect
+kpmut ax lib/keepcell.py 's|(?<!\[A-Za-z0-9._%+-\])||; s|{1,64}@|+@|' slow kpdirect
+kpmut ay lib/keepcell.py 's|{0,31}://|*://|' slow kpdirect
+kpmut az lib/keepcell.py 's|(?<!\[A-Za-z0-9_-\])eyJ|eyJ|; s|{8,4096}|{8,}|g' slow kpdirect
 kpmut at run.sh 's|"".join("%%%02X" % b for b in m.group(0).encode())|"_"|' collide kpnames
 kpmut au run.sh 's|cells_base="\$out.run"|cells_base="$out"|' outtxt kpnames
 kpmut av run.sh 's|no_answer="timeout"|no_answer="unknown"|' timeout kpnames

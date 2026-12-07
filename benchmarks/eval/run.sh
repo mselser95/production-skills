@@ -393,7 +393,8 @@ print("__".join(re.sub(r"[^A-Za-z0-9.-]", lambda m: "".join("%%%02X" % b for b i
   no_answer="unknown"; [[ $timed_out -eq 1 ]] && no_answer="timeout" || { [[ $host_rc -ne 0 ]] && no_answer="host exit $host_rc"; }
   [[ -z "$err" ]] || no_answer="$no_answer ($(printf '%s' "$err" | tr -c '[:print:]' ' ' | cut -c1-80))"
   KEEPCELL_REASON="$no_answer" python3 -I -B "$here/lib/limited.py" 60 -- python3 -I -B "$here/lib/keepcell.py" "$outf" "$cell_file" 65536 && [[ -s "$cell_file" ]] \
-    && cell_kept=true || echo "run.sh: could not keep the cell's answer ($cell_name -> $cell_file; refused if it already exists)" >&2
+    && cell_kept=true || { if (( $? == 3 )); then echo "run.sh: 1 cell(s) not kept: target exists -- re-run into a fresh --out ($cell_name)" >&2
+    else echo "run.sh: could not keep the cell's answer ($cell_name -> $cell_file)" >&2; fi; }
 fi
 dur="$(python3 -I -B -c "print($t1 - $t0)")"
 ROW=""

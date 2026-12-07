@@ -235,3 +235,5 @@ Linux check: `docker run --rm -v <repo>:/src:ro golang:1.27-bookworm bash -c 'cp
 - **Codex has no spend cap:** `max_budget_usd` binds Claude only; `timeout_s` is its only bound.
 - Host CLI versions and model snapshots (drift; pin one model per host or arms are not
   comparable); built-in host instructions load in both arms. Neither host is a hard boundary.
+
+**Kept cell answers and re-runs.** Every cell keeps its scrubbed answer under `<out minus .jsonl>/cells/` (`<out>.run/cells/` when `--out` does not end in `.jsonl`), named by a reversible percent-encoding of task, arm and rep. A kept file is never overwritten: running into an `--out` that already holds the cell writes the row with `cell_kept:false` and prints `1 cell(s) not kept: target exists -- re-run into a fresh --out` (exit code unchanged). To re-run a sweep, give it a fresh `--out` (or move the old `<out>/cells` away); the old evidence stays as it was.
