@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: keep analytical queries off the transactional store and pick replica, embedded engine, columnar warehouse or lakehouse by data size and freshness need
 tools: db-postgres, db-clickhouse
-related: single-node-before-distributed, observability-from-day-one
+related: single-node-before-distributed, observability-from-day-one, analytical-query-execution, analytical-scan-serving-architecture, columnar-storage-layout, dataframe-and-array-data-model, embedded-vs-server-relational-store, managed-vs-self-hosted-data-system, open-table-format-on-object-store, search-index-vs-database, separate-compute-from-storage-warehouse, time-series-storage
 ---
 ## When
 Preconditions: Reports or exploration scan many rows and few columns, while the primary serves short transactions with a latency target. Checkable state: scan query share of primary CPU, the freshness budget in minutes, and total data size in gigabytes.

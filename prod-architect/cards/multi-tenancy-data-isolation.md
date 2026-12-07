@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how tenants of one product share a database: shared tables with a tenant column, a schema per tenant, or a database per tenant
 tools: db-postgres
-related: online-schema-change, partitioning-and-rebalancing, authorization-model-choice
+related: online-schema-change, partitioning-and-rebalancing, authorization-model-choice, audit-trail-privacy-and-erasure, identity-aware-access-for-internal-services, personal-data-collection-and-retention-limits
 ---
 ## When
 Preconditions: One product serves many customers, each customer's rows must never be visible to another, and you can state per-tenant needs (restore a single tenant, contractual data location, size of the largest tenant versus the median). [own: those three facts decide the layout]

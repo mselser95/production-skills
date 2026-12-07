@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: partitioned log versus work queue versus subject-routed pub/sub for a message path
 tools: broker-kafka, broker-nats, broker-sqs
-related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload
+related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload, change-data-capture, change-stream-bootstrap-and-catch-up, stream-joins-and-state, transport-and-rpc-choice
 ---
 ## When
 Preconditions: You know whether consumers need replay of history, ordering per key, fan-out to several independent consumers, and the retention window in days. [own: these four properties decide the broker class]

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a service bounds queues, sheds load and retries so an overload does not become a sustained outage
 tools: broker-sqs, cache-redis
-related: cache-aside-and-invalidation, log-vs-queue-messaging
+related: cache-aside-and-invalidation, log-vs-queue-messaging, cache-sizing-and-admission, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, queue-delay-target-and-drop-policy, rate-limiting-and-admission-control, reliability-and-fault-tolerance-budgeting
 ---
 ## When
 Preconditions: You know each dependency's capacity, the request deadline in ms, and which requests can be dropped or degraded. [own: shedding needs a priority order]

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether an atomic commit across several databases uses two-phase commit, a consensus-replicated commit, or no atomic commit at all
 tools:
-related: cross-service-transactions, isolation-level-choice, consensus-when-you-need-it, idempotency-and-retries
+related: cross-service-transactions, isolation-level-choice, consensus-when-you-need-it, idempotency-and-retries, deterministic-transaction-ordering
 ---
 ## When
 Preconditions: One transaction must change data in two or more databases you operate, each database supports a prepare step, and you know the coordinator's round trip to every participant and its log sync time. [own: prepare support and the two latencies size the protocol]
