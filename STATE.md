@@ -3180,3 +3180,8 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - 9 suites served from the cache (shards restored gate-cache-v1-Linux-shardN-c0f1a690…; "gate-cache: HIT selftest:… cached PASS — proven at c0f1a690 …, Ns saved"), attest: "attested from cache: 9 suite(s)" and probe-selftests PASS over 107 suites. Savings are small so far (3-39 s per suite): next slices = the heavy suites outside modules.
 - PR #82 at 51b87256: CI 19/19, eval core leg 3m8s on the runner (was cancelled at 10 min) — but Opus NOT OK: the unmutated property case ran ZERO cells (empty filter argument read as "no cells"). Fix in progress; no merge.
 - Lesson: a change that speeds a test up is reviewed by COUNTING what the test executes, not by its colour.
+
+## 2026-12-07 — PR #82 merged: scrubber follow-ups + eval selftest
+- Eight rounds. CI 19/19 on 4ba1dcf3; eval core leg 3m58s on the runner (was cancelled at 10 min). Opus OK.
+- Follow-ups: pin the property cell count (71) so "N of N" cannot shrink on both sides; core leg dominated by three `slow` regex mutants (12-17 s each) — still far from the 1-min goal; split of benchmarks/eval/selftest.sh; shellcheck needs > 4 GB on that file.
+- OWNER ACTION still owed: one live run of scripts/host-live-smoke.sh per host.
