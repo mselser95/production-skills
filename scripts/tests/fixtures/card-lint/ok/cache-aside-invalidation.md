@@ -8,8 +8,8 @@ tools: cache-memcached, cache-redis
 related: replication-lag-reads
 ---
 ## When
-Preconditions: The read to write ratio is above 20 to 1 and readers tolerate a staleness budget of 30 seconds. [own: the 20 to 1 ratio is our heuristic]
-Scale: Pays off above 10000 reads per second per key group, with a target hit ratio of 95 percent. [own: all three figures are our planning heuristics]
+Preconditions: The read to write ratio is above 20 to 1 and readers tolerate a staleness budget of 30 seconds. [own: above 20 to 1 each refill is amortised over 20 hits, below it the cache adds a hop for little gain]
+Scale: Pays off above 10000 reads per second per key group, with a target hit ratio of 95 percent. [own: assuming a 5 ms refill and 20 hits per refill, a 95 percent hit ratio saves 19 of 20 origin calls]
 ## Choose
 - Delete the cached key on write and let the next read refill it. [cite: paper:memcache-at-scale] [tools: cache-memcached]
 - Give every key a TTL of 30 seconds so a lost delete heals itself. [cite: paper:memcache-at-scale] [tools: cache-memcached] [own: 30 seconds mirrors the staleness budget we assume]
