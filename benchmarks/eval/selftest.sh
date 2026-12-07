@@ -463,10 +463,14 @@ N = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else 200   # samples p
 bad = []
 # CELL FILTER (mutant runs): argv[3] = comma list of cell labels (a label matches by PREFIX), argv[4] = samples for the 2000-sample cells (floors scale with it).
 # Unfiltered (the real run) every cell runs once at 2000. A filtered run that executed none of its cells reports NO-CELL-RAN: a mutant must never "pass" by running nothing.
-ONLY = [x for x in sys.argv[3].split(",") if x] if len(sys.argv) > 3 else None
+ONLY = ([x for x in sys.argv[3].split(",") if x] if len(sys.argv) > 3 else None) or None   # an EMPTY filter is no filter (it once ran zero cells and passed)
 NS = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else 2000
 ran = []
+seen = []   # every cell label ASKED FOR, filtered or not: the cell table's own count of how many cells are defined
+FLOOR = float(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else 0.99
 def on(label):
+    if label not in seen:
+        seen.append(label)
     if ONLY is None or any(label.startswith(x) for x in ONLY):
         ran.append(label); return True
     return False
@@ -538,7 +542,7 @@ def gone(sec, out):
     return all(x[:16] not in out and x[-16:] not in out for x in sec)
 def tally(label, hit, n=N):
     rates.write("%s redacted %d/%d\n" % (label, hit, n))
-    if hit < 0.99 * n:   # the floor: >= 99 % (198 of 200)
+    if hit < FLOOR * n:   # the floor: >= 99 % (198 of 200)
         bad.append(label)
 for name, f in SH.items():
     if not on(name):
@@ -694,26 +698,42 @@ if on("survive-literals"):
     rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
     if not all(lit):
         bad.append("survive-literals")
-if ONLY is not None:   # a filtered (mutant) run must have run EVERY cell it asked for, else it proves nothing
+if not ONLY:   # the REAL run: every cell defined must have executed (a filter that leaked in, or a cell skipped any other way, is red)
+    rates.write("cells executed %d of %d defined\n" % (len(set(ran)), len(set(seen))))
+    if not seen or set(ran) != set(seen):
+        bad.append("CELLS-EXECUTED-%d-OF-%d" % (len(set(ran)), len(set(seen))))
+if ONLY:   # a filtered (mutant) run must have run EVERY cell it asked for, else it proves nothing
     bad += ["NO-CELL-RAN:" + x for x in ONLY if not any(l.startswith(x) for l in ran)]
 print(" ".join(bad))
 KPPROP
-kpprop() { # kpprop <lib dir> [cells] [samples] -> failing ids (cells: comma list, prefix-matched; the real run passes none and runs every cell at 2000)
-  "$GUARD" python3 -I -B "$tmp/kpprop.py" "$1" "$tmp/kpprop.rates" "${2:-}" "${3:-}" "${4:-}" 2>&1
+kpprop() { # kpprop <lib dir> [cells] [samples] [n] [floor] -> failing ids (cells: comma list, prefix-matched; the real run passes none and runs every cell at 2000)
+  local a=(); [[ -n "${2:-}" ]] && a=("$2" "${3:-200}" "${4:-200}" "${5:-0.99}")   # NO empty argument is ever passed: no filter = no extra arguments at all
+  "$GUARD" python3 -I -B "${KPPY:-$tmp/kpprop.py}" "$1" "$tmp/kpprop.rates" ${a[@]+"${a[@]}"} 2>&1
 }
 : >"$tmp/kpprop.rates"
-kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"
+cellsall() { awk '/^cells executed/ { ok = ($3 == $5 && $3 > 0) } END { exit !ok }' "$1"; }   # the real run wrote "cells executed N of N defined", N > 0
+kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && cellsall "$tmp/kpprop.rates" && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"
 # Each mutant runs ONLY the cell(s) it is expected to turn red (<want>, prefix-matched) plus the control cell survive-ident, at 200 samples (<ns> overrides: bv
 # needs 2000 to tell 0.2 % from 1.1 %): the floors scale with the samples. A run that executed none of its cells reports NO-CELL-RAN and the mutant FAILS.
-kppmut() { # kppmut <id> <sed> <want id> [ns] [n]
+kppmut() { # kppmut <id> <sed> <want id> [ns] [n] [floor]
   local m="$tmp/kp-mut-$1" out
   rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lib/keepcell.py" "$m/lib/"
   sed -i.bak "$2" "$m/lib/keepcell.py"; rm -f "$m/lib/keepcell.py.bak"
   if cmp -s "$here/lib/keepcell.py" "$m/lib/keepcell.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
-  out="$(kpprop "$m/lib" "$3,survive-ident" "${4:-200}" "${5:-}")"; if [[ "$out" != *NO-CELL-RAN* && "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
+  out="$(kpprop "$m/lib" "$3,survive-ident" "${4:-200}" "${5:-200}" "${6:-0.99}")"; if [[ "$out" != *NO-CELL-RAN* && "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
 }
 kp="$(kpprop "$here/lib" "survive-ident,hex40-2piece" 200)"; kn="$(kpprop "$here/lib" "no-such-cell" 200)"
 note "7bz property cell filter: the unmutated lib passes the two chosen cells (nothing failing), and a filter naming no cell reports NO-CELL-RAN (a mutant that ran nothing cannot pass)" "$([[ -z "$kp" && "$kn" == *NO-CELL-RAN:no-such-cell* ]] && echo 0 || echo 1)" "got: [$kp] [$kn]"
+# 7ca-7cc: the unmutated run must execute EVERY cell it defines. A filter of "" once leaked in as an empty list, ran ZERO cells and left 7ay green.
+kpempty() { # kpempty <script> -> failing ids: the script called with EMPTY filter/sample arguments (as the defect passed them) must run every cell
+  : >"$tmp/kpe.rates"; local o; o="$("$GUARD" python3 -I -B "$1" "$here/lib" "$tmp/kpe.rates" "" "" "" 2>&1)"
+  { [[ -z "$o" ]] && cellsall "$tmp/kpe.rates"; } && echo "" || echo "bad: [$o] $(grep -c . "$tmp/kpe.rates") rate lines"
+}
+kp="$(kpempty "$tmp/kpprop.py")"; note "7ca the property runner given EMPTY filter arguments runs every cell it defines (cells executed N of N defined, N > 0, nothing failing)" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "$kp"
+sed 's/ or None   # an EMPTY filter/   # an EMPTY filter/' "$tmp/kpprop.py" >"$tmp/kpprop-m1.py"
+if cmp -s "$tmp/kpprop.py" "$tmp/kpprop-m1.py"; then note "7cb mutation applied" 1 "sed changed nothing"; else kp="$(kpempty "$tmp/kpprop-m1.py")"; note "7cb mutant (the empty-filter fix reverted) is RED on 7ca" "$([[ -n "$kp" ]] && echo 0 || echo 1)" "still green"; fi
+sed 's/^ONLY = .*$/ONLY = []/' "$tmp/kpprop.py" >"$tmp/kpprop-m2.py"
+if cmp -s "$tmp/kpprop.py" "$tmp/kpprop-m2.py"; then note "7cc mutation applied" 1 "sed changed nothing"; else kp="$(KPPY="$tmp/kpprop-m2.py" kpprop "$here/lib")"; note "7cc mutant (a filter leaks into the real run: zero cells run) is RED on the real 7ay call (CELLS-EXECUTED)" "$([[ "$kp" == *CELLS-EXECUTED-0-OF* ]] && echo 0 || echo 1)" "got: [$kp]"; fi
 kppmut ba 's|_entropy(v) >= 3.0|_entropy(v) >= 6.5|' b32-32
 kppmut bb 's|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' survive-path
 kppmut bc 's|SECRET_SUBSTR.search(k) and not|False and not|' env-APIKEY
@@ -727,6 +747,7 @@ kppmut bm 's|^JOIN_MIN = 24|JOIN_MIN = 200|' chunk3-b32
 kppmut bq 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if False:|' survive-realistic
 kppmut bs 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if not all(len(seg) == len(core[0]) for seg in core[:-1]):|' chunk3-ragged
 kppmut bt 's|if seg.lower() in DIRWORDS:|if False:|' survive-realistic
+kppmut bu 's|(_wordy(run) and not _chunked(run))|_wordy(run)|' chunk3-ragged-b32 200 20000 0.993
 kppmut bv 's|if seg.lower() in DIRWORDS:|if re.fullmatch(r"[a-z]{4,}", seg):|' lb32-4piece 2000
 kppmut bx 's|if i + 2 < len(parts) and all(|if False and all(|' dates-survive
 kppmut by 's#^DATE_PIECES = \[.*\]$#DATE_PIECES = [r"[a-z][0-9]{2}"] * 3#' letter2digit-x12
