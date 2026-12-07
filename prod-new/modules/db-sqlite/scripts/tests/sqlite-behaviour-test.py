@@ -190,6 +190,13 @@ with tempfile.TemporaryDirectory() as td:
             src = open(M + "/bootstrap/migrate.py", encoding="utf-8").read()
             envs = re.findall(r"os\.environ|os\.getenv|os\.putenv|environ\b", src)
             case("shipped-migrate-has-no-test-hook", "MIGRATE_TEST" not in src and "READY" not in src and not envs, "env lookups=%s" % envs)
+            # the runner must see a BEGIN that sits behind SQL comments and whitespace (sqlite reports the statement text as written)
+            d, mdir = mkdir(td); probe = d + "/begin-probe.py"; seen_ok = []
+            for k_ in range(3):
+                rfk = d + "/ready-c%d" % k_; open(probe, "w").write("import sqlite3, sys\nc = sqlite3.connect(sys.argv[1], isolation_level=None)\nc.execute(%r); c.execute('SELECT 1'); c.execute('COMMIT')\n" % ('/* c */ BEGIN IMMEDIATE', '-- c\nBEGIN', '  \n/* a */ -- b\n BEGIN')[k_])
+                subprocess.run([sys.executable, "-I", "-B", RUNNER, rfk, probe, d + "/c.db"], capture_output=True, text=True)
+                seen_ok.append(os.path.exists(rfk) and os.path.exists(rfk + ".locked"))
+            case("runner-sees-begin-behind-comments", all(seen_ok), str(seen_ok))
             d, mdir = mkdir(td); db = d + "/sig.db"; rf = d + "/ready-sig"
             r = subprocess.run(traced(rf, db, mdir), capture_output=True, text=True)
             case("runner-signals-ready-and-locked", r.returncode == 0 and os.path.exists(rf) and os.path.exists(rf + ".locked"), "rc=%d ready=%s locked=%s %s" % (r.returncode, os.path.exists(rf), os.path.exists(rf + ".locked"), r.stderr[-100:]))

@@ -251,6 +251,8 @@ mut MIGRATION    'printf "%s\n" "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELEC
 mut MIGRATION    'sub mysql/bootstrap/migrate.sh "another migration is running" "busy" all'
 mutm MODULE-JSON  'rm module.json'
 mut REPO-YAML    'printf "units:\n  - { id: \"x\", kind: \"database\", language: \"mysql\", path: \"mysql\" }\n" > repo.yaml'
+mut REPO-YAML    'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
+mut REPO-YAML    'printf "units:\n  - id: other\n    kind: database\n    language: mysql\n    path: mysql\n    meta:\n      id: mysql\n" > repo.yaml'
 # ---- round 4: the files compose and the server read besides the ones the check parses ----
 mut TREE         'printf "services:\n  mysql:\n    privileged: true\n" > mysql/compose.override.yml'
 mut TREE         'cp mysql/compose.yml mysql/compose.yaml'

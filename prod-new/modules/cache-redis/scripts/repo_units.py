@@ -11,7 +11,8 @@ A strict YAML SUBSET, refused loudly (RepoYamlError names the line and the const
   - quotes must match; a quoted scalar must end the value; a quote does not span lines.
   - refused: tab indentation, a second document (`---` / `...` after content), anchors (&a), aliases (*a),
     tags (!t), merge keys (<<), a block plain scalar holding `: ` (write a flow map), duplicate keys,
-    a unit entry that is not a mapping, an unterminated flow collection.
+    a unit entry that is not a mapping, an unterminated flow collection, block scalars (| >), a scalar continued on a
+    deeper line, `units:` as a map, a double-quote escape other than \\ and \" . A leading BOM is stripped.
 Usage as a command: python3 -I -B repo_units.py FILE key=value ...  -> exit 0 registered, 1 not, 2 refused."""
 import re
 import sys
@@ -69,6 +70,8 @@ def _quoted(s, n):
     while i < len(s):
         c = s[i]
         if q == '"' and c == "\\" and i + 1 < len(s):
+            if s[i + 1] not in '\\"':
+                _err(n, "unsupported escape `\\%s` in a double-quoted scalar (only \\\\ and \\\" are read; write the value plainly)" % s[i + 1])
             out.append(s[i + 1]); i += 2; continue
         if c == q:
             if q == "'" and i + 1 < len(s) and s[i + 1] == "'":
@@ -135,6 +138,13 @@ def _flow_scalar(text, p, n, is_key):
 
 
 def _block_value(rest, cont, n):
+    v = _block_value1(rest, cont, n)
+    if isinstance(v, str) and cont:
+        _err(n, "a scalar continues on a deeper line (`%s`); one line per scalar" % cont[0].strip()[:40])
+    return v
+
+
+def _block_value1(rest, cont, n):
     """The value after `key:` on a block line (rest, comment stripped), cont = the item's deeper lines for a flow value."""
     if rest == "":
         return None
@@ -150,7 +160,7 @@ def _block_value(rest, cont, n):
             _err(n, "text after the flow collection")
         return v
     if rest[0] in "|>":
-        return None
+        _err(n, "block scalar `%s` is not supported (write the value on the key's line)" % rest[0])
     if re.search(r":(\s|$)", rest):
         _err(n, "a plain scalar holds `: ` (`%s`); write the entry as a flow map { k: v, ... } or one key per line" % rest)
     return rest
@@ -186,7 +196,7 @@ def _entry_map(first, col, body, n0):
 
 def parse(text):
     """The list of unit dicts of a repo.yaml (values str, or dict/list/None for a nested value). [] when no `units:`."""
-    raw = text.split("\n")
+    raw = text.lstrip("\ufeff").split("\n")
     rows, seen_content, ndoc = [], False, 0
     for n, line in enumerate(raw, 1):
         line = line.rstrip("\r")
@@ -235,8 +245,9 @@ def parse(text):
         v, e = _flow(text, 0, n0)
         if text[e:].strip():
             _err(n0, "text after the flow collection")
-        items = v if isinstance(v, list) else [v]
-        return [_unit(x, n0) for x in items]
+        if not isinstance(v, list):
+            _err(n0, "`units:` must be a list (`[ ... ]` or `- ` entries), not a %s" % ("map" if isinstance(v, dict) else "scalar"))
+        return [_unit(x, n0) for x in v]
     if not body:
         return []
     base = body[0][1]

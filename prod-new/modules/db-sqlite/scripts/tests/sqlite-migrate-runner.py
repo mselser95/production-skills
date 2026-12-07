@@ -5,7 +5,7 @@ The shipped migrator carries no test hook; the signals come from here, from what
   READY.locked  created when the first statement AFTER a BEGIN starts: that statement only runs once BEGIN returned, i.e. the
                 write lock is HELD. A deferred BEGIN (no lock taken) lets the next statement start at once, so the marker shows up
                 while another connection still holds the lock, which is exactly what the test must catch."""
-import runpy, sqlite3, sys
+import re, runpy, sqlite3, sys
 
 sys.dont_write_bytecode = True
 ready, script = sys.argv[1], sys.argv[2]
@@ -13,8 +13,11 @@ sys.argv = [script] + sys.argv[3:]
 begun = [False]
 
 
+LEAD = re.compile(r"\A(?:\s+|/\*.*?\*/|--[^\n]*(?:\n|\Z))+", re.S)   # whitespace and SQL comments before the first keyword
+
+
 def trace(stmt):
-    if stmt.lstrip().upper().startswith("BEGIN"):
+    if LEAD.sub("", stmt, count=1).upper().startswith("BEGIN"):
         open(ready, "a").close()
         begun[0] = True
     elif begun[0]:

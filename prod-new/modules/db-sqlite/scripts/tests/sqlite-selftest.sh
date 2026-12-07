@@ -32,7 +32,7 @@ else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
-BEHAVIOUR_CASES=103
+BEHAVIOUR_CASES=104
 if [ -z "$CNT" ]; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
@@ -42,6 +42,23 @@ fi
 seen=" "
 mutnames=()
 mutpids=()
+# batchpair NAME 'mutation of the check': the batch verdict of every line must equal its separate-run verdict. Line 1 is a copy whose migrate.validate_file
+# returns [] (so a leaked module would hide line 2's problem), line 2 a clean copy plus a migration holding COMMIT; (FAIL 2 run alone).
+batchpair() {
+  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx; mutnames[i]="$1"; throttle
+  (
+    fresh "$i"; if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
+    local c=$T/m$i/scripts/sqlite-check.sh p=$T/p$i; mkdir -p "$p"; cp -R "$T/m$i" "$p/b1"; cp -R "$T/m$i" "$p/b2"
+    ( cd "$p/b1" && sub sqlite/bootstrap/migrate.py $'def validate_file(text):\n' $'def validate_file(text):\n    return []\n' ) 2>>"$T/err$i"
+    printf 'COMMIT;\n' > "$p/b2/sqlite/migrations/0004_zz.sql"
+    sep=$(bash "$c" --root "$p/b2" --only MIGRATION 2>&1 | tail -n 1)
+    printf '%s\t\tMIGRATION\n%s\t\tMIGRATION\n' "$p/b1" "$p/b2" > "$p/l"
+    bat=$(bash "$c" --batch "$p/l" 2>&1 | awk -v r="### $p/b2" 'index($0,r)==1{f=1;next} f' | tail -n 1)
+    if [ "${3:-same}" = same ] && [ "$sep" = "FAIL 2" ] && [ "$bat" = "$sep" ]; then echo "PASS batch-isolation: line 2 of a batch gives its separate-run verdict ($sep)" > "$T/res$i"
+    elif [ "${3:-same}" = differ ] && [ "$sep" = "FAIL 2" ] && [ "$bat" != "$sep" ]; then echo "RED  batch-isolation: with the restore removed line 2 leaks from line 1 (separate '$sep', batch '$bat')" > "$T/res$i"
+    else echo "FAIL batch-isolation $1: separate '$sep' batch '$bat'" > "$T/res$i"; fi
+  ) &
+}
 # The mutated copies are built in parallel (the apply step); the check then runs over ALL of them in two `--batch` processes (one python
 # start-up per half, not one per mutation), each with `--only RULE`; the first mutation of each rule is ALSO run in full (a third line of the
 # batch) and must agree with its --only run.
@@ -120,6 +137,9 @@ mut REPO-YAML 'printf "units:\n  - id: sqlite, kind: database, language: sqlite,
 mut REPO-YAML 'printf "units:\n\t- id: sqlite\n" > repo.yaml'
 mut REPO-YAML 'printf "units: []\n---\nunits:\n  - id: sqlite\n    kind: database\n    language: sqlite\n    path: sqlite\n" > repo.yaml'
 mut REPO-YAML 'printf "units:\n  - &u { id: sqlite, kind: database, language: sqlite, path: sqlite }\n" > repo.yaml'
+mut REPO-YAML 'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
+mut REPO-YAML 'printf "\xef\xbb\xbfunits:\n  - id: other\n" > repo.yaml'
+mut REPO-YAML 'printf "units:\n  - id: sqlite\n      x\n    kind: database\n    language: sqlite\n    path: sqlite\n" > repo.yaml'
 # --- rules that introspect: new objects added by a mutated migration (ALTER, quoting, schema prefix, table-level FK)
 mut MIGRATION 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\nCOMMIT;\n" > sqlite/migrations/0004_zz.sql'
 mut MIGRATION 'printf "PRAGMA foreign_keys = OFF;\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\n" > sqlite/migrations/0004_zz.sql'
@@ -192,6 +212,7 @@ bmut race:hook runner-signals-ready-and-locked 'sub scripts/tests/sqlite-migrate
 bmut race:hook shipped-migrate-has-no-test-hook 'sub $M "conn = sqlite3.connect(db, isolation_level=None)" "conn = sqlite3.connect(db, isolation_level=None); os.environ.get(\"MIGRATE_TEST_READY_FILE\")"'
 bmut race:hook migrator-blocks-on-the-write-lock-until-released 'sub $M "conn.execute(\"BEGIN IMMEDIATE\"), \"write lock\")" "conn.execute(\"BEGIN\"), \"write lock\")"'
 bmut race:hook migrator-blocks-on-the-write-lock-until-released 'sub scripts/tests/sqlite-migrate-runner.py "open(ready, \"a\").close()" "open(ready, \"a\").close(); open(ready + \".locked\", \"a\").close()"'
+bmut race:hook runner-sees-begin-behind-comments 'sub scripts/tests/sqlite-migrate-runner.py "LEAD.sub(\"\", stmt, count=1).upper()" "stmt.lstrip().upper()"'
 bmut race:two two-migrators-signal-ready 'sub $M "retry(lambda: conn.execute(\"BEGIN IMMEDIATE\"), \"write lock\")" "sys.exit(0)"'
 bmut race:eight eight-migrators-fresh-db-all-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
 bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.0):" "def retry(fn, what, limit=30.0):
@@ -203,6 +224,8 @@ bmut seed:unseedable seed-unseedable-table-in-a-query-fails-with-hint 'sub $G "i
 bmut seed:unseedable seed-file-supplies-the-rows 'sub $G "\"seed\", t + \".sql\"" "\"seedx\", t + \".sql\""'
 bmut seed:plan plan-table-not-listed-fails 'sub $G "if t_ not in hot and t_ not in scanok:" "if False:"'
 bmut seed:scanok scan-ok-without-reason-fails 'sub $G "if not why.strip(): fail(" "if False: fail("'
+batchpair batch-isolation ':'
+batchpair batch-isolation-restore-removed 'sub scripts/sqlite-check.sh "for m_ in set(sys.modules) - saved_mods: del sys.modules[m_]" "pass"' differ
 [ -z "$CNT" ] || { echo "would run: $((2 + idx)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut
 wait "${mutpids[@]}"       # the mutated copies are built; the behaviour suite and the bmut jobs keep running while the batch checks them
 batch_judge

@@ -210,7 +210,10 @@ while IFS= read -r f; do
   case "$f" in */.gitignore|*.example) ;; *) fail SEC-TREE "non-example file in redis/secrets: ${f#$ROOT/}";; esac
 done < <(find "$U/secrets" -type f)
 grep -q '^\*$' "$U/secrets/.gitignore" || fail SEC-GITIGNORE 'redis/secrets/.gitignore must ignore *'
-grep -rIl -e 'BEGIN [A-Z ]*PRIVATE KEY' "$ROOT" >/dev/null 2>&1 && fail SEC-KEY "a PRIVATE KEY block is in the tree: $(grep -rIl -e 'BEGIN [A-Z ]*PRIVATE KEY' "$ROOT" | head -1)"
+# the unit's OWN files: redis/ and this module's scripts (cache-*). In an assembled monorepo ROOT also holds sibling units' files (a mysql selftest that
+# builds a key block on purpose): those are their unit's business, not this one's.
+keyhit=$({ find "$U" -type f; find "$ROOT/scripts" -type f -name 'cache-*' 2>/dev/null; } | tr '\n' '\0' | xargs -0 grep -Il -e 'BEGIN [A-Z ]*PRIVATE KEY' 2>/dev/null | head -n 1)
+[ -z "$keyhit" ] || fail SEC-KEY "a PRIVATE KEY block is in the tree: $keyhit"
 [ -d "$U/tls" ] && fail SEC-TREE 'redis/tls directory in the tree'
 for ex in "$U"/secrets/*.example; do grep -qE '^[0-9a-f]{40,}$' "$ex" && fail SEC-TREE "$ex looks like a real secret"; done
 

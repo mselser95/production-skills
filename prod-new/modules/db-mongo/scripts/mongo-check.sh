@@ -45,11 +45,14 @@ if os.environ.get("MONGO_CHECK_MANIFEST"):
     except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
 # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
 if os.path.isfile(R + "/repo.yaml"):
-    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts"); import repo_units
-    try:
-        if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "mongo", "kind": "database", "language": "mongodb", "path": "mongo"}):
-            fail("REPO-YAML", "repo.yaml has no unit mongo database/database/mongodb path mongo")
-    except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
+    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts")
+    try: import repo_units
+    except Exception as e: repo_units = None; fail("REPO-YAML", "scripts/repo_units.py is missing or unreadable (%s); a repo.yaml cannot be checked without it" % e)
+    if repo_units is not None:
+        try:
+            if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "mongo", "kind": "database", "language": "mongodb", "path": "mongo"}):
+                fail("REPO-YAML", "repo.yaml has no unit mongo database/database/mongodb path mongo")
+        except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
 
 # PIN-LOCK / STALE
 il = lock(M + "/image.lock"); ol = lock(O + "/image.lock")

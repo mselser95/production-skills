@@ -80,6 +80,15 @@ cases = [  # name, text, expected: True registered | False not registered | str 
  ("unterminated flow map", "units:\n  - { id: mysql, kind: database\n", "unterminated flow map"),
  ("unterminated flow sequence", "units: [ { id: mysql }\n", "unterminated flow sequence"),
  ("entry indented under another", "units:\n  - id: mysql\n   kind: database\n", "indentation"),
+ ("plain scalar continued on a deeper line", "units:\n  - id: mysql\n      x\n", "continues on a deeper line"),
+ ("quoted scalar continued on a deeper line", "units:\n  - id: \"mysql\"\n      x\n", "continues on a deeper line"),
+ ("units as a map, not a list", "units: { id: mysql, kind: database, language: mysql, path: mysql }\n", "must be a list"),
+ ("BOM-prefixed file is read", "\ufeffunits:\n  - " + unit(), True),
+ ("BOM then a tab is still refused", "\ufeffunits:\n\t- id: mysql\n", "tab in the indentation"),
+ ("block scalar |", "units:\n  - id: |\n      mysql\n", "block scalar"),
+ ("block scalar >-", "units:\n  - id: >-\n      mysql\n", "block scalar"),
+ ("escape in double quotes", "units:\n  - id: \"\\x6dysql\"\n", "unsupported escape"),
+ ("escaped quote in double quotes is read", "units:\n  - id: \"my\\\"sql\"\n", False),
  ("quoted value spanning lines", "units:\n  - id: \"mysql\n    kind: x\"\n", "unterminated double quote"),
 ]
 bad = 0
@@ -129,6 +138,9 @@ mutate_py quote-match 'if q:
         _err(n, "unterminated' 'mismatched quotes'
 mutate_py tabs 'if "\t" in lead:' 'if False:' "tab indentation"
 mutate_py second-doc 'if seen_content or ndoc:' 'if False:' "indented item after ---"
+mutate_py scalar-continuation 'if isinstance(v, str) and cont:' 'if False:' "plain scalar continued"
+mutate_py bom 'text.lstrip("\ufeff")' 'text' "BOM-prefixed file is read"
+mutate_py escapes "if s[i + 1] not in" "if False and s[i + 1] not in" "escape in double quotes"
 mutate_py anchors 'kind = {"&"' 'return; kind = {"&"' "anchor on an entry"
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]

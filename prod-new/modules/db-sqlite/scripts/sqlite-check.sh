@@ -75,11 +75,14 @@ if os.environ.get("SQLITE_CHECK_MANIFEST"):
     except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
 # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
 if os.path.isfile(R + "/repo.yaml"):
-    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts"); import repo_units
-    try:
-        if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "sqlite", "kind": "database", "language": "sqlite", "path": "sqlite"}):
-            fail("REPO-YAML", "repo.yaml has no unit sqlite database/database/sqlite path sqlite")
-    except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
+    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts")
+    try: import repo_units
+    except Exception as e: repo_units = None; fail("REPO-YAML", "scripts/repo_units.py is missing or unreadable (%s); a repo.yaml cannot be checked without it" % e)
+    if repo_units is not None:
+        try:
+            if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "sqlite", "kind": "database", "language": "sqlite", "path": "sqlite"}):
+                fail("REPO-YAML", "repo.yaml has no unit sqlite database/database/sqlite path sqlite")
+        except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
 
 # PRAGMAS
 def num(v):
@@ -226,8 +229,8 @@ PY
 DRV='import contextlib, io, os, sys
 src, lst = sys.argv[1], sys.argv[2]
 code = compile(src, "sqlite-check", "exec")
-saved = list(sys.path)
 for ln in open(lst):
+    saved_path, saved_mods, saved_env, saved_cwd = list(sys.path), set(sys.modules), dict(os.environ), os.getcwd()
     root, man, only = ln.rstrip("\n").split("\t")
     os.environ["SQLITE_CHECK_ONLY"] = only; os.environ["SQLITE_CHECK_MANIFEST"] = man
     sys.argv = ["-c", root]; buf = io.StringIO(); rc = 0
@@ -235,7 +238,9 @@ for ln in open(lst):
         try: exec(code, {"__name__": "__main__"})
         except SystemExit as e: rc = e.code or 0
         except Exception as x: rc = 99; print("FAIL CHECK-CRASH: %r" % x)
-    sys.path[:] = saved; sys.modules.pop("repo_units", None)
+    sys.path[:] = saved_path; os.chdir(saved_cwd)   # RESTORE: nothing one line imported (migrate, repo_units), changed or set may reach the next
+    for m_ in set(sys.modules) - saved_mods: del sys.modules[m_]
+    os.environ.clear(); os.environ.update(saved_env)
     print("### %s %s" % (root, rc)); print(buf.getvalue(), end="")'
 if [ -n "$BATCH" ]; then exec python3 -I -B -c "$DRV" "$SRC" "$BATCH"; fi
 exec python3 -I -B -c "$SRC" "$R"
