@@ -71,3 +71,12 @@ One ordinary test file read the nonce out of its own process memory, reopened th
 - Run the suite sandboxed anyway (read-only root, own pid namespace, no capabilities), and treat a child that forked or daemonised as red.
 - A test of a gate's check must be behavioural (a hostile suite that turns green when the check is gone), not "the patch text did not apply".
 - State the threat model in the README: an attacker who gets arbitrary code past the test-source rule can forge the verdict, which is why that rule is pinned infrastructure covered by the base-ref check.
+
+## Seventh lesson (2026-12-07, fourth reviews of service-php and service-ruby, review of service-dotnet): the judged process must not be able to write the tree or the judge
+
+Four modules in one day lost to the same move: a test wrote a file the verdict depends on (the gate script, the wrapper a later lane runs, the class that computes the verdict, the report).
+
+- **Run the tests against a read-only view of the unit**, with caches, coverage and reports in a parent-created location outside the tree. This is the structural fix; build it first.
+- **The parent loads its judging code before any child starts** and checks its pinned files' hashes before judging.
+- **The allowlist for test code lists classes and methods, never namespace prefixes**: one permitted prefix contained a class that opens any path for writing.
+- A rule that claims "the root workflow runs this unit" must run the root's matrix script and find the unit in its output, not just see a job with the right name.
