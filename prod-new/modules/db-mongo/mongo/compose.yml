@@ -52,7 +52,30 @@ services:
       - ./migrations:/migrations:ro
       - ./schemas:/schemas:ro
       - ./indexes:/indexes:ro
-    secrets: [mongo_ca, mongo_root_password, mongo_app_password, mongo_readonly_password, mongo_migrator_password, mongo_monitor_password]
+    secrets: [mongo_ca, mongo_root_password, mongo_app_password, mongo_readonly_password, mongo_migrator_password, mongo_monitor_password, mongo_backup_password]
+  mongo-backup:
+    # On demand only (profile "backup"): `docker compose run --rm --no-deps mongo-backup backup ID`. Least privilege: user `backup`
+    # (built-in backup role). Archives and the freshness metric land in ./backups (MONGO_BACKUP_DIR).
+    profiles: ["backup"]
+    image: mongo:8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142
+    entrypoint: ["bash", "/bootstrap/backup.sh"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 800
+    environment:
+      HOME: /tmp
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+      - ${MONGO_BACKUP_DIR:-./backups}:/backups
+    secrets: [mongo_ca, mongo_backup_password]
 volumes:
   mongo-data: {}
 secrets:
@@ -64,3 +87,4 @@ secrets:
   mongo_readonly_password: { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_readonly_password" }
   mongo_migrator_password: { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_migrator_password" }
   mongo_monitor_password: { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_monitor_password" }
+  mongo_backup_password:  { file: "${MONGO_SECRETS_DIR:-./secrets}/mongo_backup_password" }

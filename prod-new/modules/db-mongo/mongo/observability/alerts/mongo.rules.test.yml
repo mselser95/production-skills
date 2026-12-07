@@ -176,3 +176,48 @@ tests:
       - eval_time: 20m
         alertname: MongoCacheFull
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongo_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '-100000x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: MongoBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "The last successful backup is older than 25 hours"
+              description: "mongo_backup_last_success_timestamp_seconds (written by bootstrap/backup.sh into the textfile collector) is stale."
+              runbook: "mongo/observability/RUNBOOK.md#mongobackupstale"
+  - interval: 1m
+    input_series:
+      - series: 'mongo_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '1000000000x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: MongoBackupStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mongo_other{instance="a"}'
+        values: '1x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: MongoBackupMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No backup freshness series"
+              description: "The backup metric has been absent for 1h: no backup ever ran or the textfile collector is not scraping the backup directory."
+              runbook: "mongo/observability/RUNBOOK.md#mongobackupmetricabsent"
+  - interval: 1m
+    input_series:
+      - series: 'mongo_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '1000000000x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: MongoBackupMetricAbsent
+        exp_alerts: []
