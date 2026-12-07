@@ -5,8 +5,12 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
   --index TSV    cite index; first column = id (ddia2:ch03, paper:<id>); every cite must be a row
   --no-index     explicit opt-out of the index check (without one of the two the lint FAILS)
   --also DIR     extra cards dir whose ids satisfy related/superseded_by links (repeatable)
-  --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by" line per card of CARDS_DIR (comma-joined;
-                 cites = header cite + bullet cites, base before the first '.'; tools = header, [tools:] and Alternatives ids)
+  --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by<TAB>header_cite<TAB>bullet_cites" line per card of
+                 CARDS_DIR (comma-joined; cites = header cite + Choose/Avoid cites, base before the first '.'; tools = header,
+                 [tools:] and Alternatives ids; header_cite = the header cite's base; bullet_cites = src:N, N = distinct
+                 Choose/Avoid/Failure-modes bullets citing src)
+  Library-wide [own:] checks over CARDS_DIR (rules in SCHEMA.md "Reasons"): no tail of >= 4 words shared by more than
+  TAIL_MAX reasons, and filler reasons capped by '# max-filler: N' in CARDS_DIR/ratchet.tsv (absent = 0).
   --modules DIR  module tree (default: <repo>/prod-new/modules); ids are read from each module.json
 Always prints one summary line ("card-lint: N ok" / "card-lint: N findings"); exit 0 only with no finding.
 """
@@ -20,7 +24,7 @@ THRESHOLDS = {"stated", "derived"}
 KEYS_OPT = ["edition", "superseded_by", "alternatives"]
 EVIDENCE = {"strong", "moderate", "anecdotal", "contested"}
 SECTIONS = ["When", "Choose", "Avoid", "Trade-offs", "Failure modes", "Alternatives"]
-ALLOWED_NON_CARDS = {"SCHEMA.md", "index.tsv", "coverage-ledger.tsv"}
+ALLOWED_NON_CARDS = {"SCHEMA.md", "index.tsv", "coverage-ledger.tsv", "ratchet.tsv"}
 MAX_QUOTE_WORDS = 25
 # A ``` fence tagged with one of LANGS is CODE: at most MAX_CODE_LINES lines, and it may carry only a bounded amount
 # of natural language: alphabetic tokens of 2+ letters found in (a) comments, (b) string literals ('', "", ``, sql
@@ -143,6 +147,20 @@ def parse(text, rel, findings):
 
 
 DUMP = []
+OWNS = []  # (card path, reason) of every [own: ...] in the linted cards, for the library-wide checks
+TAIL_MIN, TAIL_MAX = 4, 8  # a tail of >= TAIL_MIN words may end at most TAIL_MAX reasons (measured max on 69 cards: 7)
+# FILLER: a reason made only of number/unit tokens and this closed label vocabulary names a status ("planning heuristic",
+# "rule from operating practice") or restates its number; it gives no arithmetic, mechanism or assumption.
+FILLER_WORDS = set("""judgement judgment judgements estimate estimates estimated estimation rule rules thumb heuristic heuristics
+guess guesses experience opinion rough roughly planning figure figures number numbers value values threshold thresholds our own my we
+i a an the is are it its this that these those of on based from call only just simply tuned tune by and per workload workloads
+practice operating standard typical common sense good default chosen picked set pick reasonable sensible limit target budget
+assumed assumption assume team to for in at as be with not no or can should about around approximately approx reversal alert
+sequencing ordering retention trigger risk review design past incidents hygiene guidance sourced source sources measured
+exhaustion-first window ratio both each derived condition card pattern checklist unitless""".split())
+UNIT_WORDS = set("ms s us ns x k m g kb mb gb tb rps qps hz pct percent min mins sec secs h hours days day bytes b".split())
+NUM_RE = re.compile(r"^[\d.%,]+[a-z%]*$")
+ARITH_RE = re.compile(r"=|\d\s*[x\u00d7*/+]\s*\d")
 
 
 def card_refs(hdr, body, mids):
@@ -167,6 +185,54 @@ def card_refs(hdr, body, mids):
                 if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(m), b):
                     add(tools, m)
     return cites, tools
+
+
+def decision_cites(body):
+    """src -> number of distinct Choose/Avoid/Failure-modes bullets citing it (a provenance line or Alternatives never counts)."""
+    sec, n = sections(body), {}
+    for s in ("Choose", "Avoid", "Failure modes"):
+        for b in (bullets(sec[s]) if sec[s] else []):
+            for c in {c.split(".")[0] for c in BULLET_CITE_RE.findall(b)}:
+                n[c] = n.get(c, 0) + 1
+    return n
+
+
+def is_filler(reason):
+    if ARITH_RE.search(reason):
+        return False
+    toks = re.findall(r"[a-z0-9][a-z0-9%.,'-]*", reason.lower())
+    return not [t for t in toks if t.strip(".,'-") not in FILLER_WORDS and t.strip(".,'-") not in UNIT_WORDS and not NUM_RE.match(t)]
+
+
+def library_own_checks(top, findings):
+    tails, filler = {}, []
+    for rel, o in OWNS:
+        w = re.findall(r"[a-z0-9][a-z0-9%.'/-]*", o.lower())
+        w = [x.rstrip(".,'-") for x in w]
+        for k in range(TAIL_MIN, len(w) + 1):
+            tails.setdefault(" ".join(w[-k:]), []).append(rel)
+        if is_filler(o):
+            filler.append((rel, o))
+    shown = []
+    for t in sorted(tails, key=lambda x: (-len(x.split()), x)):
+        c = len(tails[t])
+        if c > TAIL_MAX and not any(p.endswith(" " + t) and shown_n == c for p, shown_n in shown):
+            shown.append((t, c))
+            findings.append("[own:] reasons: the tail '%s' ends %d reasons (max %d), in %s: a clause repeated verbatim is padding, not a reason; "
+                            "write each reason for its own claim" % (t, c, TAIL_MAX, ", ".join(sorted(set(tails[t]))[:4])))
+    mx = 0
+    try:
+        for l in open(os.path.join(top, "ratchet.tsv"), encoding="utf-8").read().split("\n"):
+            m = re.match(r"^#\s*max-filler:\s*(\d+)\s*$", l)
+            if m:
+                mx = int(m.group(1))
+    except OSError:
+        pass
+    if len(filler) > mx:
+        for rel, o in filler:
+            findings.append("%s: [own: %s] is filler: a real reason is arithmetic (a x b = c), a mechanism (what breaks and why), "
+                            "or a stated assumption (assuming X); 'planning heuristic' names the status, not the reason" % (rel, o))
+        findings.append("[own:] filler reasons: %d, ratchet max-filler in ratchet.tsv allows %d (it may fall, never rise)" % (len(filler), mx))
 
 
 def csv(v):
@@ -317,6 +383,8 @@ def bullets(text):
 def check_card(rel, hdr, body, ctx, findings):
     mids, index, allids = ctx
     add = lambda m: findings.append("%s: %s" % (rel, m))
+    for o in BULLET_OWN_RE.findall(body):
+        OWNS.append((rel, o))
     stem = os.path.basename(rel)[:-3]
     cid = hdr.get("id", "")
     if not ID_RE.match(cid):
@@ -436,6 +504,7 @@ def check_card(rel, hdr, body, ctx, findings):
 
 
 def run(argv, findings):
+    del OWNS[:]  # one run, one library (the selftest runs many lints in one process)
     dump = False
     also, mods, args, idx, noidx, i = [], os.path.join(HERE, "..", "prod-new", "modules"), [], None, False, 0
     while i < len(argv):
@@ -504,7 +573,9 @@ def run(argv, findings):
         check_card(rel, hdr, body, (mids, index, set(seen)), findings)
         if dump:
             cs, ts = card_refs(hdr, body, mids)
-            DUMP.append("CARD\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", "")))
+            DUMP.append("CARD\t%s\t%s\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", ""),
+                        hdr.get("cite", "").split(".")[0],
+                        ",".join("%s:%d" % kv for kv in sorted(decision_cites(body).items()))))
         x, steps = hdr.get("id", ""), 0
         while x and sup.get(x) and steps <= len(sup):
             x, steps = sup[x], steps + 1
@@ -513,6 +584,8 @@ def run(argv, findings):
                 break
     if n == 0:
         findings.append("%s: no cards" % args[0])
+    elif parsed:
+        library_own_checks(args[0], findings)
     return n
 
 

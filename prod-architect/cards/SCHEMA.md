@@ -6,7 +6,7 @@ chapter/section or the paper id instead. `scripts/card-lint.py` enforces everyth
 
 Layout: `<id>.md` anywhere under a cards directory (`ddia/`, `papers/`; subdirectories are walked).
 The file stem equals the `id`. The only other files allowed, by exact name, are `SCHEMA.md` and
-`index.tsv` and `coverage-ledger.tsv`. Dotfiles (names starting with `.`, such as editor swap files) are not cards: the lint skips them and prints `NOTE skipped dotfile <path>` to stderr for each `.md`; anything that lists cards must exclude them too (`! -name '.*'`). A card file that cannot be read (permissions, or gone mid-run) is reported as `<path>: unreadable: <ErrorType>`; the other cards are still linted and the run exits 1. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
+`index.tsv`, `coverage-ledger.tsv` and `ratchet.tsv`. Dotfiles (names starting with `.`, such as editor swap files) are not cards: the lint skips them and prints `NOTE skipped dotfile <path>` to stderr for each `.md`; anything that lists cards must exclude them too (`! -name '.*'`). A card file that cannot be read (permissions, or gone mid-run) is reported as `<path>: unreadable: <ErrorType>`; the other cards are still linted and the run exits 1. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
 
 ## Header (between two `---` lines, `key: value`, one line each; a repeated or unknown key fails)
 
@@ -63,6 +63,25 @@ At most 10 in any one comment line, literal or value, 60 in the whole fence, and
 such words across all fences. Keys, identifiers and keywords outside comments and literals are not counted. Every other
 fence (untagged, `text`, an unknown tag, `~~~`), every indented code block (4 spaces or a tab after a
 blank line) and every HTML comment is a quoted span with the 25-word cap below.
+
+## Reasons (`[own: ...]`), checked across the whole library
+
+A reason is arithmetic (`a x b = c`), a mechanism (what breaks and why) or a stated assumption (`assuming X`). It is not a
+status label. Two library-wide rules back the 5-word floor, because a length rule alone is passed by appending one clause:
+- No tail of 4 or more words (or a whole reason) may end more than 8 reasons across all cards (measured maximum on the
+  69 cards when the rule landed: 7). A repeated clause is padding; write each reason for its own claim.
+- A reason made only of numbers, units and this closed label vocabulary (planning, heuristic, figure, threshold, rule,
+  practice, tuned, per workload, not from a source, ...) is filler ("planning heuristic, tune per workload", "the 20 to 1
+  ratio is our rule of thumb"), unless it holds arithmetic (`=` or `a x b`). Filler reasons are capped by `# max-filler: N` in
+  `ratchet.tsv` (45 on landing: they exist on master and are not rewritten here); the number may fall, never rise.
+
+## Source coverage (`scripts/card-coverage.sh`)
+
+A source of `index.tsv` is covered when it is the header `cite:` of a live card, or is cited by at least 2 distinct
+decision-bearing bullets (Choose, Avoid, Failure modes bullets; Alternatives, When lines and prose never count) across live
+cards. Otherwise it needs a dated ledger row. Sources covered by exactly the minimum (one header card and no bullet, or exactly
+2 bullets) are listed as `THIN` and their count is capped by `# max-thin: N` in `ratchet.tsv`. `--report` prints one line per
+source with the cards that made it covered.
 
 ## Own words
 

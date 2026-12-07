@@ -303,11 +303,30 @@ expect module-dir-without-json 'module dir without module.json' "$fx" --index "$
 expect module-id-vs-dirname 'differs from its dir name' "$fx" --index "$idx" --modules "$tmp/m2"
 expect module-duplicate-id 'duplicate module id db-postgres' "$fx" --index "$idx" --modules "$tmp/m2"
 
+# --- library-wide [own:] reasons: a shared tail is padding (max 8), filler reasons are ratcheted (max-filler in ratchet.tsv)
+TAILX='s/\(\[own: [^]]*\)\]/\1, and so the figure holds at this stage of growth]/g'
+fresh tail8; sed -i.bak "$TAILX" "$tmp/tail8/$a" "$tmp/tail8/$b" && rm -f "$tmp"/tail8/*.bak
+if [ "$(cat "$tmp"/tail8/*.md | grep -o 'at this stage of growth\]' | wc -l)" -ne 8 ]; then fail "tail8: mutation not applied to 8 reasons"; fi
+accepts tail-shared-by-8-ok "$tmp/tail8" --index "$idx"
+fresh tail9; sed -i.bak "$TAILX" "$tmp/tail9/$a" "$tmp/tail9/$b"
+sed -i.bak '/^- Serving/s/$/ [own: serving stale rows costs 2 seconds, and so the figure holds at this stage of growth]/' "$tmp/tail9/$a" && rm -f "$tmp"/tail9/*.bak
+if [ "$(cat "$tmp"/tail9/*.md | grep -o 'at this stage of growth\]' | wc -l)" -ne 9 ]; then fail "tail9: mutation not applied to 9 reasons"; fi
+expect tail-shared-by-9 'ends 9 reasons (max 8)' "$tmp/tail9" --index "$idx"
+expect tail-names-the-clause 'stage of growth' "$tmp/tail9" --index "$idx"
+FILL='s/\[own: below 10 to 1 the leader[^]]*\]/[own: planning heuristic, tune per workload]/'
+mutant filler-reason $a "$FILL" 'is filler: a real reason is arithmetic (a x b = c), a mechanism (what breaks and why), or a stated assumption'
+mutant filler-ratchet-count $a "$FILL" 'filler reasons: 1, ratchet max-filler in ratchet.tsv allows 0'
+fresh fillrat; sed -i.bak "$FILL" "$tmp/fillrat/$a" && rm -f "$tmp"/fillrat/*.bak; printf '# max-filler: 1\n' > "$tmp/fillrat/ratchet.tsv"
+accepts filler-within-ratchet-ok "$tmp/fillrat" --index "$idx"
+mutant filler-restates-number $a 's/\[own: below 10 to 1 the leader[^]]*\]/[own: the 10 to 1 figure is 10 to 1]/' 'is filler'
+fresh arith; sed -i.bak 's/\[own: below 10 to 1 the leader[^]]*\]/[own: 30 x 24 = 720 hours]/' "$tmp/arith/$a" && rm -f "$tmp"/arith/*.bak
+accepts arithmetic-reason-ok "$tmp/arith" --index "$idx"
+
 # --dump: one machine-readable line per card (the coverage gate reads it); superseded_by in column 5
 T=$'\t'; dump="$(run "$fx" --index "$idx" --dump)"
 if [ "$(grep -c "^CARD" <<<"$dump")" = 2 ] \
-   && grep -qxF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}" <<<"$dump" \
-   && grep -qxF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}" <<<"$dump" \
+   && grep -qxF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}${T}ddia2:ch05${T}ddia2:ch05:5" <<<"$dump" \
+   && grep -qxF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}${T}paper:memcache-at-scale${T}paper:memcache-at-scale:5" <<<"$dump" \
    && [ "$(run "$fx" --index "$idx" | grep -c '^CARD')" = 0 ]; then pass; else fail "dump lines"; fi
 
 wait

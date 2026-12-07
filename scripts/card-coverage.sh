@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # card-coverage.sh -- what does the architect NOT know yet?
-#   (1) every row of the cite index is cited by >= 1 live card, or is in the ledger;
+#   (1) every row of the cite index is COVERED, or is in the ledger. Covered = the header `cite:` of >= 1 live card, OR cited
+#       by >= K (=2) distinct decision-bearing bullets (Choose / Avoid / Failure modes; never Alternatives, a provenance
+#       line or a When line) across live cards. One generic bullet no longer covers a source;
 #   (2) every module under prod-new/modules (id from module.json) is named as a tool/alternative by >= 1 live card, or ledgered;
 #   (3) every card's cites resolve (delegated: the card lint must pass);
 #   (4) a superseded card (superseded_by set) is not coverage.
-# usage: card-coverage.sh [--cards DIR] [--index TSV] [--ledger TSV] [--modules DIR] [--lint PY] [--today YYYY-MM-DD] [--allow-empty]
+#   (5) THIN sources (covered by exactly the minimum: one header card and no bullet, or exactly K bullets and no header) are
+#       listed with their cards; their count may fall, never rise past "# max-thin: N" in ratchet.tsv.
+# usage: card-coverage.sh [--cards DIR] [--index TSV] [--ledger TSV] [--ratchet TSV] [--modules DIR] [--lint PY] [--today YYYY-MM-DD] [--allow-empty] [--report]
+# --report prints one line per source: id, state, header cards, bullet count and the cards that made it covered (audit trail).
 # Without the index file it FAILS unless --allow-empty (then sources are not checked, and zero cards are tolerated).
 # Ledger TSV: kind(source|module) item owner reason expiry(YYYY-MM-DD, <= 90 days out); "# max-rows: N" must equal the row count.
 # Output: one line per uncovered item, then "N sources, M covered, K ledgered; N modules, M covered, K ledgered". Exit 0 only clean.
@@ -15,14 +20,17 @@ exec python3 -I -B - "$@" <<'PY'
 import datetime, json, os, re, subprocess, sys
 here = os.environ["CC_HERE"]
 cards = os.path.join(here, "prod-architect", "cards")
-opt = {"--cards": cards, "--index": os.path.join(cards, "index.tsv"), "--ledger": os.path.join(cards, "coverage-ledger.tsv"),
+opt = {"--cards": cards, "--index": os.path.join(cards, "index.tsv"), "--ledger": os.path.join(cards, "coverage-ledger.tsv"), "--ratchet": os.path.join(cards, "ratchet.tsv"),
        "--modules": os.path.join(here, "prod-new", "modules"), "--lint": os.path.join(here, "scripts", "card-lint.py"),
        "--today": datetime.date.today().isoformat()}
-allow_empty, a, i = False, sys.argv[1:], 0
+K = 2  # distinct decision-bearing bullets that cover a source without a header cite (measured: 38 of 117 cited sources have exactly 1)
+allow_empty, report, a, i = False, False, sys.argv[1:], 0
 bad = []
 while i < len(a):
     if a[i] == "--allow-empty":
         allow_empty = True; i += 1
+    elif a[i] == "--report":
+        report = True; i += 1
     elif a[i] in opt and i + 1 < len(a):
         opt[a[i]] = a[i + 1]; i += 2
     else:
@@ -55,7 +63,8 @@ if have_index and not src:
 elif not have_index and not allow_empty:
     out.append("FAIL no index at %s (pass --allow-empty only until the index lands)" % opt["--index"])
 # cards, through the lint's own parser (--dump)
-live_cites, live_tools = set(), set()
+live_tools = set()
+hdr_cards, bul_n = {}, {}  # src -> [card ids with it as header cite]; src -> {card id: bullets citing it}
 ncards = len([f for r, _, fs in os.walk(opt["--cards"]) for f in fs if f.endswith(".md") and f != "SCHEMA.md"]) if os.path.isdir(opt["--cards"]) else 0
 if ncards == 0 and allow_empty:
     pass
@@ -68,11 +77,16 @@ else:
     for l in r.stdout.split("\n"):
         if l.startswith("CARD\t"):
             f = l.split("\t")
-            if len(f) != 5:
+            if len(f) != 7:
                 out.append("FAIL unparsable lint dump line: %s" % l[:80]); continue
             if f[4]:
                 continue  # superseded: not coverage
-            live_cites.update(csv(f[2])); live_tools.update(csv(f[3]))
+            live_tools.update(csv(f[3]))
+            if f[5]:
+                hdr_cards.setdefault(f[5], []).append(f[1])
+            for kv in csv(f[6]):
+                sname, _, cnt = kv.rpartition(":")
+                bul_n.setdefault(sname, {})[f[1]] = int(cnt)
 # ledger
 led, rows = {}, 0
 pin = None
@@ -114,7 +128,24 @@ if os.path.isfile(opt["--ledger"]):
         out.append("FAIL ledger has %d rows but pins max-rows %d" % (rows, pin))
 elif not allow_empty:
     out.append("FAIL no ledger at %s" % opt["--ledger"])
+# ratchet
+max_thin = None
+if os.path.isfile(opt["--ratchet"]):
+    for l in open(opt["--ratchet"], encoding="utf-8").read().split("\n"):
+        m = re.match(r"^#\s*max-thin:\s*(\d+)\s*$", l)
+        if m:
+            max_thin = int(m.group(1))
+if max_thin is None and not allow_empty:
+    out.append("FAIL no '# max-thin: N' in ratchet file %s" % opt["--ratchet"])
 # coverage
+def nb(s): return sum(bul_n.get(s, {}).values())
+def covered(s): return bool(hdr_cards.get(s)) or nb(s) >= K
+def thin(s):
+    return covered(s) and ((len(hdr_cards.get(s, [])) == 1 and nb(s) == 0) or (not hdr_cards.get(s) and nb(s) == K))
+def why(s):
+    h, b = hdr_cards.get(s, []), bul_n.get(s, {})
+    return "header=%s bullets=%d in %s" % ("+".join(sorted(h)) or "-", nb(s), ",".join("%s:%d" % kv for kv in sorted(b.items())) or "-")
+live_cites = {s for s in src if covered(s)}
 def judge(kind, items, covered_by):
     cov = led_n = 0
     for it in sorted(items):
@@ -125,12 +156,24 @@ def judge(kind, items, covered_by):
         elif (kind, it) in led:
             led_n += 1
         else:
-            out.append("UNCOVERED %s %s" % (kind, it))
+            out.append("UNCOVERED %s %s%s" % (kind, it, " (needs a header cite or %d decision bullets: %s)" % (K, why(it)) if kind == "source" else ""))
     for (k, it) in led:
         if k == kind and it not in items and (kind == "module" or have_index):
             out.append("FAIL ledger row for unknown %s %s" % (kind, it))
     return cov, led_n
+if report:
+    for s in sorted(set(src)):
+        print("SOURCE %s %s %s" % (s, "THIN" if thin(s) else "covered" if covered(s) else "UNCOVERED", why(s)))
 sc, sl = judge("source", set(src), live_cites)
+thins = sorted(s for s in set(src) if thin(s))
+for s in thins:
+    print("THIN %s: %s" % (s, why(s)))
+if max_thin is not None:
+    print("thin: %d (ratchet max-thin %d)" % (len(thins), max_thin))
+    if len(thins) > max_thin:
+        out.append("FAIL %d thin sources exceed ratchet max-thin %d: add the missing decision bullets or edit ratchet.tsv in the same change" % (len(thins), max_thin))
+    elif len(thins) < max_thin:
+        print("NOTE thin sources fell to %d: lower max-thin in ratchet.tsv to lock the gain" % len(thins))
 mc, ml = judge("module", mods, live_tools)
 if out: print("\n".join(out))
 print("%d sources, %d covered, %d ledgered; %d modules, %d covered, %d ledgered" % (len(set(src)), sc, sl, len(mods), mc, ml))

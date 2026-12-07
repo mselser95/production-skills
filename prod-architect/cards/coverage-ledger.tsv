@@ -1,4 +1,4 @@
-# max-rows: 7
+# max-rows: 45
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
 module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01
@@ -7,3 +7,41 @@ source	paper:volcano-optimizer-generator	mselser	no card cites this source yet (
 source	ddia2:ch01	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
 source	ddia2:ch04	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
 source	paper:transaction-concept	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
+source	paper:all-aboard-databus	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:all-file-systems-not	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:aurora	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:borg-omega-kubernetes	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:brewer-s-conjecture-feasibility	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:btree-large-ordered-indices	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:calvin	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:consensus-presence-partial-synchrony	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:delta-lake	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:demand-container-loading-aws	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:design-implementation-log-structured	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:distributed-snapshots	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:dremel	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:dremel-2	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:fast-minimal-memory-consistent	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:foundationdb	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:how-do-committees-invent	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:inverted-files-text-search-engines	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:lakehouse	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:linearizability	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:lsm-tree	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:making-snapshot-isolation-serializable	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:megastore	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:modern-b-tree-techniques	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:monarch	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:morsel-driven-parallelism	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:online-schema-evolution-almost-free	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:out-of-the-tar-pit	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:paxos-made-simple	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:power-two-choices-randomized-load	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:practical-byzantine-fault-tolerance	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:resilient-distributed-datasets	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:snowflake-elastic-data-warehouse	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:ssi-postgresql	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:ubiquitous-b-tree	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:viewstamped-replication-revisited	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:what-bugs-cause-production-cloud-incidents	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01
+source	paper:windows-azure-storage	mselser	covered by one decision bullet only; the 2026-12-07 rule needs a header cite or 2 bullets (add a second claim the source makes, or a card)	2027-03-01

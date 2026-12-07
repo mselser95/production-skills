@@ -19,6 +19,7 @@ for m in db-postgres cache-memcached cache-redis orphan-mod; do mkdir -p "$mods/
 # tree NAME: cards dir with two live cards, index with their two rows + one ddia chapter row nobody cites, ledger for orphan/ch09
 tree() {
   local d="$tmp/$1"; rm -rf "$d"; mkdir -p "$d"; cp "$fx"/ok/*.md "$d"/
+  printf '# max-filler: 0\n# max-thin: 0\n' > "$d/ratchet.tsv"
   cp "$fx/index.tsv" "$d/index.tsv"; printf 'ddia2:ch09%sConsistency\n' "$T" >> "$d/index.tsv"
   { echo "# max-rows: 2"
     printf 'source%sddia2:ch09%smselser%sno card yet%s%s\n' "$T" "$T" "$T" "$T" "$EXP"
@@ -28,7 +29,7 @@ tree() {
 SCR="$script"; LINT="$lint"
 run() {
   local name="$1" rc="$2" want="$3" d="$4" out got; shift 4
-  out="$(bash "$SCR" --cards "$d" --index "$d/index.tsv" --ledger "$d/coverage-ledger.tsv" --modules "$mods" --lint "$LINT" --today "$TODAY" "$@" 2>&1)"; got=$?
+  out="$(bash "$SCR" --cards "$d" --index "$d/index.tsv" --ledger "$d/coverage-ledger.tsv" --ratchet "$d/ratchet.tsv" --modules "$mods" --lint "$LINT" --today "$TODAY" "$@" 2>&1)"; got=$?
   local w okw=1; while IFS= read -r w; do grep -qF -- "$w" <<<"$out" || okw=0; done <<<"${want//|||/$'\n'}"
   if [ "$got" = "$rc" ] && [ "$okw" = 1 ]; then good; else no "$name: rc=$got (want $rc) want '$want' got: $(tr '\n' '|' <<<"$out" | cut -c1-220)"; fi
 }
@@ -91,6 +92,21 @@ cases() {  # the whole battery against $SCR
 -->' "$tmp/hc/cache-aside-invalidation.md"; printf '<!-- - Extra, built with orphan-mod. -->\n' >> "$tmp/hc/replication-lag-reads.md"; rm -f "$tmp"/hc/*.b
   echo "# max-rows: 0" > "$tmp/hc/coverage-ledger.tsv"
   run html-comment-not-coverage 1 "UNCOVERED source ddia2:ch09|||UNCOVERED module orphan-mod" "$tmp/hc"
+  # (1b) ONE decision bullet citing an uncovered source no longer covers it; a header cite does; two bullets do
+  tree k1b; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/k1b/cache-aside-invalidation.md"; rm -f "$tmp"/k1b/*.b
+  run one-bullet-leaves-ledger-row 0 "3 sources, 2 covered, 1 ledgered" "$tmp/k1b"
+  tree k2; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/;s/^- Throttle refills.*/& [cite: ddia2:ch09]/' "$tmp/k2/cache-aside-invalidation.md"; rm -f "$tmp"/k2/*.b
+  { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/k2/coverage-ledger.tsv"; printf '# max-filler: 0\n# max-thin: 1\n' > "$tmp/k2/ratchet.tsv"
+  run two-bullets-cover-and-are-thin 0 "THIN ddia2:ch09: header=- bullets=2 in cache-aside-invalidation:2|||thin: 1 (ratchet max-thin 1)|||3 sources, 3 covered, 0 ledgered" "$tmp/k2"
+  run report-lists-every-source 0 "SOURCE ddia2:ch09 THIN header=- bullets=2 in cache-aside-invalidation:2|||SOURCE ddia2:ch05 covered header=replication-lag-reads" "$tmp/k2" --report
+  printf '# max-filler: 0\n# max-thin: 0\n' > "$tmp/k2/ratchet.tsv"
+  run thin-ratchet-rise 1 "1 thin sources exceed ratchet max-thin 0" "$tmp/k2"
+  printf '# max-filler: 0\n' > "$tmp/k2/ratchet.tsv"
+  run thin-ratchet-missing-pin 1 "no '# max-thin: N' in ratchet file" "$tmp/k2"
+  # a header cite covers with no bullet at all (and is thin: one card, zero bullets)
+  tree k3; sed -i.b 's/^cite: .*/cite: ddia2:ch09/' "$tmp/k3/replication-lag-reads.md"; rm -f "$tmp"/k3/*.b
+  { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/k3/coverage-ledger.tsv"; printf '# max-filler: 0\n# max-thin: 1\n' > "$tmp/k3/ratchet.tsv"
+  run header-cite-covers 0 "THIN ddia2:ch09: header=replication-lag-reads bullets=0" "$tmp/k3"
   tree nm; run no-modules 1 "no modules under" "$tmp/nm" --modules "$tmp/nowhere"
 }
 cases
@@ -113,9 +129,13 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
     owner) tree m_o; { echo "# max-rows: 2"; row source ddia2:ch09 Mati; row module orphan-mod mselser; } > "$tmp/m_o/coverage-ledger.tsv"; run x 1 "is not a name" "$tmp/m_o" ;;
     crlf) tree m_c; awk '{printf "%s\r\n", $0}' "$tmp/m_c/coverage-ledger.tsv" > "$tmp/m_c/x" && mv "$tmp/m_c/x" "$tmp/m_c/coverage-ledger.tsv"; run x 1 "CR in line" "$tmp/m_c" ;;
     modtree) mkdir -p "$tmp/m_bm/nojson"; cp -R "$mods"/. "$tmp/m_bm"/; tree m_b; run x 1 "module dir without module.json" "$tmp/m_b" --modules "$tmp/m_bm" ;;
-    html) tree m_h; sed -i.b 's/^- Delete the cached key.*/& <!-- [cite: ddia2:ch09] -->/' "$tmp/m_h/cache-aside-invalidation.md"; rm -f "$tmp"/m_h/*.b; echo "# max-rows: 0" > "$tmp/m_h/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_h" ;;
+    html) tree m_h; sed -i.b 's/^- Delete the cached key.*/& <!-- [cite: ddia2:ch09] -->/;s/^- Give every key.*/& <!-- [cite: ddia2:ch09] -->/' "$tmp/m_h/cache-aside-invalidation.md"; rm -f "$tmp"/m_h/*.b; echo "# max-rows: 0" > "$tmp/m_h/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_h" ;;
     tab) tree m_tb; sed -i.b 's/^decision: .*/decision: a\tb/' "$tmp/m_tb/cache-aside-invalidation.md"; rm -f "$tmp"/m_tb/*.b; run x 1 "card-lint failed" "$tmp/m_tb" ;;
     nested) tree m_n; mkdir -p "$tmp/m_n/sub"; : > "$tmp/m_n/sub/index.tsv"; run x 1 "card-lint failed" "$tmp/m_n" ;;
+    kone) tree m_k; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/m_k/cache-aside-invalidation.md"; rm -f "$tmp"/m_k/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_k/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_k" ;;
+    hdr) tree m_hd; sed -i.b 's/^cite: .*/cite: ddia2:ch09/' "$tmp/m_hd/replication-lag-reads.md"; rm -f "$tmp"/m_hd/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_hd/coverage-ledger.tsv"; run x 0 "THIN ddia2:ch09" "$tmp/m_hd" ;;
+    thin) tree m_th; sed -i.b 's/^cite: .*/cite: ddia2:ch09/' "$tmp/m_th/replication-lag-reads.md"; rm -f "$tmp"/m_th/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_th/coverage-ledger.tsv"; run x 1 "exceed ratchet max-thin" "$tmp/m_th" ;;
+    report) tree m_rp; run x 0 "SOURCE ddia2:ch05 covered header=replication-lag-reads" "$tmp/m_rp" --report ;;
     lint) tree m_l; sed -i.b 's/^cite: .*/cite: paper:not-in-index/' "$tmp/m_l/cache-aside-invalidation.md"; rm -f "$tmp"/m_l/*.b; run x 1 "card-lint failed" "$tmp/m_l" ;;
   esac
   local caught=$bad; bad=$before; SCR="$script"; LINT="$lint"; QUIET=0
@@ -135,6 +155,10 @@ mutant html-comment-covers 's/^    body = re.sub(r"<!--.*$/    pass/' html lint
 mutant module-tree-lax 's/module dir without module.json/ok/;s/^            findings.append("%s: ok" % os.path.join(root, d))/            pass/' modtree lint
 mutant tab-in-header-ok 's/elif "\\t" in v:/elif False:/' tab lint
 mutant nested-index-ok 's/ and (f == "SCHEMA.md" or root == top)//' nested lint
+mutant one-bullet-covers 's/^K = 2 /K = 1 /' kone
+mutant header-cite-ignored 's/            if f\[5\]:/            if False:/' hdr
+mutant thin-ratchet-ignored 's/    if len(thins) > max_thin:/    if False:/' thin
+mutant report-ignored 's/^if report:/if False:/' report
 mutant lint-ignored 's/if r.returncode != 0:/if False:/' lint
 if [ "$bad" -ne 0 ]; then echo "$bad failed"; exit 1; fi
 echo "$ok ok"

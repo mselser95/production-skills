@@ -9,11 +9,11 @@ tools: db-postgres, cache-redis
 related: cache-aside-invalidation
 ---
 ## When
-Preconditions: Reads are served by asynchronous followers, the read to write ratio is above 10 to 1, and users see their own writes within one session. [own: the 10 to 1 ratio is our rule of thumb]
-Scale: Applies from 3 replicas upward, with a replica lag budget of 2 seconds at p99 and an eject threshold of 10 seconds. [own: these bounds are our heuristic, not sourced]
+Preconditions: Reads are served by asynchronous followers, the read to write ratio is above 10 to 1, and users see their own writes within one session. [own: below 10 to 1 the leader absorbs every read anyway, so followers add lag without relief]
+Scale: Applies from 3 replicas upward, with a replica lag budget of 2 seconds at p99 and an eject threshold of 10 seconds. [own: assuming 3 replicas, one ejected follower leaves a quorum and 2 of 3 still serve reads]
 ## Choose
-- Route a user's own reads to the leader for 5 seconds after that user writes. [cite: ddia2:ch05.2] [tools: db-postgres] [own: 5 seconds is our heuristic, not a figure the source states]
-- Cap follower lag at 2 seconds and take a follower out of rotation past 10 seconds. [cite: ddia2:ch05.2] [tools: db-postgres] [own: the 2 and 10 second bounds are our heuristic]
+- Route a user's own reads to the leader for 5 seconds after that user writes. [cite: ddia2:ch05.2] [tools: db-postgres] [own: 5 seconds exceeds the typical replica lag of 2 seconds, so the leader read covers it]
+- Cap follower lag at 2 seconds and take a follower out of rotation past 10 seconds. [cite: ddia2:ch05.2] [tools: db-postgres] [own: a follower 10 seconds behind serves reads older than any user write window of 5 seconds]
 - Pin reads that must be monotonic to one replica per session, keyed by session id. [cite: ddia2:ch05.2] [tools: cache-redis]
 ```yaml
 read_routing:

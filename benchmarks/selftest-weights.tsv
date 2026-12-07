@@ -103,7 +103,7 @@ prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	8
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	6
 scripts/tests/validate-demo-selftest.sh	2
 scripts/tests/card-lint-selftest.sh	1
-scripts/tests/card-coverage-selftest.sh	3
+scripts/tests/card-coverage-selftest.sh	6
 scripts/tests/selection-to-assemble-selftest.sh	5
 scripts/tests/skill-audit-selftest.sh	1
 scripts/tests/evidence-cache-ci-selftest.sh	10
