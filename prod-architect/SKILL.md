@@ -14,7 +14,7 @@ description: >
 
 # prod-architect — from workload numbers to a justified design
 
-This skill is self-contained plus five references. Intake questions and the
+Read `references/preamble.md` first; its repo rules apply once a repo exists. This skill is self-contained plus five references. Intake questions and the
 fallback rule: `references/intake.md`. The per-concern loop and the boring defaults: `references/decision-loop.md`.
 Exact output formats: `references/outputs.md`. Arithmetic: `references/capacity-math.md`. A full run: `references/example.md`.
 

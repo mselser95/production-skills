@@ -9,46 +9,48 @@ description: >
 ## When to use
 
 - Use when: a query is slow or unstable; "should we add an index"; a view, materialized view or report query is designed or slow; a migration's SQL or table design is reviewed for locks, rewrites and access paths; autovacuum, bloat, lock waits; database capacity.
-- Routing: "move reports off the primary / to a warehouse" -> prod-architect. A diff or PR review -> prod-review (may call this skill's references). Planning an intent -> prod-spec. Which store or system shape  -> prod-architect; table-level design (keys, types, constraints, indexes, partitioning) in Postgres or Mongo -> here.
+- Routing: "move reports off the primary / to a warehouse", or which store or system shape -> prod-architect. A diff or PR review -> prod-review (may call this skill's references). Planning an intent -> prod-spec. Table-level design (keys, types, constraints, indexes, partitioning) in Postgres or Mongo -> here.
 
 # prod-db-expert: evidence, diagnosis, cheapest fix, proof
 
-Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant); MongoDB 8.0 (`db-mongo`, 8.0.34). Any other engine: no module, no reference; say so, emit a gap row (step 7), answer only from supplied facts.
+Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant); MongoDB 8.0 (`db-mongo`, 8.0.34). Any other engine: no module or reference; say so, emit a gap row (step 7), answer only from supplied facts.
 
-References (`references/`, read on demand): `plan-reading.md` for an unfamiliar node; `indexing.md` to design or prune an index;
-`query-rewrites.md` when the cause is query shape; `statistics-and-planner.md` when estimates are wrong or plans flip;
-`views-and-materialisation.md` for any view or summary table; `analytics.md` for reports, windows, partitions, Timescale;
-`locks-vacuum-bloat.md` for waits, bloat, locking migrations; `mongo.md` for every MongoDB task.
+Read `references/preamble.md` first; its repo rules apply once a repo exists.
 
-Cards (`prod-architect/cards/`) are linked, not restated: `index-and-access-path-choice`, `query-planner-trust-and-limits`, `analytical-query-execution`, `oltp-vs-analytics-store`, `online-schema-change`, `partitioning-and-rebalancing`.
+References (on demand): `references/plan-reading.md` for an unfamiliar node; `references/indexing.md` to design or prune an index;
+`references/query-rewrites.md` when the cause is query shape; `references/statistics-and-planner.md` when estimates are wrong or plans flip;
+`references/views-and-materialisation.md` for any view or summary table; `references/analytics.md` for reports, windows, partitions, Timescale;
+`references/locks-vacuum-bloat.md` for waits, bloat, locking migrations; `references/mongo.md` for every MongoDB task.
+
+Cards (`prod-architect/cards/`) linked, not restated: `index-and-access-path-choice`, `query-planner-trust-and-limits`, `analytical-query-execution`, `oltp-vs-analytics-store`, `online-schema-change`, `partitioning-and-rebalancing`.
 
 ## Procedure
 
 ### 0. Triage: is it running, waiting, or is the system saturated?
 
-NEVER `EXPLAIN ANALYZE` a possibly stuck statement (it queues behind the same lock). As `app_monitor` (in `pg_monitor`: the only role that sees other sessions' state and text):
+NEVER `EXPLAIN ANALYZE` a possibly stuck statement (it queues behind the same lock). As `app_monitor` (`pg_monitor`; the only role seeing other sessions' state and text):
 ```sql
 SELECT pid, usename, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocked_by,
        now() - query_start AS running, left(query, 100) AS query
 FROM pg_stat_activity WHERE pid = <pid>;
 SELECT state, wait_event_type, count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' GROUP BY 1, 2 ORDER BY 3 DESC;
 ```
-Waiting on a Lock (`blocked_by` non-empty): go to `references/locks-vacuum-bloat.md`, stop. A "stuck" `app_rw` write may instead show as repeated lock-timeout errors (2 s `lock_timeout`) in the application log, and its pid is gone by now: read the server log's `log_lock_waits` lines, which name the holder; same path. Many sessions active with I/O or CPU waits: say it is saturated first. Only a running, slow statement continues.
+Waiting on a Lock (`blocked_by` non-empty): go to `references/locks-vacuum-bloat.md`, stop. A "stuck" `app_rw` write may instead show as lock-timeout errors (2 s `lock_timeout`) in the application log, its pid is gone: read the server log's `log_lock_waits` lines (naming the holder): same path. Many sessions active with I/O or CPU waits: say saturated first. Only a running, slow one continues.
 
 ### 1. Evidence before advice (non-negotiable)
 
-Never advise from query text alone. Collect or ask for each input; else say `cannot conclude: missing <input>`.
+Never advise from query text alone; collect or ask for each input, else say `cannot conclude: missing <input>`.
 
 | Input | How to get it |
 |---|---|
-| Query with REAL parameter values | from the application's log or trace, or the person asking. The module sets `log_parameter_max_length = 0` and `log_min_error_statement = panic`: server log (finished, over 250ms) and `pg_stat_activity` carry no values, and a statement killed by a timeout is not logged. Never invent: agree representative AND worst-case sets (largest tenant, widest range) with the owner; say which were used |
-| Plan | `EXPLAIN (ANALYZE, BUFFERS, SETTINGS) <query>;` (BUFFERS is automatic with ANALYZE in PG 18). Add `WAL` for writes, `SERIALIZE` for large results. A write: the writing role inside `BEGIN; EXPLAIN (ANALYZE) <stmt>; ROLLBACK;` (it really executes: copy when in doubt). If ANALYZE cannot run: plain `EXPLAIN`, the reason, conclusions marked estimate-only |
+| Query with REAL parameter values | from the application's log or trace, or the person asking. The module sets `log_parameter_max_length = 0` and `log_min_error_statement = panic`: the server log (finished, over 250ms) and `pg_stat_activity` carry no values, and a timeout-killed statement is not logged. Never invent: agree representative AND worst-case sets (largest tenant, widest range) with the owner; say which were used |
+| Plan | `EXPLAIN (ANALYZE, BUFFERS, SETTINGS) <query>;` (BUFFERS is automatic with ANALYZE in PG 18). Add `WAL` for writes, `SERIALIZE` for large results. A write: the writing role inside `BEGIN; EXPLAIN (ANALYZE) <stmt>; ROLLBACK;` (it really executes; copy when in doubt). If ANALYZE cannot run: plain `EXPLAIN`, the reason, conclusions estimate-only |
 | Definitions, row counts, dead tuples, analyze age | `\d+ schema.table`; `SELECT relname, n_live_tup, n_dead_tup, last_autoanalyze, n_mod_since_analyze FROM pg_stat_user_tables WHERE relname = '<t>';` |
 | Column statistics | `SELECT attname, n_distinct, null_frac, correlation, most_common_vals, most_common_freqs FROM pg_stats WHERE tablename = '<t>';` |
 | Statement workload | `SELECT calls, total_exec_time, mean_exec_time, rows, shared_blks_read, temp_blks_written FROM public.pg_stat_statements WHERE queryid = <id>;` (qualified: app roles use `search_path=app`; only `app_monitor` sees all roles' rows) |
 | Version, settings | `SELECT version();`; `SELECT name, setting, source FROM pg_settings WHERE source NOT IN ('default','override');` |
 
-Roles (`roles.sql`): `app_monitor` sees all sessions and statement text, no table grants, 5 s. `app_ro` reads `app` tables, 30 s, sees only its own session text. `app_rw` DML, 5 s. `app_migrator`/`app_owner` 10 min. So: find the `queryid` as monitor, run the plan as `app_ro` (reads) or `app_rw` (writes, rolled back). If the query outlives the role's timeout: first plain `EXPLAIN` (no run), then ANALYZE on a subset (one partition, a narrower range). Only with the owner's OK, off-peak, never on a write: `SET LOCAL statement_timeout` INSIDE the diagnostic transaction, ceiling about 5 min, reason in the findings; never `ALTER ROLE`. A required observation the roles cannot make is a gap row (step 7).
+Roles (`roles.sql`): `app_monitor` sees all sessions and statement text, no table grants, 5 s. `app_ro` reads `app` tables, 30 s, sees only its own session text. `app_rw` DML, 5 s. `app_migrator`/`app_owner` 10 min. So: find the `queryid` as monitor; plan as `app_ro` (reads) or `app_rw` (writes, rolled back). If the query outlives the role's timeout: plain `EXPLAIN` first, then ANALYZE on a subset (one partition, a narrower range). Only with the owner's OK, off-peak, never on a write: `SET LOCAL statement_timeout` INSIDE the diagnostic transaction, ceiling about 5 min, reason in the findings; never `ALTER ROLE`. An observation the roles cannot make is a gap row (step 7).
 
 ### 2. Read the plan in a fixed order
 
@@ -64,7 +66,7 @@ Details: `references/plan-reading.md`. In order:
 
 ### 3. Diagnose: ONE primary cause class, at most ONE contributing
 
-Each with its own quoted evidence; the ladder fixes the primary first.
+Each with quoted evidence; the ladder fixes the primary first.
 
 | Class | Confirming evidence |
 |---|---|
@@ -80,7 +82,7 @@ Each with its own quoted evidence; the ladder fixes the primary first.
 
 ### 4. Fix ladder: cheapest and most reversible first
 
-Stop at the first rung that meets the goal. A rung that changes an API or data contract (keyset pagination for OFFSET, a staleness window) is marked CONTRACT CHANGE, keeps the old path until clients move, and comes after an index when the index alone meets the target. Each rung: exact SQL, safe application, cost, rollback.
+Stop at the first rung meeting the goal. A rung changing an API or data contract (keyset pagination for OFFSET, a staleness window) is marked CONTRACT CHANGE, keeps the old path until clients move, and comes after an index if that alone meets the target. Each rung: exact SQL, safe application, cost, rollback.
 
 1. Rewrite the query (`references/query-rewrites.md`).
 2. Statistics: `ANALYZE`, column target, extended statistics (`references/statistics-and-planner.md`). Rollback: drop, reset.
@@ -94,7 +96,7 @@ Stop at the first rung that meets the goal. A rung that changes an API or data c
 
 - Re-run the same EXPLAIN and parameters on comparable data; compare step 2 numbers; median of three; after an index, check the plan shape (no ordered scan is guaranteed).
 - Check the table's other top queries (`total_exec_time`) did not regress.
-- State what was NOT measured (production volume, skew, concurrency, write throughput). A tiny dataset proves shape, not timing.
+- State what was NOT measured (production volume, skew, concurrency, write throughput). A tiny dataset proves shape only.
 
 ### 6. Output: a findings block
 
@@ -116,6 +118,6 @@ End with "Not validated".
 ### 7. Gap reporting
 
 When the module lacks what the task needed (an extension, a role grant, a capability), emit a paste-ready row of
-`prod-architect/cards/coverage-ledger.tsv` (read its header): `module<TAB><module>: <capability><TAB>owner<TAB>reason<TAB>expiry`, expiry within 90 days; kinds are `module` and `source` only. Real owner; never edit the ledger.
-A missing decision card is not a ledger row: write a plain line `card missing: <topic>` (as prod-architect does) plus why, in the findings.
-Typical module gaps: no pooler or replica; no `auto_explain`, `pgstattuple`, `pg_trgm`, `hypopg`; no other-engine module; default memory settings; no role that reads data and sees all statement text; no `pg_signal_backend` grant to anyone. Check the tree first.
+`prod-architect/cards/coverage-ledger.tsv` (read its header): `module<TAB><module>: <capability><TAB>owner<TAB>reason<TAB>expiry`, expiry within 90 days; kinds are `module` and `source` only. Real owner; never edit it.
+A missing decision card is no ledger row: write a plain line `card missing: <topic>` (as prod-architect does) plus why, in the findings.
+Typical gaps: no pooler/replica; no `auto_explain`, `pgstattuple`, `pg_trgm`, `hypopg`; no other-engine module; default memory settings; no role that reads data and sees all statement text; no `pg_signal_backend` grant to anyone. Check the tree first.
