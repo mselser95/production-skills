@@ -6,7 +6,7 @@ semantic_events:
   - introduces_state
 
 files:
-  - path: keeper.go
+  - path: ops.go
     action: create
     zone: orchestration
 
@@ -32,7 +32,7 @@ tasks:
   - id: T1
     kind: implement
     summary: Add Keeper, a named lease table with acquire, renew and release on an injected clock.
-    files: [keeper.go]
+    files: [ops.go]
     context: []
     focus: Does the change do what its summary says, for every input it accepts?
     ambiguity: none

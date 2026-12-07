@@ -212,6 +212,370 @@ lint_case "7e lint RED on a skill with no heldout task" "$tmp/l-nohold" 1 "no he
 mkdir -p "$tmp/l-empty"
 lint_case "7f lint exit 2 on an empty corpus, 0 with --allow-empty" "$tmp/l-empty" 2 "nothing checked"
 out="$(bash "$here/lint.sh" --allow-empty "$tmp/l-empty" 2>&1)"; rc7=$?; if [[ $rc7 -eq 0 && "$out" == *"checked nothing"* ]]; then r=0; else r=1; fi; note "7g --allow-empty says it checked nothing" "$r" "$out"
+# 7h-7n: the plan/diff rule (lib/plandiff.py via lint.sh). mkplan <root> <id> <plan "files:" body> <setup body>: a good task whose fixture has
+# old.txt and a change plan, and whose fixture.setup.sh applies <setup body> as the uncommitted change.
+mkplan() {
+  local d; d="$(mktask "$1" prod-review "$2" heldout good)"
+  mkdir -p "$d/fixture/.prod/context"; echo old >"$d/fixture/old.txt"; echo keep >"$d/fixture/keep.txt"
+  printf 'context: x\nsemantic_events: []\nfiles:\n%s\nnew_states: []\n' "$3" >"$d/fixture/.prod/context/change-plan.yaml"
+  printf '#!/usr/bin/env bash\nset -eu\n%s\n' "$4" >"$d/fixture.setup.sh"
+}
+PL_NEW=$'  - path: new.txt\n    action: create'
+PL_MOD=$'  - path: old.txt\n    action: modify'
+PL_DEL=$'  - path: old.txt\n    action: delete'
+mkplan "$tmp/p-ok" p-ok "$PL_NEW"$'\n'"  - path: old.txt"$'\n'"    action: modify" "echo n >new.txt; echo m >>old.txt"
+lint_case "7h plan/diff GREEN: create + modify match the diff" "$tmp/p-ok" 0 "plan matches diff"
+mkplan "$tmp/p-cx" p-cx $'  - path: old.txt\n    action: create' "echo m >>old.txt"
+lint_case "7i plan/diff RED: create of a file that already exists" "$tmp/p-cx" 1 "plan says create but the file already exists"
+mkplan "$tmp/p-cn" p-cn "$PL_NEW"$'\n'"$PL_MOD" "echo m >>old.txt"
+lint_case "7j plan/diff RED: create the diff never adds" "$tmp/p-cn" 1 "plan says create but the diff does not add it"
+mkplan "$tmp/p-mu" p-mu "$PL_MOD"$'\n  - path: keep.txt\n    action: modify' "echo m >>keep.txt"
+lint_case "7k plan/diff RED: modify of a file the diff leaves alone" "$tmp/p-mu" 1 "plan says modify but the diff does not change it"
+mkplan "$tmp/p-dk" p-dk "$PL_DEL"$'\n  - path: keep.txt\n    action: modify' "echo m >>keep.txt"
+lint_case "7l plan/diff RED: delete of a file that is still there" "$tmp/p-dk" 1 "plan says delete but the file is still there"
+mkplan "$tmp/p-un" p-un "$PL_MOD" "echo m >>old.txt; echo z >extra.txt"
+lint_case "7m plan/diff RED: a change outside the plan" "$tmp/p-un" 1 "extra.txt: the diff changes it but the plan does not list it"
+mkplan "$tmp/p-dok" p-dok "$PL_DEL" "rm old.txt"
+lint_case "7n plan/diff GREEN: delete that deletes" "$tmp/p-dok" 0 "plan matches diff"
+# a mutation per rule, asserted applied: a copy of lint.sh + plandiff.py with ONE rule neutralised must let its violating task through
+mutplan() { # id task want-rc-of-mutant sed-expression
+  local m="$tmp/mut-$1"; rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lint.sh" "$m/"; cp "$here/lib/workdir.sh" "$here/lib/plandiff.py" "$m/lib/"
+  sed -i.bak "$3" "$m/lib/plandiff.py"; rm -f "$m/lib/plandiff.py.bak"
+  if cmp -s "$here/lib/plandiff.py" "$m/lib/plandiff.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
+  local out rc; out="$(bash "$m/lint.sh" "$2" 2>&1)"; rc=$?
+  if [[ $rc -eq 0 ]]; then r=0; else r=1; fi; note "7$1 mutant (rule off) lets its violating task through (lint rc 0)" "$r" "rc=$rc $(echo "$out" | tail -n 2 | tr '\n' ' ')"
+}
+mkplan "$tmp/p-dd" p-dd $'  - path: ../old.txt\n    action: modify\n  - path: old.txt\n    action: modify' "echo m >>old.txt"
+lint_case "7am plan/diff RED: a plan path with .. is a finding" "$tmp/p-dd" 1 "absolute, holds '..' or resolves outside"
+mkplan "$tmp/p-du" p-du "$PL_MOD"$'\n'"$PL_MOD" "echo m >>old.txt"
+lint_case "7an plan/diff RED: a path listed twice is a finding" "$tmp/p-du" 1 "lists this path more than once"
+mkplan "$tmp/p-md" p-md "$PL_MOD" "chmod +x old.txt"
+lint_case "7ao plan/diff GREEN: a mode-only change counts as modify" "$tmp/p-md" 0 "plan matches diff"
+mkplan "$tmp/p-sy" p-sy $'  - path: lnk\n    action: modify' "ln -sf nowhere lnk"
+ln -s old.txt "$tmp/p-sy/prod-review/p-sy/fixture/lnk"
+lint_case "7ap plan/diff GREEN: a (dangling) symlink retarget counts as modify" "$tmp/p-sy" 0 "plan matches diff"
+mutplan o "$tmp/p-cx" 's/if p in head:/if False:/'
+mutplan p "$tmp/p-cn" 's/elif not exists:/elif False:/'
+mutplan q "$tmp/p-mu" 's/elif p not in changed or not exists:/elif False:/'
+mutplan r "$tmp/p-dk" 's/            elif exists:/            elif False:/'
+mutplan s "$tmp/p-un" 's/if p not in listed:/if False:/'
+mutmsg() { # mutmsg id task sed msg: with the rule off the lint output must no longer carry the rule's message
+  local m="$tmp/mut-$1" out; rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lint.sh" "$m/"; cp "$here/lib/workdir.sh" "$here/lib/plandiff.py" "$m/lib/"
+  sed -i.bak "$3" "$m/lib/plandiff.py"; rm -f "$m/lib/plandiff.py.bak"
+  if cmp -s "$here/lib/plandiff.py" "$m/lib/plandiff.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
+  out="$(bash "$m/lint.sh" "$2" 2>&1)"; if [[ "$out" != *"$4"* ]]; then r=0; else r=1; fi; note "7$1 mutant (rule off) no longer reports it" "$r" "still reported"
+}
+mutmsg t "$tmp/p-dd" 's/^        if p.startswith(.\/.).*:$/        if False:/' "holds '..'"
+mutplan u "$tmp/p-du" 's/        if p in seen:/        if False:/'
+mutgreen() { # mutgreen id task sed: the mutant must turn a GREEN control task RED
+  local m="$tmp/mut-$1"; rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lint.sh" "$m/"; cp "$here/lib/workdir.sh" "$here/lib/plandiff.py" "$m/lib/"
+  sed -i.bak "$3" "$m/lib/plandiff.py"; rm -f "$m/lib/plandiff.py.bak"
+  if cmp -s "$here/lib/plandiff.py" "$m/lib/plandiff.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
+  bash "$m/lint.sh" "$2" >/dev/null 2>&1; if [[ $? -eq 1 ]]; then r=0; else r=1; fi; note "7$1 mutant turns the green control RED" "$r" "still green"
+}
+mutgreen v "$tmp/p-sy" 's/exists = os.path.lexists(full) and not os.path.isdir(full)/exists = os.path.isfile(full)/'
+# 7t-7ak: the kept answer of a cell (lib/keepcell.py via run.sh). Every fake secret, path and address is BUILT HERE from pieces, so no
+# secret-shaped literal sits in this file. A control (the real run.sh) must hold every check; a mutant copy of the harness with ONE
+# rule off must break exactly its check.
+KP_TOK="sk-""ab12cd34ef56ab12"; KP_HOME="/Users/""fakeperson/dev/proj"; KP_USER="fakeuser""x"; KP_ENV="envvalue-""zq9x7w3k"
+KP_MAIL="bob.zed@""mail-example.com"; KP_PW="hunt""er2pw"; KP_QK="abc""123tk"; KP_TMP="/private/var/""folders/zz/abc/T/sbx.1"; KP_SPACE="/Users/""Aa Bb/dev/p"
+KP_PEM="-----BEGIN ""RSA PRIVATE KEY----- MIIBOgIBAAJBAKj -----END ""RSA PRIVATE KEY-----"; KP_LANG="en_US.UTF""-8"
+keepsetup() { # keepsetup <dir> : a task whose agent answer carries everything that must not survive, plus KEEPME, a common env value and a long tail
+  local big; big="$(python3 -I -B -c 'print("tail" * 20000)')"
+  KP_ANS="KEEPME $KP_TOK at $KP_HOME by $KP_USER env $KP_ENV mail $KP_MAIL url https://u:$KP_PW@localhost:8080/x?token=$KP_QK&b=1 $KP_PEM tmp $KP_TMP sp $KP_SPACE lang $KP_LANG $big"
+  REF_OUT="$KP_ANS" mktask "$1" prod-review t-keep heldout jsonobj >/dev/null
+  printf '#!/usr/bin/env bash\necho %s\nexit 0\n' "'{\"found\":1,\"findings\":[[\"defect\",\"blocker\",\"a.go\"]]}'" >"$1/prod-review/t-keep/grade.sh"
+}
+modeof() { python3 -I -B -c 'import os,sys;print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
+keepfile() { # keepfile <kept file> <run dir above cells> -> failing check ids on stdout (content, cap, perms of ONE kept file)
+  local f="$1" rd="$2" bad=""
+  grep -q KEEPME "$f" || bad="$bad answer-lost"
+  grep -qF -- "$KP_TOK" "$f" && bad="$bad token"
+  grep -qF -- "$KP_HOME" "$f" && bad="$bad home"
+  grep -qF -- "fakeperson" "$f" && bad="$bad home-name"
+  grep -qF -- "$KP_USER" "$f" && bad="$bad user"
+  grep -qF -- "$KP_ENV" "$f" && bad="$bad env"
+  grep -qF -- "$KP_MAIL" "$f" && bad="$bad mail"
+  grep -qF -- "$KP_PW" "$f" && bad="$bad urlpw"
+  grep -qF -- "$KP_QK" "$f" && bad="$bad query"
+  grep -qF -- "MIIBOgIBAAJBAKj" "$f" && bad="$bad pem"
+  grep -qF -- "sbx.1" "$f" && bad="$bad tmp"
+  grep -qF -- "Bb" "$f" && bad="$bad spacehome"
+  grep -qF -- "$KP_LANG" "$f" || bad="$bad common-env-rewritten"
+  [[ "$(wc -c <"$f")" -le 65536 ]] || bad="$bad cap"
+  tail -c 60 "$f" | grep -q "truncated at 65536 bytes" || bad="$bad marker"
+  [[ "$(modeof "$f")" == 0o600 && "$(modeof "$rd/cells")" == 0o700 && "$(modeof "$rd")" == 0o700 ]] || bad="$bad perms"
+  echo "${bad# }"
+}
+keepdirect() { # keepdirect <lib dir> <workroot>: lib/keepcell.py alone, on the answer text, under umask 000 and a fake environment
+  local w="$2"; rm -rf "$w"; mkdir -p "$w"; keepsetup "$w/c"
+  printf '%s' "$KP_ANS" >"$w/answer.txt"
+  ( umask 000; env USER="$KP_USER" LANG="$KP_LANG" FAKE_SECRET_ENV="$KP_ENV" python3 -I -B "$1/keepcell.py" "$w/answer.txt" "$w/res/cells/a.txt" 65536 )
+  keepfile "$w/res/cells/a.txt" "$w/res"
+}
+keepcheck() { # keepcheck <eval-dir with run.sh> <workroot> -> prints failing check ids, rc 0 iff none
+  local ed="$1" w="$2" res f bad="" row; res="$w/res.jsonl"; rm -rf "$w"; mkdir -p "$w"; keepsetup "$w/c"
+  inroot
+  ( umask 000; env USER="$KP_USER" LANG="$KP_LANG" FAKE_SECRET_ENV="$KP_ENV" STUB_MODE=solve STUB_SOLVE_CMD="$w/c/prod-review/t-keep/reference/solve.sh" EVAL_SKILLS_ROOT="$skills" \
+    bash "$ed/run.sh" --task "$w/c/prod-review/t-keep" --arm skill --host stub --rep 1 --out "$res" >/dev/null 2>&1 )
+  f="$w/res/cells/t-keep__skill__1.txt"
+  [[ -f "$f" ]] || { echo "kept-file-missing"; return 1; }
+  bad="$(keepfile "$f" "$w/res")"
+  row="$(cat "$res")"; [[ "$row" == *'"findings": [["defect", "blocker", "a.go"]]'* || "$row" == *'"findings":[["defect","blocker","a.go"]]'* ]] || bad="$bad triples"
+  python3 -I -B -c 'import json,sys; sys.exit(0 if json.loads(sys.stdin.read()).get("cell_kept") is True else 1)' <<<"$row" || bad="$bad cellkept"
+  echo "${bad# }"; [[ -z "${bad# }" ]]
+}
+keepblocked() { # the kept file cannot be written (its run dir is a plain file): the row must say cell_kept false, and still be written
+  local ed="$1" w="$2" row; rm -rf "$w"; mkdir -p "$w"; keepsetup "$w/c"; : >"$w/res"; inroot
+  env STUB_MODE=solve STUB_SOLVE_CMD="$w/c/prod-review/t-keep/reference/solve.sh" EVAL_SKILLS_ROOT="$skills" bash "$ed/run.sh" --task "$w/c/prod-review/t-keep" --arm skill --host stub --rep 1 --out "$w/res.jsonl" >/dev/null 2>&1
+  row="$(cat "$w/res.jsonl" 2>/dev/null)"
+  python3 -I -B -c 'import json,sys; sys.exit(0 if json.loads(sys.stdin.read()).get("cell_kept") is False else 1)' <<<"$row" 2>/dev/null
+}
+kp="$(keepdirect "$here/lib" "$tmp/kp-dir" 2>&1)"; note "7t0 keepcell.py alone holds every check (content, cap, perms)" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+kp="$(keepcheck "$here" "$tmp/kp-ctl" 2>&1)"; note "7t kept answer GREEN: file present, none of token/home/user/secret-env/mail/url password/query secret/PEM/tmp path/spaced home, common env value kept, capped with marker, perms 0600/0700 under umask 000, triples and cell_kept true in the row" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+keepblocked "$here" "$tmp/kp-blk"; note "7ab cell_kept is false in the row when the kept file cannot be written" $? "no cell_kept=false"
+keepmut() { # keepmut <id> <file-in-copy> <sed> <want failing id>
+  local m="$tmp/kp-mut-$1" out
+  rm -rf "$m"; mkdir -p "$m/ed"; cp -R "$here/run.sh" "$here/lib" "$here/hosts" "$m/ed/"
+  sed -i.bak "$3" "$m/ed/$2"; rm -f "$m/ed/$2.bak"
+  if cmp -s "$here/$2" "$m/ed/$2"; then note "7$1 mutation applied" 1 "sed changed nothing in $2"; return; fi
+  if [[ "$4" == blocked ]]; then keepblocked "$m/ed" "$m/w"; if [[ $? -ne 0 ]]; then r=0; else r=1; fi; note "7$1 mutant RED on the blocked-write case" "$r" "still green"; return; fi
+  if [[ "$2" == lib/keepcell.py ]]; then out="$(keepdirect "$m/ed/lib" "$m/w" 2>&1)"; else out="$(keepcheck "$m/ed" "$m/w" 2>&1)"; fi
+  if [[ "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$4'" "$r" "got: $out"
+}
+keepmut u lib/keepcell.py 's/text = text.replace(v, "\[ENV\]")/pass/' env
+keepmut v lib/keepcell.py 's/text = HOMES.sub("\[HOME\]", text)/pass/' home-name
+keepmut w lib/keepcell.py 's/        text = rx.sub(/        text = text if True else rx.sub(/' token
+keepmut x lib/keepcell.py 's/    if len(data) > cap:/    if False:/' cap
+keepmut y lib/keepcell.py 's/text = text.replace(v, "\[ENV\]")/pass/; s/if len(n) >= 3/if False/' user
+keepmut z run.sh 's|keepcell.py" "\$outf"|keepcell.py" /dev/null|' answer-lost
+keepmut aa lib/keepcell.py 's/text = EMAIL.sub("\[EMAIL\]", text)/pass/' mail
+keepmut ab2 lib/keepcell.py 's/text = PEM.sub("\[PEM\]", text)/pass/' pem
+keepmut ac lib/keepcell.py 's/^    text = URL_USERINFO.sub.*$/    pass/' urlpw
+keepmut ad lib/keepcell.py 's/^    text = QUERY.sub.*$/    pass/' query
+keepmut ae lib/keepcell.py 's/text = SANDBOX.sub("\[TMP\]", text)/pass/' tmp
+keepmut af lib/keepcell.py 's/{0,2}(?=\/)/{0,0}(?=\/)/' spacehome
+keepmut ag lib/keepcell.py 's/if SECRET_NAME.search(k) and /if /' common-env-rewritten
+keepmut ah lib/keepcell.py 's/0o600/0o644/g' perms
+keepmut ai run.sh 's/&& cell_kept=true/\&\& true/' cellkept
+keepmut aj run.sh 's/^cell_kept=false$/cell_kept=true/' blocked
+# 7al-7ay: what the kept answer must NOT damage (a file path, a benign env value, a cell name, an earlier cell, a missing answer). Fake tokens are
+# built from pieces here, like the ones above.
+KP_PATH="internal/business/positions/infrastructure/persistence/sqlcgen/queries2.sql.go"; KP_HEX="0123456789abcdef""0123456789abcdef""01234567"
+KP_B64="AbCd1234""AbCd1234""AbCd1234""AbCd1234""AbCd1234"; KP_AK="ak-""Zy81Qw4Lm9Xp2Rt7"; KP_FARM="zeb""ra-q"   # 7 chars: under a substring-only name (MONKEY_FARM) a value needs 8+
+kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env-name, env-value, env-key, overwrite, noanswer)
+  local w="$2" bad="" f="$2/o/a.txt" rc
+  rm -rf "$w"; mkdir -p "$w"; printf 'p %s h %s b %s mode true farm %s key %s short abc12 END' "$KP_PATH" "$KP_HEX" "$KP_B64" "$KP_FARM" "$KP_AK" >"$w/ans.txt"
+  env -i PATH="$PATH" MONKEY_MODE=true MONKEY_FARM="$KP_FARM" API_KEY="$KP_AK" SHORT_TOKEN=abc12 python3 -I -B "$1/keepcell.py" "$w/ans.txt" "$f" 65536
+  grep -qF -- "$KP_PATH" "$f" || bad="$bad path"
+  grep -qF -- "$KP_HEX" "$f" && bad="$bad hex"
+  grep -qF -- "$KP_B64" "$f" && bad="$bad b64"
+  grep -qF -- "farm $KP_FARM" "$f" || bad="$bad env-name"
+  grep -qF -- "mode true" "$f" && grep -qF -- "short abc12" "$f" || bad="$bad env-value"
+  grep -qF -- "$KP_AK" "$f" && bad="$bad env-key"
+  printf 'other' >"$w/ans2.txt"; python3 -I -B "$1/keepcell.py" "$w/ans2.txt" "$f" 65536 2>/dev/null; rc=$?
+  { [[ $rc -eq 3 ]] && grep -q '^p internal' "$f"; } || bad="$bad overwrite"
+  : >"$w/empty.txt"; KEEPCELL_REASON="timeout" python3 -I -B "$1/keepcell.py" "$w/empty.txt" "$w/o/b.txt" 65536
+  [[ "$(head -n1 "$w/o/b.txt")" == "# no answer: timeout" ]] || bad="$bad noanswer"
+  # 5 MB inputs that made a pattern superlinear: one long run, "a." x N (URL scheme restart), a JWT prefix, "eyJ" x N (a start at every offset), "a@" + "a." x N
+  local n=0 gen
+  for gen in '"a"*5500000' '"a."*2750000' '"eyJ"+"a"*5500000' '"eyJ"*1800000' '"a@"+"a."*2750000' '"a.b.c."*900000' '"password=abcdefghij "*275000'; do
+    n=$((n+1)); python3 -I -B -c "import sys; sys.stdout.write($gen)" >"$w/big$n.txt"
+    python3 -I -B "$1/limited.py" 12 -- python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 >/dev/null 2>&1 || { bad="$bad slow"; break; }
+  done
+  echo "${bad# }"
+}
+kprun() { # kprun <ed> <w> <task dir> <out> [ENV=..]...
+  local ed="$1" t="$3" o="$4"; shift 4; inroot
+  env "$@" EVAL_SKILLS_ROOT="$skills" bash "$ed/run.sh" --task "$t" --arm skill --host stub --rep 1 --out "$o" >/dev/null 2>&1
+}
+kpnames() { # kpnames <ed> <w> -> failing ids (collide, refuse, outtxt, timeout)
+  local ed="$1" w="$2" bad="" r="$2/r.jsonl" secs=$((4000 + RANDOM % 900)) c row
+  rm -rf "$w"; mkdir -p "$w"; c="$w/c"
+  REF_OUT="ANS-ONE" mktask "$c" prod-review "t-a b" heldout jsonobj >/dev/null; REF_OUT="ANS-TWO" mktask "$c" prod-review "t-a_b" heldout jsonobj >/dev/null
+  for t in "t-a b" "t-a_b"; do printf '#!/usr/bin/env bash\nexit 0\n' >"$c/prod-review/$t/grade.sh"; done
+  kprun "$ed" "$w" "$c/prod-review/t-a b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
+  kprun "$ed" "$w" "$c/prod-review/t-a_b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a_b/reference/solve.sh"
+  [[ "$(ls "$w/r/cells" 2>/dev/null | wc -l | tr -d " ")" == 2 ]] || bad="$bad collide"
+  kprun "$ed" "$w" "$c/prod-review/t-a b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
+  row="$(tail -n1 "$r")"
+  python3 -I -B -c 'import json,sys; sys.exit(0 if json.loads(sys.stdin.read()).get("cell_kept") is False else 1)' <<<"$row" 2>/dev/null || bad="$bad refuse"
+  kprun "$ed" "$w" "$c/prod-review/t-a b" "$w/res.txt" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
+  { [[ -f "$w/res.txt" && -n "$(ls "$w/res.txt.run/cells" 2>/dev/null)" ]]; } || bad="$bad outtxt"
+  REF_OUT="x" TASK_TIMEOUT=2 mktask "$c" prod-review t-slow dev good >/dev/null
+  kprun "$ed" "$w" "$c/prod-review/t-slow" "$w/slow.jsonl" STUB_MODE=timeout STUB_CHILD_SECS="$secs"
+  [[ "$(head -n1 "$w/slow/cells/t-slow__skill__1.txt" 2>/dev/null)" == "# no answer: timeout"* ]] || bad="$bad timeout"
+  echo "${bad# }"
+}
+kp="$(kpdirect "$here/lib" "$tmp/kpd-ctl" 2>&1)"; note "7al keepcell.py: a long file path survives, a 40-hex and a long base64-looking token are redacted, MONKEY_MODE=true and a short value under a secret name stay, API_KEY's value goes, an existing file is refused (rc 3), an empty answer writes '# no answer: <reason>'" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+kp="$(kpnames "$here" "$tmp/kpn-ctl" 2>&1)"; note "7am run.sh: 't-a b' and 't-a_b' keep two cells, a rerun of one triple is refused (cell_kept false), --out res.txt still keeps cells, a timed-out cell's file says '# no answer: timeout'" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
+kpmut() { # kpmut <id> <file> <sed> <want id> <fn>: mutate a copy, the case fn must name <want id>
+  local m="$tmp/kp-mut-$1" out
+  rm -rf "$m"; mkdir -p "$m/ed"; cp -R "$here/run.sh" "$here/lib" "$here/hosts" "$m/ed/"
+  sed -i.bak "$3" "$m/ed/$2"; rm -f "$m/ed/$2.bak"
+  if cmp -s "$here/$2" "$m/ed/$2"; then note "7$1 mutation applied" 1 "sed changed nothing in $2"; return; fi
+  if [[ "$5" == kpdirect ]]; then out="$(kpdirect "$m/ed/lib" "$m/w" 2>&1)"; else out="$(kpnames "$m/ed" "$m/w" 2>&1)"; fi
+  if [[ "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$4'" "$r" "got: $out"
+}
+kpmut ap lib/keepcell.py 's|^SECRET_NAME = .*|SECRET_NAME = re.compile(r"(?i)KEY\|TOKEN")|' env-name kpdirect
+kpmut aq lib/keepcell.py 's| and _env_secret(v)}| and len(v) >= 4}|' env-value kpdirect
+kpmut ar lib/keepcell.py 's|os.O_EXCL|os.O_TRUNC|' overwrite kpdirect
+kpmut as lib/keepcell.py 's|    if not text.strip():|    if False:|' noanswer kpdirect
+# 7ay-7bd: PROPERTY cases, generated at run time from a fixed seed (no secret-shaped literal here): N=200 tokens per shape embedded in a
+# sentence must be redacted at >= 99 % (>= 198/200; measured 198-200), every env-name form too, and the counter-set (200 nested file paths with
+# digits, 50 snake/camel/kebab identifiers, common literals under MONKEY_MODE-like names) must SURVIVE at 100 %. The measured rates go to $tmp/kpprop.rates.
+cat >"$tmp/kpprop.py" <<'KPPROP'
+import os, random, re, string, sys
+sys.path.insert(0, sys.argv[1])
+import keepcell as k
+rates = open(sys.argv[2], "a")
+r = random.Random(20261207)
+N = 200
+bad = []
+A = string.ascii_letters + string.digits
+B64 = A + "+/"
+U64 = A + "-_"
+for var in ("USER", "LOGNAME", "HOME"):
+    os.environ.pop(var, None)
+def g(al, n):
+    return "".join(r.choice(al) for _ in range(n))
+def one(f):  # a token that is its own secret
+    return lambda: (lambda t: (t, [t]))(f())
+HEXL = "0123456789abcdef"
+def slashed(n):  # random base64 of n chars FILTERED to those with 4+ slashes (the slash count must never spare a run)
+    while True:
+        t = g(B64, n)
+        if t.count("/") >= 4:
+            return t
+SH = {
+    "b64-40": one(lambda: g(B64, 40)), "b64-44=": one(lambda: g(B64, 43) + "="), "url64-40": one(lambda: g(U64, 40)),
+    "hex-40": one(lambda: g(HEXL, 40)), "HEX-40": one(lambda: g(HEXL.upper(), 40)),
+    "lc36-40": one(lambda: g(string.ascii_lowercase + string.digits, 40)), "b32-32": one(lambda: g(string.ascii_uppercase + "234567", 32)),
+    "uuid": one(lambda: "-".join(g(HEXL, n) for n in (8, 4, 4, 4, 12))),
+    "aws-key-id": one(lambda: "AK" + "IA" + g(string.ascii_uppercase + string.digits, 16)),
+    "github-tok": one(lambda: "gh" + "p_" + g(A, 36)),
+    "slack-tok": one(lambda: "xo" + "xb-" + g(string.digits, 12) + "-" + g(string.digits, 12) + "-" + g(A, 24)),
+    "pem": lambda: (lambda b: ("-----BEGIN " + "RSA PRIVATE KEY----- " + b + " -----END " + "RSA PRIVATE KEY-----", [b]))(g(B64, 60)),
+    "bearer": lambda: (lambda b: ("Authorization: Bear" + "er " + b, [b]))(g(U64, 40)),
+    "pg-url-pw": lambda: (lambda b: ("postgres://app:" + b + "@db.internal:5432/x", [b]))(g(A, 16)),
+    "dot-provider": lambda: (lambda b: ("ya29." + b, [b]))(g(U64, 60)),
+    "dot-cookie": lambda: (lambda a, b: (a + "." + b, [a, b]))(g(A, 32), g(U64, 43)),
+    "dot-3part": lambda: (lambda a, b, c: (a + "." + b + "." + c, [a, b, c]))(g(U64, 22), g(U64, 40), g(U64, 43)),
+    "dot-json": lambda: (lambda b: (b + ".json", [b]))(g(B64, 40)),
+    "dot-preceded": lambda: (lambda b: ("." + b, [b]))(g(B64, 40)),
+    "dot-next": lambda: (lambda b: (b + ".next", [b]))(g(U64, 40)),
+    "slash64-json": lambda: (lambda b: (b + ".json", [b]))(slashed(64)),
+    "slash88-json": lambda: (lambda b: (b + ".json", [b]))(slashed(88)),
+    "dollar-15": lambda: (lambda b: ("password=$" + b, [b]))(g(A, 15)),
+    "bcrypt-shape": lambda: (lambda b: ("password=$2b$12$" + b, [b]))(g(A + "./", 53)),
+    "numpath-.J7q9": lambda: (lambda b: (b + ".J7q9x", [b]))("/".join(g(A, r.randint(1, 3)) for _ in range(16))),
+}
+def gone(sec, out):
+    return all(x[:16] not in out and x[-16:] not in out for x in sec)
+def tally(label, hit, n=N):
+    rates.write("%s redacted %d/%d\n" % (label, hit, n))
+    if hit < 198:   # the floor: >= 99 %
+        bad.append(label)
+for name, f in SH.items():
+    hit = 0
+    for _ in range(N):
+        frag, sec = f(); hit += gone(sec, k.scrub("the value %s was seen here" % frag))
+    tally(name, hit)
+def envcase(label, name, mk):
+    hit = 0
+    for _ in range(N):
+        v = mk(); os.environ[name] = v; out = k.scrub("x %s y" % v); del os.environ[name]; hit += (v not in out)
+    tally("env-" + label, hit)
+for nm in ("APIKEY", "PASSWD", "SESSIONID"):
+    envcase(nm, nm, lambda: g(A, 31))   # 31, not 32+: a longer value is taken by the LONG rule and would not test the env rule
+envcase("API_KEY-7", "API_KEY", lambda: g(A, 7)); envcase("DB_PASSWORD-6", "DB_PASSWORD", lambda: g(A, 6))
+LC = string.ascii_lowercase
+for nm in ("PGPASSWORD", "DB_PASSWD"):
+    envcase(nm + "-12lc", nm, lambda: g(LC, 12)); envcase(nm + "-12mix", nm, lambda: g(A, 12))
+# the same names written in the TEXT, no variable set
+hit = 0
+for _ in range(N):
+    nm = r.choice(["PASSWORD", "PGPASSWORD", "passwd", "DB_PASSWD", "api_token", "client_secret"]); v = g(r.choice([LC, A]), r.randint(8, 14))
+    hit += (v not in k.scrub("%s%s%s" % (nm, r.choice(["=", ": ", " = "]), v)))
+tally("text-rule", hit)
+W = "internal business positions infrastructure persistence validation report final review order trade account margin liquidation funding venue market handler service repository adapter command query domain gateway signer snapshot replay outbox ledger settlement reconcile exposure instrument leverage collateral".split()
+def words(n):
+    ws = [r.choice(W) for _ in range(n)]
+    if r.random() < 0.5:
+        i = r.randrange(n); ws[i] += r.choice(["2", "v2", "64"])
+    return ws
+def mkpath():
+    while True:
+        p = "/".join(words(r.randint(3, 9))) + (r.choice([".go", ".sql.go", ".py", ".md", ".yaml"]) if r.random() < 0.5 else "")
+        if 32 <= len(p) <= 120:
+            return p
+def mknumpath():
+    return "/".join(g(string.digits, r.randint(1, 4)) for _ in range(16)) + r.choice([".go", ".py", ".md", ".json"])
+def mkid():
+    while True:
+        ws = words(r.randint(4, 8)); kind = r.choice("skc")
+        x = {"s": "_".join(ws), "k": "-".join(ws), "c": ws[0] + "".join(w.title() for w in ws[1:])}[kind]
+        if 32 <= len(x) <= 80:
+            return x
+def survive(label, items, fmt):
+    hit = 0
+    for t in items:
+        s = fmt % t; hit += (k.scrub(s) == s)
+    rates.write("survive %s %d/%d\n" % (label, hit, len(items)))
+    if hit != len(items):
+        bad.append("survive-" + label)
+survive("path", [mkpath() for _ in range(N)], "see %s for the finding")
+survive("numpath-ext", [mknumpath() for _ in range(N)], "see %s for the finding")
+survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
+lit = []
+for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKENIZER_MODE", "SESSIONS_ENABLED"):
+    for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
+        os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
+for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "password=${DB_PASSWORD}", "token: <your-token>", "password: ********",
+          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$db_pass_file",
+          "see 2026/12/07/0042/report.json ok", "see src/v2/x86/internal/handlers/user_service.go ok"):
+    lit.append(k.scrub(s) == s)
+rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
+if not all(lit):
+    bad.append("survive-literals")
+print(" ".join(bad))
+KPPROP
+kpprop() { # kpprop <lib dir> -> failing ids
+  python3 -I -B "$tmp/kpprop.py" "$1" "$tmp/kpprop.rates" 2>&1
+}
+: >"$tmp/kpprop.rates"
+kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"
+kppmut() { # kppmut <id> <sed> <want id>
+  local m="$tmp/kp-mut-$1" out
+  rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lib/keepcell.py" "$m/lib/"
+  sed -i.bak "$2" "$m/lib/keepcell.py"; rm -f "$m/lib/keepcell.py.bak"
+  if cmp -s "$here/lib/keepcell.py" "$m/lib/keepcell.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
+  out="$(kpprop "$m/lib")"; if [[ "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
+}
+kppmut ba 's|_entropy(v) >= 3.0|_entropy(v) >= 6.5|' b32-32
+kppmut bb 's|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' survive-path
+kppmut bc 's|SECRET_SUBSTR.search(k) and not|False and not|' env-APIKEY
+kppmut bd 's|\[0-9a-fA-F-\]+|[0-9a-fA-F]+|; s|all(c in "abcdef" for c in letters)|False|; s|    if sum(c.isdigit() for c in run) > 0.15 \* len(run):|    if False:|' uuid
+kppmut bg 's|ENV_MIN_SUBSTR and _plain(v)|ENV_MIN_SUBSTR and _plain(v) and _looks_random(v)|' env-PGPASSWORD-12lc
+kppmut bh 's|    if _glued_path(run, m.string, m.end()):|    if (m.start() > 0 and m.string[m.start() - 1] == ".") or _glued_path(run, m.string, m.end()):|' dot-preceded
+kppmut bi 's|\[a-z\]{1,5}(?!\[A-Za-z0-9\])|[A-Za-z0-9]|' numpath-.J7q9
+kppmut bk 's|_wordy(run) or _segments_ok(run))|_wordy(run) or run.count("/") >= 4)|' slash64-json
+kppmut bl 's|VARREF.fullmatch(val) or val.startswith("$(")|val.startswith("$")|' dollar-15
+kppmut bj 's|    text = NAMEVAL.sub(_nameval, text)|    pass|' text-rule
+kppmut be 's|^ENV_MIN = 6|ENV_MIN = 8|' env-API_KEY-7
+kpmut an lib/keepcell.py 's|    if _glued_path(run, m.string, m.end()):|    if False:|; s|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' path kpdirect
+kpmut ax lib/keepcell.py 's|(?<!\[A-Za-z0-9._%+-\])||; s|{1,64}@|+@|' slow kpdirect
+kpmut ay lib/keepcell.py 's|{0,31}://|*://|' slow kpdirect
+kpmut az lib/keepcell.py 's|(?<!\[A-Za-z0-9_-\])eyJ|eyJ|; s|{8,4096}|{8,}|g' slow kpdirect
+kpmut at run.sh 's|"".join("%%%02X" % b for b in m.group(0).encode())|"_"|' collide kpnames
+kpmut au run.sh 's|cells_base="\$out.run"|cells_base="$out"|' outtxt kpnames
+kpmut av run.sh 's|no_answer="timeout"|no_answer="unknown"|' timeout kpnames
+# 7ak: results/ is git-ignored (a hermetic temp repo holding the real .gitignore; the mutant drops the results line)
+igcheck() { local r="$1" rc; rm -rf "$r"; mkdir -p "$r/benchmarks/eval"; cp "$2" "$r/benchmarks/eval/.gitignore"
+  ( cd "$r" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q . && git check-ignore -q benchmarks/eval/results/run1/cells/a.txt \
+    && ! GIT_CONFIG_GLOBAL=/dev/null git check-ignore -q benchmarks/eval/results/.gitkeep ); }
+igcheck "$tmp/ig-ok" "$here/.gitignore"; note "7ak kept cells under results/ are git-ignored (the .gitkeep placeholder is not)" $? "check-ignore"
+grep -v '^/results/\*$' "$here/.gitignore" >"$tmp/ig-mut.gitignore"; igcheck "$tmp/ig-bad" "$tmp/ig-mut.gitignore"; if [[ $? -ne 0 ]]; then r=0; else r=1; fi; note "7al mutant (results/ ignore line removed) is RED" "$r" "still ignored"
 
 # ---- 8: report -----------------------------------------------------------------
 mkrep() { # mkrep <file> : synthetic rows, 10 tasks x 2 reps per arm
@@ -1593,7 +1957,7 @@ runfx() { # runfx <mode> [env...] -> $KX (TMPDIR of the run), row in $KX.jsonl, 
 for m in perms500 perms000 uchg; do
   if [[ $m == uchg ]] && ! command -v chflags >/dev/null 2>&1; then continue; fi
   runfx "$m"; python3 -I -B "$here/lib/scrub.py" reset "$KX"
-  left="$(find "$KX" -mindepth 1 | head -3 | tr '\n' ' ')"
+  left="$(find "$KX" -mindepth 1 -not -path "$KX/cells" -not -path "$KX/cells/*" | head -3 | tr '\n' ' ')"
   if [[ $KXRC -eq 0 && -z "$left" && -z "$(s21find "$KX")" && "$(rowval "$KX.jsonl" error)" != scrub-failed* && "$(nrows "$KX.jsonl")" == 1 ]]; then ok=0; else ok=1; fi
   note "21b/$m run.sh: after a chmod/uchg/hard-link attack the cell is removed (nothing left under the temp root, no credential byte anywhere)" $ok "rc=$KXRC left=[$left] row-error=$(rowval "$KX.jsonl" error)"
 done
@@ -2000,7 +2364,7 @@ note "23-5a a 15-char JSON value is NOT treated as a secret: its text stays, no 
 for h in codex claude; do
   t23 "$h" clean "$good" EVAL_KEEP=1
   if [[ $T23RC -eq 0 && "$(v23 error)" == grader-skipped ]] && ! grep -q 'REDACTED\|error_before\|credential_paths' "$R23" && python3 -I -B -c 'import json,sys
-need = set("task skill split kind language output_valid arm host model rep pass metrics tokens_in tokens_out cost_usd duration_s exit timed_out sandbox order_seed skill_sha harness_sha ts error".split())
+need = set("task skill split kind language output_valid arm host model rep pass metrics tokens_in tokens_out cost_usd duration_s exit timed_out sandbox order_seed skill_sha harness_sha ts error cell_kept".split())
 sys.exit(0 if set(json.loads(open(sys.argv[1]).readline())) == need else 1)' "$R23"; then ok=0; else ok=1; fi
   note "23-5b/$h a clean run: the row has exactly the pre-change keys (no error_before, no credential_paths), no [REDACTED]" $ok "rc=$T23RC row=$(cut -c1-200 "$R23")"
 done

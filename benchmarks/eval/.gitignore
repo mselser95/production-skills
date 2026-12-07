@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+# kept cell answers and rows of real runs (local evidence, never committed); only the placeholder is tracked
+/results/*
+!/results/.gitkeep
