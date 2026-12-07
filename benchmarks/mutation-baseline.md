@@ -51,7 +51,7 @@ here would be a threshold nobody derived.
 | `template-digest-selftest.sh` | 8 |
 | `probe-self-gate-selftest.sh` | 29 |
 | `assemble-multi-unit-selftest.sh` | 155 |
-| `assembled-unit-broker-cache-selftest.sh` | 47 |
+| `assembled-unit-broker-cache-selftest.sh` | 55 |
 | `assembled-unit-db-selftest.sh` | 35 |
 | `assembled-unit-mongo-verify-selftest.sh` | 6 |
 | `assembled-unit-clickhouse-selftest.sh` | 15 |
@@ -88,6 +88,7 @@ here would be a threshold nobody derived.
 | `mutation-baseline-selftest.sh` | 34 |
 | `plan-dag-selftest.sh` | 347 |
 | `pr-workflow-graph-selftest.sh` | 80 |
+| `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `run-once-selftest.sh` | 186 |
 | `selection-to-assemble-selftest.sh` | 89 |
@@ -104,4 +105,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7741** |
+| **total** | **7816** |

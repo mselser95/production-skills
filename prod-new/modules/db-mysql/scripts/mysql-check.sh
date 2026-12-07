@@ -226,26 +226,15 @@ def _main(R, MANIFEST, ONLY):
             if json.loads(rd(R + "/module.json")) != WANT: fail("MODULE-JSON", "manifest differs from the db-mysql contract")
         except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
     # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit (flow or block entries, keys in any order).
-    def repo_units(text):
-        """The `units:` list of a repo.yaml, flow ({ k: "v", ... }) or block (- k: v / k: v) entries, keys in any order."""
-        units, cur, inu = [], None, False
-        for raw in text.splitlines():
-            l = re.sub(r"\s+#.*$", "", raw).rstrip()
-            if not l.strip() or l.lstrip().startswith("#"): continue
-            if re.match(r"^units:\s*$", l): inu = True; continue
-            if not inu: continue
-            if not l[0].isspace() and not l.startswith("-"): inu = False; continue
-            kv = lambda s: {k: v.strip().strip("\"'") for k, v in re.findall(r"([A-Za-z_]+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)", s)}
-            m = re.match(r"^\s*-\s*\{(.*)\}\s*$", l)
-            if m: units.append(kv(m.group(1))); cur = None; continue
-            m = re.match(r"^\s*-\s*([A-Za-z_]+:.*)$", l)
-            if m: cur = kv(m.group(1)); units.append(cur); continue
-            m = re.match(r"^\s+([A-Za-z_]+:.*)$", l)
-            if m and cur is not None: cur.update(kv(m.group(1)))
-        return units
     if os.path.isfile(R + "/repo.yaml"):
-        if {"id": "mysql", "kind": "database", "language": "mysql", "path": "mysql"} not in [{k: x.get(k) for k in ("id", "kind", "language", "path")} for x in repo_units(rd(R + "/repo.yaml"))]:
-            fail("REPO-YAML", "repo.yaml has no unit database/database/mysql path mysql")
+        sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts")
+        try: import repo_units
+        except Exception as e: repo_units = None; fail("REPO-YAML", "scripts/repo_units.py is missing or unreadable (%s); a repo.yaml cannot be checked without it" % e)
+        if repo_units is not None:
+            try:
+                if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "mysql", "kind": "database", "language": "mysql", "path": "mysql"}):
+                    fail("REPO-YAML", "repo.yaml has no unit database/database/mysql path mysql")
+            except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
 
     # IMAGE-PIN / STALE
     il = lock(M + "/image.lock"); ol = lock(O + "/image.lock")
@@ -552,7 +541,8 @@ def _main(R, MANIFEST, ONLY):
             if PRIV.search(ln): fail("ROLE", "%s: SQL privilege statement in a shell file (only bootstrap/10-roles.sql may): %s" % (p[len(R)+1:], ln.strip()[:60]))
 
     # ---------- TREE: the unit's directory listing is an allowlist (compose reads override/.env files, mariadbd reads option files) ----------
-    MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh"]
+    MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh",
+                      "scripts/repo_units.py"]   # repo_units.py is the shared repo.yaml parser (identical in every module; a python file, so it is not scanned as shell)
     if MANIFEST and ONLY in ("", "TREE"):
         for dp, dn, fn in os.walk(R + "/scripts"):
             for f in fn:
@@ -613,7 +603,8 @@ def _main(R, MANIFEST, ONLY):
             files_ += [os.path.join(dp, f) for f in fn if f.endswith(".sh")]
         # scripts/ is shared with other units in an assembled repo: scan the files THIS module ships (the fixed list below); in the module tree
         # (--manifest) scan every scripts/**.sh, and the TREE rule refuses any file that is not on the list, so a new script cannot ship unscanned
-        for f_ in MODULE_SCRIPTS: files_.append(R + "/" + f_)
+        for f_ in MODULE_SCRIPTS:
+            if f_.endswith(".sh"): files_.append(R + "/" + f_)
         if MANIFEST:
             for dp, dn, fn in os.walk(R + "/scripts"):
                 files_ += [os.path.join(dp, f) for f in fn if f.endswith(".sh")]
