@@ -7,6 +7,9 @@ ddia2:ch14	Doing the Right Thing	Kleppmann et al.	2026	O'Reilly	https://www.orei
 ddia1:ch05	Replication	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	replication
 ddia1:ch06	Partitioning	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	partitioning
 ddia1:ch07	Transactions	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	transactions
+ddia1:ch10	Batch Processing	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	analytics
+ddia1:ch11	Stream Processing	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	distributed	queues/streams
+ddia1:ch12	The Future of Data Systems	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	architecture
 paper:access-path-selection-relational	Access Path Selection in a Relational Database Management System	Selinger et al.	1979	SIGMOD 1979: ACM SIGMOD International Conference on Management of Data	https://doi.org/10.1145/582095.582099	monolith	databases/query
 paper:all-aboard-databus	All Aboard the Databus!	Das et al.	2012	SoCC '12: ACM Symposium on Cloud Computing	https://doi.org/10.1145/2391229.2391247	distributed	queues/streams
 paper:all-file-systems-not	All File Systems Are Not Created Equal	Pillai et al.	2014	OSDI	http://research.cs.wisc.edu/wind/Publications/alice-osdi14.pdf	monolith	storage

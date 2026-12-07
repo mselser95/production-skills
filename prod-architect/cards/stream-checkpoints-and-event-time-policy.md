@@ -20,6 +20,7 @@ Scale: Tune checkpoints when state exceeds what restores within your recovery ta
 ## Avoid
 - Using processing time for results someone compares across reruns. [own: a rerun assigns different arrival times, so windows differ]
 - A watermark tuned to the worst straggler seen once, which delays every window. [own: window latency grows by the full lateness allowance]
+- Trusting a device clock for event time on clients that buffer while offline: record the occurred time and send time by the device clock and the receive time by the server clock, then shift the occurred time by (receive - send), accepting that this assumes small network delay and no drift in between. [cite: ddia1:ch11]
 ## Trade-offs
 Frequent checkpoints shorten replay and cost steady throughput; a long lateness allowance gives complete windows and delays output.
 ## Failure modes

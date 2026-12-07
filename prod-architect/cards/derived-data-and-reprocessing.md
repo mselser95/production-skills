@@ -18,6 +18,7 @@ Scale: A full rebuild takes log size / replay rate and must be shorter than the 
 - Version the derivation code; a bug fix means rebuilding from the log with the new version, not patching rows by hand. [own: hand patches are lost at the next rebuild]
 - Track lag per derived store as offset behind the log head, with a budget. [own: lag is the staleness users see] [tools: broker-kafka]
 - Treat caches as derived data and set a time to live as a backstop to invalidation. [own: invalidation can be missed, expiry cannot] [tools: cache-redis]
+- Keep the previous version of each rebuilt output beside the new one and run a comparison job (row counts, distribution of key fields) before the switch, so a bad derivation is undone by repointing to the old version, not by repairing rows. [cite: ddia1:ch10]
 ## Avoid
 - Writing to the database and the index in one request without a log. [own: a crash between the two writes leaves them different]
 - A derived store that accepts direct writes. [own: those writes vanish at the next rebuild]

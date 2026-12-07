@@ -20,6 +20,7 @@ Scale: Review each store once it holds data on more than 10000 people or any cat
 ## Avoid
 - Keeping data just in case it is useful later. [cite: ddia2:ch14]
 - Treating consent as a click-through that users cannot refuse without losing the service. [cite: ddia2:ch14]
+- Assuming that dropping a protected attribute removes its effect: location, network address or similar fields can stand in for it, so before a model or rule uses them compare outcome rates between groups and keep a route for the affected person to contest an individual decision. [cite: ddia1:ch12]
 ## Trade-offs
 Less retention lowers breach impact and legal exposure and removes history that analysis or debugging could have used; it needs a deletion pipeline that works.
 ## Failure modes
