@@ -13,7 +13,7 @@ Scale: Reconciliation pays when more than 10 workloads change per day or nodes f
 ## Choose
 - Store desired state as objects and let independent controllers loop: read the observed state, compute the difference, act, repeat. [cite: paper:borg-omega-kubernetes] [tools: infra-kubernetes]
 - Make each controller level-triggered, driven by the current difference and not by a missed event, so a restart recovers by reading state. [own: an edge-triggered handler loses any event dropped during its downtime]
-- When several schedulers must run in parallel, give them a shared view of state and commit with optimistic checks that retry on conflict, as Omega did. [cite: paper:borg-omega-kubernetes]
+- When several schedulers must run in parallel, give them a shared view of state and commit with optimistic checks that retry on conflict, as Omega did. [cite: paper:borg-omega-kubernetes] [cite: paper:omega]
 - Group workloads by labels that queries select on, instead of a fixed hierarchy, so ownership overlaps can be expressed. [cite: paper:borg-omega-kubernetes]
 - Give every workload instance its own network address so port allocation is not a scheduling concern. [cite: paper:borg-omega-kubernetes]
 ## Avoid

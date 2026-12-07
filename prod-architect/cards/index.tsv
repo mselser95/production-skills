@@ -179,3 +179,7 @@ paper:haystack	Finding a Needle in Haystack: Facebook's Photo Storage	Beaver et 
 paper:f4	f4: Facebook's Warm BLOB Storage System	Muralidhar et al.	2014	OSDI	https://www.usenix.org/conference/osdi14/technical-sessions/presentation/muralidhar	distributed	storage
 paper:crush	CRUSH: Controlled, Scalable, Decentralized Placement of Replicated Data	Weil et al.	2006	SC	https://ceph.com/assets/pdfs/weil-crush-sc06.pdf	distributed	partitioning
 paper:serverless-one-step-forward	Serverless Computing: One Step Forward, Two Steps Back	Hellerstein et al.	2019	CIDR (arXiv:1812.03651)	https://arxiv.org/abs/1812.03651	distributed	deployment
+paper:sparrow	Sparrow: Distributed, Low Latency Scheduling	Ousterhout et al.	2013	SOSP	https://people.eecs.berkeley.edu/~matei/papers/2013/sosp_sparrow.pdf	distributed	scheduling
+paper:omega	Omega: flexible, scalable schedulers for large compute clusters	Schwarzkopf et al.	2013	EuroSys	https://research.google/pubs/omega-flexible-scalable-schedulers-for-large-compute-clusters/	distributed	scheduling
+paper:dryad	Dryad: Distributed Data-parallel Programs from Sequential Building Blocks	Isard et al.	2007	EuroSys	https://www.microsoft.com/en-us/research/publication/dryad-distributed-data-parallel-programs-from-sequential-building-blocks/	distributed	batch
+paper:cloud-programming-simplified	Cloud Programming Simplified: A Berkeley View on Serverless Computing	Jonas et al.	2019	arXiv:1902.03383	https://arxiv.org/abs/1902.03383	distributed	deployment

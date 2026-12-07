@@ -19,6 +19,7 @@ Scale: Below roughly 10 deployable services on steady traffic, plain hosts usual
 - Use functions only for spiky or rare work that tolerates a cold start; large images are fetched lazily in chunks and cached, which is how a function platform shortens a start. [cite: paper:demand-container-loading-aws]
 - Keep image size small and start paths short, because start time is the cost the scheduler and the function platform both pay on every placement. [own: pulling an uncached image adds start time on every new node]
 - Keep data-heavy and state-holding work off function platforms, because functions are short-lived, exchange data through slow storage and ship data to code. [cite: paper:serverless-one-step-forward]
+- Test a workload against the four limits the Berkeley view lists for functions (storage for fine-grained operations, fine-grained coordination, standard communication patterns, predictable performance) before choosing them; where one binds, expect a VM-based service beside the functions. [cite: paper:cloud-programming-simplified]
 ```yaml
 # fragment: only the keys that carry the decision
 apiVersion: apps/v1
