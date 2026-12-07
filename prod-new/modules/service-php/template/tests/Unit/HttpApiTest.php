@@ -9,6 +9,7 @@ namespace App\Tests\Unit;
 use App\Shell\Http\ErrorBoundary;
 use App\Shell\Http\Pipeline;
 use App\Tests\Support\Harness;
+use App\Tests\Support\TempFiles;
 use Nyholm\Psr7\Response;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
@@ -67,14 +68,14 @@ final class HttpApiTest extends TestCase
         $h = new Harness();
         self::assertSame(200, $h->send('GET', '/healthz')->getStatusCode());
         self::assertSame(200, $h->send('GET', '/readyz')->getStatusCode());
-        touch($h->drainFile);
+        TempFiles::touch($h->drainFile);
         try {
             $r = $h->send('GET', '/readyz');
             self::assertSame(503, $r->getStatusCode());
             self::assertSame('{"status":"draining"}', (string) $r->getBody());
             self::assertSame(200, $h->send('GET', '/healthz')->getStatusCode());
         } finally {
-            unlink($h->drainFile);
+            TempFiles::remove($h->drainFile);
         }
         self::assertSame(200, $h->send('GET', '/readyz')->getStatusCode());
         $h->service->readiness->drain();

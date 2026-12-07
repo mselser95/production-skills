@@ -55,11 +55,11 @@ contract test compares both directions.
 What is pinned, and what pins the pins. Most files are PINNED by sha256 in `gates/unit-check.py` (`Makefile`, `unit.mk`,
 `Dockerfile`, `image.lock`, `.gitignore`, the workflow, `docker/*`, `phpstan.neon`, `deptrac.yaml`, `infection.json5`,
 `phpunit.xml.dist`, the formatter config, the FrankenPHP stub, and in `gates/` the scripts `in-php.sh`, `image.sh`,
-`unit-check.sh`, `policy.php`, `assert-junit.php`, `assert-infection.php`, `base-check.sh`, `repin.sh`, plus
-`tests/Support/ZoneScanner.php` and `tests/Architecture/BoundariesTest.php`) and every locked package is pinned by a hash of
+`unit-check.sh`, `policy.php`, `run-tests.php`, `assert-infection.php`, `base-check.sh`, `repin.sh`, plus
+`tests/Support/{ZoneScanner,Verdict,TempFiles}.php` and `tests/Architecture/BoundariesTest.php`) and every locked package is pinned by a hash of
 its source, dist, version, autoload, bin and plugin class (the LOCK table). `gates/unit-check.py` itself CANNOT be pinned by
 itself, so on `pull_request` the workflow runs the BASE ref's `gates/base-check.sh`: it fails when the pull request's copy of
-`gates/unit-check.py` differs from the base ref's outside the two tables, then runs the BASE ref's check over the pull request's
+`gates/unit-check.py` differs from the base ref's outside the two tables (exactly one BEGIN/END marker pair each and a strict line grammar inside, parsed by the BASE copy), then runs the BASE ref's check over the pull request's
 tree with the pull request's tables; every moved pin is printed as a `::notice::pin moved` annotation for the reviewer, and a
 pinned file edited without moving its pin fails. Residual that code cannot close: a pull request is judged by its OWN
 workflow file, so protect `.github/` and `gates/` with CODEOWNERS or a required workflow, and the very first adoption of the
@@ -87,8 +87,23 @@ After a DELIBERATE edit of a pinned file or of `composer.lock` run `gates/repin.
   functions, zone classes, exception types; no variable functions or classes, no callable type, no string callables, no output,
   `exit`, include, static state, backticks, floats); the shell may not read the environment outside `src/Shell/Config.php`;
   test files may not `exit`, register shutdown functions, skip, mark incomplete or declare `#[Requires*]`.
-* A test run is green only when the RUNNER's report says so: `composer test` deletes `build/junit.xml`, runs PHPUnit with
-  `failOnSkipped/Incomplete/Risky/Warning/Deprecation` and strict-about-no-assertions, then `gates/assert-junit.php` requires
-  tests > 0, assertions > 0, and no errors, failures or skips in the report (an exit forced by test code leaves no report).
-  `composer mutation` likewise requires zero errored, syntax-error and timed-out mutants (`gates/assert-infection.php`).
+* A test run is green only when the PARENT process says so: `composer test` runs `gates/run-tests.php`, which starts PHPUnit as a
+  child, captures its exit status and console from pipes, has it write the JUnit report to a private directory the parent
+  created (outside the tree, path not in the environment), and `tests/Support/Verdict.php` requires all three to agree: status 0,
+  exactly one `OK (n tests, m assertions)` line and no FAILURES/ERRORS/WARNINGS block, and a report with tests > 0, assertions > 0
+  and no errors, failures or skips whose totals equal the console's. Test code cannot forge the console of an earlier failure.
+  Test sources also pass an allowlist policy: no dynamic callables (call_user_func, variable functions or methods, `new $c`,
+  `Closure::fromCallable`, callbacks that are not closure literals, callable strings), no pcntl, no writes outside
+  `TempFiles`, no shutdown functions. Residual: a same-user test process could still read other temp files.
+  `composer mutation` requires zero errored, syntax-error and timed-out mutants (`gates/assert-infection.php`).
+* Source files: exactly one non-bracketed namespace per file, equal to its path; no function or constant definitions anywhere
+  (the allowlist is empty), no `define`/`function_exists`; Core and Orchestration take no OS, PHP-version or path constants
+  and no `getTraceAsString`.
+* Lock origin: `ORIGINS` in `gates/unit-check.py` lists every locked package with the owner/repo of its source AND dist and its
+  autoload files; every locked package must be in the dependency closure of `composer.json`. `gates/repin.sh` never rewrites
+  `ORIGINS`; editing it (or any code in the check) FAILS the base-ref check by design, so a new package or origin is a
+  maintainer-merged change.
+* Monorepo: the shipped workflow gates a unit at the repository root. A unit under `services/<id>` is gated only by a caller
+  workflow at the repository root that calls `./.github/workflows/php-unit.yml` with `working-directory: services/<id>`; the
+  assembler does not generate one, and the hermetic check fails (`workflow-caller`) when a nested unit has none.
 * Readiness during drain: `/readyz` answers 503 as soon as the file `APP_DRAIN_FILE` exists (the pre-stop hook touches it).

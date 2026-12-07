@@ -18,7 +18,7 @@ def rule(fn):
 
 
 NEUTER = os.environ.get("PHPCHECK_NEUTER", "")
-RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "build-outputs", "observability", "metric-names", "secrets", "manifest"]
+RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "workflow-caller", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "build-outputs", "observability", "metric-names", "secrets", "manifest"]
 
 
 def fail(r, why):
@@ -70,7 +70,7 @@ def wf_rel():
 # ---------------------------------------------------------------- the pinned file set
 SOURCE_DIRS = ("src", "tests", "public")  # only .php files
 EXPECTED = {
-    "gates/assert-junit.php", "gates/assert-infection.php", "gates/repin.sh", "gates/policy.php", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php",
+    "gates/run-tests.php", "gates/assert-infection.php", "gates/repin.sh", "gates/policy.php", "gates/base-check.sh", "tests/Support/Verdict.php", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php",
     ".gitignore", ".php-cs-fixer.dist.php", "Dockerfile", "Makefile", "README.md", "composer.json", "composer.lock",
     "deptrac.yaml", "image.lock", "infection.json5", "phpstan.neon", "phpunit.xml.dist", "production.yaml", "unit.mk",
     ".github/workflows/php-unit.yml", "docker/Caddyfile", "docker/php-prod.ini", "gates/in-php.sh", "gates/image.sh",
@@ -180,7 +180,7 @@ SCRIPTS = {
     "fmt": "php-cs-fixer fix --config=.php-cs-fixer.dist.php",
     "stan": "phpstan analyse --configuration=phpstan.neon --memory-limit=512M --no-progress",
     "boundaries": ["deptrac analyse --config-file=deptrac.yaml --no-progress --fail-on-uncovered", "php gates/policy.php"],
-    "test": ["php gates/assert-junit.php --clear build/junit.xml", "phpunit --configuration phpunit.xml.dist --log-junit=build/junit.xml", "php gates/assert-junit.php build/junit.xml"],
+    "test": "php gates/run-tests.php",
     "coverage": "PROP_RUNS=20 XDEBUG_MODE=coverage phpunit --configuration phpunit.xml.dist --coverage-xml=build/coverage/coverage-xml --log-junit=build/coverage/junit.xml",
     "mutation": ["@coverage", "php gates/assert-infection.php --clear build/infection-summary.log", "PROP_RUNS=20 infection --configuration=infection.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0", "php gates/assert-infection.php build/infection-summary.log"],
     "check": ["@fmt:check", "@stan", "@boundaries", "@test"],
@@ -270,12 +270,9 @@ def composer_lock():
             fail(r, "%s: dist must be an https GitHub archive of a 40-hex commit" % n)
         if FORBIDDEN_PKG.match(n):
             fail("forbidden-deps", "%s is locked (a framework or runtime the template excludes)" % n)
-        for k in ("scripts",):
-            if k in p and n not in ("phpstan/phpstan",):
-                pass
     if (d.get("config", {}).get("allow-plugins") or {}) != {n: False for n in plugins}:
         fail("plugins-allowlist", "config.allow-plugins must list every locked composer-plugin (%s) and set each to false" % sorted(plugins))
-    if lock.get("minimum-stability") != "stable" or lock.get("prefer-stable") not in (False, None) and False:
+    if lock.get("minimum-stability") != "stable":
         fail(r, "minimum-stability must be stable")
     if lock.get("platform", {}).get("php") != "~8.6.0":
         fail(r, "lock platform php must be ~8.6.0")
@@ -308,24 +305,46 @@ def caret_ok(constraint, version):
 
 @rule
 def lock_sources():
-    """Decision: every locked package, dev tools included (they run in the gates), is pinned WHOLESALE by a hash of its
-    source, dist, version, type, autoload, bin and plugin class (LOCK table, rewritten only by gates/repin.sh); the
-    structure of source and dist is also checked on its own so that a repin of a bad lock is visible to a reviewer."""
+    """Decision: the lock is pinned three ways. (1) ORIGINS, a hand-reviewed table that repin never rewrites: every locked
+    package, dev tools included, must be listed with the owner/repo of BOTH its source and its dist and the exact
+    autoload.files it may carry; a package missing from either side fails, and editing ORIGINS makes the base-ref check
+    FAIL (always, no exception: a change of origin is a reviewed, maintainer-merged act). (2) Every locked package must be
+    in the dependency closure of composer.json, computed from the lock's own require maps (no orphan). (3) The LOCK hash
+    table covers the rest (version, type, autoload, bin, plugin class); repin rewrites it and base-check prints the move."""
     r = "lock-sources"
     lock, d = jload("composer.lock", r), jload("composer.json", r)
     if not isinstance(lock, dict) or not isinstance(d, dict):
         return
     pk = {p.get("name"): p for p in lock.get("packages", []) + lock.get("packages-dev", [])}
+    for n in sorted(set(pk) - set(ORIGINS)):
+        fail(r, "%s is locked but has no entry in ORIGINS (a new package or origin is a reviewed edit of that table)" % n)
+    for n in sorted(set(ORIGINS) - set(pk)):
+        fail(r, "%s is listed in ORIGINS but not locked" % n)
     for n, p in pk.items():
-        src, dist = p.get("source") or {}, p.get("dist") or {}
-        ms = re.fullmatch(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?", str(src.get("url", "")))
-        md = re.fullmatch(r"https://api\.github\.com/repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/zipball/([0-9a-f]{40})", str(dist.get("url", "")))
-        if n == "phpstan/phpstan" and not src:  # the phar-only package ships no source entry; its dist is still checked
-            if not md or "/".join(md.group(1, 2)) != n or md.group(3) != dist.get("reference"):
-                fail(r, "%s: dist must be the package's own GitHub archive at its 40-hex commit" % n)
+        if n not in ORIGINS:
             continue
-        if not ms or not md or ms.group(1, 2) != md.group(1, 2) or src.get("reference") != dist.get("reference") or md.group(3) != dist.get("reference"):
-            fail(r, "%s: source and dist must be the same GitHub repository at the same 40-hex commit" % n)
+        repo, files = ORIGINS[n]
+        src, dist = p.get("source") or {}, p.get("dist") or {}
+        ms = re.fullmatch(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\.git)?", str(src.get("url", "")))
+        md = re.fullmatch(r"https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/zipball/([0-9a-f]{40})", str(dist.get("url", "")))
+        if not md or md.group(1) != repo or md.group(2) != dist.get("reference"):
+            fail(r, "%s: dist must be the GitHub archive of %s at its own 40-hex commit" % (n, repo))
+        if src and (not ms or ms.group(1) != repo or src.get("reference") != dist.get("reference")):
+            fail(r, "%s: source must be github.com/%s at the same commit as dist" % (n, repo))
+        if not src and n != "phpstan/phpstan":
+            fail(r, "%s: a locked package without a source entry" % n)
+        got = tuple(sorted((p.get("autoload") or {}).get("files", [])))
+        if got != tuple(files):
+            fail(r, "%s: autoload.files %s differ from the reviewed ORIGINS entry %s" % (n, list(got), list(files)))
+    seen, todo = set(), [n for sect in ("require", "require-dev") for n in (d.get(sect) or {})]
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in pk:
+            continue
+        seen.add(n)
+        todo += list((pk[n].get("require") or {}))
+    for n in sorted(set(pk) - seen):
+        fail(r, "%s is locked but not in the dependency closure of composer.json (an orphan package)" % n)
     for sect in ("require", "require-dev"):
         for n, c in (d.get(sect) or {}).items():
             if n == "php" or n.startswith("ext-") or n not in pk:
@@ -335,7 +354,28 @@ def lock_sources():
     have, want = lock_table(), {l.split("  ", 1)[1]: l.split("  ", 1)[0] for l in LOCKPINS}
     for n in sorted(set(have) | set(want)):
         if have.get(n) != want.get(n):
-            fail(r, "%s: %s (source, dist, version, autoload, bin or plugin class differs from the pinned table; run gates/repin.sh after reviewing the lock diff)" % (n, "not pinned" if n not in want else "pinned but no longer locked" if n not in have else "changed"))
+            fail(r, "%s: %s (version, autoload, bin or plugin class differs from the pinned table; run gates/repin.sh after reviewing the lock diff)" % (n, "not pinned" if n not in want else "pinned but no longer locked" if n not in have else "changed"))
+
+
+@rule
+def workflow_caller():
+    """The shipped workflow gates a unit at the repository root. A unit nested in a repository (a .git above it) is gated only
+    when a caller workflow at the repository root calls it with this unit's working-directory: fail closed without one."""
+    r = "workflow-caller"
+    top = os.path.dirname(D)
+    while top != os.path.dirname(top) and not os.path.isdir(os.path.join(top, ".git")):
+        top = os.path.dirname(top)
+    if top == os.path.dirname(top) or os.path.isdir(os.path.join(D, ".git")) or top == D:
+        return
+    rel = os.path.relpath(D, top)
+    wfs = os.path.join(top, ".github", "workflows")
+    callers = []
+    for f in sorted(os.listdir(wfs)) if os.path.isdir(wfs) else []:
+        t = open(os.path.join(wfs, f), encoding="utf-8", errors="replace").read()
+        if f != "php-unit.yml" and re.search(r"uses:\s*\./\.github/workflows/php-unit\.yml", t) and re.search(r"working-directory:\s*[\"']?%s[\"']?\s" % re.escape(rel), t):
+            callers.append(f)
+    if not callers:
+        fail(r, "this unit sits at %s inside a repository but no workflow at the repository root calls php-unit.yml with working-directory: %s (the unit would never be gated)" % (rel, rel))
 
 
 # ---------------------------------------------------------------- phpstan.neon (a parsed subset)
@@ -604,6 +644,150 @@ def make_invocations():
 
 
 GATE_PINS = {}  # (kept for the unit-check.py comparison)
+TABLE_OPEN = {"PINS": "PINS = {", "LOCK": "LOCKPINS = ["}
+TABLE_CLOSE = {"PINS": "}", "LOCK": "]"}
+TABLE_ENTRY = {"PINS": re.compile(r'    "[A-Za-z0-9_./-]+": "[0-9a-f]{64}",?'), "LOCK": re.compile(r'    "[0-9a-f]{64}  [A-Za-z0-9_./-]+",?')}
+
+
+def split_tables(text):
+    """(outside, {tag: parsed table}): exactly ONE begin and ONE end marker line per table, in order, a body that matches the
+    strict line grammar and nothing else. `outside` is the file with each body replaced by a placeholder; the loader and the
+    base-ref check both go through this one function."""
+    lines = text.split("\n")
+    spans, last = {}, -1
+    for tag in ("PINS", "LOCK"):
+        b = [i for i, l in enumerate(lines) if l.strip() == "# %s-BEGIN" % tag]
+        e = [i for i, l in enumerate(lines) if l.strip() == "# %s-END" % tag]
+        if len(b) != 1 or len(e) != 1 or lines[b[0]] != "# %s-BEGIN" % tag or lines[e[0]] != "# %s-END" % tag or not last < b[0] < e[0]:
+            raise ValueError("%s table: exactly one BEGIN and one END marker line, in order, are required" % tag)
+        body = lines[b[0] + 1:e[0]]
+        if len(body) < 2 or body[0] != TABLE_OPEN[tag] or body[-1] != TABLE_CLOSE[tag] or not all(TABLE_ENTRY[tag].fullmatch(l) for l in body[1:-1]):
+            raise ValueError("%s table: a body line outside the strict grammar" % tag)
+        spans[tag] = (b[0], e[0], body)
+        last = e[0]
+    out, parsed, pos = [], {}, 0
+    for tag in ("PINS", "LOCK"):
+        b, e, body = spans[tag]
+        out += lines[pos:b + 1] + ["<%s TABLE>" % tag]
+        pos = e
+        parsed[tag] = json.loads("\n".join(body).split(" = ", 1)[1])
+    return "\n".join(out + lines[pos:]), parsed
+
+
+ORIGINS = {  # package -> (owner/repo of BOTH source and dist, its autoload.files). Reviewed by hand; never rewritten by repin.
+    "brick/math": ("brick/math", ()),
+    "clue/ndjson-react": ("clue/reactphp-ndjson", ()),
+    "colinodell/json5": ("colinodell/json5", ("src/global.php",)),
+    "composer/pcre": ("composer/pcre", ()),
+    "composer/semver": ("composer/semver", ()),
+    "composer/xdebug-handler": ("composer/xdebug-handler", ()),
+    "deptrac/deptrac": ("deptrac/deptrac", ()),
+    "doctrine/deprecations": ("doctrine/deprecations", ()),
+    "ergebnis/agent-detector": ("ergebnis/agent-detector", ()),
+    "evenement/evenement": ("igorw/evenement", ()),
+    "fidry/cpu-core-counter": ("theofidry/cpu-core-counter", ()),
+    "friendsofphp/php-cs-fixer": ("PHP-CS-Fixer/PHP-CS-Fixer", ()),
+    "giorgiosironi/eris": ("giorgiosironi/eris", ("src/Generator/functions.php",)),
+    "infection/abstract-testframework-adapter": ("infection/abstract-testframework-adapter", ()),
+    "infection/extension-installer": ("infection/extension-installer", ()),
+    "infection/include-interceptor": ("infection/include-interceptor", ()),
+    "infection/infection": ("infection/infection", ()),
+    "infection/mutator": ("infection/mutator", ()),
+    "jetbrains/phpstorm-stubs": ("JetBrains/phpstorm-stubs", ("PhpStormStubsMap.php",)),
+    "justinrainbow/json-schema": ("jsonrainbow/json-schema", ()),
+    "marc-mabe/php-enum": ("marc-mabe/php-enum", ()),
+    "myclabs/deep-copy": ("myclabs/DeepCopy", ("src/DeepCopy/deep_copy.php",)),
+    "nikic/php-parser": ("nikic/PHP-Parser", ()),
+    "nyholm/psr7": ("Nyholm/psr7", ()),
+    "nyholm/psr7-server": ("Nyholm/psr7-server", ()),
+    "ondram/ci-detector": ("OndraM/ci-detector", ()),
+    "open-telemetry/api": ("opentelemetry-php/api", ("Trace/functions.php",)),
+    "open-telemetry/context": ("opentelemetry-php/context", ("fiber/initialize_fiber_handler.php",)),
+    "open-telemetry/sdk": ("opentelemetry-php/sdk", ("Common/Dev/Compatibility/_load.php", "Common/Util/functions.php", "_autoload.php", "_register.php",)),
+    "open-telemetry/sem-conv": ("opentelemetry-php/sem-conv", ()),
+    "phar-io/manifest": ("phar-io/manifest", ()),
+    "phar-io/version": ("phar-io/version", ()),
+    "php-http/discovery": ("php-http/discovery", ()),
+    "phpdocumentor/graphviz": ("phpDocumentor/GraphViz", ()),
+    "phpdocumentor/reflection-common": ("phpDocumentor/ReflectionCommon", ()),
+    "phpdocumentor/type-resolver": ("phpDocumentor/TypeResolver", ()),
+    "phpstan/phpdoc-parser": ("phpstan/phpdoc-parser", ()),
+    "phpstan/phpstan": ("phpstan/phpstan", ("bootstrap.php",)),
+    "phpstan/phpstan-deprecation-rules": ("phpstan/phpstan-deprecation-rules", ()),
+    "phpstan/phpstan-phpunit": ("phpstan/phpstan-phpunit", ()),
+    "phpstan/phpstan-strict-rules": ("phpstan/phpstan-strict-rules", ()),
+    "phpunit/php-code-coverage": ("sebastianbergmann/php-code-coverage", ()),
+    "phpunit/php-file-iterator": ("sebastianbergmann/php-file-iterator", ()),
+    "phpunit/php-invoker": ("sebastianbergmann/php-invoker", ()),
+    "phpunit/php-text-template": ("sebastianbergmann/php-text-template", ()),
+    "phpunit/php-timer": ("sebastianbergmann/php-timer", ()),
+    "phpunit/phpunit": ("sebastianbergmann/phpunit", ("src/Framework/Assert/Functions.php",)),
+    "psr/clock": ("php-fig/clock", ()),
+    "psr/container": ("php-fig/container", ()),
+    "psr/event-dispatcher": ("php-fig/event-dispatcher", ()),
+    "psr/http-client": ("php-fig/http-client", ()),
+    "psr/http-factory": ("php-fig/http-factory", ()),
+    "psr/http-message": ("php-fig/http-message", ()),
+    "psr/http-server-handler": ("php-fig/http-server-handler", ()),
+    "psr/http-server-middleware": ("php-fig/http-server-middleware", ()),
+    "psr/log": ("php-fig/log", ()),
+    "ramsey/collection": ("ramsey/collection", ()),
+    "ramsey/uuid": ("ramsey/uuid", ("src/functions.php",)),
+    "react/cache": ("reactphp/cache", ()),
+    "react/child-process": ("reactphp/child-process", ()),
+    "react/dns": ("reactphp/dns", ()),
+    "react/event-loop": ("reactphp/event-loop", ()),
+    "react/promise": ("reactphp/promise", ("src/functions_include.php",)),
+    "react/socket": ("reactphp/socket", ()),
+    "react/stream": ("reactphp/stream", ()),
+    "sanmai/di-container": ("sanmai/di-container", ()),
+    "sanmai/duoclock": ("sanmai/DuoClock", ()),
+    "sanmai/later": ("sanmai/later", ("src/functions.php",)),
+    "sanmai/pipeline": ("sanmai/pipeline", ("src/functions.php",)),
+    "sebastian/cli-parser": ("sebastianbergmann/cli-parser", ()),
+    "sebastian/comparator": ("sebastianbergmann/comparator", ()),
+    "sebastian/complexity": ("sebastianbergmann/complexity", ()),
+    "sebastian/diff": ("sebastianbergmann/diff", ()),
+    "sebastian/environment": ("sebastianbergmann/environment", ()),
+    "sebastian/exporter": ("sebastianbergmann/exporter", ()),
+    "sebastian/global-state": ("sebastianbergmann/global-state", ()),
+    "sebastian/lines-of-code": ("sebastianbergmann/lines-of-code", ()),
+    "sebastian/object-enumerator": ("sebastianbergmann/object-enumerator", ()),
+    "sebastian/object-reflector": ("sebastianbergmann/object-reflector", ()),
+    "sebastian/recursion-context": ("sebastianbergmann/recursion-context", ()),
+    "sebastian/type": ("sebastianbergmann/type", ()),
+    "sebastian/version": ("sebastianbergmann/version", ()),
+    "staabm/side-effects-detector": ("staabm/side-effects-detector", ()),
+    "symfony/config": ("symfony/config", ()),
+    "symfony/console": ("symfony/console", ()),
+    "symfony/dependency-injection": ("symfony/dependency-injection", ()),
+    "symfony/deprecation-contracts": ("symfony/deprecation-contracts", ("function.php",)),
+    "symfony/event-dispatcher": ("symfony/event-dispatcher", ()),
+    "symfony/event-dispatcher-contracts": ("symfony/event-dispatcher-contracts", ()),
+    "symfony/filesystem": ("symfony/filesystem", ()),
+    "symfony/finder": ("symfony/finder", ()),
+    "symfony/options-resolver": ("symfony/options-resolver", ()),
+    "symfony/polyfill-ctype": ("symfony/polyfill-ctype", ("bootstrap.php",)),
+    "symfony/polyfill-deepclone": ("symfony/polyfill-deepclone", ("bootstrap.php",)),
+    "symfony/polyfill-intl-grapheme": ("symfony/polyfill-intl-grapheme", ("bootstrap.php",)),
+    "symfony/polyfill-intl-normalizer": ("symfony/polyfill-intl-normalizer", ("bootstrap.php",)),
+    "symfony/polyfill-mbstring": ("symfony/polyfill-mbstring", ("bootstrap.php",)),
+    "symfony/polyfill-php80": ("symfony/polyfill-php80", ("bootstrap.php",)),
+    "symfony/polyfill-php81": ("symfony/polyfill-php81", ("bootstrap.php",)),
+    "symfony/polyfill-php84": ("symfony/polyfill-php84", ("bootstrap.php",)),
+    "symfony/polyfill-php85": ("symfony/polyfill-php85", ("bootstrap.php",)),
+    "symfony/process": ("symfony/process", ()),
+    "symfony/service-contracts": ("symfony/service-contracts", ()),
+    "symfony/stopwatch": ("symfony/stopwatch", ()),
+    "symfony/string": ("symfony/string", ("Resources/functions.php",)),
+    "symfony/var-exporter": ("symfony/var-exporter", ()),
+    "symfony/yaml": ("symfony/yaml", ()),
+    "tbachert/spi": ("Nevay/spi", ()),
+    "thecodingmachine/safe": ("thecodingmachine/safe", ("generated/apache.php", "generated/apcu.php", "generated/array.php", "generated/bzip2.php", "generated/calendar.php", "generated/classobj.php", "generated/com.php", "generated/cubrid.php", "generated/curl.php", "generated/datetime.php", "generated/dir.php", "generated/eio.php", "generated/errorfunc.php", "generated/exec.php", "generated/fileinfo.php", "generated/filesystem.php", "generated/filter.php", "generated/fpm.php", "generated/ftp.php", "generated/funchand.php", "generated/gettext.php", "generated/gmp.php", "generated/gnupg.php", "generated/hash.php", "generated/ibase.php", "generated/ibmDb2.php", "generated/iconv.php", "generated/image.php", "generated/imap.php", "generated/info.php", "generated/inotify.php", "generated/json.php", "generated/ldap.php", "generated/libxml.php", "generated/litespeed.php", "generated/lzf.php", "generated/mailparse.php", "generated/mbstring.php", "generated/misc.php", "generated/mysql.php", "generated/mysqli.php", "generated/network.php", "generated/oci8.php", "generated/opcache.php", "generated/openssl.php", "generated/outcontrol.php", "generated/pcntl.php", "generated/pcre.php", "generated/pgsql.php", "generated/posix.php", "generated/ps.php", "generated/pspell.php", "generated/readline.php", "generated/rnp.php", "generated/rpminfo.php", "generated/rrd.php", "generated/sem.php", "generated/session.php", "generated/shmop.php", "generated/sockets.php", "generated/sodium.php", "generated/solr.php", "generated/spl.php", "generated/sqlsrv.php", "generated/ssdeep.php", "generated/ssh2.php", "generated/stream.php", "generated/strings.php", "generated/swoole.php", "generated/uodbc.php", "generated/uopz.php", "generated/url.php", "generated/var.php", "generated/xdiff.php", "generated/xml.php", "generated/xmlrpc.php", "generated/yaml.php", "generated/yaz.php", "generated/zip.php", "generated/zlib.php", "lib/special_cases.php",)),
+    "theseer/tokenizer": ("theseer/tokenizer", ()),
+    "webmozart/assert": ("webmozarts/assert", ()),
+}
+
 # PINS-BEGIN
 PINS = {
     ".github/workflows/php-unit.yml": "a4e8be5680c10fe352c2715787faf651b5cc5f1ad9a433dd6dc425a45a6e78c9",
@@ -615,20 +799,22 @@ PINS = {
     "docker/Caddyfile": "6bf1eb5a3c9d27c1b1192537926e3a6d6d0621e35c2ce9121ddac3d7c7a14370",
     "docker/php-prod.ini": "f1c3b7aca7d79a0c7bf3efe3d7a63af4778136987c19fe0c6641ad56409c51a1",
     "gates/assert-infection.php": "769e155e15291522555a08a5253ddc06ca1b2117031ef9ac1cb500950c2a498c",
-    "gates/assert-junit.php": "d0126112e44b7be2a22f38ad620d207c8f788bd1c74e0f4aa04f1cc4d478b323",
-    "gates/base-check.sh": "de428af58726523cb2a3046f968d5a993b2fd8c06f1bc0309dc0cfe825ea7b8f",
+    "gates/base-check.sh": "ffda5867325151b65cab2234cfbfaf47e6a6a1b2e50b8b9d8cab5c79a3b25b42",
     "gates/image.sh": "1fb86480a7f159dc3efb16ec7d1ae5c72406c458fe5fc71556f474711f743d82",
     "gates/in-php.sh": "6172423bf418d7a63b8b3c25e4ee7086c9a64cc1781bf2eb109d99e3a5755c5f",
     "gates/policy.php": "9a8fef6833a251ff165bc2e5bd3770e319d6ebd269586e18b9f33164ddda4b2d",
     "gates/repin.sh": "ef557b5c615a166bb9b37ac0cef9a7c03694adb77b6fa51a87390b3cd62db9ee",
+    "gates/run-tests.php": "f1b6d990a9024b97c16242d02ac7f2910324275c5c17cd9566d674df6b0557ca",
     "gates/unit-check.sh": "c800cd0aee24574ca9d03a4e4e5ed68fa0a1776837d9bf815501cecfa69c9f32",
     "image.lock": "ab8793bdb47aee7661dce0dbac73cc5bebe6b15a18794298c8d132d71a2e11c9",
     "infection.json5": "4b1c30b76a7310ac8f05b0e139a1c6f1b323f242f5972f10667ea78f24948486",
     "phpstan.neon": "c5831f232850b2194abcd9dbb5655ae59ea94777c77dbe7f720e94bcb5655f47",
     "phpunit.xml.dist": "c8de55d737f3a07fcc82bdaf5de50ecf63c39778063df106238344f1c4df0967",
     "stubs/frankenphp.stub": "8e8e8f1f881f30b52c4e12da9d1cf9d8ca5c0f34eab0a67e89860c333e6f09c7",
-    "tests/Architecture/BoundariesTest.php": "9d04db1d409aa9ea445a658208c6d433c59e16d228ed61723e569ded085af8aa",
-    "tests/Support/ZoneScanner.php": "3c609e3cb8e20f7f8826862d1d7c0327af1f6b47a80289b43c0f56e69b18fa8d",
+    "tests/Architecture/BoundariesTest.php": "11e5e7f61377f62385919ea7ac67421a69d1a41dbc7d9c6998f4397819e52132",
+    "tests/Support/TempFiles.php": "f2397dca79b2b2f2c767a910fb327a9813ff06bf5197f4218547254a26722c08",
+    "tests/Support/Verdict.php": "e667245e90dc9665bcc5d9ce03a7cf5f5c0932b240cf3697551bac6fdfef76af",
+    "tests/Support/ZoneScanner.php": "8b7ed505e75a57c40fe3bae757c4b47233fb181561a77582b070c572f82b84bb",
     "unit.mk": "e7e89636ecb01e78a60c81209eaeaa8d1bc1ce0f540214384a6f653d618c5876"
 }
 # PINS-END
@@ -747,10 +933,9 @@ LOCKPINS = [
     "ff89108782f1fd39e60ea53c4dd022de76dbceec71d326aa7fd9006294bfd61e  phpunit/php-text-template"
 ]
 # LOCK-END
-if os.environ.get("PHPCHECK_PINS_FROM"):  # the base-ref run: this code, the pull request's tables
-    _t = open(os.environ["PHPCHECK_PINS_FROM"], encoding="utf-8").read()
-    PINS = json.loads(re.search(r"# PINS-BEGIN\nPINS = (.*?)\n# PINS-END", _t, re.S).group(1))
-    LOCKPINS = json.loads(re.search(r"# LOCK-BEGIN\nLOCKPINS = (.*?)\n# LOCK-END", _t, re.S).group(1))
+if os.environ.get("PHPCHECK_PINS_FROM"):  # the base-ref run: this code, the pull request's tables (same parser)
+    _t = split_tables(open(os.environ["PHPCHECK_PINS_FROM"], encoding="utf-8").read())[1]
+    PINS, LOCKPINS = _t["PINS"], _t["LOCK"]
 
 XDEBUG_ARG1 = r"ARG XDEBUG_COMMIT=[0-9a-f]{40}"
 XDEBUG_ARG2 = r"ARG XDEBUG_SHA256=[0-9a-f]{64}"
@@ -1037,7 +1222,7 @@ def observability():
                 fail("metric-names", "%s: %s must be svc_<snake> and counter|gauge" % (rel, e["name"]))
 
 
-PIN_FILES = ["gates/policy.php", "gates/assert-junit.php", "gates/assert-infection.php", "gates/repin.sh", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "Makefile", "unit.mk", "Dockerfile", "image.lock", ".gitignore", "gates/in-php.sh", "gates/image.sh", "gates/unit-check.sh", ".github/workflows/php-unit.yml", "docker/php-prod.ini", "docker/Caddyfile", "phpstan.neon", "deptrac.yaml", "infection.json5", "phpunit.xml.dist", ".php-cs-fixer.dist.php", "stubs/frankenphp.stub"]
+PIN_FILES = ["tests/Support/TempFiles.php", "gates/policy.php", "gates/run-tests.php", "tests/Support/Verdict.php", "gates/assert-infection.php", "gates/repin.sh", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "Makefile", "unit.mk", "Dockerfile", "image.lock", ".gitignore", "gates/in-php.sh", "gates/image.sh", "gates/unit-check.sh", ".github/workflows/php-unit.yml", "docker/php-prod.ini", "docker/Caddyfile", "phpstan.neon", "deptrac.yaml", "infection.json5", "phpunit.xml.dist", ".php-cs-fixer.dist.php", "stubs/frankenphp.stub"]
 
 
 def norm(rel):
@@ -1048,6 +1233,10 @@ def norm(rel):
 
 @rule
 def pinned_infrastructure():
+    try:
+        split_tables(open(os.path.abspath(__file__), encoding="utf-8").read())
+    except (OSError, ValueError) as e:
+        fail("gate-pin", "the check's own pin tables are malformed: %s" % e)
     for rel in PIN_FILES:
         if norm(rel) != PINS.get(rel):
             fail("pinned-infrastructure", "%s: pinned infrastructure: change the template and update the pin in the same change (scripts/service-php-repin.sh)" % rel)
@@ -1103,6 +1292,13 @@ def manifest():
 
 
 def main():
+    if "--split" in sys.argv or "--table" in sys.argv:
+        try:
+            out, tabs = split_tables(open(sys.argv[2], encoding="utf-8").read())
+        except (OSError, ValueError) as e:
+            print("split: %s" % e, file=sys.stderr); return 1
+        print(out if sys.argv[1] == "--split" else json.dumps(tabs, indent=1, sort_keys=True))
+        return 0
     if "--print-pins" in sys.argv:
         print(json.dumps({"files": {r: norm(r) for r in PIN_FILES}, "lock": sorted("%s  %s" % (h, n) for n, h in lock_table().items())}, indent=4, sort_keys=True)); return 0
     if "--list-rules" in sys.argv:

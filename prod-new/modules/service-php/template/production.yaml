@@ -45,6 +45,7 @@ implemented:
   zones_enforced: tests/Architecture/BoundariesTest.php::testThePolicyFlagsEverySpellingOfAViolation
   domain_is_pure: tests/Architecture/BoundariesTest.php::testTheWholeTreeIsClean
   no_float_money: tests/Architecture/BoundariesTest.php::testThePolicyFlagsEverySpellingOfAViolation
+  test_verdict_is_parent_owned: tests/Unit/VerdictTest.php::testEveryThresholdIsEnforced
   config_in_one_place: tests/Architecture/BoundariesTest.php::testOnlyTheConfigFileReadsTheProcessEnvironment
   observability_contract: tests/Contract/ObservabilityTest.php::testARealMetricsScrapeExposesExactlyTheDeclaredSeriesAndLabels
   refuses_bad_config: tests/Unit/ConfigTest.php::testTheErrorNamesTheVariableAndNeverTheRejectedValue

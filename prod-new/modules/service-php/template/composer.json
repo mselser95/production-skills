@@ -65,11 +65,7 @@
             "deptrac analyse --config-file=deptrac.yaml --no-progress --fail-on-uncovered",
             "php gates/policy.php"
         ],
-        "test": [
-            "php gates/assert-junit.php --clear build/junit.xml",
-            "phpunit --configuration phpunit.xml.dist --log-junit=build/junit.xml",
-            "php gates/assert-junit.php build/junit.xml"
-        ],
+        "test": "php gates/run-tests.php",
         "coverage": "PROP_RUNS=20 XDEBUG_MODE=coverage phpunit --configuration phpunit.xml.dist --coverage-xml=build/coverage/coverage-xml --log-junit=build/coverage/junit.xml",
         "mutation": [
             "@coverage",

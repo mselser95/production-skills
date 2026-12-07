@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class BoundariesTest extends TestCase
 {
-    public const array ALL_RULES = ['strict-types', 'suppression', 'error-silence', 'runtime-control', 'purity-call', 'purity-class', 'purity-node', 'dynamic-name', 'callable-type', 'literal-callable', 'constant-concat', 'namespace-path', 'env-read', 'zones', 'test-exit', 'test-skip'];
+    public const array ALL_RULES = ['strict-types', 'suppression', 'error-silence', 'runtime-control', 'purity-call', 'purity-class', 'purity-node', 'dynamic-name', 'callable-type', 'literal-callable', 'constant-concat', 'namespace-path', 'env-read', 'zones', 'test-exit', 'test-skip', 'test-dynamic', 'global-definition'];
 
     private static function core(string $body, string $kind = 'core'): string
     {
@@ -94,6 +94,28 @@ final class BoundariesTest extends TestCase
             'DoesNotPerformAssertions attribute' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { #[\\PHPUnit\\Framework\\Attributes\\DoesNotPerformAssertions] public function testX(): void {} }\n", 'test-skip'],
             '@requires annotation' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { /** @requires PHP 99 */ public function testX(): void {} }\n", 'suppression'],
             'variable function in orchestration' => ['orchestration', 'src/Orchestration/A.php', self::core('public function f(\Closure $c): mixed { return $c(); }', 'orchestration'), 'dynamic-name'],
+            'a second namespace in one file' => ['shell', 'src/Shell/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Shell;\n\nfinal class A {}\n\nnamespace App\\Core;\n\nfinal class B {}\n", 'namespace-path'],
+            'a bracketed namespace' => ['shell', 'src/Shell/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Shell {\n    final class A {}\n}\n", 'namespace-path'],
+            'core namespace smuggled into the shell' => ['shell', 'src/Shell/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Core;\n\nfinal class A {}\n", 'namespace-path'],
+            'a function definition in the shell' => ['shell', 'src/Shell/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Shell;\n\nfunction helper(): int { return 1; }\n", 'global-definition'],
+            'a constant definition in the shell' => ['shell', 'src/Shell/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Shell;\n\nconst X = 1;\n", 'global-definition'],
+            'define() in the shell' => ['shell', 'src/Shell/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Shell;\n\nfinal class A { public function f(): void { define('X', 1); } }\n", 'global-definition'],
+            'function_exists guard' => ['shell', 'src/Shell/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Shell;\n\nfinal class A { public function f(): bool { return function_exists('x'); } }\n", 'global-definition'],
+            'PHP_OS_FAMILY in core' => ['core', 'src/Core/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Core;\n\nfinal class A { public function f(): string { return PHP_OS_FAMILY; } }\n", 'purity-node'],
+            '__DIR__ in core' => ['core', 'src/Core/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Core;\n\nfinal class A { public function f(): string { return __DIR__; } }\n", 'purity-node'],
+            'getTraceAsString in core' => ['core', 'src/Core/A.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Core;\n\nfinal class A { public function f(\\Throwable \$t): string { return \$t->getTraceAsString(); } }\n", 'purity-node'],
+            'call_user_func in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \\call_user_func('strlen', 'x'); } }\n", 'test-dynamic'],
+            'forged report: shutdown function by name' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$r = 'register_shutdown_function'; \$r(static fn() => 1); } }\n", 'literal-callable'],
+            'variable function in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(string \$r): void { \$r(); } }\n", 'dynamic-name'],
+            'dynamic method in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(object \$o, string \$m): void { \$o->\$m(); } }\n", 'dynamic-name'],
+            'new by variable in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(string \$c): void { new \$c(); } }\n", 'dynamic-name'],
+            'Closure::fromCallable in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \\Closure::fromCallable('strlen'); } }\n", 'test-dynamic'],
+            'pcntl in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { pcntl_alarm(1); } }\n", 'test-dynamic'],
+            'file write in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { file_put_contents('/tmp/x', 'y'); } }\n", 'test-dynamic'],
+            'callable string built by concatenation in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): string { return 'register_' . 'shutdown_function'; } }\n", 'constant-concat'],
+            'set_error_handler in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { set_error_handler(static fn() => true); } }\n", 'runtime-control'],
+            'a string callable passed to array_map in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(string \$f): void { array_map(\$f, [1]); } }\n", 'test-dynamic'],
+            'fopen of a real file in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { fopen('/tmp/x', 'w'); } }\n", 'test-dynamic'],
             'exit in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): void { exit(1); }'), 'purity-node'],
         ];
         foreach ($cases as $name => $case) {
@@ -110,6 +132,7 @@ final class BoundariesTest extends TestCase
         yield 'Config.php may read the environment' => ['shell', 'src/Shell/Config.php', self::plain('Shell', 'public function f(): mixed { return getenv("X"); }')];
         yield 'the shell may call a closure' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(\Closure $c): mixed { return $c(); }')];
         yield 'the entry script may exit' => ['public', 'public/index.php', "<?php\n\ndeclare(strict_types=1);\n\nexit(0);\n"];
+        yield 'a closure literal callback and php://memory in a test' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { array_map(static fn(int \$i): int => \$i, [1]); fopen('php://memory', 'w+b'); self::assertTrue(true); } }\n"];
         yield 'a gate script may exit' => ['gate', 'gates/assert.php', "<?php\n\ndeclare(strict_types=1);\n\nexit(0);\n"];
         yield 'a test with an assertion' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { self::assertTrue(true); } }\n"];
     }

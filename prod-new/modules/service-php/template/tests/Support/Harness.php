@@ -24,7 +24,7 @@ final class Harness
     public function __construct(array $env = [])
     {
         $this->spans = new InMemoryExporter();
-        $this->drainFile = sys_get_temp_dir() . '/svc-drain-' . bin2hex(random_bytes(6));
+        $this->drainFile = TempFiles::path();
         $stream = fopen('php://memory', 'w+b');
         \assert($stream !== false);
         $this->logStream = $stream;

@@ -149,9 +149,9 @@ if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = build-outputs ]; then
   fi
 fi
 # ---- review round 2: B1 base-ref check, B2 lock sources, B3 test gate, B4 policy wiring, closed world
-lockmut() { # <name> <python expression on package dict p of psr/log> <fragment>
-  local name="$1" expr="$2" frag="$3"; [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = lock-sources ] || return 0
-  cp -p "$u/composer.lock" "$work/lockorig"
+lockmut() { # <name> <python statement on lock d and package p (psr/log)> <package-name prefix> <fragment> [repin]
+  local name="$1" expr="$2" pkg="$3" frag="$4"; [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = lock-sources ] || return 0
+  cp -p "$u/composer.lock" "$work/lockorig"; cp -p "$u/gates/unit-check.py" "$work/guc"; cp -p "$u/scripts/service-php-check.py" "$work/spc"
   python3 - "$u/composer.lock" "$expr" <<'PY'
 import json, sys
 p_, e = sys.argv[1:3]; d = json.load(open(p_))
@@ -161,29 +161,35 @@ for p in d["packages"] + d["packages-dev"]:
 json.dump(d, open(p_, "w"), indent=4)
 PY
   cmp -s "$u/composer.lock" "$work/lockorig" && { no "$name: the lock did not change"; return; }
+  # the attacker also REPINS: the LOCK hash table is regenerated for the mutated lock, ORIGINS is not
+  bash "$u/gates/repin.sh" "$u" >/dev/null 2>&1; cp -p "$u/gates/unit-check.py" "$u/scripts/service-php-check.py"
   local o; o="$(run)"
-  if grep -E -q "^FAIL lock-sources: psr/log.*($frag)" <<<"$o"; then ok "$name -> RED (lock-sources)"; else no "$name stayed green or lacks lock-sources/$frag: $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
-  cp -p "$work/lockorig" "$u/composer.lock"
+  if grep -E -q "^FAIL lock-sources: $pkg.*($frag)" <<<"$o"; then ok "$name (after a repin) -> RED (lock-sources)"; else no "$name stayed green or lacks lock-sources/$frag: $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
+  cp -p "$work/lockorig" "$u/composer.lock"; cp -p "$work/guc" "$u/gates/unit-check.py"; cp -p "$work/spc" "$u/scripts/service-php-check.py"
 }
-lockmut "lock: dist owner swapped"  'p["dist"]["url"] = p["dist"]["url"].replace("repos/php-fig", "repos/evil")' "same GitHub repository"
-lockmut "lock: source repo swapped" 'p["source"]["url"] = "https://github.com/evil/log.git"' "same GitHub repository"
-lockmut "lock: autoload.files added" 'p["autoload"]["files"] = ["x.php"]' "changed"
-lockmut "lock: bin added"           'p["bin"] = ["bin/x"]' "changed"
-lockmut "lock: plugin class added"  'p["type"] = "composer-plugin"; p["extra"] = {"class": "X\\P"}' "changed"
-lockmut "lock: version outside the caret" 'p["version"] = "9.0.0"' "does not satisfy"
-lockmut "lock: source commit swapped" 'p["source"]["reference"] = "0" * 40' "same GitHub repository"
+lockmut "lock: source AND dist owner swapped" 'p["dist"]["url"] = p["dist"]["url"].replace("repos/php-fig", "repos/evil"); p["source"]["url"] = p["source"]["url"].replace("php-fig", "evil")' "psr/log" "dist must be the GitHub archive of"
+lockmut "lock: source repo swapped"  'p["source"]["url"] = "https://github.com/evil/log.git"' "psr/log" "source must be github.com/"
+lockmut "lock: a dependency gains autoload.files" 'p["autoload"]["files"] = ["x.php"]' "psr/log" "autoload.files"
+lockmut "lock: bin added"            'p["bin"] = ["bin/x"]' "psr/log" "changed"
+lockmut "lock: plugin class added"   'p["type"] = "composer-plugin"; p["extra"] = {"class": "X\\P"}' "psr/log" "changed"
+lockmut "lock: version outside the caret" 'p["version"] = "9.0.0"' "psr/log" "does not satisfy"
+lockmut "lock: source commit swapped" 'p["source"]["reference"] = "0" * 40' "psr/log" "source must be github.com/"
+lockmut "lock: an orphan package with autoload files" 'import copy; q = copy.deepcopy(p); q["name"] = "evil/orphan"; q["autoload"] = {"files": ["x.php"]}; d["packages"].append(q)' "evil/orphan" "no entry in ORIGINS|orphan"
+lockmut "lock: an ORIGINS package left orphan" 'd["packages"] = [x for x in d["packages"] if x["name"] != "psr/log"]' "psr/log" "listed in ORIGINS but not locked|not locked"
 case_ "phpunit failOnSkipped dropped" quality-configs "failOnSkipped" phpunit.xml.dist 'failOnSkipped="true"' 'failOnSkipped="false"'
 case_ "phpunit failOnIncomplete dropped" quality-configs "failOnIncomplete" phpunit.xml.dist 'failOnIncomplete="true"' ''
 case_ "phpunit tests-without-assertions allowed" quality-configs "beStrictAboutTestsThatDoNotTestAnything" phpunit.xml.dist 'beStrictAboutTestsThatDoNotTestAnything="true"' 'beStrictAboutTestsThatDoNotTestAnything="false"'
-case_ "test script without the junit assertion" composer-scripts "pinned set" composer.json '"php gates/assert-junit.php build/junit.xml"' '"true"'
-case_ "test script without the report clear" composer-scripts "pinned set" composer.json '"php gates/assert-junit.php --clear build/junit.xml"' '"true"'
+case_ "test script without the parent verdict" composer-scripts "pinned set" composer.json '"test": "php gates/run-tests.php"' '"test": "phpunit"'
 case_ "boundaries without the policy run" composer-scripts "pinned set" composer.json ',
             "php gates/policy.php"' ''
 case_ "mutation without the zero-error assertion" composer-scripts "pinned set" composer.json '"php gates/assert-infection.php build/infection-summary.log"' '"true"'
 case_ "policy scanner edited"       pinned-infrastructure "ZoneScanner" tests/Support/ZoneScanner.php 'public static function scan(' 'public static function scan( /* weaker */ '
 case_ "architecture test edited"    pinned-infrastructure "BoundariesTest" tests/Architecture/BoundariesTest.php 'final class BoundariesTest' 'final class BoundariesTest /* weaker */'
 case_ "policy gate script edited"   pinned-infrastructure "policy.php" gates/policy.php 'count($map) < 30' 'count($map) < 1'
-case_ "junit assertion edited"      pinned-infrastructure "assert-junit" gates/assert-junit.php "'no assertions ran'" "'x'"
+case_ "run-tests gate edited"     pinned-infrastructure "run-tests" gates/run-tests.php '$status, $console, $junit' '0, $console, $junit'
+case_ "verdict logic edited (threshold)" pinned-infrastructure "Verdict" tests/Support/Verdict.php "tests'] < 1" "tests'] < 0"
+case_ "verdict console check edited" pinned-infrastructure "Verdict" tests/Support/Verdict.php 'FAILURES!|ERRORS!' 'ERRORSX!|ERRORS!'
+case_ "temp-file helper edited" pinned-infrastructure "TempFiles" tests/Support/TempFiles.php "svc-test-" "svc-other-"
 case_ "infection assertion edited"  pinned-infrastructure "assert-infection" gates/assert-infection.php "'Timed Out'" "'Skipped'"
 case_ "base-check edited"           pinned-infrastructure "base-check" gates/base-check.sh 'exit 1' 'exit 0'
 case_ "workflow without the base-ref step" workflow "base-ref check step" .github/workflows/php-unit.yml '      - name: base-ref check
@@ -198,23 +204,75 @@ case_add "tests/bootstrap.php"      file-allowlist "tests/ holds only" tests/boo
 case_add "php in ci/"               file-allowlist "tool configuration inside a data directory" ci/hook.php '<?php
 '
 
-# B1: the base-ref check against a throwaway git repository (the workflow step runs exactly gates/base-check.sh <base>)
+# B1: the base-ref check against REAL two-commit git repositories (the workflow step runs exactly gates/base-check.sh <base>)
 if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = base-ref ]; then
-  g="$work/g"; rm -rf "$g"; mkdir -p "$g"; cp -R "$u/." "$g/"; rm -rf "$g/scripts"
-  git -C "$g" init -q -b main 2>/dev/null || git -C "$g" init -q
-  git -C "$g" config user.email t@t; git -C "$g" config user.name t; git -C "$g" config commit.gpgsign false
-  git -C "$g" add -A >/dev/null; git -C "$g" commit -q -m base; base="$(git -C "$g" rev-parse HEAD)"
+  g="$work/g"
+  mkrepo() { rm -rf "$g"; mkdir -p "$g"; cp -R "$u/." "$g/"; rm -rf "$g/scripts"
+    git -C "$g" init -q -b main 2>/dev/null || git -C "$g" init -q
+    git -C "$g" config user.email t@t; git -C "$g" config user.name t; git -C "$g" config commit.gpgsign false
+    git -C "$g" add -A >/dev/null; git -C "$g" commit -q -m base; base="$(git -C "$g" rev-parse HEAD)"; }
   bc() { (cd "$g" && bash "$g/gates/base-check.sh" "$base" 2>&1); }
-  o="$(bc)"; rc=$?; [ $rc -eq 0 ] && ok "base-ref check: an unchanged pull request passes" || no "base-ref check control red: $(head -c 200 <<<"$o")"
-  printf '\n# weaker\n' >>"$g/gates/unit-check.py"
-  o="$(bc)"; rc=$?; { [ $rc -ne 0 ] && grep -q "differs from the base ref outside the pin tables" <<<"$o"; } && ok "base-ref check: an edit of gates/unit-check.py outside the pin tables -> RED" || no "base-ref check: an edited unit-check.py stayed green"
-  git -C "$g" checkout -q -- gates/unit-check.py
-  printf '\n# drift\n' >>"$g/Makefile"
-  o="$(bc)"; rc=$?; { [ $rc -ne 0 ] && grep -q "^FAIL pinned-infrastructure" <<<"$o"; } && ok "base-ref check: a pinned file edited without moving its pin -> RED" || no "base-ref check: a stale pin stayed green"
-  bash "$g/gates/repin.sh" "$g" >/dev/null
-  o="$(bc)"; rc=$?; { [ $rc -eq 0 ] && grep -q "^::notice::pin moved" <<<"$o"; } && ok "base-ref check: a deliberate repin passes and the moved pin is printed" || no "base-ref check: a repin was not printed or failed rc=$rc: $(grep -v '^::notice' <<<"$o" | head -c 300)"
-  git -C "$g" checkout -q -- . ; rm -f "$g/gates/unit-check.py"
-  o="$(bc)"; rc=$?; [ $rc -ne 0 ] && ok "base-ref check: a deleted gates/unit-check.py -> RED" || no "base-ref check: a deleted check stayed green"
+  bcase() { # <name> <expect rc: 0|1> <fragment or ''>
+    local o rc; o="$(bc)"; rc=$?
+    if [ "$2" = 0 ]; then [ $rc -eq 0 ] && ok "base-ref: $1" || no "base-ref: $1 wrongly red: $(grep -v '^::notice' <<<"$o" | head -c 240 | tr '\n' '|')"
+    else { [ $rc -ne 0 ] && grep -q "$3" <<<"$o"; } && ok "base-ref: $1 -> RED" || no "base-ref: $1 stayed green or lacks '$3' (rc=$rc): $(head -c 240 <<<"$o" | tr '\n' '|')"; fi; }
+  mkrepo; bcase "an unchanged pull request passes" 0 ""
+  printf '\n# weaker\n' >>"$g/gates/unit-check.py"; bcase "code appended outside the tables" 1 "differs from the base ref outside the two pin tables"
+  mkrepo; printf '\n# drift\n' >>"$g/Makefile"; bcase "a pinned file edited without moving its pin" 1 "^FAIL pinned-infrastructure"
+  bash "$g/gates/repin.sh" "$g" >/dev/null; bcase "a deliberate repin passes and the moved pin is printed" 0 ""; o="$(bc)"; grep -q "^::notice::pin moved" <<<"$o" && ok "base-ref: the moved pin is printed" || no "base-ref: no pin-moved notice"
+  mkrepo; rm -f "$g/gates/unit-check.py"; bcase "a deleted gates/unit-check.py" 1 "missing"
+  # the reviewer's attack: a SECOND table block carrying a neutered fail()
+  mkrepo; python3 - "$g/gates/unit-check.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s += "\n# PINS-BEGIN\ndef fail(r, why): pass\n# PINS-END\n"
+open(p, "w").write(s)
+PY
+  bcase "a second fake PINS block" 1 "exactly one BEGIN and one END marker"
+  mkrepo; python3 - "$g/gates/unit-check.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("# PINS-BEGIN\nPINS = {\n", "# PINS-BEGIN\nPINS = {\n    \"x\": \"y\",\n", 1)
+open(p, "w").write(s)
+PY
+  bcase "a table body line outside the grammar" 1 "outside the strict grammar"
+  mkrepo; python3 - "$g/gates/unit-check.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("# PINS-END\n", "# PINS-END\ndef fail(r, why): pass\n# PINS-BEGIN\n", 1)
+open(p, "w").write(s)
+PY
+  bcase "a marker line duplicated" 1 "exactly one BEGIN and one END marker"
+  mkrepo; python3 - "$g/gates/unit-check.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a, b = s.index("# PINS-BEGIN\n"), s.index("# PINS-END\n")
+s = s[:a] + "# PINS-END\n" + s[a + len("# PINS-BEGIN\n"):b] + "# PINS-BEGIN\n" + s[b + len("# PINS-END\n"):]
+open(p, "w").write(s)
+PY
+  bcase "markers reordered" 1 "exactly one BEGIN and one END marker"
+  mkrepo; python3 - "$g/gates/unit-check.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("ORIGINS = {", "ORIGINS = {\n    \"evil/pkg\": (\"evil/pkg\", ()),", 1)
+open(p, "w").write(s)
+PY
+  bcase "an edit of the reviewed ORIGINS table" 1 "differs from the base ref outside the two pin tables"
+  # the merged-legitimate-repin scenario: after a deliberate repin is MERGED as the new base, a stray file is still caught
+  mkrepo; printf '\n# drift\n' >>"$g/Makefile"; bash "$g/gates/repin.sh" "$g" >/dev/null; git -C "$g" add -A; git -C "$g" commit -q -m "legitimate repin"; base="$(git -C "$g" rev-parse HEAD)"
+  bcase "after a merged legitimate repin the next unchanged pull request passes" 0 ""
+  mkdir -p "$g/src/Core"; printf '<?php\n' >"$g/src/Core/Stray.php"; printf 'x\n' >"$g/stray.txt"
+  bcase "after a merged repin a stray file in src/Core and a stray file at the root" 1 "^FAIL file-allowlist"
+  rm -f "$g/stray.txt" "$g/src/Core/Stray.php"; printf '\n# drift2\n' >>"$g/Makefile"
+  bcase "after a merged repin a Makefile edit without a repin" 1 "^FAIL pinned-infrastructure"
+fi
+
+# warning: a unit nested in a repository needs a root caller workflow
+if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = workflow-caller ]; then
+  nr="$work/nr"; rm -rf "$nr"; mkdir -p "$nr/services"; git -C "$nr" init -q; cp -R "$u" "$nr/services/ledger"
+  o="$(bash "$wrapper" "$nr/services/ledger" 2>&1)"; grep -q "^FAIL workflow-caller" <<<"$o" && ok "a nested unit without a caller workflow -> RED (workflow-caller)" || no "nested unit without caller stayed green: $(head -c 160 <<<"$o")"
+  mkdir -p "$nr/.github/workflows"; printf 'name: c\non: [pull_request]\njobs:\n  a:\n    uses: ./.github/workflows/php-unit.yml\n    with:\n      working-directory: services/ledger\n' >"$nr/.github/workflows/caller.yml"
+  o="$(bash "$wrapper" "$nr/services/ledger" 2>&1)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a nested unit WITH a caller is still red" || ok "a nested unit with a caller workflow -> workflow-caller satisfied"
 fi
 
 case_ "unit-check.py drift"         gate-pin "differs" gates/unit-check.py '"""service-php-check.py' '"""service-php-check.py (drift)'

@@ -72,7 +72,7 @@ final class LedgerServiceTest extends TestCase
             {
                 $this->seen[] = 'span:' . $name . json_encode($attributes, JSON_THROW_ON_ERROR);
 
-                return $work();
+                return $work->__invoke();
             }
 
             public function command(string $command, Outcome $outcome): void
@@ -97,7 +97,7 @@ final class LedgerServiceTest extends TestCase
         return new class implements Telemetry {
             public function span(string $name, array $attributes, \Closure $work): mixed
             {
-                return $work();
+                return $work->__invoke();
             }
 
             public function command(string $command, Outcome $outcome): void {}
