@@ -80,3 +80,16 @@ Four modules in one day lost to the same move: a test wrote a file the verdict d
 - **The parent loads its judging code before any child starts** and checks its pinned files' hashes before judging.
 - **The allowlist for test code lists classes and methods, never namespace prefixes**: one permitted prefix contained a class that opens any path for writing.
 - A rule that claims "the root workflow runs this unit" must run the root's matrix script and find the unit in its output, not just see a job with the right name.
+
+## Eighth lesson (2026-12-07, reviews 3–5 of service-dotnet and service-java): a denylist over TEXT or over PACKAGES loses; decide where names are RESOLVED, and close the world there
+
+What happened, three times in one day: a text allowlist was passed with unicode escapes and a nested namespace (dotnet); a package denylist on main code missed `new PrintStream(variable)` and then `jdk.jshell`, the attach API and `javax.tools` (java); a comment glued two tokens together and hid a declaration from a regex (dotnet). Each fix that added one more pattern was beaten in the next round.
+
+1. The load-bearing rule sits where the toolchain has already RESOLVED the name: a compiler analyzer with a banned-symbol list (dotnet), a bytecode dependency rule (java), the runtime's own record (ruby), and one level lower when it exists — the RUNTIME'S module graph (`--limit-modules`: what is not resolvable cannot be called by any spelling) and disabled attach/agent mechanisms.
+2. At every level the rule is an ALLOWLIST enumerated from the shipped code ("main may depend only on these packages and these named types"), never "may not depend on X, Y, Z". Named pinned exceptions (the one class that may exit the process) instead of a looser list.
+3. Text rules stay, as defence in depth and for fast feedback, and say so in the README. They are never the only layer for a symbol. A stripper must replace a comment by a SPACE, not by nothing, and every regex that crosses `.`, `::` or `(` allows whitespace there.
+4. Each layer is proven ALONE: a real run with the other layers switched off on a copy (asserted off by grep) must still be RED, with the quoted error of that layer. "All rules on → RED" proves nothing about which layer did it.
+5. Anything writable during the judged run and consumed later is an attack surface: the classpath being executed, incremental-build state, result files. Mount it read-only or rebuild it from sources before judging; list EXACTLY what stays writable, measured from a run, in the README.
+6. What a test may reach in main code is part of the test's power: a main helper that writes files, starts a process, installs an exit hook or evaluates a string gives all of that to every test. Judge main code with the same closed world.
+7. The flags that enforce the lower layers live in a pinned build file, and the hermetic check REQUIRES them (one RED case per flag removed). A dependency fetched at check time is another input: the gate runs offline against a warmed cache, and refuses a cold one with the command to warm it.
+8. A rule registry counts itself: a marker at the START and at the END of each rule's body; a rule that was filtered, returned early or swallowed an exception is RED. A deleted mutation does not fail — after a merge, diff the mutation LABELS against both parents mechanically.
