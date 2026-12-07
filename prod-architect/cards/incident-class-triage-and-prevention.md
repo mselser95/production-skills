@@ -11,7 +11,7 @@ related: reliability-and-fault-tolerance-budgeting, configuration-and-safe-rollo
 Preconditions: You have at least a dozen post-incident records with a start time, an end time and a stated root cause, and a team that can reclassify them. [own: fewer records give no ranking, assuming classes of 3 or more]
 Scale: More than 20 incidents in a year, or any quarter with an incident longer than an hour. [own: threshold chosen here, assuming incidents arrive too rarely below it]
 ## Choose
-- Tag each incident with the class of its root-cause bug, not the symptom, and keep one class vocabulary across teams, as the study did with a cloud provider's incidents. [cite: paper:what-bugs-cause-production-cloud-incidents]
+- Tag each incident with the class of its root-cause bug, not the symptom, and keep one class vocabulary across teams, as the study did on one provider's high-severity incidents. [cite: paper:what-bugs-cause-production-cloud-incidents]
 - Total minutes of customer impact per class each quarter and fund the largest class first. [own: minutes of impact weigh effort by cost, not by count]
 - Record whether each incident came from a recent change (code, config, schema, dependency version) or from a latent defect; a high change share points at rollout controls. [own: the share decides between rollout safety and capacity work] [tools: infra-kubernetes]
 - Add to the record what would have detected it earlier and how long detection took; track detection time as its own number. [own: minutes to detect is separate from minutes to fix]

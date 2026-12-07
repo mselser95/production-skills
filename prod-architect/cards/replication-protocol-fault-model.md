@@ -16,10 +16,8 @@ Scale: Cluster of 3 to 7 members; above that every decision waits for a larger q
 - Run one stable leader for a sequence of slots, so the steady state needs a single round trip to a majority and contention between proposers appears only at election time. [cite: paper:paxos-made-simple]
 - Use a view-based design (a primary, a view number, a view-change step) when the team wants one protocol to implement end to end that includes membership change and state transfer for a replica that fell behind. [cite: paper:viewstamped-replication-revisited]
 - Take a replica that lost its disk through a recovery step that rebuilds its state from a quorum, and keep it out of voting until it has caught up. [cite: paper:viewstamped-replication-revisited]
-- Move to Byzantine tolerance only when replicas belong to parties that do not trust each other: it needs 3f+1 replicas for f faulty ones, against 2f+1 for crash faults, and three message phases per request. [cite: paper:practical-byzantine-fault-tolerance]
-- Authenticate replica-to-replica messages with symmetric MACs between pairs in the normal path and keep public-key signatures for the rare view change, as that design does, if a Byzantine protocol is unavoidable. [cite: paper:practical-byzantine-fault-tolerance]
+- Derive the replica count from the fault model: t fail-stop faults leave one correct output with t+1 replicas, while t arbitrary faults need 2t+1 replicas whose outputs are voted on; both counts assume an agreement step already gave every correct replica the same requests in the same order. [cite: paper:implementing-fault-tolerant-services]
 ## Avoid
-- Choosing a Byzantine protocol to guard against bugs or bit rot in replicas that run the same code: a shared defect fails all replicas alike, so the extra replicas buy nothing. [own: identical software fails identically on every replica]
 - Counting a replica as live for quorum purposes while its disk state is unverified after a crash; it may vote against an earlier promise. [cite: paper:viewstamped-replication-revisited]
 - Letting every proposer start rounds whenever a timeout fires; two proposers can keep preempting each other with higher numbers and no value is ever chosen. [cite: paper:paxos-made-simple]
 ## Trade-offs

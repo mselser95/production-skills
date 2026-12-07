@@ -9,7 +9,7 @@ related: consistency-model-choice, consensus-when-you-need-it
 ---
 ## When
 Preconditions: You can name the objects whose operations must appear in one real-time order (a lock, a counter, a uniqueness key), and for each the longest stale read tolerated in seconds. [own: staleness budget picks the object set]
-Scale: Applies per object, so cost scales with the number of objects needing it, not data volume; above a few thousand writes per second per object a single order is the limit. [own: a single order means one quorum round trip per write, about 1 ms to 100 ms]
+Scale: Applies per object, so cost scales with the number of objects needing it, not data volume; above a few thousand unbatched writes per second per object a single order is the limit. [own: assuming one quorum round trip per write, about 1 ms to 100 ms, and no batching]
 ## Choose
 - State the requirement per object: every operation takes effect at one instant between its call and its return, and the order respects real time. [cite: paper:linearizability]
 - Rely on locality: a system is linearizable if each object is, so you may implement and verify objects one at a time. [cite: paper:linearizability]

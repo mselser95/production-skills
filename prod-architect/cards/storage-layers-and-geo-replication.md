@@ -4,7 +4,8 @@ cite: paper:windows-azure-storage
 evidence: strong
 thresholds: derived
 decision: how to layer a cloud object or table store, which replication is synchronous within a site, and what asynchronous cross-region copying costs on failover
-tools: infra-kubernetes
+tools:
+alternatives: none
 related: blob-and-object-storage, multi-region-write-topology, leader-failover-and-sync-replication
 ---
 ## When
@@ -26,5 +27,4 @@ Asynchronous geo-copy keeps write latency flat and accepts bounded data loss at 
 - Replication lag grows silently. Detect with seconds of lag per region pair and an alert against the recovery point.
 - Hot range overloads one node. Detect with per-range request rate against the node's median.
 ## Alternatives
-- Managed object store with cross-region replication on the cloud account: none in tree.
-- Cluster-level replication across zones, built with infra-kubernetes.
+No module in the tree provides an object store or cross-region replication; the options are methods: a managed object store with cross-region replication on the cloud account, or cluster-level replication across zones with your own storage.

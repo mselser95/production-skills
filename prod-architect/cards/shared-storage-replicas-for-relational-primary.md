@@ -13,7 +13,7 @@ Scale: The shared-tier option starts to pay when replica count grows past 2 or a
 ## Choose
 - Cut network traffic first when compute and storage are separate: send redo records to the storage tier and let it build pages itself, instead of shipping full pages and a second log. [cite: paper:aurora]
 - Keep six copies across three zones with a write quorum of 4 and a read quorum of 3, so a zone loss keeps writes and a zone plus one node keeps reads. [cite: paper:aurora]
-- Add read replicas on the same volume when the count must grow without copying data; a replica needs the redo stream only to keep its cache current. [cite: paper:aurora] [tools: db-postgres]
+- Add read replicas on the same volume when the count must grow without copying data; a replica needs the redo stream only to keep its cache current. [cite: paper:aurora]
 - Stay on streaming replication in db-postgres when one node fits the data and you need extensions or engine versions the managed engine lacks. [own: a managed storage tier pins you to the vendor engine build] [tools: db-postgres]
 - Decide between one node and a distributed storage tier from data size and the availability target you can state, not from fashion. [cite: ddia2:ch01]
 ## Avoid

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a warehouse keeps data on the compute nodes or in shared object storage that stateless compute clusters read
 tools: db-clickhouse
-related: oltp-vs-analytics-store, blob-and-object-storage, columnar-storage-layout
+related: analytical-scan-serving-architecture, oltp-vs-analytics-store, blob-and-object-storage, columnar-storage-layout
 ---
 ## When
 Preconditions: Several workloads (loading, dashboards, ad hoc analysts) share one data set and need to scale and fail independently; the data lives in an object store or can be placed in one. [own: independent scaling is only worth a cache miss if workloads differ]

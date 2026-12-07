@@ -16,6 +16,7 @@ Scale: A 1,000 MB image over 125 MB/s takes 8 s to pull whole. [own: arithmetic 
 - Place caches in tiers: local to the host, shared in the zone, and the object store as origin; fetch from the nearest tier that holds the chunk. [cite: paper:demand-container-loading-aws]
 - Keep images small and ordered with rarely changing layers first anyway. [own: lazy loading does not help a process that reads everything at start] [tools: infra-kubernetes]
 - Hold a pool of warm instances when the start target is below what loading can reach. [own: a pool trades a fixed standing cost for removing the load]
+- Make placement prefer hosts that already hold the packages a task needs, and spread the rest through tree- or torrent-style fetches; in a large cluster manager, installing packages is the largest part of task start time. [cite: paper:large-scale-cluster-management]
 ## Avoid
 - Pulling a full image before every start on a fleet that scales out in bursts. [own: N hosts pulling at once multiply the origin load by N]
 - Sharing chunk caches across trust boundaries without a deduplication scheme that preserves isolation. [cite: paper:demand-container-loading-aws]

@@ -17,7 +17,8 @@ Scale: A group that takes more than a few writes per second sustained is a candi
 - Pick one global strictly serializable keyspace when cross-entity invariants are common and transactions stay short; the unbundled design pays with conflict aborts and a short transaction lifetime. [cite: paper:foundationdb]
 - Choose group keys so the hottest entity is not alone in a group with all its neighbours. [own: a celebrity entity serializes every write of its neighbours]
 - On one node, keep a single database and add the group notion as a key prefix. [own: it keeps the later split cheap without paying replication now] [tools: db-postgres]
-- Before fixing group boundaries, write down each invariant with the updates that must commit together to keep it; an invariant that spans two groups has lost the all-or-nothing guarantee and needs another mechanism. [cite: paper:transaction-concept]
+- Before fixing group boundaries, write down each invariant with the updates that must commit together to keep it; an invariant that spans two groups costs two-phase commit or asynchronous messaging between them. [cite: paper:megastore]
+- When cross-row transactions are needed on a store that is atomic only per row, a client-driven two-phase commit with a primary lock and a central timestamp source gives snapshot isolation; budget the extra lock writes and the locks a crashed client leaves behind, which a later reader must find and roll forward or back. [cite: paper:large-scale-incremental-processing]
 ## Avoid
 - Modelling a whole large tenant as one group when its writes exceed one log's rate. [own: one log gives one write order and caps throughput]
 - Assuming a cross-group invariant holds at read time because each group is consistent. [cite: paper:megastore]

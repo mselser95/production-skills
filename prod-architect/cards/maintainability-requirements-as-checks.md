@@ -13,8 +13,8 @@ Preconditions: The system will be run by people other than its authors, and you 
 Scale: Write these checks once the system has more than 3 deployable components or more than 1 owning team. [own: past that point nobody holds the whole design in mind]
 ## Choose
 - State operability as tasks someone can do: restore from backup, roll back a release, add capacity, rotate a secret, each with a time budget. [cite: ddia2:ch02]
-- Put the number of moving parts under a budget and require a reason for each new component, since each adds failure modes and upgrades. [cite: ddia2:ch02]
-- Treat evolvability as the ability to change a schema or an interface without a stop; list the changes expected in the next year and check each is possible online. [cite: ddia2:ch02]
+- Put the number of moving parts under a budget and require a reason for each new component, since each adds failure modes and upgrades. [own: every component adds its own upgrade and failure surface to operate]
+- Treat evolvability as the ability to change a schema or an interface without a stop; list the changes expected in the next year and check each is possible online. [own: assuming a change that needs a stop is found only by listing it before it is due]
 - Make each operability task a rehearsed runbook step, run on a schedule, and fail the review if one has not run in 90 days. [own: an unrehearsed procedure fails the first time under pressure]
 - Keep one repository layout and one build entry point across services so a newcomer finds the checks. [own: shared layout cuts the search cost per service] [tools: monorepo-root]
 ## Avoid

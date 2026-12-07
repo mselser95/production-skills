@@ -1,6 +1,7 @@
-# max-rows: 2
+# max-rows: 3
 # max-rows is a pin: it equals the number of rows below and may fall, never rise past the base ref without a raise line
 # raise: max-rows 7->60 the 2026-12-07 coverage rule uncovered 53 sources that now carry staggered expiries
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
 module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+source	paper:practical-byzantine-fault-tolerance	mselser	its Byzantine bullets duplicated replicated-state-machine-scope and were removed from replication-protocol-fault-model; only one card cites it until a distinct bullet exists	2027-03-01

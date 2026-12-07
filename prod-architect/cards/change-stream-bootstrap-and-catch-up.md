@@ -16,7 +16,8 @@ Scale: A separate bootstrap path is needed when the source holds more history th
 - Serve a consumer too far behind the retained window from a bootstrap source: a snapshot or a compacted delta, then switch to the live stream at the position the snapshot covers. [cite: paper:all-aboard-databus]
 - Store the consumer's position in the same atomic step as the state it derived, so a restart replays only changes after the last complete step. [cite: paper:apache-flink]
 - Size retention at the longest planned outage times 2, then alert before consumers drift beyond it. [own: doubling covers an outage plus the catch-up time] [tools: broker-kafka]
-- Keep derived views rebuildable from the stream, so a deletion or masking of a person in the source can be applied to every view. [cite: ddia2:ch14]
+- Keep derived views rebuildable from the stream, so a deletion or masking of a person in the source can be applied to every view. [own: assuming every view derives only from the stream, rebuilding it removes the person's data]
+- Make the bootstrap triggerable per table or per primary-key set and resumable at its last chunk, so one consumer that lost data is re-seeded without dumping everything and an interrupted dump does not restart from zero. [cite: paper:dblog]
 ## Avoid
 - Letting every new consumer scan the source tables directly: that load lands on the primary. [own: a full scan competes with foreground traffic]
 - Switching from snapshot to stream without an overlap at the covered position. [own: a gap loses changes and an overlap only repeats idempotent ones]

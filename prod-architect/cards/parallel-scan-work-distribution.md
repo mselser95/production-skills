@@ -4,7 +4,7 @@ cite: paper:morsel-driven-parallelism
 evidence: strong
 thresholds: derived
 decision: how to spread one analytical query over many cores: static partitions per worker or small work units handed out at run time
-tools: db-postgres, db-clickhouse
+tools: db-clickhouse
 related: analytical-query-execution, columnar-storage-layout, hot-key-and-skew-mitigation
 ---
 ## When

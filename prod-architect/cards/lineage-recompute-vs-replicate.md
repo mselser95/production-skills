@@ -17,6 +17,7 @@ Scale: Jobs lasting more than a few minutes on more than 10 workers, where a wor
 - Keep a dataset in memory only when it is reused; choose which datasets to keep rather than keeping everything. [cite: paper:resilient-distributed-datasets]
 - Read inputs from a replayable source (an object store file, a log with retention) so the root of the lineage exists. [own: lineage ends at an input that can be read again] [tools: broker-kafka]
 - Make every transformation deterministic and side-effect free, or tag it, as a retried task must give the same output. [own: a non-deterministic task changes output between attempts]
+- Expect recompute to reach past the failed step when intermediate output lives on worker local disk: a lost worker reruns even its completed tasks; and launch backup copies of the last running tasks so one slow machine does not set the job's finish time. [cite: paper:mapreduce]
 ## Avoid
 - Using lineage for fine-grained updates of shared state, such as a counter updated by many tasks; no coarse recorded transformation describes them. [cite: paper:resilient-distributed-datasets]
 - Writing results to an external system from inside a transformation; a recomputation repeats the write. [own: recompute turns each side effect into a duplicate]

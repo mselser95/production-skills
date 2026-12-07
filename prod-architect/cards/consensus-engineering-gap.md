@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how much engineering a consensus-backed service needs around the protocol, and which coordination primitives to expose to clients
 tools: infra-kubernetes
-related: consensus-when-you-need-it, replication-protocol-fault-model, fencing-tokens-and-exclusive-ownership
+related: consensus-when-you-need-it, consensus-timeouts-leases-and-coordination-service, replication-protocol-fault-model, fencing-tokens-and-exclusive-ownership
 ---
 ## When
 Preconditions: You consume or operate a consensus-backed store (a coordination service, a replicated log) and need to know which operational properties to demand from it: disk-fault handling, snapshots, membership change, read path and test evidence. [own: the list is the checklist this card gives]

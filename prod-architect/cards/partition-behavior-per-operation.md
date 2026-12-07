@@ -13,13 +13,16 @@ Scale: This matters once replicas sit in more than 1 zone or region, since a lin
 ## Choose
 - Decide per operation, not per system: refuse writes that must not conflict (a balance debit) and answer reads that can be old (a profile view). [cite: paper:brewer-s-conjecture-feasibility]
 - Use the precise definitions: consistency means one up-to-date copy as seen by all, availability means every request to a live node gets an answer, and both cannot hold while messages are lost. [cite: paper:brewer-s-conjecture-feasibility]
-- Where an answer may be old, state the staleness bound in seconds in the contract, since the paper shows a bounded-delay guarantee is reachable when timing is partly predictable. [cite: paper:brewer-s-conjecture-feasibility]
+- Where an answer may be old, state the staleness bound in seconds in the contract, since staleness can be bounded only while messages are delivered within a known time; no bound holds during the cut. [cite: paper:brewer-s-conjecture-feasibility]
 - Assume safety must hold under any delay and liveness only once the network behaves, and choose which of your operations may wait. [cite: paper:consensus-presence-partial-synchrony]
 - Rehearse the cut in a game day with each operation, and record which ones refused. [own: written intent differs from behavior until measured]
-- Expect a lock or config service built on consensus to serve only the side that holds a majority, so clients in the minority lose their sessions. [cite: paper:chubby-lock-service-loosely]
+- Expect clients that cannot reach the elected master of a lock service to lose their session after the lease plus a grace period (45 s default in the paper). [cite: paper:chubby-lock-service-loosely]
+- Let the application pick per session which of read your writes, monotonic reads, writes follow reads and monotonic writes it needs; the client carries the versions it has read and written and accepts only a server that holds them, so under a cut a session may find no acceptable server for that guarantee. [cite: paper:session-guarantees-weakly-consistent]
+- Also decide each operation's behaviour with no partition at all: waiting for replicas before answering buys consistency with latency on every request, a cost paid daily rather than only during a cut. [cite: paper:consistency-tradeoffs-modern-distributed]
+- Keep an operation writable on both sides of a cut only if its data type merges deterministically, such as per-replica increment counters or a set whose adds and removes carry unique tags; replicas that received the same updates then converge with no coordination. [cite: paper:comprehensive-study-convergent-commutative]
 ## Avoid
 - Describing a database as CP or AP as a whole: the answer differs per operation and per setting. [own: one store offers both through its per-request options]
-- Reading the theorem as a rule about latency or normal operation; it concerns behavior during a partition. [cite: paper:brewer-s-conjecture-feasibility]
+- Reading the theorem as a rule about latency or normal operation; it concerns behavior during a partition. [own: the trade-off appears only while messages are lost, so normal-operation latency is a separate cost]
 ## Trade-offs
 Refusing keeps one history and costs errors during a cut; answering keeps service running and costs reconciliation afterwards.
 ## Failure modes

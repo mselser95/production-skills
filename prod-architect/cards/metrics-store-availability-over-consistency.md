@@ -16,6 +16,7 @@ Scale: Above about 10 million active series, or more than one region, local aggr
 - Aggregate at collection to cut series cardinality before storage. [cite: paper:monarch]
 - Evaluate alert rules in the zone that holds the data, so a global link failure does not silence them. [own: a rule needing the global link fails exactly when partitions occur]
 - Use a columnar store for long-term series beyond the in-memory window. [own: memory retention is bounded by RAM per zone] [tools: db-clickhouse]
+- Write each point to two independent in-memory copies in different regions with no consistency protocol between them, and accept losing a short window on failover rather than blocking writers; recent data matters more to readers than complete data. [cite: paper:gorilla]
 ## Avoid
 - Hosting the monitoring on the system it watches. [own: one outage then blinds the people debugging it]
 - Labelling series with user or request ids. [own: cardinality grows with traffic, and the index cost grows with it]

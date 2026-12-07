@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how a set of communicating processes records a state it can restart from without stopping, and what must be captured besides process state
 tools: broker-kafka
-related: stream-processing-semantics, ordering-and-clocks
+related: stream-checkpoints-and-event-time-policy, stream-processing-semantics, ordering-and-clocks
 ---
 ## When
 Preconditions: You know whether the channels between processes are FIFO, whether the topology has cycles, the state size per operator, and the replay rate of the sources in events per second. [own: these four inputs decide the variant]
@@ -16,7 +16,7 @@ Scale: Checkpoint interval times source rate bounds the replay after a failure: 
 - For an acyclic dataflow, inject barriers at the sources and snapshot operator state on barrier alignment; no channel contents are stored, and the snapshot stays small. [cite: paper:lightweight-asynchronous-snapshots-distributed]
 - For a cyclic dataflow, also log the records travelling on the back edges, which the acyclic shortcut does not cover. [cite: paper:lightweight-asynchronous-snapshots-distributed]
 - Write snapshots to storage outside the process hosts and record source offsets inside them. [own: a local-only snapshot dies with the host that holds it] [tools: broker-kafka]
-- Choose the interval from the replay bound above and the checkpoint cost, then measure; start at 60 s. [own: halve the interval and replay halves while checkpoint cost doubles]
+- Where every event already carries a logical clock that obeys the clock condition, take as the cut all events stamped at or below a chosen value on every process: an event can only depend on events with smaller stamps, so that set is consistent without markers. [cite: paper:time-clocks-ordering-events]
 ## Avoid
 - Stopping the pipeline to copy state. [own: a stop-the-world copy makes latency spikes equal to the state transfer time]
 - Snapshots by wall clock on each host. [own: clock skew yields cuts where a message is received before it is sent]

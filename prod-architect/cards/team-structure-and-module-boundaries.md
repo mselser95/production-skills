@@ -12,13 +12,15 @@ Preconditions: You know the teams, who owns each module, which modules change to
 Scale: Communication paths grow as n(n-1)/2: 6 teams have 15, 12 teams have 66. [own: arithmetic 6 x 5 / 2 gives 15, 12 x 11 / 2 gives 66]
 ## Choose
 - Expect the architecture to mirror the communication structure of the organisation, and draw module boundaries and team boundaries together. [cite: paper:how-do-committees-invent]
-- Give each module a single owning team and a written interface, and keep the path between consumer and owner short. [cite: paper:how-do-committees-invent]
+- Give each module a single owning team and a written interface, and keep the path between consumer and owner short. [own: a change needing two teams' approval waits on both calendars]
+- Keep the organisation able to change its structure, because the first design is rarely the best one and the boundaries will need to move. [cite: paper:how-do-committees-invent]
 - Split a service only when a team boundary already exists along it. [own: a split without a team creates a network call with no owner] [tools: service-go]
-- If the target design needs a boundary, reorganise ownership before cutting code. [cite: paper:how-do-committees-invent]
+- If the target design needs a boundary, reorganise ownership before cutting code. [own: assuming the code follows the owners, a boundary without an owner is not kept]
 - Track pull requests touching more than 2 modules per month as the coupling signal. [own: assuming pull requests above that count signal shared change, tune per repo] [tools: monorepo-root]
+- Do not turn every team boundary into a process boundary: logical modules owned by separate teams can ship in one binary, keeping ownership apart without paying for remote calls and cross-version compatibility. [cite: paper:towards-modern-development-cloud-applications]
 ## Avoid
 - One module owned by two teams without a contract. [own: no one can approve a change alone and reviews stall]
-- Designing for a team layout the company is about to change. [cite: paper:how-do-committees-invent]
+- Designing for a team layout the company is about to change. [own: the boundaries would be redrawn right after they are built]
 ## Trade-offs
 Aligning boundaries to teams speeds delivery now and freezes the design to the current org chart; re-orgs then force refactors.
 ## Failure modes

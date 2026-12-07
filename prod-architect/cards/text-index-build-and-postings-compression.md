@@ -18,7 +18,7 @@ Scale: Consider an own index when documents exceed 10 million or queries need ra
 - Take updates through a small side index merged into the main one in batches. [own: in-place insertion into compressed lists shifts gaps and rewrites whole lists]
 - Start on the database full-text index and move out only when its plan or ranking is the proven limit. [own: the migration cost is paid once and the evidence decides it] [tools: db-postgres]
 ## Avoid
-- Compressing postings with a general-purpose codec at the block level and calling it done; integer-aware coding decodes faster per list. [cite: paper:inverted-files-text-search-engines]
+- Compressing postings with a general-purpose codec alone, without testing integer-oriented coding on your own lists. [own: the better coding depends on the list length distribution, so measure it]
 - Rebuilding the whole index on each document write. [own: write cost grows with collection size, so ingest stalls as the corpus grows]
 ## Trade-offs
 Heavier compression shrinks I/O and costs CPU on decode; skip pointers speed long lists and grow the index slightly. Batched merging delays visibility of new documents by the flush interval.

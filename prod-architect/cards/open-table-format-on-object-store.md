@@ -17,7 +17,6 @@ Scale: A log commit is one small object write, so tables committing above a few 
 - Compact small files and cluster data by the common filter column in a background job. [cite: paper:delta-lake]
 - Serve BI and ML from one copy in an open file format instead of a lake and a warehouse that load each other. [cite: paper:lakehouse]
 - Separate compute from the stored files so query clusters scale and stop independently of the data they read, as the interactive SQL engine did after moving to disaggregated storage. [cite: paper:dremel-2]
-- Treat data files as immutable and replace them whole, the way batch jobs write fresh outputs instead of editing inputs. [cite: paper:mapreduce]
 - Keep the object store as the system of record and a columnar engine as cache for hot tables. [own: it bounds the cost of the engine tier] [tools: db-clickhouse]
 ## Avoid
 - Concurrent writers into a bare directory of files with no log. [cite: paper:delta-lake]

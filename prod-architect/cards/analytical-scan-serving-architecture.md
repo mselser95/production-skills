@@ -5,11 +5,11 @@ evidence: strong
 thresholds: derived
 decision: how to organise storage, execution tree and intermediate data for interactive scans over very large, possibly nested, datasets
 tools: db-clickhouse
-related: oltp-vs-analytics-store, columnar-storage-layout
+related: separate-compute-from-storage-warehouse, oltp-vs-analytics-store, columnar-storage-layout
 ---
 ## When
 Preconditions: Queries are scans with aggregation over a few columns of wide or nested records, data is append-mostly, and the target is seconds, not hours. [own: the access pattern is the entry condition]
-Scale: Above about 1 TB scanned per query, one node stops being enough; below 100 GB one columnar node usually is. [own: assuming scan speed near 1 GB/s per node, 100 GB is 100 s]
+Scale: Above about 1 TB scanned per query, one node stops being enough; below 100 GB one columnar node usually is. [own: planning figure, assuming about 10 GB/s per node across all cores on compressed columns, 100 GB takes about 10 s]
 ## Choose
 - Store nested records column by column with repetition and definition levels so a query reads only the fields it names and the record structure can be rebuilt. [cite: paper:dremel]
 - Execute through a tree: the root rewrites the query, intermediate servers aggregate partial results, leaves scan tablets in parallel. [cite: paper:dremel]
@@ -20,7 +20,6 @@ Scale: Above about 1 TB scanned per query, one node stops being enough; below 10
 ## Avoid
 - Selecting every column of a wide table. [own: columnar cost grows with the number of columns touched]
 - Using the scan engine for point lookups by key. [own: each lookup touches column files per field and loses to a row store]
-- Running interactive queries and long batch work in one pool without isolation. [cite: paper:dremel-2]
 ## Trade-offs
 Stragglers in the leaves set the latency of a tree; duplicate scheduling of slow tablets reduces it at the price of extra work.
 ## Failure modes
