@@ -4,7 +4,7 @@
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`. Every check PARSES (a strict YAML subset, the CQL token stream
 # of bootstrap/cqlclass.py) and enforces an ALLOWLIST that fails closed. Rules:
 #   (--batch FILE: lines "ROOT<TAB>MANIFEST<TAB>ONLY", one process checks them all: the selftest's speed path)
-#   MODULE-JSON (with --manifest only: the assembler never ships module.json), MISSING, TABLE, TREE, IMAGE-PIN, COMPOSE, CONF, CLASSIFIER, ROLE,
+#   MODULE-JSON (with --manifest only: the assembler never ships module.json), REPO-YAML (an assembled repo's repo.yaml lists this unit), MISSING, TABLE, TREE, IMAGE-PIN, COMPOSE, CONF, CLASSIFIER, ROLE,
 #   MIGRATION, QUERY, OBS, SECRETS, SHELL, DOCS, PIN. PIN: every file that is infrastructure (compose, engine yaml, bootstrap, gates, alert rules, the live
 #   and selftest scripts) is pinned by content in the PINS block below and the file set is closed; `--repin` prints what moved and rewrites the block.
 # One settings table (conf/settings.table) feeds this check AND the live read-back; one classifier file (bootstrap/cqlclass.py) feeds this check
@@ -201,6 +201,9 @@ def _main(R, MANIFEST, ONLY):
                 "units": [{"id": "cassandra", "kind": "database", "language": "cassandra", "path": "cassandra"}]}
         if mj != want: fail("MODULE-JSON", "module.json differs from the contract (id, unit_kind, placement, one unit: kind database, language cassandra, path cassandra)")
         if os.path.basename(R) != "db-cassandra" and "SELFTEST" not in os.environ: pass
+    if os.path.isfile(R + "/repo.yaml"):   # an assembled monorepo: its inventory must list THIS unit (flow style, as the assembler writes it)
+        if not re.search(r"^\s*-\s*\{\s*id:\s*\"cassandra\",\s*kind:\s*\"database\",\s*language:\s*\"cassandra\",\s*path:\s*\"cassandra\"\s*\}", rd(R + "/repo.yaml"), re.M):
+            fail("REPO-YAML", "repo.yaml has no unit database/database/cassandra path cassandra")
 
     # ---------- TREE: the unit's directory listing is an allowlist ----------
     TR = {"": (r"^(\.gitignore|CLIENT\.md|Makefile|README\.md|compose\.yml|compose\.observability\.yml|image\.lock)$", {"backups", "bootstrap", "conf", "gates", "migrations", "observability", "queries", "schemas", "secrets"}),
@@ -234,7 +237,7 @@ b0a6f50c09140374f5223c8fb51f8027bc73456ddf6b013219be3db39eeea8f5  cassandra/boot
 1d2c86ae66fb361b0f0e27d7be0914d0bbeda8a9696c6abb92b3256156b9b957  cassandra/bootstrap/backup.sh
 cef1fa10dee9a57c5c92f0c0052d42d89d203cea5beb4b064f10155e3a3feca2  cassandra/bootstrap/cqlclass.py
 496a0f550837754101d6c2ba5d6eeed8321b9d0bf68de85ecf88d215cb512072  cassandra/bootstrap/dc.sh
-4339a0949da89196593aa933bc6f0f9f40cc4fa0350180cc80bddb7b2579a245  cassandra/bootstrap/entrypoint.sh
+93a568375117bd148fb127d6f521c16ad9d4abe75e69b2c7932dc82e54f29fa4  cassandra/bootstrap/entrypoint.sh
 601f81c5891667d5a7251efbfc6be612a641c77ba37d890a99b50359623d30b4  cassandra/bootstrap/healthcheck.sh
 d21c2fc90f129403941ad17a69ad2c6bd57142d92ec45374b3efb4eb4a1994ed  cassandra/bootstrap/init.sh
 a9fb4c75c0d92131c043eeaaeaac126152c5bedf149b52bd74c14fa4d47ad024  cassandra/bootstrap/lib.sh
@@ -266,7 +269,7 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
     PIN_SPECS = [("cassandra", r"^(Makefile|compose\.yml|compose\.observability\.yml|image\.lock)$"), ("cassandra/conf", r"^(cassandra\.yaml|jmx_exporter\.yml|jmxremote\.access)$"),
       ("cassandra/bootstrap", r"^(?!10-roles\.cql$).*$"), ("cassandra/gates", r"^(query_check\.py|classifier\.cases)$"),
       ("cassandra/observability", r"^(image\.lock|required-metrics\.txt|external-metrics\.txt)$"), ("cassandra/observability/alerts", r"^.*$"),
-      ("scripts", r"^cassandra-live\.sh$"), ("scripts/tests", r"^(?!cassandra-selftest\.sh$).*$")]
+      ("scripts", r"^cassandra-live\.sh$"), ("scripts/tests", r"^(?!cassandra-selftest\.sh$)cassandra-.*$")]   # scripts/tests: only THIS module's files (an assembled repo shares it with other units)
     cur = {}
     for d_, rx_ in PIN_SPECS:
         if os.path.isdir(R + "/" + d_):
@@ -289,13 +292,14 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
         elif k_ not in cur: fail("PIN", "%s is pinned but absent" % k_)
         elif cur[k_] != PINS[k_]: fail("PIN", "%s differs from its pinned checksum (infrastructure, not a user edit: review the change, then run scripts/cassandra-check.sh --repin)" % k_)
     TRS = {"scripts": (r"^(cassandra-check\.sh|cassandra-live\.sh)$", {"tests"}), "scripts/tests": (r"^(cassandra-selftest\.sh|cassandra-neuter\.sh|cassandra-live-mutants\.sh)$", set())}
-    for dp, dn, fn in os.walk(R + "/scripts"):
-        rp = os.path.relpath(dp, R)
-        if rp not in TRS: fail("TREE", "unexpected directory %s" % rp); continue
-        for d in dn:
-            if d not in TRS[rp][1]: fail("TREE", "unexpected directory %s/%s" % (rp, d))
-        for f in fn:
-            if not re.match(TRS[rp][0], f): fail("TREE", "unexpected file %s/%s (scripts/ is a closed set too)" % (rp, f))
+    if MANIFEST:   # scripts/ is shared with other units in an assembled repo (monorepo-root ships its own); the pins and the script list still cover THIS module's files there
+        for dp, dn, fn in os.walk(R + "/scripts"):
+            rp = os.path.relpath(dp, R)
+            if rp not in TRS: fail("TREE", "unexpected directory %s" % rp); continue
+            for d in dn:
+                if d not in TRS[rp][1]: fail("TREE", "unexpected directory %s/%s" % (rp, d))
+            for f in fn:
+                if not re.match(TRS[rp][0], f): fail("TREE", "unexpected file %s/%s (scripts/ is a closed set too)" % (rp, f))
 
     # ---------- IMAGE-PIN ----------
     lk = lock(U + "/image.lock"); olk = lock(O + "/image.lock")
@@ -443,6 +447,7 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
     # ---------- ROLE: the roles lane parsed, compared with grants.table (set equality) ----------
     if q:
         grows = table(U + "/conf/grants.table", 5)
+        if len({tuple(r) for r in grows}) != len(grows): fail("ROLE", "conf/grants.table holds a duplicate row (each role/grant is listed once)")
         wantr = {r[0]: (r[1].lower(), r[2].lower()) for r in grows}; wantg = {(r[0], r[3], r[4]) for r in grows if r[3] != "-"}
         haver, haveg, pws, dropped, ks = {}, set(), {}, False, {}
         for bf in sorted(f for f in os.listdir(U + "/bootstrap") if f.endswith(".cql")):
@@ -451,6 +456,8 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
             for s in ss:
                 k = s["kind"]
                 if k == "create_role":
+                    if s["role"] in haver: fail("ROLE", "role %s is defined twice (a role is created once; a name may not collide with a fixed role such as admin, app_migrator, monitor, backup)" % s["role"])
+                    if s["pw"] in pws.values(): fail("ROLE", "role %s shares secret %r with another role (one secret file per role)" % (s["role"], s["pw"]))
                     haver[s["role"]] = (str(s["login"]).lower(), str(s["superuser"]).lower()); pws[s["role"]] = s["pw"]
                     if s["role"] != "admin" and s["dcs"] != ["datacenter1"]: fail("ROLE", "role %s must be limited to ACCESS TO DATACENTERS {'datacenter1'}" % s["role"])
                 elif k == "alter_role":
@@ -467,7 +474,8 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
         FIXED = {"app_migrator": {("CREATE", "<keyspace app>"), ("SELECT", "<keyspace app>")} | LEDGER | {("ALTER", "<table app.%s>" % t_) for t_ in mdl_},
                  "monitor": {("SELECT", "<keyspace system_views>")}, "backup": {("SELECT", "<keyspace app>")}}
         for r_, p_, res_ in sorted(wantg | haveg):   # invariants over the grants themselves (not a hash): a new role or table never needs a repin
-            if re.search(r"(?i)all\s+(keyspaces|roles|functions)|system", res_) and (r_, p_, res_) != ("monitor", "SELECT", "<keyspace system_views>"): fail("ROLE", "%s: %s on %s: nothing grants on system* keyspaces, ALL KEYSPACES or ALL ROLES" % (r_, p_, res_))
+            ksm_ = re.match(r"^<(?:keyspace|table)\s+[\"']?([^\s.>\"']*)", res_); ksn_ = ksm_.group(1).lower() if ksm_ else ""   # the KEYSPACE part only: app.subsystem_log is an app table
+            if (re.search(r"(?i)all\s+(keyspaces|roles|functions)", res_) or ksn_ == "system" or ksn_.startswith("system_")) and (r_, p_, res_) != ("monitor", "SELECT", "<keyspace system_views>"): fail("ROLE", "%s: %s on %s: nothing grants on system* keyspaces, ALL KEYSPACES or ALL ROLES" % (r_, p_, res_))
             if r_ == "admin": fail("ROLE", "admin is a superuser and holds no listed grant")
             elif r_ in FIXED:
                 if (p_, res_) not in FIXED[r_]: fail("ROLE", "%s holds %s on %s: outside its fixed set (only admin holds AUTHORIZE or keyspace-level ALTER/DROP/CREATE; monitor reads system_views only)" % (r_, p_, res_))

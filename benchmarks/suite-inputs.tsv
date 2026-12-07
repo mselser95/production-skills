@@ -105,4 +105,7 @@ scripts/tests/validate-demo-selftest.sh	.
 scripts/tests/module-rules-test-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	.
+scripts/tests/assembled-unit-cassandra-selftest.sh	.
+scripts/tests/assembled-unit-cassandra-verify-selftest.sh	.
+prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	.
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	.

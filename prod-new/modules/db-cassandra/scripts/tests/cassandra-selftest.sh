@@ -27,11 +27,20 @@ n=0; ok=0; bad=0
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; ok=$((ok+1)); else echo "FAIL control: $(head -n 6 <<<"$out")"; bad=$((bad+1)); fi
 # witness: the pin block (every hash the check holds) is attested HERE; a module change that repins moves it, so the diff shows it twice
-WITNESS=97457d99642a6e8b53de78805c1558e7c83211456315277808e2de2c51877904
+WITNESS=14c2bc0b00abfb460f65655d3cd709f893bc53d3efb595a3265cf2a38dc165b6
 w=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" --witness 2>&1)
 if [ "$w" = "$WITNESS" ]; then echo "PASS witness: the pin block is the one this selftest attests"; ok=$((ok+1)); else echo "FAIL witness: the pin block moved ($w); if the repin is intended, update WITNESS in this file in the same change"; bad=$((bad+1)); fi
 hg=$(CASSANDRA_HEAP=384M bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q '^FAIL 0$' <<<"$hg"; then echo "GREEN heap 384M within bounds (env var, no edit)"; ok=$((ok+1)); else echo "FAIL GREEN heap 384M: $(grep -m1 '^FAIL' <<<"$hg")"; bad=$((bad+1)); fi
 for hv in 2G 100M junk; do hg=$(CASSANDRA_HEAP=$hv bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q 'FAIL COMPOSE: heap' <<<"$hg"; then echo "RED  COMPOSE: heap $hv out of bounds"; ok=$((ok+1)); else echo "FAIL COMPOSE: heap $hv accepted"; bad=$((bad+1)); fi; done
+# entrypoint heap guard (hermetic: validate-only mode, a stubbed memory-limit file, Cassandra never starts)
+EP=$MOD/cassandra/bootstrap/entrypoint.sh; printf '1610612736\n' > "$T/memlimit"; printf 'max\n' > "$T/memmax"
+hguard() { local want=$1 h=$2 lf=$3 o rc; o=$(MAX_HEAP_SIZE=$h ENTRYPOINT_VALIDATE_ONLY=1 CASS_MEMLIMIT_FILE=$lf bash "$EP" 2>&1); rc=$?
+  if [ "$want" = ok ]; then if [ "$rc" = 0 ]; then echo "GREEN entrypoint accepts heap $h"; ok=$((ok+1)); else echo "FAIL entrypoint refused heap $h: $o"; bad=$((bad+1)); fi
+  elif [ "$rc" != 0 ] && grep -qF -- "$want" <<<"$o"; then echo "RED  entrypoint refuses heap $h ($want)"; ok=$((ok+1)); else echo "FAIL entrypoint heap $h: rc=$rc expected '$want' got: $o"; bad=$((bad+1)); fi; }
+hguard ok 384M "$T/memlimit"; hguard ok 640M "$T/memlimit"; hguard ok 512M "$T/memmax"
+hguard "outside 256M..640M" 1400M "$T/memlimit"; hguard "outside 256M..640M" 2G "$T/memlimit"; hguard "outside 256M..640M" 100M "$T/memlimit"
+hguard "not <number>M or <number>G" junk "$T/memlimit"; hguard "not <number>M or <number>G" "" "$T/memlimit"
+printf '1000000000\n' > "$T/memsmall"; hguard "half of the container memory limit" 512M "$T/memsmall"
 # case_ ID RULE FRAGMENT CMD: build ONE mutated copy and assert it differs (the check runs later, in two batch processes)
 case_() {
   local id=$1 rule=$2 frag=$3 cmd=$4 d=$T/m$1
@@ -47,6 +56,7 @@ case_() {
 while IFS='|' read -r rule frag cmd; do
   [ -n "$rule" ] || continue
   case $rule in MODULE-JSON) [ "${#MF[@]}" -gt 0 ] || continue;; esac
+  case $cmd in *"> scripts/"*) [ "${#MF[@]}" -gt 0 ] || continue;; esac   # the scripts/ closed set is a module-tree rule (an assembled repo shares scripts/ with other units)
   [ -z "${ONLY_RULE:-}" ] || [ "${rule#R:}" = "$ONLY_RULE" ] || continue
   n=$((n+1)); case_ "$n" "$rule" "$frag" "$cmd" &
   while [ "$(jobs -rp | wc -l)" -ge 6 ]; do wait -n; done
@@ -187,7 +197,7 @@ PIN|classifier.cases differs|appendf $C/gates/classifier.cases '# a loosened cas
 PIN|cassandra.rules.yml differs|sub $AL 'cassandra_compaction_pending_tasks > 100' 'cassandra_compaction_pending_tasks > 100000'
 PIN|required-metrics.txt differs|sub $C/observability/required-metrics.txt 'cassandra_jvm_gc_collection_ms_total' '# gone'
 PIN|cassandra.rules.test.yml differs|appendf $AT '# loosened'
-PIN|is not pinned|printf x > scripts/tests/extra.sh
+PIN|is not pinned|printf x > scripts/tests/cassandra-extra.sh
 TREE|unexpected file|printf x > scripts/tests/cassandra-neuter.sh.bak
 TREE|unexpected file|printf x > scripts/extra.sh
 ROLE|EXTRA grant|appendf $RL "GRANT ALTER ON KEYSPACE app TO app_migrator;"
@@ -206,7 +216,20 @@ R:CONF|auto_snapshot|sub $CNF 'auto_snapshot: true' 'auto_snapshot: false'; sub 
 R:CONF|optional|sub $CNF '  optional: false' '  optional: true'; sub $C/conf/settings.table 'client_encryption_options.optional | false' 'client_encryption_options.optional | true'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 SECRETS|not an example file|printf 'k8Jd92hf73hdkw82hd7s\n' > $C/secrets/cassandra_admin_password
 TABLE|needs 5 columns|sub $C/conf/grants.table 'app_ro | true | false | SELECT | <keyspace app>' 'app_ro | true | false | SELECT'
+REPO-YAML|has no unit database/database/cassandra|printf 'units:\n  - { id: "x", kind: "database", language: "mysql", path: "x" }\n' > repo.yaml
+GREEN|repo.yaml listing this unit|printf 'units:\n  - { id: "cassandra", kind: "database", language: "cassandra", path: "cassandra" }\n' > repo.yaml
 MISSING|jmxremote.access|mv $C/conf/jmxremote.access $C/conf/jmxremote.access.gone
+GREEN|a table named subsystem_log (and a role granted SELECT on it) is not a system keyspace|sed 's/customers_by_id/subsystem_log/g' $C/migrations/0002_customers.cql > $C/migrations/0006_subsystem.cql; appendf $RL "CREATE ROLE IF NOT EXISTS app_report WITH PASSWORD = '@PW:report@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};"; appendf $RL "GRANT SELECT ON TABLE app.subsystem_log TO app_report;"; appendf $C/conf/grants.table "app_report | true | false | SELECT | <table app.subsystem_log>"; cp $C/secrets/cassandra_app_ro_password.example $C/secrets/roles/cassandra_report_password.example
+ROLE|nothing grants on system|appendf $C/conf/grants.table "app_ro | true | false | SELECT | <table system_auth.roles>"
+ROLE|nothing grants on system|appendf $C/conf/grants.table "app_ro | true | false | SELECT | <table system.local>"
+ROLE|nothing grants on system|appendf $C/conf/grants.table "app_ro | true | false | SELECT | <keyspace System_Auth>"
+ROLE|nothing grants on system|appendf $C/conf/grants.table 'app_ro | true | false | SELECT | <keyspace "system">'
+ROLE|nothing grants on system|appendf $C/conf/grants.table 'app_ro | true | false | SELECT | <table "System_Schema".tables>'
+ROLE|is defined twice|appendf $RL "CREATE ROLE IF NOT EXISTS monitor WITH PASSWORD = '@PW:monitor@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};"; appendf $RL "GRANT SELECT ON KEYSPACE system_views TO monitor;"; appendf $C/conf/grants.table "monitor | true | false | SELECT | <keyspace system_views>"; cp $C/secrets/cassandra_monitor_password.example $C/secrets/roles/cassandra_monitor_password.example
+ROLE|shares secret|appendf $RL "CREATE ROLE IF NOT EXISTS app_twin WITH PASSWORD = '@PW:monitor@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};"; appendf $C/conf/grants.table "app_twin | true | false | - | -"
+ROLE|duplicate row|appendf $C/conf/grants.table "app_rw | true | false | MODIFY | <keyspace app>"
+GREEN|the README's example migration, dropped in as the next version|sed -n '/example-migration:begin/,/example-migration:end/p' $C/README.md | grep -v 'example-migration\|^```' > $C/migrations/0006_widgets.cql; test -s $C/migrations/0006_widgets.cql
+MIGRATION|state the compaction class|sed -n '/example-migration:begin/,/example-migration:end/p' $C/README.md | grep -v 'example-migration\|^```' | sed "s/^) WITH.*/);/; /AND comment/d" > $C/migrations/0006_widgets.cql; test -s $C/migrations/0006_widgets.cql
 MUTATIONS
 wait
 t_cases=$SECONDS
@@ -226,7 +249,7 @@ for jf in "$T"/job.*; do
   id=${jf##*/job.}; rule=$(<"$jf"); frag=$(<"$T/frag.$id"); rc=$(cat "$T/rc.$id" 2>/dev/null || echo missing); o=$(cat "$T/out.$id" 2>/dev/null || true)
   if [ "$rule" = GREEN ]; then
     if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$o"; then echo "GREEN $frag (no repin, no check edit)"; ok=$((ok+1)); else echo "FAIL GREEN $frag: an ordinary change is red: $(grep -m2 '^FAIL' <<<"$o" | tr '\n' ' ')"; bad=$((bad+1)); fi
-  elif [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -F "FAIL $rule:" <<<"$o" | grep -qF -- "$frag"; then echo "RED  $rule: $frag"; ok=$((ok+1))
+  elif [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -qF -- "$frag" <<<"$(grep -F "FAIL $rule:" <<<"$o")"; then echo "RED  $rule: $frag"; ok=$((ok+1))
   else echo "FAIL $rule: expected '$frag' [$(head -c 80 "$T/cmd.$id")] got: $(grep -m1 '^FAIL' <<<"$o")"; bad=$((bad+1)); fi
 done
 for f in "$T"/r.*.bad; do [ -e "$f" ] && bad=$((bad+1)); done
@@ -243,6 +266,12 @@ fi
 if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
   mkdir -p "$T/asm"; cp -R "$PRIST/." "$T/asm/"; rm -f "$T/asm/module.json"
   a=$(bash "$CHECK" --root "$T/asm" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled layout (no module.json, no --manifest) is green"; ok=$((ok+1)); else echo "FAIL assembled layout: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
+fi
+# an assembled monorepo shares scripts/ with the root's own tooling: foreign files there are not this module's business (and the manifest-less run must stay green)
+if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
+  mkdir -p "$T/mono"; cp -R "$PRIST/." "$T/mono/"; rm -f "$T/mono/module.json"; printf 'x\n' > "$T/mono/scripts/monorepo_check.py"; printf 'x\n' > "$T/mono/scripts/tests/mongo-selftest.sh";
+  a=$(bash "$CHECK" --root "$T/mono" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled monorepo: foreign files in a shared scripts/ are green"; ok=$((ok+1)); else echo "FAIL assembled monorepo: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
+  a=$(bash "$CHECK" --manifest --root "$T/mono" 2>&1); if grep -q 'FAIL TREE: unexpected file scripts/monorepo_check.py' <<<"$a"; then echo "RED  TREE: in the module tree (--manifest) a foreign scripts/ file is still refused"; ok=$((ok+1)); else echo "FAIL TREE: foreign scripts/ file accepted under --manifest"; bad=$((bad+1)); fi
 fi
 echo "$ok ok, $bad failed"
 [ "$bad" = 0 ]

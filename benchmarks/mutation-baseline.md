@@ -56,6 +56,8 @@ here would be a threshold nobody derived.
 | `assembled-unit-mongo-verify-selftest.sh` | 6 |
 | `assembled-unit-clickhouse-selftest.sh` | 20 |
 | `assembled-unit-clickhouse-verify-selftest.sh` | 6 |
+| `assembled-unit-cassandra-selftest.sh` | 20 |
+| `assembled-unit-cassandra-verify-selftest.sh` | 5 |
 | `assembled-unit-mysql-selftest.sh` | 17 |
 | `assembled-unit-mysql-verify-selftest.sh` | 6 |
 | `assembled-unit-sqlite-verify-selftest.sh` | 6 |
@@ -106,4 +108,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7944** |
+| **total** | **7969** |
