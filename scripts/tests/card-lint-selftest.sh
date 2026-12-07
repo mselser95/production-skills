@@ -139,7 +139,7 @@ fresh dotnote; cp "$fx/$a" "$tmp/dotnote/.hidden.md"
 dn="$(run "$tmp/dotnote" --index "$idx")"
 if grep -q '^NOTE skipped dotfile .hidden.md' <<<"$dn"; then pass; else fail "dotfile NOTE missing"; fi
 # static: every find over the cards dir in the skill text excludes dotfiles
-findcheck() { local f bad=0; for f in "$@"; do grep -n 'find .*cards' "$f" | grep -vF "! -name '.*'" | grep -q . && bad=1; done; return $bad; }
+findcheck() { local f o bad=0; for f in "$@"; do o=$(grep -n 'find .*cards' "$f" | grep -vF "! -name '.*'" || true); [ -n "$o" ] && bad=1; done; return $bad; }
 if findcheck "$here/prod-architect/SKILL.md" "$here"/prod-architect/references/*; then pass; else fail "SKILL.md/references: cards find without dotfile exclusion"; fi
 mkdir -p "$tmp/skillmut"; sed "s/ ! -name '\.\*'//" "$here/prod-architect/SKILL.md" > "$tmp/skillmut/SKILL.md"
 if cmp -s "$tmp/skillmut/SKILL.md" "$here/prod-architect/SKILL.md"; then fail "skill find mutation not applied"; elif findcheck "$tmp/skillmut/SKILL.md"; then fail "skill find mutant not caught"; else pass; fi
@@ -420,7 +420,7 @@ if cmp -s "$tmp/recip-missing/$a" "$fx/$a"; then fail "recip-missing: mutation n
 expect related-missing-card-keeps-broken-link "broken related link no-such-card" "$tmp/recip-missing" --index "$idx"
 rm_out=$(run "$tmp/recip-missing" --index "$idx"); if grep -q 'one-way' <<<"$rm_out"; then fail "a missing-card link also produced the reciprocity finding"; else pass; fi
 mkdir -p "$tmp/recipmut"; sed 's/if r in rel_of and hdr.get("id", "") not in rel_of\[r\]:/if False:/' "$lint" > "$tmp/recipmut/card-lint.py"
-if cmp -s "$tmp/recipmut/card-lint.py" "$lint"; then fail "reciprocity mutation not applied"; elif python3 -I -B "$tmp/recipmut/card-lint.py" "$tmp/recip-oneway" --index "$idx" 2>&1 | grep -q 'one-way'; then fail "reciprocity mutant not caught"; else pass; fi
+if cmp -s "$tmp/recipmut/card-lint.py" "$lint"; then fail "reciprocity mutation not applied"; elif mo=$(python3 -I -B "$tmp/recipmut/card-lint.py" "$tmp/recip-oneway" --index "$idx" 2>&1 || true); grep -q 'one-way' <<<"$mo"; then fail "reciprocity mutant not caught"; else pass; fi
 
 wait
 res="$(python3 -I -B - "$lint" "$Q" <<'PY'

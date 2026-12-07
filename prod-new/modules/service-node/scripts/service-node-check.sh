@@ -2,7 +2,7 @@
 # service-node-check.sh [unit-dir]: hermetic static check of the Node service template (no docker, no
 # network, seconds). Default dir: the module's template/. Prints `FAIL <rule>: <why>` per violation and
 # `service-node-check: ok|FAIL n`. Rules: exact pins, digest-pinned images, install policy, strict
-# tsconfig, lint preset, non-root image, no secrets in tree, env read in one place, manifest names.
+# tsconfig, lint preset, non-root image, no secrets in tree, env read in one place, manifest names, alert rules.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -n "${1:-}" ]; then d="$1"; elif [ -d "$here/template" ]; then d="$here/template"; else d="$here"; fi
@@ -313,5 +313,146 @@ if [ -f "$d/observability/emitted-metrics.yaml" ]; then
     && fail metric-names "a metric name does not match svc_[a-z_]+"
 fi
 [ -f "$d/observability/spans.yaml" ] || fail files "missing observability/spans.yaml"
+
+# alert rules: this module SHIPS alert rules, so observability/ is a closed set of files and a rules file is REQUIRED (deleting
+# observability/alerts/ is RED); its sibling test, the digest-pinned promtool image, the RUNBOOK headings (an alert's runbook
+# annotation must point at its OWN heading) and the per-alert severity and firing + quiet cases must all agree
+if [ -d "$d/observability" ]; then
+  arbad="$(python3 -I -B - "$d" <<'PYAR'
+import os, re, sys
+d = sys.argv[1]
+bad = []
+def read(rel):
+    try:
+        return open(os.path.join(d, rel), encoding="utf-8").read()
+    except OSError:
+        return None
+top = sorted(os.listdir(os.path.join(d, "observability")))
+bad += ["observability/%s is outside the allowlist" % n for n in top
+        if n not in ("emitted-metrics.yaml", "spans.yaml", "image.lock", "RUNBOOK.md", "alerts")]
+adir = os.path.join(d, "observability", "alerts")
+anames = sorted(os.listdir(adir)) if os.path.isdir(adir) else []
+bad += ["observability/alerts/%s is not <name>.rules.yml or <name>.rules.test.yml" % n for n in anames
+        if not re.fullmatch(r"[a-z-]+\.rules(\.test)?\.yml", n) or not os.path.isfile(os.path.join(adir, n))]
+rules = [n for n in anames if re.fullmatch(r"[a-z-]+\.rules\.yml", n)]
+tests = [n for n in anames if re.fullmatch(r"[a-z-]+\.rules\.test\.yml", n)]
+def yl(src):
+    return [(len(x) - len(x.lstrip()), x.strip()) for x in src.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+def test_cases(tl):
+    """(alertname, fired) per alert_rule_test item, whatever the key order inside the item"""
+    out, i = [], 0
+    while i < len(tl):
+        if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not tl[i + 1][1].startswith("- "):
+            i += 1; continue
+        ii, k, items = tl[i + 1][0], i + 1, []
+        while k < len(tl):
+            ind, tx = tl[k]
+            if ind < ii or (ind == ii and not tx.startswith("- ")): break
+            if ind == ii: items.append([])
+            items[-1].append(k)
+            k += 1
+        for it in items:
+            name, fired = None, None
+            for k2 in it:
+                ind, tx = tl[k2]
+                if k2 == it[0]: tx, ind = tx[2:], ii + 2
+                if ind != ii + 2: continue
+                m = re.fullmatch(r"alertname: (\S+)", tx)
+                if m: name = m.group(1)
+                if tx.startswith("exp_alerts:"):
+                    rest = tx[len("exp_alerts:"):].strip()
+                    nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                    fired = (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2)
+            if name is not None and fired is not None: out.append((name, fired))
+        i = k
+    return out
+def rule_items(src):
+    """per rule list item (after `rules:`): alert name, severity under labels, runbook inside annotations; `alert:` may be any key of the item"""
+    items, iind, cur, ann, lab, scal, inrules = [], None, None, None, None, None, False
+    for ind, tx in yl(src):
+        if tx == "rules:": inrules = True; continue
+        if not inrules: continue
+        if iind is None:
+            if not tx.startswith("- "): continue
+            iind = ind
+        if ind == iind and tx.startswith("- "):
+            cur = {"alert": None, "sev": None, "rb": None}; items.append(cur); ann = lab = scal = None
+            tx, ind = tx[2:], iind + 2
+        if cur is None: continue
+        if scal is not None:
+            if ind > scal: continue
+            scal = None
+        if ann is not None and ind <= ann: ann = None
+        if lab is not None and ind <= lab: lab = None
+        if ind == iind + 2:
+            m = re.fullmatch(r"alert: (\S+)", tx)
+            if m: cur["alert"] = m.group(1); continue
+            if tx == "annotations:": ann = ind; continue
+            if tx == "labels:": lab = ind; continue
+            m = re.fullmatch(r"labels: \{(?:[^{}]*, *)?severity: ([a-z]+)(?:, *[^{}]*)?\}", tx)
+            if m: cur["sev"] = m.group(1); continue
+            if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind; continue
+        if lab is not None and ind > lab:
+            m = re.fullmatch(r"severity: ([a-z]+)", tx)
+            if m: cur["sev"] = m.group(1)
+        if ann is not None and ind > ann:
+            m = re.fullmatch(r"runbook: ([\"'])(\S+)\1", tx)
+            if m: cur["rb"] = m.group(2)
+            if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind
+    return [x for x in items if x["alert"] is not None]
+for tf in tests:
+    if tf.replace(".rules.test.yml", ".rules.yml") not in rules:
+        bad.append("%s has no sibling rules file" % tf)
+if not rules:
+    bad.append("observability/alerts/ has no <name>.rules.yml: this module ships alert rules")
+else:
+    lock = {}
+    for ln in (read("observability/image.lock") or "").splitlines():
+        m = re.fullmatch(r"\s*(prometheus\.(?:image|tag|digest))\s*=\s*(\S+)\s*", ln)
+        if m: lock.setdefault(m.group(1), []).append(m.group(2))
+    for k in ("prometheus.image", "prometheus.tag", "prometheus.digest"):
+        if len(lock.get(k, [])) != 1: bad.append("observability/image.lock needs exactly one %s line" % k)
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", (lock.get("prometheus.digest") or [""])[0]):
+        bad.append("observability/image.lock prometheus.digest is not sha256: + 64 hex")
+    if "latest" in lock.get("prometheus.tag", []): bad.append("observability/image.lock prometheus.tag must not be latest")
+    runbook = read("observability/RUNBOOK.md")
+    if runbook is None: bad.append("observability/RUNBOOK.md is missing")
+    anchors, fence = set(), None
+    for ln in (runbook or "").splitlines():
+        fm = re.match(r"\s*(```|~~~)", ln)
+        if fm:
+            if fence is None: fence = fm.group(1)
+            elif fm.group(1) == fence: fence = None
+            continue
+        m = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
+        if m: anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", m.group(1).lower())))
+    for rf in rules:
+        tf = rf.replace(".rules.yml", ".rules.test.yml")
+        tsrc = read("observability/alerts/" + tf)
+        fired, quiet = set(), set()
+        if tsrc is None: bad.append("%s has no sibling %s" % (rf, tf))
+        else:
+            tl = yl(tsrc)
+            entries, inlist = [], False
+            for ind, tx in tl:
+                if ind == 0 and tx == "rule_files:": inlist = True; continue
+                if inlist and ind == 0 and not tx.startswith("- "): inlist = False
+                if inlist and tx.startswith("- "): entries.append(tx[2:].strip().strip("\"'"))
+            if entries != [rf]: bad.append("%s rule_files must list exactly %s (found %s)" % (tf, rf, entries))
+            for nm, fi in test_cases(tl): (fired if fi else quiet).add(nm)
+        its = rule_items(read("observability/alerts/" + rf) or "")
+        if not its: bad.append("%s holds no alert" % rf)
+        for it in its:
+            name, rb = it["alert"], it["rb"]
+            if rb != "RUNBOOK.md#" + name.lower(): bad.append("alert %s has no runbook annotation RUNBOOK.md#%s (its own anchor) inside its annotations" % (name, name.lower()))
+            elif name.lower() not in anchors: bad.append("alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
+            if it["sev"] is None: bad.append("alert %s has no severity under its labels" % name)
+            if tsrc is not None and name not in fired: bad.append("alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, tf))
+            if tsrc is not None and name not in quiet: bad.append("alert %s has no quiet case (a test with empty exp_alerts) in %s" % (name, tf))
+print("; ".join(bad))
+PYAR
+)" || arbad="the alert-rules parse did not run"
+  [ -z "$arbad" ] || fail alert-rules "$arbad"
+fi
 
 if [ "$fails" -eq 0 ]; then echo "service-node-check: ok"; else echo "service-node-check: FAIL $fails"; exit 1; fi

@@ -54,16 +54,6 @@ groups:
           description: "{{ $value | humanizePercentage }} of max_connections are in use on {{ $labels.instance }} for 5m."
           runbook: "db/observability/RUNBOOK.md#postgrestoomanyconnections"
 
-      - alert: PostgresReplicationLagHigh
-        expr: pg_replication_lag_seconds > 30
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "A replica is more than 30s behind"
-          description: "Replication lag is {{ $value }}s on {{ $labels.instance }} for 5m."
-          runbook: "db/observability/RUNBOOK.md#postgresreplicationlaghigh"
-
       - alert: PostgresXidWraparoundApproaching
         # 4e8 is twice the default autovacuum_freeze_max_age (200M): autovacuum has
         # failed to freeze for a long time. The hard limit is about 2.1e9.
@@ -156,3 +146,28 @@ groups:
           summary: "The WAL directory is larger than 4 GB"
           description: "pg_wal on {{ $labels.instance }} is {{ $value | humanize1024 }}B: a stuck replication slot, a failing archive command or a very long checkpoint interval."
           runbook: "db/observability/RUNBOOK.md#postgreswaldirectorylarge"
+
+      # The backup stamp is NOT an exporter metric: bootstrap/backup.sh writes it into a textfile
+      # collector directory after its last fallible step (external-metrics.txt). Same shape as the
+      # Cassandra module. 90000s is 25h: one daily backup plus an hour of slack. TUNABLE.
+      - alert: PostgresBackupStale
+        expr: time() - postgres_backup_last_success_timestamp_seconds > 90000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The last successful backup is older than 25 hours"
+          description: "The last successful backup on {{ $labels.instance }} finished {{ $value }}s ago (postgres_backup_last_success_timestamp_seconds, written by bootstrap/backup.sh into the textfile collector)."
+          runbook: "db/observability/RUNBOOK.md#postgresbackupstale"
+
+      # absent() is 1 when NO series exists, so it also covers a stamp that was never written. Like
+      # PostgresExporterAbsent it has no job matcher: another instance's stamp hides a missing one.
+      - alert: PostgresBackupMetricAbsent
+        expr: absent(postgres_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "No backup freshness series"
+          description: "postgres_backup_last_success_timestamp_seconds has been absent for 1h: no backup ever ran, or the textfile collector does not read the backup directory."
+          runbook: "db/observability/RUNBOOK.md#postgresbackupmetricabsent"
