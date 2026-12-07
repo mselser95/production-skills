@@ -25,6 +25,8 @@ def digest(c, index):
             raise SystemExit("restore_drill: search on %s failed: HTTP %s" % (index, s))
         if r.get("timed_out"):
             raise SystemExit("restore_drill: search on %s timed out (partial page): the digest would be wrong" % index)
+        if (r.get("_shards") or {}).get("failed"):
+            raise SystemExit("restore_drill: search on %s had shard failures (partial page, e.g. task_cancelled_exception): the digest would be wrong" % index)
         hits = r["hits"]["hits"]
         if not hits:
             return n, h.hexdigest()

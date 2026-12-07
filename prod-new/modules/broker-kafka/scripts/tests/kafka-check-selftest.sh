@@ -78,6 +78,8 @@ mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml '        exp_alerts:
 # a second exp_alerts entry (another label set) WITHOUT the link is red; with it the case stays green
 mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaOfflinePartitions"' "runbook_url: \"RUNBOOK.md#KafkaOfflinePartitions\"${NL}          - exp_labels: {severity: critical, p: b}${NL}            exp_annotations:${NL}              summary: x"
 keep observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaOfflinePartitions"' "runbook_url: \"RUNBOOK.md#KafkaOfflinePartitions\"${NL}          - exp_labels: {severity: critical, p: b}${NL}            exp_annotations:${NL}              runbook_url: \"RUNBOOK.md#KafkaOfflinePartitions\""
+# the same in the test file: a runbook_url inside a `description: |` scalar under exp_annotations is text, not the key
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitions"' "description: |${NL}                runbook_url: \"RUNBOOK.md#KafkaUnderReplicatedPartitions\""
 mut EXPORTER-LP compose.observability.yml '--sasl.username=exporter' '--sasl.username=admin'
 mut CI-WIRED Makefile 'test rules' 'tst rules'
 mut CI-WIRED Makefile 'check-fast:' "check-fast:${NL}	bash ../scripts/kafka-check.sh .. --skip-conf"

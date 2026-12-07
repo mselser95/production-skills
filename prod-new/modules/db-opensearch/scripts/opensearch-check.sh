@@ -549,7 +549,14 @@ def _main(R, MANIFEST, ONLY):
     def _sock_ok(c_): return any(k.arg == "timeout" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, (int, float)) and k.value.value >= 330 for k in c_.keywords)
     def drill_findings(tree):
         out = []
-        allcalls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "call" and len(n.args) >= 3]
+        rawcalls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "call"]
+        allcalls = [n for n in rawcalls if len(n.args) >= 2 and not any(isinstance(x, ast.Starred) for x in n.args) and not any(k.arg is None for k in n.keywords)]
+        funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Attribute) and n.attr == "call" and id(n) not in funcs: out.append("line %d: `.call` is used other than as a direct call (an alias): a search call the check cannot read" % n.lineno)
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "getattr" and len(n.args) >= 2 and _sc(n.args[1]) == "call": out.append("line %d: getattr(..., \"call\") hides the search call from the check: a search call the check cannot read" % n.lineno)
+        for n in rawcalls:
+            if len(n.args) < 2 or any(isinstance(x, ast.Starred) for x in n.args) or any(k.arg is None for k in n.keywords): out.append("line %d: a .call(...) with starred or missing positional arguments: a search call the check cannot read" % n.lineno)
         for n in allcalls:
             if not isinstance(n.args[1], (ast.Constant, ast.BinOp, ast.JoinedStr)): out.append("a .call(...) path must be an inline string expression (line %d), not an opaque name" % n.lineno)
         calls = [n for n in allcalls if any("_search" in t for t in _strs(n.args[1]))]
@@ -559,7 +566,7 @@ def _main(R, MANIFEST, ONLY):
         if not fns: return out + ["the _search call is not inside a function"]
         fn = fns[-1]  # innermost enclosing function
         if not any("cancel_after_time_interval=5m" in t for t in _strs(call.args[1])): out.append("the _search call's path lacks cancel_after_time_interval=5m")
-        bn = call.args[2].id if isinstance(call.args[2], ast.Name) else None
+        bn = call.args[2].id if len(call.args) > 2 and isinstance(call.args[2], ast.Name) else None
         def _tg(x): return isinstance(x, ast.Name) and x.id == bn
         binds = [a for a in ast.walk(fn) if (isinstance(a, ast.Assign) and any(_tg(t_) for t_ in a.targets)) or (isinstance(a, (ast.AugAssign, ast.AnnAssign)) and _tg(a.target))]
         lit = binds[0].value if len(binds) == 1 and isinstance(binds[0], ast.Assign) and isinstance(binds[0].value, ast.Dict) and binds[0].lineno < call.lineno else None
@@ -584,6 +591,9 @@ def _main(R, MANIFEST, ONLY):
         direct = host[0][0][host[0][1] + 1:] if host else []
         ifs = [i for i in direct if isinstance(i, ast.If) and tests_timed_out(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
         if not ifs: out.append('no `if <response>.get("timed_out"): raise SystemExit(...)` among the direct statements after the _search call (a partial page must fail the drill)')
+        def tests_shards(t): return "'_shards'" in ast.dump(t) and "'failed'" in ast.dump(t)  # (r.get("_shards") or {}).get("failed")
+        sifs = [i for i in direct if isinstance(i, ast.If) and tests_shards(i.test) and rn is not None and "'%s'" % rn in ast.dump(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
+        if not sifs: out.append('no `if (<response>.get("_shards") or {}).get("failed"): raise SystemExit(...)` among the direct statements after the _search call (a page with a shard failure is partial)')
         cl = [n for n in ast.walk(tree) if _is_client(n)]
         if not cl or not all(_sock_ok(c_) for c_ in cl):
             out.append("Client(...) must be built with timeout >= 330 (the 30 s socket default would cut the 5m server bounds first)")

@@ -211,7 +211,7 @@ if "serverselectiontimeoutms" not in q: fail("CLIENT-DEFAULTS", "the documented 
 
 # BACKUP: least-privilege user, an on-demand service, a script that dumps with the oplog and only then writes the freshness metric
 bk = code(rd(M + "/bootstrap/backup.sh")); rcode = code(roles, "//")
-if re.search(r"(?<!<)<<(?!<)-?\s*[\"']?[A-Za-z_]", bk): fail("BACKUP", "backup.sh must not use a heredoc (a heredoc body is text, not a command: it could carry a decoy mongodump or stamp write)")
+if re.search(r"(?<!<)<<(?!<)", bk): fail("BACKUP", "backup.sh must not use a heredoc (a heredoc body is text, not a command: it could carry a decoy mongodump or stamp write)")
 dm = re.search(r"^\s*mongodump\b", bk, re.M)
 if not dm or not re.search(r"^\s*mongodump\b[^\n]*(\\\n[^\n]*)*--oplog", bk, re.M): fail("BACKUP", "bootstrap/backup.sh must run mongodump --oplog")
 if re.search(r"(^|\s)(-p|--password)[\s=]", bk) or "--config" not in bk: fail("BACKUP", "backup.sh must pass the password through --config, never argv")
@@ -219,12 +219,16 @@ sm = re.search(r"^[^\n]*printf[^\n]*mongo_backup_last_success_timestamp_seconds"
 if not dm or not sm or sm.start() < dm.start(): fail("BACKUP", "backup.sh must write mongo_backup_last_success_timestamp_seconds in a printf AFTER the mongodump command")
 if not re.search(r"chmod 0644[^\n]*backup_last_success", bk): fail("BACKUP", "backup.sh must chmod 0644 the stamp (umask 077 would hide it from the collector)")
 if not re.search(r"backupNoLimit:\s*\[\{\s*resource:\s*\{\s*cluster:\s*true\s*\},\s*actions:\s*\[\"bypassDefaultMaxTimeMS\"\]\s*\}\]", rcode): fail("BACKUP", "10-roles.js needs role backupNoLimit with exactly the bypassDefaultMaxTimeMS action (mongodump cannot pass maxTimeMS)")
+def svc_secrets(blk):  # a service's secrets list, in either YAML spelling: `secrets: [a, b]` or a block list of `- a` items
+    m = re.search(r"^\s*secrets:\s*\[(.*?)\]", blk, re.M)
+    if m: return set(x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip())
+    m = re.search(r"^(\s*)secrets:\s*\n((?:\1[ ]+-[ ]*\S.*\n)+)", blk + "\n", re.M)
+    return set(re.sub(r"\s*#.*$", "", x).strip().strip("'\"") for x in re.findall(r"^\s*-\s*(.*)$", m.group(2), re.M)) if m else set()
 cc = code(compose)
 sv = re.search(r"^  mongo-backup:\n((?:(?:    .*)?\n)+)", cc + "\n", re.M)
 if not sv: fail("BACKUP", "compose.yml needs the mongo-backup service")
 else:
-    sb = sv.group(1); sec = re.search(r"^\s*secrets:\s*\[(.*?)\]", sb, re.M)
-    have = set(x.strip() for x in sec.group(1).split(",")) if sec else set()
+    sb = sv.group(1); have = svc_secrets(sb)
     if have != {"mongo_ca", "mongo_backup_password"}: fail("BACKUP", "mongo-backup secrets must be exactly mongo_ca and mongo_backup_password, got %s" % sorted(have))
     if not re.search(r"^\s*profiles:\s*\[\"backup\"\]", sb, re.M): fail("BACKUP", "mongo-backup must sit in profile backup (on demand)")
 if not re.search(r"^\s*mongo_backup_password:\s*\{", cc, re.M): fail("BACKUP", "compose.yml has no top-level mongo_backup_password secret")
@@ -233,7 +237,7 @@ ic = code(rd(M + "/bootstrap/init.sh")); need = set(re.findall(r"(?:\$S|\$\{S\}|
 isv = [m.group(2) for m in re.finditer(r"^  (\S+):\n((?:(?:    .*)?\n)+)", cc + "\n", re.M) if "/bootstrap/init.sh" in m.group(2)]
 if not need or len(isv) != 1: fail("BACKUP", "compose.yml must have exactly one service running bootstrap/init.sh, and init.sh must read secrets")
 else:
-    isec = re.search(r"^\s*secrets:\s*\[(.*?)\]", isv[0], re.M); ihave = set(x.strip() for x in isec.group(1).split(",")) if isec else set()
+    ihave = svc_secrets(isv[0])
     if need - ihave: fail("BACKUP", "the init service lacks secrets that init.sh reads: %s" % sorted(need - ihave))
 if not re.search(r"for r in [^;]*\bbackup\b[^;]*;", code(rd(M + "/bootstrap/tls-init.sh"))): fail("BACKUP", "tls-init.sh must create the backup password")
 

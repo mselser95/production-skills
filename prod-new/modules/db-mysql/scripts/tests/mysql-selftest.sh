@@ -213,6 +213,11 @@ mut METRICS      'sub mysql/bootstrap/backup.sh "set -euo pipefail" "set -euo pi
 X='"'"'mariadb-backup --prepare'"'"'
 printf '"'"'mysql_backup_last_success_timestamp_seconds %s\\n'"'"' 1 > /x.tmp
 mv /x.tmp /x.prom" && sub mysql/bootstrap/backup.sh "printf '"'"'mysql_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$prom.tmp\"" ":"'
+# the stamp write inside a dead `if false` block (the live mv stays), and an mv of an unrelated .tmp file
+mut METRICS      'sub mysql/bootstrap/backup.sh "printf '"'"'mysql_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$prom.tmp\"" "if false; then
+printf '"'"'mysql_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$prom.tmp\"
+fi"'
+mut METRICS      'sub mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" "mv /x/other.tmp /x/y.prom"'
 mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "time() - mysql_backup_last_success_timestamp_seconds > 90000" "time() - mysql_backup_other_seconds > 90000"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;" "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 60;" "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 0;"'

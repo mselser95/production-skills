@@ -24,7 +24,7 @@
 #   PARITY       every `jmx <name>` in required-metrics.txt is a literal `name:` in jmx-exporter.yml
 #   ALERT-METRIC every kafka_* metric an alert uses is in required-metrics.txt
 #   ALERT-RUNBOOK every alert has a `## <Alert>` heading in RUNBOOK.md + a runbook_url "RUNBOOK.md#<Alert>" annotation (a
-#                runbook_url inside a `|`/`>` block scalar is text, not the key). Test file kafka.rules.test.yml: EVERY firing
+#                runbook_url inside a `|`/`>` block scalar is text, not the key, in the rules AND the test file). Test file kafka.rules.test.yml: EVERY firing
 #                `exp_alerts` entry (one per label set, not one per case) carries exactly one exp_annotations runbook_url
 #                "RUNBOOK.md#<Alert>"; every alert has a firing case; every alertname with a firing entry exists in kafka.rules.yml
 #   EXPORTER-LP  kafka_exporter runs as the least-privilege user `exporter`, never admin
@@ -198,7 +198,7 @@ while IFS= read -r l; do
 done <<<"$rules"
 rb_end
 rd "$k/observability/alerts/kafka.rules.test.yml"; rt="$REPLY"
-ta_name=""; ta_ent=0; ta_cnt=0; ta_val=""; ta_fired=" "; ta_ei=-1
+tbs_in=0; tbs_ind=0; ta_name=""; ta_ent=0; ta_cnt=0; ta_val=""; ta_fired=" "; ta_ei=-1
 ta_end() { # closes the open exp_alerts ENTRY (one label set); a case with two entries is checked twice
   [[ -n $ta_name ]] || return 0
   ((ta_ent)) || return 0
@@ -209,6 +209,11 @@ ta_end() { # closes the open exp_alerts ENTRY (one label set); a case with two e
 while IFS= read -r l; do
   [[ $l =~ ^[[:space:]]*# ]] && continue
   l="${l%%[[:space:]]\#*}"
+  [[ -n ${l//[[:space:]]/} ]] || continue
+  lt="${l#"${l%%[![:space:]]*}"}"; ind=$((${#l} - ${#lt}))
+  if ((tbs_in)); then ((ind > tbs_ind)) && continue; tbs_in=0; fi   # the body of a `key: |` scalar (a description, a summary) is text, never a key
+  lk="${lt#- }"; lk="${lk#"${lk%%[![:space:]]*}"}"; kind=$((${#l} - ${#lk}))
+  if [[ $l =~ $bs_re ]]; then tbs_in=1; tbs_ind=$kind; fi
   if [[ $l =~ ^[[:space:]]*-[[:space:]]eval_time: ]]; then ta_end; ta_name=""; ta_ei=-1; continue; fi
   if [[ $l =~ ^[[:space:]]*-[[:space:]]interval: ]]; then ta_end; ta_name=""; ta_ei=-1; continue; fi
   if [[ $l =~ ^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*$ ]]; then ta_end; ta_name="${BASH_REMATCH[1]}"; ta_ei=-1; continue; fi
