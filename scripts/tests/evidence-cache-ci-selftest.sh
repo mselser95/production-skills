@@ -5,7 +5,7 @@
 # file and NEVER to results.tsv. Every other combination under CI (GATE_CACHE unset, on, off, a GATE_CACHE_CI that is not
 # exactly 1, a recorded gate) executes. A miss executes through run-once.sh and writes its executed line; readonly stores
 # nothing. The cache itself is proven by gate-run-cached-selftest.sh; this proves the CI wiring.
-# Usage: evidence-cache-ci-selftest.sh [--mutations]   (env CICACHE_ER_SUBJECT, CICACHE_ONLY: used by --mutations)
+# Usage: evidence-cache-ci-selftest.sh [--mutations]   (env CICACHE_ER_SUBJECT, CICACHE_CI_SUBJECT, CICACHE_ONLY: used by --mutations)
 # provenance: candidate; ttl: 2027-03-05; pinning: true
 # Hermetic: scratch git repos holding the REAL run-once.sh and gate-run-cached.sh, a copy of evidence-record.sh whose suite
 # lists are replaced by one fake suite. HOME and XDG_CACHE_HOME are scratch; no network; stdin from /dev/null.
@@ -16,6 +16,7 @@ root=$(cd "$here/../.." && pwd)
 SELF="$here/${BASH_SOURCE[0]##*/}"
 ER_SUBJECT=${CICACHE_ER_SUBJECT:-$root/scripts/evidence-record.sh}
 WRAPPER=$root/scripts/gate-run-cached.sh
+CI_SUBJECT=${CICACHE_CI_SUBJECT:-$root/scripts/suite-inputs-ci.sh}
 [ -r "$ER_SUBJECT" ] && [ -r "$WRAPPER" ] && [ -r "$root/scripts/run-once.sh" ] || { echo "cicache: subject scripts missing" >&2; exit 2; }
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -163,6 +164,20 @@ t_dout() { # (c) a change OUTSIDE the declared inputs is still a HIT (that is th
   er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
   check "change outside the declared inputs: still a HIT, did not run" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake cached)"
 }
+t_dmulti() { # a row with TWO pathspecs: a change under EITHER is a MISS (keying only the first pathspec is a wrong cache hit), unchanged is a HIT
+  newcase2 dmulti; local M=prod-new/modules/m1/scripts/tests
+  printf '# test table\nscripts/tests/outside-selftest.sh\tdata/in.txt\n%s/fake-selftest.sh\tdata/in.txt\tdata/other.txt\n%s/dot-selftest.sh\t.\n' "$M" "$M" > "$R/benchmarks/suite-inputs.tsv"; commit2 tworows
+  warm
+  check "two-pathspec row, warm: executed once" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake ok)"
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "two-pathspec row, nothing changed: HIT, did not run" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake cached)"
+  printf 'x' >> "$R/data/other.txt"; commit2 second
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "a file under the SECOND pathspec changed: MISS, executed" "0 2 yes" "$RC $(cnt2 fake) $(line2 fake ok)"
+  ( cd "$R" && git reset -q --hard HEAD~1 ) >/dev/null 2>&1; printf 'x' >> "$R/data/in.txt"; commit2 first
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "a file under the FIRST pathspec changed: MISS, executed" "0 3 yes" "$RC $(cnt2 fake) $(line2 fake ok)"
+}
 t_dverify() { # (f) verify re-runs a hit: a suite that now fails (an undeclared flag file) is exit 118 inside the wrapper and RED here
   newcase2 dverify; warm
   : > "$R/data/flag-fake.txt"
@@ -275,7 +290,7 @@ newcase4() { # NAME: a scratch repo with the CI script, two module suites with r
   C="$T/$1"; R="$C/repo"
   case $C in "$T"/?*) rm -rf -- "$C" ;; esac
   mkdir -p "$R/$M" "$R/scripts" "$R/benchmarks" "$R/data"
-  cp "$root/scripts/suite-inputs-ci.sh" "$root/scripts/suite-inputs-check.sh" "$R/scripts/"
+  cp "$CI_SUBJECT" "$R/scripts/suite-inputs-ci.sh"; cp "$root/scripts/suite-inputs-check.sh" "$R/scripts/"
   : > "$R/scripts/evidence-record.sh"; : > "$R/scripts/gate-run-cached.sh"; : > "$R/scripts/run-once.sh"
   printf 'one\n' > "$R/data/in.txt"; printf 'two\n' > "$R/data/other.txt"
   for s in a b; do printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/$M/$s-selftest.sh"; done
@@ -308,6 +323,28 @@ t_cishard() { # --shard I/N splits the traced rows (each suite in exactly one sh
   s2=$(cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base2 --list --shard 3/4 2>&1 </dev/null | tr '\n' ' ')
   check "a shard with nothing in it says so and exits 0" "yes" "$([[ "$s2" == *"nothing to trace"* ]] && echo yes || echo no)"
 }
+ci_run() { ( cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh "$@" 2>&1 </dev/null ); }
+t_citracerrc() { # the script's exit status IS the tracer's (a stub tracer: no strace needed, never skipped); a tracer that fails must not read as a pass
+  newcase4 citracerrc
+  printf 'x\n' >> "$R/data/in.txt"; ( cd "$R" && git commit -qam in ) >/dev/null 2>&1
+  local t rc; for t in 0 1 2; do printf '#!/usr/bin/env bash\necho "stub tracer: $*"\nexit %s\n' "$t" > "$C/stub$t.sh"
+    ( cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base --tracer "$C/stub$t.sh" ) >"$C/out" 2>&1 </dev/null; rc=$?
+    check "a tracer exiting $t: the script exits $t" "$t yes" "$rc $([[ "$(<"$C/out")" == *"stub tracer: --tsv"*a-selftest.sh* ]] && echo yes || echo no)"
+  done
+}
+t_ciall() { # the files whose change traces EVERY row: the list as the script declares it, and each one, alone, selects every row in the union of four shards
+  newcase4 ciall
+  local line f got want i u n=0
+  line=$(grep -F 'git diff --quiet "$mb" HEAD --' "$R/scripts/suite-inputs-ci.sh"); line=${line#*HEAD -- }; line=${line%%;*}; line=${line//\"\$tsv\"/benchmarks/suite-inputs.tsv}
+  want="benchmarks/suite-inputs.tsv scripts/suite-inputs-check.sh scripts/evidence-record.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/suite-inputs-ci.sh"
+  check "the shared-input list names exactly the tsv, the tracer, the recorder, the wrapper, run-once and this script" "$want" "$line"
+  for f in $line; do
+    ( cd "$R" && git reset -q --hard base && printf '# c\n' >> "$f" && git commit -qam "touch $f" ) >/dev/null 2>&1
+    u=""; for i in 0 1 2 3; do u+=$(ci_run --base base --list --shard "$i/4" | grep -v '^suite-inputs-ci:' | sed 's#prod-new/modules/m1/scripts/tests/##' | tr '\n' ' '); done
+    got=$(printf '%s\n' $u | sort | tr '\n' ' ')
+    check "only $f changed: both rows are traced, once each, across the four shards" "a-selftest.sh b-selftest.sh " "$got"
+  done
+}
 t_citrace() { # the step is RED naming the file when a suite reads something its row does not declare (needs strace; a missing strace is exit 2)
   if ! command -v strace >/dev/null 2>&1; then echo "  SKIP citrace: strace is not installed here (not counted; the CI job installs it)"; return 0; fi
   newcase4 citrace
@@ -316,7 +353,15 @@ t_citrace() { # the step is RED naming the file when a suite reads something its
   check "a changed cached suite that reads an undeclared file: RED, names the file" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
 }
 
-CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citrace"
+t_shardbig() { # an oversized I or N is the script's own message and exit 2, not bash's "integer expected"
+  newcase4 shardbig
+  local o rc a
+  for a in 99999999999999999999/4 0/99999999999999999999 99999999999999999999999999/99999999999999999999999999; do
+    o=$(ci_run --base base --list --shard "$a"); rc=$?
+    check "--shard $a: exit 2 with the script's message" "2 yes" "$rc $([[ "$o" == suite-inputs-ci:\ --shard* && "$o" != *"integer expected"* ]] && echo yes || echo no)"
+  done
+}
+CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig"
 
 run_cases() {
   local c
@@ -343,23 +388,35 @@ attest-ignores-hits@@hitused=    if false; then@@attest
 forged-record-accepted@@hitforged=    :@@attestforged
 key-compare-removed@@keycmp=  :@@attestkey
 both-evidence-accepted@@hitboth=      :@@attestboth
-derived-rule-removed@@tsvlookup=  return 1@@dhit dout'
+derived-rule-removed@@tsvlookup=  return 1@@dhit dout
+only-first-pathspec-keyed@@sub:ws=("${ROW[@]:1}" "$1" scripts/run-once.sh=>ws=("${ROW[@]:1:1}" "$1" scripts/run-once.sh@@dmulti
+sic-tracer-status-swallowed@@sub:exec bash "$tracer" --tsv "$tsv" "${suites[@]}"=>bash "$tracer" --tsv "$tsv" "${suites[@]}" || true; exit 0@@citracerrc
+sic-recorder-not-a-shared-input@@sub: scripts/evidence-record.sh scripts/gate-run-cached.sh=> scripts/gate-run-cached.sh@@ciall
+sic-shard-huge-number-unguarded@@sub:[ ${#shard} -le 19 ]=>true@@shardbig'
 
+mutate_sub() { # file OLD=>NEW: replace the one literal occurrence (a mutant of a script that carries no marker); anything but exactly one hit leaves the file alone
+  local f=$1 old=${2%%=>*} new=${2#*=>} n
+  n=$(OLD=$old awk '{ s = $0; while ((i = index(s, ENVIRON["OLD"])) > 0) { c++; s = substr(s, i + length(ENVIRON["OLD"])) } } END { print c + 0 }' "$f")
+  [ "$n" = 1 ] || return 0
+  OLD=$old NEW=$new awk '{ i = index($0, ENVIRON["OLD"]); if (i > 0) $0 = substr($0, 1, i - 1) ENVIRON["NEW"] substr($0, i + length(ENVIRON["OLD"])); print }' "$f" > "$f.m" && mv "$f.m" "$f"
+}
 mutate_line() { # file id replacement
   REPL=$3 ID=$2 awk '{ if (index($0, "# MUT:" ENVIRON["ID"]) && $0 ~ ("# MUT:" ENVIRON["ID"] "( |$)")) print ENVIRON["REPL"]; else print }' "$1" > "$1.m" && mv "$1.m" "$1"
 }
 run_mutations() {
-  local line id spec mid repl cases d out base red=0 bad=0
+  local line id spec mid repl cases d out base src fn sel red=0 bad=0
   mkdir -p "$T/mut"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     id=${line%%@@*}; line=${line#*@@}; spec=${line%%@@*}; cases=${line#*@@}
     mid=${spec%%=*}; repl=${spec#*=}
-    d="$T/mut/$id"; mkdir -p "$d"; cp "$ER_SUBJECT" "$d/evidence-record.sh"
-    mutate_line "$d/evidence-record.sh" "$mid" "$repl"
-    if cmp -s "$ER_SUBJECT" "$d/evidence-record.sh"; then printf 'ERROR %-30s mutation did not change the script (marker missing?)\n' "$id"; bad=$((bad + 1)); continue; fi
-    if ! /bin/bash -n "$d/evidence-record.sh" 2>"$d/syntax"; then printf 'ERROR %-30s mutant does not parse: %s\n' "$id" "$(head -1 "$d/syntax")"; bad=$((bad + 1)); continue; fi
-    out=$(CICACHE_ER_SUBJECT="$d/evidence-record.sh" CICACHE_ONLY="$cases" bash "$SELF" 2>&1 </dev/null); base=$?
+    d="$T/mut/$id"; mkdir -p "$d"; src=$ER_SUBJECT; fn=evidence-record.sh; sel=CICACHE_ER_SUBJECT
+    case $id in sic-*) src=$CI_SUBJECT; fn=suite-inputs-ci.sh; sel=CICACHE_CI_SUBJECT ;; esac
+    cp "$src" "$d/$fn"
+    case $spec in sub:*) mutate_sub "$d/$fn" "${spec#sub:}" ;; *) mutate_line "$d/$fn" "$mid" "$repl" ;; esac
+    if cmp -s "$src" "$d/$fn"; then printf 'ERROR %-30s mutation did not change the script (marker missing?)\n' "$id"; bad=$((bad + 1)); continue; fi
+    if ! /bin/bash -n "$d/$fn" 2>"$d/syntax"; then printf 'ERROR %-30s mutant does not parse: %s\n' "$id" "$(head -1 "$d/syntax")"; bad=$((bad + 1)); continue; fi
+    out=$(env "$sel=$d/$fn" CICACHE_ONLY="$cases" bash "$SELF" 2>&1 </dev/null); base=$?
     if [ "$base" -eq 1 ]; then printf 'RED   %-30s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^  FAIL' | head -1 | cut -c1-120)"; red=$((red + 1))
     else printf 'GREEN %-30s case(s) [%s] still pass: that condition is unguarded\n' "$id" "$cases"; bad=$((bad + 1)); fi
   done <<EOF

@@ -109,6 +109,6 @@ scripts/tests/card-lint-selftest.sh	1
 scripts/tests/card-coverage-selftest.sh	3
 scripts/tests/selection-to-assemble-selftest.sh	5
 scripts/tests/skill-audit-selftest.sh	1
-scripts/tests/evidence-cache-ci-selftest.sh	10
+scripts/tests/evidence-cache-ci-selftest.sh	23
 scripts/tests/suite-inputs-check-selftest.sh	6
 scripts/tests/module-rules-test-selftest.sh	7
