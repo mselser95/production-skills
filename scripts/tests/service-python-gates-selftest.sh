@@ -9,6 +9,8 @@
 #     unit-scoped concurrency, hash-pinned uv, no caller text in run:, triggers, timeouts) and goes
 #     RED under one mutation per rule; the Makefiles swallow no failure and print `<t>: ok` last;
 #     the uv requirement is hash-pinned; gates/audit.py fails closed (fake `uv` on PATH);
+#     the alert rules (observability/alerts, image.lock, RUNBOOK.md, README) pass a consistency rule and go RED
+#     under one mutation per clause (the promtool cases themselves run in the module-rules job);
 #   when `uv` can build the LOCKED environment (offline from its cache, else online under a 60 s
 #     bound): `make check-fast` is green, each gate goes RED under its mutation (cross-zone import,
 #     type error, unformatted file, lock drift), a dependency added to pyproject never rewrites
@@ -632,6 +634,189 @@ GHSA-aaaa-bbbb-cccc $soon owner second"
 else
   skip "audit.py cases" "python3 older than 3.11 (the unit's floor)"
 fi
+
+# ---------------------------------------------------------------- alert rules: consistency, and one mutation per rule
+# The module ships observability/alerts/svc.rules.yml + svc.rules.test.yml, a digest-pinned image.lock and RUNBOOK.md. This
+# rule keeps them honest (promtool itself runs in the repository's module-rules job, not here): the test lists the rules file, every
+# alert has a runbook annotation inside its own annotations that points at its own ## heading (outside code fences), a severity under
+# labels, a firing and a quiet case (ratio alerts also a low-traffic quiet case), series carrying job="svc", exp_annotations equal to the
+# rule's text with {{ $labels.x }} resolved, ratio expressions aggregating by (job) with a rate guard, the job-matcher placeholder above
+# the fleet-wide absent alert, the multi-process caveat in the RUNBOOK and the README's promtool command carrying the lock's digest.
+cat >"$T/alertlint.py" <<'PYEOF'
+import os
+import re
+import sys
+
+import yaml
+
+root = sys.argv[1]
+found = []
+
+
+def fail(msg):
+    found.append(msg)
+
+
+def rd(rel):
+    p = os.path.join(root, rel)
+    return open(p, encoding="utf-8").read() if os.path.isfile(p) else None
+
+
+rules_src = rd("observability/alerts/svc.rules.yml")
+test_src = rd("observability/alerts/svc.rules.test.yml")
+lock_src = rd("observability/image.lock")
+runbook = rd("observability/RUNBOOK.md")
+readme = rd("README.md")
+for rel, src in (("svc.rules.yml", rules_src), ("svc.rules.test.yml", test_src), ("image.lock", lock_src), ("RUNBOOK.md", runbook), ("README.md", readme)):
+    if src is None:
+        fail("MISSING: %s" % rel)
+if found:
+    print("\n".join(found)); sys.exit(1)
+
+alerts = {}
+for g in yaml.safe_load(rules_src)["groups"]:
+    for r in g["rules"]:
+        if "alert" in r:
+            alerts[r["alert"]] = r
+tests = yaml.safe_load(test_src)
+if not alerts:
+    fail("RULES: svc.rules.yml holds no alert")
+if tests.get("rule_files") != ["svc.rules.yml"]:
+    fail("RULE-FILES: svc.rules.test.yml rule_files must list exactly svc.rules.yml (found %s)" % tests.get("rule_files"))
+
+# lock: one pinned prometheus image, digest sha256 + 64 hex, never latest
+lock = {}
+for line in lock_src.splitlines():
+    m = re.fullmatch(r"(prometheus\.(?:image|tag|digest)) = (\S+)", line)
+    if m:
+        lock.setdefault(m[1], []).append(m[2])
+for k in ("prometheus.image", "prometheus.tag", "prometheus.digest"):
+    if len(lock.get(k, [])) != 1:
+        fail("LOCK: image.lock needs exactly one %s line" % k)
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", (lock.get("prometheus.digest") or [""])[0]):
+    fail("LOCK: prometheus.digest is not sha256: + 64 hex")
+if "latest" in lock.get("prometheus.tag", []):
+    fail("LOCK: prometheus.tag must not be latest")
+
+# runbook headings outside code fences
+anchors = set(); fence = False
+for line in runbook.splitlines():
+    if line.startswith("```"):
+        fence = not fence
+    elif not fence and line.startswith("## "):
+        anchors.add(line[3:].strip().lower())
+
+# the test cases per alert
+fired = {}; quiet = {}; lowtraffic = {}
+for t in tests.get("tests", []):
+    for case in t.get("alert_rule_test", []):
+        name = case.get("alertname")
+        if name not in alerts:
+            fail("CASES: %s tests unknown alert %s" % (t["name"], name))
+        if case.get("exp_alerts"):
+            fired[name] = fired.get(name, 0) + 1
+        else:
+            quiet[name] = quiet.get(name, 0) + 1
+            if "low-traffic" in t.get("name", ""):
+                lowtraffic[name] = lowtraffic.get(name, 0) + 1
+    for s in t.get("input_series", []):
+        if s["series"].startswith("svc_commands_total{") and 'job="svc"' not in s["series"]:
+            fail("SERIES: %s: input series without job=\"svc\": %s" % (t["name"], s["series"]))
+
+for name, r in alerts.items():
+    sev = (r.get("labels") or {}).get("severity")
+    if sev not in ("page", "warning"):
+        fail("SEVERITY: alert %s has no severity (page|warning) under its labels" % name)
+    ann = r.get("annotations") or {}
+    rb = ann.get("runbook")
+    if rb != "RUNBOOK.md#" + name.lower():
+        fail("RUNBOOK-ANNOTATION: alert %s needs runbook: RUNBOOK.md#%s inside its own annotations (found %s)" % (name, name.lower(), rb))
+    if name.lower() not in anchors:
+        fail("HEADING: alert %s has no ## %s heading in RUNBOOK.md outside a code fence" % (name, name))
+    if not fired.get(name):
+        fail("CASES: alert %s has no firing case" % name)
+    if not quiet.get(name):
+        fail("CASES: alert %s has no quiet case" % name)
+    expr = r["expr"]
+    if "/" in expr:
+        if expr.count("sum by (job)") < 3 or "> 0.1" not in expr:
+            fail("EXPR: ratio alert %s must aggregate by (job) on both sides and the guard, with a > 0.1 rate guard" % name)
+        if not lowtraffic.get(name):
+            fail("CASES: ratio alert %s has no low-traffic quiet case (a test named *low-traffic*)" % name)
+    # exp_annotations character-exact, templating resolved
+    for t in tests.get("tests", []):
+        for case in t.get("alert_rule_test", []):
+            if case.get("alertname") != name:
+                continue
+            for ea in case.get("exp_alerts") or []:
+                labels = ea.get("exp_labels") or {}
+                want = {k: re.sub(r"\{\{ \$labels\.(\w+) \}\}", lambda m: labels.get(m[1], "?"), v) for k, v in ann.items()}
+                if (ea.get("exp_annotations") or {}) != want:
+                    fail("ANNOTATIONS: %s/%s exp_annotations differ from the rule's text" % (t["name"], name))
+                if labels.get("severity") != sev:
+                    fail("ANNOTATIONS: %s/%s exp_labels severity differs from the rule" % (t["name"], name))
+
+# the fleet-wide absent alert: job-matcher placeholder in the comment above it
+lines = rules_src.splitlines()
+idx = [i for i, x in enumerate(lines) if x.strip() == "- alert: SvcMetricsAbsent"]
+if len(idx) != 1 or not any(re.match(r"\s*#.*<your job>", x) for x in lines[max(0, idx[0] - 2) : idx[0]] if idx):
+    fail("ABSENT: the comment above SvcMetricsAbsent must carry the <your job> matcher placeholder")
+if "gunicorn" not in runbook or "uvicorn" not in runbook:
+    fail("MULTI-PROCESS: RUNBOOK.md must carry the multi-process caveat (gunicorn/uvicorn workers each with their own registry)")
+digest = (lock.get("prometheus.digest") or [""])[0]
+if "test rules /a/svc.rules.test.yml" not in readme or digest not in readme or "v3.16.0@" not in readme:
+    fail("README: the README must give the promtool test command with the image pinned in image.lock")
+print("\n".join(found) if found else "alertlint: clean")
+sys.exit(1 if found else 0)
+PYEOF
+alert_run() { # <root> -> prints the checker's output, returns its rc
+  "${PYY[@]}" "$T/alertlint.py" "$1" 2>&1
+}
+mkdir -p "$T/al/ctl/observability"; cp -R "$A/observability/alerts" "$A/observability/image.lock" "$A/observability/RUNBOOK.md" "$T/al/ctl/observability/"; cp "$A/README.md" "$T/al/ctl/"
+out="$(alert_run "$T/al/ctl")"; rc=$?
+check "alert rules: the real module files pass the consistency rule" "$rc" "$out"
+alk=0
+# alert_mut <label> <file under the unit> <old> <new> <needle>: a scratch copy with <old> replaced once must be RED naming <needle>
+alert_mut() {
+  local label="$1" rel="$2" old="$3" new="$4" needle="$5" dst o rc
+  alk=$((alk + 1)); dst="$T/al/m$alk"
+  mkdir -p "$dst"; cp -R "$T/al/ctl/." "$dst/"
+  if ! python3 -I -B - "$dst/$rel" "$old" "$new" <<'PYEOF'
+import sys
+
+path, old, new = sys.argv[1:4]
+text = open(path, encoding="utf-8").read()
+if old not in text:
+    sys.exit(1)
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+PYEOF
+  then fail "$label" "mutation did not apply (old text missing)"; return; fi
+  if cmp -s "$T/al/ctl/$rel" "$dst/$rel"; then fail "$label" "mutation did not change the file"; return; fi
+  o="$(alert_run "$dst")"; rc=$?
+  if [[ $rc == 1 && "$o" == *"$needle"* ]]; then rc=0; else rc=1; fi; check "$label" "$rc" "needle=[$needle] out=$(head -n 3 <<<"$o" | tr '\n' '|')"
+}
+AR=observability/alerts/svc.rules.yml; AT=observability/alerts/svc.rules.test.yml
+alert_mut "alert rules: a test that does not list the rules file -> RED" "$AT" "- svc.rules.yml" "- other.rules.yml" "RULE-FILES:"
+alert_mut "alert rules: image.lock tag latest -> RED" observability/image.lock "prometheus.tag = v3.16.0" "prometheus.tag = latest" "must not be latest"
+alert_mut "alert rules: a malformed digest -> RED" observability/image.lock "sha256:9332054523" "sha256:933205452" "not sha256: + 64 hex"
+alert_mut "alert rules: no digest line -> RED" observability/image.lock "prometheus.digest = " "x.digest = " "exactly one prometheus.digest"
+alert_mut "alert rules: a heading inside a code fence -> RED" observability/RUNBOOK.md $'## SvcCommandsInvalidRatioHigh\n' $'```\n## SvcCommandsInvalidRatioHigh\n```\n' "alert SvcCommandsInvalidRatioHigh has no ## "
+alert_mut "alert rules: a missing heading -> RED" observability/RUNBOOK.md "## SvcMetricsAbsent" "## SvcMetricsGone" "alert SvcMetricsAbsent has no ## "
+alert_mut "alert rules: a runbook annotation pointing at another alert's heading -> RED" "$AR" 'runbook: "RUNBOOK.md#svccommandsinvalidratiohigh"' 'runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"' "alert SvcCommandsInvalidRatioHigh needs runbook"
+alert_mut "alert rules: a runbook annotation dedented out of annotations -> RED" "$AR" '          runbook: "RUNBOOK.md#svcmetricsabsent"' '        runbook: "RUNBOOK.md#svcmetricsabsent"' "alert SvcMetricsAbsent needs runbook"
+alert_mut "alert rules: no severity under labels -> RED" "$AR" "labels: {severity: page}" "labels: {}" "has no severity"
+alert_mut "alert rules: no firing case for an alert -> RED" "$AT" $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: SvcMetricsAbsent\n    exp_alerts: []\n    x_dead:\n    - exp_labels:' "alert SvcMetricsAbsent has no firing case"
+alert_mut "alert rules: no quiet case for an alert -> RED" "$AT" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:\n        severity: page' "alert SvcMetricsAbsent has no quiet case"
+alert_mut "alert rules: a ratio alert without its low-traffic quiet case -> RED" "$AT" "rejected-quiet-low-traffic" "rejected-quiet-slow" "ratio alert SvcCommandsRejectedRatioHigh has no low-traffic"
+alert_mut "alert rules: a ratio side not aggregated by job -> RED" "$AR" 'sum by (job) (rate(svc_commands_total{outcome="rejected"}[10m]))' 'sum (rate(svc_commands_total{outcome="rejected"}[10m]))' "must aggregate by (job)"
+alert_mut "alert rules: a ratio alert without the rate guard -> RED" "$AR" $'          and sum by (job) (rate(svc_commands_total[10m])) > 0.1\n        for: 15m\n        labels: {severity: warning}\n        annotations:\n          summary: "more than half of the ledger commands of {{ $labels.job }} carry' $'          and sum by (job) (rate(svc_commands_total[10m])) > 0\n        for: 15m\n        labels: {severity: warning}\n        annotations:\n          summary: "more than half of the ledger commands of {{ $labels.job }} carry' "must aggregate by (job)"
+alert_mut "alert rules: a test series without the job label -> RED" "$AT" 'svc_commands_total{job="svc",command="withdraw",outcome="rejected"}' 'svc_commands_total{command="withdraw",outcome="rejected"}' "input series without job"
+alert_mut "alert rules: one changed character in an expected annotation -> RED" "$AT" "an overdraft (insufficient funds)" "an overdraft (insufficient fund)" "exp_annotations differ"
+alert_mut "alert rules: a wrong expected severity -> RED" "$AT" $'        severity: page\n      exp_annotations:\n        summary: \'no instance' $'        severity: warning\n      exp_annotations:\n        summary: \'no instance' "exp_labels severity differs"
+alert_mut "alert rules: no job-matcher placeholder above the absent alert -> RED" "$AR" 'e.g. absent(svc_build_info{job="<your job>"}); per-instance' 'e.g. absent(svc_build_info); per-instance' "<your job> matcher placeholder"
+alert_mut "alert rules: no multi-process caveat in the RUNBOOK -> RED" observability/RUNBOOK.md "(gunicorn or uvicorn" "(a pre-fork server" "multi-process caveat"
+alert_mut "alert rules: the README command with another digest -> RED" README.md "v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd" "v3.16.0@sha256:0000000000000000000000000000000000000000000000000000000000000000" "README: the README must give the promtool"
+alert_mut "alert rules: a test for an alert the rules file no longer has -> RED" "$AR" "- alert: SvcCommandsInvalidRatioHigh" "- record: SvcCommandsInvalidRatioHigh" "tests unknown alert SvcCommandsInvalidRatioHigh"
 
 # ---------------------------------------------------------------- the locked environment
 # Offline from the uv cache first; else online, bounded by 60 s. In CI uv must be installed first

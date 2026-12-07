@@ -1,0 +1,43 @@
+# Alert rules over the series this service exports (observability/emitted-metrics.yaml): svc_commands_total, svc_build_info
+# and the balance gauge. The service exports NO HTTP metric, so there is no 5xx or latency alert. Thresholds are
+# conventions, not from a source; tune per deployment.
+# `promtool test rules` over svc.rules.test.yml gives each rule one firing and one quiet case.
+groups:
+  - name: service-python
+    rules:
+      - alert: SvcCommandsRejectedRatioHigh
+        expr: |
+          (
+            sum by (job) (rate(svc_commands_total{outcome="rejected"}[10m]))
+            / sum by (job) (rate(svc_commands_total[10m]))
+          ) > 0.5
+          and sum by (job) (rate(svc_commands_total[10m])) > 0.1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "more than half of the ledger commands of {{ $labels.job }} are rejected"
+          description: "Per scrape job. Only fires above 0.1 commands/s, so an idle service (0/0) never alerts. outcome=rejected is an overdraft (insufficient funds) or a deposit that would push the balance over the upper bound; it is a business refusal, not a fault of the service."
+          runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
+      - alert: SvcCommandsInvalidRatioHigh
+        expr: |
+          (
+            sum by (job) (rate(svc_commands_total{outcome="invalid_amount"}[10m]))
+            / sum by (job) (rate(svc_commands_total[10m]))
+          ) > 0.5
+          and sum by (job) (rate(svc_commands_total[10m])) > 0.1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "more than half of the ledger commands of {{ $labels.job }} carry an invalid amount"
+          description: "Per scrape job. Only fires above 0.1 commands/s, so an idle service (0/0) never alerts. outcome=invalid_amount is an unparseable, zero or over-the-bound amount sent by the caller: a client bug, not load."
+          runbook: "RUNBOOK.md#svccommandsinvalidratiohigh"
+      # Fleet-wide as written: every language template exports svc_build_info, so on a shared Prometheus this fires only when
+      # EVERY service is gone. Scope it in your deployment, e.g. absent(svc_build_info{job="<your job>"}); per-instance liveness is `up`.
+      - alert: SvcMetricsAbsent
+        expr: absent(svc_build_info)
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "no instance exports svc_build_info"
+          description: "Fleet-wide: fires only when NO instance exports svc_build_info; with several instances scraped, one dead instance does not fire it (per-instance liveness is the scraper's up). Add your job matcher to the expr before loading it: absent(svc_build_info{job=\"<your job>\"}). While it fires, every other alert here is blind."
+          runbook: "RUNBOOK.md#svcmetricsabsent"
