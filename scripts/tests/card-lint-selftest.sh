@@ -303,12 +303,100 @@ expect module-dir-without-json 'module dir without module.json' "$fx" --index "$
 expect module-id-vs-dirname 'differs from its dir name' "$fx" --index "$idx" --modules "$tmp/m2"
 expect module-duplicate-id 'duplicate module id db-postgres' "$fx" --index "$idx" --modules "$tmp/m2"
 
+# --- library-wide [own:] reasons: a clause shared by more than 10 reasons is padding (tripwire, not a quality proof);
+# filler = a stock label phrase after removing numbers and units; ratchet.tsv carries max-filler / max-header-unbacked
+cat > "$tmp/pad.py" <<'PY'
+import re, sys
+d, mode, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
+files = [d + "/replication-lag-reads.md", d + "/cache-aside-invalidation.md"]
+extra = [("- Serving", 0), ("- Sizing", 0), ("- Writing the new", 1), ("- Setting no", 1)]
+cnt = [0]
+def reason(core):
+    cnt[0] += 1
+    if mode == "case":
+        return core + (", and so the figure holds at this stage of growth" if cnt[0] % 2 else ", AND SO THE FIGURE HOLDS AT THIS STAGE OF GROWTH")
+    if mode == "tail":
+        return core + ", and so the figure holds at this stage of growth"
+    if mode == "head":
+        return "the same opening clause here, " + core
+    return core + ", marker%d stage of growth" % cnt[0]  # only the last 3 words repeat
+for i, f in enumerate(files):
+    t = open(f).read()
+    t = re.sub(r"\[own: ([^\]]*)\]", lambda m: "[own: " + reason(m.group(1)) + "]", t)
+    out = []
+    for ln in t.split("\n"):
+        for pre, which in extra:
+            if which == i and ln.startswith(pre) and cnt[0] < n:
+                ln += " [own: " + reason("extra claim number %d about the lag window" % cnt[0]) + "]"
+        out.append(ln)
+    open(f, "w").write("\n".join(out))
+PY
+padded() { fresh "$1"; python3 -I -B "$tmp/pad.py" "$tmp/$1" "$2" "$3"; }
+padded tail10 tail 10; accepts tail-shared-by-10-ok "$tmp/tail10" --index "$idx"
+padded tail11 tail 11; expect tail-shared-by-11 'ends 11 reasons (max 10)' "$tmp/tail11" --index "$idx"
+expect tail-names-the-clause 'stage of growth' "$tmp/tail11" --index "$idx"
+padded head10 head 10; accepts head-shared-by-10-ok "$tmp/head10" --index "$idx"
+padded head11 head 11; expect head-shared-by-11 'starts 11 reasons (max 10)' "$tmp/head11" --index "$idx"
+padded tail3x11 tail3 11; expect three-word-tail-shared-by-11 "the tail 'stage of growth' ends 11 reasons" "$tmp/tail3x11" --index "$idx"
+padded tailcase case 11; expect tail-normalised-to-lower-case 'ends 11 reasons (max 10)' "$tmp/tailcase" --index "$idx"
+OWNP='s#\[own: below 10 to 1 the leader[^]]*\]#[own: REASON]#'
+withreason() { local name="$1" r="$2"; fresh "$name"; sed -i.bak "${OWNP/REASON/$r}" "$tmp/$name/$a" && rm -f "$tmp/$name"/*.bak
+  if cmp -s "$tmp/$name/$a" "$fx/$a"; then fail "$name: mutation not applied"; fi; }
+for r in "planning heuristic, tune per workload" "the 20 to 1 ratio and the budget are planning heuristics" "planning heuristic, tune per workload x1" \
+         "planning heuristic, tune per workload 1+0" "planning heuristic, tune per workload 1/1" "planning heuristic, tune per workload 5 x 1"; do
+  fi=$((${fi:-0} + 1)); nm="filler-$fi"; withreason "$nm" "$r"
+  expect "$nm" 'is filler: a real reason is arithmetic (two operands and an operator that changes the value' "$tmp/$nm" --index "$idx"
+done
+withreason fillrat "planning heuristic, tune per workload"; printf '# max-filler: 1\n' > "$tmp/fillrat/ratchet.tsv"
+accepts filler-within-ratchet-ok "$tmp/fillrat" --index "$idx"
+withreason fillcount "planning heuristic, tune per workload"
+expect filler-ratchet-count 'filler reasons: 1, ratchet max-filler in ratchet.tsv allows 0' "$tmp/fillcount" --index "$idx"
+for r in "assumed 1000 rps per workload" "the target is 99.9% per 30 days" "derived from the 99.9% target" "1% of a 10 GB budget" \
+         "budget of 4 hours per 30 days" "planning heuristic, tune per workload 30 x 24" "30 x 24 = 720 hours" "assuming 3 replicas, a lag budget of 2 seconds"; do
+  ri=$((${ri:-0} + 1)); nm="reason-ok-$ri"; withreason "$nm" "$r"; accepts "$nm" "$tmp/$nm" --index "$idx"
+done
+# the header source must be cited by a decision bullet of the same card (ratcheted by max-header-unbacked)
+HDR='s/^cite: .*/cite: paper:memcache-at-scale/;/^edition:/d'
+mutant header-unbacked $a "$HDR" 'header cite paper:memcache-at-scale is not cited by any Choose/Avoid/Failure-modes bullet'
+mutant header-unbacked-count $a "$HDR" 'header-unbacked cards: 1, ratchet max-header-unbacked in ratchet.tsv allows 0'
+fresh hdrrat; sed -i.bak "$HDR" "$tmp/hdrrat/$a" && rm -f "$tmp"/hdrrat/*.bak; printf '# max-header-unbacked: 1\n' > "$tmp/hdrrat/ratchet.tsv"
+accepts header-unbacked-within-ratchet-ok "$tmp/hdrrat" --index "$idx"
+# ratchet.tsv itself: duplicate key, non-digit, malformed raise line
+fresh rdup; printf '# max-filler: 1\n# max-filler: 2\n' > "$tmp/rdup/ratchet.tsv"; expect ratchet-duplicate-key 'duplicate key max-filler' "$tmp/rdup" --index "$idx"
+fresh rnum; printf '# max-filler: many\n' > "$tmp/rnum/ratchet.tsv"; expect ratchet-non-digit 'is not a number of at most 6 digits' "$tmp/rnum" --index "$idx"
+fresh rbig; printf '# max-filler: 99999999\n' > "$tmp/rbig/ratchet.tsv"; expect ratchet-absurd 'is not a number of at most 6 digits' "$tmp/rbig" --index "$idx"
+fresh rrz; printf '# raise: max-filler 1->2 ok\n' > "$tmp/rrz/ratchet.tsv"; expect ratchet-raise-needs-reason 'a raise line is' "$tmp/rrz" --index "$idx"
+
 # --dump: one machine-readable line per card (the coverage gate reads it); superseded_by in column 5
 T=$'\t'; dump="$(run "$fx" --index "$idx" --dump)"
 if [ "$(grep -c "^CARD" <<<"$dump")" = 2 ] \
-   && grep -qxF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}" <<<"$dump" \
-   && grep -qxF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}" <<<"$dump" \
+   && grep -qF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}${T}ddia2:ch05${T}ddia2:ch05:5${T}" <<<"$dump" \
+   && grep -qF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}${T}paper:memcache-at-scale${T}paper:memcache-at-scale:5${T}" <<<"$dump" \
    && [ "$(run "$fx" --index "$idx" | grep -c '^CARD')" = 0 ]; then pass; else fail "dump lines"; fi
+
+# decision-bullet counting for coverage: once per bullet whatever the tags, identical bullets once, struck/quoted text and
+# Alternatives never; the fixture card counts 5 for ddia2:ch05 before and after these four tricks
+fresh cnt
+sed -i.bak '/^- Route/s/$/ [cite: ddia2:ch05.2]/;/^- Route/p;/^- Synchronous/s/$/ [cite: ddia2:ch05.2]/' "$tmp/cnt/$a"
+sed -i.bak '/^- Route/a\
+- Extra point about nothing. ~~[cite: ddia2:ch05]~~ `[cite: ddia2:ch05]` [own: assuming 3 replicas, one ejected follower leaves a quorum]' "$tmp/cnt/$a"; rm -f "$tmp"/cnt/*.bak
+cntline="$(run "$tmp/cnt" --index "$idx" --dump | grep "^CARD${T}replication-lag-reads")"
+if cmp -s "$tmp/cnt/$a" "$fx/$a"; then fail "decision-bullet counts: mutation not applied"
+elif [[ "$cntline" == *"${T}ddia2:ch05:5${T}"* ]]; then pass; else fail "decision-bullet counts: want ddia2:ch05:5 got: $cntline"; fi
+
+# same text, DIFFERENT cites: two distinct bullets (the hash covers the tags), so the count is 6, not 5
+fresh cnt2
+sed -i.bak '/^- Route/{p;s/ch05\.2/ch05.3/;}' "$tmp/cnt2/$a" && rm -f "$tmp"/cnt2/*.bak
+cnt2line="$(run "$tmp/cnt2" --index "$idx" --dump | grep "^CARD${T}replication-lag-reads")"
+if cmp -s "$tmp/cnt2/$a" "$fx/$a"; then fail "same-text-different-cites: mutation not applied"
+elif [[ "$cnt2line" == *"${T}ddia2:ch05:6${T}"* ]]; then pass; else fail "same-text-different-cites: want ddia2:ch05:6 got: $cnt2line"; fi
+# a near copy: the same card under a new id with one word added to every decision bullet
+fresh ncopy; sed 's/^id: .*/id: copy-of-cache/;/^- /{/^- \(Write-through\|Read replicas\|Materialized\|Cache-aside\)/!s/\. \[/ again. [/;}' "$tmp/ncopy/$b" > "$tmp/ncopy/copy-of-cache.md"
+if cmp -s "$tmp/ncopy/copy-of-cache.md" "$tmp/ncopy/$b"; then fail "near-copy: mutation not applied"; fi
+printf '# max-filler: 99\n# max-header-unbacked: 99\n' > "$tmp/ncopy/ratchet.tsv"
+expect near-copy-card 'near copy of another card covers nothing' "$tmp/ncopy" --index "$idx"
+fresh ncopy0; printf '# max-filler: 99\n' > "$tmp/ncopy0/ratchet.tsv"
+accepts two-different-cards-are-not-near-copies "$tmp/ncopy0" --index "$idx"
 
 wait
 res="$(python3 -I -B - "$lint" "$Q" <<'PY'
