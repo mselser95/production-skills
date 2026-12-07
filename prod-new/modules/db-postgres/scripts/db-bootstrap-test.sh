@@ -531,7 +531,7 @@ envhits="$(docker exec "$cid" sh -c '
 umask 077; for n in superuser migrator app readonly monitor backup; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat
 n=$(grep -c . /tmp/dbboot_pwpat); h=$(grep -lF -f /tmp/dbboot_pwpat /proc/[0-9]*/environ 2>/dev/null | wc -l); procs=$(ls -d /proc/[0-9]* | wc -l)
 : > /tmp/dbboot_pwpat; echo "patterns=$n hits=$h procs=$procs"' 2>&1)"
-if [[ $envhits == "patterns=5 hits=0 procs="* ]]; then emit PASS no-password-in-any-process-environment "$envhits"; else emit FAIL no-password-in-any-process-environment "$envhits"; fi
+if [[ $envhits == "patterns=6 hits=0 procs="* ]]; then emit PASS no-password-in-any-process-environment "$envhits"; else emit FAIL no-password-in-any-process-environment "$envhits"; fi
 
 # ---- W9: certificate renewal, unit-tested on tls-init.sh itself ------------------------------
 # One short container from the same image as the tls-init service (read from it), a scratch TLS_DIR

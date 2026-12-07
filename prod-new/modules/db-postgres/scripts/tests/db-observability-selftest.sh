@@ -1456,7 +1456,8 @@ bkcheck() {
   [[ $dl == *'--file="$dump_tmp"'* && $dl == *'--no-password'* ]] || { echo "BK-DUMP: the dump must write --file=\"\$dump_tmp\" (a temporary name) and pass --no-password"; bkf=1; }
   # the password never in argv: nothing password-like on any pg_dump / pg_restore command line
   fl="$(grep -E "${cmd}(pg_dump|pg_restore)[[:space:]]" <<<"$code")"
-  if sed 's/--no-password//' <<<"$fl" | grep -qiE '://|pass|\$pw|\$\(cat|PGPASSWORD'; then echo "BK-ARGV: a password-like token on a pg_dump/pg_restore command line"; bkf=1; fi
+  bk_t="$(sed 's/--no-password//' <<<"$fl")"
+  if grep -qiE '://|pass|\$pw|\$\(cat|PGPASSWORD' <<<"$bk_t"; then echo "BK-ARGV: a password-like token on a pg_dump/pg_restore command line"; bkf=1; fi
   grep -qE '^[0-9]+:[[:space:]]*export PGPASSWORD[[:space:]]*$' <<<"$code" || { echo "BK-ENV: the password is not handed over by 'export PGPASSWORD'"; bkf=1; }
   # verify before the stamp: non-empty, and pg_restore --list
   grep -qE '^[0-9]+:[[:space:]]*\[ -s "\$dump_tmp" \]' <<<"$code" || { echo "BK-VERIFY: no non-empty check of the archive"; bkf=1; }
@@ -1494,9 +1495,10 @@ bkcheck() {
   grep -qE '^GRANT CONNECT ON DATABASE :"db" TO .*app_backup' <<<"$sq" || { echo "BK-GRANT: app_backup has no CONNECT on the database"; bkf=1; }
   while IFS= read -r k; do
     [[ -z $k ]] && continue
-    printf '%s\n' "$k" | grep -qE '^GRANT USAGE ON SCHEMA app TO [a-z_, ]*app_backup$|^GRANT SELECT ON ALL (TABLES|SEQUENCES) IN SCHEMA app TO app_backup$|^GRANT CONNECT ON DATABASE :"db" TO [a-z_, ]*app_backup$|^ALTER DEFAULT PRIVILEGES FOR ROLE (app_migrator|app_owner) IN SCHEMA app GRANT SELECT ON (TABLES|SEQUENCES) TO app_backup$' || { echo "BK-GRANT: app_backup holds more than USAGE/SELECT on schema app (and CONNECT): ${k:0:90}"; bkf=1; }
+    grep -qE '^GRANT USAGE ON SCHEMA app TO [a-z_, ]*app_backup$|^GRANT SELECT ON ALL (TABLES|SEQUENCES) IN SCHEMA app TO app_backup$|^GRANT CONNECT ON DATABASE :"db" TO [a-z_, ]*app_backup$|^ALTER DEFAULT PRIVILEGES FOR ROLE (app_migrator|app_owner) IN SCHEMA app GRANT SELECT ON (TABLES|SEQUENCES) TO app_backup$' <<<"$k" || { echo "BK-GRANT: app_backup holds more than USAGE/SELECT on schema app (and CONNECT): ${k:0:90}"; bkf=1; }
   done < <(grep -E 'app_backup' <<<"$sq" | grep -E '^(GRANT|ALTER DEFAULT PRIVILEGES)')
-  if grep -E 'app_backup' <<<"$sq" | grep -qE '^GRANT pg_[a-z_]+ TO app_backup|pg_(read|write)_all_data|pg_monitor'; then echo "BK-GRANT: app_backup is given a predefined pg_* role"; bkf=1; fi
+  bk_g="$(grep -E 'app_backup' <<<"$sq")"
+  if grep -qE '^GRANT pg_[a-z_]+ TO app_backup|pg_(read|write)_all_data|pg_monitor' <<<"$bk_g"; then echo "BK-GRANT: app_backup is given a predefined pg_* role"; bkf=1; fi
   for k in statement_timeout lock_timeout idle_in_transaction_session_timeout; do
     grep -qE "^ALTER ROLE app_backup SET $k (=|TO) '?0'?$" <<<"$sq" || { echo "BK-LIMIT: app_backup $k is not set to 0 by an ALTER ROLE statement"; bkf=1; }
   done
