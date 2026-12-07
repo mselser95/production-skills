@@ -461,10 +461,14 @@ def g(al, n):
 def one(f):  # a token that is its own secret
     return lambda: (lambda t: (t, [t]))(f())
 HEXL = "0123456789abcdef"
-def chunked(t, n=3):  # a secret cut into n-char `/` segments (every segment "short")
-    return "/".join(t[i:i + n] for i in range(0, len(t), n))
-def chunkcase(al):
-    return lambda: (lambda c: (c + ".json", [c]))(chunked(g(al, r.randint(32, 64))))
+def chunkcase(al, cs, ins=0, lo=32, hi=64):  # a secret of lo-hi chars cut into cs-char `/` segments (+ ins digit-only segments inserted): "short" segments only
+    def f():
+        t = g(al, r.randint(lo, hi)); segs = [t[i:i + cs] for i in range(0, len(t), cs)]
+        for _ in range(ins):
+            segs.insert(r.randrange(len(segs) + 1), g(string.digits, r.randint(1, 3)))
+        c = "/".join(segs); return (c + ".json", [c])
+    return f
+B32 = string.ascii_uppercase + "234567"; LC36 = string.ascii_lowercase + string.digits
 def slashed(n):  # random base64 of n chars FILTERED to those with 4+ slashes (the slash count must never spare a run)
     while True:
         t = g(B64, n)
@@ -489,7 +493,10 @@ SH = {
     "dot-next": lambda: (lambda b: (b + ".next", [b]))(g(U64, 40)),
     "slash64-json": lambda: (lambda b: (b + ".json", [b]))(slashed(64)),
     "slash88-json": lambda: (lambda b: (b + ".json", [b]))(slashed(88)),
-    "chunk3-b32": chunkcase(string.ascii_uppercase + "234567"), "chunk3-lc36": chunkcase(string.ascii_lowercase + string.digits),
+    "chunk3-b32": chunkcase(B32, 3), "chunk3-lc36": chunkcase(LC36, 3), "chunk2-b64url": chunkcase(U64, 2), "chunk1-b32": chunkcase(B32, 1),
+    "chunk1-lc36-dig2": chunkcase(LC36, 1, 2), "chunk2-b32-dig1": chunkcase(B32, 2, 1), "chunk3-b64url-dig2": chunkcase(U64, 3, 2),
+    "chunk3x8-b32-dig1": chunkcase(B32, 3, 1, 24, 24), "chunk3x8-lc36-dig2": chunkcase(LC36, 3, 2, 24, 24), "chunk3x9-b32": chunkcase(B32, 3, 0, 27, 27),
+    "cmdsub-echo-20": lambda: (lambda b: ("password=$(echo " + b + ")", [b]))(g(A, 20)),
     "cmdsub-15": lambda: (lambda b: ("password=$(" + b, [b]))(g(A, 15)), "cmdsub-14)": lambda: (lambda b: ("password=$(" + b + ")", [b]))(g(A, 14)),
     "dollar-15": lambda: (lambda b: ("password=$" + b, [b]))(g(A, 15)),
     "bcrypt-shape": lambda: (lambda b: ("password=$2b$12$" + b, [b]))(g(A + "./", 53)),
@@ -562,6 +569,9 @@ for _ in range(N):
 rates.write("known-cost numpath-5-6-ext redacted %d/%d\n" % (hit, N))
 if hit < 190:
     bad.append("known-cost-numpath56")
+survive("single-letter", ["/".join(g(string.ascii_lowercase, 1) for _ in range(r.randint(9, 40))) + ".go" for _ in range(N)], "see %s for the finding")
+survive("short-dirs", ["/".join([r.choice(["v2", "x86", "api", "v1", "db", "sql", "tx", "io", "src", "pkg"]) for _ in range(r.randint(3, 6))] + [r.choice(["handlers", "internal", "service"]) for _ in range(2)] + ["tx.go"]) for _ in range(N)], "see %s for the finding")
+survive("dated", ["/".join([str(r.randint(2020, 2026)), "%02d" % r.randint(1, 12), "%02d" % r.randint(1, 28), "%04d" % r.randint(0, 9999)] + [r.choice(["a", "b", "v2", "db", "x86", "api"]) for _ in range(r.randint(1, 6))] + ["report"]) + ".json" for _ in range(N)], "see %s for the finding")
 survive("numpath-ext", [mknumpath() for _ in range(N)], "see %s for the finding")
 survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
 lit = []
@@ -569,7 +579,7 @@ for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKE
     for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
         os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
 for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "password=${DB_PASSWORD}", "token: <your-token>", "password: ********",
-          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "password=$(/usr/bin/cat /run/secrets/db)", "password=$db_pass_file",
+          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "password=$(/usr/bin/cat /run/secrets/db)", "password=$(cat /run/secrets/db)", "password=$(vault kv get -field=password secret/app/db)", "password=$(aws ssm get-parameter --name /app/db/password --with-decryption)", "password=$db_pass_file",
           "see 2026/12/07/0042/report.json ok", "see src/v2/x86/internal/handlers/user_service.go ok"):
     lit.append(k.scrub(s) == s)
 rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
@@ -597,9 +607,11 @@ kppmut bg 's|ENV_MIN_SUBSTR and _plain(v)|ENV_MIN_SUBSTR and _plain(v) and _look
 kppmut bh 's|    if _glued_path(run, m.string, m.end()):|    if (m.start() > 0 and m.string[m.start() - 1] == ".") or _glued_path(run, m.string, m.end()):|' dot-preceded
 kppmut bi 's|\[a-z\]{1,5}(?!\[A-Za-z0-9\])|[A-Za-z0-9]|' numpath-.J7q9
 kppmut bk 's|_wordy(run) or _segments_ok(run))|_wordy(run) or run.count("/") >= 4)|' slash64-json
-kppmut bl 's|VARREF.fullmatch(val) or _cmdsubst(m.string, m.start(3))|val.startswith("$")|' dollar-15
-kppmut bm 's|return chunks <= 8 or|return True or|' chunk3-b32
-kppmut bn 's|or _cmdsubst(m.string, m.start(3)) or|or val.startswith("$(") or|' cmdsub-15
+kppmut bl 's|VARREF.fullmatch(val) or _cmdsubst(val)|val.startswith("$")|' dollar-15
+kppmut bm 's|^JOIN_MIN = 24|JOIN_MIN = 200|' chunk3-b32
+kppmut bo 's|and not joined.isdigit() and _looks_random(joined)|and not joined.isdigit()|' survive-single-letter
+kppmut bp 's|any(_arg_random(tok) for tok in|any(False for tok in|' cmdsub-echo-20
+kppmut bn 's|or _cmdsubst(val) or|or val.startswith("$(") or|' cmdsub-15
 kppmut bj 's|    text = NAMEVAL.sub(_nameval, text)|    pass|' text-rule
 kppmut be 's|^ENV_MIN = 6|ENV_MIN = 8|' env-API_KEY-7
 kpmut an lib/keepcell.py 's|    if _glued_path(run, m.string, m.end()):|    if False:|; s|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' path kpdirect
@@ -2968,8 +2980,9 @@ done
 gt26="$(mktask "$S26/corp" prod-review t-hup dev always0)"
 for hm in pid:d group:e; do
   rm -rf "$S26/t${hm##*:}"; mkdir -p "$S26/t${hm##*:}"
+    # no GUARD here nor on the 26j run: they signal run.sh by its pid / read its pid, which the guard's timeout would change
   runhang26 HUP "${hm%%:*}" env CODEX_API_KEY="$S26CANARY-KEY-VALUE" EVAL_NO_SANDBOX=1 EVAL_SKIP_GRADER=1 EVAL_CODEX_REAL_HOME="$S26/realcodex" PATH="$S26/bin:$PATH" HOME="$S26/home" \
-    TMPDIR="$S26/t${hm##*:}" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gt26" --arm bare --host codex --rep 1 --out "$S26/hup${hm##*:}.jsonl"
+    TMPDIR="$S26/t${hm##*:}" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gt26" --arm bare --host codex --rep 1 --out "$S26/hup${hm##*:}.jsonl"
   if [[ "$R26READY" == yes && $R26RC -eq 129 && "$R26ALIVE" == no && -z "$(find "$S26/t${hm##*:}" -mindepth 1 | head -1)" && -z "$(grep -rl "$S26CANARY" "$S26/t${hm##*:}" 2>/dev/null)" ]]; then ok=0; else ok=1; fi
   note "26${hm##*:} run.sh: SIGHUP to ${hm%%:*}$([[ ${hm%%:*} == group ]] && echo ' (the whole foreground group, as a hangup)') mid-run: CLI dead, cell removed, credential nowhere, exit 129" $ok "ready=$R26READY rc=$R26RC cli-alive=$R26ALIVE left: $(find "$S26/t${hm##*:}" -mindepth 1 -maxdepth 2 | head -4 | tr '\n' ' ') err: $(tail -n 2 "$S26/h.err" | cut -c1-160 | tr '\n' ' ')"
 done
@@ -3058,7 +3071,7 @@ cat >"$S26/m-marker.sh" <<'EOF'
 cell="$(dirname "$1")"; cp "$cell/.eval-live" "$S26M/marker.copy"; pid="$(head -n 1 "$cell/.eval-live")"
 LC_ALL=C ps -o lstart= -p "$pid" | sed 's/^ *//' >"$S26M/marker.start"; echo "$pid" >"$S26M/marker.pid"
 EOF
-inroot; rm -f "$S26/marker."*; env S26M="$S26" STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-marker.sh" TMPDIR="$S26/t7" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7m.jsonl" >/dev/null 2>&1 &
+inroot; rm -f "$S26/marker."*; env S26M="$S26" STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-marker.sh" TMPDIR="$S26/t7" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7m.jsonl" >/dev/null 2>&1 &
 mp=$!; wait "$mp"
 if [[ "$(sed -n 1p "$S26/marker.copy" 2>/dev/null)" == "$mp" && "$(sed -n 1p "$S26/marker.pid" 2>/dev/null)" == "$mp" && -n "$(sed -n 2p "$S26/marker.copy")" && "$(sed -n 2p "$S26/marker.copy")" == "$(cat "$S26/marker.start")" ]] \
    && [[ -z "$(find "$S26/t7" -maxdepth 1 -name 'eval-cell.*' -newer "$S26/marker.pid" | head -1)" ]]; then ok=0; else ok=1; fi

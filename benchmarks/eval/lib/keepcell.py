@@ -90,15 +90,30 @@ def _segment_ok(seg):
     return bool(pairs) and sum(c.isdigit() for c in seg) <= 0.15 * len(seg) and sum(p in BIGRAMS for p in pairs) / len(pairs) >= 0.45
 
 
+JOIN_MIN = 24
+
+
 def _segments_ok(run):
-    """Every `/` segment is ok AND the run is not a secret chunked into short pieces: 9+ segments of 1-3 chars with a letter in them and NO word-like
-    segment (4+ chars with a letter, passing _segment_ok) is not a path anyone writes (a base32 or [a-z0-9] secret cut into 3-char pieces). Digit-only
-    segments never count as chunks (`2026/12/07/0042/...` stays a path); at most 8 chunks, or any word-like segment, keeps the spare."""
-    segs = run.split("/")
-    if "/" not in run or not all(_segment_ok(seg) for seg in segs):
+    """Every `/` segment is ok AND the run is not a secret cut into short pieces. The SHORT segments (1-3 chars of [A-Za-z0-9_-], digit-only ones
+    included) are joined without the slashes; if the join is JOIN_MIN (24)+ chars AND _looks_random (entropy, a digit, not
+    wordy) the run is not spared (a join of digits ONLY is a numeric path: spared). A chunked base32 / [a-z0-9] / base64url secret joins back to the secret; `a/b/c/.../x.go`, `v2/x86/api/v1/db`,
+    `2026/12/07/0042/a/b/report.json` join to a short or low-entropy string. BELOW 24 joined chars a chunked secret is spared (accepted: a run of
+    32+ chars with so few secret chars is mostly slashes). MEASURED (200 generated runs per cell, `.json` after the run): chunked base32 / [a-z0-9] / base64url secrets of 32-64 chars in 1-, 2- and
+    3-char segments, with 0, 1 or 2 digit-only segments inserted: 200/200 redacted in 26 of 27 cells, 199 in one (base64url, 2-char); 24- and 27-char
+    secrets in 8 and 9 3-char segments (joined 24/27, 0-2 digit segments): 165-200 per cell BEFORE the join counted digit-only segments, 195-200 after
+    (the misses are base64url joins with no digit: _looks_random needs one); a 7x3 join (21 chars) is spared, 0/200 redacted. Counter-set, 200 each: 9-40
+    single lowercase letters, 3-6 short dirs (v2 x86 api v1 db) + 2 word dirs, dated paths with short dirs, 1-4 digit numeric paths: 200/200 survive.
+    KNOWN COST: 9-14 segments drawn ONLY from ~20 tiny dir names (v2 x86 api db src ...) join to 24-30 random-looking chars: 46/200 survive."""
+    return "/" in run and all(_segment_ok(seg) for seg in run.split("/")) and not _chunked(run)
+
+
+def _chunked(run):
+    """The join (see _segments_ok) of a run that has `/`: JOIN_MIN+ chars, not digits only, _looks_random. Also redacts a chunked run with NO extension
+    or whose own entropy is low (half of its chars are slashes: a 1-char-segment base32 secret reads 2.8 bits/char as a run, 3.6 joined)."""
+    if "/" not in run:
         return False
-    chunks = sum(1 for seg in segs if re.fullmatch(r"(?=.*[A-Za-z])[A-Za-z0-9_-]{1,3}", seg))
-    return chunks <= 8 or any(len(seg) >= 4 and re.search(r"[A-Za-z]", seg) for seg in segs)
+    joined = "".join(seg for seg in run.split("/") if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg))
+    return len(joined) >= JOIN_MIN and not joined.isdigit() and _looks_random(joined)
 
 
 def _glued_path(run, t, e0):
@@ -112,11 +127,11 @@ def _long_run(m):
     run = m.group(0)
     if _glued_path(run, m.string, m.end()):
         return run
-    return "[REDACTED]" if _looks_random(run) else run
+    return "[REDACTED]" if _looks_random(run) or _chunked(run) else run
 
 
 DOTTED = re.compile(r"(?<![A-Za-z0-9_+/=.-])[A-Za-z0-9_+/=-]{6,200}(?:\.[A-Za-z0-9_+/=-]{6,200}){1,6}")
-NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)([^\s\"'<>,;]{8,200})")
+NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)(\$\((?:[^()\n]|\([^()\n]*\)){1,200}\)(?![^\s\"'<>,;])|[^\s\"'<>,;]{8,200})")
 SECRETISH_NAME = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|APIKEY")
 VARREF = re.compile(r"\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?")   # a shell variable reference only: UPPER_CASE or lower_case, never mixed-case random
 CODEREF = re.compile(r"(?i)(?:os\.)?(?:environ|getenv)|process\.env|system\.getenv|env\[")
@@ -130,22 +145,29 @@ def _dotted(m):
 CMDSUBST = re.compile(r"\$\(([a-z_./-]{1,20})(?=[ )])")
 
 
-def _cmdsubst(t, i):
-    """True iff the text at `i` is a BALANCED command substitution that looks like a command: `$(` + a command name (1-20 chars of [a-z_./-]) that
-    is followed by a space or the closing `)`, then optional arguments, every `(` closed, on ONE line, and the closing `)` ENDS the value (next char is
-    blank, end of text or one of `"',;<>`). `$(cat /run/secrets/db)` and `$(whoami)` pass; `$(` + random alnum, `$(Ab3xQ9...)`, an unclosed `$(...`
-    and `$(cat x)tail` do not. Looking at the text after the match is needed because the value group stops at a blank."""
-    if not CMDSUBST.match(t, i):
+def _arg_random(tok):
+    """An ARGUMENT of a command substitution that is a secret: 8+ chars, not a path of short/word-like segments, and `_looks_random`, or 12+ chars of
+    entropy >= 3.2 that are not wordy (random letters only). `/run/secrets/db`, `secret/app/db`, `--with-decryption` are not."""
+    tok = tok.strip("()\"'")
+    if len(tok) < 8 or ("/" in tok and _segments_ok(tok)):
+        return False
+    return _looks_random(tok) or (len(tok) >= 12 and _entropy(tok) >= 3.2 and not _wordy(tok))
+
+
+def _cmdsubst(v):
+    """True iff the whole value `v` is a command substitution that looks like a command: `$(` + a command name (1-20 chars of [a-z_./-]) followed by
+    a space or `)`, BALANCED (the closing `)` is the last char and closes the first `(`), and NO argument is a secret (_arg_random). `$(whoami)`,
+    `$(cat /run/secrets/db)`, `$(vault kv get -field=password secret/app/db)` pass; `$(` + random alnum, `$(Ab3xQ9...)`, an unclosed `$(...`
+    and `$(echo <20 random chars>)` do not. NAMEVAL hands over `$(...)` up to one nested level of parens, with blanks inside, when it closes the value."""
+    m = CMDSUBST.match(v)
+    if not m or not v.endswith(")"):
         return False
     depth = 0
-    for j in range(i + 1, min(len(t), i + 400)):
-        c = t[j]
-        if c == "\n":
-            return False
+    for j, c in enumerate(v[1:], 1):
         depth += (c == "(") - (c == ")")
-        if depth == 0:
-            return j + 1 == len(t) or t[j + 1] in " \t\n\"',;<>"
-    return False
+        if depth == 0 and j != len(v) - 1:
+            return False
+    return depth == 0 and not any(_arg_random(tok) for tok in v[m.end():-1].split())
 
 
 def _nameval(m):
@@ -155,7 +177,7 @@ def _nameval(m):
     name, val = m.group(1), m.group(3)
     if not (SECRET_NAME.search(name) or SECRETISH_NAME.search(name)):
         return m.group(0)
-    if not _plain(val) or VARREF.fullmatch(val) or _cmdsubst(m.string, m.start(3)) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
+    if not _plain(val) or VARREF.fullmatch(val) or _cmdsubst(val) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
         return m.group(0)
     return name + m.group(2) + "[REDACTED]"
 

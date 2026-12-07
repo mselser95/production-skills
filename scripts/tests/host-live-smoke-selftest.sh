@@ -245,7 +245,7 @@ l="$(grep '^dispatch-items:' "$(c leak-claude)/ev")"; [[ "$l" == *subagent_type*
 # and change neither the 18-line evidence, the single true `diagnosis:` line, nor the exit code (same as a clean dispatch: 0, reachable).
 hv="$(c hostile-claude)/ev"; hl="$(grep '^dispatch-items:' "$hv")"
 [[ $(rc hostile-claude) == 0 && $(grep -c '' "$hv") == 18 && $(grep -c '^diagnosis:' "$hv") == 1 ]] && grep -qx 'diagnosis: reachable' "$hv" && [[ $(grep -c '^dispatch-items:' "$hv") == 1 ]] \
-  && [[ "$hl" =~ ^dispatch-items:\ [A-Za-z0-9_.{},=?\ -]*$ && "$hl" == *'k??diagnosis??reachable'* && ${#hl} -le 316 ]] && ! grep -Eq '[A-Za-z0-9]{41}' <<<"$hl" && [[ "$hl" == *'L'a* ]] \
+  && [[ "$hl" =~ ^dispatch-items:\ [A-Za-z0-9_.{},=?\ -]*$ && "$hl" == *'k??diagnosis??reachable'* && ${#hl} -le 316 ]] && ! grep -Eq '[A-Za-z0-9]{41}' <<<"$hl" && [[ "$hl" == *La* ]] \
   && pass "dispatch-items under hostile keys (newline + forged diagnosis line, a 200-char key, 60 keys): 18 evidence lines, ONE true diagnosis line, only [A-Za-z0-9_.-] names (others ?), key <= 40, line <= 316, exit 0 unchanged" || fail hostile-keys "rc=$(rc hostile-claude) lines=$(grep -c '' "$hv") diag=$(grep -c '^diagnosis:' "$hv") len=${#hl} line=$(printf '%s' "$hl" | cut -c1-200)"
 [[ $(rc un-codex) == 1 ]] && grep -qx 'agent-reachable: no' "$(c un-codex)/ev" && pass "codex spawn item that does not name its agent -> unknown, never reachable" || fail codex-unnamed
 for h in claude codex; do
