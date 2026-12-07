@@ -3261,3 +3261,12 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - service-java: three layers staged, real Gradle proof still owed (agent finishing). service-dotnet (PR #99): hardened head ff1b6ce9 in Opus re-review; open security finding: base-check runs from the head ref.
 - db-sqlserver module at 1ac122b0 (b13/db-sqlserver), Opus first review running. OWNER decision pending: may agents accept the vendor licence for the live lane.
 - Seventh lesson + addendum in notes/brief-module-service.md.
+
+### 2026-12-07 (night) — PR #102 merged; Ruby and SQL Server accepted
+- PR #102 merged (6a30604e): service-php registered. Parity 86 (guards now generic over service modules: selftest rows, README rows, card tools line, repin EXCEPT), baseline total 8086. Follow-ups: card guard does not cover the Alternatives sentence; README label map is hand-kept; `make verify` of the php unit never validated on the final head (host load).
+- service-ruby: Opus OK to register after eight rounds (fc683c66). Two layers: source allowlist (Ripper: shape, state names, dynamic dispatch as a syntax class) + runtime (pinned wrapper counts failures as recorded, ran/sealed, protocol owners and ancestors). Documented limit: arbitrary Ruby past the allowlist. Not proven: single `make check-fast` green on the final tree (pieces run by hand). Registration running on b14/service-ruby-reg.
+- db-sqlserver: Opus OK to register after four rounds (eb4d7ae5), HERMETIC ONLY — the live lane has never been executed, owner-run (vendor licence not accepted by agents). Registration running on b14/db-sqlserver-reg.
+- service-dotnet (PR #99): round 3 NOT OK (unicode escapes past the text allowlist) → banned symbols at compile level (49154ec2), round 4 running. Needs another merge of master.
+- service-java: round 3 NOT OK (self-rewriting test before the purity task) → order + read-only tree + allowlist, each proven alone in real builds (0350de05), round 4 running.
+- Lesson (mine): reading a suite's last line is not reading its exit code — the dotnet neuter script exited non-zero for two commits while printing "survivors 0". Verification scripts now print rc per suite.
+- Eighth lesson candidate for brief-module-service.md: text allowlists lose to spelling (escapes, symbols built from data); put the load-bearing check where names are RESOLVED (compiler/analyzer, bytecode, runtime record) and keep text rules as defence in depth.
