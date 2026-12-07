@@ -5,7 +5,7 @@ evidence: anecdotal
 thresholds: derived
 decision: how to keep transactions that take several locks from deadlocking, and what to do when one still does
 tools: db-postgres, db-mysql
-related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints, queue-in-the-database
+related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints, queue-in-the-database, lock-granularity-and-intention-locks
 ---
 ## When
 Preconditions: A transaction touches more than one row or table with row locks, and you can list the order in which each code path takes its locks and read the engine's deadlock counter. [own: the order per path is the thing to audit]

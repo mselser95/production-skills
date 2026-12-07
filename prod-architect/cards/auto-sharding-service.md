@@ -17,6 +17,7 @@ Scale: Consider a central assigner once the busiest server runs above 2x the mea
 - Offer an exclusive-assignment mode backed by leases only for workloads that break if two servers own a key at once; default to the cheaper eventual mode. [cite: paper:slicer]
 - Let clients keep routing on the last known assignment if the assigner is down, so the assigner is off the data path. [own: control-plane outage must not stop serving]
 - Cap the share of keys moved per rebalancing round, because each move costs a cold cache on the new owner. [own: moved keys miss on their new server] [tools: cache-redis]
+- Avoid a per-object allocation table at very large object counts; a computed placement keeps the metadata to the map and its rules, not one entry per object. [cite: paper:crush]
 ## Avoid
 - Modulo hashing over the current server count; a resize remaps nearly every key. [own: changing n changes almost every k mod n]
 - Rebalancing on short load spikes; moving ranges every minute churns caches more than the imbalance costs. [own: churn cost exceeds transient skew cost]

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how to build a crash-fault replicated log: Paxos-style or view-based, acceptor durability, recovery and leader rules (for Byzantine tolerance see replicated-state-machine-scope)
 tools: infra-kubernetes
-related: consensus-when-you-need-it, replicated-state-machine-scope, leader-failover-and-sync-replication, consensus-engineering-gap, byzantine-vs-crash-fault-tolerance
+related: consensus-when-you-need-it, replicated-state-machine-scope, leader-failover-and-sync-replication, consensus-engineering-gap, byzantine-vs-crash-fault-tolerance, leaderless-vs-leader-consensus-multi-region
 ---
 ## When
 Preconditions: You already decided that a small set of state must be agreed by several replicas, and you can say who runs the replicas: one team that can audit them. [own: the trust boundary, not the protocol, picks the fault model]
@@ -17,6 +17,7 @@ Scale: Cluster of 3 to 7 members; above that every decision waits for a larger q
 - Use a view-based design (a primary, a view number, a view-change step) when the team wants one protocol to implement end to end that includes membership change and state transfer for a replica that fell behind. [cite: paper:viewstamped-replication-revisited]
 - Take a replica that lost its disk through a recovery step that rebuilds its state from a quorum, and keep it out of voting until it has caught up. [cite: paper:viewstamped-replication-revisited]
 - Derive the replica count from the fault model: t fail-stop faults leave one correct output with t+1 replicas, while t arbitrary faults need 2t+1 replicas whose outputs are voted on, after agreement (agreement itself needs 3f+1 under arbitrary faults); both counts assume an agreement step already gave every correct replica the same requests in the same order. [cite: paper:implementing-fault-tolerant-services]
+- When sizing quorums for a stated fault budget, check intersection phase by phase, not as one majority rule; the failure count tolerated then differs between replication and leader change. [cite: paper:flexible-paxos]
 ## Avoid
 - Counting a replica as live for quorum purposes while its disk state is unverified after a crash; it may vote against an earlier promise. [cite: paper:viewstamped-replication-revisited]
 - Letting every proposer start rounds whenever a timeout fires; two proposers can keep preempting each other with higher numbers and no value is ever chosen. [cite: paper:paxos-made-simple]

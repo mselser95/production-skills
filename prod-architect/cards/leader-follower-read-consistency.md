@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which reads may go to a lagging replica and which must be pinned to the leader
 tools: db-postgres, cache-redis
-related: consistency-model-choice, ordering-and-clocks, cache-consistency-at-scale, embedded-vs-server-relational-store, leader-failover-and-sync-replication, shared-storage-replicas-for-relational-primary, disconnected-writes-and-merge-procedures, long-read-snapshot-and-vacuum-horizon, replica-apply-capacity-and-lag-ceiling, read-your-writes-over-derived-views
+related: consistency-model-choice, ordering-and-clocks, cache-consistency-at-scale, embedded-vs-server-relational-store, leader-failover-and-sync-replication, shared-storage-replicas-for-relational-primary, disconnected-writes-and-merge-procedures, long-read-snapshot-and-vacuum-horizon, replica-apply-capacity-and-lag-ceiling, read-your-writes-over-derived-views, per-record-mastership-and-migration, read-from-any-chain-replica
 ---
 ## When
 Preconditions: Reads are served by asynchronous replicas, you measure replica lag in seconds per replica, and each read endpoint has a written staleness budget. [own: the lag gauge and per-endpoint budget are our checklist items]
@@ -27,6 +27,8 @@ read_routing:
   latest_value: leader
   eject_replica_when_lag_over_s: 10
 ```
+- A follower may serve a strongly consistent read of a key it holds an unapplied newer write for, if it first asks the leader which version is committed and returns that one. [cite: paper:craq]
+
 ## Avoid
 - Sending a read that follows a write by the same user to a random replica. [cite: paper:session-guarantees-weakly-consistent]
 - Reading a decision input (balance, stock, permission) from a replica and then writing based on it. [own: this is check-then-act on stale data, a recurring production bug]

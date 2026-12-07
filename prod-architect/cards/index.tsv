@@ -159,3 +159,15 @@ paper:rfc5861	HTTP Cache-Control Extensions for Stale Content	Nottingham	2010	IE
 paper:rfc9111	HTTP Caching	Fielding et al.	2022	IETF RFC 9111	https://www.rfc-editor.org/rfc/rfc9111	distributed	caching
 paper:site-reliability-engineering	Site Reliability Engineering: How Google Runs Production Systems	Beyer et al.	2016	O'Reilly	https://sre.google/sre-book/table-of-contents/	both	operations
 paper:wcag22	Web Content Accessibility Guidelines (WCAG) 2.2	W3C Accessibility Guidelines Working Group	2024	W3C Recommendation (12 December 2024)	https://www.w3.org/TR/WCAG22/	both	accessibility
+paper:optimistic-methods-concurrency-control	On Optimistic Methods for Concurrency Control	Kung and Robinson	1981	ACM TODS	https://www.eecs.harvard.edu/~htk/publication/1981-tods-kung-robinson.pdf	distributed	concurrency
+paper:granularity-of-locks	Granularity of Locks and Degrees of Consistency in a Shared Data Base	Gray et al.	1976	IFIP Working Conference on Modelling in Data Base Management Systems (IBM RJ1654)	http://jimgray.azurewebsites.net/papers/granularity%20of%20locks%20and%20degrees%20of%20consistency%20rj%201654.pdf	monolith	concurrency
+paper:epaxos	There Is More Consensus in Egalitarian Parliaments	Moraru et al.	2013	SOSP	https://www.cs.cmu.edu/~dga/papers/epaxos-sosp2013.pdf	distributed	consensus
+paper:flexible-paxos	Flexible Paxos: Quorum intersection revisited	Howard et al.	2016	OPODIS 2016 (arXiv:1608.06696)	https://arxiv.org/abs/1608.06696	distributed	consensus
+paper:probabilistically-bounded-staleness	Probabilistically Bounded Staleness for Practical Partial Quorums	Bailis et al.	2012	PVLDB 5(8)	https://arxiv.org/abs/1204.6082	distributed	replication
+paper:pnuts	PNUTS: Yahoo!'s Hosted Data Serving Platform	Cooper et al.	2008	VLDB	https://www.vldb.org/pvldb/vol1/1454167.pdf	distributed	replication
+paper:craq	Object Storage on CRAQ: High-Throughput Chain Replication for Read-Mostly Workloads	Terrace and Freedman	2009	USENIX ATC	https://www.usenix.org/legacy/event/usenix09/tech/full_papers/terrace/terrace.pdf	distributed	replication
+paper:wisckey	WiscKey: Separating Keys from Values in SSD-conscious Storage	Lu et al.	2016	FAST	https://www.usenix.org/conference/fast16/technical-sessions/presentation/lu	distributed	storage
+paper:haystack	Finding a Needle in Haystack: Facebook's Photo Storage	Beaver et al.	2010	OSDI	https://www.usenix.org/conference/osdi10/finding-needle-haystack-facebooks-photo-storage	distributed	storage
+paper:f4	f4: Facebook's Warm BLOB Storage System	Muralidhar et al.	2014	OSDI	https://www.usenix.org/conference/osdi14/technical-sessions/presentation/muralidhar	distributed	storage
+paper:crush	CRUSH: Controlled, Scalable, Decentralized Placement of Replicated Data	Weil et al.	2006	SC	https://ceph.com/assets/pdfs/weil-crush-sc06.pdf	distributed	partitioning
+paper:serverless-one-step-forward	Serverless Computing: One Step Forward, Two Steps Back	Hellerstein et al.	2019	CIDR (arXiv:1812.03651)	https://arxiv.org/abs/1812.03651	distributed	deployment
