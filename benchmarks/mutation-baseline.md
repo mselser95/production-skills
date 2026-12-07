@@ -51,6 +51,12 @@ here would be a threshold nobody derived.
 | `template-digest-selftest.sh` | 8 |
 | `probe-self-gate-selftest.sh` | 29 |
 | `assemble-multi-unit-selftest.sh` | 155 |
+| `assembled-unit-broker-cache-selftest.sh` | 48 |
+| `assembled-unit-db-selftest.sh` | 35 |
+| `assembled-unit-mongo-verify-selftest.sh` | 6 |
+| `assembled-unit-mysql-selftest.sh` | 15 |
+| `assembled-unit-mysql-verify-selftest.sh` | 6 |
+| `assembled-unit-sqlite-verify-selftest.sh` | 6 |
 | `assemble-parity-selftest.sh` | 242 |
 | `card-coverage-selftest.sh` | 36 |
 | `card-lint-selftest.sh` | 142 |
@@ -71,7 +77,7 @@ here would be a threshold nobody derived.
 | `integration-train-c-selftest.sh` | 533 |
 | `lint-parallel-selftest.sh` | 49 |
 | `monorepo-assembly-selftest.sh` | 159 |
-| `monorepo-root-ci-selftest.sh` | 348 |
+| `monorepo-root-ci-selftest.sh` | 354 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 287 |
 | `monorepo-root-tail-selftest.sh` | 222 |
@@ -93,4 +99,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7405** |
+| **total** | **7527** |
