@@ -3197,3 +3197,10 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Running (8): db-clickhouse warnings (b11/db-clickhouse, OK from Opus at 94cc7f18 with 3 warnings), db-opensearch round 4 (b11/db-opensearch, NOT OK at a32ee115: rollover index unmanaged, settings values unchecked, node death at 1 GiB), db-cassandra (.wt/b12-cassandra), service-java (.wt/b12-java), service-dotnet (.wt/b12-dotnet), CI cache for heavy suites (.wt/ci-cache-2; owns pr-workflow-graph-selftest + suite-inputs.tsv + evidence-record.sh), batch-10 follow-ups F1-F4 (.wt/fix-b10-followups), DDIA cards + embedded-vs-server card (.wt/arch-ddia).
 - Docker-live stacks at once: ClickHouse, OpenSearch, Cassandra (16 GB Docker memory): no fourth live stack until one ends.
 - 23 old b8/b9 worktrees removed (branches kept, local + remote; containment in master NOT confirmed).
+
+## 2026-12-07 — PR #87 merged: 24 architect cards (data-systems ground)
+- 22 + 2 cards; three Opus technical reviews (3 REWRITE + 15 FIX → 4 wrong rules → 1 blocker → OK). First pass had 189 `[own:]` reasons padded by script to pass the lint: all rewritten as arithmetic/mechanism.
+- Ledger: db-sqlite/db-mysql rows retired (embedded-vs-server card); 6 source rows retired, 3 restored (citation-only).
+- NOT validated: no comparison against the book's text for copying; JSON Schema compatibility tables unread; idle-partition compaction behaviour has no settling source; ddia2 ch05-13 not in index.tsv (URLs unconfirmed).
+- FOLLOW-UPS: card-coverage counts ONE citation id as coverage (cheap to satisfy); unique-id:19 nit (counter wrap breaks order only inside one second); card-lint minimum-length rule invites padding — consider a banned-filler check.
+- Also today: db-clickhouse warnings closed (b982bfa8, merge 40b36e7c), wiring in progress; service-dotnet first pass 6b5d49ad under Opus review; db-cassandra live proof unfinished (returned); b10 follow-ups returned for container proofs; service-php / service-ruby dispatched.
