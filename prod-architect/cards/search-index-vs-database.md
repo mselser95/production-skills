@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether text search stays in the primary database (full-text and trigram indexes) or moves to a separate search index
 tools: db-postgres, db-opensearch
-related: index-and-access-path-choice, oltp-vs-analytics-store, btree-vs-lsm, text-index-build-and-postings-compression, vector-similarity-index-choice
+related: index-and-access-path-choice, oltp-vs-analytics-store, btree-vs-lsm, text-index-build-and-postings-compression, vector-similarity-index-choice, search-index-lifecycle-and-refresh
 ---
 ## When
 Preconditions: Users query text by words or by fuzzy name, and you can state the freshness needed (seconds between a write and its appearance in results), the ranking needed, and whether the corpus fits in the database's memory budget. [own: those three facts decide the placement]
