@@ -71,6 +71,12 @@ if [[ "${1:-}" == --mutants ]]; then
   mut match-codex-unnamed 's/elif col: print\("unknown"\)/elif col: print("yes")/'
   mutad events-uncond-claude claude 's/if \[\[ -n "\$smoke_rec" && -f "\$cap" \]\]; then/if [[ -f "$cap" ]]; then/'
   mutad events-uncond-codex  codex  's/\[\[ -n "\$smoke_rec" && -f "\$raw" \]\] && cat/[[ -f "$raw" ]] \&\& cat/'
+  mutself() { local m="$here/scripts/tests/.hls-mut-selftest.sh"; cp "$self" "$m"; sed -i.bak -E "$2" "$m"; rm -f "$m.bak"
+    if cmp -s "$self" "$m"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); rm -f "$m"; return; fi
+    if bash "$m" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi; rm -f "$m"; }
+  mutself guard-removed   's/^guard\(\) \{ local x r;/guard() { return 0; local x r;/'
+  mutself homebrew-on-path 's/^gpath\(\) \{ echo "\$1:\$sbin/gpath() { echo "$1:\/opt\/homebrew\/bin:$sbin/'
+  mut dispatch-items-line '/echo "dispatch-items: \$ditems"/d'
   mutad ws-refusal-claude claude 's/ && "\$mode" == read-only \]\] \|\| \{ echo "claude.sh: --smoke-dispatch needs/ ]] || { echo "claude.sh: --smoke-dispatch needs/'
   mutad ws-refusal-codex  codex  's/ && "\$mode" == read-only \]\] \|\| \{ echo "codex.sh: --smoke-dispatch needs/ ]] || { echo "codex.sh: --smoke-dispatch needs/'
   mutad rec-validation-claude claude 's/"\$home"\)" == ok \]\] \|\|/"$home")" != zz ]] ||/'
@@ -85,6 +91,15 @@ ok=0; bad=0
 pass() { ok=$((ok+1)); echo "ok   $1"; }
 fail() { bad=$((bad+1)); echo "FAIL $1${2:+ -- $2}"; }
 fakehosts="$tmp/hosts"; fakebin="$tmp/bin"; mkdir -p "$fakehosts" "$fakebin"
+# PATH for every case that sets the live gate: the fakes dir + a private bin dir of symlinks to exactly the tools the scripts need. NO system or user
+# dir (/usr/bin, /opt/homebrew/bin, ...) is on it, so a missing fake can never resolve to a real claude/codex.
+sbin="$tmp/sbin"; mkdir -p "$sbin"
+for t in bash sh env cat grep egrep sed awk mktemp od tr head tail cut date dirname basename ls cp mv rm rmdir mkdir chmod ln python3 git uname wc sort uniq find cmp diff sleep true false id readlink realpath tee xargs stat touch seq mkfifo kill expr timeout cksum shasum sha256sum hostname whoami pwd install nohup perl tac; do
+  p="$(command -v "$t" 2>/dev/null)"; [[ -n "$p" && -x "$p" && "$p" == /* ]] && ln -sf "$p" "$sbin/$t"
+done
+gpath() { echo "$1:$sbin${EXTRA_PATH:+:$EXTRA_PATH}"; }   # <fakes-dir> -> PATH (EXTRA_PATH only for the planted-binary guard case)
+# guard <fakes-dir>: claude and codex must resolve INSIDE the fakes dir under that PATH, else the case does not start the smoke
+guard() { local x r; for x in claude codex; do r="$(PATH="$(gpath "$1")" command -v "$x" 2>/dev/null)"; [[ "$r" == "$1/$x" ]] || { echo "guard: '$x' resolves to '${r:-nothing}', not into the fakes dir $1 -- refusing to start the smoke"; return 1; }; done; }
 # fake adapters: record argv + whether the home looks installed; answer per $FAKE_ANSWER (NONCE replaced by the fixture's)
 for h in claude codex; do
 cat > "$fakehosts/$h.sh" <<'EOS'
@@ -100,6 +115,7 @@ if [[ "${10:-}" == --smoke-dispatch && -n "${11:-}" ]]; then
       yes) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"subagent_type":"prod-scout"}}]}}' '{"type":"result","result":"x"}' > "${11}.events" ;;
       no) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the file myself"}]}}' > "${11}.events" ;;
       other) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Task","input":{"subagent_type":"prod-validator","prompt":"ask prod-scout"}}]}}' > "${11}.events" ;;
+      leak) nn="$(grep -ho 'AGENT-NONCE:[A-Za-z0-9]*' "$2"/agents/prod-scout.* | head -1 | cut -d: -f2)"; printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"subagent_type":"prod-scout","k%s":"v%s"}}]}}\n' "$nn" "$nn" > "${11}.events" ;;
       *) echo '{"type":"result","result":"x"}' > "${11}.events" ;;
     esac
   else
@@ -151,7 +167,8 @@ EOS
 mktree main; mktree bad "$tmp/badinstall.sh"
 # run <case> <args...>: one isolated case dir (parallel-safe: every real install costs ~2 s); TREE=<name> picks the tree
 run() { local c="$tmp/c.$1"; shift; mkdir -p "$c"
-  ( HOME="$realhome" CLAUDE_CONFIG_DIR="" CODEX_HOME="" PATH="$fakebin:/usr/bin:/bin:/opt/homebrew/bin" REC="$c/rec" \
+  guard "$fakebin" >"$c/stderr" 2>&1 || { echo 97 >"$c/rc"; return; }
+  ( HOME="$realhome" CLAUDE_CONFIG_DIR="" CODEX_HOME="" PATH="$(gpath "$fakebin")" REC="$c/rec" \
     bash "$tmp/t.${TREE:-main}/scripts/host-live-smoke.sh" "$@" >"$c/stdout" 2>"$c/stderr"; echo $? >"$c/rc" ); }
 rc() { cat "$tmp/c.$1/rc"; }
 c() { echo "$tmp/c.$1"; }
@@ -174,6 +191,7 @@ FAKE_RC=79 run e79 --host claude --out "$(c e79)/ev" &
 run unk --host nope --out "$tmp/ev"; run extra --host claude --out "$tmp/ev" extra; run noout --host claude; run noargs
 for h in claude codex; do run "ok-$h" --host "$h" --out "$(c ok-$h)/ev" & done
 for a in bare wrong none notoken echo-nonce long; do FAKE_ANSWER=$a run "d-$a" --host claude --out "$(c d-$a)/ev" & done
+FAKE_DISPATCH=leak run leak-claude --host claude --out "$(c leak-claude)/ev" &
 for h in claude codex; do FAKE_DISPATCH=other run "ot-$h" --host "$h" --out "$(c ot-$h)/ev" & FAKE_DISPATCH=no run "nd-$h" --host "$h" --out "$(c nd-$h)/ev" & FAKE_DISPATCH=unknown run "du-$h" --host "$h" --out "$(c du-$h)/ev" & done
 FAKE_RC=1 run hostfail --host claude --out "$(c hostfail)/ev" &
 FAKE_VERSION="cli 1.0 build $t1" run red1 --host claude --out "$(c red1)/ev" &
@@ -206,7 +224,7 @@ for h in claude codex; do
   [[ "$(cat "$d/rec.ver")" == "$(dirname "${av[1]}")|${av[1]%/*}/.codex|${av[1]%/*}/.claude" ]] && pass "$h --version ran with temp HOME and config dirs" || fail "$h version env" "$(cat "$d/rec.ver")"
   ev=(); while IFS= read -r l; do ev+=("$l"); done <"$d/ev"
   want_tools="Read Glob Grep Bash Agent Task"; [[ $h == codex ]] && want_tools="no --ephemeral; CODEX_HOME=<HOME>/.codex"; agf=".claude/agents/prod-scout.md"; [[ $h == codex ]] && agf=".codex/agents/prod-scout.toml"
-  [[ ${#ev[@]} -eq 17 && "${ev[0]}" == "host: $h" && "${ev[1]}" == "version: fake-cli 9.9.9" && "${ev[2]}" == "exit: 0" && "${ev[3]}" == "error: none" && "${ev[4]}" == "agent-reachable: yes" && "${ev[5]}" == "diagnosis: reachable" && "${ev[6]}" == "agent-file: $agf" && "${ev[7]}" == "answer-names-prod-scout: no" && "${ev[8]}" == "answer-has-smoke-token: yes" && "${ev[9]}" == tools-allowed:* && "${ev[10]}" == "dispatch-observed: yes" && "${ev[11]}" == "host-loaded: not proven (installed where the host looks; a model with file tools could read it)" && "${ev[12]}" == "stderr-tail: " && "${ev[13]}" =~ ^timestamp:\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ && "${ev[14]}" == "answer-head (first 40 lines):" && "${ev[15]}" == "  | SMOKE_TOKEN="* && "${ev[16]}" == "  | AGENT-NONCE:<NONCE>" ]] && pass "$h evidence exact content" || fail "$h evidence" "$(cat "$d/ev")"
+  [[ ${#ev[@]} -eq 18 && "${ev[0]}" == "host: $h" && "${ev[1]}" == "version: fake-cli 9.9.9" && "${ev[2]}" == "exit: 0" && "${ev[3]}" == "error: none" && "${ev[4]}" == "agent-reachable: yes" && "${ev[5]}" == "diagnosis: reachable" && "${ev[6]}" == "agent-file: $agf" && "${ev[7]}" == "answer-names-prod-scout: no" && "${ev[8]}" == "answer-has-smoke-token: yes" && "${ev[9]}" == tools-allowed:* && "${ev[10]}" == "dispatch-observed: yes" && "${ev[11]}" == "dispatch-items: "* && "${ev[12]}" == "host-loaded: not proven (installed where the host looks; a model with file tools could read it)" && "${ev[13]}" == "stderr-tail: " && "${ev[14]}" =~ ^timestamp:\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ && "${ev[15]}" == "answer-head (first 40 lines):" && "${ev[16]}" == "  | SMOKE_TOKEN="* && "${ev[17]}" == "  | AGENT-NONCE:<NONCE>" ]] && pass "$h evidence exact content" || fail "$h evidence" "$(cat "$d/ev")"
   if [[ $h == claude ]]; then [[ "${ev[9]}" == "tools-allowed: $want_tools" ]] && pass "claude smoke tools string includes Agent and Task (subagent dispatch), nothing like Edit/Write" || fail "claude tools" "${ev[9]}"; else [[ "${ev[9]}" == "tools-allowed: no --ephemeral; CODEX_HOME=<HOME>"* || "${ev[9]}" == "tools-allowed: no --ephemeral; CODEX_HOME=$tmp"* || "${ev[9]}" == "tools-allowed: no --ephemeral; CODEX_HOME="* ]] && pass "codex smoke records no --ephemeral" || fail "codex tools" "${ev[9]}"; fi
 done
 for a in bare wrong none notoken; do
@@ -214,7 +232,10 @@ for a in bare wrong none notoken; do
 done
 dg() { grep -qx "diagnosis: $2" "$(c $1)/ev" && pass "diagnosis $2 ($1)" || fail "diagnosis $2" "$(cat "$(c $1)/ev")"; }
 dg d-bare answered-directly; dg d-wrong answered-directly; dg d-none empty-answer; dg d-notoken no-file-access; dg hostfail host-error; dg ok-claude reachable; dg ok-codex reachable
-dg un-codex dispatch-unknown; [[ $(rc un-codex) == 1 ]] && grep -qx 'agent-reachable: no' "$(c un-codex)/ev" && pass "codex spawn item that does not name its agent -> unknown, never reachable" || fail codex-unnamed
+dg un-codex dispatch-unknown
+grep -qx 'dispatch-items: tool_use=Agent{subagent_type}' "$(c ok-claude)/ev" && grep -qx 'dispatch-items: item-types=collab_tool_call spawn=collab_tool_call{agent_type,tool,type}' "$(c ok-codex)/ev" && pass "dispatch-items lists the observed tool_use / item types with KEY NAMES only (both hosts)" || fail dispatch-items "$(grep -h dispatch-items "$(c ok-claude)/ev" "$(c ok-codex)/ev")"
+l="$(grep '^dispatch-items:' "$(c leak-claude)/ev")"; [[ "$l" == *subagent_type* && "$l" == *'<NONCE>'* ]] && ! grep -Fq -f "$(c leak-claude)/rec.n2" "$(c leak-claude)/ev" && [[ "$l" != *prod-scout* ]] && pass "dispatch-items: keys appear, values never (the prod-scout value is absent), the nonce is scrubbed" || fail dispatch-items-leak "$l"
+[[ $(rc un-codex) == 1 ]] && grep -qx 'agent-reachable: no' "$(c un-codex)/ev" && pass "codex spawn item that does not name its agent -> unknown, never reachable" || fail codex-unnamed
 for h in claude codex; do
   dg nd-$h answered-without-dispatch; dg du-$h dispatch-unknown; dg ot-$h answered-without-dispatch
   [[ $(rc ot-$h) == 1 ]] && grep -qx 'dispatch-observed: no' "$(c ot-$h)/ev" && pass "$h spawn of ANOTHER agent that mentions prod-scout -> dispatch no, exit 1" || fail "$h other-agent"
@@ -250,7 +271,7 @@ chmod +x "$adir/bin/$h"; done
 adfile() { local v="ADAPTER_${1^^}"; echo "${!v:-$here/benchmarks/eval/hosts/$1.sh}"; }   # mutants point this at a mutated copy beside the real adapters
 adapt() { # <host> <label> [extra adapter args...]: runs the REAL adapter with a fake CLI, records argv
   local h="$1" l="$2"; shift 2; local d="$adir/$h-$l"; mkdir -p "$d/work" "$d/home"; echo hi > "$d/p.txt"; rm -f "$adir/rec/$h.argv" "$adir/rec/$h.home"
-  ( cd "$d" && env -i PATH="$adir/bin:/usr/bin:/bin:/opt/homebrew/bin" HOME="$d/rh" CLAUDE_CODE_OAUTH_TOKEN=tok-x CODEX_API_KEY=k-x EVAL_NO_SANDBOX=1 \
+  ( cd "$d" && env -i PATH="$(gpath "$adir/bin")" HOME="$d/rh" CLAUDE_CODE_OAUTH_TOKEN=tok-x CODEX_API_KEY=k-x EVAL_NO_SANDBOX=1 \
       bash "$(adfile $h)" "$d/work" "$d/home" "$d/p.txt" "$d/out.txt" "$d/usage.json" "" 1 "${ADMODE:-read-only}" "" "$@" >"$d/stdout" 2>"$d/stderr"; echo $? > "$d/rc" ); cp "$adir/rec/$h.argv" "$d/argv" 2>/dev/null; cp "$adir/rec/$h.home" "$d/chome" 2>/dev/null; }
 adapt claude smoke --smoke-dispatch "$adir/claude-smoke/ct.txt"; adapt claude eval
 adapt codex smoke --smoke-dispatch "$adir/codex-smoke/xt.txt"; adapt codex eval
@@ -329,10 +350,17 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"SMOKE_TO
 echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
 EOS
 chmod +x "$tpl"/*
-erun() { local k="$1" h="$2" mode="$3" c="$tmp/c.$1"; mkdir -p "$c" "$tmp/e2e.$k"; cp -R "$tpl" "$tmp/e2e.$k/bin"; echo "$mode" > "$tmp/e2e.$k/bin/mode"
-  ( HOME="$realhome" CLAUDE_CONFIG_DIR="" CODEX_HOME="" CLAUDE_CODE_OAUTH_TOKEN=tok-x CODEX_API_KEY=k-x PATH="$tmp/e2e.$k/bin:/usr/bin:/bin:/opt/homebrew/bin" \
+erun() { local k="$1" h="$2" mode="$3" c="$tmp/c.$1"; mkdir -p "$c" "$tmp/e2e.$k"; cp -R "$tpl" "$tmp/e2e.$k/bin"; echo "$mode" > "$tmp/e2e.$k/bin/mode"; [[ -n "${E2E_DROP:-}" ]] && rm -f "$tmp/e2e.$k/bin/$E2E_DROP"
+  guard "$tmp/e2e.$k/bin" >"$c/stderr" 2>&1 || { echo 97 >"$c/rc"; return; }
+  ( HOME="$realhome" CLAUDE_CONFIG_DIR="" CODEX_HOME="" CLAUDE_CODE_OAUTH_TOKEN=tok-x CODEX_API_KEY=k-x PATH="$(gpath "$tmp/e2e.$k/bin")" \
     bash "$et/scripts/host-live-smoke.sh" --host "$h" --out "$c/ev" >"$c/stdout" 2>"$c/stderr"; echo $? >"$c/rc" ); }
+mkdir -p "$tmp/planted"; printf '#!/bin/sh\n: > %s\n' "$tmp/planted.marker" > "$tmp/planted/codex"; chmod +x "$tmp/planted/codex"
+E2E_DROP=codex EXTRA_PATH="$tmp/planted" erun gbad-planted codex dispatch & E2E_DROP=codex erun gbad-missing codex dispatch &
 for h in claude codex; do erun "e2e-ok-$h" $h dispatch & erun "e2e-nd-$h" $h none & done; wait
+for g in planted missing; do
+  [[ $(rc gbad-$g) == 97 ]] && grep -q "guard: 'codex' resolves" "$(c gbad-$g)/stderr" && [[ ! -e "$(c gbad-$g)/ev" && ! -e "$tmp/planted.marker" ]] && pass "guard ($g): a fakes dir missing codex FAILS the case before the smoke starts (no evidence, the planted binary never ran)" || fail "guard $g" "rc=$(rc gbad-$g) $(head -c 200 "$(c gbad-$g)/stderr")"
+done
+{ p="$(gpath /f)"; IFS=: read -r -a pp <<<"$p"; [[ ${#pp[@]} -eq 2 && "${pp[0]}" == /f && "${pp[1]}" == "$sbin" ]] && [[ ! -e "$sbin/claude" && ! -e "$sbin/codex" ]]; } && pass "gated PATH = fakes dir + private tool dir only (no /usr/bin, no /opt/homebrew/bin, no real claude/codex linked)" || fail gated-path "$(gpath /f)"
 for h in claude codex; do
   d="$(c e2e-ok-$h)"
   [[ $(rc e2e-ok-$h) == 0 ]] && grep -qx 'diagnosis: reachable' "$d/ev" && grep -qx 'dispatch-observed: yes' "$d/ev" && grep -qx 'agent-reachable: yes' "$d/ev" && pass "E2E $h: real smoke + real adapter + fake CLI that dispatches -> reachable, dispatch yes, exit 0" || fail "E2E $h reachable" "rc=$(rc e2e-ok-$h) $(head -c 300 "$d/stderr") $(head -n 8 "$d/ev" 2>&1)"
