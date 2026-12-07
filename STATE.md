@@ -3247,3 +3247,9 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - PR #99 (service-dotnet registered): draft, Opus review running, includes the three attacks that sank PHP/Java/Ruby.
 - service-php, service-ruby third reviews and service-java first review: NOT OK, all three on a forgeable test verdict. Sixth lesson written in notes/brief-module-service.md (canary run, discovery equality). Fourth passes running.
 - db-cassandra registration running (branch b12/db-cassandra-reg). New: db-sqlserver module (b13/db-sqlserver), third card batch (arch/cards-3, PBFT + 24 sources).
+
+### 2026-12-07 — PRs #97, #100 merged
+- PR #97 merged (8a989e2d): db-opensearch registered after three Opus rounds. Rules read the unit plus the module's own scripts by name (root `scripts/` is shared in a monorepo); the shared monorepo case assembles service-go + cache-redis + broker-nats beside every db row; parity selftest 55.
+- PR #100 merged (e1f21c63): 25 cards, 150/150 sources covered, ledger 1 row; accuracy review fixed 2 blockers + 6 warnings. Master: card-lint 136 ok.
+- service-ruby round 4 NOT OK (canary detectable, in-process seal broken via process memory). Addendum to lesson six: test-source allowlist is the load-bearing layer. Fifth pass running; PHP and Java told.
+- Open: PR #99 (dotnet, CI 23/23 on 048cd4a9, Opus review running); db-cassandra-reg merging master; service-java closing four items; service-php fourth pass; db-sqlserver module.
