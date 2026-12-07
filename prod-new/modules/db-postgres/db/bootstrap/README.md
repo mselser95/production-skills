@@ -136,6 +136,9 @@ temporary file in the same directory, `chmod 0644`, rename. The stamp is world-r
 node textfile collector runs as another uid. The directory is 0755 owned by uid 70, so the collector can enter it. The password reaches `pg_dump` through `PGPASSWORD`, read from the secret
 file, never argv.
 
+Overlapping runs are not supported (they share temporary names inside the same second and the stamp
+file): schedule them further apart than a dump takes.
+
 Schedule it from the host (cron or a systemd timer, daily is what the alert thresholds assume), shipping
 the archive OFF the host (object storage, another machine) is the operator's job and is not done here: an
 archive on the database's own disk survives nothing that kills the disk. Pruning old archives is the
@@ -144,6 +147,10 @@ operator's job too. Point the node exporter's textfile collector at `DB_BACKUP_D
 What the dump does NOT cover, by design (least privilege: `app_backup` has USAGE on schema `app` and SELECT on
 its tables and sequences, granted by `roles.sql` and by default privileges for objects the migrator or owner
 create later, and holds no predefined role):
+- Objects the SUPERUSER creates in schema `app` (a hand-run script as `postgres`): the default privileges
+  above apply only to objects created by `app_migrator` or `app_owner`. The operator must
+  `GRANT SELECT ON <table or sequence> TO app_backup` (or run `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN
+  SCHEMA app GRANT SELECT ON TABLES, SEQUENCES TO app_backup`) before the next dump, else `pg_dump` fails.
 - A schema a migration creates besides `app` is not readable: an operator must `GRANT USAGE ON SCHEMA <s>` and
   `GRANT SELECT ON ALL TABLES, ALL SEQUENCES IN SCHEMA <s> TO app_backup` and add the matching
   `ALTER DEFAULT PRIVILEGES`. Until then `pg_dump` fails loudly and nothing is stamped.

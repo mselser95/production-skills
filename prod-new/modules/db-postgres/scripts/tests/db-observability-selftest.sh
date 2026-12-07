@@ -1443,7 +1443,7 @@ bk_secrets() { awk '/^    secrets:/ { f = 1; next } f && /^      - / { sub(/^   
 bkcheck() {
   local d="$1" bkf=0 code="" sq="" cc="" blk="" dl="" fl="" wl="" cmd="" k="" bk_w="" lmax="" wmin="" lchmod="" lmv="" ldump="" lmvd="" a="" keys="" rx=""
   local f="$d/bootstrap/backup.sh"
-  [[ -r $f && -r $d/bootstrap/roles.sql && -r $d/bootstrap/10-roles.sh && -r $d/compose.yml ]] || { echo "BK-FILES: a file of the backup set is missing"; return 1; }
+  [[ -r $f && -r $d/bootstrap/roles.sql && -r $d/bootstrap/10-roles.sh && -r $d/bootstrap/20-extensions.sql && -r $d/bootstrap/99-final.sql && -r $d/bootstrap/timescale/30-timescaledb.sql && -r $d/compose.yml ]] || { echo "BK-FILES: a file of the backup set is missing"; return 1; }
   code="$(bk_code "$f")"
   cmd='^[0-9]+:[[:space:]]*([A-Za-z_][A-Za-z0-9_]*="\$\()?(if ! |! )?'
   grep -qE '^[0-9]+:[[:space:]]*set -euo pipefail[[:space:]]*$' <<<"$code" || { echo "BK-STRICT: no 'set -euo pipefail' code line"; bkf=1; }
@@ -1496,8 +1496,26 @@ bkcheck() {
   while IFS= read -r k; do
     [[ -z $k ]] && continue
     grep -qE '^GRANT USAGE ON SCHEMA app TO [a-z_, ]*app_backup$|^GRANT SELECT ON ALL (TABLES|SEQUENCES) IN SCHEMA app TO app_backup$|^GRANT CONNECT ON DATABASE :"db" TO [a-z_, ]*app_backup$|^ALTER DEFAULT PRIVILEGES FOR ROLE (app_migrator|app_owner) IN SCHEMA app GRANT SELECT ON (TABLES|SEQUENCES) TO app_backup$' <<<"$k" || { echo "BK-GRANT: app_backup holds more than USAGE/SELECT on schema app (and CONNECT): ${k:0:90}"; bkf=1; }
-  done < <(grep -E 'app_backup' <<<"$sq" | grep -E '^(GRANT|ALTER DEFAULT PRIVILEGES)')
-  bk_g="$(grep -E 'app_backup' <<<"$sq")"
+  done < <(grep -iE 'app_backup' <<<"$sq" | grep -E '^(GRANT|ALTER DEFAULT PRIVILEGES)')
+  bk_g="$(grep -iE 'app_backup' <<<"$sq")"
+  # every statement that names app_backup is one of the known kinds: ALTER GROUP, DO blocks, CREATE/REVOKE... are not
+  while IFS= read -r k; do
+    [[ -z $k ]] && continue
+    grep -qE '^ALTER ROLE app_backup (LOGIN|SET) |^\\password app_backup$|^SELECT format\(.CREATE ROLE %I., r\) FROM unnest\(|^GRANT |^ALTER DEFAULT PRIVILEGES ' <<<"$k" || { echo "BK-STATEMENT: a statement naming app_backup that is none of the known kinds: ${k:0:90}"; bkf=1; }
+  done <<<"$bk_g"
+  # a dollar-quoted block hides statements from the splitter above
+  if grep -qE '\$[A-Za-z_]*\$' <<<"$sq"; then echo "BK-DOLLAR: a dollar-quoted block in roles.sql (a grant to app_backup could hide in it)"; bkf=1; fi
+  # the other bootstrap SQL files: no mention of app_backup, but the Timescale schema grants, line for line
+  for k in bootstrap/20-extensions.sql bootstrap/99-final.sql bootstrap/timescale/30-timescaledb.sql; do
+    bk_g="$(sed -e 's/--.*$//' -e 's/^[[:space:]]*//' "$d/$k" | grep -i 'app_backup')"
+    while IFS= read -r a; do
+      [[ -z $a ]] && continue
+      case "$k:$a" in
+        "bootstrap/timescale/30-timescaledb.sql:EXECUTE format('GRANT USAGE ON SCHEMA %I TO app_backup', s);" | "bootstrap/timescale/30-timescaledb.sql:EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO app_backup', s);" | "bootstrap/timescale/30-timescaledb.sql:EXECUTE format('GRANT SELECT ON ALL SEQUENCES IN SCHEMA %I TO app_backup', s);") ;;
+        *) echo "BK-SQLFILES: $k names app_backup outside the allowlist: ${a:0:90}"; bkf=1 ;;
+      esac
+    done <<<"$bk_g"
+  done
   if grep -qE '^GRANT pg_[a-z_]+ TO app_backup|pg_(read|write)_all_data|pg_monitor' <<<"$bk_g"; then echo "BK-GRANT: app_backup is given a predefined pg_* role"; bkf=1; fi
   for k in statement_timeout lock_timeout idle_in_transaction_session_timeout; do
     grep -qE "^ALTER ROLE app_backup SET $k (=|TO) '?0'?$" <<<"$sq" || { echo "BK-LIMIT: app_backup $k is not set to 0 by an ALTER ROLE statement"; bkf=1; }
@@ -1529,7 +1547,7 @@ bkcheck() {
   return "$bkf"
 }
 bkroot="$tmp/bk"; bkctl="$bkroot/ctl"; mkdir -p "$bkctl/bootstrap"
-cp "$dbdir/bootstrap/roles.sql" "$dbdir/bootstrap/backup.sh" "$dbdir/bootstrap/10-roles.sh" "$bkctl/bootstrap/" && cp "$dbdir/compose.yml" "$bkctl/"
+mkdir -p "$bkctl/bootstrap/timescale" && cp "$dbdir/bootstrap/timescale/30-timescaledb.sql" "$bkctl/bootstrap/timescale/" && cp "$dbdir/bootstrap/roles.sql" "$dbdir/bootstrap/backup.sh" "$dbdir/bootstrap/10-roles.sh" "$dbdir/bootstrap/20-extensions.sql" "$dbdir/bootstrap/99-final.sql" "$bkctl/bootstrap/" && cp "$dbdir/compose.yml" "$bkctl/"
 bk_n=0
 bkm() { # NAME WANT REL OLD NEW [OLD2 NEW2]: the unmutated copy is green; the patch changes REL; the mutant is RED with a line naming WANT
   local nm="$1" want="$2" rel="$3" md bk_o bk_r
@@ -1594,6 +1612,13 @@ bkm "roles.sql: transaction_timeout added to the migrator" "BK-LIMIT" "$BR" "ALT
 bkm "roles.sql: the backup password asked before the monitor's (order contract with 10-roles.sh)" "BK-PASSWORD-ORDER" "$BR" $'\\password app_monitor\n\\password app_backup\n' $'\\password app_backup\n\\password app_monitor\n'
 bkm "10-roles.sh: the backup secret dropped from names=" "BK-PASSWORD-ORDER" "bootstrap/10-roles.sh" ' db_backup_password"' '"'
 bkg "a write grant that exists only in a comment" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\n-- GRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
+bkm "roles.sql: a grant to app_backup inside a DO block" "BK-DOLLAR" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nDO $$ BEGIN EXECUTE \'GRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup\'; END $$;'
+bkm "roles.sql: ALTER GROUP app_rw ADD USER app_backup (membership in a writing role)" "BK-STATEMENT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nALTER GROUP app_rw ADD USER app_backup;'
+bkm "roles.sql: GRANT app_rw TO app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT app_rw TO app_backup;'
+bkm "roles.sql: a grant in upper case (APP_BACKUP)" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT INSERT ON ALL TABLES IN SCHEMA app TO APP_BACKUP;'
+bkm "20-extensions.sql: a write grant to app_backup" "BK-SQLFILES" "bootstrap/20-extensions.sql" 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;' $'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;\nGRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
+bkm "30-timescaledb.sql: a write grant added beside the allowlisted ones" "BK-SQLFILES" "bootstrap/timescale/30-timescaledb.sql" "      EXECUTE format('GRANT USAGE ON SCHEMA %I TO app_backup', s);" $'      EXECUTE format(\'GRANT USAGE ON SCHEMA %I TO app_backup\', s);\n      EXECUTE format(\'GRANT INSERT ON ALL TABLES IN SCHEMA %I TO app_backup\', s);'
+bkg "a grant to app_backup that exists only in a comment of 20-extensions.sql" "bootstrap/20-extensions.sql" 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;' $'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;\n-- GRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
 # -- compose.yml
 bkm "compose.yml: the backup service's secret dropped" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    volumes:\n      - ${DB_BACKUP_DIR'
 bkm "compose.yml: the superuser secret added to the backup service" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    secrets:\n      - db_backup_password\n      - db_superuser_password\n    volumes:\n      - ${DB_BACKUP_DIR'
