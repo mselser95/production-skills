@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether a recurring data job runs as a batch pipeline, how it is partitioned and made rerunnable, and when a single machine is enough
 tools: db-postgres, infra-kubernetes
-related: derived-data-and-reprocessing, stream-processing-semantics, columnar-storage-layout, idempotency-and-retries, dataframe-and-array-data-model, lineage-recompute-vs-replicate, stream-checkpoints-and-event-time-policy, micro-batch-vs-record-streaming, batch-join-and-skew-strategy, materialised-view-refresh-strategy
+related: derived-data-and-reprocessing, stream-processing-semantics, columnar-storage-layout, idempotency-and-retries, dataframe-and-array-data-model, lineage-recompute-vs-replicate, stream-checkpoints-and-event-time-policy, micro-batch-vs-record-streaming, batch-join-and-skew-strategy, materialised-view-refresh-strategy, incremental-processing-with-notifications, vertex-centric-graph-processing
 ---
 ## When
 Preconditions: Input is bounded (a partition such as one day), the result may be late by minutes to hours, and you know input size in GB and the deadline. [own: bounded input and a tolerated delay are what make a batch design valid]

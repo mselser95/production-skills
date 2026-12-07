@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: what a consumer does with a message it cannot process (retry, delay, park aside, or halt) so one bad message neither loops forever nor blocks everything behind it
 tools: broker-sqs, broker-kafka, db-postgres
-related: log-vs-queue-messaging, queue-in-the-database
+related: log-vs-queue-messaging, queue-in-the-database, job-queue-priority-lanes-and-leases
 ---
 ## When
 Preconditions: A consumer reads from a queue or log, a handler can fail for causes you can split into transient (dependency down) and permanent (bad payload, violated rule), and you know whether order within a key matters. [own: the split and the order rule pick the policy]

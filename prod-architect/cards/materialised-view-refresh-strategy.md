@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a precomputed table (rollup, summary, search document) is rebuilt in full on a schedule, updated incrementally from changes, or not precomputed at all
 tools: db-postgres, db-clickhouse, broker-kafka
-related: derived-data-and-reprocessing, batch-pipeline-design
+related: derived-data-and-reprocessing, batch-pipeline-design, incremental-processing-with-notifications
 ---
 ## When
 Preconditions: You know the source size, the share of rows changed per refresh interval, the freshness the readers need in seconds, and the cost of the query when run directly. [own: the changed share decides full versus incremental]

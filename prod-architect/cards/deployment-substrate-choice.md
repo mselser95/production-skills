@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the service runs on a few automation-configured hosts, on a container orchestrator, or as functions
 tools: infra-kubernetes, infra-ansible, infra-terraform
-related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed, cold-start-and-image-distribution, configuration-and-safe-rollout, declarative-reconciliation-controllers, infrastructure-as-code-boundaries, managed-vs-self-hosted-data-system, reliability-and-fault-tolerance-budgeting, autoscaling-and-resource-limits, workload-isolation-boundary
+related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed, cold-start-and-image-distribution, configuration-and-safe-rollout, declarative-reconciliation-controllers, infrastructure-as-code-boundaries, managed-vs-self-hosted-data-system, reliability-and-fault-tolerance-budgeting, autoscaling-and-resource-limits, workload-isolation-boundary, two-level-vs-distributed-scheduling
 ---
 ## When
 Preconditions: You know how many distinct services you deploy, the p99 latency target, whether traffic is steady or spiky, and whether a platform team exists to run a scheduler. [own: these four inputs decide the substrate]
@@ -40,6 +40,7 @@ spec:
             limits:
               memory: 128Mi
 ```
+- When several kinds of workload share one machine pool, prefer a shared pool with per-workload placement logic over static partitions per team, which strand idle capacity. [cite: paper:mesos]
 ## Avoid
 - Overcommitting CPU or memory on nodes that host latency-sensitive services; contention for the same cores and cache lines inflates the tail even when averages look fine. [own: shared-resource interference raises p99 first]
 - A memory limit below the real peak, which turns a spike into an out-of-memory kill and a restart loop. [own: kill is the kernel's response to exceeding the limit]

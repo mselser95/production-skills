@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a component has separate clean-shutdown and startup paths, or treats every stop as a crash and every start as recovery, so the recovery path is the one tested daily
 tools: infra-kubernetes, db-postgres, broker-sqs
-related: durability-and-recovery, failfast-and-restart-masking, idempotency-and-retries
+related: durability-and-recovery, failfast-and-restart-masking, idempotency-and-retries, actor-isolation-and-supervision
 ---
 ## When
 Preconditions: The component's durable state can live outside its process (a database, a log, a queue), and its callers can retry requests with a timeout. [own: both are needed to restart without loss]

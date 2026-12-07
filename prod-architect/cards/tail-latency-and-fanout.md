@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: budget p99 rather than the mean for fan-out requests, and choose hedging, deadlines and graceful degradation to contain it
 tools: service-go, service-node, service-python, service-rust, infra-kubernetes
-related: end-to-end-and-layering, observability-from-day-one, cache-consistency-at-scale, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, rate-limiting-and-admission-control, sampled-load-choice-and-stale-signal, transport-and-rpc-choice
+related: end-to-end-and-layering, observability-from-day-one, cache-consistency-at-scale, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, rate-limiting-and-admission-control, sampled-load-choice-and-stale-signal, transport-and-rpc-choice, queryable-freshness-contract, trace-sampling-and-context-propagation
 ---
 ## When
 Preconditions: A user request fans out to N backends and waits for all or most of them, with a per-backend tail percentile [own: percentile choice follows the latency target] known from metrics and a user-facing latency target in milliseconds.

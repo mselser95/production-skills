@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: which latency number a service puts in its promise and its alerts, where that number is measured, and when to change it
 tools: db-postgres
-related: tail-latency-and-fanout, rate-limiting-and-admission-control, observability-from-day-one, backpressure-and-overload, maintainability-requirements-as-checks, queue-delay-target-and-drop-policy
+related: tail-latency-and-fanout, rate-limiting-and-admission-control, observability-from-day-one, backpressure-and-overload, maintainability-requirements-as-checks, queue-delay-target-and-drop-policy, slo-error-budget-alerting
 ---
 ## When
 Preconditions: Each user-facing route has a written promise (percentile, threshold, window), a latency histogram, and a measurement point whose clock starts before any queue. [own: an alert is computed from exactly these three artifacts]
@@ -19,6 +19,7 @@ Scale: A percentile q needs about 1/(1-q) samples per window before one sample l
 - Choose alert pairs by the budget fraction they spend: burn rate b over window w spends b x w / (30 days) of a 30-day budget, so 14.4 over 1 hour spends 2% and 6 over 6 hours spends 5%; page on both, with the long window as a guard against flapping. [own: arithmetic, 720 hours in 30 days]
 - Choose the load-test shape by one question: does the real arrival rate depend on response time? If not, drive an open arrival rate; a closed loop slows its own arrivals and under-reports the tail. [own: feedback in the generator hides queueing delay]
 - Use the database's per-statement statistics to find which statements dominate total time: they keep aggregates (calls, total, mean, min, max, standard deviation) and no percentiles, and cannot attribute time to one request. Percentiles and per-request splits come from histograms and traces at the service. [own: aggregates cannot be turned into a percentile or tied to a single request] [tools: db-postgres]
+- State an objective as a share of events meeting a threshold over a window, and prefer percentiles of the distribution to averages, which hide the slow tail. [cite: paper:site-reliability-engineering]
 ## Avoid
 - Alerting on a percentile whose window holds fewer samples than the Choose rule allows. [own: the estimate is noise below that count]
 - Averaging percentiles across hosts or windows. [own: shown wrong by two hosts with different traffic]

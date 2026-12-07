@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a platform component acts on commands or continuously reconciles observed state toward a declared desired state, and how many schedulers share cluster state
 tools: infra-kubernetes
-related: deployment-substrate-choice, infrastructure-as-code-boundaries, configuration-and-safe-rollout
+related: deployment-substrate-choice, infrastructure-as-code-boundaries, configuration-and-safe-rollout, two-level-vs-distributed-scheduling
 ---
 ## When
 Preconditions: Workloads are described as data in a store with a watch interface, and you can list which components change the same objects. [own: shared objects are where conflicts occur]

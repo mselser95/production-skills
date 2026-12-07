@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a cache in front of a replicated store bounds staleness and still gives a user their own writes
 tools: cache-redis, cache-memcached, db-postgres
-related: cache-aside-and-invalidation, leader-follower-read-consistency, consistency-model-choice, tail-latency-and-fanout, read-your-writes-over-derived-views
+related: cache-aside-and-invalidation, leader-follower-read-consistency, consistency-model-choice, tail-latency-and-fanout, read-your-writes-over-derived-views, edge-cache-keys-and-ttl-policy, stale-while-revalidate-and-origin-shield
 ---
 ## When
 Preconditions: Reads go through a cache and replicas, writes go to one primary, users must see their own recent writes, and you have a staleness budget in seconds for everyone else and a measured replica lag. [own: the budget and the lag decide which reads need a token]

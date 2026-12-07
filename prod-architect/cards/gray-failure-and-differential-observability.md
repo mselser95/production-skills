@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: where health is judged: by a component's own checks and a central monitor, or by the components that depend on it, so a node that looks healthy to its monitor but fails its users is taken out
 tools: infra-kubernetes, service-go
-related: failure-detection-and-timeouts, observability-from-day-one, load-balancing-strategy
+related: failure-detection-and-timeouts, observability-from-day-one, load-balancing-strategy, trace-sampling-and-context-propagation
 ---
 ## When
 Preconditions: You run a fleet where a node can be partly broken (slow disk, one bad link, a stuck thread pool) while its heartbeat and health endpoint still answer, and callers can report per-peer error and latency. [own: partial breakage is what heartbeats miss]
