@@ -478,6 +478,11 @@ def chunkcase(al, cs, ins=0, lo=32, hi=64):  # a secret of lo-hi chars cut into 
             segs.insert(r.randrange(len(segs) + 1), g(string.digits, r.randint(1, 3)))
         c = "/".join(segs); return (c + ".json", [c])
     return f
+# (base64url ragged measured 197/200: a 27-char secret with no digit by chance is not _looks_random, 1 %; not asserted)
+def raggedcase(al):  # width 3 x 8, then ONE segment of 2 and ONE of 1 (a ragged tail): the cut is still one width for 8 of 10 segments
+    def f():
+        t = g(al, 27); c = "/".join([t[i:i + 3] for i in range(0, 24, 3)] + [t[24:26], t[26:]]); return (c + ".json", [c])
+    return f
 B32 = string.ascii_uppercase + "234567"; LC36 = string.ascii_lowercase + string.digits
 def slashed(n):  # random base64 of n chars FILTERED to those with 4+ slashes (the slash count must never spare a run)
     while True:
@@ -506,6 +511,7 @@ SH = {
     "chunk3-b32": chunkcase(B32, 3), "chunk3-lc36": chunkcase(LC36, 3), "chunk2-b64url": chunkcase(U64, 2), "chunk1-b32": chunkcase(B32, 1),
     "chunk1-lc36-dig2": chunkcase(LC36, 1, 2), "chunk2-b32-dig1": chunkcase(B32, 2, 1), "chunk3-b64url-dig2": chunkcase(U64, 3, 2),
     "chunk3x8-b32-dig1": chunkcase(B32, 3, 1, 24, 24), "chunk3x8-lc36-dig2": chunkcase(LC36, 3, 2, 24, 24), "chunk3x9-b32": chunkcase(B32, 3, 0, 27, 27),
+    "chunk3-ragged-b32": raggedcase(B32), "chunk3-ragged-lc36": raggedcase(LC36),
     "cmdsub-echo-20": lambda: (lambda b: ("password=$(echo " + b + ")", [b]))(g(A, 20)),
     "cmdsub-15": lambda: (lambda b: ("password=$(" + b, [b]))(g(A, 15)), "cmdsub-14)": lambda: (lambda b: ("password=$(" + b + ")", [b]))(g(A, 14)),
     "dollar-15": lambda: (lambda b: ("password=$" + b, [b]))(g(A, 15)),
@@ -591,7 +597,7 @@ for word in (0, 1):
         for _ in range(45):
             sg = [r.choice(RN) for _ in range(d)]
             if word:
-                sg[r.randrange(d)] = r.choice(["internal", "handlers", "service", "positions"])
+                sg[r.randrange(d)] = r.choice("internal handlers service positions config models vendor scripts public static assets tests docs build dist target migrations templates utils common".split())
             real.append("/".join(sg) + "/" + r.choice(["main.go", "tx.go", "report.json", "index.js", "schema.sql", "lib.rs"]))
 # UNIFORM-width real paths: every dir 3 chars, all common names (usr/lib/bin/etc/var/opt/src/pkg/cmd/app/x.go): a uniform cut of real names must survive;
 # this is what the dir-name share is for (mutant br)
@@ -638,10 +644,13 @@ kppmut bd 's|\[0-9a-fA-F-\]+|[0-9a-fA-F]+|; s|all(c in "abcdef" for c in letters
 kppmut bg 's|ENV_MIN_SUBSTR and _plain(v)|ENV_MIN_SUBSTR and _plain(v) and _looks_random(v)|' env-PGPASSWORD-12lc
 kppmut bh 's|    if _glued_path(run, m.string, m.end()):|    if (m.start() > 0 and m.string[m.start() - 1] == ".") or _glued_path(run, m.string, m.end()):|' dot-preceded
 kppmut bi 's|\[a-z\]{1,5}(?!\[A-Za-z0-9\])|[A-Za-z0-9]|' numpath-.J7q9
-kppmut bk 's|_wordy(run) or _segments_ok(run))|_wordy(run) or run.count("/") >= 4)|' slash64-json
+kppmut bk 's|or _segments_ok(run))|or run.count("/") >= 4)|' slash64-json
 kppmut bl 's|VARREF.fullmatch(val) or _cmdsubst(val)|val.startswith("$")|' dollar-15
 kppmut bm 's|^JOIN_MIN = 24|JOIN_MIN = 200|' chunk3-b32
-kppmut bq 's|if not (all(len(seg) == len(core\[0\]) for seg in core\[:-1\]) and len(core\[-1\]) <= len(core\[0\])):|if False:|' survive-realistic
+kppmut bq 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if False:|' survive-realistic
+kppmut bs 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if not all(len(seg) == len(core[0]) for seg in core[:-1]):|' chunk3-ragged
+kppmut bt 's|if re.fullmatch(r"\[a-z\]{4,}", seg):|if False:|' survive-realistic
+kppmut bu 's|(_wordy(run) and not _chunked(run))|_wordy(run)|' chunk3-ragged
 kppmut br 's|return sum(_dirlike(seg) for seg in core) \* 2 < len(core) and _looks_random(joined)|return _looks_random(joined)|' survive-realistic
 kppmut bo 's|< len(core) and _looks_random(joined)|< len(core)|' survive-single-letter
 kppmut bp 's|any(_arg_random(tok) for tok in|any(False for tok in|' cmdsub-echo-20

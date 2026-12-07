@@ -86,6 +86,8 @@ def _segment_ok(seg):
     """A `/` segment a deep path may have: empty (leading slash), 1-4 digits, 1-3 alphanumerics (v2, x86, src), or word-like."""
     if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}|[a-z]{2,8}[0-9]{1,3}", seg):   # the last: lib64, amd64, arm64, python3
         return True
+    if re.fullmatch(r"[a-z]{4,}", seg):   # config, scripts, vendor: an all-lowercase-letters directory name of 4+ chars (measured: no secret shape loses > 1 point)
+        return True
     pairs = [seg[i:i + 2].lower() for i in range(len(seg) - 1) if seg[i].isalpha() and seg[i + 1].isalpha()]
     return bool(pairs) and sum(c.isdigit() for c in seg) <= 0.15 * len(seg) and sum(p in BIGRAMS for p in pairs) / len(pairs) >= 0.45
 
@@ -117,11 +119,11 @@ def _dirlike(seg):
 
 def _chunked(run):
     """A run cut into short pieces that join back to ONE random string: the 1-3 char segments joined without slashes are JOIN_MIN+ chars, not digits
-    only, `_looks_random`, AND the cutting is UNIFORM (every segment but the last has the width of the first; digit-only segments are ignored for this
+    only, `_looks_random`, AND the cutting is UNIFORM (at least 80 % of the segments share one width (a ragged tail of 1-2 shorter pieces is still one cut); digit-only segments are ignored for this
     test, so an inserted `042` does not hide the secret) AND fewer than half of the segments are common short directory names (SHORTDIRS, `v2`, `x86`).
     A directory path has varied widths and dictionary names; a pasted credential is cut at one width. Also redacts such a run with NO extension or whose
     own entropy is low (half of its chars are slashes: a 1-char-segment base32 secret reads 2.8 bits/char as a run, 3.6 joined).
-    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names."""
+    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names. Content-addressed paths (`aa/bb/cc/<hash>`, `.git/objects/ab/...`) ARE redacted (intended)."""
     if "/" not in run:
         return False
     segs = [seg for seg in run.split("/") if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg)]
@@ -129,7 +131,9 @@ def _chunked(run):
     joined = "".join(segs)
     if not core or len(joined) < JOIN_MIN or joined.isdigit():
         return False
-    if not (all(len(seg) == len(core[0]) for seg in core[:-1]) and len(core[-1]) <= len(core[0])):
+    w, cw = collections.Counter(len(seg) for seg in core).most_common(1)[0]
+    dw = sum(1 for seg in segs if seg.isdigit() and len(seg) == w)   # a digit-only piece of the dominant width is one more cut piece (a chunk that came out all digits)
+    if (cw + dw) * 5 < 4 * (len(core) + dw):   # < 80 % share one width
         return False
     return sum(_dirlike(seg) for seg in core) * 2 < len(core) and _looks_random(joined)
 
@@ -138,7 +142,7 @@ def _glued_path(run, t, e0):
     """The ONLY sparing exception for a run that looks random: it ends a file name, `<run>.<1-5 lowercase letters>` that end the word, AND the
     run is wordy or is a path whose EVERY `/` segment is empty, short, or word-like. The slash COUNT never spares (random base64 has 4+
     slashes, 1.4 % of the time at 64 chars). A PRECEDING dot never spares a run: `ya29.<random>`, `.<random>` are secrets."""
-    return re.match(r"\.[a-z]{1,5}(?![A-Za-z0-9])", t[e0:e0 + 8]) is not None and (_wordy(run) or _segments_ok(run))
+    return re.match(r"\.[a-z]{1,5}(?![A-Za-z0-9])", t[e0:e0 + 8]) is not None and ((_wordy(run) and not _chunked(run)) or _segments_ok(run))
 
 
 def _long_run(m):
