@@ -39,6 +39,8 @@ implemented:
   domain_is_pure: architecture/ArchitectureTest.java::coreUsesOnlyTheJdkValueTypesAndNullness
   orchestration_has_no_vendor_clients: architecture/ArchitectureTest.java::orchestrationUsesNoVendorClients
   core_purity_allowlist: architecture/ArchitectureTest.java::corePurityAllowlist
+  test_code_allowlist: architecture/TestPurityTest.java::theRealTestsStayInsideTheAllowlist
+  test_code_negative_fixtures: architecture/TestPurityTest.java::everyPlantedTestViolationIsCaught
   core_purity_negative_fixtures: architecture/PurityNegativeTest.java::everyViolationFamilyIsCaught
   config_in_one_place: architecture/ArchitectureTest.java::onlyConfigReadsTheEnvironment
   null_safety: build.gradle.kts#NullAway (error level, compile fails)

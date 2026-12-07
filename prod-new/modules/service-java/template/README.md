@@ -55,11 +55,34 @@ by checksum (`gradle-wrapper.properties`, `image.lock`).
 
 Code-enforced: `gates/unit-check.sh` pins the infrastructure by sha256 and refuses any file outside a named class
 (closed world, symlinks, undecodable files, ancestors with Gradle convention files). On a pull request the
-workflow runs the check taken from the BASE ref (`gates/base-check.sh`, also the base's copy): a PR that changes
-the check beyond its pin table fails, and one that moves pins gets them printed as annotations.
+workflow runs the check taken from the BASE ref (`gates/base-check.sh`, also the base's copy). The BASE's parser
+splits both copies into exactly one pin table (strict row grammar, sorted, one `BEGIN`/`END` pair, anywhere else a
+failure) and the rest; the rest must be byte-identical to the base's, so code, the `ORIGINS` table (which groups a
+locked or declared artifact may come from; `--repin` never rewrites it) and the parser itself cannot change in a
+PR that the base check vouches for. A PR that only moves pins gets them printed as annotations, and the PR's own
+check holds the tree to the new table. A change to the rest needs a reviewer to merge past this check.
 Not code-enforced, needs repository settings: CODEOWNERS on `gates/`, the workflow, `image.lock` and the pin
 table with required reviews, so that re-pinning is not self-approving; and branch protection so the workflow
 cannot be edited away in the same PR (a PR that edits the workflow itself runs its own edited workflow).
+
+## How a test run is judged
+
+`make check-fast` does not take the verdict from files the tests can write. Before Gradle runs, the gate and the set
+of declared tests (`@Test`, `@ParameterizedTest`, `@Property`, `@ArchTest` in top-level classes, parsed from the
+sources) are copied to a temp directory outside the unit. After Gradle exits 0 that COPY requires the runner's XML
+to report exactly that set (class and method), nothing skipped, aborted, failed, extra or missing, and every test
+`production.yaml` cites. Then a CANARY: the unit is copied outside the tree, the gate checks the copy still passes its own
+rules, one fixed edit is applied to `core/Ledger.java` (a deposit subtracts), and `gradlew test` on the copy must
+FAIL with at least one failed test; a suite that stays green cannot fail ("the test run cannot fail"). The
+canary costs one more compile and test run (see timings). Test classes are held to an ArchUnit allowlist over
+BYTECODE (`TestPurity`: own packages, JUnit, jqwik, `java.util`/`time`/`math`/`net`, read-only `Files`; no
+`System.exit`, `Runtime`, reflection, method handles, processes, file writes, `opentest4j` aborts or `Assumptions`;
+the text rule in the check is only the early gate). The JDK's Security Manager is gone, so nothing stops a test from
+calling `System.exit`: it is caught because the executed set no longer equals the declared one.
+What a test can still write (partial isolation, stated plainly): in docker mode the unit tree and its build directory
+inside the container, including the XML reports before Gradle writes its own; not the host-side snapshot, the gate copy
+or the host. In native mode (`JAVA_NATIVE=1`, CI) the same user also owns the snapshot directory. The canary and the set
+equality, not file permissions, are what make a forged green fail.
 
 ## Changing the unit
 

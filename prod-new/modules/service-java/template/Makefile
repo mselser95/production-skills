@@ -16,13 +16,21 @@ preflight:
 	$(UNIT_DIR)gates/unit-check.sh
 
 # check-fast = `make preflight` (hermetic, seconds) + the Gradle part (cold 579 s measured, warm in the README). The old
-# reports are removed first so the totals asserted afterwards are this run's.
+# reports are removed first. The verdict is NOT read from files the test JVM can write: before the run the gate and
+# the expected test set (parsed from the sources) are copied to a directory outside the unit; once Gradle exits 0
+# that COPY compares the runner's XML with the expected set, class by class, and refuses skipped, aborted, extra
+# or missing tests. Last, a CANARY: the unit is copied outside the tree, one fixed behaviour-changing edit is applied
+# to the core there, and the same test task must FAIL on it: a suite that stays green cannot fail (hollow, or forging).
+# The canary costs one more compile and test run (measured in README).
 # Gradle part: format check (Spotless / google-java-format), compile with Error Prone + NullAway at
 # error level, every unit and property test, and the architecture test.
 check-fast: preflight
 	rm -rf $(UNIT_DIR)build/test-results
-	$(IN) ./gradlew --no-daemon --console=plain spotlessCheck test architectureTest
-	$(UNIT_DIR)gates/unit-check.sh --test-reports
+	snap="$$(mktemp -d)" && $(UNIT_DIR)gates/unit-check.sh --snapshot "$$snap" && { \
+	  $(IN) ./gradlew --no-daemon --console=plain spotlessCheck test architectureTest; rc=$$?; \
+	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --test-reports --expected "$$snap/expected.txt" $(UNIT_DIR); rc=$$?; fi; \
+	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --canary "$$snap" $(UNIT_DIR); rc=$$?; fi; \
+	  rm -rf "$$snap"; exit $$rc; }
 	@echo "check-fast: ok (preflight, spotless, error prone + nullaway, junit + jqwik, archunit, runner totals)"
 
 # verify is the presubmit gate: check-fast, the PIT mutation threshold, the SBOM and the dependency

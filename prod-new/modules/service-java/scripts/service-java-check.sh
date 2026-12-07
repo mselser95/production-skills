@@ -86,28 +86,36 @@
 #   manifest         (--manifest only) module.json: id == directory, every template file matches a placement glob
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-manifest=0; only=""; dir=""; repin=0; reports=0
+manifest=0; only=""; dir=""; repin=0; reports=0; expected=""; snapshot=""; split=""; split_rest=""; split_table=""; canary_mode=""; canary_arg=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --manifest) manifest=1; shift ;;
     --repin) repin=1; shift ;;
     --test-reports) reports=1; shift ;;
+    --expected) [ "$#" -ge 2 ] || exit 2; expected="$2"; shift 2 ;;
+    --snapshot) [ "$#" -ge 2 ] || exit 2; snapshot="$2"; shift 2 ;;
+    --canary) [ "$#" -ge 2 ] || exit 2; canary_mode="run"; canary_arg="$2"; shift 2 ;;
+    --canary-patch) [ "$#" -ge 2 ] || exit 2; canary_mode="patch"; canary_arg="$2"; shift 2 ;;
+    --canary-verdict) [ "$#" -ge 2 ] || exit 2; canary_mode="verdict"; canary_arg="$2"; shift 2 ;;
+    --split) [ "$#" -ge 4 ] || exit 2; split="$2"; split_rest="$3"; split_table="$4"; shift 4 ;;
     --only) [ "$#" -ge 2 ] || { echo "usage: service-java-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2; }; only="$2"; shift 2 ;;
     -*) echo "usage: service-java-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2 ;;
     *) dir="$1"; shift ;;
   esac
 done
 if [ -n "$dir" ]; then d="$dir"; elif [ -d "$here/template" ]; then d="$here/template"; else d="$here"; fi
-exec python3 -I -B - "$d" "$manifest" "$only" "$here" "$repin" "${BASH_SOURCE[0]}" "$reports" <<'PY'
+exec python3 -I -B - "$d" "$manifest" "$only" "$here" "$repin" "${BASH_SOURCE[0]}" "$reports" "$expected" "$snapshot" "$split" "$split_rest" "$split_table" "$canary_mode" "$canary_arg" <<'PY'
 import fnmatch, hashlib, json, os, re, sys, tomllib
 import xml.etree.ElementTree as ET
 
 d, manifest, only, here = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4]
 repin, selfpath, reports = sys.argv[5] == "1", os.path.abspath(sys.argv[6]), sys.argv[7] == "1"
+expected_f, snapshot_d, split_f, split_rest, split_table = sys.argv[8:13]
+canary_mode, canary_arg = sys.argv[13:15]
 fails = []
 RULES = ["files", "wrapper-pin", "exact-pins", "build-no-version", "locking", "verification", "toolchain",
          "image-digest", "dockerfile", "targets", "static-analysis", "forbidden-deps", "zones", "arch-test",
-         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
+         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "canary", "packages", "base-split", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
 if only and only not in RULES:
     print("unknown rule: " + only, file=sys.stderr); sys.exit(2)
 
@@ -144,6 +152,40 @@ def strip_java(s):
 def strip_java_strings(s):
     return _lex(s, False)
 
+def split_script(path):
+    """The ONE parser of the pin table: the loader's rule, the repin and the base-ref comparison all use it."""
+    try:
+        lines = open(path, encoding="utf-8").read().split("\n")
+    except (OSError, UnicodeDecodeError):
+        return None, None, "unreadable"
+    b = [i for i, l in enumerate(lines) if l == "# BEGIN PINS"]
+    e = [i for i, l in enumerate(lines) if l == "# END PINS"]
+    if len(b) != 1 or len(e) != 1 or b[0] >= e[0]:
+        return None, None, "exactly one `# BEGIN PINS` ... `# END PINS` pair is required (found %d and %d)" % (len(b), len(e))
+    body = lines[b[0] + 1:e[0]]
+    if len(body) < 2 or body[0] != "PINS = {" or body[-1] != "}":
+        return None, None, "the table body must be `PINS = {` ... `}`"
+    rows = body[1:-1]
+    keys = []
+    for r in rows:
+        m = re.fullmatch(r'    "([\w./-]+)": "([0-9a-f]{64})",', r)
+        if not m:
+            return None, None, "a table row is outside the grammar `    \"path\": \"<64 hex>\",`: " + r[:60]
+        keys.append(m.group(1))
+    if keys != sorted(set(keys)):
+        return None, None, "table rows must be unique and sorted"
+    return "\n".join(lines[:b[0]] + lines[e[0] + 1:]), "\n".join(rows) + "\n", None
+if split_f:
+    only = "base-split"
+    rest_t, table_t, err = split_script(split_f)
+    if err:
+        fail("base-split", "%s: %s" % (split_f, err))
+    else:
+        open(split_rest, "w").write(rest_t); open(split_table, "w").write(table_t)
+    if fails:
+        print("\n".join(fails))
+    sys.exit(1 if fails else 0)
+
 def java_files(sub):
     out = []
     for root, _, names in os.walk(os.path.join(d, sub)):
@@ -152,11 +194,102 @@ def java_files(sub):
                 out.append(os.path.join(root, n))
     return sorted(out)
 
+
+def expected_tests():
+    """(class, method) of every test the runner must execute, parsed from the test sources; also returns misplaced ones."""
+    out, nested = set(), []
+    for f in java_files("src/test/java"):
+        rel = os.path.relpath(f, os.path.join(d, "src/test/java"))[:-5]
+        code = strip_java_strings(open(f, encoding="utf-8", errors="replace").read())
+        if re.search(r"\babstract\s+class\b", code):
+            continue
+        depth_at, dd = [], 0
+        for ch in code:
+            depth_at.append(dd)
+            dd += (ch == "{") - (ch == "}")
+        for m in re.finditer(r"((?:@[\w.]+(?:\([^)]*\))?\s*)+)(?:public\s+|protected\s+|private\s+|static\s+|final\s+)*[\w<>\[\], ?.]+\s+(\w+)\s*[(=]", code):
+            if re.search(r"@(?:\w+\.)*(Test|ParameterizedTest|Property|ArchTest)\b", m.group(1)):
+                if depth_at[m.start()] == 1:
+                    out.add((rel.replace("/", "."), m.group(2)))
+                else:
+                    nested.append((rel, m.group(2)))
+    return out, nested
+if snapshot_d:
+    import shutil
+    ex, _nested = expected_tests()
+    shutil.copyfile(selfpath, os.path.join(snapshot_d, "unit-check.sh"))
+    shutil.copyfile(os.path.join(d, "gates/in-jdk.sh"), os.path.join(snapshot_d, "in-jdk.sh"))
+    os.chmod(os.path.join(snapshot_d, "unit-check.sh"), 0o755)
+    open(os.path.join(snapshot_d, "expected.txt"), "w").write("".join("%s %s\n" % t for t in sorted(ex)))
+    print("snapshot: %d expected tests, gate copied to %s" % (len(ex), snapshot_d)); sys.exit(0)
+
+# ---- canary: the suite must be able to FAIL (a hollow or forging suite stays green on a behaviour-changing edit)
+CANARY_FILE = "src/main/java/service/core/Ledger.java"
+CANARY_OLD = "      next = balance + event.amount();"
+CANARY_NEW = "      next = balance - event.amount();"
+def canary_patch(dd):
+    fp = os.path.join(dd, CANARY_FILE)
+    try:
+        t = open(fp, encoding="utf-8").read()
+    except OSError:
+        return "canary: %s is missing" % CANARY_FILE
+    if t.count(CANARY_OLD) != 1:
+        return "canary: the fixed edit did not apply (anchor found %d times in %s)" % (t.count(CANARY_OLD), CANARY_FILE)
+    open(fp, "w", encoding="utf-8").write(t.replace(CANARY_OLD, CANARY_NEW, 1))
+    return None
+def canary_verdict(dd):
+    rdir = os.path.join(dd, "build/test-results/test")
+    bad, total = 0, 0
+    for x in (sorted(os.listdir(rdir)) if os.path.isdir(rdir) else []):
+        if x.startswith("TEST-") and x.endswith(".xml"):
+            try:
+                r = ET.parse(os.path.join(rdir, x)).getroot()
+            except ET.ParseError:
+                continue
+            total += int(r.get("tests", "0") or 0); bad += int(r.get("failures", "0") or 0) + int(r.get("errors", "0") or 0)
+    if bad < 1:
+        return "the test run cannot fail: with a fixed behaviour-changing edit in the core, %d tests ran and none failed (a hollow suite, or one that forges its verdict)" % total
+    return None
+if canary_mode:
+    only = "canary"
+    if canary_mode == "patch":
+        e = canary_patch(canary_arg)
+    elif canary_mode == "verdict":
+        e = canary_verdict(canary_arg)
+    else:
+        import shutil, subprocess, time
+        can = os.path.join(canary_arg, "canary")
+        shutil.copytree(d, can, symlinks=True, ignore=shutil.ignore_patterns("build", ".gradle", ".gradle-home", ".git", ".kotlin"))
+        pre = subprocess.run([os.path.join(canary_arg, "unit-check.sh"), can], capture_output=True, text=True)
+        e = None
+        if pre.returncode != 0:
+            e = "the tree no longer passes its own gate after the test run: " + (pre.stdout.strip().splitlines() or ["?"])[0][:200]
+        if e is None:
+            shutil.copyfile(os.path.join(canary_arg, "in-jdk.sh"), os.path.join(can, "gates/in-jdk.sh"))
+            e = canary_patch(can)
+        if e is None:
+            env = dict(os.environ); env.setdefault("GRADLE_HOME_DIR", os.path.join(os.path.abspath(d), ".gradle-home"))
+            t0 = time.time()
+            g = subprocess.run([os.path.join(can, "gates/in-jdk.sh"), "./gradlew", "--no-daemon", "--console=plain", "test"], cwd=can, env=env, capture_output=True, text=True)
+            wall = time.time() - t0
+            e = canary_verdict(can)
+            if e is None and g.returncode == 0:
+                e = "the test run cannot fail: gradle exited 0 on the canary"
+            if e is None:
+                print("canary: the patched copy failed as required (%.0f s)" % wall)
+    if e:
+        fail("canary", e)
+    if fails:
+        print("\n".join(fails))
+    print("service-java-check: canary ok" if not fails else "service-java-check: FAIL %d" % len(fails))
+    sys.exit(1 if fails else 0)
+
 if reports:
     # ---- test-reports (mode --test-reports): assert the RUNNER's totals from its XML, not the exit code alone
     only = "test-reports"
     cited_m = [(f, m) for f, ms in re.findall(r":\s+([\w/]+\.java)::(\w+)\s*$", rd("production.yaml") or "", re.M) for m in [ms]]
     seen_names = set()
+    seen_keys = set()
     for task in ("test", "architectureTest"):
         rdir = os.path.join(d, "build/test-results", task)
         xmls = sorted(x for x in (os.listdir(rdir) if os.path.isdir(rdir) else []) if x.startswith("TEST-") and x.endswith(".xml"))
@@ -172,11 +305,25 @@ if reports:
                 tot[k] += int(r.get(k, "0") or 0)
             for tc in r.iter("testcase"):
                 seen_names.add(tc.get("name", ""))
+                mm = re.match(r"\w+", tc.get("name", ""))
+                seen_keys.add(((tc.get("classname") or "").split("$")[0], mm.group(0) if mm else ""))
         if tot["tests"] <= 0:
             fail("test-reports", "%s discovered zero tests" % task)
         for k in ("failures", "errors", "skipped"):
             if tot[k]:
                 fail("test-reports", "%s reports %d %s" % (task, tot[k], k))
+    if expected_f:
+        try:
+            want = {tuple(l.split(" ", 1)) for l in open(expected_f).read().splitlines() if l}
+        except OSError:
+            want = None
+        if not want:
+            fail("test-reports", "the expected-test snapshot is missing or empty: it is taken BEFORE the run, from the sources")
+        else:
+            for k in sorted(want - seen_keys):
+                fail("test-reports", "expected test %s.%s did not report: skipped, aborted, never discovered or the run died" % k)
+            for k in sorted(seen_keys - want):
+                fail("test-reports", "the runner reported %s.%s, which the pre-run sources do not declare (a forged or generated test)" % k)
     for f, mname in cited_m:
         if not any(n == mname or n.startswith(mname + "(") or n.startswith(mname + " ") or mname in n for n in seen_names):
             fail("test-reports", "the cited test %s::%s does not appear in the runner's reports (it did not run)" % (f, mname))
@@ -341,8 +488,8 @@ if vtext is not None:
         vm = find(conf, "verify-metadata") if conf is not None else None
         if vm is None or (vm.text or "").strip() != "true":
             fail("verification", "<verify-metadata> must be true")
-        if conf is not None and (find(conf, "trusted-artifacts") is not None or find(conf, "ignored-keys") is not None):
-            fail("verification", "trusted-artifacts / ignored-keys are refused: every artifact is checksum-verified")
+        if conf is not None and any(find(conf, t) is not None for t in ("trusted-artifacts", "ignored-keys", "trusted-keys", "trusted-key")):
+            fail("verification", "trusted-artifacts / trusted-keys / ignored-keys are refused: every artifact is checksum-verified")
         compsel = find(root, "components")
         for c in (findall(compsel, "component") if compsel is not None else []):
             n = (c.get("group"), c.get("name"), c.get("version"))
@@ -602,7 +749,7 @@ for f in java_files("src"):
         fail("suppressions", "unicode escape in " + rel + " (it can spell anything)")
     if re.search(r"@interface\b", code):
         fail("suppressions", "annotation declaration in %s (a meta-annotation can hide a suppression)" % rel)
-    if re.search(r"@(\w+\.)*(Disabled\w*|Enabled\w*|Tag|Timeout)\b|\bAssumptions\b|\bassume(True|False|That)\b", code):
+    if "/archfixtures/" not in rel and re.search(r"@(\w+\.)*(Disabled\w*|Enabled\w*|Tag|Timeout)\b|\bAssumptions\b|\bassume(True|False|That)\b", strip_java_strings(raw)):
         fail("suppressions", "a test is disabled, conditional or assumption-guarded in " + rel)
     if re.search(r"\b(NullUnmarked|SuppressFBWarnings|SuppressForbidden|Generated)\b", code):
         fail("suppressions", "suppression annotation in " + rel)
@@ -662,9 +809,9 @@ PINS = {
     ".github/workflows/java-unit.yml": "1f0f4c4925bf7c70bac7b8a42ede11029ce633c4c5a8cfbb04010d1050c99d90",
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
-    "Makefile": "610de203962a8a71836ca45e6c55f711a9f005d33f2a7b1014fe49a7aea7af64",
+    "Makefile": "afbe545f62d9aa66e55944d8d66fa67200108296fe713afa6487377a570d5aed",
     "build.gradle.kts": "8547951257726ed47227d089a953d6f40566c0699ad02dc2e048450e1392a90a",
-    "gates/base-check.sh": "74acf6ca28ca37e371ddc5b434fa8869e6d1b489db12a4622f75c96c183b998a",
+    "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
     "gates/in-jdk.sh": "be48360d101fee55af4cac305d63a88e682071f0c71b430303e5221bc6acac57",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
@@ -869,6 +1016,8 @@ def all_entries():
     for root, dirs, names in os.walk(d, followlinks=False):
         dirs[:] = [x for x in dirs if x not in SKIPDIRS]
         for n in sorted(dirs + names):
+            if n == ".jqwik-database" and not os.path.islink(os.path.join(root, n)):
+                continue  # jqwik's own untracked state; a TRACKED one fails `build-outputs` and `closed-world`
             yield os.path.join(root, n), os.path.relpath(os.path.join(root, n), d)
 import stat as _st
 for fp, rel in all_entries():
@@ -924,7 +1073,7 @@ def ancestors_of(p):
             return
         cur = par
         yield cur
-        if os.path.isdir(os.path.join(cur, ".git")):
+        if os.path.isdir(os.path.join(cur, ".git")) or os.path.isfile(os.path.join(cur, "repo.yaml")):
             return  # a .git FILE (worktree, submodule) does not stop the walk: only a repository directory does
 for a in ancestors_of(d):
     for n in ANC_FILES:
@@ -948,16 +1097,26 @@ BAN = [(r"\bSystem\s*\.\s*exit\s*\(", "System.exit"), (r"\bRuntime\b", "Runtime 
        (r"@\s*(\w+\.)*Disabled\w*\b", "@Disabled"), (r"\bAssumptions?\b", "Assumptions"), (r"\bassume\w+\s*\(", "an assume call"),
        (r"@\s*(\w+\.)*Enabled\w*\b", "an @Enabled* condition"), (r"@\s*(\w+\.)*Tag\s*\(", "@Tag (the build filters tags)"),
        (r"@\s*(\w+\.)*(DisabledIf\w*|EnabledIf\w*|EnabledOnOs|DisabledOnOs|EnabledOnJre|DisabledOnJre|EnabledForJreRange|DisabledForJreRange|EnabledInNativeImage|DisabledInNativeImage)\b", "a platform/environment condition"),
+       (r"\bTest(Aborted|Skipped)Exception\b|\borg\.opentest4j\b", "an opentest4j abort/skip exception (a runtime skip)"),
+       (r"\bClass\s*\.\s*forName\b|\bClassLoader\b|\bjava\.lang\.(reflect|invoke)\b|\bMethodHandles?\b|\bVarHandle\b|\.\s*getMethod\s*\(|\.\s*getDeclared\w+\s*\(", "reflection or method handles (an indirection to exit/halt)"),
+       (r"\bProcessBuilder\b|\bProcessHandle\b|\.\s*halt\s*\(|\bsun\.|\bjdk\.internal\b", "a process, a halt or an internal API"),
        (r"\bfail\s*\(\s*\)\s*;\s*//", "x")]
 BAN = BAN[:-1]
 for f in TESTS:
     rel = os.path.relpath(f, d)
     code = strip_java_strings(open(f, encoding="utf-8", errors="replace").read())
+    if "/archfixtures/" in rel:
+        if re.search(r"@(?:\w+\.)*(Test|ParameterizedTest|Property|ArchTest|TestFactory|RepeatedTest)\b", code):
+            fail("test-sources", "%s is a planted-violation fixture and must hold no test" % rel)
+        continue
     for rx, what in BAN:
         if re.search(rx, code):
             fail("test-sources", "%s uses %s: a test that skips or exits can end green without proving anything" % (rel, what))
-    if re.search(r"\babstract\s+class\b", code) and re.search(r"@(Test|ParameterizedTest|Property|ArchTest)\b", code):
+    if re.search(r"\babstract\s+class\b", code) and re.search(r"@(?:\w+\.)*(Test|ParameterizedTest|Property|ArchTest)\b", code):
         fail("test-sources", "%s is an abstract class holding tests: its tests run only through subclasses the check cannot see" % rel)
+_ex, _nested = expected_tests()
+for rel, mname in _nested:
+    fail("test-sources", "%s: test method %s is not in the top-level class: the runner will not discover it" % (rel, mname))
 for f, methods in sorted(cited.items()):
     t = rd("src/test/java/service/" + f)
     if t is None:
@@ -968,7 +1127,7 @@ for f, methods in sorted(cited.items()):
     for mname in sorted(methods):
         mm = re.search(r"((?:@[\w.]+(?:\([^)]*\))?\s*)+)(?:public\s+|protected\s+|private\s+|static\s+|final\s+)*[\w<>\[\], ?.]+\s+%s\s*[(=]" % re.escape(mname), code)
         ann = mm.group(1) if mm else ""
-        if not re.search(r"@(Test|ArchTest|Property)\b", ann) and not (re.search(r"@ParameterizedTest\b", ann) and re.search(r"@(\w*Source)\b", ann)):
+        if not re.search(r"@(?:\w+\.)*(Test|ArchTest|Property)\b", ann) and not (re.search(r"@ParameterizedTest\b", ann) and re.search(r"@(\w*Source)\b", ann)):
             fail("test-sources", "cited test %s::%s is not a real @Test, @ParameterizedTest with a source, @Property or @ArchTest method" % (f, mname))
 bt = strip_java(rd("build.gradle.kts") or "")
 if len(re.findall(r"failOnNoDiscoveredTests\s*=\s*true", bt)) < 2:
@@ -1041,11 +1200,16 @@ for f in java_files("src/main/java/service/core"):
             fail("core-purity", "%s declares static mutable state (non-final static field)" % rel)
         elif re.search(r"\b%s" % MUT, decl):
             fail("core-purity", "%s declares a static final mutable collection or array" % rel)
-for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable"):
+for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray"):
     if not os.path.isfile(os.path.join(d, "src/test/java/service/archfixtures/%s/Bad.java" % need)):
         fail("core-purity", "no planted violation fixture for the %s family" % need)
+for need in ("exit", "halt", "forname", "reflect", "invoke", "abort", "assume", "filewrite", "process", "channel"):
+    if not os.path.isfile(os.path.join(d, "src/test/java/service/archfixtures/tests/%s/Bad.java" % need)):
+        fail("core-purity", "no planted violation fixture for the test-code family %s" % need)
+    if '"%s"' % need not in (rd("src/test/java/service/architecture/TestPurityTest.java") or ""):
+        fail("core-purity", "TestPurityTest does not assert the test-code family %s is caught" % need)
 neg = rd("src/test/java/service/architecture/PurityNegativeTest.java") or ""
-for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable"):
+for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray"):
     if '"%s"' % need not in neg:
         fail("core-purity", "PurityNegativeTest does not assert the %s family is caught" % need)
 
@@ -1071,20 +1235,23 @@ for rel in ["settings.gradle.kts", "build.gradle.kts", "gradle.properties", "Mak
             if re.search(rx, t):
                 fail("repositories", "%s uses %s" % (rel, what))
 
-# The transitive closure the locks may carry beyond the declared groups: a NEW group in a lock must be added here in
-# the same change (the base-ref check shows a reviewer the diff). Reachability by group, not by edge: the exact graph
-# needs resolution, which is the Gradle part (`./gradlew dependencies`), not this check.
-TRANSITIVE_GROUPS = {
-    "antlr", "aopalliance", "com.diffplug.durian", "com.ethlo.time", "com.fasterxml.jackson", "com.fasterxml.jackson.core",
+# ORIGINS: the groups a locked or declared artifact may come from. The pin table is rewritten by --repin; this table is
+# NOT: it is code, so a change to it is a change beyond the pin table and the base-ref check refuses it (a reviewer
+# approves it by merging past that check). Reachability by group, not by edge: the exact graph needs resolution, which is the
+# Gradle part (`./gradlew dependencies`), not this check.
+ORIGINS = {
+    "antlr", "aopalliance", "com.diffplug.durian", "com.diffplug.spotless", "com.ethlo.time", "com.fasterxml.jackson", "com.fasterxml.jackson.core",
     "com.fasterxml.jackson.dataformat", "com.fasterxml.woodstox", "com.github.ben-manes.caffeine", "com.github.kevinstern", "com.github.package-url",
-    "com.google.auto", "com.google.auto.service", "com.google.auto.value", "com.google.code.gson", "com.google.googlejavaformat", "com.google.guava",
-    "com.google.inject", "com.google.j2objc", "com.google.protobuf", "com.googlecode.concurrent-trees", "com.googlecode.javaewah", "com.networknt",
-    "com.squareup.okhttp3", "com.squareup.okio", "commons-codec", "dev.equo.ide", "info.solidsoft.gradle.pitest", "io.github.eisop",
-    "io.github.java-diff-utils", "io.prometheus", "javax.inject", "net.ltgt.gradle", "net.sf.jopt-simple", "org.antlr", "org.apache.commons",
-    "org.apache.httpcomponents", "org.apache.maven", "org.apache.maven.resolver", "org.apiguardian", "org.checkerframework", "org.codehaus.plexus",
-    "org.codehaus.woodstox", "org.commonmark", "org.cyclonedx", "org.eclipse.jgit", "org.eclipse.platform", "org.eclipse.sisu", "org.hdrhistogram",
-    "org.jetbrains", "org.jetbrains.kotlin", "org.junit", "org.opentest4j", "org.ow2.asm", "org.pcollections", "org.pitest", "org.safere",
-    "org.slf4j", "org.tukaani", "org.yaml",
+    "com.google.auto", "com.google.auto.service", "com.google.auto.value", "com.google.code.gson", "com.google.errorprone",
+    "com.google.googlejavaformat", "com.google.guava", "com.google.inject", "com.google.j2objc", "com.google.protobuf",
+    "com.googlecode.concurrent-trees", "com.googlecode.javaewah", "com.networknt", "com.squareup.okhttp3", "com.squareup.okio",
+    "com.tngtech.archunit", "com.uber.nullaway", "commons-codec", "dev.equo.ide", "info.solidsoft.gradle.pitest", "info.solidsoft.pitest",
+    "io.github.eisop", "io.github.java-diff-utils", "io.micrometer", "io.opentelemetry", "io.prometheus", "javax.inject", "net.jqwik",
+    "net.ltgt.errorprone", "net.ltgt.gradle", "net.sf.jopt-simple", "org.antlr", "org.apache.commons", "org.apache.httpcomponents",
+    "org.apache.maven", "org.apache.maven.resolver", "org.apiguardian", "org.checkerframework", "org.codehaus.plexus", "org.codehaus.woodstox",
+    "org.commonmark", "org.cyclonedx", "org.cyclonedx.bom", "org.eclipse.jgit", "org.eclipse.platform", "org.eclipse.sisu", "org.hdrhistogram",
+    "org.jetbrains", "org.jetbrains.kotlin", "org.jspecify", "org.junit", "org.junit.jupiter", "org.junit.platform", "org.opentest4j", "org.ow2.asm",
+    "org.pcollections", "org.pitest", "org.safere", "org.slf4j", "org.tukaani", "org.yaml",
 }
 # ---- lock-reach: no orphan lock lines, versions match the declared ones, a checksum per locked version
 try:
@@ -1101,6 +1268,8 @@ for k, v in cat.get("plugins", {}).items():
     ver = v.get("version")
     decl["%s:%s.gradle.plugin" % (v.get("id"), v.get("id"))] = cvers.get(ver.get("ref")) if isinstance(ver, dict) else ver
 dgroups = {m.split(":")[0] for m in decl}
+for _g in sorted(dgroups - ORIGINS):
+    fail("lock-reach", "the catalog declares group %s, which is not in ORIGINS" % _g)
 FORCED = dict(re.findall(r'"([\w.-]+:[\w.-]+):([\w.-]+)"', rd("build.gradle.kts") or ""))
 verified = {}
 try:
@@ -1117,8 +1286,8 @@ for lf in ("gradle.lockfile", "settings-gradle.lockfile", "buildscript-gradle.lo
         if not m:
             continue
         g, a, v = m.groups()
-        if g not in dgroups and g not in TRANSITIVE_GROUPS:
-            fail("lock-reach", "%s: %s:%s is not reachable from a declared dependency or plugin (its group is neither declared nor in the recorded transitive closure)" % (lf, g, a))
+        if g not in ORIGINS:
+            fail("lock-reach", "%s: %s:%s comes from a group that is not in ORIGINS (a new origin is reviewed code, not a lock change)" % (lf, g, a))
         want = decl.get("%s:%s" % (g, a))
         if want is not None and want != v and FORCED.get("%s:%s" % (g, a)) != v:
             fail("lock-reach", "%s: %s:%s is locked at %s but declared at %s" % (lf, g, a, v, want))
@@ -1130,7 +1299,7 @@ _wf = open(find_workflow(), encoding="utf-8", errors="replace").read() if find_w
 if _wf is not None and not (re.search(r"if:\s*github\.event_name == 'pull_request'", _wf) and "base-check.sh" in _wf and re.search(r"git show \"\$base:", _wf) and "fetch-depth: 0" in _wf):
     fail("base-ref", "the workflow does not run the base ref's gates/base-check.sh on pull_request (fetch-depth 0, git show of the base copy)")
 bc = rd("gates/base-check.sh") or ""
-if not re.search(r"git show \"\$ref:", bc) or "BEGIN PINS" not in bc or "::warning::pin" not in bc:
+if not re.search(r"git show \"\$ref:", bc) or "--split" not in bc or "::warning::pin" not in bc:
     fail("base-ref", "gates/base-check.sh must take the check from the base ref and annotate moved pins")
 rm_t = rd("README.md") or ""
 if "## What protects the gates" not in rm_t or "CODEOWNERS" not in rm_t:
@@ -1140,6 +1309,28 @@ if "## What protects the gates" not in rm_t or "CODEOWNERS" not in rm_t:
 _nm = unit_name()
 if _nm is None or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", _nm) and _nm != TOKEN:
     fail("service-name", "rootProject.name %r is not lowercase kebab-case (<= 40): the pins normalise exactly the slot contexts and the assembler's slot charset is lower-digits-dash" % _nm)
+
+# ---- packages: package == path in EVERY source set, no type declared twice across source sets (shadowing)
+_decl = {}
+for sset in ("src/main/java", "src/test/java"):
+    for f in java_files(sset):
+        rel = os.path.relpath(f, d)
+        code = strip_java_strings(open(f, encoding="utf-8", errors="replace").read())
+        pk = re.findall(r"^\s*package\s+([\w.]+)\s*;", code, re.M)
+        want = os.path.dirname(os.path.relpath(f, os.path.join(d, sset))).replace("/", ".")
+        if len(pk) != 1 or pk[0] != want:
+            fail("packages", "%s declares package %s; the path implies %s (exactly one, equal to the path)" % (rel, pk, want))
+        depth = 0
+        for m in re.finditer(r"[{}]|\b(?:class|interface|enum|record)\s+(\w+)", code):
+            if m.group(0) == "{":
+                depth += 1
+            elif m.group(0) == "}":
+                depth -= 1
+            elif depth == 0:
+                _decl.setdefault("%s.%s" % (want, m.group(1)), []).append(rel)
+for fq, where in sorted(_decl.items()):
+    if len(where) > 1:
+        fail("packages", "%s is declared in %s: a class in another source set shadows it" % (fq, " and ".join(where)))
 
 # ---- manifest (module tree only)
 if manifest:

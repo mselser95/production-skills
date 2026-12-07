@@ -407,15 +407,18 @@ mut test-sources "cited test is not a @Test" "cited test shell/ServiceTest.java:
 mut test-sources "build tolerates zero tests" "failOnNoDiscoveredTests" build.gradle.kts 'failOnNoDiscoveredTests = true' 'failOnNoDiscoveredTests = false' all
 mut test-sources "build filters tags" "filters tags" build.gradle.kts 'useJUnitPlatform()' 'useJUnitPlatform { excludeTags("slow") }'
 
-# the runner's totals, from its XML
-mkrep() { local tests="$2" fl="$3" er="$4" sk="$5" names="${6:-all}" dir="$U/build/test-results/$1" nm; mkdir -p "$dir"
+# the runner's totals, from its XML, against the expected set snapshotted BEFORE the run
+mkrep() { local tests="$2" fl="$3" er="$4" sk="$5" names="${6:-all}" dir="$U/build/test-results/$1" cls m; mkdir -p "$dir"
   { printf '<testsuite name="s" tests="%s" skipped="%s" failures="%s" errors="%s">\n' "$tests" "$sk" "$fl" "$er"
-    if [ "$names" = all ]; then for nm in $(grep -o '::[A-Za-z0-9_]*' "$U/production.yaml" | tr -d ':'); do printf '<testcase name="%s()"/>\n' "$nm"; done; fi
+    if [ "$names" = all ]; then while read -r cls m; do
+        case "$cls" in service.architecture.*) [ "$1" = architectureTest ] || continue ;; *) [ "$1" = test ] || continue ;; esac
+        printf '<testcase classname="%s" name="%s()"/>\n' "$cls" "$m"; done <"$EXP"; fi
     printf '</testsuite>\n'; } >"$dir/TEST-s.xml"; }
 mutrep() { local name="$1" msg="$2" fn="$3" good="${4:-}"
   [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = test-reports ] || return 0
   batch; local id=$n
-  ( U="$W/c$id"; fresh; "$fn"; out="$("$CHECK" --test-reports "$U" 2>&1 || true)"
+  ( U="$W/c$id"; fresh; mkdir -p "$W/sn$id"; "$CHECK" --snapshot "$W/sn$id" "$U" >/dev/null 2>&1; EXP="$W/sn$id/expected.txt"; "$fn"
+    if [ -f "$W/sn$id/unit-check.sh" ]; then out="$("$W/sn$id/unit-check.sh" --test-reports --expected "${EXPOVERRIDE:-$EXP}" "$U" 2>&1 || true)"; else out="no snapshot copy"; fi
     if [ -n "$good" ]; then
       if [ "$out" = "service-java-check: test-reports ok" ]; then echo ok >"$W/r$id"; else echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"; fi
     elif grep -Eq "^FAIL test-reports: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (test-reports / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
@@ -427,6 +430,9 @@ r_err() { mkrep test 10 0 1 0; mkrep architectureTest 3 0 0 0; }
 r_arch_zero() { mkrep test 10 0 0 0; mkrep architectureTest 0 0 0 0; }
 r_none() { mkrep test 10 0 0 0; }
 r_nocited() { mkrep test 10 0 0 0 none; mkrep architectureTest 3 0 0 0 none; }
+r_missing() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; sed -i.bak '1,2d' "$U/build/test-results/test/TEST-s.xml"; sed -i.bak '1i <testsuite name="s" tests="10" skipped="0" failures="0" errors="0">' "$U/build/test-results/test/TEST-s.xml"; rm -f "$U/build/test-results/test/TEST-s.xml.bak"; }
+r_extra() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; printf '<testsuite name="f" tests="1" skipped="0" failures="0" errors="0"><testcase classname="service.core.ForgedTest" name="itPasses()"/></testsuite>\n' >"$U/build/test-results/test/TEST-forged.xml"; }
+r_nosnap() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; EXPOVERRIDE=/nonexistent; }
 mutrep "reports: a good run is green" "" r_good good
 mutrep "reports: zero tests discovered" "test discovered zero tests" r_zero
 mutrep "reports: one skipped" "test reports 1 skipped" r_skip
@@ -435,6 +441,9 @@ mutrep "reports: one error" "test reports 1 errors" r_err
 mutrep "reports: architecture task ran nothing" "architectureTest discovered zero tests" r_arch_zero
 mutrep "reports: a task left no XML" "no TEST-\*.xml under build/test-results/architectureTest" r_none
 mutrep "reports: cited tests absent" "does not appear in the runner's reports" r_nocited
+mutrep "reports: an expected test did not report" "expected test .* did not report" r_missing
+mutrep "reports: a test the sources do not declare" "which the pre-run sources do not declare" r_extra
+mutrep "reports: no expected snapshot" "expected-test snapshot is missing" r_nosnap
 
 # purity of core: allowlist, clocks, reflection, static state, the negative fixtures
 CORE=src/main/java/service/core/Ledger.java
@@ -471,7 +480,7 @@ mut repositories "flatDir" "uses mavenLocal/flatDir" settings.gradle.kts 'rootPr
 rootProject.name'
 
 # lock reach
-mut lock-reach "orphan lock line" "org.evil:thing is not reachable" gradle.lockfile 'empty=' 'org.evil:thing:1.0=compileClasspath
+mut lock-reach "orphan lock line" "org.evil:thing comes from a group that is not in ORIGINS" gradle.lockfile 'empty=' 'org.evil:thing:1.0=compileClasspath
 empty='
 mut lock-reach "declared artifact locked at another version" "is locked at 9.9.9 but declared at" gradle.lockfile 'io.opentelemetry:opentelemetry-api:' 'io.opentelemetry:opentelemetry-api:9.9.9=compileClasspath
 io.opentelemetry:opentelemetry-api:'
@@ -484,6 +493,108 @@ mut base-ref "base-check without git show" "must take the check from the base re
 mut base-ref "README without the protection section" "lacks the section" README.md '## What protects the gates' '## Gates protection'
 m_name_bad() { sub settings.gradle.kts 'rootProject.name = "<SERVICE>"' 'rootProject.name = "Bad_Name"'; }
 mutfn service-name "illegal service name" "not lowercase kebab-case" m_name_bad
+
+# ---- fourth pass: one parser for the pin table, tests that cannot forge, packages, origins, the canary
+# base-ref comparison on REAL two-commit repositories: base = the template's check (the copy under test), PR = the mutation
+bcase() { local name="$1" want="$2" rx="$3" fn="$4" pre="${5:-}"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = base-split ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh; cp "$CHECK" "$U/gates/unit-check.sh"; chmod +x "$U"/gates/*.sh
+    g() { git -C "$U" -c user.name=t -c user.email=t@t "$@"; }
+    g init -q . >/dev/null 2>&1; g add -A >/dev/null 2>&1; g commit -qm base >/dev/null 2>&1
+    if [ -n "$pre" ]; then "$pre"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m repin >/dev/null 2>&1; fi
+    "$fn"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m pr >/dev/null 2>&1
+    out="$(cd "$U" && timeout 120 gates/base-check.sh HEAD~1 2>&1)"; rc=$?
+    if [ "$rc" = "$want" ] && grep -Eq "$rx" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL base-split: $name (rc=$rc want $want / $rx): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+uc() { python3 -I -B - "$U/gates/unit-check.sh" "$1" <<'PY'
+import re, sys
+p, mode = sys.argv[1:3]
+s = open(p).read()
+if mode == "second-block":
+    s = s.rstrip("\n"); assert s.endswith("\nPY"); s = s[:-2] + "# BEGIN PINS\nfails.clear()\n# END PINS\nPY\n"
+elif mode == "code-in-table":
+    s = s.replace("PINS = {\n", 'PINS = {\n    __import__("os").system("true"),\n', 1)
+elif mode == "dup-end":
+    s = s.replace("# END PINS\n", "# END PINS\n# END PINS\n", 1)
+elif mode == "swap":
+    s = s.replace("# BEGIN PINS\n", "@@\n", 1).replace("# END PINS\n", "# BEGIN PINS\n", 1).replace("@@\n", "# END PINS\n", 1)
+elif mode == "string-marker":
+    s = s.replace("\nPY\n", '\nx_ = """\n# BEGIN PINS\n"""\nPY\n') if "\nPY\n" in s else s + "\n"
+elif mode == "comment":
+    s = s.rstrip("\n"); s = s[:-2] + "# one more comment\nPY\n"
+elif mode == "repin":
+    s = re.sub(r'("[\w./-]+": "[0-9a-f]{63})([0-9a-f])(",)', lambda m: m.group(1) + ("0" if m.group(2) != "0" else "1") + m.group(3), s, count=1)
+elif mode == "unsorted":
+    rows = re.findall(r'^    "[\w./-]+": "[0-9a-f]{64}",$', s, re.M); s = s.replace(rows[0] + "\n" + rows[1] + "\n", rows[1] + "\n" + rows[0] + "\n", 1)
+elif mode == "nop":
+    pass
+open(p, "w").write(s)
+PY
+}
+b_nop() { uc nop; }
+b_second() { uc second-block; }
+b_code() { uc code-in-table; }
+b_dup() { uc dup-end; }
+b_swap() { uc swap; }
+b_string() { uc string-marker; }
+b_comment() { uc comment; }
+b_repin() { uc repin; }
+b_unsorted() { uc unsorted; }
+bcase "an unchanged check runs the base check on the tree" 0 "service-java-check: ok" b_nop
+bcase "a second fake table with a violation" 1 "exactly one .*PINS" b_second
+bcase "code inside the table body" 1 "outside the grammar" b_code
+bcase "a duplicated end marker" 1 "exactly one" b_dup
+bcase "reordered markers" 1 "exactly one" b_swap
+bcase "a marker inside a string" 1 "exactly one" b_string
+bcase "any change outside the table" 1 "changed beyond its pin table" b_comment
+bcase "a legitimate repin moves pins and annotates them" 0 "::warning::pin" b_repin
+bcase "rows out of order" 1 "unique and sorted" b_unsorted
+bcase "the change AFTER a legitimate repin is still gated" 1 "exactly one" b_second b_repin
+
+# tests: an indirection to exit is bytecode-visible, a forged hidden or nested test is not discovered
+T2=src/test/java/service/core/LedgerTest.java
+mut test-sources "forName on a concatenated string" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest { static Object x() throws Exception { return Class.forName("java.lang.Sys" + "tem"); }'
+mut test-sources "a method handle" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest { static Object x() { return java.lang.invoke.MethodHandles.lookup(); }'
+mut test-sources "an opentest4j abort" "opentest4j" $T2 'class LedgerTest {' 'class LedgerTest { static void x() { throw new org.opentest4j.TestAbortedException("x"); }'
+mut test-sources "a test in a nested class" "is not in the top-level class" $T2 'class LedgerTest {' 'class LedgerTest { static class Hidden { @org.junit.jupiter.api.Test void z() {} }'
+m_fixture_test() { printf 'package service.archfixtures.entropy;\nclass T2 { @org.junit.jupiter.api.Test void z() {} }\n' >"$U/src/test/java/service/archfixtures/entropy/T2.java"; }
+mutfn test-sources "a fixture holding a test" "holds no test|must hold no test" m_fixture_test
+
+# packages: package == path everywhere, no class shadowed across source sets
+m_shadow() { printf 'package service.core;\n\npublic final class Ledger {}\n' >"$U/src/test/java/service/core/Ledger.java"; }
+mutfn packages "a test class shadows the core ledger" "service.core.Ledger is declared in" m_shadow
+mut packages "package differs from the path" "path implies service.core" $T2 'package service.core;' 'package service.corex;'
+m_dup_test() { cp "$U/src/test/java/service/core/LedgerTest.java" "$U/src/test/java/service/orchestration/LedgerTest.java"; }
+mutfn packages "a file with the wrong package for its directory" "path implies service.orchestration" m_dup_test
+
+# origins: swapping a group across catalog, lock and metadata is not a repin
+m_origins() { sed -i.bak 's/io\.opentelemetry:/io.opentelemetryx:/g' "$U/gradle/libs.versions.toml" "$U/gradle.lockfile"; sed -i.bak 's/group="io\.opentelemetry"/group="io.opentelemetryx"/g' "$U/gradle/verification-metadata.xml"; grep -q opentelemetryx "$U/gradle.lockfile"; }
+mutfn lock-reach "a group swapped everywhere" "not in ORIGINS" m_origins
+mut verification "trusted-keys" "trusted-keys" gradle/verification-metadata.xml '<verify-metadata>true</verify-metadata>' '<verify-metadata>true</verify-metadata>
+      <trusted-keys><trusted-key id="AAAA" group="x"/></trusted-keys>'
+
+# canary: the fixed edit must apply, and a run that never fails is red
+mutcan() { local name="$1" mode="$2" want="$3" fn="$4" good="${5:-}"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = canary ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh; "$fn"; out="$("$CHECK" "$mode" "$U" 2>&1 || true)"
+    if [ -n "$good" ]; then [ "$out" = "service-java-check: canary ok" ] && echo ok >"$W/r$id" || echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"
+    elif grep -Eq "^FAIL canary: .*$want" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (canary / $want): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+c_nop() { :; }
+c_anchor() { sub src/main/java/service/core/Ledger.java 'next = balance + event.amount();' 'next = event.amount() + balance;'; }
+c_green() { mkdir -p "$U/build/test-results/test"; printf '<testsuite name="s" tests="5" failures="0" errors="0"/>\n' >"$U/build/test-results/test/TEST-s.xml"; }
+c_red() { mkdir -p "$U/build/test-results/test"; printf '<testsuite name="s" tests="5" failures="2" errors="0"/>\n' >"$U/build/test-results/test/TEST-s.xml"; }
+c_none() { :; }
+mutcan "canary: the fixed edit applies to the shipped core" --canary-patch "" c_nop good
+mutcan "canary: the anchor moved" --canary-patch "fixed edit did not apply" c_anchor
+mutcan "canary: a suite that stays green" --canary-verdict "the test run cannot fail" c_green
+mutcan "canary: a suite that fails on the edit" --canary-verdict "" c_red good
+mutcan "canary: no report at all" --canary-verdict "the test run cannot fail" c_none
+
+# new purity families
+m_rm_entropy() { rm -rf "$U/src/test/java/service/archfixtures/entropy"; }
+mutfn core-purity "an entropy fixture removed" "no planted violation fixture for the entropy family" m_rm_entropy
+mut core-purity "a test-code family not asserted" "does not assert the test-code family channel" src/test/java/service/architecture/TestPurityTest.java '"channel"' '"zz"'
 
 wait
 for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
@@ -545,6 +656,23 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = service-name ]; then
     chmod +x "$U/gradlew" "$U/gates/"*.sh
     o="$(runcheck)"; if [ "$o" = "service-java-check: ok" ]; then ok; else bad "service name $nm gives a red unit: $(head -c 300 <<<"$o")"; fi
   done
+fi
+
+# a freshly assembled repository, in both layouts and with a sibling Go service in the monorepo, passes the unit's own gate
+ASM="$MOD/../../../scripts/assemble.py"
+if [ -f "$ASM" ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = ancestors ]; }; then
+  for lay in single monorepo; do
+    rm -rf "${W:?}/asm-$lay"
+    if [ "$lay" = monorepo ]; then
+      python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout monorepo --module monorepo-root --unit service-go:catalog --unit service-java:app --slot OWNER=acme --slot REPO=acme-repo --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay/services/app"
+    else
+      python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout single --module service-java --slot SERVICE=app --slot OWNER=acme --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay"
+    fi
+    o="$("$ud/gates/unit-check.sh" 2>&1 || true)"
+    if [ "$o" = "service-java-check: ok" ]; then ok; else bad "assembled $lay (sibling service present for monorepo) fails its own gate: $(head -c 300 <<<"$o")"; fi
+  done
+else
+  echo "assembled-repository cases: skipped (no scripts/assemble.py beside the module)"
 fi
 
 # usage errors are exit 2, not a silent green

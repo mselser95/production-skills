@@ -12,6 +12,7 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.properties.HasName;
 import com.tngtech.archunit.lang.ArchRule;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -142,6 +143,43 @@ final class CorePurity {
   }
 
   static List<ArchRule> rules(String zone) {
+    List<ArchRule> all = new ArrayList<>(base(zone));
+    all.addAll(more(zone));
+    return all;
+  }
+
+  private static List<ArchRule> more(String zone) {
+    return List.of(
+        noClasses()
+            .that()
+            .resideInAPackage(zone + "..")
+            .should()
+            .callMethod(Object.class, "hashCode")
+            .as("no entropy: Object.hashCode in " + zone),
+        noFields()
+            .that()
+            .areDeclaredInClassesThat(DescribedPredicate.describe("enums", JavaClass::isEnum))
+            .and()
+            .areDeclaredInClassesThat()
+            .resideInAPackage(zone + "..")
+            .and()
+            .areNotStatic()
+            .should()
+            .notBeFinal()
+            .as("no enum state: an enum constant is a singleton, its fields are final in " + zone)
+            .allowEmptyShould(true),
+        noFields()
+            .that()
+            .areDeclaredInClassesThat()
+            .resideInAPackage(zone + "..")
+            .and()
+            .doNotHaveName("$VALUES")
+            .should()
+            .haveRawType(DescribedPredicate.describe("an array", JavaClass::isArray))
+            .as("no array state: a record or class holding an array is mutable in " + zone));
+  }
+
+  private static List<ArchRule> base(String zone) {
     DescribedPredicate<JavaClass> allowedDependency =
         DescribedPredicate.describe("on the purity allowlist of " + zone, c -> allowed(c, zone));
     return List.of(
