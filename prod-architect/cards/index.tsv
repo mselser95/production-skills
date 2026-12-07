@@ -149,3 +149,12 @@ paper:why-do-computers-stop	Why Do Computers Stop and What Can Be Done About It?
 paper:windows-azure-storage	Windows Azure Storage	Calder et al.	2011	SOSP 2011: ACM Symposium on Operating Systems Principles	https://doi.org/10.1145/2043556.2043571	distributed	storage
 paper:zanzibar	Zanzibar: Google's Consistent, Global Authorization System	Pang et al.	2019	USENIX Annual Technical Conference	https://www.usenix.org/conference/atc19/presentation/pang	distributed	security
 paper:zookeeper	ZooKeeper: Wait-free Coordination for Internet-scale Systems	Hunt et al.	2010	USENIX Annual Technical Conference	https://www.usenix.org/conference/usenix-atc-10/zookeeper-wait-free-coordination-internet-scale-systems	distributed	consensus
+paper:anna	Anna: A KVS For Any Scale	Wu et al.	2018	ICDE 2018: IEEE International Conference on Data Engineering	https://dsf.berkeley.edu/jmh/papers/anna_ieee18.pdf	distributed	kv-store
+paper:making-reliable-distributed-systems	Making reliable distributed systems in the presence of software errors	Armstrong	2003	PhD thesis, Royal Institute of Technology (KTH)	https://erlang.org/download/armstrong_thesis_2003.pdf	distributed	concurrency
+paper:mesa	Mesa: Geo-Replicated, Near Real-Time, Scalable Data Warehousing	Gupta et al.	2014	VLDB Endowment (VLDB 2014)	https://research.google/pubs/mesa-geo-replicated-near-real-time-scalable-data-warehousing/	distributed	analytics
+paper:mesos	Mesos: A Platform for Fine-Grained Resource Sharing in the Data Center	Hindman et al.	2011	NSDI '11	https://www.usenix.org/conference/nsdi11/mesos-platform-fine-grained-resource-sharing-data-center	distributed	scheduling
+paper:napa	Napa: Powering Scalable Data Warehousing with Robust Query Performance at Google	Agiwal et al.	2021	VLDB Endowment (VLDB 2021)	https://research.google/pubs/napa-powering-scalable-data-warehousing-with-robust-query-performance-at-google/	distributed	analytics
+paper:pregel	Pregel: A System for Large-Scale Graph Processing	Malewicz et al.	2010	SIGMOD '10	https://doi.org/10.1145/1807167.1807184	distributed	graph
+paper:rfc5861	HTTP Cache-Control Extensions for Stale Content	Nottingham	2010	IETF RFC 5861	https://www.rfc-editor.org/rfc/rfc5861	distributed	caching
+paper:rfc9111	HTTP Caching	Fielding et al.	2022	IETF RFC 9111	https://www.rfc-editor.org/rfc/rfc9111	distributed	caching
+paper:site-reliability-engineering	Site Reliability Engineering: How Google Runs Production Systems	Beyer et al.	2016	O'Reilly	https://sre.google/sre-book/table-of-contents/	both	operations

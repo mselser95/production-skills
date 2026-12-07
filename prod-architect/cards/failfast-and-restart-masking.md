@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether a component that detects an internal error stops immediately and lets a peer or a restart take over, or tries to continue in a possibly corrupt state
 tools: infra-kubernetes, db-postgres
-related: reliability-and-fault-tolerance-budgeting, crash-only-design, incident-class-triage-and-prevention, fault-injection-in-production
+related: reliability-and-fault-tolerance-budgeting, crash-only-design, incident-class-triage-and-prevention, fault-injection-in-production, actor-isolation-and-supervision
 ---
 ## When
 Preconditions: The component has a supervisor that restarts it or a standby that takes over, its durable state lives in a store with transactions or a log, and you can say what an inconsistent internal state would cost. [own: stopping is only safe with a takeover path]
@@ -17,6 +17,7 @@ Scale: Failfast pays when restart or takeover completes well inside the availabi
 - Wrap the state changes in transactions so a stopped process leaves either the old state or the new one, never a half update. [cite: paper:why-do-computers-stop]
 - Treat operations and configuration as a first-class outage cause: automate routine procedures and keep the operator interface simple, since human actions cause a large share of outages. [cite: paper:why-do-computers-stop]
 - Let the orchestrator restart a process that fails its liveness check, and alert on restart rate rather than on each restart. [own: single restarts are noise, a rising rate is signal] [tools: infra-kubernetes]
+- Keep the normal-case code of a worker separate from the code that decides what to do when it fails: the worker aborts on anything unexpected and a distinct supervisor owns the restart policy. [cite: paper:making-reliable-distributed-systems]
 ## Avoid
 - Catch-all error handlers that log and continue after an invariant check fails. [own: continuing spreads the corruption to durable state]
 - Restart loops for a deterministic bug; a fault that reproduces on every start needs a rollback, not more restarts. [own: a deterministic fault survives every restart]

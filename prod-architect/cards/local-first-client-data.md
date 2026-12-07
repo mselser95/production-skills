@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether an application's primary copy of user data lives on the user's devices with sync between them, or on a server with the client as a cache
 tools: web-react, db-postgres
-related: conflict-resolution-multi-writer, disconnected-writes-and-merge-procedures, embedded-vs-server-relational-store
+related: conflict-resolution-multi-writer, disconnected-writes-and-merge-procedures, embedded-vs-server-relational-store, crdt-state-vs-operation-and-invariant-limits
 ---
 ## When
 Preconditions: Users edit their own or a small group's data (documents, notes, plans), work offline or on poor networks, and the data per user fits on a device. [own: these are the conditions where local primary copies work]

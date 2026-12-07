@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a server structures its concurrency (one thread per request, a single event loop, or stages joined by bounded queues) so it degrades gracefully instead of collapsing under overload
 tools: service-go, service-rust, service-node
-related: backpressure-and-overload, queue-delay-target-and-drop-policy
+related: backpressure-and-overload, queue-delay-target-and-drop-policy, actor-isolation-and-supervision
 ---
 ## When
 Preconditions: Requests pass through phases with different costs or dependencies (parse, cache lookup, disk or remote call, render), and you can measure queue length and service time per phase. [own: stages need per-phase numbers to tune]

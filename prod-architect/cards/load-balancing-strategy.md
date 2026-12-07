@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which layer balances traffic, by connection or by request, and which backend-choice algorithm and health logic it uses
 tools: infra-kubernetes
-related: tail-latency-and-fanout, backpressure-and-overload, partitioning-and-rebalancing, hot-key-and-skew-mitigation, sampled-load-choice-and-stale-signal, sharded-secondary-indexes-and-routing, gray-failure-and-differential-observability
+related: tail-latency-and-fanout, backpressure-and-overload, partitioning-and-rebalancing, hot-key-and-skew-mitigation, sampled-load-choice-and-stale-signal, sharded-secondary-indexes-and-routing, gray-failure-and-differential-observability, two-level-vs-distributed-scheduling
 ---
 ## When
 Preconditions: More than one backend serves the same traffic, and you know whether clients hold long-lived connections (gRPC, HTTP/2, WebSocket), whether any backend keeps per-key state worth keeping warm, and how long a new instance needs before it serves at full speed (warm-up seconds). [own: these three facts decide the layer and the algorithm]
@@ -35,6 +35,7 @@ readinessProbe:
   failureThreshold: 2
   successThreshold: 3
 ```
+- For very short tasks, probe a small random sample of workers per task and bind the task to a worker only when it is free, so one stale load reading cannot queue it behind a long task. [own: batch sampling with late binding, the approach described in the Sparrow scheduler work, trades placement quality for launch rate]
 ## Avoid
 - Per-connection balancing in front of gRPC or HTTP/2 clients without an L7 proxy or client-side balancing; one backend takes most requests. [own: the Service above is L4, so it shows the sticky case, not the gRPC case]
 - Sticky hashing as a reflex: it concentrates a hot key on one backend; use it only for state worth keeping. [own: stickiness trades even load for locality]

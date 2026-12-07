@@ -1,0 +1,29 @@
+---
+id: two-level-vs-distributed-scheduling
+cite: paper:mesos
+evidence: moderate
+thresholds: derived
+decision: whether cluster tasks are placed by one central scheduler, by a two-level split between a resource allocator and per-framework schedulers, or by many stateless schedulers sampling workers
+tools: infra-kubernetes
+related: deployment-substrate-choice, declarative-reconciliation-controllers, sampled-load-choice-and-stale-signal, load-balancing-strategy
+---
+## When
+Preconditions: Several workload types (long services, batch, short analytics tasks) share one pool of machines, and each has its own placement logic or latency need. [own: one scheduler with one policy fits a single workload class]
+Scale: Tasks lasting under 1 s at more than 1000 task launches per second, where a central scheduler's queue becomes the latency floor. [own: assuming one decision loop handles a few thousand placements per second]
+## Choose
+- Use one central scheduler with a shared cluster state and per-workload policy plugins while the launch rate stays well below one decision loop's limit; this is the default for services and batch jobs. [cite: paper:borg-omega-kubernetes]
+- Use a two-level design when frameworks differ strongly: the allocator offers resources to each framework, and the framework accepts or declines offers and places its own tasks. [cite: paper:mesos]
+- Use batch sampling for jobs of many very short tasks: for a job of m tasks, probe d x m random workers (d of 2 is a common start) and place the tasks on the m least loaded of them; no shared state, many schedulers in parallel. [own: batch sampling with late binding, the approach described in the Sparrow scheduler work, trades placement quality for launch rate]
+- Add late binding: reserve a slot in the queue of every probed worker and hand the task to whichever worker frees up first, cancelling the other reservations, so a stale queue-length reading cannot park a task behind a long one. [own: batch sampling with late binding, the approach described in the Sparrow scheduler work, trades placement quality for launch rate]
+- Keep long-running and short-task workloads on separate pools or priorities, so short tasks do not wait behind services. [own: a queue behind a long task has no bounded wait]
+## Avoid
+- A two-level offer scheme with a framework that holds offers while it decides; the allocator starves the others. [cite: paper:mesos]
+- Distributed random sampling for tasks with strict placement constraints (specific hardware, data locality); sampling cannot see them. [own: a probe returns load, not fit]
+## Trade-offs
+The central scheduler places best and scales to a limit; two-level gives policy freedom at the price of partial information; sampling gives launch rate and loses global optimisation and fairness. Reverse towards central when placement quality (bin packing, constraints) costs more than launch latency.
+## Failure modes
+- Scheduler queue grows. Detect with scheduling latency percentile and pending-task age.
+- Offer hoarding or probe herds. Detect with offers held per framework and worker queue length variance.
+## Alternatives
+- Kubernetes default scheduler with custom schedulers per workload, built with infra-kubernetes.
+- none in tree for a distributed sampling scheduler.

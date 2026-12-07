@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a shared, partitioned data service gives each tenant or table predictable latency: static per-partition quotas, bursting, table-wide admission control, or splitting partitions by observed load
 tools: cache-redis, db-postgres
-related: multi-tenancy-data-isolation, rate-limiting-and-admission-control, hot-key-and-skew-mitigation
+related: multi-tenancy-data-isolation, rate-limiting-and-admission-control, hot-key-and-skew-mitigation, metrics-cardinality-budget
 ---
 ## When
 Preconditions: Many tenants or tables share storage nodes, each has a provisioned or contracted throughput, and access within a tenant is uneven across its partitions. [own: uneven access is what breaks per-partition quotas]

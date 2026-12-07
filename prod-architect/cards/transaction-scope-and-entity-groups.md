@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how large the unit of ACID transactions is, and whether cross-entity invariants get one global transaction or per-group transactions plus asynchronous links
 tools: db-postgres
-related: cross-service-transactions, multi-region-write-topology, interleaved-hierarchical-schema
+related: cross-service-transactions, multi-region-write-topology, interleaved-hierarchical-schema, incremental-processing-with-notifications
 ---
 ## When
 Preconditions: You can list the entities a business invariant spans, the writes per second per entity, and the number of regions that must serve reads after a region loss. [own: invariants and per-entity write rate decide the group size]

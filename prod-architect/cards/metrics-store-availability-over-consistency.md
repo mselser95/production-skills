@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a monitoring time-series store trades consistency, locality and global views, so alerts keep working when parts fail
 tools: db-clickhouse
-related: observability-from-day-one, time-series-storage
+related: observability-from-day-one, time-series-storage, metrics-cardinality-budget
 ---
 ## When
 Preconditions: You run in more than one region, alerts must fire during partial outages, and you know series count, ingest rate and the retention in days of hot data. [own: partial outage behaviour is the design input]

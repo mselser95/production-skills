@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how to organise storage, execution tree and intermediate data for interactive scans over very large, possibly nested, datasets
 tools: db-clickhouse
-related: separate-compute-from-storage-warehouse, oltp-vs-analytics-store, columnar-storage-layout
+related: separate-compute-from-storage-warehouse, oltp-vs-analytics-store, columnar-storage-layout, queryable-freshness-contract
 ---
 ## When
 Preconditions: Queries are scans with aggregation over a few columns of wide or nested records, data is append-mostly, and the target is seconds, not hours. [own: the access pattern is the entry condition]
@@ -17,6 +17,7 @@ Scale: Above about 1 TB scanned per query, one node stops being enough; below 10
 - Use the batch map-and-reduce model for hours-scale transformations where task restart and disk materialisation between stages is the right trade. [cite: paper:mapreduce]
 - Run the engine directly over open-format files in object storage when several tools must read the same data; the lakehouse argument is one copy and one metadata layer. [cite: paper:lakehouse]
 - Start on one columnar node and move to a tree only past the scale line above. [own: a tree brings coordination and failure handling the data may not need] [tools: db-clickhouse]
+- For aggregated tables fed continuously, write immutable versioned deltas, merge them in the background, and let queries read one committed version, so ingest never blocks reads. [cite: paper:mesa]
 ## Avoid
 - Selecting every column of a wide table. [own: columnar cost grows with the number of columns touched]
 - Using the scan engine for point lookups by key. [own: each lookup touches column files per field and loses to a row store]

@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: where to spend a finite reliability budget (redundancy, rollout safety, degradation paths) given the faults that actually cost you availability
 tools: infra-kubernetes
-related: durability-and-recovery, backpressure-and-overload, deployment-substrate-choice, configuration-and-safe-rollout, incident-class-triage-and-prevention, maintainability-requirements-as-checks, cell-based-blast-radius, failfast-and-restart-masking, fault-injection-in-production
+related: durability-and-recovery, backpressure-and-overload, deployment-substrate-choice, configuration-and-safe-rollout, incident-class-triage-and-prevention, maintainability-requirements-as-checks, cell-based-blast-radius, failfast-and-restart-masking, fault-injection-in-production, slo-error-budget-alerting
 ---
 ## When
 Preconditions: You have an incident history of at least a few quarters classified by trigger (deploy, configuration, dependency, capacity, hardware), the minutes lost per class, and a recovery time you have demonstrated in a drill. [own: spending needs measured loss per class]

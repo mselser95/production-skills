@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether a batch or iterative computation survives failure by recomputing lost partitions from recorded lineage, by checkpointing, or by replicating intermediate data
 tools: broker-kafka
-related: batch-pipeline-design, derived-data-and-reprocessing, stream-processing-semantics, micro-batch-vs-record-streaming
+related: batch-pipeline-design, derived-data-and-reprocessing, stream-processing-semantics, micro-batch-vs-record-streaming, vertex-centric-graph-processing
 ---
 ## When
 Preconditions: The computation is a pipeline of deterministic, coarse-grained transformations over immutable inputs, partitioned across workers, and reruns the same data several times (iteration, interactive exploration). [own: lineage works only for deterministic steps over immutable inputs]

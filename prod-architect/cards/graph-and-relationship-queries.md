@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: whether relationship traversals run in the relational store, a cache-backed edge store, or a dedicated graph database
 tools: db-postgres, cache-redis
-related: data-model-choice, authorization-model-choice, index-and-access-path-choice, cache-aside-and-invalidation
+related: data-model-choice, authorization-model-choice, index-and-access-path-choice, cache-aside-and-invalidation, vertex-centric-graph-processing
 ---
 ## When
 Preconditions: You know the typical traversal depth d, the average fan-out f per hop, the edge count, and whether queries are neighbourhood lookups or variable-length path searches. [own: edges examined grow as f to the power d, so f and d decide cost]
@@ -18,6 +18,7 @@ Scale: A traversal examines about f^d edges: f = 50 at depth 3 is 125000, at dep
 - Precompute reachability or closures only when edge writes are rare, since each write can touch every pair across it. [own: update cost grows with the number of affected pairs]
 - Adopt a dedicated graph engine only if variable-length path queries over deep graphs are the main workload and indexed relational p99 misses your budget at depth 4 or more. [own: adoption trigger tied to the f^d cost]
 - Authorization relations are a graph problem with latency needs; see authorization-model-choice. [own: authorization checks are multi-hop relationship traversals with a latency budget, which that card sizes]
+- For an iterative computation over the whole graph that does not fit one machine, use vertex-local steps exchanging messages between supersteps instead of repeated joins over the edge set. [cite: paper:pregel]
 ## Avoid
 - Unbounded recursion in production queries. [own: runaway cost per the f^d growth]
 - Super-nodes with millions of edges returned in one query; paginate by edge cursor. [own: one node's fan-out dominates the total]

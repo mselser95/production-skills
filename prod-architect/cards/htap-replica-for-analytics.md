@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether analytical queries over live transactional data run on a columnar replica fed from the same replication log, on a separate warehouse loaded by a pipeline, or on the transactional primary itself
 tools: db-postgres, db-clickhouse, broker-kafka
-related: oltp-vs-analytics-store, change-data-capture, shared-storage-replicas-for-relational-primary
+related: oltp-vs-analytics-store, change-data-capture, shared-storage-replicas-for-relational-primary, versioned-batch-merge-warehouse, queryable-freshness-contract
 ---
 ## When
 Preconditions: Analytical queries need data fresher than a batch pipeline can give (seconds rather than hours), they scan large ranges, and running them on the primary hurts transaction latency. [own: freshness plus isolation is the HTAP case]
@@ -17,6 +17,7 @@ Scale: Consider it when analytics must be fresher than about 1 minute and scans 
 - Let the planner choose per query between the row store and the column store, based on the access pattern. [cite: paper:tidb]
 - Without an HTAP database, approximate it with change data capture from the primary into a column store, and publish the lag as a freshness number in the dashboard. [own: users need to know how old the numbers are] [tools: broker-kafka, db-clickhouse]
 - Keep analytical replicas out of failover; they exist for reads and must never become the primary. [own: a columnar learner cannot serve OLTP writes]
+- Let each consuming client or table configure its own staleness bound against the replica, instead of one bound for everyone; the strict consumers pay the cost of fresher reads. [cite: paper:napa]
 ## Avoid
 - Running large scans on the transactional primary at peak; they compete for buffer cache and I/O with every commit. [own: scans evict hot pages from cache] [tools: db-postgres]
 - Promising zero-lag analytics; asynchronous replicas always trail, and a consistent read waits for them to catch up. [own: a consistent read pays the lag as latency]

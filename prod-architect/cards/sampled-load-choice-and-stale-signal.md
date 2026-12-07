@@ -6,7 +6,7 @@ thresholds: derived
 decision: how many backends to sample when picking one for a request or a task, and how fresh the load figure must be
 tools:
 alternatives: none
-related: load-balancing-strategy, tail-latency-and-fanout, hot-key-and-skew-mitigation
+related: load-balancing-strategy, tail-latency-and-fanout, hot-key-and-skew-mitigation, two-level-vs-distributed-scheduling
 ---
 ## When
 Preconditions: Many independent dispatchers (proxies, workers, schedulers) place work onto a pool of interchangeable servers, and each dispatcher can query the load of a few servers, not all. [own: a single dispatcher with exact global state can use least-loaded directly]

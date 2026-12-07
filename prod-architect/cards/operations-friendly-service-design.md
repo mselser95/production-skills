@@ -5,7 +5,7 @@ evidence: anecdotal
 thresholds: derived
 decision: which operability properties a service is designed with from the first release (automated recovery, degradation switches, admission control, staged deploys with rollback) rather than added after incidents
 tools: infra-kubernetes, infra-terraform, service-go
-related: observability-from-day-one, configuration-and-safe-rollout, rate-limiting-and-admission-control
+related: observability-from-day-one, configuration-and-safe-rollout, rate-limiting-and-admission-control, slo-error-budget-alerting
 ---
 ## When
 Preconditions: The service will be run by a small on-call rotation rather than its authors at their desks, and you can list its dependencies and which features are optional under load. [own: optional features are what a degradation switch turns off]
