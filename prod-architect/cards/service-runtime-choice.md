@@ -10,7 +10,7 @@ related: end-to-end-and-layering, tail-latency-and-fanout
 ---
 ## When
 Preconditions: A new service is being started, its p99 latency target and peak request rate are written down, and you can name which runtime the owning team already operates in production. [own: the team's operating experience outweighs a benchmark gap, since the on-call burden lands on that team]
-Scale: Decide at the first design, before any code; reversing later costs a rewrite of more than the first build, about one to two times the original build effort for a service with a store and a client contract. [own: assuming a rewrite repeats the design work and adds migration and dual running]
+Scale: Decide at the first design, before any code; reversing later costs a rewrite of at least the first build, about one to two times the original build effort for a service with a store and a client contract. [own: assuming a rewrite repeats the design work and adds migration and dual running]
 ## Choose
 - State the requirement as a percentile and a rate (p99 under 50 ms at 500 requests per second), then pick the runtime from that, never from a mean. [cite: ddia2:ch02]
 - Pick Go for network services with many concurrent connections and a modest p99 target: one binary, cheap concurrency, a short start. [own: assuming the team has no strong prior runtime, Go has the lowest ramp for a first service] [tools: service-go]
