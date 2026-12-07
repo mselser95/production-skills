@@ -1,0 +1,110 @@
+{
+ "alias_regex": "app-orders(-[a-z0-9_-]+)?",
+ "component_names": [
+  "app-orders-settings",
+  "app-orders-mappings"
+ ],
+ "field_keys": [
+  "type",
+  "analyzer",
+  "normalizer",
+  "format",
+  "scaling_factor",
+  "ignore_above",
+  "index",
+  "doc_values",
+  "null_value",
+  "fields",
+  "properties",
+  "dynamic",
+  "copy_to"
+ ],
+ "field_types": [
+  "keyword",
+  "text",
+  "date",
+  "long",
+  "integer",
+  "short",
+  "byte",
+  "double",
+  "float",
+  "scaled_float",
+  "boolean",
+  "ip",
+  "object"
+ ],
+ "guard_alias": "app-orders",
+ "index_patterns": [
+  "app-orders-*"
+ ],
+ "index_template_names": [
+  "app-orders"
+ ],
+ "ism": {
+  "allowed_actions": [
+   "rollover",
+   "read_only",
+   "delete"
+  ],
+  "attach": {
+   "app-orders-lifecycle": [
+    "app-orders-*"
+   ]
+  },
+  "min_retention_seconds": 2592000,
+  "policy_names": [
+   "app-orders-lifecycle"
+  ],
+  "template_patterns": [
+   "app-orders-*"
+  ],
+  "template_priority": 100
+ },
+ "priority": 100,
+ "template_settings": {
+  "index.auto_expand_replicas": [
+   "0-1"
+  ],
+  "index.mapping.depth.limit": [
+   1,
+   5
+  ],
+  "index.mapping.total_fields.limit": [
+   1,
+   1000
+  ],
+  "index.max_result_window": [
+   1,
+   10000
+  ],
+  "index.number_of_replicas": [
+   0,
+   2
+  ],
+  "index.number_of_shards": [
+   1,
+   1
+  ],
+  "index.plugins.index_state_management.rollover_alias": [
+   "app-orders"
+  ],
+  "index.refresh_interval": [
+   "1s",
+   "5s",
+   "30s"
+  ],
+  "index.search.slowlog.threshold.fetch.warn": [
+   "1s"
+  ],
+  "index.search.slowlog.threshold.query.info": [
+   "1s"
+  ],
+  "index.search.slowlog.threshold.query.warn": [
+   "2s"
+  ]
+ },
+ "template_settings_prefixes": [
+  "index.analysis."
+ ]
+}

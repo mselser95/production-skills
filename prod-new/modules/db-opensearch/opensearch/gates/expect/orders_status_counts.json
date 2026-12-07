@@ -1,0 +1,1 @@
+{"fields": {"created_at": "date", "status": "keyword"}, "explain_contains": ["created_at:"], "profile_types_any": ["IndexOrDocValuesQuery", "PointRangeQuery", "ApproximateScoreQuery", "ApproximatePointRangeQuery"], "forbid_profile_types": ["WildcardQuery", "ScriptScoreQuery", "MatchAllDocsQuery", "RegexpQuery"], "min_hits": 1}

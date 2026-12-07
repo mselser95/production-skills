@@ -1,0 +1,1 @@
+{"description": "ISM lifecycle: rollover and retention", "ops": [{"method": "PUT", "path": "/_plugins/_ism/policies/app-orders-lifecycle", "body_file": "schemas/app-orders.ism.json"}]}

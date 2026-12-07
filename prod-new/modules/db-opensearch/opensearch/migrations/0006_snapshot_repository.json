@@ -1,0 +1,1 @@
+{"description": "filesystem snapshot repository (path.repo)", "ops": [{"method": "PUT", "path": "/_snapshot/fs-local", "body_file": "schemas/snapshot-repo.json"}]}

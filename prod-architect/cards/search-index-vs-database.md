@@ -4,7 +4,7 @@ cite: paper:earlybird-real-time-search
 evidence: moderate
 thresholds: derived
 decision: whether text search stays in the primary database (full-text and trigram indexes) or moves to a separate search index
-tools: db-postgres
+tools: db-postgres, db-opensearch
 related: index-and-access-path-choice, oltp-vs-analytics-store, btree-vs-lsm, text-index-build-and-postings-compression, vector-similarity-index-choice
 ---
 ## When
@@ -41,4 +41,4 @@ The database's own index gives transactional freshness and one system to run, wi
 ## Alternatives
 - Full-text and trigram indexes in the primary, built with db-postgres: wins for modest corpora with relational filters. [tools: db-postgres]
 - Documents with a text index, built with db-mongo: wins when records are already documents. [tools: db-mongo]
-- A separate search engine: none in tree; follow SCHEMA.md, no module ships one, so design the sync and rebuild path yourself.
+- A separate search engine, built with db-opensearch as a single node (the module ships no cluster topology) and fed from the primary: wins when relevance tuning or facets outgrow the primary's text indexes; the sync, the rebuild path and any multi-node sizing stay yours to design. [tools: db-opensearch]

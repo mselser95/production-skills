@@ -1,0 +1,6 @@
+_meta: {type: rolesmapping, config_version: 2}
+migrator: {users: [migrator]}
+app_rw: {users: [app_rw]}
+app_ro: {users: [app_ro]}
+monitor: {users: [monitor]}
+snapshot: {users: [snapshot]}

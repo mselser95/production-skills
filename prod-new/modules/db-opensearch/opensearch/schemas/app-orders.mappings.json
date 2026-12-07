@@ -1,0 +1,63 @@
+{
+  "template": {
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "order_no": {
+          "type": "keyword"
+        },
+        "customer_id": {
+          "type": "keyword"
+        },
+        "customer_email": {
+          "type": "keyword",
+          "normalizer": "app_lower"
+        },
+        "status": {
+          "type": "keyword"
+        },
+        "currency": {
+          "type": "keyword"
+        },
+        "total_cents": {
+          "type": "long"
+        },
+        "created_at": {
+          "type": "date",
+          "format": "strict_date_optional_time"
+        },
+        "notes": {
+          "type": "text",
+          "analyzer": "app_text"
+        }
+      }
+    },
+    "settings": {
+      "index": {
+        "analysis": {
+          "normalizer": {
+            "app_lower": {
+              "type": "custom",
+              "filter": [
+                "lowercase"
+              ]
+            }
+          },
+          "analyzer": {
+            "app_text": {
+              "type": "custom",
+              "tokenizer": "standard",
+              "filter": [
+                "lowercase",
+                "asciifolding"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "_meta": {
+    "why": "keyword = exact match, filter, sort, aggregate (ids, enums, emails); text = analysed full-text search (notes only). Money is an integer number of minor units (long), never a float. dynamic strict: an unknown field is an error, not a new mapping entry. The analyzer and normalizer live in THIS component, next to the fields that use them: a component template is validated on its own."
+  }
+}

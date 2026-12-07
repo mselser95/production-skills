@@ -1,0 +1,1 @@
+{ "type": "fs", "settings": { "location": "/usr/share/opensearch/snapshots/local", "compress": true, "max_snapshot_bytes_per_sec": "100mb" } }

@@ -1,0 +1,1 @@
+{"index": "app-orders", "body": {"size": 20, "query": {"bool": {"must": [{"match": {"notes": "fragile"}}], "filter": [{"term": {"status": "shipped"}}]}}}}

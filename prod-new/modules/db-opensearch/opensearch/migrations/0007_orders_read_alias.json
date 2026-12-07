@@ -1,0 +1,1 @@
+{"description": "alias switch example: a read alias over every orders index, one atomic action", "ops": [{"method": "POST", "path": "/_aliases", "body": {"actions": [{"add": {"index": "app-orders-*", "alias": "app-orders-read"}}]}}]}
