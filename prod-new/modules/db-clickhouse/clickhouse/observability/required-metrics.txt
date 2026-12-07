@@ -1,0 +1,19 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of a freshly bootstrapped server (scripts/clickhouse-live.sh
+# fails on an absent name; `up` is made by Prometheus itself). Format: `name   # why`. A name no alert uses MUST say `dashboard-only`
+# (clickhouse-check.sh fails an orphan). Names come from ClickHouse 26.8's built-in endpoint and the /metrics/backup handler.
+up                                                          # scrape health; ClickHouseDown, ClickHouseCollectorDown
+ClickHouseAsyncMetrics_MaxPartCountForPartition             # too many parts; ClickHouseTooManyParts
+ClickHouseProfileEvents_DelayedInserts                      # slow inserts; ClickHouseInsertsDelayed
+ClickHouseProfileEvents_RejectedInserts                     # rejected inserts; ClickHouseInsertsRejected
+ClickHouseMetrics_BackgroundMergesAndMutationsPoolTask      # merges busy; ClickHouseMergesSaturated
+ClickHouseMetrics_BackgroundMergesAndMutationsPoolSize      # merges capacity; ClickHouseMergesSaturated
+ClickHouseProfileEvents_QueryMemoryLimitExceeded            # per-query memory limit; ClickHouseMemoryLimitExceeded
+ClickHouseProfileEvents_GlobalMemoryLimitExceeded           # server memory limit; ClickHouseMemoryLimitExceeded
+ClickHouseAsyncMetrics_DiskAvailable                        # free disk; ClickHouseDiskLow
+ClickHouseAsyncMetrics_DiskTotal                            # disk size; ClickHouseDiskLow
+ClickHouseMetrics_ReadonlyReplica                           # read-only replicated tables; ClickHouseTableReadonly
+clickhouse_backup_last_success_timestamp_seconds            # backup freshness; ClickHouseBackupStale
+clickhouse_backup_failed_total                              # failed backups; ClickHouseBackupFailed
+ClickHouseAsyncMetrics_Uptime                               # dashboard-only: restarts
+ClickHouseProfileEvents_InsertedRows                        # dashboard-only: insert throughput
+ClickHouseMetrics_MemoryTracking                            # dashboard-only: server memory

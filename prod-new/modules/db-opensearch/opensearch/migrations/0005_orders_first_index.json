@@ -1,0 +1,1 @@
+{"description": "first backing index; the alias app-orders is the write alias and the search alias", "ops": [{"method": "PUT", "path": "/app-orders-000001", "body": {"aliases": {"app-orders": {"is_write_index": true}}}, "ignore_error_types": ["resource_already_exists_exception"]}]}

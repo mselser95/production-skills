@@ -466,14 +466,25 @@ bad = []
 ONLY = ([x for x in sys.argv[3].split(",") if x] if len(sys.argv) > 3 else None) or None   # an EMPTY filter is no filter (it once ran zero cells and passed)
 NS = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else 2000
 ran = []
-seen = []   # every cell label ASKED FOR, filtered or not: the cell table's own count of how many cells are defined
 FLOOR = float(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else 0.99
 def on(label):
-    if label not in seen:
-        seen.append(label)
     if ONLY is None or any(label.startswith(x) for x in ONLY):
         ran.append(label); return True
     return False
+# PINNED cell table: the label of EVERY cell this runner defines, kept static and compared as a MULTISET with what the real run executed: every pinned
+# label executed exactly once (an early return inside on() shrinks `ran`; this list cannot shrink with it). Adding or removing a cell without editing this
+# list is red (CELLS-EXECUTED), and so is a cell that on() silently skips or that runs twice (DUPLICATE).
+PINNED = [
+    'HEX-40', 'a1b2-x12', 'aws-key-id', 'b32-32', 'b64-40', 'b64-44=', 'bcrypt-shape', 'bearer', 'chunk1-b32', 'chunk1-lc36-dig2', 'chunk2-b32-dig1',
+    'chunk2-b64url', 'chunk3-b32', 'chunk3-b64url-dig2', 'chunk3-lc36', 'chunk3-ragged-b32', 'chunk3-ragged-lc36', 'chunk3x8-b32-dig1',
+    'chunk3x8-lc36-dig2', 'chunk3x9-b32', 'cmdsub-14)', 'cmdsub-15', 'cmdsub-echo-20', 'dates-survive', 'dates-then-b32x3', 'dates-then-hex2',
+    'dates-then-secret32', 'dollar-15', 'dot-3part', 'dot-cookie', 'dot-json', 'dot-next', 'dot-preceded', 'dot-provider', 'env-APIKEY',
+    'env-API_KEY-7', 'env-DB_PASSWD-12lc', 'env-DB_PASSWD-12mix', 'env-DB_PASSWORD-6', 'env-PASSWD', 'env-PGPASSWORD-12lc', 'env-PGPASSWORD-12mix',
+    'env-SESSIONID', 'github-tok', 'hex-40', 'hex40-2piece', 'hex40-3piece', 'hex64-2piece', 'hex64-3piece', 'known-cost-numpath56', 'lb32-4piece',
+    'lb32-5piece', 'lc36-40', 'letter2digit-x12', 'numpath-.J7q9', 'pem', 'pg-url-pw', 'slack-tok', 'slash64-json', 'slash88-json', 'survive-dated',
+    'survive-ident', 'survive-literals', 'survive-numpath-ext', 'survive-path', 'survive-realistic', 'survive-short-dirs', 'survive-single-letter',
+    'text-rule', 'url64-40', 'uuid',
+]
 A = string.ascii_letters + string.digits
 B64 = A + "+/"
 U64 = A + "-_"
@@ -566,10 +577,11 @@ for nm in ("PGPASSWORD", "DB_PASSWD"):
     envcase(nm + "-12lc", nm, lambda: g(LC, 12)); envcase(nm + "-12mix", nm, lambda: g(A, 12))
 # the same names written in the TEXT, no variable set
 hit = 0
-for _ in range(N if on("text-rule") else 0):
+run_text_rule = on("text-rule")   # ONCE: the cell table is a multiset, a second on() of the same label is a second execution
+for _ in range(N if run_text_rule else 0):
     nm = r.choice(["PASSWORD", "PGPASSWORD", "passwd", "DB_PASSWD", "api_token", "client_secret"]); v = g(r.choice([LC, A]), r.randint(8, 14))
     hit += (v not in k.scrub("%s%s%s" % (nm, r.choice(["=", ": ", " = "]), v)))
-if on("text-rule"):
+if run_text_rule:
     tally("text-rule", hit)
 W = "internal business positions infrastructure persistence validation report final review order trade account margin liquidation funding venue market handler service repository adapter command query domain gateway signer snapshot replay outbox ledger settlement reconcile exposure instrument leverage collateral".split()
 def words(n):
@@ -604,9 +616,10 @@ survive("path", [mkpath() for _ in range(N)], "see %s for the finding")
 # that length looks like a token). survive("numpath-ext") above only generates 1-4 digit segments, so this pins the other side: 200 generated paths
 # of 6-9 segments of 5-6 digits + .json must be redacted. Measured 199-200 of 200; the floor is 190.
 hit = 0
-for _ in range(N if on("known-cost-numpath56") else 0):
+run_kc56 = on("known-cost-numpath56")   # ONCE: the cell table is a multiset, a second on() of the same label is a second execution
+for _ in range(N if run_kc56 else 0):
     s = "see %s for the finding" % ("/".join(g(string.digits, r.randint(5, 6)) for _ in range(r.randint(6, 9))) + ".json"); hit += (k.scrub(s) != s)
-if on("known-cost-numpath56"):
+if run_kc56:
     rates.write("known-cost numpath-5-6-ext redacted %d/%d\n" % (hit, N))
     if hit < 190:
         bad.append("known-cost-numpath56")
@@ -699,9 +712,12 @@ if on("survive-literals"):
     if not all(lit):
         bad.append("survive-literals")
 if not ONLY:   # the REAL run: every cell defined must have executed (a filter that leaked in, or a cell skipped any other way, is red)
-    rates.write("cells executed %d of %d defined\n" % (len(set(ran)), len(set(seen))))
-    if not seen or set(ran) != set(seen):
-        bad.append("CELLS-EXECUTED-%d-OF-%d" % (len(set(ran)), len(set(seen))))
+    once = sum(1 for x in set(PINNED) if ran.count(x) == 1)   # pinned cells executed EXACTLY once: a rename or a double run does not count as "N of N"
+    rates.write("cells executed %d of %d pinned\n" % (once, len(PINNED)))
+    if not PINNED or sorted(ran) != sorted(PINNED) or len(set(PINNED)) != len(PINNED):
+        bad.append("CELLS-EXECUTED-%d-OF-%d" % (once, len(PINNED)))
+        bad += ["UNEXECUTED:" + x for x in sorted(set(PINNED) - set(ran))] + ["UNPINNED:" + x for x in sorted(set(ran) - set(PINNED))]
+        bad += ["DUPLICATE:" + x for x in sorted(set(ran)) if ran.count(x) > 1] + ["PINNED-TWICE:" + x for x in sorted(set(PINNED)) if PINNED.count(x) > 1]
 if ONLY:   # a filtered (mutant) run must have run EVERY cell it asked for, else it proves nothing
     bad += ["NO-CELL-RAN:" + x for x in ONLY if not any(l.startswith(x) for l in ran)]
 print(" ".join(bad))
@@ -711,7 +727,7 @@ kpprop() { # kpprop <lib dir> [cells] [samples] [n] [floor] -> failing ids (cell
   "$GUARD" python3 -I -B "${KPPY:-$tmp/kpprop.py}" "$1" "$tmp/kpprop.rates" ${a[@]+"${a[@]}"} 2>&1
 }
 : >"$tmp/kpprop.rates"
-cellsall() { awk '/^cells executed/ { ok = ($3 == $5 && $3 > 0) } END { exit !ok }' "$1"; }   # the real run wrote "cells executed N of N defined", N > 0
+cellsall() { awk '/^cells executed/ { ok = ($3 == $5 && $3 > 0) } END { exit !ok }' "$1"; }   # the real run wrote "cells executed N of N pinned", N > 0
 kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && cellsall "$tmp/kpprop.rates" && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"
 # Each mutant runs ONLY the cell(s) it is expected to turn red (<want>, prefix-matched) plus the control cell survive-ident, at 200 samples (<ns> overrides: bv
 # needs 2000 to tell 0.2 % from 1.1 %): the floors scale with the samples. A run that executed none of its cells reports NO-CELL-RAN and the mutant FAILS.
@@ -729,11 +745,20 @@ kpempty() { # kpempty <script> -> failing ids: the script called with EMPTY filt
   : >"$tmp/kpe.rates"; local o; o="$("$GUARD" python3 -I -B "$1" "$here/lib" "$tmp/kpe.rates" "" "" "" 2>&1)"
   { [[ -z "$o" ]] && cellsall "$tmp/kpe.rates"; } && echo "" || echo "bad: [$o] $(grep -c . "$tmp/kpe.rates") rate lines"
 }
-kp="$(kpempty "$tmp/kpprop.py")"; note "7ca the property runner given EMPTY filter arguments runs every cell it defines (cells executed N of N defined, N > 0, nothing failing)" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "$kp"
+kp="$(kpempty "$tmp/kpprop.py")"; note "7ca the property runner given EMPTY filter arguments runs every cell it defines (cells executed N of N pinned, N > 0, nothing failing)" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "$kp"
 sed 's/ or None   # an EMPTY filter/   # an EMPTY filter/' "$tmp/kpprop.py" >"$tmp/kpprop-m1.py"
 if cmp -s "$tmp/kpprop.py" "$tmp/kpprop-m1.py"; then note "7cb mutation applied" 1 "sed changed nothing"; else kp="$(kpempty "$tmp/kpprop-m1.py")"; note "7cb mutant (the empty-filter fix reverted) is RED on 7ca" "$([[ -n "$kp" ]] && echo 0 || echo 1)" "still green"; fi
 sed 's/^ONLY = .*$/ONLY = []/' "$tmp/kpprop.py" >"$tmp/kpprop-m2.py"
 if cmp -s "$tmp/kpprop.py" "$tmp/kpprop-m2.py"; then note "7cc mutation applied" 1 "sed changed nothing"; else kp="$(KPPY="$tmp/kpprop-m2.py" kpprop "$here/lib")"; note "7cc mutant (a filter leaks into the real run: zero cells run) is RED on the real 7ay call (CELLS-EXECUTED)" "$([[ "$kp" == *CELLS-EXECUTED-0-OF* ]] && echo 0 || echo 1)" "got: [$kp]"; fi
+# 7cd: on() skipping ONE cell silently (before it even records the label) shrinks `ran` and `seen` together, which the old "N of N defined" could not see; the pinned list can.
+sed 's/^def on(label):$/def on(label):\n    if label == "pem": return False/' "$tmp/kpprop.py" >"$tmp/kpprop-m3.py"
+if cmp -s "$tmp/kpprop.py" "$tmp/kpprop-m3.py"; then note "7cd mutation applied" 1 "sed changed nothing"; else kp="$(KPPY="$tmp/kpprop-m3.py" kpprop "$here/lib")"; note "7cd mutant (on() silently skips the cell 'pem') is RED on the real 7ay call (CELLS-EXECUTED + UNEXECUTED:pem)" "$([[ "$kp" == *CELLS-EXECUTED-70-OF-71* && "$kp" == *UNEXECUTED:pem* ]] && echo 0 || echo 1)" "got: [$kp]"; fi
+# 7ce: ONE cell executing twice (71 labels run, 70 distinct): a SET comparison stayed green; the multiset is red and names it.
+sed 's/^def on(label):$/def on(label):\n    if label == "pem": ran.append(label)/' "$tmp/kpprop.py" >"$tmp/kpprop-m4.py"
+if cmp -s "$tmp/kpprop.py" "$tmp/kpprop-m4.py"; then note "7ce mutation applied" 1 "sed changed nothing"; else kp="$(KPPY="$tmp/kpprop-m4.py" kpprop "$here/lib")"; note "7ce mutant (the cell 'pem' executes twice) is RED on the real 7ay call (CELLS-EXECUTED-70-OF-71 + DUPLICATE:pem)" "$([[ "$kp" == *CELLS-EXECUTED-70-OF-71* && "$kp" == *DUPLICATE:pem* ]] && echo 0 || echo 1)" "got: [$kp]"; fi
+# 7cf: a RENAMED cell (the pinned label no longer executes, a new one does) prints "executed 70 of 71", never "71 of 71" next to a failure.
+sed 's/^def on(label):$/def on(label):\n    if label == "pem": label = "pem-renamed"/' "$tmp/kpprop.py" >"$tmp/kpprop-m5.py"
+if cmp -s "$tmp/kpprop.py" "$tmp/kpprop-m5.py"; then note "7cf mutation applied" 1 "sed changed nothing"; else : >"$tmp/kpm5.rates"; kp="$("$GUARD" python3 -I -B "$tmp/kpprop-m5.py" "$here/lib" "$tmp/kpm5.rates" 2>&1)"; note "7cf mutant (the cell 'pem' renamed) is RED and the count line says 70 of 71, not 71 of 71" "$([[ "$kp" == *UNEXECUTED:pem* && "$kp" == *UNPINNED:pem-renamed* ]] && grep -qx 'cells executed 70 of 71 pinned' "$tmp/kpm5.rates" && echo 0 || echo 1)" "got: [$kp] $(tail -n 1 "$tmp/kpm5.rates")"; fi
 kppmut ba 's|_entropy(v) >= 3.0|_entropy(v) >= 6.5|' b32-32
 kppmut bb 's|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' survive-path
 kppmut bc 's|SECRET_SUBSTR.search(k) and not|False and not|' env-APIKEY

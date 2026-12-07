@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the storage engine for a workload is a B-tree or a log-structured merge store
 tools: db-postgres
-related: durability-and-recovery, partitioning-and-rebalancing
+related: durability-and-recovery, partitioning-and-rebalancing, btree-key-width-and-height, index-and-access-path-choice, lsm-compaction-and-cleaning-budget, lsm-compaction-strategy-choice, search-index-vs-database, large-value-separation-in-lsm
 ---
 ## When
 Preconditions: You know the read to write ratio, point-read versus range-scan mix, share of updates to existing keys, and whether the index working set fits in RAM. [own: the profile checklist is ours]

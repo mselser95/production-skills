@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: budget p99 rather than the mean for fan-out requests, and choose hedging, deadlines and graceful degradation to contain it
 tools: service-go, service-node, service-python, service-rust, infra-kubernetes
-related: end-to-end-and-layering, observability-from-day-one
+related: end-to-end-and-layering, observability-from-day-one, cache-consistency-at-scale, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, rate-limiting-and-admission-control, sampled-load-choice-and-stale-signal, transport-and-rpc-choice, queryable-freshness-contract, trace-sampling-and-context-propagation, service-runtime-choice, request-reply-over-broker
 ---
 ## When
 Preconditions: A user request fans out to N backends and waits for all or most of them, with a per-backend tail percentile [own: percentile choice follows the latency target] known from metrics and a user-facing latency target in milliseconds.
@@ -17,6 +17,7 @@ Scale: With a 1 percent slow rate per backend, the chance that a request sees at
 - Return a partial answer when some shards time out, stating the lost share, and decide per feature whether completeness or availability matters more. [cite: paper:harvest-yield-scalable-tolerant]
 - Trace a slow request across all hops to find which backend made it slow before choosing a mitigation. [cite: paper:dapper-large-scale-distributed] [tools: infra-kubernetes]
 - Express the hedge in the client's service config as a fixed delay set from the measured p95 (it is a duration, not a percentile), with a token budget to cap retries. [own: the gRPC service config is one real place to set this] [tools: service-go]
+- Schedule collections instead of suffering them: take the node out of the balancer, drain in-flight requests, collect, rejoin, or roll restarts before long-lived heap builds up; p99 then stops carrying the pause. [cite: ddia1:ch08 §Limiting the impact of garbage collection]
 ```json
 {
   "hedgingPolicy": {

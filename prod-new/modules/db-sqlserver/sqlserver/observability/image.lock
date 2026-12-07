@@ -1,0 +1,11 @@
+# observability/image.lock - the pinned images of the observability overlay. Line oriented `key = value`, `#` comments. Read by scripts/sqlserver-check.sh.
+# Prometheus (Apache-2.0) is the same pin as the sibling database modules. The exporter is sql_exporter (MIT), run with a collector file of fixed queries
+# (observability/mssql.collector.yml) as the `monitor` login; 0.24.14 is the newest release at least 7 days old on 2026-12-07 (0.25.0 is 4 days old).
+verified_utc = 2026-12-07
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
+exporter.image = docker.io/burningalchemist/sql_exporter
+exporter.tag = 0.24.14
+exporter.digest = sha256:9ca0661972dbe8a31b7ebe38f9e3fe11699a1e0104a3bd887701cf9fc7d89e82

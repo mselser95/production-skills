@@ -35,7 +35,7 @@ def run_trace_step(text, base_ref):
     st = trace_step(yaml.safe_load(text).get("jobs", {}))
     if len(st) != 1:
         return (99, "no single trace step")
-    run = st[0]["run"].replace("${{ github.event_name }}", "pull_request").replace("${{ github.base_ref }}", base_ref)
+    run = st[0]["run"].replace("${{ github.event_name }}", "pull_request").replace("${{ github.base_ref }}", base_ref).replace("${{ matrix.shard }}", "0")
     d = tempfile.mkdtemp(prefix="prwg.")
     env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
     def sh(cmd, cwd=d + "/w"):
@@ -57,11 +57,45 @@ def run_trace_step(text, base_ref):
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-def run_filter_step(text, event, change, base):
-    """EXECUTE the module-rules path-filter step from the workflow text in a throwaway repo; returns (rc, GITHUB_OUTPUT text).
+def run_argv_step(text, event, base_ref):
+    """EXECUTE the suite-inputs trace step with a RECORDING stand-in for scripts/suite-inputs-ci.sh in a throwaway repo; returns (rc, the
+    argv the step passed, one per line). The pin is on the exact argument list: an extra `--list`, a `--base` on a master push, a lost
+    `--tracer` or a lost `--all` changes it."""
+    import os, subprocess, tempfile, shutil
+    st = trace_step(yaml.safe_load(text).get("jobs", {}))
+    if len(st) != 1:
+        return (99, "no single trace step")
+    run = st[0]["run"].replace("${{ github.event_name }}", event).replace("${{ github.base_ref }}", base_ref).replace("${{ matrix.shard }}", "2")
+    d = tempfile.mkdtemp(prefix="prwa.")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    def sh(cmd, cwd=d + "/w"):
+        return subprocess.run(cmd, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    try:
+        sh("git init -q --bare -b main o.git", d)
+        sh("git init -q -b main w", d)
+        os.makedirs(d + "/w/scripts")
+        open(d + "/w/scripts/suite-inputs-ci.sh", "w").write('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "' + d + '/argv.txt"\n')
+        sh("git add -A && git commit -qm base && git remote add origin ../o.git && git push -q origin main")
+        r = sh("bash -e -c '%s'" % run.replace("'", "'\\''"))
+        got = open(d + "/argv.txt").read() if os.path.exists(d + "/argv.txt") else "(the stand-in was never called)"
+        return (r.returncode, got)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def argv_problems(text):
+    p = []
+    for ev, base, want in (("pull_request", "main", "--tracer\nscripts/suite-inputs-check.sh\n--base\norigin/main\n--shard\n2/4\n"),
+                           ("push", "main", "--tracer\nscripts/suite-inputs-check.sh\n--all\n--shard\n2/4\n")):
+        rc, got = run_argv_step(text, ev, base)
+        if rc != 0 or got != want:
+            p.append("suite-inputs: the tracer call on a %s must be exactly %r, was %r (rc %s)" % (ev, want.split(), got.split(), rc))
+    return p
+
+def run_filter_step(text, event, change, base, job="module-rules", step_id="rules-changed"):
+    """EXECUTE a job's path-filter step (module-rules: rules-changed, db: changed) from the workflow text in a throwaway repo; returns (rc, GITHUB_OUTPUT text).
     change: a repo-relative path committed after the base commit (None: no change); base: 'real' or 'bad' (an unresolvable sha)."""
     import os, subprocess, tempfile, shutil
-    st = [x for x in (yaml.safe_load(text).get("jobs", {}).get("module-rules") or {}).get("steps") or [] if x.get("id") == "rules-changed"]
+    st = [x for x in (yaml.safe_load(text).get("jobs", {}).get(job) or {}).get("steps") or [] if x.get("id") == step_id]
     if len(st) != 1:
         return (99, "no single path-filter step")
     d = tempfile.mkdtemp(prefix="prwf.")
@@ -82,17 +116,31 @@ def run_filter_step(text, event, change, base):
 
 def filter_problems(text):
     p = []
-    cases = [
-        ("a change under a module's observability dir", "pull_request", "prod-new/modules/m/u/observability/alerts/a.rules.yml", "real", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
-        ("a change to a module's image.lock", "pull_request", "prod-new/modules/m/u/image.lock", "real", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
-        ("an unrelated change", "pull_request", "docs/unrelated.md", "real", lambda rc, o: rc == 0 and "run=false" in o and "run=true" not in o, "run=false"),
-        ("an unresolvable base", "pull_request", "docs/unrelated.md", "bad", lambda rc, o: rc != 0 and "run=false" not in o and "run=true" not in o, "a non-zero exit and no output"),
-        ("a push event", "push", None, "bad", lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o, "run=true"),
+    ran = lambda rc, o: rc == 0 and "run=true" in o and "run=false" not in o
+    skipped = lambda rc, o: rc == 0 and "run=false" in o and "run=true" not in o
+    failed = lambda rc, o: rc != 0 and "run=false" not in o and "run=true" not in o
+    # (job, step id, label, [(case, event, changed path, base, predicate, wanted)])
+    jobs_cases = [
+        ("module-rules", "rules-changed", "module-rules path filter", [
+            ("a change under a module's observability dir", "pull_request", "prod-new/modules/m/u/observability/alerts/a.rules.yml", "real", ran, "run=true"),
+            ("a change to a module's image.lock", "pull_request", "prod-new/modules/m/u/image.lock", "real", ran, "run=true"),
+            ("an unrelated change", "pull_request", "docs/unrelated.md", "real", skipped, "run=false"),
+            ("an unresolvable base", "pull_request", "docs/unrelated.md", "bad", failed, "a non-zero exit and no output"),
+            ("a push event", "push", None, "bad", ran, "run=true"),
+        ]),
+        ("db", "changed", "db path filter", [
+            ("a change under the database module", "pull_request", "prod-new/modules/db-postgres/db/compose.yml", "real", ran, "run=true"),
+            ("a change to the Makefile", "pull_request", "Makefile", "real", ran, "run=true"),
+            ("an unrelated change", "pull_request", "docs/unrelated.md", "real", skipped, "run=false"),
+            ("an unresolvable base", "pull_request", "docs/unrelated.md", "bad", failed, "a non-zero exit and no output"),
+            ("a push event", "push", None, "bad", ran, "run=true"),
+        ]),
     ]
-    for name, ev, ch, b, ok_, want in cases:
-        rc, o = run_filter_step(text, ev, ch, b)
-        if not ok_(rc, o):
-            p.append("module-rules path filter: %s must give %s (rc %s: %s)" % (name, want, rc, o.strip()[-120:]))
+    for job, sid, label, cases in jobs_cases:
+        for name, ev, ch, b, ok_, want in cases:
+            rc, o = run_filter_step(text, ev, ch, b, job, sid)
+            if not ok_(rc, o):
+                p.append("%s: %s must give %s (rc %s: %s)" % (label, name, want, rc, o.strip()[-120:]))
     return p
 
 def si_problems(jobs, text, execute):
@@ -112,6 +160,12 @@ def si_problems(jobs, text, execute):
         p.append("suite-inputs: the trace step must not carry an `if`")
     if "exec bash scripts/suite-inputs-ci.sh" not in r or "mapfile" in r or "< <(" in r or "|| true" in r or "| " in r:
         p.append("suite-inputs: the trace step must `exec bash scripts/suite-inputs-ci.sh` (no pipe, no process substitution: the exit status must be the script's)")
+    _m = ((job.get("strategy") or {}).get("matrix") or {}).get("shard")
+    _n = re.search(r'--shard "\$\{\{ matrix\.shard \}\}/(\d+)"', r)
+    if not _n or _m != list(range(int(_n.group(1)))):
+        p.append("suite-inputs: the matrix shard list must be exactly 0..N-1 for the N of `--shard I/N` in the trace step (is %r, N %r)" % (_m, _n and _n.group(1)))
+    if (job.get("strategy") or {}).get("fail-fast") is not False:
+        p.append("suite-inputs: the shards must not be fail-fast (a red shard must not hide another shard's finding)")
     if not any("strace" in str(x.get("run", "")) for x in (job.get("steps") or [])):
         p.append("suite-inputs: no step installs strace")
     if execute:
@@ -131,8 +185,10 @@ def problems(text, execute=False):
         return ["unparseable: %s" % e]
     jobs = wf.get("jobs", {})
     p += si_problems(jobs, text, execute)
-    if execute and isinstance(jobs.get("module-rules"), dict):
+    if execute and isinstance(jobs.get("module-rules"), dict) and isinstance(jobs.get("db"), dict):
         p += filter_problems(text)
+    if execute:
+        p += argv_problems(text)
     for j in ("selftests", "eval", "fast", "attest", "gates"):
         if j not in jobs:
             p.append("job %s missing" % j)
@@ -310,8 +366,13 @@ def check(name, cond, detail=""):
 base = problems(src, execute=True)
 check("real pr.yaml: the graph is wired (the trace step EXECUTED against a bad and a good base)", base == [], str(base))
 
+MISSING_ANCHORS = []
 def mutate(old, new, count=1):
-    assert src.count(old) >= 1, "mutation anchor not found: %r" % old
+    # A missing anchor must never make a mutant look RED (it used to abort the whole run, or be read as red): it returns None and the loop
+    # below FAILS that mutant by name, so a moved line in pr.yaml is reported as a stale anchor, not as proof the property is guarded.
+    if src.count(old) < 1:
+        MISSING_ANCHORS.append(old)
+        return None
     return src.replace(old, new, count)
 
 mutants = {
@@ -371,10 +432,23 @@ mutants = {
     "module-rules path filter treats a failed git diff as no change": ("EXEC", mutate('{ echo "module-rules: cannot diff against $BASE" >&2; exit 1; }', 'true')),
     "module-rules run step gets a custom shell that exits 0": mutate("        run: bash scripts/module-rules-test.sh\n", '        shell: bash +e -c "exit 0" {0}\n        run: bash scripts/module-rules-test.sh\n'),
     "module-rules path filter skips a push": ("EXEC", mutate('if [ "$EVENT" != "pull_request" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running', 'if [ "$EVENT" = "push_never" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "module-rules: running')),
+    "db path filter forgets the database directory": ("EXEC", mutate("^(prod-new/modules/db-postgres/|Makefile$|", "^(Makefile$|")),
+    "db path filter output hard-coded to run=false": ("EXEC", mutate('echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "db: running (database module', 'echo "run=false" >> "$GITHUB_OUTPUT"\n            echo "db: running (database module')),
+    "db path filter treats a failed git diff as no change": ("EXEC", mutate('{ echo "db: cannot diff against $BASE" >&2; exit 1; }', 'true')),
+    "db path filter swallows the git diff status with || true": ("EXEC", mutate('files=$(git diff --name-only "$BASE" HEAD) || { echo "db:', 'files=$(git diff --name-only "$BASE" HEAD || true) || { echo "db:')),
+    "module-rules path filter swallows the git diff status with || true": ("EXEC", mutate('files=$(git diff --name-only "$BASE" HEAD) || { echo "module-rules:', 'files=$(git diff --name-only "$BASE" HEAD || true) || { echo "module-rules:')),
+    "db path filter skips a push": ("EXEC", mutate('if [ "$EVENT" != "pull_request" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "db: running', 'if [ "$EVENT" = "push_never" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "db: running')),
+    "suite-inputs tracer call gains --list": ("EXEC", mutate('--tracer scripts/suite-inputs-check.sh "${args[@]}"', '--tracer scripts/suite-inputs-check.sh --list "${args[@]}"')),
+    "suite-inputs master push traces against a base (--base HEAD)": ("EXEC", mutate("args=(--all)", "args=(--all --base HEAD)")),
+    "suite-inputs matrix loses a shard": mutate("        shard: [0, 1, 2, 3]\n    timeout-minutes: 15", "        shard: [0, 1, 2]\n    timeout-minutes: 15"),
+    "suite-inputs shards turn fail-fast on": mutate("      fail-fast: false\n      matrix:\n        shard: [0, 1, 2, 3]", "      fail-fast: true\n      matrix:\n        shard: [0, 1, 2, 3]"),
+    "suite-inputs trace step runs the wrong shard count": ("EXEC", mutate('--shard "${{ matrix.shard }}/4"', '--shard "${{ matrix.shard }}/3"')),
+    "suite-inputs master push loses --all": ("EXEC", mutate("args=(--all)", "args=()")),
+    "suite-inputs tracer call loses --tracer": ("EXEC", mutate('--tracer scripts/suite-inputs-check.sh "${args[@]}"', '"${args[@]}"')),
     "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules]", "needs: [selftests, eval, fast, attest, module-rules]"),
     "suite-inputs tracer call replaced by true": mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', "true"),
     "suite-inputs trace step is continue-on-error": mutate("      - name: trace the cached rows\n", "      - name: trace the cached rows\n        continue-on-error: true\n"),
-    "suite-inputs job is skipped (if: false)": mutate("    name: suite inputs (trace the cached rows)\n", "    name: suite inputs (trace the cached rows)\n    if: false\n"),
+    "suite-inputs job is skipped (if: false)": mutate("    runs-on: ubuntu-latest\n    # Every traced row is split across the shards", "    if: false\n    runs-on: ubuntu-latest\n    # Every traced row is split across the shards"),
     "suite-inputs step loses its exit status (mapfile + process substitution)": ("EXEC", mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', 'mapfile -t suites < <(bash scripts/suite-inputs-ci.sh "${args[@]}" --list)\n          if [ "${#suites[@]}" -eq 0 ]; then echo none; exit 0; fi\n          bash scripts/suite-inputs-check.sh "${suites[@]}"')),
     "fast stops running check-fast": mutate("          make check-fast\n", "          true\n"),
     "fast stops uploading its lines": mutate("name: fast-lines\n          path: .evidence/results.tsv", "name: fast-lines-x\n          path: .evidence/results.tsv"),
@@ -386,7 +460,9 @@ for name, text in mutants.items():
     ex = False
     if isinstance(text, tuple):
         ex, text = True, text[1]
-    assert text != src, name
+    if text is None or text == src:
+        check("mutant anchor present and the mutation changes the file: %s" % name, False, "(stale anchor: the mutant was not built, so it proves nothing)")
+        continue
     r = problems(text, execute=ex)
     check("mutant RED: %s" % name, r != [], "(stayed green)")
 

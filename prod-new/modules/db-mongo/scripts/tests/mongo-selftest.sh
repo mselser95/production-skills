@@ -16,10 +16,15 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
   printf '%s\n' "$s" > "$f"; }
 fresh() { rm -rf "$T/m"; mkdir -p "$T/m"; cp -R "$MOD/." "$T/m/"; }
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
+# same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
+CNT=${SELFTEST_COUNT_ONLY:-}
+if [ -z "$CNT" ]; then
 out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; else echo "FAIL control: $out" | head -n 8; bad=1; fi
+fi
 mut() { # mut RULE 'shell mutation'
-  total=$((total+1)); fresh
+  total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
   if ! (cd "$T/m" && eval "$2") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
   if grep -q "^FAIL $1:" <<<"$o"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
@@ -28,6 +33,8 @@ mut() { # mut RULE 'shell mutation'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.tag = 8.0.34" "mongo.tag = latest"'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.digest = sha256:b992" "mongo.digest = sha256:zz"'
 mut PIN-COMPOSE    'sub mongo/compose.yml "8.0.34@" "8.0.33@"'
+mut REPO-YAML      'printf "units:\n  - id: other\n    kind: database\n    language: mongodb\n    path: mongo\n    meta:\n      id: mongo\n" > repo.yaml'
+mut REPO-YAML      'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
 mut STALE          'sub mongo/image.lock "verified_utc = 2026-12-04" "verified_utc = 2020-01-01"'
 mut CONF-AUTH      'sub mongo/conf/mongod.conf "authorization: enabled" "authorization: disabled"'
 mut CONF-TLS       'sub mongo/conf/mongod.conf "mode: requireTLS" "mode: allowTLS"'
@@ -70,5 +77,29 @@ mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "&retryReads=true" "&w=majority"'
 mut QUERIES        'sub mongo/queries/items.json "\"name\": \"recent-by-qty\"" "\"name\": \"by-sku\""'
 mut QUERIES        'sub mongo/indexes/items.json "\"name\": \"qty_1_createdAt_-1\"" "\"name\": \"sku_1\""'
 mut QUERIES        'sub mongo/indexes/items.json "\"key\": { \"qty\": 1, \"createdAt\": -1 }" "\"key\": { \"sku\": 1 }"'
+mut CONF-PROFILER  'sub mongo/conf/mongod.conf "mode: slowOp" "mode: off"'
+mut CONF-PROFILER  'sub mongo/conf/mongod.conf "slowOpThresholdMs: 100" "slowOpThresholdMs: 5000"'
+mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "readOperations: 30000" "readOperations: 0"'
+mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "--file /bootstrap/15-limits.js" "--file /bootstrap/migrate.js"'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "{ role: \"backup\", db: \"admin\" }, { role: \"backupNoLimit\"" "{ role: \"backup\", db: \"admin\" }, { role: \"root\", db: \"admin\" }, { role: \"backupNoLimit\""'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "{ role: \"backupNoLimit\", db: \"admin\" }]]" "{ role: \"root\", db: \"admin\" }]]"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "    --oplog --gzip" "    --gzip"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "mongodump --config \"\$cfg\"" "mongodump -p hunter2 --config \"\$cfg\""'
+mut BACKUP         'sub mongo/compose.yml "profiles: [\"backup\"]" "profiles: [\"other\"]"'
+mut UNKNOWN-METRIC 'sub mongo/observability/alerts/mongo.rules.yml "expr: time() - mongo_backup_last_success_timestamp_seconds" "expr: time() - mongo_backup_bogus_seconds"'
+mut ORPHAN-METRIC  'printf "mongo_unused_external_x   # nobody uses me\n" >> mongo/observability/external-metrics.txt'
+mut NO-FIRING-TEST 'sub mongo/observability/alerts/mongo.rules.test.yml "alertname: MongoBackupStale" "alertname: MongoBackupStaleX" all'
+mut RUNBOOK-ANCHOR 'sub mongo/observability/RUNBOOK.md "## MongoBackupStale" "## MongoBackupStalee"'
+mut README-SETTINGS 'sub mongo/README.md "defaultMaxTimeMS" "defaultMaxTime" all'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js ", { role: \"backupNoLimit\", db: \"admin\" }]]" "]]"'
+mut BACKUP         'sub mongo/bootstrap/10-roles.js "actions: [\"bypassDefaultMaxTimeMS\"]" "actions: [\"find\"]"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "  printf \"password:" "  printf \"mongo_backup_last_success_timestamp_seconds 1\\n\" > /tmp/early
+  printf \"password:"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "    --oplog --gzip" "    --gzip # --oplog"'
+mut BACKUP         'sub mongo/compose.yml "secrets: [mongo_ca, mongo_backup_password]" "secrets: [mongo_ca]"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "chmod 0644" "chmod 0600"'
+mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "# mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js"'
+mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "featureCompatibilityVersion" "fcvX" all'
+[ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]

@@ -243,8 +243,11 @@ GATES=(
   "gates-are-driven-modules|bash -c 'rc=0; n=0; for d in prod-new/modules/*/scripts; do [ -d \"\$d\" ] || continue; bash _shared/probes/probe-wiring.sh \"\$d\" || rc=1; n=\$((n+1)); done; [ \"\$n\" -gt 0 ] && [ \"\$rc\" = 0 ]'"
   "db-image-pin|bash prod-new/modules/db-postgres/scripts/db-pin-check.sh prod-new/modules/db-postgres/db/image.lock --compose prod-new/modules/db-postgres/db/compose.yml prod-new/modules/db-postgres/db/compose.timescale.yml"
   "db-test-ci-wired|bash prod-new/modules/db-postgres/scripts/db-ci-wired.sh .github/workflows/pr.yaml"
+  "db-conf-check|bash prod-new/modules/db-postgres/scripts/db-conf-check.sh"
+  "db-migration-lint|bash prod-new/modules/db-postgres/scripts/db-migration-lint.sh --allow-empty prod-new/modules/db-postgres/db/migrations"
   "card-lint|python3 -I -B scripts/card-lint.py prod-architect/cards --index prod-architect/cards/index.tsv --modules prod-new/modules"
   "card-coverage|bash scripts/card-coverage.sh"
+  "skill-audit|python3 -I -B scripts/skill-audit.py"
   "gates-are-driven-ratified|bash _shared/probes/probe-wiring.sh verification/ratified"
   "template-version|bash scripts/template-digest.sh"
   "gap-report-consistent|bash scripts/gap-report-consistency.sh"
@@ -407,9 +410,8 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do
     if [[ "${e%%|*}" == "$1" ]]; then read -ra ws <<<"${e#*|}"; for w in "${ws[@]}"; do CFLAGS+=(--inputs "$w"); done; return 0; fi # MUT:lookup
   done
-  # FIRST SLICE: only the module-local selftests (prod-new/modules/*/scripts/tests/*-selftest.sh) take their inputs from the tsv; every other
-  # row stays uncached here until its own slice lands (delete this case to widen the rule).
-  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac # MUT:slice
+  # Every selftest suite (a path ending in -selftest.sh, wherever it lives) takes its inputs from the tsv; a row that is `.` or `@git` is refused below.
+  case "$1" in *-selftest.sh) ;; *) return 1 ;; esac # MUT:slice
   tsv_row "$1" || return 1 # MUT:tsvlookup
   # the row's pathspecs, then the fixed common inputs (design 2a): the suite file, the runner and the recorder (scripts/lib/** when it exists)
   ws=("${ROW[@]:1}" "$1" scripts/run-once.sh scripts/evidence-record.sh)
@@ -860,10 +862,10 @@ res_for() { local i; RESLINE=""; for (( i = 0; i < ${#RID[@]}; i++ )); do [[ "${
 # cache-hits.tsv beside the results file (record_cache_hit). The attest accepts, for a suite, EITHER an executed line OR exactly one hit record
 # that is well-formed (12 hex key, THIS run id, mode readonly or verify), under GATE_CACHE_CI=1, for a suite the CURRENT rule says is cacheable.
 # Both for one suite, a record for a suite that is not cacheable (forged or stale sidecar), or a malformed record: the attest FAILS.
-suite_cacheable() { # SUITE: 0 when the current rule caches it (an explicit CACHED_SUITES entry, or a measured module-local row)
+suite_cacheable() { # SUITE: 0 when the current rule caches it (an explicit CACHED_SUITES entry, or a measured row of the tsv)
   local e
   for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do [[ "${e%%|*}" == "$1" ]] && return 0; done
-  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac
+  case "$1" in *-selftest.sh) ;; *) return 1 ;; esac # MUT:slice2
   tsv_row "$1"
 }
 hits_file() { local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}"; case "$f" in */*) printf '%s' "${f%/*}/cache-hits.tsv" ;; *) printf 'cache-hits.tsv' ;; esac; }
@@ -872,7 +874,7 @@ hit_for() { # SUITE: 0 usable hit; 1 no usable record; 2 the record's key is not
   [[ -f "$f" && "${GATE_CACHE_CI:-}" == 1 && -n "${EVIDENCE_RUN_ID:-}" ]] || return 1
   n=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 5 && $1 == "v1" && $2 == t && $3 ~ /^[0-9a-f]{12}$/ && $4 == run && ($5 == "readonly" || $5 == "verify") { c++; k = $3 } END { if (c == 1) print k }' "$f")
   [[ -n "$n" ]] || return 1
-  kk=""; [[ ! -f "$kf" ]] || kk=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 4 && $1 == "v1" && $2 == t && $4 == run { print $3 }' "$kf")
+  kk=""; [[ ! -f "$kf" ]] || kk=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 4 && $1 == "v1" && $2 == t && $4 == run { print $3 }' "$kf") # MUT:keyrun
   [[ "$kk" == "$n" ]] || return 2 # MUT:keycmp
   return 0
 }

@@ -9,8 +9,15 @@
 #   --lock     the image lock (default: OBS_DIR/image.lock)
 #
 # Rules (each finding is one `FAIL <RULE>: ...` line; exit 1 if any):
-#   UNKNOWN-METRIC   an alert expression uses a metric that is not in required-metrics.txt
+#   UNKNOWN-METRIC   an alert expression uses a metric that is in neither required-metrics.txt nor
+#                    external-metrics.txt
 #   ORPHAN-METRIC    a required metric is used by no alert and is not marked `dashboard-only`
+#   EXTERNAL-ORPHAN  an external metric (external-metrics.txt: written by something other than the
+#                    exporter, e.g. a textfile collector, so the scrape test cannot require it) is
+#                    used by no alert; EXTERNAL-OVERLAP: it is also in required-metrics.txt
+#   EXTERNAL-WRITER  bootstrap/backup.sh is missing, or, with its comments removed, never mentions an
+#                    external metric, so nothing writes the series the alert watches; it is also a
+#                    finding when backup.sh does not exist at all while external metrics are listed
 #   NO-FIRING-TEST   an alert has no test case in which it fires
 #   NO-QUIET-TEST    an alert has no test case in which it does not fire
 #   ANNOTATION       an alert lacks severity / summary / description / runbook
@@ -179,6 +186,29 @@ for n, raw in enumerate(read(os.path.join(obs, "required-metrics.txt")).splitlin
     required[name] = "dashboard-only" in comment.lower()
 if not required:
     die("required-metrics.txt lists no metric")
+
+# ---- external-metrics.txt ---------------------------------------------------------
+# Series an alert uses that the exporter does NOT produce (the backup stamp is written by
+# bootstrap/backup.sh into a textfile collector directory). Same line format as above. They are
+# exempt from the scrape requirement (db-scrape-test.sh reads required-metrics.txt only), so the
+# price is two rules below: an external metric must be used by an alert, and its writer must exist.
+external = {}  # name -> line number
+for n, raw in enumerate(read(os.path.join(obs, "external-metrics.txt")).splitlines(), 1):
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        continue
+    name, _, comment = line.partition("#")
+    name = name.strip()
+    if not re.fullmatch(r"[a-zA-Z_:][a-zA-Z0-9_:]*", name):
+        fail("REQUIRED-FORMAT", f"external-metrics.txt:{n}: `{name}` is not a metric name")
+        continue
+    if name in external:
+        fail("REQUIRED-FORMAT", f"external-metrics.txt:{n}: `{name}` is listed twice")
+    if not comment.strip():
+        fail("REQUIRED-FORMAT", f"external-metrics.txt:{n}: `{name}` has no reason after `#`")
+    if name in required:
+        fail("EXTERNAL-OVERLAP", f"external-metrics.txt:{n}: `{name}` is also in required-metrics.txt (the scrape test would demand a series only a textfile writes)")
+    external[name] = n
 
 # ---- PromQL metric names ---------------------------------------------------------
 # A hand-written PromQL recogniser is a liability, so this one REFUSES what it cannot see
@@ -416,8 +446,8 @@ for name, r in alerts.items():
     used |= ms
     for rule_name, why in refused:
         fail(rule_name, f"alert {name}: {why}")
-    for m in sorted(ms - set(required)):
-        fail("UNKNOWN-METRIC", f"alert {name} uses `{m}`, which is not in required-metrics.txt")
+    for m in sorted(ms - set(required) - set(external)):
+        fail("UNKNOWN-METRIC", f"alert {name} uses `{m}`, which is in neither required-metrics.txt nor external-metrics.txt")
     labels = r.get("labels") or {}
     ann = r.get("annotations") or {}
     if labels.get("severity") not in SEVERITIES:
@@ -438,6 +468,47 @@ for name, r in alerts.items():
 for m, dash in sorted(required.items()):
     if m not in used and not dash:
         fail("ORPHAN-METRIC", f"required metric `{m}` is used by no alert and is not marked dashboard-only")
+
+for m in sorted(external):
+    if m not in used:
+        fail("EXTERNAL-ORPHAN", f"external metric `{m}` is used by no alert")
+
+
+def code_only(sh):
+    """The shell text with comments removed: a `#` that starts a word outside quotes runs to the
+    end of the line. A name that appears only in a comment must not satisfy a check."""
+    out = []
+    for ln in sh.splitlines():
+        q, buf, prev = "", [], " "
+        for ch in ln:
+            if q:
+                if ch == q:
+                    q = ""
+            elif ch in "'\"":
+                q = ch
+            elif ch == "#" and prev in " \t;&|(":
+                break
+            buf.append(ch)
+            prev = ch
+        out.append("".join(buf))
+    return "\n".join(out)
+
+
+# The writer of the external series: bootstrap/backup.sh (db/bootstrap/ is the sibling of this
+# directory). Read through open() so a missing file is a finding (EXTERNAL-WRITER), never a silent pass.
+_writer = os.path.join(os.path.dirname(os.path.abspath(obs)), "bootstrap", "backup.sh")
+try:
+    with open(_writer, encoding="utf-8") as _f:
+        _writer_code = code_only(_f.read())
+except FileNotFoundError:
+    _writer_code = None
+if _writer_code is None:
+    if external:
+        fail("EXTERNAL-WRITER", "db/bootstrap/backup.sh does not exist, so nothing writes the external metric(s) " + ", ".join(sorted(external)))
+else:
+    for m in sorted(external):
+        if not re.search(r"(?<![\w:])" + re.escape(m) + r"(?![\w:])", _writer_code):
+            fail("EXTERNAL-WRITER", f"external metric `{m}` is not written by bootstrap/backup.sh (its comments do not count)")
 
 # `promtool check rules` catches what the extractor cannot: a syntactically broken expression.
 promtool = shutil.which("promtool")

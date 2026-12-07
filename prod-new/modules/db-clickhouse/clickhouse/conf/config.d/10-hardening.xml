@@ -1,0 +1,88 @@
+<clickhouse>
+    <!-- Every plaintext port of the stock config is removed; TLS ports are the only client doors. -->
+    <http_port remove="1"/>
+    <tcp_port remove="1"/>
+    <mysql_port remove="1"/>
+    <postgresql_port remove="1"/>
+    <interserver_http_port remove="1"/>
+    <https_port>8443</https_port>
+    <tcp_port_secure>9440</tcp_port_secure>
+    <!-- No account may exist without a password, or with one stored in clear text. -->
+    <allow_no_password>0</allow_no_password>
+    <allow_plaintext_password>0</allow_plaintext_password>
+    <allow_implicit_no_password>0</allow_implicit_no_password>
+    <openSSL>
+        <server>
+            <certificateFile>/run/secrets/ch_server_cert</certificateFile>
+            <privateKeyFile>/run/secrets/ch_server_key</privateKeyFile>
+            <caConfig>/run/secrets/ch_ca</caConfig>
+            <verificationMode>none</verificationMode>
+            <loadDefaultCAFile>false</loadDefaultCAFile>
+            <cacheSessions>true</cacheSessions>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+            <preferServerCiphers>true</preferServerCiphers>
+        </server>
+    </openSSL>
+    <!-- Substitution file for the admin password HASH only (users.d/10-users.xml reads it with incl=). -->
+    <include_from>/run/secrets/ch_admin_hash</include_from>
+    <logger>
+        <level>information</level>
+        <console>1</console>
+    </logger>
+    <timezone>UTC</timezone>
+    <max_connections>512</max_connections>
+    <max_concurrent_queries>64</max_concurrent_queries>
+    <max_server_memory_usage_to_ram_ratio>0.8</max_server_memory_usage_to_ram_ratio>
+    <!-- The built-in Prometheus endpoint: the ONLY plaintext listener, never published, scraped from the compose network. -->
+    <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>9363</port>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+        <errors>true</errors>
+    </prometheus>
+    <!-- Backup freshness for Prometheus, served from the HTTPS port by a fixed query (the server has no backup-age metric of its own).
+         It needs a login: the monitor account, SELECT on system.backups only. Zero when there is no successful backup since start. -->
+    <http_handlers>
+        <rule>
+            <url>/metrics/backup</url>
+            <methods>GET</methods>
+            <handler>
+                <type>predefined_query_handler</type>
+                <query>SELECT arrayJoin([concat('clickhouse_backup_last_success_timestamp_seconds ', toString(toUnixTimestamp(coalesce(maxIf(end_time, status = 'BACKUP_CREATED'), toDateTime(0))))), concat('clickhouse_backup_failed_total ', toString(countIf(status = 'BACKUP_FAILED')))]) FROM system.backups</query>
+                <content_type>text/plain; version=0.0.4</content_type>
+            </handler>
+        </rule>
+        <defaults/>
+    </http_handlers>
+    <storage_configuration>
+        <disks>
+            <backups>
+                <type>local</type>
+                <path>/backups/</path>
+            </backups>
+        </disks>
+    </storage_configuration>
+    <backups>
+        <allowed_disk>backups</allowed_disk>
+        <allowed_path>/backups/</allowed_path>
+    </backups>
+    <!-- Fail loudly before a table drowns in parts: the stock thresholds (1000 delay / 3000 throw) are far too late for one node. -->
+    <merge_tree>
+        <parts_to_delay_insert>150</parts_to_delay_insert>
+        <parts_to_throw_insert>300</parts_to_throw_insert>
+    </merge_tree>
+    <query_log>
+        <database>system</database>
+        <table>query_log</table>
+        <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </query_log>
+    <part_log>
+        <database>system</database>
+        <table>part_log</table>
+        <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </part_log>
+</clickhouse>

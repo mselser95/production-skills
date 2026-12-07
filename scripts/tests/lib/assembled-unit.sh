@@ -7,6 +7,16 @@
 # Every module-selftest run whose result is asserted keeps its FULL output: on a failure the last 40 lines are printed.
 # derived-from: scripts/assemble.py (module.json at a module root is always excluded; repo.yaml is generated in layout monorepo) -- candidate, pinning: false, ttl: 2027-06-30
 
+# The monorepo layout is assembled WITH a real sibling service unit: a unit check that walks the repository root instead of its own directory
+# reads the service's scripts and goes red here, which a lone-unit repository never shows.
+# It also carries two modules that OWN root scripts/ files (cache-redis, broker-nats): a check that scans the shared root scripts/ judges their
+# files and goes red. A row for one of those two modules leaves it out of its own sibling list (no module twice).
+AU_SIBLING=(--unit service-go:catalog --slot OWNER=acme --slot SERVICE=catalog)
+au_siblings() { local x; printf '%s\n' "${AU_SIBLING[@]}"; for x in cache-redis broker-nats; do [ "$x" = "$1" ] || printf '%s\n%s\n' --module "$x"; done; }
+# `norepo:<reason>` is a deviation, so it is narrow: a non-empty reason, and only a module listed here (a unit whose check never reads repo.yaml).
+AU_NOREPO_ALLOW=" db-opensearch "
+# au_norepo_ok MODULE TOL: 0 when TOL is a well-formed norepo declaration of an allowed module
+au_norepo_ok() { local reason=${2#norepo:}; [ "$reason" != "$2" ] && [ -n "${reason//[[:space:]]/}" ] && case "$AU_NOREPO_ALLOW" in *" $1 "*) return 0;; esac; return 1; }
 au_init() {
   umask 022
   here="$(cd "$(dirname "${BASH_SOURCE[1]}")/../.." && pwd)"
@@ -26,13 +36,20 @@ sys.exit(1) if s.count(a) != 1 else open(p, "w").write(s.replace(a, b))
 PY
 }
 
-# module|unit|check|module selftest|green line|file to delete|manifest-on flip (old|new)|unit breakage (old|new)|root-arg style|unit kind|unit language
+# module|unit|check|module selftest|green line|file to delete|manifest-on flip (old|new)|unit breakage (old|new)|root-arg style|unit kind|unit language|tol
+# tol: `1` = the unit's own check-fast reads a repo.yaml in block style / reordered keys, so those two cases RUN. Anything else is the REASON they
+# are skipped (a string without `|`; `norepo:<reason>` for a unit whose check never reads repo.yaml: it skips all four repo.yaml cases, each visibly): each skipped case prints `skip <module>: <case>: <reason>` and counts in the final `skipped` total. A bare `0`
+# or an empty field is a FAIL: a skip with no stated reason is silent by another name.
 RUN=(
  "db-sqlite|sqlite|sqlite-check.sh|sqlite-selftest.sh|^FAIL 0\$|pragmas.sql|ONLY=\"\"; MANIFEST=\"\"|ONLY=\"\"; MANIFEST=1|\"language\":\"sqlite\"|\"language\":\"zz\"|flag|database|sqlite|1"
  "db-mongo|mongo|mongo-check.sh|mongo-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=\"\"|MANIFEST=1|\"language\": \"mongodb\"|\"language\": \"zz\"|flag|database|mongodb|1"
  "broker-nats|nats|nats-check.sh|nats-selftest.sh|^nats-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=1; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|nats|1"
  "cache-redis|redis|cache-check.sh|cache-selftest.sh|^cache-check: OK\$|README.md|MANIFEST=\"\"; DIR=\"\"|MANIFEST=1; DIR=\"\"|\"language\": \"redis\"|\"language\": \"zz\"|pos|cache|redis|1"
- "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|0"
+ "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|1"
+ "db-opensearch|opensearch|opensearch-check.sh|opensearch-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"opensearch\"|\"language\": \"zz\"|flag|database|opensearch|norepo:the unit check-fast does not read repo.yaml (the root monorepo_check owns the unit entry)"
+ "db-cassandra|cassandra|cassandra-check.sh|cassandra-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"cassandra\"|\"language\": \"zz\"|flag|database|cassandra|1"
+ "db-sqlserver|sqlserver|sqlserver-check.sh|sqlserver-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"sqlserver\"|\"language\": \"zz\"|flag|database|sqlserver|1"
+ "db-clickhouse|clickhouse|clickhouse-check.sh|clickhouse-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"clickhouse\"|\"language\": \"zz\"|flag|database|clickhouse|repo.yaml reader accepts flow style only until it adopts the shared parser"
  "broker-sqs|sqs|sqs-check.sh|-|^sqs-check: 0 FAIL\$|image.lock||||||||"
 )
 SKIP=(
@@ -65,9 +82,10 @@ au_check_body() {
   [ -f "$mod/scripts/$chk" ] || { fail "$m: module present" "$mod"; return; }
   runchk() { local root=$1; shift; if [ "$style" = flag ]; then bash "$root/scripts/$chk" "$@" --root "$root"; else bash "$root/scripts/$chk" "$@" "$root"; fi; }
 
+  local sib; mapfile -t sib < <(au_siblings "$m")
   for layout in monorepo single; do
     asm="$tmp/$m-$layout"
-    if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo); else extra=(--module "$m"); fi
+    if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo "${sib[@]}"); else extra=(--module "$m"); fi
     if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout "$layout" "${extra[@]}" >"$o.asm" 2>&1; then
       fail "$m/$layout: assemble" "$(tail -n 1 "$o.asm")"; return; fi
     [ ! -e "$asm/module.json" ] && [ ! -e "$asm/$u/module.json" ] || { fail "$m/$layout: premise: module.json is not placed"; return; }
@@ -85,7 +103,7 @@ au_check_body() {
   done
 
   [ -n "$flipold" ] || return 0
-  # repo.yaml unit entry (monorepo layout): tolerant of block style and key order, strict about values
+  # repo.yaml unit entry (monorepo layout): a row with tol=1 must accept block style and reordered keys; every row must refuse a wrong value
   ry() { # name, want (green|red), python body editing `t` (the file text)
     local c="$tmp/y-$m-$1"; rm -rf "$c"; cp -R "$tmp/$m-monorepo" "$c"
     python3 -I - "$c/repo.yaml" "$u" "$kind" "$lang" "$3" <<'PY' || { fail "$m: repo.yaml case $1 applied"; return; }
@@ -103,7 +121,13 @@ PY
     make -C "$c/$u" check-fast >"$o" 2>&1; local rc=$?
     if [ "$2" = green ]; then green "$m: repo.yaml $3 accepted" "$o" $rc "$gl"; else red "$m: repo.yaml $3 refused" "$o" $rc "$gl" 'repo\.yaml|REPO-YAML|repo-yaml'; fi
   }
-  [ "$tol" = 1 ] && { ry 1 green block; ry 2 green reorder; }; ry 3 red badlang; ry 4 red badpath
+  if [ "${tol#norepo:}" != "$tol" ] && ! au_norepo_ok "$m" "$tol"; then fail "$m: tol '$tol' is refused: norepo needs a non-empty reason and a module on the allowlist ($AU_NOREPO_ALLOW)"
+  elif [ "${tol#norepo:}" != "$tol" ]; then  # the unit's check never reads repo.yaml: all four repo.yaml cases are skipped, each visibly, with the reason
+    for c in "block style accepted" "reordered keys accepted" "wrong language refused" "wrong path refused"; do echo "skip $m: repo.yaml $c: ${tol#norepo:}"; done
+  elif [ "$tol" = 1 ]; then ry 1 green block; ry 2 green reorder
+  elif [ -z "$tol" ] || [ "$tol" = 0 ]; then fail "$m: tol is '${tol}': a skipped repo.yaml case needs a reason string"
+  else echo "skip $m: repo.yaml block style accepted: $tol"; echo "skip $m: repo.yaml reordered keys accepted: $tol"; fi
+  if [ "${tol#norepo:}" = "$tol" ]; then ry 3 red badlang; ry 4 red badpath; fi
 
   # module tree
   cp -R "$mod" "$tmp/t-$m"; runchk "$tmp/t-$m" --manifest >"$o" 2>&1; green "$m: module tree --manifest is green" "$o" $? "$gl"
@@ -124,8 +148,101 @@ PY
   probe "$tmp/t-$m" && pass "$m: the module tree selftest announces 'manifest cases: run'" || fail "$m: the module tree selftest announces 'manifest cases: run'"
   probe "$tmp/d-$m" && fail "$m: mutation: the same assertion on a copy without module.json goes RED" || pass "$m: mutation: the same assertion on a copy without module.json goes RED"
   code=$(grep -v '^[[:space:]]*#' "$mod/scripts/tests/$st")
-  grep -Eq '(MANI=--manifest|MF=\(--manifest\))' <<<"$code" && grep -Eq '(CHECK|check)" .*\$\{(MANI|MF)' <<<"$code" \
+  # two spellings, recognised by au_flag_passed (below): the flag array, or, for a check that runs one process over a batch file, MF=1 whose value
+  # is WRITTEN INTO the batch line
+  au_flag_passed "$code" \
     && pass "$m: the module selftest passes --manifest on a non-comment invocation" || fail "$m: the module selftest passes --manifest on a non-comment invocation" "$st"
+}
+
+# au_flag_passed SOURCE: does a module selftest (comment lines already removed) pass the manifest flag to its check? Two spellings.
+# (1) flag array: MANI=--manifest / MF=(--manifest) set, and a `CHECK`/`check` invocation that expands it.
+# (2) batch: MF=1 set under the module.json test, the check run with `--batch <file>`, and the batch line written by an `open(batch, "w").write(`
+#     whose argument (before any inline comment) carries the EXACT tuple `(r, 1 if MF else 0)` for each root: the VALUE written must be that
+#     expression (a 0 beside a dead `_k = 1 if MF else 0`, or `0 * (1 if MF else 0)`, is refused). A text match, by design: the cheap behavioural
+#     probe (the count-only hook) never runs the batch, so it cannot see the column; the full behaviour is the module's own CI job.
+# one docker call carrying `promtool check rules <args without ; | &> && promtool test rules`: the test runs whenever the check passes
+AU_PROMTOOL_BOTH='check rules[^;|&]*&&[^;|&]*promtool test rules'
+au_flag_passed() {
+  { grep -Eq '(MANI=--manifest|MF=\(--manifest\))' <<<"$1" && grep -Eq '(CHECK|check)" .*\$\{(MANI|MF)' <<<"$1"; } \
+    || { grep -Eq 'if \[ -f "\$MOD/module\.json" \]; then MF=1;' <<<"$1" && grep -Eq '"--batch", *batch' <<<"$1" \
+         && grep -Eq 'open\(batch, *"w"\)\.write\([^#]*\(r, 1 if MF else 0\) for r, _, _ in roots' <<<"$1"; } \
+    || au_flag_passed_rows "$1"
+}
+# the third spelling (db-sqlserver): the shell announces MF=1 and hands "$MF" to the one python process, whose mutant rows are appended with
+# `1 if MF else 0` and checked by ONE `--batch` call. Every line is anchored at both ends, so a trailing `; _k = ...`, an inline comment or a dead copy of
+# the expression elsewhere does not satisfy it.
+# au_live_lines TEXT: TEXT without comment lines and without the bodies of DEAD heredocs (`: <<'X' ... X`, the no-op command); the body of a heredoc a real
+# command reads (`exec python3 - ... <<'PY'`) is live code and stays.
+au_live_lines() {
+  awk -v q="'" '
+    dead { t = $0; if (dh_dash) sub(/^[ \t]+/, "", t); if (t == tag) dead = 0; next }
+    /^[[:space:]]*#/ { next }
+    match($0, /^[[:space:]]*:[[:space:]]+<<-?[[:space:]]*["\047]?[A-Za-z_][A-Za-z0-9_]*["\047]?/) {
+      d = substr($0, RSTART, RLENGTH); dh_dash = (d ~ /<<-/); gsub(/^.*<<-?[[:space:]]*["\047]?|["\047]$/, "", d); tag = d; dead = 1; next }
+    { print }' <<<"$1"
+}
+au_flag_passed_rows() {
+  local live; live=$(au_live_lines "$1"); set -- "$live"
+  grep -Eq '^if \[ -f "\$MOD/module\.json" \]; then MF=1;' <<<"$1" \
+    && grep -Eq '^exec python3 -I - "\$MOD" "\$CHECK" "\$T" "\$MF" ' <<<"$1" \
+    && grep -Eq '^MOD, CHECK, T, MF, ONLY = sys\.argv\[1\], sys\.argv\[2\], sys\.argv\[3\], sys\.argv\[4\] == "1", sys\.argv\[5\]$' <<<"$1" \
+    && grep -Eq '^[[:space:]]*lines\.append\("%s\\t%d\\t" % \(d, 1 if MF else 0\)\); meta\.append\(\(kind, name, rule, frag, d\)\)$' <<<"$1" \
+    && grep -Eq '^r = subprocess\.run\(\["bash", CHECK, "--batch", os\.path\.join\(T, "batch\.txt"\)\], ' <<<"$1"
+}
+# au_lib_selftest: the recogniser above against the real selftest (accepted) and the evasions (each refused). Called by three suites (clickhouse, cassandra, sqlserver), so its cases count once in each.
+au_lib_selftest() {
+  au_norepo_ok db-opensearch "norepo:a reason" && pass "lib: norepo with a reason on an allowed module is accepted" || fail "lib: norepo with a reason on an allowed module is accepted"
+  au_norepo_ok db-opensearch "norepo:" && fail "lib: norepo with an EMPTY reason is refused" || pass "lib: norepo with an EMPTY reason is refused"
+  au_norepo_ok db-opensearch "norepo:   " && fail "lib: norepo with a blank reason is refused" || pass "lib: norepo with a blank reason is refused"
+  au_norepo_ok db-mysql "norepo:a reason" && fail "lib: norepo on a module outside the allowlist is refused" || pass "lib: norepo on a module outside the allowlist is refused"
+
+  local f="$mods_dir/db-clickhouse/scripts/tests/clickhouse-selftest.sh" src
+  src=$(grep -v '^[[:space:]]*#' "$f")
+  au_flag_passed "$src" && pass "lib: the real clickhouse selftest passes the manifest flag (accepted)" || fail "lib: the real clickhouse selftest is recognised"
+  # evasion 1: the batch line carries 0 and a dead `_keep = 1 if MF else 0` line satisfies a loose grep
+  local ev1=${src//\(r, 1 if MF else 0\)/(r, 0)}
+  [ "$ev1" != "$src" ] || { fail "lib: evasion 1 applied"; return; }
+  ev1="$ev1"$'\n_keep = 1 if MF else 0'
+  au_flag_passed "$ev1" && fail "lib: evasion (batch writes 0, dead '1 if MF else 0' line) is refused" || pass "lib: evasion (batch writes 0, dead '1 if MF else 0' line) is refused"
+  # evasion 2: the expression only in an inline comment of the write line
+  local ev2=${src//\(r, 1 if MF else 0\)/(r, 0)  # 1 if MF else 0}
+  [ "$ev2" != "$src" ] || { fail "lib: evasion 2 applied"; return; }
+  au_flag_passed "$ev2" && fail "lib: evasion (expression only in an inline comment) is refused" || pass "lib: evasion (expression only in an inline comment) is refused"
+  # evasion 3: the value is multiplied away; evasion 4: a 0 in the tuple, the expression on the same line after a `;`
+  local ev3=${src//\(r, 1 if MF else 0\)/(r, 0 * (1 if MF else 0))}
+  [ "$ev3" != "$src" ] || { fail "lib: evasion 3 applied"; return; }
+  au_flag_passed "$ev3" && fail "lib: evasion (0 * (1 if MF else 0)) is refused" || pass "lib: evasion (0 * (1 if MF else 0)) is refused"
+  local ev4=${src//\(r, 1 if MF else 0\)/(r, 0)}; ev4=${ev4//for r, _, _ in roots))/for r, _, _ in roots)); _k = 1 if MF else 0}
+  [ "$ev4" != "$src" ] || { fail "lib: evasion 4 applied"; return; }
+  au_flag_passed "$ev4" && fail "lib: evasion (0 in the tuple, '; _k = 1 if MF else 0' on the same line) is refused" || pass "lib: evasion (0 in the tuple, '; _k = 1 if MF else 0' on the same line) is refused"
+  # the db-sqlserver spelling (rows appended with `1 if MF else 0`, one --batch call): the real selftest is accepted, each evasion refused
+  local f2="$mods_dir/db-sqlserver/scripts/tests/sqlserver-selftest.sh" src2 ev
+  src2=$(grep -v '^[[:space:]]*#' "$f2")
+  au_flag_passed "$src2" && pass "lib: the real sqlserver selftest passes the manifest flag (accepted)" || fail "lib: the real sqlserver selftest is recognised"
+  ev=${src2//\(d, 1 if MF else 0\)); meta/\(d, 0)); meta}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 1 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (the mutant rows carry 0) is refused" || pass "lib: rows evasion (the mutant rows carry 0) is refused"
+  ev=${src2//\(d, 1 if MF else 0\)); meta.append\(\(kind, name, rule, frag, d\)\)/\(d, 0)); meta.append((kind, name, rule, frag, d))  # (d, 1 if MF else 0)}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 2 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (the expression only in an inline comment) is refused" || pass "lib: rows evasion (the expression only in an inline comment) is refused"
+  ev=${src2//then MF=1;/then MF=0;}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 3 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (the shell announces MF=0) is refused" || pass "lib: rows evasion (the shell announces MF=0) is refused"
+  local pb='"--batch", os.path.join' pn='"--batchless", os.path.join'; ev=${src2//"$pb"/"$pn"}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 4 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (no --batch call) is refused" || pass "lib: rows evasion (no --batch call) is refused"
+  # the dead-heredoc evasion: the five anchored lines present only inside `: <<'X' ... X` (the real script's own python heredoc is live and kept)
+  ev=$(grep -Ev '^(if \[ -f "\$MOD/module\.json"|exec python3 -I - |MOD, CHECK, T, MF, ONLY = |[[:space:]]*lines\.append\("%s\\t%d|r = subprocess\.run\(\["bash", CHECK, "--batch")' <<<"$src2")
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 5 applied"; return; }
+  ev=$(printf '%s\n' "$ev" ": <<'X'" "$(grep -E '^(if \[ -f "\$MOD/module\.json"|exec python3 -I - |MOD, CHECK, T, MF, ONLY = |[[:space:]]*lines\.append\("%s\\t%d|r = subprocess\.run\(\["bash", CHECK, "--batch")' <<<"$src2")" "X")
+  au_flag_passed "$ev" && fail "lib: rows evasion (the five lines only inside a dead : <<'X' heredoc) is refused" || pass "lib: rows evasion (the five lines only inside a dead : <<'X' heredoc) is refused"
+  # the promtool single-call form: `&&` keeps the test reachable (accepted); `||`, `;`, `|` are refused. NOTE `check rules a ; true ; promtool test rules` in ONE call
+  # was never accepted on origin/master either (master required two calls, n>=2); it stays refused here.
+  local sep
+  printf '%s\n' "sh -c promtool check rules a.yml && promtool test rules t.yml" | grep -Eq "$AU_PROMTOOL_BOTH" && pass "lib: promtool check && test in one call is accepted" || fail "lib: promtool check && test in one call is accepted"
+  for sep in '||' ';' '| tee x ;' '& ' '; true ;'; do
+    printf '%s\n' "sh -c promtool check rules a.yml $sep promtool test rules t.yml" | grep -Eq "$AU_PROMTOOL_BOTH" && fail "lib: promtool check '$sep' test in one call is refused" || pass "lib: promtool check '$sep' test in one call is refused"
+  done
 }
 
 au_shim() {
@@ -133,10 +250,15 @@ mkdir -p "$tmp/shim"
 printf '#!/bin/sh\necho "$*" >> "$DOCKER_SHIM_LOG"\nexit 0\n' > "$tmp/shim/docker"; chmod +x "$tmp/shim/docker"
 }
 count() { grep -oE '[0-9]+ ok' "$1" | tail -n 1 | grep -oE '[0-9]+'; }
-# guard TREE_OUT ASM_OUT: the tree announces the manifest cases and runs strictly more cases than the assembled repo
+# tcount FILE: the `would run: N ok` line a module selftest prints under SELFTEST_COUNT_ONLY=1 (it counts the cases of the SAME table that drives the
+# full run, with the same --manifest gate, and executes none). The full tree run is the module's own CI job; this suite takes the tree-side facts from the hook.
+tcount() { sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p' "$1" | tail -n 1; }
+# guard TREE_FACTS ASM_OUT cnt: the tree announces the manifest cases and WOULD run strictly more cases than the assembled repo ran
 # (broker-nats has no case that reads module.json beyond the --manifest rule itself, so its count is the same either way: marker only)
-guard() { grep -qx 'manifest cases: run' "$1" && grep -qx 'manifest cases: skipped (no module.json: assembled repository)' "$2" \
-  && { [ "$3" = 0 ] || [ "$(count "$1")" -gt "$(count "$2")" ]; }; }
+guard() { local t; grep -qx 'manifest cases: run' "$1" && grep -qx 'manifest cases: skipped (no module.json: assembled repository)' "$2" \
+  && { [ "$3" = 0 ] || { t=$(tcount "$1"); [ -n "$t" ] && [ "$t" -gt "$(count "$2")" ]; }; }; }
+# facts DIR OUT cnt: tree-side facts without running the cases (count-only hook, or the announcement alone where the count is not compared)
+facts() { local h=SELFTEST_ANNOUNCE_ONLY; [ "$3" = 0 ] || h=SELFTEST_COUNT_ONLY; env "$h=1" timeout -s KILL 30 bash "$1/scripts/tests/$st" >"$2" 2>&1; }
 
 # module|unit|module selftest|lock (relative to the unit)|verify under the shim (1)|verify runs the module selftest (1)|counts differ (1)
 ROWS=(
@@ -145,16 +267,18 @@ ROWS=(
  "broker-nats|nats|nats-selftest.sh||0|0|0"
  "cache-redis|redis|cache-selftest.sh|observability/image.lock|1|0|1"
  "db-mysql|mysql|mysql-selftest.sh|observability/image.lock|1|1|1"
+ "db-clickhouse|clickhouse|clickhouse-selftest.sh|observability/image.lock|1|1|1"
+ "db-opensearch|opensearch|opensearch-selftest.sh|observability/image.lock|1|1|1"
+ "db-cassandra|cassandra|cassandra-selftest.sh|observability/image.lock|1|1|1"
+ "db-sqlserver|sqlserver|sqlserver-selftest.sh|observability/image.lock|1|1|0"
 )
 au_verify_body() {
-  local row=$1
+  local row=$1 sib
   IFS='|' read -r m u st lock verify stinv cnt <<<"$row"
-  mod="$mods_dir/$m"; asm="$tmp/v-$m"
-  if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo >"$tmp/$m.asmout" 2>&1; then
+  mod="$mods_dir/$m"; asm="$tmp/v-$m"; mapfile -t sib < <(au_siblings "$m")
+  if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo "${sib[@]}" >"$tmp/$m.asmout" 2>&1; then
     fail "$m: assemble" "$(tail -n 1 "$tmp/$m.asmout")"; return; fi
   cp -R "$mod" "$tmp/vt-$m"
-  # tree run and assembled run in parallel (they are independent)
-  ( bash "$tmp/vt-$m/scripts/tests/$st" >"$tmp/$m.tree" 2>&1; echo $? >"$tmp/$m.tree.rc" ) &
   : >"$tmp/$m.dlog"
   if [ "$verify" = 1 ]; then
     ( PATH="$tmp/shim:$PATH" DOCKER_SHIM_LOG="$tmp/$m.dlog" make -C "$asm/$u" verify >"$tmp/$m.vout" 2>&1; echo $? >"$tmp/$m.vout.rc" ) &
@@ -165,13 +289,18 @@ au_verify_body() {
   wait
   if [ "$stinv" = 1 ]; then cp "$tmp/$m.vout" "$tmp/$m.asm"; cp "$tmp/$m.vout.rc" "$tmp/$m.asm.rc"; fi
   if [ "$verify" = 1 ]; then [ "$(cat "$tmp/$m.vout.rc")" = 0 ] && pass "$m: assembled make verify (docker shim) exits 0" || fail "$m: assembled make verify (docker shim) exits 0" "$(tail -n 3 "$tmp/$m.vout" | tr '\n' ' ')"; fi
-  [ "$(cat "$tmp/$m.tree.rc")" = 0 ] && pass "$m: module tree selftest passes" || fail "$m: module tree selftest passes" "$(tail -n 2 "$tmp/$m.tree" | tr '\n' ' ')"
   [ "$(cat "$tmp/$m.asm.rc")" = 0 ] && pass "$m: the module selftest passes in the assembled repo" || fail "$m: the module selftest passes in the assembled repo" "$(tail -n 3 "$tmp/$m.asm" | tr '\n' ' ')"
-  guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree runs the manifest cases ($(count "$tmp/$m.tree")) and the assembled repo skips them ($(count "$tmp/$m.asm"))" \
-    || fail "$m: manifest-case guard" "tree=$(count "$tmp/$m.tree") asm=$(count "$tmp/$m.asm")"
+  facts "$tmp/vt-$m" "$tmp/$m.tree" "$cnt"
+  guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree announces the manifest cases$([ -n "$(tcount "$tmp/$m.tree")" ] && echo " and would run $(tcount "$tmp/$m.tree") ok" || echo " (this module has no count hook, so no would-run figure)"), the assembled repo ran $(count "$tmp/$m.asm") (skips them)" \
+    || fail "$m: manifest-case guard" "tree=$(tcount "$tmp/$m.tree") asm=$(count "$tmp/$m.asm")"
+  if [ "$cnt" = 1 ]; then  # the hook must agree with a real run: counted on the assembled copy, it equals what that copy's full run reported
+    facts "$asm" "$tmp/$m.asmfacts" 1
+    [ "$(tcount "$tmp/$m.asmfacts")" = "$(count "$tmp/$m.asm")" ] && pass "$m: the count-only hook equals the real assembled run ($(count "$tmp/$m.asm"))" \
+      || fail "$m: the count-only hook drifted from the real run" "hook=$(tcount "$tmp/$m.asmfacts") real=$(count "$tmp/$m.asm")"
+  fi
   # mutation: a tree copy that lost module.json must trip the guard
   cp -R "$mod" "$tmp/vd-$m"; rm "$tmp/vd-$m/module.json"
-  bash "$tmp/vd-$m/scripts/tests/$st" >"$tmp/$m.lost" 2>&1
+  facts "$tmp/vd-$m" "$tmp/$m.lost" "$cnt"
   guard "$tmp/$m.lost" "$tmp/$m.asm" "$cnt" && fail "$m: mutation: a module tree without module.json trips the guard" || pass "$m: mutation: a module tree without module.json trips the guard"
   if [ "$verify" = 1 ]; then
     exp=$(python3 -I - "$asm/$u/$lock" <<'PY'
@@ -183,8 +312,10 @@ for l in open(sys.argv[1]):
 print("%s:%s@%s" % (d.get("prometheus.image", "quay.io/prometheus/prometheus"), d["prometheus.tag"], d["prometheus.digest"]))
 PY
 )
-    n=$(grep -c "promtool" "$tmp/$m.dlog"); c=$(grep -c "check rules" "$tmp/$m.dlog"); t=$(grep -c "test rules" "$tmp/$m.dlog"); e=$(grep -c -F -- "$exp" "$tmp/$m.dlog")
-    [ "$n" -ge 2 ] && [ "$c" -ge 1 ] && [ "$t" -ge 1 ] && [ "$e" = "$n" ] && pass "$m: verify called docker $n times, promtool check+test rules, every call on $exp" \
+    n=$(grep -c "promtool" "$tmp/$m.dlog"); c=$(grep -c "check rules" "$tmp/$m.dlog"); t=$(grep -c "test rules" "$tmp/$m.dlog"); e=$(grep -c -F -- "$exp" "$tmp/$m.dlog"); b=$(grep -Ec "$AU_PROMTOOL_BOTH" "$tmp/$m.dlog")
+    # two docker calls (check, test), or ONE call whose single command line runs both, sequenced with `&&` so the test cannot be skipped
+    # (db-sqlserver: `promtool check rules ... && promtool test rules ...`); `||`, `;`, `|` or `&` between them is refused
+    { [ "$n" -ge 2 ] || [ "$b" -ge 1 ]; } && [ "$c" -ge 1 ] && [ "$t" -ge 1 ] && [ "$e" = "$n" ] && pass "$m: verify called docker $n times, promtool check+test rules, every call on $exp" \
       || fail "$m: docker calls" "promtool=$n check=$c test=$t onimage=$e want $exp"
   fi
 }
@@ -194,7 +325,7 @@ au_run_parallel() {
   local fn=$1 row m; shift
   for row in "$@"; do m=${row%%|*}; "$fn" "$row" >"$tmp/res-$fn-$m" 2>&1 & done
   wait
-  for row in "$@"; do m=${row%%|*}; cat "$tmp/res-$fn-$m"; ok=$((ok + $(grep -c '^ok   ' "$tmp/res-$fn-$m"))); bad=$((bad + $(grep -c '^FAIL ' "$tmp/res-$fn-$m"))); done
+  for row in "$@"; do m=${row%%|*}; cat "$tmp/res-$fn-$m"; ok=$((ok + $(grep -c '^ok   ' "$tmp/res-$fn-$m"))); bad=$((bad + $(grep -c '^FAIL ' "$tmp/res-$fn-$m"))); skipped=$((skipped + $(grep -c '^skip ' "$tmp/res-$fn-$m"))); done
 }
 au_finish() {
   echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"

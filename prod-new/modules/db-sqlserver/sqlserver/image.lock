@@ -1,0 +1,14 @@
+# sqlserver/image.lock - the ONE tested SQL Server image. Line oriented `key = value`, `#` comments.
+# Read by scripts/sqlserver-check.sh. Never `latest`; the digest is the amd64 manifest (the image is amd64 only).
+#
+# Policy: SQL Server 2022 on Ubuntu 22.04, cumulative update 27. This image still ships the mssql-tools18 client the module's jobs use
+# (the 2025 images do not). Digest = `docker buildx imagetools inspect mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04`.
+# Licence: the DEVELOPER edition (MSSQL_PID=Developer) is free for development and test and NOT licensed for production use.
+# Running it needs an explicit acceptance of Microsoft's licence terms (ACCEPT_EULA=Y exported by the person who accepts them).
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-07
+
+sqlserver.image = mcr.microsoft.com/mssql/server
+sqlserver.tag = 2022-CU27-ubuntu-22.04
+sqlserver.digest = sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090

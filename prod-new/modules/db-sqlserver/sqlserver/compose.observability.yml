@@ -1,0 +1,48 @@
+# Overlay (`bash bootstrap/dc.sh --obs up -d`): a SQL exporter and a Prometheus server in the SQL Server container's network namespace, so the exporter
+# reaches the server on localhost and nothing is published. The exporter logs in as `monitor` (VIEW SERVER STATE only) over verified TLS; its whole
+# configuration, DSN with the password included, is ONE secret FILE (mssql_exporter_config, written by tls-init.sh): no password in env or argv.
+services:
+  exporter:
+    image: docker.io/burningalchemist/sql_exporter:0.24.14@sha256:9ca0661972dbe8a31b7ebe38f9e3fe11699a1e0104a3bd887701cf9fc7d89e82
+    command:
+      - --config.file=/run/secrets/mssql_exporter_config
+      - --web.listen-address=:9399
+    network_mode: "service:sqlserver"
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 100
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./observability/mssql.collector.yml:/etc/sql_exporter/mssql.collector.yml:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    secrets: [mssql_ca, mssql_exporter_config]
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/tmp/tsdb
+      - --web.listen-address=:9090
+    network_mode: "service:sqlserver"
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 200
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts/mssql.rules.yml:/etc/prometheus/mssql.rules.yml:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+secrets:
+  mssql_exporter_config:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_exporter_config

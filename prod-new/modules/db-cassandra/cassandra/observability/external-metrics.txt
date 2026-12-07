@@ -1,0 +1,2 @@
+# external-metrics.txt - series an alert uses that the JMX exporter does not produce. Format: `name   # why`.
+cassandra_backup_last_success_timestamp_seconds   # written by bootstrap/backup.sh to /backups/backup_last_success.prom; the operator textfile collector scrapes it

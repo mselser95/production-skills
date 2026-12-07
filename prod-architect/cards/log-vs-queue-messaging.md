@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: partitioned log versus work queue versus subject-routed pub/sub for a message path
 tools: broker-kafka, broker-nats, broker-sqs
-related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload
+related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload, change-data-capture, change-stream-bootstrap-and-catch-up, stream-joins-and-state, transport-and-rpc-choice, poison-message-and-dead-letter-policy, log-retention-and-compaction-choice, consumer-parallelism-and-partition-count, topic-granularity-and-event-routing
 ---
 ## When
 Preconditions: You know whether consumers need replay of history, ordering per key, fan-out to several independent consumers, and the retention window in days. [own: these four properties decide the broker class]
@@ -28,6 +28,7 @@ consumer_group:
 - Assuming total order across partitions; order holds only within one. [cite: paper:kafka]
 - A log for a plain job queue with a handful of messages per minute, where the operational cost buys nothing. [own: cost outweighs benefit at that volume]
 - Hot partition keys that pin most traffic to one consumer. [own: key skew caps consumer parallelism]
+- Competing consumers on one work queue where messages depend on each other: redelivery of an unacknowledged message to another consumer reorders processing even if the broker keeps order, so give dependent messages one reader (one partition, or one queue per consumer). [cite: ddia1:ch11]
 ## Trade-offs
 Reverse to a table queue when volume is small and the job must commit with business data. [own: fewer moving parts]
 A log gives replay and fan-out but you manage partitions, offsets and rebalancing. A queue hides that but gives no history. Pub/sub is simplest but weakest on delivery guarantees.

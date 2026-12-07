@@ -19,6 +19,15 @@ sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   if [ -n "${4:-}" ]; then t=${s//"$old"/"$new"}; else t=${s/"$old"/"$new"}; fi
   [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
+# stamp_first FILE: move the 3 `prom=`/printf/mv lines of backup.sh ahead of the --prepare line (a stamp written before the backup is prepared)
+stamp_first() { python3 - "$1" <<'PYE'
+import sys
+p = sys.argv[1]; L = open(p).read().split("\n")
+i = [k for k, l in enumerate(L) if l.startswith("prom=")][0]; blk = L[i:i + 3]; del L[i:i + 3]
+j = [k for k, l in enumerate(L) if "--prepare" in l and not l.startswith("#")][0]; L[j:j] = blk
+open(p, "w").write("\n".join(L))
+PYE
+}
 appendf() { printf '%s\n' "$2" >> "$1"; }
 DG=sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
 ZERO="'*0000000000000000000000000000000000000000'"
@@ -35,8 +44,13 @@ G9="GRANT FILE ON *.* TO 'app_rw'@'%';"
 G10="grant select on \`app\`.* to app_rw@'%' with grant option;"
 EXTRA=$'  extra:\n    image: mariadb:12.3.3@'$DG$'\n    user: "999:999"\nvolumes:\n  mysql-data: {}'
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
+# same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
+CNT=${SELFTEST_COUNT_ONLY:-}
+if [ -z "$CNT" ]; then
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then : > "$T/r.control.ok"; echo "PASS control: real module is green"; else : > "$T/r.control.bad"; echo "FAIL control: $out" | head -n 8; fi
+fi
 n=0
 # apply_one ID RULE CMD: build the mutated copy (parallel, 4 at a time). The checks of ALL copies then run in two `--batch` processes (one python start-up
 # per half instead of one per mutation), with `--only RULE` for each; the unmutated control and the agreement case run the FULL check on their own.
@@ -49,7 +63,7 @@ apply_one() {
 }
 # every mutation runs the check with `--only RULE` (skips the other rules' subprocess proofs and scans); the unmutated control and the agreement
 # case below run the FULL check
-mut() { n=$((n+1)); apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
+mut() { n=$((n+1)); [ -z "$CNT" ] || return 0; apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 mutm() { [ "${#MF[@]}" -gt 0 ] || return 0; mut "$@"; }   # manifest mutants: only where module.json exists
 C=mysql/compose.yml; O=mysql/compose.observability.yml; CNF=mysql/conf/10-hardening.cnf; RL=mysql/bootstrap/10-roles.sql
 mutm MODULE-JSON  'sub module.json "\"language\": \"mysql\"" "\"language\": \"sql\""'
@@ -71,7 +85,7 @@ mut SECRETS      'sub $C "      HOME: /tmp
       DB_PASSWORD: \${DB_PASSWORD}
       MIGRATIONS_DIR"'
 mut SECRETS      'sub $C "entrypoint: [\"bash\", \"/bootstrap/init.sh\"]" "entrypoint: [\"bash\", \"-c\", \"mariadb -pabc12345 -e x\"]"'
-mut SECRETS      'printf "%s\n" "-----BEGIN PRIVATE KEY-----" > mysql/conf/leak.pem'
+mut SECRETS      'printf "%s\n" "-----BEGIN ""PRIVATE KEY-----" > mysql/conf/leak.pem'
 mut SECRETS      'sub mysql/secrets/mysql_app_rw_password.example "change-me-app-rw" "Zx81qkd02pLm"'
 mut SECRETS      'sub mysql/bootstrap/tls-init.sh "chmod 0400 ./*" "chmod 0444 ./*"'
 mut SECRETS      'sub mysql/bootstrap/tls-init.sh "umask 077" "umask 022"'
@@ -81,7 +95,7 @@ mut SECRETS      'sub mysql/README.md "tls-init.sh secrets  " "tls-init.sh secre
 mut TLS          'sub $CNF "require_secure_transport = ON" "require_secure_transport = OFF"'
 mut TLS          'sub $CNF "tls_version = TLSv1.2,TLSv1.3" "tls_version = TLSv1.1,TLSv1.2"'
 mut TLS          'sub $RL "$RS" "${RS% REQUIRE SSL;};"'
-mut TLS          'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;" ""'
+mut TLS          'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;" ""'
 mut TLS          'sub $CNF "ssl_key = /run/secrets/mysql_server_key" ""'
 mut CONF         'appendf $CNF "require_secure_transport = OFF"'
 mut ROLE         'appendf $RL "$G1"'
@@ -186,6 +200,20 @@ mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname
 mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.yml "          summary: \"MariaDB restarted in the last 5 minutes\"" ""'
 mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlBinlogSizeHigh" "alertname: MysqlBinlogSizeHighX" all'
 mut RUNBOOK      'sub mysql/observability/RUNBOOK.md "## MysqlRowLockWaits" "## Locks"'
+mut RUNBOOK      'sub mysql/observability/RUNBOOK.md "## MysqlBackupStale" "## Backups"'
+mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlBackupStale" "alertname: MysqlBackupStaleX" all'
+mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlBackupMetricAbsent" "alertname: MysqlBackupMetricAbsentX" all'
+mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "mysql_backup_last_success_timestamp_seconds" "mysql_up" all'
+mut METRICS      'sub mysql/bootstrap/backup.sh "mysql_backup_last_success_timestamp_seconds" "mysql_backup_done" all'
+mut METRICS      'sub mysql/bootstrap/backup.sh "printf '"'"'mysql_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$prom.tmp\"" "# printf mysql_backup_last_success_timestamp_seconds"; sub mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" "# mv"'
+mut METRICS      'sub mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" ":"'
+mut METRICS      'stamp_first mysql/bootstrap/backup.sh'
+mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "time() - mysql_backup_last_success_timestamp_seconds > 90000" "time() - mysql_backup_other_seconds > 90000"'
+mut ROLE         'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;" "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;"'
+mut ROLE         'sub $RL "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 60;" "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 0;"'
+mut ROLE         'sub $RL "REQUIRE SSL WITH MAX_STATEMENT_TIME 3600;" "REQUIRE SSL WITH MAX_STATEMENT_TIME 20;"'
+mut ROLE         'sub $RL "MAX_USER_CONNECTIONS 3 MAX_STATEMENT_TIME 10;" "MAX_USER_CONNECTIONS 3;"'
+mut ROLE         'sub $RL "ALTER USER '"'"'app_ledger'"'"'@'"'"'%'"'"' REQUIRE SSL;" "ALTER USER '"'"'app_ledger'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 10;"'
 mut RUNBOOK      'sub mysql/README.md "mariadb-backup" "other-tool" all'
 mut RUNBOOK      'sub mysql/README.md "Restore drill" "Restore exercise" all'
 mut RUNBOOK      'sub mysql/README.md "MARIADB_AUTO_UPGRADE" "AUTO_UP" all'
@@ -246,6 +274,8 @@ mut MIGRATION    'printf "%s\n" "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELEC
 mut MIGRATION    'sub mysql/bootstrap/migrate.sh "another migration is running" "busy" all'
 mutm MODULE-JSON  'rm module.json'
 mut REPO-YAML    'printf "units:\n  - { id: \"x\", kind: \"database\", language: \"mysql\", path: \"mysql\" }\n" > repo.yaml'
+mut REPO-YAML    'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
+mut REPO-YAML    'printf "units:\n  - id: other\n    kind: database\n    language: mysql\n    path: mysql\n    meta:\n      id: mysql\n" > repo.yaml'
 # ---- round 4: the files compose and the server read besides the ones the check parses ----
 mut TREE         'printf "services:\n  mysql:\n    privileged: true\n" > mysql/compose.override.yml'
 mut TREE         'cp mysql/compose.yml mysql/compose.yaml'
@@ -296,10 +326,12 @@ mut MIGRATION    'printf "%s\n" "INSERT INTO customers (email, name) SELECT emai
 mut MIGRATION    'printf "%s\n" "LOAD DATA INFILE '"'"'/x'"'"' INTO TABLE customers;" > mysql/migrations/0006_loaddata.sql'
 mut MIGRATION    'sub mysql/bootstrap/migrate.sh "IS_USED_LOCK" "IS_FREE_LOCK" all'
 # assembled case: no module.json and NO --manifest must be green; a good repo.yaml too
+if [ -n "$CNT" ]; then n=$((n+1)); else
 a=$(cp -R "$MOD" "$T/asm" && rm -f "$T/asm/module.json" && bash "$CHECK_ASM" --root "$T/asm" 2>&1 | tail -1)
 printf 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "mysql" }\n' > "$T/asm/repo.yaml"
 b=$(bash "$CHECK_ASM" --root "$T/asm" 2>&1 | tail -1)
 if [ "$a" = "FAIL 0" ] && [ "$b" = "FAIL 0" ]; then n=$((n+1)); : > "$T/r.asm.ok"; echo "PASS assembled tree (no module.json, no --manifest, good repo.yaml) is green"; else n=$((n+1)); : > "$T/r.asm.bad"; echo "FAIL assembled tree: [$a] [$b]"; fi
+fi
 # ---- round 5: compose spellings in every shipped script, backups/, collations, wildcards ----
 mut COMPOSE      'appendf scripts/mysql-live.sh "docker-compose up"'
 mut COMPOSE      'appendf scripts/mysql-live.sh "docker  compose up"'
@@ -328,10 +360,29 @@ mutm TREE        'printf "x\n" > scripts/notes.txt'
 calls=$(grep 'bash "[$]CHECK"' "$0"); nomf=$(grep -v -e 'MF\[@\]' -e '--batch' <<<"$calls")
 if [ "$(grep -c 'bash "[$]CHECK"' "$0")" -ge 2 ] && [ -z "$nomf" ] && grep -q '^if \[ -f "[$]MOD/module.json" \]; then MF=(--manifest)' "$0"; then n=$((n+1)); : > "$T/r.static.ok"; echo "PASS selftest passes --manifest (when module.json exists) on its check calls"; else n=$((n+1)); : > "$T/r.static.bad"; echo "FAIL a check call lacks the manifest flag array"; fi
 # agreement: --only RULE prints exactly the lines the full check prints for that rule
+if [ -n "$CNT" ]; then n=$((n+1)); else
 fresh agree; (cd "$T/magree" && appendf mysql/conf/10-hardening.cnf "loose_local_infile = 1" && printf x > mysql/compose.override.yml && appendf mysql/bootstrap/sql.sh "docker compose up")
 full=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/magree" 2>&1); agree=1
 for r in CONF TREE COMPOSE; do a1=$(grep "^FAIL $r:" <<<"$full"); a2=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/magree" --only "$r" 2>&1 | grep "^FAIL $r:"); { [ -n "$a1" ] && [ "$a1" = "$a2" ]; } || agree=0; done
 n=$((n+1)); if [ "$agree" = 1 ]; then : > "$T/r.agree.ok"; echo "PASS --only RULE agrees with the full check (CONF, TREE, COMPOSE)"; else : > "$T/r.agree.bad"; echo "FAIL --only disagrees with the full check"; fi
+fi
+# repo.yaml unit entry: flow or block style and any key order are accepted; a wrong value is refused whatever the style (same parser as the sibling db checks)
+yk=0
+yaml_case() { # yaml_case WANT(green|red) LABEL 'repo.yaml text'
+  yk=$((yk+1)); n=$((n+1)); [ -z "$CNT" ] || return 0; fresh "y$yk"; printf '%b' "$3" > "$T/my$yk/repo.yaml"
+  local yo yrc; yo=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/my$yk" --only REPO-YAML 2>&1); yrc=$?
+  if [ "$1" = green ] && [ "$yrc" = 0 ] && ! grep -q '^FAIL REPO-YAML:' <<<"$yo"; then : > "$T/r.y$yk.ok"; echo "PASS repo.yaml $2 accepted"
+  elif [ "$1" = red ] && [ "$yrc" != 0 ] && grep -q '^FAIL REPO-YAML:' <<<"$yo"; then : > "$T/r.y$yk.ok"; echo "RED  REPO-YAML $2"
+  else : > "$T/r.y$yk.bad"; echo "FAIL repo.yaml $2: want $1, rc=$yrc $(grep -m1 '^FAIL' <<<"$yo")"; fi
+}
+yaml_case green flow 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "mysql" }\n'
+yaml_case green block 'units:\n  - id: "mysql"\n    kind: "database"\n    language: "mysql"\n    path: "mysql"\n'
+yaml_case green reordered-flow 'units:\n  - { path: "mysql", language: "mysql", kind: "database", id: "mysql" }\n'
+yaml_case green reordered-block 'units:\n  - path: mysql\n    id: mysql\n    language: mysql\n    kind: database\n'
+yaml_case red block-wrong-language 'units:\n  - id: "mysql"\n    kind: "database"\n    language: "zz"\n    path: "mysql"\n'
+yaml_case red flow-wrong-path 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "zz" }\n'
+yaml_case red no-units 'name: demo\n'
+[ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----
 man=0; [ "${#MF[@]}" -gt 0 ] && man=1

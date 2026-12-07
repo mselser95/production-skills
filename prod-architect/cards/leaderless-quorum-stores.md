@@ -4,8 +4,8 @@ cite: paper:dynamo
 evidence: moderate
 thresholds: derived
 decision: whether a leaderless quorum store fits better than a single-leader database
-tools:
-related: conflict-resolution-multi-writer, consistency-model-choice
+tools: db-cassandra
+related: conflict-resolution-multi-writer, consistency-model-choice, partition-behavior-per-operation, read-repair-and-anti-entropy-cadence, multi-leader-replication-topology, coordination-free-lattice-store
 ---
 ## When
 Preconditions: Writes must stay accepted during node loss or partition, access is by primary key one key at a time, and the business can reconcile concurrent versions of a key. [own: the three conditions are our fitness test]
@@ -18,10 +18,13 @@ Scale: Consider it when data spans more than one node group or region and write 
 - Track concurrency per key with version metadata; dotted version vectors keep it bounded and avoid false conflicts. [cite: paper:dotted-version-vectors]
 - Keep last-write-wins only for data where dropping one of two concurrent writes is harmless, and make writes idempotent. [cite: paper:dynamo] [own: the harmlessness test is our condition]
 - Tune consistency per operation, using tunable levels as the wide-column design does. [cite: paper:cassandra]
+- Before choosing R=1 and W=1 for latency, estimate how long after a write a read returns the latest value with high probability, from the measured write, acknowledgement, read and response latency distributions of your own cluster. [cite: paper:probabilistically-bounded-staleness]
 ## Avoid
 - Last-write-wins on data both writers may change: clock skew can silently discard the newer write. [own: this consequence is our analysis, not stated in a paper]
 - Multi-key invariants such as uniqueness or balances. [own: such invariants need coordination that quorums lack]
 - Running repair less often than the tombstone grace period. [own: deleted data returns once a tombstone is collected before repair]
+- Assuming a write reported as failed left no trace: replicas that accepted it keep it and nothing rolls it back, so a later read can return it; treat a failed write as unknown and retry it idempotently. [cite: ddia1:ch05]
+
 ## Trade-offs
 You gain write availability and no failover step, and pay with application-visible conflicts, repair traffic and weaker guarantees than a leader gives. Larger write quorums raise latency to the slowest replica in the set. Reverse when conflicts or stale reads cost more than failover downtime would: move the data to a single leader.
 ## Failure modes
@@ -32,4 +35,4 @@ You gain write availability and no failover step, and pay with application-visib
 ## Alternatives
 - Single-leader relational database with synchronous standby, built with db-postgres.
 - Document store with replica sets and majority write concern, built with db-mongo.
-- Leaderless wide-column store; none in tree.
+- Wide-column store with tunable quorums, built with db-cassandra as a single node for development and CI (the module ships no multi-node topology); it wins when writes must stay available across node loss and the access paths are known in advance, while replication factor, consistency levels and repair stay yours to design.

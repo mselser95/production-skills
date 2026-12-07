@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: start as one deployable with strong internal module boundaries and split a service out only when a named force demands it
 tools: monorepo-root, service-go, service-node, service-python, service-rust
-related: single-node-before-distributed, end-to-end-and-layering
+related: single-node-before-distributed, end-to-end-and-layering, essential-state-and-accidental-complexity, modular-monolith-runtime-split, team-structure-and-module-boundaries, architecture-erosion-and-boundary-enforcement
 ---
 ## When
 Preconditions: One team or a few teams share a codebase, deploys are coupled by one release train today, and no module has a different scaling, availability or compliance need that you can measure. Check it by listing, per module, its peak request rate, its error budget and its data class.
 Scale: Fits while about 5 teams [own: coordination cost rises past a handful of teams] share the repository and one process still serves the peak load with headroom of at least 2 times [own: planning figure for burst absorption].
 ## Choose
+- Expect boundaries to erode under deadline pressure unless a check enforces them, and wall off the worst tangle behind one interface before any rewrite. [cite: paper:big-ball-of-mud]
 - Cut modules around the decisions most likely to change, so each module hides one such decision behind a small interface, rather than around the steps of the processing flow. [cite: paper:decomposing-systems-into-modules]
 - Expect the module map to mirror the communication structure of the teams that build it, and plan for that. [cite: paper:how-do-committees-invent]
 - Enforce boundaries in the build: one package per module, imports checked by a linter, no shared database tables across modules, all in one repository. [own: build-time enforcement is what keeps a monolith modular] [tools: monorepo-root, service-go]

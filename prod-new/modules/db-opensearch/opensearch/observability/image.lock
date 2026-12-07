@@ -1,0 +1,14 @@
+# opensearch/observability/image.lock - exporter and rule-test images, pinned by index digest.
+# Resolved 2026-12-07 with `docker buildx imagetools inspect`.
+# The exporter is the community Prometheus exporter for the Elasticsearch-compatible REST API; it reads
+# _cluster/health, _nodes/stats, _snapshot and index stats, all of which OpenSearch serves unchanged.
+# The prometheus pin is the one the other database modules already verified (promtool check/test rules).
+verified_utc = 2026-12-07
+
+exporter.image = quay.io/prometheuscommunity/elasticsearch-exporter
+exporter.tag = v1.11.0
+exporter.digest = sha256:a056739b095df4baaa076f0b31321394233da9a240eeada2623d1b028b7ee7a6
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

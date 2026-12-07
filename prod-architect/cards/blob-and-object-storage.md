@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: where large immutable objects live and which storage design to pick for them
 tools: db-postgres
-related: durability-and-recovery, partitioning-and-rebalancing
+related: durability-and-recovery, partitioning-and-rebalancing, audit-trail-privacy-and-erasure, columnar-storage-layout, open-table-format-on-object-store, separate-compute-from-storage-warehouse, storage-layers-and-geo-replication, large-value-separation-in-lsm, small-object-packing-and-in-memory-index, warm-blob-tiering-by-temperature
 ---
 ## When
 Preconditions: You store objects larger than a few hundred kilobytes that are written once and rarely changed (uploads, exports, media, backups), and you know the object count, total size and read pattern. [own: size and immutability decide the placement]
@@ -19,6 +19,8 @@ Scale: Object bytes grow with usage; once total size exceeds what one database v
 - Apply the same lesson to an object store: keep objects fewer and larger, and spread keys across prefixes because request rates are limited per prefix. [own: per-prefix rate limits are a store feature to verify]
 - Use content hashes or idempotency keys when uploading, so a retried upload cannot create a second visible object. [own: client retries after timeout are certain]
 - Upload first, then insert the database row; run a sweeper that deletes unreferenced objects after a grace period. [own: no transaction spans the store and the database]
+- For billions of small immutable objects, pack them into large volume files with a compact in-memory index so a read costs one disk operation instead of several metadata operations. [cite: paper:haystack]
+- Move blobs to a cheaper warm tier by age, using erasure coding and cross-site parity, since request rate falls with age and the effective replication factor can drop well below three copies. [cite: paper:f4]
 ```sql
 CREATE TABLE blob_ref (
   id uuid PRIMARY KEY,

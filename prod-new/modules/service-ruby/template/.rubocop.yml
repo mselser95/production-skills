@@ -1,0 +1,71 @@
+plugins:
+  - rubocop-minitest
+  - rubocop-performance
+
+AllCops:
+  TargetRubyVersion: 4.0
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude:
+    - 'vendor/**/*'
+    - 'coverage/**/*'
+    - '.advisory-db/**/*'
+
+Style/StringLiterals:
+  EnforcedStyle: single_quotes
+Style/Documentation:
+  Enabled: false
+Metrics/MethodLength:
+  Exclude:
+    - 'gates/boundary.rb'
+    - 'gates/run_tests.rb'
+    - 'gates/child_run.rb'
+  Max: 25
+Metrics/AbcSize:
+  Exclude:
+    - 'gates/boundary.rb'
+    - 'gates/run_tests.rb'
+    - 'gates/child_run.rb'
+    - 'test/**/*'
+  Max: 30
+Metrics/CyclomaticComplexity:
+  Exclude:
+    - 'gates/boundary.rb'
+    - 'gates/run_tests.rb'
+    - 'gates/child_run.rb'
+  Max: 12
+Metrics/PerceivedComplexity:
+  Exclude:
+    - 'gates/boundary.rb'
+    - 'gates/run_tests.rb'
+    - 'gates/child_run.rb'
+  Max: 12
+Metrics/BlockLength:
+  Exclude:
+    - 'test/**/*'
+    - 'config/puma.rb'
+    - 'gates/boundary.rb'
+    - 'gates/run_tests.rb'
+    - 'gates/child_run.rb'
+Layout/LineLength:
+  Max: 160
+Style/FrozenStringLiteralComment:
+  EnforcedStyle: always
+Style/EndlessMethod:
+  EnforcedStyle: allow_single_line
+Minitest/MultipleAssertions:
+  Max: 8
+Metrics/ClassLength:
+  Max: 140
+  Exclude:
+    - 'gates/boundary.rb'
+Performance/CollectionLiteralInLoop:
+  Exclude:
+    - 'gates/boundary.rb'
+    - 'gates/run_tests.rb'
+    - 'gates/child_run.rb'
+# Steep types `yield` precisely; a forwarded block would be typed with the callee's wider block signature.
+Style/ExplicitBlockArgument:
+  Exclude:
+    - 'lib/svc/shell/recorder.rb'
+    - 'lib/svc/shell/tracing.rb'

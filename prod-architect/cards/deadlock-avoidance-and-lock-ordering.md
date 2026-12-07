@@ -1,0 +1,34 @@
+---
+id: deadlock-avoidance-and-lock-ordering
+cite: paper:oltp-through-looking-glass
+evidence: anecdotal
+thresholds: derived
+decision: how to keep transactions that take several locks from deadlocking, and what to do when one still does
+tools: db-postgres, db-mysql
+related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints, queue-in-the-database, lock-granularity-and-intention-locks
+---
+## When
+Preconditions: A transaction touches more than one row or table with row locks, and you can list the order in which each code path takes its locks and read the engine's deadlock counter. [own: the order per path is the thing to audit]
+Scale: With 2 paths locking the same 2 rows in opposite order, deadlock probability scales with the product of their rates and the lock hold time; shrinking hold time from 100 ms to 10 ms cuts the exposure about tenfold. [own: 100 ms / 10 ms = 10 times shorter overlap window]
+## Choose
+- Fix one global lock order (by table, then by primary key ascending) and have every path follow it, including batch jobs and admin scripts. [own: a cycle needs two orders, so one order removes cycles]
+- When a path must lock many rows, sort the keys first and lock them in that order in one statement where the engine allows. [own: the sort gives the same order in every path] [tools: db-postgres, db-mysql]
+- Keep lock hold time short: no network call, no user wait, no external API between the first lock and the commit. [own: every lock is held for the duration of anything done in between]
+- Account for locking and latching as a measurable share of engine work, so a design that leans on many lock waits pays twice. [cite: paper:oltp-through-looking-glass]
+- Treat a deadlock victim as a normal outcome: the transaction aborts, and the caller retries it a bounded number of times with jitter. [own: engines resolve deadlocks by aborting one side, so retry is the contract] [tools: db-postgres, db-mysql]
+- Set an explicit lock wait timeout on interactive paths so a stuck holder surfaces as an error in seconds, well below the engine default for long batch work. InnoDB's wait timeout rolls back only the waiting statement by default, so the caller must roll back the whole transaction itself. [own: the default wait can exceed any user-facing deadline; confirm the rollback scope in the engine docs] [tools: db-mysql]
+- Where the queue pattern fits, claim work with a skip-locked read so workers never wait on each other. [own: skipping removes the wait edge] [tools: db-postgres]
+- Expect more deadlocks and a wider latency spread at lock-based serializable than at read committed, since reads also take locks and one slow transaction queues the rest; each victim repeats its whole work on retry, so shorten transactions before raising the retry cap. [cite: ddia1:ch07]
+
+## Avoid
+- Upgrading from a shared to an exclusive lock inside one transaction. [own: two holders of shared both wait for the other to release]
+- Retrying a deadlock victim forever without a cap or backoff. [own: unbounded retry turns one cycle into a storm]
+## Trade-offs
+A strict order costs design discipline and breaks when a new path ignores it. Short holds cost more round trips if you split work. Reverse the approach when deadlock counts stay above a few per hour after ordering: shrink the transaction or partition the contended rows.
+## Failure modes
+- Rising deadlock count. Detect with the engine deadlock counter and the lock-wait gauge.
+- Retries mask a hot row. Detect with retry count per endpoint beside p99 latency.
+- Idle open transaction holding locks. Detect with sessions idle in a transaction for longer than a few seconds.
+## Alternatives
+- Optimistic version checks with no locks, built on db-postgres; see lost-update-prevention-choice.
+- Single-writer queue on broker-kafka per entity, none in tree for the ordering logic itself.

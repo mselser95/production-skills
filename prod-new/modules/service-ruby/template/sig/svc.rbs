@@ -1,0 +1,247 @@
+module Svc
+  module Core
+    class InvalidAmount < StandardError
+    end
+    class InvalidEvent < StandardError
+    end
+    class Overdraft < StandardError
+    end
+
+    module Amount
+      PATTERN: Regexp
+      def self.parse: (String text) -> Integer
+      def self.to_text: (Integer minor) -> String
+    end
+
+    class Event
+      KINDS: Array[Symbol]
+      ID_PATTERN: Regexp
+      attr_reader id: String
+      attr_reader kind: Symbol
+      attr_reader amount: Integer
+      def initialize: (id: untyped, kind: untyped, amount: untyped) -> void
+    end
+
+    class Ledger
+      attr_reader balance: Integer
+      @seen: Hash[String, bool]
+      def self.empty: () -> Ledger
+      def self.replay: (Array[Event] events) -> Ledger
+      def initialize: (Integer balance, Hash[String, bool] seen) -> void
+      def admitted?: (String id) -> bool
+      def admitted_count: () -> Integer
+      def apply: (Event event) -> [Ledger, (:applied | :duplicate)]
+    end
+  end
+
+  module Orchestration
+    interface _Journal
+      def append: (Core::Event event) -> nil
+      def events: () -> Array[Core::Event]
+    end
+
+    interface _Recorder
+      def count: (String command, String outcome) -> void
+      def balance: (Integer minor) -> void
+      def span: [T] (String name, Hash[String, String] attributes) { () -> T } -> T
+    end
+
+    class LedgerService
+      SPANS: Hash[Symbol, String]
+      @journal: _Journal
+      @recorder: _Recorder
+      @lock: Mutex
+      @ledger: Core::Ledger
+      def initialize: (journal: _Journal, recorder: _Recorder) -> void
+      def balance: () -> Integer
+      def deposit: (String id, String amount_text) -> [Symbol, Integer]
+      def withdraw: (String id, String amount_text) -> [Symbol, Integer]
+
+      private
+
+      def command: (Symbol kind, String id, String amount_text) -> [Symbol, Integer]
+      def run: (Symbol kind, String id, String amount_text) -> Symbol
+      def admit: (Core::Event event) -> Symbol
+    end
+  end
+
+  module Shell
+    class ConfigError < StandardError
+    end
+
+    class Config
+      DEFAULTS: Hash[String, String]
+      LEVELS: Array[String]
+      attr_reader host: String
+      attr_reader port: Integer
+      attr_reader revision: String
+      attr_reader log_level: String
+      attr_reader write_token: String
+      attr_reader workers: Integer
+      attr_reader threads: Integer
+      attr_reader drain_delay: Integer
+      attr_reader shutdown_timeout: Integer
+      attr_reader otlp_endpoint: String?
+      def self.from_process: () -> Config
+      def self.load: (Hash[String, String] env) -> Config
+      def initialize: (Hash[String, String] values) -> void
+
+      private
+
+      def integer: (Hash[String, String] values, String name, Integer low, Integer high) -> Integer
+      def text: (Hash[String, String] values, String name, Regexp pattern) -> String
+      def enum: (Hash[String, String] values, String name, Array[String] allowed) -> String
+      def token: (Hash[String, String] values) -> String
+    end
+
+    class Log
+      RANK: Hash[String, Integer]
+      @io: _Writer
+      @threshold: Integer
+      @clock: ^() -> Time
+      @lock: Mutex
+      interface _Writer
+        def write: (String data) -> untyped
+        def flush: () -> untyped
+      end
+      def initialize: (_Writer io, String level, ?clock: ^() -> Time) -> void
+      def debug: (String message, **untyped fields) -> void
+      def info: (String message, **untyped fields) -> void
+      def warn: (String message, **untyped fields) -> void
+      def error: (String message, **untyped fields) -> void
+
+      private
+
+      def emit: (String level, String message, Hash[Symbol, untyped] fields) -> void
+    end
+
+    class UnknownMetric < StandardError
+    end
+
+    class Histogram
+      @bounds: Array[Float]
+      attr_reader counts: Array[Integer]
+      attr_reader sum: Float
+      attr_reader count: Integer
+      def initialize: (Array[Float] bounds) -> void
+      def observe: (Float value) -> void
+    end
+
+    class Metrics
+      BUCKETS: Array[Float]
+      class Series
+        attr_accessor type: String
+        attr_accessor labels: Array[String]
+        attr_accessor cells: Hash[Array[Array[String]], untyped]
+        def initialize: (String, Array[String], Hash[Array[Array[String]], untyped]) -> void
+      end
+      NO_LABELS: Array[String]
+      DECLARED: Hash[String, Hash[Symbol, untyped]]
+      @lock: Mutex
+      @series: Hash[String, Series]
+      def initialize: () -> void
+      def set: (String name, Integer value, ?Hash[String, String] labels) -> void
+      def increment: (String name, ?Hash[String, String] labels) -> void
+      def observe: (String name, Float value, ?Hash[String, String] labels) -> void
+      def render_histogram: (String name, Array[Array[String]] key, Histogram hist) -> String
+      def render: () -> String
+
+      private
+
+      def write: (String name, Hash[String, String] labels) { (Integer?) -> Integer } -> void
+      def key_for: (String name, Series series, Hash[String, String] labels) -> Array[Array[String]]
+      def render_series: (String name, Series series) -> String
+      def label_text: (Array[Array[String]] key) -> String
+      def escape: (String value) -> String
+    end
+
+    class Lifecycle
+      @lock: Mutex
+      @draining: bool
+      def initialize: () -> void
+      def draining?: () -> bool
+      def drain!: () -> bool
+    end
+
+    module Shutdown
+      def self.install: (lifecycle: Lifecycle, log: Log, delay: Integer, ?signal: String, ?sleeper: untyped) -> untyped
+    end
+
+    class Tracing
+      class NullExporter
+        def export: (untyped spans, **untyped options) -> Integer
+        def force_flush: (**untyped options) -> Integer
+        def shutdown: (**untyped options) -> Integer
+      end
+      @tracer: untyped
+      def self.setup: (otlp_endpoint: String?, revision: String, ?service_name: String, ?exporter: untyped) -> Tracing
+      def self.shutdown: () -> untyped
+      def initialize: (untyped tracer) -> void
+      def span: [T] (String name, ?Hash[String, String] attributes) { () -> T } -> T
+      def server_span: [T] (Hash[String, untyped] env, String name) { () -> T } -> T
+    end
+
+    class Recorder
+      @metrics: Metrics
+      @tracing: Tracing
+      def initialize: (metrics: Metrics, tracing: Tracing) -> void
+      def count: (String command, String outcome) -> void
+      def balance: (Integer minor) -> void
+      def span: [T] (String name, Hash[String, String] attributes) { () -> T } -> T
+    end
+
+    class MemoryJournal
+      @events: Array[Core::Event]
+      @lock: Mutex
+      def initialize: () -> void
+      def append: (Core::Event event) -> nil
+      def events: () -> Array[Core::Event]
+    end
+
+    type rack_response = [Integer, Hash[String, String], Array[String]]
+
+    class HttpApp
+      MAX_BODY: Integer
+      TEXT: Hash[String, String]
+      JSON_TYPE: Hash[String, String]
+      STATUS: Hash[String, Integer]
+      DURATION: String
+      ROUTES: Hash[String, String]
+      @service: Orchestration::LedgerService
+      @metrics: Metrics
+      @lifecycle: Lifecycle
+      @tracing: Tracing
+      @token: String
+      def initialize: (service: Orchestration::LedgerService, metrics: Metrics, lifecycle: Lifecycle, tracing: Tracing, token: String) -> void
+      def call: (Hash[String, untyped] env) -> rack_response
+
+      private
+
+      def route: (Hash[String, untyped] env) -> rack_response
+      def only: (String method, String allowed) { () -> rack_response } -> rack_response
+      def readiness: () -> rack_response
+      def write: (Hash[String, untyped] env, Symbol kind) -> rack_response
+      def authorized?: (Hash[String, untyped] env) -> bool
+      def read_body: (Hash[String, untyped] env) -> String?
+      def parse: (String body) -> Hash[String, String]?
+      def json: (Integer status, Hash[String, String] payload) -> rack_response
+    end
+
+    module Composition
+      class Built < Struct[untyped]
+        attr_accessor app: HttpApp
+        attr_accessor lifecycle: Lifecycle
+        attr_accessor log: Log
+        attr_accessor metrics: Metrics
+        attr_accessor config: Config
+        def self.new: (HttpApp, Lifecycle, Log, Metrics, Config) -> Built
+      end
+      def self.build: (Config config, ?io: Log::_Writer, ?exporter: untyped) -> Built
+    end
+
+    module Boot
+      self.@built: Composition::Built?
+      def self.built: () -> Composition::Built
+    end
+  end
+end

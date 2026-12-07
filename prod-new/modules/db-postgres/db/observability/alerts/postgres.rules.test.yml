@@ -86,23 +86,6 @@ tests:
               runbook: "db/observability/RUNBOOK.md#postgrestoomanyconnections"
       - {eval_time: 3m, alertname: PostgresTooManyConnections, exp_alerts: []}
 
-  - interval: 1m
-    input_series:
-      - series: 'pg_replication_lag_seconds{instance="replica"}'
-        values: '60x10'
-      - series: 'pg_replication_lag_seconds{instance="primary"}'
-        values: '0x10'
-    alert_rule_test:
-      - eval_time: 8m
-        alertname: PostgresReplicationLagHigh
-        exp_alerts:
-          - exp_labels: {severity: warning, instance: replica}
-            exp_annotations:
-              summary: "A replica is more than 30s behind"
-              description: "Replication lag is 60s on replica for 5m."
-              runbook: "db/observability/RUNBOOK.md#postgresreplicationlaghigh"
-      - {eval_time: 3m, alertname: PostgresReplicationLagHigh, exp_alerts: []}
-
   # 5e8 crosses the warning threshold only; 1.5e9 crosses both.
   - interval: 1m
     input_series:
@@ -256,3 +239,49 @@ tests:
               description: "pg_wal on db is 4.657GiB: a stuck replication slot, a failing archive command or a very long checkpoint interval."
               runbook: "db/observability/RUNBOOK.md#postgreswaldirectorylarge"
       - {eval_time: 5m, alertname: PostgresWalDirectoryLarge, exp_alerts: []}
+
+  # Backup stamp (a textfile series, not an exporter one). eval_time 17m: promtool's clock starts at
+  # 0, so time() = 1020 there. Samples every 1m for 15m (16 samples), so the last one is still inside
+  # the 5m lookback at 17m. Stale: age = 1020 - (-100000) = 101020 > 90000 from the first sample,
+  # for: 5m is met by 5m, so it fires at 17m with value 101020.
+  - interval: 1m
+    input_series:
+      - series: 'postgres_backup_last_success_timestamp_seconds{instance="db"}'
+        values: '-100000x15'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: PostgresBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: db}
+            exp_annotations:
+              summary: "The last successful backup is older than 25 hours"
+              description: "The last successful backup on db finished 101020s ago (postgres_backup_last_success_timestamp_seconds, written by bootstrap/backup.sh into the textfile collector)."
+              runbook: "db/observability/RUNBOOK.md#postgresbackupstale"
+
+  # Fresh: the stamp is at 1e9, far in the future of promtool's clock, so time() - stamp is negative.
+  # Quiet at 17m for the stale alert, and the series is present so the absent alert is quiet too.
+  - interval: 1m
+    input_series:
+      - series: 'postgres_backup_last_success_timestamp_seconds{instance="db"}'
+        values: '1000000000x90'
+    alert_rule_test:
+      - {eval_time: 17m, alertname: PostgresBackupStale, exp_alerts: []}
+      - {eval_time: 80m, alertname: PostgresBackupMetricAbsent, exp_alerts: []}
+
+  # Absent: some other series exists, the stamp never does. absent() is 1 from t=0, for: 1h is met
+  # at 60m, so it fires at 80m. absent(m) with no matcher keeps no labels, so exp_labels has only the
+  # rule's own severity. At 50m it is still pending (quiet).
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{instance="db"}'
+        values: '1x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: PostgresBackupMetricAbsent
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No backup freshness series"
+              description: "postgres_backup_last_success_timestamp_seconds has been absent for 1h: no backup ever ran, or the textfile collector does not read the backup directory."
+              runbook: "db/observability/RUNBOOK.md#postgresbackupmetricabsent"
+      - {eval_time: 50m, alertname: PostgresBackupMetricAbsent, exp_alerts: []}

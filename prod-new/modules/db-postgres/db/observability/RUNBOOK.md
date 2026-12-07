@@ -30,9 +30,9 @@ One collector fails on every scrape and, since exporter 0.21.0, all of its metri
 
 More than 80% of `max_connections` are taken. First: who holds them, `select usename, state, count(*) from pg_stat_activity group by 1, 2 order by 3 desc`. Second: whether sessions are idle or `idle in transaction` (a leaking pool or a stuck client) rather than genuinely busy. Third: the application pool sizes against `max_connections`; raise the limit or add a pooler only after the leak is ruled out.
 
-## PostgresReplicationLagHigh
+## No replication-lag alert (on purpose)
 
-A replica is more than 30 seconds behind. First: on the primary `select client_addr, state, replay_lag, pg_wal_lsn_diff(sent_lsn, replay_lsn) from pg_stat_replication`. Second: replica load and I/O, and whether a long query on the replica is delaying replay (`max_standby_streaming_delay`). Third: network between the two and whether a base backup or a restore is running.
+This module has one server and no standby (`pg_hba.conf` rejects replication, every role is `NOREPLICATION`), so an alert on `pg_replication_lag_seconds` could never fire. When a standby exists, add `PostgresReplicationLagHigh` back together with its metric in `required-metrics.txt`, a firing and a quiet case, and this section's replacement: the first check is `select client_addr, state, replay_lag from pg_stat_replication` on the primary.
 
 ## PostgresXidWraparoundApproaching
 
@@ -48,7 +48,7 @@ A table is more than 20% dead tuples for half an hour: autovacuum is not keeping
 
 ## PostgresLongRunningTransaction
 
-A transaction has been open for more than five minutes; it holds back vacuum and may hold locks. First: `select pid, usename, state, now() - xact_start as age, left(query, 80) from pg_stat_activity where xact_start is not null order by xact_start limit 5`. Second: whether it is `idle in transaction` (an application that never committed) or genuinely working. Third: contact the owner, then `pg_cancel_backend(pid)` and, only if that fails, `pg_terminate_backend(pid)`.
+A transaction has been open for more than five minutes; it holds back vacuum and may hold locks. A running backup (`pg_dump` as `app_backup`, one long read-only transaction) fires this alert by design, and the exporter series carries no user, so the alert cannot exclude it: look at the `usename` in the first query below before acting. First: `select pid, usename, state, now() - xact_start as age, left(query, 80) from pg_stat_activity where xact_start is not null order by xact_start limit 5`. Second: whether it is `idle in transaction` (an application that never committed) or genuinely working. Third: contact the owner, then `pg_cancel_backend(pid)` and, only if that fails, `pg_terminate_backend(pid)`.
 
 ## PostgresDeadlocks
 
@@ -65,3 +65,13 @@ Queries have been spilling sorts or hashes to temporary files for 15 minutes. Fi
 ## PostgresWalDirectoryLarge
 
 The `pg_wal` directory is larger than 4 GB. First: `select slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) from pg_replication_slots`; an inactive slot retains WAL forever. Second: the archive status if archiving is on (`select * from pg_stat_archiver`), a failing `archive_command` also retains segments. Third: `max_wal_size` and `wal_keep_size` against the volume; drop a dead slot only after confirming its consumer is gone. TUNABLE: the 4 GB threshold (`pg_wal_size_bytes > 4e9`) should be about 1.5 to 2 times the largest `pg_wal_size_bytes` seen in normal operation (at least `max_wal_size`), and always well below the free space of the WAL volume.
+
+## PostgresBackupStale
+
+The newest successful backup is more than 25 hours old, or the stamp was last written that long ago. The stamp (`postgres_backup_last_success_timestamp_seconds`) is written by `bootstrap/backup.sh` only after its last step succeeded (dump, then `pg_restore --list` of the result), so a stale value means the last run failed or did not run, never that a half-written dump counted. First: run the backup by hand and read its output (`bootstrap/backup.sh`); the usual causes are the `app_backup` password secret missing or rotated, the backup volume full or read-only, `pg_dump` refusing to wait (`--lock-wait-timeout`: a migration holds `ACCESS EXCLUSIVE` on a table, find it with `select pid, usename, state, now() - xact_start from pg_stat_activity where state <> 'idle' order by 3 desc`), or the scheduler not firing (this module ships none: the operator's cron or CI job). Second: if the files are fresh but the stamp is old, the textfile collector is reading a different directory than the one the script writes, or the stamp file is not world-readable (it must be `0644` in a `0755` directory). Third: a backup that was never restored is not a backup; run the restore drill on a schedule and copy the volume off the host.
+
+A long dump WILL trip `PostgresLongRunningTransaction` (open more than 300s): `pg_dump` holds one repeatable-read transaction for its whole run. That alert cannot exclude the backup user: the exporter's `pg_long_running_transactions_oldest_timestamp_seconds` is one number per instance (the oldest transaction of any user), with no `usename` label, so no expression can tell the dump from a stuck client. Do not silence the alert to make this one quiet. While a dump is running, a firing long-running-transaction alert whose oldest transaction belongs to `app_backup` (`select usename, now() - xact_start from pg_stat_activity where backend_type = 'client backend' order by 2 desc limit 1`) is expected and ends with the dump; one that outlasts the dump is real. The cost to know: that transaction also holds back vacuum for the dump's duration.
+
+## PostgresBackupMetricAbsent
+
+No `postgres_backup_last_success_timestamp_seconds` series exists at all for an hour: no backup has ever succeeded, or the textfile collector (the operator's node_exporter or equivalent, not part of this module) does not read the backup directory, or the stamp file was deleted. First: does the file exist in the backup directory and is it readable by the collector's user (`ls -l`, `0644`)? Second: does the collector's `--collector.textfile.directory` point at that directory, and does `curl` of the collector show the name? Third: if no stamp file exists, no backup ever finished: follow `PostgresBackupStale`. This alert and that one never fire together for the same cause: a present-but-old stamp is Stale, no stamp is Absent. Like `PostgresExporterAbsent` it has no job matcher, so in a Prometheus that scrapes several databases another database's stamp hides this one; scope it with `absent(postgres_backup_last_success_timestamp_seconds{job="<your job>"})`.

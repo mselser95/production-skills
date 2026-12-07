@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ZONE core: pure rules. No project reference, no package reference, no I/O. The compiler is the boundary. -->
+</Project>

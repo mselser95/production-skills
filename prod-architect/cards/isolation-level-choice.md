@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: which transaction isolation level each workload runs at, and whether to pay for serializable
 tools: db-postgres, db-mongo
-related: idempotency-and-retries, cross-service-transactions
+related: idempotency-and-retries, cross-service-transactions, distributed-commit-protocols, serializable-implementation-choice, serializable-snapshot-retry-design, snapshot-isolation-anomaly-handling, transaction-unit-and-savepoints, application-validations-vs-database-constraints, isolation-verification-by-history-checking, lost-update-prevention-choice, phantom-and-overlap-constraint-choice, deadlock-avoidance-and-lock-ordering
 ---
 ## When
 Preconditions: One relational database holds the invariant, you can list the read-then-write sequences that must not interleave, and the application can re-run a whole transaction after an abort. [own: the checklist is our review practice]
@@ -23,6 +23,8 @@ BEGIN ISOLATION LEVEL SERIALIZABLE;
 COMMIT;
 -- on SQLSTATE 40001 or 40P01: roll back, retry the whole block
 ```
+- Retry only errors that can clear by themselves (deadlock, serialization failure, dropped connection, failover); a constraint violation fails again, and a commit whose acknowledgement was lost may already have applied, so carry a request id the database deduplicates and keep non-database side effects out of the retried block. [cite: ddia1:ch07]
+
 ## Avoid
 - Trusting level names alone: the same name behaves differently across engines, so test the anomaly you care about on your engine. [cite: paper:ansi-sql-isolation-critique]
 - Assuming multi-document transactions in a document store are serializable; they give snapshot isolation, so write skew still happens. [own: engine behaviour known from its documentation] [tools: db-mongo]

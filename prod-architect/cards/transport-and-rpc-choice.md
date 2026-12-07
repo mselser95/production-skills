@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: choose between HTTP request and response, a binary RPC, and asynchronous messaging for a service to service call
 tools: service-go, service-node, service-python, service-rust, broker-kafka, broker-nats, broker-sqs
-related: tail-latency-and-fanout, log-vs-queue-messaging
+related: tail-latency-and-fanout, log-vs-queue-messaging, encoding-and-schema-evolution, remote-calls-are-not-local-calls, request-reply-over-broker
 ---
 ## When
 Preconditions: One service calls another, and you can state whether the caller needs the answer to proceed, the payload size, the call rate, and the latency budget at the 99th percentile [own: the tail percentile is the planning target]. Check it by tracing one user request and counting the hops on its critical path.

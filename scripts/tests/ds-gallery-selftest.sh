@@ -1337,7 +1337,7 @@ PY
     local name="$1" re="$2" part="$3" old="$4" new="$5" cp="$tmp/suite-copy-$RANDOM.sh"
     cp "$self" "$cp"
     if ! usepatch "$cp" "$part" "$old" "$new"; then fail "mutation: $name" "the patch changed nothing"; return; fi
-    c="$(check_use "$cp")"
+    c="$(check_use "${cp}")"
     if grep -E "^FAIL .*($re)" <<<"$c" >/dev/null; then pass "mutation: $name: the anchor-use check is RED ($(grep -E "^FAIL .*($re)" <<<"$c" | head -n 1 | cut -c1-100)); control GREEN above"
     else fail "mutation: $name: the anchor-use check was not RED for the stated reason" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
   }
@@ -1762,7 +1762,7 @@ apply_mutant() { # <setup> <mutation>: restore, baseline, setup, mutation, then 
   apply_err="$($setup 2>&1)" || { apply_err="the setup failed: $apply_err"; return 1; }
   apply_err="$($mutation 2>&1)" || { apply_err="the patch changed nothing or failed: $(head -c 240 <<<"$apply_err")"; return 1; }
   f="$(wcheck unlogged "$ws" "$snap_base" "$wlog")" || { apply_err="the write check could not take its snapshot"; return 1; }
-  f="$(head -n 1 <<<"$f")"
+  f="${f%%$'\n'*}"
   [[ -z "$f" ]] || { apply_err="mutant changed $f outside the patch helpers: every change goes through patch1/gpatch so its anchor is declared and checked"; return 1; }
   return 0
 }

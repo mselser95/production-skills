@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """sqlite-behaviour-test.py [GROUP...]: behaviour tests for bootstrap/migrate.py, observability/collect.py and
-gates/explain-check.py (stdlib only). Groups: rebuild drop refuse race collector seed (default: all); `group:key` runs one scenario (race:two race:retry race:eight seed:hard seed:unseedable seed:plan seed:scanok).
+gates/explain-check.py (stdlib only). Groups: rebuild drop refuse race collector seed (default: all); `group:key` runs one scenario (race:two race:hook race:retry race:eight race:park seed:hard seed:unseedable seed:plan seed:scanok).
 Each case prints `PASS name` or `FAIL name: why`; the last line is `behaviour: N ok, M failed`; exit 1 on any failure."""
-import hashlib, importlib.util, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import hashlib, importlib.util, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 MOD = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -44,6 +44,18 @@ def seeded(td, extra, items=1, moves=5):
     c.commit(); c.close()
     for name, text in extra.items(): open(mdir + "/" + name, "w").write(text)
     return db, mdir
+RUNNER = MOD + "/scripts/tests/sqlite-migrate-runner.py"
+def traced(rf, db, mdir):
+    """argv that runs the UNMODIFIED migrator under the statement-trace runner, which writes rf (BEGIN seen) and rf.locked (lock held)."""
+    return [sys.executable, "-I", "-B", RUNNER, rf, M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"]
+def wait_ready(files, ps, limit=60.0):
+    """Bounded wait until every ready file exists. Returns "" or a clear reason (timeout, or a child that died first)."""
+    t_end = time.time() + limit
+    while not all(os.path.exists(f) for f in files):
+        if any(p.poll() is not None for p in ps): return "a child exited before signalling ready"
+        if time.time() > t_end: return "timeout after %d s: not every child signalled ready (%s)" % (limit, [os.path.basename(f) for f in files if not os.path.exists(f)])
+        time.sleep(0.005)
+    return ""
 def load(path, name):
     sp = importlib.util.spec_from_file_location(name, path); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m); return m
 
@@ -58,7 +70,7 @@ CREATE UNIQUE INDEX items_sku_uq ON items (sku);
 CREATE INDEX items_instock_created ON items (created_at DESC) WHERE qty > 0;
 CREATE INDEX items_created_day ON items ((created_at / 86400));
 """
-BARRIER = "import os, runpy, sys, time\nwhile not os.path.exists(sys.argv[1]): time.sleep(0.0005)\nsys.argv = sys.argv[2:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
+BARRIER = "import os, runpy, sys, time\nopen(sys.argv[2], 'w').close()\nwhile not os.path.exists(sys.argv[1]): time.sleep(0.0005)\nsys.argv = sys.argv[3:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
 migmod = load(M + "/bootstrap/migrate.py", "migmod")
 
 with tempfile.TemporaryDirectory() as td:
@@ -159,23 +171,53 @@ with tempfile.TemporaryDirectory() as td:
             h = sqlite3.connect(db, isolation_level=None); h.execute("PRAGMA journal_mode=WAL")
             h.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT")
             h.execute("BEGIN IMMEDIATE")           # we hold the write lock: both migrators read the (empty) ledger, then queue behind us
-            ps = [subprocess.Popen([sys.executable, "-I", "-B", M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
-            # Both migrators must be queued behind our lock BEFORE we commit, or the race this case provokes never happens (a fixed
-            # sleep(0.15) was not enough on a loaded host: the interpreters had not started and the unlocked-ledger mutant stayed green).
-            # Wait, bounded, until each has the database open (/proc), then a short settle; without /proc, a long fixed wait.
-            def has_db(p):
-                try: return any(os.path.realpath("/proc/%d/fd/%s" % (p.pid, f)) == os.path.realpath(db) for f in os.listdir("/proc/%d/fd" % p.pid))
-                except OSError: return False
-            if os.path.isdir("/proc/self/fd"):
-                t_end = time.time() + 30
-                while time.time() < t_end and not all(has_db(p) for p in ps): time.sleep(0.01)
-                time.sleep(0.3)
-            else: time.sleep(3)
+            # Each migrator runs under sqlite-migrate-runner.py, which creates its ready file when the migrator starts BEGIN (after its ledger
+            # peek, right before the write-lock wait); the shipped migrate.py has no test hook. We commit only once both files exist. No /proc, no settle sleep: readiness is signalled, not guessed.
+            readies = [d + "/ready%d" % k for k in range(2)]
+            ps = [subprocess.Popen(traced(rf, db, mdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for rf in readies]
+            miss = wait_ready(readies, ps)
+            case("two-migrators-signal-ready", not miss, miss)
+            if miss:
+                for p in ps: p.kill()
             h.execute("COMMIT")
             outs = [p.communicate() for p in ps]
             applied = sum(o[0].count("applied ") for o in outs)
             case("two-migrators-both-exit-0", all(p.returncode == 0 for p in ps), str([o[1][-120:] for o in outs]))
             case("two-migrators-apply-each-once", applied == 3 and count(db, "schema_migrations") == 3, "applied lines=%d" % applied)
+
+        if W("race", "hook"):
+            # The shipped migrator carries no test hook: no READY/MIGRATE_TEST name, and no environment lookup at all (its only inputs are argv).
+            src = open(M + "/bootstrap/migrate.py", encoding="utf-8").read()
+            envs = re.findall(r"os\.environ|os\.getenv|os\.putenv|environ\b", src)
+            case("shipped-migrate-has-no-test-hook", "MIGRATE_TEST" not in src and "READY" not in src and not envs, "env lookups=%s" % envs)
+            # the runner must see a BEGIN that sits behind SQL comments and whitespace (sqlite reports the statement text as written)
+            d, mdir = mkdir(td); probe = d + "/begin-probe.py"; seen_ok = []
+            for k_ in range(3):
+                rfk = d + "/ready-c%d" % k_; open(probe, "w").write("import sqlite3, sys\nc = sqlite3.connect(sys.argv[1], isolation_level=None)\nc.execute(%r); c.execute('SELECT 1'); c.execute('COMMIT')\n" % ('/* c */ BEGIN IMMEDIATE', '-- c\nBEGIN', '  \n/* a */ -- b\n BEGIN')[k_])
+                subprocess.run([sys.executable, "-I", "-B", RUNNER, rfk, probe, d + "/c.db"], capture_output=True, text=True)
+                seen_ok.append(os.path.exists(rfk) and os.path.exists(rfk + ".locked"))
+            case("runner-sees-begin-behind-comments", all(seen_ok), str(seen_ok))
+            d, mdir = mkdir(td); db = d + "/sig.db"; rf = d + "/ready-sig"
+            r = subprocess.run(traced(rf, db, mdir), capture_output=True, text=True)
+            case("runner-signals-ready-and-locked", r.returncode == 0 and os.path.exists(rf) and os.path.exists(rf + ".locked"), "rc=%d ready=%s locked=%s %s" % (r.returncode, os.path.exists(rf), os.path.exists(rf + ".locked"), r.stderr[-100:]))
+
+        if W("race", "hook"):
+            # A migrator must BLOCK on the write lock, not slip past it (BEGIN IMMEDIATE, not a deferred BEGIN): while we hold the lock its
+            # `.locked` marker (written by the runner when the statement after BEGIN starts, i.e. once BEGIN returned) must never appear; one-sided, so a correct runner is never red.
+            d, mdir = mkdir(td); db = d + "/lk.db"; rf = d + "/ready-lk"
+            h = sqlite3.connect(db, isolation_level=None); h.execute("PRAGMA journal_mode=WAL")
+            h.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT")
+            h.execute("BEGIN IMMEDIATE")
+            p = subprocess.Popen(traced(rf, db, mdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            miss = wait_ready([rf], [p]); early = False
+            if not miss:
+                t_end = time.time() + 1.5
+                while time.time() < t_end and p.poll() is None:
+                    if os.path.exists(rf + ".locked"): early = True; break
+                    time.sleep(0.005)
+            else: p.kill()
+            h.execute("COMMIT"); o, e = p.communicate()
+            case("migrator-blocks-on-the-write-lock-until-released", not miss and not early and p.returncode == 0 and os.path.exists(rf + ".locked"), "miss=%r early=%s rc=%s %s" % (miss, early, p.returncode, e[-100:]))
 
         if W("race", "retry"):
             calls = [0]
@@ -196,14 +238,45 @@ with tempfile.TemporaryDirectory() as td:
             except sqlite3.OperationalError as e: got = str(e)
             except BaseException as e: got = "unclean: " + repr(e)
             case("retry-does-not-swallow-other-errors", got == "no such table: x", got)
+        if W("race", "park"):
+            # Deterministic witness of "the decision is re-made under the lock": A peeks the EMPTY ledger and is parked (runner park point, before
+            # BEGIN IMMEDIATE); B runs a full migration; A is released and must find the ledger full, apply nothing, exit 0. No scheduling luck involved.
+            d, mdir = mkdir(td); db = d + "/park.db"; rfa, rfb, gate = d + "/ready-a", d + "/ready-b", d + "/release"
+            pa = subprocess.Popen(traced(rfa, db, mdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, RUNNER_PARK_UNTIL=gate))
+            miss = wait_ready([rfa], [pa])
+            if miss: pa.kill()
+            rb = subprocess.run(traced(rfb, db, mdir), capture_output=True, text=True)
+            held = not miss and pa.poll() is None and not os.path.exists(rfa + ".locked")   # A is still parked: it took no lock while B ran
+            after_b = fingerprint(db) if os.path.exists(db) else ""
+            open(gate, "w").close()
+            oa, ea = pa.communicate()
+            case("park-b-migrates-fully-while-a-is-parked", not miss and held and rb.returncode == 0 and rb.stdout.count("applied ") == 3 and count(db, "schema_migrations") == 3,
+                 "miss=%r held=%s rb=%s %s" % (miss, held, rb.returncode, rb.stderr[-100:]))
+            vers = []
+            if rb.returncode == 0:              # B died => no ledger to read: leave vers empty so the case FAILS with its own message
+                vc = sqlite3.connect(db)
+                try: vers = [v for (v,) in vc.execute("SELECT version FROM schema_migrations ORDER BY version")]
+                finally: vc.close()
+            case("park-late-migrator-exit-0-applies-nothing", pa.returncode == 0 and "applied " not in oa and vers == [1, 2, 3] and fingerprint(db) == after_b,
+                 "rc=%s applied=%r versions=%s unchanged=%s %s" % (pa.returncode, oa[:60], vers, fingerprint(db) == after_b, ea[-150:]))
+        # SMOKE ONLY: no mutation proves these two cases can fail (whether eight migrators overlap is up to the scheduler). The witness for the
+        # unlocked-peek mutation (the locked re-read of the ledger) is race:park above, which builds the interleaving.
         if W("race", "eight"):
             allok, once, tb = True, True, ""
             for rnd in range(5):                    # fresh database each round: the open + WAL switch + first BEGIN race
                 d, mdir = mkdir(td); db = d + "/f.db"
-                flag = d + "/go"      # barrier: all 8 interpreters are up and waiting, then the flag file releases them at once
-                ps = [subprocess.Popen([sys.executable, "-I", "-B", "-c", BARRIER, flag, M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"],
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(8)]
-                time.sleep(0.12); open(flag, "w").close()
+                flag = d + "/go"      # barrier: every interpreter signals ready (its own file) and spins on the flag; we release only when all 8 have
+                readies = [d + "/ready%d" % k for k in range(8)]
+                ps = [subprocess.Popen([sys.executable, "-I", "-B", "-c", BARRIER, flag, rf, M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for rf in readies]
+                miss = wait_ready(readies, ps)
+                if miss:
+                    for p in ps: p.kill()
+                    allok = False; tb = tb or "eight-migrators barrier: " + miss
+                    open(flag, "w").close()
+                    for p in ps: p.communicate()
+                    continue
+                open(flag, "w").close()
                 outs = [p.communicate() for p in ps]
                 if not all(p.returncode == 0 for p in ps): allok = False; tb = tb or " | ".join(o[1][-100:] for o in outs if o[1])
                 if sum(o[0].count("applied ") for o in outs) != 3 or count(db, "schema_migrations") != 3: once = False

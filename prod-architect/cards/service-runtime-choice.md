@@ -1,0 +1,37 @@
+---
+id: service-runtime-choice
+cite: ddia2:ch02
+edition: 2e
+evidence: anecdotal
+thresholds: derived
+decision: which language runtime a new service is built on, chosen from the runtimes the repository has a born-at-the-standard template for, by latency tail, throughput per core, cold start, team skill and ecosystem
+tools: service-go, service-node, service-python, service-rust, service-php, service-dotnet, service-ruby
+related: end-to-end-and-layering, tail-latency-and-fanout, faas-fit-for-data-heavy-workloads
+---
+## When
+Preconditions: A new service is being started, its p99 latency target and peak request rate are written down, and you can name which runtime the owning team already operates in production. [own: the team's operating experience outweighs a benchmark gap, since the on-call burden lands on that team]
+Scale: Decide at the first design, before any code; reversing later costs a rewrite of at least the first build, about one to two times the original build effort for a service with a store and a client contract. [own: assuming a rewrite repeats the design work and adds migration and dual running]
+## Choose
+- State the requirement as a percentile and a rate (p99 under 50 ms at 500 requests per second), then pick the runtime from that, never from a mean. [cite: ddia2:ch02]
+- Pick Go for network services with many concurrent connections and a modest p99 target: one binary, cheap concurrency, a short start. [own: assuming the team has no strong prior runtime, Go has the lowest ramp for a first service] [tools: service-go]
+- Pick Rust when the p99 must stay flat under load, because there is no collector pause, or when memory use per instance is the cost driver; accept slower builds and a longer ramp. [cite: paper:tail-scale] [tools: service-rust]
+- Pick Node when the service is mostly I/O glue and shares types with a TypeScript front end, and keep CPU-bound work off the event loop. [own: one thread runs the JavaScript, so a long computation delays every request in flight] [tools: service-node]
+- Pick Python when the service sits next to data or model code in the same language, and accept a lower rate per core, answered by more instances. [own: assuming the interpreter limits one process to about one busy core] [tools: service-python]
+- Pick .NET, PHP or Ruby when the team already runs that runtime and its framework: the module gives each the same three zones, so the architecture does not depend on the choice. [own: a team's existing runbooks and hires are worth more than a speed gap that depends on the workload: CPU-bound work can differ by an order of magnitude between runtimes while I/O-bound services differ far less, so measure the service's own profile] [tools: service-dotnet, service-php, service-ruby]
+- Price cold start and image size when the service scales from zero; a runtime with a long start or a large image needs warm instances. [cite: paper:firecracker]
+## Avoid
+- Choosing by a micro-benchmark of one endpoint; the p99 of the real fan-out path and the team's skill decide. [cite: paper:tail-scale]
+- Running a second new runtime in the same quarter as a first one; every runtime adds a base image, a pinned toolchain, a patch cadence and an on-call skill set. [own: each runtime multiplies upgrade and incident work by one more stack]
+## Trade-offs
+A fast runtime costs build time and hiring effort; a familiar one costs instances. Reverse the choice when the measured p99 or the instance bill misses the written target by 2 x after one tuning round. [own: assuming one tuning round recovers the cheap gains, a 2 x gap is structural]
+## Failure modes
+- The p99 target is missed under load. Detect with a per-endpoint latency histogram and an alert when p99 exceeds the target for 10 minutes.
+- Instances sized for peak sit idle. Detect with CPU utilisation per instance below 20 percent over a week.
+- The runtime falls out of support. Detect with a scheduled check of the pinned runtime version against the vendor's end-of-life date.
+## Alternatives
+- Go: the default for concurrent network services, built with service-go. [tools: service-go]
+- Rust: flat tail and low memory, built with service-rust. [tools: service-rust]
+- Node: shared types with a TypeScript front end, built with service-node. [tools: service-node]
+- Python: data and model adjacency, built with service-python. [tools: service-python]
+- .NET: built with service-dotnet; PHP: built with service-php; Ruby: built with service-ruby, each when the team already operates it. [tools: service-dotnet, service-php, service-ruby]
+- Functions-as-a-service or a managed platform runtime: none in tree.

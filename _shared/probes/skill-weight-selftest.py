@@ -682,5 +682,69 @@ if rc == 1 and any("refusing to record" in e for e in err) and not os.path.exist
 else:
     bad("write refuses", "rc=%s %s" % (rc, err))
 
+# ---- on-demand: declared AND named in the body; undeclared files still count ----------
+OD = "see `references/a.md` and `references/c.md`\n<!-- on-demand: references/c.md -->"
+
+
+def od_fix(name, body, c_size=47000):
+    r = mk(name)
+    skill_md(r, "prod-ops", P0, body + "\nalso `references/d.md`")
+    fill(sk(r, "prod-ops", "references", "a.md"), 20000, "a")
+    fill(sk(r, "prod-ops", "references", "b.md"), 10000, "b")
+    fill(sk(r, "prod-ops", "references", "d.md"), 60000, "d")
+    fill(sk(r, "prod-ops", "references", "c.md"), c_size, "c")
+    return r
+
+
+r = od_fix("od", OD)
+rc, out, err = rec(r)
+if rc != 0:
+    bad("on-demand fixture records", "rc=%s %s" % (rc, err))
+row = baseline_row(r, "prod-ops")
+if rc == 0 and int(row[4]) < 128000 and "references/c.md" in row[10]:
+    ok("an on-demand file is in the file list, not in the gated bytes")
+else:
+    bad("on-demand accounting", row)
+case("an on-demand file is reported, not gated", r, 0, "(+ on-demand 47000 not gated)")
+r = od_fix("od-mut", OD.split("\n")[0])
+rc, out, err = rec(r)
+case("MUTATION: the same file without the declaration counts and trips the ceiling", r, 1, "ceiling with no live")
+r = od_fix("od-cap-ok", OD, 48000)
+rc, out, err = rec(r)
+case("an on-demand file exactly at the per-file cap passes", r, 0, "(+ on-demand 48000 not gated)")
+r = od_fix("od-cap", OD, 48001)
+case("an on-demand file one byte over the per-file cap FAILS", r, 1, "over the 48000 per-file cap")
+r = mk("od-unnamed")
+skill_md(r, "prod-ops", P0, "see `references/a.md`\n<!-- on-demand: references/d.md -->")
+fill(sk(r, "prod-ops", "references", "d.md"), 10, "d")
+case("declared on-demand but not named in the body fails", r, 1, "declared on-demand but not named")
+r = mk("od-eager")
+skill_md(r, "prod-ops", P0, "see `references/b.md`\n<!-- on-demand: references/b.md -->")
+case("an on-demand declaration of a read-first file fails", r, 1, "orders references/b.md, declared on-demand")
+r = od_fix("od-alias", "see `references/a.md` and `references/aaa.md`\n<!-- on-demand: references/aaa.md -->", 500)
+put_link(sk(r, "prod-ops", "references", "aaa.md"), "d.md")
+case("a declared symlink alias FAILS", r, 1, "is a link or an alias")
+r = od_fix("od-shadow", "see `references/a.md` and `references/aaa.md`\n<!-- on-demand: references/aaa.md -->", 500)
+put_link(sk(r, "prod-ops", "references", "aaa.md"), "d.md")
+mrows, _, _ = sw.measure(r, SUB)
+if mrows["prod-ops"]["reachable_bytes"] >= 90000:
+    ok("a declared alias of an undeclared file does not lower the gated total")
+else:
+    bad("alias shadow", "gated total dropped to %d" % mrows["prod-ops"]["reachable_bytes"])
+r = od_fix("od-fence", "see `references/a.md` and `references/c.md`\n```\n<!-- on-demand: references/c.md -->\n```", 47000)
+rc, out, err = rec(r)
+row = baseline_row(r, "prod-ops")
+if rc == 0 and int(row[4]) >= 47000 + 60000 + 30000:
+    ok("a declaration inside a code fence is ignored: the file still counts")
+else:
+    bad("fenced declaration", "rc=%s %s" % (rc, row[4:5]))
+r = mk("od-missing")
+skill_md(r, "prod-ops", P0, "see `references/a.md` and `references/zzz.md`\n<!-- on-demand: references/zzz.md -->")
+case("a declaration of a missing file FAILS", r, 1, "on-demand declaration references/zzz.md does not resolve")
+for tok in ("../prod-spec/references/a.md", "/etc/hosts", "prod-spec/references/a.md"):
+    r = mk("od-out")
+    skill_md(r, "prod-ops", P0, "see `references/a.md`\n<!-- on-demand: %s -->" % tok)
+    case("a declaration outside this skill's references/ FAILS: %s" % tok, r, 1, "is not a file directly under this skill's references/")
+
 print("DRIVER %d %d" % (res["pass"], res["bad"]))
 sys.exit(1 if res["bad"] else 0)

@@ -1,0 +1,3 @@
+# archives and the freshness metric are never committed
+*
+!.gitignore

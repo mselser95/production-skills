@@ -1,0 +1,6 @@
+{
+  "index_patterns": ["app-orders-*"],
+  "composed_of": ["app-orders-settings", "app-orders-mappings"],
+  "priority": 100,
+  "_meta": { "description": "orders: the rebuildable search copy of the orders table (the system of record lives elsewhere)" }
+}

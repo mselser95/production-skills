@@ -1,0 +1,1 @@
+{"index": "app-orders", "body": {"size": 20, "query": {"bool": {"filter": [{"term": {"customer_id": "c-007"}}, {"range": {"created_at": {"gte": "2026-02-02T00:00:00Z"}}}]}}, "sort": [{"created_at": "desc"}, {"order_no": "asc"}]}}

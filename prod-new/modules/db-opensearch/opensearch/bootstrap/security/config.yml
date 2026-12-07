@@ -1,0 +1,21 @@
+_meta: {type: config, config_version: 2}
+config:
+  dynamic:
+    http:
+      anonymous_auth_enabled: false
+      xff: {enabled: false}
+    authc:
+      clientcert_auth_domain:
+        description: Client certificate; the CN becomes the user name (the exporter and the health check).
+        http_enabled: true
+        transport_enabled: false
+        order: 1
+        http_authenticator: {type: clientcert, challenge: false, config: {username_attribute: cn}}
+        authentication_backend: {type: noop}
+      basic_internal_auth_domain:
+        description: Internal users (hashed passwords, generated at bring-up).
+        http_enabled: true
+        transport_enabled: true
+        order: 2
+        http_authenticator: {type: basic, challenge: true}
+        authentication_backend: {type: intern}

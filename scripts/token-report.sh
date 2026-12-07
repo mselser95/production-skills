@@ -31,7 +31,8 @@ set -uo pipefail
 if [[ -n "${BASELINE:-}" && "$BASELINE" != /* ]]; then
   bdir="$(cd "$(dirname "$BASELINE")" 2>/dev/null && pwd)" || {
     echo "token-report: BASELINE directory does not exist: $(dirname "$BASELINE")" >&2; exit 2; }
-  BASELINE="$bdir/$(basename "$BASELINE")"
+  bname="$(basename "$BASELINE")"
+  BASELINE="$bdir/$bname"
 fi
 
 # Absolutize ROOT arguments before cd to repo root

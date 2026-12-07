@@ -37,6 +37,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/bootstrap/README.md` | what runs before migrations (init hooks run once on an empty data directory) and the "Secrets" section |
 | `db/bootstrap/roles.sql` | the role split, schema, grants and per-role limits; idempotent |
 | `db/bootstrap/10-roles.sh` | init hook: runs `roles.sql`, feeding the role passwords on stdin so only SCRAM verifiers reach SQL |
+| `db/bootstrap/backup.sh` | the on-demand `backup` service: `pg_dump -Fc` as `app_backup`, verified, then the freshness stamp (see `db/bootstrap/README.md`, Backup) |
 | `db/bootstrap/20-extensions.sql` | extensions that must exist before migrations (`pg_stat_statements`); idempotent |
 | `db/bootstrap/99-final.sql` | runs last: resets `pg_stat_statements` so the statistics start empty |
 | `db/bootstrap/timescale/30-timescaledb.sql` | Timescale variant only: `CREATE EXTENSION IF NOT EXISTS timescaledb` |
@@ -44,13 +45,16 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/.env.example` | optional `DB_SECRETS_DIR` to move the secrets directory |
 | `db/.gitignore` | ignores `.env` and `.env.*` except `.env.example` |
 | `db/secrets/.gitignore` | ignores every file in `db/secrets/` except `*.example` and itself |
-| `db/secrets/db_*_password.example` | one placeholder per role password (app, migrator, monitor, readonly, superuser); copy without `.example` and fill in |
+| `db/secrets/db_*_password.example` | one placeholder per role password (app, backup, migrator, monitor, readonly, superuser); copy without `.example` and fill in |
 | `db/observability/exporter-allowlist.txt` | the only flags and variables the exporter may start with; read by `parity-check.sh` and `db-scrape-test.sh` |
 | `scripts/db-ci-wired.sh` | offline gate (`make gates`): parses `pr.yaml` and checks that job `db` runs `make db-test` with nothing that could make it pass without running |
 | `db/image.lock` | the tested image pair (tags, per-platform digests, observed versions, verification date) |
 | `scripts/db-pin-check.sh` | offline gate (`make gates`): no latest, index digest on every reference, PG 18, pair rule, tag/version/data_directory consistency, staleness; checks compose files against the lock |
 | `scripts/db_pin_compose.py` | PyYAML parse of one compose file for the gate (services, build/extends refusal, duplicate keys) |
 | `scripts/tests/db-pin-check-selftest.sh` | hermetic selftest and mutation proof of the gate (`make selftests`) |
+| `scripts/db-conf-check.sh` | text check of both conf files: `auto_explain` preloaded in each (the Timescale file replaces the list), `timescaledb` first, auto_explain off by default, `log_analyze` off, `Parameters:` line off; comments stripped first |
+| `scripts/db-migration-lint.sh` | text lint of migrations for locking / rewriting DDL (rules table below); scanning zero files fails unless `--allow-empty` |
+| `scripts/tests/db-sql-text-selftest.sh` | hermetic selftest of the two checks above: a red, a green and a mutation case per rule (`make selftests`); fixtures in `scripts/tests/ddl-lint-fixtures/` |
 | `scripts/db-bootstrap-test.sh` | Docker test (`make db-test`, CI job `db`): starts the compose stack in a throwaway project and runs the SQL assertions; `--variant plain\|timescale` |
 | `scripts/db-pin-verify-live.sh` | opt-in, needs Docker: starts each pinned image and compares its runtime facts with the lock; run when bumping the pair |
 | `scripts/tests/db-pin-verify-live-selftest.sh` | hermetic selftest of the live verifier with a fake docker (`make selftests`) |
@@ -58,6 +62,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/observability/image.lock` | the pinned exporter and promtool images (same line format as db/image.lock) |
 | `db/observability/exporter/exporter.env` | the exporter's non-secret connection settings (verify-full TLS, password file) |
 | `db/observability/required-metrics.txt` | the monitoring contract: metric names a scrape must contain, one reason per line |
+| `db/observability/external-metrics.txt` | series an alert uses that the exporter does not produce (the backup stamp, written by `bootstrap/backup.sh` into a textfile collector directory); not required by the scrape test |
 | `db/observability/alerts/postgres.rules.yml` | Prometheus alert rules, each with severity, summary, description and runbook |
 | `db/observability/alerts/postgres.rules.test.yml` | promtool unit tests: a firing and a non-firing case for every alert |
 | `db/observability/RUNBOOK.md` | one section per alert: what it means and the first three checks |
@@ -71,6 +76,91 @@ the scripts assume. This README therefore lands at `db/README.md` in both layout
 root `README.md`. Measured with the real assembler: db-postgres alone, and with each of service-go, service-rust and
 service-python, assembles with exit 0 in layout `single` and in layout `monorepo` (no refusal); the module writes no
 `repo.yaml` (none appeared in any of those eight assemblies; the inventory is not this module's).
+
+## Slow statements: auto_explain and the DDL lint
+
+### auto_explain (both variants): loaded, OFF by default
+
+`auto_explain` is in `shared_preload_libraries` of BOTH conf files (`pg_stat_statements,auto_explain` and, because
+`postgresql.timescale.conf` REPLACES the list, `timescaledb,pg_stat_statements,auto_explain`, `timescaledb` first).
+`scripts/db-conf-check.sh` proves both lists offline; `db-bootstrap-test.sh` proves them on a running server.
+
+Why it is off (`auto_explain.log_min_duration = -1`): a plan the server logs can carry the values of the statement.
+An unnamed statement (most drivers) and the first executions of a prepared one are planned with the bound values
+folded in (a CUSTOM plan), so the plan text shows `Index Cond: (customer_id = 42)`. Bound values stay out of the
+duration line (`log_parameter_max_length = 0`) and out of a `Parameters:` line (`auto_explain.log_parameter_max_length = 0`),
+but NOT out of a custom plan's `Index Cond` / `Filter`; `$1` shows only in a generic plan. The module's other logs keep
+values out, so plans are an explicit, per-session decision, and the log is then as sensitive as the data. Choosing
+"on at 250ms" instead would log every slow statement's values. The docs for PostgreSQL 18 say of these settings: "Only
+superusers can change this setting" (as read on the page; PostgreSQL 15+ can also grant SET on a parameter to a role, and this module grants none).
+
+| Setting | Value | Why |
+|---|---|---|
+| `auto_explain.log_min_duration` | `-1` | off; turn it on for ONE superuser session (below) |
+| `auto_explain.log_analyze` | `off` | ANALYZE times every plan node of EVERY statement while it is on (the log decision comes after the run), so it taxes the whole workload |
+| `auto_explain.log_buffers` / `log_timing` / `log_verbose` / `log_triggers` | `off` | the same per-node cost, or noise |
+| `auto_explain.log_nested_statements` | `off` | statements inside functions are not planned into the log |
+| `auto_explain.log_format` | `text` | readable in `docker logs`; `json` only for a tool |
+| `auto_explain.log_parameter_max_length` | `0` | drops the `Parameters:` line (default -1 = all values); does not touch constants inside a custom plan |
+
+Investigation, as a superuser, in the session that runs the statement: `SET auto_explain.log_min_duration = '250ms';`
+(and `SET auto_explain.log_analyze = on;` for actual rows and times; cost: every statement of that session is timed).
+Then read the log and `RESET` it. `db-conf-check.sh` refuses a committed default other than `-1`, `log_analyze` on,
+or `auto_explain.log_parameter_max_length` other than 0.
+
+Reading a plan from the log (`docker logs <container>` or the host's log driver):
+
+```
+LOG:  duration: 412.3 ms  plan:
+        Query Text: SELECT ... FROM app.orders WHERE customer_id = $1
+        Index Scan using orders_customer_idx on orders  (cost=0.29..8.31 rows=1 width=40)
+          Index Cond: (customer_id = 42)
+```
+
+Read it from the innermost node: the node type (`Seq Scan` over a large table where an index was expected is the usual
+finding), `cost=startup..total` and `rows` are the planner's estimates (without ANALYZE there are no actual numbers).
+Note the `Index Cond` above shows 42, not `$1`: that is a custom plan, and the value is in the log. Match the entry to
+`pg_stat_statements` by the `Query Text`. A literal written INLINE in the SQL text is part of the text and is logged
+(see the comment in `postgresql.conf`).
+
+### The DDL lint
+
+`bash scripts/db-migration-lint.sh [--allow-empty] <dir-or-file>...` reads every `*.sql` file, strips comments and
+string literals, and reports one `FAIL <RULE> file:line: reason` per finding (exit 1). Zero files scanned is exit 1
+(`FAIL EMPTY`): a renamed or missing migrations directory must not read as a pass. This module ships no migrations, so its own
+gate (`db-bootstrap-test.sh`, and the selftest) passes `--allow-empty` with a comment saying so; the gate of a service that
+has migrations must not.
+
+| Rule | Flags | Reason |
+|---|---|---|
+| `INDEX-NOT-CONCURRENTLY` | `CREATE INDEX` without `CONCURRENTLY` on a table not created earlier in the same file | blocks every write for the whole build |
+| `CONCURRENTLY-IN-TRANSACTION` | `CREATE/DROP INDEX`, `REINDEX` with `CONCURRENTLY` between `BEGIN` and `COMMIT` | the server refuses it; the migration fails half-way |
+| `ADD-COLUMN-NOT-NULL-NO-DEFAULT` | `ADD COLUMN ... NOT NULL` with no `DEFAULT` | fails on any existing row |
+| `CONSTRAINT-NOT-VALID` | `ADD [CONSTRAINT x] FOREIGN KEY` / `CHECK` without `NOT VALID` on an existing table | the validating scan holds a write-blocking lock; add it `NOT VALID`, then `VALIDATE CONSTRAINT` |
+| `ALTER-COLUMN-TYPE` | `ALTER COLUMN ... TYPE` | usually rewrites the table under `ACCESS EXCLUSIVE` |
+| `NO-LOCK-TIMEOUT` | DDL on an existing table and no `SET [LOCAL] lock_timeout` before the first one | the DDL queues behind a long transaction and every later query queues behind it |
+| `DROP-WITHOUT-ACK` | `DROP TABLE`, `DROP COLUMN` | data loss: needs the suppression below as the acknowledgement. Not checked after a `-- +goose Down` or `-- migrate:down` (dbmate) marker: a down section drops what the up section made; no other tool's marker is recognised |
+| `ADD-UNIQUE-PK-BUILDS-INDEX` | `ADD [CONSTRAINT x] UNIQUE` / `PRIMARY KEY` on an existing table without `USING INDEX` | builds the index under a write-blocking lock; `CREATE UNIQUE INDEX CONCURRENTLY` first, then `ADD CONSTRAINT ... USING INDEX` |
+| `SET-NOT-NULL-SCANS` | `ALTER COLUMN ... SET NOT NULL` on an existing table | full scan under `ACCESS EXCLUSIVE` unless a validated `CHECK (col IS NOT NULL)` already proves it (then suppress with that reason) |
+
+A table made by `CREATE TABLE IF NOT EXISTS` counts as existing (it may have been there). `SET lock_timeout = 0` (or
+`DEFAULT`) disables the timeout and does not satisfy `NO-LOCK-TIMEOUT`.
+
+Suppress with `-- ddl-lint: allow <rule> <reason>`. A suppression belongs to exactly ONE statement: the one that has code
+on the comment's own line (a comment at the end of a line), else the one whose lines contain it, else the NEXT one; it
+never reaches a following statement. The reason is mandatory (without one the comment is itself a finding, `NO-REASON`,
+and suppresses nothing); an unknown rule name is `UNKNOWN-RULE`. For `NO-LOCK-TIMEOUT` the comment may be anywhere in the file.
+
+What it cannot see: dynamic SQL (`EXECUTE`), `DO` blocks and function bodies (`$$...$$` are blanked); a statement
+split across files; tables created in an EARLIER migration count as existing (that is the point), a table created in
+the same file as new; schema aliases and `search_path`; migration-tool directives (a transaction is only an explicit
+`BEGIN`); table size or traffic; whether a `NOT VALID` constraint is ever validated. Listed, with no rule: a volatile
+`DEFAULT` on `ADD COLUMN` (rewrites the table), `GENERATED ... STORED`, `serial`/`bigserial`, `RENAME`, `DROP
+CONSTRAINT` / `DROP INDEX`, and the size of a `lock_timeout`.
+
+Honest status: nothing wires this lint into a generated service's gate yet, and in THIS repository it scans zero files
+(`--allow-empty`: the module ships no migrations). What is proven is the lint's behaviour on its fixtures
+(`scripts/tests/db-sql-text-selftest.sh`), not any real migration.
 
 ## The bootstrap test (Docker)
 
@@ -182,10 +272,20 @@ rules with tests, and a scrape test. All of it lives under `db/observability/` p
   lint, but their own file lists are not a guarantee surface.
 - `db/observability/required-metrics.txt` - the contract: names a scrape must contain, each with its reason.
   A name no alert uses must say `dashboard-only`.
-- `db/observability/alerts/postgres.rules.yml` + `postgres.rules.test.yml` - 13 alerts (availability, exporter absent, collector
-  failure, connections, replication lag, xid wraparound x2, dead tuples, long transactions, deadlocks,
-  checkpoints, temp files, WAL size), each with severity, summary, description and a `runbook` annotation that
+- `db/observability/external-metrics.txt` - series an alert uses that the exporter does not produce: today only
+  `postgres_backup_last_success_timestamp_seconds`, which `bootstrap/backup.sh` writes (mode `0644`) into the operator's
+  textfile collector directory. The scrape test cannot require it, so `parity-check.sh` requires instead that an alert uses
+  every name listed here and that `bootstrap/backup.sh`, once it exists, names it outside a comment (while the file is
+  absent, or missing from `bootstrap/backup.sh`, the check FAILs with `EXTERNAL-WRITER`).
+- `db/observability/alerts/postgres.rules.yml` + `postgres.rules.test.yml` - 14 alerts (availability, exporter absent, collector
+  failure, connections, xid wraparound x2, dead tuples, long transactions, deadlocks,
+  checkpoints, temp files, WAL size, backup stale, backup stamp absent), each with severity, summary, description and a `runbook` annotation that
   points at a heading of `db/observability/RUNBOOK.md`; each has a firing and a non-firing `promtool` case.
+- There is deliberately NO replication-lag alert. This module ships one server and no standby: `pg_hba.conf` rejects every
+  replication connection and every role is `NOREPLICATION`, so a lag alert could never fire and would only be false
+  assurance (the series is 0 on a primary). When a standby is added, add back an alert on `pg_replication_lag_seconds`
+  (the exporter's `replication` collector emits it) in the same change: put the name in `required-metrics.txt`, write a
+  firing and a quiet promtool case and a RUNBOOK section, and open replication in `pg_hba.conf` for the standby's role only.
 - `bash db/observability/parity-check.sh` - offline, hermetic, python3 + PyYAML (exit 2 without it). Red when
   an alert uses a metric outside the contract, a required metric is orphaned, an alert lacks a firing or a
   non-firing test, severity/summary/description/runbook, or a runbook anchor; and when the overlay is not
@@ -256,5 +356,9 @@ deliberately.
   compares the lock with the real images, and it is a step a human runs.
 - `make gates` passes both compose files (`db/compose.yml`, `db/compose.timescale.yml`) to `db-pin-check.sh`
   together with the lock, so a compose image that drifts from the lock is red offline.
+- The conf and lint checks are text checks. That `auto_explain.so` ships in both pinned images, that the server
+  starts with it, that no plan is logged by default, that a superuser session can turn it on, and that the plan then
+  shows the bound value (asserted, so the claim stays true) are proven only by the CI `db` job
+  (`db-bootstrap-test.sh`, both legs); the lint reads text, not a database.
 - The bootstrap test (above) is what proves the compose stack itself starts and behaves. Its linux/amd64
   result on the current head has not been observed (see CI).

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: which clock or ordering mechanism to use to order events and take snapshots
 tools: db-postgres
-related: consensus-when-you-need-it, conflict-resolution-multi-writer
+related: consensus-when-you-need-it, conflict-resolution-multi-writer, consistent-global-snapshot-for-recovery, leader-follower-read-consistency, multi-region-write-topology, replicated-state-machine-scope, unique-id-generation, clock-source-by-use, stream-partition-key-and-ordering-scope
 ---
 ## When
 Preconditions: Events from more than one node must be ordered or a consistent view must be read, and you know the worst-case clock offset between nodes in milliseconds. [own: measured offset is the checkable input]
@@ -17,6 +17,7 @@ Scale: Wall-clock ordering is safe only when events on one key are further apart
 - For a consistent view across running processes, record state with marker messages rather than pausing the system. [cite: paper:distributed-snapshots]
 - To consume changes in commit order from one database, read its logical-decoding position (LSN) or use one single-writer sequencer. [own: one commit-ordered authority avoids skew entirely] [tools: db-postgres]
 - To detect that two updates were concurrent, use version vectors; logical clocks alone cannot tell concurrent from ordered. [cite: paper:dotted-version-vectors]
+- When the time source reports no error bound, treat a reading as a range (tens of milliseconds against a public-internet time server, past 100 ms under congestion) and call two events ordered only when their gap exceeds it. [cite: ddia1:ch08 §Clock readings have a confidence interval]
 ## Avoid
 - Comparing timestamps from different machines to decide which write came last. [cite: paper:time-clocks-ordering-events]
 - A cursor of the form id greater than last seen over a sequence or transaction id; rows that commit late are skipped. [own: sequence values are assigned before commit, so they are not commit order]

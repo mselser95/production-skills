@@ -1,0 +1,479 @@
+#!/usr/bin/env bash
+# registration-parity-selftest.sh -- every module's language/path/kind is registered in several hand-kept tables; this suite proves
+# each table holds EXACTLY the entries the module manifests imply, in both directions (a module with no entry, an entry with no
+# module). Discovers prod-new/modules/*/module.json, derives (kind, language, path) the way scripts/assemble.py reads a manifest
+# (`units` list, or the single `unit` of a service), and checks: assemble.UNIT_DIRS and FIXED_PATHS, monorepo_check.KINDS and
+# FIXED_PATHS, monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST (a language is in it iff its unit Makefile has `verify:` listing
+# `check-fast`), and the generated monorepo-ci.yml: the unit-path regex alternation, the run-step `case "$LANGUAGE"` arms and the
+# `docker version` toolchain steps. The .py tables are read with `ast` (never imported), the workflow structurally.
+# Then every table is MUTATED (one module's entry removed; a phantom entry added) in a scratch overlay and must go RED naming the
+# table and the entry. Hermetic, no Docker, one python process; target under 5 s.
+# provenance: candidate; ttl: 2027-06-30; pinning: false
+# Final line: "<N> ok, <M> failed". Exit: 0 ok - 1 a case failed.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/regparity.XXXXXX")" || exit 2
+trap 'rm -rf "$tmp"' EXIT
+exec python3 -I - "${1:-$here}" "$tmp" <<'PY'
+import ast, glob, json, os, re, sys
+
+ROOT, TMP = sys.argv[1], sys.argv[2]
+MR = "prod-new/modules/monorepo-root"
+F_ASM = "scripts/assemble.py"
+F_MC = MR + "/scripts/monorepo_check.py"
+F_MX = MR + "/scripts/monorepo-ci-matrix.py"
+F_WF = MR + "/.github/workflows/monorepo-ci.yml"
+# The only exception: a service language whose unit Makefile drives pinned containers (so the workflow installs no native
+# toolchain for it, only checks the Docker engine). go/rust/python install a native toolchain instead.
+SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain",
+                            "dotnet": "service-dotnet's gates run through gates/in-dotnet.sh in the SDK image pinned by image.lock (docker run); no native toolchain",
+                            "php": "service-php's gates run through gates/in-php.sh in the PHP image pinned by image.lock (docker run); no native toolchain",
+                            "ruby": "service-ruby's gates run through gates/in-ruby.sh in the Ruby image pinned by image.lock (docker run); no native toolchain"}
+
+
+# directories under prod-new/modules that are not modules (none today; an entry needs a reason string)
+NON_MODULE_DIRS = {}
+# the forms an arm body must contain to run the unit gate: the make form (go, the shared make arm) and the pnpm form (ts)
+GATE_FORMS = ('make -C "$UNIT_PATH"', 'pnpm --dir "$UNIT_PATH"')
+
+
+class Tree:
+    """Reads a file from the overlay first (a mutated copy), else from ROOT."""
+    def __init__(self, overlay=None):
+        self.overlay = overlay
+
+    def rd(self, rel):
+        if self.overlay and os.path.exists(os.path.join(self.overlay, rel)):
+            return open(os.path.join(self.overlay, rel)).read()
+        return open(os.path.join(ROOT, rel)).read()
+
+    def exists(self, rel):
+        return os.path.exists(os.path.join(ROOT, rel))
+
+
+def table(src, name):
+    for n in ast.parse(src).body:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+            return ast.literal_eval(n.value)
+    raise KeyError(name)
+
+
+def depth0_split(s, sep="|"):
+    out, cur, d = [], "", 0
+    for ch in s:
+        if ch == "(":
+            d += 1
+        elif ch == ")":
+            d -= 1
+        if ch == sep and d == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def manifests():
+    mods = []
+    for p in sorted(glob.glob(os.path.join(ROOT, "prod-new/modules/*/module.json"))):
+        m = json.load(open(p))
+        d = os.path.dirname(p)
+        units = m.get("units") or ([m["unit"]] if m.get("unit") else [])
+        for u in units:
+            mods.append({"mod": m["id"], "dir": os.path.relpath(d, ROOT), "src": m.get("source", "."),
+                         "kind": u["kind"], "lang": u["language"], "path": u.get("path")})
+    return mods
+
+
+def unit_makefile(t, u):
+    base = os.path.normpath(os.path.join(u["dir"], u["src"], u["path"] or ""))
+    rel = os.path.join(base, "Makefile")
+    if not t.exists(rel):
+        return None
+    return t.rd(rel)
+
+
+def verify_runs_check_fast(mk):
+    if mk is None:
+        return False
+    for line in mk.splitlines():
+        m = re.match(r"verify\s*:(?!=)([^#]*)", line)
+        if m:
+            return "check-fast" in m.group(1).split()
+    return False
+
+
+def run(overlay=None):
+    t = Tree(overlay)
+    res = {"ok": [], "fail": [], "note": []}
+    ok, fail = res["ok"].append, res["fail"].append
+    mods = manifests()
+    seen = set(os.listdir(os.path.join(ROOT, "prod-new/modules")))
+    if overlay and os.path.isdir(os.path.join(overlay, "prod-new/modules")):
+        seen |= set(os.listdir(os.path.join(overlay, "prod-new/modules")))
+    for d in sorted(seen - set(NON_MODULE_DIRS)):
+        if not any(os.path.exists(os.path.join(b, "prod-new/modules", d, "module.json")) for b in (ROOT, overlay or ROOT)):
+            fail("discovery: prod-new/modules/%s has no module.json: a module directory the parity suite would silently ignore" % d)
+    if not mods:
+        fail("discovery: no module manifest found under prod-new/modules")
+        return res
+    asm, mc, mx, wf = t.rd(F_ASM), t.rd(F_MC), t.rd(F_MX), t.rd(F_WF)
+
+    def compare(label, expected, actual, fmt=str):
+        """expected: {entry: [module ids]}; actual: iterable of entries. Both directions."""
+        actual = set(actual)
+        bad = 0
+        for e in sorted(expected, key=str):
+            if e not in actual:
+                bad += 1
+                fail("%s: module %s has no entry %s" % (label, ",".join(sorted(set(expected[e]))), fmt(e)))
+        for e in sorted(actual - set(expected), key=str):
+            bad += 1
+            fail("%s: entry %s has no module" % (label, fmt(e)))
+        if not bad:
+            ok("%s: %d entries == the manifests" % (label, len(expected)))
+
+    def by(keyfn, pred=lambda u: True):
+        d = {}
+        for u in mods:
+            if pred(u):
+                d.setdefault(keyfn(u), []).append(u["mod"])
+        return d
+
+    unit_dirs = table(asm, "UNIT_DIRS")
+    kinds = table(mc, "KINDS")
+    fixed_kinds = {k for k, v in unit_dirs.items() if v is None}
+    is_fixed = lambda u: unit_dirs.get(u["kind"], "") is None
+
+    # assemble.UNIT_DIRS: the kind set; fixed-ness must agree with each unit's declared path
+    compare("assemble.UNIT_DIRS", by(lambda u: u["kind"]), unit_dirs.keys())
+    for u in mods:
+        d = unit_dirs.get(u["kind"], "")
+        if u["path"] and d is not None and d != "" and not u["path"].startswith(d + "/"):
+            fail("assemble.UNIT_DIRS: module %s unit path %s is not under %s/ (kind %s)" % (u["mod"], u["path"], d, u["kind"]))
+        if u["path"] and d is None and u["kind"] not in fixed_kinds:
+            fail("assemble.UNIT_DIRS: module %s kind %s" % (u["mod"], u["kind"]))
+    # fixed-path tables
+    exp_fp = by(lambda u: ((u["kind"], u["lang"]), u["path"]), is_fixed)
+    fmt_fp = lambda e: "%s/%s -> %s" % (e[0][0], e[0][1], e[1])
+    compare("assemble.FIXED_PATHS", exp_fp, table(asm, "FIXED_PATHS").items(), fmt_fp)
+    compare("monorepo_check.FIXED_PATHS", exp_fp, table(mc, "FIXED_PATHS").items(), fmt_fp)
+    # monorepo_check.KINDS: kind -> (top, languages)
+    exp_kl = by(lambda u: (u["kind"], u["lang"]))
+    act_kl = [(k, l) for k, (_, langs) in kinds.items() for l in langs]
+    compare("monorepo_check.KINDS", exp_kl, act_kl, lambda e: "%s/%s" % e)
+    bad = [k for k, (top, _) in kinds.items() if k in unit_dirs and top != unit_dirs[k]]
+    if bad:
+        for k in bad:
+            fail("monorepo_check.KINDS: kind %s top %r differs from assemble.UNIT_DIRS %r" % (k, kinds[k][0], unit_dirs[k]))
+    else:
+        ok("monorepo_check.KINDS: tops == assemble.UNIT_DIRS")
+    # the matrix's check-fast table, derived from each unit's own Makefile
+    make_kinds = table(mc, "MAKE_KINDS")
+    exp_vr = by(lambda u: u["lang"], lambda u: u["kind"] in make_kinds and verify_runs_check_fast(unit_makefile(t, u)))
+    compare("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", exp_vr, table(mx, "VERIFY_RUNS_CHECK_FAST"))
+    # the generated workflow: unit-path regex
+    m = re.search(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf)
+    if not m:
+        fail("monorepo-ci.yml unit-path regex: not found")
+    else:
+        alts = depth0_split(m.group(1))
+        dirs, paths = set(), set()
+        for a in alts:
+            g = re.match(r"\(([a-z|]+)\)/\[", a)
+            if g:
+                dirs |= set(g.group(1).split("|"))
+            else:
+                paths.add(a)
+        exp = by(lambda u: u["path"], is_fixed)
+        compare("monorepo-ci.yml unit-path regex (fixed paths)", exp, paths)
+        compare("monorepo-ci.yml unit-path regex (unit dirs)",
+                {d: [k] for k, d in unit_dirs.items() if d is not None}, dirs)
+    # run-step case arms
+    cm = re.search(r'case "\$LANGUAGE" in\n(.*?)\n\s*esac', wf, re.S)
+    if not cm:
+        fail('monorepo-ci.yml language case: `case "$LANGUAGE"` not found')
+    else:
+        lines = [l for l in cm.group(1).splitlines() if l.strip()]
+        ind = min(len(l) - len(l.lstrip()) for l in lines)
+        arms, cur = {}, None   # label -> body text
+        for l in lines:
+            g = re.match(r" {%d}([A-Za-z*][A-Za-z0-9_|*]*)\)(.*)" % ind, l)
+            if g:
+                cur = g.group(1)
+                arms[cur] = g.group(2)
+            elif cur:
+                arms[cur] += "\n" + l
+        if "*" not in arms:
+            fail("monorepo-ci.yml language case: no `*` fallback arm")
+        # an arm counts only if its BODY runs the unit gate, in one of the forms the real arms use today
+        gated = set()
+        for lab, body in arms.items():
+            if lab == "*":
+                continue
+            if any(f in body for f in GATE_FORMS):
+                gated |= set(lab.split("|"))
+            else:
+                fail("monorepo-ci.yml language case: arm %s body runs no unit gate (%s)" % (lab, " or ".join(GATE_FORMS)))
+        compare("monorepo-ci.yml language case", by(lambda u: u["lang"]), gated)
+    # the second path regex (the sql/db job): its unit-DIRECTORY group must be the assembler's UNIT_DIRS set; the fixed alternatives
+    # there are a subset of the fixed paths (that job only handles the paths it lists)
+    m2 = list(re.finditer(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf))
+    if len(m2) < 2:
+        fail("monorepo-ci.yml second unit-path regex: not found")
+    else:
+        dirs2, fixed2 = set(), set()
+        for a_ in depth0_split(m2[1].group(1)):
+            g = re.match(r"\(([a-z|]+)\)/\[", a_)
+            if g:
+                dirs2 |= set(g.group(1).split("|"))
+            else:
+                fixed2.add(a_)
+        compare("monorepo-ci.yml second unit-path regex (unit dirs)", {d: [k] for k, d in unit_dirs.items() if d is not None}, dirs2)
+        for e in sorted(fixed2 - {u["path"] for u in mods if is_fixed(u)}):
+            fail("monorepo-ci.yml second unit-path regex: entry %s has no module" % e)
+    # toolchain steps that only check the Docker engine
+    steps = re.split(r"\n      - name:", wf)
+    act = set()
+    for s in steps:
+        g = re.search(r"\n\s+if: matrix\.language == '([a-z]+)'\s*\n\s+run: docker version", s)
+        if g:
+            act.add(g.group(1))
+    exp_tc = {}
+    for u in mods:
+        if u["kind"] in make_kinds and unit_makefile(t, u) is not None:
+            if u["kind"] != "service":
+                exp_tc.setdefault(u["lang"], []).append(u["mod"])
+            elif u["lang"] in SERVICE_DOCKER_TOOLCHAIN:
+                exp_tc.setdefault(u["lang"], []).append(u["mod"])
+                res["note"].append("exception %s: %s" % (u["lang"], SERVICE_DOCKER_TOOLCHAIN[u["lang"]]))
+    compare("monorepo-ci.yml toolchain steps", exp_tc, act)
+
+    # ---- tables that name a module's scripts / suites / docs (hand-kept, no code reads them to run a unit)
+    def rel_files(pattern):
+        return sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, pattern)))
+
+    def need(label, text, want, what):
+        """every entry of `want` ({needle: description}) must occur in `text`; one ok or one FAIL per missing entry"""
+        miss = [(n, d) for n, d in sorted(want.items()) if n not in text]
+        for n, d in miss:
+            fail("%s: %s has no entry %s" % (label, d, n.strip()))
+        if not miss:
+            ok("%s: all %d %s present" % (label, len(want), what))
+
+    # probe-wiring.sh EXCEPT: the scripts a database module ships that this repo's Makefile never runs (check, live, live-mutants, neuter)
+    pw = t.rd("_shared/probes/probe-wiring.sh")
+    want = {}
+    for u in mods:
+        if u["kind"] != "database" or not rel_files(u["dir"] + "/scripts/tests/*-live-mutants.sh"):
+            continue  # a database module without the manual live-mutants lane (db-postgres) has its scripts run by this repo's own gates
+        for pat in ("scripts/*-check.sh", "scripts/*-live.sh", "scripts/tests/*-live-mutants.sh", "scripts/tests/*-neuter.sh"):
+            for f in rel_files(u["dir"] + "/" + pat):
+                want["[" + f + "]="] = "module %s script" % u["mod"]
+    for u in mods:  # a service module with the manual neuter lane (service-php): its check wrapper and neuter lane are not run by this repo's Makefile either
+        if u["kind"] == "service" and rel_files(u["dir"] + "/scripts/tests/*-neuter.sh"):
+            for pat in ("scripts/*-check.sh", "scripts/*-repin.sh", "scripts/repin.sh", "scripts/tests/*-neuter.sh"):
+                for f in rel_files(u["dir"] + "/" + pat):
+                    want["[" + f + "]="] = "module %s script" % u["mod"]
+    keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
+    need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "module scripts")
+
+    # benchmarks: every module selftest and every assembled-unit suite has a suite-inputs row and a weights row
+    si, sw = t.rd("benchmarks/suite-inputs.tsv"), t.rd("benchmarks/selftest-weights.tsv")
+    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("prod-new/modules/service-*/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
+    need("suite-inputs.tsv", "\n" + si, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
+    need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
+
+    # module-rules-test-selftest.sh: the loop over modules that must raise no missing-rule finding
+    mr = t.rd("scripts/tests/module-rules-test-selftest.sh")
+    g = re.search(r"for mm in ([^;]+); do", mr)
+    loop = set(g.group(1).split()) if g else set()
+    need("module-rules-test.loop", " " + " ".join(sorted(loop)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database"}, "database modules")
+
+    # scripts/tests/lib/assembled-unit.sh: every database module has a RUN row (check-fast cases) and a ROWS row (make verify cases); db-postgres is
+    # covered by its own suite (assembled-unit-db-selftest.sh), not by a lib row
+    lib = t.rd("scripts/tests/lib/assembled-unit.sh")
+    for arr in ("RUN", "ROWS"):
+        blk = re.search(r"(?m)^%s=\(\n(.*?)^\)" % arr, lib, re.S)
+        have = set(re.findall(r'(?m)^ "(db-[a-z]+)\|', blk.group(1))) if blk else set()
+        need("assembled-unit.sh " + arr, " " + " ".join(sorted(have)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and u["mod"] != "db-postgres"}, "database modules")
+
+    # docs: repo-schema.md names each database language in its kinds row and each fixed path in the fixed-path sentence
+    rs = t.rd(MR + "/docs/repo-schema.md")
+    cells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| database |")]
+    langs = "\n" + "\n".join(x.strip() for c in cells for x in c[2].split(",")) + "\n"
+    paths = "\n" + "\n".join(x.strip().strip("`") for c in cells for x in c[3].split(",")) + "\n"
+    scells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| service |")]
+    slangs = "\n" + "\n".join(x.strip() for c in scells for x in c[2].split(",")) + "\n"
+    need("repo-schema.md service row (languages)", slangs, {"\n%s\n" % u["lang"]: "service language" for u in mods if u["kind"] == "service"}, "service languages")
+    need("repo-schema.md kinds row (languages)", langs, {"\n%s\n" % u["lang"]: "database language" for u in mods if u["kind"] == "database"}, "database languages")
+    need("repo-schema.md kinds row (paths)", paths, {"\n%s\n" % u["path"]: "database unit path" for u in mods if u["kind"] == "database"}, "database paths")
+    sent = next((l for l in rs.split("\n") if l.startswith("A directory at a fixed path (")), "")
+    need("repo-schema.md fixed paths", sent, {"`%s`" % u["path"]: "unit path of " + u["mod"] for u in mods if u["kind"] == "database"}, "database paths")
+
+    # the monorepo-root README names each service language in its toolchain table; the decision card on layering lists every service module
+    rd = t.rd(MR + "/README.md")
+    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)", "dotnet": ".NET (service)", "ruby": "Ruby (service)"}
+    for u in mods:
+        if u["kind"] == "service" and u["lang"] not in LABEL:
+            fail("README.md service rows: module %s has language %s with no README label known to this suite" % (u["mod"], u["lang"]))
+    need("README.md service rows", "\n" + rd, {"\n| %s |" % LABEL[u["lang"]]: "service language row of " + u["mod"] for u in mods if u["kind"] == "service" and u["lang"] in LABEL}, "service rows")
+    card = t.rd("prod-architect/cards/end-to-end-and-layering.md")
+    tl = next((l for l in card.split("\n") if l.startswith("tools:")), "")
+    named = "\n" + "\n".join(x.strip() for x in tl[6:].split(",")) + "\n"
+    need("card end-to-end-and-layering.tools", named, {"\n%s\n" % u["mod"]: "service module" for u in mods if u["kind"] == "service"}, "service modules")
+    return res
+
+
+# ---- the real tree
+res = run()
+okn, badn = len(res["ok"]), len(res["fail"])
+for n in sorted(set(res["note"])):
+    print("note " + n)
+for m in res["ok"]:
+    print("ok   " + m)
+for m in res["fail"]:
+    print("FAIL " + m)
+
+# ---- mutations: each edits ONE file in a scratch overlay (the real tree is never touched) and must go RED naming table + entry
+MUT = [
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "opensearch"): "opensearch"', "", "opensearch", "remove"),
+    ("assemble.FIXED_PATHS", F_ASM, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
+    ("assemble.UNIT_DIRS", F_ASM, '"broker": None, "infra": None}', '"broker": None}', "infra", "remove"),
+    ("assemble.UNIT_DIRS", F_ASM, '"infra": None}', '"infra": None, "queue": None}', "queue", "phantom"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")', '"sqlite", "opensearch", "cassandra", "sqlserver")', "clickhouse", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")', '"sqlite", "clickhouse", "cassandra", "sqlserver")', "opensearch", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")', '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "phantomdb")', "phantomdb", "phantom"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "opensearch"): "opensearch"', "", "opensearch", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "redis"', '"sqlite", "opensearch", "cassandra", "sqlserver", "redis"', "clickhouse", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "redis"', '"sqlite", "clickhouse", "cassandra", "sqlserver", "redis"', "opensearch", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"terraform")', '"terraform", "phantomdb")', "phantomdb", "phantom"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqs|infra/terraform", "|sqs|phantomdb|infra/terraform", "phantomdb", "phantom"),
+    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|sqs|terraform|ansible", "|sqs|phantomdb|terraform|ansible", "phantomdb", "phantom"),
+    ("monorepo-ci.yml language case", F_WF, 'kubernetes) make -C "$UNIT_PATH" "$t";;', 'kubernetes) true;;', "clickhouse", "body emptied, label kept"),
+    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
+     '|sqlite|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
+    ("monorepo-ci.yml second unit-path regex (unit dirs)", F_WF, "(services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$", "(services|apps|packages|phantomdir)/[a-z0-9][a-z0-9._-]*|db)$", "phantomdir", "phantom"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'clickhouse'", "if: matrix.language == 'clickhouse' && false", "clickhouse", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'opensearch'", "if: matrix.language == 'opensearch' && false", "opensearch", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|clickhouse|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "opensearch", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|clickhouse|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "opensearch", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "      - name: run the unit's targets\n",
+     "      - name: phantomdb toolchain\n        if: matrix.language == 'phantomdb'\n        run: docker version --format x\n      - name: run the unit's targets\n", "phantomdb", "phantom"),
+]
+MUT += [
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-opensearch/scripts/opensearch-check.sh]=", "[prod-new/modules/db-opensearch/scripts/opensearch-checkX.sh]=", "opensearch-check.sh", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-clickhouse/scripts/clickhouse-live.sh]=", "[prod-new/modules/db-clickhouse/scripts/clickhouse-liveX.sh]=", "clickhouse-live.sh", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "\n  [prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "\n  # [prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "opensearch-live.sh", "commented out (the old substring match stayed green)"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh.bak]=", "opensearch-live.sh", "a longer name does not satisfy it"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh\t", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftestX.sh\t", "opensearch-selftest.sh", "remove"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-opensearch-selftest.sh\t", "\nscripts/tests/assembled-unit-opensearch-selftestX.sh\t", "assembled-unit-opensearch-selftest.sh", "remove"),
+    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-clickhouse db-opensearch db-cassandra ", " db-clickhouse db-cassandra ", "db-opensearch", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "sqlite, clickhouse, opensearch, cassandra, sqlserver |", "sqlite, clickhouse, cassandra, sqlserver |", "opensearch", "remove"),
+    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`mysql`, `sqlite`, `clickhouse`, `opensearch`, `cassandra`, `sqlserver` |", "`mysql`, `sqlite`, `clickhouse`, `cassandra`, `sqlserver` |", "opensearch", "remove"),
+    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`clickhouse`, `opensearch`, `cassandra`, `sqlserver`, `redis`", "`clickhouse`, `cassandra`, `sqlserver`, `redis`", "opensearch", "remove"),
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "cassandra"): "cassandra"', "", "cassandra", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "cassandra"): "cassandra"', "", "cassandra", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"opensearch", "cassandra", "sqlserver")', '"opensearch", "sqlserver")', "cassandra", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"opensearch", "cassandra", "sqlserver", "redis"', '"opensearch", "sqlserver", "redis"', "cassandra", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|opensearch|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "cassandra", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|opensearch|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "cassandra", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'cassandra'", "if: matrix.language == 'cassandra' && false", "cassandra", "remove"),
+]
+MUT += [
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-cassandra/scripts/cassandra-check.sh]=", "[prod-new/modules/db-cassandra/scripts/cassandra-checkX.sh]=", "cassandra-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh\t", "\nprod-new/modules/db-cassandra/scripts/tests/cassandra-selftestX.sh\t", "cassandra-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-cassandra-selftest.sh\t", "\nscripts/tests/assembled-unit-cassandra-selftestX.sh\t", "assembled-unit-cassandra-selftest.sh", "row renamed"),
+    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-opensearch db-cassandra ", " db-opensearch ", "db-cassandra", "remove"),
+    ("assembled-unit.sh RUN", "scripts/tests/lib/assembled-unit.sh", ' "db-cassandra|cassandra|cassandra-check.sh|', ' "db-cassandraX|cassandra|cassandra-check.sh|', "db-cassandra", "row renamed"),
+    ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-cassandra|cassandra|cassandra-selftest.sh|', ' "db-cassandraX|cassandra|cassandra-selftest.sh|', "db-cassandra", "row renamed"),
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "sqlserver"): "sqlserver"', "", "sqlserver", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "sqlserver"): "sqlserver"', "", "sqlserver", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"cassandra", "sqlserver")', '"cassandra")', "sqlserver", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"cassandra", "sqlserver", "redis"', '"cassandra", "redis"', "sqlserver", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|cassandra|redis|memcached|kafka|nats|sqs|infra/terraform", "sqlserver", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|cassandra|redis|memcached|kafka|nats|sqs|terraform", "sqlserver", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'sqlserver'", "if: matrix.language == 'sqlserver' && false", "sqlserver", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "cassandra, sqlserver |", "cassandra |", "sqlserver", "remove"),
+    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`cassandra`, `sqlserver` |", "`cassandra` |", "sqlserver", "remove"),
+    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`cassandra`, `sqlserver`, `redis`", "`cassandra`, `redis`", "sqlserver", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-sqlserver/scripts/sqlserver-check.sh]=", "[prod-new/modules/db-sqlserver/scripts/sqlserver-checkX.sh]=", "sqlserver-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh\t", "\nprod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftestX.sh\t", "sqlserver-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-sqlserver-selftest.sh\t", "\nscripts/tests/assembled-unit-sqlserver-selftestX.sh\t", "assembled-unit-sqlserver-selftest.sh", "row renamed"),
+    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-cassandra db-sqlserver ", " db-cassandra ", "db-sqlserver", "remove"),
+    ("assembled-unit.sh RUN", "scripts/tests/lib/assembled-unit.sh", ' "db-sqlserver|sqlserver|sqlserver-check.sh|', ' "db-sqlserverX|sqlserver|sqlserver-check.sh|', "db-sqlserver", "row renamed"),
+    ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-sqlserver|sqlserver|sqlserver-selftest.sh|', ' "db-sqlserverX|sqlserver|sqlserver-selftest.sh|', "db-sqlserver", "row renamed"),
+]
+# service-php: the service kinds had no removal mutation before; one per table a service language is registered in
+MUT += [
+    ("README.md service rows", MR + "/README.md", "\n| PHP (service) |", "\n| PHP (svc) |", "PHP (service)", "remove"),
+    ("README.md service rows", MR + "/README.md", "\n| .NET (service) |", "\n| .NET (svc) |", ".NET (service)", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-node, service-php, service-python", "service-node, service-python", "service-php", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "tools: service-dotnet, ", "tools: ", "service-dotnet", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-repin.sh]=", "[prod-new/modules/service-php/scripts/service-php-repinX.sh]=", "service-php-repin.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby")),', '"node", "php", "ruby")),', "dotnet", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "mongodb"', '"node", "php", "ruby", "mongodb"', "dotnet", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|mongodb|", "|node|php|ruby|mongodb|", "dotnet", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby |", "go, rust, python, node, php, ruby |", "dotnet", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby")),', '"node", "dotnet", "ruby")),', "php", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "mongodb"', '"node", "dotnet", "ruby", "mongodb"', "php", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|mongodb|", "|node|dotnet|ruby|mongodb|", "php", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby |", "go, rust, python, node, dotnet, ruby |", "php", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dotnet'", "if: matrix.language == 'dotnet' && false", "dotnet", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'php'", "if: matrix.language == 'php' && false", "php", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-check.sh]=", "[prod-new/modules/service-php/scripts/service-php-checkX.sh]=", "service-php-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-dotnet/scripts/repin.sh]=", "[prod-new/modules/service-dotnet/scripts/repinX.sh]=", "service-dotnet/scripts/repin.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
+]
+# service-ruby: the same tables, one removal mutation each
+MUT += [
+    ("README.md service rows", MR + "/README.md", "\n| Ruby (service) |", "\n| Ruby (svc) |", "Ruby (service)", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-python, service-ruby, service-rust", "service-python, service-rust", "service-ruby", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"php", "ruby")),', '"php")),', "ruby", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"php", "ruby", "mongodb"', '"php", "mongodb"', "ruby", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|php|ruby|mongodb|", "|php|mongodb|", "ruby", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'ruby'", "if: matrix.language == 'ruby' && false", "ruby", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "php, ruby |", "php |", "ruby", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-ruby/scripts/service-ruby-check.sh]=", "[prod-new/modules/service-ruby/scripts/service-ruby-checkX.sh]=", "service-ruby-check.sh", "key renamed"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-ruby/scripts/tests/service-ruby-neuter.sh]=", "[prod-new/modules/service-ruby/scripts/tests/service-ruby-neuterX.sh]=", "service-ruby-neuter.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh\t", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftestX.sh\t", "service-ruby-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh\t", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftestX.sh\t", "service-ruby-selftest.sh", "row renamed"),
+]
+for i, (label, rel, old, new, entry, how) in enumerate(MUT):
+    src = open(os.path.join(ROOT, rel)).read()
+    case = "mutation %s %s: %s" % (label, how, entry)
+    if src.count(old) != 1:
+        print("FAIL %s -- the edit did not apply exactly once (%d); a mutation that did not apply is a failure" % (case, src.count(old)))
+        badn += 1
+        continue
+    ov = os.path.join(TMP, "m%d" % i)
+    os.makedirs(os.path.join(ov, os.path.dirname(rel)), exist_ok=True)
+    open(os.path.join(ov, rel), "w").write(src.replace(old, new))
+    r = run(ov)
+    hit = [f for f in r["fail"] if f.startswith(label + ":") and entry in f]
+    if hit:
+        okn += 1
+        print("ok   %s -> RED: %s" % (case, hit[0]))
+    else:
+        badn += 1
+        print("FAIL %s -- went GREEN or unnamed (fails: %s)" % (case, r["fail"][:2]))
+# a stray module directory without module.json
+ov = os.path.join(TMP, "stray"); os.makedirs(os.path.join(ov, "prod-new/modules/zz-stray"))
+hit = [f for f in run(ov)["fail"] if f.startswith("discovery:") and "zz-stray" in f]
+if hit:
+    okn += 1; print("ok   mutation discovery stray dir -> RED: %s" % hit[0][:120])
+else:
+    badn += 1; print("FAIL mutation discovery stray dir went GREEN")
+print("%d ok, %d failed" % (okn, badn))
+sys.exit(1 if badn else 0)
+PY

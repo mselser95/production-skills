@@ -1,17 +1,4 @@
-# max-rows: 15
+# max-rows: 0
+# max-rows is a pin: it equals the number of rows below and may fall, never rise past the base ref without a raise line
+# raise: max-rows 7->60 the 2026-12-07 coverage rule uncovered 53 sources that now carry staggered expiries
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
-module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
-module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01
-source	ddia2:ch01	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
-source	ddia2:ch02	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
-source	ddia2:ch03	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
-source	ddia2:ch04	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
-source	ddia2:ch14	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
-source	paper:cascades	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:end-of-an-architectural-era	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:large-scale-incremental-processing	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:transaction-concept	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:volcano-optimizer-generator	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
-source	paper:what-bugs-cause-production-cloud-incidents	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
-module	db-mysql	mselser	no card names this module yet (an embedded vs server relational store card is not written)	2027-03-01
-module	db-sqlite	mselser	no card names this module yet (an embedded vs server relational store card is not written)	2027-03-01

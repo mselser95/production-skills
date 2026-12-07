@@ -5,12 +5,13 @@ evidence: strong
 thresholds: derived
 decision: what durability a service promises, how it is configured, and how fast it can be restored
 tools: db-postgres, infra-kubernetes
-related: btree-vs-lsm, idempotency-and-retries
+related: btree-vs-lsm, idempotency-and-retries, atomic-file-update-and-fsync-discipline, blob-and-object-storage, embedded-vs-server-relational-store, leader-failover-and-sync-replication, lsm-compaction-and-cleaning-budget, online-schema-change, reliability-and-fault-tolerance-budgeting, shared-storage-replicas-for-relational-primary, transaction-unit-and-savepoints, crash-only-design, replica-apply-capacity-and-lag-ceiling, warm-blob-tiering-by-temperature
 ---
 ## When
 Preconditions: You have a written recovery point objective and recovery time objective in minutes, and know whether losing the last acknowledged writes on node loss is acceptable. [own: both objectives are our required inputs]
 Scale: Restore time is data size over restore bandwidth; 1 TB at 200 MB per second is about 1.5 hours before log replay. [own: simple arithmetic on an assumed bandwidth]
 ## Choose
+- Treat every stop as a crash and every start as a recovery, so the recovery path runs on each deploy rather than only during incidents. [cite: paper:crash-only-software]
 - Log every change before applying it and flush the log at commit, so recovery redoes committed work and undoes the rest. [cite: paper:aries] [tools: db-postgres]
 - For a zero recovery point across node loss, name a synchronous standby; without one, the commit setting only guarantees a local flush. [own: engine behaviour known from its documentation] [tools: db-postgres]
 - Archive the log with a working archive command or a backup tool, and monitor it, since archiving enabled with no working command fills the disk. Keep full-page writes and data checksums on. [own: engine behaviour known from its documentation] [tools: db-postgres]
