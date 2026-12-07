@@ -15,9 +15,9 @@
 #   EXTERNAL-ORPHAN  an external metric (external-metrics.txt: written by something other than the
 #                    exporter, e.g. a textfile collector, so the scrape test cannot require it) is
 #                    used by no alert; EXTERNAL-OVERLAP: it is also in required-metrics.txt
-#   EXTERNAL-WRITER  bootstrap/backup.sh exists but, with its comments removed, never mentions an
-#                    external metric, so nothing writes the series the alert watches. When
-#                    backup.sh does not exist the check cannot run: a NOTE line says so (never silent)
+#   EXTERNAL-WRITER  bootstrap/backup.sh is missing, or, with its comments removed, never mentions an
+#                    external metric, so nothing writes the series the alert watches; it is also a
+#                    finding when backup.sh does not exist at all while external metrics are listed
 #   NO-FIRING-TEST   an alert has no test case in which it fires
 #   NO-QUIET-TEST    an alert has no test case in which it does not fire
 #   ANNOTATION       an alert lacks severity / summary / description / runbook
@@ -495,17 +495,17 @@ def code_only(sh):
 
 
 # The writer of the external series: bootstrap/backup.sh (db/bootstrap/ is the sibling of this
-# directory). Read through open() so a missing file is a finding-free NOTE, never a silent pass.
+# directory). Read through open() so a missing file is a finding (EXTERNAL-WRITER), never a silent pass.
 _writer = os.path.join(os.path.dirname(os.path.abspath(obs)), "bootstrap", "backup.sh")
 try:
     with open(_writer, encoding="utf-8") as _f:
         _writer_code = code_only(_f.read())
 except FileNotFoundError:
     _writer_code = None
-if external and _writer_code is None:
-    print("parity-check: NOTE: db/bootstrap/backup.sh does not exist, so the writer of the external metric(s) "
-          + ", ".join(sorted(external)) + " was NOT checked (add the file: the check then requires it to name each one outside a comment)")
-elif _writer_code is not None:
+if _writer_code is None:
+    if external:
+        fail("EXTERNAL-WRITER", "db/bootstrap/backup.sh does not exist, so nothing writes the external metric(s) " + ", ".join(sorted(external)))
+else:
     for m in sorted(external):
         if not re.search(r"(?<![\w:])" + re.escape(m) + r"(?![\w:])", _writer_code):
             fail("EXTERNAL-WRITER", f"external metric `{m}` is not written by bootstrap/backup.sh (its comments do not count)")

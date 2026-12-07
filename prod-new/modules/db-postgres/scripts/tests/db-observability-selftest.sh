@@ -197,7 +197,11 @@ def run(script, want, f, old, new, pt):
     files = dict(tree)
     # one edit, or several joined with \x01 in all three fields (a consistent edit of two files)
     for f, old, new in zip(f.split("\x01"), old.split("\x01"), new.split("\x01")):
-        if f.startswith("+"):    # `+name`: a file that does not exist in the tree is added (content = NEW)
+        if f.startswith("-"):    # `-name`: remove a file that must exist (a no-op removal is a failed case, not a pass)
+            if "db/" + f[1:] not in files:
+                return "FAIL file to remove not in the tree: " + f[1:]
+            del files["db/" + f[1:]]
+        elif f.startswith("+"):    # `+name`: a file that does not exist in the tree is added (content = NEW)
             files["db/" + f[1:]] = new.replace("\x03", "\0")   # \x03 stands for a NUL byte (the case file is NUL-separated)
         elif f:
             k = "db/" + f
@@ -275,8 +279,6 @@ def run(script, want, f, old, new, pt):
     out = buf.getvalue()
     if want == "OK":
         good = rc == 0 and "parity-check: OK" in out
-    elif want.startswith("OK\n"):   # green AND these lines are printed (a NOTE the script must not swallow)
-        good = rc == 0 and "parity-check: OK" in out and all(w in out for w in want.split("\n")[1:])
     else:
         good = rc == 1 and all(w in out for w in want.split("\n"))
     return "PASS" if good else "FAIL rc=%s %s" % (rc, " ".join(out.split())[:200])
@@ -521,8 +523,8 @@ BK_OK=$'#!/usr/bin/env bash\nset -eu\nprintf \'%s %s\\n\' "'"$BKM"$'" "$(date +%
 BK_COMMENT_ONLY=$'#!/usr/bin/env bash\nset -eu\n# '"$BKM"$'\ntrue\n'
 BK_TRAILING_COMMENT=$'#!/usr/bin/env bash\nset -eu\ntrue # '"$BKM"$'\n'
 BK_HASH_IN_STRING=$'#!/usr/bin/env bash\nset -eu\nprintf \'%s # %s\\n\' "'"$BKM"$'" 1 > "$p.tmp"\n'
-pc "external metric, writer absent -> green AND a NOTE (never silent)" $'OK\nNOTE: db/bootstrap/backup.sh does not exist' "" "" ""
-pc "external metric, backup.sh writes it -> OK, no NOTE needed" OK "+$BK" "" "$BK_OK"
+pc "external metric listed, writer file removed -> EXTERNAL-WRITER" 'EXTERNAL-WRITER: db/bootstrap/backup.sh does not exist' "-$BK" "" ""
+pc "external metric, backup.sh writes it -> OK" OK "+$BK" "" "$BK_OK"
 pc "external metric only in a comment of backup.sh -> EXTERNAL-WRITER" "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" "$BK_COMMENT_ONLY"
 pc "external metric only in a trailing comment of backup.sh -> EXTERNAL-WRITER" "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" "$BK_TRAILING_COMMENT"
 pc "external metric inside a quoted string with a # is still written -> OK" OK "+$BK" "" "$BK_HASH_IN_STRING"
@@ -563,7 +565,9 @@ pmx "parity rule 'external is not also required' removed" '    if name in requir
         fail("EXTERNAL-OVERLAP"' -- "EXTERNAL-OVERLAP: external-metrics.txt:" "$RM" "pg_up  " $'postgres_backup_last_success_timestamp_seconds # dup\npg_up  '
 pmx "parity: backup.sh comments not stripped before the writer check" '_writer_code = code_only(_f.read())' '_writer_code = _f.read()' -- "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" "$BK_COMMENT_ONLY"
 pmx "parity: writer check removed" '        if not re.search(r"(?<![\w:])" + re.escape(m) + r"(?![\w:])", _writer_code):' '        if False:' -- "EXTERNAL-WRITER: external metric \`$BKM\`" "+$BK" "" $'#!/usr/bin/env bash\ntrue\n'
-pmx "parity: the NOTE for a missing writer removed" 'if external and _writer_code is None:' 'if False:' -- $'OK\nNOTE: db/bootstrap/backup.sh does not exist' "" "" ""
+pmx "parity: the hard check for a missing writer file removed" '    if external:
+        fail("EXTERNAL-WRITER", "db/bootstrap/backup.sh does not exist' '    if False:
+        fail("EXTERNAL-WRITER", "db/bootstrap/backup.sh does not exist' -- 'EXTERNAL-WRITER: db/bootstrap/backup.sh does not exist' "-$BK" "" ""
 pmx "parity rule 'no orphan metric' removed" '    if m not in used and not dash:' '    if False:' -- "${PMX_ORPHAN[@]}"
 pmx "port published by default: overlay ports check removed" 'if svc.get("ports"):' 'if False:' -- "OVERLAY-PORTS" "$OV" $'    expose:\n      - "9187"' $'    expose:\n      - "9187"\n    ports:\n      - "9187:9187"'
 pmx "parity runbook anchor check removed" 'if not path.endswith("RUNBOOK.md") or not anchor or anchor not in anchors:' 'if False:' -- "RUNBOOK-ANCHOR" "$RB" "## PostgresDown" "## Something else"
