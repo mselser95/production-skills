@@ -1,0 +1,61 @@
+# production.yaml -- this unit's production contract (C# / .NET service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <SERVICE> is a slot prod-new substitutes at scaffold time.
+# Same schema as the other service templates (service.language is `dotnet`).
+#
+# Test ids below are `file::Method` of an xunit test, relative to this directory. What IS checked today, in
+# every scaffolded repo, by scripts/service-dotnet-check.sh (gates/unit-check.sh): each id names a test file
+# and a method that exist, every test file opens with a `// verifies:` header, and every cited clause is
+# declared below.
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: dotnet
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness
+    invariants). A real service replaces this with its own ratified answer to prod-new's
+    Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory journal behind the ILedgerLog port; process lifetime only)
+    package: src/Svc.Core, src/Svc.Orchestration
+    verified:
+      conservation: tests/Svc.Tests/Properties/LedgerPropertyTests.cs::Any_sequence_conserves_and_never_goes_negative
+      idempotency: tests/Svc.Tests/Properties/LedgerPropertyTests.cs::Reapplying_an_admitted_event_changes_nothing
+      no_overdraft: tests/Svc.Tests/Unit/LedgerRulesTests.cs::An_uncovered_withdrawal_is_rejected_and_leaves_the_state_alone
+      event_validity: tests/Svc.Tests/Unit/LedgerRulesTests.cs::Bad_ids_and_amounts_are_invalid
+      recovery_rebuild_from_log: tests/Svc.Tests/Properties/LedgerPropertyTests.cs::Replaying_the_admitted_log_rebuilds_the_state
+      journal_before_state: tests/Svc.Tests/Unit/LedgerServiceTests.cs::A_failing_journal_leaves_the_state_unchanged
+      single_writer: tests/Svc.Tests/Unit/LedgerServiceTests.cs::Rebuilds_its_state_from_the_log_on_construction
+      write_authn: tests/Svc.Tests/Http/HttpApiTests.cs::Writes_without_the_exact_bearer_token_are_refused_and_do_nothing
+      http_surface: tests/Svc.Tests/Http/HttpApiTests.cs::Health_ready_deposit_then_read_the_balance
+      http_hardening: tests/Svc.Tests/Http/HttpApiTests.cs::An_oversized_body_is_refused
+      trace_propagation: tests/Svc.Tests/Http/HttpApiTests.cs::An_incoming_traceparent_is_continued_by_the_use_case_span
+      refuses_bad_config: tests/Svc.Tests/Unit/ConfigTests.cs::A_bad_value_is_refused_naming_the_variable_and_never_the_value
+      graceful_drain: tests/Svc.Tests/Http/ShutdownTests.cs::Readiness_flips_first_then_the_listener_closes_after_the_drain
+      clean_shutdown: tests/Svc.Tests/Http/ShutdownTests.cs::Readiness_flips_first_then_the_listener_closes_after_the_drain
+      metrics_exposition: tests/Svc.Tests/Unit/PrometheusTextTests.cs::A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count
+      inflight_survives_shutdown: tests/Svc.Tests/Http/ShutdownTests.cs::A_request_in_flight_across_the_shutdown_completes
+      observability_contract: tests/Svc.Tests/Http/ObservabilityContractTests.cs::A_real_scrape_exposes_exactly_the_declared_series
+      zones_enforced: tests/Svc.Tests/Architecture/BoundaryTests.cs::Core_references_nothing_from_orchestration_shell_or_the_ambient_world
+
+implemented:
+  gates_exist: Makefile targets check-fast, verify, test, format, build, test-architecture, mutate, audit
+  zones_by_compiler: src/Svc.Core/Svc.Core.csproj (no references), src/Svc.Orchestration/Svc.Orchestration.csproj (core only)
+  lock_files_locked_mode: Directory.Build.props RestoreLockedMode, packages.lock.json per project
+  central_versions: Directory.Packages.props
+
+driven:
+  composition_root: src/Svc.Shell/ServiceHost.cs#Build
+  config: src/Svc.Shell/Platform/ServiceConfig.cs#Load
+  metrics: src/Svc.Shell/Platform/PrometheusText.cs
+  shutdown: src/Svc.Shell/Platform/DrainOnStop.cs

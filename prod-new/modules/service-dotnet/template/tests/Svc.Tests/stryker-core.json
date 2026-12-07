@@ -1,0 +1,10 @@
+{
+  "stryker-config": {
+    "project": "Svc.Core.csproj",
+    "test-projects": ["Svc.Tests.csproj"],
+    "mutation-level": "Standard",
+    "reporters": ["progress", "json"],
+    "thresholds": { "high": 100, "low": 95, "break": 90 },
+    "concurrency": 2
+  }
+}

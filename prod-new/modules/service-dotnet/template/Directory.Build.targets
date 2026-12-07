@@ -1,0 +1,8 @@
+<Project>
+  <!-- Test projects (IsTestProject, which the csproj allowlist lets a project set only to true) get the test ban list on top of the
+       root one. It is wired HERE, after the project body is evaluated, so the condition sees IsTestProject; a csproj may not carry
+       AdditionalFiles or any override (scripts/service-dotnet-check.sh, rule project-props). -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)tests/BannedSymbols.Tests.txt" />
+  </ItemGroup>
+</Project>

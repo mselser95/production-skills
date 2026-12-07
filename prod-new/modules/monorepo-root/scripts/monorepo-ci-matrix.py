@@ -39,7 +39,7 @@ import monorepo_check as mc  # noqa: E402
 ORDER = ("check-fast", "verify", "test")
 # Languages whose unit Makefile has `verify: check-fast ...` (pinned against the real Makefiles by monorepo-root-ci-selftest.sh, section 3d,
 # and the three service templates in section 2). Left out ON PURPOSE: nats (its verify script does not run check-fast, so both run).
-VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "php", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "redis", "memcached", "kafka", "sqs", "ansible", "kubernetes", "terraform")
+VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "dotnet", "php", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "redis", "memcached", "kafka", "sqs", "ansible", "kubernetes", "terraform")
 
 
 def state(root, u, target):

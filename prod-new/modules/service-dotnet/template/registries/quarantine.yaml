@@ -1,0 +1,2 @@
+# quarantine registry: empty on purpose; an entry needs an owner and an expiry.
+entries: []

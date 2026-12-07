@@ -26,6 +26,7 @@ F_WF = MR + "/.github/workflows/monorepo-ci.yml"
 # The only exception: a service language whose unit Makefile drives pinned containers (so the workflow installs no native
 # toolchain for it, only checks the Docker engine). go/rust/python install a native toolchain instead.
 SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain",
+                            "dotnet": "service-dotnet's gates run through gates/in-dotnet.sh in the SDK image pinned by image.lock (docker run); no native toolchain",
                             "php": "service-php's gates run through gates/in-php.sh in the PHP image pinned by image.lock (docker run); no native toolchain"}
 
 
@@ -270,7 +271,7 @@ def run(overlay=None):
                 want["[" + f + "]="] = "module %s script" % u["mod"]
     for u in mods:  # a service module with the manual neuter lane (service-php): its check wrapper and neuter lane are not run by this repo's Makefile either
         if u["kind"] == "service" and rel_files(u["dir"] + "/scripts/tests/*-neuter.sh"):
-            for pat in ("scripts/*-check.sh", "scripts/*-repin.sh", "scripts/tests/*-neuter.sh"):
+            for pat in ("scripts/*-check.sh", "scripts/*-repin.sh", "scripts/repin.sh", "scripts/tests/*-neuter.sh"):
                 for f in rel_files(u["dir"] + "/" + pat):
                     want["[" + f + "]="] = "module %s script" % u["mod"]
     keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
@@ -311,7 +312,7 @@ def run(overlay=None):
 
     # the monorepo-root README names each service language in its toolchain table; the decision card on layering lists every service module
     rd = t.rd(MR + "/README.md")
-    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)"}
+    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)", "dotnet": ".NET (service)"}
     for u in mods:
         if u["kind"] == "service" and u["lang"] not in LABEL:
             fail("README.md service rows: module %s has language %s with no README label known to this suite" % (u["mod"], u["lang"]))
@@ -394,17 +395,27 @@ MUT += [
 # service-php: the service kinds had no removal mutation before; one per table a service language is registered in
 MUT += [
     ("README.md service rows", MR + "/README.md", "\n| PHP (service) |", "\n| PHP (svc) |", "PHP (service)", "remove"),
+    ("README.md service rows", MR + "/README.md", "\n| .NET (service) |", "\n| .NET (svc) |", ".NET (service)", "remove"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-node, service-php, service-python", "service-node, service-python", "service-php", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "tools: service-dotnet, ", "tools: ", "service-dotnet", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-repin.sh]=", "[prod-new/modules/service-php/scripts/service-php-repinX.sh]=", "service-php-repin.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
-    ("monorepo_check.KINDS", F_MC, '"node", "php")),', '"node")),', "php", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "php", "mongodb"', '"node", "mongodb"', "php", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|node|php|mongodb|", "|node|mongodb|", "php", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php")),', '"node", "dotnet")),', "php", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php")),', '"node", "php")),', "dotnet", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "mongodb"', '"node", "dotnet", "mongodb"', "php", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "mongodb"', '"node", "php", "mongodb"', "dotnet", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|mongodb|", "|node|dotnet|mongodb|", "php", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|mongodb|", "|node|php|mongodb|", "dotnet", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dotnet'", "if: matrix.language == 'dotnet' && false", "dotnet", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'php'", "if: matrix.language == 'php' && false", "php", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, php |", "go, rust, python, node |", "php", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php |", "go, rust, python, node, dotnet |", "php", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php |", "go, rust, python, node, php |", "dotnet", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-check.sh]=", "[prod-new/modules/service-php/scripts/service-php-checkX.sh]=", "service-php-check.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-dotnet/scripts/repin.sh]=", "[prod-new/modules/service-dotnet/scripts/repinX.sh]=", "service-dotnet/scripts/repin.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
 ]
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):

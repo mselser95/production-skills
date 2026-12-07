@@ -1,0 +1,4 @@
+# Container images the gates and the Dockerfile use, pinned by manifest-list digest. Parsed, never sourced.
+# .NET 10 is LTS: released 2025-11-11, supported until 2028-11-14.
+SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff
+RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:9ff147edbb811d8943cef69d05ede5b54f1420e90e3485e2a09150b7ebc0a832
