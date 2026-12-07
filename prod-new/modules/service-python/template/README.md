@@ -81,6 +81,20 @@ and `span` calls in `src/` (signal names and label keys must be string literals)
 real `/metrics` scrape, in both directions. Signals go through the `Recorder` protocol;
 spans are not exported yet (exporter wiring is a later step).
 
+Alert rules live in `observability/alerts/svc.rules.yml` over exactly the series the service exports (rejected-commands ratio,
+invalid-amount ratio, fleet-wide `svc_build_info` absent; the service exports no HTTP metric, so there is no 5xx or latency
+alert), each with a firing and a quiet case in `svc.rules.test.yml` and an entry in `observability/RUNBOOK.md`. The two ratio
+alerts need a minimum command rate, so zero traffic never alerts. The metrics and the ledger live in one process and are lost
+on restart; the runbook says what a multi-worker server would change. The promtool cases run only in the scaffolding
+repository's CI (`module-rules`); a generated repository does not run them by default. To run them there, from the unit directory,
+with the image pinned in `observability/image.lock`:
+
+    docker run --rm --network none --entrypoint promtool -v "$PWD/observability/alerts:/a:ro" \
+      quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd \
+      test rules /a/svc.rules.test.yml
+
+Scope `SvcMetricsAbsent` to your job before loading the rules: it is fleet-wide as shipped.
+
 ## Run
 
 ```
