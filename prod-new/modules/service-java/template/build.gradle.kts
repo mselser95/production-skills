@@ -71,6 +71,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.test {
     useJUnitPlatform()
+    failOnNoDiscoveredTests = true
     // the architecture test has its own task (it imports every class once, which is the slow part)
     exclude("service/architecture/**")
     jvmArgs("-XX:+EnableDynamicAgentLoading")
@@ -107,6 +108,7 @@ tasks.register("staticAnalysis") {
 tasks.register("architectureTest", Test::class) {
     group = "verification"
     useJUnitPlatform()
+    failOnNoDiscoveredTests = true
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     filter { includeTestsMatching("service.architecture.*") }

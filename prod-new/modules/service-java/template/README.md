@@ -27,8 +27,14 @@ vendor client, or when anything but `Config` reads the environment.
 
 ## Gates
 
-`make check-fast`: hermetic preflight (locks, pins, image, zones parsed), Spotless (google-java-format),
-Error Prone with NullAway at error level, JUnit and jqwik tests, the architecture test.
+`make check-fast`: `make preflight` first (hermetic, no JDK, no docker: a few seconds; locks, pins, closed file
+set, image, zones, test sources parsed), then the Gradle part: Spotless (google-java-format), Error Prone with
+NullAway at error level, JUnit and jqwik tests, the architecture test, and finally the runner's XML totals
+(tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate
+cold: with an empty Gradle home it measured 579 s (dependency download, verification, compile); a warm home (cache filled,
+images present) measured 153 s for the whole of `make check-fast` on a 2-CPU container, of which the preflight is
+under a second. The next warm `make verify` (everything up to date in the Gradle home) took 91 s end to end:
+the Gradle part of check-fast 33 s, PIT 33/33 mutants killed, SBOM, audit. Timings move a lot with cache state. Preflight alone is what to run in a tight loop.
 `make verify`: check-fast, PIT mutation threshold (core and orchestration), CycloneDX SBOM, osv-scanner audit.
 Not gated: line coverage, load, the network edge.
 
@@ -44,6 +50,16 @@ by checksum (`gradle-wrapper.properties`, `image.lock`).
 
 `make image` builds the two-stage image: pinned JDK builds, pinned distroless Java runs as `nonroot`, with
 `-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError`. Run it with `--read-only`; there is no shell in it.
+
+## What protects the gates
+
+Code-enforced: `gates/unit-check.sh` pins the infrastructure by sha256 and refuses any file outside a named class
+(closed world, symlinks, undecodable files, ancestors with Gradle convention files). On a pull request the
+workflow runs the check taken from the BASE ref (`gates/base-check.sh`, also the base's copy): a PR that changes
+the check beyond its pin table fails, and one that moves pins gets them printed as annotations.
+Not code-enforced, needs repository settings: CODEOWNERS on `gates/`, the workflow, `image.lock` and the pin
+table with required reviews, so that re-pinning is not self-approving; and branch protection so the workflow
+cannot be edited away in the same PR (a PR that edits the workflow itself runs its own edited workflow).
 
 ## Changing the unit
 

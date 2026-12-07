@@ -13,26 +13,30 @@ CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-java-check.sh}"
 if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
+# Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
+if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ]; then echo "service-java-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-java-selftest.XXXXXX")"; trap 'rm -rf "$W"' EXIT
+# ONE pristine fixture, without any cache or build output; every case copies this, never the live template.
+FIX="$W/fixture"; mkdir "$FIX"; ( cd "$TPL" && tar -c --exclude=.gradle-home --exclude=.gradle --exclude=build --exclude=.git --exclude=.jqwik-database . ) | ( cd "$FIX" && tar -x )
 pass=0; failed=0
 ok() { pass=$((pass + 1)); }
 bad() { failed=$((failed + 1)); echo "FAIL $1"; }
 
 U="$W/u0"
-fresh() { rm -rf "$U"; cp -R "$TPL" "$U"; }
+fresh() { rm -rf "$U"; cp -R "$FIX" "$U"; }
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation)
 sub() { local f="$U/$1" old="$2" new="$3" s; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $1: $old" >&2; return 1; }
   if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
   printf '%s\n' "$s" >"$f"; }
-runcheck() { "$CHECK" "$U" 2>&1 || true; }
+runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
 
 fresh; out="$(runcheck)"
 if [ "$out" = "service-java-check: ok" ]; then ok; else bad "control: the template is not green: $out"; fi
 
 # Cases run in parallel batches of SELFTEST_JOBS (16), each in its own copy ($W/cN) with its verdict in $W/rN.
 n=0
-batch() { n=$((n + 1)); if [ $((n % ${SELFTEST_JOBS:-16})) -eq 0 ]; then wait; fi; }
+batch() { n=$((n + 1)); if [ $((n % ${SELFTEST_JOBS:-16})) -eq 0 ]; then wait; rm -rf "$W"/c[0-9]* "$W"/guh*; fi; }
 # mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]
 mut() { local rule="$1" name="$2" msg="$3"; shift 3
   [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
@@ -318,13 +322,176 @@ mutfn build-files "buildSrc directory" "included-build directory" m_buildsrc
 mut build-files "includeBuild" "includes a subproject" settings.gradle.kts 'rootProject.name' 'includeBuild("../x")
 rootProject.name'
 
+# ---- third pass: closed world, readable, ancestors, tests cannot exit green, purity, lock reach, repositories, base ref, name
+stray() { printf 'x\n' >"$U/$1"; }
+m_stray_root() { stray notes.txt; }
+m_stray_docs_sh() { mkdir -p "$U/docs" && stray docs/run.sh; }
+m_stray_src() { stray src/main/java/service/core/notes.txt; }
+m_stray_toplevel_java() { mkdir -p "$U/src/main/java/extra" && stray src/main/java/extra/Evil.java; }
+m_nested_build() { mkdir -p "$U/src/sub" && printf 'plugins {}\n' >"$U/src/sub/build.gradle.kts"; }
+m_nested_props() { mkdir -p "$U/src/sub" && printf 'a=b\n' >"$U/src/sub/gradle.properties"; }
+m_script_plugin() { printf '// x\n' >"$U/extra.gradle"; }
+m_lombok() { printf 'config.stopBubbling = true\n' >"$U/lombok.config"; }
+m_services() { mkdir -p "$U/src/main/resources/META-INF/services" && stray src/main/resources/META-INF/services/x.Y; }
+m_appprops() { mkdir -p "$U/src/main/resources" && stray src/main/resources/application.properties; }
+m_junitprops() { stray src/test/resources/junit-platform.properties; }
+m_mockito() { mkdir -p "$U/src/test/resources/mockito-extensions" && stray src/test/resources/mockito-extensions/org.mockito.plugins.MockMaker; }
+m_logback() { stray src/test/resources/logback-test.xml; }
+m_verif2() { stray gradle/verification-metadata.json; }
+m_toml2() { stray gradle/other.versions.toml; }
+m_stray_jar() { printf 'PK' >"$U/lib.jar"; }
+m_tracked_skipdir() { (cd "$U" && git init -q . && mkdir -p out && echo x >out/a.txt && git add -f out/a.txt) >/dev/null 2>&1; }
+m_tracked_bin() { (cd "$U" && git init -q . && mkdir -p bin && echo x >bin/a.txt && git add -f bin/a.txt) >/dev/null 2>&1; }
+mutfn closed-world "stray notes.txt at the root" "notes.txt is neither pinned" m_stray_root
+mutfn closed-world "stray script under docs" "docs/run.sh is neither pinned" m_stray_docs_sh
+mutfn closed-world "stray text inside a zone" "core/notes.txt is neither pinned" m_stray_src
+mutfn closed-world "java outside the three zones" "extra/Evil.java is neither pinned" m_stray_toplevel_java
+mutfn closed-world "nested build.gradle.kts" "src/sub/build.gradle.kts is neither pinned.*convention file" m_nested_build
+mutfn closed-world "nested gradle.properties" "src/sub/gradle.properties is neither pinned.*convention file" m_nested_props
+mutfn closed-world "script plugin" "extra.gradle is neither pinned.*convention file" m_script_plugin
+mutfn closed-world "lombok.config" "lombok.config is neither pinned.*convention file" m_lombok
+mutfn closed-world "META-INF/services" "META-INF/services/x.Y is neither pinned" m_services
+mutfn closed-world "application.properties" "application.properties is neither pinned" m_appprops
+mutfn closed-world "junit-platform.properties" "junit-platform.properties is neither pinned" m_junitprops
+mutfn closed-world "mockito-extensions" "mockito-extensions/org.mockito.plugins.MockMaker is neither pinned" m_mockito
+mutfn closed-world "logback-test.xml" "logback-test.xml is neither pinned" m_logback
+mutfn closed-world "second verification metadata" "verification-metadata.json is neither pinned" m_verif2
+mutfn closed-world "second version catalog" "other.versions.toml is neither pinned.*convention file" m_toml2
+mutfn closed-world "a tracked-or-not jar" "lib.jar is neither pinned.*convention file" m_stray_jar
+mutfn closed-world "tracked file in out/" "out/a.txt is tracked inside a directory the walk skips" m_tracked_skipdir
+mutfn closed-world "tracked file in bin/" "bin/a.txt is tracked inside a directory the walk skips" m_tracked_bin
+
+m_nonutf8() { mkdir -p "$U/docs" && printf '\xff\xfe\xe9 broken\n' >"$U/docs/a.md"; }
+m_nonutf8_java() { printf '\n// \xc3\x28\n' >>"$U/src/main/java/service/core/Outcome.java"; }
+m_symlink_file() { ln -s README.md "$U/docs.md"; }
+m_symlink_dir() { ln -s src "$U/srclink"; }
+m_symlink_src() { ln -s ../../../../../README.md "$U/src/main/java/service/core/Link.java"; }
+m_fifo() { mkfifo "$U/pipe"; }
+mutfn readable "non-UTF-8 doc fails, is not skipped" "docs/a.md cannot be read as UTF-8" m_nonutf8
+mutfn readable "non-UTF-8 source fails, is not skipped" "Outcome.java cannot be read as UTF-8" m_nonutf8_java
+mutfn readable "symlink to a file" "docs.md is a symlink" m_symlink_file
+mutfn readable "symlink to a directory" "srclink is a symlink" m_symlink_dir
+mutfn readable "symlink inside a zone" "Link.java is a symlink" m_symlink_src
+mutfn readable "fifo" "pipe is a special file" m_fifo
+
+anc() { local p="$U"; cp -R "$p" "$p.t" && rm -rf "$p" && mkdir -p "$p" && mv "$p.t" "$p/unit" && U="$p/unit"; }
+m_anc_settings() { local p="$U"; anc; printf 'rootProject.name = "x"\n' >"$p/settings.gradle.kts"; }
+m_anc_props() { local p="$U"; anc; printf 'org.gradle.jvmargs=-Xmx1\n' >"$p/gradle.properties"; }
+m_anc_build() { local p="$U"; anc; printf 'plugins {}\n' >"$p/build.gradle.kts"; }
+m_anc_dotgradle() { local p="$U"; anc; mkdir "$p/.gradle"; }
+m_anc_initd() { local p="$U"; anc; mkdir "$p/init.d"; }
+m_anc_past_gitfile() { local p="$U"; anc; mkdir -p "$p/mid" && mv "$p/unit" "$p/mid/unit" && U="$p/mid/unit" && printf 'gitdir: /nowhere\n' >"$p/mid/.git" && printf 'org.gradle.caching=true\n' >"$p/gradle.properties"; }
+m_guh() { mkdir -p "$W/guh$n" && printf 'org.gradle.jvmargs=-Xmx1\n' >"$W/guh$n/gradle.properties"; export GRADLE_USER_HOME="$W/guh$n"; }
+mutfn ancestors "settings.gradle.kts above" "settings.gradle.kts sits above the unit" m_anc_settings
+mutfn ancestors "gradle.properties above" "gradle.properties sits above the unit" m_anc_props
+mutfn ancestors "build.gradle.kts above" "build.gradle.kts sits above the unit" m_anc_build
+mutfn ancestors ".gradle above" "/.gradle sits above the unit" m_anc_dotgradle
+mutfn ancestors "init.d above" "init.d sits above the unit" m_anc_initd
+mutfn ancestors "file found past a .git FILE" "gradle.properties sits above the unit" m_anc_past_gitfile
+mutfn ancestors "GRADLE_USER_HOME with properties" "GRADLE_USER_HOME holds gradle.properties" m_guh
+
+# tests cannot exit green
+T1=src/test/java/service/core/LedgerTest.java
+mut test-sources "System.exit in a test" "uses System.exit" $T1 'class LedgerTest {' 'class LedgerTest { static { if (System.nanoTime() < 0) { System.exit(0); } }'
+mut test-sources "Runtime.halt in a test" "uses Runtime" $T1 'class LedgerTest {' 'class LedgerTest { static void h() { Runtime.getRuntime().halt(0); }'
+mut test-sources "shutdown hook in a test" "uses a shutdown hook" $T1 'class LedgerTest {' 'class LedgerTest { static void h() { Thread t = null; java.lang.Runtime.getRuntime().addShutdownHook(t); }'
+mut test-sources "@Disabled" "uses @Disabled" $T1 'class LedgerTest {' '@org.junit.jupiter.api.Disabled class LedgerTest {'
+mut test-sources "Assumptions" "uses Assumptions" $T1 'class LedgerTest {' 'class LedgerTest { static void a() { org.junit.jupiter.api.Assumptions.assumeTrue(false); }'
+mut test-sources "assume call" "uses an assume call" $T1 'class LedgerTest {' 'class LedgerTest { static void a() { assumeTrue(false); }'
+mut test-sources "@EnabledOnOs" "uses an @Enabled\* condition" $T1 'class LedgerTest {' '@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.MAC) class LedgerTest {'
+mut test-sources "@DisabledIfEnvironmentVariable" "uses (@Disabled|a platform)" $T1 'class LedgerTest {' '@org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named = "X", matches = ".*") class LedgerTest {'
+mut test-sources "@Tag the build could filter" "uses @Tag" $T1 'class LedgerTest {' '@org.junit.jupiter.api.Tag("slow") class LedgerTest {'
+mut test-sources "abstract class holding tests" "abstract class" $T1 'class LedgerTest {' 'abstract class LedgerTest {'
+mut test-sources "cited test is not a @Test" "cited test shell/ServiceTest.java::servesHealthReadinessWritesMetricsAndDrains is not a real" src/test/java/service/shell/ServiceTest.java '  @Test
+  void servesHealthReadinessWritesMetricsAndDrains' '  void servesHealthReadinessWritesMetricsAndDrains'
+mut test-sources "build tolerates zero tests" "failOnNoDiscoveredTests" build.gradle.kts 'failOnNoDiscoveredTests = true' 'failOnNoDiscoveredTests = false' all
+mut test-sources "build filters tags" "filters tags" build.gradle.kts 'useJUnitPlatform()' 'useJUnitPlatform { excludeTags("slow") }'
+
+# the runner's totals, from its XML
+mkrep() { local tests="$2" fl="$3" er="$4" sk="$5" names="${6:-all}" dir="$U/build/test-results/$1" nm; mkdir -p "$dir"
+  { printf '<testsuite name="s" tests="%s" skipped="%s" failures="%s" errors="%s">\n' "$tests" "$sk" "$fl" "$er"
+    if [ "$names" = all ]; then for nm in $(grep -o '::[A-Za-z0-9_]*' "$U/production.yaml" | tr -d ':'); do printf '<testcase name="%s()"/>\n' "$nm"; done; fi
+    printf '</testsuite>\n'; } >"$dir/TEST-s.xml"; }
+mutrep() { local name="$1" msg="$2" fn="$3" good="${4:-}"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = test-reports ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh; "$fn"; out="$("$CHECK" --test-reports "$U" 2>&1 || true)"
+    if [ -n "$good" ]; then
+      if [ "$out" = "service-java-check: test-reports ok" ]; then echo ok >"$W/r$id"; else echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"; fi
+    elif grep -Eq "^FAIL test-reports: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (test-reports / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+r_good() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; }
+r_zero() { mkrep test 0 0 0 0; mkrep architectureTest 3 0 0 0; }
+r_skip() { mkrep test 10 0 0 1; mkrep architectureTest 3 0 0 0; }
+r_fail() { mkrep test 10 1 0 0; mkrep architectureTest 3 0 0 0; }
+r_err() { mkrep test 10 0 1 0; mkrep architectureTest 3 0 0 0; }
+r_arch_zero() { mkrep test 10 0 0 0; mkrep architectureTest 0 0 0 0; }
+r_none() { mkrep test 10 0 0 0; }
+r_nocited() { mkrep test 10 0 0 0 none; mkrep architectureTest 3 0 0 0 none; }
+mutrep "reports: a good run is green" "" r_good good
+mutrep "reports: zero tests discovered" "test discovered zero tests" r_zero
+mutrep "reports: one skipped" "test reports 1 skipped" r_skip
+mutrep "reports: one failure" "test reports 1 failures" r_fail
+mutrep "reports: one error" "test reports 1 errors" r_err
+mutrep "reports: architecture task ran nothing" "architectureTest discovered zero tests" r_arch_zero
+mutrep "reports: a task left no XML" "no TEST-\*.xml under build/test-results/architectureTest" r_none
+mutrep "reports: cited tests absent" "does not appear in the runner's reports" r_nocited
+
+# purity of core: allowlist, clocks, reflection, static state, the negative fixtures
+CORE=src/main/java/service/core/Ledger.java
+mut core-purity "concurrent import" "imports java.util.concurrent.Executors" $CORE 'import java.util.HashSet;' 'import java.util.HashSet;
+import java.util.concurrent.Executors;'
+mut core-purity "java.io import" "imports java.io.File" $CORE 'import java.util.HashSet;' 'import java.util.HashSet;
+import java.io.File;'
+mut core-purity "wildcard import" "wildcard import of java.util" $CORE 'import java.util.HashSet;' 'import java.util.*;'
+mut core-purity "System in core" "uses java.lang System" $CORE 'public final class Ledger {' 'public final class Ledger { static long t() { return System.nanoTime(); }'
+mut core-purity "Thread in core" "uses java.lang Thread" $CORE 'public final class Ledger {' 'public final class Ledger { static void t() throws InterruptedException { Thread.sleep(1); }'
+mut core-purity "inline qualified Random" "names java.util.Random inline" $CORE 'public final class Ledger {' 'public final class Ledger { static int r() { return new java.util.Random().nextInt(); }'
+mut core-purity "clock read" "a clock read" $CORE 'public final class Ledger {' 'public final class Ledger { static Object c() { return java.time.Instant.now(); }'
+mut core-purity "reflection" "reflection" $CORE 'public final class Ledger {' 'public final class Ledger { static Object c() throws Exception { return Class.forName("x"); }'
+mut core-purity "non-final static field" "static mutable state" $CORE 'public final class Ledger {' 'public final class Ledger { static int counter;'
+mut core-purity "static final mutable collection" "static final mutable collection" $CORE 'public final class Ledger {' 'public final class Ledger { static final java.util.List<String> LOG = new java.util.ArrayList<>();'
+mut core-purity "allowlist widened to System" "names System" src/test/java/service/architecture/CorePurity.java '          "Object",' '          "Object",
+          "System",'
+m_rm_clock_fixture() { rm -rf "$U/src/test/java/service/archfixtures/clock"; }
+mutfn core-purity "a family fixture removed" "no planted violation fixture for the clock family" m_rm_clock_fixture
+mut core-purity "a family not asserted" "does not assert the nio family" src/test/java/service/architecture/PurityNegativeTest.java '"nio"' '"x"'
+
+# repositories, substitution, init scripts
+mut repositories "mavenLocal" "uses mavenLocal/flatDir" settings.gradle.kts '        gradlePluginPortal()' '        mavenLocal()
+        gradlePluginPortal()'
+mut repositories "a foreign maven repository" "something other than mavenCentral" settings.gradle.kts '        gradlePluginPortal()' '        maven { url = uri("https://repo.example.org/m") }
+        gradlePluginPortal()'
+mut repositories "http URL" "an http:// URL" settings.gradle.kts 'rootProject.name' '// http://insecure.example.org
+val u = "http://insecure.example.org"
+rootProject.name'
+mut repositories "dependency substitution" "dependency substitution" settings.gradle.kts 'rootProject.name' 'val s = "dependencySubstitution"
+rootProject.name'
+mut repositories "init script flag" "an init script" unit.mk 'GRADLE := ./gradlew' 'GRADLE := ./gradlew --init-script x.gradle'
+mut repositories "flatDir" "uses mavenLocal/flatDir" settings.gradle.kts 'rootProject.name' 'val f = "flatDir"
+rootProject.name'
+
+# lock reach
+mut lock-reach "orphan lock line" "org.evil:thing is not reachable" gradle.lockfile 'empty=' 'org.evil:thing:1.0=compileClasspath
+empty='
+mut lock-reach "declared artifact locked at another version" "is locked at 9.9.9 but declared at" gradle.lockfile 'io.opentelemetry:opentelemetry-api:' 'io.opentelemetry:opentelemetry-api:9.9.9=compileClasspath
+io.opentelemetry:opentelemetry-api:'
+mut lock-reach "locked version without a checksum" "has no sha256 in verification-metadata.xml" gradle.lockfile 'empty=' 'io.opentelemetry:ghost:1.0.0=compileClasspath
+empty='
+
+# base ref and README
+mut base-ref "workflow without the base check" "does not run the base ref" .github/workflows/java-unit.yml 'base-check.sh' 'base-check-x.sh' all
+mut base-ref "base-check without git show" "must take the check from the base ref" gates/base-check.sh 'git show "$ref:' 'git cat-file "$ref:'
+mut base-ref "README without the protection section" "lacks the section" README.md '## What protects the gates' '## Gates protection'
+m_name_bad() { sub settings.gradle.kts 'rootProject.name = "<SERVICE>"' 'rootProject.name = "Bad_Name"'; }
+mutfn service-name "illegal service name" "not lowercase kebab-case" m_name_bad
+
 wait
 for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
 
 # the SHIPPED check (gates/unit-check.sh) end to end, and the shipped gate runner's environment hygiene
 SHIPPED="${SELFTEST_SHIPPED:-$TPL/gates/unit-check.sh}"
 if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = shipped ]; then
-  sfresh() { rm -rf "${W:?}/$1"; cp -R "$TPL" "$W/$1"; cp "$SHIPPED" "$W/$1/gates/unit-check.sh"; chmod +x "$W/$1/gates/unit-check.sh"; }
+  sfresh() { rm -rf "${W:?}/$1"; cp -R "$FIX" "$W/$1"; cp "$SHIPPED" "$W/$1/gates/unit-check.sh"; chmod +x "$W/$1/gates/unit-check.sh"; }
   expect() { # NAME WANT-RC WANT-REGEX-OR-EMPTY CMD...
     local name="$1" want="$2" rx="$3"; shift 3; local o rc; o="$("$@" 2>&1)"; rc=$?
     if [ "$rc" = "$want" ] && { [ -z "$rx" ] || grep -Eq "$rx" <<<"$o"; }; then ok; else bad "shipped: $name (rc=$rc want $want): $(head -c 200 <<<"$o")"; fi; }
@@ -346,7 +513,7 @@ fi
 
 # manifest cases: the module tree only (module.json is never placed into an assembled repository)
 if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = manifest ]; }; then
-  mfresh() { rm -rf "$W/m"; mkdir "$W/m"; cp -R "$MOD/template" "$W/m/template"; cp -R "$MOD/scripts" "$W/m/scripts"; cp "$MOD/module.json" "$W/m/module.json"; cp "$CHECK" "$W/m/scripts/service-java-check.sh"; }
+  mfresh() { rm -rf "$W/m"; mkdir "$W/m"; cp -R "$FIX" "$W/m/template"; cp -R "$MOD/scripts" "$W/m/scripts"; cp "$MOD/module.json" "$W/m/module.json"; cp "$CHECK" "$W/m/scripts/service-java-check.sh"; }
   mout() { "$W/m/scripts/service-java-check.sh" --manifest 2>&1 || true; }
   mfresh
   rm -rf "$W/service-java"; cp -R "$W/m" "$W/service-java"; out="$("$W/service-java/scripts/service-java-check.sh" --manifest 2>&1 || true)"
@@ -371,9 +538,20 @@ if [ -z "${SELFTEST_ONLY:-}" ]; then
   cmp -s "$MOD/scripts/service-java-check.sh" "$TPL/gates/unit-check.sh" && ok || bad "gates/unit-check.sh drifted from scripts/service-java-check.sh"
 fi
 
+# a LEGAL service name must produce a green unit, including names that collide with pinned text
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = service-name ]; then
+  for nm in app gradle build lib install x1 a-b; do
+    fresh; (cd "$U" && grep -rlF "<SERVICE>" . 2>/dev/null | while read -r f; do sed "s/<SERVICE>/$nm/g" "$f" >"$f.n" && mv "$f.n" "$f"; done)
+    chmod +x "$U/gradlew" "$U/gates/"*.sh
+    o="$(runcheck)"; if [ "$o" = "service-java-check: ok" ]; then ok; else bad "service name $nm gives a red unit: $(head -c 300 <<<"$o")"; fi
+  done
+fi
+
 # usage errors are exit 2, not a silent green
 "$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"
 "$CHECK" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown flag is not exit 2"
 
+# the whole temp root stays small: no case may copy a cache or a build output
+sz=$(du -sk "$W" | cut -f1); [ "$sz" -lt 51200 ] && ok || bad "selftest temp root is ${sz} KB (limit 51200): a case copied a cache or build output"
 echo "service-java-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]

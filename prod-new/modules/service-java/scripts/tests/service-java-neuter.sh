@@ -47,7 +47,9 @@ PY
   out="$(SELFTEST_ONLY=shipped SELFTEST_SHIPPED="$f" "$MOD/scripts/tests/service-java-selftest.sh" 2>&1)"; rc=$?
   if [ $rc -ne 0 ] && grep -q '^FAIL shipped:' <<<"$out"; then wm_killed=$((wm_killed + 1)); echo "killed   wrapper mutant: $1"; else echo "SURVIVED wrapper mutant: $1"; fi
 }
-wmut "swallows the failure exit code" 'sys.exit(0 if not fails else 1)' 'sys.exit(0)'
+wmut "swallows the failure exit code" 'sys.exit(0 if not fails else 1)
+PY' 'sys.exit(0)
+PY'
 wmut "ignores its directory argument" 'if [ -n "$dir" ]; then d="$dir"; elif' 'if false; then d="$dir"; elif'
 wmut "reads another directory by default" 'else d="$here"; fi' 'else d="$here/.."; fi'
 wmut "--only ignored" 'only="$2"; shift 2' 'only=""; shift 2'

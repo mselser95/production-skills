@@ -15,11 +15,15 @@ include $(UNIT_DIR)unit.mk
 preflight:
 	$(UNIT_DIR)gates/unit-check.sh
 
-# check-fast: format check (Spotless / google-java-format), compile with Error Prone + NullAway at
+# check-fast = `make preflight` (hermetic, seconds) + the Gradle part (cold 579 s measured, warm in the README). The old
+# reports are removed first so the totals asserted afterwards are this run's.
+# Gradle part: format check (Spotless / google-java-format), compile with Error Prone + NullAway at
 # error level, every unit and property test, and the architecture test.
 check-fast: preflight
+	rm -rf $(UNIT_DIR)build/test-results
 	$(IN) ./gradlew --no-daemon --console=plain spotlessCheck test architectureTest
-	@echo "check-fast: ok (preflight, spotless, error prone + nullaway, junit + jqwik, archunit)"
+	$(UNIT_DIR)gates/unit-check.sh --test-reports
+	@echo "check-fast: ok (preflight, spotless, error prone + nullaway, junit + jqwik, archunit, runner totals)"
 
 # verify is the presubmit gate: check-fast, the PIT mutation threshold, the SBOM and the dependency
 # audit (network; fails closed). Coverage is not claimed; the mutation score on core and orchestration is.
