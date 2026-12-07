@@ -102,8 +102,12 @@ def problems(text):
         return [i for i, s in enumerate(st) if pred(s)]
     def use(s):
         return str(s.get("uses", ""))
-    ri = idx(lambda s: use(s).startswith("actions/cache/restore@"))
-    si = idx(lambda s: use(s).startswith("actions/cache/save@"))
+    def gate(s):  # the content-keyed GATE cache steps (batch 8), told apart from the GOCACHE ones by their path
+        return "gate-cache" in str((s.get("with") or {}).get("path", ""))
+    ri = idx(lambda s: use(s).startswith("actions/cache/restore@") and not gate(s))
+    si = idx(lambda s: use(s).startswith("actions/cache/save@") and not gate(s))
+    gri = idx(lambda s: use(s).startswith("actions/cache/restore@") and gate(s))
+    gsi = idx(lambda s: use(s).startswith("actions/cache/save@") and gate(s))
     if idx(lambda s: use(s).startswith("actions/cache@")):
         p.append("selftests: plain actions/cache@ saves from PR runs; use cache/restore + a gated cache/save")
     # the web-e2e selftest runs `node *.ts` on the runner: exactly one setup-node, pinned by a full SHA, node-version >= 24
@@ -120,6 +124,27 @@ def problems(text):
     if len(ri) != 1 or len(si) != 1:
         p.append("selftests: needs exactly one actions/cache/restore and one actions/cache/save step")
         return p
+    # THE GATE CACHE TRUST RULE: a pull request can never write the cache master or other PRs read. One restore, one save; the save
+    # only on a push to master after a green job; the mode is verify on that push and readonly otherwise; both pinned by a full SHA.
+    if len(gri) != 1 or len(gsi) != 1:
+        p.append("selftests: needs exactly one gate-cache restore and one gate-cache save step")
+    else:
+        gr, gs = st[gri[0]], st[gsi[0]]
+        want_g = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.%s.outputs.cache-hit != 'true'" % gr.get("id")
+        if not gr.get("id") or str(gs.get("if", "")).strip() != want_g:
+            p.append("selftests: the gate-cache save `if` must be exactly %r, is %r" % (want_g, gs.get("if")))
+        for g in (gr, gs):
+            if not re.fullmatch(r"[0-9a-f]{40}", use(g).split("@", 1)[1] if "@" in use(g) else ""):
+                p.append("selftests: a gate-cache step is not pinned by a 40-hex commit SHA: %r" % use(g))
+        if str((gs.get("with") or {}).get("path", "")) != str((gr.get("with") or {}).get("path", "x")):
+            p.append("selftests: the gate-cache save path must equal its restore path")
+        gm = idx(lambda s: "evidence-record.sh --run selftests" in str(s.get("run", "")))
+        env = (st[gm[0]].get("env") or {}) if gm else {}
+        if not (gm and gri[0] < gm[0] < gsi[0]):
+            p.append("selftests: the gate-cache restore must precede the suites step and the save must follow it")
+        if str(env.get("GATE_CACHE_CI", "")) != "1" or "'verify' || 'readonly'" not in str(env.get("GATE_CACHE", "")) \
+                or "github.event_name == 'push' && github.ref == 'refs/heads/master'" not in str(env.get("GATE_CACHE", "")) or not env.get("GATE_CACHE_DIR"):
+            p.append("selftests: the suites step must run GATE_CACHE=verify only on a master push and readonly otherwise, with GATE_CACHE_CI=1 and GATE_CACHE_DIR: %r" % env)
     rs, ss = st[ri[0]], st[si[0]]
     rid = rs.get("id")
     want_if = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.%s.outputs.cache-hit != 'true'" % rid

@@ -382,20 +382,59 @@ CACHED_SUITES=(
   "scripts/tests/gate-run-cached-selftest.sh|scripts/tests/gate-run-cached-selftest.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/evidence-record.sh" # MUT:realtable
 )
 CFLAGS=()
-cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when the suite is not in the table
-  local e w ws
+SUITE_TSV=benchmarks/suite-inputs.tsv
+TSV_TOOLS=()
+ROW=()
+tsv_row() { # SUITE: ROW = the declared fields of its row in $SUITE_TSV (suite first); fails when there is no usable row. A row is
+  # CACHEABLE only when it is MEASURED: no `.` (whole repo = "not yet measured": run uncached) and no `@git` (HEAD/index reads the wrapper does not key).
+  # `tool:<name>` columns and the shared `@tools` row become --tool keys; every other column is a pathspec.
+  local f line w
+  ROW=(); TSV_TOOLS=()
+  [[ -r "$SUITE_TSV" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in '#'* | '') continue ;; esac
+    IFS=$'\t' read -ra f <<<"$line"
+    if [[ "${f[0]}" == @tools ]]; then for w in "${f[@]:1}"; do [[ "$w" == tool:* ]] && TSV_TOOLS+=("${w#tool:}"); done; continue; fi # MUT:tsvtools
+    [[ "${f[0]}" == "$1" ]] && ROW=("${f[@]}")
+  done <"$SUITE_TSV"
+  (( ${#ROW[@]} >= 2 )) || return 1 # MUT:tsvnorow
+  for w in "${ROW[@]:1}"; do case "$w" in . | @git) return 1 ;; esac; done # MUT:tsvdot
+  return 0
+}
+cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when the suite is neither in CACHED_SUITES nor a measured row of suite-inputs.tsv
+  local e w ws seen=" "
   CFLAGS=()
   for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do
     if [[ "${e%%|*}" == "$1" ]]; then read -ra ws <<<"${e#*|}"; for w in "${ws[@]}"; do CFLAGS+=(--inputs "$w"); done; return 0; fi # MUT:lookup
   done
-  return 1
+  # FIRST SLICE: only the module-local selftests (prod-new/modules/*/scripts/tests/*-selftest.sh) take their inputs from the tsv; every other
+  # row stays uncached here until its own slice lands (delete this case to widen the rule).
+  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac # MUT:slice
+  tsv_row "$1" || return 1 # MUT:tsvlookup
+  # the row's pathspecs, then the fixed common inputs (design 2a): the suite file, the runner and the recorder (scripts/lib/** when it exists)
+  ws=("${ROW[@]:1}" "$1" scripts/run-once.sh scripts/evidence-record.sh)
+  [[ -d scripts/lib ]] && ws+=("scripts/lib")
+  for w in "${ws[@]}"; do
+    case "$w" in tool:*) continue ;; esac
+    case "$seen" in *" $w "*) continue ;; esac
+    seen+="$w "; CFLAGS+=(--inputs "$w")
+  done
+  for w in ${TSV_TOOLS[@]+"${TSV_TOOLS[@]}"} "${ROW[@]:1}"; do
+    case "$w" in tool:*) w=${w#tool:} ;; *) continue ;; esac
+    case "$seen" in *" tool:$w "*) continue ;; esac
+    seen+="tool:$w "; CFLAGS+=(--tool "$w --version 2>&1 | head -n 1")
+  done
+  return 0
 }
 WARGS=()
 cache_wrapper_args() { # SUITE: WARGS = the wrapper's arguments for the suite (one place: `--run selftests` and `--list cached` both use it); fails when the suite is not in the table
   cache_inputs "$1" || return 1
   WARGS=(--name "selftest:${1##*/}" ${CFLAGS[@]+"${CFLAGS[@]}"} -- bash scripts/run-once.sh --quiet --count "selftest:$1" -- bash "$1")
 }
-list_cached() { local e; for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done; } # MUT:listcached
+list_cached() { local e t; for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do cache_wrapper_args "${e%%|*}" || return 1; printf '%s\t%s\n' "${e%%|*}" "${WARGS[*]}"; done # MUT:listcached
+  if [[ -r "$SUITE_TSV" ]]; then while IFS=$'\t' read -r t _; do case "$t" in '#'* | '' | @*) continue ;; esac
+    for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do [[ "${e%%|*}" == "$t" ]] && continue 2; done
+    cache_wrapper_args "$t" 2>/dev/null && printf '%s\t%s\n' "$t" "${WARGS[*]}"; done <"$SUITE_TSV"; fi; return 0; }
 CACHE_WHY=""
 ci_cache_mode() { # 0 only when CI mode is asked for in full: GATE_CACHE_CI is exactly 1 AND GATE_CACHE is explicitly readonly or verify. Unset GATE_CACHE, on, off, or any other GATE_CACHE_CI value: not CI mode, the exclusions below apply unchanged
   [[ "${GATE_CACHE_CI:-}" == 1 ]] || return 1 # MUT:cicond
@@ -454,7 +493,7 @@ suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (
       tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$? # MUT:swallow
     else
       ef=$(mktemp "${TMPDIR:-/tmp}/er-gate-cache.XXXXXX" 2>/dev/null) || ef=/dev/null
-      tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?
+      tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$? # MUT:modepass
       if [[ "$ef" != /dev/null ]]; then cat "$ef" >&2; rm -f "$ef"; fi
       case "$rc" in
         116) wrapped_failed "$rc"; return 1 ;; # MUT:rerun

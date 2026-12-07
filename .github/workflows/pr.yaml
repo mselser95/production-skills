@@ -136,11 +136,41 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" -version
 
+      # THE SUITE CACHE (batch 8, content-keyed: scripts/gate-run-cached.sh, wired by scripts/evidence-record.sh).
+      # A module-local selftest whose row in benchmarks/suite-inputs.tsv is measured (not `.`) is served from the
+      # cache when none of its declared inputs changed. TRUST RULE: a pull request can NEVER write the cache that
+      # master or another PR reads. PRs run GATE_CACHE=readonly (serve hits, store nothing) and only RESTORE; the
+      # only SAVE is the step below, gated on a push to master AND a green job, and there GATE_CACHE=verify
+      # re-executes every hit, so an incomplete input list fails master (exit 118) before anything is saved.
+      # Each entry is content-keyed, so a stale bundle can only lower the hit rate, never serve a wrong result.
+      # The bundle key carries the shard because each shard runs different suites and a key can be saved once.
+      - name: restore the gate cache (read-only on PRs)
+        id: gatecache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: gate-cache-v1-${{ runner.os }}-shard${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            gate-cache-v1-${{ runner.os }}-shard${{ matrix.shard }}-
+
       - name: make selftests, shard ${{ matrix.shard }} of ${{ env.EVIDENCE_SHARDS }} (each suite runs once)
+        env:
+          GATE_CACHE_CI: "1"
+          GATE_CACHE_DIR: ${{ runner.temp }}/gate-cache
+          # push to master: verify (every hit re-executed, writes the store); everything else: readonly (never writes)
+          GATE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'verify' || 'readonly' }}
         run: |
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
           bash scripts/evidence-record.sh --run selftests --shard "${{ matrix.shard }}/$EVIDENCE_SHARDS"
+
+      # Master push only, only after a green job (the verify run above already re-executed every hit).
+      - name: save the gate cache (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: gate-cache-v1-${{ runner.os }}-shard${{ matrix.shard }}-${{ github.sha }}
 
       # Only shard 0 of a push to master writes the cache, only after a green run, only when the exact key
       # was not a hit; test results are dropped first so the entry holds compiled objects only.

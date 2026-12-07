@@ -41,7 +41,7 @@ mkrec() { # DEST: evidence-record.sh with the suite lists replaced by the one fa
       match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH)
       if (n == "GATES") { print; next }
       print n "=("
-      if (n == "SUITE_GLOBS") print "  '"'"'scripts/tests/*-selftest.sh'"'"'"
+      if (n == "SUITE_GLOBS") print "  '"'"'scripts/tests/*-selftest.sh'"'"' '"'"'prod-new/modules/*/scripts/tests/*-selftest.sh'"'"'"
       if (n == "CACHED_SUITES") print ENVIRON["TBL"]
       print ")"; skip = 1; next }
     skip { if ($0 ~ /^\)/) skip = 0; next }
@@ -116,7 +116,87 @@ t_ingate() { # a recorder nested inside a recorded gate never uses the cache, CI
   er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1 EVIDENCE_IN_GATE=1
   check "CI mode inside a gate: executed, never served" "0 2 yes 0" "$RC $(cnt) $(suiteline ok) $(nlines "$(HITS)")"
 }
-CASE_LIST="hit miss verify unset flag ingate"
+
+# ---- the DERIVED rule: a suite is cached when it has a MEASURED row (no `.`) in benchmarks/suite-inputs.tsv ----
+# newcase2 builds a scratch repo whose recorder has an EMPTY CACHED_SUITES, so the only source of inputs is the tsv:
+#   fake-selftest.sh  row `data/in.txt`  (reads data/in.txt)   dot-selftest.sh  row `.`   norow-selftest.sh  no row at all
+# data/other.txt is committed and declared by nobody. Every suite appends one line to $C/count.<name> per execution.
+newcase2() { # NAME
+  local s
+  C="$T/$1"; R="$C/repo"
+  case $C in "$T"/?*) rm -rf -- "$C" ;; esac
+  mkdir -p "$R/prod-new/modules/m1/scripts/tests" "$R/scripts/tests" "$R/benchmarks" "$R/data" "$C/xdg" "$C/ev"; : > "$C/count"
+  export XDG_CACHE_HOME="$C/xdg"
+  cp "$root/scripts/run-once.sh" "$R/scripts/run-once.sh"; cp "$WRAPPER" "$R/scripts/gate-run-cached.sh"
+  cp "$root/scripts/suite-inputs-check.sh" "$R/scripts/suite-inputs-check.sh"
+  ( TABLE=""; mkrec "$R/scripts/evidence-record.sh" )
+  printf 'one\n' > "$R/data/in.txt"; printf 'other\n' > "$R/data/other.txt"
+  for s in fake dot norow; do
+    printf '#!/usr/bin/env bash\necho x >> "%s"\n[ -f data/in.txt ] && read -r _ < data/in.txt\n[ -f data/flag-%s.txt ] && exit 1\nexit 0\n' "$C/count.$s" "$s" > "$R/prod-new/modules/m1/scripts/tests/$s-selftest.sh"; : > "$C/count.$s"
+  done
+  printf '#!/usr/bin/env bash\necho x >> "%s"\nexit 0\n' "$C/count.outside" > "$R/scripts/tests/outside-selftest.sh"; : > "$C/count.outside"
+  printf '# test table\nscripts/tests/outside-selftest.sh\tdata/in.txt\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\nprod-new/modules/m1/scripts/tests/dot-selftest.sh\t.\n' > "$R/benchmarks/suite-inputs.tsv"
+  ( cd "$R" && git init -q . && git add -A && git commit -qm base ) >/dev/null 2>&1
+}
+cnt2() { local n=0; while IFS= read -r _; do n=$((n + 1)); done < "$C/count.$1"; echo "$n"; }
+line2() { local want; printf -v want '  %-52s %s' "$1-selftest.sh" "$2"; if [[ "$OUT" == *"$want"* ]]; then echo yes; else echo no; fi; }
+commit2() { ( cd "$R" && git add -A && git commit -qm "$1" ) >/dev/null 2>&1; }
+listing() { ( cd "$C/xdg" && find . -type f ! -name hits.log | sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(cksum < "$f")"; done ); }
+
+t_dhit() { # (a) unchanged declared inputs: the second run is a HIT and the suite's command did NOT run
+  newcase2 dhit; warm
+  check "warm: the measured suite executed once" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake ok)"
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "derived row, inputs unchanged: HIT, the suite did not run (side-effect file)" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake cached)"
+}
+t_dmiss() { # (b) one byte changed in a declared input: MISS, runs; (e) readonly stores nothing
+  newcase2 dmiss; warm
+  printf 'x' >> "$R/data/in.txt"; commit2 edit
+  local before; before=$(listing)
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "one byte changed in a declared input: MISS, executed" "0 2 yes" "$RC $(cnt2 fake) $(line2 fake ok)"
+  check "readonly never wrote the store (listing + checksums identical)" "$before" "$(listing)"
+}
+t_dout() { # (c) a change OUTSIDE the declared inputs is still a HIT (that is the point of narrow rows)
+  newcase2 dout; warm
+  printf 'changed\n' > "$R/data/other.txt"; commit2 other
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "change outside the declared inputs: still a HIT, did not run" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake cached)"
+}
+t_dverify() { # (f) verify re-runs a hit: a suite that now fails (an undeclared flag file) is exit 118 inside the wrapper and RED here
+  newcase2 dverify; warm
+  : > "$R/data/flag-fake.txt"
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "contrast: readonly serves the stale hit (the lie verify exists to catch)" "0 yes" "$RC $(line2 fake cached)"
+  er GATE_CACHE=verify GATE_CACHE_CI=1 CI=1
+  check "verify, suite now fails on a hit: the recorder run is RED (exit 118 reported)" "1 yes" "$RC $([[ "$OUT" == *"gate-cache: exit 118"* ]] && echo yes || echo no)"
+}
+t_ddot() { # (g) a `.` row means unmeasured: executed every time, never a hit
+  newcase2 ddot; warm
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "a . row is executed again under CI readonly (not served)" "0 2 yes" "$RC $(cnt2 dot) $(line2 dot ok)"
+}
+t_dnorow() { # (h) a suite with NO row is never cached: it runs every time
+  newcase2 dnorow; warm
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "a suite with no row is executed again (design: uncached)" "0 2 yes" "$RC $(cnt2 norow) $(line2 norow ok)"
+}
+t_dslice() { # first slice: a MEASURED row outside prod-new/modules/*/scripts/tests/ is not cached yet
+  newcase2 dslice; warm
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "a measured row outside the module-local glob is executed again (slice)" "0 2 yes" "$RC $(cnt2 outside) $(line2 outside ok)"
+}
+t_dguard() { # (d) the guard for (c): suite-inputs-check fails a suite that reads a file no pathspec of its row covers
+  if ! command -v strace >/dev/null 2>&1; then echo "  SKIP guard: strace is not installed here (not counted; run it in the CI image)"; return 0; fi
+  newcase2 dguard
+  printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\n' > "$R/prod-new/modules/m1/scripts/tests/fake-selftest.sh"; printf '# test table\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\ttool:bash\n' > "$R/benchmarks/suite-inputs.tsv"; commit2 reads-other
+  local o rc; o=$(cd "$R" && capped 120 bash scripts/suite-inputs-check.sh prod-new/modules/m1/scripts/tests/fake-selftest.sh </dev/null 2>&1); rc=$?
+  check "suite-inputs-check: an undeclared read of data/other.txt fails the row" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
+  printf '# test table\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\tdata/other.txt\ttool:bash\n' > "$R/benchmarks/suite-inputs.tsv"
+  o=$(cd "$R" && capped 120 bash scripts/suite-inputs-check.sh prod-new/modules/m1/scripts/tests/fake-selftest.sh </dev/null 2>&1); rc=$?
+  check "contrast: declaring it makes the same suite pass the check" "0" "$rc"
+}
+CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard"
 
 run_cases() {
   local c
@@ -131,7 +211,13 @@ ci-any-gate-cache-mode@@cimodes=  return 0@@unset flag
 ci-mode-never-lifts-the-refusal@@cilift=  :@@hit verify
 hit-not-recorded@@cirecord=      :@@hit
 hit-recorded-as-executed@@cisink=  printf "v3\t%s\t%s\n" "$1" "$key" >>"${EVIDENCE_RESULTS:-.evidence/results.tsv}"@@hit
-in-gate-check-removed@@ingate=  :@@ingate'
+in-gate-check-removed@@ingate=  :@@ingate
+dot-row-accepted@@tsvdot=  :@@ddot
+no-row-accepted@@tsvnorow=  :@@dnorow
+readonly-upgraded-to-on@@modepass=      tl=$(GATE_CACHE=on bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?@@dmiss
+verify-downgraded-to-readonly@@modepass=      tl=$(GATE_CACHE=readonly bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?@@dverify
+slice-glob-removed@@slice=  :@@dslice
+derived-rule-removed@@tsvlookup=  return 1@@dhit dout'
 
 mutate_line() { # file id replacement
   REPL=$3 ID=$2 awk '{ if (index($0, "# MUT:" ENVIRON["ID"]) && $0 ~ ("# MUT:" ENVIRON["ID"] "( |$)")) print ENVIRON["REPL"]; else print }' "$1" > "$1.m" && mv "$1.m" "$1"
