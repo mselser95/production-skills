@@ -42,7 +42,7 @@ set -uo pipefail
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$root" || exit 0
 skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth
-        prod-ops prod-curate prod-bootstrap prod-new)
+        prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert)
 
 stale=0 fresh=0 absent=0
 

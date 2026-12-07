@@ -1,0 +1,42 @@
+---
+id: consistency-model-choice
+cite: paper:consistency-tradeoffs-modern-distributed
+evidence: moderate
+thresholds: derived
+decision: which consistency level each operation needs given its latency and availability cost
+tools: db-postgres, db-mongo
+related: leader-follower-read-consistency, consensus-when-you-need-it
+---
+## When
+Preconditions: Each operation has a stated invariant it must preserve, and you know the round-trip time between replicas in milliseconds and whether the operation must survive a partition. [own: invariants and round-trip time are the inputs]
+Scale: Cross-region strong consistency adds at least one inter-region round trip per write: about 10 to 30 ms within a continent, 60 to 250 ms between continents. [own: planning figures for round-trip times]
+## Choose
+- Decide per operation, not per system: name the invariant, then pick the weakest model that preserves it. [own: weakest sufficient model minimizes cost]
+- Use linearizable behavior for operations on a single object that need a real-time order, such as a unique claim or a leader pointer. [cite: paper:linearizability]
+- Use serializable transactions for multi-object invariants; accept that they need coordination, and know which weaker isolation levels are achievable without it. [cite: paper:highly-available-transactions] [tools: db-postgres]
+- Use causal or session-level guarantees where users need to see their own actions in order but not a global order. [cite: paper:highly-available-transactions]
+- When a partition happens, a system chooses between answering and being consistent; in normal operation it chooses between latency and consistency, so budget for both. [cite: paper:consistency-tradeoffs-modern-distributed]
+- Under overload or failure, degrade by returning partial results rather than failing whole requests where the product allows. [cite: paper:harvest-yield-scalable-tolerant]
+```yaml
+operations:
+  unique_claim: linearizable
+  transfer: serializable
+  feed_read: causal_session
+  view_counter: eventual
+```
+## Avoid
+- A single global consistency setting for every operation. [own: costs and needs differ per operation]
+- Promising both full consistency and availability during a partition. [cite: paper:brewer-s-conjecture-feasibility]
+- Assuming eventual consistency is safe for invariants that span objects. [cite: paper:highly-available-transactions]
+## Trade-offs
+Reverse when measured p99 latency or partition errors cost more than the anomalies of a weaker model, or the reverse for the stronger one.
+Stronger models cost latency and availability and simplify application code; weaker models invert both. The failure case to price is the partition, and the common case to price is the extra round trip.
+## Failure modes
+- A single primary loses acknowledged writes on failover. It is linearizable only with a synchronous standby; with asynchronous replication, failover drops recent commits. Detect with replication lag at failover and a commit-count check afterwards.
+- Anomalies from too weak a model, such as double claims. Detect with invariant audits and a duplicate-claim counter.
+- Tail latency from too strong a model. Detect with p99 write latency by region and commit wait time.
+- Unavailability during partitions. Detect with the quorum-unreachable error rate and per-region success rate.
+## Alternatives
+- A relational database with serializable isolation on one primary with a synchronous standby, built with db-postgres.
+- A document store with tunable read and write concern per operation, built with db-mongo.
+- A globally synchronous database; none in tree.

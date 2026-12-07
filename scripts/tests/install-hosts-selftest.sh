@@ -10,7 +10,7 @@
 # differ). It is run beside the new one to prove the default is unchanged; a guard
 # case proves the fixture is not vacuous.
 #
-# COST: one FULL-tree case (default vs baseline). Every other case uses the MINI tree (nine
+# COST: one FULL-tree case (default vs baseline). Every other case uses the MINI tree (eleven
 # one-line skills, two agents) and derives read-only cases from cp -R COPIES of an install
 # built once per host, instead of re-installing. Each run goes through run() (counts
 # installs) or grun() (adds a per-case watchdog: a hang is RC=124, a FAIL, not a stuck suite).
@@ -61,7 +61,7 @@ for d,ds,fs in os.walk(r):
         h=hashlib.sha256(open(p,"rb").read()).hexdigest() if reg else "-"
         out.append("%s %04o %d %s %s%s" % ("f" if reg else "d", st.st_mode&0o7777, st.st_size if reg else 0, h, rel, (" %d" % st.st_mtime_ns) if mt else ""))
 print("\n".join(sorted(out)))' "$@"; }
-SK="prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new"
+SK="prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert"
 mk=0
 mkmini() { # a private copy of the mini tree whose install.sh is the script under test
   mk=$((mk+1)); MI="$T/mi$mk"; cp -R "$M" "$MI"; cp "$MNEW" "$MI/install.sh"; rm -f "$MI/install.mut.sh"; MIS="$MI/install.sh"; }
@@ -115,7 +115,7 @@ cat > "$RUNNER" <<'PY'
 import os, sys, signal
 timeout, out, err, plant = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 cmd = sys.argv[5:]
-SK = "prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new".split()
+SK = "prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert".split()
 pid = os.fork()
 if pid == 0:
     os.setsid()
@@ -149,7 +149,7 @@ grun() { local to="$1" pl="$2" sc="$3"; shift 3
 echo "homes: HOME=$T/h*/home CLAUDE_CONFIG_DIR=$T/h*/claude CODEX_HOME=$T/h*/codex (real home: $REAL_HOME)"
 
 # --- scratch trees -----------------------------------------------------------
-# MINI source: the nine skills the installer insists on (a SKILL.md each; prod-ops and prod-spec also carry the
+# MINI source: the eleven skills the installer insists on (a SKILL.md each; prod-ops and prod-spec also carry the
 # references symlinks into _shared), two tiny agents, and the 17 mirror pairs the installer checks, a few bytes
 # each, so one install is ~100 forks, not ~1500.
 M="$T/mini"; mkdir -p "$M/_shared/probes" "$M/agents"
@@ -165,6 +165,12 @@ for sk in prod-ops prod-spec; do
   mkdir -p "$M/$sk/references/probes"
   ln -s ../../_shared/doc.md "$M/$sk/references/doc.md"; ln -s ../../../_shared/probes/p.sh "$M/$sk/references/probes/p.sh"
 done
+# the two newer skills: prod-architect has cards/ + references/, prod-db-expert references/ only; each references/ carries the
+# preamble and working-with-owners LINKS into _shared (as the real ones do), so the installer's link path (cp -L, dangling check) runs
+mkdir -p "$M/prod-architect/cards" "$M/prod-architect/references" "$M/prod-db-expert/references"
+echo card > "$M/prod-architect/cards/c.md"; echo ref > "$M/prod-architect/references/r.md"; echo ref > "$M/prod-db-expert/references/r.md"
+echo "shared preamble" > "$M/_shared/preamble.md"; echo "shared owners" > "$M/_shared/working-with-owners.md"
+for sk in prod-architect prod-db-expert; do for f in preamble working-with-owners; do ln -s "../../_shared/$f.md" "$M/$sk/references/$f.md"; done; done
 mirrors="$(sed -n '/^mirrors=(/,/^)/p' "$root/install.sh" | grep -oE '^  "[^"]+"' | tr -d ' "')"
 [[ "$(printf '%s\n' "$mirrors" | wc -l | tr -d ' ')" -ge 15 ]] || { echo "could not extract the mirror list" >&2; exit 1; }
 for m in $mirrors; do
@@ -321,7 +327,7 @@ check "a codex run leaves the Claude home untouched, and vice versa" c_isolation
 
 c_structure() { # the installer only ever leaves OUR names behind: destinations and the manifest
   only_ours "$BASE_C" && only_ours "$BASE_X" || return 1
-  [[ "$(find "$BASE_X/skills" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 9 && "$(find "$BASE_X/agents" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 ]]
+  [[ "$(find "$BASE_X/skills" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 11 && "$(find "$BASE_X/agents" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == 2 ]]
 }
 check "after a healthy install the home holds only the destinations and the manifest: no work dir, lock, stage, trash or backup names" c_structure
 
@@ -495,7 +501,7 @@ p_planted() { local b
   [[ "$(snap "$CAN" mt)" == "$b" ]] || { echo "     canary changed"; return 1; }      # content, mode, mtime, the user file under d/references
   # the planted links (every OLD predictable name for the installer's real pid) are untouched, and nothing else was added
   ( find "$CL" "$CX" ! -type l | sort ) > "$H/before/after"; cmp -s "$H/before/list" "$H/before/after" || { echo "     names changed"; diff "$H/before/list" "$H/before/after" | head -5; return 1; }
-  [[ "$(find "$CL" "$CX" -type l | wc -l | tr -d ' ')" == "$(( 2 * (9 * 2 + 3 + 1) ))" ]] || return 1
+  [[ "$(find "$CL" "$CX" -type l | wc -l | tr -d ' ')" == "$(( 2 * (11 * 2 + 3 + 1) ))" ]] || return 1
   run "$MIS" --verify --host both; [[ $RC == 0 ]]
 }
 check "planted symlinks with every OLD predictable name (.prod-stage/.prod-trash/.prod-work.<pid>, manifest temp) pointing at a canary: exit 0, canary byte-identical (mode, mtime, user file), links untouched, no new name in either home" p_planted
@@ -517,7 +523,7 @@ p_stale_work() { local n1
 check "a .prod-work.OLD left by a killed run: one stderr line names it, it is not touched, ours is gone" p_stale_work
 
 # --- signals: all-or-nothing at the Nth rename ------------------------------------------------------
-UNITS=$(( 9 + $(find "$M/agents" -name '*.md' | wc -l | tr -d ' ') ))
+UNITS=$(( 11 + $(find "$M/agents" -name '*.md' | wc -l | tr -d ' ') ))
 sigcase() { # sigcase <host> <TERM|INT|HUP> <N>: reinstall with a changed source; signal the installer at its Nth mv
   local h="$1" sg="$2" N="$3" c b code
   newhomes; putbase "$h"; c="$(host_cfg "$h")"; mkmini; printf '\nv2\n' >> "$MI/prod-curate/SKILL.md"

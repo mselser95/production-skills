@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# skills-static.sh — structural validity of the nine skills, checked LOCALLY.
+# skills-static.sh — structural validity of the eleven skills, checked LOCALLY.
 #
 # WHY THIS EXISTS
 #
@@ -43,7 +43,7 @@ set -uo pipefail
 
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth
-        prod-ops prod-curate prod-bootstrap prod-new)
+        prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert)
 
 # Orchestrator skills dispatch agents, so each must point at the dispatch
 # message format by filename AND carry a resolving references/ symlink to it.
@@ -65,7 +65,7 @@ fail() { printf '  FAIL  %-16s %s\n' "$1" "$2"; fails=$((fails + 1)); }
 # 400 leaves headroom over the <=300-char target the nine were rewritten to.
 DESC_MAX=400
 
-# Was an explicit root given? Against the DEFAULT root -- this repo -- the nine
+# Was an explicit root given? Against the DEFAULT root -- this repo -- the eleven
 # are a fixed, known list and a missing one is a failure. Against an explicit
 # root the caller may legitimately be pointing at a subset (every selftest
 # fixture holds exactly one skill), so absence there is not this probe's
@@ -91,7 +91,7 @@ for s in "${skills[@]}"; do
     if (( subset_root )); then
       continue
     fi
-    fail "$s" "no directory at $s/ -- the nine are a fixed list, so a skill missing from this repo is a hole, not a subset the caller asked for"
+    fail "$s" "no directory at $s/ -- the eleven are a fixed list, so a skill missing from this repo is a hole, not a subset the caller asked for"
     continue
   fi
   checked=$((checked + 1))

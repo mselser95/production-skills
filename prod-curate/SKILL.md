@@ -1,9 +1,11 @@
 ---
 name: prod-curate
 description: >
-  Run the batch promotion pipeline for candidate-lane tests (change-detector
-  screening, mutant dedup, known-bad kata) and assemble ratification packages
-  for humans. Proposes only; the human ratifies.
+  Runs the batch promotion pipeline for candidate-lane tests (change-detector
+  screening, mutant dedup, known-bad kata) and assembles ratification packages
+  for humans; proposes only, the human ratifies. Use when a promotion batch is
+  due ("curate the candidate lane", "prepare the ratification queue") or
+  invariant candidates have piled up; not for promoting one test ad hoc.
 ---
 ## When to use
 

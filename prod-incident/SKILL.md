@@ -1,9 +1,12 @@
 ---
 name: prod-incident
 description: >
-  Convert a finished production incident into executable knowledge: a
+  Converts a finished production incident into executable knowledge: a
   minimized replay fixture, a candidate invariant package with evidence in
-  both directions, a missing-signal report, and a gate-attribution line.
+  both directions, a missing-signal report, and a gate-attribution line. Use
+  when an incident analysis is done and must become permanent verification
+  ("turn this incident into a fixture", "materialize the regression for the
+  outage"); not for live debugging.
 ---
 ## When to use
 

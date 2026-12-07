@@ -80,7 +80,7 @@ agents_hash() {
 # reported the whole trusted set as intact while the skill that scaffolds brand
 # new repositories sat unhashed and unverified next to it. A skill absent from
 # this array is a skill nothing protects.
-skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new)
+skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert)
 
 hash_tree() { # print "<sha256>  <relative path>" for every tracked TCB file
   local base="$1"; shift
@@ -684,7 +684,7 @@ precheck_host() {
     [[ -d "$src/$s" ]] || { echo "install: source skill missing: $src/$s" >&2; exit 1; }
     sp+=("$src/$s")
   done
-  l="$(find -L "${sp[@]}" -type l 2>/dev/null | head -n 1)"   # one find for all nine: a dangling link anywhere
+  l="$(find -L "${sp[@]}" -type l 2>/dev/null | head -n 1)"   # one find for every skill: a dangling link anywhere
   [[ -z "$l" ]] || { echo "install: dangling symlink in the source: $l" >&2; exit 1; }
   for s in "${skills[@]}"; do check_dest "$cfg/skills/$s" "$s"; done
   for a in "$src"/agents/*.md; do

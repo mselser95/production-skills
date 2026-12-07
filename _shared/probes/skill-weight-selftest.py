@@ -122,7 +122,7 @@ def waivers(root, *entries, today_ok=True):
     put(os.path.join(root, "registries", "waivers.yaml"), txt)
 
 
-# ---- fixture templates, built once: _tpl = all nine (left for the wrapper), _mini = SUB ----
+# ---- fixture templates, built once: _tpl = all eleven (left for the wrapper), _mini = SUB ----
 def build(path, skills):
     for s in skills:
         skill_md(path, s, P0)
@@ -629,7 +629,7 @@ r = mk("stale")
 waivers(r, ("w1", "prod-ops", "eager", 75000, LIVE))
 case("a liability for a set under its ceiling is stale", r, 1, "stale liability w1")
 waivers(r, ("w1", "prod-zzz", "eager", 75000, LIVE))
-case("a liability for an unknown skill fails", r, 1, "names a skill that is not one of the nine")
+case("a liability for an unknown skill fails", r, 1, "names a skill that is not one of the eleven")
 put(os.path.join(r, "registries", "waivers.yaml"), "entries: [oops\n")
 case("an unparseable registry fails", r, 1, "does not parse as skill-weight liabilities")
 waivers(r, ("w1", "prod-ops", "sideways", 75000, LIVE))
@@ -659,7 +659,7 @@ edit_baseline(r, lambda L: [l for l in L if l] + [l for l in L if l.startswith("
 case("duplicate baseline row fails", r, 1, "baseline has two rows for prod-ops")
 r = mk("unk")
 edit_baseline(r, lambda L: L + [l.replace("prod-ops", "prod-zzz") for l in L if l.startswith("| prod-ops ")])
-case("baseline row for an unknown skill fails", r, 1, "not one of the nine skills")
+case("baseline row for an unknown skill fails", r, 1, "not one of the eleven skills")
 r = mk("ck")
 edit_baseline(r, lambda L: [l.replace("| prod-ops |", "| prod-ops |", 1) if not l.startswith("| prod-ops ") else
                             "| " + " | ".join(l.strip("|").split("|")[0:1] + ["99999"] + l.strip("|").split("|")[2:]) + " |"

@@ -4,6 +4,7 @@
 # minus these marker lines. install-hosts-selftest.sh runs it beside the new install.sh to prove the
 # default (no --host) behaviour is unchanged. Do not edit; do not regenerate from HEAD.
 # RENAMED _shared/probes/single-suite-run-selftest.sh -> _shared/probes/single-suite-run-core.sh
+# RENAMED prod-bootstrap prod-new) -> prod-bootstrap prod-new prod-architect prod-db-expert)
 # BASELINE-FIXTURE-END
 # install.sh — install the prod-* skills as a HASH-VERIFIED COPY, not a symlink.
 #
@@ -34,7 +35,7 @@ manifest="$cfg/prod-skills.manifest"
 # reported the whole trusted set as intact while the skill that scaffolds brand
 # new repositories sat unhashed and unverified next to it. A skill absent from
 # this array is a skill nothing protects.
-skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new)
+skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert)
 
 hash_tree() { # print "<sha256>  <relative path>" for every tracked TCB file
   local base="$1"; shift

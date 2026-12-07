@@ -1,14 +1,17 @@
 ---
 name: prod-bootstrap
 description: >
-  Interactive, conversation-first onboarding of an existing repo to the
+  Interactive onboarding of an EXISTING repo (code already there) to the
   production standard: inventory, semantic Q&A with the human, spec scaffold,
-  honest gap report, and a ratchet refactor plan.
+  gap report, ratchet plan. Use when an existing repo is being brought to
+  standard ("bootstrap this repo", "bring X to standard", "set up
+  production.yaml for this service"); not for a service with no repo yet
+  (prod-new), never headless.
 ---
 ## When to use
 
 - What it is: Interactive onboarding skill: brings a repo to standard by inventorying it and asking the human the semantic questions only they can answer (tier, capabilities and their classes, seed invariants, source of truth, latency budget, gate commands).
-- Use when: a repo is being onboarded to the standard ("bootstrap this repo", "bring X to standard", "set up production.yaml for this service", "what does this repo need to comply?"), for greenfield and brownfield alike.
+- Use when: a repo is being onboarded to the standard ("bootstrap this repo", "bring X to standard", "set up production.yaml for this service", "what does this repo need to comply?"); the repo already exists (a service with no repo yet is prod-new).
 - Do not use when: the repo already has a production spec and the ask is a task against it (prod-spec), or the context is headless (CI, cron, non-interactive runs) — the Q&A requires a present human; bail instead of guessing semantic answers.
 
 # prod-bootstrap — bring a repo to standard

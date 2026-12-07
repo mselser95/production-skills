@@ -185,7 +185,7 @@ stand-in probe; the real Codex start under this profile is checked by the owner 
   Go clean 3 more, Rust/Python seeded 3 more, Rust/Python clean 4 more).
 - an unparseable line, or a row without `kind` or `language` (old file), is an error (file:line, exit 1).
 ## Adding a task
-`corpus/<skill>/<task-id>/` (`<skill>` is one of the nine skill dirs, `<task-id>` = `id`):
+`corpus/<skill>/<task-id>/` (`<skill>` is one of the eleven skill dirs, `<task-id>` = `id`):
 ```
 task.json            {"id","skill","split":"dev|heldout","kind":"<opaque, required>","language":"<non-empty, required>","prompt",
                       "timeout_s","max_budget_usd","agent_mode":"read-only|workspace-write"}
