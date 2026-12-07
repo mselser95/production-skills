@@ -3,6 +3,11 @@
 -- Idempotent: DROP root@%, CREATE IF NOT EXISTS (unusable placeholder hash), set the real password through a
 -- prepared ALTER USER with QUOTE(), then REVOKE ALL and re-GRANT. Not logged to the binary log (init.sh sets it).
 -- No application account has SUPER, FILE, GRANT OPTION, ALL PRIVILEGES or any global privilege.
+-- Per-account statement time limit (MariaDB: ALTER USER ... WITH MAX_STATEMENT_TIME <seconds>; a statement that runs
+-- longer is aborted with error 1969): app_rw 30 s, app_ro 60 s (reports), monitor 10 s, app_migrator
+-- 3600 s (DDL and backfills legitimately run long, so it keeps a LONGER limit, never a shorter one). app_ledger and backup
+-- have NONE: app_ledger holds the migration lock with GET_LOCK + SLEEP(3600) (a limit would release it mid-run) and
+-- mariadb-backup holds long statements by design. Pinned by scripts/mysql-check.sh (ROLE).
 -- The image creates root@'%' when it is given a root password: drop it, root is for the unix socket only.
 DROP USER IF EXISTS 'root'@'%';
 CREATE DATABASE IF NOT EXISTS `app` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -13,7 +18,7 @@ SET @q = CONCAT('ALTER USER ''app_migrator''@''%'' IDENTIFIED BY ', QUOTE(@pw_mi
 PREPARE s FROM @q;
 EXECUTE s;
 DEALLOCATE PREPARE s;
-ALTER USER 'app_migrator'@'%' REQUIRE SSL;
+ALTER USER 'app_migrator'@'%' REQUIRE SSL WITH MAX_STATEMENT_TIME 3600;
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'app_migrator'@'%';
 GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE ON `app`.* TO 'app_migrator'@'%';
 
@@ -34,7 +39,7 @@ SET @q = CONCAT('ALTER USER ''app_rw''@''%'' IDENTIFIED BY ', QUOTE(@pw_app_rw))
 PREPARE s FROM @q;
 EXECUTE s;
 DEALLOCATE PREPARE s;
-ALTER USER 'app_rw'@'%' REQUIRE SSL;
+ALTER USER 'app_rw'@'%' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'app_rw'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON `app`.* TO 'app_rw'@'%';
 
@@ -44,7 +49,7 @@ SET @q = CONCAT('ALTER USER ''app_ro''@''%'' IDENTIFIED BY ', QUOTE(@pw_app_ro))
 PREPARE s FROM @q;
 EXECUTE s;
 DEALLOCATE PREPARE s;
-ALTER USER 'app_ro'@'%' REQUIRE SSL;
+ALTER USER 'app_ro'@'%' REQUIRE SSL WITH MAX_STATEMENT_TIME 60;
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'app_ro'@'%';
 GRANT SELECT ON `app`.* TO 'app_ro'@'%';
 
@@ -55,7 +60,7 @@ SET @q = CONCAT('ALTER USER ''monitor''@''%'' IDENTIFIED BY ', QUOTE(@pw_monitor
 PREPARE s FROM @q;
 EXECUTE s;
 DEALLOCATE PREPARE s;
-ALTER USER 'monitor'@'%' REQUIRE SSL WITH MAX_USER_CONNECTIONS 3;
+ALTER USER 'monitor'@'%' REQUIRE SSL WITH MAX_USER_CONNECTIONS 3 MAX_STATEMENT_TIME 10;
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'monitor'@'%';
 GRANT PROCESS, REPLICATION CLIENT, SLAVE MONITOR ON *.* TO 'monitor'@'%';
 GRANT SELECT ON `performance_schema`.* TO 'monitor'@'%';

@@ -64,3 +64,15 @@ The binary logs (`mysql_binlog_size_bytes`) are above 4 GB: the data disk is fil
 Fix: find the write burst (a bulk job, a runaway loop). Expiry is 7 days; lower `binlog_expire_logs_seconds` only after a newer full
 backup exists, then `PURGE BINARY LOGS BEFORE NOW() - INTERVAL 1 DAY;` as root. A replica or point-in-time recovery needs the logs not yet shipped.
 Gap: the slow log is not exposed by the exporter; it is capped by design (a 128 MB tmpfs, see `conf/10-hardening.cnf`).
+
+## MysqlBackupStale
+`mysql_backup_last_success_timestamp_seconds` is older than 25 hours: the last hot backup is too old to restore from.
+1. `bash bootstrap/dc.sh run --rm backup` (profile backup; BACKUP_DIR must not exist yet, so move or archive `backups/full` first) and read its output.
+2. `cat backups/backup_last_success.prom` shows the stamp the script wrote after the last good `--prepare`.
+3. Run the restore drill (`scripts/mysql-live.sh`, README "Restore drill"): an untested backup is not a backup.
+Fix: a failed run leaves the old stamp, so read why it failed (backup account password, a full disk, `backups/full` already present). Copy `backups/` off the host.
+
+## MysqlBackupMetricAbsent
+No backup freshness series for 1h: no backup ever ran, or the operator's textfile collector does not read the directory holding `backup_last_success.prom`.
+The exporter (mysqld_exporter) cannot read files; point node_exporter's `--collector.textfile.directory` at the backups directory.
+Run the backup once, check the file exists, then check the scrape.
