@@ -1,0 +1,63 @@
+# Alert rules over the series this service exports (observability/emitted-metrics.yaml). Thresholds are conventions, not from a source; tune per deployment.
+# `promtool test rules` over service.rules.test.yml gives each rule one firing and one quiet case.
+groups:
+  - name: service-rust
+    rules:
+      - alert: SvcHttp5xxRatioHigh
+        expr: |
+          (
+            sum by (job) (rate(svc_http_requests_total{code="5xx"}[5m]))
+            / sum by (job) (rate(svc_http_requests_total[5m]))
+          ) > 0.05
+          and sum by (job) (rate(svc_http_requests_total[5m])) > 0.1
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "more than 5% of HTTP replies from {{ $labels.job }} are 5xx"
+          description: "Per scrape job. Only fires above 0.1 replies/s, so no traffic (0/0) never alerts. Any code outside 2xx and 4xx is counted as 5xx."
+          runbook: "RUNBOOK.md#svchttp5xxratiohigh"
+      - alert: SvcEventsRejectedRatioHigh
+        expr: |
+          (
+            sum by (job) (rate(svc_events_total{outcome="rejected"}[10m]))
+            / sum by (job) (rate(svc_events_total[10m]))
+          ) > 0.5
+          and sum by (job) (rate(svc_events_total[10m])) > 0.1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "more than half of the ledger commands of {{ $labels.job }} are rejected"
+          description: "Per scrape job. Only fires above 0.1 commands/s, so an idle service (0/0) never alerts. outcome=rejected counts EVERY failed command: a domain refusal (insufficient funds, reused id, overflow, invalid input) but also a store error or an invariant violation, so a high share is not necessarily a business outcome."
+          runbook: "RUNBOOK.md#svceventsrejectedratiohigh"
+      - alert: SvcUnitsConservedViolation
+        expr: svc_units_conserved_violations_total > 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "the units_conserved check disagreed with the store"
+          description: "The ledger refused a command because the stored state is corrupt. The counter only resets on restart, so this stays firing until the process is restarted after the cause is fixed."
+          runbook: "RUNBOOK.md#svcunitsconservedviolation"
+      - alert: SvcTelemetryErrors
+        expr: increase(svc_telemetry_errors_total[10m]) > 0
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: "telemetry calls are being dropped"
+          description: "A metric call had the wrong number of label values or hit a series cap. This counter must stay 0, so it is a bug in the caller and not load."
+          runbook: "RUNBOOK.md#svctelemetryerrors"
+      - alert: SvcHttpHeadEvictions
+        expr: rate(svc_http_head_evictions_total[10m]) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "connections are being evicted while still sending their request head"
+          description: "The head registry is full and the oldest connection still reading its head is closed to admit a newcomer. Slow or stalled clients are crowding the service."
+          runbook: "RUNBOOK.md#svchttpheadevictions"
+      - alert: SvcMetricsAbsent
+        expr: absent(svc_build_info)
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "no instance exports svc_build_info"
+          description: "Fleet-wide: fires only when NO instance exports svc_build_info; with several instances scraped, one dead instance does not fire it (per-instance liveness is the scraper's up). While it fires, every other alert here is blind."
+          runbook: "RUNBOOK.md#svcmetricsabsent"

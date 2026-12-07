@@ -1,0 +1,10 @@
+# observability/image.lock - pinned image used by `promtool test rules` over alerts/svc.rules.test.yml (read by
+# scripts/module-rules-test.sh). Never `latest`; the INDEX digest only. This is the same promtool image the infra modules pin
+# (quay.io/prometheus/prometheus v3.16.0; the entrypoint is overridden to promtool), copied unchanged from
+# prod-new/modules/cache-memcached/memcached/observability/image.lock. The runtime pins stay in ../image.lock.
+
+verified_utc = 2026-12-04
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

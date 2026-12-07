@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: which operations in a system must be linearizable, how to state that precisely, and how to check an implementation against it
 tools: db-postgres
-related: consistency-model-choice, consensus-when-you-need-it, isolation-verification-by-history-checking
+related: consistency-model-choice, consensus-when-you-need-it, isolation-verification-by-history-checking, read-from-any-chain-replica
 ---
 ## When
 Preconditions: You can name the objects whose operations must appear in one real-time order (a lock, a counter, a uniqueness key), and for each the longest stale read tolerated in seconds. [own: staleness budget picks the object set]

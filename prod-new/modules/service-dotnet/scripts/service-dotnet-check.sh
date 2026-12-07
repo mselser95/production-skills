@@ -43,6 +43,10 @@
 #   lock-files       a lock per project, consistent with the central versions
 #   config-keys      README config keys == ServiceConfig.Keys
 #   observability    metric/span manifests == src names, both directions; endpoints; log methods
+#   alert-rules      (only when observability/alerts/*.rules.yml exists) sibling test whose rule_files lists exactly its rules file, observability/image.lock
+#                    with prometheus.image/tag/digest (one each, sha256 + 64 hex, tag not latest), RUNBOOK.md with a ## heading per alert (outside
+#                    code fences) matching the alert's own annotations runbook, a severity under the alert's own labels, a firing case (non-empty
+#                    exp_alerts) AND a quiet case (exp_alerts: []) per alert; the cases themselves are run by promtool (scripts/module-rules-test.sh, CI)
 #   production-yaml  every cited test exists, is a public [Fact]/[Theory] (data for a theory) with no Skip/Explicit, in a public
 #                    non-abstract class (nesting included); every test file has a verifies header
 #   gitignore        build output and caches are ignored
@@ -340,7 +344,8 @@ def _():
             fail("readable", "%s contains a NUL byte" % rel)
 
 CLASSES = [re.compile(p) for p in (r"src/Svc\.(Core|Orchestration|Shell)/.+\.cs", r"tests/Svc\.Tests/.+\.cs", r"docs/.+\.md",
-    r"registries/[a-z-]+\.yaml", r"observability/[a-z-]+\.yaml")]
+    r"registries/[a-z-]+\.yaml", r"observability/[a-z-]+\.yaml",
+    r"observability/alerts/[a-z-]+\.rules(\.test)?\.yml", r"observability/image\.lock", r"observability/RUNBOOK\.md")]
 
 @rule("closed-world")
 def _():
@@ -1012,6 +1017,147 @@ def _():
             fail("observability", "endpoint %s is not mapped" % ep)
     if "[LoggerMessage" not in src:
         fail("observability", "no source-generated log methods")
+
+@rule("alert-rules")
+def _():
+    """When a rules file exists: its test, the pinned promtool image and the runbook must exist and agree."""
+    def yml_lines(src):
+        return [(len(x) - len(x.lstrip()), x.strip()) for x in src.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+    files_all = walk_all()
+    rules_files = [x for x in files_all if re.fullmatch(r"observability/alerts/[a-z-]+\.rules\.yml", x)]
+    tests_files = [x for x in files_all if re.fullmatch(r"observability/alerts/[a-z-]+\.rules\.test\.yml", x)]
+    for tf in tests_files:
+        if tf.replace(".rules.test.yml", ".rules.yml") not in rules_files:
+            fail("alert-rules", "%s has no sibling rules file" % tf)
+    if not rules_files:
+        return
+    lock = {}
+    for ln in (rd("observability/image.lock") or "").splitlines():
+        mt = re.fullmatch(r"\s*(prometheus\.(?:image|tag|digest))\s*=\s*(\S+)\s*", ln)
+        if mt:
+            lock.setdefault(mt.group(1), []).append(mt.group(2))
+    for k in ("prometheus.image", "prometheus.tag", "prometheus.digest"):
+        if len(lock.get(k, [])) != 1:
+            fail("alert-rules", "observability/image.lock needs exactly one %s line" % k)
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", (lock.get("prometheus.digest") or [""])[0]):
+        fail("alert-rules", "observability/image.lock prometheus.digest is not sha256: + 64 hex")
+    if "latest" in lock.get("prometheus.tag", []):
+        fail("alert-rules", "observability/image.lock prometheus.tag must not be latest")
+    runbook = rd("observability/RUNBOOK.md")
+    if runbook is None:
+        fail("alert-rules", "observability/RUNBOOK.md is missing")
+    anchors, fence = set(), False
+    for ln in (runbook or "").splitlines():
+        if ln.lstrip().startswith("```"):
+            fence = not fence; continue
+        mt = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
+        if mt:
+            anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", mt.group(1).lower())))
+    def list_items(lines, k):
+        """The items of the YAML list under the key at lines[k], each as a list of (indent, text) with the item's first line
+        normalised to its key indent: order of keys inside an item never matters to the caller."""
+        a, out, start = lines[k][0], [], k + 1
+        blk = []
+        for ind, tx in lines[start:]:
+            if ind < a or (ind == a and not tx.startswith("- ")):
+                break
+            blk.append((ind, tx))
+        if not blk or not blk[0][1].startswith("- "):
+            return out
+        ii = blk[0][0]
+        for ind, tx in blk:
+            if ind == ii and tx.startswith("- "):
+                m = re.match(r"- +", tx)
+                out.append([(ind + len(m.group(0)), tx[len(m.group(0)):])])
+            elif out:
+                out[-1].append((ind, tx))
+        return out
+    def children(item, k):
+        """Lines nested under the top key at item[k]."""
+        return [(ind, tx) for ind, tx in item[k + 1:k + 1 + next((n for n, (i2, _) in enumerate(item[k + 1:]) if i2 <= item[k][0]), len(item))] ]
+    for rf in rules_files:
+        tf, base = rf.replace(".rules.yml", ".rules.test.yml"), os.path.basename(rf)
+        tsrc = rd(tf)
+        fired, quiet = set(), set()
+        if tsrc is None:
+            fail("alert-rules", "%s has no sibling %s" % (rf, os.path.basename(tf)))
+        else:
+            tl = yml_lines(tsrc)
+            entries_rf, inlist = [], False
+            for ind, tx in tl:
+                if ind == 0 and tx == "rule_files:":
+                    inlist = True; continue
+                if inlist and ind == 0 and not tx.startswith("- "):
+                    inlist = False
+                if inlist and tx.startswith("- "):
+                    entries_rf.append(tx[2:].strip().strip("\"'"))
+            if entries_rf != [base]:
+                fail("alert-rules", "%s rule_files must list exactly %s (found %s)" % (tf, base, entries_rf))
+            for k, (ind, tx) in enumerate(tl):
+                if tx != "alert_rule_test:":
+                    continue
+                for item in list_items(tl, k):
+                    ki, name, ea = item[0][0], None, None
+                    for n, (i2, t2) in enumerate(item):
+                        if i2 != ki:
+                            continue
+                        mt = re.fullmatch(r"alertname: (\S+)", t2)
+                        if mt:
+                            name = mt.group(1)
+                        if t2.startswith("exp_alerts:"):
+                            rest = t2[len("exp_alerts:"):].strip()
+                            nxt = item[n + 1] if n + 1 < len(item) else (0, "")
+                            ea = "[]" if rest == "[]" else ("full" if (rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ki)) else "")
+                    if name and ea == "full":
+                        fired.add(name)
+                    elif name and ea == "[]":
+                        quiet.add(name)
+        seen, sev = {}, {}
+        rl = yml_lines(rd(rf) or "")
+        for k, (ind, tx) in enumerate(rl):
+            if tx != "rules:":
+                continue
+            for item in list_items(rl, k):
+                ki, name = item[0][0], None
+                for i2, t2 in item:
+                    mt = re.fullmatch(r"alert: (\S+)", t2) if i2 == ki else None
+                    if mt:
+                        name = mt.group(1)
+                if name is None:
+                    continue
+                seen[name] = None
+                for n, (i2, t2) in enumerate(item):
+                    if i2 != ki:
+                        continue
+                    kids = children(item, n)
+                    if t2 == "annotations:" and kids:
+                        for i3, t3 in kids:
+                            mt = re.fullmatch(r'runbook: "(\S+)"', t3)
+                            if mt and i3 == kids[0][0]:
+                                seen[name] = mt.group(1)
+                    if t2 == "labels:" and kids:
+                        for i3, t3 in kids:
+                            if i3 == kids[0][0] and re.fullmatch(r"severity: (page|warning|critical)", t3):
+                                sev[name] = True
+                    if re.fullmatch(r"labels: \{.*\bseverity: (page|warning|critical)\b.*\}", t2):
+                        sev[name] = True
+        if not seen:
+            fail("alert-rules", "%s holds no alert" % rf)
+        for name, rb in seen.items():
+            if rb is None or not rb.startswith("RUNBOOK.md#"):
+                fail("alert-rules", "alert %s has no runbook annotation of the form RUNBOOK.md#anchor" % name)
+            elif rb[len("RUNBOOK.md#"):] not in anchors:
+                fail("alert-rules", "alert %s runbook anchor %s has no matching ## heading in RUNBOOK.md" % (name, rb))
+            elif name.lower() not in anchors:
+                fail("alert-rules", "alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
+            elif rb[len("RUNBOOK.md#"):] != name.lower():
+                fail("alert-rules", "alert %s links to %s, which is not its own heading (%s)" % (name, rb, name.lower()))
+            if not sev.get(name):
+                fail("alert-rules", "alert %s has no severity (page|warning|critical) under its own labels:" % name)
+            if tsrc is not None and name not in fired:
+                fail("alert-rules", "alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, os.path.basename(tf)))
+            if tsrc is not None and name not in quiet:
+                fail("alert-rules", "alert %s has no quiet case (a test with exp_alerts: []) in %s" % (name, os.path.basename(tf)))
 
 @rule("production-yaml")
 def _():

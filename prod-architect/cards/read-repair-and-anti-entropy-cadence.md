@@ -17,6 +17,7 @@ Scale: With a grace period of 10 days, a full repair that takes 2 days and must 
 - After a replica was down longer than the grace period, rebuild it from the others instead of bringing it back with stale data. [own: its old data can resurrect deleted rows]
 - Choose a quorum for reads and writes that overlaps, so a single repair lag does not serve stale answers; see leaderless-quorum-stores. [own: overlap bounds staleness between repairs]
 - Where only read repair runs, a value that is rarely read can stay stale on a replica without bound and has fewer durable copies than the write count suggests; measure staleness by reading a canary key from every replica, because with no single log order there is no position to subtract. [cite: ddia1:ch05]
+- Read the published staleness bound as a ceiling on your window, since it conservatively assumes read repair and anti-entropy never run; a repair cadence you actually run only tightens it. [cite: paper:probabilistically-bounded-staleness]
 
 ## Avoid
 - Lengthening the deletion grace period to escape repair work. [own: it grows storage and scan cost without fixing divergence]

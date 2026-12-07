@@ -46,14 +46,23 @@ a world-readable `chmod` in the module). `bootstrap/lib.sh` `mk_cnf` is the ONE 
 - Production: use your secret manager and mount per service; this directory is a development convenience.
 
 ## Role model
-| account | privileges | for |
-|---|---|---|
-| `app_migrator` | CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE on `app.*` | the migration job only |
-| `app_rw` | SELECT, INSERT, UPDATE, DELETE on `app.*` | the service |
-| `app_ro` | SELECT on `app.*` | reports |
-| `app_ledger` | SELECT, INSERT, UPDATE on the ONE table `app_meta.schema_migrations` | the migration runner's ledger writes (never migration SQL) |
-| `monitor` | PROCESS, REPLICATION CLIENT, SLAVE MONITOR on `*.*`; SELECT on `performance_schema.*` | the exporter |
-| `backup` (`@localhost`, socket only) | RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR on `*.*` | `mariadb-backup` (the documented minimum) |
+| account | privileges | for | statement limit |
+|---|---|---|---|
+| `app_migrator` | CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE on `app.*` | the migration job only | 3600 s |
+| `app_rw` | SELECT, INSERT, UPDATE, DELETE on `app.*` | the service | 30 s |
+| `app_ro` | SELECT on `app.*` | reports | 60 s |
+| `app_ledger` | SELECT, INSERT, UPDATE on the ONE table `app_meta.schema_migrations` | the migration runner's ledger writes (never migration SQL) | none (holds the migration lock) |
+| `monitor` | PROCESS, REPLICATION CLIENT, SLAVE MONITOR on `*.*`; SELECT on `performance_schema.*` | the exporter | 10 s |
+| `backup` (`@localhost`, socket only) | RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR on `*.*` | `mariadb-backup` (the documented minimum) | none |
+
+Statement time limit: `app_migrator` 3600 s, `app_ro` 60 s, `app_rw` 30 s, `monitor` 10 s; `app_ledger` and `backup` have none. `app_ledger` holds the
+migration lock with `GET_LOCK` + `SLEEP(3600)`, so a limit would cut the SLEEP and release the lock mid-run; `mariadb-backup` holds long statements.
+The value is the per-account DEFAULT of `max_statement_time` (`ALTER USER ... WITH MAX_STATEMENT_TIME <s>`), not a hard wall: a client can set its own
+session value, it does not apply to replication threads, and a statement stops at the next check point, not exactly at the limit. This is the engine's
+documented behaviour (knowledge base, "Aborting statements": "can be set globally or per session"; "Replicas are not affected"; "the abortion is not immediate"), not exercised by the live drill. `scripts/mysql-check.sh` (ROLE) pins each value
+and refuses a limit on `app_ledger`.
+Backup freshness: after a good `--prepare`, `backup.sh` writes `backups/backup_last_success.prom` (`mysql_backup_last_success_timestamp_seconds`) for the
+operator's node_exporter textfile collector (mysqld_exporter cannot read files); alerts `MysqlBackupStale` (> 25 h) and `MysqlBackupMetricAbsent`.
 
 No application account has SUPER, FILE, GRANT OPTION or ALL. `root` exists only for the unix socket inside the
 server container (the image's network `root@%` is dropped by `10-roles.sql`). The ledger is in its OWN schema (`app_meta`) and only `app_ledger` can write it; `app_migrator` and `app_rw` have no privilege there, so a migration file cannot forge, edit or drop the ledger (the server refuses; live-tested). Root can repair it.

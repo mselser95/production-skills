@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which consistency level each operation needs given its latency and availability cost
 tools: db-postgres, db-mongo
-related: leader-follower-read-consistency, consensus-when-you-need-it, cache-consistency-at-scale, leaderless-quorum-stores, linearizability-scope-and-verification, multi-region-write-topology, partition-behavior-per-operation, serializable-implementation-choice, causal-consistency-across-regions
+related: leader-follower-read-consistency, consensus-when-you-need-it, cache-consistency-at-scale, leaderless-quorum-stores, linearizability-scope-and-verification, multi-region-write-topology, partition-behavior-per-operation, serializable-implementation-choice, causal-consistency-across-regions, per-record-mastership-and-migration
 ---
 ## When
 Preconditions: Each operation has a stated invariant it must preserve, and you know the round-trip time between replicas in milliseconds and whether the operation must survive a partition. [own: invariants and round-trip time are the inputs]
@@ -18,6 +18,7 @@ Scale: Cross-region strong consistency adds at least one inter-region round trip
 - When a partition happens, a system chooses between answering and being consistent; in normal operation it chooses between latency and consistency, so budget for both. [cite: paper:consistency-tradeoffs-modern-distributed]
 - Under overload or failure, degrade by returning partial results rather than failing whole requests where the product allows. [cite: paper:harvest-yield-scalable-tolerant]
 - Before paying for linearizability, look for a second channel carrying the same fact (a queue message announcing a stored object): the race between the two channels is the usual hidden need, and passing a version through the second channel, or causal consistency, often meets it without a global order. [cite: ddia1:ch09 §Cross-channel timing dependencies]
+- When eventual consistency is acceptable, state the budget as a probability of a fresh read within a stated time after commit and verify it by measurement, not as the bare word eventual. [cite: paper:probabilistically-bounded-staleness]
 ```yaml
 operations:
   unique_claim: linearizable

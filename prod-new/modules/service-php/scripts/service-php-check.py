@@ -18,7 +18,7 @@ def rule(fn):
 
 
 NEUTER = os.environ.get("PHPCHECK_NEUTER", "")
-RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "lock-closure", "workflow-caller", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "build-outputs", "observability", "metric-names", "secrets", "manifest"]
+RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "lock-closure", "workflow-caller", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "build-outputs", "observability", "metric-names", "alert-rules", "secrets", "manifest"]
 
 
 def fail(r, why):
@@ -75,6 +75,7 @@ EXPECTED = {
     "deptrac.yaml", "image.lock", "infection.json5", "phpstan.neon", "phpunit.xml.dist", "production.yaml", "unit.mk",
     ".github/workflows/php-unit.yml", "docker/Caddyfile", "docker/php-prod.ini", "gates/in-php.sh", "gates/image.sh",
     "gates/unit-check.sh", "gates/unit-check.py", "observability/spans.yaml", "observability/emitted-metrics.yaml",
+    "observability/alerts/svc.rules.yml", "observability/alerts/svc.rules.test.yml", "observability/image.lock", "observability/RUNBOOK.md",
     "stubs/frankenphp.stub", "public/index.php",
 }
 EXEMPT_DIRS = ("scripts", "registries", ".prod", "docs", "verification", "regressions", "benchmarks", "ci", ".git", "vendor", "build", ".phpunit.cache", "node_modules")
@@ -1246,6 +1247,85 @@ def observability():
             names.add(e["name"])
             if "metrics" in rel and (not re.fullmatch(r"svc_[a-z][a-z0-9_]*", e["name"]) or e["type"] not in ("counter", "gauge")):
                 fail("metric-names", "%s: %s must be svc_<snake> and counter|gauge" % (rel, e["name"]))
+
+
+@rule
+def alert_rules():
+    """the alert set is closed AND consistent: every alert has a runbook annotation naming its own anchor, a `## <AlertName>` heading in
+    the runbook, a firing and a quiet case in the test file, and the lock carries one pinned prometheus image (sha256 + 64 hex)"""
+    r = "alert-rules"
+    rules, tests, lock, book = (rd("observability/alerts/svc.rules.yml"), rd("observability/alerts/svc.rules.test.yml"), rd("observability/image.lock"), rd("observability/RUNBOOK.md"))
+    if rules is None:
+        fail(r, "observability/alerts/svc.rules.yml is missing or unreadable"); return
+    if tests is None:
+        fail(r, "observability/alerts/svc.rules.test.yml is missing: every alert needs its promtool cases")
+    if book is None:
+        fail(r, "observability/RUNBOOK.md is missing: every alert needs its section")
+    # rule items: the list items after `rules:` at the first item's indent; `alert:` is found anywhere in its item, not only first
+    blocks, item, ind = [], None, None
+    after = re.split(r"(?m)^\s*rules:\s*$", rules, maxsplit=1)
+    for ln in (after[1].split("\n") if len(after) == 2 else []):
+        mi = re.match(r"^(\s*)- ", ln)
+        if mi and ind is None:
+            ind = len(mi.group(1))
+        if mi and len(mi.group(1)) == ind:
+            item = [ln]; blocks.append(item)
+        elif item is not None:
+            item.append(ln)
+    blocks = ["\n".join(x) for x in blocks]
+    blocks = [x for x in blocks if re.search(r"(?m)^\s*(?:-\s+)?alert:", x)]
+    if not blocks:
+        fail(r, "svc.rules.yml defines no alert")
+    # the runbook's headings, outside code fences (a heading inside a fence is not a heading)
+    nofence = re.sub(r"(?ms)^(```|~~~).*?^\1[^\n]*$", "", book or "")
+    anchors = set()
+    for h in re.findall(r"(?m)^## (.+?)\s*$", nofence):
+        anchors.add(re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-"))
+    # per alertname: the promtool cases that expect an alert and the ones that expect none
+    fires, quiet = {}, {}
+    for ch in re.split(r"(?m)^\s*-\s+eval_time:", tests or "")[1:]:
+        mn = re.search(r"(?m)^\s*alertname:\s*(\S+)\s*$", ch)
+        if not mn:
+            continue
+        if re.search(r"exp_alerts:\s*\[\s*\]", ch):
+            quiet[mn.group(1)] = quiet.get(mn.group(1), 0) + 1
+        elif re.search(r"(?m)exp_alerts:\s*\n\s*-", ch):
+            fires[mn.group(1)] = fires.get(mn.group(1), 0) + 1
+    seen = set()
+    for b in blocks:
+        name = re.search(r"(?m)^\s*(?:-\s+)?alert:\s*(.*)$", b).group(1).strip().strip("'\"")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name) or name in seen:
+            fail(r, "alert name %r is not a unique identifier" % name); continue
+        seen.add(name)
+        want = name.lower()
+        m = re.search(r"(?m)^\s*runbook:\s*[\"']?RUNBOOK\.md#([a-z0-9-]+)[\"']?\s*$", b)
+        if not m:
+            fail(r, "%s has no runbook annotation of the form RUNBOOK.md#<anchor>" % name)
+        elif m.group(1) != want:
+            fail(r, "%s: runbook annotation points at #%s, want #%s" % (name, m.group(1), want))
+        if book is not None and want not in anchors:
+            fail(r, "%s has no `## %s` heading in observability/RUNBOOK.md" % (name, name))
+        if tests is not None and (fires.get(name, 0) < 1 or quiet.get(name, 0) < 1):
+            fail(r, "%s needs at least one firing case (non-empty exp_alerts) and one quiet case (empty) in svc.rules.test.yml" % name)
+        if not re.search(r"(?m)^([ \t]*)labels:[ \t]*(\{[^}\n]*\bseverity\s*:\s*\S|\n(?:\1[ \t]+\S[^\n]*\n)*?\1[ \t]+severity\s*:\s*\S)", b):
+            fail(r, "%s has no severity under its labels" % name)
+        for key in ("summary", "description"):
+            if not re.search(r"(?m)^\s*%s:\s*\S" % key, b):
+                fail(r, "%s has no %s annotation" % (name, key))
+    if lock is not None:
+        vals = {}
+        for k in ("image", "tag", "digest"):
+            hits = re.findall(r"(?m)^prometheus\.%s\s*=\s*(\S+)\s*$" % k, lock)
+            if len(hits) != 1:
+                fail(r, "observability/image.lock must carry prometheus.%s exactly once, has %d" % (k, len(hits)))
+            else:
+                vals[k] = hits[0]
+        if "tag" in vals and not re.fullmatch(r"v?[0-9][A-Za-z0-9._-]*", vals["tag"]):
+            fail(r, "observability/image.lock: prometheus.tag %s must be a version, never latest" % vals["tag"])
+        if "digest" in vals and not re.fullmatch(r"sha256:[0-9a-f]{64}", vals["digest"]):
+            fail(r, "observability/image.lock: prometheus.digest must be sha256: plus 64 hex digits")
+    else:
+        fail(r, "observability/image.lock is missing: the promtool image must be pinned by digest")
 
 
 PIN_FILES = ["tests/Support/Discovery.php", "tests/Support/TempFiles.php", "gates/policy.php", "gates/run-tests.php", "tests/Support/Verdict.php", "gates/assert-infection.php", "gates/repin.sh", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "tests/Architecture/RunTestsGateTest.php", "Makefile", "unit.mk", "Dockerfile", "image.lock", ".gitignore", "gates/in-php.sh", "gates/image.sh", "gates/unit-check.sh", ".github/workflows/php-unit.yml", "docker/php-prod.ini", "docker/Caddyfile", "phpstan.neon", "deptrac.yaml", "infection.json5", "phpunit.xml.dist", ".php-cs-fixer.dist.php", "stubs/frankenphp.stub"]

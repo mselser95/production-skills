@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which mechanism stops two read-modify-write cycles on one row from overwriting each other
 tools: db-postgres, db-mysql
-related: isolation-level-choice, snapshot-isolation-anomaly-handling, serializable-snapshot-retry-design, application-validations-vs-database-constraints
+related: isolation-level-choice, snapshot-isolation-anomaly-handling, serializable-snapshot-retry-design, application-validations-vs-database-constraints, lock-granularity-and-intention-locks
 ---
 ## When
 Preconditions: Code reads a value, computes in the application, and writes it back, and you know which rows are written by more than one request path and how long the read-to-write window is. [own: the window length decides how often two cycles overlap]
@@ -16,6 +16,7 @@ Scale: A row updated 50 times per second with a 20 ms window has on average 1 ov
 - When conflicts are frequent and the row is cheap to lock, read it with a row lock so the second cycle waits instead of failing, and keep the lock only until commit. In PostgreSQL the blocked updater proceeds after the wait at read committed, but at repeatable read it waits and then aborts with a serialization failure, so the caller needs a retry there. [own: waiting beats retry storms at high contention; the abort-or-proceed split is engine behaviour to confirm in its docs] [tools: db-postgres]
 - Use the serializable level when the write depends on several rows and budget retries; the snapshot-based engines detect the read-write dependency and abort one side. [cite: paper:serializable-snapshot-isolation]
 - Check what your engine does at its default level: the ANSI wording does not name lost update, and engines differ, so PostgreSQL aborts the second writer at repeatable read while MySQL InnoDB at its default level lets a plain read-then-write overwrite silently; MariaDB 11.6 and later reportedly detect it under their snapshot isolation, so verify with the release notes. [own: engine-specific behaviour, confirm in each engine's docs] [tools: db-postgres, db-mysql]
+- For a long read-modify-write that spans user think time, validate at commit that what was read is unchanged and restart on conflict; give a transaction that keeps restarting exclusive access, since restart alone can starve it. [cite: paper:optimistic-methods-concurrency-control]
 ## Avoid
 - Read, compute, write inside one transaction and assuming the transaction made it safe. [cite: paper:ansi-sql-isolation-critique]
 - Caching the read value across requests and writing it back later without a version check. [own: the window then grows from milliseconds to minutes]

@@ -1,0 +1,28 @@
+# Alert rules for the series in emitted-metrics.yaml (svc_commands_total, svc_build_info). This template exports no HTTP request metric, so there is no latency alert. Thresholds are conventions, not from a source; tune per service.
+# `promtool test rules` over dotnet.rules.test.yml gives each rule one firing and one quiet case.
+groups:
+  - name: svc-dotnet
+    rules:
+      - alert: SvcCommandsRejectedRatioHigh
+        expr: |
+          (
+            sum by (job) (rate(svc_commands_total{outcome="rejected"}[10m]))
+            / sum by (job) (rate(svc_commands_total[10m]))
+          ) > 0.5
+          and sum by (job) (rate(svc_commands_total[10m])) > 0.1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than half of the ledger commands of job {{ $labels.job }} are rejected"
+          description: "Rejected is a normal outcome (a withdraw above the balance, or a deposit past MaxBalance; HTTP 409), so this is overdraft or limit pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
+          runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
+      # Fleet-wide as written: every language template exports svc_build_info, so on a shared Prometheus this fires only when
+      # EVERY service is gone. Scope it in your deployment, e.g. absent(svc_build_info{job="<your job>"}); per-instance liveness is `up`.
+      - alert: SvcMetricsAbsent
+        expr: absent(svc_build_info)
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "svc_build_info is absent: the service is down or not scraped"
+          description: "No series svc_build_info exists in this Prometheus. As written this is fleet-wide (every service template exports it), so add your job matcher to the expr: absent(svc_build_info{job=\"<your job>\"}). Either the process is down or the scrape target is gone, and its other alerts are blind meanwhile."
+          runbook: "RUNBOOK.md#svcmetricsabsent"
