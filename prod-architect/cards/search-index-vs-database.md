@@ -41,4 +41,4 @@ The database's own index gives transactional freshness and one system to run, wi
 ## Alternatives
 - Full-text and trigram indexes in the primary, built with db-postgres: wins for modest corpora with relational filters. [tools: db-postgres]
 - Documents with a text index, built with db-mongo: wins when records are already documents. [tools: db-mongo]
-- A separate search engine, built with db-opensearch and fed from the primary: wins when relevance tuning, facets or corpus size outgrow the primary's text indexes; the sync and the rebuild path stay yours to design. [tools: db-opensearch]
+- A separate search engine, built with db-opensearch as a single node (the module ships no cluster topology) and fed from the primary: wins when relevance tuning or facets outgrow the primary's text indexes; the sync, the rebuild path and any multi-node sizing stay yours to design. [tools: db-opensearch]

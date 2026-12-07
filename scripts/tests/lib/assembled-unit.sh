@@ -7,6 +7,13 @@
 # Every module-selftest run whose result is asserted keeps its FULL output: on a failure the last 40 lines are printed.
 # derived-from: scripts/assemble.py (module.json at a module root is always excluded; repo.yaml is generated in layout monorepo) -- candidate, pinning: false, ttl: 2027-06-30
 
+# The monorepo layout is assembled WITH a real sibling service unit: a unit check that walks the repository root instead of its own directory
+# reads the service's scripts and goes red here, which a lone-unit repository never shows.
+AU_SIBLING=(--unit service-go:catalog --slot OWNER=acme --slot SERVICE=catalog)
+# `norepo:<reason>` is a deviation, so it is narrow: a non-empty reason, and only a module listed here (a unit whose check never reads repo.yaml).
+AU_NOREPO_ALLOW=" db-opensearch "
+# au_norepo_ok MODULE TOL: 0 when TOL is a well-formed norepo declaration of an allowed module
+au_norepo_ok() { local reason=${2#norepo:}; [ "$reason" != "$2" ] && [ -n "${reason//[[:space:]]/}" ] && case "$AU_NOREPO_ALLOW" in *" $1 "*) return 0;; esac; return 1; }
 au_init() {
   umask 022
   here="$(cd "$(dirname "${BASH_SOURCE[1]}")/../.." && pwd)"
@@ -72,7 +79,7 @@ au_check_body() {
 
   for layout in monorepo single; do
     asm="$tmp/$m-$layout"
-    if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo); else extra=(--module "$m"); fi
+    if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo "${AU_SIBLING[@]}"); else extra=(--module "$m"); fi
     if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout "$layout" "${extra[@]}" >"$o.asm" 2>&1; then
       fail "$m/$layout: assemble" "$(tail -n 1 "$o.asm")"; return; fi
     [ ! -e "$asm/module.json" ] && [ ! -e "$asm/$u/module.json" ] || { fail "$m/$layout: premise: module.json is not placed"; return; }
@@ -108,7 +115,8 @@ PY
     make -C "$c/$u" check-fast >"$o" 2>&1; local rc=$?
     if [ "$2" = green ]; then green "$m: repo.yaml $3 accepted" "$o" $rc "$gl"; else red "$m: repo.yaml $3 refused" "$o" $rc "$gl" 'repo\.yaml|REPO-YAML|repo-yaml'; fi
   }
-  if [ "${tol#norepo:}" != "$tol" ]; then  # the unit's check never reads repo.yaml: all four repo.yaml cases are skipped, each visibly, with the reason
+  if [ "${tol#norepo:}" != "$tol" ] && ! au_norepo_ok "$m" "$tol"; then fail "$m: tol '$tol' is refused: norepo needs a non-empty reason and a module on the allowlist ($AU_NOREPO_ALLOW)"
+  elif [ "${tol#norepo:}" != "$tol" ]; then  # the unit's check never reads repo.yaml: all four repo.yaml cases are skipped, each visibly, with the reason
     for c in "block style accepted" "reordered keys accepted" "wrong language refused" "wrong path refused"; do echo "skip $m: repo.yaml $c: ${tol#norepo:}"; done
   elif [ "$tol" = 1 ]; then ry 1 green block; ry 2 green reorder
   elif [ -z "$tol" ] || [ "$tol" = 0 ]; then fail "$m: tol is '${tol}': a skipped repo.yaml case needs a reason string"
@@ -153,6 +161,11 @@ au_flag_passed() {
 }
 # au_lib_selftest: the recogniser above against the real selftest (accepted) and the evasions (each refused). Called by one suite only.
 au_lib_selftest() {
+  au_norepo_ok db-opensearch "norepo:a reason" && pass "lib: norepo with a reason on an allowed module is accepted" || fail "lib: norepo with a reason on an allowed module is accepted"
+  au_norepo_ok db-opensearch "norepo:" && fail "lib: norepo with an EMPTY reason is refused" || pass "lib: norepo with an EMPTY reason is refused"
+  au_norepo_ok db-opensearch "norepo:   " && fail "lib: norepo with a blank reason is refused" || pass "lib: norepo with a blank reason is refused"
+  au_norepo_ok db-mysql "norepo:a reason" && fail "lib: norepo on a module outside the allowlist is refused" || pass "lib: norepo on a module outside the allowlist is refused"
+
   local f="$mods_dir/db-clickhouse/scripts/tests/clickhouse-selftest.sh" src
   src=$(grep -v '^[[:space:]]*#' "$f")
   au_flag_passed "$src" && pass "lib: the real clickhouse selftest passes the manifest flag (accepted)" || fail "lib: the real clickhouse selftest is recognised"
@@ -197,13 +210,13 @@ ROWS=(
  "cache-redis|redis|cache-selftest.sh|observability/image.lock|1|0|1"
  "db-mysql|mysql|mysql-selftest.sh|observability/image.lock|1|1|1"
  "db-clickhouse|clickhouse|clickhouse-selftest.sh|observability/image.lock|1|1|1"
- "db-opensearch|opensearch|opensearch-selftest.sh|observability/image.lock|1|1|0"
+ "db-opensearch|opensearch|opensearch-selftest.sh|observability/image.lock|1|1|1"
 )
 au_verify_body() {
   local row=$1
   IFS='|' read -r m u st lock verify stinv cnt <<<"$row"
   mod="$mods_dir/$m"; asm="$tmp/v-$m"
-  if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo >"$tmp/$m.asmout" 2>&1; then
+  if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo "${AU_SIBLING[@]}" >"$tmp/$m.asmout" 2>&1; then
     fail "$m: assemble" "$(tail -n 1 "$tmp/$m.asmout")"; return; fi
   cp -R "$mod" "$tmp/vt-$m"
   : >"$tmp/$m.dlog"

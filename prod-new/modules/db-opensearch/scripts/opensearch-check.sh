@@ -322,7 +322,7 @@ def _main(R, MANIFEST, ONLY):
             for f in ("--es.ca=/run/secrets/os_ca", "--es.client-cert=/run/secrets/os_monitor_cert", "--es.client-private-key=/run/secrets/os_monitor_key"):
                 if f not in cmd: fail("COMPOSE", "exporter lacks " + f)
     # ---------- WRAPPER ----------
-    for dp, dn, fn in os.walk(R):
+    for dp, dn, fn in (w for top in (U, R + "/scripts") for w in os.walk(top)):  # the unit and the module's own scripts: never a sibling unit of the repository
         for f in fn:
             p = os.path.join(dp, f); rel = p[len(R)+1:]
             if (f.endswith((".sh", ".py")) or f == "Makefile") and not rel.endswith(("bootstrap/lib.sh", "scripts/opensearch-check.sh", "scripts/tests/opensearch-selftest.sh")):
@@ -332,7 +332,7 @@ def _main(R, MANIFEST, ONLY):
         if tok not in lib: fail("WRAPPER", "lib.sh dc() lost %r" % tok)
 
     # ---------- SECRETS (tree) ----------
-    for dp, dn, fn in os.walk(R):
+    for dp, dn, fn in (w for top in (U, R + "/scripts") for w in os.walk(top)):  # the unit and the module's own scripts: never a sibling unit of the repository
         for f in fn:
             p = os.path.join(dp, f); rel = p[len(R)+1:]
             if rel.startswith("scripts/tests/") or rel.endswith("opensearch-check.sh"): continue
