@@ -682,5 +682,29 @@ if rc == 1 and any("refusing to record" in e for e in err) and not os.path.exist
 else:
     bad("write refuses", "rc=%s %s" % (rc, err))
 
+# ---- on-demand: declared AND named in the body; undeclared files still count ----------
+OD = "see `references/a.md` and `references/c.md`\n<!-- on-demand: references/c.md -->"
+r = mk("od")
+skill_md(r, "prod-ops", P0, OD)
+fill(sk(r, "prod-ops", "references", "c.md"), 130000, "c")
+rec(r)
+row = baseline_row(r, "prod-ops")
+if int(row[4]) < 128000 and "references/c.md" in row[10]:
+    ok("an on-demand file is in the file list, not in the gated bytes")
+else:
+    bad("on-demand accounting", row)
+case("an on-demand file over the ceiling passes and is reported", r, 0, "(+ on-demand 130000 not gated)")
+r = mk("od-mut")
+skill_md(r, "prod-ops", P0, OD.split("\n")[0])
+fill(sk(r, "prod-ops", "references", "c.md"), 130000, "c")
+case("MUTATION: the same file without the declaration counts and trips the ceiling", r, 1, "ceiling with no live")
+r = mk("od-unnamed")
+skill_md(r, "prod-ops", P0, "see `references/a.md`\n<!-- on-demand: references/d.md -->")
+fill(sk(r, "prod-ops", "references", "d.md"), 10, "d")
+case("declared on-demand but not named in the body fails", r, 1, "declared on-demand but not named")
+r = mk("od-eager")
+skill_md(r, "prod-ops", P0, "see `references/b.md`\n<!-- on-demand: references/b.md -->")
+case("an on-demand declaration of a read-first file fails", r, 1, "orders references/b.md, declared on-demand")
+
 print("DRIVER %d %d" % (res["pass"], res["bad"]))
 sys.exit(1 if res["bad"] else 0)

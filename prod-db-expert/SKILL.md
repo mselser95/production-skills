@@ -17,10 +17,32 @@ Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant
 
 Read `references/preamble.md` first, except §1 (its input is the evidence of step 1, not a resolved context) and §4 (its output is the findings block of step 6); §4b still applies.
 
-References (on demand): `references/plan-reading.md` for an unfamiliar node; `references/indexing.md` to design or prune an index;
-`references/query-rewrites.md` when the cause is query shape; `references/statistics-and-planner.md` when estimates are wrong or plans flip;
-`references/views-and-materialisation.md` for any view or summary table; `references/analytics.md` for reports, windows, partitions, Timescale;
-`references/locks-vacuum-bloat.md` for waits, bloat, locking migrations; `references/partitioning.md` to partition, prune, attach/detach or migrate to partitions; `references/connection-pooling.md` for connection counts, pool sizing, a pooler, timeouts; `references/join-strategies.md` when a join node or join order is the problem; `references/mongo.md` for every MongoDB task.
+References: open only the file for the engine or topic at hand; never read them all. PostgreSQL stays the default; an engine file applies only when the task is on that engine.
+
+| File | Load when |
+|---|---|
+| `references/preamble.md` | always, first (read-first rule above) |
+| `references/working-with-owners.md` | only when the preamble orders it |
+| `references/plan-reading.md` | an unfamiliar plan node |
+| `references/indexing.md` | designing or pruning an index |
+| `references/query-rewrites.md` | the cause is query shape |
+| `references/statistics-and-planner.md` | wrong estimates, plan flips |
+| `references/join-strategies.md` | a join node or join order is the problem |
+| `references/views-and-materialisation.md` | any view or summary table |
+| `references/analytics.md` | reports, windows, partitions, Timescale |
+| `references/view-and-analytics-patterns.md` | deeper window/view/report patterns, after the two above |
+| `references/locks-vacuum-bloat.md` | waits, bloat, locking migrations |
+| `references/partitioning.md` | partition, prune, attach/detach, migrate |
+| `references/connection-pooling.md` | connection counts, pool sizing, pooler, timeouts |
+| `references/mongo.md` | every MongoDB task |
+| `references/mysql.md` | MySQL / MariaDB |
+| `references/sqlserver.md` | SQL Server / Azure SQL |
+| `references/sqlite.md` | SQLite |
+| `references/clickhouse.md` | ClickHouse |
+| `references/cassandra.md` | Cassandra |
+| `references/opensearch.md` | OpenSearch / Elasticsearch |
+
+<!-- on-demand: references/view-and-analytics-patterns.md references/mysql.md references/sqlserver.md references/sqlite.md references/clickhouse.md references/cassandra.md references/opensearch.md -->
 
 Cards (`prod-architect/cards/`) linked, not restated: `index-and-access-path-choice`, `query-planner-trust-and-limits`, `analytical-query-execution`, `oltp-vs-analytics-store`, `online-schema-change`, `partitioning-and-rebalancing`.
 
