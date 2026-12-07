@@ -56,3 +56,11 @@ Model to copy: `prod-new/modules/db-mongo/` (29 files, 66 KB). Read ALL of it fi
 - A test that needs N processes "queued behind a lock" must have each process SIGNAL readiness (ready-file), never sleep: a 0.15 s sleep failed 1 in 8 under load.
 - Mutant cases that re-run a whole property/behaviour suite add up: each mutant runs only the cell it must turn red. The eval `core` leg hit its 10-minute CI limit this way.
 - Time budget: a suite over 15 s wall is reported as over budget; design the selftest so the check's cases share one fixture copy.
+
+## Fifth lesson (db-clickhouse review, 2026-12-07) — the allowlist rule applies to MIGRATION SQL too
+- A migration gate that refuses bad words loses: `ALTER TABLE … MODIFY TTL` passed the check, the migration role held the privilege, and a live run deleted every row. Allow a LIST of statement kinds and ALTER actions; everything else fails closed; destructive changes only through the explicit operator mode with a row-count guard. Give the migration role only what the allowlist needs.
+- Schema rules (partition key, sort key, TTL, profile limits) assert the exact allowed FORM and the constraint (min/max/readonly), never mere presence or a value alone.
+- The live script's pinned grant set covers EVERY role, with set equality in both directions.
+- A probe whose helper query fails must fail, never read as "0 = good" (`A && B || C`).
+- A selftest case asserts the failure MESSAGE, not only that some rule went red: disabling one rule must turn at least one case red.
+- A rules-test runner must not trust the tool's exit code: `tests: []`, a test pointing at another file, or an alert with no test all exit 0 (PR #86).
