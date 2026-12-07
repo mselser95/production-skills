@@ -11,6 +11,8 @@ const roles = {
     resource: onApp,
     actions: ["find", "insert", "update", "remove", "createCollection", "createIndex", "dropIndex", "collMod", "listCollections", "listIndexes"],
   }],
+  // mongodump cannot pass maxTimeMS, so the default read limit (bootstrap/15-limits.js) would cut a large dump: this ONE action exempts its holder.
+  backupNoLimit: [{ resource: { cluster: true }, actions: ["bypassDefaultMaxTimeMS"] }],
 };
 for (const [name, privileges] of Object.entries(roles)) {
   if (admin.getRole(name)) admin.updateRole(name, { privileges, roles: [] });
@@ -21,7 +23,7 @@ const users = [
   ["readonly", process.env.RO_PW, [{ role: "read", db: APPDB }]],
   ["migrator", process.env.MIG_PW, [{ role: "migratorRole", db: "admin" }]],
   ["monitor", process.env.MON_PW, [{ role: "clusterMonitor", db: "admin" }, { role: "read", db: "local" }]],
-  ["backup", process.env.BAK_PW, [{ role: "backup", db: "admin" }]],
+  ["backup", process.env.BAK_PW, [{ role: "backup", db: "admin" }, { role: "backupNoLimit", db: "admin" }]],
 ];
 for (const [user, pwd, grants] of users) {
   if (admin.getUser(user)) admin.updateUser(user, { pwd, roles: grants });

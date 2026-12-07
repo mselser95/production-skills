@@ -31,6 +31,8 @@ def lock(p):
         if l.strip() and not l.lstrip().startswith("#") and " = " in l:
             k, v = l.split(" = ", 1); d[k.strip()] = v.strip()
     return d
+def code(t, c="#"):  # source without full-line and trailing comments: a comment must never satisfy a rule
+    return "\n".join(re.sub(r"(^|\s)" + re.escape(c) + r".*$", "", l).rstrip() for l in t.splitlines())
 DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 # MODULE-JSON
@@ -89,10 +91,11 @@ if not re.search(r"^\s*mode:\s*slowOp\s*(#.*)?$", pb, re.M): fail("CONF-PROFILER
 if not pt or not 1 <= int(pt.group(1)) <= 100: fail("CONF-PROFILER", "operationProfiling.slowOpThresholdMs must be an integer in 1..100")
 
 # TIME-LIMIT: the server-side default read limit (MongoDB 8.0 defaultMaxTimeMS cluster parameter), applied at bootstrap
-lim = rd(M + "/bootstrap/15-limits.js"); initsh = rd(M + "/bootstrap/init.sh")
+lim = code(rd(M + "/bootstrap/15-limits.js"), "//"); initsh = code(rd(M + "/bootstrap/init.sh"))
 lm = re.search(r"setClusterParameter:\s*\{\s*defaultMaxTimeMS:\s*\{\s*readOperations:\s*(\d+)\s*\}\s*\}", lim)
 if not lm or not 1 <= int(lm.group(1)) <= 300000: fail("TIME-LIMIT", "bootstrap/15-limits.js must set defaultMaxTimeMS readOperations to an integer in 1..300000 ms (0 means no limit)")
 if "/bootstrap/15-limits.js" not in initsh: fail("TIME-LIMIT", "init.sh does not run bootstrap/15-limits.js")
+if "featureCompatibilityVersion" not in lim: fail("TIME-LIMIT", "15-limits.js must detect featureCompatibilityVersion < 8.0 and skip with a message instead of aborting bootstrap")
 
 # COMPOSE hardening
 if re.search(r"^\s*ports:", compose + ov, re.M): fail("NO-PORTS", "no service may publish a port")
@@ -127,7 +130,7 @@ else:
     acts = set(re.findall(r'"(\w+)"', m.group(1))) - {"resource"}
     extra = acts - {"find", "insert", "update", "remove"}
     if extra: fail("ROLES-APP", "appRW actions are an ALLOWLIST (find, insert, update, remove); extra: %s" % ",".join(sorted(extra)))
-GRANTS = {"app": {("appRW", "admin")}, "readonly": {("read", "APPDB")}, "migrator": {("migratorRole", "admin")}, "monitor": {("clusterMonitor", "admin"), ("read", "local")}, "backup": {("backup", "admin")}}
+GRANTS = {"app": {("appRW", "admin")}, "readonly": {("read", "APPDB")}, "migrator": {("migratorRole", "admin")}, "monitor": {("clusterMonitor", "admin"), ("read", "local")}, "backup": {("backup", "admin"), ("backupNoLimit", "admin")}}
 found = {}
 for u, body in re.findall(r'\["(\w+)",\s*process\.env\.\w+,\s*\[(.*?)\]\],', roles, re.S):
     found[u] = set(re.findall(r'role:\s*"(\w+)",\s*db:\s*(?:"(\w+)"|(\w+))', body))
@@ -207,13 +210,24 @@ if "wtimeoutms" in q or not q.get("timeoutms", "").isdigit() or int(q["timeoutms
 if "serverselectiontimeoutms" not in q: fail("CLIENT-DEFAULTS", "the documented URI needs serverSelectionTimeoutMS")
 
 # BACKUP: least-privilege user, an on-demand service, a script that dumps with the oplog and only then writes the freshness metric
-bk = "\n".join(l for l in rd(M + "/bootstrap/backup.sh").splitlines() if not l.lstrip().startswith("#"))   # code only: a comment must not satisfy a rule
-if not re.search(r"mongodump\b[^\n]*(\\\n[^\n]*)*--oplog", bk): fail("BACKUP", "bootstrap/backup.sh must run mongodump --oplog")
+bk = code(rd(M + "/bootstrap/backup.sh")); rcode = code(roles, "//")
+dm = re.search(r"^\s*mongodump\b", bk, re.M)
+if not dm or not re.search(r"^\s*mongodump\b[^\n]*(\\\n[^\n]*)*--oplog", bk, re.M): fail("BACKUP", "bootstrap/backup.sh must run mongodump --oplog")
 if re.search(r"(^|\s)(-p|--password)[\s=]", bk) or "--config" not in bk: fail("BACKUP", "backup.sh must pass the password through --config, never argv")
-if bk.find("mongo_backup_last_success_timestamp_seconds") < bk.find("mongodump") or "mongo_backup_last_success_timestamp_seconds" not in bk: fail("BACKUP", "backup.sh must write mongo_backup_last_success_timestamp_seconds after the dump")
-if not re.search(r"^\s*mongo-backup:", compose, re.M) or "mongo_backup_password" not in compose: fail("BACKUP", "compose.yml needs the mongo-backup service and mongo_backup_password secret")
-elif not re.search(r"mongo-backup:.*?profiles:\s*\[\"backup\"\]", compose, re.S): fail("BACKUP", "mongo-backup must sit in profile backup (on demand)")
-if "mongo_backup_password" not in rd(M + "/bootstrap/tls-init.sh") and "backup" not in rd(M + "/bootstrap/tls-init.sh").split("for r in")[-1].split(";")[0]: fail("BACKUP", "tls-init.sh must create the backup password")
+sm = re.search(r"^[^\n]*printf[^\n]*mongo_backup_last_success_timestamp_seconds", bk, re.M)
+if not dm or not sm or sm.start() < dm.start(): fail("BACKUP", "backup.sh must write mongo_backup_last_success_timestamp_seconds in a printf AFTER the mongodump command")
+if not re.search(r"chmod 0644[^\n]*backup_last_success", bk): fail("BACKUP", "backup.sh must chmod 0644 the stamp (umask 077 would hide it from the collector)")
+if not re.search(r"backupNoLimit:\s*\[\{\s*resource:\s*\{\s*cluster:\s*true\s*\},\s*actions:\s*\[\"bypassDefaultMaxTimeMS\"\]\s*\}\]", rcode): fail("BACKUP", "10-roles.js needs role backupNoLimit with exactly the bypassDefaultMaxTimeMS action (mongodump cannot pass maxTimeMS)")
+cc = code(compose)
+sv = re.search(r"^  mongo-backup:\n((?:(?:    .*)?\n)+)", cc + "\n", re.M)
+if not sv: fail("BACKUP", "compose.yml needs the mongo-backup service")
+else:
+    sb = sv.group(1); sec = re.search(r"^\s*secrets:\s*\[(.*?)\]", sb, re.M)
+    have = set(x.strip() for x in sec.group(1).split(",")) if sec else set()
+    if have != {"mongo_ca", "mongo_backup_password"}: fail("BACKUP", "mongo-backup secrets must be exactly mongo_ca and mongo_backup_password, got %s" % sorted(have))
+    if not re.search(r"^\s*profiles:\s*\[\"backup\"\]", sb, re.M): fail("BACKUP", "mongo-backup must sit in profile backup (on demand)")
+if not re.search(r"^\s*mongo_backup_password:\s*\{", cc, re.M): fail("BACKUP", "compose.yml has no top-level mongo_backup_password secret")
+if not re.search(r"for r in [^;]*\bbackup\b[^;]*;", code(rd(M + "/bootstrap/tls-init.sh"))): fail("BACKUP", "tls-init.sh must create the backup password")
 
 # ALERTS / PARITY
 rules = rd(O + "/alerts/mongo.rules.yml"); tests = rd(O + "/alerts/mongo.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")

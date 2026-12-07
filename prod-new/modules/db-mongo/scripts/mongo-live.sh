@@ -12,7 +12,10 @@ CI_IMG=${CI_IMAGE:-ps-ci:26.04}
 P=${LIVE_PROJECT:-mdbmongolive}
 W=$(mktemp -d) ; S=$W/secrets ; C=$P-mongo-1 ; X=$P-exporter-1
 FAILS=0
+LIMIT_LOWERED=0
+setlimit() { msh root --eval "db.adminCommand({setClusterParameter: {defaultMaxTimeMS: {readOperations: $1}}}).ok === 1 ? \"SET\" : \"FAIL\""; }
 cleanup() {
+  [ "$LIMIT_LOWERED" = 0 ] || setlimit 30000 >/dev/null 2>&1   # a failure mid-test must not leave the 1 ms limit behind
   (cd "$W/mongo" 2>/dev/null && MONGO_SECRETS_DIR=$S docker compose -p "$P" -f compose.yml -f compose.observability.yml down -v --remove-orphans >/dev/null 2>&1)
   rm -rf "$W"
 }
@@ -104,13 +107,18 @@ if docker exec "$C" sh -c 'command -v mongodump && command -v mongorestore' >/de
   docker exec -e HOME=/tmp -e PW="$RP" "$C" sh -c "mongodump $X -p \"\$PW\" --oplog --archive=/tmp/d.gz --gzip && mongorestore $X -p \"\$PW\" --archive=/tmp/d.gz --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored.items" >"$W/br.log" 2>&1; tail -n 6 "$W/br.log" | cut -c1-200
   want "restore round trip: document count equal" "501,501" "$(msh root --eval 'print(db.getSiblingDB("app").items.countDocuments({}) + "," + db.getSiblingDB("restored").items.countDocuments({}))')"
 else echo "SKIP backup round trip: mongodump/mongorestore not in the image"; fi
-# backup.sh as the least-privilege backup user: archive, freshness metric, restore of that archive into a scratch namespace.
+# backup.sh as the least-privilege backup user, under a 1 ms default read limit: only the bypassDefaultMaxTimeMS action (role backupNoLimit)
+# lets mongodump finish. The archive is 0600 owned by the container uid, so the host never reads it: a throwaway container does (rdb).
 chmod 0777 "$W/mongo/backups"
-if docker compose -p "$P" -f compose.yml run --rm --no-deps -T mongo-backup backup live1 >"$W/bak.log" 2>&1; then ok "backup.sh backup exits 0"; else bad "backup.sh backup failed: $(tail -n 3 "$W/bak.log" | tr '\n' ' ')"; fi
-want "backup.sh wrote the freshness metric" "mongo_backup_last_success_timestamp_seconds " "$(cat "$W/mongo/backups/backup_last_success.prom" 2>/dev/null)"
-if [ -s "$W/mongo/backups/live1.archive.gz" ]; then
-  docker exec -i -e HOME=/tmp -e PW="$(cat "$S/mongo_root_password")" "$C" sh -c 'exec mongorestore --host localhost --ssl --sslCAFile /run/secrets/mongo_ca --authenticationDatabase admin -u root -p "$PW" --archive --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored2.items' < "$W/mongo/backups/live1.archive.gz" >"$W/br2.log" 2>&1
+rdb() { docker run --rm -i -u 999:999 -v "$W/mongo/backups:/b:ro" --entrypoint "$1" "$IMG" "${@:2}"; }
+LIMIT_LOWERED=1; want "default read limit lowered to 1 ms" "SET" "$(setlimit 1)"
+want "negative control: a non-bypass user's slow read is aborted at 1 ms" "MaxTimeMSExpired" "$(msh app --eval 'try { db.getSiblingDB("app").items.aggregate([{$set: {x: {$range: [0, 3000]}}}, {$unwind: "$x"}, {$group: {_id: null, c: {$sum: 1}}}]).toArray(); print("ALLOWED") } catch (e) { print("DENIED " + (e.codeName || e.code)) }')"
+if docker compose -p "$P" -f compose.yml run --rm --no-deps -T mongo-backup backup live1 >"$W/bak.log" 2>&1; then ok "backup.sh backup exits 0 under a 1 ms default limit"; else bad "backup.sh backup failed: $(tail -n 3 "$W/bak.log" | tr '\n' ' ')"; fi
+LIMIT_LOWERED=0; want "default read limit restored to 30000" "SET" "$(setlimit 30000)"
+want "backup.sh wrote the freshness metric, readable by a non-owner (mode 0644)" "mongo_backup_last_success_timestamp_seconds " "$(cat "$W/mongo/backups/backup_last_success.prom" 2>/dev/null)"
+if rdb test -s /b/live1.archive.gz >/dev/null 2>&1; then
+  rdb cat /b/live1.archive.gz | docker exec -i -e HOME=/tmp -e PW="$(cat "$S/mongo_root_password")" "$C" sh -c 'exec mongorestore --host localhost --ssl --sslCAFile /run/secrets/mongo_ca --authenticationDatabase admin -u root -p "$PW" --archive --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored2.items' >"$W/br2.log" 2>&1
   want "restore of the backup.sh archive: document count equal" "501,501" "$(msh root --eval 'print(db.getSiblingDB("app").items.countDocuments({}) + "," + db.getSiblingDB("restored2").items.countDocuments({}))')"
-else bad "backup.sh produced no archive"; fi
+else bad "backup.sh produced no non-empty archive"; fi
 echo "live: $FAILS failure(s)"
 [ "$FAILS" = 0 ]

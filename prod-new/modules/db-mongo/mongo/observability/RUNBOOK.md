@@ -45,7 +45,7 @@ The collector has never seen `backup_last_success.prom`: no backup ever ran, or 
 `mongod.conf` ships `operationProfiling.mode: slowOp` with `slowOpThresholdMs: 100`: operations slower than 100 ms are written to the log
 and to `system.profile` of their database. Reading `system.profile` needs `find` on it; MongoDB documents that action for `dbAdmin` and
 `clusterMonitor`, which the module's `monitor` user holds. UNVERIFIED until `make test` (mongo-live.sh) proves it against this image.
-Reads are capped server-side by `defaultMaxTimeMS` (30000 ms, `bootstrap/15-limits.js`); a longer read passes its own `maxTimeMS`.
+Reads are capped server-side by `defaultMaxTimeMS` (30000 ms, `bootstrap/15-limits.js`); a longer read passes its own `maxTimeMS`; only `backup` (role `backupNoLimit`, action `bypassDefaultMaxTimeMS`) is exempt.
 
 ## Backup and restore
 The database tools take `--ssl` / `--sslCAFile` (not `--tls`). Logical backup, consistent to the end of the dump on a replica set, small deployments, no point-in-time recovery:

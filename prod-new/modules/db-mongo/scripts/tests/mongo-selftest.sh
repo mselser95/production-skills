@@ -81,7 +81,8 @@ mut CONF-PROFILER  'sub mongo/conf/mongod.conf "mode: slowOp" "mode: off"'
 mut CONF-PROFILER  'sub mongo/conf/mongod.conf "slowOpThresholdMs: 100" "slowOpThresholdMs: 5000"'
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "readOperations: 30000" "readOperations: 0"'
 mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "--file /bootstrap/15-limits.js" "--file /bootstrap/migrate.js"'
-mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "[{ role: \"backup\", db: \"admin\" }]" "[{ role: \"backup\", db: \"admin\" }, { role: \"root\", db: \"admin\" }]"'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "{ role: \"backup\", db: \"admin\" }, { role: \"backupNoLimit\"" "{ role: \"backup\", db: \"admin\" }, { role: \"root\", db: \"admin\" }, { role: \"backupNoLimit\""'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "{ role: \"backupNoLimit\", db: \"admin\" }]]" "{ role: \"root\", db: \"admin\" }]]"'
 mut BACKUP         'sub mongo/bootstrap/backup.sh "    --oplog --gzip" "    --gzip"'
 mut BACKUP         'sub mongo/bootstrap/backup.sh "mongodump --config \"\$cfg\"" "mongodump -p hunter2 --config \"\$cfg\""'
 mut BACKUP         'sub mongo/compose.yml "profiles: [\"backup\"]" "profiles: [\"other\"]"'
@@ -90,6 +91,15 @@ mut ORPHAN-METRIC  'printf "mongo_unused_external_x   # nobody uses me\n" >> mon
 mut NO-FIRING-TEST 'sub mongo/observability/alerts/mongo.rules.test.yml "alertname: MongoBackupStale" "alertname: MongoBackupStaleX" all'
 mut RUNBOOK-ANCHOR 'sub mongo/observability/RUNBOOK.md "## MongoBackupStale" "## MongoBackupStalee"'
 mut README-SETTINGS 'sub mongo/README.md "defaultMaxTimeMS" "defaultMaxTime" all'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js ", { role: \"backupNoLimit\", db: \"admin\" }]]" "]]"'
+mut BACKUP         'sub mongo/bootstrap/10-roles.js "actions: [\"bypassDefaultMaxTimeMS\"]" "actions: [\"find\"]"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "  printf \"password:" "  printf \"mongo_backup_last_success_timestamp_seconds 1\\n\" > /tmp/early
+  printf \"password:"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "    --oplog --gzip" "    --gzip # --oplog"'
+mut BACKUP         'sub mongo/compose.yml "secrets: [mongo_ca, mongo_backup_password]" "secrets: [mongo_ca]"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "chmod 0644" "chmod 0600"'
+mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "# mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js"'
+mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "featureCompatibilityVersion" "fcvX" all'
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]
