@@ -1,4 +1,4 @@
-# max-rows: 13
+# max-rows: 15
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
 module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01
@@ -13,3 +13,5 @@ source	paper:large-scale-incremental-processing	mselser	no card cites this sourc
 source	paper:transaction-concept	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:volcano-optimizer-generator	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:what-bugs-cause-production-cloud-incidents	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+module	db-mysql	mselser	no card names this module yet (an embedded vs server relational store card is not written)	2027-03-01
+module	db-sqlite	mselser	no card names this module yet (an embedded vs server relational store card is not written)	2027-03-01
