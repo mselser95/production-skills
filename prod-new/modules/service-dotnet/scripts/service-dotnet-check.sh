@@ -4,10 +4,10 @@
 # template/, or the unit itself when shipped as gates/unit-check.sh. Prints `FAIL <rule>: <why>` per violation
 # and `service-dotnet-check: ok|FAIL n`.
 #
-# DESIGN: the check DISCOVERS and ALLOWLISTS, it does not look at a hard-coded list and deny patterns. Every
-# build-affecting file in the tree is found by walking it and the set must EQUAL a pinned list with a role per
-# file; every project, props file, editorconfig, Makefile variable, Dockerfile instruction, `dotnet` command line
-# (parsed into argv and matched exactly) and workflow key is an allowlist, so an unknown thing is a failure.
+# DESIGN: a CLOSED WORLD. Infrastructure nobody edits in a feature change (Makefile, Dockerfile, workflow, gates,
+# props, configs) is pinned by sha256; what developers edit daily (projects, package versions, locks, sources) is
+# parsed against allowlists; every other file of the unit, a skipped directory holding a tracked file, an unreadable
+# file or a convention file above the unit is a FAILURE. Nothing is "denied by pattern".
 #
 # RULES (closed world: every tracked file is pinned, parsed, or in a named class; anything else FAILS)
 #   pins             sha256 per infrastructure file (Makefile, unit.mk, Dockerfile, gates, workflow, props, configs, ...);
@@ -31,7 +31,8 @@
 #   lock-files       a lock per project, consistent with the central versions
 #   config-keys      README config keys == ServiceConfig.Keys
 #   observability    metric/span manifests == src names, both directions; endpoints; log methods
-#   production-yaml  every test id exists, carries no Skip, every test file has a verifies header
+#   production-yaml  every cited test exists, is a public [Fact]/[Theory] (data for a theory) with no Skip/Explicit, in a public
+#                    non-abstract class (nesting included); every test file has a verifies header
 #   gitignore        build output and caches are ignored
 #   secrets          no secret-looking material in the tree
 #   manifest         (--manifest) module.json and the byte copy gates/unit-check.sh
@@ -239,12 +240,12 @@ ANCESTOR_RE = re.compile(r"(?i)^(directory\.(build|packages|solution)\.[a-z]+|nu
 
 def ancestor_dirs():
     d = os.path.abspath(D)
-    if d == os.path.join(os.path.abspath(HERE), "template") or os.path.exists(os.path.join(d, ".git")):
+    if d == os.path.join(os.path.abspath(HERE), "template") or os.path.isdir(os.path.join(d, ".git")):
         return []  # the module's own template, or the repository root itself
     chain, cur = [], os.path.dirname(d)
     while cur != os.path.dirname(cur):
         chain.append(cur)
-        if os.path.exists(os.path.join(cur, ".git")):
+        if os.path.isdir(os.path.join(cur, ".git")):  # a .git FILE (submodule, linked worktree): keep walking to the superproject
             return chain
         cur = os.path.dirname(cur)
     return chain[:2] if os.path.basename(os.path.dirname(d)) == "services" else []
@@ -503,6 +504,43 @@ def strip_cs_keep(t):
     """Like strip_cs but the Skip reason string is blanked too: only the marker matters."""
     return strip_cs(t)
 
+def cited_problem(body, name):
+    """Why a test cited by production.yaml would not RUN (None when it does): xunit runs a public [Fact]/[Theory]
+    without Skip/Explicit, non-generic, in a public non-abstract class (and every enclosing class)."""
+    code = strip_cs(body)
+    m = re.search(r"\b%s\s*(<|\()" % re.escape(name), code)
+    if not m:
+        return "is not found"
+    if m.group(1) == "<":
+        return "is generic (xunit does not run a generic test method)"
+    head = code[:m.start()]
+    cut = max(head.rfind(";"), head.rfind("}"), head.rfind("{"))
+    chunk = head[cut + 1:]
+    attrs = re.findall(r"\[[^\]]*\]", chunk)
+    main = [a for a in attrs if re.search(r"\b(Fact|Theory)\b", a)]
+    if not main:
+        return "has no [Fact] or [Theory] attribute"
+    if any(re.search(r"\b(Skip|Explicit)\b", a) for a in main):
+        return "is marked Skip or Explicit"
+    if any(re.search(r"\bTheory\b", a) for a in main) and not any(re.search(r"\b(InlineData|MemberData|ClassData)\b", a) for a in attrs):
+        return "is a [Theory] without InlineData/MemberData/ClassData"
+    mods = re.sub(r"\[[^\]]*\]", " ", chunk)
+    if not re.search(r"\bpublic\b", mods):
+        return "is not public"
+    for t in re.finditer(r"((?:\b(?:public|internal|private|protected|static|abstract|sealed|partial|file|unsafe)\s+)*)(class|record|struct|interface)\s+\w+[^{;]*\{", code):
+        depth, k = 0, t.end() - 1
+        while k < len(code):
+            depth += (code[k] == "{") - (code[k] == "}")
+            if depth == 0:
+                break
+            k += 1
+        if t.start() < m.start() < k:
+            if not re.search(r"\bpublic\b", t.group(1)):
+                return "is in a class that is not public"
+            if re.search(r"\babstract\b", t.group(1)):
+                return "is in an abstract class (the runner never instantiates it)"
+    return None
+
 def all_cs():
     return [f for f in walk_all() if f.endswith(".cs")]
 
@@ -682,6 +720,8 @@ def _():
         body = rd(f)
         if body is None or not re.search(r"\b%s\s*\(" % re.escape(name), body):
             fail("production-yaml", "%s -> %s::%s does not exist" % (k, f, name))
+        elif cited_problem(body, name):
+            fail("production-yaml", "%s -> %s::%s %s" % (k, f, name, cited_problem(body, name)))
         elif re.search(r"\bSkip\s*=|\bAssert\s*\.\s*Skip|\bSkip\s*\.\s*(If|Unless)|\[\s*(Fact|Theory)\w*\([^\]]*Skip", strip_cs_keep(body)):
             fail("production-yaml", "%s -> %s carries a Skip (Skip=, Assert.Skip): a test cited by production.yaml cannot be skipped" % (k, f))
     for f in walk("tests", ".cs"):

@@ -462,10 +462,23 @@ def ancestors_cases():
             f.write("x\n")
         rc, out = bash(CHECK, "--only", "ancestors", base + "/services/deeper/x/u")
         say(rc == 1 and "services/deeper/Directory.Build.targets" in out, "B4 with a .git root, a file in an intermediate directory -> RED")
-        with open(base + "/services/deeper/x/u/.git", "w") as f:
-            f.write("gitdir: x\n")
+        os.mkdir(base + "/services/deeper/x/u/.git")
         rc, out = bash(CHECK, "--only", "ancestors", base + "/services/deeper/x/u")
         say(rc == 0, "ancestors: a unit that is itself a repository root has no ancestors to scan")
+        shutil.rmtree(base, ignore_errors=True)
+        os.makedirs(base + "/sub")
+        os.mkdir(base + "/.git")
+        with open(base + "/sub/.git", "w") as f:
+            f.write("gitdir: ../.git/modules/sub\n")
+        shutil.copytree(M + "/template", base + "/sub/u")
+        rc, out = bash(CHECK, "--only", "ancestors", base + "/sub/u")
+        say(rc == 0, "ancestors: a unit under a submodule (.git FILE) with a clean superproject is green")
+        for n in ("Directory.Build.rsp", "NuGet.Config", "MSBuild.rsp"):
+            with open(base + "/" + n, "w") as f:
+                f.write("x\n")
+            rc, out = bash(CHECK, "--only", "ancestors", base + "/sub/u")
+            say(rc == 1 and "FAIL ancestors: " + base + "/" + n in out, "B4 a .git FILE does not stop the scan: %s in the superproject root -> RED" % n)
+            os.remove(base + "/" + n)
     finally:
         shutil.rmtree(base, ignore_errors=True)
 ancestors_cases()
@@ -503,6 +516,36 @@ if not ONLY or ONLY == "build-output":
         say(rc == 1 and out.count("FAIL build-output") == 1 and "30 file(s) under" in out, "build-output (no git): many build-output files give ONE summarised finding")
     finally:
         shutil.rmtree(M + "/many", ignore_errors=True)
+
+
+# ---- cited tests must still RUN ---------------------------------------------------------------------------------------------------
+HIST = "    [Fact]\n    public void A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count()"
+case("production-yaml", "R1 a cited fact made Explicit", cited, HIST, HIST.replace("[Fact]", "[Fact(Explicit = true)]"), "is marked Skip or Explicit")
+case("production-yaml", "R1 a cited test with its [Fact] removed", cited, HIST, HIST.replace("    [Fact]\n", ""), "has no [Fact] or [Theory] attribute")
+case("production-yaml", "R1 the cited test's class made abstract", cited, "public class PrometheusTextTests", "public abstract class PrometheusTextTests", "is in an abstract class")
+case("production-yaml", "R1 the cited test's class made internal", cited, "public class PrometheusTextTests", "internal class PrometheusTextTests", "is in a class that is not public")
+case("production-yaml", "R1 the cited method made non-public", cited, HIST, HIST.replace("public void", "private void"), "is not public")
+if not ONLY or ONLY == "production-yaml":
+    cfgp = T + "tests/Svc.Tests/Unit/ConfigTests.cs"
+    orig = rd(cfgp)
+    wr(cfgp, orig.replace("[InlineData(", "[Trait(\"x\", "))
+    try:
+        verdict("production-yaml", "R1 a cited theory with its data removed", "is a [Theory] without InlineData")
+    finally:
+        wr(cfgp, orig)
+if not ONLY or ONLY == "production-yaml":
+    rc, out = run("production-yaml")
+    say(rc == 0, "R1 the legitimate shapes stay green: a theory with InlineData (ConfigTests) and an async Task fact (ShutdownTests)")
+
+# ---- the header cannot drift ----------------------------------------------------------------------------------------------------------
+if not ONLY:
+    src = open(CHECK, encoding="utf-8").read()
+    header = src.split("\nset -uo pipefail")[0]
+    ids = re.findall(r'^@rule\("([a-z-]+)"\)', src, re.M)
+    missing = [r for r in ids if not re.search(r"^#   %s\s" % re.escape(r), header, re.M)]
+    say(not missing, "the check header lists every registered rule (%d rules)%s" % (len(ids), "" if not missing else " :: missing " + str(missing)))
+    listed = re.findall(r"^#   ([a-z-]+)\s{2,}", header, re.M)
+    say(set(listed) <= set(ids), "the check header lists no rule that is not registered%s" % ("" if set(listed) <= set(ids) else " :: " + str(sorted(set(listed) - set(ids)))))
 
 print()
 print("service-dotnet-selftest: %s (%d ok, %d failed)" % ("ok" if failed == 0 else "FAIL", passed, failed))
