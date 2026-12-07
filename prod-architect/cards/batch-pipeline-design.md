@@ -15,9 +15,11 @@ Scale: One machine scans size / (cores x per-core scan rate): 100 GB at 2 GB/s o
 - Make each job a pure function of its input partitions that writes to a new output location, then publishes by atomically swapping a pointer. [own: readers never see a half-written result] [tools: db-postgres]
 - Partition input by event date and process each date independently, so a failure reruns one partition. [own: the partition is the unit of rerun]
 - Make outputs idempotent: rerunning the same input overwrites the same output and never appends. [own: duplicates after a retry are then impossible]
+- When a job is several stages of different shapes, express it as one acyclic graph of deterministic vertices joined by channels (files by default, or in-process shared-memory FIFOs where vertices fit one machine) rather than a chain of separate two-phase jobs; with only temporary-file or in-process shared-memory channels, an acyclic graph cannot deadlock the scheduler. [cite: paper:dryad]
 - Run on elastic compute with a cap on parallel tasks so batch cannot starve serving systems. [own: shared capacity needs an explicit limit]
 - Keep raw input immutable and retained at least as long as the longest backfill you may need. [own: a rebuild is impossible if the input has expired]
 - For join strategy and the broadcast-versus-partitioned threshold, follow batch-join-and-skew-strategy. [own: that card owns the join choice and its threshold]
+- Serve a batch result by building the store's files inside the job, bulk-loading them and flipping serving to the new files in one step, with the previous files kept for rollback; tasks writing row by row into the live database pay a network round trip per row, can saturate it together, and repeat visible writes when a task is retried. [cite: ddia1:ch10]
 ## Avoid
 - Jobs that write into serving tables in place. [own: readers would see partial results mid-run]
 - Partitioning on a key where one value holds a share s of the rows: that task does s of the work, capping speedup at 1/s. [own: Amdahl-style bound on the largest task]

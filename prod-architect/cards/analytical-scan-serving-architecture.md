@@ -13,6 +13,7 @@ Scale: Above about 1 TB scanned per query, one node stops being enough; below 10
 ## Choose
 - Store nested records column by column with repetition and definition levels so a query reads only the fields it names and the record structure can be rebuilt. [cite: paper:dremel]
 - Execute through a tree: the root rewrites the query, intermediate servers aggregate partial results, leaves scan tablets in parallel. [cite: paper:dremel]
+- Add an aggregation layer to the tree only for reductions that are associative and commutative and shrink the data, group each layer's inputs by network proximity (same machine, then rack) to cut cross-rack traffic, and size the layer at run time because intermediate data volume is unknown beforehand. [cite: paper:dryad]
 - Decouple storage from compute and move shuffle into its own in-memory service, so workers scale with the query and not with the data held. [cite: paper:dremel-2]
 - Use the batch map-and-reduce model for hours-scale transformations where task restart and disk materialisation between stages is the right trade. [cite: paper:mapreduce]
 - Run the engine directly over open-format files in object storage when several tools must read the same data; the lakehouse argument is one copy and one metadata layer. [cite: paper:lakehouse]

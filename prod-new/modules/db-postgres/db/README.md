@@ -37,6 +37,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/bootstrap/README.md` | what runs before migrations (init hooks run once on an empty data directory) and the "Secrets" section |
 | `db/bootstrap/roles.sql` | the role split, schema, grants and per-role limits; idempotent |
 | `db/bootstrap/10-roles.sh` | init hook: runs `roles.sql`, feeding the role passwords on stdin so only SCRAM verifiers reach SQL |
+| `db/bootstrap/backup.sh` | the on-demand `backup` service: `pg_dump -Fc` as `app_backup`, verified, then the freshness stamp (see `db/bootstrap/README.md`, Backup) |
 | `db/bootstrap/20-extensions.sql` | extensions that must exist before migrations (`pg_stat_statements`); idempotent |
 | `db/bootstrap/99-final.sql` | runs last: resets `pg_stat_statements` so the statistics start empty |
 | `db/bootstrap/timescale/30-timescaledb.sql` | Timescale variant only: `CREATE EXTENSION IF NOT EXISTS timescaledb` |
@@ -44,7 +45,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/.env.example` | optional `DB_SECRETS_DIR` to move the secrets directory |
 | `db/.gitignore` | ignores `.env` and `.env.*` except `.env.example` |
 | `db/secrets/.gitignore` | ignores every file in `db/secrets/` except `*.example` and itself |
-| `db/secrets/db_*_password.example` | one placeholder per role password (app, migrator, monitor, readonly, superuser); copy without `.example` and fill in |
+| `db/secrets/db_*_password.example` | one placeholder per role password (app, backup, migrator, monitor, readonly, superuser); copy without `.example` and fill in |
 | `db/observability/exporter-allowlist.txt` | the only flags and variables the exporter may start with; read by `parity-check.sh` and `db-scrape-test.sh` |
 | `scripts/db-ci-wired.sh` | offline gate (`make gates`): parses `pr.yaml` and checks that job `db` runs `make db-test` with nothing that could make it pass without running |
 | `db/image.lock` | the tested image pair (tags, per-platform digests, observed versions, verification date) |
@@ -58,6 +59,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/observability/image.lock` | the pinned exporter and promtool images (same line format as db/image.lock) |
 | `db/observability/exporter/exporter.env` | the exporter's non-secret connection settings (verify-full TLS, password file) |
 | `db/observability/required-metrics.txt` | the monitoring contract: metric names a scrape must contain, one reason per line |
+| `db/observability/external-metrics.txt` | series an alert uses that the exporter does not produce (the backup stamp, written by `bootstrap/backup.sh` into a textfile collector directory); not required by the scrape test |
 | `db/observability/alerts/postgres.rules.yml` | Prometheus alert rules, each with severity, summary, description and runbook |
 | `db/observability/alerts/postgres.rules.test.yml` | promtool unit tests: a firing and a non-firing case for every alert |
 | `db/observability/RUNBOOK.md` | one section per alert: what it means and the first three checks |
@@ -182,10 +184,20 @@ rules with tests, and a scrape test. All of it lives under `db/observability/` p
   lint, but their own file lists are not a guarantee surface.
 - `db/observability/required-metrics.txt` - the contract: names a scrape must contain, each with its reason.
   A name no alert uses must say `dashboard-only`.
-- `db/observability/alerts/postgres.rules.yml` + `postgres.rules.test.yml` - 13 alerts (availability, exporter absent, collector
-  failure, connections, replication lag, xid wraparound x2, dead tuples, long transactions, deadlocks,
-  checkpoints, temp files, WAL size), each with severity, summary, description and a `runbook` annotation that
+- `db/observability/external-metrics.txt` - series an alert uses that the exporter does not produce: today only
+  `postgres_backup_last_success_timestamp_seconds`, which `bootstrap/backup.sh` writes (mode `0644`) into the operator's
+  textfile collector directory. The scrape test cannot require it, so `parity-check.sh` requires instead that an alert uses
+  every name listed here and that `bootstrap/backup.sh`, once it exists, names it outside a comment (while the file is
+  absent, or missing from `bootstrap/backup.sh`, the check FAILs with `EXTERNAL-WRITER`).
+- `db/observability/alerts/postgres.rules.yml` + `postgres.rules.test.yml` - 14 alerts (availability, exporter absent, collector
+  failure, connections, xid wraparound x2, dead tuples, long transactions, deadlocks,
+  checkpoints, temp files, WAL size, backup stale, backup stamp absent), each with severity, summary, description and a `runbook` annotation that
   points at a heading of `db/observability/RUNBOOK.md`; each has a firing and a non-firing `promtool` case.
+- There is deliberately NO replication-lag alert. This module ships one server and no standby: `pg_hba.conf` rejects every
+  replication connection and every role is `NOREPLICATION`, so a lag alert could never fire and would only be false
+  assurance (the series is 0 on a primary). When a standby is added, add back an alert on `pg_replication_lag_seconds`
+  (the exporter's `replication` collector emits it) in the same change: put the name in `required-metrics.txt`, write a
+  firing and a quiet promtool case and a RUNBOOK section, and open replication in `pg_hba.conf` for the standby's role only.
 - `bash db/observability/parity-check.sh` - offline, hermetic, python3 + PyYAML (exit 2 without it). Red when
   an alert uses a metric outside the contract, a required metric is orphaned, an alert lacks a firing or a
   non-firing test, severity/summary/description/runbook, or a runbook anchor; and when the overlay is not

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the service runs on a few automation-configured hosts, on a container orchestrator, or as functions
 tools: infra-kubernetes, infra-ansible, infra-terraform
-related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed, cold-start-and-image-distribution, configuration-and-safe-rollout, declarative-reconciliation-controllers, infrastructure-as-code-boundaries, managed-vs-self-hosted-data-system, reliability-and-fault-tolerance-budgeting, autoscaling-and-resource-limits, workload-isolation-boundary, two-level-vs-distributed-scheduling
+related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed, cold-start-and-image-distribution, configuration-and-safe-rollout, declarative-reconciliation-controllers, infrastructure-as-code-boundaries, managed-vs-self-hosted-data-system, reliability-and-fault-tolerance-budgeting, autoscaling-and-resource-limits, workload-isolation-boundary, two-level-vs-distributed-scheduling, faas-fit-for-data-heavy-workloads
 ---
 ## When
 Preconditions: You know how many distinct services you deploy, the p99 latency target, whether traffic is steady or spiky, and whether a platform team exists to run a scheduler. [own: these four inputs decide the substrate]
@@ -18,6 +18,8 @@ Scale: Below roughly 10 deployable services on steady traffic, plain hosts usual
 - Set memory requests equal to memory limits and a CPU request without a CPU limit for latency-sensitive services, so the scheduler reserves what the process needs and throttling does not add pauses. [own: common practice, verify with throttling metrics] [tools: infra-kubernetes]
 - Use functions only for spiky or rare work that tolerates a cold start; large images are fetched lazily in chunks and cached, which is how a function platform shortens a start. [cite: paper:demand-container-loading-aws]
 - Keep image size small and start paths short, because start time is the cost the scheduler and the function platform both pay on every placement. [own: pulling an uncached image adds start time on every new node]
+- Keep data-heavy and state-holding work off function platforms, because functions are short-lived, exchange data through slow storage and ship data to code. [cite: paper:serverless-one-step-forward]
+- Test a workload against the four limits the Berkeley view lists for functions (storage for fine-grained operations, fine-grained coordination, standard communication patterns, predictable performance) before choosing them; where one binds, expect a VM-based service beside the functions. [cite: paper:cloud-programming-simplified]
 ```yaml
 # fragment: only the keys that carry the decision
 apiVersion: apps/v1

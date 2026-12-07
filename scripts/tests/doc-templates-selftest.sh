@@ -13,11 +13,11 @@ run() { python3 -I -B "$chk" "$@" 2>&1; }
 note() { if [ "$1" = ok ]; then ok=$((ok+1)); else bad=$((bad+1)); echo "FAIL $2"; fi; }
 # red NAME WANT ARGS...: rc 1, WANT in output
 red() { local n="$1" w="$2" o rc; shift 2; o="$(run "$@")"; rc=$?
-  if [ $rc -eq 1 ] && printf '%s' "$o" | grep -qF -- "$w"; then note ok; else note bad "$n (rc=$rc want '$w')"; fi; }
+  if [ $rc -eq 1 ] && grep -qF -- "$w" <<<"$o"; then note ok; else note bad "$n (rc=$rc want '$w')"; fi; }
 # rc2 NAME ARGS...: usage error, rc exactly 2
 rc2() { local n="$1" rc; shift; run "$@" >/dev/null; rc=$?; if [ $rc -eq 2 ]; then note ok; else note bad "$n (rc=$rc want 2)"; fi; }
 green() { local n="$1" o rc; shift; o="$(run "$@")"; rc=$?
-  if [ $rc -eq 0 ] && printf '%s' "$o" | grep -q 'file(s) ok$'; then note ok; else note bad "$n (rc=$rc)"; fi; }
+  if [ $rc -eq 0 ] && grep -q 'file(s) ok$' <<<"$o"; then note ok; else note bad "$n (rc=$rc)"; fi; }
 # fill SRC DST: every {{...}} (multi-line too) becomes "filled text"; the ADR status line gets a real value
 fill() { python3 -I -B -c '
 import re,sys
@@ -206,7 +206,8 @@ open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))' "$chk" "$t
   run "$kind" "$@" >/dev/null; rc=$?
   if [ $rc -ne "${WANT_RC:-1}" ]; then note bad "neuter $n: unmutated checker rc=$rc on its fixture, want ${WANT_RC:-1}"; return; fi
   if [ -n "${GONE:-}" ]; then
-    if python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" 2>&1 | grep -q -- "$GONE"; then note bad "neuter $n: rule still fires"; else note ok; fi
+    mo=$(python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" 2>&1 || true)   # rc is not asserted here (the mutant may still exit non-zero); only whether its output still carries the rule's message
+    if grep -q -- "$GONE" <<<"$mo"; then note bad "neuter $n: rule still fires"; else note ok; fi
     return
   fi
   if python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" >/dev/null 2>&1; then note ok; else note bad "neuter $n: red fixture still red (case vacuous)"; fi; }

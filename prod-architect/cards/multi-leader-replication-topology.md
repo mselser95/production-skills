@@ -20,6 +20,8 @@ Scale: All-to-all with 5 leaders has 5 x 4 / 2 = 10 undirected links, or 5 x 4 =
 ## Avoid
 - Multi-leader for data with global uniqueness or balance invariants. [own: no leader can check an invariant against writes it has not received]
 - Letting auto-increment keys, triggers or constraints cross sites without a coordination plan. [own: each leader will accept values the others reject]
+- Multi-leader inside one datacenter, or with every write held until all leaders confirm: the first adds complexity for little gain and the second removes the local-write latency that justified the design, so use a single leader in both cases. [cite: ddia1:ch05]
+
 ## Trade-offs
 Multi-leader buys local write latency and survival of a site loss, and costs conflict handling plus ordering metadata. Reverse to single leader per key range, with leaders spread across sites by ownership, when the same-key overlap rate is above a few percent of writes or conflicts need human resolution.
 ## Failure modes

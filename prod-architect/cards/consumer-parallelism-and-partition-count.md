@@ -20,6 +20,7 @@ Scale: Needed consumers = peak rate x handling time; 5000 messages per second at
 - A single partition for a topic you expect to grow; the only fix later is a new topic and a migration. [own: partition count cannot be lowered and raising it breaks key mapping]
 - Thousands of partitions per topic on a small cluster; each costs file handles and failover time. [own: leader election work grows with partition count]
 - Scaling consumers up when one hot key causes the lag; more consumers cannot split one key. [own: a key maps to one partition]
+- A log for expensive, uneven-cost messages whose order does not matter: one slow message holds up every message behind it in its partition and consumers cannot exceed partitions; use a queue with per-message acknowledgement there, and keep the log for fast, ordered messages where one offset per partition is the only bookkeeping. [cite: ddia1:ch11]
 ## Trade-offs
 More partitions allow more parallelism and cost recovery time and memory; fewer are simpler and cap throughput.
 ## Failure modes

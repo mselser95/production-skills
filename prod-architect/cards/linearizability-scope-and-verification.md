@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: which operations in a system must be linearizable, how to state that precisely, and how to check an implementation against it
 tools: db-postgres
-related: consistency-model-choice, consensus-when-you-need-it, isolation-verification-by-history-checking
+related: consistency-model-choice, consensus-when-you-need-it, isolation-verification-by-history-checking, read-from-any-chain-replica
 ---
 ## When
 Preconditions: You can name the objects whose operations must appear in one real-time order (a lock, a counter, a uniqueness key), and for each the longest stale read tolerated in seconds. [own: staleness budget picks the object set]
@@ -18,6 +18,7 @@ Scale: Applies per object, so cost scales with the number of objects needing it,
 - Know the price in a partition: the strongest forms need coordination, so a side without a quorum must refuse or wait; plan the user-visible behaviour then. [cite: paper:highly-available-transactions]
 - For replicated reads, serve locally only when a replica is known current and else go through the log; the geo-replicated store did this with a per-site coordinator. [cite: paper:megastore]
 - Verify with recorded histories: log call and return times per operation, and search for an ordering consistent with a sequential model of the object. [own: the check mirrors the definition of the property]
+- A store fed by an ordered log gives linearizable writes but stale reads from copies applied late; make a read linearizable by appending a marker and reading when it returns, by waiting for the log's latest position, or by reading a synchronously updated replica. [cite: ddia1:ch09 §Implementing linearizable storage using total order broadcast]
 ## Avoid
 - Calling a system linearizable because transactions are serializable; serializability has no real-time order. [own: the two conditions constrain different things]
 - Taking timestamps from unsynchronised clocks as the order of operations. [own: skew between hosts can invert two operations that did not overlap]

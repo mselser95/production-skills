@@ -76,7 +76,7 @@ here would be a threshold nobody derived.
 | `evidence-record-selftest.sh` | 94 |
 | `evidence-shard-selftest.sh` | 107 |
 | `gate-cache-wiring-selftest.sh` | 122 |
-| `gate-run-cached-selftest.sh` | 99 |
+| `gate-run-cached-selftest.sh` | 101 |
 | `go-unit-root-selftest.sh` | 145 |
 | `host-live-smoke-selftest.sh` | 33 |
 | `install-hosts-mutations-selftest.sh` | 41 |
@@ -101,7 +101,7 @@ here would be a threshold nobody derived.
 | `run-once-selftest.sh` | 186 |
 | `selection-to-assemble-selftest.sh` | 89 |
 | `selftest-pool-selftest.sh` | 58 |
-| `service-python-gates-selftest.sh` | 109 |
+| `service-python-gates-selftest.sh` | 131 |
 | `skill-audit-selftest.sh` | 97 |
 | `suite-inputs-check-selftest.sh` | 56 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
@@ -113,4 +113,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8316** |
+| **total** | **8340** |

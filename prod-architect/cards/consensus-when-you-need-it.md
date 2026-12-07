@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: when a system needs consensus and whether to adopt a coordination service instead of building one
 tools: infra-kubernetes, db-postgres
-related: ordering-and-clocks, consistency-model-choice, consensus-engineering-gap, consensus-timeouts-leases-and-coordination-service, distributed-commit-protocols, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, leader-failover-and-sync-replication, linearizability-scope-and-verification, multi-region-write-topology, replicated-state-machine-scope, replication-protocol-fault-model, byzantine-vs-crash-fault-tolerance
+related: ordering-and-clocks, consistency-model-choice, consensus-engineering-gap, consensus-timeouts-leases-and-coordination-service, distributed-commit-protocols, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, leader-failover-and-sync-replication, linearizability-scope-and-verification, multi-region-write-topology, replicated-state-machine-scope, replication-protocol-fault-model, byzantine-vs-crash-fault-tolerance, leaderless-vs-leader-consensus-multi-region
 ---
 ## When
 Preconditions: You need a single agreed value across nodes, such as one leader, one lock holder, one configuration version or one membership list, and a wrong answer costs data or money. [own: this is our test for needing agreement]
@@ -18,6 +18,7 @@ Scale: A cluster of 2f+1 members tolerates f failures, so three members survive 
 - Viewstamped replication is a leader-and-log protocol close to Raft; either is a sound base. [cite: paper:viewstamped-replication-revisited]
 - Attach a lease to every leadership or lock claim and a fencing token to every write the holder issues, so a paused or partitioned holder cannot act after its lease ended. [cite: paper:leases] [cite: paper:chubby-lock-service-loosely]
 - Set timeouts on the assumption that the network is only eventually well-behaved: safety must hold always, liveness only when timing holds. [cite: paper:consensus-presence-partial-synchrony]
+- Plan the voting group on purpose: the minority side of a cut stalls, membership change is the least proven path, and one flaky link can keep leadership bouncing between two members, so test with asymmetric network faults. [cite: ddia1:ch09 §Limitations of consensus]
 ## Avoid
 - Building your own consensus layer for a feature that a coordination service already covers. [cite: paper:paxos-made-live]
 - Relying on a lock without a fencing token at the resource it guards. [cite: paper:chubby-lock-service-loosely]

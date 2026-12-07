@@ -18,6 +18,7 @@ Scale: A pause after the holder last checked its lease and before its write open
 - Resources with no conditional write: make the operation idempotent, or route writes through one gatekeeper that checks tokens. [own: fallback when the resource cannot compare]
 - Renew the lease at one third of its term so two renewals can fail before expiry, and have the holder treat it as expired early by a margin for clock-rate drift: the holder's monotonic clock and the grantor's can run at rates differing by a small fraction e, so margin = e x term. [own: a rate difference accumulates over the term, so the margin scales with the term]
 - For efficiency-only locks that avoid duplicate work, an expiring key suffices if a double run is cheap and harmless. [own: classification by cost of failure]
+- Know the limit of a token: it stops an honest holder that wakes from a pause, not one that forges a token, so keep the check at the resource even for your own clients and do not read it as protection against a hostile node. [cite: ddia1:ch08 §Fencing tokens]
 ## Avoid
 - Assuming a lock is still held after any pause without re-checking at the resource. [own: the lease may have expired during the pause]
 - Counters that restart from zero after failover. [own: a lower token would then look newer]

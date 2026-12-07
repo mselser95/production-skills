@@ -31,6 +31,7 @@ server:
 - Unlimited retries at every layer, which multiply load and sustain an outage after the trigger ends. [cite: paper:metastable-failures-distributed-systems]
 - A cold cache restart sending full traffic to the database. [cite: paper:metastable-failures-distributed-systems] [tools: cache-redis]
 - Hedging every request, which adds load when the system is already saturated. [cite: paper:tail-scale]
+- One loss policy for every stream: choose per stream between dropping, bounded buffering and blocking the producer; dropping suits sampled gauges that a later value supersedes and corrupts counted events, whose totals silently fall short. [cite: ddia1:ch11]
 ## Trade-offs
 Raise the shed threshold when capacity grows; never remove shedding. [own: shedding is a permanent safety valve]
 Shedding drops some requests deliberately to keep the rest fast. Budgets lower retry success on brief blips.

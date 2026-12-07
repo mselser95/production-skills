@@ -19,9 +19,12 @@ Scale: Matters once rebalancing a shard set moves more than a few percent of the
 - Version the shard map and let routers refuse requests stamped with an older version. [own: stale routers keep writing to the old owner during a move]
 - On a ring, give each shard several points (on the order of the logarithm of the shard count) rather than one, so shares come out close to equal; a joining or leaving shard then moves only the keys of the arcs it gains or loses. [cite: paper:consistent-hashing-random-trees]
 - For a lookup table, let each shard claim slots in turn from its own pseudo-random preference order; with a prime table size far above the shard count (65537 in the paper) shares are nearly equal, and a membership change remaps a small fraction of slots, though more than a ring would. [cite: paper:maglev]
+- For placement over many storage devices, compute location from a compact hierarchical map plus placement rules, so clients find data with no central lookup and a map change moves little data. [cite: paper:crush]
 ## Avoid
 - Assigning with key hash modulo shard count: going from 10 to 11 shards keeps about 1/11 of keys in place against 10/11 under jump hashing. [own: arithmetic from remainders repeating every 110 keys]
 - Letting the replica count follow the bucket number; replication placement needs its own rule. [own: the function maps a key to one bucket only, replicas are outside it]
+- Using the language runtime's default object hash for placement: it can return different values in different processes, so two services place one key differently; fix a documented hash function. [cite: ddia1:ch06]
+
 ## Trade-offs
 Range maps cost a metadata service and routing hops, and buy scans and splits. Hash functions cost nothing in memory and lose range locality.
 ## Failure modes

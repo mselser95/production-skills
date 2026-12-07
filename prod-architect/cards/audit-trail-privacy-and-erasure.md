@@ -24,6 +24,7 @@ Scale: Erasure must finish within the legal deadline (often about one month; con
 - Treating a soft-delete flag as erasure. [own: the data remains and is still recoverable]
 - Immutable logs that embed personal data in plain text. [own: they cannot be edited, so erasure is impossible]
 - Copying raw production data into non-production environments. [own: those copies sit outside every erasure workflow]
+- Erasure from an append-only log by appending a deletion event: the data stays readable, so plan a rewrite of the affected log segments, and list each backup and storage-layer copy with its own purge path, since the rewrite does not reach them. [cite: ddia1:ch11]
 ## Trade-offs
 Key destruction buys fast removal across all copies and costs key management and a lookup per read; physical deletion needs no key service but cannot reach immutable copies. Choose per copy type, not once.
 ## Failure modes

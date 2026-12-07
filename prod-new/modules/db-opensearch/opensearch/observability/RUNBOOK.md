@@ -80,3 +80,10 @@ This index is a rebuildable search copy, but rebuilding is slow: a recent snapsh
 The exporter process is up but reading the cluster fails, so every other metric is stale.
 1. `bash bootstrap/dc.sh --obs logs --tail 50 exporter` (403 = the monitor role lacks an action, x509 = certificate or CA).
 2. Compare with OpenSearchDown: if the node is fine, the monitoring certificate probably expired.
+
+## Queries cut off or timing out
+Not an alert: the first checks when a client reports a search that returned partial hits or an error after about 30 or 60 seconds.
+1. Which limit fired? `search.default_search_timeout` (30 s) is SOFT: the answer is HTTP 200 with `"timed_out": true` and fewer hits than exist. `search.cancel_after_time_interval` (60 s) is HARD: the request fails and its tasks are cancelled. A client that does not read `timed_out` is silently using a partial answer.
+2. Read the effective values (the node file `conf/opensearch.yml` is the default; a `persistent` cluster setting overrides it): `curl ... "https://127.0.0.1:$OS_PORT/_cluster/settings?include_defaults=true&flat_settings=true&filter_path=*.search.default_search_timeout,*.search.cancel_after_time_interval"`.
+3. Find the query: search slow log (`index.search.slowlog.threshold.query.warn` 2 s) and `GET _tasks?actions=*search*&detailed`. Fix the query (filters first, no leading wildcard, bounded aggregations: `search.max_buckets` 10000) before raising any limit.
+4. A legitimate long reader (restore drill, an export, a reindex) passes its OWN bound per request: body `"timeout"` and URL `cancel_after_time_interval`. Never raise the cluster default for one actor.

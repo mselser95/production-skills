@@ -6,7 +6,7 @@ evidence: anecdotal
 thresholds: derived
 decision: which language runtime a new service is built on, chosen from the runtimes the repository has a born-at-the-standard template for, by latency tail, throughput per core, cold start, team skill and ecosystem
 tools: service-go, service-node, service-python, service-rust, service-php, service-dotnet, service-ruby
-related: end-to-end-and-layering, tail-latency-and-fanout
+related: end-to-end-and-layering, tail-latency-and-fanout, faas-fit-for-data-heavy-workloads
 ---
 ## When
 Preconditions: A new service is being started, its p99 latency target and peak request rate are written down, and you can name which runtime the owning team already operates in production. [own: the team's operating experience outweighs a benchmark gap, since the on-call burden lands on that team]
