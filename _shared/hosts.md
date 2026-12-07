@@ -189,6 +189,7 @@ credentials, no network turn). With `HOME=<tmp>`, `CODEX_HOME=<tmp>/codex` after
 - each of our nine skills appears as `- prod-<name>: <description> (file: r0/prod-<name>/SKILL.md)`:
   VERIFIED that `$CODEX_HOME/skills/<s>/SKILL.md` with our frontmatter is discovered
   (`r0` is the binary's alias for the skills root, whose path it prints as `$CODEX_HOME/skills`);
+  prod-architect and prod-db-expert were added after this run: NOT yet verified on a live host;
 - each generated role appears as `prod-<name>: { <description> }` (checked: `prod-scout`,
   `prod-validator`, `prod-acceptance-author`, `prod-implementer`, `prod-mechanic`): VERIFIED that
   `$CODEX_HOME/agents/<name>.toml` is parsed and its `name` and `description` are read.

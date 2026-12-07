@@ -2,7 +2,7 @@
 # install-hosts-smoke-selftest.sh -- hermetic install SMOKE for install.sh --host claude|codex|both.
 # Complements install-hosts-selftest.sh (behaviour, mini tree) and install-hosts-mutations-selftest.sh.
 # SPLIT: the CONTROL installs the FULL real tree (a git-initialised copy of the repo: .githooks, the 111
-# references/ symlinks) and proves the REAL tree; the 12 MUTANTS run on a MINI tree (real agents, nine
+# references/ symlinks) and proves the REAL tree; the 12 MUTANTS run on a MINI tree (real agents, eleven
 # one-line skills, mirror pairs, .githooks) and prove the CHECKS, one host each. Checks: the literal layout; every generated agents/*.toml against the
 # documented Codex schema (learn.chatgpt.com config reference: name, description,
 # developer_instructions required; model* a string/number, features.* a boolean or table,
@@ -33,7 +33,7 @@ python3 -I -c 'import tomllib' 2>/dev/null || { echo "python3 >= 3.11 (tomllib) 
 ok=0; bad=0
 pass() { ok=$((ok+1)); }
 fail() { bad=$((bad+1)); echo "FAIL: $*" >&2; }
-SKILLS="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth"
+SKILLS="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth prod-architect prod-db-expert"
 AGENTS="prod-acceptance-author prod-implementer prod-mechanic prod-scout prod-validator"
 
 PYH="$T/h.py"
@@ -107,8 +107,8 @@ tar -C "$root" --exclude=./.git --exclude=./.wt -cf - . | tar -C "$BASE" -xf - |
 git init -q "$BASE" || { echo "git init failed" >&2; exit 1; }
 [[ -d "$BASE/.githooks" ]] || { echo "tree has no .githooks" >&2; exit 1; }
 mksrc() { cp -R "$BASE" "$1"; cp "$root/install.sh" "$1/install.sh"; }
-# mksrc_mini <dir>: for the MUTANTS: the real five agents, nine one-line skills (prod-ops and prod-spec
-# carry a references/ symlink each), the mirror pairs the installer checks, a .githooks dir and a
+# mksrc_mini <dir>: for the MUTANTS: the real five agents, eleven one-line skills (prod-ops and prod-spec
+# carry a references/ symlink each, prod-architect and prod-db-expert two), the mirror pairs the installer checks, a .githooks dir and a
 # `git init`, so one install is ~100 forks and the hooksPath check still applies.
 MIRRORS="$(sed -n '/^mirrors=(/,/^)/p' "$root/install.sh" | grep -oE '^  "[^"]+"' | tr -d ' "')"
 [[ "$(printf '%s\n' "$MIRRORS" | wc -l | tr -d ' ')" -ge 15 ]] || { echo "could not extract the mirror list" >&2; exit 1; }
@@ -117,6 +117,9 @@ mksrc_mini() { local d="$1" k m f; mkdir -p "$d/_shared/probes" "$d/.githooks"; 
   for k in $SKILLS; do mkdir -p "$d/$k"; echo "skill $k" > "$d/$k/SKILL.md"; done
   for k in prod-ops prod-spec; do mkdir -p "$d/$k/references/probes"
     ln -s ../../_shared/doc.md "$d/$k/references/doc.md"; ln -s ../../../_shared/probes/p.sh "$d/$k/references/probes/p.sh"; done
+  echo "shared preamble" > "$d/_shared/preamble.md"; echo "shared owners" > "$d/_shared/working-with-owners.md"
+  for k in prod-architect prod-db-expert; do mkdir -p "$d/$k/references"   # like the real ones: references/ holds LINKS into _shared
+    for f in preamble working-with-owners; do ln -s "../../_shared/$f.md" "$d/$k/references/$f.md"; done; done
   for m in $MIRRORS; do for f in "${m%%:*}" "${m##*:}"; do mkdir -p "$d/$(dirname "$f")"; echo "mirror ${m##*:}" > "$d/$f"; done; done
   git init -q "$d"; }
 inst() { # inst <src> <work> args...

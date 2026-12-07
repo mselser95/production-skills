@@ -165,9 +165,12 @@ for sk in prod-ops prod-spec; do
   mkdir -p "$M/$sk/references/probes"
   ln -s ../../_shared/doc.md "$M/$sk/references/doc.md"; ln -s ../../../_shared/probes/p.sh "$M/$sk/references/probes/p.sh"
 done
-# the two newer skills ship real files, not links: prod-architect has cards/ + references/, prod-db-expert references/ only
+# the two newer skills: prod-architect has cards/ + references/, prod-db-expert references/ only; each references/ carries the
+# preamble and working-with-owners LINKS into _shared (as the real ones do), so the installer's link path (cp -L, dangling check) runs
 mkdir -p "$M/prod-architect/cards" "$M/prod-architect/references" "$M/prod-db-expert/references"
 echo card > "$M/prod-architect/cards/c.md"; echo ref > "$M/prod-architect/references/r.md"; echo ref > "$M/prod-db-expert/references/r.md"
+echo "shared preamble" > "$M/_shared/preamble.md"; echo "shared owners" > "$M/_shared/working-with-owners.md"
+for sk in prod-architect prod-db-expert; do for f in preamble working-with-owners; do ln -s "../../_shared/$f.md" "$M/$sk/references/$f.md"; done; done
 mirrors="$(sed -n '/^mirrors=(/,/^)/p' "$root/install.sh" | grep -oE '^  "[^"]+"' | tr -d ' "')"
 [[ "$(printf '%s\n' "$mirrors" | wc -l | tr -d ' ')" -ge 15 ]] || { echo "could not extract the mirror list" >&2; exit 1; }
 for m in $mirrors; do
