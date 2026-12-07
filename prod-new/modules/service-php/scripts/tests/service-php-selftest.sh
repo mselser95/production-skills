@@ -278,6 +278,17 @@ if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = workflow-caller ]; then
   o="$(wcall)"; grep -q "^FAIL workflow-caller: .*no .github/workflows/monorepo-ci.yml" <<<"$o" && ok "a listed unit with no root monorepo-ci.yml -> RED (workflow-caller)" || no "missing root workflow stayed green: $(head -c 200 <<<"$o")"
   mkdir -p "$nr/.github/workflows"; printf 'name: monorepo-ci\non:\n  pull_request:\njobs:\n  units:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check-fast\n' >"$nr/.github/workflows/monorepo-ci.yml"
   o="$(wcall)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a listed unit with an enabled root workflow is red: $(head -c 200 <<<"$o")" || ok "a listed unit with the root monorepo-ci.yml units job -> workflow-caller satisfied"
+  # the root's own matrix script: unpatched (php not a registered language) -> RED; patched the way registration will patch it -> green
+  rootmod="$here/../monorepo-root"
+  if [ -d "$rootmod/scripts" ]; then
+    mkdir -p "$nr/scripts"; cp "$rootmod"/scripts/*.py "$nr/scripts/"
+    o="$(wcall)"; grep -q "^FAIL workflow-caller: the root matrix does not include this unit: register the kind" <<<"$o" && ok "the root matrix script refusing a php unit -> RED (workflow-caller names the missing registration)" || no "unregistered kind stayed green: $(head -c 240 <<<"$o")"
+    # the exact change registration must make: php is an allowed service language, and its verify runs check-fast
+    sed -i.b -e 's/("go", "rust", "python", "node")),/("go", "rust", "python", "node", "php")),/' "$nr/scripts/monorepo_check.py"
+    sed -i.b -e 's/^VERIFY_RUNS_CHECK_FAST = ("go", /VERIFY_RUNS_CHECK_FAST = ("go", "php", /' "$nr/scripts/monorepo-ci-matrix.py"
+    o="$(wcall)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a registered root matrix that lists the unit is red: $(head -c 240 <<<"$o")" || ok "the root matrix script, patched as registration will patch it, lists the unit -> workflow-caller satisfied"
+    rm -rf "$nr/scripts"
+  fi
   printf 'name: monorepo-ci\non:\n  pull_request:\njobs:\n  units:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check-fast\n' >"$nr/.github/workflows/monorepo-ci.yml"
   o="$(wcall)"; grep -q "^FAIL workflow-caller: monorepo-ci.yml .*if: false" <<<"$o" && ok "a root workflow whose units job is disabled -> RED (workflow-caller)" || no "disabled root workflow stayed green: $(head -c 200 <<<"$o")"
   printf 'name: monorepo-ci\non:\n  pull_request:\njobs:\n  other:\n    runs-on: ubuntu-latest\n' >"$nr/.github/workflows/monorepo-ci.yml"

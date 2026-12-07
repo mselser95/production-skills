@@ -70,7 +70,7 @@
         "mutation": [
             "@coverage",
             "php gates/assert-infection.php --clear build/infection-summary.log",
-            "PROP_RUNS=20 infection --configuration=infection.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0",
+            "php gates/assert-infection.php --config infection.json5 .infection.run.json5", "PROP_RUNS=20 infection --configuration=.infection.run.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0",
             "php gates/assert-infection.php build/infection-summary.log"
         ],
         "check": [

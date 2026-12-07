@@ -135,6 +135,14 @@ final class BoundariesTest extends TestCase
             'pcntl_fork' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { pcntl_fork(); } }\n", 'test-dynamic'],
             'md5_file of the core' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = md5_file(__DIR__ . '/../../src/Core/Ledger.php'); } }\n", 'test-dynamic'],
             'hash_file of the core' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$a = hash_file('sha256', 'x'); } }\n", 'test-dynamic'],
+            'Psr17Factory createStreamFromFile (writes a file)' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { (new \Nyholm\Psr7\Factory\Psr17Factory())->createStreamFromFile('x', 'w'); } }\n", 'test-dynamic'],
+            'an OpenTelemetry stream/file writer class' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { new \OpenTelemetry\SDK\Common\Export\Stream\StreamTransport('x'); } }\n", 'test-dynamic'],
+            'an Eris listener that writes a log file' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { new \Eris\Listener\Log('x'); } }\n", 'test-dynamic'],
+            'simplexml_load_string with libxml flags' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { simplexml_load_string('<a/>', null, 2); } }\n", 'test-dynamic'],
+            'expectOutputString' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { \$this->expectOutputString('x'); } }\n", 'test-dynamic'],
+            'DOMDocument load' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest { public function testX(): void { (new \DOMDocument())->load('x'); } }\n", 'test-dynamic'],
+            'a test class extending a base class (inherited tests are invisible to discovery)' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nabstract class Base extends \\PHPUnit\\Framework\\TestCase { public function testInherited(): void { self::assertTrue(true); } }\nfinal class ATest extends Base {}\n", 'test-dynamic'],
+            'a trait in a test class' => ['test', 'tests/Unit/ATest.php', "<?php\n\ndeclare(strict_types=1);\n\nfinal class ATest extends \\PHPUnit\\Framework\\TestCase { use \\SomeTrait; }\n", 'test-dynamic'],
             'exit in the shell' => ['shell', 'src/Shell/A.php', self::plain('Shell', 'public function f(): void { exit(1); }'), 'purity-node'],
         ];
         foreach ($cases as $name => $case) {

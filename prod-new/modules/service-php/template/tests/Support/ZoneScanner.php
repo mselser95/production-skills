@@ -34,11 +34,13 @@ final class ZoneScanner
     /** Never callable from a test: dynamic dispatch, callbacks, process control, filesystem writes, subprocesses. */
     public const array TEST_FORBIDDEN = ['call_user_func', 'call_user_func_array', 'forward_static_call', 'forward_static_call_array', 'register_shutdown_function', 'register_tick_function', 'ob_start', 'header_register_callback', 'spl_autoload_register', 'file_put_contents', 'fwrite', 'fputs', 'unlink', 'rename', 'copy', 'mkdir', 'rmdir', 'touch', 'chmod', 'symlink', 'link', 'tempnam', 'tmpfile', 'ftruncate', 'popen', 'proc_open', 'exec', 'shell_exec', 'system', 'passthru', 'posix_kill', 'is_callable'];
     /** TEST ALLOWLIST (frozen: generated from what the shipped tests use, then curated). Anything else in a test file fails. */
-    public const array TEST_FUNCTIONS = ['abs', 'assert', 'preg_replace', 'array_combine', 'array_count_values', 'array_filter', 'array_flip', 'array_is_list', 'array_key_exists', 'array_key_first', 'array_key_last', 'array_keys', 'array_map', 'array_merge', 'array_pop', 'array_reverse', 'array_search', 'array_slice', 'array_sum', 'array_unique', 'array_values', 'basename', 'bin2hex', 'count', 'ctype_digit', 'dirname', 'explode', 'file_get_contents', 'fopen', 'implode', 'in_array', 'intdiv', 'is_array', 'is_bool', 'is_dir', 'is_file', 'is_int', 'is_null', 'is_numeric', 'is_object', 'is_string', 'json_decode', 'json_encode', 'ksort', 'ltrim', 'max', 'mb_strlen', 'min', 'preg_match', 'preg_match_all', 'preg_quote', 'random_bytes', 'range', 'rewind', 'rtrim', 'simplexml_load_string', 'sort', 'sprintf', 'str_contains', 'str_ends_with', 'str_pad', 'str_repeat', 'str_replace', 'str_starts_with', 'stream_get_contents', 'strlen', 'strtolower', 'strtoupper', 'substr', 'sys_get_temp_dir', 'trim', 'ucfirst', 'var_export'];
+    public const array TEST_FUNCTIONS = ['abs', 'assert', 'preg_replace', 'array_combine', 'array_count_values', 'array_filter', 'array_flip', 'array_is_list', 'array_key_exists', 'array_key_first', 'array_key_last', 'array_keys', 'array_map', 'array_merge', 'array_pop', 'array_reverse', 'array_search', 'array_slice', 'array_sum', 'array_unique', 'array_values', 'basename', 'bin2hex', 'count', 'ctype_digit', 'dirname', 'explode', 'file_get_contents', 'fopen', 'implode', 'in_array', 'intdiv', 'is_array', 'is_bool', 'is_dir', 'is_file', 'is_int', 'is_null', 'is_numeric', 'is_object', 'is_string', 'json_decode', 'json_encode', 'ksort', 'libxml_clear_errors', 'libxml_use_internal_errors', 'ltrim', 'max', 'mb_strlen', 'min', 'preg_match', 'preg_match_all', 'preg_quote', 'random_bytes', 'range', 'rewind', 'rtrim', 'simplexml_load_string', 'sort', 'sprintf', 'str_contains', 'str_ends_with', 'str_pad', 'str_repeat', 'str_replace', 'str_starts_with', 'stream_get_contents', 'strlen', 'strtolower', 'strtoupper', 'substr', 'sys_get_temp_dir', 'trim', 'ucfirst', 'var_export'];
     public const array TEST_CONSTANTS = ['true', 'false', 'null', 'JSON_THROW_ON_ERROR', 'PHP_INT_MAX', 'PHP_INT_MIN', 'PHP_EOL'];
     /** Class-like names a test may mention: prefixes (the unit's own namespaces and its libraries) and exact names. */
-    public const array TEST_CLASS_PREFIXES = ['App\\', 'Psr\\', 'Nyholm\\Psr7\\', 'OpenTelemetry\\', 'Eris\\', 'Symfony\\Component\\Yaml\\'];
-    public const array TEST_CLASSES = ['PHPUnit\\Framework\\TestCase', 'PHPUnit\\Framework\\Assert', 'Closure', 'Throwable', 'Stringable', 'Countable', 'InvalidArgumentException', 'DomainException', 'RuntimeException', 'LogicException', 'Exception'];
+    public const array TEST_CLASS_PREFIXES = ['App\\'];
+    /** Methods a test may never call, on any class: they write files, redirect output or load external entities. */
+    public const array TEST_FORBIDDEN_METHODS = ['createstreamfromfile', 'createstreamfromresource', 'createuploadedfile', 'expectoutputstring', 'expectoutputregex', 'setoutputcallback', 'loadxml', 'loadhtml', 'loadhtmlfile', 'load', 'save', 'savexml'];
+    public const array TEST_CLASSES = ['Symfony\\Component\\Yaml\\Yaml', 'Nyholm\\Psr7\\ServerRequest', 'Nyholm\\Psr7\\Response', 'OpenTelemetry\\SDK\\Trace\\SpanExporter\\InMemoryExporter', 'OpenTelemetry\\SDK\\Trace\\ImmutableSpan', 'Psr\\Http\\Message\\ResponseInterface', 'Psr\\Http\\Message\\ServerRequestInterface', 'Psr\\Http\\Server\\RequestHandlerInterface', 'Eris\\Generators', 'Eris\\TestTrait', 'Eris\\Generator\\SequenceGenerator', 'PHPUnit\\Framework\\TestCase', 'PHPUnit\\Framework\\Assert', 'Closure', 'Throwable', 'Stringable', 'Countable', 'InvalidArgumentException', 'DomainException', 'RuntimeException', 'LogicException', 'Exception'];
     public const array TEST_ATTRIBUTES = ['PHPUnit\\Framework\\Attributes\\DataProvider', 'PHPUnit\\Framework\\Attributes\\Test', 'PHPUnit\\Framework\\Attributes\\TestDox', 'PHPUnit\\Framework\\Attributes\\TestWith'];
     /** Functions that take a callback, and the position of that argument: it must be a closure literal. */
     public const array CALLBACK_POSITION = ['array_map' => 0, 'array_filter' => 1, 'array_walk' => 1, 'array_reduce' => 1, 'usort' => 1, 'uasort' => 1, 'uksort' => 1, 'iterator_apply' => 1];
@@ -97,7 +99,7 @@ final class ZoneScanner
                 $add('namespace-path', 'namespace ' . var_export($ns, true) . ' does not follow its path (' . $want . ')');
             }
         }
-        $visitor = new class ($kind, $rel === 'src/Shell/Config.php', $isSource, $prefixes, $add) extends NodeVisitorAbstract {
+        $visitor = new class ($kind, $rel === 'src/Shell/Config.php', $isSource, $prefixes, $add, str_ends_with($rel, 'Test.php')) extends NodeVisitorAbstract {
             /** @var list<Node> */
             private array $stack = [];
 
@@ -111,6 +113,7 @@ final class ZoneScanner
                 private readonly bool $isSource,
                 private readonly ?array $prefixes,
                 private readonly \Closure $add,
+                private readonly bool $testFile = false,
             ) {}
 
             public function enterNode(Node $node): null
@@ -220,7 +223,7 @@ final class ZoneScanner
                     } else {
                         $n = strtolower($node->name->getLast());
                         $args = self::args($node);
-                        if (!\in_array($n, ZoneScanner::TEST_FUNCTIONS, true) && !str_starts_with($n, 'libxml_') && $n !== 'getenv' || \count($node->name->getParts()) > 1 && !$node->name->isFullyQualified()) {
+                        if (!\in_array($n, ZoneScanner::TEST_FUNCTIONS, true) && $n !== 'getenv' || \count($node->name->getParts()) > 1 && !$node->name->isFullyQualified()) {
                             $add('test-dynamic', $n . '() is not on the test allowlist');
                         }
                         if (isset(ZoneScanner::CALLBACK_POSITION[$n])) {
@@ -228,6 +231,9 @@ final class ZoneScanner
                             if (!$cb instanceof Node\Arg || !($cb->value instanceof Node\Expr\Closure || $cb->value instanceof Node\Expr\ArrowFunction)) {
                                 $add('test-dynamic', $n . '() takes a callback that is not a closure literal (a string or array callable can name any function)');
                             }
+                        }
+                        if ($n === 'simplexml_load_string' && \count($args) !== 1) {
+                            $add('test-dynamic', 'simplexml_load_string() in a test takes the string only (libxml flags load entities and network resources)');
                         }
                         if ($n === 'getenv') {
                             $t = ($args[0] ?? null);
@@ -242,6 +248,22 @@ final class ZoneScanner
                             if (!$v instanceof Node\Scalar\String_ || !(str_starts_with($v->value, 'php://memory') || str_starts_with($v->value, 'php://temp'))) {
                                 $add('test-dynamic', 'fopen() in a test may open php://memory or php://temp only');
                             }
+                        }
+                    }
+                }
+                if (($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall) && $node->name instanceof Node\Identifier && \in_array(strtolower($node->name->name), ZoneScanner::TEST_FORBIDDEN_METHODS, true)) {
+                    $add('test-dynamic', 'the method ' . $node->name->name . '() is refused in tests (it writes files, redirects output or loads external resources)');
+                }
+                if ($this->testFile && $node instanceof Node\Stmt\Class_ && !$node->isAnonymous()) {
+                    $ext = $node->extends === null ? '' : ltrim($this->resolved($node->extends), '\\');
+                    if ($node->extends !== null && $ext !== 'PHPUnit\\Framework\\TestCase') {
+                        $add('test-dynamic', 'a test class must extend PHPUnit\\Framework\\TestCase directly: a test method inherited from a parent is run by PHPUnit but invisible to discovery');
+                    }
+                }
+                if ($this->testFile && $node instanceof Node\Stmt\TraitUse) {
+                    foreach ($node->traits as $tr) {
+                        if (ltrim($this->resolved($tr), '\\') !== 'Eris\\TestTrait') {
+                            $add('test-dynamic', 'a trait in a test class (only Eris\\TestTrait, which carries no test methods): trait methods are run by PHPUnit but invisible to discovery');
                         }
                     }
                 }
@@ -407,7 +429,7 @@ final class ZoneScanner
                     str_starts_with($rel, 'public/') => 'public',
                     str_starts_with($rel, 'gates/') => 'gate',
                     str_starts_with($rel, 'stubs/') => 'stub',
-                    $rel === 'tests/Support/ZoneScanner.php' || $rel === 'tests/Support/TempFiles.php' || $rel === 'tests/Support/Discovery.php' || $rel === 'tests/Architecture/BoundariesTest.php' => 'tool',
+                    $rel === 'tests/Support/ZoneScanner.php' || $rel === 'tests/Support/TempFiles.php' || $rel === 'tests/Support/Discovery.php' || $rel === 'tests/Architecture/BoundariesTest.php' || $rel === 'tests/Architecture/RunTestsGateTest.php' => 'tool',
                     str_starts_with($rel, 'tests/') => 'test',
                     default => 'other',
                 };

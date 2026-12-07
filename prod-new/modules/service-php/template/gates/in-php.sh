@@ -25,5 +25,5 @@ tag="php-unit-dev:$sum"
 [ -z "${IN_PHP_DRY:-}" ] || { echo "$tag $php_image $composer_image"; exit 0; }
 docker image inspect "$tag" >/dev/null 2>&1 || docker build -q --target dev --build-arg "PHP_IMAGE=$php_image" --build-arg "COMPOSER_IMAGE=$composer_image" -t "$tag" -f "$unit/Dockerfile" "$unit" >/dev/null
 exec docker run --rm --init --cpus "${IN_PHP_CPUS:-2}" --memory "${IN_PHP_MEM:-2g}" --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges \
-  --network "${IN_PHP_NETWORK:-bridge}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer \
+  --network "${IN_PHP_NETWORK:-bridge}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer ${INFECTION_TIMEOUT:+-e INFECTION_TIMEOUT="$INFECTION_TIMEOUT"} \
   -v "$unit:/app" -w /app "$tag" "$@"

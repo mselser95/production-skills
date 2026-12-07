@@ -5,7 +5,7 @@ in the unit's own files (a loosened pin, a core import of the shell, a floating 
 adversary editing the gate. Every parse is a PARSE (JSON, INI, Dockerfile instructions, make recipes as argv,
 PHP tokens with comments and strings stripped); every allowlist fails closed. Env PHPCHECK_NEUTER=<rule> makes
 that rule return nothing while staying registered (used by tests/service-php-neuter.sh)."""
-import functools, hashlib, json, os, re, shlex, sys, xml.etree.ElementTree as ET
+import functools, hashlib, json, os, re, shlex, subprocess, sys, xml.etree.ElementTree as ET
 
 D = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else "."
 RULES = []
@@ -70,7 +70,7 @@ def wf_rel():
 # ---------------------------------------------------------------- the pinned file set
 SOURCE_DIRS = ("src", "tests", "public")  # only .php files
 EXPECTED = {
-    "gates/run-tests.php", "gates/assert-infection.php", "gates/repin.sh", "gates/policy.php", "gates/base-check.sh", "tests/Support/Verdict.php", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php",
+    "gates/run-tests.php", "gates/assert-infection.php", "gates/repin.sh", "gates/policy.php", "gates/base-check.sh", "tests/Support/Verdict.php", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "tests/Architecture/RunTestsGateTest.php",
     ".gitignore", ".php-cs-fixer.dist.php", "Dockerfile", "Makefile", "README.md", "composer.json", "composer.lock",
     "deptrac.yaml", "image.lock", "infection.json5", "phpstan.neon", "phpunit.xml.dist", "production.yaml", "unit.mk",
     ".github/workflows/php-unit.yml", "docker/Caddyfile", "docker/php-prod.ini", "gates/in-php.sh", "gates/image.sh",
@@ -182,7 +182,7 @@ SCRIPTS = {
     "boundaries": ["deptrac analyse --config-file=deptrac.yaml --no-progress --fail-on-uncovered", "php gates/policy.php"],
     "test": "php gates/run-tests.php",
     "coverage": "PROP_RUNS=20 XDEBUG_MODE=coverage phpunit --configuration phpunit.xml.dist --coverage-xml=build/coverage/coverage-xml --log-junit=build/coverage/junit.xml",
-    "mutation": ["@coverage", "php gates/assert-infection.php --clear build/infection-summary.log", "PROP_RUNS=20 infection --configuration=infection.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0", "php gates/assert-infection.php build/infection-summary.log"],
+    "mutation": ["@coverage", "php gates/assert-infection.php --clear build/infection-summary.log", "php gates/assert-infection.php --config infection.json5 .infection.run.json5", "PROP_RUNS=20 infection --configuration=.infection.run.json5 --coverage=build/coverage --skip-initial-tests --threads=2 --no-progress --min-msi=90 --min-covered-msi=95 --show-mutations=0", "php gates/assert-infection.php build/infection-summary.log"],
     "check": ["@fmt:check", "@stan", "@boundaries", "@test"],
 }
 REQUIRED_PROD = {"psr/http-message", "psr/http-server-handler", "psr/http-server-middleware", "psr/log", "nyholm/psr7", "open-telemetry/api", "open-telemetry/sdk"}
@@ -384,6 +384,22 @@ def workflow_caller():
     code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
     if not re.search(r"(?m)^  units:\s*$", code) or re.search(r"(?m)^\s*if:\s*[\"']?(false|0)[\"']?\s*$", code):
         fail(r, "monorepo-ci.yml has no `units` job or disables a job with `if: false`: this unit's gate would not run")
+        return
+    matrix = os.path.join(top, "scripts", "monorepo-ci-matrix.py")
+    if os.path.isfile(matrix):
+        # the root's own matrix script decides which units run: this unit's id must be in its output
+        uid = None
+        for l in listed:
+            m = re.search(r"id:\s*[\"']?([a-z][a-z0-9-]*)", l)
+            uid = m.group(1) if m else uid
+        try:
+            res = subprocess.run([sys.executable, "-I", "-B", matrix, top], capture_output=True, text=True, timeout=120, cwd=top)
+            ok = res.returncode == 0 and uid is not None and re.search(r'"id":"%s"' % re.escape(uid), res.stdout) is not None
+            why = (res.stderr.strip().split("\n") or [""])[0][:200]
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, why = False, str(e)[:200]
+        if not ok:
+            fail(r, "the root matrix does not include this unit: register the kind in the monorepo root (%s)" % (why or "its matrix script printed no entry for this unit"))
 
 
 # ---------------------------------------------------------------- phpstan.neon (a parsed subset)
@@ -799,31 +815,32 @@ ORIGINS = {  # package -> (owner/repo of BOTH source and dist, its autoload.file
 # PINS-BEGIN
 PINS = {
     ".github/workflows/php-unit.yml": "a4e8be5680c10fe352c2715787faf651b5cc5f1ad9a433dd6dc425a45a6e78c9",
-    ".gitignore": "7687dd92804852c195060ceea18edecb58b4130ae6449dc6b363f9e4ca08634e",
+    ".gitignore": "cf5befb95f23afb75272cb7a4ce09d4c44557c1486d22f4d6a8b38de6d719ba9",
     ".php-cs-fixer.dist.php": "e5ab3daee04b33496223ad4228380729d71dc642edad49b7e0c9bcc7785a6623",
     "Dockerfile": "1349b99ee8736237c0dfe90bb108c34952278263d5c80c0eb423bcc5f1860af1",
     "Makefile": "c5803a4f1d3f640b61b0656d088cf20c7ee865501da660d4c640ace2d46535a2",
     "deptrac.yaml": "71491aa602f7fc6c43c20fc02f50ba54aa8342eb18915c8a4ffe783c6eb361ef",
     "docker/Caddyfile": "6bf1eb5a3c9d27c1b1192537926e3a6d6d0621e35c2ce9121ddac3d7c7a14370",
     "docker/php-prod.ini": "f1c3b7aca7d79a0c7bf3efe3d7a63af4778136987c19fe0c6641ad56409c51a1",
-    "gates/assert-infection.php": "769e155e15291522555a08a5253ddc06ca1b2117031ef9ac1cb500950c2a498c",
+    "gates/assert-infection.php": "de94dac7226fb02ebcfa46f7a11a81227cb0ec298fcbdf5ca7ebb1ad14be61dd",
     "gates/base-check.sh": "ffda5867325151b65cab2234cfbfaf47e6a6a1b2e50b8b9d8cab5c79a3b25b42",
     "gates/image.sh": "1fb86480a7f159dc3efb16ec7d1ae5c72406c458fe5fc71556f474711f743d82",
-    "gates/in-php.sh": "6172423bf418d7a63b8b3c25e4ee7086c9a64cc1781bf2eb109d99e3a5755c5f",
+    "gates/in-php.sh": "49e066a3eba24dfbf59e162e2ccb59da7050d6a0ba82341bffa72a8287478e80",
     "gates/policy.php": "9a8fef6833a251ff165bc2e5bd3770e319d6ebd269586e18b9f33164ddda4b2d",
     "gates/repin.sh": "ef557b5c615a166bb9b37ac0cef9a7c03694adb77b6fa51a87390b3cd62db9ee",
-    "gates/run-tests.php": "75e1ab18ddb73d7062bdbdec041a3c8b99eaae2a89d7570f69c537df4345c0d2",
+    "gates/run-tests.php": "f0e29d276db347260a414f0cb04e8d593f7f0e315f26f1eb87205dd6c789af55",
     "gates/unit-check.sh": "c800cd0aee24574ca9d03a4e4e5ed68fa0a1776837d9bf815501cecfa69c9f32",
     "image.lock": "ab8793bdb47aee7661dce0dbac73cc5bebe6b15a18794298c8d132d71a2e11c9",
     "infection.json5": "4b1c30b76a7310ac8f05b0e139a1c6f1b323f242f5972f10667ea78f24948486",
     "phpstan.neon": "c5831f232850b2194abcd9dbb5655ae59ea94777c77dbe7f720e94bcb5655f47",
     "phpunit.xml.dist": "c8de55d737f3a07fcc82bdaf5de50ecf63c39778063df106238344f1c4df0967",
     "stubs/frankenphp.stub": "8e8e8f1f881f30b52c4e12da9d1cf9d8ca5c0f34eab0a67e89860c333e6f09c7",
-    "tests/Architecture/BoundariesTest.php": "4d533735944202a2262f0d7c5c7ad0e3fe4d4a70155064a588aa540da8288ebe",
+    "tests/Architecture/BoundariesTest.php": "986e1328a11c30a11bf6e869148a8af918108a82c55ae4c981eec08f0148e2bb",
+    "tests/Architecture/RunTestsGateTest.php": "754f30e97556591b31873c030e889f729633e83f1f9ec7965cc93f9b41e28ba9",
     "tests/Support/Discovery.php": "06d75671d6f61787ffc1dc5de3b04aa849c11470a1aa1b97de196c807e7006ff",
     "tests/Support/TempFiles.php": "f2397dca79b2b2f2c767a910fb327a9813ff06bf5197f4218547254a26722c08",
     "tests/Support/Verdict.php": "4293a3f29191537cd3b77fb4689d60b35e05968763c60397a3022bea47c92079",
-    "tests/Support/ZoneScanner.php": "82871a83e80302de5c9512124d203e0ef10d4f3f29d634c8ed88507f09a2268d",
+    "tests/Support/ZoneScanner.php": "9847fbfff4963246f5ab3de6fb31567b093d983446f51c3113874566c6e72483",
     "unit.mk": "e7e89636ecb01e78a60c81209eaeaa8d1bc1ce0f540214384a6f653d618c5876"
 }
 # PINS-END
@@ -1231,7 +1248,7 @@ def observability():
                 fail("metric-names", "%s: %s must be svc_<snake> and counter|gauge" % (rel, e["name"]))
 
 
-PIN_FILES = ["tests/Support/Discovery.php", "tests/Support/TempFiles.php", "gates/policy.php", "gates/run-tests.php", "tests/Support/Verdict.php", "gates/assert-infection.php", "gates/repin.sh", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "Makefile", "unit.mk", "Dockerfile", "image.lock", ".gitignore", "gates/in-php.sh", "gates/image.sh", "gates/unit-check.sh", ".github/workflows/php-unit.yml", "docker/php-prod.ini", "docker/Caddyfile", "phpstan.neon", "deptrac.yaml", "infection.json5", "phpunit.xml.dist", ".php-cs-fixer.dist.php", "stubs/frankenphp.stub"]
+PIN_FILES = ["tests/Support/Discovery.php", "tests/Support/TempFiles.php", "gates/policy.php", "gates/run-tests.php", "tests/Support/Verdict.php", "gates/assert-infection.php", "gates/repin.sh", "gates/base-check.sh", "tests/Support/ZoneScanner.php", "tests/Architecture/BoundariesTest.php", "tests/Architecture/RunTestsGateTest.php", "Makefile", "unit.mk", "Dockerfile", "image.lock", ".gitignore", "gates/in-php.sh", "gates/image.sh", "gates/unit-check.sh", ".github/workflows/php-unit.yml", "docker/php-prod.ini", "docker/Caddyfile", "phpstan.neon", "deptrac.yaml", "infection.json5", "phpunit.xml.dist", ".php-cs-fixer.dist.php", "stubs/frankenphp.stub"]
 
 
 def norm(rel):

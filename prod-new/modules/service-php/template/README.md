@@ -121,4 +121,21 @@ After a DELIBERATE edit of a pinned file or of `composer.lock` run `gates/repin.
   test makes the gate print ok. So an attacker who gets arbitrary code past the test-source rule can forge the verdict, which is why
   that rule (ZoneScanner, Discovery, run-tests.php) is pinned infrastructure covered by the base-ref check. Path literals into
   `/proc`, `/dev`, `/sys` and `php://` other than memory/temp are refused in tests.
+* The allowlist names CLASSES, never namespace prefixes (only the unit's own `App\`): `Psr17Factory`, OpenTelemetry writers, Eris
+  listeners, `DOMDocument`, `simplexml_load_string` with flags, `expectOutputString`/`setOutputCallback` and every file-writing
+  method are refused. A test class must extend `TestCase` directly and may use no trait but `Eris\TestTrait`: PHPUnit runs
+  inherited and trait methods that discovery cannot see.
+* Three layers, each proven alone: (1) the judged child runs in a private COPY of the unit with every write bit removed, caches
+  and report in a work directory outside it (a test that writes anywhere in the tree errors; the gate refuses to run as root,
+  where write bits bind nothing); (2) the parent loads `Verdict`, `Discovery` and the parser, parses the tests and hashes the gate
+  files against the PINS table BEFORE any child starts, and re-hashes before judging, so a changed gate file is red even without
+  layer 1; (3) the allowlist above. `tests/Architecture/RunTestsGateTest.php` drives the real `gates/run-tests.php` over hostile
+  fixture suites (a suite that cannot fail is red by the canary and green once the canary leg is cut out; a write to the tree; a
+  forged judge with layer 1 removed).
+* `INFECTION_TIMEOUT` (seconds, 10..600, default 60) sets the per-mutant timeout of `make verify` (`gates/assert-infection.php
+  --config` writes the untracked `.infection.run.json5` from the pinned config). On a loaded host raise it, e.g.
+  `INFECTION_TIMEOUT=180 make verify`; a timed-out mutant still fails the gate, it is never counted as killed.
+* `workflow-caller` in a managed monorepo also runs the root's `scripts/monorepo-ci-matrix.py` and requires this unit's id in its
+  output. Until the root registers the kind (php as an allowed service language in `scripts/monorepo_check.py` KINDS and in
+  `VERIFY_RUNS_CHECK_FAST` of `scripts/monorepo-ci-matrix.py`) that script refuses the unit and the rule says so.
 * Readiness during drain: `/readyz` answers 503 as soon as the file `APP_DRAIN_FILE` exists (the pre-stop hook touches it).

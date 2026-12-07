@@ -6,3 +6,4 @@ build/
 .env
 .env.*
 .deptrac.cache
+.infection.run.json5
