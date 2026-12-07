@@ -49,3 +49,10 @@ Model to copy: `prod-new/modules/db-mongo/` (29 files, 66 KB). Read ALL of it fi
 - Schema rules must cover ALTER and CTAS, not only CREATE TABLE with a column list.
 - The module manifest rule runs only behind an explicit `--manifest` flag: the assembler never ships module.json, so the shipped `make check-fast` must pass without it. Prove the unit's shipped check in an ASSEMBLED repo, both layouts.
 - Old-vs-new statistical comparisons: 2 000 samples per cell minimum; 200 hides a 1 % regression.
+
+## Fourth lesson (PRs #84/#85, 2026-12-07) — what CI demands of a new module beyond its own selftest
+- Every new suite under `scripts/tests/` needs a row in `benchmarks/mutation-baseline.md` (count = the number before the suite's last "ok") and the total updated to the sum of rows; the attest job fails on a suite with no row. A module's own selftest under `prod-new/modules/<id>/scripts/tests/` is NOT globbed there, but needs its row in `benchmarks/selftest-weights.tsv`.
+- The module selftest prints `manifest cases: run|skipped (...)` and honours `SELFTEST_ANNOUNCE_ONLY=1`; the check takes `--manifest`; the module is added to the table in `scripts/tests/lib/assembled-unit.sh` (a module shipping check-fast and in no list fails `assembled-unit-db-selftest.sh`).
+- A test that needs N processes "queued behind a lock" must have each process SIGNAL readiness (ready-file), never sleep: a 0.15 s sleep failed 1 in 8 under load.
+- Mutant cases that re-run a whole property/behaviour suite add up: each mutant runs only the cell it must turn red. The eval `core` leg hit its 10-minute CI limit this way.
+- Time budget: a suite over 15 s wall is reported as over budget; design the selftest so the check's cases share one fixture copy.
