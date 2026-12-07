@@ -12,3 +12,14 @@ The first .NET module was rejected: 23 of 32 bypasses passed its hermetic check 
 8. `make verify` whole, the audit target and the image targets are RUN at least once; never-run is reported as never-run.
 9. Shutdown test holds a request in flight; config rejects drain > shutdown timeout. A hand-rendered metrics endpoint needs correct exposition for counters, gauges, histograms, with tests; prefer the maintained exporter.
 10. The author tries ten bypasses of their own and reports them.
+
+## Second lesson (service-dotnet review 2, 2026-12-07): pin infrastructure by content, parse only what developers edit
+
+Allowlisting by parsing closed the first 23 bypasses and 16 of 24 fresh ones still passed: hand parsers of Makefile, Dockerfile, workflow YAML, shell and build XML cannot be closed one construct at a time (target-specific variables, `; exit 0`, `env: MAKEFLAGS: -i`, `shell: true {0}`, flow-style steps, `-e Property=…` into the build container, `RUN a; sed …`).
+
+11. Infrastructure files nobody has a reason to edit (Makefile, unit.mk, Dockerfile, gates/*, workflow, root build settings, lint config, package-source config, tool manifests, image.lock) are PINNED BY sha256 in the check, computed with the slot tokens normalised. Any edit fails with "pinned infrastructure: change the template and update the pin in the same change". Parsers remain only for files developers edit daily (project files, dependency versions, lock files, sources).
+12. Environment is configuration for most build tools (MSBuild properties, GRADLE_OPTS / ORG_GRADLE_PROJECT_*, COMPOSER_*, BUNDLE_*, RUBYOPT, PHP_INI_SCAN_DIR, NODE_OPTIONS): the gate script passes an explicit allowlist of environment names into the build container and clears the rest; a real build with a hostile variable set must stay red on a planted violation.
+13. Build outputs and generated-code markers are escapes: any tracked file under the build-output dirs fails; headers/attributes/suffixes that make the analyser skip a file fail.
+14. The workflow never skips to green in the single-repo layout: a missing marker file is a failure. Say what protects the gate script and workflow from a PR that edits them (pins + CODEOWNERS/branch protection) and whether it is enforced by code.
+15. A mutation threshold met with zero margin is not met: kill the survivors or justify each; set the break value below the achieved score with real margin.
+16. README "Changing the unit": the steps and the regenerate command for adding a dependency, a source file, a project, an env var. A gate that blocks day-two work without a documented path gets disabled.
