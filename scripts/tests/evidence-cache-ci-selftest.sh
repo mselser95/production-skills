@@ -181,10 +181,10 @@ t_dnorow() { # (h) a suite with NO row is never cached: it runs every time
   er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
   check "a suite with no row is executed again (design: uncached)" "0 2 yes" "$RC $(cnt2 norow) $(line2 norow ok)"
 }
-t_dslice() { # first slice: a MEASURED row outside prod-new/modules/*/scripts/tests/ is not cached yet
+t_dslice() { # a MEASURED row outside prod-new/modules/*/scripts/tests/ is cached too: the rule is the row, not the directory
   newcase2 dslice; warm
   er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
-  check "a measured row outside the module-local glob is executed again (slice)" "0 2 yes" "$RC $(cnt2 outside) $(line2 outside ok)"
+  check "a measured row outside the module-local glob is served from the cache (HIT, the suite did not run)" "0 1 yes" "$RC $(cnt2 outside) $(line2 outside cached)"
 }
 t_dguard() { # (d) the guard for (c): suite-inputs-check fails a suite that reads a file no pathspec of its row covers
   if ! command -v strace >/dev/null 2>&1; then echo "  SKIP guard: strace is not installed here (not counted; run it in the CI image)"; return 0; fi
@@ -197,8 +197,9 @@ t_dguard() { # (d) the guard for (c): suite-inputs-check fails a suite that read
   check "contrast: declaring it makes the same suite pass the check" "0" "$rc"
 }
 # ---- the ATTEST accepts a cache hit (blocker 1): shards in CI readonly mode, then --attest on the collected evidence ----
-mkrec3() { # DEST: the real recorder with ONE aggregate gate, the module-local glob, an empty CACHED_SUITES (the tsv decides)
-  R_GATES='  "probe-selftests|bash gates/agg.sh"' R_GLOBS="  'prod-new/modules/*/scripts/tests/*-selftest.sh'" awk '
+mkrec3() { # DEST: the real recorder with ONE aggregate gate, the module-local and scripts/tests globs, an empty CACHED_SUITES (the tsv decides)
+  R_GATES='  "probe-selftests|bash gates/agg.sh"' R_GLOBS="  'prod-new/modules/*/scripts/tests/*-selftest.sh'
+  'scripts/tests/*-selftest.sh'" awk '
     /^(GATES|SUITE_GLOBS|SUITE_TEMPLATE|SUITE_REQUIRED|CACHED_SUITES)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=("
       if (n == "GATES") print ENVIRON["R_GATES"]; if (n == "SUITE_GLOBS") print ENVIRON["R_GLOBS"]; print ")"; skip = 1; next }
     skip { if ($0 ~ /^\)/) skip = 0; next }
@@ -245,6 +246,22 @@ t_attestkey() { # a well-formed hit record whose key is not the lookup key its s
   sed 's/a-selftest.sh\t[0-9a-f]\{12\}/a-selftest.sh\tffffffffffff/' "$(HITS)" > "$C/h.m" && cp "$C/h.m" "$(HITS)"; attest3
   check "a made-up (well-formed) key in a hit record: RED, names the suite and the reason" "1 yes yes" "$ARC $(has 'its cache hit record') $(has 'a-selftest.sh')"
 }
+t_attestkeyrun() { # the lookup-key line of ANOTHER run must not satisfy a hit: only a key line of THIS run vouches for the record
+  newcase3 attestkeyrun; shards3
+  sed 's/\tr1$/\tr0/' "$C/ev/cache-keys.tsv" > "$C/k.m" && cp "$C/k.m" "$C/ev/cache-keys.tsv"
+  check "the key lines now name another run (r0), the hit records still name r1" "0" "$(grep -c '	r1$' "$C/ev/cache-keys.tsv" || true)"
+  attest3
+  check "a key line of another run does not vouch for a hit record: RED, names the suite" "1 yes yes" "$ARC $(has 'its cache hit record') $(has 'a-selftest.sh')"
+}
+t_attestoutside() { # the attest accepts a hit for a measured suite OUTSIDE the module glob (the rule is the row), and still refuses a `.` one
+  newcase3 attestoutside
+  mkdir -p "$R/scripts/tests"; printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/scripts/tests/o-selftest.sh"
+  printf 'scripts/tests/o-selftest.sh\tdata/in.txt\n' >> "$R/benchmarks/suite-inputs.tsv"; printf 'scripts/tests/o-selftest.sh\t2\n' >> "$R/benchmarks/selftest-weights.tsv"
+  ( cd "$R" && git add -A && git commit -qm outside ) >/dev/null 2>&1
+  ( cd "$R" && capped 60 env GATE_CACHE=on bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/warm2.out" 2>&1
+  shards3; attest3
+  check "an outside-the-glob measured suite is a recorded hit and the attest is green" "0 yes" "$ARC $(has 'attested from cache: 3 suite(s)')"
+}
 t_attestboth() { # an executed line AND a hit record for one suite is contradictory evidence: RED
   newcase3 attestboth; printf 'two\n' > "$R/data/in.txt"; ( cd "$R" && git add -A && git commit -qm edit ) >/dev/null 2>&1; shards3
   local k; k=$(awk -F'\t' '$2 ~ /a-selftest/ { print $3; exit }' "$C/ev/cache-keys.tsv")
@@ -276,6 +293,21 @@ t_cilist() { # which rows are traced: none when nothing relevant changed, the ch
   ( cd "$R" && git reset -q --hard base && printf '# c\n' >> benchmarks/suite-inputs.tsv && git commit -qam tsv ) >/dev/null 2>&1
   check "the tsv changed: every cached row is traced" "a-selftest.sh b-selftest.sh " "$(cilist)"
 }
+t_cishard() { # --shard I/N splits the traced rows (each suite in exactly one shard); a suite outside prod-new/modules is traced too
+  newcase4 cishard
+  mkdir -p "$R/scripts/tests"; printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/scripts/tests/c-selftest.sh"
+  printf 'scripts/tests/c-selftest.sh\tscripts/tests/c-selftest.sh\tdata/in.txt\ttool:bash\n' >> "$R/benchmarks/suite-inputs.tsv"; ( cd "$R" && git add -A && git commit -qm c && git tag base2 && printf '# c\n' >> benchmarks/suite-inputs.tsv && git commit -qam tsv ) >/dev/null 2>&1
+  local all s0 s1 s2
+  all=$(cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base2 --list 2>&1 </dev/null | sed 's#prod-new/modules/m1/scripts/tests/##' | tr '\n' ' ')
+  check "the tsv changed: a suite outside the module glob is traced with the module ones" "a-selftest.sh b-selftest.sh scripts/tests/c-selftest.sh " "$all"
+  s0=$(cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base2 --list --shard 0/2 2>&1 </dev/null | sed 's#prod-new/modules/m1/scripts/tests/##' | tr '\n' ' ')
+  s1=$(cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base2 --list --shard 1/2 2>&1 </dev/null | sed 's#prod-new/modules/m1/scripts/tests/##' | tr '\n' ' ')
+  check "shard 0/2 and 1/2 together are every traced suite, each once" "a-selftest.sh scripts/tests/c-selftest.sh |b-selftest.sh " "$s0|$s1"
+  s2=$(cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base2 --list --shard 2/2 2>&1 </dev/null); local rc=$?
+  check "--shard 2/2 (I >= N) is a usage error, exit 2" "2" "$rc"
+  s2=$(cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base2 --list --shard 3/4 2>&1 </dev/null | tr '\n' ' ')
+  check "a shard with nothing in it says so and exits 0" "yes" "$([[ "$s2" == *"nothing to trace"* ]] && echo yes || echo no)"
+}
 t_citrace() { # the step is RED naming the file when a suite reads something its row does not declare (needs strace; a missing strace is exit 2)
   if ! command -v strace >/dev/null 2>&1; then echo "  SKIP citrace: strace is not installed here (not counted; the CI job installs it)"; return 0; fi
   newcase4 citrace
@@ -284,7 +316,7 @@ t_citrace() { # the step is RED naming the file when a suite reads something its
   check "a changed cached suite that reads an undeclared file: RED, names the file" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
 }
 
-CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestboth cilist citrace"
+CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citrace"
 
 run_cases() {
   local c
@@ -304,7 +336,9 @@ dot-row-accepted@@tsvdot=  :@@ddot
 no-row-accepted@@tsvnorow=  :@@dnorow
 readonly-upgraded-to-on@@modepass=      tl=$(GATE_CACHE=on bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?@@dmiss
 verify-downgraded-to-readonly@@modepass=      tl=$(GATE_CACHE=readonly bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$?@@dverify
-slice-glob-removed@@slice=  :@@dslice
+outside-rows-refused@@slice=  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac@@dslice
+attest-refuses-outside-rows@@slice2=  case "$1" in prod-new/modules/*/scripts/tests/*-selftest.sh) ;; *) return 1 ;; esac@@attestoutside
+key-line-of-another-run-accepted@@keyrun=  kk=""; [[ ! -f "$kf" ]] || kk=$(awk -F'\''\t'\'' -v t="$1" -v run="$EVIDENCE_RUN_ID" '\''NF == 4 && $1 == "v1" && $2 == t { print $3 }'\'' "$kf") # MUT:keyrun@@attestkeyrun
 attest-ignores-hits@@hitused=    if false; then@@attest
 forged-record-accepted@@hitforged=    :@@attestforged
 key-compare-removed@@keycmp=  :@@attestkey

@@ -42,9 +42,11 @@ scripts/tests/assemble-multi-unit-selftest.sh	8
 scripts/tests/assembled-unit-db-selftest.sh	4
 scripts/tests/assembled-unit-mysql-selftest.sh	14
 scripts/tests/assembled-unit-mongo-verify-selftest.sh	5
-scripts/tests/assembled-unit-sqlite-verify-selftest.sh	40
-scripts/tests/assembled-unit-mysql-verify-selftest.sh	19
-scripts/tests/assembled-unit-broker-cache-selftest.sh	21
+scripts/tests/assembled-unit-sqlite-verify-selftest.sh	22
+scripts/tests/assembled-unit-mysql-verify-selftest.sh	4
+scripts/tests/assembled-unit-broker-cache-selftest.sh	10
+scripts/tests/assembled-unit-clickhouse-selftest.sh	14
+scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	19
 scripts/tests/assemble-parity-selftest.sh	22
 scripts/tests/changeset-check-selftest.sh	2
 scripts/tests/ds-gallery-selftest.sh	58
@@ -70,6 +72,8 @@ scripts/tests/monorepo-root-tail-selftest.sh	52
 scripts/tests/mutation-baseline-selftest.sh	4
 scripts/tests/plan-dag-selftest.sh	8
 scripts/tests/pr-workflow-graph-selftest.sh	1
+scripts/tests/registration-parity-selftest.sh	4
+scripts/tests/repo-units-selftest.sh	2
 scripts/tests/run-once-fail-lines-selftest.sh	6
 scripts/tests/run-once-selftest.sh	7
 scripts/tests/selftest-pool-selftest.sh	16
@@ -94,8 +98,9 @@ prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh	2
 prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	4
 prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	4
 prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	4
+prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	11
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	9
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	5
+prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	49
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	6
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	6

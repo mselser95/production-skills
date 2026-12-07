@@ -4,7 +4,7 @@ cite: paper:design-implementation-modern-column
 evidence: moderate
 thresholds: derived
 decision: keep analytical queries off the transactional store and pick replica, embedded engine, columnar warehouse or lakehouse by data size and freshness need
-tools: db-postgres
+tools: db-postgres, db-clickhouse
 related: single-node-before-distributed, observability-from-day-one
 ---
 ## When
@@ -36,4 +36,5 @@ Reverse when the embedded engine on a replica snapshot meets the freshness budge
 ## Alternatives
 - Read replica of the transactional database, built with db-postgres: wins for small data and a freshness budget of seconds.
 - Embedded engine over exported files, built with db-postgres as the source: wins up to one box of data and a freshness budget of hours.
-- Columnar warehouse or lakehouse: none in tree; build outside the module set, feeding from db-postgres.
+- Columnar store, built with db-clickhouse as one separate server (single node, no Keeper, no replication; its README states what changes to scale out): wins when the data fits one box and scans outgrow a replica, with a freshness budget of minutes. Ingestion is the application's, in large batches; the tree ships no feed from db-postgres (no CDC).
+- Open table format on object storage (lakehouse): none in tree; build outside the module set, feeding from db-postgres.

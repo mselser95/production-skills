@@ -71,6 +71,7 @@ scripts/tests/monorepo-root-tail-selftest.sh	.
 scripts/tests/mutation-baseline-selftest.sh	.
 scripts/tests/plan-dag-selftest.sh	.
 scripts/tests/pr-workflow-graph-selftest.sh	.
+scripts/tests/registration-parity-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
 scripts/tests/selftest-pool-selftest.sh	.
@@ -89,9 +90,7 @@ prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	prod-n
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	.
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	.
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	.
-# UNMEASURED ON PURPOSE (`.`): the strace trace of this suite takes 271 s (measured, 2 CPUs), near the suite's own 280 s limit; the tracer fails a suite that
-# exits non-zero under strace, so a narrow row here would make the `suite-inputs` job fail from slowness, not from a finding. Uncached beats unprovable.
-prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	.
+prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	prod-new/modules/broker-kafka
 prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	prod-new/modules/broker-nats	tool:seq
 prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh	prod-new/modules/broker-sqs	tool:tar
 prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	prod-new/modules/cache-memcached
@@ -99,9 +98,11 @@ prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	.
 prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	prod-new/modules/db-mongo	tool:mv
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	prod-new/modules/infra-ansible
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	prod-new/modules/infra-kubernetes	tool:env	tool:ln	tool:mv	tool:sha256sum
-# UNMEASURED ON PURPOSE (`.`): traced it takes 280 s (measured, 2 CPUs), at the 280 s limit the measurement used; same reason as broker-kafka above.
-prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	.
+prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	prod-new/modules/infra-terraform	tool:mv	tool:tar
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	.
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	prod-new/modules/service-node
 scripts/tests/validate-demo-selftest.sh	.
 scripts/tests/module-rules-test-selftest.sh	.
+scripts/tests/assembled-unit-clickhouse-selftest.sh	.
+scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	.
+prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	.

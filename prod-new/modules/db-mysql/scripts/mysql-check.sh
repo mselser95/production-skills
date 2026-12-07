@@ -225,10 +225,16 @@ def _main(R, MANIFEST, ONLY):
         try:
             if json.loads(rd(R + "/module.json")) != WANT: fail("MODULE-JSON", "manifest differs from the db-mysql contract")
         except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
-    # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
+    # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit (flow or block entries, keys in any order).
     if os.path.isfile(R + "/repo.yaml"):
-        if not re.search(r"^\s*-\s*\{\s*id:\s*\"mysql\",\s*kind:\s*\"database\",\s*language:\s*\"mysql\",\s*path:\s*\"mysql\"\s*\}", rd(R + "/repo.yaml"), re.M):
-            fail("REPO-YAML", "repo.yaml has no unit database/database/mysql path mysql")
+        sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts")
+        try: import repo_units
+        except Exception as e: repo_units = None; fail("REPO-YAML", "scripts/repo_units.py is missing or unreadable (%s); a repo.yaml cannot be checked without it" % e)
+        if repo_units is not None:
+            try:
+                if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "mysql", "kind": "database", "language": "mysql", "path": "mysql"}):
+                    fail("REPO-YAML", "repo.yaml has no unit database/database/mysql path mysql")
+            except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
 
     # IMAGE-PIN / STALE
     il = lock(M + "/image.lock"); ol = lock(O + "/image.lock")
@@ -535,7 +541,8 @@ def _main(R, MANIFEST, ONLY):
             if PRIV.search(ln): fail("ROLE", "%s: SQL privilege statement in a shell file (only bootstrap/10-roles.sql may): %s" % (p[len(R)+1:], ln.strip()[:60]))
 
     # ---------- TREE: the unit's directory listing is an allowlist (compose reads override/.env files, mariadbd reads option files) ----------
-    MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh"]
+    MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh",
+                      "scripts/repo_units.py"]   # repo_units.py is the shared repo.yaml parser (identical in every module; a python file, so it is not scanned as shell)
     if MANIFEST and ONLY in ("", "TREE"):
         for dp, dn, fn in os.walk(R + "/scripts"):
             for f in fn:
@@ -596,7 +603,8 @@ def _main(R, MANIFEST, ONLY):
             files_ += [os.path.join(dp, f) for f in fn if f.endswith(".sh")]
         # scripts/ is shared with other units in an assembled repo: scan the files THIS module ships (the fixed list below); in the module tree
         # (--manifest) scan every scripts/**.sh, and the TREE rule refuses any file that is not on the list, so a new script cannot ship unscanned
-        for f_ in MODULE_SCRIPTS: files_.append(R + "/" + f_)
+        for f_ in MODULE_SCRIPTS:
+            if f_.endswith(".sh"): files_.append(R + "/" + f_)
         if MANIFEST:
             for dp, dn, fn in os.walk(R + "/scripts"):
                 files_ += [os.path.join(dp, f) for f in fn if f.endswith(".sh")]

@@ -1,0 +1,26 @@
+# Overlay: a Prometheus server that scrapes the server's built-in endpoint and the backup-freshness handler. Its login (user monitor)
+# is read from the secret file; no password is in this file.
+services:
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/tmp/tsdb
+      - --web.listen-address=:9090
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 200
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    secrets: [ch_ca, ch_monitor_password]
+secrets:
+  ch_ca:               { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_ca" }
+  ch_monitor_password: { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_monitor_password" }

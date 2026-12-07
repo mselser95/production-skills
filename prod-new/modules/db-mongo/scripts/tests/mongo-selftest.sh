@@ -16,10 +16,15 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
   printf '%s\n' "$s" > "$f"; }
 fresh() { rm -rf "$T/m"; mkdir -p "$T/m"; cp -R "$MOD/." "$T/m/"; }
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
+# same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
+CNT=${SELFTEST_COUNT_ONLY:-}
+if [ -z "$CNT" ]; then
 out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; else echo "FAIL control: $out" | head -n 8; bad=1; fi
+fi
 mut() { # mut RULE 'shell mutation'
-  total=$((total+1)); fresh
+  total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
   if ! (cd "$T/m" && eval "$2") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
   if grep -q "^FAIL $1:" <<<"$o"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
@@ -28,6 +33,8 @@ mut() { # mut RULE 'shell mutation'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.tag = 8.0.34" "mongo.tag = latest"'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.digest = sha256:b992" "mongo.digest = sha256:zz"'
 mut PIN-COMPOSE    'sub mongo/compose.yml "8.0.34@" "8.0.33@"'
+mut REPO-YAML      'printf "units:\n  - id: other\n    kind: database\n    language: mongodb\n    path: mongo\n    meta:\n      id: mongo\n" > repo.yaml'
+mut REPO-YAML      'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
 mut STALE          'sub mongo/image.lock "verified_utc = 2026-12-04" "verified_utc = 2020-01-01"'
 mut CONF-AUTH      'sub mongo/conf/mongod.conf "authorization: enabled" "authorization: disabled"'
 mut CONF-TLS       'sub mongo/conf/mongod.conf "mode: requireTLS" "mode: allowTLS"'
@@ -70,5 +77,6 @@ mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "&retryReads=true" "&w=majority"'
 mut QUERIES        'sub mongo/queries/items.json "\"name\": \"recent-by-qty\"" "\"name\": \"by-sku\""'
 mut QUERIES        'sub mongo/indexes/items.json "\"name\": \"qty_1_createdAt_-1\"" "\"name\": \"sku_1\""'
 mut QUERIES        'sub mongo/indexes/items.json "\"key\": { \"qty\": 1, \"createdAt\": -1 }" "\"key\": { \"sku\": 1 }"'
+[ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]

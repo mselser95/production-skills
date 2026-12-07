@@ -26,12 +26,17 @@ addf()  { touch_ "$1"; mkdir -p "$(dirname "$D/$1")"; printf '%s\n' "$2" > "$D/$
 restore() { local f; for f in $TOUCHED; do if [ -f "$ROOT/$f" ]; then cp "$ROOT/$f" "$D/$f"; else rm -f "$D/$f"; fi; done; TOUCHED=""; }
 
 # control: same copy procedure, no change
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
+# same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
+CNT=${SELFTEST_COUNT_ONLY:-}
+if [ -z "$CNT" ]; then
 out="$(bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
 if [ $rc -ne 0 ] || ! printf '%s' "$out" | grep -q '^cache-check: OK'; then echo "CONTROL RED (fix the module first):"; printf '%s\n' "$out" | head -n 15; exit 1; fi
 echo "control: GREEN ($(printf '%s' "$out" | tail -n 1))"
+fi
 
 mut() { # mut <name> <TAG> <mutation function name> [env assignment]
-  n=$((n+1)); TOUCHED=""
+  n=$((n+1)); [ -z "$CNT" ] || return 0; TOUCHED=""
   "$3"
   local changed=0 f
   for f in $TOUCHED; do { [ -f "$ROOT/$f" ] && cmp -s "$ROOT/$f" "$D/$f"; } || changed=1; done
@@ -171,6 +176,7 @@ mut "Makefile loses verify"            MAKE            m_make
 [ -z "$MANI" ] || mut "module.json unit_kind wrong"      MANIFEST        m_manifest
 [ -z "$MANI" ] || mut "module.json unit path wrong"      MANIFEST        m_unitkind
 
+[ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # every mut call + the bogus-selector case
 n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
 if [ $rc -eq 2 ]; then red=$((red+1)); echo "RED      unknown CACHE_CHECK_ONLY=bogus -> rc 2"; else bad=$((bad+1)); echo "NOT-RED  unknown CACHE_CHECK_ONLY (rc=$rc)"; fi
 echo "cache-selftest: $red ok (mutations RED of $n), not-red/vacuous $bad"

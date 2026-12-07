@@ -1,0 +1,105 @@
+# Dev / CI topology: ONE ClickHouse node, no replication, so NO ClickHouse Keeper (Keeper only coordinates replicated tables
+# and distributed DDL; add it, three nodes of it, with the first ReplicatedMergeTree table - see README). TLS on the native and
+# HTTPS ports, every plaintext port removed, secrets are files, never env. The one administrative account (ch_admin) answers on
+# loopback only: the one-shot bootstrap job shares the server's network namespace to reach it, makes the SQL roles and
+# accounts, then runs the migrations as app_migrator. Host ports, if any, are loopback.
+name: dbclickhouse
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.45.6@sha256:7a5c190c9cc314f703631bfe7d3ccc03a2e79fddc6ca5310d54fa88dd50e6136
+    # the image's own entrypoint would write a default user file; we run the server binary directly with our own config
+    entrypoint: ["clickhouse-server", "--config-file=/etc/clickhouse-server/config.xml"]
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 1000
+    ports:
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT:-}:9440"
+      - "127.0.0.1:${CLICKHOUSE_HTTPS_PORT:-}:8443"
+    environment:
+      HOME: /tmp
+    tmpfs: ["/tmp", "/var/log/clickhouse-server:size=64m,uid=101,gid=101,mode=0750"]
+    volumes:
+      - ch-data:/var/lib/clickhouse
+      - backups:/backups
+      - ./conf/config.d/docker_related_config.xml:/etc/clickhouse-server/config.d/docker_related_config.xml:ro
+      - ./conf/config.d/10-hardening.xml:/etc/clickhouse-server/config.d/10-hardening.xml:ro
+      - ./conf/users.d/10-users.xml:/etc/clickhouse-server/users.d/10-users.xml:ro
+      - ./bootstrap:/bootstrap:ro
+    secrets: [ch_ca, ch_server_cert, ch_server_key, ch_admin_hash, ch_admin_password]
+    healthcheck:
+      # a real query over verified TLS as the loopback-only admin: green only when the TLS listener serves
+      test: ["CMD", "sh", "/bootstrap/healthcheck.sh"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 5s
+  bootstrap:
+    # One-shot: roles and accounts (ch_admin, loopback), then the migrations (app_migrator, app_ledger) over TLS.
+    image: clickhouse/clickhouse-server:26.8.45.6@sha256:7a5c190c9cc314f703631bfe7d3ccc03a2e79fddc6ca5310d54fa88dd50e6136
+    entrypoint: ["bash", "/bootstrap/init.sh"]
+    network_mode: "service:clickhouse"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    restart: "no"
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      HOME: /tmp
+      MIGRATIONS_DIR: /migrations
+      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+    secrets: [ch_ca, ch_admin_password, ch_app_rw_password, ch_app_ro_password, ch_migrator_password, ch_ledger_password, ch_monitor_password, ch_backup_password]
+  backup:
+    # One-shot: `bash bootstrap/dc.sh --profile backup run --rm backup` runs BACKUP ... TO Disk('backups', ...) as the backup account.
+    image: clickhouse/clickhouse-server:26.8.45.6@sha256:7a5c190c9cc314f703631bfe7d3ccc03a2e79fddc6ca5310d54fa88dd50e6136
+    entrypoint: ["bash", "/bootstrap/backup.sh"]
+    network_mode: "service:clickhouse"
+    profiles: ["backup"]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    restart: "no"
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      HOME: /tmp
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+    secrets: [ch_ca, ch_backup_password]
+volumes:
+  ch-data: {}
+  # A host directory (an existing, empty one you own; on Linux chown it to 101:101): backups must outlive the stack.
+  backups:
+    driver: local
+    driver_opts: { type: none, o: bind, device: "${BACKUP_HOST_DIR:-${PWD}/backups}" }
+secrets:
+  ch_ca:                { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_ca" }
+  ch_server_cert:       { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_server_cert" }
+  ch_server_key:        { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_server_key" }
+  ch_admin_hash:        { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_admin_hash" }
+  ch_admin_password:    { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_admin_password" }
+  ch_app_rw_password:   { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_app_rw_password" }
+  ch_app_ro_password:   { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_app_ro_password" }
+  ch_migrator_password: { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_migrator_password" }
+  ch_ledger_password:   { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_ledger_password" }
+  ch_monitor_password:  { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_monitor_password" }
+  ch_backup_password:   { file: "${CLICKHOUSE_SECRETS_DIR:-./secrets}/ch_backup_password" }

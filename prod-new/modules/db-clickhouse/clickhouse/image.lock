@@ -1,0 +1,13 @@
+# clickhouse/image.lock - the ONE tested ClickHouse image. Line oriented `key = value`, `#` comments.
+# Read by scripts/clickhouse-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
+#
+# Policy: ClickHouse server (Apache-2.0), a long-term-support line. On 2026-12-07 the monthly releases are at 26.11; the LTS lines are
+# the March and August releases, so 26.8 is the current LTS. The pin is the newest 26.8.x patch that is at least 7 days old: 26.8.45.6
+# (2026-11-23). Digest = `docker buildx imagetools inspect clickhouse/clickhouse-server:26.8.45.6`. Stay on one line per deployment.
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-07
+
+clickhouse.image = clickhouse/clickhouse-server
+clickhouse.tag = 26.8.45.6
+clickhouse.digest = sha256:7a5c190c9cc314f703631bfe7d3ccc03a2e79fddc6ca5310d54fa88dd50e6136

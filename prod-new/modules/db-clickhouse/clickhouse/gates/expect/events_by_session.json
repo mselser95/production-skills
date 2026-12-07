@@ -1,0 +1,3 @@
+{"query": "events_by_session",
+ "params": {"session": "s77"},
+ "reads": [{"table": "app.events", "node": "app.events", "index": "Skip", "name": "idx_session", "max_selected_ratio": 0.35}]}
