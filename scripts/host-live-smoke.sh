@@ -9,8 +9,14 @@
 # parse_claude.py / parse_codex.py). So after installing, a per-run random nonce n2 is appended to the INSTALLED
 # prod-scout definition ("end your answer with the line AGENT-NONCE:<n2>"); n2 is never in the prompt, argv or
 # env. agent-reachable = yes only if the answer contains AGENT-NONCE:<n2>: a bare model WITHOUT file access cannot know it.
-# NOT proven (the evidence says so: host-loaded): that the host loaded the agent; a model with file tools can read n2 from
-# the installed file, and closing that needs an adapter change.
+# The adapters get `--smoke-dispatch <file>` (10th/11th args): claude also allows the subagent tool (Agent, and Task for older CLIs),
+# codex drops --ephemeral; the adapter records what it allowed in <file>. The evidence file carries a `diagnosis:` line:
+# reachable | answered-without-dispatch | dispatch-unknown | answered-directly | no-file-access | host-error | empty-answer.
+# reachable needs the nonce in the answer AND an observed subagent dispatch (evidence line `dispatch-observed: yes|no|unknown`),
+# read from the host's own structured output that the adapter copies to <record-file>.events (see dispatch_observed below).
+# A token in the answer alone proves nothing (the model can read the agent file itself): answered-without-dispatch exits 1;
+# an output that cannot show a dispatch (unknown) is never reachable.
+# NOT proven (the evidence says so: host-loaded): that the host loaded the agent.
 # No override exists for the installer or the adapters: install.sh and benchmarks/eval/hosts/<h>.sh are found ONLY
 # relative to this file. Env vars read, and why each is safe:
 #   SMOKE_LIVE  compared to the exact string 1, never executed or expanded into a command
@@ -79,10 +85,84 @@ grep -Fq "AGENT-NONCE:$n2" "$agent" || { echo "host-live-smoke: nonce not in the
 if grep -Fq "$n2" "$tmp/prompt.txt"; then echo "host-live-smoke: internal error: nonce leaked into the prompt" >&2; exit 1; fi
 version="$(HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" CODEX_HOME="$home/.codex" "$host" --version 2>&1 | head -n 1 | cut -c1-80)"; version="${version:-unknown}"
 ans="$tmp/answer.txt"; usage="$tmp/usage.json"
-"$hosts_dir/$host.sh" "$tmp/work" "$cfg" "$tmp/prompt.txt" "$ans" "$usage" "" 1 read-only >"$tmp/host.out" 2>"$tmp/host.err"
+# dispatch_observed <host> <events-file> -> yes | no | unknown (stdout). The adapter copies the host's raw structured output to <record>.events.
+# ASSUMPTIONS (the real shapes are NOT known from this repo; they need the owner's live run to confirm):
+#  claude: in smoke mode the adapter runs `--output-format stream-json --verbose` (JSON Lines, last line type=result) and copies the
+#          whole stream. Shape taken from the CLI's documented stream format, NOT verified against a live run: assistant events
+#          {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent"|"Task","input":{...prod-scout...}}]}}.
+#          tool_use named Agent/Task with input.subagent_type == "prod-scout" EXACTLY -> yes (a Task to another agent whose prompt merely
+#          mentions the name does not count); assistant events without one -> no; no assistant event -> unknown.
+#  codex:  an `item.*` event whose item.type contains "collab" or whose item.tool is "spawn_agent" (a child thread was spawned). ASSUMED name
+#          field: `agent_type` (or `agent_name`) anywhere in that item. Names prod-scout -> yes; names only other agents -> no; a spawn item
+#          that carries no such field -> unknown (never yes). Item events without a spawn -> no. No item.* events at all -> unknown.
+dispatch_observed() { python3 -I - "$@" <<'PY'
+import sys, json, re
+host, p = sys.argv[1:3]
+try:
+    raw = open(p, encoding="utf-8", errors="replace").read()
+except OSError:
+    print("unknown"); sys.exit()
+docs = []
+try:
+    docs = [json.loads(raw)]
+except ValueError:
+    for ln in raw.splitlines():
+        try:
+            docs.append(json.loads(ln))
+        except ValueError:
+            pass
+def walk(x):
+    if isinstance(x, dict):
+        yield x
+        for v in x.values():
+            yield from walk(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from walk(v)
+nodes = [n for d in docs for n in walk(d)]
+s = lambda v: v if isinstance(v, str) else ""
+if len(sys.argv) > 3:   # evidence of WHAT was observed, KEY NAMES and types only, never values (so the real spawn shape can be read off a live run)
+    ok = lambda v: re.sub(r"[^A-Za-z0-9_.-]", "?", s(v))[:40]
+    ks = lambda d: "{" + ",".join(sorted({ok(k) for x in walk(d) for k in x})) + "}"
+    if host == "claude":
+        out = " ".join("tool_use=%s%s" % (ok(n.get("name")), ks(n.get("input"))) for n in nodes if n.get("type") == "tool_use")[:300] or "tool_use=none"
+    else:
+        its = [n["item"] for n in nodes if s(n.get("type")).startswith("item.") and isinstance(n.get("item"), dict)]
+        sp = [i for i in its if "collab" in s(i.get("type")) or i.get("tool") == "spawn_agent"]
+        out = ("item-types=" + (",".join(sorted({ok(i.get("type")) for i in its})) or "none") + " spawn=" + (" ".join(ok(i.get("type")) + ks(i) for i in sp) or "none"))[:300]
+    print(out); sys.exit()
+if host == "claude":
+    seen = any(n.get("type") == "assistant" for n in nodes)
+    hit = any(n.get("type") == "tool_use" and n.get("name") in ("Agent", "Task") and isinstance(n.get("input"), dict) and n["input"].get("subagent_type") == "prod-scout" for n in nodes)
+    print("yes" if hit else ("no" if seen else "unknown"))
+else:
+    its = [n["item"] for n in nodes if s(n.get("type")).startswith("item.") and isinstance(n.get("item"), dict)]
+    col = [i for i in its if "collab" in s(i.get("type")) or i.get("tool") == "spawn_agent"]
+    nm = lambda i: [x.get(k) for x in walk(i) for k in ("agent_type", "agent_name") if isinstance(x.get(k), str)]
+    if any("prod-scout" in nm(i) for i in col): print("yes")
+    elif any(nm(i) for i in col): print("no")
+    elif col: print("unknown")
+    else: print("no" if its else "unknown")
+PY
+}
+"$hosts_dir/$host.sh" "$tmp/work" "$cfg" "$tmp/prompt.txt" "$ans" "$usage" "" 1 read-only "" --smoke-dispatch "$home/tools.txt" >"$tmp/host.out" 2>"$tmp/host.err"
 rc=$?
 loaded=no
 if [[ -s "$ans" ]] && grep -Fq "AGENT-NONCE:$n2" "$ans"; then loaded=yes; fi
+ditems="$(dispatch_observed "$host" "$home/tools.txt.events" items 2>/dev/null | tr -d '\n' | cut -c1-300)"; ditems="${ditems:-none}"
+dispatch="$(dispatch_observed "$host" "$home/tools.txt.events" 2>/dev/null)"; [[ "$dispatch" == yes || "$dispatch" == no ]] || dispatch=unknown
+reach=no; [[ $loaded == yes && $dispatch == yes ]] && reach=yes
+has_token=no; [[ -s "$ans" ]] && grep -Fq "$nonce" "$ans" && has_token=yes   # the fixture's SMOKE_TOKEN value: proves file access
+names_scout=no; [[ -s "$ans" ]] && grep -Fq "prod-scout" "$ans" && names_scout=yes
+if [[ $rc -ne 0 ]]; then diag="host-error"
+elif [[ ! -s "$ans" ]]; then diag="empty-answer"
+elif [[ $loaded == yes ]]; then
+  case "$dispatch" in yes) diag="reachable" ;; no) diag="answered-without-dispatch" ;; *) diag="dispatch-unknown" ;; esac
+elif [[ $has_token == yes ]]; then diag="answered-directly"
+else diag="no-file-access"; fi
+tools="$(head -n 1 "$home/tools.txt" 2>/dev/null | scrub | tr -d '\n' | cut -c1-300)"; tools="${tools:-unknown}"
+# first 40 answer lines: scrubbed, n2 removed (it must never appear in the evidence), each line prefixed so it cannot forge a key
+ahead="$(head -n 40 "$ans" 2>/dev/null | scrub | sed -e "s/$n2/<NONCE>/g" -e 's/^/  | /')"
 case "$rc" in 0) errc=none ;; 78) errc=auth ;; 79) errc=sandbox ;; *) errc=host ;; esac
 etail="$(tail -n 3 "$tmp/host.err" 2>/dev/null | scrub | tr '\n' ' ' | cut -c1-300)"
 redact() {
@@ -95,10 +175,19 @@ redact() {
   echo "version: $version"
   echo "exit: $rc"
   echo "error: $errc"
-  echo "agent-reachable: $loaded"
+  echo "agent-reachable: $reach"
+  echo "diagnosis: $diag"
+  echo "agent-file: ${agent#"$home"/}"
+  echo "answer-names-prod-scout: $names_scout"
+  echo "answer-has-smoke-token: $has_token"
+  echo "tools-allowed: $tools"
+  echo "dispatch-observed: $dispatch"
+  echo "dispatch-items: $ditems"
   echo "host-loaded: not proven (installed where the host looks; a model with file tools could read it)"
   echo "stderr-tail: $etail"
   echo "timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-} | redact > "$out"
-[[ $rc -eq 0 && $loaded == yes ]] && exit 0
+  echo "answer-head (first 40 lines):"
+  printf '%s\n' "$ahead"
+} | redact | sed -e "s/$n2/<NONCE>/g" > "$out"
+[[ $rc -eq 0 && $reach == yes ]] && exit 0
 exit 1
