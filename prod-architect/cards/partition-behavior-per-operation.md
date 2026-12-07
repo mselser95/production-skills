@@ -13,7 +13,7 @@ Scale: This matters once replicas sit in more than 1 zone or region, since a lin
 ## Choose
 - Decide per operation, not per system: refuse writes that must not conflict (a balance debit) and answer reads that can be old (a profile view). [cite: paper:brewer-s-conjecture-feasibility]
 - Use the precise definitions: consistency means one up-to-date copy as seen by all, availability means every request to a live node gets an answer, and both cannot hold while messages are lost. [cite: paper:brewer-s-conjecture-feasibility]
-- Where an answer may be old, state the staleness bound in seconds in the contract, since staleness can be bounded only while messages are delivered within a known time; no bound holds during the cut. [cite: paper:brewer-s-conjecture-feasibility]
+- Where an answer may be old, state the staleness bound for normal operation in the contract, and say it lapses during a cut: staleness is bounded only while messages arrive within a known time. [cite: paper:brewer-s-conjecture-feasibility]
 - Assume safety must hold under any delay and liveness only once the network behaves, and choose which of your operations may wait. [cite: paper:consensus-presence-partial-synchrony]
 - Rehearse the cut in a game day with each operation, and record which ones refused. [own: written intent differs from behavior until measured]
 - Expect clients that cannot reach the elected master of a lock service to lose their session after the lease plus a grace period (45 s default in the paper). [cite: paper:chubby-lock-service-loosely]

@@ -3,7 +3,7 @@ id: consensus-timeouts-leases-and-coordination-service
 cite: paper:consensus-presence-partial-synchrony
 evidence: strong
 thresholds: derived
-decision: how election timeouts, failure suspicion and lease or session lengths are set against the measured network tail and the longest holder pause
+decision: how election timeouts and lease or session lengths are set against the measured network tail and the longest holder pause
 tools: infra-kubernetes
 related: consensus-when-you-need-it, consensus-engineering-gap, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership
 ---

@@ -13,7 +13,7 @@ Scale: Tables above a few million rows, or any change that holds a lock for more
 ## Choose
 - Prefer changes that touch only the catalogue (an added nullable column, a column with a constant default on a recent engine) over a full table rewrite. [own: metadata-only changes take a short lock whatever the table size] [tools: db-postgres]
 - On a snapshot database, let in-flight transactions keep reading under the schema they began with while new ones see the new schema; the research shows this versioning can come with little blocking. [cite: paper:online-schema-evolution-almost-free]
-- Treat the schema version as part of the snapshot: a long-running transaction can hold an old shape for the whole of its life, so keep old versions until the oldest transaction using them ends, with no wait imposed on it. [cite: paper:online-schema-evolution-almost-free]
+- Treat the schema version as part of the snapshot: a long-running transaction can hold an old shape for the whole of its life, so keep old versions until the oldest transaction using them ends. [cite: paper:online-schema-evolution-almost-free]
 - Run the change in expand, migrate, contract steps, so old and new application versions both work against every intermediate schema. [own: rolling deploys run both versions at once]
 - Set a lock timeout of a few seconds on the migration session and retry, so a queued schema lock does not block all traffic behind it. [own: a waiting exclusive lock blocks later readers] [tools: db-postgres]
 ## Avoid

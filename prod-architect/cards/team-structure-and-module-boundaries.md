@@ -13,7 +13,7 @@ Scale: Communication paths grow as n(n-1)/2: 6 teams have 15, 12 teams have 66. 
 ## Choose
 - Expect the architecture to mirror the communication structure of the organisation, and draw module boundaries and team boundaries together. [cite: paper:how-do-committees-invent]
 - Give each module a single owning team and a written interface, and keep the path between consumer and owner short. [own: a change needing two teams' approval waits on both calendars]
-- Keep the organisation able to change its structure, because the first design is rarely the best one and the boundaries will need to move. [cite: paper:how-do-committees-invent]
+- Keep team boundaries movable; expect the first decomposition to be revised. [cite: paper:how-do-committees-invent]
 - Split a service only when a team boundary already exists along it. [own: a split without a team creates a network call with no owner] [tools: service-go]
 - If the target design needs a boundary, reorganise ownership before cutting code. [own: assuming the code follows the owners, a boundary without an owner is not kept]
 - Track pull requests touching more than 2 modules per month as the coupling signal. [own: assuming pull requests above that count signal shared change, tune per repo] [tools: monorepo-root]

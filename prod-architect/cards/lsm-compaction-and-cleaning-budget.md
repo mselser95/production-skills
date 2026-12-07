@@ -15,7 +15,7 @@ Scale: Above roughly 50 % of disk write bandwidth spent on background rewriting,
 - Budget the merge as a continuous background load: its rate must keep up with the insert rate, and the paper's cost model prices it against the extra disk arms and memory it replaces. [cite: paper:lsm-tree]
 - For a log of segments, expect reclaiming space to dominate cost when the segments picked for cleaning are mostly live: the original cleaning model puts write cost near 2/(1-u), so 80 % live is 10 and 50 % live is 4. [cite: paper:design-implementation-log-structured]
 - Separate hot from cold data when cleaning, and rank segments by benefit over cost with age included rather than by emptiness alone, because the file system results favoured that policy under skewed access. [cite: paper:design-implementation-log-structured]
-- Hold at least 30 % of the volume free for merge output and cleaning scratch. [own: assuming old and new runs coexist until the merge finishes, and a 30 % margin covers a level rewritten while another is mid-merge]
+- Hold at least 30 % free on leveled stores and at least 50 % on size-tiered ones (see lsm-compaction-strategy-choice) for merge output and cleaning scratch. [own: assuming old and new runs coexist until the merge finishes, and a 30 % margin covers a level rewritten while another is mid-merge]
 ## Avoid
 - Sizing disks to the live data size alone; merge output coexists with its inputs until the swap. [own: space needed peaks at inputs plus outputs, so disk-full arrives during compaction]
 - Trusting the memory component as durable: a crash loses it unless a write-ahead log is replayed. [own: acknowledged writes live only in RAM until flushed]

@@ -17,7 +17,7 @@ Scale: Consider it when more than 10 percent of transactions span partitions, si
 - For transactions whose keys depend on data they read, run a cheap reconnaissance read first and abort and retry if the keys moved. [cite: paper:calvin]
 - Stay on single-node transactions in db-postgres if almost all work touches one partition. [own: the sequencing layer adds the epoch delay to every transaction] [tools: db-postgres]
 - If transactions are short stored procedures over data that fits in memory, run each partition on one thread with no locks or latches and make replicas, not a redo log, carry durability. [cite: paper:end-of-an-architectural-era]
-- Expect the speed-up only when the overheads go together: in a conventional engine buffer management, locking, latching and logging each consume a large share of instructions, so removing one alone leaves most of the cost. [cite: paper:oltp-through-looking-glass]
+- Choose a single-threaded, lock-free partition engine only if you can drop buffer management, locking, latching and logging together; removing one alone barely helps. [cite: paper:oltp-through-looking-glass]
 ## Avoid
 - Interactive transactions where a client holds locks across user think time. [own: a deterministic order has no place for open-ended waits]
 - Nondeterministic calls (clock reads, random numbers) inside the transaction body. [cite: paper:calvin]
