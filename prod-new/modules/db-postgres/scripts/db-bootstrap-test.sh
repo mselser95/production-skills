@@ -56,7 +56,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 rnd() { head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-pw_su="su$(rnd)"; pw_mig="mg$(rnd)"; pw_app="ap$(rnd)"; pw_ro="ro$(rnd)"; pw_mon="mo$(rnd)"
+pw_su="su$(rnd)"; pw_mig="mg$(rnd)"; pw_app="ap$(rnd)"; pw_ro="ro$(rnd)"; pw_mon="mo$(rnd)"; pw_bk="bk$(rnd)"
 # Secret files: 0644 inside a 0700 directory. The container reads them as uid 70
 # (a bind mount keeps the host file's mode), so 0600 would be unreadable there.
 mkdir -m 700 "$secdir" || exit 2
@@ -65,8 +65,13 @@ printf '%s' "$pw_mig" > "$secdir/db_migrator_password"
 printf '%s' "$pw_app" > "$secdir/db_app_password"
 printf '%s' "$pw_ro" > "$secdir/db_readonly_password"
 printf '%s' "$pw_mon" > "$secdir/db_monitor_password"
+printf '%s' "$pw_bk" > "$secdir/db_backup_password"
 chmod 644 "$secdir"/db_*_password
-printf 'DB_SECRETS_DIR=%s\n' "$secdir" > "$envf"
+# the backup service's host directory: the container writes it as uid 70, so it is open to all here
+# (a scratch dir removed with the rest; the archive inside it is still 0600)
+bkdir="$scratch/backups"
+mkdir "$bkdir" && chmod 777 "$bkdir" || exit 2   # the README says chown 70:70 + 0755; the runner is not root, so open instead
+printf 'DB_SECRETS_DIR=%s\nDB_BACKUP_DIR=%s\n' "$secdir" "$bkdir" > "$envf"
 
 emit() { # PASS|FAIL name [detail]
   if [[ $1 == PASS ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
@@ -176,7 +181,7 @@ umask 077
 export PGPASSWORD="$(cat "/run/secrets/$1")" PGSSLMODE="$2" PGCONNECT_TIMEOUT=5
 h="$3"; u="$4"; mk="$5"
 q() { psql -X -At -h "$h" -U "$u" -d app "$@"; }
-for n in superuser migrator app readonly monitor; do cat "/run/secrets/db_${n}_password"; echo; done | grep -v '^$' > /tmp/dbboot_pwpat
+for n in superuser migrator app readonly monitor backup; do cat "/run/secrets/db_${n}_password"; echo; done | grep -v '^$' > /tmp/dbboot_pwpat
 echo "who=$(q -c 'SELECT current_user')"
 echo "rows=$(q -c 'SELECT count(*) FROM pg_stat_statements')"
 echo "marker=$(q -c "SELECT count(*) FROM pg_stat_statements WHERE query LIKE '%dbboot_marker%'")"
@@ -230,12 +235,12 @@ chk hba-rule-table-is-exactly-the-expected-list "(SELECT string_agg(format('%s|%
 chk hba-tcp-rules-are-hostssl-only "(SELECT count(*) FROM pg_hba_file_rules WHERE type IN ('host','hostnossl','hostgssenc','hostnogssenc')) = 0 AND (SELECT count(*) FROM pg_hba_file_rules WHERE type = 'hostssl') > 0"
 # roles
 chk only-the-bootstrap-superuser-is-superuser "(SELECT array_agg(rolname::text) FROM pg_roles WHERE rolsuper) = ARRAY['postgres']"
-chk five-app-roles-exist "(SELECT count(*) FROM pg_roles WHERE rolname IN ('app_owner','app_migrator','app_rw','app_ro','app_monitor')) = 5"
+chk six-app-roles-exist "(SELECT count(*) FROM pg_roles WHERE rolname IN ('app_owner','app_migrator','app_rw','app_ro','app_monitor','app_backup')) = 6 AND (SELECT count(*) FROM pg_roles WHERE rolname LIKE 'app\_%') = 6"
 chk no-app-role-has-dangerous-attributes "(SELECT count(*) FROM pg_roles WHERE rolname LIKE 'app\_%' AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) = 0"
 chk no-role-but-the-superuser-bypasses-rls "(SELECT count(*) FROM pg_roles WHERE rolbypassrls AND NOT rolsuper) = 0"
 chk owner-cannot-login "NOT (SELECT rolcanlogin FROM pg_roles WHERE rolname = 'app_owner')"
-chk the-other-four-can-login "(SELECT count(*) FROM pg_roles WHERE rolname IN ('app_migrator','app_rw','app_ro','app_monitor') AND rolcanlogin) = 4"
-chk every-stored-password-is-scram "(SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL) >= 5 AND (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL AND rolpassword NOT LIKE 'SCRAM-SHA-256\$%') = 0"
+chk the-other-five-can-login "(SELECT count(*) FROM pg_roles WHERE rolname IN ('app_migrator','app_rw','app_ro','app_monitor','app_backup') AND rolcanlogin) = 5"
+chk every-stored-password-is-scram "(SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL) >= 6 AND (SELECT count(*) FROM pg_authid WHERE rolpassword IS NOT NULL AND rolpassword NOT LIKE 'SCRAM-SHA-256\$%') = 0"
 chk monitor-is-member-of-pg_monitor-only "(SELECT array_agg(g.rolname::text ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = 'app_monitor'::regrole) = ARRAY['pg_monitor']"
 chk only-the-migrator-is-member-of-owner "(SELECT array_agg(m.member::regrole::text) FROM pg_auth_members m WHERE m.roleid = 'app_owner'::regrole) = ARRAY['app_migrator']"
 # the exact membership set of each role (enumerated from pg_auth_members, not a deny-list): any
@@ -244,14 +249,18 @@ chk memberships-of-app_owner-are-exactly-none "COALESCE((SELECT string_agg(m.rol
 chk memberships-of-app_migrator-are-exactly-app_owner "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_migrator'::regrole), '') = 'app_owner'"
 chk memberships-of-app_rw-are-exactly-none "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_rw'::regrole), '') = ''"
 chk memberships-of-app_ro-are-exactly-none "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_ro'::regrole), '') = ''"
+chk memberships-of-app_backup-are-exactly-none "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_backup'::regrole), '') = ''"
+chk app_backup-is-not-a-pg_read_all_data-or-pg_write_all_data-member "NOT pg_has_role('app_backup', 'pg_read_all_data', 'MEMBER') AND NOT pg_has_role('app_backup', 'pg_write_all_data', 'MEMBER')"
+chk backup-role-settings-are-exactly-the-unlimited-set "(SELECT array_agg(c ORDER BY c) FROM pg_roles r, unnest(r.rolconfig) c WHERE r.rolname = 'app_backup') = ARRAY['idle_in_transaction_session_timeout=0','lock_timeout=0','search_path=public','statement_timeout=0']"
+chk no-app-role-has-a-transaction_timeout "NOT EXISTS (SELECT 1 FROM pg_roles r, unnest(r.rolconfig) c WHERE r.rolname LIKE 'app\_%' AND c LIKE 'transaction_timeout=%')"
 chk memberships-of-app_monitor-are-exactly-pg_monitor "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_monitor'::regrole), '') = 'pg_monitor'"
-chk connection-limit-per-role-is-exact "(SELECT string_agg(rolname || '=' || rolconnlimit, ',' ORDER BY rolname) FROM pg_roles WHERE rolname LIKE 'app\_%') = 'app_migrator=5,app_monitor=5,app_owner=-1,app_ro=20,app_rw=50'"
+chk connection-limit-per-role-is-exact "(SELECT string_agg(rolname || '=' || rolconnlimit, ',' ORDER BY rolname) FROM pg_roles WHERE rolname LIKE 'app\_%') = 'app_backup=2,app_migrator=5,app_monitor=5,app_owner=-1,app_ro=20,app_rw=50'"
 chk connection-limits-plus-reserved-fit-max_connections "(SELECT sum(rolconnlimit) FROM pg_roles WHERE rolcanlogin AND rolname LIKE 'app\_%') + current_setting('superuser_reserved_connections')::int <= current_setting('max_connections')::int AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolcanlogin AND rolname LIKE 'app\_%' AND rolconnlimit < 0)"
 chk app-schema-is-owned-by-the-owner "(SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname = 'app') = 'app_owner'"
 # schema and database privileges
 chk public-has-no-create-on-schema-public "NOT EXISTS (SELECT 1 FROM pg_namespace n, aclexplode(n.nspacl) a WHERE n.nspname = 'public' AND a.grantee = 0 AND a.privilege_type = 'CREATE')"
-chk no-app-role-can-create-in-public "NOT (has_schema_privilege('app_rw','public','CREATE') OR has_schema_privilege('app_ro','public','CREATE') OR has_schema_privilege('app_migrator','public','CREATE') OR has_schema_privilege('app_monitor','public','CREATE') OR has_schema_privilege('app_owner','public','CREATE'))"
-chk app-roles-cannot-create-in-the-database "NOT (has_database_privilege('app_rw','app','CREATE') OR has_database_privilege('app_ro','app','CREATE') OR has_database_privilege('app_migrator','app','CREATE') OR has_database_privilege('app_monitor','app','CREATE'))"
+chk no-app-role-can-create-in-public "NOT (has_schema_privilege('app_rw','public','CREATE') OR has_schema_privilege('app_ro','public','CREATE') OR has_schema_privilege('app_migrator','public','CREATE') OR has_schema_privilege('app_monitor','public','CREATE') OR has_schema_privilege('app_owner','public','CREATE') OR has_schema_privilege('app_backup','public','CREATE') OR has_schema_privilege('app_backup','app','CREATE'))"
+chk app-roles-cannot-create-in-the-database "NOT (has_database_privilege('app_rw','app','CREATE') OR has_database_privilege('app_ro','app','CREATE') OR has_database_privilege('app_migrator','app','CREATE') OR has_database_privilege('app_monitor','app','CREATE') OR has_database_privilege('app_backup','app','CREATE'))"
 chk public-has-no-database-privileges "NOT EXISTS (SELECT 1 FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = 'app' AND a.grantee = 0)"
 # the other two databases: PUBLIC must hold nothing, no app role may connect or create temp objects
 chk public-has-no-privileges-on-postgres-and-template1 "NOT EXISTS (SELECT 1 FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname IN ('postgres','template1') AND a.grantee = 0) AND (SELECT count(*) FROM pg_database WHERE datname IN ('postgres','template1') AND datacl IS NOT NULL) = 2"
@@ -289,6 +298,7 @@ else
 fi
 # fixtures for the other sessions
 S+="CREATE SCHEMA IF NOT EXISTS dbboot_other; CREATE TABLE IF NOT EXISTS dbboot_other.secret(v int); INSERT INTO dbboot_other.secret VALUES (1);"$'\n'
+S+="GRANT USAGE ON SCHEMA dbboot_other TO app_backup; GRANT SELECT ON dbboot_other.secret TO app_backup;"$'\n'
 # a utility statement with a marker literal (must NOT reach pg_stat_statements: track_utility = off) and a
 # password set the OBVIOUS way, cleartext in SQL, twice (must reach neither the log nor the statistics:
 # log_statement = none, track_utility = off). These are throwaway random values, not a role password.
@@ -366,6 +376,79 @@ deny monitor-cannot-create-table "CREATE TABLE public.nope(i int)"
 deny monitor-cannot-read-password-hashes "SELECT rolpassword FROM pg_authid"
 run monitor app_monitor db_monitor_password require
 
+# ---- S4b: backup role (read everything, write nothing, no limit that cuts a dump) -----------------
+chk backup-is-no-predefined-role-member "NOT pg_has_role(current_user, 'pg_read_all_data', 'MEMBER') AND NOT pg_has_role(current_user, 'pg_monitor', 'MEMBER')"
+chk backup-is-not-superuser "current_setting('is_superuser') = 'off'"
+chk backup-connection-is-encrypted "(SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid())"
+chk backup-statement_timeout-is-off "current_setting('statement_timeout') = '0'"
+chk backup-lock_timeout-is-off "current_setting('lock_timeout') = '0'"
+chk backup-idle_in_transaction_session_timeout-is-off "current_setting('idle_in_transaction_session_timeout') = '0'"
+chk backup-can-read-every-application-table "(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname IN ('app','dbboot_other')) >= 2 AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname IN ('app','dbboot_other') AND NOT has_table_privilege(current_user, c.oid, 'SELECT'))"
+allow backup-can-select-app-data "SELECT count(*) FROM app.widgets"
+allow backup-can-select-another-schema "SELECT count(*) FROM dbboot_other.secret"
+chk backup-can-read-every-sequence-value "(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname = 'app') >= 1 AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname = 'app' AND NOT has_sequence_privilege(current_user, c.oid, 'SELECT'))"
+allow backup-can-read-the-sequence-value "SELECT last_value FROM app.widgets_id_seq"
+allow backup-statement-outlives-the-app-limit "SELECT pg_sleep(5.5)"
+deny backup-cannot-insert "INSERT INTO app.widgets(v) VALUES ('no')"
+deny backup-cannot-update "UPDATE app.widgets SET v = 'no'"
+deny backup-cannot-delete "DELETE FROM app.widgets"
+deny backup-cannot-truncate "TRUNCATE app.widgets"
+deny backup-cannot-create-table-in-app "CREATE TABLE app.nope(i int)"
+deny backup-cannot-create-table-in-public "CREATE TABLE public.nope(i int)"
+deny backup-cannot-create-temp-table "CREATE TEMP TABLE nope(i int)"
+deny backup-cannot-create-role "CREATE ROLE nope_role"
+deny backup-cannot-read-password-hashes "SELECT rolpassword FROM pg_authid"
+run backup app_backup db_backup_password require
+
+# ---- S4c: the backup, end to end (compose service `backup`, an on-demand profile) -------------------
+# seed rows as the superuser (more than the one the app session left), run backup.sh as app_backup, read the
+# archive and the stamp back through the same service (the archive is 0600 owned by uid 70: the runner can not),
+# restore into a scratch database on this server and compare row counts, then fail a dump on purpose and
+# prove the OLD stamp survives. Each `dc run` is one short container (about 2 s).
+su_sql() { docker exec -i "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" exec psql -X -q -At -v ON_ERROR_STOP=1 -h /var/run/postgresql -U postgres -d "$1"' sh "${2:-app}" <<<"$1" 2>&1; }
+bk_in() { dc run --rm -T --entrypoint sh backup -c "$1" 2>/dev/null; }   # one shell command inside the backup service's mounts
+bk_seed="$(su_sql "INSERT INTO app.widgets(v) SELECT 'bk' || g FROM generate_series(1, 50) g; SELECT (SELECT count(*) FROM app.widgets) || ',' || (SELECT count(*) FROM dbboot_other.secret);")"
+bk_counts="${bk_seed##*$'\n'}"
+expected=$((expected + 2))
+if [[ $bk_counts =~ ^[0-9]+,[0-9]+$ ]]; then emit PASS backup-seed-rows-written "$bk_counts"; else emit FAIL backup-seed-rows-written "${bk_seed:0:160}"; fi
+bk_out="$(dc run --rm -T backup 2>&1)"; bk_rc=$?
+if ((bk_rc == 0)) && [[ $bk_out == *"backup.sh: wrote "* ]]; then emit PASS backup-sh-exits-0; else emit FAIL backup-sh-exits-0 "rc=$bk_rc ${bk_out: -400}"; fi
+bk_facts="$(bk_in 'cd /backup && for f in app-*.dump; do echo "archive=$f"; echo "size=$(wc -c <"$f")"; echo "amode=$(stat -c %a "$f")"; done; echo "pmode=$(stat -c %a backup_last_success.prom)"; echo "prom=$(grep -v "^#" backup_last_success.prom)"; echo "tmpleft=$(ls -A | grep -c "[.]tmp$")"')"
+bk_archive=""; bk_size=0; bk_amode=""; bk_pmode=""; bk_prom=""; bk_tmpleft=-1; bk_na=0; bk_l=""
+while IFS= read -r bk_l; do
+  case "$bk_l" in
+    archive=*) bk_archive="${bk_l#archive=}"; bk_na=$((bk_na + 1)) ;; size=*) bk_size="${bk_l#size=}" ;; amode=*) bk_amode="${bk_l#amode=}" ;;
+    pmode=*) bk_pmode="${bk_l#pmode=}" ;; prom=*) bk_prom="${bk_l#prom=}" ;; tmpleft=*) bk_tmpleft="${bk_l#tmpleft=}" ;;
+  esac
+done <<<"$bk_facts"
+bk_ts="${bk_prom#postgres_backup_last_success_timestamp_seconds }"
+expected=$((expected + 5))
+if ((bk_na == 1)) && [[ $bk_size =~ ^[0-9]+$ ]] && ((bk_size > 0)); then emit PASS backup-archive-exists-and-is-non-empty "$bk_archive $bk_size bytes"; else emit FAIL backup-archive-exists-and-is-non-empty "archives=$bk_na size=$bk_size: ${bk_facts:0:160}"; fi
+if [[ $bk_amode == 600 ]]; then emit PASS backup-archive-is-private-0600; else emit FAIL backup-archive-is-private-0600 "mode=${bk_amode:-none}"; fi
+if [[ $bk_pmode == 644 ]]; then emit PASS backup-stamp-is-world-readable-0644; else emit FAIL backup-stamp-is-world-readable-0644 "mode=${bk_pmode:-none}"; fi
+bk_now="$(date +%s)"
+if [[ $bk_prom == postgres_backup_last_success_timestamp_seconds\ * && $bk_ts =~ ^[0-9]+$ ]] && ((bk_now - bk_ts >= -5 && bk_now - bk_ts < 300)); then emit PASS backup-stamp-is-recent "$bk_ts"; else emit FAIL backup-stamp-is-recent "stamp line '${bk_prom:0:80}' now=$bk_now"; fi
+if [[ $bk_tmpleft == 0 ]]; then emit PASS backup-leaves-no-temporary-file; else emit FAIL backup-leaves-no-temporary-file "tmp files left: $bk_tmpleft"; fi
+# restore: the archive, piped from the backup service, into a scratch database on this server (the two
+# schemas only; the extensions are not restored, so the Timescale leg needs no pre/post restore hooks here)
+# `-n` filters the schema entries out of the archive, so the schemas are created first. --no-owner/--no-acl: the
+# restore runs as the superuser into a throwaway database; ownership and grants are not what is being proven.
+bk_mk="$(su_sql "CREATE DATABASE dbboot_restore" postgres)"; bk_mk+="$(su_sql "CREATE SCHEMA app; CREATE SCHEMA dbboot_other;" dbboot_restore)"
+bk_rst="$(bk_in "cat /backup/$bk_archive" | docker exec -i "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" exec pg_restore --no-owner --no-acl --exit-on-error -n app -n dbboot_other -h /var/run/postgresql -U postgres -d dbboot_restore' 2>&1)"; bk_rrc=$?
+bk_rcount="$(su_sql "SELECT (SELECT count(*) FROM app.widgets) || ',' || (SELECT count(*) FROM dbboot_other.secret)" dbboot_restore)"
+su_sql "DROP DATABASE IF EXISTS dbboot_restore" postgres >/dev/null
+expected=$((expected + 2))
+if ((bk_rrc == 0)); then emit PASS backup-archive-restores-into-a-scratch-database; else emit FAIL backup-archive-restores-into-a-scratch-database "rc=$bk_rrc setup=${bk_mk:0:80} stderr: ${bk_rst:0:300}"; fi
+if [[ -n $bk_counts && $bk_rcount == "$bk_counts" ]]; then emit PASS backup-restore-row-counts-equal-the-source "$bk_rcount"; else emit FAIL backup-restore-row-counts-equal-the-source "source=$bk_counts restored='${bk_rcount:0:80}'"; fi
+# a failing dump (no such database) exits non-zero, writes no archive and leaves the OLD stamp byte for byte
+bk_before="$(bk_in 'cat /backup/backup_last_success.prom')"
+bk_out2="$(dc run --rm -T -e PGDATABASE=dbboot_no_such_db backup 2>&1)"; bk_rc2=$?
+bk_after="$(bk_in 'cat /backup/backup_last_success.prom')"
+bk_facts2="$(bk_in 'cd /backup && echo "archives=$(ls app-*.dump | grep -c .)"; echo "tmpleft=$(ls -A | grep -c "[.]tmp$")"')"
+expected=$((expected + 2))
+if ((bk_rc2 != 0)) && [[ $bk_out2 == *"does not exist"* ]]; then emit PASS backup-with-a-wrong-database-fails; else emit FAIL backup-with-a-wrong-database-fails "rc=$bk_rc2 ${bk_out2: -200}"; fi
+if [[ -n $bk_before && $bk_after == "$bk_before" && $bk_facts2 == *"archives=1"* && $bk_facts2 == *"tmpleft=0"* ]]; then emit PASS failed-backup-leaves-the-old-stamp-and-adds-no-archive; else emit FAIL failed-backup-leaves-the-old-stamp-and-adds-no-archive "before='${bk_before:0:90}' after='${bk_after:0:90}' $bk_facts2"; fi
+
 # ---- S5: transport and health, from outside psql sessions ------------------------------
 # non-TLS TCP must be refused (hba has hostssl only)
 out="$(docker exec "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_app_password)" PGSSLMODE=disable PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT 1"' 2>&1)"; rc=$?
@@ -404,16 +487,16 @@ if ((rc != 0)) && [[ $out == *"pg_hba.conf rejects replication connection"* ]]; 
 out="$(docker exec "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_migrator_password)" PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At "host=127.0.0.1 user=app_migrator dbname=app replication=database" -c IDENTIFY_SYSTEM' 2>&1)"; rc=$?
 expected=$((expected + 1))
 if ((rc != 0)) && [[ $out == *"permission denied to start WAL sender"* ]]; then emit PASS logical-replication-connection-as-migrator-is-refused; else emit FAIL logical-replication-connection-as-migrator-is-refused "rc=$rc ${out:0:140}"; fi
-# no application role can open a connection to postgres or template1 (8 real connection attempts, one exec)
+# no application role can open a connection to postgres or template1 (10 real connection attempts, one exec)
 out="$(docker exec "$cid" sh -c '
-for pair in app_migrator:db_migrator_password app_rw:db_app_password app_ro:db_readonly_password app_monitor:db_monitor_password; do
+for pair in app_migrator:db_migrator_password app_rw:db_app_password app_ro:db_readonly_password app_monitor:db_monitor_password app_backup:db_backup_password; do
   u="${pair%%:*}"; f="${pair#*:}"
   for d in postgres template1; do
     r="$(PGPASSWORD="$(cat /run/secrets/$f)" PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U "$u" -d "$d" -c "SELECT 1" 2>&1)"
     case "$r" in *"permission denied for database"*) echo "$u $d denied" ;; "1") echo "$u $d CONNECTED" ;; *) echo "$u $d error: $r" ;; esac
   done
 done' 2>&1)"
-for u in app_migrator app_rw app_ro app_monitor; do
+for u in app_migrator app_rw app_ro app_monitor app_backup; do
   for d in postgres template1; do
     expected=$((expected + 1))
     if [[ $out == *"$u $d denied"* ]]; then emit PASS "$u-cannot-connect-to-$d"; else emit FAIL "$u-cannot-connect-to-$d" "$(tr '\n' ';' <<<"$out" | cut -c1-200)"; fi
@@ -439,16 +522,16 @@ if [[ -n $tcid && $(tinsp '{{json .HostConfig.CapDrop}}') == '["ALL"]' && $(tins
 else emit FAIL tls-init-has-only-the-chown-capability-and-a-read-only-root "cap_drop=$(tinsp '{{json .HostConfig.CapDrop}}') cap_add=$(tinsp '{{json .HostConfig.CapAdd}}') readonly=$(tinsp '{{.HostConfig.ReadonlyRootfs}}')"; fi
 # no password anywhere docker (or a process in the container) can show: inspect, and every process' environment
 inspect_json="$(docker inspect "$cid" 2>/dev/null)"
-leak=""; for p in "$pw_su" "$pw_mig" "$pw_app" "$pw_ro" "$pw_mon"; do [[ $inspect_json == *"$p"* ]] && leak="yes"; done
+leak=""; for p in "$pw_su" "$pw_mig" "$pw_app" "$pw_ro" "$pw_mon" "$pw_bk"; do [[ $inspect_json == *"$p"* ]] && leak="yes"; done
 expected=$((expected + 1))
 if [[ -z $leak && $inspect_json == *"POSTGRES_PASSWORD_FILE=/run/secrets/db_superuser_password"* ]]; then emit PASS docker-inspect-contains-no-password
 else emit FAIL docker-inspect-contains-no-password "leak=${leak:-none} (or the secret-file variable is absent: the check would be vacuous)"; fi
 expected=$((expected + 1))
 envhits="$(docker exec "$cid" sh -c '
-umask 077; for n in superuser migrator app readonly monitor; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat
+umask 077; for n in superuser migrator app readonly monitor backup; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat
 n=$(grep -c . /tmp/dbboot_pwpat); h=$(grep -lF -f /tmp/dbboot_pwpat /proc/[0-9]*/environ 2>/dev/null | wc -l); procs=$(ls -d /proc/[0-9]* | wc -l)
 : > /tmp/dbboot_pwpat; echo "patterns=$n hits=$h procs=$procs"' 2>&1)"
-if [[ $envhits == "patterns=5 hits=0 procs="* ]]; then emit PASS no-password-in-any-process-environment "$envhits"; else emit FAIL no-password-in-any-process-environment "$envhits"; fi
+if [[ $envhits == "patterns=6 hits=0 procs="* ]]; then emit PASS no-password-in-any-process-environment "$envhits"; else emit FAIL no-password-in-any-process-environment "$envhits"; fi
 
 # ---- W9: certificate renewal, unit-tested on tls-init.sh itself ------------------------------
 # One short container from the same image as the tls-init service (read from it), a scratch TLS_DIR
@@ -490,7 +573,7 @@ run statistics postgres db_superuser_password disable /var/run/postgresql
 logs="$(docker logs "$cid" 2>&1)"
 expected=$((expected + 1))
 leak=""
-for p in "$pw_su" "$pw_mig" "$pw_app" "$pw_ro" "$pw_mon"; do [[ $logs == *"$p"* ]] && leak="yes"; done
+for p in "$pw_su" "$pw_mig" "$pw_app" "$pw_ro" "$pw_mon" "$pw_bk"; do [[ $logs == *"$p"* ]] && leak="yes"; done
 if [[ -z $leak ]]; then emit PASS no-password-in-the-server-log; else emit FAIL no-password-in-the-server-log "a role password appears in the container log"; fi
 # a failing statement's text is not logged (log_min_error_statement = panic); the ERROR line is, so the
 # check is not vacuous. A slow statement is logged with its text but never with a bound parameter.
@@ -529,7 +612,7 @@ elif dc down >"$scratch/down.log" 2>&1 && dc up -d >"$scratch/up2.log" 2>&1; the
     # and no password value anywhere in the data directory (stats files, WAL, catalogs); the first grep
     # proves the scan can find a string that IS there
     expected=$((expected + 2))
-    out="$(docker exec "$cid" sh -c 'umask 077; for n in superuser migrator app readonly monitor; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat; echo "known=$(grep -rlF app_monitor /var/lib/postgresql | wc -l)"; echo "found=$(grep -rlF -f /tmp/dbboot_pwpat /var/lib/postgresql | wc -l)"; : > /tmp/dbboot_pwpat' 2>&1)"
+    out="$(docker exec "$cid" sh -c 'umask 077; for n in superuser migrator app readonly monitor backup; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat; echo "known=$(grep -rlF app_monitor /var/lib/postgresql | wc -l)"; echo "found=$(grep -rlF -f /tmp/dbboot_pwpat /var/lib/postgresql | wc -l)"; : > /tmp/dbboot_pwpat' 2>&1)"
     if [[ $out == *"known="[1-9]* ]]; then emit PASS data-directory-scan-finds-a-known-string; else emit FAIL data-directory-scan-finds-a-known-string "$out"; fi
     if [[ $out == *"found=0" ]]; then emit PASS no-password-value-in-the-data-directory; else emit FAIL no-password-value-in-the-data-directory "$out"; fi
   else

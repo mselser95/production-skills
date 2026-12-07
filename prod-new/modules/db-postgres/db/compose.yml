@@ -63,7 +63,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_DB: app
       # No password is in the environment: the image reads the superuser's from
-      # this file, and 10-roles.sh reads the four role passwords from /run/secrets
+      # this file, and 10-roles.sh reads the five role passwords from /run/secrets
       # at init only (docker inspect shows paths, never values).
       POSTGRES_PASSWORD_FILE: /run/secrets/db_superuser_password
     secrets:
@@ -72,6 +72,7 @@ services:
       - db_app_password
       - db_readonly_password
       - db_monitor_password
+      - db_backup_password
     volumes:
       # PostgreSQL 18 images keep the cluster in /var/lib/postgresql/18/docker
       # (PGDATA), so the volume mounts at the PARENT /var/lib/postgresql, not
@@ -102,6 +103,33 @@ services:
       retries: 10
       start_period: 40s
 
+  # On demand, never started by `up` (the profile): `docker compose run --rm backup` takes
+  # one pg_dump -Fc of the application database as app_backup, over TLS, checks it, and
+  # writes the freshness stamp (bootstrap/backup.sh). It is not the exporter and not the
+  # database; it holds only its own password. Same image as the database (pg_dump 18 and
+  # pg_restore come with it), on both variants. DB_BACKUP_DIR is a host directory the
+  # operator creates, writable by uid 70; shipping the archive off-host is the operator's job.
+  backup:
+    profiles: ["backup"]
+    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    entrypoint: ["sh", "/bootstrap/backup.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    user: "70:70"
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
+    secrets:
+      - db_backup_password
+    volumes:
+      - ${DB_BACKUP_DIR:-./backups}:/backup
+      - ./bootstrap/backup.sh:/bootstrap/backup.sh:ro
+
 volumes:
   pgdata:
   dbtls:
@@ -120,3 +148,5 @@ secrets:
     file: ${DB_SECRETS_DIR:-./secrets}/db_readonly_password
   db_monitor_password:
     file: ${DB_SECRETS_DIR:-./secrets}/db_monitor_password
+  db_backup_password:
+    file: ${DB_SECRETS_DIR:-./secrets}/db_backup_password

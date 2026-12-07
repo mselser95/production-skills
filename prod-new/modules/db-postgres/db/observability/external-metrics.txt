@@ -1,0 +1,5 @@
+# external-metrics.txt - series an alert uses that the exporter does not produce, so db-scrape-test.sh
+# cannot require them (it reads required-metrics.txt only). Format: `name   # why`. parity-check.sh
+# requires each name here to be used by an alert and, once bootstrap/backup.sh exists, to be named
+# by it outside a comment; a name may not also be in required-metrics.txt.
+postgres_backup_last_success_timestamp_seconds   # alerts PostgresBackupStale and PostgresBackupMetricAbsent; written by bootstrap/backup.sh (stamp .prom file, mode 0644) into the operator's textfile collector directory
