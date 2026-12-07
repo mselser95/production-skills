@@ -98,7 +98,7 @@ transient errors (deadlock victim 1205, timeout); never retry a write you cannot
 
 `bash bootstrap/dc.sh --obs up -d` adds a pinned SQL exporter and a pinned Prometheus (`compose.observability.yml`, images in `observability/image.lock`) in the
 server's network namespace; nothing is published. The exporter logs in as `monitor` (VIEW SERVER STATE only) over verified TLS; its whole configuration, DSN
-included, is the secret file `mssql_exporter_config` written by `tls-init.sh`. The metric contract is `observability/required-metrics.txt`, the nine alerts
+included, is the secret file `mssql_exporter_config` written by `tls-init.sh`. The metric contract is `observability/required-metrics.txt`, the ten alerts
 and their fire/quiet tests are in `observability/alerts/`, and every alert has a heading in `observability/RUNBOOK.md`. `make verify` runs promtool on them.
 Status: the alert rules are validated with promtool; the exporter's scrape of a live server is written but not yet validated against a running server.
 

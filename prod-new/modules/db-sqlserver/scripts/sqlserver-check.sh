@@ -197,8 +197,8 @@ def _main(R, MANIFEST, ONLY):
              "migrations/README.md", "observability/health-queries.sql", "compose.observability.yml", "observability/RUNBOOK.md", "observability/image.lock",
              "observability/mssql.collector.yml", "observability/prometheus.yml", "observability/required-metrics.txt", "observability/alerts/mssql.rules.yml",
              "observability/alerts/mssql.rules.test.yml", "secrets/mssql_exporter_config.example", "secrets/.gitignore", "secrets/README.md"}
-    FIXED |= {"bootstrap/%s.sh" % n for n in ("lib", "dc", "entrypoint", "sql", "healthcheck", "tls-init", "init", "backup", "migrate", "sa-probe")}
-    FIXED |= {"bootstrap/%s.sql" % n for n in ("05-admin", "10-server", "20-database", "ledger", "30-roles")} | {"bootstrap/migration_policy.py"}
+    FIXED |= {"bootstrap/%s.sh" % n for n in ("lib", "dc", "entrypoint", "sql", "healthcheck", "tls-init", "init", "backup", "migrate", "sa-probe", "caller")}
+    FIXED |= {"bootstrap/%s.sql" % n for n in ("05-admin", "10-server", "15-msdb", "20-database", "ledger", "30-roles")} | {"bootstrap/migration_policy.py"}
     FIXED |= {"secrets/mssql_%s_password.example" % a for a in ACCTS}
     PATTERN = [re.compile(r"^migrations/[0-9]{4}_[a-z][a-z0-9_]*\.sql$"), re.compile(r"^queries/[a-z][a-z0-9_]*\.sql$")]
     present = []
@@ -422,6 +422,12 @@ def _main(R, MANIFEST, ONLY):
     for st in sysadm: fail("ROLE", "sysadmin/db_owner appears outside 05-admin.sql: %s" % st[:70])
     if got_grants != {(a.lower(), b, c) for a, b, c in GRANTS}:
         fail("ROLE", "grant set differs from the pinned table: missing %s; extra %s" % (sorted({(a.lower(), b, c) for a, b, c in GRANTS} - got_grants), sorted(got_grants - {(a.lower(), b, c) for a, b, c in GRANTS})))
+    WANT15 = [r"IF DATABASE_PRINCIPAL_ID ?\(N'monitor'\) IS NOT NULL DROP USER monitor", r"CREATE USER monitor FOR LOGIN monitor", r"GRANT SELECT ON OBJECT::dbo\.backupset TO monitor"]
+    m15 = stmts("bootstrap/15-msdb.sql")
+    if len(m15) != len(WANT15) or any(not re.fullmatch(w_, c_) for w_, c_ in zip(WANT15, m15)): fail("ROLE", "15-msdb.sql must hold exactly: a user for the monitor login in msdb and GRANT SELECT ON OBJECT::dbo.backupset (no role, no other grant). Found %s" % m15)
+    for rel_ in ("bootstrap/05-admin.sql", "bootstrap/10-server.sql", "bootstrap/20-database.sql", "bootstrap/ledger.sql", "bootstrap/30-roles.sql", "bootstrap/backup.sh", "bootstrap/migrate.sh"):
+        if re.search(r"(?i)msdb", rd(M + "/" + rel_)): fail("ROLE", "%s mentions msdb (only 15-msdb.sql may)" % rel_)
+    if len([l_ for l_ in rd(M + "/bootstrap/init.sh").split("\n") if "msdb" in l_ and not l_.lstrip().startswith("#")]) != 1 or not re.search(r"(?m)^sq ops_admin -d msdb -i /bootstrap/15-msdb\.sql", rd(M + "/bootstrap/init.sh")): fail("ROLE", "init.sh must run 15-msdb.sql once, as ops_admin")
     s10 = stmts("bootstrap/10-server.sql")
     if "ALTER LOGIN sa DISABLE" not in [x.strip() for x in s10]: fail("SA-DISABLED", "10-server.sql must run ALTER LOGIN sa DISABLE")
     ini = code(rd(M + "/bootstrap/init.sh"))
@@ -437,13 +443,21 @@ def _main(R, MANIFEST, ONLY):
         if len(hits) > allowed: fail("SA-DISABLED", "%s: the sa principal appears outside the one allowed call (%s)" % (rel, hits[0].strip()[:60]))
         if re.search(r"SQLCMDUSER|(?<![\w-])-U(?![\w-])", t): fail("SA-DISABLED", "%s: a user is chosen outside sql.sh (-U / SQLCMDUSER)" % rel)
     if "allow_sa" not in sqlsh or "refused" not in sqlsh or '[ "$allow_sa" = 1 ] ||' not in sqlsh: fail("SA-DISABLED", "sql.sh must refuse the sa principal unless the caller opted in with --allow-sa")
-    if "/proc/$PPID/cmdline" not in sqlsh or "*/bootstrap/init.sh*" not in sqlsh: fail("RUNNER", "sql.sh must decide the opt-outs by CALLER (/proc/$PPID/cmdline), not by an environment variable")
+    if "/proc/$PPID/cmdline" not in sqlsh or "caller_ok" not in sqlsh or "caller.sh" not in sqlsh or "*/bootstrap/" in sqlsh: fail("RUNNER", "sql.sh must decide the opt-outs by CALLER (/proc/$PPID/cmdline through caller.sh's caller_ok), not by an environment variable or a glob")
+    CALL = [("--subst", ["bash", "/bootstrap/init.sh"], 0), ("--allow-sa", ["bash", "/bootstrap/init.sh"], 0), ("--allow-sa", ["bash", "/bootstrap/healthcheck.sh"], 0), ("--allow-sa", ["bash", "/bootstrap/sa-probe.sh"], 0),
+            ("--subst", ["bash", "/bootstrap/healthcheck.sh"], 1), ("--allow-sa", ["bash", "/bootstrap/migrate.sh"], 1), ("--subst", ["bash", "/bootstrap/migrate.sh"], 1),
+            ("--subst", ["bash", "-c", "x", "/bootstrap/init.sh"], 1), ("--subst", ["bash", "/x/bootstrap/init.sh"], 1), ("--subst", ["bash", "/bootstrap/migrate.sh", "/bootstrap/init.sh"], 1),
+            ("--subst", ["env", "bash", "/bootstrap/init.sh"], 1), ("--subst", ["sh", "/bootstrap/init.sh"], 1), ("--subst", [], 1), ("--subst", ["bash", "/bootstrap/init.sh", "extra"], 1), ("--allow-sa", ["bash", "/bootstrap/sa-probe.sh.evil"], 1)]
+    for fl_, fields_, want_ in CALL:
+        try: got_ = subprocess.run(["bash", "-c", '. "$1"; shift; caller_ok "$@"', "x", M + "/bootstrap/caller.sh", fl_] + fields_, capture_output=True, timeout=20).returncode
+        except Exception: got_ = -1
+        if (got_ != 0) != bool(want_): fail("RUNNER", "caller.sh: caller_ok %s %s must %s (it %s)" % (fl_, fields_, "refuse" if want_ else "accept", "accepted" if got_ == 0 else "refused"))
     # no inheritable switch exists any more: the string SQLSH_ may not appear anywhere in the unit once quotes and backslashes are removed (O1/O2/O5 splits)
     for rel in sorted(present):
         if rel.endswith((".sh", ".yml", ".sql", ".md", ".py", "Makefile", ".example")) and re.search(r"(?i)sqlsh_", re.sub(r"[\"'\\]", "", rd(M + "/" + rel))): fail("RUNNER", "%s: SQLSH_ environment switches do not exist; opt-outs are caller-checked flags" % rel)
     for rel in sorted(f for f in present if f.endswith(".sh")):
         tn = re.sub(r"[\"'\\]", "", code(rd(M + "/" + rel)))
-        if re.search(r"--subst|--allow-sa", tn) and rel not in ("bootstrap/sql.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/sa-probe.sh"): fail("RUNNER", "%s: only init.sh, healthcheck.sh and sa-probe.sh may pass --subst/--allow-sa" % rel)
+        if re.search(r"--subst|--allow-sa", tn) and rel not in ("bootstrap/sql.sh", "bootstrap/caller.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/sa-probe.sh"): fail("RUNNER", "%s: only init.sh, healthcheck.sh and sa-probe.sh may pass --subst/--allow-sa" % rel)
         if rel in ("bootstrap/healthcheck.sh", "bootstrap/sa-probe.sh") and "--subst" in tn: fail("RUNNER", "%s may not pass --subst" % rel)
     for l_ in code(rd(M + "/bootstrap/init.sh")).split("\n"):
         if "--subst" in l_ and not re.search(r"/bootstrap/(05-admin|10-server|30-roles)\.sql", l_): fail("RUNNER", "init.sh: variable substitution is allowed only for the three bootstrap SQL files")
@@ -540,7 +554,7 @@ def _main(R, MANIFEST, ONLY):
     mut = rd(R + "/scripts/tests/sqlserver-live-mutants.sh") if os.path.isfile(R + "/scripts/tests/sqlserver-live-mutants.sh") else ""
     PROBES = ["sa is disabled", "ops_admin is the only sysadmin", "grants equal the pinned table", "settings.table read back", "app_rw cannot create a table", "app_rw cannot touch the ledger",
               "app_ro cannot write", "app_migrator cannot drop or alter the ledger", "login verifies the certificate", "every session is encrypted", "TLS 1.1 is refused", "backup restore drill",
-              "two migrators", "migration failing halfway", "weird password", "monitor cannot read application data", "a dbo-owned app view over migrations.ledger", "an edited, already applied migration"]
+              "two migrators", "migration failing halfway", "weird password", "monitor cannot read application data", "monitor's msdb grant", "a dbo-owned app view over migrations.ledger", "an edited, already applied migration"]
     if live or R.endswith("") and os.path.isdir(R + "/scripts"):
         for p_ in PROBES:
             if '"%s' % p_ not in live: fail("PROBE", "sqlserver-live.sh lacks the probe: %s" % p_)
@@ -589,9 +603,14 @@ def _main(R, MANIFEST, ONLY):
     if "mssql_exporter_config" not in ti_ or "TrustServerCertificate=false" not in ti_ or "encrypt=true" not in ti_: fail("TLS", "tls-init.sh must write mssql_exporter_config with encrypt=true and TrustServerCertificate=false")
     col = rd(O + "/mssql.collector.yml"); defined = set(re.findall(r"(?m)^\s*-\s*metric_name:\s*(\w+)", col))
     rules = rd(O + "/alerts/mssql.rules.yml"); tests = rd(O + "/alerts/mssql.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")
-    for qb in re.findall(r"(?ms)^\s*query:\s*\|\n(.*?)(?=^\s*-\s*metric_name:|\Z)", col):
-        for tk in MP.scan(qb)[0]:
-            if tk[0] == "w" and (tk[1].upper() in MP.FORBIDDEN or tk[1].lower().startswith(("xp_", "sp_")) or tk[1].lower() in ("msdb", "master", "tempdb", "model")): fail("METRICS", "mssql.collector.yml: a query uses %s (read-only SELECTs over sys.* views only; the monitor login has no msdb/master grant)" % tk[1]); break
+    for blk in re.split(r"(?m)^\s*-\s*metric_name:\s*", col)[1:]:
+        mname = blk.split()[0]; mq = re.search(r"(?ms)^\s*query:\s*\|\n(.*)\Z", blk); qtoks = MP.scan(mq.group(1))[0] if mq else []
+        for ti_, tk in enumerate(qtoks):
+            if tk[0] == "w" and tk[1].lower() == "msdb":
+                seq_ = [x[1].lower() for x in qtoks[ti_:ti_ + 5]]
+                if mname == "mssql_backup_age_hours" and seq_ == ["msdb", ".", "dbo", ".", "backupset"]: continue
+                fail("METRICS", "mssql.collector.yml: %s reads msdb outside the one pinned exception (msdb.dbo.backupset in mssql_backup_age_hours)" % mname); break
+            if tk[0] == "w" and (tk[1].upper() in MP.FORBIDDEN or tk[1].lower().startswith(("xp_", "sp_")) or tk[1].lower() in ("master", "tempdb", "model")): fail("METRICS", "mssql.collector.yml: a query uses %s (read-only SELECTs over sys.* views only)" % tk[1]); break
             if tk[0] == "p" and tk[1] == ";": fail("METRICS", "mssql.collector.yml: a query holds a second statement"); break
     if len(re.findall(r"(?m)^\s*query:", col)) != len(defined): fail("METRICS", "mssql.collector.yml: every metric needs exactly one query")
     req = {}
@@ -625,7 +644,7 @@ def _main(R, MANIFEST, ONLY):
         if not any(a_ == n_ and not qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it fires" % n_)
         if not any(a_ == n_ and qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it stays quiet" % n_)
     if not names: fail("ALERT-TEST", "no alerts")
-    for need_ in ("MssqlDown", "MssqlUnencryptedConnections", "MssqlBlocking", "MssqlLogSpaceHigh", "MssqlFailedLogins"):
+    for need_ in ("MssqlDown", "MssqlUnencryptedConnections", "MssqlBlocking", "MssqlLogSpaceHigh", "MssqlBackupStale", "MssqlFailedLogins"):
         if need_ not in names: fail("ALERT-TEST", "alert %s is required" % need_)
     for h_ in ("read_committed_snapshot", "head blocker", "log_reuse_wait_desc"):
         if h_ not in rb.lower(): fail("RUNBOOK", "RUNBOOK.md must cover %s" % h_)

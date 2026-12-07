@@ -1,4 +1,4 @@
-# Collector for sql_exporter: fixed queries run as the `monitor` login (VIEW SERVER STATE only: no msdb, no master, no database objects). Metric names are the contract in
+# Collector for sql_exporter: fixed queries run as the `monitor` login (VIEW SERVER STATE, plus SELECT on msdb.dbo.backupset ONLY, for the backup age). Metric names are the contract in
 # required-metrics.txt. No query takes input and none writes. `db` is the label (DATABASE is a reserved word).
 collector_name: mssql
 metrics:
@@ -46,6 +46,13 @@ metrics:
     values: [v]
     query: |
       SELECT RTRIM(instance_name) AS db, CAST(cntr_value AS float) * 1024 AS v FROM sys.dm_os_performance_counters WHERE RTRIM(counter_name) = N'Data File(s) Size (KB)' AND RTRIM(instance_name) <> N'_Total'
+  - metric_name: mssql_backup_age_hours
+    type: gauge
+    help: Hours since the last full backup of each user database; 100000 when the database was NEVER backed up (so it fires), and a missing series fires too (absent()).
+    key_labels: [db]
+    values: [v]
+    query: |
+      SELECT d.name AS db, CAST(ISNULL(DATEDIFF(HOUR, MAX(b.backup_finish_date), GETDATE()), 100000) AS float) AS v FROM sys.databases AS d LEFT JOIN msdb.dbo.backupset AS b ON b.database_name = d.name AND b.type = 'D' WHERE d.database_id > 4 GROUP BY d.name
   - metric_name: mssql_query_store_on
     type: gauge
     help: 1 when Query Store is on for the database.

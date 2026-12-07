@@ -304,6 +304,24 @@ OKS += [
  ("ordinary: a view with an explicit join and an aliased table", view("CREATE VIEW app.v_pairs AS SELECT c.customer_id AS id, COUNT(*) AS n FROM app.customers AS c LEFT JOIN app.orders AS o ON o.customer_id = c.customer_id GROUP BY c.customer_id;")),
 ]
 
+MS15, CALLER = SH + "15-msdb.sql", SH + "caller.sh"
+RED += [
+ # --- round 4: the msdb grant, the backup-age alert, the exact caller check ---
+ ("the monitor msdb grant is missing", "ROLE", sub(MS15, "GRANT SELECT ON OBJECT::dbo.backupset TO monitor;", ""), "15-msdb.sql must hold exactly", False),
+ ("an extra msdb grant", "ROLE", append(MS15, "GRANT SELECT ON OBJECT::dbo.backupdevice TO monitor;"), "15-msdb.sql must hold exactly", False),
+ ("monitor joins an msdb role", "ROLE", append(MS15, "ALTER ROLE db_datareader ADD MEMBER monitor;"), "15-msdb.sql must hold exactly", False),
+ ("msdb mentioned in the roles file", "ROLE", append(R30, "-- msdb"), "only 15-msdb.sql may", False),
+ ("the collector reads another msdb table", "METRICS", sub(CO2, "msdb.dbo.backupset AS b", "msdb.dbo.backupfile AS b"), "outside the one pinned exception", False),
+ ("the backup alert has no firing test", "ALERT-TEST", sub(OT, "alertname: MssqlBackupStale", "alertname: MssqlBackupStaleX", True), "MssqlBackupStale has no test where it fires", False),
+ ("the backup alert is removed", "ALERT-TEST", sub(OR_, "      - alert: MssqlBackupStale", "      - alert: MssqlBackupStaleRenamed"), "alert MssqlBackupStale is required", False),
+ ("the backup metric loses its required line", "METRICS", sub(OREQ, "mssql_backup_age_hours ", "mssql_backup_age_hours_x "), "not defined by mssql.collector.yml", False),
+ ("the caller check becomes a glob", "RUNNER", sub(CALLER, 'case "$flag:$2" in', 'case "$flag:$2" in\n    --subst:*/bootstrap/init.sh*) return 0;;'), "caller_ok --subst", False),
+ ("the caller check accepts any interpreter", "RUNNER", sub(CALLER, "bash|/bin/bash|/usr/bin/bash", "*"), "caller_ok --subst", False),
+ ("the caller check accepts extra fields", "RUNNER", sub(CALLER, '[ "$#" -eq 2 ] || return 1', ":"), "caller_ok --subst", False),
+ ("the caller check refuses a real caller", "RUNNER", sub(CALLER, "--allow-sa:/bootstrap/sa-probe.sh", "--allow-sa:/bootstrap/sa-probe2.sh"), "must accept", False),
+ ("the msdb live probe is deleted", "PROBE", sub(LIVE, "monitor's msdb grant", "monitors msdb grant", True), "monitor's msdb grant", False),
+]
+
 cases, n = [], 0
 for name, rule, mut, frag, mfonly in RED:
     if ONLY and rule != ONLY: continue

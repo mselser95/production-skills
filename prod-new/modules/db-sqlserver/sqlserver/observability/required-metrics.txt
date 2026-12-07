@@ -8,6 +8,7 @@ mssql_blocked_sessions                                   # blocking; MssqlBlocki
 mssql_deadlocks_total                                    # deadlocks; MssqlDeadlocks
 mssql_log_used_percent                                   # log space; MssqlLogSpaceHigh
 mssql_data_file_size_bytes                               # data file space against its MAXSIZE; MssqlDataFileNearMax
+mssql_backup_age_hours                                   # backup age (100000 = never); MssqlBackupStale
 mssql_query_store_on                                     # Query Store state; MssqlQueryStoreOff
 mssql_failed_logins_10m                                  # failed logins; MssqlFailedLogins
 mssql_connections                                        # dashboard-only: connection count

@@ -180,6 +180,12 @@ export MIGRATE_POLICY_RECEIPT; MIGRATE_POLICY_RECEIPT=$(rcpt)
 wait
 ROWS=$(ADM -d app -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM migrations.ledger WHERE version = $((NFILES+1))" | tr -d '\r\n ')
 if [ "$(cat "$W/m1.rc" "$W/m2.rc" 2>/dev/null | tr '\n' ' ')" = "0 0 " ] && [ "$ROWS" = 1 ]; then ok "two migrators at once: both exit 0, exactly one ledger row"; else bad "two migrators at once: rc=$(cat "$W/m1.rc" "$W/m2.rc" 2>/dev/null | tr '\n' ' ') ledger rows=$ROWS"; fi
+# --- round 4 (WRITTEN, NOT VALIDATED): the monitor login's only msdb permission is SELECT on dbo.backupset, with no role membership ---
+MSG=$(ADM -d msdb -Q "SET NOCOUNT ON; SELECT p.permission_name + N'|' + p.class_desc + N'|' + OBJECT_NAME(p.major_id) FROM sys.database_permissions p JOIN sys.database_principals u ON u.principal_id = p.grantee_principal_id WHERE u.name = N'monitor' AND p.permission_name <> N'CONNECT'" | tr -d '\r' | sed '/^$/d' | sort | paste -sd, -)
+MROL=$(ADM -d msdb -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.database_role_members rm JOIN sys.database_principals m ON m.principal_id = rm.member_principal_id WHERE m.name = N'monitor'" | tr -d '\r\n ')
+[ "$MSG" = "SELECT|OBJECT_OR_COLUMN|backupset" ] && [ "$MROL" = 0 ] && ok "monitor's msdb grant is SELECT on dbo.backupset only, with no role membership" || bad "monitor's msdb grant: permissions=[$MSG] roles=[$MROL]"
+BAGE=$(DC exec -T sqlserver bash /bootstrap/sql.sh monitor -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM msdb.dbo.backupset" 2>&1 </dev/null | tr -d '\r\n ')
+grep -qE '^[0-9]+$' <<<"$BAGE" && ok "monitor can read msdb.dbo.backupset (the backup-age metric's source)" || bad "monitor reading msdb.dbo.backupset: $(echo "$BAGE" | head -c 120)"
 # --- added in review round 2 (WRITTEN, NOT VALIDATED: the server was not started in that round) ---
 ADM -d app -Q "CREATE VIEW app.v_chain_probe AS SELECT version AS v FROM migrations.ledger" >/dev/null 2>&1
 VC=$(DC exec -T sqlserver bash /bootstrap/sql.sh app_ro -Q "SELECT COUNT(*) FROM app.v_chain_probe" 2>&1 </dev/null)

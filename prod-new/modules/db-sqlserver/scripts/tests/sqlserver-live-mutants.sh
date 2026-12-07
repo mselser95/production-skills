@@ -29,6 +29,8 @@ mutant "app_rw made db_owner" "grants equal the pinned table" sub bootstrap/30-r
 mutant "backup user can read tables" "app_backup cannot read tables" sub bootstrap/30-roles.sql 'ALTER ROLE db_backupoperator ADD MEMBER app_backup;' 'ALTER ROLE db_backupoperator ADD MEMBER app_backup;
 ALTER ROLE db_datareader ADD MEMBER app_backup;'
 mutant "monitor granted CONTROL SERVER" "monitor" sub bootstrap/10-server.sql 'GRANT VIEW SERVER STATE TO monitor;' 'GRANT VIEW SERVER STATE, CONTROL SERVER TO monitor;'
+mutant "monitor given an msdb role" "monitor's msdb grant" sub bootstrap/15-msdb.sql 'GRANT SELECT ON OBJECT::dbo.backupset TO monitor;' 'GRANT SELECT ON OBJECT::dbo.backupset TO monitor;
+ALTER ROLE db_datareader ADD MEMBER monitor;'
 mutant "sa left enabled" "sa is disabled" sub bootstrap/10-server.sql 'ALTER LOGIN sa DISABLE;' 'ALTER LOGIN sa ENABLE;'
 mutant "READ_COMMITTED_SNAPSHOT off" "settings.table" sub bootstrap/20-database.sql 'SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE' 'SET READ_COMMITTED_SNAPSHOT OFF WITH ROLLBACK IMMEDIATE'
 mutant "auto-shrink on" "settings.table" sub bootstrap/20-database.sql 'SET AUTO_SHRINK OFF' 'SET AUTO_SHRINK ON'

@@ -2,15 +2,15 @@
 # sql.sh ACCOUNT [sqlcmd args...] - one verified-TLS sqlcmd session. The password comes from a secret file through SQLCMDPASSWORD (never argv);
 # the CA is the only trust root (SSL_CERT_FILE); `-C` (trust the server certificate) is never used. Contained users log in to database app.
 set -euo pipefail
-# Opt-outs are FLAGS, honoured only when the parent process is the named bootstrap script (its command line is read from /proc), never an inheritable
+# Opt-outs are FLAGS, honoured only when the parent process is the named bootstrap script (its command line is read from /proc and compared field by field in caller.sh), never an inheritable
 # environment variable: --subst (init.sh only: the bootstrap SQL receives hex-encoded passwords as variables), --allow-sa (init.sh, healthcheck.sh, sa-probe.sh).
 subst=0; allow_sa=0
-caller=$(tr '\0' ' ' </proc/$PPID/cmdline 2>/dev/null || true)
+# shellcheck source=/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/caller.sh"
+cl=(); mapfile -d '' -t cl </proc/$PPID/cmdline 2>/dev/null || cl=()
 while [ "${1:-}" = --subst ] || [ "${1:-}" = --allow-sa ]; do
-  case $1 in
-    --subst) case $caller in */bootstrap/init.sh*) subst=1;; *) echo "sql.sh: --subst is refused for this caller" >&2; exit 2;; esac;;
-    --allow-sa) case $caller in */bootstrap/init.sh*|*/bootstrap/healthcheck.sh*|*/bootstrap/sa-probe.sh*) allow_sa=1;; *) echo "sql.sh: --allow-sa is refused for this caller" >&2; exit 2;; esac;;
-  esac
+  caller_ok "$1" ${cl[@]+"${cl[@]}"} || { echo "sql.sh: $1 is refused for this caller" >&2; exit 2; }
+  case $1 in --subst) subst=1;; --allow-sa) allow_sa=1;; esac
   shift
 done
 a=${1:?usage: sql.sh [--subst] [--allow-sa] ACCOUNT [client args]}; shift

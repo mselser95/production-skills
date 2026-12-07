@@ -3,10 +3,6 @@
 Alert names are headings below (lower-case, no spaces). Query as `monitor` (server state) or `ops_admin`:
 `bash bootstrap/dc.sh exec -T sqlserver bash /bootstrap/sql.sh ops_admin -Q '...'`. The queries behind every metric are in `mssql.collector.yml` and `health-queries.sql`.
 
-## Backups
-
-There is no backup-age alert: the `monitor` login has no msdb grant (least privilege), so backup freshness is the exit status of the backup job (`bash bootstrap/dc.sh --profile backup run --rm backup`) and the restore drill of the live lane. Schedule the job outside this module and alert on its failure.
-
 ## Reading order
 
 Availability first (`mssqldown`, `mssqlcollectorstale`), then security (`mssqlunencryptedconnections`, `mssqlfailedlogins`), then capacity, then performance.
@@ -38,6 +34,10 @@ Read the `system_health` extended event session for the deadlock graph. Fix the 
 ## mssqldatafilenearmax
 
 The file approaches its MAXSIZE (fixed in `20-database.sql`). Archive or delete data first; raise MAXSIZE and the alert threshold together in a reviewed change. Never turn on auto-shrink.
+
+## mssqlbackupstale
+
+The alert fires on three different silences: the last full backup of `app` is older than 26 hours; the database was never backed up (the metric reports 100000 hours); or the series is missing altogether (`absent()`: the collector cannot read `msdb.dbo.backupset`, which is the monitor login's only msdb grant, `bootstrap/15-msdb.sql`). A backup job that is simply no longer scheduled lands in the first case, which is the point of alerting on age and not on the job's exit status. Run `bash bootstrap/dc.sh --profile backup run --rm backup`, then restore it elsewhere (the live lane's drill is the model). The backup file sits on the data volume: copy it off the host.
 
 ## mssqlquerystoreoff
 
