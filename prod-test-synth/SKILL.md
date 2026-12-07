@@ -1,9 +1,12 @@
 ---
 name: prod-test-synth
 description: >
-  Generate CANDIDATE-lane tests, property generators and scenario cases from
-  capability contract clauses, with provenance headers, TTLs and generator
-  adequacy checks. Cannot touch the blocking lane.
+  Generates CANDIDATE-lane tests, property generators and scenario cases from
+  capability contract clauses, with provenance headers and adequacy checks;
+  cannot touch the blocking lane. Use when a clause needs test volume
+  ("generate candidate tests for this capability", "write property tests from
+  the invariants"); not for implementing features or running chaos or load
+  experiments (prod-ops).
 ---
 ## When to use
 

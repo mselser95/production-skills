@@ -1,14 +1,15 @@
 ---
 name: prod-new
 description: >
-  Greenfield: scaffold a NEW service repo born at the standard
-  (core/orchestration/shell zones, tracing, metrics, registries, every gate
-  wired in CI and Makefile), deriving only the machinery the service needs.
+  Greenfield: scaffolds a NEW service repo born at the standard (core/orchestration/shell zones, tracing, metrics,
+  registries, every gate wired in CI and Makefile), deriving only the machinery needed. Use when no repo or code
+  exists yet ("create a new service", "start a repo for X"); existing repo: prod-bootstrap. Storage or topology
+  undecided: prod-architect first.
 ---
 ## When to use
 
 - What it is: Greenfield: creates a new service repo born at the standard instead of retrofitted to it, so the easiest code to write in the repo is already the compliant code.
-- Use when: a new service or repo is being created ("new service", "start a repo for X", "bootstrap a greenfield service", "scaffold a new Go service at the standard", "armemos el repo nuevo de X").
+- Use when: a new service or repo is being created ("new service", "start a repo for X", "scaffold a greenfield service", "scaffold a new Go service at the standard", "armemos el repo nuevo de X").
 - Do not use when: the repo already exists — that is prod-bootstrap (brownfield onboarding, which inventories and ratchets instead of scaffolding); or the ask is a task inside an existing governed repo (prod-spec).
 
 # prod-new — a repo born at the standard
@@ -83,6 +84,16 @@ a starting point to grow into it.
 - **RULE NO-INVENTED-SEMANTICS:** capability semantics, invariants and the
   tier come from the human's answers. You may propose them from the purpose
   line; you may not decide them.
+
+## Phase 0 — design input (only when prod-architect handed one over)
+
+Open design gap: this skill does NOT run `assemble.py` today (Phase 2 scaffolds by its own steps), so a selection
+cannot replace any argv. What IS consumed, and nothing more:
+1. Validate with `python3 -I -B <production-skills>/scripts/selection-to-assemble.py --selection <file> --dest <dir> --cards-dir <production-skills>/prod-architect/cards`; exit 2 (refused) goes back to the human, never worked around; exit 3 (internal error) is a tool bug: stop and report. The printed argv is not run.
+2. The selected modules, `layout` and slot values are the scaffold's REQUIRED PIECES: list them in Phase 1's proposal. They are the pieces the scaffold must contain; Phase 2 does not yet run the assembler (tracked).
+3. Do not re-ask what the ADR answers: Q1 (what it does and owns) and Q3 (boundaries) come from its context and decisions, confirmed in one line. Q2 (tier) and Q4 (never-events) stay yours unless the ADR states them.
+4. WHAT vs HOW: the ADR wins on WHAT (modules, layout, slots; a queue or broker module is WHAT). The outbox / event-log mechanism Phase 1b derives is HOW and is kept unless the ADR explicitly rejects it; then STOP.
+5. If any prod-new rule contradicts the ADR, STOP and return the contradiction to the human. Never silently override either.
 
 ## Phase 1 — The four questions (one message, proposals pre-filled)
 
@@ -363,6 +374,8 @@ under the same condition), `CODEOWNERS` with a real owner,
 `.prod/evidence/` record the probe writes per commit.
 
 ## Phase 3 — Prove it, then hand it over
+
+Check the scaffold against `references/acceptance.md` (27 mechanism rows, 10 traps).
 
 1. Run `make verify` and `make verify-standard`. **The standard's own probe
    must report zero FAIL on the empty service** — the SERVICE, after this phase
