@@ -31,6 +31,14 @@ bash bootstrap/dc.sh up -d --wait clickhouse && bash bootstrap/dc.sh run --rm bo
 make check-fast      # the hermetic gate (no Docker)       make verify   # + selftest + promtool       make test   # the live run
 ```
 
+## What a migration may do
+
+A normal file is ONE statement: `CREATE TABLE`, `CREATE MATERIALIZED VIEW ... TO app.x`, or `ALTER TABLE app.x` with `ADD COLUMN`, `ADD INDEX`,
+`ADD PROJECTION`, `MATERIALIZE INDEX`, `MATERIALIZE PROJECTION` or `COMMENT COLUMN`. Everything else fails closed in the check and in the runner,
+and `app_migrator` holds no privilege for it. Changes that alter or remove data (`MODIFY TTL`, `MODIFY COLUMN`, `DROP PARTITION`) are a marked
+`NNNN_name_destructive.sql` with a `-- guard: app.<table>` line. They are refused by default; an operator runs them with
+`MIGRATE_ALLOW_DESTRUCTIVE=<version>` and `MIGRATE_EXPECT_ROWS=<current row count>` (the runner counts first and refuses a mismatch), as `ch_admin`.
+
 ## No Keeper, on purpose
 
 ClickHouse Keeper (the ZooKeeper replacement) only coordinates `Replicated*MergeTree` tables and `ON CLUSTER` DDL. A single node with

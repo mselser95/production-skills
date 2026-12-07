@@ -17,8 +17,13 @@
 #                no GRANT OPTION, no ALL, no global grant; accounts/profiles/quotas exact; no privilege SQL in shell files
 #   TREE         the unit's directory listing is an allowlist (the server reads every XML file of config.d/users.d; compose reads .env/override)
 #   COMPOSE      lib.sh dc() is the only `docker compose`; proved with a fake docker under a hostile COMPOSE_* environment
-#   MIGRATION    NNNN_snake.sql contiguous, ONE CREATE/ALTER statement per file, forbidden words, app.* only, runner keeps refusals/lock/dirty state
-#   SCHEMA       MergeTree family only, ORDER BY + PARTITION BY (no day-level) + TTL, MV with TO, money columns Decimal, projection/skip index/rollup kept
+#   MIGRATION    NNNN_snake.sql contiguous, ONE statement per file, an ALLOWLIST over the parsed statement: CREATE TABLE, CREATE MATERIALIZED VIEW (TO app.x,
+#                reading only plain app tables), ALTER TABLE app.x with ADD COLUMN | ADD INDEX | ADD PROJECTION | MATERIALIZE INDEX | MATERIALIZE PROJECTION |
+#                COMMENT COLUMN; anything else fails closed. MODIFY TTL / MODIFY COLUMN / DROP PARTITION only in a marked *_destructive.sql with a
+#                '-- guard: app.<t>' line (run by an operator, refused by default). Runner keeps its refusals, lock, dirty state and guard
+#   SCHEMA       parsed clause by clause: MergeTree family without parameters, PARTITION BY exactly toYYYYMM(<date column>), ORDER BY plain columns matching the
+#                declared leading columns, PRIMARY KEY absent or a prefix, TTL <date column> + INTERVAL n DAY|WEEK|MONTH|YEAR DELETE with a minimum from
+#                settings.table, SETTINGS only ttl_only_drop_parts/index_granularity, column types allowlisted, money columns Decimal, projection/skip index/rollup kept
 #   EXPLAIN      every query has an expectation naming a primary-key prefix, projection or skip index that exists; the plan gate keeps its checks
 #   LIVE         the live script reads back settings.table, runs the drill/gates, only touches its own compose project
 #   CLIENT       CLIENT.md DSN requires verified TLS and timeouts; async_insert/batching/retry guidance present
@@ -332,7 +337,7 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- CONF: XML is PARSED; every element is on an allowlist; settings.table is the one table of values ----------
     ST = M + "/conf/settings.table"; st_t = rd(ST)
-    if hashlib.sha256(st_t.encode()).hexdigest() != "f238ff51c7d804478eefb559a5d204d16a4d055202faa05851475ef8528448db": fail("CONF", "conf/settings.table differs from the pinned checksum: update the check and the live script together")
+    if hashlib.sha256(st_t.encode()).hexdigest() != "a73dbbdfe7b3f0ec240582221b7a42c302490eea5dc49babe7f8a0c6fc3334ff": fail("CONF", "conf/settings.table differs from the pinned checksum: update the check and the live script together")
     table = []
     for l in st_t.splitlines():
         if l.strip() and not l.startswith("#"):
@@ -409,7 +414,7 @@ def _main(R, MANIFEST, ONLY):
         elif kind == "port-closed" and xml_val.get("/" + name) != "REMOVED": fail("CONF", "settings.table: port %s must be removed from the config" % name)
         elif kind == "flag" and xml_val.get("/" + name) != val: fail("CONF", "settings.table: %s must be %s in the config" % (name, val))
         elif kind == "mergetree" and xml_val.get("/merge_tree/" + name) != val: fail("CONF", "settings.table: merge_tree %s must be %s" % (name, val))
-        elif kind not in ("server", "port-open", "port-closed", "flag", "mergetree", "profile"): fail("CONF", "settings.table: unknown kind %s" % kind)
+        elif kind not in ("server", "port-open", "port-closed", "flag", "mergetree", "profile", "quota", "schema"): fail("CONF", "settings.table: unknown kind %s" % kind)
 
     # ---------- TLS: run the ONE client-config writer hermetically and parse what it wrote ----------
     lib_sh = M + "/bootstrap/lib.sh"; DUMMY = "a&b'c<d>e\\f$g h\"i"
@@ -460,7 +465,7 @@ def _main(R, MANIFEST, ONLY):
     # ---------- ROLE: tokenise bootstrap/10-roles.sql; EVERY statement shape and every grant is on an allowlist ----------
     APP = {"app.*"}
     ROLE_GRANTS = {
-        "r_migrator": {"app.*": {"CREATE TABLE", "CREATE VIEW", "ALTER ADD COLUMN", "ALTER ADD INDEX", "ALTER MATERIALIZE INDEX", "ALTER ADD PROJECTION", "ALTER MATERIALIZE PROJECTION", "ALTER TTL", "SELECT", "INSERT"}},
+        "r_migrator": {"app.*": {"CREATE TABLE", "CREATE VIEW", "ALTER ADD COLUMN", "ALTER ADD INDEX", "ALTER MATERIALIZE INDEX", "ALTER ADD PROJECTION", "ALTER MATERIALIZE PROJECTION", "ALTER COMMENT COLUMN", "SELECT", "INSERT"}},
         "r_ledger": {"app_meta.schema_migrations": {"SELECT", "INSERT"}, "app_meta.migration_lock": {"CREATE TABLE", "DROP TABLE", "SHOW TABLES"}, "system.tables": {"SELECT"}},
         "r_app_rw": {"app.*": {"SELECT", "INSERT"}}, "r_app_ro": {"app.*": {"SELECT"}},
         "r_monitor": {"system." + t: {"SELECT"} for t in "metrics events asynchronous_metrics parts merges mutations disks errors backups replicas".split()},
@@ -497,10 +502,23 @@ def _main(R, MANIFEST, ONLY):
             sd = {}
             for el in split_commas(st[7:-2]):
                 ws = [U(t) if t[0] == "w" else t[1] for t in el]
-                if len(ws) < 3 or ws[1] != "=" or "CONST" in ws[3:] and ws[3:].count("CONST") != 1: fail("ROLE", "bad profile element: %s" % " ".join(ws)); continue
-                sd[el[0][1]] = el[2][1] + (",CONST" if "CONST" in ws[3:] else "")
+                if len(ws) < 3 or ws[1] != "=": fail("ROLE", "bad profile element: %s" % " ".join(ws)); continue
+                v_, k_, mn, mx, wr = el[2][1], 3, None, None, None
+                while k_ < len(ws):
+                    if ws[k_] == "MIN" and k_ + 1 < len(ws): mn = ws[k_ + 1]; k_ += 2
+                    elif ws[k_] == "MAX" and k_ + 1 < len(ws): mx = ws[k_ + 1]; k_ += 2
+                    elif ws[k_] in ("CONST", "READONLY") and wr is None: wr = "const"; k_ += 1
+                    elif ws[k_] in ("WRITABLE", "CHANGEABLE_IN_READONLY") and wr is None: wr = ws[k_].lower(); k_ += 1
+                    else: fail("ROLE", "profile element %s: unexpected %s (MIN/MAX/CONST/WRITABLE/CHANGEABLE_IN_READONLY only)" % (el[0][1], ws[k_])); break
+                sd[el[0][1]] = v_ + (";min=" + mn if mn else "") + (";max=" + mx if mx else "") + (";" + wr if wr else "")
             profiles[unq(st[5])] = (unq(st[-1]), sd)
-        elif len(W) > 7 and W[:5] == ["CREATE", "QUOTA", "OR", "REPLACE", W[4]] and W[-2] == "TO": quotas[unq(st[4])] = unq(st[-1])
+        elif len(W) > 9 and W[:5] == ["CREATE", "QUOTA", "OR", "REPLACE", W[4]] and W[5:7] == ["FOR", "INTERVAL"] and W[-2] == "TO" and W[9] == "MAX":
+            qs_ = split_commas(st[10:-2]); qv = {}
+            for el in qs_:
+                if len(el) != 3 or el[1] != ("p", "="): fail("ROLE", "bad quota element in %s" % unq(st[4])); continue
+                qv[el[0][1]] = el[2][1]
+            unit_ = {"SECOND": 1, "MINUTE": 60, "HOUR": 3600, "DAY": 86400}.get(W[8], 0)
+            quotas[unq(st[4])] = (unq(st[-1]), ";".join([str(int(W[7]) * unit_ if W[7].isdigit() else 0)] + ["%s=%s" % (k_, qv[k_]) for k_ in sorted(qv)] + ["to=" + unq(st[-1])]))
         else: fail("ROLE", "10-roles.sql: statement shape is not on the allowlist: %s" % line[:90])
     if roles_made != set(ROLE_GRANTS): fail("ROLE", "roles must be exactly %s, got %s" % (sorted(ROLE_GRANTS), sorted(roles_made)))
     for role in ROLE_GRANTS:
@@ -512,17 +530,18 @@ def _main(R, MANIFEST, ONLY):
     for u_, p_ in USER_PROFILE.items():
         if profiles.get(p_, (None,))[0] != u_: fail("ROLE", "profile %s must apply TO %s only" % (p_, u_))
     if set(profiles) != set(USER_PROFILE.values()): fail("ROLE", "profiles must be exactly %s" % sorted(USER_PROFILE.values()))
-    if set(quotas.values()) - {"app_rw", "app_ro"}: fail("ROLE", "quotas may only target app_rw and app_ro")
+    qwant = {n: v for k, n, v in table if k == "quota"}
+    if {k: v[1] for k, v in quotas.items()} != qwant: fail("ROLE", "quotas must equal settings.table exactly (a quota may not be missing, extra or changed): files %s, table %s" % ({k: v[1] for k, v in quotas.items()}, qwant))
     prof_sql = {k_: v_[1] for k_, v_ in profiles.items()}
     xd = load_xml("users.d/10-users.xml")
     for pn in ("default", "admin_p"):
         prof_sql[pn] = {c.tag: (c.text or "").strip() for c in (list(xd.find("profiles/" + pn)) if xd is not None and xd.find("profiles/" + pn) is not None else [])}
+    pwant = {}
     for kind, name, val in table:
-        if kind != "profile": continue
-        pn, sn = name.split(".", 1)
-        have = prof_sql.get(pn, {}).get(sn)
-        if pn in ("default", "admin_p"): have = have and have + ("" if "," not in val else ",CONST")
-        if have != val: fail("ROLE", "settings.table: profile %s.%s = %s but the files say %r" % (pn, sn, val, have))
+        if kind == "profile": pn_, sn_ = name.split(".", 1); pwant.setdefault(pn_, {})[sn_] = val
+    if set(pwant) != set(prof_sql): fail("ROLE", "profiles must be exactly %s (the table's), got %s" % (sorted(pwant), sorted(prof_sql)))
+    for pn_ in sorted(set(pwant) & set(prof_sql)):
+        if prof_sql[pn_] != pwant[pn_]: fail("ROLE", "profile %s must hold exactly the settings and constraints of settings.table: files %s, table %s" % (pn_, prof_sql[pn_], pwant[pn_]))
     # privilege SQL anywhere else is a finding: only 10-roles.sql (and the DDL of the ledger) may carry it
     for dp, dn, fn in os.walk(M):
         for f in fn:
@@ -619,75 +638,151 @@ def _main(R, MANIFEST, ONLY):
     FAMILY = {"MERGETREE", "SUMMINGMERGETREE", "AGGREGATINGMERGETREE", "REPLACINGMERGETREE"}
     MONEY = re.compile(r"(?i)(amount|price|total|cost|balance|fee|revenue)")
     tables, orderby, projections, skip_idx = {}, {}, {}, set()
+    ALTER_OK = {("ADD", "COLUMN"), ("ADD", "INDEX"), ("ADD", "PROJECTION"), ("MATERIALIZE", "INDEX"), ("MATERIALIZE", "PROJECTION"), ("COMMENT", "COLUMN")}
+    ALTER_DESTRUCTIVE = {("MODIFY", "TTL"), ("MODIFY", "COLUMN"), ("DROP", "PARTITION")}
+    ENGINE_SETTINGS = {"ttl_only_drop_parts", "index_granularity"}
+    COL_TYPES = {"UINT8", "UINT16", "UINT32", "UINT64", "INT8", "INT16", "INT32", "INT64", "DECIMAL", "STRING", "LOWCARDINALITY", "NULLABLE", "DATETIME", "DATETIME64", "DATE", "DATE32", "FIXEDSTRING", "ENUM8", "ENUM16", "FLOAT32", "FLOAT64", "BOOL", "UUID"}
+    SKIP_TYPES = {"BLOOM_FILTER", "MINMAX", "SET", "TOKENBF_V1", "NGRAMBF_V1"}
+    ORDER_PREFIX = {"events": ["tenant_id", "event_type", "event_time"], "events_hourly": ["tenant_id", "event_type", "hour"]}
+    UNIT_DAYS = {"DAY": 1, "WEEK": 7, "MONTH": 30, "YEAR": 365}
+    MIN_TTL = int(next((v for k, n, v in table if k == "schema" and n == "ttl_min_days"), "0"))
+    CLAUSES = {"ENGINE", "PARTITION", "ORDER", "PRIMARY", "TTL", "SETTINGS", "COMMENT", "SAMPLE", "AS"}
+    def mparen(st, i):
+        d = 0
+        for k in range(i, len(st)):
+            if st[k] == ("p", "("): d += 1
+            elif st[k] == ("p", ")"):
+                d -= 1
+                if d == 0: return k
+        return None
+    def dsplit(toks):
+        out, cur, d = [], [], 0
+        for t in toks:
+            if t == ("p", "("): d += 1
+            elif t == ("p", ")"): d -= 1
+            if t == ("p", ",") and d == 0: out.append(cur); cur = []
+            else: cur.append(t)
+        if cur: out.append(cur)
+        return out
+    def ids(toks):
+        """a comma list of plain identifiers (optionally in one pair of parens); None when anything else is in it"""
+        if toks and toks[0] == ("p", "(") and toks[-1] == ("p", ")"): toks = toks[1:-1]
+        out = []
+        for el in dsplit(toks):
+            if len(el) != 1 or el[0][0] not in "wb": return None
+            out.append(unq(el[0]).lower())
+        return out
+    guard_of = {}
     for i, f in enumerate(migs, 1):
         if not re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", f) or int(f[:4]) != i: fail("MIGRATION", "%s: names must be NNNN_snake_case.sql, contiguous from 0001" % f); continue
         t_ = rd(migd + "/" + f); mig_txt[f] = t_; stt = sql_stmts(t_, f)
         if len(stt) != 1: fail("MIGRATION", "%s: exactly ONE statement per file (DDL is not transactional: a second statement is a half-applied file), found %d" % (f, len(stt))); continue
-        st = stt[0]; W = words(st)
-        if W[0] not in ("CREATE", "ALTER"): fail("MIGRATION", "%s: a migration starts with CREATE or ALTER, not %s" % (f, W[0]))
+        st = stt[0]; W = words(st); destr = f.endswith("_destructive.sql")
         bad = FORBID & {w for t, w in zip(st, W) if t[0] == "w"}
-        if bad: fail("MIGRATION", "%s: forbidden word(s) %s (no grants, drops, transactions, USE, SET, databases: destructive work is an operator action)" % (f, sorted(bad)))
-        if W[0] == "ALTER" and {"DELETE", "UPDATE"} & set(W): fail("MIGRATION", "%s: ALTER ... DELETE/UPDATE is a mutation, not a migration" % f)
-        if "APP_META" in W or "SYSTEM" in W: fail("MIGRATION", "%s: migrations may not touch app_meta (the ledger) or system" % f)
-        if re.search(r"(?i)/\*|\bUNION\b.*\bsystem\b", t_) and re.search(r"/\*!", t_): fail("MIGRATION", "%s: executable comment" % f)
-        if re.search(r"(?i)(?<![\w.])down\s*$|^--\s*\+migrate down|^--\s*down\b", t_, re.M): fail("MIGRATION", "%s: forward-only: no down section" % f)
-        # first object name (after CREATE [MATERIALIZED] TABLE|VIEW [IF NOT EXISTS] / ALTER TABLE) must be app.<name>
-        m_ = re.search(r"(?is)\b(?:CREATE\s+(?:MATERIALIZED\s+)?(?:TABLE|VIEW)|ALTER\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"]?(\w+)[`\"]?\s*\.\s*[`\"]?(\w+)", "\n".join(l for l in t_.splitlines() if not l.lstrip().startswith("--")))
-        if not m_ or m_.group(1).lower() != "app": fail("MIGRATION", "%s: the object must be named app.<name> (no default database, no other database)" % f); continue
-        tn = m_.group(2).lower()
-        if W[0] == "CREATE" and "MATERIALIZED" in W:
-            if "TO" not in W: fail("SCHEMA", "%s: a materialized view needs an explicit TO target table (an implicit .inner table cannot be addressed or backed up on its own)" % f)
-            continue
+        if bad: fail("MIGRATION", "%s: forbidden word(s) %s (no grants, drops, transactions, USE, SET, databases)" % (f, sorted(bad)))
+        if re.search(r"/\*!", t_): fail("MIGRATION", "%s: executable comment" % f)
+        if re.search(r"(?im)^--\s*(\+migrate down|down\b)", t_): fail("MIGRATION", "%s: forward-only: no down section" % f)
+        if any(w in ("APP_META", "SYSTEM", "DEFINER", "SECURITY") for t, w in zip(st, W) if t[0] == "w"): fail("MIGRATION", "%s: a migration may not name app_meta, system, DEFINER or SQL SECURITY" % f)
+        # ---- head: CREATE [MATERIALIZED] TABLE|VIEW [IF NOT EXISTS] app.x   |   ALTER TABLE app.x
+        j = 0; mv = False
         if W[0] == "CREATE":
-            tables[tn] = st
-            if "ENGINE" not in W: fail("SCHEMA", "%s: CREATE TABLE needs an explicit ENGINE (also for AS SELECT / AS other_table)" % f); continue
-            eng = W[W.index("ENGINE") + 2] if W[W.index("ENGINE") + 1] == "=" else ""
-            if eng not in FAMILY: fail("SCHEMA", "%s: engine %s is not on the allowlist %s" % (f, eng, sorted(FAMILY))); continue
-            def top0(kw):
-                d_ = 0
-                for k_, t_k in enumerate(st):
-                    if t_k == ("p", "("): d_ += 1
-                    elif t_k == ("p", ")"): d_ -= 1
-                    elif d_ == 0 and W[k_] == kw: return k_
-                return None
-            for kw in ("ORDER", "PARTITION", "TTL"):
-                if top0(kw) is None: fail("SCHEMA", "%s: a MergeTree table needs ORDER BY, PARTITION BY and a TTL (the sparse primary index is the design; no TTL = unbounded growth)" % f)
-            def top(kw):
-                d_ = 0
-                for k_, t_k in enumerate(st):
-                    if t_k == ("p", "("): d_ += 1
-                    elif t_k == ("p", ")"): d_ -= 1
-                    elif d_ == 0 and W[k_] == kw: return k_
-                return None
-            oi = top("ORDER")
-            if oi is not None:
-                # ORDER BY clause: up to the next clause keyword
-                j = oi + 2; cur = []
-                while j < len(W) and W[j] not in ("PARTITION", "PRIMARY", "SAMPLE", "TTL", "SETTINGS", "COMMENT"): cur.append(st[j][1]); j += 1
-                cur_s = "".join(cur)
-                ob = [c for c in cur_s.strip("()").split(",") if c]
-                if not ob or cur_s.lower().startswith("tuple()"): fail("SCHEMA", "%s: ORDER BY tuple() disables the primary index" % f)
-                orderby[tn] = [c.strip().lower() for c in ob]
-            pi = top0("PARTITION")
-            if pi is not None:
-                j = pi + 2; cur = []
-                while j < len(W) and W[j] not in ("ORDER", "PRIMARY", "SAMPLE", "TTL", "SETTINGS"): cur.append(W[j]); j += 1
-                if re.search(r"TOYYYYMMDD|TODATE|TOSTARTOFDAY|TOSTARTOFHOUR|TOSTARTOFMINUTE|TOUNIXTIMESTAMP|TOHOUR|\bID\b", " ".join(cur)): fail("SCHEMA", "%s: PARTITION BY a day/hour/id key creates hundreds of partitions (a few dozen is the ceiling); use toYYYYMM" % f)
-            for nm_ in re.findall(r"PROJECTION\s+(\w+)", "\n".join(l for l in t_.splitlines() if not l.lstrip().startswith("--")), re.I): projections.setdefault(tn, {})[nm_.lower()] = 1
-            for nm_ in re.findall(r"\bINDEX\s+(\w+)\s+\w+\s+TYPE", "\n".join(l for l in t_.splitlines() if not l.lstrip().startswith("--")), re.I): skip_idx.add((tn, nm_.lower()))
-        else:
+            j = 1
+            if W[j] == "MATERIALIZED": mv = True; j += 1
+            if W[j] != ("VIEW" if mv else "TABLE"): fail("MIGRATION", "%s: only CREATE TABLE and CREATE MATERIALIZED VIEW are allowed (got CREATE %s)" % (f, W[j])); continue
+            j += 1
+            if W[j:j + 3] == ["IF", "NOT", "EXISTS"]: j += 3
+        elif W[0] == "ALTER" and W[1] == "TABLE": j = 2
+        else: fail("MIGRATION", "%s: a migration is CREATE TABLE, CREATE MATERIALIZED VIEW or ALTER TABLE, not %s" % (f, " ".join(W[:2]))); continue
+        if not (len(st) > j + 2 and st[j + 1] == ("p", ".") and unq(st[j]).lower() == "app"): fail("MIGRATION", "%s: the object must be named app.<name> (no default database, no other database)" % f); continue
+        tn = unq(st[j + 2]).lower(); j += 3
+        if W[0] == "ALTER":
+            acts = dsplit(st[j:]); T0 = tn
+            if destr:
+                gm = re.search(r"(?m)^--\s*guard:\s*app\.(\w+)\s*$", t_)
+                if not gm or gm.group(1) != tn: fail("MIGRATION", "%s: a destructive migration needs a '-- guard: app.%s' line naming its table" % (f, tn))
+                else: guard_of[f] = tn
+            for a in acts:
+                aw = tuple(U(t) for t in a[:2])
+                if aw not in (ALTER_DESTRUCTIVE if destr else ALTER_OK):
+                    fail("MIGRATION", "%s: ALTER action %s is not on the %sallowlist %s" % (f, " ".join(aw) or "?", "destructive " if destr else "", sorted(" ".join(x) for x in (ALTER_DESTRUCTIVE if destr else ALTER_OK)))); continue
+                if aw == ("ADD", "PROJECTION") and "FROM" in [U(t) for t in a]: fail("MIGRATION", "%s: a projection may not have a FROM" % f)
             for nm_ in re.findall(r"ADD\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", t_, re.I): skip_idx.add((tn, nm_.lower()))
             for nm_ in re.findall(r"ADD\s+PROJECTION\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", t_, re.I): projections.setdefault(tn, {})[nm_.lower()] = 1
-        # money-like columns must be Decimal, never Float (CREATE or ALTER ADD COLUMN)
-        body_ = "\n".join(l for l in t_.splitlines() if not l.lstrip().startswith("--"))
-        for cm in re.finditer(r"(?i)(?:^|[\s,(])[`\"]?(\w+)[`\"]?\s+(Nullable\()?(Float32|Float64|BFloat16)\b", body_):
-            if MONEY.search(cm.group(1)): fail("SCHEMA", "%s: money-like column %s must be Decimal, not %s" % (f, cm.group(1), cm.group(3)))
+            for cm in re.finditer(r"(?i)ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"]?(\w+)[`\"]?\s+(Nullable\()?(Float32|Float64|BFloat16)\b", t_):
+                if MONEY.search(cm.group(1)): fail("SCHEMA", "%s: money-like column %s must be Decimal, not %s" % (f, cm.group(1), cm.group(3)))
+            continue
+        if destr: fail("MIGRATION", "%s: a destructive migration is an ALTER TABLE" % f); continue
+        if mv:
+            if W[j] != "TO" or not (st[j + 2] == ("p", ".") and unq(st[j + 1]).lower() == "app") or W[j + 4:j + 6] != ["AS", "SELECT"]: fail("SCHEMA", "%s: a materialized view must read TO app.<table> AS SELECT (an implicit .inner table cannot be addressed or backed up on its own)" % f); continue
+            tgt = unq(st[j + 3]).lower()
+            if tgt not in tables: fail("SCHEMA", "%s: the TO target app.%s is not a table created by an earlier migration" % (f, tgt))
+            nfrom = 0
+            for k, w in enumerate(W):
+                if st[k][0] == "w" and w in ("FROM", "JOIN"):
+                    nfrom += 1
+                    if not (k + 3 < len(st) and st[k + 2] == ("p", ".") and unq(st[k + 1]).lower() == "app" and st[k + 3] != ("p", "(") and unq(st[k + 3]).lower() in tables): fail("SCHEMA", "%s: a materialized view may only read FROM/JOIN plain app.<table> of this module (no table function, no subquery)" % f)
+            if nfrom == 0: fail("SCHEMA", "%s: a materialized view needs a FROM" % f)
+            continue
+        # ---- CREATE TABLE app.x ( columns ) clauses
+        tables[tn] = st
+        if st[j] != ("p", "(") or mparen(st, j) is None: fail("SCHEMA", "%s: CREATE TABLE needs an explicit column list (no AS SELECT / AS other_table)" % f); continue
+        e_ = mparen(st, j); cols = {}
+        for el in dsplit(st[j + 1:e_]):
+            ew = [U(t) for t in el]
+            if ew[0] == "PROJECTION":
+                if "FROM" in ew or ew[2:5] != ["(", "SELECT", "*"] and ew[2:3] != ["("]: fail("SCHEMA", "%s: projection %s must be (SELECT ... ORDER BY ...) without FROM" % (f, el[1][1]))
+                projections.setdefault(tn, {})[unq(el[1]).lower()] = 1
+            elif ew[0] == "INDEX":
+                if len(el) < 6 or "TYPE" not in ew or ew[ew.index("TYPE") + 1] not in SKIP_TYPES or "GRANULARITY" not in ew: fail("SCHEMA", "%s: skip index %s must be INDEX name expr TYPE {%s} GRANULARITY n" % (f, el[1][1], "|".join(sorted(SKIP_TYPES)))); continue
+                skip_idx.add((tn, unq(el[1]).lower()))
+            else:
+                if len(el) < 2 or ew[1] not in COL_TYPES: fail("SCHEMA", "%s: column %s has a type outside the allowlist" % (f, el[0][1] if el else "?")); continue
+                cols[unq(el[0]).lower()] = ew[1]
+                if MONEY.search(el[0][1]) and ew[1] in ("FLOAT32", "FLOAT64", "BFLOAT16") or MONEY.search(el[0][1]) and ew[1] == "NULLABLE" and ew[3:4] and ew[3] in ("FLOAT32", "FLOAT64"): fail("SCHEMA", "%s: money-like column %s must be Decimal, not %s" % (f, el[0][1], el[1][1]))
+        rest = st[e_ + 1:]; seg = {}; cur = None; d = 0
+        for t in rest:
+            if t == ("p", "("): d += 1
+            elif t == ("p", ")"): d -= 1
+            if d == 0 and t[0] == "w" and U(t) in CLAUSES and (cur is None or U(t) not in ("BY", "KEY")) and not (U(t) == "ORDER" and False):
+                cur = U(t); seg[cur] = []; continue
+            if cur is None: fail("SCHEMA", "%s: unexpected tokens after the column list" % f); break
+            seg[cur].append(t)
+        for bad_ in ("AS", "SAMPLE"):
+            if bad_ in seg: fail("SCHEMA", "%s: %s is not allowed (no CREATE TABLE ... AS, no sampling key)" % (f, bad_))
+        eg = seg.get("ENGINE")
+        if not eg or len(eg) != 2 or eg[0] != ("p", "=") or U(eg[1]) not in FAMILY: fail("SCHEMA", "%s: ENGINE must be one of %s (no parameters)" % (f, sorted(FAMILY)))
+        dcols = {c for c, ty in cols.items() if ty.startswith("DATE")}
+        pb = seg.get("PARTITION")
+        if pb is not None:
+            pj = "".join(U(t) if t[0] == "w" else t[1] for t in pb[1:]); pm = re.fullmatch(r"TOYYYYMM\((\w+)\)", pj)
+            if not pm or pm.group(1).lower() not in dcols: fail("SCHEMA", "%s: PARTITION BY must be exactly toYYYYMM(<a Date/DateTime column of this table>) (a few dozen partitions at most), got %s" % (f, pj))
+        else: fail("SCHEMA", "%s: a MergeTree table needs PARTITION BY toYYYYMM(<time column>)" % f)
+        ob = ids(seg["ORDER"][1:]) if "ORDER" in seg else None
+        if not ob: fail("SCHEMA", "%s: ORDER BY must be a non-empty list of plain columns (tuple() disables the primary index)" % f)
+        else:
+            orderby[tn] = ob
+            if any(c not in cols for c in ob): fail("SCHEMA", "%s: ORDER BY names a column the table does not have" % f)
+            if tn not in ORDER_PREFIX or ob[:len(ORDER_PREFIX[tn])] != ORDER_PREFIX[tn]: fail("SCHEMA", "%s: ORDER BY leading columns must match the declared expectation %s" % (f, ORDER_PREFIX.get(tn, "(none declared for this table: add it to ORDER_PREFIX)")))
+            if "PRIMARY" in seg:
+                pk = ids(seg["PRIMARY"][1:])
+                if not pk or ob[:len(pk)] != pk: fail("SCHEMA", "%s: PRIMARY KEY must be absent or a non-empty prefix of ORDER BY" % f)
+        tg = seg.get("TTL")
+        if not tg: fail("SCHEMA", "%s: a MergeTree table needs a TTL ... DELETE (no TTL = unbounded growth)" % f)
+        else:
+            tj = "".join(U(t) if t[0] == "w" else t[1] for t in tg); tm = re.fullmatch(r"(\w+)\+INTERVAL(\d+)(DAY|WEEK|MONTH|YEAR)DELETE", tj)
+            if not tm or tm.group(1).lower() not in dcols: fail("SCHEMA", "%s: TTL must be <time column> + INTERVAL n DAY|WEEK|MONTH|YEAR DELETE (no TO DISK/VOLUME, no seconds), got %s" % (f, tj))
+            elif int(tm.group(2)) * UNIT_DAYS[tm.group(3)] < MIN_TTL: fail("SCHEMA", "%s: TTL %s is shorter than the minimum retention of %d days in settings.table" % (f, tj, MIN_TTL))
+        sg = seg.get("SETTINGS", [])
+        for el in dsplit(sg):
+            if len(el) != 3 or el[1] != ("p", "=") or el[0][1].lower() not in ENGINE_SETTINGS or el[2][0] != "w" or not el[2][1].isdigit(): fail("SCHEMA", "%s: table SETTINGS may only set %s to a number (no disk, storage_policy or other setting)" % (f, sorted(ENGINE_SETTINGS)))
+        for cl in seg:
+            if cl not in ("ENGINE", "PARTITION", "ORDER", "PRIMARY", "TTL", "SETTINGS", "COMMENT", "AS", "SAMPLE"): fail("SCHEMA", "%s: clause %s is not allowed" % (f, cl))
     if not migs: fail("MIGRATION", "no migrations")
     if not any(re.search(r"(?i)^\s*PROJECTION\b|ADD\s+PROJECTION", t_, re.M) for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep one projection (the by_user path)")
     if not any(re.search(r"(?i)\bINDEX\s+\w+\s+\w+\s+TYPE\s+bloom_filter", t_) for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep one skip index (bloom_filter)")
     if not any("MATERIALIZED" in t_.upper() and re.search(r"(?i)\bTO\s+app\.", t_) for t_ in mig_txt.values()) or not any("SUMMINGMERGETREE" in t_.upper() or "AGGREGATINGMERGETREE" in t_.upper() for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep a materialized view feeding a Summing/AggregatingMergeTree rollup")
     mg = rd(M + "/bootstrap/migrate.sh"); mg_code = re.sub(r"(?m)^\s*#.*$", "", mg)
-    for tok in ("GRANT|REVOKE|DROP|TRUNCATE", "migration_lock", "DIRTY", "exit 75", "sha256sum", "checksum", "(CREATE|ALTER)", "DATABASE", "</dev/null", "toUInt8(state)", "app_ledger", "app_migrator", "statements: "):
+    for tok in ("GRANT|REVOKE|DROP|TRUNCATE", "migration_lock", "DIRTY", "exit 75", "sha256sum", "checksum", "(CREATE|ALTER)", "DATABASE", "</dev/null", "toUInt8(state)", "app_ledger", "app_migrator", "statements: ", "refused by default", "MIGRATE_EXPECT_ROWS", "guard: ", "MIGRATE_ALLOW_DESTRUCTIVE", "outside the allowlist"):
         if tok not in mg_code: fail("MIGRATION", "migrate.sh must keep %r (a refusal, the lock, the dirty state or the ledger split)" % tok)
     if not re.search(r"not transactional", rd(migd + "/README.md"), re.I) or "ONE statement" not in rd(migd + "/README.md").replace("one statement", "ONE statement"): fail("MIGRATION", "migrations/README.md must state DDL is not transactional and one statement per file")
     if "not transactional" not in mg.lower() and "NOT TRANSACTIONAL" not in mg: fail("MIGRATION", "migrate.sh must state that DDL is not transactional and what a half-failed migration leaves")
@@ -776,7 +871,7 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- RUNBOOK (README) ----------
     rm = rd(M + "/README.md")
-    for tok in ("Apache-2.0", "OLTP", "TimescaleDB", "Keeper", "not transactional", "restore drill", "BACKUP DATABASE", "RESTORE DATABASE", "ESTIMATE", "chown", "async_insert", "Plans on synthetic data can differ"):
+    for tok in ("Apache-2.0", "OLTP", "ADD COLUMN", "_destructive.sql", "MIGRATE_ALLOW_DESTRUCTIVE", "TimescaleDB", "Keeper", "not transactional", "restore drill", "BACKUP DATABASE", "RESTORE DATABASE", "ESTIMATE", "chown", "async_insert", "Plans on synthetic data can differ"):
         if tok.lower() not in rm.lower(): fail("RUNBOOK", "README.md must document %s" % tok)
 
     print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1 if fails else 0)

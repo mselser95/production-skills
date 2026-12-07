@@ -7,8 +7,13 @@
 # IF NOT EXISTS where the engine has it. One CREATE/ALTER is atomic per object on the Atomic database engine (the table appears whole or
 # not at all), but a half-failed migration can still leave: a created table whose later ALTER never ran (a second file), or a
 # materialized view whose target exists. The ledger then holds that version as 'started' (DIRTY) and the runner REFUSES to continue.
-# Destructive work (DROP, TRUNCATE, DETACH, ATTACH, ALTER ... DELETE/UPDATE) is refused by the runner AND not granted to app_migrator: an operator does
-# it as ch_admin, deliberately, never through a migration file.
+# ALLOWED in a normal file: CREATE TABLE, CREATE MATERIALIZED VIEW (TO app.x), and ALTER TABLE with ADD COLUMN, ADD INDEX, ADD PROJECTION,
+# MATERIALIZE INDEX, MATERIALIZE PROJECTION, COMMENT COLUMN. scripts/clickhouse-check.sh holds the real allowlist (it PARSES the statement);
+# this runner repeats it as a second, coarser line. Anything else is refused, and app_migrator holds no privilege for it either.
+# DESTRUCTIVE changes (MODIFY TTL, MODIFY COLUMN, DROP PARTITION) are a marked file NNNN_name_destructive.sql with a '-- guard: app.<table>'
+# line. They are REFUSED by default. An operator runs them with MIGRATE_ALLOW_DESTRUCTIVE=<version> AND MIGRATE_EXPECT_ROWS=<the table's
+# current row count>; the runner counts the rows first and refuses on a mismatch (the operator looked at the table), then runs the
+# statement as ch_admin. Every refusal happens before the ledger is touched.
 # It REFUSES (exit 1) on: a file that is not NNNN_snake.sql, a duplicate number, a gap, a file that is not exactly one statement
 # starting with CREATE or ALTER, a GRANT/REVOKE/SYSTEM/USE/SET/transaction statement or CREATE DATABASE, an applied version whose
 # file is missing or changed, a new file numbered below an applied one, and a DIRTY ledger.
@@ -21,20 +26,21 @@ set -euo pipefail
 M=${MIGRATIONS_DIR:-/migrations}
 WAIT=${MIGRATE_LOCK_WAIT:-60}
 [[ $WAIT =~ ^[0-9]+$ ]] || { echo "REFUSE: MIGRATE_LOCK_WAIT must be a whole number of seconds" >&2; exit 1; }
-CNF_M=$(mktemp); CNF_L=$(mktemp); HAVE_LOCK=0
+CNF_M=$(mktemp); CNF_L=$(mktemp); CNF_A=$(mktemp); HAVE_LOCK=0
 cleanup() {
   if [ "$HAVE_LOCK" = 1 ]; then clickhouse-client --config-file "$CNF_L" -q "DROP TABLE IF EXISTS app_meta.migration_lock" </dev/null >/dev/null 2>&1 || true; fi
-  rm -f "$CNF_M" "$CNF_L"
+  rm -f "$CNF_M" "$CNF_L" "$CNF_A"
 }
 trap cleanup EXIT
 mk_cnf "$CNF_M" app_migrator /run/secrets/ch_migrator_password tcp
 mk_cnf "$CNF_L" app_ledger /run/secrets/ch_ledger_password tcp
 mig() { clickhouse-client --config-file "$CNF_M" -d app; }
+adm() { clickhouse-client --config-file "$CNF_A" -d app "$@"; }
 # </dev/null: with -q the client appends stdin to an INSERT, so a caller with an open stdin would hang
 led() { clickhouse-client --config-file "$CNF_L" "$@" </dev/null; }
 die() { echo "REFUSE: $*" >&2; exit 1; }
 
-files=(); declare -A seen=(); n=0
+files=(); declare -A seen=() dest=() grd=(); n=0
 for f in "$M"/*.sql; do
   [ -e "$f" ] || die "gap: no migration files in $M"
   b=${f##*/}
@@ -46,9 +52,19 @@ for f in "$M"/*.sql; do
   body=$(grep -vE '^[[:space:]]*(--|#)' "$f" || true)
   semis=${body//[!;]/}
   [ "${#semis}" -eq 1 ] || die "statements: $b must hold exactly one statement ending in ';' (found ${#semis} semicolons)"
-  grep -qiE '^[[:space:]]*(CREATE|ALTER)[[:space:]]' <<<"$body" || die "statements: $b must start with CREATE or ALTER"
-  grep -qiE '\b(GRANT|REVOKE|DROP|TRUNCATE|DETACH|ATTACH|SYSTEM|KILL|BEGIN|COMMIT|ROLLBACK|USE|SET)\b' <<<"$body" && die "statements: $b uses a statement the runner refuses (grants, drops, transactions, USE, SET); destructive changes are an operator action as ch_admin"
-  grep -qiE '^[[:space:]]*ALTER\b.*\b(DELETE|UPDATE)\b[[:space:]]+(FROM|WHERE|[a-z_]+[[:space:]]*=)' <<<"$body" && die "statements: $b is a mutation (ALTER ... DELETE/UPDATE); mutations rewrite data and are an operator action"
+  if [[ $b == *_destructive.sql ]]; then
+    dest[$v]=1
+    grep -qiE '^[[:space:]]*ALTER[[:space:]]+TABLE[[:space:]]+app\.[a-z0-9_]+[[:space:]]+(MODIFY[[:space:]]+(TTL|COLUMN)|DROP[[:space:]]+PARTITION)' <<<"$body" || die "statements: $b must be ALTER TABLE app.<t> MODIFY TTL|MODIFY COLUMN|DROP PARTITION"
+    grep -qiE '\b(GRANT|REVOKE|TRUNCATE|DETACH|ATTACH|SYSTEM|KILL|BEGIN|COMMIT|ROLLBACK|USE|SET|DATABASE)\b' <<<"$body" && die "statements: $b uses a statement the runner refuses (grants, transactions, USE, SET)"
+    gt=$(sed -nE 's/^--[[:space:]]*guard:[[:space:]]*app\.([a-z0-9_]+)[[:space:]]*$/\1/p' "$f" | head -1)
+    [ -n "$gt" ] || die "statements: $b needs a '-- guard: app.<table>' line"
+    grd[$v]=$gt
+  else
+    grep -qiE '^[[:space:]]*(CREATE|ALTER)[[:space:]]' <<<"$body" || die "statements: $b must start with CREATE or ALTER"
+    grep -qiE '\b(GRANT|REVOKE|DROP|TRUNCATE|DETACH|ATTACH|SYSTEM|KILL|BEGIN|COMMIT|ROLLBACK|USE|SET)\b' <<<"$body" && die "statements: $b uses a statement the runner refuses (grants, drops, transactions, USE, SET); destructive changes are a *_destructive.sql file run by an operator"
+    grep -qiE '^[[:space:]]*ALTER\b.*\b(MODIFY|REMOVE|CLEAR|REPLACE|MOVE|FREEZE|FETCH|RESET|APPLY|UPDATE|DELETE|RENAME)\b' <<<"$body" && die "statements: $b has an ALTER action outside the allowlist (ADD COLUMN/INDEX/PROJECTION, MATERIALIZE INDEX/PROJECTION, COMMENT COLUMN)"
+    grep -qiE '\b(DEFINER|SECURITY|storage_policy|disk)\b|\b(url|file|remote|remoteSecure|s3|s3Cluster|hdfs|jdbc|odbc|mysql|postgresql|mongodb|sqlite|cluster|clusterAllReplicas|numbers|generateRandom|input|executable|merge)[[:space:]]*\(' <<<"$body" && die "statements: $b names a table function, DEFINER, SQL SECURITY or a disk/storage_policy setting"
+  fi
   grep -qiE '^[[:space:]]*CREATE[[:space:]]+DATABASE\b' <<<"$body" && die "statements: $b creates a database; databases are made by the bootstrap job"
   files+=("$f")
 done
@@ -82,12 +98,22 @@ for ((v=1; v<=maxv; v++)); do
   sum=$(sha256sum "${files[$((v-1))]}" | cut -d' ' -f1)
   [ "$sum" = "${have[$v]}" ] || die "checksum: ${files[$((v-1))]##*/} changed after it was applied"
 done
+for ((v=maxv+1; v<=n; v++)); do
+  [ -n "${dest[$v]:-}" ] || continue
+  b=${files[$((v-1))]##*/}
+  [ "${MIGRATE_ALLOW_DESTRUCTIVE:-}" = "$v" ] || die "destructive: $b is refused by default (it changes or removes data). An operator who has looked at app.${grd[$v]} runs it with MIGRATE_ALLOW_DESTRUCTIVE=$v MIGRATE_EXPECT_ROWS=<its current row count>"
+  [[ ${MIGRATE_EXPECT_ROWS:-} =~ ^[0-9]+$ ]] || die "guard: $b needs MIGRATE_EXPECT_ROWS=<current row count of app.${grd[$v]}>"
+  mk_cnf "$CNF_A" ch_admin /run/secrets/ch_admin_password tcp
+  rows=$(adm -q "SELECT count() FROM app.${grd[$v]}" </dev/null) || die "guard: cannot count app.${grd[$v]}"
+  [ "$rows" = "$MIGRATE_EXPECT_ROWS" ] || die "guard: $b expects app.${grd[$v]} to hold $MIGRATE_EXPECT_ROWS rows, it holds $rows: nothing was run"
+done
 applied=0
 for ((v=maxv+1; v<=n; v++)); do
   f=${files[$((v-1))]}; b=${f##*/}
   sum=$(sha256sum "$f" | cut -d' ' -f1)
   led -q "INSERT INTO app_meta.schema_migrations (version, name, checksum, state) VALUES ($v, '${b%.sql}', '$sum', 'started')"
-  if ! mig < "$f"; then
+  if [ -n "${dest[$v]:-}" ]; then run_f=adm; else run_f=mig; fi
+  if ! "$run_f" < "$f"; then
     die "failed: $b stopped with an error; the ledger keeps version $v as 'started' (dirty) until you resolve it"
   fi
   led -q "INSERT INTO app_meta.schema_migrations (version, name, checksum, state) VALUES ($v, '${b%.sql}', '$sum', 'applied')"
