@@ -18,7 +18,6 @@ Scale: Apply to any path where peak demand can exceed capacity, or retries multi
 - Cap retries with a budget as a fraction of traffic, use backoff with jitter, and pass deadlines downstream. [own: budget and jitter are standard practice, not stated by the cited papers]
 - Shed load, and split resources in a fixed way so the critical path keeps its share. [cite: paper:hints-computer-system-design]
 - Fail fast and keep the stable state simple. [own: not stated by the hints paper]
-- Lengthen or damp the dead-peer verdict while the fleet is loaded: handing a slow node's work to its peers loads nodes already near their limit, and when every node wrongly declares the others dead the whole group stops. [cite: ddia1:ch08 §Timeouts and Unbounded Delays]
 ```yaml
 client:
   retry_budget_ratio: 0.1

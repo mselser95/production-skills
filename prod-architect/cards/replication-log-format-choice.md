@@ -23,7 +23,7 @@ Scale: Matters once an engine upgrade window above a few minutes of write downti
 - Planning a zero-downtime engine upgrade on a storage-level log without first confirming that the engine accepts mixed versions between leader and follower. [own: a mismatch is found during the upgrade, when the rollback cost is highest]
 - Copying data files from a live leader to build a follower. [cite: ddia1:ch05]
 ## Trade-offs
-A row-level log costs a little more volume per multi-row statement than shipping the statement and lets followers lag differently by workload; in return it buys upgrade freedom and a reusable change feed. Reverse to a storage-level log when the same-version rule holds, you never feed outside consumers and byte-exact replicas matter more than upgrade freedom.
+A row-level log costs a little more volume per multi-row statement than shipping the statement; in return it buys upgrade freedom and a reusable change feed. Reverse to a storage-level log when the same-version rule holds, you never feed outside consumers and byte-exact replicas matter more than upgrade freedom.
 ## Failure modes
 - Followers diverge from the leader after a nondeterministic statement. Detect with a periodic row-count and checksum comparison on a sampled table between leader and follower.
 - A follower seeded from a copy without a log position silently misses or repeats changes. Detect with the same checksum comparison right after catch-up, and alert on a follower whose replayed position never reaches the leader's.

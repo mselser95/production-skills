@@ -20,7 +20,6 @@ Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writ
 - On a replicated log broker, set replication factor 3, minimum in-sync replicas 2 and producer acks to all together; with these a topic accepts writes through the loss of 1 broker and keeps every acknowledged message. [own: 3 - 2 = 1 broker may be down; fewer in-sync replicas than 2 refuses writes] [tools: broker-kafka]
 - Keep unclean leader election off on topics that cannot be regenerated: the partition halts rather than promoting a replica missing committed messages. [own: availability bought with a stale leader is silent loss] [tools: broker-kafka]
 - Declare topics as code and fail a check on a replication factor below 3 or a minimum in-sync count at or above the factor, since equal values halt writes on one restart. [own: the shipped topic check enforces exactly this range] [tools: broker-kafka]
-- Treat a majority's verdict that a node is dead as binding on that node: after a one-way link fault or a long pause it may still believe it leads, so its writes must be refused downstream until it has re-learned its status. [cite: ddia1:ch08 §The Truth Is Defined by the Majority]
 ## Avoid
 - Two nodes that both accept writes after a partition. [own: the histories diverge and cannot be merged without loss]
 - Promoting a lagging replica without recording the lost range. [own: the loss would be silent and unrecoverable]

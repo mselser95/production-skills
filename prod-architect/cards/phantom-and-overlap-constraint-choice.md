@@ -19,7 +19,7 @@ Scale: With 2 or more concurrent inserters into the same range per second the ra
 ## Avoid
 - Select count, compare in code, insert, at any level below serializable. [cite: paper:serializable-snapshot-isolation]
 - Enforcing the rule only in a framework validation. [own: two requests both pass validation before either commits]
-- Pre-creating slot rows only to give a phantom something to lock when a constraint or the serializable level is available: it is easy to get wrong and puts concurrency control into the data model, so keep it as a last resort. [cite: ddia1:ch07]
+- Pre-creating slot rows just so a range check has rows to lock, when a constraint or the serializable level is available: the slot table is easy to get wrong and ties a locking trick into the schema; use it only when neither exists. [cite: ddia1:ch07]
 
 ## Trade-offs
 Constraints are cheap and exact but only cover rules the engine can express. Parent-row locks are simple and cap throughput per parent. Serializable is general and costs aborts plus predicate-tracking memory. Reverse toward serializable when the number of hand-built workarounds exceeds what a reviewer can keep in mind.

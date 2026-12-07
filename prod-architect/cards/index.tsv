@@ -7,6 +7,8 @@ ddia2:ch14	Doing the Right Thing	Kleppmann et al.	2026	O'Reilly	https://www.orei
 ddia1:ch05	Replication	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	replication
 ddia1:ch06	Partitioning	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	partitioning
 ddia1:ch07	Transactions	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	transactions
+ddia1:ch08	The Trouble with Distributed Systems	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	distributed-systems
+ddia1:ch09	Consistency and Consensus	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	distributed-systems
 ddia1:ch10	Batch Processing	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	analytics
 ddia1:ch11	Stream Processing	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	distributed	queues/streams
 ddia1:ch12	The Future of Data Systems	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	architecture
@@ -165,5 +167,3 @@ paper:rfc5861	HTTP Cache-Control Extensions for Stale Content	Nottingham	2010	IE
 paper:rfc9111	HTTP Caching	Fielding et al.	2022	IETF RFC 9111	https://www.rfc-editor.org/rfc/rfc9111	distributed	caching
 paper:site-reliability-engineering	Site Reliability Engineering: How Google Runs Production Systems	Beyer et al.	2016	O'Reilly	https://sre.google/sre-book/table-of-contents/	both	operations
 paper:wcag22	Web Content Accessibility Guidelines (WCAG) 2.2	W3C Accessibility Guidelines Working Group	2024	W3C Recommendation (12 December 2024)	https://www.w3.org/TR/WCAG22/	both	accessibility
-ddia1:ch08	The Trouble with Distributed Systems	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	distributed-systems
-ddia1:ch09	Consistency and Consensus	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	distributed-systems
