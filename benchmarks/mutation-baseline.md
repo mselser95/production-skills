@@ -61,7 +61,7 @@ here would be a threshold nobody derived.
 | `assembled-unit-sqlite-verify-selftest.sh` | 6 |
 | `assemble-parity-selftest.sh` | 242 |
 | `card-coverage-selftest.sh` | 80 |
-| `card-lint-selftest.sh` | 180 |
+| `card-lint-selftest.sh` | 185 |
 | `changeset-check-selftest.sh` | 49 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 252 |
@@ -106,4 +106,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **7965** |
+| **total** | **7970** |

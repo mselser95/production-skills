@@ -689,8 +689,12 @@ def run(argv, findings):
             sup[cid] = hdr.get("superseded_by", "")
             if main:
                 parsed.append((rel, hdr, body))
+    rel_of = {h.get("id", ""): set(csv(h.get("related", ""))) for _, h, _ in parsed}
     for rel, hdr, body in parsed:
         check_card(rel, hdr, body, (mids, index, set(seen)), findings)
+        for r in csv(hdr.get("related", "")):  # reciprocal: A lists B => B lists A (a missing card is the broken-link finding, not this one)
+            if r in rel_of and hdr.get("id", "") not in rel_of[r]:
+                findings.append("%s: related %s is one-way: card %s does not list %s back" % (rel, r, r, hdr.get("id", "")))
         if dump:
             cs, ts = card_refs(hdr, body, mids)
             DUMP.append("CARD\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", ""),

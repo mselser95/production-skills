@@ -9,7 +9,7 @@
 #     cache MISS anyway, so tracing it costs one more run of that suite).
 # Missing strace is exit 2 from the tracer, passed on: never a pass. Nothing to trace prints it and exits 0.
 # --shard I/N keeps every N-th traced suite starting at I (0-based, in table order), so the job can be a matrix: the worst case (every row traced)
-# is split across N runners, and a suite lands in exactly one shard. An empty shard says so and exits 0.
+# is split across N runners, and a suite lands in exactly one shard. A shard with no suites says so and exits 0.
 # Usage: suite-inputs-ci.sh [--tracer SCRIPT] [--base REF] [--all] [--list] [--shard I/N]   (--base default origin/master; --list prints the suites that WOULD be traced)
 # provenance: candidate; ttl: 2027-03-05; pinning: true
 set -uo pipefail

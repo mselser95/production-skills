@@ -377,7 +377,7 @@ t_shardempty() { # --shard given with an EMPTY value (an unset CI matrix variabl
   newcase4 shardempty
   local o rc
   o=$(ci_run --all --list --shard ''); rc=$?
-  check "--shard '' (empty value): exit 2, the script's message, no suite listed" "2 yes" "$rc $([[ "$o" == suite-inputs-ci:\ --shard* && "$o" != *selftest.sh* ]] && echo yes || echo no)"
+  check "--shard '' (empty value): exit 2, the script's message, no suite listed" "2 yes" "$rc $([[ "$o" == *"got an empty value"* && "$o" != *selftest.sh* ]] && echo yes || echo no)"
   o=$(ci_run --all --list --shard); rc=$?
   check "--shard as the last argument (no value): exit 2, no suite listed" "2 yes" "$rc $([[ "$o" == suite-inputs-ci:\ --shard* && "$o" != *selftest.sh* ]] && echo yes || echo no)"
   o=$(ci_run --all --list --shard 0/0); rc=$?
@@ -418,7 +418,8 @@ sic-tracer-status-swallowed@@sub:exec bash "$tracer" --tsv "$tsv" "${suites[@]}"
 sic-recorder-not-a-shared-input@@sub: scripts/evidence-record.sh scripts/gate-run-cached.sh=> scripts/gate-run-cached.sh@@ciall
 sic-shard-huge-number-unguarded@@sub:[ ${#shard} -le 19 ]=>true@@shardbig
 sic-shard-leading-zero-accepted@@sub:in 0/[1-9]*|[1-9]*/[1-9]*) ;;=>in *) ;;@@shardzero
-sic-shard-flag-seen-not-tracked@@sub:shard=$2; shardset=1; shift 2=>shard=$2; shift 2@@shardempty'
+sic-shard-flag-seen-not-tracked@@sub:shard=$2; shardset=1; shift 2=>shard=$2; shift 2@@shardempty
+sic-shard-empty-message-removed@@sub:[ -n "$shard" ] || { echo "suite-inputs-ci: --shard wants I/N, got an empty value" >&2; exit 2; }=>:@@shardempty'
 
 mutate_sub() { # file OLD=>NEW: replace the one literal occurrence (a mutant of a script that carries no marker); anything but exactly one hit leaves the file alone
   local f=$1 old=${2%%=>*} new=${2#*=>} n

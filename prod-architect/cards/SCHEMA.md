@@ -19,7 +19,7 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
 | `thresholds` | `stated` or `derived`: a declaration, checked for consistency with the tags, not a gate on them. Every numeric claim (a digit on a `Preconditions:`/`Scale:` line or in a Choose/Avoid bullet) needs a `[cite: ...]` or an `[own: ...]` on that same line, whichever value the header holds. `stated` additionally requires at least one numeric line that carries a `[cite:]`; `derived` (the card holds planning judgements of its own) requires at least one `[own: ...]` tag anywhere in the card body. A number under a `[cite:]` that does not contain it stays a review duty |
 | `decision` | one line: the design decision the card informs |
 | `tools` | comma-separated module ids of `prod-new/modules/` that implement the choice; read from the tree; may be empty |
-| `related` | comma-separated ids of other cards; every one must exist; may be empty |
+| `related` | comma-separated ids of other cards; every one must exist and must list this card back (reciprocal); may be empty |
 | `superseded_by` | optional; an existing card id, never the card itself and never a cycle; the near-copy check skips that one pair (a card and the card it names), never a third card |
 | `alternatives` | optional; only the value `none`, which replaces the module-naming rule of `## Alternatives` (see below) |
 

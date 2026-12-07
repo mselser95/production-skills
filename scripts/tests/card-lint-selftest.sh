@@ -399,7 +399,7 @@ fresh ncopy0; printf '# max-filler: 99\n' > "$tmp/ncopy0/ratchet.tsv"
 accepts two-different-cards-are-not-near-copies "$tmp/ncopy0" --index "$idx"
 # a superseded card and its named successor resemble each other by design: only THAT pair skips the near-copy check
 ncsup() { # NAME TARGET: the near copy of $b, declaring superseded_by TARGET
-  fresh "$1"; sed 's/^id: .*/id: copy-of-cache/;/^related: /s/$/\nsuperseded_by: '"$2"'/;/^- /{/^- \(Write-through\|Read replicas\|Materialized\|Cache-aside\)/!s/\. \[/ again. [/;}' "$tmp/$1/$b" > "$tmp/$1/copy-of-cache.md"
+  fresh "$1"; sed 's/^id: .*/id: copy-of-cache/;/^related: /s/.*/related:\nsuperseded_by: '"$2"'/;/^- /{/^- \(Write-through\|Read replicas\|Materialized\|Cache-aside\)/!s/\. \[/ again. [/;}' "$tmp/$1/$b" > "$tmp/$1/copy-of-cache.md"
   if ! grep -q "^superseded_by: $2" "$tmp/$1/copy-of-cache.md" || cmp -s "$tmp/$1/copy-of-cache.md" "$tmp/$1/$b"; then fail "$1: mutation not applied"; fi
   printf '# max-filler: 99\n# max-header-unbacked: 99\n' > "$tmp/$1/ratchet.tsv"; }
 ncsup ncsup-pair cache-aside-invalidation
@@ -409,6 +409,18 @@ expect near-copy-of-a-third-card-still-fails 'near copy of another card covers n
 ncsup ncsup-dangling no-such-card
 expect superseded-by-missing-card-disables-nothing 'near copy of another card covers nothing' "$tmp/ncsup-dangling" --index "$idx"
 expect superseded-by-missing-card-keeps-schema-finding 'broken superseded_by link no-such-card' "$tmp/ncsup-dangling" --index "$idx"
+
+# related is reciprocal: A lists B => B lists A; a link to a missing card keeps only its broken-link finding
+fresh recip-oneway; sed -i.bak 's/^related: .*/related: /' "$tmp/recip-oneway/$b" && rm -f "$tmp/recip-oneway/$b.bak"
+if cmp -s "$tmp/recip-oneway/$b" "$fx/$b"; then fail "recip-oneway: mutation not applied"; fi
+expect related-one-way-is-a-finding "related cache-aside-invalidation is one-way: card cache-aside-invalidation does not list replication-lag-reads back" "$tmp/recip-oneway" --index "$idx"
+accepts related-reciprocal-is-ok "$fx" --index "$idx"
+fresh recip-missing; sed -i.bak 's/^related: .*/&, no-such-card/' "$tmp/recip-missing/$a" && rm -f "$tmp/recip-missing/$a.bak"
+if cmp -s "$tmp/recip-missing/$a" "$fx/$a"; then fail "recip-missing: mutation not applied"; fi
+expect related-missing-card-keeps-broken-link "broken related link no-such-card" "$tmp/recip-missing" --index "$idx"
+rm_out=$(run "$tmp/recip-missing" --index "$idx"); if grep -q 'one-way' <<<"$rm_out"; then fail "a missing-card link also produced the reciprocity finding"; else pass; fi
+mkdir -p "$tmp/recipmut"; sed 's/if r in rel_of and hdr.get("id", "") not in rel_of\[r\]:/if False:/' "$lint" > "$tmp/recipmut/card-lint.py"
+if cmp -s "$tmp/recipmut/card-lint.py" "$lint"; then fail "reciprocity mutation not applied"; elif python3 -I -B "$tmp/recipmut/card-lint.py" "$tmp/recip-oneway" --index "$idx" 2>&1 | grep -q 'one-way'; then fail "reciprocity mutant not caught"; else pass; fi
 
 wait
 res="$(python3 -I -B - "$lint" "$Q" <<'PY'
