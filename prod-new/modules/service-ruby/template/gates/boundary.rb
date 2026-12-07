@@ -48,17 +48,21 @@ module Boundary
                     instance_variable_set define_method define_singleton_method alias_method remove_method undef_method
                     autoload binding system exec spawn fork open popen require_dependency constantize safe_constantize
                     method_missing singleton_class extend_object prepend_features append_features ObjectSpace to_proc ancestors included_modules
-                    prepend refine using import_methods].freeze
+                    prepend refine using import_methods to_sym intern].freeze
   REQUIRES = %w[require require_relative load autoload].freeze
   # Methods a RECEIVER call may name in core and orchestration (generated from the shipped zones, then frozen; the zone's
   # own methods are added at run time). Anything else fails naming the call.
   RECEIVER_OK = %w[append events span count dup fetch first freeze include? is_a? key? ljust match match? merge negative? new positive? reduce rjust
                    size synchronize to_s zero?].freeze # append/events/span: the injected journal and tracer ports
+  DISPATCHERS = %w[reduce inject sum map flat_map collect each_with_object select filter reject find detect group_by sort_by min_by
+                   max_by partition count tally zip public_send send __send__ try then tap instance_exec each_with_index sort max min].freeze
+  OPERATOR_SYMS = %w[+ - * / <=> max min].freeze
   ALWAYS_DENIED = %w[refine using import_methods].freeze
   KERNEL_PRIVATE = Kernel.private_instance_methods.map(&:to_s).reject { |m| m.start_with?('initialize', 'respond_to_missing') }.freeze
   SUPPRESSION = /(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|
                  simplecov\s*:\s*ignore|T\.unsafe|\#\s*typed\s*:|rbs\s*:\s*skip/xi
-  TEST_IDENTS = %w[exit exit! abort at_exit after_run skip skip_until prepend class_eval module_eval instance_eval instance_exec class_exec
+  TEST_IDENTS = %w[exec fork system runnables runnable_methods exit
+                   exit! abort at_exit after_run skip skip_until prepend class_eval module_eval instance_eval instance_exec class_exec
                    module_exec eval binding define_method define_singleton_method method public_method singleton_method instance_method
                    send public_send __send__ to_sym intern to_proc const_get const_set instance_variable_get instance_variable_set
                    remove_method undef_method singleton_class for_fd fileno refine using import_methods].freeze
@@ -306,8 +310,13 @@ module Boundary
       when :xstring_literal then fail!('core-purity', @rel, line_of(node), "a shell command in #{@zone}") if @strict
       when :@float then fail!('no-float', @rel, node[2][0], "float literal #{node[1]} in #{@zone}") if @strict
       when :alias, :var_alias, :undef, :BEGIN, :END then fail!('zone-define', @rel, line_of(node), "#{node[0]} rewrites names the gate follows") if @strict
-      when :command, :fcall, :vcall, :method_add_arg then call_rule(node)
-      when :call, :command_call then receiver_rule(node)
+      when :command, :fcall, :vcall, :method_add_arg
+        call_rule(node)
+        dispatcher_rule(node)
+      when :call, :command_call
+        receiver_rule(node)
+        dispatcher_rule(node) if node[0] == :command_call
+      when :dyna_symbol then fail!('dynamic-dispatch', @rel, line_of(node), 'a symbol built at run time names a method the gate cannot follow') if @strict
       when :args_add_block then block_symbol_rule(node)
       when :def, :defs then def_rule(node)
       end
@@ -322,6 +331,24 @@ module Boundary
       return unless @strict && !RECEIVER_OK.include?(name) && !@own.include?(name)
 
       fail!('core-purity', @rel, meth[2][0], ".#{name} is not an allowed method call in #{@zone} (closed set of value-class methods and the zone's own)")
+    end
+
+    # a symbol handed to a dispatcher (reduce(:x), public_send(:x), map(&:x) ...) is a method name chosen as data
+    def dispatcher_rule(node)
+      return unless @strict
+
+      head = node[0] == :method_add_arg ? node[1] : node
+      meth = head.is_a?(Array) && %i[call command_call].include?(head[0]) ? head[3] : nil
+      meth = node[1][1] if meth.nil? && node[0] == :command && node[1].is_a?(Array) && node[1][0] == :@ident
+      return unless meth.is_a?(Array) && DISPATCHERS.include?(meth[1])
+
+      args = { method_add_arg: node[2], command_call: node[4] }.fetch(node[0], node[2])
+      walk(args) do |n|
+        next unless n[0] == :symbol_literal
+
+        sym = n[1][1]
+        fail!('dynamic-dispatch', @rel, sym[2][0], ":#{sym[1]} passed to #{meth[1]}: not an operator symbol") unless OPERATOR_SYMS.include?(sym[1])
+      end
     end
 
     def block_symbol_rule(node)

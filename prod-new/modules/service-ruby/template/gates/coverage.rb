@@ -8,8 +8,7 @@ require_relative 'coverage_floor'
 
 SimpleCov.start do
   root File.expand_path('..', __dir__)
-  # the runner (gates/run_tests.rb) passes a directory it owns and reads the result file from there
-  coverage_dir ENV.fetch('SVC_COVERAGE_DIR', 'coverage')
+  # no coverage_dir here: gates/child_run.rb sets a directory the runner made (random name, passed on an fd)
   cover 'lib/**/*.rb'
   enable_coverage :branch
   minimum_coverage line: CoverageFloor::LINE, branch: CoverageFloor::BRANCH

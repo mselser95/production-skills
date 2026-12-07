@@ -169,3 +169,17 @@ decisions are the template's, the reasons are ours.
   checksum mismatch), and the gem volume key includes the lock hash so an altered checksum cannot ride a warm cache.
 - The base-ref comparison accepts exactly one pin table with a strict line grammar. A repin moves hashes only; origins (rubygems.org
   remote, lock sections) are checked by rules, not by the table. Every zone file holds the one module its path implies.
+
+## Sixth review lesson: agreement between channels the tests can reach proves nothing
+- Three layers, in this order of weight: (1) the CANARY (gates/run_tests.rb): after the normal run the unit is copied privately, the core is
+  broken by one pinned edit, the same suite runs, and at least one test must fail. A forged verdict, a test that overwrote the report, a
+  suite that asserts nothing about the core: green on the canary, hence red. Proven with the source rules AND the nonce check switched off
+  (test_run_tests_gate.rb, cases forged_verdict and asserts_nothing, each with a neuter variant that must go green). Measured cost: about 7 s on top
+  of a 10 s suite. (2) A sealed channel: nonce, pipe and reporter are locals of one lambda (no constant, global or reachable instance variable),
+  the coverage directory has a random name and travels on an fd, the parent needs exactly [start, end] events with the nonce, and fails the run when
+  a test modified a file of the unit. (3) The test-source allowlist (exec, fork, system, runnables, to_sym, to_proc, define_method, eval family, rescue
+  of anything but named environment errors). Residual, stated: the canary is one seeded fault; a test that asserts nothing real is not caught while any
+  other test notices the canary; Process, File and Dir remain usable in tests, so a test could still write files outside the unit tree.
+- Calls in the zones: no symbol built at run time (`:"x#{y}"`, `to_sym`, `intern`), and a symbol handed to a dispatcher (reduce, inject, map, send,
+  then, tap ...) must be an operator (`+ - * / <=> max min`).
+- Not built here: mutation testing (a follow-up; the sibling Go, Rust, Java and PHP modules have one).

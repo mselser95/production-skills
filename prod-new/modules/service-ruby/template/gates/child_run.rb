@@ -1,50 +1,40 @@
 # frozen_string_literal: true
 
-# The CHILD half of gates/run_tests.rb: it loads every test file and reports each result to the parent over an inherited
-# file descriptor (3), signed with a nonce the parent sent over a pipe (fd 4) and that this file keeps in a local of the
-# reporter. Test sources cannot reach either: they may not name IO, Kernel, ObjectSpace, Minitest (but Minitest::Test),
-# instance_variable_get, send, method, define_method, eval ... (gates/boundary.rb, rule test-exit-green).
+# The CHILD half of gates/run_tests.rb. It loads every test file and reports to the parent over inherited file descriptors:
+# fd 3 (events out), fd 4 (the run's nonce, read once), fd 5 (the coverage directory the parent made, read once). Nothing is
+# kept in a constant, a global or a reachable instance variable: the nonce, the pipe and the reporter live in locals of one
+# lambda, so test code cannot name them. (Sealing is a layer, not the guarantee: gates/run_tests.rb also runs a CANARY.)
 require 'json'
 require 'minitest'
+require 'simplecov'
 
-nonce_pipe = IO.for_fd(4, 'r')
-NONCE = nonce_pipe.read.freeze
-nonce_pipe.close
-verdict_out = IO.for_fd(3, 'w')
-verdict_out.close_on_exec = true
+lambda do |glob|
+  nonce_in = IO.for_fd(4, 'r')
+  nonce = nonce_in.read
+  nonce_in.close
+  cov_in = IO.for_fd(5, 'r')
+  SimpleCov.coverage_dir(cov_in.read)
+  cov_in.close
+  out = IO.for_fd(3, 'w')
+  out.close_on_exec = true
+  state = lambda do |result|
+    return 'skip' if result.skipped?
+    return 'pass' if result.passed?
 
-module Minitest
-  class VerdictReporter < AbstractReporter
-    def initialize(nonce, out)
-      super()
-      @nonce = nonce
-      @out = out
-      @tests = []
-    end
-
-    def record(result)
-      @tests << { 'test' => "#{result.klass}##{result.name}", 'assertions' => result.assertions, 'status' => state(result) }
-    end
-
-    def report
-      @out.puts(JSON.generate('nonce' => @nonce, 'tests' => @tests))
-      @out.flush
-    end
-
-    private
-
-    def state(result)
-      return 'skip' if result.skipped?
-      return 'pass' if result.passed?
-
-      result.error? ? 'error' : 'fail'
-    end
+    result.error? ? 'error' : 'fail'
   end
-
-  def self.plugin_verdict_init(_options)
-    reporter << VerdictReporter.new(NONCE, VERDICT_OUT)
-  end
-end
-VERDICT_OUT = verdict_out
-Minitest.extensions << 'verdict'
-Dir[ARGV.shift].each { |file| require file }
+  reporter = Class.new(Minitest::AbstractReporter) do
+    define_method(:record) do |result|
+      (@tests ||= []) << { 'test' => "#{result.klass}##{result.name}", 'assertions' => result.assertions, 'status' => state.call(result) }
+    end
+    define_method(:report) do
+      out.puts(JSON.generate('event' => 'end', 'nonce' => nonce, 'tests' => @tests || []))
+      out.flush
+    end
+  end.new
+  out.puts(JSON.generate('event' => 'start', 'nonce' => nonce))
+  out.flush
+  Minitest.define_singleton_method(:plugin_verdict_init) { |_options| Minitest.reporter << reporter }
+  Minitest.extensions << 'verdict'
+  Dir[glob].each { |file| require file }
+end.call(ARGV.shift)

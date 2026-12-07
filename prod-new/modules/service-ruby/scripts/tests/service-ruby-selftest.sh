@@ -287,6 +287,7 @@ if [ -f "$repo/scripts/assemble.py" ] && command -v git >/dev/null 2>&1 && [ -f 
   gitcase() { local layout="$1" d unit sel out; ok() { echo "ok   $1"; }; bad() { echo "FAIL $1"; }
     d="$work/git-$layout"; rm -rf "$d"
     if [ "$layout" = single ]; then unit="$d"; sel=(--layout single --module service-ruby --slot SERVICE=billing-api --slot OWNER=acme)
+    elif [ "$layout" = monogo ]; then unit="$d/services/billing-api"; sel=(--layout monorepo --unit service-go:catalog --unit service-ruby:billing-api --slot OWNER=acme)
     else unit="$d/services/billing-api"; sel=(--layout monorepo --unit service-ruby:billing-api --slot OWNER=acme); fi
     if ! python3 -I -B "$repo/scripts/assemble.py" --modules-dir "$(dirname "$here")" --dest "$d" "${sel[@]}" >"$work/asm-$layout.log" 2>&1; then bad "assemble ($layout): $(tail -2 "$work/asm-$layout.log" | tr '\n' ' ')"; return; fi
     git -C "$d" init -q && git -C "$d" add -A
@@ -301,11 +302,12 @@ if [ -f "$repo/scripts/assemble.py" ] && command -v git >/dev/null 2>&1 && [ -f 
   }
   gitcase single >"$work/g1" 2>&1 &
   gitcase monorepo >"$work/g2" 2>&1 &
+  gitcase monogo >"$work/g3" 2>&1 &
   wait
   while IFS= read -r line; do
     echo "$line"
     case "$line" in ok*) pass=$((pass + 1)) ;; FAIL*) fail=$((fail + 1)) ;; esac
-  done < <(cat "$work/g1" "$work/g2")
+  done < <(cat "$work/g1" "$work/g2" "$work/g3")
 else echo "skip inside-git cases (no scripts/assemble.py above the module, or not the module checkout)"; fi
 echo "service-ruby-selftest: $pass ok, $fail failed, $((SECONDS - t0))s"
 [ "$fail" -eq 0 ]

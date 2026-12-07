@@ -1,30 +1,33 @@
 # frozen_string_literal: true
 
-# The test runner, and the judge. The suite runs in a CHILD (gates/child_run.rb). The PARENT requires four things to agree
-# and never reads a verdict from text the tests can print:
-#   1. the child's exit status is 0;
-#   2. a JSON record carrying this run's NONCE arrived on a pipe the parent created (inherited as fd 3; the nonce was
-#      sent on fd 4 and lives in a local of the reporter); a test cannot forge it without naming the constructs that
-#      gates/boundary.rb refuses in test sources;
-#   3. the record's test list EQUALS the set of `def test_*` methods the parent finds by parsing the test files with Ripper
-#      (so a test that never ran, or a run of fewer or invented tests, fails) and every result is a pass;
-#   4. line and branch coverage come from SimpleCov's own result file in a directory the parent made, never from stdout,
-#      and are at or above the floors in gates/coverage_floor.rb.
-# The console summary is printed for people and only cross-checked (runs must match the record).
+# The test runner, and the judge. The suite runs in a CHILD (gates/child_run.rb); the PARENT never reads a verdict from text the
+# tests can print, and never lets agreement between channels the tests can reach stand in for proof:
+#   1. the child exits 0, and wrote exactly two events on a pipe the parent made (start, then end), both carrying this run's nonce;
+#   2. the end event's test list EQUALS the `def test_*` set the parent parses from the test files (Ripper) and every result passes;
+#   3. coverage comes from SimpleCov's result file in a directory the parent created with a random name and passed on an fd;
+#   4. the suite did not modify the unit's files (a digest of the tree before and after);
+#   5. THE CANARY: the unit is copied to a private temp directory (gates restored from the parent's own snapshot), ONE fixed
+#      behaviour-changing edit is applied to the core (CANARY below, asserted applied), and the same suite is run on the copy
+#      through the same machinery. It must report at least one FAILED test. A suite that stays green on the canary forges its
+#      verdict or asserts nothing, and is red. This holds even if every source rule and the nonce check are bypassed.
+# What the canary does not show: that EVERY test can fail. A test that asserts nothing real is not caught while any other test
+# notices the canary. It is one seeded fault, not mutation testing (README).
+require 'digest'
+require 'fileutils'
 require 'json'
-require 'open3'
 require 'rbconfig'
 require 'ripper'
 require 'securerandom'
 require 'tmpdir'
 require_relative 'coverage_floor'
 
+CANARY = { file: 'lib/svc/core/amount.rb', from: '(Integer(match[1], 10) * 100)', to: '(Integer(match[1], 10) * 101)' }.freeze
+FAILED = %w[fail error].freeze
+SKIP_DIRS = %w[.git coverage vendor tmp .steep .advisory-db].freeze
+
 def declared_tests(glob)
   found = []
-  Dir[glob].each do |file|
-    tree = Ripper.sexp(File.read(file))
-    collect_tests(tree, [], found)
-  end
+  Dir[glob].each { |file| collect_tests(Ripper.sexp(File.read(file)), [], found) }
   found.sort
 end
 
@@ -47,66 +50,115 @@ def const_path(node)
   end
 end
 
-def read_verdict(pipe)
-  data = +''
-  loop do
-    data << pipe.read_nonblock(65_536)
-  rescue IO::WaitReadable, EOFError
-    break
+def tree_digest(root)
+  sha = Digest::SHA256.new
+  Dir.glob('**/*', File::FNM_DOTMATCH, base: root).sort.each do |rel|
+    next if SKIP_DIRS.include?(rel.split('/').first) || !File.file?(File.join(root, rel))
+
+    sha << rel << "\0" << File.binread(File.join(root, rel)) << "\0"
   end
-  data.lines.map { |l| JSON.parse(l) }.last
+  sha.hexdigest
 end
 
-root = Dir.pwd
-glob = File.expand_path('../test/**/test_*.rb', __dir__)
-nonce = SecureRandom.hex(16)
-cov_dir = Dir.mktmpdir('svc-coverage')
-verdict_r, verdict_w = IO.pipe
-nonce_r, nonce_w = IO.pipe
-nonce_w.write(nonce)
-nonce_w.close
-out_r, out_w = IO.pipe
-pid = Process.spawn({ 'SVC_COVERAGE_DIR' => cov_dir }, RbConfig.ruby, '-Ilib', '-Itest', File.expand_path('child_run.rb', __dir__), glob,
-                    chdir: root, out: out_w, err: out_w, 3 => verdict_w, 4 => nonce_r)
-[out_w, verdict_w, nonce_r].each(&:close)
-console = out_r.read
-_, status = Process.wait2(pid)
-puts console
-problems = []
-problems << "the test process exited #{status.exitstatus.inspect}" unless status.success?
-record = begin
-  read_verdict(verdict_r)
+def read_events(pipe)
+  data = +''
+  loop { data << pipe.read_nonblock(65_536) }
+rescue IO::WaitReadable, EOFError
+  data.lines.map { |l| JSON.parse(l) }
 rescue JSON::ParserError
-  nil
+  []
 end
-if record.nil? || record['nonce'] != nonce
-  problems << 'no signed verdict from the test process: it ended before it reported, or the record was forged'
-else
-  tests = record['tests']
-  ran = tests.map { |t| t['test'] }.sort
-  declared = declared_tests(glob)
-  unless ran == declared
-    diff = ((ran - declared) + (declared - ran)).first(3).join(', ')
-    problems << "ran #{ran.length} tests, the test files declare #{declared.length}: #{diff}"
+
+def run_suite(root)
+  nonce = SecureRandom.hex(16)
+  cov_dir = Dir.mktmpdir("svc-cov-#{SecureRandom.hex(8)}-")
+  verdict_r, verdict_w = IO.pipe
+  nonce_r, nonce_w = IO.pipe
+  cov_r, cov_w = IO.pipe
+  nonce_w.write(nonce)
+  cov_w.write(cov_dir)
+  [nonce_w, cov_w].each(&:close)
+  out_r, out_w = IO.pipe
+  pid = Process.spawn(RbConfig.ruby, '-Ilib', '-Itest', File.join(root, 'gates', 'child_run.rb'), File.join(root, 'test', '**', 'test_*.rb'),
+                      chdir: root, out: out_w, err: out_w, 3 => verdict_w, 4 => nonce_r, 5 => cov_r)
+  [out_w, verdict_w, nonce_r, cov_r].each(&:close)
+  console = out_r.read
+  _, status = Process.wait2(pid)
+  last_run = File.join(cov_dir, '.last_run.json')
+  { status: status, console: console, nonce: nonce, events: read_events(verdict_r),
+    coverage: (File.file?(last_run) ? JSON.parse(File.read(last_run))['result'] : nil) }
+ensure
+  FileUtils.rm_rf(cov_dir) if cov_dir
+end
+
+def signed_tests(run)
+  ev = run[:events]
+  ok = ev.length == 2 && ev[0]['event'] == 'start' && ev[1]['event'] == 'end' && ev.all? { |e| e['nonce'] == run[:nonce] }
+  ok ? ev[1]['tests'] : nil
+end
+
+def judge(run, declared)
+  problems = []
+  problems << "the test process exited #{run[:status].exitstatus.inspect}" unless run[:status].success?
+  tests = signed_tests(run)
+  if tests.nil?
+    problems << 'no signed verdict from the test process: it ended before it reported, or the events were forged'
+    return problems
   end
-  problems << 'no test ran' if tests.empty?
+  ran = tests.map { |t| t['test'] }.sort
+  unless ran == declared
+    problems << "ran #{ran.length} tests, the test files declare #{declared.length}: #{((ran - declared) + (declared - ran)).first(3).join(', ')}"
+  end
   bad = tests.reject { |t| t['status'] == 'pass' }
   problems << "#{bad.length} test(s) not passing: #{bad.first(3).map { |t| "#{t['test']}=#{t['status']}" }.join(', ')}" unless bad.empty?
   problems << 'no assertions ran' unless tests.sum { |t| t['assertions'].to_i }.positive?
-  console_runs = console.scan(/^(\d+) runs, /).flatten.last.to_i
-  problems << "console says #{console_runs} runs, the record #{tests.length}" unless console_runs == tests.length
+  runs = run[:console].scan(/^(\d+) runs, /).flatten.last.to_i
+  problems << "console says #{runs} runs, the verdict #{tests.length}" unless runs == tests.length
+  { 'line' => CoverageFloor::LINE, 'branch' => CoverageFloor::BRANCH }.each do |kind, floor|
+    pct = run[:coverage] && run[:coverage][kind]
+    problems << "no #{kind} coverage in SimpleCov's result file" if pct.nil?
+    problems << "#{kind} coverage #{pct}% is below the pinned floor #{floor}%" if pct && pct.to_f < floor
+  end
+  problems
 end
-last_run = File.join(cov_dir, '.last_run.json')
-result = File.file?(last_run) ? JSON.parse(File.read(last_run))['result'] : nil
-{ 'line' => CoverageFloor::LINE, 'branch' => CoverageFloor::BRANCH }.each do |kind, floor|
-  pct = result && result[kind]
-  problems << "no #{kind} coverage in SimpleCov's result file" if pct.nil?
-  problems << "#{kind} coverage #{pct}% is below the pinned floor #{floor}%" if pct && pct.to_f < floor
+
+def canary(root, gates)
+  copy = Dir.mktmpdir('svc-canary-')
+  Dir.children(root).reject { |c| SKIP_DIRS.include?(c) }.each { |c| FileUtils.cp_r(File.join(root, c), copy) }
+  gates.each { |name, bytes| File.binwrite(File.join(copy, 'gates', name), bytes) }
+  target = File.join(copy, CANARY[:file])
+  source = File.read(target)
+  return ["the canary edit did not apply to #{CANARY[:file]} (change CANARY in gates/run_tests.rb with the core)"] unless source.include?(CANARY[:from])
+
+  File.write(target, source.sub(CANARY[:from], CANARY[:to]))
+  run = run_suite(copy)
+  tests = signed_tests(run)
+  declared = declared_tests(File.join(copy, 'test', '**', 'test_*.rb'))
+  return ['the canary run reported no signed verdict'] if tests.nil?
+  return ['the canary run did not run the declared tests'] unless tests.map { |t| t['test'] }.sort == declared
+  return [] if tests.any? { |t| FAILED.include?(t['status']) }
+
+  ['the test run cannot fail: with the core deliberately broken (canary) every test still passed; a test forges the verdict or asserts nothing']
+ensure
+  FileUtils.rm_rf(copy) if copy
 end
-FileUtils.rm_rf(cov_dir)
+
+root = File.expand_path('..', __dir__)
+gates = Dir[File.join(root, 'gates', '*')].to_h { |f| [File.basename(f), File.binread(f)] }
+before = tree_digest(root)
+run = run_suite(root)
+puts run[:console]
+problems = judge(run, declared_tests(File.join(root, 'test', '**', 'test_*.rb')))
+problems << 'the suite modified files of the unit (a test wrote into the tree)' unless tree_digest(root) == before
+canary_wall = nil
 if problems.empty?
-  puts "run_tests: ok (#{record['tests'].length} tests, coverage line #{result['line']}% branch #{result['branch']}%, " \
-       "floors #{CoverageFloor::LINE}/#{CoverageFloor::BRANCH})"
+  started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  problems.concat(canary(root, gates))
+  canary_wall = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
+end
+if problems.empty?
+  puts "run_tests: ok (#{run[:events][1]['tests'].length} tests, coverage line #{run[:coverage]['line']}% branch #{run[:coverage]['branch']}%, " \
+       "floors #{CoverageFloor::LINE}/#{CoverageFloor::BRANCH}; canary: the suite failed on a broken core, #{canary_wall}s)"
 else
   problems.each { |p| puts "FAIL run_tests: #{p}" }
   exit 1

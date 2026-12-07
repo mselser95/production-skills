@@ -160,4 +160,19 @@ class TestBoundaryGate < Minitest::Test
 
     assert_empty(run_gate('test/unit/test_x.rb' => "# frozen_string_literal: true\n\n#{code}\n"))
   end
+
+  def test_symbols_built_at_run_time_or_handed_to_dispatchers_are_refused
+    q1 = "class A; def x = [[Integer, :\"\#{'Ker'}nel\"].reduce(:\"\#{'const'}_get\"), :rand].reduce(:\"\#{'public'}_send\"); end"
+    ["class A; def x = [Integer].reduce(:\"\#{1}x\"); end", q1, 'class A; def x = "const_get".to_sym; end', 'class A; def x = "rand".intern; end',
+     'class A; def x = [1].reduce(:foo); end', "class A; def x = [1].each_with_object([]).map(&:\"to_\#{1}\"); end",
+     'class A; def x = [1].inject(:public_send); end'].each do |body|
+      out = run_gate(core("    #{body}"))
+
+      assert(out.any? { |f| f.match?(/\AFAIL (dynamic-dispatch|core-purity)/) }, "not caught: #{body}")
+    end
+  end
+
+  def test_an_operator_symbol_to_a_dispatcher_is_allowed
+    assert_empty run_gate(core('    class A; def x = [1, 2].reduce(:+); end'))
+  end
 end
