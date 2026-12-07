@@ -90,9 +90,11 @@ ans="$tmp/answer.txt"; usage="$tmp/usage.json"
 #  claude: in smoke mode the adapter runs `--output-format stream-json --verbose` (JSON Lines, last line type=result) and copies the
 #          whole stream. Shape taken from the CLI's documented stream format, NOT verified against a live run: assistant events
 #          {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent"|"Task","input":{...prod-scout...}}]}}.
-#          tool_use named Agent/Task whose input names prod-scout -> yes; assistant events without one -> no; no assistant event -> unknown.
-#  codex:  an `item.*` event whose item.type contains "collab" or whose item.tool is "spawn_agent" (a child thread was spawned).
-#          Any item.* events without one -> no. No item.* events at all -> unknown.
+#          tool_use named Agent/Task with input.subagent_type == "prod-scout" EXACTLY -> yes (a Task to another agent whose prompt merely
+#          mentions the name does not count); assistant events without one -> no; no assistant event -> unknown.
+#  codex:  an `item.*` event whose item.type contains "collab" or whose item.tool is "spawn_agent" (a child thread was spawned). ASSUMED name
+#          field: `agent_type` (or `agent_name`) anywhere in that item. Names prod-scout -> yes; names only other agents -> no; a spawn item
+#          that carries no such field -> unknown (never yes). Item events without a spawn -> no. No item.* events at all -> unknown.
 dispatch_observed() { python3 -I - "$1" "$2" <<'PY'
 import sys, json
 host, p = sys.argv[1:3]
@@ -121,19 +123,23 @@ nodes = [n for d in docs for n in walk(d)]
 s = lambda v: v if isinstance(v, str) else ""
 if host == "claude":
     seen = any(n.get("type") == "assistant" for n in nodes)
-    hit = any(n.get("type") == "tool_use" and n.get("name") in ("Agent", "Task") and "prod-scout" in json.dumps(n.get("input")) for n in nodes)
+    hit = any(n.get("type") == "tool_use" and n.get("name") in ("Agent", "Task") and isinstance(n.get("input"), dict) and n["input"].get("subagent_type") == "prod-scout" for n in nodes)
+    print("yes" if hit else ("no" if seen else "unknown"))
 else:
     its = [n["item"] for n in nodes if s(n.get("type")).startswith("item.") and isinstance(n.get("item"), dict)]
-    seen = bool(its)
-    hit = any("collab" in s(i.get("type")) or i.get("tool") == "spawn_agent" for i in its)
-print("yes" if hit else ("no" if seen else "unknown"))
+    col = [i for i in its if "collab" in s(i.get("type")) or i.get("tool") == "spawn_agent"]
+    nm = lambda i: [x.get(k) for x in walk(i) for k in ("agent_type", "agent_name") if isinstance(x.get(k), str)]
+    if any("prod-scout" in nm(i) for i in col): print("yes")
+    elif any(nm(i) for i in col): print("no")
+    elif col: print("unknown")
+    else: print("no" if its else "unknown")
 PY
 }
-"$hosts_dir/$host.sh" "$tmp/work" "$cfg" "$tmp/prompt.txt" "$ans" "$usage" "" 1 read-only "" --smoke-dispatch "$tmp/tools.txt" >"$tmp/host.out" 2>"$tmp/host.err"
+"$hosts_dir/$host.sh" "$tmp/work" "$cfg" "$tmp/prompt.txt" "$ans" "$usage" "" 1 read-only "" --smoke-dispatch "$home/tools.txt" >"$tmp/host.out" 2>"$tmp/host.err"
 rc=$?
 loaded=no
 if [[ -s "$ans" ]] && grep -Fq "AGENT-NONCE:$n2" "$ans"; then loaded=yes; fi
-dispatch="$(dispatch_observed "$host" "$tmp/tools.txt.events" 2>/dev/null)"; [[ "$dispatch" == yes || "$dispatch" == no ]] || dispatch=unknown
+dispatch="$(dispatch_observed "$host" "$home/tools.txt.events" 2>/dev/null)"; [[ "$dispatch" == yes || "$dispatch" == no ]] || dispatch=unknown
 reach=no; [[ $loaded == yes && $dispatch == yes ]] && reach=yes
 has_token=no; [[ -s "$ans" ]] && grep -Fq "$nonce" "$ans" && has_token=yes   # the fixture's SMOKE_TOKEN value: proves file access
 names_scout=no; [[ -s "$ans" ]] && grep -Fq "prod-scout" "$ans" && names_scout=yes
@@ -143,7 +149,7 @@ elif [[ $loaded == yes ]]; then
   case "$dispatch" in yes) diag="reachable" ;; no) diag="answered-without-dispatch" ;; *) diag="dispatch-unknown" ;; esac
 elif [[ $has_token == yes ]]; then diag="answered-directly"
 else diag="no-file-access"; fi
-tools="$(head -n 1 "$tmp/tools.txt" 2>/dev/null | scrub | tr -d '\n' | cut -c1-300)"; tools="${tools:-unknown}"
+tools="$(head -n 1 "$home/tools.txt" 2>/dev/null | scrub | tr -d '\n' | cut -c1-300)"; tools="${tools:-unknown}"
 # first 40 answer lines: scrubbed, n2 removed (it must never appear in the evidence), each line prefixed so it cannot forge a key
 ahead="$(head -n 40 "$ans" 2>/dev/null | scrub | sed -e "s/$n2/<NONCE>/g" -e 's/^/  | /')"
 case "$rc" in 0) errc=none ;; 78) errc=auth ;; 79) errc=sandbox ;; *) errc=host ;; esac

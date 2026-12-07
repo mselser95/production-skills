@@ -47,7 +47,7 @@ if [[ "${1:-}" == --mutants ]]; then
   mut diag-host     's/diag="host-error"/diag="empty-answer"/'
   mut nonce-scrub  's/s\/\$n2\/<NONCE>\/g/s\/QQQ\/<NONCE>\/g/g'
   mut head40        's/head -n 40 "\$ans"/head -n 41 "$ans"/'
-  mut smoke-flag    's/"" --smoke-dispatch "\$tmp\/tools.txt"//'
+  mut smoke-flag    's/"" --smoke-dispatch "\$home\/tools.txt"//'
   mut token-flag    's/grep -Fq "\$nonce" "\$ans" && has_token=yes/grep -Fq "AGENT" "$ans" \&\& has_token=yes/'
   mutad() { # name, host, sed-expr: a mutant of the REAL adapter, kept beside the real ones (they source ../lib)
     local m="$here/benchmarks/eval/hosts/.hls-mut-$2.sh"
@@ -61,11 +61,16 @@ if [[ "${1:-}" == --mutants ]]; then
   mut dispatch-unknown-ok 's/\|\| dispatch=unknown$/|| dispatch=yes/'
   mut dispatch-line       '/echo "dispatch-observed: \$dispatch"/d'
   mut match-claude        's/hit = any\(n.get\("type"\) == "tool_use"/hit = True or any(n.get("type") == "tool_use"/'
-  mut match-codex         's/hit = any\("collab" in/hit = True or any("collab" in/'
+  mut match-codex         's/if any\("prod-scout" in nm\(i\) for i in col\)/if col or any("prod-scout" in nm(i) for i in col)/'
   mut match-unknown       's/print\("yes" if hit else \("no" if seen else "unknown"\)\)/print("yes" if hit else "no")/'
   mut exact-count         "s/^  printf '%s\\\\n' \"\\\$ahead\"/&\\n  echo \"trailer: x\"/"
   mutad stream-fallback-claude claude 's/fmt=\(--output-format stream-json --verbose\);/fmt=(--output-format json);/'
   mutad result-extract-claude  claude 's/o.get\("type"\)=="result"/o.get("type")=="resultx"/'
+  mut e2e-record-path     's/\$home\/tools.txt/$tmp\/tools.txt/g'
+  mut match-claude-name   's/n\["input"\].get\("subagent_type"\) == "prod-scout"/"prod-scout" in json.dumps(n["input"])/'
+  mut match-codex-unnamed 's/elif col: print\("unknown"\)/elif col: print("yes")/'
+  mutad events-uncond-claude claude 's/if \[\[ -n "\$smoke_rec" && -f "\$cap" \]\]; then/if [[ -f "$cap" ]]; then/'
+  mutad events-uncond-codex  codex  's/\[\[ -n "\$smoke_rec" && -f "\$raw" \]\] && cat/[[ -f "$raw" ]] \&\& cat/'
   mutad ws-refusal-claude claude 's/ && "\$mode" == read-only \]\] \|\| \{ echo "claude.sh: --smoke-dispatch needs/ ]] || { echo "claude.sh: --smoke-dispatch needs/'
   mutad ws-refusal-codex  codex  's/ && "\$mode" == read-only \]\] \|\| \{ echo "codex.sh: --smoke-dispatch needs/ ]] || { echo "codex.sh: --smoke-dispatch needs/'
   mutad rec-validation-claude claude 's/"\$home"\)" == ok \]\] \|\|/"$home")" != zz ]] ||/'
@@ -94,11 +99,14 @@ if [[ "${10:-}" == --smoke-dispatch && -n "${11:-}" ]]; then
     case "${FAKE_DISPATCH:-yes}" in
       yes) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"subagent_type":"prod-scout"}}]}}' '{"type":"result","result":"x"}' > "${11}.events" ;;
       no) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the file myself"}]}}' > "${11}.events" ;;
+      other) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Task","input":{"subagent_type":"prod-validator","prompt":"ask prod-scout"}}]}}' > "${11}.events" ;;
       *) echo '{"type":"result","result":"x"}' > "${11}.events" ;;
     esac
   else
     case "${FAKE_DISPATCH:-yes}" in
-      yes) printf '%s\n' '{"type":"thread.started"}' '{"type":"item.completed","item":{"type":"collab_tool_call","tool":"spawn_agent"}}' > "${11}.events" ;;
+      yes) printf '%s\n' '{"type":"thread.started"}' '{"type":"item.completed","item":{"type":"collab_tool_call","tool":"spawn_agent","agent_type":"prod-scout"}}' > "${11}.events" ;;
+      other) printf '%s\n' '{"type":"item.completed","item":{"type":"collab_tool_call","tool":"spawn_agent","agent_type":"prod-validator","prompt":"prod-scout"}}' > "${11}.events" ;;
+      unnamed) printf '%s\n' '{"type":"item.completed","item":{"type":"collab_tool_call","tool":"spawn_agent"}}' > "${11}.events" ;;
       no) printf '%s\n' '{"type":"thread.started"}' '{"type":"item.completed","item":{"type":"agent_message","text":"x"}}' > "${11}.events" ;;
       *) printf '%s\n' '{"type":"thread.started"}' > "${11}.events" ;;
     esac
@@ -166,10 +174,11 @@ FAKE_RC=79 run e79 --host claude --out "$(c e79)/ev" &
 run unk --host nope --out "$tmp/ev"; run extra --host claude --out "$tmp/ev" extra; run noout --host claude; run noargs
 for h in claude codex; do run "ok-$h" --host "$h" --out "$(c ok-$h)/ev" & done
 for a in bare wrong none notoken echo-nonce long; do FAKE_ANSWER=$a run "d-$a" --host claude --out "$(c d-$a)/ev" & done
-for h in claude codex; do FAKE_DISPATCH=no run "nd-$h" --host "$h" --out "$(c nd-$h)/ev" & FAKE_DISPATCH=unknown run "du-$h" --host "$h" --out "$(c du-$h)/ev" & done
+for h in claude codex; do FAKE_DISPATCH=other run "ot-$h" --host "$h" --out "$(c ot-$h)/ev" & FAKE_DISPATCH=no run "nd-$h" --host "$h" --out "$(c nd-$h)/ev" & FAKE_DISPATCH=unknown run "du-$h" --host "$h" --out "$(c du-$h)/ev" & done
 FAKE_RC=1 run hostfail --host claude --out "$(c hostfail)/ev" &
 FAKE_VERSION="cli 1.0 build $t1" run red1 --host claude --out "$(c red1)/ev" &
 FAKE_VERSION="cli 1.0 build $t2" run red2 --host claude --out "$(c red2)/ev" &
+FAKE_DISPATCH=unnamed run un-codex --host codex --out "$(c un-codex)/ev" &
 wait
 
 [[ $(rc refuse) == 3 ]] && grep -q SMOKE_LIVE "$(c refuse)/stderr" && [[ ! -e $(c refuse)/rec.called && ! -e $(c refuse)/ev && -z "$(ls -A "$realhome")" ]] && pass "refusal exit 3 naming SMOKE_LIVE, nothing installed or invoked" || fail refusal "rc=$(rc refuse)"
@@ -205,8 +214,10 @@ for a in bare wrong none notoken; do
 done
 dg() { grep -qx "diagnosis: $2" "$(c $1)/ev" && pass "diagnosis $2 ($1)" || fail "diagnosis $2" "$(cat "$(c $1)/ev")"; }
 dg d-bare answered-directly; dg d-wrong answered-directly; dg d-none empty-answer; dg d-notoken no-file-access; dg hostfail host-error; dg ok-claude reachable; dg ok-codex reachable
+dg un-codex dispatch-unknown; [[ $(rc un-codex) == 1 ]] && grep -qx 'agent-reachable: no' "$(c un-codex)/ev" && pass "codex spawn item that does not name its agent -> unknown, never reachable" || fail codex-unnamed
 for h in claude codex; do
-  dg nd-$h answered-without-dispatch; dg du-$h dispatch-unknown
+  dg nd-$h answered-without-dispatch; dg du-$h dispatch-unknown; dg ot-$h answered-without-dispatch
+  [[ $(rc ot-$h) == 1 ]] && grep -qx 'dispatch-observed: no' "$(c ot-$h)/ev" && pass "$h spawn of ANOTHER agent that mentions prod-scout -> dispatch no, exit 1" || fail "$h other-agent"
   [[ $(rc nd-$h) == 1 ]] && grep -qx 'agent-reachable: no' "$(c nd-$h)/ev" && grep -qx 'dispatch-observed: no' "$(c nd-$h)/ev" && grep -qx 'answer-has-smoke-token: yes' "$(c nd-$h)/ev" && pass "$h token without a dispatch -> exit 1, agent-reachable no, dispatch-observed no" || fail "$h nodispatch" "rc=$(rc nd-$h)"
   [[ $(rc du-$h) == 1 ]] && grep -qx 'agent-reachable: no' "$(c du-$h)/ev" && grep -qx 'dispatch-observed: unknown' "$(c du-$h)/ev" && pass "$h output that cannot show a dispatch -> exit 1, dispatch-observed unknown, never reachable" || fail "$h unknown" "rc=$(rc du-$h)"
   [[ $(rc ok-$h) == 0 ]] && grep -qx 'dispatch-observed: yes' "$(c ok-$h)/ev" && grep -qx 'agent-reachable: yes' "$(c ok-$h)/ev" && pass "$h dispatch observed + token -> reachable, exit 0" || fail "$h dispatch-ok"
@@ -254,7 +265,7 @@ sd="$(awk -v f="--disallowedTools" 'p {print; exit} $0 == f {p=1}' "$adir/claude
 grep -q 'rm -rf "\$tmp"' "$here/scripts/host-live-smoke.sh" && grep -q "^trap 'chmod -R u+rwx" "$here/scripts/host-live-smoke.sh" && grep -q '^home="\$tmp/home"' "$here/scripts/host-live-smoke.sh" && pass "temp home sits under \$tmp, removed by the EXIT trap" || fail trap
 # the structured output reaches the smoke next to the record file (the evidence of a dispatch is read from there)
 [[ "$(cat "$adir/codex-smoke/xt.txt.events")" == "{}" && -s "$adir/claude-smoke/ct.txt.events" ]] && pass "real adapters copy the host's raw output to <record>.events in smoke mode" || fail events-copy
-[[ ! -e "$adir/claude-eval/ct.txt.events" && ! -e "$adir/codex-eval/xt.txt.events" ]] && pass "no .events file without the flag" || fail events-eval
+[[ -d "$adir/claude-eval" && -d "$adir/codex-eval" && -z "$(find "$adir/claude-eval" "$adir/codex-eval" -name '*.events' 2>/dev/null)" ]] && pass "no .events file anywhere under the cell without the flag (real adapters, both hosts)" || fail events-eval "$(find "$adir/claude-eval" "$adir/codex-eval" -name '*.events' 2>&1)"
 # claude smoke mode: stream-json + --verbose, the stream's result line reaches parse_claude.py, the whole stream goes to <record>.events; eval keeps plain json
 eval "$(sed -n '/^dispatch_observed() {/,/^}/p' "$smoke")"
 sa="$adir/claude-smoke/argv"; ea="$adir/claude-eval/argv"
@@ -279,4 +290,53 @@ for h in claude codex; do
   [[ -s "$adir/$h-le/stderr" ]] && grep -q 'record file must be' "$adir/$h-le/stderr" && [[ "$(cat "$adir/$h-le/victim")" == keep ]] && pass "$h adapter refuses a symlinked <record>.events" || fail "$h events symlink"
 done
 for h in claude codex; do adapt $h bad --smoke-dispatch; [[ -s "$adir/$h-bad/stderr" ]] && ! [[ -s "$adir/$h-bad/argv" ]] && pass "$h adapter refuses --smoke-dispatch without a file" || fail "$h bad flag"; done
+# END TO END: the REAL smoke -> the REAL adapters (benchmarks/eval/hosts/{claude,codex}.sh) -> fake CLIs only. The smoke's only gate is SMOKE_LIVE=1, which
+# this selftest already exports for every case here (all hosts are fakes; no real claude/codex exists on this PATH). The adapters refuse an unconfined
+# run off macOS, so `uname` answers Darwin and `sandbox-exec` just execs its command: the same no-sandbox path the adapter cases use, said plainly.
+et="$tmp/t.real"; mkdir -p "$et/scripts" "$et/benchmarks"; cp "$smoke" "$et/scripts/host-live-smoke.sh"; cp -R "$here/benchmarks/eval" "$et/benchmarks/eval"; cp "$here/install.sh" "$et/install.sh"
+for e in "$here"/*; do case "$(basename "$e")" in scripts|benchmarks|install.sh) ;; *) cp -R "$e" "$et/" ;; esac; done
+tpl="$tmp/e2e.tpl"; mkdir -p "$tpl"
+cat > "$tpl/uname" <<'EOS'
+#!/bin/sh
+if [ $# -eq 0 ]; then echo Darwin; else exec /usr/bin/uname "$@"; fi
+EOS
+cat > "$tpl/sandbox-exec" <<'EOS'
+#!/bin/sh
+shift 2; exec "$@"
+EOS
+cat > "$tpl/claude" <<'EOS'
+#!/usr/bin/env bash
+if [[ "${1:-}" == --version ]]; then echo "fake-claude 1.0"; exit 0; fi
+cat >/dev/null
+printf '%s\n' "$@" | grep -qx -- stream-json || { echo "e2e fake: smoke mode must ask for stream-json" >&2; exit 1; }
+n2="$(grep -o 'AGENT-NONCE:[A-Za-z0-9]*' "$CLAUDE_CONFIG_DIR/agents/prod-scout.md" | head -1 | cut -d: -f2)"; tok="$(sed -n 's/^SMOKE_TOKEN=//p' fixture.txt)"
+echo '{"type":"system","subtype":"init"}'
+case "$(cat "$(dirname "$0")/mode")" in
+  dispatch) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Task","input":{"subagent_type":"prod-scout","prompt":"go"}}]}}' ;;
+  *) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"i will read it myself"}]}}' ;;
+esac
+printf '{"type":"result","subtype":"success","is_error":false,"result":"SMOKE_TOKEN=%s (fixture.txt:1)\\nAGENT-NONCE:%s","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":0.01}\n' "$tok" "$n2"
+EOS
+cat > "$tpl/codex" <<'EOS'
+#!/usr/bin/env bash
+if [[ "${1:-}" == --version ]]; then echo "fake-codex 1.0"; exit 0; fi
+cat >/dev/null
+wd=""; while [[ $# -gt 0 ]]; do [[ "$1" == -C ]] && wd="$2"; shift; done
+n2="$(grep -o 'AGENT-NONCE:[A-Za-z0-9]*' "$CODEX_HOME/agents/prod-scout.toml" | head -1 | cut -d: -f2)"; tok="$(sed -n 's/^SMOKE_TOKEN=//p' "$wd/fixture.txt")"
+echo '{"type":"thread.started","thread_id":"t1"}'
+[[ "$(cat "$(dirname "$0")/mode")" == dispatch ]] && echo '{"type":"item.completed","item":{"type":"collab_tool_call","tool":"spawn_agent","agent_type":"prod-scout"}}'
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"SMOKE_TOKEN=%s (fixture.txt:1)\\nAGENT-NONCE:%s"}}\n' "$tok" "$n2"
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+EOS
+chmod +x "$tpl"/*
+erun() { local k="$1" h="$2" mode="$3" c="$tmp/c.$1"; mkdir -p "$c" "$tmp/e2e.$k"; cp -R "$tpl" "$tmp/e2e.$k/bin"; echo "$mode" > "$tmp/e2e.$k/bin/mode"
+  ( HOME="$realhome" CLAUDE_CONFIG_DIR="" CODEX_HOME="" CLAUDE_CODE_OAUTH_TOKEN=tok-x CODEX_API_KEY=k-x PATH="$tmp/e2e.$k/bin:/usr/bin:/bin:/opt/homebrew/bin" \
+    bash "$et/scripts/host-live-smoke.sh" --host "$h" --out "$c/ev" >"$c/stdout" 2>"$c/stderr"; echo $? >"$c/rc" ); }
+for h in claude codex; do erun "e2e-ok-$h" $h dispatch & erun "e2e-nd-$h" $h none & done; wait
+for h in claude codex; do
+  d="$(c e2e-ok-$h)"
+  [[ $(rc e2e-ok-$h) == 0 ]] && grep -qx 'diagnosis: reachable' "$d/ev" && grep -qx 'dispatch-observed: yes' "$d/ev" && grep -qx 'agent-reachable: yes' "$d/ev" && pass "E2E $h: real smoke + real adapter + fake CLI that dispatches -> reachable, dispatch yes, exit 0" || fail "E2E $h reachable" "rc=$(rc e2e-ok-$h) $(head -c 300 "$d/stderr") $(head -n 8 "$d/ev" 2>&1)"
+  d="$(c e2e-nd-$h)"
+  [[ $(rc e2e-nd-$h) == 1 ]] && grep -qx 'diagnosis: answered-without-dispatch' "$d/ev" && grep -qx 'dispatch-observed: no' "$d/ev" && pass "E2E $h: token answered without a dispatch -> answered-without-dispatch, exit 1" || fail "E2E $h nodispatch" "rc=$(rc e2e-nd-$h) $(head -c 300 "$d/stderr") $(head -n 8 "$d/ev" 2>&1)"
+done
 echo "$ok ok, $bad failed"; [[ $bad -eq 0 ]]
