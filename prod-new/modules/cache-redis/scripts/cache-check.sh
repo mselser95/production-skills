@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # cache-check.sh - STATIC invariants of the cache-redis module. Hermetic: no docker, no
-# network, a few seconds. Usage: cache-check.sh [module-root]   (default: the parent of scripts/)
+# network, a few seconds. Usage: cache-check.sh [--manifest] [module-root]   (default: the parent of scripts/)
 # Output: `FAIL <TAG>: ...` per violation, `WARN <TAG>: ...`, last line `cache-check: OK|FAIL n`.
 # Env: CACHE_CHECK_ONLY=<section> runs one section (selftest speed); CACHE_CHECK_NOW=YYYY-MM-DD overrides today (selftest only).
 # The runtime proof of the same settings is scripts/cache-live.sh.
 set -u
-ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+MANIFEST=""; DIR=""
+for a in "$@"; do if [ "$a" = "--manifest" ]; then MANIFEST=1; else DIR=$a; fi; done   # --manifest: module tree only (the assembler never places module.json)
+ROOT="${DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 U="$ROOT/redis"
 NOW="${CACHE_CHECK_NOW:-$(date -u +%F)}"
 fails=0
@@ -20,15 +22,40 @@ lockv() { local l; [ "$_lf" = "$1" ] || { _lf="$1"; _lc="$(cat "$1")"; }
   while IFS= read -r l; do case "$l" in "$2 ="*|"$2="*) l="${l#*=}"; l="${l# }"; echo "${l%"${l##*[![:space:]]}"}"; return;; esac; done <<< "$_lc"; }
 active() { sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' "$1" | grep -v '^$'; }   # directives without comments
 
-for f in module.json redis/image.lock redis/observability/image.lock redis/compose.yml redis/compose.durable.yml \
+for f in redis/image.lock redis/observability/image.lock redis/compose.yml redis/compose.durable.yml \
          redis/compose.observability.yml redis/conf/valkey.conf redis/conf/expected-config.txt redis/conf/users.acl.example \
          redis/observability/required-metrics.txt redis/observability/exporter-allowlist.txt redis/observability/RUNBOOK.md \
          redis/observability/alerts/redis.rules.yml redis/observability/alerts/redis.rules.test.yml redis/README.md redis/Makefile \
          redis/secrets/.gitignore; do need "$ROOT/$f" || exit_missing=1; done
+[ -z "$MANIFEST" ] || need "$ROOT/module.json" || exit_missing=1
+if [ -f "$ROOT/repo.yaml" ]; then   # an assembled monorepo: its units list (flow or block entries) must carry this unit
+  python3 -I - "$ROOT/repo.yaml" <<'PYREPO' || fail REPO-YAML 'repo.yaml has no unit cache/redis path redis'
+import re, sys
+def repo_units(text):
+    """The `units:` list of a repo.yaml, flow ({ k: "v", ... }) or block (- k: v / k: v) entries, keys in any order."""
+    units, cur, inu = [], None, False
+    for raw in text.splitlines():
+        l = re.sub(r"\s+#.*$", "", raw).rstrip()
+        if not l.strip() or l.lstrip().startswith("#"): continue
+        if re.match(r"^units:\s*$", l): inu = True; continue
+        if not inu: continue
+        if not l[0].isspace() and not l.startswith("-"): inu = False; continue
+        kv = lambda s: {k: v.strip().strip("\"'") for k, v in re.findall(r"([A-Za-z_]+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)", s)}
+        m = re.match(r"^\s*-\s*\{(.*)\}\s*$", l)
+        if m: units.append(kv(m.group(1))); cur = None; continue
+        m = re.match(r"^\s*-\s*([A-Za-z_]+:.*)$", l)
+        if m: cur = kv(m.group(1)); units.append(cur); continue
+        m = re.match(r"^\s+([A-Za-z_]+:.*)$", l)
+        if m and cur is not None: cur.update(kv(m.group(1)))
+    return units
+want = {"id": "redis", "kind": "cache", "language": "redis", "path": "redis"}
+sys.exit(0 if any(all(x.get(k) == v for k, v in want.items()) for x in repo_units(open(sys.argv[1]).read())) else 1)
+PYREPO
+fi
 [ "${exit_missing:-0}" = 1 ] && { echo "cache-check: FAIL $fails"; exit 1; }
 
 # --- MANIFEST
-if want manifest; then
+if want manifest && [ -n "$MANIFEST" ]; then
 grep -q '"unit_kind": "cache"' "$ROOT/module.json" || fail MANIFEST 'module.json unit_kind is not "cache"'
 grep -q '"kind": "cache"' "$ROOT/module.json" && grep -q '"language": "redis"' "$ROOT/module.json" && grep -q '"path": "redis"' "$ROOT/module.json" \
   || fail MANIFEST 'module.json unit must be kind cache, language redis, path redis'

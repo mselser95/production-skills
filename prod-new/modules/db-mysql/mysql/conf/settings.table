@@ -1,0 +1,48 @@
+# settings.table - the ONE list of server options this module allows. Read by scripts/mysql-check.sh (an option in
+# conf/10-hardening.cnf that is not a row here is refused: no loose-/skip-/enable-/prefix spellings) and by
+# scripts/mysql-live.sh (every row with a `live` expectation is read back from the RUNNING server with
+# SELECT @@global.<var> and compared, so a parse/semantics mismatch shows up live).
+# THE WHOLE TABLE IS PINNED: scripts/mysql-check.sh holds the sha256 of its normalised rows (TABLE_SHA); changing any row means changing that pin in the same diff.
+# max_connections: see the comment in 10-hardening.cnf.
+# option | required (1/0) | value regex (full match, case-insensitive) | server variable (= same as option) | live: eq:V, has:V or -
+character_set_server|1|utf8mb4|=|eq:utf8mb4
+collation_server|1|utf8mb4_unicode_ci|=|eq:utf8mb4_unicode_ci
+character_set_collations|1|utf8mb4=utf8mb4_unicode_ci|=|has:utf8mb4=utf8mb4_unicode_ci
+default_time_zone|1|\+00:00|time_zone|eq:+00:00
+default_storage_engine|1|InnoDB|=|eq:InnoDB
+sql_mode|1|STRICT_ALL_TABLES,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION|=|has:STRICT_ALL_TABLES
+innodb_strict_mode|1|ON|=|eq:1
+transaction_isolation|1|REPEATABLE-READ|=|eq:REPEATABLE-READ
+require_secure_transport|1|ON|=|eq:1
+ssl_ca|1|/run/secrets/mysql_ca|=|eq:/run/secrets/mysql_ca
+ssl_cert|1|/run/secrets/mysql_server_cert|=|eq:/run/secrets/mysql_server_cert
+ssl_key|1|/run/secrets/mysql_server_key|=|eq:/run/secrets/mysql_server_key
+tls_version|1|TLSv1\.2,TLSv1\.3|=|eq:TLSv1.2,TLSv1.3
+skip_name_resolve|1|ON|=|eq:1
+local_infile|1|0|=|eq:0
+secure_file_priv|1|/var/lib/mysql-files|=|has:/var/lib/mysql-files
+socket|1|/run/mysqld/mysqld\.sock|=|eq:/run/mysqld/mysqld.sock
+max_connections|1|100|=|eq:100
+max_connect_errors|1|100|=|eq:100
+max_allowed_packet|1|16M|=|eq:16777216
+wait_timeout|1|600|=|eq:600
+slow_query_log|1|ON|=|eq:1
+slow_query_log_file|1|/var/log/mysql/slow\.log|=|eq:/var/log/mysql/slow.log
+long_query_time|1|\d*\.?\d+|=|has:0.5
+log_queries_not_using_indexes|1|ON|=|eq:1
+log_slow_verbosity|1|query_plan|=|has:query_plan
+performance_schema|1|ON|=|eq:1
+server_id|1|1|=|eq:1
+log_bin|1|/var/lib/mysql/mariadb-bin|=|eq:1
+binlog_format|1|ROW|=|eq:ROW
+binlog_expire_logs_seconds|1|604800|=|eq:604800
+max_binlog_size|1|256M|=|eq:268435456
+sync_binlog|1|1|=|eq:1
+innodb_buffer_pool_size|1|384M|=|eq:402653184
+innodb_flush_log_at_trx_commit|1|1|=|eq:1
+innodb_flush_method|1|O_DIRECT|=|has:O_DIRECT
+innodb_file_per_table|1|ON|=|eq:1
+innodb_lock_wait_timeout|1|10|=|eq:10
+skip_symbolic_links|1|ON|have_symlink|eq:DISABLED
+general_log|1|OFF|=|eq:0
+log_bin_trust_function_creators|1|OFF|=|eq:0

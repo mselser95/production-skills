@@ -1,0 +1,1 @@
+{"id":"db-sqlite","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"database","placement":{"sqlite/**":"root","scripts/**":"root"},"units":[{"id":"sqlite","kind":"database","language":"sqlite","path":"sqlite"}]}

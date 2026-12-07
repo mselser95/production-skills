@@ -33,13 +33,14 @@ except ImportError:
 KINDS = {"service": ("services", ("go", "rust", "python", "node")),
          "app": ("apps", ("ts",)),
          "package": ("packages", ("ts",)),
-         "database": (None, ("sql", "mongodb")),
+         "database": (None, ("sql", "mongodb", "mysql", "sqlite")),
          "cache": (None, ("redis", "memcached")),
          "broker": (None, ("kafka", "nats", "sqs")),
          "infra": (None, ("terraform", "ansible", "kubernetes"))}
 # A kind whose top is None has FIXED unit paths: one per (kind, language), at most one unit per pair (the assembler keeps
 # the same table, scripts/assemble.py FIXED_PATHS; the selftest pins the two equal).
 FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
+               ("database", "mysql"): "mysql", ("database", "sqlite"): "sqlite",
                ("cache", "redis"): "redis", ("cache", "memcached"): "memcached",
                ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs",
                ("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",

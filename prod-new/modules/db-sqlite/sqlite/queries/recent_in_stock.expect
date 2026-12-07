@@ -1,0 +1,4 @@
+table: items
+uses: items_instock_created
+no-temp-btree: yes
+allow-index-scan: yes

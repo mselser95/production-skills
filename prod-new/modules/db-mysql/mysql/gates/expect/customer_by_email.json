@@ -1,0 +1,7 @@
+{
+  "table": "customers",
+  "index": "uq_customers_email",
+  "max_rows": 1,
+  "allow_filesort": false,
+  "params": {"email": "u7@example.test"}
+}

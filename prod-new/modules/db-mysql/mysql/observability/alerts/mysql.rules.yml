@@ -1,0 +1,86 @@
+# Prometheus alert rules for MariaDB (MySQL wire protocol). Metric names come from prometheus/mysqld_exporter v0.21.0.
+# Thresholds marked TUNABLE are starting points. Every alert: severity, summary, description, runbook
+# (a heading of ../RUNBOOK.md) and one firing plus one quiet case in mysql.rules.test.yml. Descriptions carry no
+# templates on purpose: the rule tests compare annotations literally. Single-line expr.
+groups:
+  - name: mysql
+    rules:
+      - alert: MysqlDown
+        expr: mysql_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MariaDB is not reachable by its exporter"
+          description: "mysql_up has been 0 for 1m: the exporter cannot log in or the server is down."
+          runbook: "mysql/observability/RUNBOOK.md#mysqldown"
+
+      - alert: MysqlExporterAbsent
+        expr: absent(mysql_up)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No mysql_up series: the exporter is dead or unscraped"
+          description: "absent() of mysql_up has been true for 5m. TUNABLE: add a job matcher to scope it to your exporter."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlexporterabsent"
+
+      - alert: MysqlRestarted
+        expr: mysql_global_status_uptime < 300
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MariaDB restarted in the last 5 minutes"
+          description: "Uptime is below 300 seconds: a crash, an OOM kill or a deploy."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlrestarted"
+
+      - alert: MysqlConnectionsHigh
+        expr: mysql_global_status_threads_connected / mysql_global_variables_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 80 percent of max_connections is in use"
+          description: "threads_connected over max_connections is above 0.8 for 5m. TUNABLE: 0.8."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlconnectionshigh"
+
+      - alert: MysqlSlowQueries
+        expr: rate(mysql_global_status_slow_queries[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than one slow query per second"
+          description: "The slow query counter grows above 1 per second for 10m (long_query_time is 0.5 s). TUNABLE."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlslowqueries"
+
+      - alert: MysqlAbortedConnects
+        expr: rate(mysql_global_status_aborted_connects[5m]) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Failed connection attempts are rising"
+          description: "aborted_connects grows above 0.5 per second for 5m: wrong password, a client without TLS, or a scan. TUNABLE."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlabortedconnects"
+
+      - alert: MysqlRowLockWaits
+        expr: rate(mysql_global_status_innodb_row_lock_waits[5m]) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Transactions are queuing on row locks"
+          description: "innodb_row_lock_waits grows above 5 per second for 10m: a hot row or a long transaction. TUNABLE."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlrowlockwaits"
+
+      - alert: MysqlBinlogSizeHigh
+        expr: mysql_binlog_size_bytes > 4e9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Binary logs use more than 4 GB of the data disk"
+          description: "binlog_size_bytes is above 4e9 for 15m: write volume outgrew the 7 day expiry, or expiry is not running. TUNABLE."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlbinlogsizehigh"

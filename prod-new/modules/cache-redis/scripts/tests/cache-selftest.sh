@@ -8,6 +8,8 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CHECK="$ROOT/scripts/cache-check.sh"
+if [ -f "$ROOT/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; else MANI=""; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0   # the repo-side guard reads only the announcement above
 S="$(mktemp -d "${TMPDIR:-/tmp}/cache-selftest.XXXXXX")"
 trap 'rm -r "$S"' EXIT
 export CACHE_CHECK_NOW=2026-12-04
@@ -15,7 +17,7 @@ n=0; red=0; bad=0
 
 # ONE shared tree; a mutation edits files in it, the files it touched are restored from the real
 # module after each run (no per-mutant copy of the tree).
-D="$S/w"; mkdir -p "$D"; cp -R "$ROOT/module.json" "$ROOT/redis" "$ROOT/scripts" "$D/"
+D="$S/w"; mkdir -p "$D"; cp -R "$ROOT/redis" "$ROOT/scripts" "$D/"; [ -z "$MANI" ] || cp "$ROOT/module.json" "$D/"
 TOUCHED=""
 touch_() { TOUCHED="$TOUCHED $1"; }
 sub()   { local f="$D/$1"; touch_ "$1"; sed -E "$2" "$f" > "$f.new" && mv "$f.new" "$f"; }       # sub <file> <sed expr>
@@ -24,7 +26,7 @@ addf()  { touch_ "$1"; mkdir -p "$(dirname "$D/$1")"; printf '%s\n' "$2" > "$D/$
 restore() { local f; for f in $TOUCHED; do if [ -f "$ROOT/$f" ]; then cp "$ROOT/$f" "$D/$f"; else rm -f "$D/$f"; fi; done; TOUCHED=""; }
 
 # control: same copy procedure, no change
-out="$(bash "$CHECK" "$D" 2>&1)"; rc=$?
+out="$(bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
 if [ $rc -ne 0 ] || ! printf '%s' "$out" | grep -q '^cache-check: OK'; then echo "CONTROL RED (fix the module first):"; printf '%s\n' "$out" | head -n 15; exit 1; fi
 echo "control: GREEN ($(printf '%s' "$out" | tail -n 1))"
 
@@ -39,7 +41,7 @@ mut() { # mut <name> <TAG> <mutation function name> [env assignment]
   local o rc
   local sec
   case "$2" in PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
-  o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" bash "$CHECK" "$D" 2>&1)"; rc=$?
+  o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
   restore
   if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); echo "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
   else bad=$((bad+1)); echo "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
@@ -166,10 +168,10 @@ mut "secrets/.gitignore weakened"      SEC-GITIGNORE   m_gitignore
 mut "README loses the engine note"     DOC-ENGINE      m_readme
 mut "README loses XFetch"              DOC-PATTERN     m_xfetch
 mut "Makefile loses verify"            MAKE            m_make
-mut "module.json unit_kind wrong"      MANIFEST        m_manifest
-mut "module.json unit path wrong"      MANIFEST        m_unitkind
+[ -z "$MANI" ] || mut "module.json unit_kind wrong"      MANIFEST        m_manifest
+[ -z "$MANI" ] || mut "module.json unit path wrong"      MANIFEST        m_unitkind
 
-n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" "$D" 2>&1)"; rc=$?
+n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
 if [ $rc -eq 2 ]; then red=$((red+1)); echo "RED      unknown CACHE_CHECK_ONLY=bogus -> rc 2"; else bad=$((bad+1)); echo "NOT-RED  unknown CACHE_CHECK_ONLY (rc=$rc)"; fi
 echo "cache-selftest: $red ok (mutations RED of $n), not-red/vacuous $bad"
 [ "$bad" = 0 ] && [ "$red" = "$n" ]

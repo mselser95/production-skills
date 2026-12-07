@@ -1,0 +1,191 @@
+rule_files:
+  - mysql.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "MariaDB is not reachable by its exporter"
+              description: "mysql_up has been 0 for 1m: the exporter cannot log in or the server is down."
+              runbook: "mysql/observability/RUNBOOK.md#mysqldown"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{instance="a"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_uptime{instance="a"}'
+        values: '100x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "MariaDB restarted in the last 5 minutes"
+              description: "Uptime is below 300 seconds: a crash, an OOM kill or a deploy."
+              runbook: "mysql/observability/RUNBOOK.md#mysqlrestarted"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_uptime{instance="a"}'
+        values: '100000x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlRestarted
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_threads_connected{instance="a"}'
+        values: '90x10'
+      - series: 'mysql_global_variables_max_connections{instance="a"}'
+        values: '100x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlConnectionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "More than 80 percent of max_connections is in use"
+              description: "threads_connected over max_connections is above 0.8 for 5m. TUNABLE: 0.8."
+              runbook: "mysql/observability/RUNBOOK.md#mysqlconnectionshigh"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_threads_connected{instance="a"}'
+        values: '10x10'
+      - series: 'mysql_global_variables_max_connections{instance="a"}'
+        values: '100x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlConnectionsHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_slow_queries{instance="a"}'
+        values: '0+120x40'
+    alert_rule_test:
+      - eval_time: 39m
+        alertname: MysqlSlowQueries
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "More than one slow query per second"
+              description: "The slow query counter grows above 1 per second for 10m (long_query_time is 0.5 s). TUNABLE."
+              runbook: "mysql/observability/RUNBOOK.md#mysqlslowqueries"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_slow_queries{instance="a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 39m
+        alertname: MysqlSlowQueries
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_aborted_connects{instance="a"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: MysqlAbortedConnects
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Failed connection attempts are rising"
+              description: "aborted_connects grows above 0.5 per second for 5m: wrong password, a client without TLS, or a scan. TUNABLE."
+              runbook: "mysql/observability/RUNBOOK.md#mysqlabortedconnects"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_aborted_connects{instance="a"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: MysqlAbortedConnects
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_innodb_row_lock_waits{instance="a"}'
+        values: '0+600x40'
+    alert_rule_test:
+      - eval_time: 39m
+        alertname: MysqlRowLockWaits
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Transactions are queuing on row locks"
+              description: "innodb_row_lock_waits grows above 5 per second for 10m: a hot row or a long transaction. TUNABLE."
+              runbook: "mysql/observability/RUNBOOK.md#mysqlrowlockwaits"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_innodb_row_lock_waits{instance="a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 39m
+        alertname: MysqlRowLockWaits
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{instance="b"}'
+        values: '_x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlExporterAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No mysql_up series: the exporter is dead or unscraped"
+              description: "absent() of mysql_up has been true for 5m. TUNABLE: add a job matcher to scope it to your exporter."
+              runbook: "mysql/observability/RUNBOOK.md#mysqlexporterabsent"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{instance="a"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MysqlExporterAbsent
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'mysql_binlog_size_bytes{instance="a"}'
+        values: '5e9x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MysqlBinlogSizeHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Binary logs use more than 4 GB of the data disk"
+              description: "binlog_size_bytes is above 4e9 for 15m: write volume outgrew the 7 day expiry, or expiry is not running. TUNABLE."
+              runbook: "mysql/observability/RUNBOOK.md#mysqlbinlogsizehigh"
+  - interval: 1m
+    input_series:
+      - series: 'mysql_binlog_size_bytes{instance="a"}'
+        values: '1e6x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MysqlBinlogSizeHigh
+        exp_alerts: []

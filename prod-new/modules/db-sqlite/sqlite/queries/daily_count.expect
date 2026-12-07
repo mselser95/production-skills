@@ -1,0 +1,3 @@
+table: items
+uses: items_created_day
+no-temp-btree: yes

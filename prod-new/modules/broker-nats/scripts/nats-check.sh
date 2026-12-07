@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # nats-check.sh - hermetic static gate for the broker-nats module. No docker, no network,
 # two processes (this shell + one python3 for the JSON/alert rules). Seconds.
-# Usage: bash scripts/nats-check.sh [module-dir]   (default: the directory above scripts/)
+# Usage: bash scripts/nats-check.sh [--manifest] [module-dir]   (default: the directory above scripts/)
+# --manifest: also require and validate module.json (module tree only: the assembler never places it; the Makefile does not pass it).
 # Prints `RED <rule>: <why>` per violation and `nats-check: FAIL <n>`; exit 1 when n > 0.
 # Trust model: guards against MISTAKES in the module's own files (a loosened pin, a
 # widened bind, a durable stream without limits), not against an adversary editing the gate.
 set -uo pipefail
-root=$(cd "${1:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)
+manifest=""; dir=""
+for a in "$@"; do if [ "$a" = "--manifest" ]; then manifest=1; else dir=$a; fi; done
+root=$(cd "${dir:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)
 n="$root/nats"
 fails=0
 red() { echo "RED $1: $2"; fails=$((fails+1)); }
@@ -104,8 +107,34 @@ need docs "$r" '(operator|JWT).*(production|Production)|(production|Production).
 for t in check-fast verify test; do need make "$n/Makefile" "^$t:" "Makefile target $t"; done
 need make "$n/Makefile" '^up:' 'Makefile target up (starts only on a fresh auth.conf)'
 need make "$n/Makefile" 'nats-gen-conf\.py fresh' 'make up must compare auth.conf with a fresh render'
-need make "$root/module.json" '"id": "nats"' 'module.json unit id nats'
-need make "$root/module.json" '"kind": "broker"' 'module.json unit kind broker'
+if [ -n "$manifest" ]; then
+  need make "$root/module.json" '"id": "nats"' 'module.json unit id nats'
+  need make "$root/module.json" '"kind": "broker"' 'module.json unit kind broker'
+fi
+if [ -f "$root/repo.yaml" ]; then   # an assembled monorepo: its units list (flow or block entries) must carry this unit
+  python3 -I - "$root/repo.yaml" <<'PYREPO' || red repo-yaml 'repo.yaml has no unit nats (broker/nats, path nats)'
+import re, sys
+def repo_units(text):
+    """The `units:` list of a repo.yaml, flow ({ k: "v", ... }) or block (- k: v / k: v) entries, keys in any order."""
+    units, cur, inu = [], None, False
+    for raw in text.splitlines():
+        l = re.sub(r"\s+#.*$", "", raw).rstrip()
+        if not l.strip() or l.lstrip().startswith("#"): continue
+        if re.match(r"^units:\s*$", l): inu = True; continue
+        if not inu: continue
+        if not l[0].isspace() and not l.startswith("-"): inu = False; continue
+        kv = lambda s: {k: v.strip().strip("\"'") for k, v in re.findall(r"([A-Za-z_]+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)", s)}
+        m = re.match(r"^\s*-\s*\{(.*)\}\s*$", l)
+        if m: units.append(kv(m.group(1))); cur = None; continue
+        m = re.match(r"^\s*-\s*([A-Za-z_]+:.*)$", l)
+        if m: cur = kv(m.group(1)); units.append(cur); continue
+        m = re.match(r"^\s+([A-Za-z_]+:.*)$", l)
+        if m and cur is not None: cur.update(kv(m.group(1)))
+    return units
+want = {"id": "nats", "kind": "broker", "language": "nats", "path": "nats"}
+sys.exit(0 if any(all(x.get(k) == v for k, v in want.items()) for x in repo_units(open(sys.argv[1]).read())) else 1)
+PYREPO
+fi
 
 # --- JSON / alert / metric rules (one python process) -------------------------------------
 py=$(NATS_RULES="$rules" python3 -I - "$root" <<'PY'

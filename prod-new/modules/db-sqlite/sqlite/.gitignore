@@ -1,0 +1,13 @@
+# database files, their sidecars and backups never enter the tree
+*.db
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+*-journal
+*.integrity
+*.counts
+backups/
+# python bytecode never enters the tree
+__pycache__/
+*.pyc

@@ -1,0 +1,7 @@
+{
+  "table": "orders",
+  "index": "idx_orders_customer_created",
+  "max_rows": 100,
+  "allow_filesort": false,
+  "params": {}
+}

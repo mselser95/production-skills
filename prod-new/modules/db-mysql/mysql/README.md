@@ -1,0 +1,140 @@
+# db-mysql
+
+A single MariaDB node you can run today, with the production habits already in place: TLS required, four
+least-privilege accounts, forward-only migrations with a checksum ledger, a query-plan gate, an exporter, alert
+rules with tests, and a runbook. Every image is pinned by digest in `image.lock`.
+
+**Engine and licence.** The module id is `db-mysql` because the wire protocol and the SQL dialect are MySQL's, but
+the server it runs is **MariaDB Server** (current long-term-support line, 12.3), licensed GPL-2.0: open source, no
+vendor account. Clients are the usual MySQL drivers; command-line tools are the `mariadb*` ones.
+
+## Differences an application developer will meet (checked against MariaDB's documentation)
+- `JSON` is an alias of `LONGTEXT` (collation `utf8mb4_bin`) plus an automatic `JSON_VALID` check. The text is stored
+  verbatim, not in a binary form, and JSON strings compare as ordinary strings. Do not assume MySQL's binary-JSON behaviour.
+- Sequences exist: `CREATE SEQUENCE s; SELECT NEXTVAL(s);` or `NEXT VALUE FOR s`.
+- `INSERT ... RETURNING`, `REPLACE ... RETURNING` and `DELETE ... RETURNING` return the affected rows.
+- System-versioned tables: `CREATE TABLE ... WITH SYSTEM VERSIONING`, history read with `FOR SYSTEM_TIME AS OF`.
+- Plans: `EXPLAIN FORMAT=JSON` has its own shape (`query_block`, `nested_loop`, `table.access_type`); the gate in
+  `gates/plan_check.py` reads that shape, not MySQL's.
+
+## What you get
+`compose.yml` (server + one-shot bootstrap job), `compose.observability.yml` (exporter), `conf/10-hardening.cnf`,
+`bootstrap/` (TLS material for dev, roles, migration runner), `migrations/` (sample orders domain and its indexes),
+`queries/` + `gates/` (the hot queries and their expected plans), `observability/` (metrics contract, alerts, rule tests,
+runbook). `scripts/mysql-check.sh` is the hermetic gate, `scripts/mysql-live.sh` the Docker proof, and `scripts/tests/mysql-live-mutants.sh` (manual lane, `make test-mutants`, not in CI) breaks a copy five ways and asserts the live proof turns red each time.
+
+## Run
+```
+bash bootstrap/tls-init.sh secrets        # dev only: CA, server certificate, random passwords (dir 0700, files 0400, git-ignored)
+bash bootstrap/dc.sh up -d --wait mysql && bash bootstrap/dc.sh run --rm bootstrap
+bash bootstrap/dc.sh --obs up -d exporter
+make check-fast verify                    # hermetic gate + selftest + promtool
+make test                                 # the live proof (needs Docker): accounts, TLS, runner, plan gate, backup drill, exporter
+```
+The server publishes `127.0.0.1:<random>` unless `MYSQL_PORT` is set; `bash bootstrap/dc.sh port mysql 3306` shows it.
+Operator shell as root over the socket (no password on argv or in the environment):
+`bash bootstrap/dc.sh exec mysql bash /bootstrap/sql.sh -e 'SHOW DATABASES'`.
+
+## Secrets: who can read what
+`tls-init.sh` writes the directory 0700 and every file 0400, owned by you. Nothing is ever world-readable (the check refuses
+a world-readable `chmod` in the module). `bootstrap/lib.sh` `mk_cnf` is the ONE writer of client option files (the check runs it and inspects the output: mode 0600, `ssl-ca`, `ssl-verify-server-cert`, escaped password). A bind-mounted compose file secret keeps its host owner and mode inside the container.
+- Docker Desktop (macOS, Windows): the file sharing layer lets the container user read a file that is 0400 and yours. Verified live
+  with the server user (uid 999).
+- Linux host: the container user is not you, so a 0400 file you own is unreadable. Give each file to the uid that reads it:
+  `sudo chown 999:999 secrets/*` then `sudo chown 65534:65534 secrets/exporter_cnf`, keep mode 0400. The CA is public, so
+  the exporter may be given its own copy instead of sharing ownership. Never loosen the mode to make a read work.
+- Production: use your secret manager and mount per service; this directory is a development convenience.
+
+## Role model
+| account | privileges | for |
+|---|---|---|
+| `app_migrator` | CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE on `app.*` | the migration job only |
+| `app_rw` | SELECT, INSERT, UPDATE, DELETE on `app.*` | the service |
+| `app_ro` | SELECT on `app.*` | reports |
+| `app_ledger` | SELECT, INSERT, UPDATE on the ONE table `app_meta.schema_migrations` | the migration runner's ledger writes (never migration SQL) |
+| `monitor` | PROCESS, REPLICATION CLIENT, SLAVE MONITOR on `*.*`; SELECT on `performance_schema.*` | the exporter |
+| `backup` (`@localhost`, socket only) | RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR on `*.*` | `mariadb-backup` (the documented minimum) |
+
+No application account has SUPER, FILE, GRANT OPTION or ALL. `root` exists only for the unix socket inside the
+server container (the image's network `root@%` is dropped by `10-roles.sql`). The ledger is in its OWN schema (`app_meta`) and only `app_ledger` can write it; `app_migrator` and `app_rw` have no privilege there, so a migration file cannot forge, edit or drop the ledger (the server refuses; live-tested). Root can repair it.
+`conf/settings.table` is the allowlist of server options: the check refuses any option that is not a row (so `loose-`, `skip-`, `enable-` and abbreviated spellings cannot slip through), and the live run reads every row back from the running server. The check parses every GRANT in every SQL file and enforces this table exactly; passwords are never in a file: `init.sh`
+escapes each secret and `10-roles.sql` applies it with `QUOTE()` inside a prepared `ALTER USER`.
+
+## Migrations
+`bootstrap/migrate.sh` is the whole runner. Each file is ONE statement and idempotent (`CREATE ... IF NOT EXISTS`, `DROP ... IF EXISTS`):
+DDL commits implicitly, so a migration cannot be atomic, and one statement makes "half done" mean "not done". The runner refuses a file
+with a second statement, a `DELIMITER` line, or a `;` inside a string literal (it counts semicolons; it does not parse SQL). It holds
+`GET_LOCK('schema_migrations')` for the run, so two migrators queue instead of racing: the second waits `MIGRATE_LOCK_WAIT` seconds (default 60) and then exits 75 with `REFUSE: lock: another migration is running (waited Ns)`; run it again later. "Both exit 0" holds only when the first run is shorter than that wait. Migration files may only be tables, indexes and data statements: no routines, triggers, events, views or definers (they would run with the definer's rights), and no mention of the ledger. It writes a ledger row `started` before a file and
+`applied` after (as `app_ledger`, while the file itself runs as `app_migrator`): a row left `started` stops every later run with a message naming the file and the fix (inspect, make the file safe to
+re-run, `DELETE FROM app_meta.schema_migrations WHERE version = N` as root through `bootstrap/sql.sh`, run again). It refuses a gap, a duplicate, an out-of-order file and a changed checksum.
+
+## Query plans
+`gates/plan_check.py` runs `EXPLAIN FORMAT=JSON` for each query in `queries/` and walks the whole plan: every table must be read through an
+index (no `ALL`), no filesort unless the expectation allows it, the expected table must use the expected index, and the sum of the
+`rows` values must stay under `max_rows`. `rows` is the optimizer's ESTIMATE from table statistics, not a count: run `ANALYZE TABLE` (the live
+lane does) and treat the bound as a smoke alarm, not a measurement.
+
+## Backup and restore
+The server is the one that stays up: both tools below run against a RUNNING server. Nothing here puts a password on argv.
+
+Hot physical backup, the `backup` service (profile `backup`): `mariadb-backup --backup` then `--prepare`, as the `backup` account over the socket:
+```
+mkdir -p backups                          # (Linux: sudo chown 999:999 backups); or set BACKUP_HOST_DIR to any directory you own
+bash bootstrap/dc.sh run --rm backup            # writes a prepared copy to ./backups/full
+```
+Restore into an EMPTY data directory (a new volume, with the server for it stopped or not yet started), then fix nothing by hand:
+```
+mariadb-backup --copy-back --target-dir=/backup/full --datadir=/var/lib/mysql   # run as the mysql user, then start the server on that volume
+```
+Logical dump, consistent snapshot without table locks on InnoDB, good for small data and for moving between lines:
+```
+bash bootstrap/dc.sh exec mysql bash /bootstrap/sql.sh mariadb-dump --single-transaction --routines --events --triggers app > app.sql
+```
+Point in time: restore the full backup, then replay `mariadb-binlog` files from the recorded position to the wanted moment.
+
+**Restore drill** (do it before you need it, on a schedule). `scripts/mysql-live.sh` runs one end to end: backup the live server with
+`mariadb-backup`, `--copy-back` into a second throwaway volume, start a second server on it, compare `COUNT(*)` and `CHECKSUM TABLE` of every table
+with the original; then load a `mariadb-dump --single-transaction` dump into a scratch schema of that second server and compare again; everything it created is removed.
+A backup that was never restored is a hope, not a backup.
+
+## Upgrade path
+Stay on one LTS line. Patch: bump `image.lock` and the compose digests together (the check refuses a mismatch), take a backup, `bash bootstrap/dc.sh up -d`.
+`MARIADB_AUTO_UPGRADE=1` is set in `compose.yml`: without it the image only logs that it skipped the system-table upgrade
+(the entrypoint says so); with it the entrypoint runs `mariadb-upgrade` when the data directory was written by another version. Major line:
+restore the previous backup into a scratch server of the new line, run the live proof and the plan gate there, then switch. No downgrade after
+the data directory was upgraded: the rollback is the backup.
+
+## Logs
+The slow log is written to a 128 MB tmpfs (`/var/log/mysql`): it cannot fill the data disk and is lost on restart; when it is full the
+server keeps running and stops logging. Ship it if you need history. The binary log is on the data disk, expires after 7 days, and
+`MysqlBinlogSizeHigh` alerts on its size. The exporter does not expose the slow log size: that gap is covered by the cap.
+
+## Not covered
+Replication, Galera and failover (this is one node; the binary log is on so a replica can be added); connection pooling
+beyond the client-side pool rule in `CLIENT.md` (add a proxy only when connections, not queries, are the limit);
+encryption at rest and certificate rotation in production; the dashboards.
+
+## Files compose and the server read (all controlled)
+
+Compose merges `compose.override.yml`, takes `compose.yaml` over `compose.yml`, loads `.env` and honours `COMPOSE_FILE`, `COMPOSE_PROFILES` and `COMPOSE_PROJECT_NAME`.
+This module closes each door: every `docker compose` call goes through `dc` in `bootstrap/lib.sh` (operators: `bash bootstrap/dc.sh ...`), which names the
+two compose files with `-f`, passes `--env-file /dev/null` and drops every `COMPOSE_*` variable of the caller. The check refuses a bare `docker compose` anywhere
+else, RUNS `dc` against a fake `docker` under a hostile environment, and the live run diffs `config` output with a hostile `.env`, an override file and `COMPOSE_*` exported.
+The check also holds an allowlist of the unit's directory listing (any file under `mysql/` that is not expected fails, with a sharper message for `*compose*`, `.env*`,
+`*.cnf`, `*.yml`; symlinks are refused): the top-level docs, `Makefile`, `compose*.yml`, `image.lock`; `bootstrap/` (the nine scripts and two SQL files named in the check);
+`conf/` (`10-hardening.cnf`, `settings.table`); `gates/` (`plan_check.py`, `expect/*.json`, `negative/*`); `migrations/NNNN_name.sql` and its README; `observability/`
+(RUNBOOK, locks, metrics list, the two rule files); `queries/*.sql`; `secrets/` (README, `.gitignore`, `*.example`, and runtime `mysql_<role>_password`, CA, server cert and key,
+`exporter_cnf`, which must be mode 0400/0600); `backups/` holds only its `.gitignore` and `README.md` in a checkout: the check REFUSES anything else there, because `mariadb-backup --prepare` reads `backup-my.cnf` from its target directory. Run the backup drill with `BACKUP_HOST_DIR` outside the unit directory, or delete the backup before running the check.
+
+The server (pinned image, `mariadbd --help --verbose`) reads option files in this order: `/etc/my.cnf`, `/etc/mysql/my.cnf`, `~/.my.cnf` (with `HOME=/tmp`, an empty tmpfs), and
+the groups `mysqld server mysqld-12.3 mariadb mariadb-12.3 mariadb-12 mariadbd mariadbd-12.3 mariadbd-12 client-server galera`. The image's own `/etc/mysql/my.cnf` includes `conf.d/`, where this module
+mounts exactly one file. Control comes from the allowlist of mount targets per service (the check compares each service's `volumes` and `tmpfs` with an exact list: nothing can be bound onto
+`/tmp/.my.cnf`, `/etc/my.cnf`, `conf.d` or `docker-entrypoint-initdb.d`), and the live run reads every `conf/settings.table` row back from the running server. `--no-defaults` is not used: it would
+also drop the module's own file.
+
+`conf/settings.table` is pinned as a whole: the check holds the sha256 of its normalised rows (`TABLE_SHA`), so changing any row means changing that pin in the same diff, on top of the per-row rules.
+
+Known limit: `GET_LOCK` names are global and unprivileged in MariaDB, so any account (including `app_rw`) can take `schema_migrations` and stall the migrator. The wait is bounded
+(`MIGRATE_LOCK_WAIT`) and the exit-75 message names the holder's connection id (`IS_USED_LOCK`); `SHOW PROCESSLIST` as root shows who it is. There is no redesign for this.
+
+Restore trust: `--prepare` and `--copy-back` read `backup-my.cnf` from the backup directory. `backup.sh` refuses an existing target, so that file is always the one `--backup` just wrote; a backup copied in from elsewhere is untrusted input and its `backup-my.cnf` is not pinned (no `--defaults-file` override is applied; this was not tested). Only restore backups this module produced.

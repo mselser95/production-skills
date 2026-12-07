@@ -1,0 +1,7 @@
+# sqlite/image.lock - the only container image the module uses: promtool for the alert rule tests.
+# SQLite itself is the python3 standard library of the CI image: no server image exists. Same pin as db-mongo.
+verified_utc = 2026-12-07
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

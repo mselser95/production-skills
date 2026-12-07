@@ -1,0 +1,210 @@
+rule_files:
+  - sqlite.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_up{db="a"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SqliteCollectorDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              db: a
+            exp_annotations:
+              summary: "The SQLite collector cannot open the database"
+              description: "sqlite_up has been 0 for 5m: the file is missing, unreadable or locked beyond busy_timeout."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitecollectordown"
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_up{db="a"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SqliteCollectorDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_wal_size_bytes{db="a"}'
+        values: '300000000x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SqliteWalGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              db: a
+            exp_annotations:
+              summary: "The WAL file is above 256 MiB and not shrinking"
+              description: "sqlite_wal_size_bytes has been above 256 MiB for 15m: checkpoints are not completing, usually a reader that never ends. TUNABLE."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitewalgrowing"
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_wal_size_bytes{db="a"}'
+        values: '1000x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SqliteWalGrowing
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_freelist_count{db="a"}'
+        values: '50x100'
+      - series: 'sqlite_page_count{db="a"}'
+        values: '100x100'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SqliteFreelistBloat
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              db: a
+            exp_annotations:
+              summary: "More than 30 percent of the database file is free pages"
+              description: "freelist_count / page_count has been above 0.3 for 1h: the file is much larger than its data. TUNABLE."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitefreelistbloat"
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_freelist_count{db="a"}'
+        values: '5x100'
+      - series: 'sqlite_page_count{db="a"}'
+        values: '100x100'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SqliteFreelistBloat
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_integrity_check_last_success_timestamp_seconds{db="a"}'
+        values: '-700000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqliteIntegrityStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              db: a
+            exp_annotations:
+              summary: "No successful integrity check for 7 days"
+              description: "The last good PRAGMA quick_check is older than 7 days, or there never was one. TUNABLE."
+              runbook: "sqlite/observability/RUNBOOK.md#sqliteintegritystale"
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_integrity_check_last_success_timestamp_seconds{db="a"}'
+        values: '999999999x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqliteIntegrityStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'app_sqlite_busy_errors_total{db="a"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SqliteBusyErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              db: a
+            exp_annotations:
+              summary: "The service sees SQLITE_BUSY errors"
+              description: "More than one busy error per 10 s for 10m, after busy_timeout already waited: writers are queueing or a transaction upgrades from read to write. TUNABLE."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitebusyerrors"
+  - interval: 1m
+    input_series:
+      - series: 'app_sqlite_busy_errors_total{db="a"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SqliteBusyErrors
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_disk_free_bytes{db="a"}'
+        values: '5x30'
+      - series: 'sqlite_disk_total_bytes{db="a"}'
+        values: '100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqliteDiskNearlyFull
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              db: a
+            exp_annotations:
+              summary: "The database filesystem has less than 10 percent free"
+              description: "Free space has been below 10 percent for 10m: a full disk makes every commit fail. Keep room for the WAL and a VACUUM or backup copy. TUNABLE."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitedisknearlyfull"
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_disk_free_bytes{db="a"}'
+        values: '50x30'
+      - series: 'sqlite_disk_total_bytes{db="a"}'
+        values: '100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqliteDiskNearlyFull
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_collect_timestamp_seconds{db="a"}'
+        values: '-1000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqliteCollectorStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              db: a
+            exp_annotations:
+              summary: "The SQLite collector has stopped reporting"
+              description: "No fresh sqlite_collect_timestamp_seconds for 10m (or none at all): every other SQLite alert is blind. TUNABLE."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitecollectorstale"
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_collect_timestamp_seconds{db="a"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqliteCollectorStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_backup_last_success_timestamp_seconds{db="a"}'
+        values: '-700000x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SqliteBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              db: a
+            exp_annotations:
+              summary: "No successful backup for 36 hours"
+              description: "The last backup stamp is older than 36h, or there never was one. TUNABLE: set it to your backup interval plus slack."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitebackupstale"
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_backup_last_success_timestamp_seconds{db="a"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SqliteBackupStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'sqlite_up{db="b"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SqliteCollectorStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The SQLite collector has stopped reporting"
+              description: "No fresh sqlite_collect_timestamp_seconds for 10m (or none at all): every other SQLite alert is blind. TUNABLE."
+              runbook: "sqlite/observability/RUNBOOK.md#sqlitecollectorstale"

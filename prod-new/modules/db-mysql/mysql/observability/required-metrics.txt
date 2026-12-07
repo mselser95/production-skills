@@ -1,0 +1,14 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of the exporter against a freshly
+# bootstrapped database (scripts/mysql-live.sh fails on an absent name). Format: `name   # why`. A name no alert uses
+# MUST say `dashboard-only` (mysql-check.sh fails an orphan); a name an alert uses is required, or it could never fire.
+# Names come from prometheus/mysqld_exporter v0.21.0 scraping MariaDB 12.3.3 (verified by mysql-live.sh).
+mysql_up                                         # availability; alert MysqlDown, absent() drives MysqlExporterAbsent
+mysql_global_status_uptime                       # seconds since start; alert MysqlRestarted
+mysql_global_status_threads_connected            # alert MysqlConnectionsHigh
+mysql_global_variables_max_connections           # alert MysqlConnectionsHigh
+mysql_global_status_slow_queries                 # alert MysqlSlowQueries
+mysql_global_status_aborted_connects             # alert MysqlAbortedConnects (bad password, TLS refused)
+mysql_global_status_innodb_row_lock_waits        # alert MysqlRowLockWaits
+mysql_global_status_questions                    # dashboard-only: statement rate
+mysql_global_status_threads_running              # dashboard-only: concurrency
+mysql_binlog_size_bytes                          # alert MysqlBinlogSizeHigh (collector binlog_size): the one log that grows on the data disk
