@@ -47,6 +47,9 @@ set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 workdir="$1" home="$2" prompt="$3" out="$4" usage="$5" model="${6:-}" _budget="${7:-1}" mode="${8:-read-only}" schema="${9:-}"
 denyroots=""; if [[ "${10:-}" == --deny-roots ]]; then denyroots="${11:-}"; fi
+# Smoke-only (scripts/host-live-smoke.sh): `--smoke-dispatch <record-file>` as 10th/11th args drops --ephemeral so a spawned child thread
+# has a thread store; CODEX_HOME is "$home" (the smoke's temporary home), so the store stays inside it. run.sh never passes it.
+smoke_rec=""; if [[ "${10:-}" == --smoke-dispatch ]]; then smoke_rec="${11:-}"; [[ -n "$smoke_rec" && "$mode" == read-only ]] || { echo "codex.sh: --smoke-dispatch needs a record file and read-only mode" >&2; exit 2; }; fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "$mode" in read-only|workspace-write) ;; *) echo "codex.sh: unknown agent_mode '$mode'" >&2; exit 2 ;; esac
 
@@ -154,7 +157,8 @@ fi
 
 mkdir -p "$gc"
 raw="$sbxdir/events.jsonl" errf="$sbxdir/stderr.txt"   # opened HERE, outside the cell: the CLI inherits the descriptors
-args=(exec --json --skip-git-repo-check --ignore-user-config -C "$workdir" --ephemeral)
+args=(exec --json --skip-git-repo-check --ignore-user-config -C "$workdir")
+if [[ -n "$smoke_rec" ]]; then printf 'no --ephemeral; CODEX_HOME=%s\n' "$home" > "$smoke_rec"; else args+=(--ephemeral); fi
 if [[ $sandboxed -eq 1 ]]; then   # the outer seatbelt is the sandbox; danger-full-access ONLY in this branch
   args+=(-s danger-full-access -c approval_policy=never)
 else

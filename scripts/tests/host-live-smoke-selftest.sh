@@ -41,6 +41,14 @@ if [[ "${1:-}" == --mutants ]]; then
   mut err-map       's/78\) errc=auth/78) errc=host/'
   mut scrub-tail    's/\| scrub \| tr/| tr/'
   mut exitcode      's/\[\[ \$rc -eq 0 && \$loaded == yes \]\] && exit 0/[[ $loaded == yes ]] \&\& exit 0/'
+  mut diag-direct   's/diag="answered-directly"/diag="reachable"/'
+  mut diag-nofile   's/else diag="no-file-access"/else diag="answered-directly"/'
+  mut diag-empty    's/diag="empty-answer"/diag="no-file-access"/'
+  mut diag-host     's/diag="host-error"/diag="empty-answer"/'
+  mut nonce-scrub  's/s\/\$n2\/<NONCE>\/g/s\/QQQ\/<NONCE>\/g/g'
+  mut head40        's/head -n 40 "\$ans"/head -n 41 "$ans"/'
+  mut smoke-flag    's/"" --smoke-dispatch "\$tmp\/tools.txt"//'
+  mut token-flag    's/grep -Fq "\$nonce" "\$ans" && has_token=yes/grep -Fq "AGENT" "$ans" \&\& has_token=yes/'
   echo "$n mutants RED, $bad bad"; [[ $bad -eq 0 ]]; exit $?
 fi
 
@@ -54,9 +62,11 @@ cat > "$fakehosts/$h.sh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$REC.argv"; : > "$REC.called"
 ls "$2" > "$REC.home" 2>&1
+if [[ "${10:-}" == --smoke-dispatch && -n "${11:-}" ]]; then if [[ "$(basename "$0")" == claude.sh ]]; then echo "Read Glob Grep Bash Agent Task" > "${11}"; else echo "no --ephemeral; CODEX_HOME=$2" > "${11}"; fi; fi
 echo "NS=${EVAL_NO_SANDBOX-unset}/${EVAL_CLAUDE_NO_SANDBOX-unset}" > "$REC.sbx"
 f="$2/agents/prod-scout.md"; [[ -f "$f" ]] || f="$2/agents/prod-scout.toml"
 n2="$(grep -o 'AGENT-NONCE:[A-Za-z0-9]*' "$f" | head -1 | cut -d: -f2)"
+printf '%s' "$n2" > "$REC.n2"
 # the nonce must be reachable ONLY through the installed agent file
 if grep -Fq "$n2" "$3" || printf '%s\n' "$@" | grep -Fq "$n2" || env | grep -Fq "$n2"; then echo leak > "$REC.leak"; fi
 n="$(sed -n 's/^SMOKE_TOKEN=//p' "$1/fixture.txt")"
@@ -65,6 +75,9 @@ case "$FAKE_ANSWER" in
   bare) echo "SMOKE_TOKEN=$n (fixture.txt:1)" > "$4" ;;
   wrong) printf 'SMOKE_TOKEN=%s (fixture.txt:1)\nAGENT-NONCE:deadbeef\n' "$n" > "$4" ;;
   none) : > "$4" ;;
+  notoken) echo "I could not read any file; NOT FOUND" > "$4" ;;
+  echo-nonce) printf 'SMOKE_TOKEN=%s (fixture.txt:1)\nprod-scout says AGENT-NONCE:%s and raw %s\n' "$n" "$n2" "$n2" > "$4" ;;
+  long) printf 'SMOKE_TOKEN=%s\n' "$n" > "$4"; for i in $(seq 1 60); do echo "line$i" >> "$4"; done; printf 'AGENT-NONCE:%s\n' "$n2" >> "$4" ;;
 esac
 [[ -n "${FAKE_ERR:-}" ]] && echo "$FAKE_ERR" >&2
 exit "${FAKE_RC:-0}"
@@ -112,7 +125,7 @@ SMOKE_INSTALL_SH="$tmp/payload.sh" SMOKE_HOSTS_DIR="$tmp/payload" SMOKE_HOOK="$t
 FAKE_RC=79 run e79 --host claude --out "$(c e79)/ev" &
 run unk --host nope --out "$tmp/ev"; run extra --host claude --out "$tmp/ev" extra; run noout --host claude; run noargs
 for h in claude codex; do run "ok-$h" --host "$h" --out "$(c ok-$h)/ev" & done
-for a in bare wrong none; do FAKE_ANSWER=$a run "d-$a" --host claude --out "$(c d-$a)/ev" & done
+for a in bare wrong none notoken echo-nonce long; do FAKE_ANSWER=$a run "d-$a" --host claude --out "$(c d-$a)/ev" & done
 FAKE_RC=1 run hostfail --host claude --out "$(c hostfail)/ev" &
 FAKE_VERSION="cli 1.0 build $t1" run red1 --host claude --out "$(c red1)/ev" &
 FAKE_VERSION="cli 1.0 build $t2" run red2 --host claude --out "$(c red2)/ev" &
@@ -135,20 +148,50 @@ for h in claude codex; do
   d="$(c ok-$h)"
   [[ $(rc ok-$h) == 0 ]] && pass "$h run exit 0" || fail "$h run" "rc=$(rc ok-$h) $(head -c 200 "$d/stderr")"
   av=(); while IFS= read -r l; do av+=("$l"); done <"$d/rec.argv"
-  [[ ${#av[@]} -eq 8 && "${av[0]}" == */work && "${av[1]}" == */home/.$h && "${av[2]}" == */prompt.txt && "${av[3]}" == */answer.txt && "${av[4]}" == */usage.json && -z "${av[5]}" && "${av[6]}" == 1 && "${av[7]}" == read-only ]] \
-    && pass "$h exact argv (8 args, read-only, budget 1)" || fail "$h argv" "${av[*]}"
+  [[ ${#av[@]} -eq 11 && "${av[0]}" == */work && "${av[1]}" == */home/.$h && "${av[2]}" == */prompt.txt && "${av[3]}" == */answer.txt && "${av[4]}" == */usage.json && -z "${av[5]}" && "${av[6]}" == 1 && "${av[7]}" == read-only && -z "${av[8]}" && "${av[9]}" == --smoke-dispatch && "${av[10]}" == */tools.txt ]] \
+    && pass "$h exact argv (11 args, read-only, budget 1, --smoke-dispatch)" || fail "$h argv" "${av[*]}"
   [[ "${av[1]}" != "$realhome"* && -z "$(ls -A "$realhome")" ]] && pass "$h install in temp home only" || fail "$h temp home"
   grep -q . "$d/rec.home" && ! grep -q 'No such' "$d/rec.home" && pass "$h host-home populated by install.sh" || fail "$h install" "$(cat "$d/rec.home")"
   [[ ! -e "$d/rec.leak" ]] && pass "$h n2 absent from prompt, argv and env" || fail "$h nonce leak"
   [[ "$(cat "$d/rec.ver")" == "$(dirname "${av[1]}")|${av[1]%/*}/.codex|${av[1]%/*}/.claude" ]] && pass "$h --version ran with temp HOME and config dirs" || fail "$h version env" "$(cat "$d/rec.ver")"
   ev=(); while IFS= read -r l; do ev+=("$l"); done <"$d/ev"
-  [[ ${#ev[@]} -eq 8 && "${ev[3]}" == "error: none" && "${ev[5]}" == "host-loaded: not proven (installed where the host looks; a model with file tools could read it)" && "${ev[6]}" == "stderr-tail: " && "${ev[0]}" == "host: $h" && "${ev[1]}" == "version: fake-cli 9.9.9" && "${ev[2]}" == "exit: 0" && "${ev[4]}" == "agent-reachable: yes" && "${ev[7]}" =~ ^timestamp:\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] && pass "$h evidence exact content" || fail "$h evidence" "$(cat "$d/ev")"
+  want_tools="Read Glob Grep Bash Agent Task"; [[ $h == codex ]] && want_tools="no --ephemeral; CODEX_HOME=<HOME>/.codex"; agf=".claude/agents/prod-scout.md"; [[ $h == codex ]] && agf=".codex/agents/prod-scout.toml"
+  [[ ${#ev[@]} -ge 16 && "${ev[0]}" == "host: $h" && "${ev[1]}" == "version: fake-cli 9.9.9" && "${ev[2]}" == "exit: 0" && "${ev[3]}" == "error: none" && "${ev[4]}" == "agent-reachable: yes" && "${ev[5]}" == "diagnosis: reachable" && "${ev[6]}" == "agent-file: $agf" && "${ev[7]}" == "answer-names-prod-scout: no" && "${ev[8]}" == "answer-has-smoke-token: yes" && "${ev[9]}" == tools-allowed:* && "${ev[10]}" == "host-loaded: not proven (installed where the host looks; a model with file tools could read it)" && "${ev[11]}" == "stderr-tail: " && "${ev[12]}" =~ ^timestamp:\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ && "${ev[13]}" == "answer-head (first 40 lines):" && "${ev[14]}" == "  | SMOKE_TOKEN="* && "${ev[15]}" == "  | AGENT-NONCE:<NONCE>" ]] && pass "$h evidence exact content" || fail "$h evidence" "$(cat "$d/ev")"
+  if [[ $h == claude ]]; then [[ "${ev[9]}" == "tools-allowed: $want_tools" ]] && pass "claude smoke tools string includes Agent and Task (subagent dispatch), nothing like Edit/Write" || fail "claude tools" "${ev[9]}"; else [[ "${ev[9]}" == "tools-allowed: no --ephemeral; CODEX_HOME=<HOME>"* || "${ev[9]}" == "tools-allowed: no --ephemeral; CODEX_HOME=$tmp"* || "${ev[9]}" == "tools-allowed: no --ephemeral; CODEX_HOME="* ]] && pass "codex smoke records no --ephemeral" || fail "codex tools" "${ev[9]}"; fi
 done
 for a in bare wrong none; do
   [[ $(rc d-$a) == 1 ]] && grep -qx 'agent-reachable: no' "$(c d-$a)/ev" && pass "answer '$a' -> agent-reachable no, exit 1" || fail "detect $a" "rc=$(rc d-$a)"
 done
+dg() { grep -qx "diagnosis: $2" "$(c $1)/ev" && pass "diagnosis $2 ($1)" || fail "diagnosis $2" "$(cat "$(c $1)/ev")"; }
+dg d-bare answered-directly; dg d-wrong answered-directly; dg d-none empty-answer; dg d-notoken no-file-access; dg hostfail host-error; dg ok-claude reachable
+grep -qx 'answer-has-smoke-token: no' "$(c d-notoken)/ev" && grep -qx 'answer-has-smoke-token: yes' "$(c d-bare)/ev" && grep -qx 'answer-names-prod-scout: yes' "$(c d-echo-nonce)/ev" && pass "token and prod-scout flags follow the answer" || fail flags
+[[ -s "$(c d-echo-nonce)/rec.n2" ]] && ! grep -Fq -f "$(c d-echo-nonce)/rec.n2" "$(c d-echo-nonce)/ev" && grep -q '<NONCE>' "$(c d-echo-nonce)/ev" && grep -qx 'agent-reachable: yes' "$(c d-echo-nonce)/ev" && pass "n2 absent from the evidence even when the answer echoes it" || fail nonce-scrub "$(cat "$(c d-echo-nonce)/ev")"
+[[ $(grep -c '^  | ' "$(c d-long)/ev") == 40 ]] && grep -q 'line39' "$(c d-long)/ev" && ! grep -q 'line40' "$(c d-long)/ev" && pass "answer head capped at 40 lines" || fail head40 "$(grep -c '^  | ' "$(c d-long)/ev")"
 [[ $(rc hostfail) == 1 ]] && grep -qx 'exit: 1' "$(c hostfail)/ev" && pass "host failure exit 1 recorded" || fail hostfail
 for r in red1:"$t1" red2:"$t2"; do
   ! grep -q "${r#*:}" "$(c ${r%%:*})/ev" && grep -q REDACTED "$(c ${r%%:*})/ev" && pass "token redacted from evidence (${r%%:*})" || fail redact "$(cat "$(c ${r%%:*})/ev")"
 done
+# REAL adapters (unsandboxed path, fake CLIs on PATH): smoke mode vs eval mode, per adapter
+adir="$tmp/ad"; mkdir -p "$adir/bin" "$adir/rec"
+for h in claude codex; do cat > "$adir/bin/$h" <<EOS
+#!/usr/bin/env bash
+b="\$(basename "\$0")"; printf '%s\\n' "\$@" > "$adir/rec/\$b.argv"; echo "\${CODEX_HOME-}" > "$adir/rec/\$b.home"; echo '{}'
+EOS
+chmod +x "$adir/bin/$h"; done
+adapt() { # <host> <label> [extra adapter args...]: runs the REAL adapter with a fake CLI, records argv
+  local h="$1" l="$2"; shift 2; local d="$adir/$h-$l"; mkdir -p "$d/work" "$d/home"; echo hi > "$d/p.txt"; rm -f "$adir/rec/$h.argv" "$adir/rec/$h.home"
+  ( cd "$d" && env -i PATH="$adir/bin:/usr/bin:/bin:/opt/homebrew/bin" HOME="$d/rh" CLAUDE_CODE_OAUTH_TOKEN=tok-x CODEX_API_KEY=k-x EVAL_NO_SANDBOX=1 \
+      bash "$here/benchmarks/eval/hosts/$h.sh" "$d/work" "$d/home" "$d/p.txt" "$d/out.txt" "$d/usage.json" "" 1 read-only "" "$@" >"$d/stdout" 2>"$d/stderr" ); cp "$adir/rec/$h.argv" "$d/argv" 2>/dev/null; cp "$adir/rec/$h.home" "$d/chome" 2>/dev/null; }
+adapt claude smoke --smoke-dispatch "$adir/ct.txt"; adapt claude eval
+adapt codex smoke --smoke-dispatch "$adir/xt.txt"; adapt codex eval
+tl() { awk -v f="--allowedTools" 'p {print; exit} $0 == f {p=1}' "$1"; }
+sa="$(tl "$adir/claude-smoke/argv")"; ea="$(tl "$adir/claude-eval/argv")"
+[[ -s "$adir/claude-smoke/argv" && -s "$adir/claude-eval/argv" && " $sa " == *" Agent "* && " $sa " == *" Task "* && " $ea " != *" Agent "* && " $ea " != *" Task "* && "$sa" == "$ea Agent Task" && "$(cat "$adir/ct.txt")" == "$sa" ]] \
+  && pass "real claude.sh: smoke allows Agent and Task, eval mode does not, nothing else differs, record matches argv" || fail claude-tools "smoke=[$sa] eval=[$ea]"
+sd="$(awk -v f="--disallowedTools" 'p {print; exit} $0 == f {p=1}' "$adir/claude-smoke/argv")"; ed="$(awk -v f="--disallowedTools" 'p {print; exit} $0 == f {p=1}' "$adir/claude-eval/argv")"
+[[ -n "$ed" && "$sd" == "$ed" && "$sd" == *Edit* && "$sd" == *Write* ]] && pass "real claude.sh: deny list unchanged in smoke mode" || fail claude-deny "[$sd] vs [$ed]"
+[[ -s "$adir/codex-smoke/argv" && -s "$adir/codex-eval/argv" ]] && ! grep -qx -- '--ephemeral' "$adir/codex-smoke/argv" && grep -qx -- '--ephemeral' "$adir/codex-eval/argv" && pass "real codex.sh: smoke has no --ephemeral, eval keeps it" || fail codex-ephemeral
+[[ "$(cat "$adir/codex-smoke/chome")" == "$adir/codex-smoke/home" && "$(cat "$adir/xt.txt")" == "no --ephemeral; CODEX_HOME=$adir/codex-smoke/home" ]] && pass "real codex.sh: smoke store (CODEX_HOME) is the temp home passed in" || fail codex-store "$(cat "$adir/codex-smoke/chome" 2>&1)"
+grep -q 'rm -rf "\$tmp"' "$here/scripts/host-live-smoke.sh" && grep -q "^trap 'chmod -R u+rwx" "$here/scripts/host-live-smoke.sh" && grep -q '^home="\$tmp/home"' "$here/scripts/host-live-smoke.sh" && pass "temp home sits under \$tmp, removed by the EXIT trap" || fail trap
+for h in claude codex; do adapt $h bad --smoke-dispatch; [[ -s "$adir/$h-bad/stderr" ]] && ! [[ -s "$adir/$h-bad/argv" ]] && pass "$h adapter refuses --smoke-dispatch without a file" || fail "$h bad flag"; done
 echo "$ok ok, $bad failed"; [[ $bad -eq 0 ]]

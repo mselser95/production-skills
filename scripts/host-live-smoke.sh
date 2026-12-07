@@ -9,6 +9,9 @@
 # parse_claude.py / parse_codex.py). So after installing, a per-run random nonce n2 is appended to the INSTALLED
 # prod-scout definition ("end your answer with the line AGENT-NONCE:<n2>"); n2 is never in the prompt, argv or
 # env. agent-reachable = yes only if the answer contains AGENT-NONCE:<n2>: a bare model WITHOUT file access cannot know it.
+# The adapters get `--smoke-dispatch <file>` (10th/11th args): claude also allows the subagent tool (Agent, and Task for older CLIs),
+# codex drops --ephemeral; the adapter records what it allowed in <file>. The evidence file carries a `diagnosis:` line:
+# reachable | answered-directly | no-file-access | host-error | empty-answer (see the lines below it).
 # NOT proven (the evidence says so: host-loaded): that the host loaded the agent; a model with file tools can read n2 from
 # the installed file, and closing that needs an adapter change.
 # No override exists for the installer or the adapters: install.sh and benchmarks/eval/hosts/<h>.sh are found ONLY
@@ -79,10 +82,20 @@ grep -Fq "AGENT-NONCE:$n2" "$agent" || { echo "host-live-smoke: nonce not in the
 if grep -Fq "$n2" "$tmp/prompt.txt"; then echo "host-live-smoke: internal error: nonce leaked into the prompt" >&2; exit 1; fi
 version="$(HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" CODEX_HOME="$home/.codex" "$host" --version 2>&1 | head -n 1 | cut -c1-80)"; version="${version:-unknown}"
 ans="$tmp/answer.txt"; usage="$tmp/usage.json"
-"$hosts_dir/$host.sh" "$tmp/work" "$cfg" "$tmp/prompt.txt" "$ans" "$usage" "" 1 read-only >"$tmp/host.out" 2>"$tmp/host.err"
+"$hosts_dir/$host.sh" "$tmp/work" "$cfg" "$tmp/prompt.txt" "$ans" "$usage" "" 1 read-only "" --smoke-dispatch "$tmp/tools.txt" >"$tmp/host.out" 2>"$tmp/host.err"
 rc=$?
 loaded=no
 if [[ -s "$ans" ]] && grep -Fq "AGENT-NONCE:$n2" "$ans"; then loaded=yes; fi
+has_token=no; [[ -s "$ans" ]] && grep -Fq "$nonce" "$ans" && has_token=yes   # the fixture's SMOKE_TOKEN value: proves file access
+names_scout=no; [[ -s "$ans" ]] && grep -Fq "prod-scout" "$ans" && names_scout=yes
+if [[ $rc -ne 0 ]]; then diag="host-error"
+elif [[ ! -s "$ans" ]]; then diag="empty-answer"
+elif [[ $loaded == yes ]]; then diag="reachable"
+elif [[ $has_token == yes ]]; then diag="answered-directly"
+else diag="no-file-access"; fi
+tools="$(head -n 1 "$tmp/tools.txt" 2>/dev/null | scrub | tr -d '\n' | cut -c1-300)"; tools="${tools:-unknown}"
+# first 40 answer lines: scrubbed, n2 removed (it must never appear in the evidence), each line prefixed so it cannot forge a key
+ahead="$(head -n 40 "$ans" 2>/dev/null | scrub | sed -e "s/$n2/<NONCE>/g" -e 's/^/  | /')"
 case "$rc" in 0) errc=none ;; 78) errc=auth ;; 79) errc=sandbox ;; *) errc=host ;; esac
 etail="$(tail -n 3 "$tmp/host.err" 2>/dev/null | scrub | tr '\n' ' ' | cut -c1-300)"
 redact() {
@@ -96,9 +109,16 @@ redact() {
   echo "exit: $rc"
   echo "error: $errc"
   echo "agent-reachable: $loaded"
+  echo "diagnosis: $diag"
+  echo "agent-file: ${agent#"$home"/}"
+  echo "answer-names-prod-scout: $names_scout"
+  echo "answer-has-smoke-token: $has_token"
+  echo "tools-allowed: $tools"
   echo "host-loaded: not proven (installed where the host looks; a model with file tools could read it)"
   echo "stderr-tail: $etail"
   echo "timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-} | redact > "$out"
+  echo "answer-head (first 40 lines):"
+  printf '%s\n' "$ahead"
+} | redact | sed -e "s/$n2/<NONCE>/g" > "$out"
 [[ $rc -eq 0 && $loaded == yes ]] && exit 0
 exit 1

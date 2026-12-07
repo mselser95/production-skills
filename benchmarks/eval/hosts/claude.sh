@@ -45,6 +45,9 @@ set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 workdir="$1" home="$2" prompt="$3" out="$4" usage="$5" model="${6:-}" budget="${7:-1}" mode="${8:-read-only}" schema="${9:-}"
 denyroots=""; if [[ "${10:-}" == --deny-roots ]]; then denyroots="${11:-}"; fi
+# Smoke-only (scripts/host-live-smoke.sh): `--smoke-dispatch <record-file>` as 10th/11th args lets the model dispatch to a subagent
+# (read-only mode ONLY) and writes the allowed-tools string to <record-file>. run.sh never passes it, so eval rows are unchanged.
+smoke_rec=""; if [[ "${10:-}" == --smoke-dispatch ]]; then smoke_rec="${11:-}"; [[ -n "$smoke_rec" && "$mode" == read-only ]] || { echo "claude.sh: --smoke-dispatch needs a record file and read-only mode" >&2; exit 2; }; fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/auth.sh
 source "$here/../lib/auth.sh"
@@ -139,6 +142,11 @@ else
   esac
 fi
 
+if [[ -n "$smoke_rec" ]]; then
+  # the subagent tool is `Agent` in claude 2.1.x and was `Task` before (still an alias); both names are allowed, every other restriction stays
+  allowed="$allowed Agent Task"
+  printf '%s\n' "$allowed" > "$smoke_rec"
+fi
 raw="$sbxdir/result.json" errf="$sbxdir/stderr.txt"   # opened by the adapter, outside the cell
 args=(-p --output-format json --permission-mode "$pm" --allowedTools "$allowed" --disallowedTools "$denied"
       --no-session-persistence --strict-mcp-config --max-budget-usd "$budget")
