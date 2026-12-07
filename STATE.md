@@ -3144,3 +3144,9 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Follow-ups (one small PR): `$(`-prefixed value spared with a random tail; chunked secret (1-3 char slash segments) kept; restore a 5-6 digit path case as a documented expected redaction; generic per-case timeout in benchmarks/eval/selftest.sh; adapters/rows legs never run locally.
 - Flake seen once on that PR's CI, unrelated: gate-run-cached-selftest `signal_readonly/INT got [] want [INT]`; reproduction under contention dispatched (branch fix/grc-signal if a fix results).
 - PR #81 still open: selftest could reach a real CLI through a prefixed PATH (fix in progress).
+
+## 2026-12-07 — PR #81 merged (master 546ffd23)
+- Live smoke: reachable requires token AND an observed dispatch; new outcomes answered-without-dispatch / dispatch-unknown (exit 1); first host uses its event stream in smoke mode; evidence line dispatch-items (keys only); 18 evidence lines.
+- Four Opus passes. Caught: token alone proved nothing; real adapters refused the smoke's own record file (cases used fake adapters, no end-to-end); selftest PATH only prefixed the fakes (a real CLI reachable). All fixed with cases + mutants (92 cases, 56 mutants).
+- OWNER ACTION: one live run of scripts/host-live-smoke.sh per host. Must show smoke exit 0, diagnosis: reachable, dispatch-observed: yes. Event shapes are assumptions (first host: tool_use Agent/Task with input.subagent_type; second: spawn item with agent_type/agent_name).
+- Follow-ups: a test feeding a key with a newline / > 40 chars to dispatch-items; selftest portability on macOS (tac, sha256sum, bash 4 `${x^^}`); mutation-baseline row for host-live-smoke still at its old count.
