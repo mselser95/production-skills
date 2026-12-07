@@ -1,6 +1,6 @@
-# unit.mk -- this unit's targets: restore, format, build, test, test-architecture, mutate, audit, relock, image.
+# unit.mk -- this unit's targets: restore, format, build, test, test-architecture, mutate, audit, relock, repin, image.
 # Each prints ONE final line `<target>: ok`, which a failing target never prints.
-.PHONY: restore format build test test-architecture mutate audit relock image
+.PHONY: restore format build test test-architecture mutate audit relock repin image
 .NOTPARALLEL:
 
 SLN := Svc.slnx
@@ -41,6 +41,12 @@ audit:
 relock:
 	$(IN) dotnet restore $(SLN) -p:RestoreLockedMode=false --force-evaluate
 	@echo "relock: ok (commit the packages.lock.json files)"
+
+# After a deliberate change to pinned infrastructure (Makefile, Dockerfile, workflow, gates, props, configs):
+# recompute the pins in gates/unit-check.sh and print every pin that moved, so the reviewer sees them.
+repin:
+	$(UNIT_DIR)gates/unit-check.sh --repin
+	@echo "repin: ok (review the pin diff above and commit gates/unit-check.sh)"
 
 image:
 	docker build --build-arg SDK_IMAGE="$$(sed -n 's/^SDK_IMAGE=//p' image.lock)" --build-arg RUNTIME_IMAGE="$$(sed -n 's/^RUNTIME_IMAGE=//p' image.lock)" -t $(IMAGE) .

@@ -1,8 +1,9 @@
 # dotnet-unit.yml -- CI for this .NET unit: the ONE copy of the workflow, placed at the repository root by the
 # assembler. It never names a unit. Every gate runs through gates/in-dotnet.sh in the SDK image pinned by
-# digest in image.lock (docker is preinstalled on the runner). No secrets are used or referenced. The paths
-# filter lists every file the check script's pinned file set names (it verifies that), so a change to
-# nuget.config, BannedSymbols.txt, .editorconfig or .config/ triggers CI.
+# digest in image.lock (docker is preinstalled on the runner). No secrets are used or referenced. This file is
+# PINNED by content in gates/unit-check.sh. The guard step never skips to green in the single layout: missing
+# unit markers fail; only a monorepo-shaped root (no unit files, a services/ directory) skips, and a monorepo's
+# own CI decides which units run by calling this workflow with working-directory.
 name: dotnet-unit
 
 on:
@@ -88,7 +89,8 @@ jobs:
         run: |
           if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
           elif [ -f Svc.slnx ] && [ -f image.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
-          else echo "unit=false" >> "$GITHUB_OUTPUT"; fi
+          elif [ -d services ] && [ ! -e Svc.slnx ] && [ ! -e image.lock ] && [ ! -e Makefile ] && [ ! -e gates ]; then echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "this directory is not a .NET unit but has no monorepo shape either: the unit markers are missing" >&2; exit 1; fi
       - name: NuGet package cache (keyed by the lock files)
         if: steps.guard.outputs.unit == 'true'
         uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
@@ -119,7 +121,8 @@ jobs:
         run: |
           if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
           elif [ -f Svc.slnx ] && [ -f image.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
-          else echo "unit=false" >> "$GITHUB_OUTPUT"; fi
+          elif [ -d services ] && [ ! -e Svc.slnx ] && [ ! -e image.lock ] && [ ! -e Makefile ] && [ ! -e gates ]; then echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "this directory is not a .NET unit but has no monorepo shape either: the unit markers are missing" >&2; exit 1; fi
       - name: NuGet package cache (keyed by the lock files)
         if: steps.guard.outputs.unit == 'true'
         uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
@@ -149,7 +152,8 @@ jobs:
         run: |
           if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
           elif [ -f Svc.slnx ] && [ -f image.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
-          else echo "unit=false" >> "$GITHUB_OUTPUT"; fi
+          elif [ -d services ] && [ ! -e Svc.slnx ] && [ ! -e image.lock ] && [ ! -e Makefile ] && [ ! -e gates ]; then echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "this directory is not a .NET unit but has no monorepo shape either: the unit markers are missing" >&2; exit 1; fi
       - name: NuGet package cache (keyed by the lock files)
         if: steps.guard.outputs.unit == 'true'
         uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0

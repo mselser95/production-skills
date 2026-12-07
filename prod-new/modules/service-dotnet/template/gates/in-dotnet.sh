@@ -2,7 +2,8 @@
 # in-dotnet.sh CMD...: run CMD inside the SDK image pinned by digest in image.lock (parsed, never sourced),
 # as the invoking user, with resource limits and a package cache under .cache/. DOTNET_NATIVE=1 skips docker
 # (CI inside the SDK image). DOTNET_NETWORK=none runs offline (the cache must already hold the packages).
-# IN_DOTNET_DRY=1 validates and prints the docker command without running it.
+# Native mode runs with a CLEARED environment (an explicit allowlist of names); docker mode forwards no host
+# environment at all, only the -e values below. IN_DOTNET_DRY=1 validates and prints the docker command without running it.
 set -euo pipefail
 unit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 native="${DOTNET_NATIVE:-0}"
@@ -14,8 +15,13 @@ if ! printf '%s' "$image" | grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64
   echo "in-dotnet: SDK_IMAGE in image.lock is not pinned by sha256 digest" >&2; exit 2
 fi
 if [ "$native" = 1 ]; then
-  export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
-  cd "$unit" && exec "$@"
+  # The environment IS MSBuild input (RunAnalyzers, NoWarn, CustomBeforeMicrosoftCommonProps, MSBUILD*, DOTNET_*,
+  # Directory*): nothing is inherited except this allowlist; the rest is cleared.
+  keep=()
+  for n in PATH HOME TMPDIR LANG LC_ALL TERM CI GITHUB_ACTIONS NUGET_PACKAGES DOTNET_CLI_HOME; do
+    [ -z "${!n+x}" ] || keep+=("$n=${!n}")
+  done
+  cd "$unit" && exec env -i "${keep[@]}" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 "$@"
 fi
 mkdir -p "$unit/.cache/nuget"
 cmd=(docker run --rm --init --cpus 2 --memory 3g --pids-limit 1024 --network "$net"

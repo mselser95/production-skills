@@ -38,7 +38,7 @@ CODE = compile(re.search(r"<<'PYCHECK'\n(.*?)\nPYCHECK\n", open(CHECK, encoding=
 
 def run(rule):
     buf, saved = io.StringIO(), sys.argv
-    sys.argv = ["-", M + "/template", M, "1", rule]
+    sys.argv = ["-", M + "/template", M, "1", rule, CHECK, "0"]
     rc = 0
     try:
         with contextlib.redirect_stdout(buf):
@@ -125,7 +125,7 @@ if not ONLY or ONLY == "wrapper":
     say(rc == 0 and out.strip() == "service-dotnet-check: ok", "control (in-process, all rules): the template is green (%s)" % out.strip().split("\n")[-1][:80])
 rules = re.findall(r'^@rule\("([a-z-]+)"\)', open(CHECK, encoding="utf-8").read(), re.M)
 if not ONLY:
-    say(len(rules) >= 24, "the check has %d rules" % len(rules))
+    say(len(rules) >= 16, "the check has %d rules" % len(rules))
 
 def wrapper():
     rc, out = bash(CHECK, "--manifest", M + "/template")
@@ -136,13 +136,13 @@ def wrapper():
     wr(g, src.replace('"disable"', '"latestMajor"', 1))
     try:
         rc, out = bash(CHECK, M + "/template")
-        say(rc == 1 and "FAIL global-json: rollForward is not disable" in out and out.strip().endswith("service-dotnet-check: FAIL 1"), "wrapper: broken tree -> rc 1, the message and `FAIL 1`")
+        say(rc == 1 and "FAIL pins: global.json is pinned infrastructure" in out and out.strip().endswith("service-dotnet-check: FAIL 1"), "wrapper: broken tree -> rc 1, the message and `FAIL 1`")
         rc, out = bash(CHECK)  # default directory = the module's template/
-        say(rc == 1 and "FAIL global-json" in out, "wrapper: no directory argument -> the default tree is checked (rc 1 on a broken one)")
+        say(rc == 1 and "FAIL pins: global.json is pinned infrastructure" in out, "wrapper: no directory argument -> the default tree is checked (rc 1 on a broken one)")
         rc, out = bash(M + "/template/gates/unit-check.sh", M + "/template")
-        say(rc == 1 and "FAIL global-json" in out, "wrapper: the assembled gates/unit-check.sh -> rc 1 on a broken tree")
+        say(rc == 1 and "FAIL pins: global.json is pinned infrastructure" in out, "wrapper: the assembled gates/unit-check.sh -> rc 1 on a broken tree")
         rc, out = bash(M + "/template/gates/unit-check.sh")
-        say(rc == 1 and "FAIL global-json" in out, "wrapper: gates/unit-check.sh with no argument checks its own unit (rc 1)")
+        say(rc == 1 and "FAIL pins: global.json is pinned infrastructure" in out, "wrapper: gates/unit-check.sh with no argument checks its own unit (rc 1)")
     finally:
         wr(g, src)
     alt = M + "/alt"
@@ -151,7 +151,7 @@ def wrapper():
         with open(alt + "/global.json", "w") as f:
             f.write(src.replace('"disable"', '"latestMajor"', 1))
         rc, out = bash(CHECK, alt)
-        say(rc == 1 and "FAIL global-json" in out, "wrapper: the directory ARGUMENT is honoured (a broken copy elsewhere, rc 1)")
+        say(rc == 1 and "FAIL pins: global.json is pinned infrastructure" in out, "wrapper: the directory ARGUMENT is honoured (a broken copy elsewhere, rc 1)")
         rc, out = bash(CHECK, M + "/no-such-dir")
         say(rc != 0, "wrapper: a missing directory is a failure")
         with open(alt + "/global.json", "w") as f:
@@ -159,10 +159,10 @@ def wrapper():
         bs = alt + "/BannedSymbols.txt"
         with open(bs, "w") as f:
             f.write("// nothing banned\n")
-        rc, out = bash(CHECK, "--only", "global-json", alt)
-        say(rc == 0 and out.strip() == "service-dotnet-check: ok", "wrapper: --only runs just that rule (a tree broken elsewhere is green for global-json)")
-        rc, out = bash(CHECK, "--only", "banned-symbols", alt)
-        say(rc == 1 and "FAIL banned-symbols" in out, "wrapper: --only banned-symbols finds the emptied list")
+        rc, out = bash(CHECK, "--only", "zones", alt)
+        say(rc == 0 and out.strip() == "service-dotnet-check: ok", "wrapper: --only runs just that rule (a tree broken elsewhere is green for zones)")
+        rc, out = bash(CHECK, "--only", "pins", alt)
+        say(rc == 1 and "FAIL pins: BannedSymbols.txt" in out, "wrapper: --only pins finds the emptied list")
     finally:
         shutil.rmtree(alt)
 if not ONLY or ONLY == "wrapper":
@@ -181,21 +181,21 @@ delete("files", "no Directory.Packages.props", T + "Directory.Packages.props", "
 delete("files", "no unit-check copy", T + "gates/unit-check.sh", "missing gates/unit-check.sh")
 
 # ---- single-file configs ---------------------------------------------------------------------------------------
-case("global-json", "rollForward latestMajor", T + "global.json", '"disable"', '"latestMajor"', "rollForward is not disable")
-case("global-json", "prerelease allowed", T + "global.json", '"allowPrerelease": false', '"allowPrerelease": true', "allowPrerelease is not false")
-case("global-json", "floating sdk", T + "global.json", '"10.0.404"', '"10.0"', "not an exact SDK version")
-case("nuget-config", "http source", T + "nuget.config", "https://api.nuget.org", "http://api.nuget.org", "the only source is nuget.org over https")
-case("nuget-config", "second source", T + "nuget.config", '<add key="nuget.org"', '<add key="evil" value="https://e.example/v3/index.json" /><add key="nuget.org"', "exactly one package source")
-case("nuget-config", "no clear", T + "nuget.config", "<clear />", "", "must start with <clear />")
+case("pins", "rollForward latestMajor", T + "global.json", '"disable"', '"latestMajor"', "is pinned infrastructure")
+case("pins", "prerelease allowed", T + "global.json", '"allowPrerelease": false', '"allowPrerelease": true', "is pinned infrastructure")
+case("pins", "floating sdk", T + "global.json", '"10.0.404"', '"10.0"', "is pinned infrastructure")
+case("pins", "http source", T + "nuget.config", "https://api.nuget.org", "http://api.nuget.org", "is pinned infrastructure")
+case("pins", "second source", T + "nuget.config", '<add key="nuget.org"', '<add key="evil" value="https://e.example/v3/index.json" /><add key="nuget.org"', "is pinned infrastructure")
+case("pins", "no clear", T + "nuget.config", "<clear />", "", "is pinned infrastructure")
 case("central-packages", "floating version", T + "Directory.Packages.props", 'Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0"', 'Include="OpenTelemetry.Extensions.Hosting" Version="1.*"', "not an exact PackageVersion")
 case("central-packages", "transitive pinning off", T + "Directory.Packages.props", "<CentralPackageTransitivePinningEnabled>true", "<CentralPackageTransitivePinningEnabled>false", "CentralPackageTransitivePinningEnabled is not true")
-case("build-props", "B04 Import in the root props", T + "Directory.Build.props", "</Project>", '<Import Project="evil.targets" /></Project>', "outside the allowlist")
-case("build-props", "C01 NoWarn in the root props", T + "Directory.Build.props", "</Project>", "<PropertyGroup><NoWarn>CS8600</NoWarn></PropertyGroup></Project>", "NoWarn is outside the allowlist")
-case("build-props", "C06 conditional group", T + "Directory.Build.props", "<PropertyGroup>", "<PropertyGroup Condition=\"'$(CI)' == ''\">", "carries a Condition")
-case("build-props", "warnaserror off", T + "Directory.Build.props", "<TreatWarningsAsErrors>true", "<TreatWarningsAsErrors>false", "TreatWarningsAsErrors is 'false'")
-case("build-props", "Target in the root props", T + "Directory.Build.props", "</Project>", '<Target Name="X" AfterTargets="Build" /></Project>', "outside the allowlist")
-append("editorconfig", "root editorconfig turns a rule off", T + ".editorconfig", "\n[*.cs]\ndotnet_diagnostic.CA2000.severity = none\n", "not allowlisted")
-append("editorconfig", "unknown editorconfig key", T + ".editorconfig", "\nroslynator_analyzers.enabled_by_default = false\n", "outside the allowlist")
+case("pins", "B04 Import in the root props", T + "Directory.Build.props", "</Project>", '<Import Project="evil.targets" /></Project>', "is pinned infrastructure")
+case("pins", "C01 NoWarn in the root props", T + "Directory.Build.props", "</Project>", "<PropertyGroup><NoWarn>CS8600</NoWarn></PropertyGroup></Project>", "is pinned infrastructure")
+case("pins", "C06 conditional group", T + "Directory.Build.props", "<PropertyGroup>", "<PropertyGroup Condition=\"'$(CI)' == ''\">", "is pinned infrastructure")
+case("pins", "warnaserror off", T + "Directory.Build.props", "<TreatWarningsAsErrors>true", "<TreatWarningsAsErrors>false", "is pinned infrastructure")
+case("pins", "Target in the root props", T + "Directory.Build.props", "</Project>", '<Target Name="X" AfterTargets="Build" /></Project>', "is pinned infrastructure")
+append("pins", "root editorconfig turns a rule off", T + ".editorconfig", "\n[*.cs]\ndotnet_diagnostic.CA2000.severity = none\n", "is pinned infrastructure")
+append("pins", "unknown editorconfig key", T + ".editorconfig", "\nroslynator_analyzers.enabled_by_default = false\n", "is pinned infrastructure")
 
 # ---- projects, zones --------------------------------------------------------------------------------------------
 case("project-props", "C02 Nullable disable in a csproj", T + "src/Svc.Core/Svc.Core.csproj", "</Project>", "<PropertyGroup><Nullable>disable</Nullable></PropertyGroup></Project>", "property Nullable is outside the allowlist")
@@ -234,61 +234,151 @@ delete("lock-files", "a lock file missing", SHELL_LOCK, "missing or unreadable")
 case("config-keys", "a key documented but not read", T + "README.md", "`SVC_PORT`", "`SVC_PORTX`", "is documented but not in ServiceConfig.Keys")
 
 # ---- images, docker ---------------------------------------------------------------------------------------------------------
-case("image-digest", "B18 another registry", T + "image.lock", "mcr.microsoft.com/dotnet/sdk:10.0@", "docker.io/evil/chiseled@", "is not the pinned registry")
-case("image-digest", "W1 a :latest tag", T + "image.lock", "dotnet/sdk:10.0@", "dotnet/sdk:latest@", "is not the pinned registry")
-case("image-digest", "a tag without a digest", T + "image.lock", "-noble-chiseled@sha256", "-noble-chiseled#sha256", "is not the pinned registry")
-case("image-digest", "an extra key", T + "image.lock", "SDK_IMAGE=", "EXTRA=x\nSDK_IMAGE=", "keys must be exactly")
-case("dockerfile", "root user", T + "Dockerfile", "USER 64198", "USER 0", "numeric non-root id")
-case("dockerfile", "an ARG default replaces the image", T + "Dockerfile", "ARG SDK_IMAGE\n", "ARG SDK_IMAGE=docker.io/evil/sdk\n", "the only ARGs are")
-case("dockerfile", "a third stage", T + "Dockerfile", "FROM ${RUNTIME_IMAGE}\n", "FROM docker.io/evil/x\nFROM ${RUNTIME_IMAGE}\n", "FROM must be exactly")
-case("dockerfile", "C08 an ENV that changes the compiler", T + "Dockerfile", "STOPSIGNAL SIGTERM", "ENV NoWarn=CS8600\nSTOPSIGNAL SIGTERM", "is outside the allowlist")
-case("dockerfile", "a shell in the runtime stage", T + "Dockerfile", "USER 64198\n", "USER 64198\nRUN echo hi\n", "the runtime stage runs nothing")
-case("dockerignore", "bare obj/", T + ".dockerignore", "**/obj/", "obj/", "is not excluded from the image build context")
+case("pins", "B18 another registry", T + "image.lock", "mcr.microsoft.com/dotnet/sdk:10.0@", "docker.io/evil/chiseled@", "is pinned infrastructure")
+case("pins", "W1 a :latest tag", T + "image.lock", "dotnet/sdk:10.0@", "dotnet/sdk:latest@", "is pinned infrastructure")
+case("pins", "a tag without a digest", T + "image.lock", "-noble-chiseled@sha256", "-noble-chiseled#sha256", "is pinned infrastructure")
+case("pins", "an extra key", T + "image.lock", "SDK_IMAGE=", "EXTRA=x\nSDK_IMAGE=", "is pinned infrastructure")
+case("pins", "root user", T + "Dockerfile", "USER 64198", "USER 0", "is pinned infrastructure")
+case("pins", "an ARG default replaces the image", T + "Dockerfile", "ARG SDK_IMAGE\n", "ARG SDK_IMAGE=docker.io/evil/sdk\n", "is pinned infrastructure")
+case("pins", "a third stage", T + "Dockerfile", "FROM ${RUNTIME_IMAGE}\n", "FROM docker.io/evil/x\nFROM ${RUNTIME_IMAGE}\n", "is pinned infrastructure")
+case("pins", "C08 an ENV that changes the compiler", T + "Dockerfile", "STOPSIGNAL SIGTERM", "ENV NoWarn=CS8600\nSTOPSIGNAL SIGTERM", "is pinned infrastructure")
+case("pins", "a shell in the runtime stage", T + "Dockerfile", "USER 64198\n", "USER 64198\nRUN echo hi\n", "is pinned infrastructure")
+case("pins", "bare obj/", T + ".dockerignore", "**/obj/", "obj/", "is pinned infrastructure")
 case("gitignore", "StrykerOutput not ignored", T + ".gitignore", "StrykerOutput/", "Other/", "is not ignored")
 
 # ---- commands, makefile ----------------------------------------------------------------------------------------------------------
-case("commands", "B11 -p:Nullable=disable on the build", T + "unit.mk", "-c Release --no-restore -warnaserror", "-c Release --no-restore -warnaserror -p:Nullable=disable", "is not a pinned command line")
-case("commands", "B13 -p:RestoreLockedMode=False on restore", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) --locked-mode -p:RestoreLockedMode=False", "is not a pinned command line")
-case("commands", "B14 Dockerfile publish with TreatWarningsAsErrors off", T + "Dockerfile", "--no-restore -o /out", "--no-restore -p:TreatWarningsAsErrors=false -o /out", "is not a pinned command line")
-case("commands", "an upper-case /P: switch", T + "unit.mk", "dotnet test $(SLN) -c Release --no-build --no-restore\n", "dotnet test $(SLN) -c Release --no-build --no-restore /P:WarningLevel=0\n", "is not a pinned command line")
-case("commands", "a --property switch", T + "unit.mk", "dotnet format $(SLN) --verify-no-changes --no-restore", "dotnet format $(SLN) --verify-no-changes --no-restore --property:X=1", "is not a pinned command line")
-case("commands", "the unlocked restore outside relock", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) -p:RestoreLockedMode=false --force-evaluate", "outside the relock target")
-case("commands", "an unlisted subcommand", T + "unit.mk", "dotnet tool restore", "dotnet nuget push x", "is not a pinned command line")
-append("commands", "C09 a property exported by the gate runner", T + "gates/in-dotnet.sh", '\nexport X="-p:Nullable=disable"\n', "passes an MSBuild property")
-case("makefile", "B12 || : after the tests", T + "unit.mk", "dotnet test $(SLN) -c Release --no-build --no-restore\n", "dotnet test $(SLN) -c Release --no-build --no-restore || :\n", "swallows a failure")
-case("makefile", "W3 a leading - on a recipe line", T + "unit.mk", "\t$(IN) dotnet format", "\t-$(IN) dotnet format", "swallows a failure")
-case("makefile", "; true after the build", T + "unit.mk", "-warnaserror\n", "-warnaserror ; true\n", "swallows a failure")
-case("makefile", "C07 a NoWarn variable", T + "unit.mk", "IMAGE ?= svc:dev\n", "IMAGE ?= svc:dev\nNoWarn := CS8600\n", "variable NoWarn is outside the allowlist")
-case("makefile", "verify does not run the lanes", T + "Makefile", "verify: check-fast verify-lanes", "verify: check-fast", "must depend on exactly")
-case("makefile", "mutate dropped from the lanes", T + "Makefile", "test-architecture mutate audit", "test-architecture audit", "must depend on exactly")
-case("makefile", "a recipe that bypasses the gate runner", T + "unit.mk", "\t$(IN) dotnet format", "\tdotnet format", "outside gates/in-dotnet.sh")
+case("pins", "B11 -p:Nullable=disable on the build", T + "unit.mk", "-c Release --no-restore -warnaserror", "-c Release --no-restore -warnaserror -p:Nullable=disable", "is pinned infrastructure")
+case("pins", "B13 -p:RestoreLockedMode=False on restore", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) --locked-mode -p:RestoreLockedMode=False", "is pinned infrastructure")
+case("pins", "B14 Dockerfile publish with TreatWarningsAsErrors off", T + "Dockerfile", "--no-restore -o /out", "--no-restore -p:TreatWarningsAsErrors=false -o /out", "is pinned infrastructure")
+case("pins", "an upper-case /P: switch", T + "unit.mk", "dotnet test $(SLN) -c Release --no-build --no-restore\n", "dotnet test $(SLN) -c Release --no-build --no-restore /P:WarningLevel=0\n", "is pinned infrastructure")
+case("pins", "a --property switch", T + "unit.mk", "dotnet format $(SLN) --verify-no-changes --no-restore", "dotnet format $(SLN) --verify-no-changes --no-restore --property:X=1", "is pinned infrastructure")
+case("pins", "the unlocked restore outside relock", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) -p:RestoreLockedMode=false --force-evaluate", "is pinned infrastructure")
+case("pins", "an unlisted subcommand", T + "unit.mk", "dotnet tool restore", "dotnet nuget push x", "is pinned infrastructure")
+append("pins", "C09 a property exported by the gate runner", T + "gates/in-dotnet.sh", '\nexport X="-p:Nullable=disable"\n', "is pinned infrastructure")
+case("pins", "B12 || : after the tests", T + "unit.mk", "dotnet test $(SLN) -c Release --no-build --no-restore\n", "dotnet test $(SLN) -c Release --no-build --no-restore || :\n", "is pinned infrastructure")
+case("pins", "W3 a leading - on a recipe line", T + "unit.mk", "\t$(IN) dotnet format", "\t-$(IN) dotnet format", "is pinned infrastructure")
+case("pins", "; true after the build", T + "unit.mk", "-warnaserror\n", "-warnaserror ; true\n", "is pinned infrastructure")
+case("pins", "C07 a NoWarn variable", T + "unit.mk", "IMAGE ?= svc:dev\n", "IMAGE ?= svc:dev\nNoWarn := CS8600\n", "is pinned infrastructure")
+case("pins", "verify does not run the lanes", T + "Makefile", "verify: check-fast verify-lanes", "verify: check-fast", "is pinned infrastructure")
+case("pins", "mutate dropped from the lanes", T + "Makefile", "test-architecture mutate audit", "test-architecture audit", "is pinned infrastructure")
+case("pins", "a recipe that bypasses the gate runner", T + "unit.mk", "\t$(IN) dotnet format", "\tdotnet format", "is pinned infrastructure")
 
 # ---- tools, banned symbols, observability, production.yaml --------------------------------------------------------------------------
-case("tools", "B20 stryker mutation level Basic", T + "tests/Svc.Tests/stryker-core.json", '"Standard"', '"Basic"', "mutation-level must be Standard")
-case("tools", "B20 stryker since", T + "tests/Svc.Tests/stryker-core.json", '"concurrency": 2', '"concurrency": 2, "since": {"enabled": true}', "outside the allowlist")
-case("tools", "break threshold lowered", T + "tests/Svc.Tests/stryker-orchestration.json", '"break": 75', '"break": 10', "is below the pinned 75")
-case("banned-symbols", "B19 list emptied, names kept in a comment", T + "BannedSymbols.txt", "M:System.DateTime.get_Now();Use", "//M:System.DateTime.get_Now();Use", "is not an ENTRY")
-case("banned-symbols", "Random unbanned", T + "BannedSymbols.txt", "T:System.Random;", "//T:System.Random;", "T:System.Random is not an ENTRY")
-case("banned-symbols", "an unlisted extra entry", T + "BannedSymbols.txt", "T:System.Random;", "T:System.Foo;x\nT:System.Random;", "is not in the pinned list")
+case("pins", "B20 stryker mutation level Basic", T + "tests/Svc.Tests/stryker-core.json", '"Standard"', '"Basic"', "is pinned infrastructure")
+case("pins", "B20 stryker since", T + "tests/Svc.Tests/stryker-core.json", '"concurrency": 2', '"concurrency": 2, "since": {"enabled": true}', "is pinned infrastructure")
+case("pins", "break threshold lowered", T + "tests/Svc.Tests/stryker-orchestration.json", '"break": 90', '"break": 10', "is pinned infrastructure")
+case("pins", "B19 list emptied, names kept in a comment", T + "BannedSymbols.txt", "M:System.DateTime.get_Now();Use", "//M:System.DateTime.get_Now();Use", "is pinned infrastructure")
+case("pins", "Random unbanned", T + "BannedSymbols.txt", "T:System.Random;", "//T:System.Random;", "is pinned infrastructure")
+case("pins", "an unlisted extra entry", T + "BannedSymbols.txt", "T:System.Random;", "T:System.Foo;x\nT:System.Random;", "is pinned infrastructure")
 case("observability", "a metric in the manifest only", T + "observability/emitted-metrics.yaml", "- name: svc_", "- name: svc_zz_", "differ from the manifest")
 case("production-yaml", "a test id that does not exist", T + "production.yaml", "A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count", "A_missing_test", "does not exist")
 case("production-yaml", "a header citing an undeclared clause", T + "tests/Svc.Tests/Unit/PrometheusTextTests.cs", "units_ledger/metrics_exposition", "units_ledger/nonexistent", "undeclared clause")
 
 # ---- workflow -----------------------------------------------------------------------------------------------------------------------------
 WF = T + ".github/workflows/dotnet-unit.yml"
-case("workflow", "B15 job-level permissions write-all", WF, "  nightly:\n", "  nightly:\n    permissions: write-all\n", "declares permissions")
-case("workflow", "top-level permissions widened", WF, "  contents: read\n", "  contents: write\n", "top-level permissions must be exactly")
-case("workflow", "B16 uses with two spaces and a tag", WF, "- uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", "- uses:  actions/checkout@v4", "is not pinned by a 40-hex commit SHA")
-case("workflow", "B17 secrets['X']", WF, "    steps:\n", "    env:\n      T: ${{ secrets['X'] }}\n    steps:\n", "reads secrets")
-case("workflow", "W2 secrets.NAME", WF, "    steps:\n", "    env:\n      T: ${{ secrets.NAME }}\n    steps:\n", "reads secrets")
-case("workflow", "C10 continue-on-error", WF, "    steps:\n", "    continue-on-error: true\n    steps:\n", "continue-on-error is refused")
-case("workflow", "C11 a job switched off with if: false", WF, "  nightly:\n    if: github.event_name == 'schedule'", "  nightly:\n    if: false", "always false")
-case("workflow", "a run step that is not a make target", WF, "run: make check-fast", "run: make check-fast || true", "not an allowlisted make command")
-case("workflow", "the paths filter loses nuget.config", WF, '      - "nuget.config"\n', "", "does not cover nuget.config")
-case("workflow", "verify repeats check-fast", WF, "run: make verify-lanes", "run: make check-fast", "check-fast must run")
+case("pins", "B15 job-level permissions write-all", WF, "  nightly:\n", "  nightly:\n    permissions: write-all\n", "is pinned infrastructure")
+case("pins", "top-level permissions widened", WF, "  contents: read\n", "  contents: write\n", "is pinned infrastructure")
+case("pins", "B16 uses with two spaces and a tag", WF, "- uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", "- uses:  actions/checkout@v4", "is pinned infrastructure")
+case("pins", "B17 secrets['X']", WF, "    steps:\n", "    env:\n      T: ${{ secrets['X'] }}\n    steps:\n", "is pinned infrastructure")
+case("pins", "W2 secrets.NAME", WF, "    steps:\n", "    env:\n      T: ${{ secrets.NAME }}\n    steps:\n", "is pinned infrastructure")
+case("pins", "C10 continue-on-error", WF, "    steps:\n", "    continue-on-error: true\n    steps:\n", "is pinned infrastructure")
+case("pins", "C11 a job switched off with if: false", WF, "  nightly:\n    if: github.event_name == 'schedule'", "  nightly:\n    if: false", "is pinned infrastructure")
+case("pins", "a run step that is not a make target", WF, "run: make check-fast", "run: make check-fast || true", "is pinned infrastructure")
+case("pins", "the paths filter loses nuget.config", WF, '      - "nuget.config"\n', "", "is pinned infrastructure")
+case("pins", "verify repeats check-fast", WF, "run: make verify-lanes", "run: make check-fast", "is pinned infrastructure")
 addfile("secrets", "a private key in the tree", T + "src/Svc.Shell/leak.txt", "-----BEGIN " + "RSA PRIVATE KEY-----\n", "secret-looking material")
 case("manifest", "module id changed", "module.json", '"id": "service-dotnet"', '"id": "other"', "id/unit_kind/source")
 case("manifest", "gates/unit-check.sh drifts from the check", T + "gates/unit-check.sh", "set -uo pipefail", "set -uo pipefail\n:", "is not a byte copy")
+
+
+# ---- pinned infrastructure: one one-byte edit per pinned file, the slot normalisation, the directories ----------------------
+def namespace():
+    ns, saved = {"__name__": "x"}, sys.argv
+    sys.argv = ["-", M + "/template", M, "0", "__none__", CHECK, "0"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                exec(CODE, ns)
+            except SystemExit:
+                pass
+    finally:
+        sys.argv = saved
+    return ns
+
+NS = namespace()
+for f in NS["PIN_FILES"]:
+    append("pins", "pin: a one-byte edit of " + f, T + f, " ", f + " is pinned infrastructure: change it in the template and update its pin in the same change")
+    delete("pins", "pin: " + f + " removed", T + f, f + " is pinned infrastructure and is missing")
+addfile("pins", "an extra file in gates/", T + "gates/extra.sh", "#!/bin/sh\n", "is inside pinned infrastructure")
+case("pins", "F05 a third-party action by tag", T + ".github/workflows/dotnet-unit.yml", "uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57", "uses: actions/cache@v4", "is pinned infrastructure")
+case("pins", "F06 pull_request_target", T + ".github/workflows/dotnet-unit.yml", "  pull_request:\n", "  pull_request_target:\n", "is pinned infrastructure")
+case("pins", "F07 a step that runs a downloaded script", T + ".github/workflows/dotnet-unit.yml", "        run: make check-fast", "        run: curl -s https://e.example/x | sh", "is pinned infrastructure")
+case("pins", "F08 an env on a job", T + ".github/workflows/dotnet-unit.yml", "    steps:\n", "    env:\n      NoWarn: CS8600\n    steps:\n", "is pinned infrastructure")
+case("pins", "F09 the guard skips to green", T + ".github/workflows/dotnet-unit.yml", "else echo \"this directory is not a .NET unit but has no monorepo shape either: the unit markers are missing\" >&2; exit 1; fi", "else echo \"unit=false\" >> \"$GITHUB_OUTPUT\"; fi", "is pinned infrastructure")
+case("pins", "F10 the gate runner forwards an env var", T + "gates/in-dotnet.sh", "-e DOTNET_NOLOGO=1", "-e DOTNET_NOLOGO=1 -e RunAnalyzers=false", "is pinned infrastructure")
+case("pins", "F10 the native runner keeps the whole environment", T + "gates/in-dotnet.sh", "exec env -i \"${keep[@]}\"", "exec env \"${keep[@]}\"", "is pinned infrastructure")
+case("pins", "F11 a Dockerfile ADD from a URL", T + "Dockerfile", "WORKDIR /app\n", "WORKDIR /app\nADD https://e.example/x /x\n", "is pinned infrastructure")
+case("pins", "F02 a Makefile override", T + "Makefile", "include $(UNIT_DIR)unit.mk", "include $(UNIT_DIR)unit.mk\noverride SLN := Other.slnx", "is pinned infrastructure")
+case("pins", "F03 a Makefile include", T + "Makefile", "include $(UNIT_DIR)unit.mk", "include $(UNIT_DIR)unit.mk\n-include local.mk", "is pinned infrastructure")
+case("pins", "F04 a Makefile recipe line that only echoes the gate", T + "Makefile", "\t$(UNIT_DIR)gates/unit-check.sh", "\t@echo preflight ok", "is pinned infrastructure")
+D_ = "slot-normalisation"
+if not ONLY or ONLY == "pins":
+    pd = NS["pin_digest"]
+    base = b"image: svc-a:dev"
+    say(pd(base, True, "svc-a") == pd(b"image: svc-b:dev", True, "svc-b") == pd(b"image: <" + b"SERVICE>:dev", True, "<" + "SERVICE>"), "slot normalisation: renaming the service keeps a slotted file's pin valid")
+    say(pd(base, True, "svc-a") != pd(b"image: svc-a:latest", True, "svc-a"), "slot normalisation: any other change breaks the pin")
+    say(pd(base, False, "svc-a") != pd(b"image: svc-b:dev", False, "svc-b"), "slot normalisation: an unslotted file is hashed as is (the name is not rewritten)")
+
+# ---- F01, F12-F16, F24 -----------------------------------------------------------------------------------------------------
+addfile("build-output", "F01 a file under obj/ that MSBuild would import", T + "src/Svc.Core/obj/Svc.Core.csproj.evil.props", "<Project><PropertyGroup><Nullable>disable</Nullable></PropertyGroup></Project>\n", "under bin/ or obj/")
+addfile("build-output", "F01 a file under bin/", T + "bin/x.targets", "<Project />\n", "under bin/ or obj/")
+append("suppressions", "F12 an <auto-generated> header", CORE, "\n// <auto-generated />\n", "auto-generated")
+append("suppressions", "F12 an <auto-generated> block comment", CORE, "\n/* <autogenerated> */\n", "auto-generated")
+addfile("suppressions", "F13 a *.g.cs file", T + "src/Svc.Core/Evil.g.cs", "internal static class G1 { }\n", "generated-code file name")
+addfile("suppressions", "F13 a *.generated.cs file", T + "src/Svc.Core/Evil.generated.cs", "internal static class G2 { }\n", "generated-code file name")
+addfile("suppressions", "F13 a *.designer.cs file", T + "src/Svc.Core/Evil.Designer.cs", "internal static class G3 { }\n", "generated-code file name")
+append("suppressions", "F14 [GeneratedCode]", CORE, '\n[System.CodeDom.Compiler.GeneratedCode("a", "b")]\ninternal static class G4 { }\n', "GeneratedCode/CompilerGenerated")
+append("suppressions", "F14 [CompilerGenerated]", CORE, "\n[System.Runtime.CompilerServices.CompilerGenerated]\ninternal static class G5 { }\n", "GeneratedCode/CompilerGenerated")
+green("suppressions", "[GeneratedRegex] and [LoggerMessage] are not generated-code attributes", CORE, "\n// uses GeneratedRegex only\ninternal static class Fine3 { }\n")
+append("zone-sources", "F15 Environment inside an interpolation hole", CORE, '\ninternal static class H1 { internal static string S() => $"x{Environment.MachineName}y"; }\n', "no ambient I/O")
+append("zone-sources", "F15 File inside a verbatim interpolation hole", CORE, '\ninternal static class H2 { internal static string S() => $@"{System.IO.File.ReadAllText("a")}"; }\n', "no ambient I/O")
+append("zone-sources", "F15 DateTime inside a nested hole", CORE, '\ninternal static class H3 { internal static string S(int a) => $"a{(a > 0 ? $"{DateTime.UtcNow}" : "")}"; }\n', "no ambient I/O")
+append("zone-sources", "F15 Environment inside a raw interpolated literal", CORE, '\ninternal static class H4 { internal static string S() => $"""x{Environment.MachineName}"""; }\n', "no ambient I/O")
+green("zone-sources", "an interpolated string with plain holes stays green", CORE, '\ninternal static class Fine4 { internal static string S(int a) => $"v={a} {{literal}} {a + 1}"; }\n')
+CSP = T + "src/Svc.Core/Svc.Core.csproj"
+case("project-props", "F16 FrameworkReference in core", CSP, "</Project>", '<ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup></Project>', "FrameworkReference is allowed in the shell project only")
+case("project-props", "F16 Compile Update", CSP, "</Project>", '<ItemGroup><Compile Update="X.cs" /></ItemGroup></Project>', "item Compile is outside the allowlist")
+case("project-props", "F16 None Remove", CSP, "</Project>", '<ItemGroup><None Remove="X" /></ItemGroup></Project>', "item None is outside the allowlist")
+case("project-props", "F16 an Analyzer item", CSP, "</Project>", '<ItemGroup><Analyzer Include="evil.dll" /></ItemGroup></Project>', "item Analyzer is outside the allowlist")
+case("project-props", "F16 AdditionalFiles", CSP, "</Project>", '<ItemGroup><AdditionalFiles Include="x" /></ItemGroup></Project>', "item AdditionalFiles is outside the allowlist")
+case("project-props", "F16 Using Update", CSP, "</Project>", '<ItemGroup><Using Update="x" /></ItemGroup></Project>', "carries attributes outside the allowlist")
+case("project-props", "F16 a foreign Sdk attribute", CSP, 'Sdk="Microsoft.NET.Sdk"', 'Sdk="Evil.Sdk/1.0"', "must be <Project Sdk")
+case("project-props", "F16 an Sdk element", CSP, "</Project>", '<Sdk Name="Evil.Sdk" Version="1.0" /></Project>', "element Sdk is outside the allowlist")
+case("project-props", "F16 AllowUnsafeBlocks", CSP, "</Project>", "<PropertyGroup><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup></Project>", "property AllowUnsafeBlocks is outside the allowlist")
+case("project-props", "F16 LangVersion", CSP, "</Project>", "<PropertyGroup><LangVersion>7.3</LangVersion></PropertyGroup></Project>", "property LangVersion is outside the allowlist")
+case("project-props", "F16 PrivateAssets on a package", T + "src/Svc.Shell/Svc.Shell.csproj", "</Project>", '<ItemGroup><PackageReference Include="Meziantou.Analyzer" PrivateAssets="none" ExcludeAssets="all" /></ItemGroup></Project>', "carries attributes outside the allowlist")
+case("central-packages", "F16 a GlobalPackageReference", T + "Directory.Packages.props", "</Project>", '<ItemGroup><GlobalPackageReference Include="Evil" Version="1.0.0" /></ItemGroup></Project>', "is not an exact PackageVersion")
+delete("files", "F24 image.lock deleted", T + "image.lock", "missing image.lock")
+delete("files", "F24 Svc.slnx deleted", T + "Svc.slnx", "missing Svc.slnx")
+delete("files", "F24 the workflow deleted", T + ".github/workflows/dotnet-unit.yml", "missing .github/workflows/dotnet-unit.yml")
+
+# ---- make repin, end to end, on a copy ---------------------------------------------------------------------------------------------
+def repin_case():
+    alt = M + "/alt2"
+    shutil.copytree(M + "/template", alt)
+    try:
+        with open(alt + "/Makefile", "a") as f:
+            f.write("\n# edited on purpose\n")
+        rc, out = bash(alt + "/gates/unit-check.sh", "--only", "pins", alt)
+        say(rc == 1 and "Makefile is pinned infrastructure" in out, "repin: an edited pinned file is RED before the repin")
+        rc, out = bash(alt + "/gates/unit-check.sh", "--repin", alt)
+        say(rc == 0 and re.search(r"^Makefile [0-9a-f]{12} -> [0-9a-f]{12}$", out, re.M) is not None and out.count(" -> ") == 1, "repin: prints exactly the pin that moved (%s)" % out.strip().split("\n")[0][:60])
+        rc, out = bash(alt + "/gates/unit-check.sh", "--only", "pins", alt)
+        say(rc == 0, "repin: the repinned tree is green for the pins rule")
+    finally:
+        shutil.rmtree(alt)
+if not ONLY or ONLY == "pins":
+    repin_case()
 
 print()
 print("service-dotnet-selftest: %s (%d ok, %d failed)" % ("ok" if failed == 0 else "FAIL", passed, failed))

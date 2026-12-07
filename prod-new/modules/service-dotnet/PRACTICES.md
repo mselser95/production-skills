@@ -136,3 +136,11 @@ log level come only from `ServiceConfig` (the check allows `IConfiguration`, `Ge
 in that one file). The host-level `ASPNETCORE_*`/`DOTNET_*` settings read before the builder exists (for example
 `ASPNETCORE_URLS`) are not covered: an explicit `Listen` makes Kestrel ignore `URLS`, which is what the image relies on.
 `SHUTDOWN_DRAIN_MS` must be lower than `SHUTDOWN_TIMEOUT_MS` (validated at start).
+
+## Infrastructure is pinned by content, not parsed
+
+Five hand-written parsers (Makefile, Dockerfile, workflow YAML, shell, MSBuild) could each be walked around one
+construct at a time. For the files nobody edits in a feature change the check now holds a sha256 per file and
+fails on any difference; `make repin` recomputes the table and prints the diff. Reversal trigger: if a pinned file
+changes weekly, move that file's variable parts out of it instead of loosening the pin. What stays parsed is what
+developers edit daily: project files, package versions, lock files and sources.

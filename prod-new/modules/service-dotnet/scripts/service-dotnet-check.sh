@@ -49,20 +49,24 @@
 # BannedApiAnalyzers, the boundary test and the mutation threshold are the second line for those.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-manifest=0; only=""; dir=""
+manifest=0; only=""; dir=""; repin=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --manifest) manifest=1; shift ;;
+    --repin) repin=1; shift ;;
     --only) [ "$#" -ge 2 ] || { echo "usage: service-dotnet-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2; }; only="$2"; shift 2 ;;
     -*) echo "usage: service-dotnet-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2 ;;
     *) dir="$1"; shift ;;
   esac
 done
 if [ -z "$dir" ]; then if [ -d "$here/template" ]; then dir="$here/template"; else dir="$here"; fi; fi
-exec python3 -I -B - "$dir" "$here" "$manifest" "$only" <<'PYCHECK'
+exec python3 -I -B - "$dir" "$here" "$manifest" "$only" "${BASH_SOURCE[0]}" "$repin" <<'PYCHECK'
 import fnmatch, json, os, posixpath, re, shlex, sys, xml.etree.ElementTree as ET
 
-D, HERE, MANIFEST, ONLY = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
+D, HERE, MANIFEST, ONLY, SELF = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5]
+REPIN = sys.argv[6] == "1"
+SLOT = "<" + "SERVICE" + ">"  # never written literally: the assembler substitutes it inside this file too
+import hashlib, subprocess
 FAILS = []
 RULES = {}
 SKIP_DIRS = {"bin", "obj", ".cache", "TestResults", "StrykerOutput", ".git"}
@@ -128,69 +132,124 @@ CSPROJ = ["src/Svc.Core/Svc.Core.csproj", "src/Svc.Orchestration/Svc.Orchestrati
           "src/Svc.Shell/Svc.Shell.csproj", "tests/Svc.Tests/Svc.Tests.csproj"]
 LOCKS = [os.path.dirname(c) + "/packages.lock.json" for c in CSPROJ]
 # The pinned set of build-affecting files and the role (= the rule that owns its content).
-PINNED = {"Directory.Build.props": "build-props", "Directory.Packages.props": "central-packages", "nuget.config": "nuget-config",
-          "global.json": "global-json", ".editorconfig": "editorconfig", "tests/.editorconfig": "editorconfig",
-          ".config/dotnet-tools.json": "tools", "tests/Svc.Tests/stryker-core.json": "tools",
-          "tests/Svc.Tests/stryker-orchestration.json": "tools", "Svc.slnx": "zones", "BannedSymbols.txt": "banned-symbols"}
+PINNED = {"Directory.Packages.props": "central-packages", "Svc.slnx": "zones"}
 PINNED.update({c: "project-props" for c in CSPROJ})
 PINNED.update({l: "lock-files" for l in LOCKS})
-# Files that are not MSBuild inputs but must exist (and trigger CI when they change).
-OTHER_REQUIRED = ["Makefile", "unit.mk", "Dockerfile", "image.lock", "production.yaml", "README.md", ".gitignore", ".dockerignore",
-    "gates/in-dotnet.sh", "gates/audit.sh", "gates/unit-check.sh", "observability/spans.yaml", "observability/emitted-metrics.yaml",
-    ".github/workflows/dotnet-unit.yml", "src/Svc.Shell/Platform/ServiceConfig.cs"]
-TRIGGERS = [p for p in PINNED if not p.endswith("packages.lock.json")] + OTHER_REQUIRED + ["registries/x.yaml", "src/Svc.Core/Outcome.cs", "tests/Svc.Tests/Unit/ConfigTests.cs"]
+# INFRASTRUCTURE nobody has a reason to edit in a feature change is pinned by CONTENT (sha256, see the pins rule),
+# not parsed: a parser can be walked around one construct at a time, a hash cannot. The table is rewritten by
+# `make repin` (--repin), which prints every changed pin. gates/unit-check.sh itself cannot hold its own hash.
+PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", ".dockerignore", ".editorconfig", "tests/.editorconfig", "nuget.config", "global.json",
+             "Directory.Build.props", "BannedSymbols.txt", "image.lock", ".config/dotnet-tools.json", "tests/Svc.Tests/stryker-core.json",
+             "tests/Svc.Tests/stryker-orchestration.json", "gates/in-dotnet.sh", "gates/audit.sh", ".github/workflows/dotnet-unit.yml"]
+# Files whose template content carries the service-name slot: the digest is taken with the service name put back to
+# the slot token (normalised EXACTLY that, nothing wider). None of the pinned files carries it today.
+PIN_SLOTTED = set()
+INFRA_DIRS = {"gates": {"in-dotnet.sh", "audit.sh", "unit-check.sh"}}  # other workflows may exist beside ours
+# BEGIN PINS
+PINS = {
+    "Makefile": "afe21e850092b582ec7d80546608c3a937116ece284011a6feb723a77c35e54e",
+    "unit.mk": "eaa4eacb97240aba92d320f5c6a431b6af7e5ac989aad250b18c4e8cf7e6d59a",
+    "Dockerfile": "bd7579a7b7037adb8aebc2468e413e121a7aef4a9f543b092018a80bfd197e73",
+    ".dockerignore": "29ba4faa0f883946d25f5fa52eb54c80dfc494862258c0aa16a7e1285b2eee93",
+    ".editorconfig": "6d3a75c1047f02579b8187c9fd3c8ff8a7d4e5d1436e87c0a3200089df66bd9c",
+    "tests/.editorconfig": "9f4e477e97d3af431eec555496d59560c733bffa1bce86686eb396ab9a9480ee",
+    "nuget.config": "cb93c65e28718aa9075fce221e9f9cea9e72d3fe1b30462383448a591f5b3aa1",
+    "global.json": "1611fd8a78391a91ae11893b73f5eb4ab1ba64787a6d492d025a2ca5767de380",
+    "Directory.Build.props": "89746b1c63c1968af9e5a8c68728b88050685871da231f76394855b9d1e095f5",
+    "BannedSymbols.txt": "5f79954cde2c8d0e45f0609aa7104fb5f0b73d4a2f757c3142f1710d5197d7a3",
+    "image.lock": "cef87df7a95a470d8e6ee0109548c2c5bc994341a12a407e2c025cba68b02194",
+    ".config/dotnet-tools.json": "8fdaae41f6a50eb3df9ce205782b1498120061aee6a5854cd05d3c1a7923725f",
+    "tests/Svc.Tests/stryker-core.json": "f40d20ab8d919372cad14408b01e9be36cfa2da15c3b996bd2d4b5c10dbc0fdb",
+    "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
+    "gates/in-dotnet.sh": "ada184e91c5f8cefa25e039bacfb247971708ce7682b7aef4f43d15d1b1db676",
+    "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
+    ".github/workflows/dotnet-unit.yml": "5972fcdd214574e40313f21ef0ecdc223c7fc106d9f9ead20b3a144e05a265d3",
+}
+# END PINS
+# Files that are not MSBuild inputs but must exist.
+OTHER_REQUIRED = ["README.md", ".gitignore", "production.yaml", "gates/unit-check.sh", "observability/spans.yaml", "observability/emitted-metrics.yaml",
+    "src/Svc.Shell/Platform/ServiceConfig.cs"] + PIN_FILES
 MSBUILD_NAME = re.compile(r"(?i)(\.[a-z]*proj$|\.(props|targets|rsp|ruleset|globalconfig|slnx?|projitems|shproj|nuspec|sln)$|^directory\.(build|packages)\.|^nuget\.config$|^global\.json$|^\.editorconfig$|^\.globalconfig$|^stryker.*\.json$|^dotnet-tools\.json$|^packages\.lock\.json$|^bannedsymbols.*\.txt$|^msbuild.*\.rsp$)")
+
+def locate(f):
+    """The workflow lives at the repository root: in the monorepo layout that is two levels above the unit."""
+    p = os.path.join(D, f)
+    if not os.path.exists(p) and f.startswith(".github/") and os.path.basename(os.path.dirname(os.path.abspath(D))) == "services":
+        q = os.path.join(D, "..", "..", f)
+        if os.path.exists(q):
+            return q
+    return p
+
+def service_name():
+    m = re.search(r"^  name: (\S+)$", rd("production.yaml") or "", re.M)
+    return m.group(1) if m else None
+
+def pin_digest(data, slotted, name):
+    """sha256 of the file bytes; for a slot-bearing file the service name is first put back to the slot token."""
+    if slotted and name and name != SLOT:
+        data = data.replace(name.encode(), SLOT.encode())
+    return hashlib.sha256(data).hexdigest()
+
+def current_pins():
+    out, name = {}, service_name()
+    for f in PIN_FILES:
+        try:
+            with open(locate(f), "rb") as fh:
+                out[f] = pin_digest(fh.read(), f in PIN_SLOTTED, name)
+        except OSError:
+            out[f] = None
+    return out
+
+@rule("pins")
+def _():
+    cur = current_pins()
+    for f in PIN_FILES:
+        if cur[f] is None:
+            fail("pins", "%s is pinned infrastructure and is missing" % f)
+        elif PINS.get(f) != cur[f]:
+            fail("pins", "%s is pinned infrastructure: change it in the template and update its pin in the same change (make repin)" % f)
+    for f in sorted(set(PINS) - set(PIN_FILES)):
+        fail("pins", "the pin table names %s, which is not a pinned file" % f)
+    for d, allowed in INFRA_DIRS.items():
+        base = os.path.join(D, d)
+        listed = []
+        for root, _dirs, fs in os.walk(base):
+            listed += [os.path.relpath(os.path.join(root, x), base).replace(os.sep, "/") for x in fs]
+        for rel in sorted(listed):
+            f = d + "/" + rel
+            if rel not in allowed:
+                fail("pins", "%s is inside pinned infrastructure (%s/) but is not one of its files: %s" % (f, d, sorted(allowed)))
+
+@rule("build-output")
+def _():
+    """MSBuild auto-imports obj/<project>.*.props|targets: a TRACKED file under bin/ or obj/ is a build-config escape."""
+    inside = subprocess.run(["git", "-C", D, "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True).stdout.strip() == "true"
+    if inside:
+        tracked = subprocess.run(["git", "-C", D, "ls-files", "-z", "--", "."], capture_output=True, text=True).stdout.split("\0")
+        files = [f for f in tracked if f]
+    else:
+        files = []
+        for root, _d, fs in os.walk(D):
+            files += [os.path.relpath(os.path.join(root, f), D).replace(os.sep, "/") for f in fs]
+    for f in sorted(files):
+        if {"bin", "obj"} & set(f.split("/")[:-1]):
+            fail("build-output", "%s is a file under bin/ or obj/ (MSBuild imports obj/*.props and *.targets automatically): remove it" % f)
 
 @rule("files")
 def _():
     found = {f for f in walk_all() if MSBUILD_NAME.search(posixpath.basename(f)) or f.startswith(".config/")}
-    for f in sorted(found - set(PINNED)):
+    for f in sorted(found - set(PINNED) - set(PIN_FILES)):
         fail("files", "%s is outside the pinned build-file set (a nested/new MSBuild, editorconfig, props, targets, rsp, csproj or tool file must extend the pinned list and its rules first)" % f)
     for f in sorted(set(PINNED) - found):
         fail("files", "missing %s" % f)
     for f in OTHER_REQUIRED:
-        if not os.path.isfile(os.path.join(D, f)):
+        if not os.path.isfile(locate(f)):
             fail("files", "missing %s" % f)
 
 def no_condition(root, rel, r):
     for e in root.iter():
         if any(k.lower() == "condition" for k in e.attrib):
             fail(r, "%s: element %s carries a Condition" % (rel, e.tag))
-
-@rule("global-json")
-def _():
-    j = js("global.json", "global-json")
-    if j is None:
-        return
-    s = j.get("sdk") if isinstance(j, dict) else None
-    if set(j) != {"sdk"} or not isinstance(s, dict) or set(s) != {"version", "rollForward", "allowPrerelease"}:
-        return fail("global-json", "global.json must be exactly {sdk:{version,rollForward,allowPrerelease}}")
-    if not isinstance(s["version"], str) or not re.fullmatch(r"\d+\.\d+\.\d{3}", s["version"]):
-        fail("global-json", "sdk.version is not an exact SDK version (e.g. 10.0.404)")
-    if s["rollForward"] != "disable":
-        fail("global-json", "rollForward is not disable")
-    if s["allowPrerelease"] is not False:
-        fail("global-json", "allowPrerelease is not false")
-
-@rule("nuget-config")
-def _():
-    r = xml("nuget.config", "nuget-config")
-    if r is None:
-        return
-    if r.tag != "configuration" or [c.tag for c in r] != ["packageSources", "packageSourceMapping"]:
-        return fail("nuget-config", "nuget.config must hold exactly packageSources and packageSourceMapping")
-    srcs = list(r.find("packageSources"))
-    if not srcs or srcs[0].tag != "clear":
-        fail("nuget-config", "packageSources must start with <clear />")
-    adds = [s for s in srcs if s.tag == "add"]
-    if len(srcs) != 1 + len(adds) or len(adds) != 1:
-        fail("nuget-config", "exactly one package source is allowed after <clear />")
-    for a in adds:
-        if set(a.attrib) - {"key", "value", "protocolVersion"} or a.get("key") != "nuget.org" or a.get("value") != "https://api.nuget.org/v3/index.json":
-            fail("nuget-config", "the only source is nuget.org over https")
-    m = list(r.find("packageSourceMapping"))
-    if len(m) != 1 or m[0].get("key") != "nuget.org" or [(p.tag, p.get("pattern")) for p in m[0]] != [("package", "*")]:
-        fail("nuget-config", "package source mapping must map * to nuget.org")
 
 CENTRAL_PROPS = {"ManagePackageVersionsCentrally", "CentralPackageTransitivePinningEnabled"}
 
@@ -218,78 +277,7 @@ def _():
         if e.tag != "PackageVersion" or set(e.attrib) != {"Include", "Version"} or not EXACT.fullmatch(e.get("Version", "")):
             fail("central-packages", "%s is not an exact PackageVersion (no ranges, wildcards, prerelease, conditions)" % e.get("Include"))
 
-BUILD_REQ = {"TargetFramework": "net10.0", "Nullable": "enable", "ImplicitUsings": "enable", "TreatWarningsAsErrors": "true",
-    "WarningsNotAsErrors": "NU1900", "AnalysisLevel": "latest-all", "AnalysisMode": "All", "EnableNETAnalyzers": "true",
-    "EnforceCodeStyleInBuild": "true", "Deterministic": "true", "ContinuousIntegrationBuild": "true",
-    "RestorePackagesWithLockFile": "true", "RestoreLockedMode": "true", "NuGetAudit": "true", "NuGetAuditMode": "all",
-    "NuGetAuditLevel": "low", "SatelliteResourceLanguages": "en"}
 ANALYZERS = ["Meziantou.Analyzer", "Microsoft.CodeAnalysis.BannedApiAnalyzers"]
-
-@rule("build-props")
-def _():
-    root = xml("Directory.Build.props", "build-props")
-    if root is None:
-        return
-    no_condition(root, "Directory.Build.props", "build-props")
-    if root.tag != "Project" or root.attrib:
-        fail("build-props", "Directory.Build.props must be a bare <Project>")
-    got = {}
-    for g in root:
-        if g.tag not in ("PropertyGroup", "ItemGroup") or g.attrib:
-            fail("build-props", "child %s of Directory.Build.props is outside the allowlist (no Import, Target, UsingTask, Choose, Sdk)" % g.tag)
-            continue
-        if g.tag == "PropertyGroup":
-            for c in g:
-                if c.tag in got or c.attrib or len(c):
-                    fail("build-props", "property %s is repeated, has attributes or children" % c.tag)
-                got[c.tag] = (c.text or "").strip()
-    for k, v in BUILD_REQ.items():
-        if got.get(k) != v:
-            fail("build-props", "%s is %r, must be %r" % (k, got.get(k), v))
-    for k in got:
-        if k not in BUILD_REQ:
-            fail("build-props", "property %s is outside the allowlist" % k)
-    refs = [e for g in root.findall("ItemGroup") for e in g]
-    pk = sorted(e.get("Include") for e in refs if e.tag == "PackageReference")
-    if pk != ANALYZERS:
-        fail("build-props", "the analyzer set must be %s, got %s" % (ANALYZERS, pk))
-    for e in refs:
-        if e.tag == "PackageReference" and (dict(e.attrib) != {"Include": e.get("Include"), "PrivateAssets": "all"} or len(e)):
-            fail("build-props", "analyzer %s must be Include + PrivateAssets=all only" % e.get("Include"))
-        elif e.tag == "AdditionalFiles":
-            if dict(e.attrib) != {"Include": "$(MSBuildThisFileDirectory)BannedSymbols.txt"}:
-                fail("build-props", "AdditionalFiles must be exactly BannedSymbols.txt beside the props file")
-        elif e.tag != "PackageReference":
-            fail("build-props", "item %s is outside the allowlist" % e.tag)
-    if not any(e.tag == "AdditionalFiles" for e in refs):
-        fail("build-props", "BannedSymbols.txt is not wired as AdditionalFiles")
-
-EC_HEADERS = {"[*]", "[*.{csproj,props,slnx,json,yml,yaml,config}]", "[Makefile]", "[*.cs]"}
-EC_LINES = [re.compile(p) for p in (r"root = true", r"charset = utf-8", r"end_of_line = lf", r"insert_final_newline = true", r"indent_style = (space|tab)",
-    r"indent_size = [24]", r"trim_trailing_whitespace = true", r"csharp_style_namespace_declarations = file_scoped:error",
-    r"dotnet_style_qualification_for_field = false:error", r"csharp_style_var_(for_built_in_types|when_type_is_apparent|elsewhere) = true:error")]
-EC_SEVERITY = {".editorconfig": {"CA1303", "CA2007", "MA0004"},
-               "tests/.editorconfig": {"CA1515", "CA1707", "CA1861", "CA2234", "CA2000", "CA1822", "MA0002", "MA0006", "MA0023"}}
-
-@rule("editorconfig")
-def _():
-    for rel, allowed in EC_SEVERITY.items():
-        t = rd(rel, "editorconfig")
-        if t is None:
-            continue
-        for n, ln in enumerate(t.split("\n"), 1):
-            s = ln.strip()
-            if not s or s.startswith("#"):
-                continue
-            m = re.fullmatch(r"dotnet_diagnostic\.([A-Z]+[0-9]+)\.severity = (\w+)", s)
-            if m:
-                if m.group(2) != "none" or m.group(1) not in allowed:
-                    fail("editorconfig", "%s:%d: %s severity %s is not allowlisted" % (rel, n, m.group(1), m.group(2)))
-            elif s.startswith("["):
-                if s not in EC_HEADERS:
-                    fail("editorconfig", "%s:%d: section %s is not allowlisted" % (rel, n, s))
-            elif not any(p.fullmatch(s) for p in EC_LINES):
-                fail("editorconfig", "%s:%d: %r is outside the allowlist (analyzer behaviour is not configurable here)" % (rel, n, s[:60]))
 
 PROPS_OK = {"OutputType": {"Exe", "Library"}, "InvariantGlobalization": {"true"}, "UseAppHost": {"false"}, "IsPackable": {"false"}, "IsTestProject": {"true"}}
 ITEM_ATTRS = {"ProjectReference": {"Include"}, "PackageReference": {"Include"}, "FrameworkReference": {"Include"}, "Using": {"Include"},
@@ -334,6 +322,8 @@ def _():
                         fail("project-props", "%s: item %s is outside the allowlist" % (rel, it.tag)); continue
                     if set(it.attrib) - ITEM_ATTRS[it.tag] or "Include" not in it.attrib:
                         fail("project-props", "%s: %s carries attributes outside the allowlist (%s) (versions are central)" % (rel, it.tag, sorted(set(it.attrib) - ITEM_ATTRS[it.tag])))
+                    if it.tag == "FrameworkReference" and not (rel.endswith("Svc.Shell.csproj") or (rel.endswith("Svc.Tests.csproj") and it.get("Include") == "Microsoft.AspNetCore.App")):
+                        fail("project-props", "%s: FrameworkReference is allowed in the shell project only (and Microsoft.AspNetCore.App in the test project, which hosts the shell)" % rel)
                     if it.tag == "Content":
                         if dict(it.attrib) != CONTENT_PIN or "tests/" not in rel:
                             fail("project-props", "%s: Content must be exactly the pinned observability copy in the test project" % rel)
@@ -374,8 +364,27 @@ def _():
     if t is None or "GetReferencedAssemblies" not in t or "DoesNotContain" not in t:
         fail("zones", "no boundary test (tests/Svc.Tests/Architecture/BoundaryTests.cs must assert the referenced assemblies)")
 
+def hole_end(s, j):
+    """Index just past the `}` closing the interpolation hole whose `{` is at s[j] (nesting and quotes counted)."""
+    depth, n = 0, len(s)
+    while j < n:
+        c = s[j]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        elif c == '"':
+            j += 1
+            while j < n and s[j] != '"':
+                j += 2 if s[j] == "\\" else 1
+        j += 1
+    return n
+
 def strip_cs(s):
-    """Blank comments and the CONTENT of string/char literals (newlines kept), leave code and directives."""
+    """Blank comments and the CONTENT of string/char literals (newlines kept); the code inside interpolation holes
+    ($"{...}") is KEPT, so a banned call hidden in a hole is still seen. Directives stay."""
     out, i, n = [], 0, len(s)
     while i < n:
         c = s[i]
@@ -387,29 +396,38 @@ def strip_cs(s):
             j = s.find("*/", i + 2)
             j = n if j < 0 else j + 2
             out.append("\n" * s.count("\n", i, j)); i = j
-        elif re.match(r'[$@]*"""', s[i:i + 6]):
-            st = s.index('"""', i); q = 3
-            while s.startswith('"', st + q):
-                q += 1
-            j = s.find('"' * q, st + q)
-            j = n if j < 0 else j + q
-            out.append('""' + "\n" * s.count("\n", i, j)); i = j
-        elif c == '"' or re.match(r'[$@]+"', s[i:i + 3]):
-            verbatim = "@" in s[i:s.index('"', i)]
-            st = s.index('"', i); j = st + 1
+        elif re.match(r'[$@]*"""', s[i:i + 6]) or c == '"' or re.match(r'[$@]+"', s[i:i + 3]):
+            prefix = s[i:s.index('"', i)]
+            interp, verbatim = "$" in prefix, "@" in prefix
+            st = s.index('"', i)
+            raw = s.startswith('"""', st)
+            q = 3 if raw else 1
+            if raw:
+                while s.startswith('"', st + q):
+                    q += 1
+            j = st + q
+            keep = []
             while j < n:
-                if verbatim and s.startswith('""', j):
-                    j += 2
+                if raw:
+                    if s.startswith('"' * q, j):
+                        j += q
+                        break
+                elif verbatim and s.startswith('""', j):
+                    j += 2; continue
                 elif not verbatim and s[j] == "\\":
-                    j += 2
+                    j += 2; continue
                 elif s[j] == '"':
                     j += 1
                     break
                 elif s[j] == "\n" and not verbatim:
                     break
-                else:
-                    j += 1
-            out.append('""' + "\n" * s.count("\n", i, j)); i = j
+                if interp and s[j] == "{":
+                    if s.startswith("{{", j):
+                        j += 2; continue
+                    k = hole_end(s, j)
+                    keep.append(" " + strip_cs(s[j + 1:k - 1]) + " "); j = k; continue
+                j += 1
+            out.append('""' + "".join(keep) + "\n" * s.count("\n", i, j)); i = j
         elif c == "'":
             j = i + 1
             while j < n and s[j] != "'" and s[j] != "\n":
@@ -447,7 +465,14 @@ PRAGMA_OK = {("src/Svc.Shell/Platform/ServiceConfig.cs", "RS0030")}
 @rule("suppressions")
 def _():
     for f in all_cs():
-        code = strip_cs(rd(f) or "")
+        raw = rd(f) or ""
+        if re.search(r"(?i)(//|/\*)\s*<\s*auto-?generated", raw):
+            fail("suppressions", "%s carries an <auto-generated> header (Roslyn skips analyzers and nullable analysis there)" % f)
+        if re.search(r"(?i)\.(g|generated|designer)\.cs$", f):
+            fail("suppressions", "%s is a generated-code file name (*.g.cs, *.generated.cs, *.designer.cs are skipped by the analyzers)" % f)
+        code = strip_cs(raw)
+        if re.search(r"\b(GeneratedCode|CompilerGenerated)(Attribute)?\b", code):
+            fail("suppressions", "%s uses GeneratedCode/CompilerGenerated (generated-code attributes exempt a type from the analyzers)" % f)
         for n, ln in enumerate(code.split("\n"), 1):
             s = ln.strip()
             if s.startswith("#"):
@@ -545,254 +570,6 @@ def _():
         if cfg.count('"%s"' % k) < 2:
             fail("config-keys", "%s is listed in Keys but never parsed" % k)
 
-IMAGE_PIN = {"SDK_IMAGE": r"mcr\.microsoft\.com/dotnet/sdk:10\.0@sha256:[0-9a-f]{64}",
-             "RUNTIME_IMAGE": r"mcr\.microsoft\.com/dotnet/aspnet:10\.0-noble-chiseled@sha256:[0-9a-f]{64}"}
-
-@rule("image-digest")
-def _():
-    t = rd("image.lock", "image-digest")
-    im = {}
-    for ln in (t or "").split("\n"):
-        if ln.startswith("#") or not ln.strip():
-            continue
-        m = re.fullmatch(r"([A-Z_]+)=(\S+)", ln)
-        if not m:
-            fail("image-digest", "image.lock line %r is not KEY=value" % ln[:40]); continue
-        if m.group(1) in im:
-            fail("image-digest", "duplicate key %s" % m.group(1))
-        im[m.group(1)] = m.group(2)
-    if set(im) != set(IMAGE_PIN):
-        fail("image-digest", "image.lock keys must be exactly SDK_IMAGE and RUNTIME_IMAGE, got %s" % sorted(im))
-    for k, v in im.items():
-        if k in IMAGE_PIN and not re.fullmatch(IMAGE_PIN[k], v):
-            fail("image-digest", "%s is not the pinned registry/repository:tag@sha256:<digest> (mcr.microsoft.com/dotnet/%s)" % (k, "sdk:10.0" if k == "SDK_IMAGE" else "aspnet:10.0-noble-chiseled"))
-
-DOCKER_OK = {"ARG", "FROM", "WORKDIR", "COPY", "RUN", "USER", "ENV", "EXPOSE", "STOPSIGNAL", "HEALTHCHECK", "ENTRYPOINT"}
-
-@rule("dockerfile")
-def _():
-    t = rd("Dockerfile", "dockerfile")
-    if t is None:
-        return
-    lines = [l.strip() for l in re.sub(r"\\\n", " ", t).split("\n") if l.strip() and not l.strip().startswith("#")]
-    for l in lines:
-        if l.split(None, 1)[0].upper() not in DOCKER_OK:
-            fail("dockerfile", "instruction %r is outside the allowlist" % l.split(None, 1)[0])
-    args = [l for l in lines if l.upper().startswith("ARG ")]
-    if sorted(args) != ["ARG RUNTIME_IMAGE", "ARG SDK_IMAGE"]:
-        fail("dockerfile", "the only ARGs are `ARG SDK_IMAGE` and `ARG RUNTIME_IMAGE`, with no default (an image replaced without the digest check): %s" % args)
-    froms = [i for i, l in enumerate(lines) if l.upper().startswith("FROM ")]
-    if len(froms) != 2 or not re.fullmatch(r"FROM \$\{SDK_IMAGE\}( AS build)?", lines[froms[0]]) or lines[froms[1]] != "FROM ${RUNTIME_IMAGE}":
-        return fail("dockerfile", "FROM must be exactly the build stage from ${SDK_IMAGE} and the final runtime stage from ${RUNTIME_IMAGE}: %s" % [lines[i] for i in froms])
-    if any(i < froms[0] and not lines[i].startswith("ARG ") for i in range(froms[0])):
-        fail("dockerfile", "only ARG may precede the first FROM")
-    run_stage = lines[froms[1] + 1:]
-    users = [l for l in run_stage if l.upper().startswith("USER ")]
-    if not users or any(not re.fullmatch(r"USER [1-9][0-9]{3,}", u) for u in users):
-        fail("dockerfile", "every USER in the runtime stage must be a numeric non-root id (>= 1000); at least one is required: %s" % users)
-    if any(l.upper().startswith("RUN ") for l in run_stage):
-        fail("dockerfile", "the runtime stage runs nothing (no RUN after the final FROM)")
-    for l in lines:
-        if l.upper().startswith("RUN ") and not l.startswith("RUN dotnet "):
-            fail("dockerfile", "RUN %r: the build stage only runs dotnet restore/publish" % l[4:40])
-        if l.startswith("COPY ") and "--from=" in l and not l.startswith("COPY --from=build "):
-            fail("dockerfile", "COPY --from must name the build stage only: %r" % l[:50])
-        if l.startswith("ENV "):
-            for kv in l[4:].split():
-                if kv.split("=")[0] not in ("SVC_HOST", "SVC_PORT", "DOTNET_EnableDiagnostics"):
-                    fail("dockerfile", "ENV %s is outside the allowlist" % kv.split("=")[0])
-    ep = [l for l in lines if l.startswith("ENTRYPOINT")]
-    if len(ep) != 1 or ep[0] != 'ENTRYPOINT ["dotnet", "Svc.Shell.dll"]':
-        fail("dockerfile", "ENTRYPOINT must be the exec form of dotnet Svc.Shell.dll")
-    if not [l for l in lines if l.startswith("HEALTHCHECK") and "--healthcheck" in l]:
-        fail("dockerfile", "no HEALTHCHECK running the binary's --healthcheck mode")
-    if "EXPOSE 8080" not in lines or "STOPSIGNAL SIGTERM" not in lines:
-        fail("dockerfile", "EXPOSE 8080 and STOPSIGNAL SIGTERM are required")
-    if not any(l.startswith("COPY --from=build ") for l in run_stage):
-        fail("dockerfile", "the runtime stage does not copy from the build stage")
-
-# Every dotnet command line the unit may contain, as argv after `dotnet`. Anything else (any -p:, /p:, --property,
-# a missing flag, a different order, any case) is not in this list and fails.
-D_RESTORE = ("restore", "Svc.slnx", "--locked-mode")
-D_RELOCK = ("restore", "Svc.slnx", "-p:RestoreLockedMode=false", "--force-evaluate")
-D_TOOL = ("tool", "restore")
-D_STRY = [("tool", "run", "dotnet-stryker", "-f", "stryker-core.json"), ("tool", "run", "dotnet-stryker", "-f", "stryker-orchestration.json")]
-D_FMT = ("format", "Svc.slnx", "--verify-no-changes", "--no-restore")
-D_BUILD = ("build", "Svc.slnx", "-c", "Release", "--no-restore", "-warnaserror")
-D_TEST = ("test", "Svc.slnx", "-c", "Release", "--no-build", "--no-restore")
-D_ARCH = ("test", "tests/Svc.Tests/Svc.Tests.csproj", "-c", "Release", "--no-build", "--no-restore", "--filter", "FullyQualifiedName~Svc.Tests.Architecture")
-D_AUDIT = ("list", "Svc.slnx", "package", "--vulnerable", "--include-transitive")
-D_IMG_RESTORE = ("restore", "src/Svc.Shell/Svc.Shell.csproj", "--locked-mode")
-D_IMG_PUBLISH = ("publish", "src/Svc.Shell/Svc.Shell.csproj", "-c", "Release", "--no-restore", "-o", "/out")
-D_RUN = [("Svc.Shell.dll",), ("Svc.Shell.dll", "--healthcheck")]
-D_ALLOWED = {D_RESTORE, D_TOOL, D_FMT, D_BUILD, D_TEST, D_ARCH, D_AUDIT, D_IMG_RESTORE, D_IMG_PUBLISH, *D_STRY, *D_RUN}
-EXPECT = {"restore": [D_RESTORE, D_TOOL], "format": [D_FMT], "build": [D_BUILD], "test": [D_TEST], "test-architecture": [D_ARCH],
-          "mutate": D_STRY, "relock": [D_RELOCK], "audit": [], "image": [], "preflight": []}
-
-def dotnet_calls(rel, text):
-    """Yield (make-target-or-None, argv, line) for every `dotnet` invocation in a build file."""
-    text = re.sub(r"\\\n", " ", text)
-    target = None
-    for line in text.split("\n"):
-        st = line.strip()
-        if not st or st.startswith("#"):
-            continue
-        if rel in ("Makefile", "unit.mk"):
-            m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):(?!=)", line)
-            if m:
-                target = m.group(1)
-            if line.startswith("\t"):
-                st = re.sub(r"^[@+-]+", "", st).strip()
-            st = st.replace("$(SLN)", "Svc.slnx")
-        if rel == "Dockerfile" and st.upper().startswith(("ENTRYPOINT", "HEALTHCHECK", "CMD")):
-            st = re.sub(r'[\[\],]', " ", st)
-        for seg in re.split(r"&&|\|\||;|\||\$\(|\)|`|'|\{|\}", st):
-            seg = seg.strip()
-            if re.match(r"(echo|printf)\b", seg):
-                continue
-            m = re.search(r"(?:^|\s)dotnet(?:\s+(.*))?$", seg)
-            if not m:
-                continue
-            try:
-                argv = shlex.split(m.group(1) or "")
-            except ValueError:
-                argv = ["<unparseable>"]
-            argv = tuple(a for a in argv if not re.fullmatch(r"\d?>&?\d?", a))
-            yield target, argv, line.strip()
-
-def build_files():
-    fs = ["Makefile", "unit.mk", "Dockerfile", ".github/workflows/dotnet-unit.yml"] + [f for f in walk_all() if f.startswith("gates/") and f.endswith(".sh") and f != "gates/unit-check.sh"]
-    return [f for f in fs if os.path.isfile(os.path.join(D, f))]
-
-@rule("commands")
-def _():
-    for rel in build_files():
-        for target, argv, line in dotnet_calls(rel, rd(rel) or ""):
-            if argv == D_RELOCK:
-                if target != "relock":
-                    fail("commands", "%s: the unlocked restore runs outside the relock target: %s" % (rel, line[:70]))
-            elif argv not in D_ALLOWED:
-                fail("commands", "%s: `dotnet %s` is not a pinned command line (flags are an exact allowlist: no -p:/--property, no extra flag)" % (rel, " ".join(argv)[:90]))
-    g = rd("gates/in-dotnet.sh") or ""
-    if re.search(r"-p:|/p:|--property|RestoreLockedMode", g):
-        fail("commands", "gates/in-dotnet.sh passes an MSBuild property")
-
-MAKE_VARS = {"SHELL", "UNIT_DIR", "IN", "SLN", "IMAGE", ".DEFAULT_GOAL"}
-
-@rule("makefile")
-def _():
-    mk, um = rd("Makefile", "makefile"), rd("unit.mk", "makefile")
-    if mk is None or um is None:
-        return
-    tg, cur, sln, inn = {}, None, [], []
-    for ln in re.sub(r"\\\n", " ", mk + "\n" + um).split("\n"):
-        if ln.startswith("\t"):
-            if cur is not None:
-                tg[cur]["rec"].append(ln[1:])
-            continue
-        s = ln.strip()
-        if not s or s.startswith("#"):
-            continue
-        va = re.match(r"^([A-Za-z_.][A-Za-z0-9_.]*)\s*(:=|\?=|=|\+=|::=)\s*(.*)$", ln)
-        if va:
-            if va.group(1) not in MAKE_VARS:
-                fail("makefile", "variable %s is outside the allowlist" % va.group(1))
-            if va.group(1) == "SLN":
-                sln.append(va.group(3).strip())
-            if va.group(1) == "IN":
-                inn.append(va.group(3).strip())
-            cur = None
-            continue
-        m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$", ln)
-        if m:
-            cur = m.group(1)
-            tg[cur] = {"pre": m.group(2).split("#")[0].split(), "rec": []}
-        elif re.match(r"^\.(PHONY|NOTPARALLEL):", ln) or re.match(r"^include\s+\$\(UNIT_DIR\)unit\.mk$", s):
-            cur = None
-        else:
-            fail("makefile", "line %r is outside the allowlist (no override, export, ifeq, define, eval, other include)" % s[:50])
-    if sln != ["Svc.slnx"]:
-        fail("makefile", "SLN must be defined exactly once as Svc.slnx (it is substituted into the pinned commands): %s" % sln)
-    if inn != ["$(UNIT_DIR)gates/in-dotnet.sh"]:
-        fail("makefile", "IN must be defined exactly once as the pinned gates/in-dotnet.sh: %s" % inn)
-    need = {"check-fast": {"preflight", "restore", "format", "build", "test"}, "verify": {"check-fast", "verify-lanes"},
-            "verify-lanes": {"restore", "build", "test-architecture", "mutate", "audit"}}
-    for k, pre in need.items():
-        if k not in tg:
-            fail("makefile", "target %s missing" % k); continue
-        if set(tg[k]["pre"]) != pre:
-            fail("makefile", "%s must depend on exactly %s, has %s" % (k, sorted(pre), tg[k]["pre"]))
-    for k, v in tg.items():
-        for r in v["rec"]:
-            if re.match(r"^\s*[@+]*-", r) or "||" in r or re.search(r";\s*(true|:)\s*$", r):
-                fail("makefile", "target %s swallows a failure (leading -, ||, ; true): %r" % (k, r[:60]))
-        if k in EXPECT:
-            calls = [argv for _t, argv, _l in dotnet_calls("unit.mk", "\n".join([k + ":"] + ["\t" + r for r in v["rec"]]))]
-            if calls != EXPECT[k]:
-                fail("makefile", "target %s runs dotnet %s, expected %s" % (k, calls, EXPECT[k]))
-    for k, f in (("audit", "gates/audit.sh"), ("preflight", "gates/unit-check.sh")):
-        if k not in tg or not any(f in r for r in tg[k]["rec"]):
-            fail("makefile", "target %s does not run %s" % (k, f))
-    for k in ("restore", "format", "build", "test", "test-architecture", "mutate", "audit", "relock"):
-        if k in tg and not all(r.startswith("$(IN) ") or r.startswith("@echo") for r in tg[k]["rec"]):
-            fail("makefile", "target %s has a recipe line outside gates/in-dotnet.sh" % k)
-    if "image" in tg and not any("--build-arg SDK_IMAGE=\"$$(sed -n 's/^SDK_IMAGE=//p' image.lock)\"" in r and "--build-arg RUNTIME_IMAGE=\"$$(sed -n 's/^RUNTIME_IMAGE=//p' image.lock)\"" in r for r in tg["image"]["rec"]):
-        fail("makefile", "image target must take both images from image.lock")
-
-TOOLS_KEYS = {"project", "test-projects", "reporters", "thresholds", "concurrency", "mutation-level"}
-STRYKER_BREAK_MIN = 75
-
-@rule("tools")
-def _():
-    j = js(".config/dotnet-tools.json", "tools")
-    if isinstance(j, dict):
-        tools = j.get("tools")
-        if set(j) != {"version", "isRoot", "tools"} or not isinstance(tools, dict) or set(tools) != {"dotnet-stryker"}:
-            fail("tools", "dotnet-tools.json must be {version,isRoot,tools} with exactly dotnet-stryker")
-        else:
-            for n, e in tools.items():
-                if not isinstance(e, dict) or set(e) != {"version", "commands", "rollForward"} or not EXACT.fullmatch(str(e.get("version", ""))) or e.get("rollForward") is not False:
-                    fail("tools", "tool %s needs an exact version, commands and rollForward false" % n)
-    for z in ("core", "orchestration"):
-        s = js("tests/Svc.Tests/stryker-%s.json" % z, "tools")
-        c = s.get("stryker-config") if isinstance(s, dict) else None
-        if not isinstance(s, dict) or set(s) != {"stryker-config"} or not isinstance(c, dict):
-            fail("tools", "stryker-%s.json must be exactly {stryker-config: {...}}" % z); continue
-        for k in sorted(set(c) - TOOLS_KEYS):
-            fail("tools", "stryker-%s.json key %s is outside the allowlist (no since, mutate, ignore-*, test-case-filter, ...)" % (z, k))
-        if c.get("mutation-level") != "Standard":
-            fail("tools", "stryker-%s.json mutation-level must be Standard, got %r" % (z, c.get("mutation-level")))
-        th = c.get("thresholds")
-        if not isinstance(th, dict) or set(th) != {"high", "low", "break"} or not all(isinstance(v, int) for v in th.values()):
-            fail("tools", "stryker-%s.json thresholds must be {high, low, break} integers" % z)
-        elif th["break"] < STRYKER_BREAK_MIN or not (th["break"] <= th["low"] <= th["high"] <= 100):
-            fail("tools", "stryker-%s.json break threshold %r is below the pinned %d (or the thresholds are not ordered)" % (z, th["break"], STRYKER_BREAK_MIN))
-        if c.get("project") != "Svc.%s.csproj" % z.capitalize() or c.get("test-projects") != ["Svc.Tests.csproj"]:
-            fail("tools", "stryker-%s.json must mutate Svc.%s.csproj against Svc.Tests.csproj only" % (z, z.capitalize()))
-        if not isinstance(c.get("concurrency"), int) or not 1 <= c["concurrency"] <= 4 or not isinstance(c.get("reporters"), list) or not set(c["reporters"]) <= {"progress", "json", "cleartext"}:
-            fail("tools", "stryker-%s.json concurrency/reporters are outside the allowlist" % z)
-
-BANNED_REQ = ["M:System.DateTime.get_Now()", "M:System.DateTime.get_UtcNow()", "M:System.DateTimeOffset.get_Now()", "M:System.DateTimeOffset.get_UtcNow()",
-              "T:System.Random", "M:System.Guid.NewGuid()", "M:System.Environment.GetEnvironmentVariable(System.String)", "M:System.Environment.GetEnvironmentVariables()"]
-
-@rule("banned-symbols")
-def _():
-    t = rd("BannedSymbols.txt", "banned-symbols")
-    if t is None:
-        return
-    entries = []
-    for ln in t.split("\n"):
-        s = ln.strip()
-        if not s or s.startswith("//"):
-            continue
-        entries.append(s.split(";", 1)[0].strip())
-    for r in BANNED_REQ:
-        if r not in entries:
-            fail("banned-symbols", "%s is not an ENTRY of BannedSymbols.txt (a comment does not ban anything)" % r)
-    for e in entries:
-        if e not in BANNED_REQ:
-            fail("banned-symbols", "entry %s is not in the pinned list (extend the list in the check with it)" % e)
-
 def yaml_names(rel, r):
     t = rd(rel, r)
     return re.findall(r"^- name: (\S+)$", t, re.M) if t is not None else []
@@ -825,8 +602,8 @@ def _():
     t = rd("production.yaml", "production-yaml")
     if t is None:
         return
-    if not re.search(r"^  language: dotnet$", t, re.M) or "<SERVICE>" not in t:
-        fail("production-yaml", "service.language must be dotnet and name the <SERVICE> slot")
+    if not re.search(r"^  language: dotnet$", t, re.M) or not re.search(r"^  name: \S+$", t, re.M):
+        fail("production-yaml", "service.language must be dotnet and carry a `  name:` line")
     ids = re.findall(r"^      ([a-z_]+): (tests/\S+?)::(\S+)$", t, re.M)
     if len(ids) < 10:
         fail("production-yaml", "only %d test ids parsed" % len(ids))
@@ -857,13 +634,6 @@ def _():
         if p not in have:
             fail("gitignore", "%s is not ignored" % p)
 
-@rule("dockerignore")
-def _():
-    have = {l.strip() for l in (rd(".dockerignore", "dockerignore") or "").split("\n")}
-    for p in ("**/bin/", "**/obj/", ".cache/", ".git/"):
-        if p not in have:
-            fail("dockerignore", "%s is not excluded from the image build context (a bare obj/ matches the root only)" % p)
-
 def glob_re(g):
     out, i = "", 0
     while i < len(g):
@@ -874,134 +644,6 @@ def glob_re(g):
         else:
             out += re.escape(g[i]); i += 1
     return re.compile(out + r"\Z")
-
-def yaml_load(text):
-    lines = []
-    for raw in text.split("\n"):
-        if raw.strip() and not raw.lstrip().startswith("#"):
-            lines.append([len(raw) - len(raw.lstrip(" ")), raw.strip()])
-    def scalar(v):
-        v = v.strip()
-        if v[:1] in "\"'":
-            end = v.find(v[0], 1)
-            if end < 0:
-                raise ValueError("unterminated quote")
-            return v[1:end]
-        v = re.split(r"\s#", v, maxsplit=1)[0].strip()
-        if v.startswith("[") and v.endswith("]"):
-            return [scalar(x) for x in v[1:-1].split(",") if x.strip()]
-        return v
-    pos = [0]
-    def parse(indent):
-        if lines[pos[0]][1].startswith("- "):
-            res = []
-            while pos[0] < len(lines) and lines[pos[0]][0] == indent and lines[pos[0]][1].startswith("- "):
-                content = lines[pos[0]][1][2:]
-                if re.match(r"^[^\s\"'\[:][^:]*:(\s|$)", content):
-                    lines[pos[0]] = [indent + 2, content]
-                    res.append(parse(indent + 2))
-                else:
-                    res.append(scalar(content)); pos[0] += 1
-            return res
-        res = {}
-        while pos[0] < len(lines) and lines[pos[0]][0] == indent and not lines[pos[0]][1].startswith("- "):
-            m = re.match(r"^([^\s\"':][^:]*?):(?:\s+(.*))?$", lines[pos[0]][1])
-            if not m:
-                raise ValueError("unparsed line %r" % lines[pos[0]][1][:40])
-            key, val = m.group(1), m.group(2)
-            if key in res:
-                raise ValueError("duplicate key %s" % key)
-            pos[0] += 1
-            if val is None or val == "":
-                nxt = lines[pos[0]] if pos[0] < len(lines) else None
-                if nxt and (nxt[0] > indent or (nxt[0] == indent and nxt[1].startswith("- "))):
-                    res[key] = parse(nxt[0])
-                else:
-                    res[key] = None
-            elif val in ("|", ">", "|-", ">-"):
-                buf = []
-                while pos[0] < len(lines) and lines[pos[0]][0] > indent:
-                    buf.append(lines[pos[0]][1]); pos[0] += 1
-                res[key] = "\n".join(buf)
-            else:
-                res[key] = scalar(val)
-        return res
-    if not lines:
-        raise ValueError("empty")
-    out = parse(lines[0][0])
-    if pos[0] != len(lines):
-        raise ValueError("trailing content at %r" % lines[pos[0]][1][:40])
-    return out
-
-def walk_yaml(v, path=()):
-    if isinstance(v, dict):
-        for k, x in v.items():
-            yield path + (k,), x
-            yield from walk_yaml(x, path + (k,))
-    elif isinstance(v, list):
-        for x in v:
-            yield from walk_yaml(x, path)
-
-GUARD_OK = [r'if \[ -n "\$UNIT_DIR" \] && \[ "\$UNIT_DIR" != "\." \]; then echo "unit=true" >> "\$GITHUB_OUTPUT"',
-            r'elif \[ -f Svc\.slnx \] && \[ -f image\.lock \]; then echo "unit=true" >> "\$GITHUB_OUTPUT"',
-            r'else echo "unit=false" >> "\$GITHUB_OUTPUT"; fi']
-RUN_OK = {"make check-fast", "make verify-lanes", "make audit"}
-
-@rule("workflow")
-def _():
-    t = rd(".github/workflows/dotnet-unit.yml", "workflow")
-    if t is None:
-        return
-    try:
-        y = yaml_load(t)
-    except (ValueError, IndexError) as e:
-        return fail("workflow", "the workflow does not parse in the supported YAML subset: %s" % e)
-    if not isinstance(y, dict) or y.get("name") != "dotnet-unit" or not isinstance(y.get("jobs"), dict):
-        return fail("workflow", "the workflow has no name/jobs")
-    if y.get("permissions") != {"contents": "read"}:
-        fail("workflow", "top-level permissions must be exactly {contents: read}")
-    for jn, job in y["jobs"].items():
-        if not isinstance(job, dict) or "permissions" in job:
-            fail("workflow", "job %s declares permissions (only the pinned top-level map is allowed)" % jn)
-    for jn in ("check-fast", "verify", "nightly"):
-        if jn not in y["jobs"]:
-            fail("workflow", "job %s is missing" % jn)
-    stripped = "\n".join(l for l in t.split("\n") if not l.lstrip().startswith("#"))
-    if re.search(r"(?i)secrets\s*(\.|\[|:)|pull_request_target|workflow_run", stripped):
-        fail("workflow", "the workflow reads secrets (any spelling) or runs on pull_request_target/workflow_run")
-    for path, val in walk_yaml(y):
-        key = path[-1]
-        if key == "uses" and not (isinstance(val, str) and re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", val)):
-            fail("workflow", "uses %r is not pinned by a 40-hex commit SHA" % val)
-        if key == "continue-on-error":
-            fail("workflow", "continue-on-error is refused")
-        if key == "if" and isinstance(val, str) and re.sub(r"[\s${}'\"]", "", val).lower() in ("false", "0"):
-            fail("workflow", "an `if` that is always false disables a step or job")
-        if key == "run" and len(path) >= 2 and path[-2] == "defaults":
-            if val != {"working-directory": "${{ inputs.working-directory || '.' }}"}:
-                fail("workflow", "defaults.run must only set the working directory")
-        elif key == "run":
-            if not isinstance(val, str):
-                fail("workflow", "a run step is not a string")
-            elif val.strip() not in RUN_OK:
-                lines = [l.strip() for l in val.split("\n") if l.strip()]
-                if not (lines and all(any(re.fullmatch(p, l) for p in GUARD_OK) for l in lines)):
-                    fail("workflow", "run step %r is not an allowlisted make command or the pinned guard" % val[:50])
-    on = y.get("on")
-    for ev in ("pull_request", "push"):
-        sec = on.get(ev) if isinstance(on, dict) else None
-        paths = sec.get("paths") if isinstance(sec, dict) else None
-        if not isinstance(paths, list):
-            fail("workflow", "on.%s.paths is missing" % ev); continue
-        rx = [glob_re(g) for g in paths]
-        for f in TRIGGERS:
-            if not any(r.match(f) for r in rx):
-                fail("workflow", "on.%s.paths does not cover %s (a change there would skip CI)" % (ev, f))
-    if "NuGet" not in t or "packages.lock.json" not in t or "actions/cache@" not in t:
-        fail("workflow", "no NuGet package cache keyed by the lock files")
-    runs = {jn: [s.get("run") for s in job.get("steps", []) if isinstance(s, dict) and s.get("run") in RUN_OK] for jn, job in y["jobs"].items() if isinstance(job, dict)}
-    if runs.get("verify") != ["make verify-lanes"] or runs.get("check-fast") != ["make check-fast"]:
-        fail("workflow", "check-fast must run `make check-fast` and verify `make verify-lanes` (verify must not repeat check-fast)")
 
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|xox[abp]-[0-9A-Za-z-]{10,}")
 
@@ -1037,7 +679,7 @@ def _():
         fail("manifest", "unit must be {kind: service, language: dotnet}")
     if set(m.get("slots", {})) != {"SERVICE"}:
         fail("manifest", "slots must be exactly SERVICE (every slot must be used in the template)")
-    elif "<SERVICE>" not in "".join(rd(f) or "" for f in ("production.yaml", "README.md")):
+    elif SLOT not in "".join(rd(f) or "" for f in ("production.yaml", "README.md")):
         fail("manifest", "the SERVICE slot is not used in the template")
     pl = m.get("placement", {})
     pats = [glob_re(g) for g in pl]
@@ -1049,6 +691,24 @@ def _():
     for ex in ("**/bin/**", "**/obj/**", "**/.cache/**"):
         if ex not in m.get("exclude", []):
             fail("manifest", "exclude lacks %s" % ex)
+
+if REPIN:
+    cur = current_pins()
+    if None in cur.values():
+        print("repin: missing pinned file(s): %s" % [f for f, v in cur.items() if v is None]); sys.exit(1)
+    for f in PIN_FILES:
+        if PINS.get(f) != cur[f]:
+            print("%s %s -> %s" % (f, (PINS.get(f) or "(none)")[:12], cur[f][:12]))
+    if cur == PINS:
+        print("repin: no pin changed")
+    else:
+        src = open(SELF, encoding="utf-8").read()
+        block = "# BEGIN PINS\nPINS = {\n" + "".join('    "%s": "%s",\n' % (f, cur[f]) for f in PIN_FILES) + "}\n# END PINS"
+        new = re.sub(r"# BEGIN PINS\n.*?# END PINS", lambda _m: block, src, count=1, flags=re.S)
+        with open(SELF, "w", encoding="utf-8") as fh:
+            fh.write(new)
+        print("repin: %s rewritten" % SELF)
+    sys.exit(0)
 
 names = [ONLY] if ONLY else list(RULES)
 if ONLY and ONLY not in RULES:

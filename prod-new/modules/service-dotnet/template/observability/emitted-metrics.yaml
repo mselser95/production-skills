@@ -6,18 +6,21 @@
 #   labels - closed label set, [] if none
 
 - name: svc_build_info
+  help: Build info; the value is always 1.
   type: gauge
   labels: [revision]
   note: >
     Build-info convention: the value is always 1 and the signal lives in the label.
 
 - name: svc_commands_total
+  help: Ledger commands by command and outcome.
   type: counter
   labels: [command, outcome]
   note: >
     Ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid).
 
 - name: svc_ledger_balance_minor
+  help: The ledger balance in minor units.
   type: gauge
   labels: []
   note: >

@@ -27,6 +27,15 @@ public class LedgerServiceTests
     }
 
     [Fact]
+    public void Its_collaborators_are_required()
+    {
+        using var metrics = new LedgerMetrics("t");
+        var log = new ListLog();
+        Assert.Equal("log", Assert.Throws<ArgumentNullException>(() => new LedgerService(null!, metrics)).ParamName);
+        Assert.Equal("metrics", Assert.Throws<ArgumentNullException>(() => new LedgerService(log, null!)).ParamName);
+    }
+
+    [Fact]
     public void Rebuilds_its_state_from_the_log_on_construction()
     {
         using var metrics = new LedgerMetrics("t");
