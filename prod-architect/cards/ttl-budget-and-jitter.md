@@ -9,7 +9,7 @@ related: cache-aside-and-invalidation, stale-while-revalidate-and-origin-shield,
 ---
 ## When
 Preconditions: You have a staleness budget in seconds per key class, the replica lag that feeds the cache, and the origin cost of one miss (milliseconds and queries). [own: a TTL with none of the three is a guess]
-Scale: Applies to every cache entry; the spread matters most when more than 10000 keys are written in the same minute, as after a deploy or a bulk load. [own: 10000 keys over a 24 s expiry window is 417 expiries per second, against 10000 with none]
+Scale: Applies to every cache entry; the spread matters most when more than 10000 keys are written in the same second, as after a deploy or a bulk load. [own: 10000 keys over a 24 s expiry window is 417 expiries per second, against 10000 with none]
 ## Choose
 - Set the TTL from the budget, not from habit: TTL = staleness budget minus replica lag minus one typical refill time, so a 60 s budget with 5 s lag and 1 s refill gives 54 s. [own: 60 - 5 - 1 = 54 s]
 - Give each key class its own TTL by miss cost and change rate: seconds for hot mutable rows, minutes for derived summaries, hours only where an explicit invalidation exists. [own: lifetime is the worst-case time to correct an error without invalidation]
@@ -19,7 +19,7 @@ Scale: Applies to every cache entry; the spread matters most when more than 1000
 - The same TTL for every class, which makes the shortest budget the cost of all of them. [own: a 5 s budget applied to rarely changing data multiplies origin reads by 12 versus 60 s]
 - Spread so wide that the staleness budget is exceeded: the worst age is TTL x (1 + spread), so check that bound. [own: 60 s with 20 percent spread peaks at 72 s]
 ## Trade-offs
-A shorter TTL buys freshness and costs origin reads: at a 5 s TTL one key costs at most 12 loads a minute, at 60 s at most 1. Jitter costs a slightly shorter average life. Reverse a TTL when the hit ratio of a class stays below 80 percent for a week: the TTL is shorter than the reuse interval of its keys. [own: hit ratio under reuse is bounded by TTL over inter-arrival time]
+A shorter TTL buys freshness and costs origin reads: at a 5 s TTL one key costs at most 12 loads a minute, at 60 s at most 1. Symmetric jitter leaves the average life unchanged and shortens the shortest one by the spread. Reverse a TTL when the hit ratio of a class stays below 80 percent for a week: the TTL is shorter than the reuse interval of its keys. [own: hit ratio under reuse is bounded by TTL over inter-arrival time]
 ## Failure modes
 - Keys written together expire together: detect with a sawtooth in origin read rate whose period equals the TTL.
 - The budget was met on paper and violated through lag: detect with age-at-read samples above the budget.
