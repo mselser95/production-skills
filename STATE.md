@@ -3175,3 +3175,8 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Cache: master run 47790251470 (5eaae90c) saved gate-cache-v1-Linux-shardN-<sha> for 6 of 8 shards (~600-870 B each). First restore expected on master's run for c0f1a690: read it.
 - Batch 11 dispatched (Sonnet, worktrees .wt/b11-clickhouse, .wt/b11-opensearch, based on ddfcb76f): db-clickhouse, db-opensearch. CockroachDB deferred: its licence is no longer open source (house rule) — owner asked; candidates YugabyteDB / TiDB.
 - Housekeeping: ~25 old worktrees b8/* b9/* to remove after checking each branch is merged.
+
+## 2026-12-07 — content cache PROVEN end to end on a PR (run for PR #82 head 51b87256)
+- 9 suites served from the cache (shards restored gate-cache-v1-Linux-shardN-c0f1a690…; "gate-cache: HIT selftest:… cached PASS — proven at c0f1a690 …, Ns saved"), attest: "attested from cache: 9 suite(s)" and probe-selftests PASS over 107 suites. Savings are small so far (3-39 s per suite): next slices = the heavy suites outside modules.
+- PR #82 at 51b87256: CI 19/19, eval core leg 3m8s on the runner (was cancelled at 10 min) — but Opus NOT OK: the unmutated property case ran ZERO cells (empty filter argument read as "no cells"). Fix in progress; no merge.
+- Lesson: a change that speeds a test up is reviewed by COUNTING what the test executes, not by its colour.
