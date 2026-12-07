@@ -1,0 +1,8 @@
+vendor/bundle/
+coverage/
+.advisory-db/
+.bundle/ruby/
+.steep/
+*.gem
+.env
+.env.*

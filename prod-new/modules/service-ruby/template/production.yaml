@@ -1,0 +1,81 @@
+# production.yaml -- this unit's production contract (Ruby service). SEMANTIC FACTS ONLY: every threshold
+# and obligation is derived from the org tier policy (production-skills _shared/tier-policy.yaml).
+# <SERVICE>/<OWNER> are slots prod-new substitutes at scaffold time. Same schema as the other service
+# templates (service.language is `ruby`).
+#
+# Test ids below are `file::title` of a Minitest test, relative to this directory; the title is the
+# method name without `test_`, spaces for underscores. test/unit/test_provenance.rb checks that each id
+# names a file and a method that exist and that every test file opens with `# verifies:` clauses.
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: ruby
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness invariants). A real
+    service replaces this with its own ratified answer to prod-new's Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory journal behind the journal port; process lifetime only)
+    package: lib/svc/core, lib/svc/orchestration
+    verified:
+      conservation: test/unit/test_ledger_properties.rb::any sequence conserves and never goes negative
+      idempotency: test/unit/test_ledger_properties.rb::reapplying an admitted event changes nothing
+      no_overdraft: test/unit/test_ledger.rb::an uncovered withdrawal raises and leaves the state alone
+      amount_exactness: test/unit/test_amount.rb::format then parse is the identity
+      recovery_rebuild_from_log: test/unit/test_ledger_properties.rb::replaying the admitted log rebuilds the state
+      journal_before_state: test/unit/test_ledger_service.rb::a failing journal leaves the state unchanged
+      write_authn: test/unit/test_http_app.rb::writes without the exact bearer token are refused and do nothing
+      http_surface: test/unit/test_http_app.rb::deposit then read the balance
+      single_writer: test/unit/test_ledger_service.rb::rebuilds its state from the log on construction
+      refuses_bad_config: test/unit/test_config.rb::the error names the variable and never the rejected value
+      graceful_drain: test/unit/test_shutdown.rb::flips readiness first then hands over to the previous handler
+      in_flight_drain: test/unit/test_shutdown_inflight.rb::a request in flight completes readiness drops first and new connections are refused
+      histogram_exposition: test/unit/test_metrics.rb::a histogram exposes cumulative buckets sum and count
+      structured_logs: test/unit/test_log.rb::one json object per line with fields as data
+      trace_propagation: test/unit/test_tracing.rb::the incoming traceparent is continued and service spans nest under it
+      composition_wiring: test/unit/test_composition.rb::build wires the service and emits build info
+      observability_contract: test/contract/test_observability.rb::a real scrape exposes exactly the declared series and labels
+      zones_enforced: test/architecture/test_boundaries.rb::the zone gate finds no violation in lib
+      domain_is_pure: test/architecture/test_boundaries.rb::core alone loads without orchestration or shell
+      provenance_headers: test/unit/test_provenance.rb::every test file opens with a verifies header naming a declared clause
+
+implemented:
+  gates_exist: test/unit/test_provenance.rb::every gate names a real make target
+  provenance_ids: test/unit/test_provenance.rb::every test named in production yaml exists
+
+driven:
+  composition_root: lib/svc/shell/composition.rb#build
+  config: lib/svc/shell/config.rb#load
+  metrics: lib/svc/shell/metrics.rb#Metrics
+  shutdown: lib/svc/shell/shutdown.rb#install
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes wiring)
+      does. The decline lapses the moment a manifest is added.
+
+scalability:
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands. `make verify` includes
+# check-fast (RuboCop, Steep strict, the zone gate, tests with a line and branch coverage floor),
+# lock-check and lane coverage; `make audit` (bundler-audit, offline database) is a separate required
+# step. Mutation testing is NOT claimed: the coverage floor is the stated compensation.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"
