@@ -189,7 +189,7 @@ def _main(R, MANIFEST, ONLY):
             for x in v: yield from ystrings(x)
 
     PERMS = json.loads(rd(U + "/conf/permissions.json") or "{}")
-    if hashlib.sha256(rd(U + "/conf/permissions.json").encode()).hexdigest() != "8f75deadaabdeb96dc6e0c2f809bcc9a46336adebcf01f140c7fd9758925f3fd": fail("SECURITY", "conf/permissions.json does not match its pinned checksum")
+    if hashlib.sha256(rd(U + "/conf/permissions.json").encode()).hexdigest() != "1d1be10984752755bc211f995c358a7afdeb75a4129ae14f3eefb9688eb21f70": fail("SECURITY", "conf/permissions.json does not match its pinned checksum")
     ROLES = PERMS.get("roles", {})
     MAPPING = json.loads(r'''{"created_at": "date", "currency": "keyword", "customer_email": "keyword", "customer_id": "keyword", "notes": "text", "order_no": "keyword", "status": "keyword", "total_cents": "long"}''')
     TBL = {}
@@ -200,6 +200,7 @@ def _main(R, MANIFEST, ONLY):
             "exporter": {"command": ["--web.listen-address=:9114", "--es.uri=https://opensearch:9200", "--es.ca=/run/secrets/os_ca", "--es.client-cert=/run/secrets/os_monitor_cert",
                                      "--es.client-private-key=/run/secrets/os_monitor_key", "--es.all", "--es.indices", "--es.shards", "--es.indices_settings", "--collector.snapshots",
                                      "--collector.clustersettings", "--es.timeout=10s"]}}
+    TMPFS = {"opensearch": ["/tmp", "/usr/share/opensearch/.cache:size=16m,uid=1000,gid=1000,mode=0750", "/usr/share/opensearch/logs:size=256m,uid=1000,gid=1000,mode=0750"], "hasher": ["/tmp"], "securityadmin": ["/tmp"]}
     EXPECT_CFG = json.loads(r'''{"_meta": {"config_version": 2, "type": "config"}, "config": {"dynamic": {"authc": {"basic_internal_auth_domain": {"authentication_backend": {"type": "intern"}, "description": "Internal users (hashed passwords, generated at bring-up).", "http_authenticator": {"challenge": true, "type": "basic"}, "http_enabled": true, "order": 2, "transport_enabled": true}, "clientcert_auth_domain": {"authentication_backend": {"type": "noop"}, "description": "Client certificate; the CN becomes the user name (the exporter and the health check).", "http_authenticator": {"challenge": false, "config": {"username_attribute": "cn"}, "type": "clientcert"}, "http_enabled": true, "order": 1, "transport_enabled": false}}, "http": {"anonymous_auth_enabled": false, "xff": {"enabled": false}}}}}''')
     LOCK = lock(U + "/image.lock"); OLOCK = lock(O + "/image.lock")
     def y(p, rule):
@@ -295,6 +296,8 @@ def _main(R, MANIFEST, ONLY):
         if (sv.get("healthcheck") or {}).get("test") != EXEC.get(sn, {}).get("healthcheck"): fail("COMPOSE", "%s: healthcheck test differs from the pinned command" % sn)
         for s in ystrings({k: v for k, v in sv.items() if k != "secrets"}):
             if re.search(r"(?i)(pass(word|wd)?|pwd|secret|token)\s*=|--password|(?:^|\s)-p\S+|://[^/\s:@]+:[^/\s@]+@|\bAuthorization\b|\s-u\s*\S+:\S+", s) and "_FILE" not in s: fail("SECRETS", "%s: a credential-looking string in %r" % (sn, s[:60]))
+        if (sv.get("tmpfs") or []) != TMPFS.get(sn, []): fail("COMPOSE", "%s: tmpfs %r is not the pinned list %r (a tmpfs over config/opensearch-security or the keystore hides the real file)" % (sn, sv.get("tmpfs"), TMPFS.get(sn, [])))
+        if "compose.%s.mem_limit" % sn in TBL and str(sv.get("mem_limit")) != TBL["compose.%s.mem_limit" % sn]: fail("COMPOSE", "%s: mem_limit %r differs from the pinned settings.table row %r" % (sn, sv.get("mem_limit"), TBL["compose.%s.mem_limit" % sn]))
         for p in sv.get("ports") or []:
             if isinstance(p, dict):
                 if str(p.get("host_ip")) != "127.0.0.1": fail("COMPOSE", "%s: published port without host_ip 127.0.0.1" % sn)
@@ -304,14 +307,14 @@ def _main(R, MANIFEST, ONLY):
             if isinstance(v, str) and ("docker.sock" in v or v.startswith(("/", "~", ".."))): fail("COMPOSE", "%s: host mount %r refused" % (sn, v))
         for s in sv.get("secrets") or []:
             nm = s.get("source") if isinstance(s, dict) else s
-            if isinstance(s, dict) and not (s.get("source") == "os_keystore" and s.get("target") == "/usr/share/opensearch/config/opensearch.keystore"): fail("COMPOSE", "%s: long-syntax secret %r not allowed" % (sn, nm))
+            if isinstance(s, dict) and not (s.get("source") == "os_keystore" and s.get("target") == "/usr/share/opensearch/config/opensearch.keystore" and s.get("mode") in ("0444", 444, 292)): fail("COMPOSE", "%s: long-syntax secret %r not allowed (only the keystore, target and mode 0444 pinned)" % (sn, nm))
         m = re.fullmatch(r"(\d+)([mg])", str(sv.get("mem_limit", "")))
         heap = re.findall(r"-Xm([sx])(\d+)([mg])", str(env.get("OPENSEARCH_JAVA_OPTS", "")))
         if sn == "opensearch":
             if sv.get("ulimits", {}).get("nofile", {}).get("soft", 0) < 65536: fail("COMPOSE", "opensearch: ulimits nofile must be >= 65536")
             toMB = lambda n, u: int(n) * (1024 if u == "g" else 1)
             if len(heap) != 2 or {h[0] for h in heap} != {"s", "x"} or len({toMB(h[1], h[2]) for h in heap}) != 1: fail("COMPOSE", "opensearch: -Xms and -Xmx must both be set and equal")
-            elif not m or toMB(heap[0][1], heap[0][2]) * 2 > toMB(m.group(1), m.group(2)) or toMB(heap[0][1], heap[0][2]) > 1024: fail("COMPOSE", "opensearch: heap must be <= half of mem_limit and <= 1g")
+            elif not m or toMB(heap[0][1], heap[0][2]) * 3 > toMB(m.group(1), m.group(2)) or toMB(heap[0][1], heap[0][2]) > 1024: fail("COMPOSE", "opensearch: heap must be <= a third of mem_limit (off-heap, metaspace and direct buffers need the rest) and <= 1g")
             if "healthcheck" not in sv: fail("COMPOSE", "opensearch has no healthcheck")
         if sn == "exporter":
             cmd = [str(x) for x in sv.get("command") or []]
@@ -368,7 +371,7 @@ def _main(R, MANIFEST, ONLY):
         if isinstance(v, list): return ",".join(str(norm(x)) for x in v)
         if isinstance(v, bool): return "true" if v else "false"
         return str(v)
-    if set(ALLOWKEYS) != {k for k in TBL if not k.startswith("env.")}: fail("CONF", "every allowlisted key needs a pinned settings.table row and vice versa: %s" % sorted(set(ALLOWKEYS) ^ {k for k in TBL if not k.startswith("env.")}))
+    if set(ALLOWKEYS) != {k for k in TBL if not k.startswith(("env.", "compose."))}: fail("CONF", "every allowlisted key needs a pinned settings.table row and vice versa: %s" % sorted(set(ALLOWKEYS) ^ {k for k in TBL if not k.startswith(("env.", "compose."))}))
     for k in conf:
         if k not in ALLOWKEYS: fail("CONF", "setting %s is not in the allowlist" % k)
         if k.endswith("_filepath") and not str(conf[k]).startswith("/run/secrets/"): fail("CONF", "%s must point under /run/secrets (no demo certificate, nothing committed)" % k)
@@ -378,9 +381,9 @@ def _main(R, MANIFEST, ONLY):
             parts = l.split("\t")
             if len(parts) != 2: fail("CONF", "settings.table: malformed row %r" % l); continue
             rows.append(tuple(parts))
-    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "4bb11cdc929cc502517b70929dd651d399726b767ebe4b59dbe04584ab42686e": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
+    if hashlib.sha256("\n".join("%s\t%s" % r for r in rows).encode()).hexdigest() != "ef9ac3b83d0c6e4d49ca29c5f0115916efdcba698941c1e9e18ea3b8b5a47854": fail("CONF", "settings.table does not match its pinned checksum (a row was changed, added or removed)")
     for k, v in rows:
-        if k.startswith("env."): continue
+        if k.startswith(("env.", "compose.")): continue
         if k not in conf: fail("CONF", "required setting %s is absent from opensearch.yml" % k)
         elif norm(conf[k]) != v: fail("CONF", "%s is %r, the table requires %r" % (k, norm(conf[k]), v))
     if "demo" in rd(U + "/conf/opensearch.yml").lower().replace("allow_unsafe_democertificates", "").replace("allow_default_init_securityindex", ""): fail("CONF", "opensearch.yml mentions demo configuration")
@@ -458,19 +461,22 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- MIGRATION ----------
     mg = load_py(U + "/bootstrap/migrate.py", "os_migrate"); kk = sys.modules.get("classify")
-    if hashlib.sha256(rd(U + "/conf/migration-limits.json").encode()).hexdigest() != "6abdf28082ad4b8ef797c3e6c34d66c47214bd98cbf0f5b04c08ba6d286862d7": fail("MIGRATION", "conf/migration-limits.json does not match its pinned checksum")
+    if hashlib.sha256(rd(U + "/conf/migration-limits.json").encode()).hexdigest() != "6db77b329435c7ab3ee03ede0e13c0af5ccae854adc39a88ebb97c8bfdc24428": fail("MIGRATION", "conf/migration-limits.json does not match its pinned checksum")
     files = sorted(f for f in seen if re.fullmatch(r"migrations/\d{4}_[a-z0-9_]+\.json", f))
+    wstate = {}
     state = {}  # hermetic replay: the last body of every template / policy, so a replace is compared with its predecessor
     for i, f in enumerate(files, 1):
         if int(f.split("/")[1][:4]) != i: fail("MIGRATION", "%s: numbers must be contiguous from 0001" % f)
-        d = jl(U + "/" + f)
+        try: d = kk.strict_loads(rd(U + "/" + f)) if kk else jl(U + "/" + f)
+        except kk.Refuse as e: fail("MIGRATION", "%s: %s" % (f, e.msg)); continue
+        except ValueError as e: fail("MIGRATION", "%s: not valid JSON (%s)" % (f, e)); continue
         if not (mg and kk and isinstance(d, dict)): continue
         try:
             ops = [dict(o) for o in d["ops"]]
             for o in ops:
                 if "body_file" in o:
                     if not os.path.isfile(U + "/" + o["body_file"]): fail("MIGRATION", "%s: body_file %s is missing" % (f, o["body_file"]))
-                    else: o["body"] = json.loads(rd(U + "/" + o["body_file"]))
+                    else: o["body"] = kk.strict_loads(rd(U + "/" + o["body_file"]))
             import io
             _e = sys.stderr; sys.stderr = io.StringIO()
             try: kinds = mg.validate(f, d, ops)
@@ -483,9 +489,12 @@ def _main(R, MANIFEST, ONLY):
                     old = state.get((kind, obj))
                     why = why or (kk.ism_loss(old, op["body"]) if kind == "ism_policy" else kk.template_loss(old, op["body"]))
                     state[(kind, obj)] = op["body"]
+                for al, ix in kk.write_claims(kind, obj, op):
+                    if wstate.get(al) not in (None, ix): why = why or "steals the write alias %s from %s" % (al, wstate[al])
+                    wstate[al] = ix
                 g = d.get("guard") or {}
                 if why and (d.get("destructive") is not True or g.get("index") != kk.touched(kind, obj, op)): fail("MIGRATION", "%s: %s %s %s but the file is not destructive:true with a guard naming %s" % (f, op["method"], op["path"], why, kk.touched(kind, obj, op)))
-        except (KeyError, TypeError, ValueError) as e: fail("MIGRATION", "%s: not a migration file (%s)" % (f, e))
+        except Exception as e: fail("MIGRATION", "%s: not a migration file (%s: %s)" % (f, type(e).__name__, e))
     mt = rd(U + "/bootstrap/migrate.py")
     for tok in ("_create/_lock", "--retry-dirty", "--destructive", "guard", "max_docs", '"status": "started"', "checksum", "os_migrations", "die(4", "def validate", '"dynamic": "strict"'):
         if tok not in mt: fail("MIGRATION", "migrate.py lost %r" % tok)

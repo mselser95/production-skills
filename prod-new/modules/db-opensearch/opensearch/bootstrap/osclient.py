@@ -5,6 +5,7 @@ environment. TLS is always verified against the given CA and plain http:// is re
 """
 import base64
 import json
+import time
 import sys
 sys.dont_write_bytecode = True
 import ssl
@@ -37,11 +38,18 @@ class Client:
         req = urllib.request.Request(self.url + path, data=data, method=method)
         req.add_header("Authorization", self.auth)
         req.add_header("Content-Type", ctype)
-        try:
-            with urllib.request.urlopen(req, context=self.ctx, timeout=self.timeout) as r:
-                status, raw = r.status, r.read()
-        except urllib.error.HTTPError as e:
-            status, raw = e.code, e.read()
+        for attempt in range(4):  # a refused CONNECTION (nothing was sent) is retried; an HTTP answer never is
+            try:
+                with urllib.request.urlopen(req, context=self.ctx, timeout=self.timeout) as r:
+                    status, raw = r.status, r.read()
+            except urllib.error.HTTPError as e:
+                status, raw = e.code, e.read()
+            except urllib.error.URLError as e:
+                if not isinstance(e.reason, ConnectionRefusedError) or attempt == 3:
+                    raise
+                time.sleep(1.5)
+                continue
+            break
         text = raw.decode("utf-8", "replace")
         try:
             return status, json.loads(text)

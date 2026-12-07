@@ -1,7 +1,38 @@
 {
+ "alias_regex": "app-orders(-[a-z0-9_-]+)?",
  "component_names": [
   "app-orders-settings",
   "app-orders-mappings"
+ ],
+ "field_keys": [
+  "type",
+  "analyzer",
+  "normalizer",
+  "format",
+  "scaling_factor",
+  "ignore_above",
+  "index",
+  "doc_values",
+  "null_value",
+  "fields",
+  "properties",
+  "dynamic",
+  "copy_to"
+ ],
+ "field_types": [
+  "keyword",
+  "text",
+  "date",
+  "long",
+  "integer",
+  "short",
+  "byte",
+  "double",
+  "float",
+  "scaled_float",
+  "boolean",
+  "ip",
+  "object"
  ],
  "guard_alias": "app-orders",
  "index_patterns": [
@@ -16,6 +47,11 @@
    "read_only",
    "delete"
   ],
+  "attach": {
+   "app-orders-lifecycle": [
+    "app-orders-*"
+   ]
+  },
   "min_retention_seconds": 2592000,
   "policy_names": [
    "app-orders-lifecycle"

@@ -45,7 +45,10 @@ def die(code, msg):
 
 def load(unit, path):
     raw = open(path, "rb").read()
-    doc = json.loads(raw)
+    try:
+        doc = K.strict_loads(raw)
+    except K.Refuse as e:
+        die(e.code, "%s: %s" % (path, e.msg))
     if not isinstance(doc, dict) or set(doc) - {"description", "ops", "destructive", "guard"} or not isinstance(doc.get("ops"), list) or not doc["ops"]:
         die(2, "%s: not a migration file (keys: description, ops, destructive, guard)" % path)
     h = hashlib.sha256(raw)
@@ -59,7 +62,10 @@ def load(unit, path):
                 die(2, "%s: body_file escapes the unit directory" % path)
             b = open(bf, "rb").read()
             h.update(b)
-            op = dict(op, body=json.loads(b))
+            try:
+                op = dict(op, body=K.strict_loads(b))
+            except K.Refuse as e:
+                die(e.code, "%s: %s: %s" % (path, op["body_file"], e.msg))
         ops.append(op)
     return doc, ops, h.hexdigest()
 
@@ -74,6 +80,8 @@ def validate(name, doc, ops, destructive=False):
             out.append((kind, obj))
     except K.Refuse as e:
         die(e.code, e.msg)
+    except Exception as e:  # a malformed shape is a refusal naming the file, never a traceback
+        die(2, "%s: malformed migration (%s: %s)" % (name, type(e).__name__, e))
     return out
 
 
@@ -198,7 +206,10 @@ def main():
                 die(6, "%s is DIRTY (started, never finished): inspect the cluster, then re-run with --retry-dirty" % f)
             made = set()
             for op, (kind, obj) in zip(ops, kinds):  # classify against the LIVE cluster BEFORE the ledger says `started`
-                why = "deletes index %s" % obj if kind == "delete_index" else lowering(c, kind, obj, op, made)
+                try:
+                    why = "deletes index %s" % obj if kind == "delete_index" else lowering(c, kind, obj, op, made)
+                except (KeyError, TypeError, ValueError, AttributeError, IndexError, StopIteration) as e:
+                    die(2, "%s: cannot classify %s %s against the cluster (%s: %s)" % (f, op["method"], op["path"], type(e).__name__, e))
                 if kind == "create_index":
                     made.add(obj)
                 if not why:

@@ -20,5 +20,20 @@ PY
   out=$(SELFTEST_INNER=1 bash "$d/scripts/tests/opensearch-selftest.sh" 2>&1 | tail -n 1)
   if grep -qE ' [1-9][0-9]* failed' <<<"$out"; then K=$((K + 1)); echo "killed $r: $out"; else echo "SURVIVED $r: $out"; fi
 done
+# the pins of OTHER files: every `X.hexdigest() != "<sha256>"` condition is neutered one at a time (it can no longer fire); a case must go red
+NP=$(grep -c 'hexdigest() != "[0-9a-f]\{64\}"' "$MOD/scripts/opensearch-check.sh")
+for i in $(seq 1 "$NP"); do
+  N=$((N + 1)); d=$T/pin$i; mkdir -p "$d"; cp -R "$MOD/." "$d/"
+  python3 -I - "$d/scripts/opensearch-check.sh" "$i" <<'PY'
+import re, sys
+p, n = sys.argv[1], int(sys.argv[2])
+s = open(p).read()
+ms = list(re.finditer(r'hexdigest\(\) != "[0-9a-f]{64}"', s))
+m = ms[n - 1]
+open(p, "w").write(s[:m.end()] + " and False" + s[m.end():])
+PY
+  out=$(SELFTEST_INNER=1 bash "$d/scripts/tests/opensearch-selftest.sh" 2>&1 | tail -n 1)
+  if grep -qE ' [1-9][0-9]* failed' <<<"$out"; then K=$((K + 1)); echo "killed pin #$i: $out"; else echo "SURVIVED pin #$i: $out"; fi
+done
 echo "rules $N, each killed: $K"
 [ "$N" -eq "$K" ]

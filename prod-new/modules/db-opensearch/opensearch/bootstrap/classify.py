@@ -3,6 +3,7 @@ the cluster; scripts/opensearch-check.sh loads THIS file and runs it over the mi
 Everything is an ALLOWLIST: an operation kind (method + parsed path), a body shape per kind, template settings from conf/migration-limits.json
 (pinned by checksum in the check), mappings strict at every level, ISM policies classified by ACTION. Functions raise Refuse(code, message);
 the pure *_loss functions return a reason string when a change would destroy or shorten something (the destructive lane), else None."""
+import fnmatch
 import json
 import os
 import re
@@ -27,6 +28,16 @@ KINDS = [
 SETTINGS_OK = {"index.refresh_interval", "index.number_of_replicas", "index.search.slowlog.threshold.query.warn",
                "index.search.slowlog.threshold.query.info", "index.search.slowlog.threshold.fetch.warn"}
 DUR = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def strict_loads(raw):
+    """json.loads that REFUSES a duplicate key (the last one would silently win)."""
+    def hook(pairs):
+        ks = [k for k, _ in pairs]
+        if len(ks) != len(set(ks)):
+            raise Refuse(2, "duplicate JSON key(s) %s" % sorted({k for k in ks if ks.count(k) > 1}))
+        return dict(pairs)
+    return json.loads(raw, object_pairs_hook=hook)
 
 
 class Refuse(Exception):
@@ -86,20 +97,29 @@ def check_mappings(name, kind, m):
     def walk(node, path):
         if node.get("dynamic") != "strict":
             raise Refuse(2, "%s: %s: %s must be dynamic strict at every object level" % (name, kind, path))
-        if set(node) - {"dynamic", "properties", "_meta"}:
+        if not isinstance(node, dict) or set(node) - {"dynamic", "properties", "_meta"}:
             raise Refuse(2, "%s: %s: %s carries keys outside dynamic/properties/_meta (dynamic_templates, runtime ... refused)" % (name, kind, path))
         for f, d in (node.get("properties") or {}).items():
             if not isinstance(d, dict) or ("type" not in d and "properties" not in d):
                 raise Refuse(2, "%s: %s: field %s needs an explicit type" % (name, kind, f))
-            if "properties" in d or d.get("type") in ("object", "nested"):
+            t = d.get("type", "object")
+            if t not in LIMITS["field_types"]:
+                raise Refuse(2, "%s: %s: field %s has type %r outside the pinned types %s" % (name, kind, f, t, LIMITS["field_types"]))
+            if set(d) - set(LIMITS["field_keys"]):
+                raise Refuse(2, "%s: %s: field %s carries keys %s outside the pinned field keys (enabled, subobjects, ...)" % (name, kind, f, sorted(set(d) - set(LIMITS["field_keys"]))))
+            if "properties" in d or t == "object":
                 walk(d, path + "." + f)
     walk(m, "mappings")
 
 
+def alias_ok(a):
+    return isinstance(a, str) and re.fullmatch(LIMITS["alias_regex"], a) is not None
+
+
 def check_aliases_map(name, kind, al):
     for a, v in (al or {}).items():
-        if not re.fullmatch(r"app-[a-z0-9][a-z0-9_-]*", a) or set(v or {}) - {"is_write_index"}:
-            raise Refuse(2, "%s: %s: alias %s must be app-* with is_write_index only (no filter, routing, hidden)" % (name, kind, a))
+        if not alias_ok(a) or not isinstance(v or {}, dict) or set(v or {}) - {"is_write_index"}:
+            raise Refuse(2, "%s: %s: alias %s must match the pinned family %s with is_write_index only (no filter, routing, hidden)" % (name, kind, a, LIMITS["alias_regex"]))
 
 
 def ism_paths(pol):
@@ -137,12 +157,19 @@ def check_body(name, kind, obj, op, doc):
     elif kind == "aliases":
         if set(b) != {"actions"}:
             bad("only {actions: [...]}")
+        if not isinstance(b["actions"], list):
+            bad("actions must be a list")
+        wr = [v.get("alias") for a in b["actions"] if isinstance(a, dict) and "add" in a and isinstance(a["add"], dict) for v in [a["add"]] if v.get("is_write_index") is True]
+        if len(wr) != len(set(wr)):
+            bad("two actions make the same alias write index")
         for act in b["actions"]:
-            if list(act) not in (["add"], ["remove"]):
+            if not isinstance(act, dict) or list(act) not in (["add"], ["remove"]):
                 bad("only add / remove actions (remove_index would delete an index)")
             kk, v = next(iter(act.items()))
-            if set(v) - {"index", "alias", "is_write_index"} or not re.fullmatch(r"app-[a-z0-9][a-z0-9_-]*", str(v.get("alias", ""))):
-                bad("add/remove take index, alias (app-*), is_write_index only")
+            if not isinstance(v, dict) or set(v) - {"index", "alias", "is_write_index"} or not alias_ok(v.get("alias")):
+                bad("add/remove take index, alias (the pinned family %s), is_write_index only" % LIMITS["alias_regex"])
+            if v.get("is_write_index") is True and str(v.get("index", "")).endswith("*"):
+                bad("is_write_index true on a wildcard index is ambiguous")
             if not re.fullmatch(r"app-[a-z0-9][a-z0-9_-]*" + (r"\*?" if kk == "add" else ""), str(v.get("index", ""))):
                 bad("index must be an app-* name (a trailing * only on add)")
     elif kind == "add_mapping":
@@ -153,6 +180,7 @@ def check_body(name, kind, obj, op, doc):
         fl = flat(b)
         if not fl or set(fl) - SETTINGS_OK:
             bad("setting key(s) %s are not allowlisted" % sorted(set(fl) - SETTINGS_OK))
+        check_settings(name, kind, b)  # the VALUES, against the same pinned table the templates use
     elif kind == "reindex":
         s, d = b.get("source"), b.get("dest")
         if set(b) != {"source", "dest"} or not isinstance(s, dict) or not isinstance(d, dict) or set(s) != {"index"} or set(d) != {"index"}:
@@ -200,8 +228,10 @@ def check_body(name, kind, obj, op, doc):
             if x.get("index_patterns") != L["template_patterns"] or x.get("priority") != L["template_priority"]:
                 bad("ism_template must be exactly %s priority %s" % (L["template_patterns"], L["template_priority"]))
     elif kind == "ism_add":
-        if b != {"policy_id": LIMITS["ism"]["policy_names"][0]}:
-            bad("only {policy_id: %s}" % LIMITS["ism"]["policy_names"][0])
+        pid = b.get("policy_id") if set(b) == {"policy_id"} else None
+        pats = LIMITS["ism"]["attach"].get(pid)
+        if not pats or not any(fnmatch.fnmatchcase(obj, p) for p in pats):
+            bad("policy %r may only be attached to indices matching %s" % (pid, LIMITS["ism"]["attach"].get(pid)))
     elif kind == "snapshot_repo":
         st = b.get("settings", {})
         if b.get("type") != "fs" or set(b) != {"type", "settings"} or set(st) - {"location", "compress", "max_snapshot_bytes_per_sec"} or not str(st.get("location", "")).startswith("/usr/share/opensearch/snapshots/") or ".." in st.get("location", ""):
@@ -264,6 +294,16 @@ def static_destructive(kind, op):
             if v.get("is_write_index") is False:
                 return "moves is_write_index away from %s" % v["index"]
     return None
+
+
+def write_claims(kind, obj, op):
+    """[(alias, concrete index)] this op makes the WRITE index of an alias."""
+    b = op.get("body") or {}
+    if kind == "create_index":
+        return [(a, obj) for a, v in (b.get("aliases") or {}).items() if (v or {}).get("is_write_index") is True]
+    if kind == "aliases":
+        return [(v["alias"], v["index"]) for a in b["actions"] for k, v in a.items() if k == "add" and v.get("is_write_index") is True]
+    return []
 
 
 def touched(kind, obj, op):

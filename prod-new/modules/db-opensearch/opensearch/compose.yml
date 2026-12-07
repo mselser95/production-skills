@@ -11,7 +11,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     cpus: 1
-    mem_limit: 1g
+    mem_limit: 1536m
     pids_limit: 1024
     ulimits:
       nofile: { soft: 65536, hard: 65536 }

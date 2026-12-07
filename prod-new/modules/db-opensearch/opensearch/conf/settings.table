@@ -43,3 +43,4 @@ env.hasher.HOME	/tmp
 env.hasher.OPENSEARCH_JAVA_OPTS	-Xms64m -Xmx128m
 env.securityadmin.HOME	/tmp
 env.securityadmin.OPENSEARCH_JAVA_OPTS	-Xms64m -Xmx128m
+compose.opensearch.mem_limit	1536m

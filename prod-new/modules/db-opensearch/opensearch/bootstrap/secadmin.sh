@@ -4,7 +4,7 @@
 set -eu
 mkdir -p /tmp/sec; cp /bootstrap/security/*.yml /tmp/sec/; cp /run/secrets/os_internal_users /tmp/sec/internal_users.yml
 i=0
-while [ "$i" -lt 20 ]; do
+while [ "$i" -lt 60 ]; do
   if /usr/share/opensearch/plugins/opensearch-security/tools/securityadmin.sh -cd /tmp/sec -icl \
       -cacert /run/secrets/os_ca -cert /run/secrets/os_secadmin_cert -key /run/secrets/os_secadmin_key -h opensearch -p 9200 >/tmp/sa.log 2>&1; then
     tail -n 3 /tmp/sa.log; exit 0
