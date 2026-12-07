@@ -64,3 +64,10 @@ Model to copy: `prod-new/modules/db-mongo/` (29 files, 66 KB). Read ALL of it fi
 - A probe whose helper query fails must fail, never read as "0 = good" (`A && B || C`).
 - A selftest case asserts the failure MESSAGE, not only that some rule went red: disabling one rule must turn at least one case red.
 - A rules-test runner must not trust the tool's exit code: `tests: []`, a test pointing at another file, or an alert with no test all exit 0 (PR #86).
+
+## Sixth lesson (db-clickhouse round 2, 2026-12-07) — prove it on a fresh checkout; one parser
+- Hermetic proofs run on `git archive` of the staged tree, never on the working copy: git does not keep 0600, so a mode rule on committed `*.example` files was green locally and RED on checkout (control red, selftest 134 ok / 2 failed). The ORCHESTRATOR repeats the selftest on `git archive <commit>` in the container before sending a module to review.
+- The hermetic check and the runtime runner share ONE classifier file. Two parsers drift: the runner accepted 15 statements the check refused.
+- A guard names the object it protects AND the runner verifies the operation touches exactly that object.
+- Derived data has a multiplicity rule: one materialized view per target; a second one double-counts silently.
+- "Unchanged after refusal" is proven on an object that HOLDS data.
