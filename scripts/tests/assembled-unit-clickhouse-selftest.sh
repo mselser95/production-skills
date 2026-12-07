@@ -8,5 +8,6 @@ set -uo pipefail
 # shellcheck source=lib/assembled-unit.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/assembled-unit.sh"
 au_init
+au_lib_selftest >"$tmp/lib" 2>&1; au_tally "$tmp/lib"   # the lib's recogniser of "the selftest passes --manifest": real file accepted, evasions refused
 au_run_parallel au_check_body "$(au_row db-clickhouse)"
 au_finish

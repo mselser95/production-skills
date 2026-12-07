@@ -405,9 +405,10 @@ def copy(i):
     shutil.copytree(PRIS + "/scripts", r + "/scripts", copy_function=os.link)
     if MF: os.link(PRIS + "/module.json", r + "/module.json")
     return r
+MF_ONLY = {"rogue script placed by scripts/**"}   # the one TREE case whose rule is gated by `if MANIFEST` in clickhouse-check.sh (the scripts/** placement list)
 ctrl = copy(0); roots.append((ctrl, None, None))
 for i, (name, rule, fn) in enumerate(MUT, 1):
-    if rule in ("MODULE-JSON", "TREE") and not MF: continue  # both rules read module.json: they run only with --manifest, never in an assembled repository
+    if (rule == "MODULE-JSON" or name in MF_ONLY) and not MF: continue  # only these read module.json (the check's `if MANIFEST` gates): they run only with --manifest, never in an assembled repository; every other TREE case is enforced by the allowlist and runs everywhere
     r = copy(i); before = tree_digest(r)
     try: fn(r)
     except SystemExit as e: print("FAIL mutation %r: %s" % (name, e)); bad += 1; continue

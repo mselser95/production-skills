@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# registration-parity-selftest.sh -- every module's language/path/kind is registered in several hand-kept tables; this suite proves
+# each table holds EXACTLY the entries the module manifests imply, in both directions (a module with no entry, an entry with no
+# module). Discovers prod-new/modules/*/module.json, derives (kind, language, path) the way scripts/assemble.py reads a manifest
+# (`units` list, or the single `unit` of a service), and checks: assemble.UNIT_DIRS and FIXED_PATHS, monorepo_check.KINDS and
+# FIXED_PATHS, monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST (a language is in it iff its unit Makefile has `verify:` listing
+# `check-fast`), and the generated monorepo-ci.yml: the unit-path regex alternation, the run-step `case "$LANGUAGE"` arms and the
+# `docker version` toolchain steps. The .py tables are read with `ast` (never imported), the workflow structurally.
+# Then every table is MUTATED (one module's entry removed; a phantom entry added) in a scratch overlay and must go RED naming the
+# table and the entry. Hermetic, no Docker, one python process; target under 5 s.
+# provenance: candidate; ttl: 2027-06-30; pinning: false
+# Final line: "<N> ok, <M> failed". Exit: 0 ok - 1 a case failed.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/regparity.XXXXXX")" || exit 2
+trap 'rm -rf "$tmp"' EXIT
+exec python3 -I - "${1:-$here}" "$tmp" <<'PY'
+import ast, glob, json, os, re, sys
+
+ROOT, TMP = sys.argv[1], sys.argv[2]
+MR = "prod-new/modules/monorepo-root"
+F_ASM = "scripts/assemble.py"
+F_MC = MR + "/scripts/monorepo_check.py"
+F_MX = MR + "/scripts/monorepo-ci-matrix.py"
+F_WF = MR + "/.github/workflows/monorepo-ci.yml"
+# The only exception: a service language whose unit Makefile drives pinned containers (so the workflow installs no native
+# toolchain for it, only checks the Docker engine). go/rust/python install a native toolchain instead.
+SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain"}
+
+
+class Tree:
+    """Reads a file from the overlay first (a mutated copy), else from ROOT."""
+    def __init__(self, overlay=None):
+        self.overlay = overlay
+
+    def rd(self, rel):
+        if self.overlay and os.path.exists(os.path.join(self.overlay, rel)):
+            return open(os.path.join(self.overlay, rel)).read()
+        return open(os.path.join(ROOT, rel)).read()
+
+    def exists(self, rel):
+        return os.path.exists(os.path.join(ROOT, rel))
+
+
+def table(src, name):
+    for n in ast.parse(src).body:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+            return ast.literal_eval(n.value)
+    raise KeyError(name)
+
+
+def depth0_split(s, sep="|"):
+    out, cur, d = [], "", 0
+    for ch in s:
+        if ch == "(":
+            d += 1
+        elif ch == ")":
+            d -= 1
+        if ch == sep and d == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def manifests():
+    mods = []
+    for p in sorted(glob.glob(os.path.join(ROOT, "prod-new/modules/*/module.json"))):
+        m = json.load(open(p))
+        d = os.path.dirname(p)
+        units = m.get("units") or ([m["unit"]] if m.get("unit") else [])
+        for u in units:
+            mods.append({"mod": m["id"], "dir": os.path.relpath(d, ROOT), "src": m.get("source", "."),
+                         "kind": u["kind"], "lang": u["language"], "path": u.get("path")})
+    return mods
+
+
+def unit_makefile(t, u):
+    base = os.path.normpath(os.path.join(u["dir"], u["src"], u["path"] or ""))
+    rel = os.path.join(base, "Makefile")
+    if not t.exists(rel):
+        return None
+    return t.rd(rel)
+
+
+def verify_runs_check_fast(mk):
+    if mk is None:
+        return False
+    for line in mk.splitlines():
+        m = re.match(r"verify\s*:(?!=)([^#]*)", line)
+        if m:
+            return "check-fast" in m.group(1).split()
+    return False
+
+
+def run(overlay=None):
+    t = Tree(overlay)
+    res = {"ok": [], "fail": [], "note": []}
+    ok, fail = res["ok"].append, res["fail"].append
+    mods = manifests()
+    if not mods:
+        fail("discovery: no module manifest found under prod-new/modules")
+        return res
+    asm, mc, mx, wf = t.rd(F_ASM), t.rd(F_MC), t.rd(F_MX), t.rd(F_WF)
+
+    def compare(label, expected, actual, fmt=str):
+        """expected: {entry: [module ids]}; actual: iterable of entries. Both directions."""
+        actual = set(actual)
+        bad = 0
+        for e in sorted(expected, key=str):
+            if e not in actual:
+                bad += 1
+                fail("%s: module %s has no entry %s" % (label, ",".join(sorted(set(expected[e]))), fmt(e)))
+        for e in sorted(actual - set(expected), key=str):
+            bad += 1
+            fail("%s: entry %s has no module" % (label, fmt(e)))
+        if not bad:
+            ok("%s: %d entries == the manifests" % (label, len(expected)))
+
+    def by(keyfn, pred=lambda u: True):
+        d = {}
+        for u in mods:
+            if pred(u):
+                d.setdefault(keyfn(u), []).append(u["mod"])
+        return d
+
+    unit_dirs = table(asm, "UNIT_DIRS")
+    kinds = table(mc, "KINDS")
+    fixed_kinds = {k for k, v in unit_dirs.items() if v is None}
+    is_fixed = lambda u: unit_dirs.get(u["kind"], "") is None
+
+    # assemble.UNIT_DIRS: the kind set; fixed-ness must agree with each unit's declared path
+    compare("assemble.UNIT_DIRS", by(lambda u: u["kind"]), unit_dirs.keys())
+    for u in mods:
+        d = unit_dirs.get(u["kind"], "")
+        if u["path"] and d is not None and d != "" and not u["path"].startswith(d + "/"):
+            fail("assemble.UNIT_DIRS: module %s unit path %s is not under %s/ (kind %s)" % (u["mod"], u["path"], d, u["kind"]))
+        if u["path"] and d is None and u["kind"] not in fixed_kinds:
+            fail("assemble.UNIT_DIRS: module %s kind %s" % (u["mod"], u["kind"]))
+    # fixed-path tables
+    exp_fp = by(lambda u: ((u["kind"], u["lang"]), u["path"]), is_fixed)
+    fmt_fp = lambda e: "%s/%s -> %s" % (e[0][0], e[0][1], e[1])
+    compare("assemble.FIXED_PATHS", exp_fp, table(asm, "FIXED_PATHS").items(), fmt_fp)
+    compare("monorepo_check.FIXED_PATHS", exp_fp, table(mc, "FIXED_PATHS").items(), fmt_fp)
+    # monorepo_check.KINDS: kind -> (top, languages)
+    exp_kl = by(lambda u: (u["kind"], u["lang"]))
+    act_kl = [(k, l) for k, (_, langs) in kinds.items() for l in langs]
+    compare("monorepo_check.KINDS", exp_kl, act_kl, lambda e: "%s/%s" % e)
+    bad = [k for k, (top, _) in kinds.items() if k in unit_dirs and top != unit_dirs[k]]
+    if bad:
+        for k in bad:
+            fail("monorepo_check.KINDS: kind %s top %r differs from assemble.UNIT_DIRS %r" % (k, kinds[k][0], unit_dirs[k]))
+    else:
+        ok("monorepo_check.KINDS: tops == assemble.UNIT_DIRS")
+    # the matrix's check-fast table, derived from each unit's own Makefile
+    make_kinds = table(mc, "MAKE_KINDS")
+    exp_vr = by(lambda u: u["lang"], lambda u: u["kind"] in make_kinds and verify_runs_check_fast(unit_makefile(t, u)))
+    compare("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", exp_vr, table(mx, "VERIFY_RUNS_CHECK_FAST"))
+    # the generated workflow: unit-path regex
+    m = re.search(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf)
+    if not m:
+        fail("monorepo-ci.yml unit-path regex: not found")
+    else:
+        alts = depth0_split(m.group(1))
+        dirs, paths = set(), set()
+        for a in alts:
+            g = re.match(r"\(([a-z|]+)\)/\[", a)
+            if g:
+                dirs |= set(g.group(1).split("|"))
+            else:
+                paths.add(a)
+        exp = by(lambda u: u["path"], is_fixed)
+        compare("monorepo-ci.yml unit-path regex (fixed paths)", exp, paths)
+        compare("monorepo-ci.yml unit-path regex (unit dirs)",
+                {d: [k] for k, d in unit_dirs.items() if d is not None}, dirs)
+    # run-step case arms
+    cm = re.search(r'case "\$LANGUAGE" in\n(.*?)\n\s*esac', wf, re.S)
+    if not cm:
+        fail('monorepo-ci.yml language case: `case "$LANGUAGE"` not found')
+    else:
+        lines = [l for l in cm.group(1).splitlines() if l.strip()]
+        ind = min(len(l) - len(l.lstrip()) for l in lines)
+        arms = set()
+        for l in lines:
+            g = re.match(r" {%d}([A-Za-z*][A-Za-z0-9_|*]*)\)" % ind, l)
+            if g:
+                arms |= set(g.group(1).split("|"))
+        if "*" not in arms:
+            fail("monorepo-ci.yml language case: no `*` fallback arm")
+        compare("monorepo-ci.yml language case", by(lambda u: u["lang"]), arms - {"*"})
+    # toolchain steps that only check the Docker engine
+    steps = re.split(r"\n      - name:", wf)
+    act = set()
+    for s in steps:
+        g = re.search(r"\n\s+if: matrix\.language == '([a-z]+)'\s*\n\s+run: docker version", s)
+        if g:
+            act.add(g.group(1))
+    exp_tc = {}
+    for u in mods:
+        if u["kind"] in make_kinds and unit_makefile(t, u) is not None:
+            if u["kind"] != "service":
+                exp_tc.setdefault(u["lang"], []).append(u["mod"])
+            elif u["lang"] in SERVICE_DOCKER_TOOLCHAIN:
+                exp_tc.setdefault(u["lang"], []).append(u["mod"])
+                res["note"].append("exception %s: %s" % (u["lang"], SERVICE_DOCKER_TOOLCHAIN[u["lang"]]))
+    compare("monorepo-ci.yml toolchain steps", exp_tc, act)
+    return res
+
+
+# ---- the real tree
+res = run()
+okn, badn = len(res["ok"]), len(res["fail"])
+for n in sorted(set(res["note"])):
+    print("note " + n)
+for m in res["ok"]:
+    print("ok   " + m)
+for m in res["fail"]:
+    print("FAIL " + m)
+
+# ---- mutations: each edits ONE file in a scratch overlay (the real tree is never touched) and must go RED naming table + entry
+MUT = [
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
+    ("assemble.FIXED_PATHS", F_ASM, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
+    ("assemble.UNIT_DIRS", F_ASM, '"broker": None, "infra": None}', '"broker": None}', "infra", "remove"),
+    ("assemble.UNIT_DIRS", F_ASM, '"infra": None}', '"infra": None, "queue": None}', "queue", "phantom"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse")', '"sqlite")', "clickhouse", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse")', '"sqlite", "clickhouse", "phantomdb")', "phantomdb", "phantom"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "redis"', '"sqlite", "redis"', "clickhouse", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"terraform")', '"terraform", "phantomdb")', "phantomdb", "phantom"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqs|infra/terraform", "|sqs|phantomdb|infra/terraform", "phantomdb", "phantom"),
+    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|sqs|terraform|ansible", "|sqs|phantomdb|terraform|ansible", "phantomdb", "phantom"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'clickhouse'", "if: matrix.language == 'clickhouse' && false", "clickhouse", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "      - name: run the unit's targets\n",
+     "      - name: phantomdb toolchain\n        if: matrix.language == 'phantomdb'\n        run: docker version --format x\n      - name: run the unit's targets\n", "phantomdb", "phantom"),
+]
+for i, (label, rel, old, new, entry, how) in enumerate(MUT):
+    src = open(os.path.join(ROOT, rel)).read()
+    case = "mutation %s %s: %s" % (label, how, entry)
+    if src.count(old) != 1:
+        print("FAIL %s -- the edit did not apply exactly once (%d); a mutation that did not apply is a failure" % (case, src.count(old)))
+        badn += 1
+        continue
+    ov = os.path.join(TMP, "m%d" % i)
+    os.makedirs(os.path.join(ov, os.path.dirname(rel)), exist_ok=True)
+    open(os.path.join(ov, rel), "w").write(src.replace(old, new))
+    r = run(ov)
+    hit = [f for f in r["fail"] if f.startswith(label + ":") and entry in f]
+    if hit:
+        okn += 1
+        print("ok   %s -> RED: %s" % (case, hit[0]))
+    else:
+        badn += 1
+        print("FAIL %s -- went GREEN or unnamed (fails: %s)" % (case, r["fail"][:2]))
+print("%d ok, %d failed" % (okn, badn))
+sys.exit(1 if badn else 0)
+PY

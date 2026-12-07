@@ -71,6 +71,7 @@ scripts/tests/monorepo-root-tail-selftest.sh	.
 scripts/tests/mutation-baseline-selftest.sh	.
 scripts/tests/plan-dag-selftest.sh	.
 scripts/tests/pr-workflow-graph-selftest.sh	.
+scripts/tests/registration-parity-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
 scripts/tests/selftest-pool-selftest.sh	.
