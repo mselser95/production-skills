@@ -102,3 +102,6 @@ prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	.
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	prod-new/modules/service-node
 scripts/tests/validate-demo-selftest.sh	.
 scripts/tests/module-rules-test-selftest.sh	.
+scripts/tests/assembled-unit-clickhouse-selftest.sh	.
+scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	.
+prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	.

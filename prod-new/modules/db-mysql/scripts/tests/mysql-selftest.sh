@@ -35,8 +35,13 @@ G9="GRANT FILE ON *.* TO 'app_rw'@'%';"
 G10="grant select on \`app\`.* to app_rw@'%' with grant option;"
 EXTRA=$'  extra:\n    image: mariadb:12.3.3@'$DG$'\n    user: "999:999"\nvolumes:\n  mysql-data: {}'
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
+# same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
+CNT=${SELFTEST_COUNT_ONLY:-}
+if [ -z "$CNT" ]; then
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then : > "$T/r.control.ok"; echo "PASS control: real module is green"; else : > "$T/r.control.bad"; echo "FAIL control: $out" | head -n 8; fi
+fi
 n=0
 # apply_one ID RULE CMD: build the mutated copy (parallel, 4 at a time). The checks of ALL copies then run in two `--batch` processes (one python start-up
 # per half instead of one per mutation), with `--only RULE` for each; the unmutated control and the agreement case run the FULL check on their own.
@@ -49,7 +54,7 @@ apply_one() {
 }
 # every mutation runs the check with `--only RULE` (skips the other rules' subprocess proofs and scans); the unmutated control and the agreement
 # case below run the FULL check
-mut() { n=$((n+1)); apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
+mut() { n=$((n+1)); [ -z "$CNT" ] || return 0; apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 mutm() { [ "${#MF[@]}" -gt 0 ] || return 0; mut "$@"; }   # manifest mutants: only where module.json exists
 C=mysql/compose.yml; O=mysql/compose.observability.yml; CNF=mysql/conf/10-hardening.cnf; RL=mysql/bootstrap/10-roles.sql
 mutm MODULE-JSON  'sub module.json "\"language\": \"mysql\"" "\"language\": \"sql\""'
@@ -296,10 +301,12 @@ mut MIGRATION    'printf "%s\n" "INSERT INTO customers (email, name) SELECT emai
 mut MIGRATION    'printf "%s\n" "LOAD DATA INFILE '"'"'/x'"'"' INTO TABLE customers;" > mysql/migrations/0006_loaddata.sql'
 mut MIGRATION    'sub mysql/bootstrap/migrate.sh "IS_USED_LOCK" "IS_FREE_LOCK" all'
 # assembled case: no module.json and NO --manifest must be green; a good repo.yaml too
+if [ -n "$CNT" ]; then n=$((n+1)); else
 a=$(cp -R "$MOD" "$T/asm" && rm -f "$T/asm/module.json" && bash "$CHECK_ASM" --root "$T/asm" 2>&1 | tail -1)
 printf 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "mysql" }\n' > "$T/asm/repo.yaml"
 b=$(bash "$CHECK_ASM" --root "$T/asm" 2>&1 | tail -1)
 if [ "$a" = "FAIL 0" ] && [ "$b" = "FAIL 0" ]; then n=$((n+1)); : > "$T/r.asm.ok"; echo "PASS assembled tree (no module.json, no --manifest, good repo.yaml) is green"; else n=$((n+1)); : > "$T/r.asm.bad"; echo "FAIL assembled tree: [$a] [$b]"; fi
+fi
 # ---- round 5: compose spellings in every shipped script, backups/, collations, wildcards ----
 mut COMPOSE      'appendf scripts/mysql-live.sh "docker-compose up"'
 mut COMPOSE      'appendf scripts/mysql-live.sh "docker  compose up"'
@@ -328,10 +335,29 @@ mutm TREE        'printf "x\n" > scripts/notes.txt'
 calls=$(grep 'bash "[$]CHECK"' "$0"); nomf=$(grep -v -e 'MF\[@\]' -e '--batch' <<<"$calls")
 if [ "$(grep -c 'bash "[$]CHECK"' "$0")" -ge 2 ] && [ -z "$nomf" ] && grep -q '^if \[ -f "[$]MOD/module.json" \]; then MF=(--manifest)' "$0"; then n=$((n+1)); : > "$T/r.static.ok"; echo "PASS selftest passes --manifest (when module.json exists) on its check calls"; else n=$((n+1)); : > "$T/r.static.bad"; echo "FAIL a check call lacks the manifest flag array"; fi
 # agreement: --only RULE prints exactly the lines the full check prints for that rule
+if [ -n "$CNT" ]; then n=$((n+1)); else
 fresh agree; (cd "$T/magree" && appendf mysql/conf/10-hardening.cnf "loose_local_infile = 1" && printf x > mysql/compose.override.yml && appendf mysql/bootstrap/sql.sh "docker compose up")
 full=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/magree" 2>&1); agree=1
 for r in CONF TREE COMPOSE; do a1=$(grep "^FAIL $r:" <<<"$full"); a2=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/magree" --only "$r" 2>&1 | grep "^FAIL $r:"); { [ -n "$a1" ] && [ "$a1" = "$a2" ]; } || agree=0; done
 n=$((n+1)); if [ "$agree" = 1 ]; then : > "$T/r.agree.ok"; echo "PASS --only RULE agrees with the full check (CONF, TREE, COMPOSE)"; else : > "$T/r.agree.bad"; echo "FAIL --only disagrees with the full check"; fi
+fi
+# repo.yaml unit entry: flow or block style and any key order are accepted; a wrong value is refused whatever the style (same parser as the sibling db checks)
+yk=0
+yaml_case() { # yaml_case WANT(green|red) LABEL 'repo.yaml text'
+  yk=$((yk+1)); n=$((n+1)); [ -z "$CNT" ] || return 0; fresh "y$yk"; printf '%b' "$3" > "$T/my$yk/repo.yaml"
+  local yo yrc; yo=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/my$yk" --only REPO-YAML 2>&1); yrc=$?
+  if [ "$1" = green ] && [ "$yrc" = 0 ] && ! grep -q '^FAIL REPO-YAML:' <<<"$yo"; then : > "$T/r.y$yk.ok"; echo "PASS repo.yaml $2 accepted"
+  elif [ "$1" = red ] && [ "$yrc" != 0 ] && grep -q '^FAIL REPO-YAML:' <<<"$yo"; then : > "$T/r.y$yk.ok"; echo "RED  REPO-YAML $2"
+  else : > "$T/r.y$yk.bad"; echo "FAIL repo.yaml $2: want $1, rc=$yrc $(grep -m1 '^FAIL' <<<"$yo")"; fi
+}
+yaml_case green flow 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "mysql" }\n'
+yaml_case green block 'units:\n  - id: "mysql"\n    kind: "database"\n    language: "mysql"\n    path: "mysql"\n'
+yaml_case green reordered-flow 'units:\n  - { path: "mysql", language: "mysql", kind: "database", id: "mysql" }\n'
+yaml_case green reordered-block 'units:\n  - path: mysql\n    id: mysql\n    language: mysql\n    kind: database\n'
+yaml_case red block-wrong-language 'units:\n  - id: "mysql"\n    kind: "database"\n    language: "zz"\n    path: "mysql"\n'
+yaml_case red flow-wrong-path 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "zz" }\n'
+yaml_case red no-units 'name: demo\n'
+[ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----
 man=0; [ "${#MF[@]}" -gt 0 ] && man=1

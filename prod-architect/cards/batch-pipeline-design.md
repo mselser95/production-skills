@@ -1,0 +1,34 @@
+---
+id: batch-pipeline-design
+cite: paper:mapreduce
+evidence: strong
+thresholds: derived
+decision: whether a recurring data job runs as a batch pipeline, how it is partitioned and made rerunnable, and when a single machine is enough
+tools: db-postgres, infra-kubernetes
+related: derived-data-and-reprocessing, stream-processing-semantics, columnar-storage-layout, idempotency-and-retries
+---
+## When
+Preconditions: Input is bounded (a partition such as one day), the result may be late by minutes to hours, and you know input size in GB and the deadline. [own: bounded input and a tolerated delay are what make a batch design valid]
+Scale: One machine scans size / (cores x per-core scan rate): 100 GB at 2 GB/s of aggregate scan throughput takes 50 s, so a cluster only pays when that time exceeds your deadline or the input outgrows one node's disk and memory. [own: arithmetic, the throughput is an assumed figure to measure]
+## Choose
+- Measure a single-node implementation first; a cluster must beat it by more than its coordination cost. [cite: paper:scalability-but-cost]
+- Make each job a pure function of its input partitions that writes to a new output location, then publishes by atomically swapping a pointer. [own: readers never see a half-written result] [tools: db-postgres]
+- Partition input by event date and process each date independently, so a failure reruns one partition. [own: the partition is the unit of rerun]
+- Make outputs idempotent: rerunning the same input overwrites the same output and never appends. [own: duplicates after a retry are then impossible]
+- Run on elastic compute with a cap on parallel tasks so batch cannot starve serving systems. [own: shared capacity needs an explicit limit]
+- Keep raw input immutable and retained at least as long as the longest backfill you may need. [own: a rebuild is impossible if the input has expired]
+- Join large inputs by partitioning both sides on the join key; broadcast one side only when it fits in each task's memory with room to spare. [own: broadcast copies the small side to every task]
+## Avoid
+- Jobs that write into serving tables in place. [own: readers would see partial results mid-run]
+- Partitioning on a key where one value holds a share s of the rows: that task does s of the work, capping speedup at 1/s. [own: Amdahl-style bound on the largest task]
+- Scheduling by clock time without checking that inputs have arrived. [own: late input yields a silently incomplete output]
+## Trade-offs
+Batch buys simplicity, easy reprocessing and cheap throughput, and costs latency. Reverse to streaming when the freshness requirement is shorter than the batch interval and running batch more often cannot meet it.
+## Failure modes
+- A straggler dominates runtime. Detect with maximum task time over median task time.
+- Partial output published. Detect with an output-versus-input row count check before the pointer swap.
+- Late data missed. Detect with arrival lag per partition and a completeness check per run.
+## Alternatives
+- SQL transformations in a relational store, built with db-postgres.
+- Containerised job runner, built with infra-kubernetes (the module ships a service deployment, no job or schedule objects: no module yet).
+- Distributed dataflow engine: none in tree.

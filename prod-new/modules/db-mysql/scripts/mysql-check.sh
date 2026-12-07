@@ -225,9 +225,26 @@ def _main(R, MANIFEST, ONLY):
         try:
             if json.loads(rd(R + "/module.json")) != WANT: fail("MODULE-JSON", "manifest differs from the db-mysql contract")
         except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
-    # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
+    # An assembled monorepo has repo.yaml at its root: its unit entry must be this unit (flow or block entries, keys in any order).
+    def repo_units(text):
+        """The `units:` list of a repo.yaml, flow ({ k: "v", ... }) or block (- k: v / k: v) entries, keys in any order."""
+        units, cur, inu = [], None, False
+        for raw in text.splitlines():
+            l = re.sub(r"\s+#.*$", "", raw).rstrip()
+            if not l.strip() or l.lstrip().startswith("#"): continue
+            if re.match(r"^units:\s*$", l): inu = True; continue
+            if not inu: continue
+            if not l[0].isspace() and not l.startswith("-"): inu = False; continue
+            kv = lambda s: {k: v.strip().strip("\"'") for k, v in re.findall(r"([A-Za-z_]+):\s*(\"[^\"]*\"|'[^']*'|[^,}]+)", s)}
+            m = re.match(r"^\s*-\s*\{(.*)\}\s*$", l)
+            if m: units.append(kv(m.group(1))); cur = None; continue
+            m = re.match(r"^\s*-\s*([A-Za-z_]+:.*)$", l)
+            if m: cur = kv(m.group(1)); units.append(cur); continue
+            m = re.match(r"^\s+([A-Za-z_]+:.*)$", l)
+            if m and cur is not None: cur.update(kv(m.group(1)))
+        return units
     if os.path.isfile(R + "/repo.yaml"):
-        if not re.search(r"^\s*-\s*\{\s*id:\s*\"mysql\",\s*kind:\s*\"database\",\s*language:\s*\"mysql\",\s*path:\s*\"mysql\"\s*\}", rd(R + "/repo.yaml"), re.M):
+        if {"id": "mysql", "kind": "database", "language": "mysql", "path": "mysql"} not in [{k: x.get(k) for k in ("id", "kind", "language", "path")} for x in repo_units(rd(R + "/repo.yaml"))]:
             fail("REPO-YAML", "repo.yaml has no unit database/database/mysql path mysql")
 
     # IMAGE-PIN / STALE
