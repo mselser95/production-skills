@@ -20,6 +20,10 @@
 #      must be green (else `FAIL mutant NAME: its control is not green`, the suite is red),
 #      its patch must change the file, and it must go RED. A meta-case proves a vacuous
 #      setup is reported as such.
+#   7. the independent cases (the paired mutants, the backup and CI-wiring cases, the parity harness, the
+#      real-tree wrapper runs, the hung-docker cases) run as concurrent jobs (`defer`, `flush_jobs`; width
+#      SELFTEST_JOBS, default 4); each job reports its own tally and the output is replayed in order; a job
+#      that leaves no result FAILS the suite.
 # Final line: `N ok, M failed[, K skipped]`. Exit 1 if any failed.
 # Needs python3 + PyYAML (the same dependency as parity-check.sh); without it the run
 # FAILS, it does not skip.
@@ -81,6 +85,105 @@ replace_in() {
   [[ $body == *"$2"* ]] || { echo "selftest: anchor not found in $f: $2" >&2; return 1; }
   [[ $2 != "$3" ]] || { echo "selftest: the patch is a no-op in $f: $2" >&2; return 1; }
   printf '%s' "${body//"$2"/"$3"}" > "$f"
+}
+
+# ---- deferred jobs: independent cases run concurrently, each in its own subshell --------------------
+# `defer CMD ARGS...` queues one case; `flush_jobs` runs the queue ONCE, at the end, in a bounded pool
+# (SELFTEST_JOBS, default 4; a token FIFO, so no `wait -n` and bash 3.2 works), then replays each job's
+# output IN QUEUE ORDER and adds its tally to the counters here. A subshell never touches the parent's
+# counters: a job counts into its own ok/bad/skipped and writes them to <n>.res as its LAST act. A job
+# with no (or a malformed) .res FAILS the suite loudly; it is never an under-count. Every job owns its
+# files (bk_n / insn offsets, per-process log names), nothing is shared between concurrent cases.
+JD="$tmp/jobs"; mkdir -p "$JD"
+JC=(); JSLOW=(); ITK=(); ITV=(); JI=0; DEFER_SLOW=0; JOBTAG=p   # JOBTAG: the job number inside a job (names its own run logs and canned files)
+# a SLOW job (DEFER_SLOW=1: a long wait or a long single process) starts at once, outside the pool, so its
+# wait overlaps the rest of the run; every other job starts from run_pool. State is forked at queue time either way.
+jadd() {
+  local c; printf -v c '%q ' "$@"; JC+=("$c"); JI=$((${#JC[@]} - 1))
+  if [[ $DEFER_SLOW == 1 ]]; then JSLOW+=(started); ( ( job_body "$JI" ) ) & else JSLOW+=(pool); fi
+}
+defer() { jadd "$@"; ITK+=(blk); ITV+=("$JI"); }
+job_body() { # IDX: runs in a subshell
+  local i="$1"
+  ok=0; bad=0; skipped=0; JOBTAG="j$i"; bk_n=$((i * 10)); insn=$((1000 * (i + 1)))
+  eval "${JC[i]}" > "$JD/$i.out" 2>&1
+  printf '%s %s %s\n' "$ok" "$bad" "$skipped" > "$JD/$i.tmp" && mv "$JD/$i.tmp" "$JD/$i.res"
+}
+run_pool() {
+  local fifo="$JD/tok" width="${SELFTEST_JOBS:-4}" i k lane tok
+  mkfifo "$fifo"; exec 3<>"$fifo"; rm -f "$fifo"
+  for ((k = 0; k < width; k++)); do printf x >&3; done
+  for i in "${!JC[@]}"; do
+    [[ ${JSLOW[i]} == pool ]] || continue
+    read -r -n 1 -u 3 tok
+    ( ( job_body "$i" ); printf x >&3 ) &
+  done
+  wait
+  exec 3>&-
+}
+# vscen DIR FN SCRIPT ARGS...: one scenario run of a paired mutant (or its control); its verdict, the
+# rc and the output it leaves behind go to DIR for the judge in the parent; `done` is written last
+vscen() {
+  local d="$1" fn="$2"; shift 2
+  mkdir -p "$d"; out=""; rc=0
+  if "$fn" "$@" >/dev/null 2>&1; then printf '0' > "$d/res"; else printf '1' > "$d/res"; fi
+  printf '%s' "$rc" > "$d/rc"; printf '%s' "$out" > "$d/out"; : > "$d/done"
+}
+VM_NAME=(); VM_ANCHOR=(); VM_ST=(); VM_CTL=(); VM_MUT=(); VQK=(); VQD=()
+# vmut NAME SRC ANCHOR REPL FN ARGS...: like vverdict, but the control and the mutant run as jobs; the
+# verdict (and its line) is produced by flush_jobs, in call order. A control is run once per (FN, ARGS).
+vmut() {
+  local nm="$1" src="$2" anchor="$3" repl="$4" fn="$5" base copy ctl key i cdir="" mdir; shift 5
+  base="${src##*/}"; vn=$((vn + 1)); copy="$tmp/mut/m$vn-$base"; ctl="$tmp/mut/ctl-$base"
+  [[ -e $ctl ]] || cp "$src" "$ctl"
+  cp "$src" "$copy"
+  VM_NAME+=("$nm"); VM_ANCHOR+=("$anchor"); ITK+=(vm); ITV+=("$((${#VM_NAME[@]} - 1))")
+  if ! replace_in "$copy" "$anchor" "$repl" 2>/dev/null; then VM_ST+=(NOANCHOR); VM_CTL+=(""); VM_MUT+=(""); return 0; fi
+  key="$fn|$*"
+  for i in "${!CK[@]}"; do [[ ${CK[i]} == "$key" ]] && cdir="cached:${CR[i]}"; done
+  if [[ -z $cdir ]]; then for i in "${!VQK[@]}"; do [[ ${VQK[i]} == "$key" ]] && cdir="${VQD[i]}"; done; fi
+  if [[ -z $cdir ]]; then
+    cdir="$JD/c${#VQK[@]}"; VQK+=("$key"); VQD+=("$cdir"); jadd vscen "$cdir" "$fn" "$ctl" "$@"
+  fi
+  mdir="$JD/v$((${#VM_NAME[@]} - 1))"; jadd vscen "$mdir" "$fn" "$copy" "$@"
+  VM_ST+=(Q); VM_CTL+=("$cdir"); VM_MUT+=("$mdir")
+}
+# vjudge IDX: sets VV (NOANCHOR NOCONTROL HARNESS GREEN CRASH RED), and out/rc of the mutant's run
+vjudge() {
+  local i="$1" cdir="${VM_CTL[$1]}" mdir="${VM_MUT[$1]}" cres
+  out=""; rc=0
+  if [[ ${VM_ST[i]} == NOANCHOR ]]; then VV=NOANCHOR; return 0; fi
+  if [[ $cdir == cached:* ]]; then cres="${cdir#cached:}"
+  elif [[ -e $cdir/done ]]; then cres="$(cat "$cdir/res")"
+  else VV=HARNESS; return 0; fi
+  if [[ $cres != 0 ]]; then VV=NOCONTROL; return 0; fi
+  if [[ ! -e $mdir/done ]]; then VV=HARNESS; return 0; fi
+  rc="$(cat "$mdir/rc")"; out="$(cat "$mdir/out"; printf x)"; out="${out%x}"
+  if [[ $(cat "$mdir/res") == 0 ]]; then VV=GREEN
+  elif crashed "$rc" "$out"; then VV=CRASH; sdebug "crashed mutant of ${VM_NAME[i]}"
+  else VV=RED; fi
+}
+flush_jobs() {
+  local k v a b c nm
+  if ((${#JC[@]} > 0)); then run_pool; fi
+  for k in "${!ITK[@]}"; do
+    v="${ITV[k]}"
+    if [[ ${ITK[k]} == blk ]]; then
+      if [[ -r $JD/$v.res && -r $JD/$v.out ]] && read -r a b c < "$JD/$v.res" && [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]]; then
+        cat "$JD/$v.out"; ok=$((ok + a)); bad=$((bad + b)); skipped=$((skipped + c))
+      else flunk "harness: job $v left no result (it died before reporting)" "${JC[v]:0:100}"; fi
+    else
+      nm="${VM_NAME[v]}"; vjudge "$v"
+      case "$VV" in
+        RED) echo "RED  mutation $nm"; ok=$((ok + 1)) ;;
+        NOANCHOR) flunk "mutant $nm: anchor not found or the patch is a no-op, so the mutant did not run" "${VM_ANCHOR[v]}" ;;
+        NOCONTROL) flunk "mutant $nm: its control is not green" ;;
+        CRASH) flunk "mutant $nm crashed (a shell error or a signal, so its RED says nothing about the guarded behaviour)" "rc=$rc" ;;
+        HARNESS) flunk "harness: mutant $nm or its control left no result (its job died)" ;;
+        *) flunk "mutation $nm: GREEN (the cases did not notice)" ;;
+      esac
+    fi
+  done
 }
 R="observability/alerts/postgres.rules.yml"
 T="observability/alerts/postgres.rules.test.yml"
@@ -836,9 +939,10 @@ pmx "parity: the global-flag refusal removed" '    if toks[0].lower() == "docker
 pmx "parity: the scripts' -f \"\$dbdir/...\" scan removed" $'        for f_ in re.findall(r\'-f\\s+"\\$dbdir/([^"]+)"\', read(p_)):' '        for f_ in []:' -- 'COMPOSE-DOC-FILE: scripts/db-scrape-test.sh runs `docker compose -f compose.other.yml`' "../scripts/db-scrape-test.sh" '-f "$dbdir/compose.observability.yml")' '-f "$dbdir/compose.observability.yml" -f "$dbdir/compose.other.yml")'
 
 sect "parity harness run (one python process)"
-prun
-pjudge
+parity_harness_run() { prun; pjudge; }
+DEFER_SLOW=1; defer parity_harness_run; DEFER_SLOW=0
 sect "parity wrapper runs"
+parity_wrapper_runs() {
 
 # ---- the real shell wrapper: three runs (argument parsing, default paths, exit codes) --------------
 out="$(bash "$parity" 2>&1)"; rc=$?
@@ -942,6 +1046,9 @@ if replace_in "$rtm" 'os.environ.get("PARITY_SELFTEST") == "1" and ' ''; then
   if [[ $rcc == 1 && $outc == *'COMPOSE-UNKNOWN-FILE: `capflag.txt`'* && $out == *'COMPOSE-UNCHECKED-FILE: `capflag.txt`'* ]]; then echo "RED  mutation parity: the PARITY_SELFTEST=1 requirement removed (the stray cap bites; control green)"; ok=$((ok + 1)); else flunk "mutation parity: flag requirement removed: GREEN or control not green" "rcc=$rcc rc=$rc"; fi
 else flunk "mutant parity: flag requirement: anchor not found or no-op"; fi
 rm -f "$rt/db/capflag.txt"
+}
+DEFER_SLOW=1; defer parity_wrapper_runs; DEFER_SLOW=0
+
 sect "promtool"
 # ---- 3. promtool ----------------------------------------------------------------------------------
 # red_pair NAME FN CTL MUT: FN must pass on CTL (the unmutated copy) and fail on MUT
@@ -1073,7 +1180,7 @@ insn=0; NK=(); NP=()
 new_insp() {
   local key="$*" i
   for i in "${!NK[@]}"; do if [[ ${NK[i]} == "$key" ]]; then INSP="${NP[i]}"; return 0; fi; done
-  insn=$((insn + 1)); INSP="$tmp/i.$insn"; mk_insp "$INSP" "$@"; NK+=("$key"); NP+=("$INSP")
+  insn=$((insn + 1)); INSP="$tmp/i.${JOBTAG}.$insn"; mk_insp "$INSP" "$@"; NK+=("$key"); NP+=("$INSP")
 }
 
 # srun SCRIPT [VAR=val...] [-- args...] -> out, rc, LOGF. A run is CACHED by (script, environment,
@@ -1088,7 +1195,7 @@ srun() {
   for i in "${!RK[@]}"; do
     if [[ ${RK[i]} == "$key" ]]; then out="${RO[i]}"; rc="${RR[i]}"; LOGF="${RL[i]}"; return 0; fi
   done
-  n=${#RK[@]}; LOGF="$tmp/runs/$n.log"; : > "$LOGF"
+  n=${#RK[@]}; LOGF="$tmp/runs/${JOBTAG}.$n.log"; : > "$LOGF"
   [[ $s == "$scrape" ]] || dbarg=(--db-dir "$dbdir")
   out="$(env PATH="$tmp/bin:$PATH" FAKE_LOG="$LOGF" FAKE_METRICS="$tmp/m.ok" FAKE_METRICS_REVOKED="$tmp/m.revoked" FAKE_INSPECT="$tmp/i.ok" \
     ${envs[@]+"${envs[@]}"} bash "$s" ${dbarg[@]+"${dbarg[@]}"} "$@" 2>&1)"; rc=$?
@@ -1161,11 +1268,11 @@ sc_no_revoke_without_mutate() { srun "$1"; ! grep -q 'REVOKE' "$LOGF"; }
 # finishes by itself, there is no rc 124 and the case is red.
 sc_hang() {
   sdb "$1"
-  : > "$tmp/hang.log"
-  out="$(tmo "${HANG_CEIL:-60}" env PATH="$tmp/bin:$PATH" FAKE_LOG="$tmp/hang.log" FAKE_HANG=1 FAKE_HANG_S="${HANGS:-120}" DB_SCRAPE_BUDGET_S=2 DB_SCRAPE_CLEANUP_S=1 bash "$1" ${SDB[@]+"${SDB[@]}"} 2>&1)"; rc=$?
+  local hl="$tmp/hang.${JOBTAG}.log"; : > "$hl"
+  out="$(tmo "${HANG_CEIL:-60}" env PATH="$tmp/bin:$PATH" FAKE_LOG="$hl" FAKE_HANG=1 FAKE_HANG_S="${HANGS:-120}" DB_SCRAPE_BUDGET_S=2 DB_SCRAPE_CLEANUP_S=1 bash "$1" ${SDB[@]+"${SDB[@]}"} 2>&1)"; rc=$?
   [[ $rc == 2 && $out == *"FAIL START"* && $out == *"(rc 124)"* ]]
 }
-sc_hang_short() { HANGS=3 HANG_CEIL=20 sc_hang "$1"; }
+sc_hang_short() { HANGS=3 HANG_CEIL=10 sc_hang "$1"; }
 # the exporter's own connection settings, read from its container (never printed whole)
 sc_tls() { # SCRIPT URI WANT-substring
   new_insp "$2"; srun "$1" "FAKE_INSPECT=$INSP"
@@ -1277,7 +1384,7 @@ expect_ok "scrape test: port output empty -> not published" sc_port_ok "$PLAIN" 
 expect_ok "scrape test: port output ':0' and 'invalid IP:0' -> not published" sc_port_ok "$PLAIN" $'invalid IP:0\n:0'
 expect_ok "scrape test: port output 0.0.0.0:9187 -> published, RED" sc_port_red "$PLAIN" "0.0.0.0:9187"
 expect_ok "scrape test: port output [::]:49153 -> published, RED" sc_port_red "$PLAIN" "[::]:49153"
-expect_ok "scrape test: a hung docker -> gives up within the budget (exit 2)" sc_hang "$PLAIN"
+DEFER_SLOW=1; defer expect_ok "scrape test: a hung docker -> gives up within the budget (exit 2)" sc_hang "$PLAIN"; DEFER_SLOW=0
 expect_ok "scrape test: --promtool runs the pinned image, own name, no network, removed" sc_promtool "$PLAIN"
 expect_ok "scrape test: no promtool container without --promtool" sc_promtool_off "$PLAIN"
 # the call shapes the real docker needs (a fake cannot prove the real flags; these pin them)
@@ -1346,16 +1453,6 @@ vverdict() {
 # A RED caused by `unbound variable` or a typo proves nothing about the check the mutant targets.
 CRASH_RE='unbound variable|command not found|syntax error|bash: [^ ]*: No such file or directory'
 crashed() { [[ $1 == 126 || $1 == 127 || ($1 -ge 129 && $1 -le 159) || $2 =~ $CRASH_RE ]]; }
-vmut() {
-  vverdict "$@"
-  case "$VV" in
-    RED) echo "RED  mutation $1"; ok=$((ok + 1)) ;;
-    NOANCHOR) flunk "mutant $1: anchor not found or the patch is a no-op, so the mutant did not run" "$3" ;;
-    NOCONTROL) flunk "mutant $1: its control is not green" ;;
-    CRASH) flunk "mutant $1 crashed (a shell error or a signal, so its RED says nothing about the guarded behaviour)" "rc=$rc" ;;
-    *) flunk "mutation $1: GREEN (the cases did not notice)" ;;
-  esac
-}
 # the meta-cases: a vacuous setup is REPORTED, and a patch that changes nothing too
 vverdict "meta" "$scrape" 'proj="dbscrape-$$"' 'proj="dbscrape-fixed"' sc_misplaced
 if [[ $VV == NOCONTROL ]]; then pass "meta: a scenario that fails on the unmutated copy is reported as: control is not green"; else flunk "meta: vacuous setup was judged $VV, not NOCONTROL"; fi
@@ -1391,7 +1488,7 @@ vmut "scrape test: any failure counts as the revoke being detected" "$scrape" ' 
 vmut "scrape test: --mutate no longer revokes" "$scrape" 'if ! sup_psql '"'"'REVOKE pg_monitor FROM app_monitor'"'"'; then' 'if false; then' sc_mutate
 vmut "scrape test: a surviving mutation reported as RED" "$scrape" 'so the test is vacuous"; exit 4' 'so the test is vacuous"; exit 1' sc_mutate_survivor
 # the watchdog no longer kills: each hung call runs its full 4 s, three calls exceed the 8 s allowance
-vmut "scrape test: watchdog kill removed (hung docker is no longer bounded)" "$scrape" 'kill -KILL "$pid" 2>/dev/null' 'true' sc_hang_short
+DEFER_SLOW=1; vmut "scrape test: watchdog kill removed (hung docker is no longer bounded)" "$scrape" 'kill -KILL "$pid" 2>/dev/null' 'true' sc_hang_short; DEFER_SLOW=0
 # B1: the allowlist applied to the RUNNING container
 vmut "scrape test: command allowlist check removed (a --datasource.uri flag passes)" "$scrape" 'in_list "$a" ${a_arg[@]+"${a_arg[@]}"} || bad="$bad ${a%%=*}"' 'true' sc_args_bad
 vmut "scrape test: command allowlist check removed (sslmode=disable flag passes)" "$scrape" 'in_list "$a" ${a_arg[@]+"${a_arg[@]}"} || bad="$bad ${a%%=*}"' 'true' sc_args_disable
@@ -1550,22 +1647,25 @@ bkcheck() {
 bkroot="$tmp/bk"; bkctl="$bkroot/ctl"; mkdir -p "$bkctl/bootstrap"
 mkdir -p "$bkctl/bootstrap/timescale" && cp "$dbdir/bootstrap/timescale/30-timescaledb.sql" "$bkctl/bootstrap/timescale/" && cp "$dbdir/bootstrap/roles.sql" "$dbdir/bootstrap/backup.sh" "$dbdir/bootstrap/10-roles.sh" "$dbdir/bootstrap/20-extensions.sql" "$dbdir/bootstrap/99-final.sql" "$bkctl/bootstrap/" && cp "$dbdir/compose.yml" "$bkctl/"
 bk_n=0
-bkm() { # NAME WANT REL OLD NEW [OLD2 NEW2]: the unmutated copy is green; the patch changes REL; the mutant is RED with a line naming WANT
+bkm_run() { # NAME WANT REL OLD NEW [OLD2 NEW2]: the unmutated copy is green; the patch changes REL; the mutant is RED with a line naming WANT
   local nm="$1" want="$2" rel="$3" md bk_o bk_r
   bk_n=$((bk_n + 1)); md="$bkroot/m$bk_n"; mkdir -p "$md" && cp -R "$bkctl/." "$md/"
-  if ! bkcheck "$bkctl" >/dev/null 2>&1; then flunk "mutant $nm: its control is not green"; return; fi
+  if ((BK_CTL_OK != 1)); then flunk "mutant $nm: its control is not green"; return; fi
   if ! replace_in "$md/$rel" "$4" "$5" 2>/dev/null || { [[ -n ${6:-} ]] && ! replace_in "$md/$rel" "$6" "$7" 2>/dev/null; }; then flunk "mutant $nm: anchor not found or the patch is a no-op, so the mutant did not run"; return; fi
   bk_o="$(bkcheck "$md" 2>&1)"; bk_r=$?
   if ((bk_r != 0)) && [[ $bk_o == *"$want"* ]]; then echo "RED  mutation $nm"; ok=$((ok + 1))
   else flunk "mutation $nm: not RED with '$want' (status $bk_r)" "${bk_o:0:160}"; fi
 }
-bkg() { # NAME REL OLD NEW: a DECOY that must NOT change the verdict (the check still reads the real command)
+bkg_run() { # NAME REL OLD NEW: a DECOY that must NOT change the verdict (the check still reads the real command)
   local nm="$1" rel="$2" md bk_o bk_r
   bk_n=$((bk_n + 1)); md="$bkroot/m$bk_n"; mkdir -p "$md" && cp -R "$bkctl/." "$md/"
   if ! replace_in "$md/$rel" "$3" "$4" 2>/dev/null; then flunk "decoy $nm: anchor not found or the patch is a no-op"; return; fi
   bk_o="$(bkcheck "$md" 2>&1)"; bk_r=$?
   if ((bk_r == 0)); then pass "decoy stays green: $nm"; else flunk "decoy $nm: turned the check red" "${bk_o:0:160}"; fi
 }
+BK_CTL_OK=0; if bkcheck "$bkctl" >/dev/null 2>&1; then BK_CTL_OK=1; fi   # the control is the same for every mutant: judged once
+bkm() { defer bkm_run "$@"; }
+bkg() { defer bkg_run "$@"; }
 expect_ok "backup: the text checks are green on the real roles.sql, backup.sh, 10-roles.sh and compose.yml" bkcheck "$bkctl"
 BS="bootstrap/backup.sh"; BR="bootstrap/roles.sql"; BY="compose.yml"
 TRAP="trap 'rm -f \"\$dump_tmp\" \"\$prom_tmp\"' EXIT"$'\n'
@@ -1634,7 +1734,7 @@ sect "CI wiring (db-ci-wired.sh)"
 ciwired="$scripts/db-ci-wired.sh"; workflow="$scripts/../../../../.github/workflows/pr.yaml"
 ciw() { bash "$ciwired" "$1" >/dev/null 2>&1; }          # green = the workflow is wired
 if [[ -r $workflow ]]; then
-  expect_ok "CI: job db is wired (make db-test, PyYAML install and image pre-pull before it, timeout >= 10)" ciw "$workflow"
+  defer expect_ok "CI: job db is wired (make db-test, PyYAML install and image pre-pull before it, timeout >= 10)" ciw "$workflow"
   WFA="$tmp/wf-nopyyaml.yaml"; WFB="$tmp/wf-pyyaml-late.yaml"; WFC="$tmp/wf-noprepull.yaml"; WFD="$tmp/wf-short.yaml"
   cp "$workflow" "$WFA"; replace_in "$WFA" "python3 -m pip install --quiet 'PyYAML==6.0.2'" "true" || flunk "CI scenario: no-PyYAML copy"
   LATEPIP=$'        run: make db-test\n\n      - name: late PyYAML\n        if: steps.changed.outputs.run == \'true\'\n        run: python3 -m pip install --quiet \'PyYAML==6.0.2\'\n'
@@ -1647,7 +1747,7 @@ if [[ -r $workflow ]]; then
   vmut "CI: the image pre-pull removed from job db" "$workflow" 'docker pull --quiet "$image@$digest"' 'true' ciw
   vmut "CI: job db timeout lowered below 10 minutes" "$workflow" $'    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' $'    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' ciw
   ciw_refuses() { ! bash "$1" "$2" >/dev/null 2>&1; }   # SCRIPT WORKFLOW: the script must refuse
-  expect_ok "CI: the PyYAML install moved after the make db-test step is refused" ciw_refuses "$ciwired" "$WFB"
+  defer expect_ok "CI: the PyYAML install moved after the make db-test step is refused" ciw_refuses "$ciwired" "$WFB"
   vmut "db-ci-wired: the PyYAML requirement removed" "$ciwired" 'if not before(lambda l: PIP.match(l)):' 'if False:' ciw_refuses "$WFA"
   vmut "db-ci-wired: the PyYAML-before-db-test order removed" "$ciwired" 'steps[:first]' 'steps' ciw_refuses "$WFB"
   vmut "db-ci-wired: the pre-pull requirement removed" "$ciwired" 'if not before(lambda l: re.match(r"docker\s+pull\b", l)):' 'if False:' ciw_refuses "$WFC"
@@ -1662,11 +1762,11 @@ if [[ -r $workflow ]]; then
   cp "$workflow" "$WFG"; replace_in "$WFG" "$PULLSTEP" "$PULLSTEP"$'        continue-on-error: true\n' || flunk "CI scenario: pull-continue-on-error copy"
   cp "$workflow" "$WFH"; replace_in "$WFH" 'docker pull --quiet "$image@$digest"' 'echo docker pull --quiet "$image@$digest"' || flunk "CI scenario: echo-pull copy"
   cp "$workflow" "$WFI"; replace_in "$WFI" "$PIPL" "sudo pip install PyYAML" || flunk "CI scenario: sudo-pip copy"
-  expect_ok "CI: a workflow whose PyYAML line is 'sudo pip install PyYAML' is still wired" ciw "$WFI"
-  expect_ok "CI: 'echo pip install PyYAML' is refused" ciw_refuses "$ciwired" "$WFE"
-  expect_ok "CI: a PyYAML step with an 'if' other than the db-test step's is refused" ciw_refuses "$ciwired" "$WFF"
-  expect_ok "CI: a pre-pull step with continue-on-error: true is refused" ciw_refuses "$ciwired" "$WFG"
-  expect_ok "CI: 'echo docker pull' is refused" ciw_refuses "$ciwired" "$WFH"
+  defer expect_ok "CI: a workflow whose PyYAML line is 'sudo pip install PyYAML' is still wired" ciw "$WFI"
+  defer expect_ok "CI: 'echo pip install PyYAML' is refused" ciw_refuses "$ciwired" "$WFE"
+  defer expect_ok "CI: a PyYAML step with an 'if' other than the db-test step's is refused" ciw_refuses "$ciwired" "$WFF"
+  defer expect_ok "CI: a pre-pull step with continue-on-error: true is refused" ciw_refuses "$ciwired" "$WFG"
+  defer expect_ok "CI: 'echo docker pull' is refused" ciw_refuses "$ciwired" "$WFH"
   vmut "db-ci-wired: pip install matched as a substring (echo pip install PyYAML passes)" "$ciwired" 'if not before(lambda l: PIP.match(l)):' 'if not before(lambda l: "pip install" in l and "PyYAML" in l):' ciw_refuses "$WFE"
   vmut "db-ci-wired: the same-if requirement removed (if: 1 == 2 passes)" "$ciwired" ' and s.get("if") == test_if' '' ciw_refuses "$WFF"
   vmut "db-ci-wired: continue-on-error of the pre-steps ignored" "$ciwired" 'not soft(s.get("continue-on-error")) and s.get("if") == test_if' 's.get("if") == test_if' ciw_refuses "$WFG"
@@ -1685,15 +1785,15 @@ if [[ -r $workflow ]]; then
   cw typespip "$PIPL" "python3 -m pip install --quiet types-PyYAML"; W7="$CWF"
   cw dryrun "$PIPL" "python3 -m pip install --quiet --dry-run 'PyYAML==6.0.2'"; W8="$CWF"
   cw piportrue "$PIPL" "pip install PyYAML || true"; W9="$CWF"
-  expect_ok "CI: 'set +e' / make db-test / 'exit 0' in one run block is refused" ciw_refuses "$ciwired" "$W1"
-  expect_ok "CI: 'shell: true {0}' on the db-test step is refused" ciw_refuses "$ciwired" "$W2"
-  expect_ok "CI: working-directory on the db-test step is refused" ciw_refuses "$ciwired" "$W3"
-  expect_ok "CI: a second step running 'make db-test || true' is refused" ciw_refuses "$ciwired" "$W4"
-  expect_ok "CI: job-level 'if: always() && false' is refused" ciw_refuses "$ciwired" "$W5"
-  expect_ok "CI: db-test step 'if: always() && false' is refused" ciw_refuses "$ciwired" "$W6"
-  expect_ok "CI: 'types-PyYAML' is not PyYAML" ciw_refuses "$ciwired" "$W7"
-  expect_ok "CI: 'pip install --dry-run' is refused" ciw_refuses "$ciwired" "$W8"
-  expect_ok "CI: 'pip install PyYAML || true' is refused" ciw_refuses "$ciwired" "$W9"
+  defer expect_ok "CI: 'set +e' / make db-test / 'exit 0' in one run block is refused" ciw_refuses "$ciwired" "$W1"
+  defer expect_ok "CI: 'shell: true {0}' on the db-test step is refused" ciw_refuses "$ciwired" "$W2"
+  defer expect_ok "CI: working-directory on the db-test step is refused" ciw_refuses "$ciwired" "$W3"
+  defer expect_ok "CI: a second step running 'make db-test || true' is refused" ciw_refuses "$ciwired" "$W4"
+  defer expect_ok "CI: job-level 'if: always() && false' is refused" ciw_refuses "$ciwired" "$W5"
+  defer expect_ok "CI: db-test step 'if: always() && false' is refused" ciw_refuses "$ciwired" "$W6"
+  defer expect_ok "CI: 'types-PyYAML' is not PyYAML" ciw_refuses "$ciwired" "$W7"
+  defer expect_ok "CI: 'pip install --dry-run' is refused" ciw_refuses "$ciwired" "$W8"
+  defer expect_ok "CI: 'pip install PyYAML || true' is refused" ciw_refuses "$ciwired" "$W9"
   vmut "db-ci-wired: the exact-run rule back to 'a line of the block'" "$ciwired" 'if hits[0]["run"].rstrip() != "make db-test":' 'if "make db-test" not in [l.strip() for l in hits[0]["run"].splitlines()]:' ciw_refuses "$W1"
   vmut "db-ci-wired: the shell / working-directory rule removed" "$ciwired" '    if key not in STEP_KEYS:' '    if False:' ciw_refuses "$W2"
   vmut "db-ci-wired: the job-if rule removed" "$ciwired" '    if key not in JOB_KEYS:' '    if False:' ciw_refuses "$W5"
@@ -1722,27 +1822,27 @@ if [[ -r $workflow ]]; then
   cw stepuses "$DBRUN" $'        uses: ./x\n        run: make db-test\n'; S15="$CWF"
   cw stepcoe "$DBRUN" $'        continue-on-error: false\n        run: make db-test\n'; S16="$CWF"
   cw prestepenv "$PYLINE" "$PYLINE"$'        env:\n          MAKEFLAGS: -n\n'; S17="$CWF"
-  expect_ok "CI: step env MAKEFLAGS=-n (make prints and runs nothing) is refused, naming env" ciw_names "$ciwired" "$S1" '`env`'
-  expect_ok "CI: step env MAKEFLAGS=-k is refused" ciw_names "$ciwired" "$S2" '`env`'
-  expect_ok "CI: step env SHELL=/bin/true is refused" ciw_names "$ciwired" "$S3" '`env`'
-  expect_ok "CI: step env PATH=... is refused" ciw_names "$ciwired" "$S4" '`env`'
-  expect_ok "CI: job-level env is refused, naming env" ciw_names "$ciwired" "$S5" '`env`'
-  expect_ok "CI: workflow-level env is refused, naming env" ciw_names "$ciwired" "$S6" '`env`'
-  expect_ok "CI: job-level defaults.run.shell is refused, naming defaults" ciw_names "$ciwired" "$S7" '`defaults`'
-  expect_ok "CI: workflow-level defaults.run.shell is refused, naming defaults" ciw_names "$ciwired" "$S8" '`defaults`'
-  expect_ok "CI: a preceding step writing MAKEFLAGS=-n to GITHUB_ENV is refused" ciw_names "$ciwired" "$S9" 'GITHUB_ENV'
-  expect_ok "CI: a preceding step writing to GITHUB_PATH is refused" ciw_names "$ciwired" "$S10" 'GITHUB_PATH'
-  expect_ok "CI: job container is refused" ciw_names "$ciwired" "$S11" '`container`'
-  expect_ok "CI: job needs is refused" ciw_names "$ciwired" "$S12" '`needs`'
-  expect_ok "CI: a db matrix missing a leg is refused, naming strategy" ciw_names "$ciwired" "$S13" '`strategy`'
-  expect_ok "CI: a db matrix with fail-fast on is refused, naming strategy" ciw_names "$ciwired" "$S13B" '`strategy`'
-  expect_ok "CI: a db job without the DB_VARIANT env is refused, naming env" ciw_names "$ciwired" "$S13C" '`env`'
+  defer expect_ok "CI: step env MAKEFLAGS=-n (make prints and runs nothing) is refused, naming env" ciw_names "$ciwired" "$S1" '`env`'
+  defer expect_ok "CI: step env MAKEFLAGS=-k is refused" ciw_names "$ciwired" "$S2" '`env`'
+  defer expect_ok "CI: step env SHELL=/bin/true is refused" ciw_names "$ciwired" "$S3" '`env`'
+  defer expect_ok "CI: step env PATH=... is refused" ciw_names "$ciwired" "$S4" '`env`'
+  defer expect_ok "CI: job-level env is refused, naming env" ciw_names "$ciwired" "$S5" '`env`'
+  defer expect_ok "CI: workflow-level env is refused, naming env" ciw_names "$ciwired" "$S6" '`env`'
+  defer expect_ok "CI: job-level defaults.run.shell is refused, naming defaults" ciw_names "$ciwired" "$S7" '`defaults`'
+  defer expect_ok "CI: workflow-level defaults.run.shell is refused, naming defaults" ciw_names "$ciwired" "$S8" '`defaults`'
+  defer expect_ok "CI: a preceding step writing MAKEFLAGS=-n to GITHUB_ENV is refused" ciw_names "$ciwired" "$S9" 'GITHUB_ENV'
+  defer expect_ok "CI: a preceding step writing to GITHUB_PATH is refused" ciw_names "$ciwired" "$S10" 'GITHUB_PATH'
+  defer expect_ok "CI: job container is refused" ciw_names "$ciwired" "$S11" '`container`'
+  defer expect_ok "CI: job needs is refused" ciw_names "$ciwired" "$S12" '`needs`'
+  defer expect_ok "CI: a db matrix missing a leg is refused, naming strategy" ciw_names "$ciwired" "$S13" '`strategy`'
+  defer expect_ok "CI: a db matrix with fail-fast on is refused, naming strategy" ciw_names "$ciwired" "$S13B" '`strategy`'
+  defer expect_ok "CI: a db job without the DB_VARIANT env is refused, naming env" ciw_names "$ciwired" "$S13C" '`env`'
   vmut "db-ci-wired: the matrix pin removed (a leg missing passes)" "$ciwired" 'if job.get("strategy") != DB_STRATEGY:' 'if False:' ciw_refuses "$S13"
   vmut "db-ci-wired: the job env pin removed (DB_VARIANT missing passes)" "$ciwired" 'if job.get("env") != DB_ENV:' 'if False:' ciw_refuses "$S13C"
-  expect_ok "CI: a key outside the allow-list on a preceding step (shell) is refused" ciw_names "$ciwired" "$S14" '`shell`'
-  expect_ok "CI: uses on the db-test step is refused" ciw_names "$ciwired" "$S15" '`uses`'
-  expect_ok "CI: continue-on-error (even false) on the db-test step is refused" ciw_names "$ciwired" "$S16" '`continue-on-error`'
-  expect_ok "CI: a preceding step env that names MAKEFLAGS is refused" ciw_names "$ciwired" "$S17" 'MAKEFLAGS'
+  defer expect_ok "CI: a key outside the allow-list on a preceding step (shell) is refused" ciw_names "$ciwired" "$S14" '`shell`'
+  defer expect_ok "CI: uses on the db-test step is refused" ciw_names "$ciwired" "$S15" '`uses`'
+  defer expect_ok "CI: continue-on-error (even false) on the db-test step is refused" ciw_names "$ciwired" "$S16" '`continue-on-error`'
+  defer expect_ok "CI: a preceding step env that names MAKEFLAGS is refused" ciw_names "$ciwired" "$S17" 'MAKEFLAGS'
   vmut "db-ci-wired: the step key allow-list removed" "$ciwired" '    if key not in STEP_KEYS:' '    if False:' ciw_names "$S1" '`env`'
   vmut "db-ci-wired: the job env pin removed (job env MAKEFLAGS next to DB_VARIANT)" "$ciwired" 'if job.get("env") != DB_ENV:' 'if False:' ciw_names "$S5" '`env`'
   vmut "db-ci-wired: the job key allow-list removed (container)" "$ciwired" '    if key not in JOB_KEYS:' '    if False:' ciw_names "$S11" '`container`'
@@ -1765,17 +1865,19 @@ if [[ -r $workflow ]]; then
   [[ $CHMOV != "$CHB" && $CHMOV == *"$CHGATE"*"$CHST"* ]] || flunk "CI scenario: late change-detection copy was not built"
   WCE="$tmp/wf-changed-twice.yaml"; printf '%s' "$CHPRE$CHUNK$CHUNK$CHAFTER" > "$WCE"
   [[ $CHPRE$CHUNK$CHUNK$CHAFTER != "$CHB" && $(grep -c '^        id: changed$' "$WCE") == 2 ]] || flunk "CI scenario: two-steps-with-id-changed copy was not built"
-  expect_ok "CI: two steps with id changed are refused (the output read would be ambiguous)" ciw_names "$ciwired" "$WCE" 'exactly one step with id `changed` (found 2)'
+  defer expect_ok "CI: two steps with id changed are refused (the output read would be ambiguous)" ciw_names "$ciwired" "$WCE" 'exactly one step with id `changed` (found 2)'
   vmut "db-ci-wired: the one-step-with-that-id rule removed (two steps with id changed pass)" "$ciwired" 'if len(cands) != 1:' 'if False:' ciw_refuses "$WCE"
-  expect_ok "CI: a change-detection step that always writes run=false is refused, naming the step" ciw_names "$ciwired" "$WCA" "differs from the pinned text"
-  expect_ok "CI: a change-detection path filter with a typo is refused, naming the step" ciw_names "$ciwired" "$WCB" "did the database module change?"
-  expect_ok "CI: a renamed change-detection id is refused" ciw_names "$ciwired" "$WCC" 'exactly one step with id `changed`'
-  expect_ok "CI: the change-detection step placed after the gate is refused" ciw_refuses "$ciwired" "$WCD"
+  defer expect_ok "CI: a change-detection step that always writes run=false is refused, naming the step" ciw_names "$ciwired" "$WCA" "differs from the pinned text"
+  defer expect_ok "CI: a change-detection path filter with a typo is refused, naming the step" ciw_names "$ciwired" "$WCB" "did the database module change?"
+  defer expect_ok "CI: a renamed change-detection id is refused" ciw_names "$ciwired" "$WCC" 'exactly one step with id `changed`'
+  defer expect_ok "CI: the change-detection step placed after the gate is refused" ciw_refuses "$ciwired" "$WCD"
   vmut "db-ci-wired: the change-detection equality pin removed (always-false passes)" "$ciwired" 'if {k: v for k, v in _ch.items() if k != "name"} != CHANGED_PIN:' 'if False:' ciw_refuses "$WCA"
   vmut "db-ci-wired: the change-detection equality pin removed (path typo passes)" "$ciwired" 'if {k: v for k, v in _ch.items() if k != "name"} != CHANGED_PIN:' 'if False:' ciw_refuses "$WCB"
   vmut "db-ci-wired: the gate-if-reads-that-step rule removed (a late change-detection step passes)" "$ciwired" '    if (_ref and _ref != [CHANGED_ID]) or cands[0] > first:' '    if False:' ciw_refuses "$WCD"
 else flunk "CI wiring pin" "cannot read $workflow"; fi
 
+sect "deferred jobs (pool of ${SELFTEST_JOBS:-4})"
+flush_jobs
 if ((tree_git)); then
   if [[ "$(tree_status)" == "$tree0" ]]; then pass "the suite left the module's real tree unchanged (git status --porcelain --ignored)"
   else flunk "the suite changed the module's real tree" "$(diff <(printf '%s\n' "$tree0") <(tree_status) | head -n 5 | tr '\n' ' ')"; fi
