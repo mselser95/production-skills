@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: what durability a service promises, how it is configured, and how fast it can be restored
 tools: db-postgres, infra-kubernetes
-related: btree-vs-lsm, idempotency-and-retries, atomic-file-update-and-fsync-discipline, blob-and-object-storage, embedded-vs-server-relational-store, leader-failover-and-sync-replication, lsm-compaction-and-cleaning-budget, online-schema-change, reliability-and-fault-tolerance-budgeting, shared-storage-replicas-for-relational-primary, transaction-unit-and-savepoints, crash-only-design
+related: btree-vs-lsm, idempotency-and-retries, atomic-file-update-and-fsync-discipline, blob-and-object-storage, embedded-vs-server-relational-store, leader-failover-and-sync-replication, lsm-compaction-and-cleaning-budget, online-schema-change, reliability-and-fault-tolerance-budgeting, shared-storage-replicas-for-relational-primary, transaction-unit-and-savepoints, crash-only-design, replica-apply-capacity-and-lag-ceiling
 ---
 ## When
 Preconditions: You have a written recovery point objective and recovery time objective in minutes, and know whether losing the last acknowledged writes on node loss is acceptable. [own: both objectives are our required inputs]

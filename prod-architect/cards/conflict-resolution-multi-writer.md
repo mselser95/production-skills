@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how to avoid or resolve concurrent writes to the same data from several writers
 tools: db-postgres, db-mongo
-related: leaderless-quorum-stores, ordering-and-clocks, multi-region-write-topology, disconnected-writes-and-merge-procedures, local-first-client-data
+related: leaderless-quorum-stores, ordering-and-clocks, multi-region-write-topology, disconnected-writes-and-merge-procedures, local-first-client-data, clock-source-by-use, read-repair-and-anti-entropy-cadence, multi-leader-replication-topology
 ---
 ## When
 Preconditions: More than one site or client may update the same record without coordinating first, and you can say what a correct merge of two concurrent updates means for that record. [own: a defined merge is the checkable precondition]

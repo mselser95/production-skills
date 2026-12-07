@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which reads may go to a lagging replica and which must be pinned to the leader
 tools: db-postgres, cache-redis
-related: consistency-model-choice, ordering-and-clocks, cache-consistency-at-scale, embedded-vs-server-relational-store, leader-failover-and-sync-replication, shared-storage-replicas-for-relational-primary, disconnected-writes-and-merge-procedures
+related: consistency-model-choice, ordering-and-clocks, cache-consistency-at-scale, embedded-vs-server-relational-store, leader-failover-and-sync-replication, shared-storage-replicas-for-relational-primary, disconnected-writes-and-merge-procedures, long-read-snapshot-and-vacuum-horizon, replica-apply-capacity-and-lag-ceiling
 ---
 ## When
 Preconditions: Reads are served by asynchronous replicas, you measure replica lag in seconds per replica, and each read endpoint has a written staleness budget. [own: the lag gauge and per-endpoint budget are our checklist items]

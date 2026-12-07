@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how each kind of guarded resource enforces a fencing token, so a paused or partitioned former holder cannot corrupt it
 tools: db-postgres
-related: consensus-when-you-need-it, failure-detection-and-timeouts, leader-failover-and-sync-replication, idempotency-and-retries, consensus-engineering-gap, consensus-timeouts-leases-and-coordination-service, auto-sharding-service
+related: consensus-when-you-need-it, failure-detection-and-timeouts, leader-failover-and-sync-replication, idempotency-and-retries, consensus-engineering-gap, consensus-timeouts-leases-and-coordination-service, auto-sharding-service, clock-source-by-use
 ---
 ## When
 Preconditions: consensus-when-you-need-it has already decided you need a lease and a fencing token; this card decides how the resource checks it, and you can list each resource a holder writes to. [own: the card starts at enforcement, which the neighbouring card leaves open]

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: which clock or ordering mechanism to use to order events and take snapshots
 tools: db-postgres
-related: consensus-when-you-need-it, conflict-resolution-multi-writer, consistent-global-snapshot-for-recovery, leader-follower-read-consistency, multi-region-write-topology, replicated-state-machine-scope, unique-id-generation
+related: consensus-when-you-need-it, conflict-resolution-multi-writer, consistent-global-snapshot-for-recovery, leader-follower-read-consistency, multi-region-write-topology, replicated-state-machine-scope, unique-id-generation, clock-source-by-use
 ---
 ## When
 Preconditions: Events from more than one node must be ordered or a consistent view must be read, and you know the worst-case clock offset between nodes in milliseconds. [own: measured offset is the checkable input]

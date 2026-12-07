@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which function or map assigns a key to a shard so that adding capacity moves as little data as possible
 tools: db-postgres
-related: partitioning-and-rebalancing, hot-key-and-skew-mitigation, auto-sharding-service
+related: partitioning-and-rebalancing, hot-key-and-skew-mitigation, auto-sharding-service, shard-key-choice-by-access-pattern, partition-count-and-size-targets
 ---
 ## When
 Preconditions: You know whether shards are interchangeable and numbered, whether keys need range scans, how often capacity changes per year, and whether the client or a router holds the routing logic. [own: each fact selects one branch below]

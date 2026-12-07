@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether analytical queries over live transactional data run on a columnar replica fed from the same replication log, on a separate warehouse loaded by a pipeline, or on the transactional primary itself
 tools: db-postgres, db-clickhouse, broker-kafka
-related: oltp-vs-analytics-store, change-data-capture, shared-storage-replicas-for-relational-primary
+related: oltp-vs-analytics-store, change-data-capture, shared-storage-replicas-for-relational-primary, long-read-snapshot-and-vacuum-horizon
 ---
 ## When
 Preconditions: Analytical queries need data fresher than a batch pipeline can give (seconds rather than hours), they scan large ranges, and running them on the primary hurts transaction latency. [own: freshness plus isolation is the HTAP case]

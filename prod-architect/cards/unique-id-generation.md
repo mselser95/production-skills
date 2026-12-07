@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how identifiers are generated: database sequence, block allocation, random identifier, or time-ordered identifier from several generators
 tools: db-postgres
-related: ordering-and-clocks, partitioning-and-rebalancing, index-and-access-path-choice, idempotency-and-retries, btree-key-width-and-height
+related: ordering-and-clocks, partitioning-and-rebalancing, index-and-access-path-choice, idempotency-and-retries, btree-key-width-and-height, clock-source-by-use
 ---
 ## When
 Preconditions: You know how many nodes create ids, whether ids must sort by creation time, whether users or attackers see them, and the insert rate. [own: these four facts select among the options]
