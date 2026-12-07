@@ -47,7 +47,15 @@ workdir="$1" home="$2" prompt="$3" out="$4" usage="$5" model="${6:-}" budget="${
 denyroots=""; if [[ "${10:-}" == --deny-roots ]]; then denyroots="${11:-}"; fi
 # Smoke-only (scripts/host-live-smoke.sh): `--smoke-dispatch <record-file>` as 10th/11th args lets the model dispatch to a subagent
 # (read-only mode ONLY) and writes the allowed-tools string to <record-file>. run.sh never passes it, so eval rows are unchanged.
-smoke_rec=""; if [[ "${10:-}" == --smoke-dispatch ]]; then smoke_rec="${11:-}"; [[ -n "$smoke_rec" && "$mode" == read-only ]] || { echo "claude.sh: --smoke-dispatch needs a record file and read-only mode" >&2; exit 2; }; fi
+smoke_rec=""; if [[ "${10:-}" == --smoke-dispatch ]]; then smoke_rec="${11:-}"; [[ -n "$smoke_rec" && "$mode" == read-only ]] || { echo "claude.sh: --smoke-dispatch needs a record file and read-only mode" >&2; exit 2; }
+  # the record file is written by us and read by the smoke: it must be a plain path (no symlink, not a directory) DIRECTLY inside the
+  # smoke's temporary dir, which is the parent of <host-home> (narrowest rule that keeps the smoke working)
+  [[ "$(python3 -I -B -c 'import os,sys
+r,h=sys.argv[1:3]
+d=os.path.realpath(os.path.dirname(os.path.abspath(r)))
+ok=os.path.isabs(r) and not os.path.islink(r) and not os.path.isdir(r) and not os.path.islink(r+".events") and d==os.path.realpath(os.path.dirname(os.path.abspath(h)))
+print("ok" if ok else "no")' "$smoke_rec" "$home")" == ok ]] || { echo "claude.sh: --smoke-dispatch record file must be an absolute, non-symlink path directly inside the smoke's temp dir (the parent of the host home)" >&2; exit 2; }
+fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/auth.sh
 source "$here/../lib/auth.sh"
@@ -148,7 +156,10 @@ if [[ -n "$smoke_rec" ]]; then
   printf '%s\n' "$allowed" > "$smoke_rec"
 fi
 raw="$sbxdir/result.json" errf="$sbxdir/stderr.txt"   # opened by the adapter, outside the cell
-args=(-p --output-format json --permission-mode "$pm" --allowedTools "$allowed" --disallowedTools "$denied"
+# smoke only: JSON Lines (one event per line, the last a `result` object) so a subagent tool_use is visible; eval mode keeps `json`
+fmt=(--output-format json); cap="$raw"
+if [[ -n "$smoke_rec" ]]; then fmt=(--output-format stream-json --verbose); cap="$sbxdir/stream.jsonl"; fi
+args=(-p "${fmt[@]}" --permission-mode "$pm" --allowedTools "$allowed" --disallowedTools "$denied"
       --no-session-persistence --strict-mcp-config --max-budget-usd "$budget")
 [[ -n "$model" ]] && args+=(--model "$model")
 if [[ -n "$schema" ]]; then
@@ -159,11 +170,25 @@ fi
 # stdout is read by lib/limited.py --capture OUTSIDE the cell (/bin/cat cannot write a file fd under the profile, and the CLI must
 # not hold a descriptor on a harness file); after the CLI is gone the pipe gets ONE bounded grace, so a setsid process that still
 # holds it cannot keep this adapter waiting: it leaves $sbxdir/orphan (row error orphan-process).
-python3 -I -B "$here/../lib/limited.py" --capture "$raw" --orphan "$sbxdir/orphan" --stdin "$prompt" --stderr "$errf" 0 -- \
+python3 -I -B "$here/../lib/limited.py" --capture "$cap" --orphan "$sbxdir/orphan" --stdin "$prompt" --stderr "$errf" 0 -- \
   python3 -I -B "$here/../lib/runenv.py" --cwd "$workdir" --home "$home" --gocache "$gocache" --tmpdir "$celltmp" \
   --set "CLAUDE_CONFIG_DIR=$home" --set "CLAUDE_CODE_TMPDIR=$celltmp" --pass "$EVAL_AUTH_VAR" -- ${sb_exec[@]+"${sb_exec[@]}"} "$claude_bin" "${args[@]}" &
 runpid=$!
 wait "$runpid"; rc=$?; runpid=""
+# smoke only: hand the host's raw structured output to the smoke (it decides whether a dispatch happened); $raw is outside the cell
+# and put the stream's LAST `result` object where parse_claude.py reads the plain json format's whole output (none -> $raw stays empty, as a dead CLI)
+if [[ -n "$smoke_rec" && -f "$cap" ]]; then
+  cat "$cap" > "$smoke_rec.events"
+  python3 -I -B -c 'import json,sys
+last=""
+for ln in open(sys.argv[1],encoding="utf-8",errors="replace"):
+    try:
+        o=json.loads(ln)
+    except ValueError:
+        continue
+    if isinstance(o,dict) and o.get("type")=="result": last=ln.strip()
+open(sys.argv[2],"w",encoding="utf-8").write(last+"\n" if last else "")' "$cap" "$raw"
+fi
 if [[ -s "$errf" ]]; then tail -n 5 "$errf" | cut -c1-200 >&2; fi
 python3 -I -B "$here/../lib/parse_claude.py" "$raw" "$out" "$usage"
 prc=$?

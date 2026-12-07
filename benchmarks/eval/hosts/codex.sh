@@ -49,7 +49,15 @@ workdir="$1" home="$2" prompt="$3" out="$4" usage="$5" model="${6:-}" _budget="$
 denyroots=""; if [[ "${10:-}" == --deny-roots ]]; then denyroots="${11:-}"; fi
 # Smoke-only (scripts/host-live-smoke.sh): `--smoke-dispatch <record-file>` as 10th/11th args drops --ephemeral so a spawned child thread
 # has a thread store; CODEX_HOME is "$home" (the smoke's temporary home), so the store stays inside it. run.sh never passes it.
-smoke_rec=""; if [[ "${10:-}" == --smoke-dispatch ]]; then smoke_rec="${11:-}"; [[ -n "$smoke_rec" && "$mode" == read-only ]] || { echo "codex.sh: --smoke-dispatch needs a record file and read-only mode" >&2; exit 2; }; fi
+smoke_rec=""; if [[ "${10:-}" == --smoke-dispatch ]]; then smoke_rec="${11:-}"; [[ -n "$smoke_rec" && "$mode" == read-only ]] || { echo "codex.sh: --smoke-dispatch needs a record file and read-only mode" >&2; exit 2; }
+  # the record file is written by us and read by the smoke: it must be a plain path (no symlink, not a directory) DIRECTLY inside the
+  # smoke's temporary dir, which is the parent of <host-home> (narrowest rule that keeps the smoke working)
+  [[ "$(python3 -I -B -c 'import os,sys
+r,h=sys.argv[1:3]
+d=os.path.realpath(os.path.dirname(os.path.abspath(r)))
+ok=os.path.isabs(r) and not os.path.islink(r) and not os.path.isdir(r) and not os.path.islink(r+".events") and d==os.path.realpath(os.path.dirname(os.path.abspath(h)))
+print("ok" if ok else "no")' "$smoke_rec" "$home")" == ok ]] || { echo "codex.sh: --smoke-dispatch record file must be an absolute, non-symlink path directly inside the smoke's temp dir (the parent of the host home)" >&2; exit 2; }
+fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "$mode" in read-only|workspace-write) ;; *) echo "codex.sh: unknown agent_mode '$mode'" >&2; exit 2 ;; esac
 
@@ -175,6 +183,8 @@ python3 -I -B "$here/../lib/limited.py" --capture "$raw" --orphan "$sbxdir/orpha
 runpid=$!
 wait "$runpid"; rc=$?; runpid=""
 scrub_auth
+# smoke only: hand the host's raw event stream to the smoke (it decides whether a child thread was spawned); $raw is outside the cell
+[[ -n "$smoke_rec" && -f "$raw" ]] && cat "$raw" > "$smoke_rec.events"
 if [[ -s "$errf" ]]; then tail -n 5 "$errf" | cut -c1-200 >&2; fi
 pout="$(python3 -I -B "$here/../lib/parse_codex.py" "$raw" "$out" "$usage")"; prc=$?
 if [[ $prc -ne 0 && $rc -eq 0 ]]; then rc=3; [[ "$pout" == stream-trailing-data ]] && rc=82; fi
