@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a consumer of a database change stream starts, resumes after an outage, and catches up when it is too far behind the retained log
 tools: broker-kafka
-related: change-data-capture, log-vs-queue-messaging, derived-data-and-reprocessing
+related: change-data-capture, log-vs-queue-messaging, derived-data-and-reprocessing, log-retention-and-compaction-choice
 ---
 ## When
 Preconditions: A source database is the system of record, consumers build derived views from its changes, and you know the longest consumer outage you must absorb in hours. [own: the outage bound sizes retention]
