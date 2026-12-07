@@ -50,7 +50,7 @@ for d,ds,fs in os.walk(r):
         h=hashlib.sha256(open(p,"rb").read()).hexdigest() if reg else "-"
         out.append("%s %04o %d %s %s%s" % ("f" if reg else "d", st.st_mode&0o7777, st.st_size if reg else 0, h, rel, (" %d" % st.st_mtime_ns) if mt else ""))
 print("\n".join(sorted(out)))' "$@"; }
-SK="prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new"
+SK="prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert"
 mk=0
 mkmini() { # mkmini [script]: a private copy of the mini tree whose install.sh is the script under test
   mk=$((mk+1)); MI="$T/mi$mk"; cp -R "$M" "$MI"; cp "${1:-$MNEW}" "$MI/install.sh"; rm -f "$MI/install.mut.sh"; MIS="$MI/install.sh"; }
@@ -104,7 +104,7 @@ cat > "$RUNNER" <<'PY'
 import os, sys, signal
 timeout, out, err, plant = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 cmd = sys.argv[5:]
-SK = "prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new".split()
+SK = "prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert".split()
 pid = os.fork()
 if pid == 0:
     os.setsid()
@@ -138,7 +138,7 @@ grun() { local to="$1" pl="$2" sc="$3"; shift 3
 echo "homes: HOME=$T/h*/home CLAUDE_CONFIG_DIR=$T/h*/claude CODEX_HOME=$T/h*/codex (real home: $REAL_HOME)"
 
 # --- scratch trees -----------------------------------------------------------
-# MINI source: the nine skills the installer insists on (a SKILL.md each; prod-ops and prod-spec also carry the
+# MINI source: the eleven skills the installer insists on (a SKILL.md each; prod-ops and prod-spec also carry the
 # references symlinks into _shared), two tiny agents, and the 17 mirror pairs the installer checks, a few bytes
 # each, so one install is ~100 forks, not ~1500.
 M="$T/mini"; mkdir -p "$M/_shared/probes" "$M/agents"
@@ -154,6 +154,9 @@ for sk in prod-ops prod-spec; do
   mkdir -p "$M/$sk/references/probes"
   ln -s ../../_shared/doc.md "$M/$sk/references/doc.md"; ln -s ../../../_shared/probes/p.sh "$M/$sk/references/probes/p.sh"
 done
+# the two newer skills ship real files, not links: prod-architect has cards/ + references/, prod-db-expert references/ only
+mkdir -p "$M/prod-architect/cards" "$M/prod-architect/references" "$M/prod-db-expert/references"
+echo card > "$M/prod-architect/cards/c.md"; echo ref > "$M/prod-architect/references/r.md"; echo ref > "$M/prod-db-expert/references/r.md"
 mirrors="$(sed -n '/^mirrors=(/,/^)/p' "$root/install.sh" | grep -oE '^  "[^"]+"' | tr -d ' "')"
 [[ "$(printf '%s\n' "$mirrors" | wc -l | tr -d ' ')" -ge 15 ]] || { echo "could not extract the mirror list" >&2; exit 1; }
 for m in $mirrors; do

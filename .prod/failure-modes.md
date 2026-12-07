@@ -20,7 +20,7 @@ quoted. None was marked tested by reading the code.
 
 ## skill_distribution (class: source_of_truth)
 
-`install.sh` copies the nine skills into `${CLAUDE_CONFIG_DIR}/skills` and writes
+`install.sh` copies the eleven skills into `${CLAUDE_CONFIG_DIR}/skills` and writes
 `prod-skills.manifest`. It is the only thing in this repo that writes outside it.
 
 | # | scenario | status | evidence / property |

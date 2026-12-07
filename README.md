@@ -48,6 +48,8 @@ silent no-op.
 | [`prod-new/`](prod-new/) | orchestrator (interactive) | **Greenfield**: create a NEW repo born at the standard — three zones, tracing, event sourcing, metrics + contracts, outbox, invariant counters, conformance kits, registries with expiry, every lane wired. Four questions, everything else derived. |
 | [`prod-bootstrap/`](prod-bootstrap/) | orchestrator (interactive) | Bring a repo to standard: inventory → human Q&A → spec + scaffold + AGENTS.md routing contract + gap report + ratchet refactor plan. |
 | [`prod-curate/`](prod-curate/) | curation (mixed) | Batch promotion (change-detector screening, mutant-utility dedup, known-bad katas) + ratification packages so human adjudication takes minutes. |
+| [`prod-architect/`](prod-architect/) | orchestrator | System design decisions from decision cards: options, trade-offs and the module selection for a design question. |
+| [`prod-db-expert/`](prod-db-expert/) | orchestrator | Diagnose and fix an existing database workload: measure, find the cause, change, re-measure. |
 
 Two rules bind every skill (see the preamble for the rest):
 

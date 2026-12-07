@@ -43,7 +43,7 @@ set -uo pipefail
 
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth
-        prod-ops prod-curate prod-bootstrap prod-new)
+        prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert)
 
 # Orchestrator skills dispatch agents, so each must point at the dispatch
 # message format by filename AND carry a resolving references/ symlink to it.

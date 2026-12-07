@@ -80,7 +80,7 @@ agents_hash() {
 # reported the whole trusted set as intact while the skill that scaffolds brand
 # new repositories sat unhashed and unverified next to it. A skill absent from
 # this array is a skill nothing protects.
-skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new)
+skills=(prod-spec prod-review prod-incident prod-implement prod-test-synth prod-ops prod-curate prod-bootstrap prod-new prod-architect prod-db-expert)
 
 hash_tree() { # print "<sha256>  <relative path>" for every tracked TCB file
   local base="$1"; shift
