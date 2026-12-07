@@ -70,7 +70,7 @@ chmod 644 "$secdir"/db_*_password
 # the backup service's host directory: the container writes it as uid 70, so it is open to all here
 # (a scratch dir removed with the rest; the archive inside it is still 0600)
 bkdir="$scratch/backups"
-mkdir "$bkdir" && chmod 777 "$bkdir" || exit 2
+mkdir "$bkdir" && chmod 777 "$bkdir" || exit 2   # the README says chown 70:70 + 0755; the runner is not root, so open instead
 printf 'DB_SECRETS_DIR=%s\nDB_BACKUP_DIR=%s\n' "$secdir" "$bkdir" > "$envf"
 
 emit() { # PASS|FAIL name [detail]
@@ -249,7 +249,8 @@ chk memberships-of-app_owner-are-exactly-none "COALESCE((SELECT string_agg(m.rol
 chk memberships-of-app_migrator-are-exactly-app_owner "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_migrator'::regrole), '') = 'app_owner'"
 chk memberships-of-app_rw-are-exactly-none "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_rw'::regrole), '') = ''"
 chk memberships-of-app_ro-are-exactly-none "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_ro'::regrole), '') = ''"
-chk memberships-of-app_backup-are-exactly-pg_read_all_data "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_backup'::regrole), '') = 'pg_read_all_data'"
+chk memberships-of-app_backup-are-exactly-none "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_backup'::regrole), '') = ''"
+chk app_backup-is-not-a-pg_read_all_data-or-pg_write_all_data-member "NOT pg_has_role('app_backup', 'pg_read_all_data', 'MEMBER') AND NOT pg_has_role('app_backup', 'pg_write_all_data', 'MEMBER')"
 chk backup-role-settings-are-exactly-the-unlimited-set "(SELECT array_agg(c ORDER BY c) FROM pg_roles r, unnest(r.rolconfig) c WHERE r.rolname = 'app_backup') = ARRAY['idle_in_transaction_session_timeout=0','lock_timeout=0','search_path=public','statement_timeout=0']"
 chk no-app-role-has-a-transaction_timeout "NOT EXISTS (SELECT 1 FROM pg_roles r, unnest(r.rolconfig) c WHERE r.rolname LIKE 'app\_%' AND c LIKE 'transaction_timeout=%')"
 chk memberships-of-app_monitor-are-exactly-pg_monitor "COALESCE((SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text) FROM pg_auth_members m WHERE m.member = 'app_monitor'::regrole), '') = 'pg_monitor'"
@@ -297,6 +298,7 @@ else
 fi
 # fixtures for the other sessions
 S+="CREATE SCHEMA IF NOT EXISTS dbboot_other; CREATE TABLE IF NOT EXISTS dbboot_other.secret(v int); INSERT INTO dbboot_other.secret VALUES (1);"$'\n'
+S+="GRANT USAGE ON SCHEMA dbboot_other TO app_backup; GRANT SELECT ON dbboot_other.secret TO app_backup;"$'\n'
 # a utility statement with a marker literal (must NOT reach pg_stat_statements: track_utility = off) and a
 # password set the OBVIOUS way, cleartext in SQL, twice (must reach neither the log nor the statistics:
 # log_statement = none, track_utility = off). These are throwaway random values, not a role password.
@@ -375,7 +377,7 @@ deny monitor-cannot-read-password-hashes "SELECT rolpassword FROM pg_authid"
 run monitor app_monitor db_monitor_password require
 
 # ---- S4b: backup role (read everything, write nothing, no limit that cuts a dump) -----------------
-chk backup-is-pg_read_all_data-member "pg_has_role(current_user, 'pg_read_all_data', 'MEMBER')"
+chk backup-is-no-predefined-role-member "NOT pg_has_role(current_user, 'pg_read_all_data', 'MEMBER') AND NOT pg_has_role(current_user, 'pg_monitor', 'MEMBER')"
 chk backup-is-not-superuser "current_setting('is_superuser') = 'off'"
 chk backup-connection-is-encrypted "(SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid())"
 chk backup-statement_timeout-is-off "current_setting('statement_timeout') = '0'"
@@ -384,6 +386,8 @@ chk backup-idle_in_transaction_session_timeout-is-off "current_setting('idle_in_
 chk backup-can-read-every-application-table "(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname IN ('app','dbboot_other')) >= 2 AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname IN ('app','dbboot_other') AND NOT has_table_privilege(current_user, c.oid, 'SELECT'))"
 allow backup-can-select-app-data "SELECT count(*) FROM app.widgets"
 allow backup-can-select-another-schema "SELECT count(*) FROM dbboot_other.secret"
+chk backup-can-read-every-sequence-value "(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname = 'app') >= 1 AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname = 'app' AND NOT has_sequence_privilege(current_user, c.oid, 'SELECT'))"
+allow backup-can-read-the-sequence-value "SELECT last_value FROM app.widgets_id_seq"
 allow backup-statement-outlives-the-app-limit "SELECT pg_sleep(5.5)"
 deny backup-cannot-insert "INSERT INTO app.widgets(v) VALUES ('no')"
 deny backup-cannot-update "UPDATE app.widgets SET v = 'no'"
@@ -408,7 +412,7 @@ bk_counts="${bk_seed##*$'\n'}"
 expected=$((expected + 2))
 if [[ $bk_counts =~ ^[0-9]+,[0-9]+$ ]]; then emit PASS backup-seed-rows-written "$bk_counts"; else emit FAIL backup-seed-rows-written "${bk_seed:0:160}"; fi
 bk_out="$(dc run --rm -T backup 2>&1)"; bk_rc=$?
-if ((bk_rc == 0)) && [[ $bk_out == *"backup.sh: wrote "* ]]; then emit PASS backup-sh-exits-0; else emit FAIL backup-sh-exits-0 "rc=$bk_rc ${bk_out: -240}"; fi
+if ((bk_rc == 0)) && [[ $bk_out == *"backup.sh: wrote "* ]]; then emit PASS backup-sh-exits-0; else emit FAIL backup-sh-exits-0 "rc=$bk_rc ${bk_out: -400}"; fi
 bk_facts="$(bk_in 'cd /backup && for f in app-*.dump; do echo "archive=$f"; echo "size=$(wc -c <"$f")"; echo "amode=$(stat -c %a "$f")"; done; echo "pmode=$(stat -c %a backup_last_success.prom)"; echo "prom=$(grep -v "^#" backup_last_success.prom)"; echo "tmpleft=$(ls -A | grep -c "[.]tmp$")"')"
 bk_archive=""; bk_size=0; bk_amode=""; bk_pmode=""; bk_prom=""; bk_tmpleft=-1; bk_na=0; bk_l=""
 while IFS= read -r bk_l; do
@@ -427,12 +431,14 @@ if [[ $bk_prom == postgres_backup_last_success_timestamp_seconds\ * && $bk_ts =~
 if [[ $bk_tmpleft == 0 ]]; then emit PASS backup-leaves-no-temporary-file; else emit FAIL backup-leaves-no-temporary-file "tmp files left: $bk_tmpleft"; fi
 # restore: the archive, piped from the backup service, into a scratch database on this server (the two
 # schemas only; the extensions are not restored, so the Timescale leg needs no pre/post restore hooks here)
-su_sql "CREATE DATABASE dbboot_restore" postgres >/dev/null
-bk_rst="$(bk_in "cat /backup/$bk_archive" | docker exec -i "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" exec pg_restore --no-owner --no-acl -n app -n dbboot_other -h /var/run/postgresql -U postgres -d dbboot_restore' 2>&1)"; bk_rrc=$?
+# `-n` filters the schema entries out of the archive, so the schemas are created first. --no-owner/--no-acl: the
+# restore runs as the superuser into a throwaway database; ownership and grants are not what is being proven.
+bk_mk="$(su_sql "CREATE DATABASE dbboot_restore" postgres)"; bk_mk+="$(su_sql "CREATE SCHEMA app; CREATE SCHEMA dbboot_other;" dbboot_restore)"
+bk_rst="$(bk_in "cat /backup/$bk_archive" | docker exec -i "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" exec pg_restore --no-owner --no-acl --exit-on-error -n app -n dbboot_other -h /var/run/postgresql -U postgres -d dbboot_restore' 2>&1)"; bk_rrc=$?
 bk_rcount="$(su_sql "SELECT (SELECT count(*) FROM app.widgets) || ',' || (SELECT count(*) FROM dbboot_other.secret)" dbboot_restore)"
 su_sql "DROP DATABASE IF EXISTS dbboot_restore" postgres >/dev/null
 expected=$((expected + 2))
-if ((bk_rrc == 0)); then emit PASS backup-archive-restores-into-a-scratch-database; else emit FAIL backup-archive-restores-into-a-scratch-database "rc=$bk_rrc ${bk_rst:0:200}"; fi
+if ((bk_rrc == 0)); then emit PASS backup-archive-restores-into-a-scratch-database; else emit FAIL backup-archive-restores-into-a-scratch-database "rc=$bk_rrc setup=${bk_mk:0:80} stderr: ${bk_rst:0:300}"; fi
 if [[ -n $bk_counts && $bk_rcount == "$bk_counts" ]]; then emit PASS backup-restore-row-counts-equal-the-source "$bk_rcount"; else emit FAIL backup-restore-row-counts-equal-the-source "source=$bk_counts restored='${bk_rcount:0:80}'"; fi
 # a failing dump (no such database) exits non-zero, writes no archive and leaves the OLD stamp byte for byte
 bk_before="$(bk_in 'cat /backup/backup_last_success.prom')"

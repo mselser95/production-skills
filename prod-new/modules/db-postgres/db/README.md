@@ -188,7 +188,7 @@ rules with tests, and a scrape test. All of it lives under `db/observability/` p
   `postgres_backup_last_success_timestamp_seconds`, which `bootstrap/backup.sh` writes (mode `0644`) into the operator's
   textfile collector directory. The scrape test cannot require it, so `parity-check.sh` requires instead that an alert uses
   every name listed here and that `bootstrap/backup.sh`, once it exists, names it outside a comment (while the file is
-  absent the check prints a `NOTE` line and does not pass silently).
+  absent, or missing from `bootstrap/backup.sh`, the check FAILs with `EXTERNAL-WRITER`).
 - `db/observability/alerts/postgres.rules.yml` + `postgres.rules.test.yml` - 14 alerts (availability, exporter absent, collector
   failure, connections, xid wraparound x2, dead tuples, long transactions, deadlocks,
   checkpoints, temp files, WAL size, backup stale, backup stamp absent), each with severity, summary, description and a `runbook` annotation that

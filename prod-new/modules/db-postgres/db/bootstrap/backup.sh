@@ -14,7 +14,7 @@
 # Order, every step before the stamp can fail and then NOTHING is stamped:
 #   1. pg_dump -Fc into a temporary name (a half dump is never named like a backup)
 #   2. the archive is non-empty and pg_restore can list it
-#   3. rename to app-<UTC time>.dump
+#   3. rename to app-<UTC time>-<pid>.dump (the pid keeps two overlapping runs apart)
 #   4. the stamp: temporary file in the same directory, chmod 0644, rename
 # The archive stays private (umask 077, mode 0600); the stamp is world-readable on
 # purpose (0644): the textfile collector runs as another uid and must read it.
@@ -37,9 +37,9 @@ PGPASSWORD="$(cat "$secret")"
 export PGPASSWORD
 
 stamp_utc="$(date -u +%Y%m%dT%H%M%SZ)"
-dump_tmp="$backup_dir/.app-$stamp_utc.dump.tmp"
-dump_final="$backup_dir/app-$stamp_utc.dump"
-prom_tmp="$backup_dir/.backup_last_success.prom.tmp"
+dump_tmp="$backup_dir/.app-$stamp_utc-$$.dump.tmp"
+dump_final="$backup_dir/app-$stamp_utc-$$.dump"
+prom_tmp="$backup_dir/.backup_last_success-$$.prom.tmp"
 prom_final="$backup_dir/backup_last_success.prom"
 trap 'rm -f "$dump_tmp" "$prom_tmp"' EXIT
 

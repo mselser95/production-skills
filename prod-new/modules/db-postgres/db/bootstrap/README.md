@@ -43,7 +43,7 @@ as the superuser, before and after a stop/start, that no password value is in `p
 `pg_stat_activity`, the container log or anywhere in the data directory.
 
 Residual: the verifier is still an offline-guessing target (as is `pg_authid.rolpassword`, which only the
-superuser reads). `10-roles.sh` needs a non-tty stdin (compose gives it one; with a tty psql would prompt
+superuser reads: `app_backup` deliberately holds no `pg_read_all_data`, which would read it too). `10-roles.sh` needs a non-tty stdin (compose gives it one; with a tty psql would prompt
 there instead).
 
 ### Rotating a password safely
@@ -108,7 +108,7 @@ function and the grants specific to one object. A migration runs as
 | `app_rw` | yes | SELECT/INSERT/UPDATE/DELETE on `app` tables, sequence use; cannot create anything |
 | `app_ro` | yes | SELECT on `app` |
 | `app_monitor` | yes | member of `pg_monitor`, nothing else; reads statistics |
-| `app_backup` | yes | member of `pg_read_all_data`, nothing else; `pg_dump` only (see Backup); connection limit 2; no statement, lock or idle-in-transaction limit |
+| `app_backup` | yes | no predefined role; USAGE on `app` and SELECT on its tables and sequences (existing and future), nothing else; `pg_dump` only (see Backup); connection limit 2; no statement, lock or idle-in-transaction limit |
 
 None is superuser, createdb, createrole, replication or bypassrls. Only the
 bootstrap superuser (`postgres`) is superuser.
@@ -123,7 +123,7 @@ starts it). RPO is the interval between runs; there is no point-in-time recovery
 Run it (host directory `DB_BACKUP_DIR`, default `./backups`, must exist and be writable by uid 70):
 
 ```
-mkdir -p backups && chmod 0777 backups     # or chown 70:70 backups; the archives inside are 0600
+mkdir -p backups && sudo chown 70:70 backups && chmod 0755 backups     # uid 70 writes; the archives inside are 0600
 docker compose run --rm backup
 ```
 
@@ -133,14 +133,27 @@ instead of waiting forever) · the archive must be non-empty and `pg_restore --l
 without `pg_restore` fails the run, it does not skip the check) · rename to `app-<UTC time>.dump` (mode
 0600) · write `postgres_backup_last_success_timestamp_seconds` to `backup_last_success.prom` through a
 temporary file in the same directory, `chmod 0644`, rename. The stamp is world-readable on purpose: the
-node textfile collector runs as another uid. Keep the directory itself 0755 (or tighter, with the
-collector's uid in the group). The password reaches `pg_dump` through `PGPASSWORD`, read from the secret
+node textfile collector runs as another uid. The directory is 0755 owned by uid 70, so the collector can enter it. The password reaches `pg_dump` through `PGPASSWORD`, read from the secret
 file, never argv.
 
 Schedule it from the host (cron or a systemd timer, daily is what the alert thresholds assume), shipping
 the archive OFF the host (object storage, another machine) is the operator's job and is not done here: an
 archive on the database's own disk survives nothing that kills the disk. Pruning old archives is the
 operator's job too. Point the node exporter's textfile collector at `DB_BACKUP_DIR`.
+
+What the dump does NOT cover, by design (least privilege: `app_backup` has USAGE on schema `app` and SELECT on
+its tables and sequences, granted by `roles.sql` and by default privileges for objects the migrator or owner
+create later, and holds no predefined role):
+- A schema a migration creates besides `app` is not readable: an operator must `GRANT USAGE ON SCHEMA <s>` and
+  `GRANT SELECT ON ALL TABLES, ALL SEQUENCES IN SCHEMA <s> TO app_backup` and add the matching
+  `ALTER DEFAULT PRIVILEGES`. Until then `pg_dump` fails loudly and nothing is stamped.
+- Large objects: the module uses none; a dump of them needs ownership or `pg_read_all_data`, not granted.
+- Row-level security: the module has no policies; a table with RLS would need `app_backup` to bypass it
+  (`BYPASSRLS` is refused here) or `--enable-row-security`, with the incomplete dump that implies.
+- Roles and passwords (recreated by `roles.sql`), and the system catalogs.
+- Timescale variant: the extension's configuration schemas (`_timescaledb_catalog`, `_timescaledb_config`) get
+  read-only grants in `timescale/30-timescaledb.sql`; whether a non-superuser dump needs more is unproven
+  until the Timescale leg runs.
 
 A long dump is one long transaction: expect `PostgresLongRunningTransaction` (open for more than five
 minutes) to fire while it runs. The exporter series is not per user, so the alert cannot exclude
@@ -150,8 +163,8 @@ for the rest of the day.
 Restore (the drill, and the real thing): create an empty database, then restore the archive into it.
 
 ```
-docker compose exec -T db createdb -U postgres app_restore
-docker compose exec -T db pg_restore --no-owner --no-acl -U postgres -d app_restore < backups/app-<time>.dump
+docker compose exec -T db sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)"; export PGPASSWORD; psql -X -h /var/run/postgresql -U postgres -c "CREATE DATABASE app_restore"'
+docker compose exec -T db sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)"; export PGPASSWORD; pg_restore --no-owner --no-acl --exit-on-error -h /var/run/postgresql -U postgres -d app_restore' < backups/app-<time>.dump
 ```
 
 (Run the second command with the host's access to the archive: it is 0600 owned by uid 70, so read it as

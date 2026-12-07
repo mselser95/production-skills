@@ -1488,13 +1488,15 @@ bkcheck() {
   done
   rx='(^|[^A-Za-z])(REPLICATION|SUPERUSER|CREATEDB|CREATEROLE|BYPASSRLS)'
   if [[ $a =~ $rx ]]; then echo "BK-ROLE: app_backup carries a positive attribute (REPLICATION, SUPERUSER, CREATEDB, CREATEROLE or BYPASSRLS)"; bkf=1; fi
-  grep -qE '^GRANT pg_read_all_data TO app_backup$' <<<"$sq" || { echo "BK-GRANT: no 'GRANT pg_read_all_data TO app_backup'"; bkf=1; }
+  for k in 'GRANT USAGE ON SCHEMA app TO [a-z_, ]*app_backup' 'GRANT SELECT ON ALL TABLES IN SCHEMA app TO app_backup' 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup' 'ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA app GRANT SELECT ON TABLES TO app_backup' 'ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA app GRANT SELECT ON SEQUENCES TO app_backup' 'ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA app GRANT SELECT ON TABLES TO app_backup' 'ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA app GRANT SELECT ON SEQUENCES TO app_backup'; do
+    grep -qE "^$k\$" <<<"$sq" || { echo "BK-GRANT: missing grant: $k"; bkf=1; }
+  done
   grep -qE '^GRANT CONNECT ON DATABASE :"db" TO .*app_backup' <<<"$sq" || { echo "BK-GRANT: app_backup has no CONNECT on the database"; bkf=1; }
   while IFS= read -r k; do
     [[ -z $k ]] && continue
-    printf '%s\n' "$k" | grep -qE '^GRANT pg_read_all_data TO app_backup$|^GRANT CONNECT ON DATABASE :"db" TO [a-z_, ]*app_backup' || { echo "BK-GRANT: a grant to or of app_backup beyond pg_read_all_data and CONNECT: ${k:0:80}"; bkf=1; }
+    printf '%s\n' "$k" | grep -qE '^GRANT USAGE ON SCHEMA app TO [a-z_, ]*app_backup$|^GRANT SELECT ON ALL (TABLES|SEQUENCES) IN SCHEMA app TO app_backup$|^GRANT CONNECT ON DATABASE :"db" TO [a-z_, ]*app_backup$|^ALTER DEFAULT PRIVILEGES FOR ROLE (app_migrator|app_owner) IN SCHEMA app GRANT SELECT ON (TABLES|SEQUENCES) TO app_backup$' || { echo "BK-GRANT: app_backup holds more than USAGE/SELECT on schema app (and CONNECT): ${k:0:90}"; bkf=1; }
   done < <(grep -E 'app_backup' <<<"$sq" | grep -E '^(GRANT|ALTER DEFAULT PRIVILEGES)')
-  if grep -qE 'pg_write_all_data|GRANT pg_read_all_data TO .*(app_rw|app_ro|app_monitor|app_migrator|app_owner)' <<<"$sq"; then echo "BK-GRANT: pg_write_all_data, or pg_read_all_data given to another role"; bkf=1; fi
+  if grep -E 'app_backup' <<<"$sq" | grep -qE '^GRANT pg_[a-z_]+ TO app_backup|pg_(read|write)_all_data|pg_monitor'; then echo "BK-GRANT: app_backup is given a predefined pg_* role"; bkf=1; fi
   for k in statement_timeout lock_timeout idle_in_transaction_session_timeout; do
     grep -qE "^ALTER ROLE app_backup SET $k (=|TO) '?0'?$" <<<"$sq" || { echo "BK-LIMIT: app_backup $k is not set to 0 by an ALTER ROLE statement"; bkf=1; }
   done
@@ -1574,17 +1576,22 @@ bkm "backup.sh: the password on the dump command line (URI)" "BK-ARGV" "$BS" '--
 bkm "backup.sh: the password on the dump command line (keyword string)" "BK-ARGV" "$BS" '--file="$dump_tmp"' '--file="$dump_tmp" "dbname=app password=$PGPASSWORD"'
 # -- roles.sql
 bkm "roles.sql: app_backup given REPLICATION" "BK-ROLE" "$BR" 'ALTER ROLE app_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION' 'ALTER ROLE app_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE REPLICATION'
-bkm "roles.sql: a write grant to app_backup" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\nGRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
-bkm "roles.sql: pg_write_all_data granted to app_backup" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\nGRANT pg_write_all_data TO app_backup;'
-bkm "roles.sql: default privileges for new tables given to app_backup" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\nALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA app GRANT INSERT ON TABLES TO app_backup;'
-bkm "roles.sql: pg_read_all_data moved into a comment" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' '-- GRANT pg_read_all_data TO app_backup;'
+bkm "roles.sql: a write grant to app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
+bkm "roles.sql: CREATE on schema app granted to app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT CREATE ON SCHEMA app TO app_backup;'
+bkm "roles.sql: pg_write_all_data granted to app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT pg_write_all_data TO app_backup;'
+bkm "roles.sql: pg_read_all_data (reads pg_authid) granted to app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT pg_read_all_data TO app_backup;'
+bkm "roles.sql: pg_monitor granted to app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT pg_monitor TO app_backup;'
+bkm "roles.sql: default privileges for new tables given INSERT to app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA app GRANT INSERT ON TABLES TO app_backup;'
+bkm "roles.sql: SELECT on the tables moved into a comment" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL TABLES IN SCHEMA app TO app_backup;' '-- GRANT SELECT ON ALL TABLES IN SCHEMA app TO app_backup;'
+bkm "roles.sql: the owner's default privileges for sequences dropped (a later sequence is undumpable)" "BK-GRANT" "$BR" $'ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA app\n  GRANT SELECT ON SEQUENCES TO app_backup;\n' ''
+bkm "roles.sql: USAGE on schema app not granted to app_backup" "BK-GRANT" "$BR" 'GRANT USAGE ON SCHEMA app TO app_rw, app_ro, app_backup;' 'GRANT USAGE ON SCHEMA app TO app_rw, app_ro;'
 bkm "roles.sql: the statement_timeout of app_backup moved into a comment" "BK-LIMIT" "$BR" 'ALTER ROLE app_backup SET statement_timeout = 0;' '-- ALTER ROLE app_backup SET statement_timeout = 0;'
 bkm "roles.sql: the lock_timeout of app_backup lowered" "BK-LIMIT" "$BR" 'ALTER ROLE app_backup SET lock_timeout = 0;' "ALTER ROLE app_backup SET lock_timeout = '5s';"
 bkm "roles.sql: the idle_in_transaction limit of app_backup not zero" "BK-LIMIT" "$BR" 'ALTER ROLE app_backup SET idle_in_transaction_session_timeout = 0;' "ALTER ROLE app_backup SET idle_in_transaction_session_timeout = '5min';"
 bkm "roles.sql: transaction_timeout added to the migrator" "BK-LIMIT" "$BR" "ALTER ROLE app_migrator SET lock_timeout = '5s';" $'ALTER ROLE app_migrator SET lock_timeout = \'5s\';\nALTER ROLE app_migrator SET transaction_timeout = \'1min\';'
 bkm "roles.sql: the backup password asked before the monitor's (order contract with 10-roles.sh)" "BK-PASSWORD-ORDER" "$BR" $'\\password app_monitor\n\\password app_backup\n' $'\\password app_backup\n\\password app_monitor\n'
 bkm "10-roles.sh: the backup secret dropped from names=" "BK-PASSWORD-ORDER" "bootstrap/10-roles.sh" ' db_backup_password"' '"'
-bkg "a write grant that exists only in a comment" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\n-- GRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
+bkg "a write grant that exists only in a comment" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\n-- GRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
 # -- compose.yml
 bkm "compose.yml: the backup service's secret dropped" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    volumes:\n      - ${DB_BACKUP_DIR'
 bkm "compose.yml: the superuser secret added to the backup service" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    secrets:\n      - db_backup_password\n      - db_superuser_password\n    volumes:\n      - ${DB_BACKUP_DIR'
