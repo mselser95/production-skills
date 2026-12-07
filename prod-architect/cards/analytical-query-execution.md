@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether scans and aggregates run on the row-store primary with parallel query or move to a separate columnar engine
 tools: db-postgres
-related: oltp-vs-analytics-store, query-planner-trust-and-limits
+related: oltp-vs-analytics-store, query-planner-trust-and-limits, columnar-storage-layout, dataframe-and-array-data-model, optimizer-search-and-extensibility, parallel-scan-work-distribution
 ---
 ## When
 Preconditions: Aggregate queries scan a large share of a table, touch few of its columns, and compete with transactional traffic; you can measure the scan time and the primary's CPU. [own: the choice follows scan width, column fraction and contention]

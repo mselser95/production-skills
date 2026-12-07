@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which mechanism delivers serializable behaviour for a given workload: serial execution, snapshot isolation with dependency tracking, two-phase locking or optimistic validation
 tools: db-postgres, db-mysql
-related: isolation-level-choice, cross-service-transactions, idempotency-and-retries, consistency-model-choice
+related: isolation-level-choice, cross-service-transactions, idempotency-and-retries, consistency-model-choice, serializable-snapshot-retry-design, snapshot-isolation-anomaly-handling
 ---
 ## When
 Preconditions: isolation-level-choice has already decided that serializable is needed; you now choose the mechanism from the measured transaction duration, rows touched and conflict rate on the hot rows. [own: this card starts where the level decision ends]

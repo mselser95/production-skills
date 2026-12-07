@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which serialization format carries data between services and into storage, and which compatibility check and deploy order let old and new code coexist
 tools: broker-kafka
-related: api-versioning-and-compatibility, online-schema-change, transport-and-rpc-choice, change-data-capture
+related: api-versioning-and-compatibility, online-schema-change, transport-and-rpc-choice, change-data-capture, schema-change-snapshot-versions, schema-on-read-vs-schema-on-write
 ---
 ## When
 Preconditions: More than one version of a producer or consumer runs at once (rolling deploys, retained logs, mobile clients), and you know the longest-lived reader and the retention period of stored data. [own: the coexistence window is what the rules must cover]

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the service runs on a few automation-configured hosts, on a container orchestrator, or as functions
 tools: infra-kubernetes, infra-ansible, infra-terraform
-related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed
+related: tail-latency-and-fanout, backpressure-and-overload, single-node-before-distributed, cold-start-and-image-distribution, configuration-and-safe-rollout, declarative-reconciliation-controllers, infrastructure-as-code-boundaries, managed-vs-self-hosted-data-system, reliability-and-fault-tolerance-budgeting
 ---
 ## When
 Preconditions: You know how many distinct services you deploy, the p99 latency target, whether traffic is steady or spiky, and whether a platform team exists to run a scheduler. [own: these four inputs decide the substrate]

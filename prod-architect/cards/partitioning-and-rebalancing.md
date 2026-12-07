@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether to partition data, by hash or by range, and how to rebalance without a storm
 tools: db-postgres, broker-kafka
-related: btree-vs-lsm, cross-service-transactions
+related: btree-vs-lsm, cross-service-transactions, blob-and-object-storage, hot-key-and-skew-mitigation, load-balancing-strategy, load-parameters-and-scaling-path, multi-region-write-topology, multi-tenancy-data-isolation, shard-assignment-function, sharded-secondary-indexes-and-routing, time-series-storage, unique-id-generation
 ---
 ## When
 Preconditions: One node cannot hold the working set or write rate after vertical scaling and replicas, and you know whether access is by point key or by range scan. [own: exhaustion-first rule is our practice]

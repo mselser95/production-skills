@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how to build a crash-fault replicated log: Paxos-style or view-based, acceptor durability, recovery and leader rules (for Byzantine tolerance see replicated-state-machine-scope)
 tools: infra-kubernetes
-related: consensus-when-you-need-it, replicated-state-machine-scope, leader-failover-and-sync-replication
+related: consensus-when-you-need-it, replicated-state-machine-scope, leader-failover-and-sync-replication, consensus-engineering-gap
 ---
 ## When
 Preconditions: You already decided that a small set of state must be agreed by several replicas, and you can say who runs the replicas: one team that can audit them. [own: the trust boundary, not the protocol, picks the fault model]

@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: which indexes to create on a relational table, and how to confirm the planner will use them
 tools: db-postgres
-related: query-planner-trust-and-limits, btree-vs-lsm
+related: query-planner-trust-and-limits, btree-vs-lsm, btree-key-width-and-height, data-model-choice, declarative-queries-and-optimizer-search, graph-and-relationship-queries, online-schema-change, optimizer-search-and-extensibility, search-index-vs-database, sharded-secondary-indexes-and-routing, text-index-build-and-postings-compression, unique-id-generation, vector-similarity-index-choice
 ---
 ## When
 Preconditions: A query is slow or a new access pattern ships; you can run EXPLAIN (ANALYZE, BUFFERS) on production-like data, and you know the write rate of the table. [own: an index decision needs both the read plan and the write cost]
