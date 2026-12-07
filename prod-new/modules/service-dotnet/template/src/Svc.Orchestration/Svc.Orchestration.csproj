@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ZONE orchestration: use cases and ports. May see core only; never the shell. -->
+  <ItemGroup>
+    <ProjectReference Include="../Svc.Core/Svc.Core.csproj" />
+  </ItemGroup>
+</Project>

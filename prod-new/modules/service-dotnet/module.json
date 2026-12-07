@@ -1,0 +1,60 @@
+{
+  "id": "service-dotnet",
+  "requires": [],
+  "conflicts": [],
+  "source": "template",
+  "slots": {
+    "SERVICE": {
+      "description": "service name, lowercase kebab-case (image name and OpenTelemetry service.name); replaced literally in file contents and in paths",
+      "charset": "lower-digits-dash",
+      "max_len": 40
+    }
+  },
+  "unit_kind": "service",
+  "unit": {
+    "kind": "service",
+    "language": "dotnet"
+  },
+  "placement": {
+    ".github/workflows/dotnet-unit.yml": "root",
+    ".github/**": "unit",
+    "CODEOWNERS": "unit",
+    "AGENTS.md": "unit",
+    "registries/**": "unit",
+    ".prod/**": "unit",
+    "docs/**": "unit",
+    "scripts/**": "unit",
+    "production.yaml": "unit",
+    "Makefile": "unit",
+    "unit.mk": "unit",
+    "global.json": "unit",
+    "nuget.config": "unit",
+    "Directory.Build.props": "unit",
+    "Directory.Build.targets": "unit",
+    "Directory.Packages.props": "unit",
+    "BannedSymbols.txt": "unit",
+    "Svc.slnx": "unit",
+    ".editorconfig": "unit",
+    ".gitignore": "unit",
+    ".config/**": "unit",
+    "image.lock": "unit",
+    "Dockerfile": "unit",
+    "README.md": "unit",
+    "src/**": "unit",
+    "tests/**": "unit",
+    "observability/**": "unit",
+    "verification/**": "unit",
+    "regressions/**": "unit",
+    "benchmarks/**": "unit",
+    "ci/**": "unit",
+    "gates/**": "unit",
+    ".dockerignore": "unit"
+  },
+  "exclude": [
+    "**/bin/**",
+    "**/obj/**",
+    "**/.cache/**",
+    "**/TestResults/**",
+    "**/StrykerOutput/**"
+  ]
+}
