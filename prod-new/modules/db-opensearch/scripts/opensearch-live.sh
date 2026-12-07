@@ -23,7 +23,7 @@ skip() { SKIPN=$((SKIPN + 1)); printf 'SKIP %s\n' "$1"; }
 chk() { if [ "$2" = "$3" ]; then ok "$1"; else ko "$1 (got '$2', want '$3')"; fi; }
 for t in docker curl python3 openssl; do command -v "$t" >/dev/null || { echo "FAIL missing tool $t"; exit 1; }; done
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/os-live.XXXXXX"); chmod 0700 "$TMP"
-PROJ="osl$$$(date +%s | tail -c 5)"; export OS_PROJECT=$PROJ OS_SECRETS_DIR=$TMP/sec OS_SNAPSHOT_DIR=$TMP/snap OS_PORT="" OS_EXPORTER_PORT=""
+PROJ="${OS_LIVE_PROJECT:-osl$$$(date +%s | tail -c 5)}"; export OS_PROJECT=$PROJ OS_SECRETS_DIR=$TMP/sec OS_SNAPSHOT_DIR=$TMP/snap OS_PORT="" OS_EXPORTER_PORT=""
 mkdir -p "$TMP/sec" "$TMP/snap" "$TMP/w"; chmod 0777 "$TMP/snap"
 D() { dc "$PROJ" --obs "$@"; }
 cleanup() { kill "${SAMPLER:-0}" 2>/dev/null; D down -v --remove-orphans >/dev/null 2>&1; rm -rf "$TMP"; }
@@ -41,9 +41,14 @@ printf '%s' "p&ss'w\\o\$r\"d x" > "$TMP/sec/os_app_rw_password"; chmod 0400 "$TM
 bash "$U/bootstrap/security-init.sh" "$TMP/sec" >/dev/null 2>"$TMP/init.err" || { cat "$TMP/init.err"; die "security-init"; }
 S=$TMP/sec; CA=$S/os_ca
 bash "$ROOT/scripts/opensearch-check.sh" >"$TMP/check.out" 2>&1 || { head -5 "$TMP/check.out"; die "the hermetic check is red: the module is not brought up"; }
-D up -d opensearch >"$TMP/up.log" 2>&1 || { cat "$TMP/up.log"; die "compose up"; }
-D run --rm -T securityadmin >"$TMP/sa.log" 2>&1 || { tail -5 "$TMP/sa.log"; die "securityadmin"; }
-D up -d --wait --wait-timeout 90 opensearch exporter >"$TMP/up2.log" 2>&1 || { tail -5 "$TMP/up2.log"; die "node never became healthy"; }
+# EVERY bring-up wait has a deadline: node, securityadmin and healthy together finish within OS_LIVE_BRINGUP_SECS (default 180) or this is a FAIL
+tmo() { local s=$1 p w r; shift; "$@" & p=$!; ( sleep "$s"; pkill -TERM -P "$p" 2>/dev/null; kill "$p" 2>/dev/null ) >/dev/null 2>&1 & w=$!; wait "$p"; r=$?; kill "$w" 2>/dev/null; return $r; }
+BEND=$(( $(date +%s) + ${OS_LIVE_BRINGUP_SECS:-180} ))
+left() { local l=$(( BEND - $(date +%s) )); if [ "$l" -gt 5 ]; then echo "$l"; else echo 5; fi; }
+tmo "$(left)" D up -d opensearch >"$TMP/up.log" 2>&1 || { cat "$TMP/up.log"; die "compose up (or the ${OS_LIVE_BRINGUP_SECS:-180}s bring-up deadline)"; }
+tmo "$(left)" D run --rm -T securityadmin >"$TMP/sa.log" 2>&1 || { tail -5 "$TMP/sa.log"; die "securityadmin did not load the security configuration within the ${OS_LIVE_BRINGUP_SECS:-180}s bring-up deadline"; }
+W90=$(left); [ "$W90" -gt 90 ] && W90=90
+tmo "$(left)" D up -d --wait --wait-timeout "$W90" opensearch exporter >"$TMP/up2.log" 2>&1 || { tail -5 "$TMP/up2.log"; die "node never became healthy within the bring-up deadline"; }
 PORT=$(D port opensearch 9200 | head -1 | sed 's/.*://'); EPORT=$(D port exporter 9114 | head -1 | sed 's/.*://')
 URL=https://127.0.0.1:$PORT
 ok "stack up (project $PROJ, TLS on $PORT)"
