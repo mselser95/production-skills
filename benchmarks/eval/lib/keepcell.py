@@ -5,28 +5,30 @@ run.sh calls this for EVERY cell, after the staged credential has been redacted 
 only judge of the credential itself). This adds what a reader must not see in a kept file and redact.py does not look for. IT IS A BOUNDING SCRUB, NOT A GUARANTEE: the patterns
 below cut the usual leaks, an answer can still carry something they do not name, so the kept files stay LOCAL (results/ is git-ignored) and
 are never to be pasted outward unread. What it removes:
-  - the VALUE of every environment variable whose NAME looks secret. Two forms: (1) a whole `_`-delimited SEGMENT of the name is KEY|TOKEN|
-    SECRET|PASSWORD|PASS|AUTH|COOKIE|SESSION|CREDENTIAL (plural ok: API_KEY, DB_PASSWORD yes, MONKEY_MODE no): any value of >= 6 chars that
-    is not a common literal (true/false/yes/no/on/off/none/null/a number); the floor 6 is what 66286c08 effectively kept for real secrets
-    while a 1-5 char value (a flag, a port) stays readable; (2) the name merely CONTAINS KEY|PASS|AUTH|TOKEN|SECRET|SESSION|CRED (APIKEY,
-    PASSWD, SESSIONID): only a value of >= 8 chars that looks random (below; digit + entropy + not wordy, measured 98.5-100 % on 28-31 char alnum values, lower for 8-15 chars), so MONKEY_MODE=true and AUTHOR_NAME=alice stay. A short
-    value under a secret name is NOT redacted and the row gets no mark. It includes the variables run.sh exports for the adapter. Common
-    values (LANG, TERM, SHELL, PATH parts) are NOT touched;
+  - the VALUE of every environment variable whose NAME looks secret. DESIGN RULE: when in doubt REDACT (a lost path is an annoyance, a kept
+    secret is a leak); sparing is a narrow, explicit exception. (1) a whole `_` SEGMENT of the name is KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|
+    PASS|AUTH|COOKIE|SESSION|CREDENTIAL (plural ok): any value of >= 6 chars that is not a common literal or a plain number; (2) the name
+    merely CONTAINS KEY|PASS|AUTH|TOKEN|SECRET|SESSION|CRED|PWD (PGPASSWORD, APIKEY, SESSIONID, MONKEY_FARM): any value of >= 8 chars that is
+    not a common literal or a plain number. ACCEPTED COST: KEYBOARD_LAYOUT=qwertyuiop is redacted. A short value (1-5 chars, or 6-7 under a
+    substring-only name) and MONKEY_MODE=true are not, and the row gets no mark. Includes the variables run.sh exports for the adapter;
+  - the same names written in the TEXT (`PASSWORD=x`, `PGPASSWORD: x`, `passwd = x`, no variable set): NAMEVAL redacts the value when it is
+    8+ chars and the name has a whole secret segment or contains PASSWORD/PASSWD/SECRET/TOKEN/APIKEY. Spared: common literals, plain
+    numbers, `$VAR`/`${X}`, one repeated char (`********`, `xxxxxxxx`), `os.environ[...]`/getenv/process.env, and `<placeholder>`.
+    `changeme` is redacted;
   - the user name of the machine and any home path (/Users/<x>, /home/<x>, the real $HOME; a name with spaces too);
   - sandbox paths: /tmp/..., /private/tmp/..., /var/folders/... , /private/var/folders/...;
   - e-mail addresses, PEM blocks (an unterminated one to the end of the text), user:password@ in a URL, secret-named query
     parameters (?token=, &key=, api_key, secret, password, auth, sig, session ...);
-  - strings shaped like a secret: well-known prefixes (sk-, ghp_/gho_/..., AKIA, xox?-, JWT), `Bearer <token>`, and any 32+ character run
-    of [A-Za-z0-9_+/=-] that LOOKS RANDOM (looks_random below) and is not path-shaped. looks_random: pure hex -> yes (a 40-hex commit id too,
-    on purpose); else it needs a digit, Shannon entropy >= 3.0 bits/char (repeats like aaaa1111 are not secrets) and it must NOT be wordy.
-    Wordy = the alphabetic bigrams are >= 45 % common English/programming pairs (BIGRAMS) AND >= 28 % of the letters are vowels: a snake_case,
-    kebab-case, camelCase identifier or a nested path of words is wordy, random base64/base32/[a-z0-9] is not. Path-shaped = also the run is
-    glued to a dot-name: preceded by "." or followed by ".<alnum>" (a file extension). Measured on generated samples (400-6000 per row):
-      entropy bits/char (min/mean): b64-40 4.33/4.78, url64-40 4.25/4.78, [a-z0-9]-40 3.96/4.44, base32-32 3.63/4.19, hex-40 3.25/3.70,
-      long identifiers up to 4.4 and paths up to 4.2: ENTROPY ALONE DOES NOT SEPARATE them (so 4.0 is not usable), the wordiness test does:
-      random tokens are wordy 0.05-0.3 % of the time, identifiers/paths are not wordy 0.06 % of the time.
-    RESIDUAL GAPS: a nested path of NUMERIC or abbreviated segments (2026/12/07/x86/...) is redacted; a secret that is an English-looking
-    passphrase with digits, or is followed directly by ".<alnum>", is kept; a pure-hex 32+ run is always redacted.
+  - strings shaped like a secret: well-known prefixes (sk-, ghp_/gho_/..., AKIA, xox?-, JWT), `Bearer <token>`, a DOTTED chain of 6+ char
+    parts (`<id>.<signature>`, 32+ chars joined) that looks random, and any 32+ character run of [A-Za-z0-9_+/=-] that LOOKS RANDOM.
+    looks_random: hex digits and dashes with 16+ hex digits (hex, UUID) -> yes whatever its letters; else a digit, Shannon entropy >= 3.0
+    bits/char and NOT wordy. Wordy = >= 45 % of the alphabetic bigrams are common English/programming pairs (BIGRAMS), >= 28 % of the letters
+    are vowels, <= 15 % digits, and the letters are not all a-f. The only sparing exception for a random-looking run (_glued_path): it is
+    followed by `.<1-5 lowercase letters>` that end the word (a file extension) AND is wordy or has 4+ slashes. A PRECEDING dot never spares.
+    Measured entropy bits/char (min/mean): b64-40 4.33/4.78, url64-40 4.25/4.78, [a-z0-9]-40 3.96/4.44, base32-32 3.63/4.19, hex-40
+    3.25/3.70, identifiers up to 4.4, paths up to 4.2: entropy alone does not separate them, wordiness does (see selftest 7ay for rates).
+    RESIDUAL GAPS: a dotted chain with a part under 6 chars or under 32 chars joined; a wordy secret (an English passphrase with digits);
+    a deep numeric path without a lowercase extension is redacted.
 The text is cut to cap-bytes (default 65536) AFTER the scrub, on a UTF-8 boundary, with the marker `[truncated at <cap> bytes]`. The dir is
 0700 and the file 0600 whatever the umask.
 A missing/unreadable/empty answer writes a one-line file `# no answer: <reason>` (reason from the KEEPCELL_REASON environment variable that
@@ -39,6 +41,7 @@ import math
 import os
 import pwd
 import re
+import string
 import sys
 
 CAP = 65536
@@ -64,41 +67,75 @@ def _entropy(run):
 def _wordy(run):
     pairs = [run[i:i + 2].lower() for i in range(len(run) - 1) if run[i].isalpha() and run[i + 1].isalpha()]
     letters = [c for c in run.lower() if c.isalpha()]
-    if not pairs or not letters:
-        return False
+    if not pairs or not letters or all(c in "abcdef" for c in letters):
+        return False   # hex-looking letters (a UUID, a hash): ~33 % vowels by chance, never "words"
+    if sum(c.isdigit() for c in run) > 0.15 * len(run):
+        return False   # an identifier or a path has few digits; a token has 15-60 %
     return sum(p in BIGRAMS for p in pairs) / len(pairs) >= 0.45 and sum(c in "aeiouy" for c in letters) / len(letters) >= 0.28
 
 
 def _looks_random(v):
-    if re.fullmatch(r"[0-9a-fA-F]+", v) and len(v) >= 16 and re.search(r"[0-9]", v):
-        return True
+    if re.fullmatch(r"[0-9a-fA-F-]+", v) and sum(c in string.hexdigits for c in v) >= 16:
+        return True   # hex, a UUID (dashes), a hash: whatever its letters
     if not re.search(r"[0-9]", v):
         return False
     return _entropy(v) >= 3.0 and not _wordy(v)
 
 
+def _glued_path(run, t, e0):
+    """The ONLY sparing exception for a run that looks random: it ends a file name, `<run>.<1-5 lowercase letters>` that end the word, AND the
+    run itself is wordy or has 4+ slashes (a deep path). A PRECEDING dot never spares a run: `ya29.<random>`, `.<random>` are secrets."""
+    return re.match(r"\.[a-z]{1,5}(?![A-Za-z0-9])", t[e0:e0 + 8]) is not None and (_wordy(run) or run.count("/") >= 4)
+
+
 def _long_run(m):
-    run, t = m.group(0), m.string
-    s0, e0 = m.span()
-    if (s0 > 0 and t[s0 - 1] == ".") or re.match(r"\.[A-Za-z0-9]", t[e0:e0 + 2]):
-        return run   # glued to a dot-name: a file path / dotted identifier
+    run = m.group(0)
+    if _glued_path(run, m.string, m.end()):
+        return run
     return "[REDACTED]" if _looks_random(run) else run
 
 
+DOTTED = re.compile(r"(?<![A-Za-z0-9_+/=.-])[A-Za-z0-9_+/=-]{6,200}(?:\.[A-Za-z0-9_+/=-]{6,200}){1,6}")
+NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)([^\s\"'<>,;]{8,200})")
+SECRETISH_NAME = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|APIKEY")
+CODEREF = re.compile(r"(?i)(?:os\.)?(?:environ|getenv)|process\.env|system\.getenv|env\[")
+
+
+def _dotted(m):
+    joined = m.group(0).replace(".", "")
+    return "[REDACTED]" if len(joined) >= 32 and _looks_random(joined) else m.group(0)
+
+
+def _nameval(m):
+    """`password: hunter2xyz`, `PGPASSWORD=...` written in the TEXT (no environment variable involved): the value goes when the name has a
+    whole secret segment or contains PASSWORD/PASSWD/SECRET/TOKEN/APIKEY and the value is 8+ chars. Kept: common literals, plain numbers,
+    `$VAR`/`${..}`, a run of one repeated char (`********`, `xxxxxxxx`), a code reference (`os.environ[...]`). `<...>` never matches. `changeme` IS redacted."""
+    name, val = m.group(1), m.group(3)
+    if not (SECRET_NAME.search(name) or SECRETISH_NAME.search(name)):
+        return m.group(0)
+    if not _plain(val) or val.startswith("$") or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
+        return m.group(0)
+    return name + m.group(2) + "[REDACTED]"
+
+
 HOMES = re.compile(r"/(?:Users|home)/(?:[^/\s\"'`:;,)]+(?: [^/\s\"'`:;,)]+){0,2}(?=/)|[^/\s\"'`:;,)]+)")
-SECRET_NAME = re.compile(r"(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASS|AUTH|COOKIE|SESSION|CREDENTIAL)S?(?:_|$)")
-SECRET_SUBSTR = re.compile(r"(?i)KEY|PASS|AUTH|TOKEN|SECRET|SESSION|CRED")
+SECRET_NAME = re.compile(r"(?i)(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|PASS|AUTH|COOKIE|SESSION|CREDENTIAL)S?(?:_|$)")
+SECRET_SUBSTR = re.compile(r"(?i)KEY|PASS|AUTH|TOKEN|SECRET|SESSION|CRED|PWD")
 ENV_MIN = 6
 ENV_MIN_SUBSTR = 8
 COMMON_VALUES = {"true", "false", "yes", "no", "on", "off", "none", "null"}
 
 
+def _plain(v):
+    return v.lower() not in COMMON_VALUES and re.fullmatch(r"[0-9.+-]+", v) is None
+
+
 def _env_secret(v):
-    return len(v) >= ENV_MIN and v.lower() not in COMMON_VALUES and re.fullmatch(r"[0-9.+-]+", v) is None
+    return len(v) >= ENV_MIN and _plain(v)
 
 
 def _env_secret_substr(v):
-    return len(v) >= ENV_MIN_SUBSTR and v.lower() not in COMMON_VALUES and re.fullmatch(r"[0-9.+-]+", v) is None and _looks_random(v)
+    return len(v) >= ENV_MIN_SUBSTR and _plain(v)
 
 
 PEM = re.compile(r"-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|\Z)", re.S)
@@ -124,6 +161,7 @@ def scrub(text):
     text = PEM.sub("[PEM]", text)
     text = URL_USERINFO.sub(lambda m: m.group(1) + "[REDACTED]@", text)
     text = QUERY.sub(lambda m: m.group(1) + "[REDACTED]", text)
+    text = NAMEVAL.sub(_nameval, text)
     envs = {v for k, v in os.environ.items() if SECRET_NAME.search(k) and _env_secret(v)} | \
         {v for k, v in os.environ.items() if SECRET_SUBSTR.search(k) and not SECRET_NAME.search(k) and _env_secret_substr(v)}
     for v in sorted(envs, key=len, reverse=True):
@@ -135,6 +173,7 @@ def scrub(text):
         text = re.sub(r"(?<![A-Za-z0-9_])" + re.escape(n) + r"(?![A-Za-z0-9_])", "[USER]", text)
     for rx in TOKENS:
         text = rx.sub(lambda m: (m.group(1) if m.lastindex else "") + "[REDACTED]", text)
+    text = DOTTED.sub(_dotted, text)
     text = LONG.sub(_long_run, text)
     return text
 

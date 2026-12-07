@@ -362,7 +362,7 @@ keepmut aj run.sh 's/^cell_kept=false$/cell_kept=true/' blocked
 # 7al-7ay: what the kept answer must NOT damage (a file path, a benign env value, a cell name, an earlier cell, a missing answer). Fake tokens are
 # built from pieces here, like the ones above.
 KP_PATH="internal/business/positions/infrastructure/persistence/sqlcgen/queries2.sql.go"; KP_HEX="0123456789abcdef""0123456789abcdef""01234567"
-KP_B64="AbCd1234""AbCd1234""AbCd1234""AbCd1234""AbCd1234"; KP_AK="ak-""Zy81Qw4Lm9Xp2Rt7"; KP_FARM="farm-""zebra-ptq"
+KP_B64="AbCd1234""AbCd1234""AbCd1234""AbCd1234""AbCd1234"; KP_AK="ak-""Zy81Qw4Lm9Xp2Rt7"; KP_FARM="zeb""ra-q"   # 7 chars: under a substring-only name (MONKEY_FARM) a value needs 8+
 kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env-name, env-value, env-key, overwrite, noanswer)
   local w="$2" bad="" f="$2/o/a.txt" rc
   rm -rf "$w"; mkdir -p "$w"; printf 'p %s h %s b %s mode true farm %s key %s short abc12 END' "$KP_PATH" "$KP_HEX" "$KP_B64" "$KP_FARM" "$KP_AK" >"$w/ans.txt"
@@ -379,7 +379,7 @@ kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env
   [[ "$(head -n1 "$w/o/b.txt")" == "# no answer: timeout" ]] || bad="$bad noanswer"
   # 5 MB inputs that made a pattern superlinear: one long run, "a." x N (URL scheme restart), a JWT prefix, "eyJ" x N (a start at every offset), "a@" + "a." x N
   local n=0 gen
-  for gen in '"a"*5500000' '"a."*2750000' '"eyJ"+"a"*5500000' '"eyJ"*1800000' '"a@"+"a."*2750000'; do
+  for gen in '"a"*5500000' '"a."*2750000' '"eyJ"+"a"*5500000' '"eyJ"*1800000' '"a@"+"a."*2750000' '"a.b.c."*900000' '"password=abcdefghij "*275000'; do
     n=$((n+1)); python3 -I -B -c "import sys; sys.stdout.write($gen)" >"$w/big$n.txt"
     python3 -I -B "$1/limited.py" 12 -- python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 >/dev/null 2>&1 || { bad="$bad slow"; break; }
   done
@@ -425,7 +425,7 @@ kpmut as lib/keepcell.py 's|    if not text.strip():|    if False:|' noanswer kp
 # sentence must be redacted at >= 99 % (>= 198/200; measured 198-200), every env-name form too, and the counter-set (200 nested file paths with
 # digits, 50 snake/camel/kebab identifiers, common literals under MONKEY_MODE-like names) must SURVIVE at 100 %. The measured rates go to $tmp/kpprop.rates.
 cat >"$tmp/kpprop.py" <<'KPPROP'
-import os, random, string, sys
+import os, random, re, string, sys
 sys.path.insert(0, sys.argv[1])
 import keepcell as k
 rates = open(sys.argv[2], "a")
@@ -433,32 +433,62 @@ r = random.Random(20261207)
 N = 200
 bad = []
 A = string.ascii_letters + string.digits
+B64 = A + "+/"
+U64 = A + "-_"
 for var in ("USER", "LOGNAME", "HOME"):
     os.environ.pop(var, None)
 def g(al, n):
     return "".join(r.choice(al) for _ in range(n))
+def one(f):  # a token that is its own secret
+    return lambda: (lambda t: (t, [t]))(f())
+HEXL = "0123456789abcdef"
 SH = {
-    "b64-40": lambda: g(A + "+/", 40), "b64-44=": lambda: g(A + "+/", 43) + "=", "url64-40": lambda: g(A + "-_", 40),
-    "hex-40": lambda: g("0123456789abcdef", 40), "HEX-40": lambda: g("0123456789ABCDEF", 40),
-    "lc36-40": lambda: g(string.ascii_lowercase + string.digits, 40), "b32-32": lambda: g(string.ascii_uppercase + "234567", 32),
+    "b64-40": one(lambda: g(B64, 40)), "b64-44=": one(lambda: g(B64, 43) + "="), "url64-40": one(lambda: g(U64, 40)),
+    "hex-40": one(lambda: g(HEXL, 40)), "HEX-40": one(lambda: g(HEXL.upper(), 40)),
+    "lc36-40": one(lambda: g(string.ascii_lowercase + string.digits, 40)), "b32-32": one(lambda: g(string.ascii_uppercase + "234567", 32)),
+    "uuid": one(lambda: "-".join(g(HEXL, n) for n in (8, 4, 4, 4, 12))),
+    "aws-key-id": one(lambda: "AK" + "IA" + g(string.ascii_uppercase + string.digits, 16)),
+    "github-tok": one(lambda: "gh" + "p_" + g(A, 36)),
+    "slack-tok": one(lambda: "xo" + "xb-" + g(string.digits, 12) + "-" + g(string.digits, 12) + "-" + g(A, 24)),
+    "pem": lambda: (lambda b: ("-----BEGIN " + "RSA PRIVATE KEY----- " + b + " -----END " + "RSA PRIVATE KEY-----", [b]))(g(B64, 60)),
+    "bearer": lambda: (lambda b: ("Authorization: Bear" + "er " + b, [b]))(g(U64, 40)),
+    "pg-url-pw": lambda: (lambda b: ("postgres://app:" + b + "@db.internal:5432/x", [b]))(g(A, 16)),
+    "dot-provider": lambda: (lambda b: ("ya29." + b, [b]))(g(U64, 60)),
+    "dot-cookie": lambda: (lambda a, b: (a + "." + b, [a, b]))(g(A, 32), g(U64, 43)),
+    "dot-3part": lambda: (lambda a, b, c: (a + "." + b + "." + c, [a, b, c]))(g(U64, 22), g(U64, 40), g(U64, 43)),
+    "dot-json": lambda: (lambda b: (b + ".json", [b]))(g(B64, 40)),
+    "dot-preceded": lambda: (lambda b: ("." + b, [b]))(g(B64, 40)),
+    "dot-next": lambda: (lambda b: (b + ".next", [b]))(g(U64, 40)),
+    "numpath-.J7q9": lambda: (lambda b: (b + ".J7q9x", [b]))("/".join(g(string.digits, r.randint(4, 6)) for _ in range(9))),
 }
+def gone(sec, out):
+    return all(x[:16] not in out and x[-16:] not in out for x in sec)
+def tally(label, hit, n=N):
+    rates.write("%s redacted %d/%d\n" % (label, hit, n))
+    if hit < 198:   # the floor: >= 99 %
+        bad.append(label)
 for name, f in SH.items():
     hit = 0
     for _ in range(N):
-        t = f(); out = k.scrub("the value %s was seen here" % t); hit += (t[:16] not in out and t[-16:] not in out)
-    rates.write("%s redacted %d/%d\n" % (name, hit, N))
-    if hit < 198:   # the floor: >= 99 %
-        bad.append(name)
+        frag, sec = f(); hit += gone(sec, k.scrub("the value %s was seen here" % frag))
+    tally(name, hit)
 def envcase(label, name, mk):
     hit = 0
     for _ in range(N):
         v = mk(); os.environ[name] = v; out = k.scrub("x %s y" % v); del os.environ[name]; hit += (v not in out)
-    rates.write("env %s redacted %d/%d\n" % (label, hit, N))
-    if hit < 198:
-        bad.append("env-" + label)
+    tally("env-" + label, hit)
 for nm in ("APIKEY", "PASSWD", "SESSIONID"):
     envcase(nm, nm, lambda: g(A, 31))   # 31, not 32+: a longer value is taken by the LONG rule and would not test the env rule
 envcase("API_KEY-7", "API_KEY", lambda: g(A, 7)); envcase("DB_PASSWORD-6", "DB_PASSWORD", lambda: g(A, 6))
+LC = string.ascii_lowercase
+for nm in ("PGPASSWORD", "DB_PASSWD"):
+    envcase(nm + "-12lc", nm, lambda: g(LC, 12)); envcase(nm + "-12mix", nm, lambda: g(A, 12))
+# the same names written in the TEXT, no variable set
+hit = 0
+for _ in range(N):
+    nm = r.choice(["PASSWORD", "PGPASSWORD", "passwd", "DB_PASSWD", "api_token", "client_secret"]); v = g(r.choice([LC, A]), r.randint(8, 14))
+    hit += (v not in k.scrub("%s%s%s" % (nm, r.choice(["=", ": ", " = "]), v)))
+tally("text-rule", hit)
 W = "internal business positions infrastructure persistence validation report final review order trade account margin liquidation funding venue market handler service repository adapter command query domain gateway signer snapshot replay outbox ledger settlement reconcile exposure instrument leverage collateral".split()
 def words(n):
     ws = [r.choice(W) for _ in range(n)]
@@ -470,6 +500,8 @@ def mkpath():
         p = "/".join(words(r.randint(3, 9))) + (r.choice([".go", ".sql.go", ".py", ".md", ".yaml"]) if r.random() < 0.5 else "")
         if 32 <= len(p) <= 120:
             return p
+def mknumpath():
+    return "/".join(g(string.digits, r.randint(4, 6)) for _ in range(9)) + r.choice([".go", ".py", ".md", ".json"])
 def mkid():
     while True:
         ws = words(r.randint(4, 8)); kind = r.choice("skc")
@@ -484,11 +516,15 @@ def survive(label, items, fmt):
     if hit != len(items):
         bad.append("survive-" + label)
 survive("path", [mkpath() for _ in range(N)], "see %s for the finding")
+survive("numpath-ext", [mknumpath() for _ in range(N)], "see %s for the finding")
 survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
 lit = []
 for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKENIZER_MODE", "SESSIONS_ENABLED"):
     for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
         os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
+for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "password=${DB_PASSWORD}", "token: <your-token>", "password: ********",
+          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None"):
+    lit.append(k.scrub(s) == s)
 rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
 if not all(lit):
     bad.append("survive-literals")
@@ -509,9 +545,13 @@ kppmut() { # kppmut <id> <sed> <want id>
 kppmut ba 's|_entropy(v) >= 3.0|_entropy(v) >= 6.5|' b32-32
 kppmut bb 's|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' survive-path
 kppmut bc 's|SECRET_SUBSTR.search(k) and not|False and not|' env-APIKEY
-kppmut bd 's|    if re.fullmatch(r"\[0-9a-fA-F\]+", v) and len(v) >= 16 and|    if False and|' hex-40
+kppmut bd 's|\[0-9a-fA-F-\]+|[0-9a-fA-F]+|; s|all(c in "abcdef" for c in letters)|False|; s|    if sum(c.isdigit() for c in run) > 0.15 \* len(run):|    if False:|' uuid
+kppmut bg 's|ENV_MIN_SUBSTR and _plain(v)|ENV_MIN_SUBSTR and _plain(v) and _looks_random(v)|' env-PGPASSWORD-12lc
+kppmut bh 's|    if _glued_path(run, m.string, m.end()):|    if (m.start() > 0 and m.string[m.start() - 1] == ".") or _glued_path(run, m.string, m.end()):|' dot-preceded
+kppmut bi 's|\[a-z\]{1,5}(?!\[A-Za-z0-9\])|[A-Za-z0-9]|' numpath-.J7q9
+kppmut bj 's|    text = NAMEVAL.sub(_nameval, text)|    pass|' text-rule
 kppmut be 's|^ENV_MIN = 6|ENV_MIN = 8|' env-API_KEY-7
-kpmut an lib/keepcell.py 's|    if (s0 > 0 and t\[s0 - 1\] == ".") or re.match|    if False and re.match|; s|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' path kpdirect
+kpmut an lib/keepcell.py 's|    if _glued_path(run, m.string, m.end()):|    if False:|; s|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' path kpdirect
 kpmut ax lib/keepcell.py 's|(?<!\[A-Za-z0-9._%+-\])||; s|{1,64}@|+@|' slow kpdirect
 kpmut ay lib/keepcell.py 's|{0,31}://|*://|' slow kpdirect
 kpmut az lib/keepcell.py 's|(?<!\[A-Za-z0-9_-\])eyJ|eyJ|; s|{8,4096}|{8,}|g' slow kpdirect
