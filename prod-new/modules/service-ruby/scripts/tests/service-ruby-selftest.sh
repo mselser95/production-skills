@@ -239,6 +239,13 @@ fresh; ln -s ../shell "$work/u/lib/svc/core/sub"; expect "core/sub -> ../shell d
 fresh; ln -s ../shell/log.rb "$work/u/lib/svc/core/log.rb"; expect "symlinked source file" closed-world 'lib/svc/core/log.rb.*symbolic link'
 fresh; printf '\377\376 bad\n' >"$work/u/sig/stubs/bad.rbs"; expect "invalid bytes in an .rbs" closed-world 'bad.rbs.*not valid UTF-8'
 fresh; printf 'a\0b\n' >"$work/u/lib/svc/core/nul.rb"; expect "NUL byte in a source" closed-world 'nul.rb.*NUL byte'
+fresh; add observability/alerts/x.txt 'stray'; expect "stray file under observability/alerts (class is narrow)" closed-world 'alerts/x.txt.*no allowed file class'
+fresh; add observability/notes.md 'stray'; expect "stray .md under observability (class is narrow)" closed-world 'observability/notes.md.*no allowed file class'
+fresh; add lib/image.lock 'x'; expect "a nested image.lock elsewhere is still a build file" build-files 'lib/image.lock'
+fresh; rm "$work/u/observability/alerts/ruby.rules.test.yml"; expect "rules file without its test file" alert-rules 'no sibling ruby.rules.test.yml'
+mutant "runbook heading removed"  alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '## Gone' 'SvcMetricsAbsent runbook anchor'
+mutant "lock digest truncated"    alert-rules observability/image.lock 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd' 'sha256:93320545' '64 hex'
+mutant "runbook annotation dropped" alert-rules observability/alerts/ruby.rules.yml 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x' 'SvcMetricsAbsent has no runbook annotation'
 mutant "config/puma.rb edited"   pinned-infra  config/puma.rb "# Puma reads" "puts ENV['X']
 # Puma reads" 'config/puma.rb changed'
 mutant "config.ru edited"        pinned-infra  config.ru "require_relative 'lib/svc/shell/boot'" "require_relative 'lib/svc/shell/boot'

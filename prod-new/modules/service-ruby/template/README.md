@@ -55,6 +55,7 @@ Read in one place (`lib/svc/shell/config.rb`), validated at start; an error name
 `GET /healthz` (process up), `GET /readyz` (503 while draining), `GET /metrics` (Prometheus text),
 `GET /v1/balance`, `POST /v1/deposit` and `/v1/withdraw` with `{"id": "...", "amount": "12.34"}` and a bearer token.
 W3C `traceparent` is continued; spans: `observability/spans.yaml`; series: `observability/emitted-metrics.yaml`.
+Alert rules (promtool-tested, pinned in `observability/image.lock`): `observability/alerts/ruby.rules.yml`; per-alert runbook: `observability/RUNBOOK.md`.
 
 ## Concurrency
 
