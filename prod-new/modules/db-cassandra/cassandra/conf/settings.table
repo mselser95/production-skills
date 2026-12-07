@@ -3,6 +3,7 @@
 #   expected value as system_views.settings prints it (the check compares the parsed YAML scalar, normalised, to it)
 #   where    both = hermetic check AND live read-back; yaml = hermetic check only (the live table redacts or reshapes it)
 # The whole table is pinned by checksum in scripts/cassandra-check.sh (a deleted row is a red check).
+auto_snapshot | true | both
 authenticator.class_name | PasswordAuthenticator | both
 authorizer.class_name | CassandraAuthorizer | both
 role_manager.class_name | CassandraRoleManager | both

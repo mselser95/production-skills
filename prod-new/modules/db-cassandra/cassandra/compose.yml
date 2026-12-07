@@ -6,7 +6,7 @@ services:
     user: "999:999"
     entrypoint: ["/bootstrap/entrypoint.sh"]
     environment:
-      MAX_HEAP_SIZE: 512M
+      MAX_HEAP_SIZE: "${CASSANDRA_HEAP:-512M}"
       HEAP_NEWSIZE: 128M
       HOME: /tmp
       CASSANDRA_LOG_DIR: /var/log/cassandra
@@ -48,6 +48,7 @@ services:
     volumes:
       - cassandra-data:/var/lib/cassandra
       - "${CASSANDRA_BACKUP_DIR:-./backups}:/backups"
+      - "${CASSANDRA_SECRETS_DIR:-./secrets}/roles:/run/role-secrets:ro"
       - ./bootstrap:/bootstrap:ro
       - ./migrations:/migrations:ro
       - ./schemas:/schemas:ro

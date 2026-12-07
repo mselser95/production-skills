@@ -108,7 +108,8 @@ TL /bootstrap/seed.sh > "$T/seed.log" 2>&1; check "seed data (app_rw)" grep -q s
 
 # ---- grants: set equality, both directions, every role
 TL /bootstrap/readback.sh grants > "$T/grants.out" 2>&1; TL /bootstrap/readback.sh roles > "$T/roles.out" 2>&1
-python3 -I - "$U/conf/grants.table" "$T/grants.out" "$T/roles.out" <<'PY' > "$T/grants.res"
+mtabs=$(python3 -I "$U/bootstrap/cqlclass.py" model "$U/migrations" | python3 -I -c 'import json,sys; print(" ".join(json.load(sys.stdin)))')   # the migrator's per-table ALTER rows are derived from the migrations, not listed
+python3 -I - "$U/conf/grants.table" "$T/grants.out" "$T/roles.out" "$mtabs" <<'PY' > "$T/grants.res"
 import sys
 roles, want = {}, set()
 for l in open(sys.argv[1]):
@@ -132,6 +133,7 @@ live = {}
 for l in open(sys.argv[3]):
     if l.count("|") == 2 and not l.startswith("role|"):
         r, lg, su = l.strip().split("|"); live[r] = (lg.lower(), su.lower())
+for t_ in sys.argv[4].split(): want.add(("app_migrator", "ALTER", "<table app.%s>" % t_))
 want.add(("app_migrator", "ALTER", "<table app.half_a>"))   # the fixture table of the halfway-failure test, created through the runner like any table
 for x in sorted(want - have): print("missing grant", x)
 for x in sorted(have - want): print("EXTRA grant", x)

@@ -8,7 +8,7 @@ development and CI; `README` section "Going to 3+ nodes" says what changes. No a
 |---|---|
 | `compose.yml` | database (uid 999, read-only root, caps dropped, 1.5 GiB limit, 512 MiB heap) and a `tools` service sharing its network namespace |
 | `conf/cassandra.yaml` | the overrides; `conf/settings.table` is the ONE table of expected values (hermetic check AND live read-back from `system_views.settings`) |
-| `conf/grants.table`, `conf/denials.table` | pinned roles and privileges (set equality) and statements that must be refused |
+| `conf/grants.table`, `conf/denials.table` | roles and privileges (parsed against invariants, set equality with `10-roles.cql`) and statements that must be refused |
 | `bootstrap/` | `tls-init.sh`, `init.sh`, `migrate.sh`, `cqlclass.py` (the ONE CQL classifier), `backup.sh`, `probe.sh`, `trace-queries.sh` |
 | `migrations/`, `schemas/`, `queries/`, `gates/` | forward-only `.cql`, index declarations, the hot queries, the static query gate |
 | `observability/` | JMX exporter, `required-metrics.txt`, alert rules with a rules test, `RUNBOOK.md` |
@@ -74,6 +74,20 @@ checksum proves visible rows, not sstable bytes. Copy `/backups` off the host; `
 - Infrastructure is pinned BY CONTENT (the PIN rule: compose, engine yaml, bootstrap, gates, alert rules and their tests, the live/selftest scripts) and the file set is closed. After an intended
   change run `bash scripts/cassandra-check.sh --repin` (prints what moved, rewrites the pin block) and review the diff. Users edit only migrations (every table needs a bounded
   `default_time_to_live` of 1 day..2 years or a `-- ttl-reviewed: <reason>` line), `conf/grants.table`, queries and schemas.
+
+## Changing the unit
+PIN what a user of the unit never touches; PARSE (typed, bounded) what they ordinarily change. An ordinary change needs no repin and no edit of the check.
+
+| Ordinary change | Files to touch | Command |
+|---|---|---|
+| a new table or column | `migrations/NNNN_*.cql` (a table needs `default_time_to_live` of 1 day..2 years, or `-- ttl-reviewed: <table> <reason>` on the line directly above its CREATE TABLE) | `bash scripts/cassandra-check.sh`; the migrator's per-table ALTER grant is derived from the migrations (check and runner), nothing else to edit |
+| a new application role | `bootstrap/10-roles.cql` (CREATE ROLE + GRANTs), `conf/grants.table` row(s), `secrets/roles/cassandra_<name>_password.example` | `bash scripts/cassandra-check.sh`; invariants: only admin holds AUTHORIZE or keyspace ALTER/DROP/CREATE; application roles hold SELECT/MODIFY on keyspace `app` or named app tables; nothing on `system*`/ALL KEYSPACES/ALL ROLES; one superuser (admin) |
+| JVM heap | env `CASSANDRA_HEAP` (default 512M; check bounds 256M..640M, at most half of the 1536m limit) | `CASSANDRA_HEAP=384M docker compose ...` via `bootstrap/dc.sh` |
+| host port, backup dir, secrets dir | env `CASSANDRA_PORT`, `CASSANDRA_BACKUP_DIR`, `CASSANDRA_SECRETS_DIR` | none |
+| queries and indexes | `queries/*.cql`, `schemas/indexes.json` | `bash scripts/cassandra-check.sh` |
+| anything pinned (compose, engine yaml, bootstrap, gates, alert rules and their tests, `conf/settings.table`, `conf/denials.table`, live and neuter scripts) | the file | `bash scripts/cassandra-check.sh --repin` prints every moved hash and rewrites the block; review that diff. The pin exists because these files ARE the guarantees (auth, TLS, entrypoint, alert thresholds): a repin is a deliberate act, and the selftest holds a WITNESS of the pin block, so a repin shows up in two places |
+
+Security-critical engine values (authenticator, authorizer, role manager, TLS enabled/not optional, accepted protocols, AEAD cipher suites, `auto_snapshot`) are also RULES in the check, independent of the pins: repinning a weakened file stays red.
 
 ## Known limits (stated, not hidden)
 Single node: no replication, no repair, no real consistency trade-off is exercised. The exporter image is `bitnamilegacy/jmx-exporter:1.3.0` (Prometheus JMX exporter 1.3.0, Apache 2 licensed; a legacy third-party packaging (frozen since 2025-06, no

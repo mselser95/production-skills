@@ -26,18 +26,28 @@ DG=sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5
 n=0; ok=0; bad=0
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; ok=$((ok+1)); else echo "FAIL control: $(head -n 6 <<<"$out")"; bad=$((bad+1)); fi
+# witness: the pin block (every hash the check holds) is attested HERE; a module change that repins moves it, so the diff shows it twice
+WITNESS=97457d99642a6e8b53de78805c1558e7c83211456315277808e2de2c51877904
+w=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" --witness 2>&1)
+if [ "$w" = "$WITNESS" ]; then echo "PASS witness: the pin block is the one this selftest attests"; ok=$((ok+1)); else echo "FAIL witness: the pin block moved ($w); if the repin is intended, update WITNESS in this file in the same change"; bad=$((bad+1)); fi
+hg=$(CASSANDRA_HEAP=384M bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q '^FAIL 0$' <<<"$hg"; then echo "GREEN heap 384M within bounds (env var, no edit)"; ok=$((ok+1)); else echo "FAIL GREEN heap 384M: $(grep -m1 '^FAIL' <<<"$hg")"; bad=$((bad+1)); fi
+for hv in 2G 100M junk; do hg=$(CASSANDRA_HEAP=$hv bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q 'FAIL COMPOSE: heap' <<<"$hg"; then echo "RED  COMPOSE: heap $hv out of bounds"; ok=$((ok+1)); else echo "FAIL COMPOSE: heap $hv accepted"; bad=$((bad+1)); fi; done
 # case_ ID RULE FRAGMENT CMD: build ONE mutated copy and assert it differs (the check runs later, in two batch processes)
 case_() {
   local id=$1 rule=$2 frag=$3 cmd=$4 d=$T/m$1
   mkdir -p "$d"; cp -R "$PRIST/." "$d/"
   if ! (cd "$d" && eval "$cmd") 2>"$T/err$id"; then echo "FAIL $rule: mutation did not apply: $(head -c 150 "$T/err$id")"; : > "$T/r.$id.bad"; return; fi
   if diff -rq "$PRIST" "$d" >/dev/null 2>&1; then echo "FAIL $rule: mutation left the tree identical"; : > "$T/r.$id.bad"; return; fi
+  if [[ $rule == R:* ]]; then   # the mutated copy is re-pinned by ITS OWN script, then judged by it: only a RULE (not a pin) can still be red
+    rule=${rule#R:}; printf '%s' "$rule" > "$T/job.$id"; printf '%s' "$frag" > "$T/frag.$id"; printf '%s' "$cmd" > "$T/cmd.$id"; : > "$T/self.$id"
+    bash "$d/scripts/cassandra-check.sh" ${MF[@]+"${MF[@]}"} --root "$d" > "$T/out.$id" 2>&1; echo $? > "$T/rc.$id"; return
+  fi
   printf '%s' "$rule" > "$T/job.$id"; printf '%s' "$frag" > "$T/frag.$id"; printf '%s' "$cmd" > "$T/cmd.$id"
 }
 while IFS='|' read -r rule frag cmd; do
   [ -n "$rule" ] || continue
   case $rule in MODULE-JSON) [ "${#MF[@]}" -gt 0 ] || continue;; esac
-  [ -z "${ONLY_RULE:-}" ] || [ "$rule" = "$ONLY_RULE" ] || continue
+  [ -z "${ONLY_RULE:-}" ] || [ "${rule#R:}" = "$ONLY_RULE" ] || continue
   n=$((n+1)); case_ "$n" "$rule" "$frag" "$cmd" &
   while [ "$(jobs -rp | wc -l)" -ge 6 ]; do wait -n; done
 done <<'MUTATIONS'
@@ -65,7 +75,7 @@ COMPOSE|network_mode|sub $CMP 'network_mode: "service:cassandra"' 'network_mode:
 COMPOSE|outside the allowlist|sub $CMP '      HOME: /tmp' $'      HOME: /tmp\n      CASSANDRA_PASSWORD: x'
 COMPOSE|mount|sub $CMP '- ./queries:/queries:ro' '- ./queries:/queries'
 COMPOSE|mount|sub $CMP '- ./queries:/queries:ro' $'- type: bind\n        source: /\n        target: /host'
-COMPOSE|heap|sub $CMP 'MAX_HEAP_SIZE: 512M' 'MAX_HEAP_SIZE: 1024M'
+COMPOSE|heap|sub $CMP 'MAX_HEAP_SIZE: "${CASSANDRA_HEAP:-512M}"' 'MAX_HEAP_SIZE: 1024M'
 COMPOSE|has no mem_limit|sub $CMP '    mem_limit: 1536m' ''
 COMPOSE|top-level key|sub $CMP $'volumes:\n  cassandra-data: {}' $'include: [other.yml]\nvolumes:\n  cassandra-data: {}'
 COMPOSE|expected exactly|sub $OBS $'\nsecrets:\n  cassandra_exporter_config:' $'\n  extra:\n    image: cassandra:5.0.8@'$DG$'\nsecrets:\n  cassandra_exporter_config:'
@@ -106,7 +116,7 @@ ROLE|roles created|sub $RL "app_rw WITH PASSWORD = '@PW:app_rw@' AND LOGIN = tru
 ROLE|placeholder|sub $RL "PASSWORD = '@PW:app_ro@'" "PASSWORD = 'abc12345'"
 ROLE|roles created|appendf $RL "CREATE ROLE IF NOT EXISTS intruder WITH PASSWORD = '@PW:app_ro@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};"
 ROLE|must DROP ROLE|printf -- '-- nothing\n' > $C/bootstrap/20-drop-default.cql
-ROLE|pinned checksum|sub $C/conf/grants.table 'app_ro | true | false | SELECT | <keyspace app>' 'app_ro | true | false | SELECT | <keyspace app> '"| x"
+ROLE|application role app_ro|sub $C/conf/grants.table 'app_ro | true | false | SELECT | <keyspace app>' 'app_ro | true | false | SELECT | <keyspace app> '"| x"
 ROLE|pinned checksum|sub $C/conf/denials.table 'monitor | SELECT email' '# monitor | SELECT email'
 ROLE|privilege CQL outside|appendf $C/bootstrap/probe.sh 'echo "GRANT SELECT ON KEYSPACE app TO app_ro"'
 ROLE|privilege CQL outside|printf 'GRANT ALL ON KEYSPACE app TO app_ro;\n' > $C/queries/zz.cql
@@ -183,6 +193,17 @@ TREE|unexpected file|printf x > scripts/extra.sh
 ROLE|EXTRA grant|appendf $RL "GRANT ALTER ON KEYSPACE app TO app_migrator;"
 MIGRATION|outside 1 day|sub $C/migrations/0001_readings.cql 'default_time_to_live = 2592000' 'default_time_to_live = 1'
 MIGRATION|ttl-reviewed|sub $C/migrations/0002_customers.cql '-- ttl-reviewed:' '-- reviewed:'
+GREEN|new table via a new migration|sed 's/customers_by_id/events_by_id/g' $C/migrations/0002_customers.cql > $C/migrations/0006_events.cql
+GREEN|new application role with SELECT on a table|appendf $RL "CREATE ROLE IF NOT EXISTS app_report WITH PASSWORD = '@PW:report@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};"; appendf $RL "GRANT SELECT ON TABLE app.customers_by_id TO app_report;"; appendf $C/conf/grants.table "app_report | true | false | SELECT | <table app.customers_by_id>"; cp $C/secrets/cassandra_app_ro_password.example $C/secrets/roles/cassandra_report_password.example
+MIGRATION|ttl-reviewed|sed 's/customers_by_id/events_by_id/g; /ttl-reviewed/d' $C/migrations/0002_customers.cql > $C/migrations/0006_events.cql
+MIGRATION|ttl-reviewed|sub $C/migrations/0002_customers.cql 'ttl-reviewed: customers_by_id' 'ttl-reviewed: other_table'
+ROLE|only admin|appendf $RL "CREATE ROLE IF NOT EXISTS app_evil WITH PASSWORD = '@PW:evil@' AND LOGIN = true AND SUPERUSER = false AND ACCESS TO DATACENTERS {'datacenter1'};"; appendf $RL "GRANT AUTHORIZE ON KEYSPACE app TO app_evil;"; appendf $RL "GRANT ALTER ON KEYSPACE app TO app_evil;"; appendf $RL "GRANT CREATE ON KEYSPACE app TO app_evil;"; for p_ in AUTHORIZE ALTER CREATE; do appendf $C/conf/grants.table "app_evil | true | false | $p_ | <keyspace app>"; done; cp $C/secrets/cassandra_app_ro_password.example $C/secrets/roles/cassandra_evil_password.example
+ROLE|monitor holds MODIFY|appendf $RL "GRANT MODIFY ON KEYSPACE system_views TO monitor;"; appendf $C/conf/grants.table "monitor | true | false | MODIFY | <keyspace system_views>"
+ROLE|nothing grants on system|appendf $RL "GRANT SELECT ON KEYSPACE system_auth TO app_ro;"; appendf $C/conf/grants.table "app_ro | true | false | SELECT | <keyspace system_auth>"
+R:CONF|accepted_protocols|sub $CNF '- TLSv1.2' '- TLSv1'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
+R:CONF|AllowAllAuthenticator|sub $CNF 'class_name: PasswordAuthenticator' 'class_name: AllowAllAuthenticator'; sub $C/conf/settings.table 'authenticator.class_name | PasswordAuthenticator' 'authenticator.class_name | AllowAllAuthenticator'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
+R:CONF|auto_snapshot|sub $CNF 'auto_snapshot: true' 'auto_snapshot: false'; sub $C/conf/settings.table 'auto_snapshot | true' 'auto_snapshot | false'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
+R:CONF|optional|sub $CNF '  optional: false' '  optional: true'; sub $C/conf/settings.table 'client_encryption_options.optional | false' 'client_encryption_options.optional | true'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 SECRETS|not an example file|printf 'k8Jd92hf73hdkw82hd7s\n' > $C/secrets/cassandra_admin_password
 TABLE|needs 5 columns|sub $C/conf/grants.table 'app_ro | true | false | SELECT | <keyspace app>' 'app_ro | true | false | SELECT'
 MISSING|jmxremote.access|mv $C/conf/jmxremote.access $C/conf/jmxremote.access.gone
@@ -193,7 +214,8 @@ man=0; [ "${#MF[@]}" -gt 0 ] && man=1
 : > "$T/b1.lst"; : > "$T/b2.lst"; k=0
 for jf in "$T"/job.*; do
   [ -e "$jf" ] || continue
-  id=${jf##*/job.}; k=$((k+1)); printf '%s\t%s\t%s\n' "$T/m$id" "$man" "$(<"$jf")" >> "$T/b$((k%2+1)).lst"
+  id=${jf##*/job.}; [ ! -e "$T/self.$id" ] || continue; k=$((k+1)); only=$(<"$jf"); [ "$only" != GREEN ] || only=
+  printf '%s\t%s\t%s\n' "$T/m$id" "$man" "$only" >> "$T/b$((k%2+1)).lst"
 done
 for h in 1 2; do bash "$CHECK" --batch "$T/b$h.lst" > "$T/b$h.out" 2>&1 & done
 wait
@@ -202,7 +224,9 @@ cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ if (f != "") close(f); id=
 for jf in "$T"/job.*; do
   [ -e "$jf" ] || continue
   id=${jf##*/job.}; rule=$(<"$jf"); frag=$(<"$T/frag.$id"); rc=$(cat "$T/rc.$id" 2>/dev/null || echo missing); o=$(cat "$T/out.$id" 2>/dev/null || true)
-  if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -F "FAIL $rule:" <<<"$o" | grep -qF -- "$frag"; then echo "RED  $rule: $frag"; ok=$((ok+1))
+  if [ "$rule" = GREEN ]; then
+    if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$o"; then echo "GREEN $frag (no repin, no check edit)"; ok=$((ok+1)); else echo "FAIL GREEN $frag: an ordinary change is red: $(grep -m2 '^FAIL' <<<"$o" | tr '\n' ' ')"; bad=$((bad+1)); fi
+  elif [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -F "FAIL $rule:" <<<"$o" | grep -qF -- "$frag"; then echo "RED  $rule: $frag"; ok=$((ok+1))
   else echo "FAIL $rule: expected '$frag' [$(head -c 80 "$T/cmd.$id")] got: $(grep -m1 '^FAIL' <<<"$o")"; bad=$((bad+1)); fi
 done
 for f in "$T"/r.*.bad; do [ -e "$f" ] && bad=$((bad+1)); done

@@ -405,6 +405,8 @@ def sha(path):
 def render(text, secdir):
     def lit(m):
         p = os.path.join(secdir, "cassandra_%s_password" % m.group(1))
+        if not os.path.isfile(p):                      # application roles added by a user of the unit live in <secrets>/roles
+            p = os.path.join(secdir, "roles", "cassandra_%s_password" % m.group(1))
         pw = open(p, encoding="utf-8").read()
         if pw.endswith("\n"):
             pw = pw[:-1]

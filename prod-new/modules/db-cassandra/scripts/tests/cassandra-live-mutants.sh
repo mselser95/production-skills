@@ -42,7 +42,7 @@ live_mut no-classifier   'DROP in a migration' "sub $C/bootstrap/migrate.sh '  \
 live_mut no-lock         'two migrators'       "sub $C/bootstrap/migrate.sh 'if applied \"\$(printf \"\$LK\" \"\$ID\")\"; then return 0; fi' 'return 0'"
 live_mut backup-no-data  'backup drill'        "sub $C/bootstrap/backup.sh 'cp -a \"\$D\"/app/\"\$t\"-*/snapshots/\"\$id\"/. \"\$out/data/\$t/\"' 'true'"
 live_mut query-no-index  'trace'               "sub $C/migrations/0004_idx_orders_status.cql '(status)' '(total)'"
-live_mut entrypoint-swapped 'stack up|init|settings read-back|probes' "sub $C/compose.yml 'entrypoint: [\"/bootstrap/entrypoint.sh\"]' 'entrypoint: [\"docker-entrypoint.sh\"]'"
+live_mut entrypoint-swapped 'stack up|settings read-back|probes|init' "sub $C/compose.yml 'entrypoint: [\"/bootstrap/entrypoint.sh\"]' 'entrypoint: [\"/opt/cassandra/bin/cassandra\", \"-f\"]'"
 live_mut alter-keyspace-grant 'migrator going around the runner' "printf 'GRANT ALTER ON KEYSPACE app TO app_migrator;\n' >> $C/bootstrap/10-roles.cql"
 echo "$ok ok, $bad failed"
 [ "$bad" = 0 ] && [ "$ok" -gt 0 ]

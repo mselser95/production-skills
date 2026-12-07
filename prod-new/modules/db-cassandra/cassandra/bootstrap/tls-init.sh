@@ -10,6 +10,10 @@ IMG=$(awk -F' = ' '$1=="cassandra.image"{i=$2} $1=="cassandra.tag"{t=$2} $1=="ca
 W=$(mktemp -d "${TMPDIR:-/tmp}/cassandra-tls.XXXXXX"); trap 'rm -rf "$W"' EXIT
 (umask 077
   openssl rand -hex 24 > "$W/ksp"
+  for e in "$MOD"/secrets/roles/cassandra_*_password.example; do   # application roles added by a user of the unit: one example file each, no compose edit
+    [ -e "$e" ] || continue
+    mkdir -p "$W/roles"; openssl rand -hex 24 > "$W/roles/$(basename "$e" .example)"
+  done
   for n in admin app_rw app_ro migrator monitor backup jmx_monitor jmx_backup jmx_admin; do openssl rand -hex 24 > "$W/cassandra_${n}_password"; done)
 docker run --rm --user "$(id -u):$(id -g)" --entrypoint bash -v "$W:/w" -w /w "$IMG" -ec '
   umask 077
@@ -27,4 +31,6 @@ cd "$W"
 for f in cassandra_ca cassandra_keystore cassandra_keystore_password cassandra_exporter_config cassandra_*_password; do
   install -m 0400 "$W/$f" "$D/$f.new"; mv -f "$D/$f.new" "$D/$f"
 done
+mkdir -p "$D/roles"; chmod 0700 "$D/roles"
+for f in "$W"/roles/*; do [ -e "$f" ] || continue; cp "$f" "$D/roles/.new"; chmod 0400 "$D/roles/.new"; mv -f "$D/roles/.new" "$D/roles/$(basename "$f")"; done
 echo "tls-init: wrote $(find "$D" -maxdepth 1 -type f ! -name '*.example' ! -name .gitignore ! -name README.md | wc -l | tr -d ' ') files to $D"
