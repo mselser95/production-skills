@@ -25,7 +25,7 @@ emitted (UNVERIFIED mapping).
 | Capability | Claude Code: installer does | Codex: installer does | Label |
 |---|---|---|---|
 | Config root | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` | `${CODEX_HOME:-$HOME/.codex}` | VERIFIED: `codex exec --help` names `$CODEX_HOME` ("auth still uses CODEX_HOME", "Layer $CODEX_HOME/<name>.config.toml"); `codex --help` names `~/.codex/config.toml` |
-| Skill discovery path | copies nine skills to `$cfg/skills/<s>` | copies nine skills to `$CODEX_HOME/skills/<s>` | VERIFIED 2026-11-27 for `$CODEX_HOME/skills` by `codex debug prompt-input` (section below; the other roots were not tried). Older note: no help text names a skills directory. The notes list `$CODEX_HOME/skills` as seen in the binary and `~/.agents/skills` / `.agents/skills` as documented, and call it a CONFLICT. Chosen: the binary-referenced one. `codex features list` shows `skip_host_skill_discovery` (under development), which only implies host-level discovery exists. Strings of the binary were not read: it lives under the real `~/.codex`, off limits here |
+| Skill discovery path | copies eleven skills to `$cfg/skills/<s>` | copies eleven skills to `$CODEX_HOME/skills/<s>` | VERIFIED 2026-11-27 for `$CODEX_HOME/skills` by `codex debug prompt-input` (section below; the other roots were not tried). Older note: no help text names a skills directory. The notes list `$CODEX_HOME/skills` as seen in the binary and `~/.agents/skills` / `.agents/skills` as documented, and call it a CONFLICT. Chosen: the binary-referenced one. `codex features list` shows `skip_host_skill_discovery` (under development), which only implies host-level discovery exists. Strings of the binary were not read: it lives under the real `~/.codex`, off limits here |
 | `references/` symlinks | dereferenced into real files | dereferenced the same way (no symlink survives in the tree) | VERIFIED by selftest; whether Codex resolves relative paths inside a skill is UNVERIFIED |
 | Skill frontmatter | `name`, `description`, `allowed-tools` etc. kept as is | kept as is | UNVERIFIED: Codex handling of unknown keys (`allowed-tools` is "not documented" there) |
 | Agent / role definitions | copies every `agents/*.md` to `$cfg/agents/` | generates `$CODEX_HOME/agents/<name>.toml` for each `agents/prod-*.md` only (other agent files are NOT installed for Codex; stderr says so): `name`, `description`, `developer_instructions` (= markdown body + restrictions block), `model` only if env-set. Strings are TOML basic strings with `\`, `"` and every control character escaped; when python3 has `tomllib` every file is parsed back and compared with the intended values before anything is written (otherwise UTF-8 validity + the escaper, see below) | VERIFIED 2026-11-27 that `name` and `description` are read and the role is listed (`codex debug prompt-input`, section below); UNVERIFIED for `developer_instructions` and `model`. `codex --help` and `codex features list` do not mention role files. `codex agents` exists but is a session browser, not role loading |
@@ -34,8 +34,8 @@ emitted (UNVERIFIED mapping).
 | Per-role sandbox | `permissionMode` | nothing emitted; role inherits the parent | DEGRADED (notes: not overridable, UNVERIFIED) |
 | Forbid spawning | omit `Agent` from `tools` | sentence in the restrictions block; the global `agents.enabled=false` is not touched | DEGRADED: a PreToolUse hook on `spawn_agent` would be the real guard (not built) |
 | Hooks | not touched by the installer | not touched by the installer | `codex features list` shows `hooks  stable  true` and `plugin_hooks removed`: VERIFIED present; the notes' `hooks.json` shape is UNVERIFIED |
-| Read-only install | `chmod -R a-w` on skills and `agents/prod-*.md` | `chmod -R a-w` on our nine skill dirs and `agents/prod-*.toml` only | VERIFIED by selftest; it removes the silent write, not a deliberate `chmod` |
-| Integrity manifest | `$cfg/prod-skills.manifest`: sha256 of every skill file + whole `agents/` dir | `$CODEX_HOME/prod-skills.manifest`, same format: nine skills + `agents/prod-*.toml` only | VERIFIED by selftest |
+| Read-only install | `chmod -R a-w` on skills and `agents/prod-*.md` | `chmod -R a-w` on our eleven skill dirs and `agents/prod-*.toml` only | VERIFIED by selftest; it removes the silent write, not a deliberate `chmod` |
+| Integrity manifest | `$cfg/prod-skills.manifest`: sha256 of every skill file + whole `agents/` dir | `$CODEX_HOME/prod-skills.manifest`, same format: eleven skills + `agents/prod-*.toml` only | VERIFIED by selftest |
 | `--verify` exit codes | 1 TCB DRIFT, 2 STALE INSTALL, 3 TCB WRITABLE | identical codes and messages | VERIFIED by selftest |
 
 ## Ownership, symlinks, locking, failure (install-time contract)
@@ -56,7 +56,7 @@ Exit codes of `install.sh` (old = the script on master; new adds 4-7, nothing el
 
 (`2` is both "STALE INSTALL" on `--verify` and "usage" on a bad `--host`, as on master.)
 
-- **Symlinks, Codex:** `skills/`, `agents/`, the manifest, each of our nine skill dirs and each
+- **Symlinks, Codex:** `skills/`, `agents/`, the manifest, each of our eleven skill dirs and each
   generated role file are `lstat`-ed before anything is written; a symlink at any of them is
   refused (exit 4), even with `--adopt`: it is the user's. Nothing is ever written, `chmod`-ed or
   removed through a symlink: units are moved aside whole by `mv` (a rename acts on the link
@@ -71,7 +71,7 @@ Exit codes of `install.sh` (old = the script on master; new adds 4-7, nothing el
   discovers a backed-up `SKILL.md` as a duplicate skill) and prints that path; installs; nothing is
   ever deleted that this tool did not install. Foreign files are never `chmod`-ed read-only either.
 - **Claude keeps its historical behaviour** (a KNOWN LIMITATION, to be fixed under its own
-  change): it replaces `skills/<our nine names>` and every `agents/*.md` of the same name with no
+  change): it replaces `skills/<our eleven names>` and every `agents/*.md` of the same name with no
   ownership check and no symlink refusal, `--adopt` is ignored, and a symlinked `skills/` or
   `agents/` directory is followed. The Codex path is stricter. What is NOT changed on Claude:
   the default flow's output, tree, modes and manifest.
@@ -189,6 +189,7 @@ credentials, no network turn). With `HOME=<tmp>`, `CODEX_HOME=<tmp>/codex` after
 - each of our nine skills appears as `- prod-<name>: <description> (file: r0/prod-<name>/SKILL.md)`:
   VERIFIED that `$CODEX_HOME/skills/<s>/SKILL.md` with our frontmatter is discovered
   (`r0` is the binary's alias for the skills root, whose path it prints as `$CODEX_HOME/skills`);
+  prod-architect and prod-db-expert were added after this run: NOT yet verified on a live host;
 - each generated role appears as `prod-<name>: { <description> }` (checked: `prod-scout`,
   `prod-validator`, `prod-acceptance-author`, `prod-implementer`, `prod-mechanic`): VERIFIED that
   `$CODEX_HOME/agents/<name>.toml` is parsed and its `name` and `description` are read.

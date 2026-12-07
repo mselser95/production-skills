@@ -1,0 +1,43 @@
+---
+id: backpressure-and-overload
+cite: paper:metastable-failures-distributed-systems
+evidence: moderate
+thresholds: derived
+decision: how a service bounds queues, sheds load and retries so an overload does not become a sustained outage
+tools: broker-sqs, cache-redis
+related: cache-aside-and-invalidation, log-vs-queue-messaging
+---
+## When
+Preconditions: You know each dependency's capacity, the request deadline in ms, and which requests can be dropped or degraded. [own: shedding needs a priority order]
+Scale: Apply to any path where peak demand can exceed capacity, or retries multiply load by more than 2x. [own: planning heuristic, tune per workload]
+## Choose
+- Bound every in-process queue by size and age, and reject when full; for a managed queue, which is effectively unbounded, alarm on the age of the oldest message. [own: unbounded queues turn overload into latency] [tools: broker-sqs]
+- Drop requests whose deadline has already expired instead of working on them. [own: the caller has given up]
+- Shed load early at the edge and keep serving a degraded answer, trading completeness for availability. [cite: paper:harvest-yield-scalable-tolerant]
+- Cap retries with a budget as a fraction of traffic, use backoff with jitter, and pass deadlines downstream. [own: budget and jitter are standard practice, not stated by the cited papers]
+- Shed load, and split resources in a fixed way so the critical path keeps its share. [cite: paper:hints-computer-system-design]
+- Fail fast and keep the stable state simple. [own: not stated by the hints paper]
+```yaml
+client:
+  retry_budget_ratio: 0.1
+  backoff: exponential-jitter
+  timeout_ms: 500
+server:
+  queue_max: 200
+  shed_when: queue_age_ms_above_200
+```
+## Avoid
+- Unlimited retries at every layer, which multiply load and sustain an outage after the trigger ends. [cite: paper:metastable-failures-distributed-systems]
+- A cold cache restart sending full traffic to the database. [cite: paper:metastable-failures-distributed-systems] [tools: cache-redis]
+- Hedging every request, which adds load when the system is already saturated. [cite: paper:tail-scale]
+## Trade-offs
+Raise the shed threshold when capacity grows; never remove shedding. [own: shedding is a permanent safety valve]
+Shedding drops some requests deliberately to keep the rest fast. Budgets lower retry success on brief blips.
+## Failure modes
+- Retry storm: goodput stays low after the trigger clears. Detect with retry ratio and goodput versus offered load.
+- Queue age grows. Detect with oldest item age alert.
+- Health checks pass while requests fail. Detect with success ratio per route.
+## Alternatives
+- Managed queue buffering, built with broker-sqs: wins for async work that can wait.
+- Shared token-bucket rate limiter, built with cache-redis: wins to cap request rate across many instances.
+- Service mesh limits: none in tree.

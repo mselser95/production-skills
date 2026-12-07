@@ -40,7 +40,7 @@ capabilities:
   - name: skill_distribution
     class: source_of_truth
     description: >
-      install.sh copies the nine skills into ${CLAUDE_CONFIG_DIR}/skills as
+      install.sh copies the eleven skills into ${CLAUDE_CONFIG_DIR}/skills as
       hash-verified real files and writes prod-skills.manifest. It is the only
       thing here that writes outside the repo.
     obligations_met_by:

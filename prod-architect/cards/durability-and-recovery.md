@@ -1,0 +1,41 @@
+---
+id: durability-and-recovery
+cite: paper:aries
+evidence: strong
+thresholds: derived
+decision: what durability a service promises, how it is configured, and how fast it can be restored
+tools: db-postgres, infra-kubernetes
+related: btree-vs-lsm, idempotency-and-retries
+---
+## When
+Preconditions: You have a written recovery point objective and recovery time objective in minutes, and know whether losing the last acknowledged writes on node loss is acceptable. [own: both objectives are our required inputs]
+Scale: Restore time is data size over restore bandwidth; 1 TB at 200 MB per second is about 1.5 hours before log replay. [own: simple arithmetic on an assumed bandwidth]
+## Choose
+- Log every change before applying it and flush the log at commit, so recovery redoes committed work and undoes the rest. [cite: paper:aries] [tools: db-postgres]
+- For a zero recovery point across node loss, name a synchronous standby; without one, the commit setting only guarantees a local flush. [own: engine behaviour known from its documentation] [tools: db-postgres]
+- Archive the log with a working archive command or a backup tool, and monitor it, since archiving enabled with no working command fills the disk. Keep full-page writes and data checksums on. [own: engine behaviour known from its documentation] [tools: db-postgres]
+- If the application writes its own files, flush the file and then its directory, and test the order; filesystems differ in what survives a crash. [cite: paper:all-file-systems-not]
+- Inject faults into error-handling code: the study found that many severe outages come from handlers that were never exercised. [cite: paper:simple-testing-can-prevent]
+- Treat logging and locking as real costs when sizing, but measure before weakening durability. [own: our reading of the overhead breakdown] [cite: paper:oltp-through-looking-glass]
+- Count replicas as availability, not backup; keep base backups plus archived log for point-in-time restore and rehearse restores. Reverse to a faster restore path when the drill exceeds the objective. [own: operating practice from past incidents] [tools: db-postgres, infra-kubernetes]
+```ini
+synchronous_commit = on
+synchronous_standby_names = 'ANY 1 (standby_a, standby_b)'
+full_page_writes = on
+archive_mode = on
+archive_command = 'backup-archive %p %f'
+```
+## Avoid
+- Turning off flush guarantees on data you cannot rebuild. [own: risk rule from operating practice]
+- Retrying a failed flush and trusting the retry: it can report success after the data was dropped, so treat the first failure as fatal. [own: known incident class, not from a listed source]
+- Never restoring a backup until the incident. [own: untested backups fail in practice]
+## Trade-offs
+A stronger flush policy adds device-flush latency to every commit; group commit and faster storage win it back. Synchronous standbys add network latency and can stall writes if all are down.
+## Failure modes
+- Backup does not restore. Detect it with a scheduled restore drill alarming when it exceeds the objective.
+- Archive gap or full disk. Detect it with archive lag above 5 minutes and free disk below 20 percent. [own: thresholds are our heuristics]
+- Acknowledged writes lost on failover. Detect it with a kill test of the primary in pre-production.
+## Alternatives
+- Volume snapshots on the cluster, in infra-kubernetes.
+- Streaming replicas for failover only, in db-postgres.
+- Document-store journal and backups, in db-mongo.

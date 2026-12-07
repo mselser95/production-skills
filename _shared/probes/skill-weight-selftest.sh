@@ -30,7 +30,7 @@ run_case() { # name want_rc want_substring root [probe args...]
   else bad_ "$name" "want rc=$want containing '$msg'; got rc=$rc: $(oneline "$out")"; fi
 }
 
-# ---- the in-process driver (also builds $tmp/_tpl, a healthy nine-skill root) ------
+# ---- the in-process driver (also builds $tmp/_tpl, a healthy eleven-skill root) ------
 dout="$(python3 -I -W error "$driver" "$tmp" 2>&1)"; drc=$?
 printf '%s\n' "$dout" | grep -v '^DRIVER '
 dline="$(printf '%s\n' "$dout" | grep '^DRIVER ' | tail -1)"

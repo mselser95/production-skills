@@ -22,7 +22,7 @@ for a in "$@"; do
   case "$a" in --allow-empty) allow_empty=1 ;; *) root="$a" ;; esac
 done
 root="${root:-$here/corpus}"
-skills="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth"
+skills="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth prod-architect prod-db-expert"
 fails=0 checked=0
 fail() { printf '  FAIL  %-34s %s\n' "$1" "$2"; fails=$((fails + 1)); }
 
@@ -52,7 +52,7 @@ for k, ok in spec.items():
     if k not in t: print("task.json missing key '%s'" % k)
     elif not ok(t[k]): print("task.json key '%s' has the wrong type/value" % k)
 if t.get("skill") != dskill: print("skill '%s' != parent dir '%s'" % (t.get("skill"), dskill))
-if dskill not in skills.split(): print("parent dir '%s' is not one of the nine skills" % dskill)
+if dskill not in skills.split(): print("parent dir '%s' is not one of the eleven skills" % dskill)
 if t.get("id") != did: print("id '%s' != dir name '%s'" % (t.get("id"), did))
 p = t.get("prompt")
 if isinstance(p, str) and dskill.lower() in p.lower(): print("prompt names the skill '%s'" % dskill)
