@@ -48,6 +48,7 @@ RUN=(
  "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|1"
  "db-opensearch|opensearch|opensearch-check.sh|opensearch-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"opensearch\"|\"language\": \"zz\"|flag|database|opensearch|norepo:the unit check-fast does not read repo.yaml (the root monorepo_check owns the unit entry)"
  "db-cassandra|cassandra|cassandra-check.sh|cassandra-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"cassandra\"|\"language\": \"zz\"|flag|database|cassandra|1"
+ "db-sqlserver|sqlserver|sqlserver-check.sh|sqlserver-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"sqlserver\"|\"language\": \"zz\"|flag|database|sqlserver|1"
  "db-clickhouse|clickhouse|clickhouse-check.sh|clickhouse-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"clickhouse\"|\"language\": \"zz\"|flag|database|clickhouse|repo.yaml reader accepts flow style only until it adopts the shared parser"
  "broker-sqs|sqs|sqs-check.sh|-|^sqs-check: 0 FAIL\$|image.lock||||||||"
 )
@@ -162,7 +163,18 @@ PY
 au_flag_passed() {
   { grep -Eq '(MANI=--manifest|MF=\(--manifest\))' <<<"$1" && grep -Eq '(CHECK|check)" .*\$\{(MANI|MF)' <<<"$1"; } \
     || { grep -Eq 'if \[ -f "\$MOD/module\.json" \]; then MF=1;' <<<"$1" && grep -Eq '"--batch", *batch' <<<"$1" \
-         && grep -Eq 'open\(batch, *"w"\)\.write\([^#]*\(r, 1 if MF else 0\) for r, _, _ in roots' <<<"$1"; }
+         && grep -Eq 'open\(batch, *"w"\)\.write\([^#]*\(r, 1 if MF else 0\) for r, _, _ in roots' <<<"$1"; } \
+    || au_flag_passed_rows "$1"
+}
+# the third spelling (db-sqlserver): the shell announces MF=1 and hands "$MF" to the one python process, whose mutant rows are appended with
+# `1 if MF else 0` and checked by ONE `--batch` call. Every line is anchored at both ends, so a trailing `; _k = ...`, an inline comment or a dead copy of
+# the expression elsewhere does not satisfy it.
+au_flag_passed_rows() {
+  grep -Eq '^if \[ -f "\$MOD/module\.json" \]; then MF=1;' <<<"$1" \
+    && grep -Eq '^exec python3 -I - "\$MOD" "\$CHECK" "\$T" "\$MF" ' <<<"$1" \
+    && grep -Eq '^MOD, CHECK, T, MF, ONLY = sys\.argv\[1\], sys\.argv\[2\], sys\.argv\[3\], sys\.argv\[4\] == "1", sys\.argv\[5\]$' <<<"$1" \
+    && grep -Eq '^[[:space:]]*lines\.append\("%s\\t%d\\t" % \(d, 1 if MF else 0\)\); meta\.append\(\(kind, name, rule, frag, d\)\)$' <<<"$1" \
+    && grep -Eq '^r = subprocess\.run\(\["bash", CHECK, "--batch", os\.path\.join\(T, "batch\.txt"\)\], ' <<<"$1"
 }
 # au_lib_selftest: the recogniser above against the real selftest (accepted) and the evasions (each refused). Called by one suite only.
 au_lib_selftest() {
@@ -190,6 +202,22 @@ au_lib_selftest() {
   local ev4=${src//\(r, 1 if MF else 0\)/(r, 0)}; ev4=${ev4//for r, _, _ in roots))/for r, _, _ in roots)); _k = 1 if MF else 0}
   [ "$ev4" != "$src" ] || { fail "lib: evasion 4 applied"; return; }
   au_flag_passed "$ev4" && fail "lib: evasion (0 in the tuple, '; _k = 1 if MF else 0' on the same line) is refused" || pass "lib: evasion (0 in the tuple, '; _k = 1 if MF else 0' on the same line) is refused"
+  # the db-sqlserver spelling (rows appended with `1 if MF else 0`, one --batch call): the real selftest is accepted, each evasion refused
+  local f2="$mods_dir/db-sqlserver/scripts/tests/sqlserver-selftest.sh" src2 ev
+  src2=$(grep -v '^[[:space:]]*#' "$f2")
+  au_flag_passed "$src2" && pass "lib: the real sqlserver selftest passes the manifest flag (accepted)" || fail "lib: the real sqlserver selftest is recognised"
+  ev=${src2//\(d, 1 if MF else 0\)); meta/\(d, 0)); meta}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 1 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (the mutant rows carry 0) is refused" || pass "lib: rows evasion (the mutant rows carry 0) is refused"
+  ev=${src2//\(d, 1 if MF else 0\)); meta.append\(\(kind, name, rule, frag, d\)\)/\(d, 0)); meta.append((kind, name, rule, frag, d))  # (d, 1 if MF else 0)}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 2 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (the expression only in an inline comment) is refused" || pass "lib: rows evasion (the expression only in an inline comment) is refused"
+  ev=${src2//then MF=1;/then MF=0;}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 3 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (the shell announces MF=0) is refused" || pass "lib: rows evasion (the shell announces MF=0) is refused"
+  local pb='"--batch", os.path.join' pn='"--batchless", os.path.join'; ev=${src2//"$pb"/"$pn"}
+  [ "$ev" != "$src2" ] || { fail "lib: rows evasion 4 applied"; return; }
+  au_flag_passed "$ev" && fail "lib: rows evasion (no --batch call) is refused" || pass "lib: rows evasion (no --batch call) is refused"
 }
 
 au_shim() {
@@ -217,6 +245,7 @@ ROWS=(
  "db-clickhouse|clickhouse|clickhouse-selftest.sh|observability/image.lock|1|1|1"
  "db-opensearch|opensearch|opensearch-selftest.sh|observability/image.lock|1|1|1"
  "db-cassandra|cassandra|cassandra-selftest.sh|observability/image.lock|1|1|1"
+ "db-sqlserver|sqlserver|sqlserver-selftest.sh|observability/image.lock|1|1|0"
 )
 au_verify_body() {
   local row=$1 sib
@@ -258,8 +287,9 @@ for l in open(sys.argv[1]):
 print("%s:%s@%s" % (d.get("prometheus.image", "quay.io/prometheus/prometheus"), d["prometheus.tag"], d["prometheus.digest"]))
 PY
 )
-    n=$(grep -c "promtool" "$tmp/$m.dlog"); c=$(grep -c "check rules" "$tmp/$m.dlog"); t=$(grep -c "test rules" "$tmp/$m.dlog"); e=$(grep -c -F -- "$exp" "$tmp/$m.dlog")
-    [ "$n" -ge 2 ] && [ "$c" -ge 1 ] && [ "$t" -ge 1 ] && [ "$e" = "$n" ] && pass "$m: verify called docker $n times, promtool check+test rules, every call on $exp" \
+    n=$(grep -c "promtool" "$tmp/$m.dlog"); c=$(grep -c "check rules" "$tmp/$m.dlog"); t=$(grep -c "test rules" "$tmp/$m.dlog"); e=$(grep -c -F -- "$exp" "$tmp/$m.dlog"); b=$(grep -c "check rules.*test rules" "$tmp/$m.dlog")
+    # two docker calls (check, test), or ONE call whose single command line runs both (db-sqlserver: `promtool check rules ... && promtool test rules ...`)
+    { [ "$n" -ge 2 ] || [ "$b" -ge 1 ]; } && [ "$c" -ge 1 ] && [ "$t" -ge 1 ] && [ "$e" = "$n" ] && pass "$m: verify called docker $n times, promtool check+test rules, every call on $exp" \
       || fail "$m: docker calls" "promtool=$n check=$c test=$t onimage=$e want $exp"
   fi
 }

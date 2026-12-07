@@ -243,7 +243,7 @@ it is pinned against the root `package.json` (`packageManager` for pnpm, `.nvmrc
 | Python | `make verify` (includes `check-fast`, `lock-check`, `test-lanes-cover`, `audit`), after the hash-pinned uv install | `python-unit.yml` |
 | Rust | `make verify` (includes `check-fast`), after `rustup toolchain install --profile minimal` from the unit's `rust-toolchain.toml` | none exists |
 | Node (service) | `make check-fast` then `make verify` (verify includes check-fast, so discovery emits only `verify`); the Makefile runs pnpm inside a pinned container, so the leg's toolchain is the runner's Docker engine | none exists |
-| Redis, Memcached, MongoDB, MySQL (MariaDB), SQLite, ClickHouse, OpenSearch, Cassandra, Kafka, SQS, Ansible, Kubernetes (cache, database, broker, infra units) | `make verify` (includes `check-fast`); the units run in pinned containers (Docker is the leg's toolchain) | none exists |
+| Redis, Memcached, MongoDB, MySQL (MariaDB), SQLite, ClickHouse, OpenSearch, Cassandra, SQL Server, Kafka, SQS, Ansible, Kubernetes (cache, database, broker, infra units) | `make verify` (includes `check-fast`); the units run in pinned containers (Docker is the leg's toolchain) | none exists |
 | NATS, Terraform (broker, infra units) | `make check-fast` then `make verify` (their `verify` does not include `check-fast`; Terraform's Makefile is not in the tree yet, so it is treated the same until it lands); pinned containers | none exists |
 | TS | the package's `pnpm run` targets, after node (the major in `.nvmrc`) and pnpm (`packageManager`) | none exists |
 

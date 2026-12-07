@@ -51,6 +51,8 @@ scripts/tests/assembled-unit-opensearch-selftest.sh	4
 scripts/tests/assembled-unit-opensearch-verify-selftest.sh	40
 scripts/tests/assembled-unit-cassandra-selftest.sh	4
 scripts/tests/assembled-unit-cassandra-verify-selftest.sh	27
+scripts/tests/assembled-unit-sqlserver-selftest.sh	2
+scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	20
 scripts/tests/assemble-parity-selftest.sh	22
 scripts/tests/changeset-check-selftest.sh	2
 scripts/tests/ds-gallery-selftest.sh	58
@@ -105,6 +107,7 @@ prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	4
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	11
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	23
 prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	4
+prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	9
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	9
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	49
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4

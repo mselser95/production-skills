@@ -1,0 +1,106 @@
+# Dev / CI topology: ONE SQL Server node, no availability group. TLS is forced (TLS 1.2, two AEAD ciphers), secrets are files (never env),
+# the image's own entrypoint is replaced by bootstrap/entrypoint.sh (it reads the sa password from a secret file). The one-shot bootstrap job
+# shares the server's network namespace, creates the administrator, disables sa, builds the database, roles and users, and runs the migrations.
+# ACCEPT_EULA must be exported by the person who accepts the licence; empty = the server refuses to start.
+name: dbsqlserver
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090
+    entrypoint: ["bash", "/bootstrap/entrypoint.sh"]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    # sqlservr carries the file capability cap_net_bind_service=ep: with no-new-privileges the exec fails unless that ONE capability is in the bounding set
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 3g
+    pids_limit: 2000
+    ports:
+      - "127.0.0.1:${SQLSERVER_PORT:-}:1433"
+    environment:
+      ACCEPT_EULA: ${ACCEPT_EULA:-}
+      MSSQL_PID: Developer
+      HOME: /tmp
+    tmpfs: ["/tmp"]
+    volumes:
+      - mssql-data:/var/opt/mssql
+      - ./conf/mssql.conf:/var/opt/mssql/mssql.conf:ro
+      - ./bootstrap:/bootstrap:ro
+    secrets: [mssql_ca, mssql_server_cert, mssql_server_key, mssql_sa_password, mssql_ops_admin_password, mssql_monitor_password]
+    healthcheck:
+      test: ["CMD", "bash", "/bootstrap/healthcheck.sh"]
+      interval: 5s
+      timeout: 15s
+      retries: 40
+      start_period: 10s
+  bootstrap:
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090
+    entrypoint: ["bash", "/bootstrap/init.sh"]
+    network_mode: "service:sqlserver"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: "no"
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      HOME: /tmp
+      MIGRATIONS_DIR: /migrations
+      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+    secrets: [mssql_ca, mssql_sa_password, mssql_ops_admin_password, mssql_app_rw_password, mssql_app_ro_password, mssql_app_migrator_password, mssql_app_backup_password, mssql_monitor_password]
+  backup:
+    # One-shot: `bash bootstrap/dc.sh --profile backup run --rm backup` runs BACKUP DATABASE ... WITH CHECKSUM, COMPRESSION as app_backup.
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090
+    entrypoint: ["bash", "/bootstrap/backup.sh"]
+    network_mode: "service:sqlserver"
+    profiles: ["backup"]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: "no"
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 100
+    environment:
+      HOME: /tmp
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+    secrets: [mssql_ca, mssql_app_backup_password]
+volumes:
+  mssql-data: {}
+secrets:
+  mssql_ca:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_ca
+  mssql_server_cert:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_server_cert
+  mssql_server_key:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_server_key
+  mssql_sa_password:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_sa_password
+  mssql_ops_admin_password:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_ops_admin_password
+  mssql_app_rw_password:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_app_rw_password
+  mssql_app_ro_password:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_app_ro_password
+  mssql_app_migrator_password:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_app_migrator_password
+  mssql_app_backup_password:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_app_backup_password
+  mssql_monitor_password:
+    file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_monitor_password

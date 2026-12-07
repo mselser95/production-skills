@@ -1,0 +1,95 @@
+# Prometheus alert rules for SQL Server (names come from observability/mssql.collector.yml; `up` is Prometheus's own). Every alert: severity, summary,
+# description, runbook (a heading of ../RUNBOOK.md) and one firing plus one quiet case in mssql.rules.test.yml. TUNABLE thresholds. Single-line expr.
+groups:
+  - name: mssql
+    rules:
+      - alert: MssqlDown
+        expr: up{job="mssql"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The exporter or the server is not scrapeable"
+          description: "The exporter has not answered for 1m: the server or the exporter is down."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqldown"
+      - alert: MssqlCollectorStale
+        expr: time() - mssql_collector_last_success_timestamp_seconds > 180
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The collector is stale"
+          description: "The server clock sample is older than 3 minutes: collection is stuck (blocked login, hung query)."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqlcollectorstale"
+      - alert: MssqlUnencryptedConnections
+        expr: mssql_unencrypted_connections > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A connection is not encrypted"
+          description: "Encryption is forced; an unencrypted session means the TLS configuration was weakened."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqlunencryptedconnections"
+      - alert: MssqlBlocking
+        expr: mssql_blocked_sessions > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sessions blocked for more than 5 seconds"
+          description: "A request has waited behind a blocker for over 5s for 5 minutes."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqlblocking"
+      - alert: MssqlDeadlocks
+        expr: increase(mssql_deadlocks_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Deadlocks happened"
+          description: "The deadlock counter grew in the last 10 minutes."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqldeadlocks"
+      - alert: MssqlLogSpaceHigh
+        expr: mssql_log_used_percent{db="app"} > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The transaction log is above 80 percent"
+          description: "The log of database app is above 80 percent used for 10 minutes."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqllogspacehigh"
+      - alert: MssqlDataFileNearMax
+        expr: mssql_data_file_size_bytes{db="app"} > 3.5e9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The data file is near its MAXSIZE"
+          description: "The data files of app are above 3.5 GB; MAXSIZE is 4096 MB (20-database.sql)."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqldatafilenearmax"
+      - alert: MssqlBackupStale
+        expr: mssql_backup_age_hours{db="app"} > 26 or absent(mssql_backup_age_hours{db="app"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The last full backup is older than 26 hours or there is no backup series"
+          description: "No full backup of app completed in the last 26 hours; 100000 means it was never backed up; a missing series (the job was never run, the schedule is gone, the collector cannot read msdb) fires too."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqlbackupstale"
+      - alert: MssqlQueryStoreOff
+        expr: mssql_query_store_on{db="app"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Query Store is off"
+          description: "Query Store is not on for app: plan regressions can no longer be compared."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqlquerystoreoff"
+      - alert: MssqlFailedLogins
+        expr: mssql_failed_logins_10m > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many failed logins"
+          description: "More than 20 failed logins in 10 minutes: a guessing attempt or a broken client credential."
+          runbook: "sqlserver/observability/RUNBOOK.md#mssqlfailedlogins"

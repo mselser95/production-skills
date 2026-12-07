@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+# sqlserver-selftest.sh - hermetic: drives scripts/sqlserver-check.sh over scratch copies of the real module, one or more mutations per rule (including the
+# bypasses reviewers found elsewhere: other spellings of a grant, quoted identifiers, a duplicate config key, an ALTER-added column, an unlisted file the tools
+# would read, a foreign script in the shared root scripts/ directory). Each mutation is asserted APPLIED (the tree differs afterwards) and must turn its rule RED
+# with its message; the unmutated control must be green; ordinary changes (a new table, a new index, a bigger file) must stay GREEN without any repin.
+# One python process checks every copy (--batch). bash, python3 and coreutils only; no docker, no network.
+# It REFUSES to run on the host (run it in a container: the copies are many small files and the suite is part of the heavy gates); CI=true or
+# SQLSERVER_SELFTEST_HOST=1 override. Prints `N ok, M failed`; exit 1 on any failure.
+#   SELFTEST_ONLY_RULE=RULE runs only that rule's cases (the neuter script uses it);  SQLSERVER_CHECK=path uses another copy of the check.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+MOD=$(cd "$HERE/../.." && pwd)
+CHECK=${SQLSERVER_CHECK:-$MOD/scripts/sqlserver-check.sh}
+if [ ! -f /.dockerenv ] && [ -z "${CI:-}" ] && [ "${SQLSERVER_SELFTEST_HOST:-}" != 1 ]; then
+  echo "REFUSED: this selftest does not run on the host; run it in a container (docker run --rm --user 1000:1000 -v <copy>:/w:ro ... bash /w/scripts/tests/sqlserver-selftest.sh)" >&2; exit 2
+fi
+if [ -f "$MOD/module.json" ]; then MF=1; echo "manifest cases: run"; else MF=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ "${SELFTEST_ANNOUNCE_ONLY:-}" = 1 ] && exit 0
+T=$(mktemp -d "${TMPDIR:-/tmp}/sqlserver-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+exec python3 -I - "$MOD" "$CHECK" "$T" "$MF" "${SELFTEST_ONLY_RULE:-}" <<'PY'
+import hashlib, os, shutil, subprocess, sys
+MOD, CHECK, T, MF, ONLY = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5]
+S = "sqlserver/"
+def digest(root):
+    h = hashlib.sha256()
+    for dp, dn, fn in sorted(os.walk(root)):
+        dn.sort()
+        for f in sorted(fn):
+            p = os.path.join(dp, f); st = os.lstat(p)
+            h.update(("%s %o %s\n" % (p[len(root):], st.st_mode, os.readlink(p) if os.path.islink(p) else hashlib.sha256(open(p, "rb").read()).hexdigest())).encode())
+    return h.hexdigest()
+def sub(rel, old, new, all_=False):
+    def f(root):
+        p = os.path.join(root, rel); s = open(p).read()
+        if old not in s: raise SystemExit("mutation anchor not found in %s: %r" % (rel, old))
+        open(p, "w").write(s.replace(old, new) if all_ else s.replace(old, new, 1))
+    return f
+def append(rel, text):
+    def f(root): open(os.path.join(root, rel), "a").write(text + "\n")
+    return f
+def write(rel, text):
+    def f(root):
+        p = os.path.join(root, rel); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(text)
+    return f
+def delete(rel):
+    def f(root): os.unlink(os.path.join(root, rel))
+    return f
+def rename(a, b):
+    def f(root): os.rename(os.path.join(root, a), os.path.join(root, b))
+    return f
+def symlink(rel, target):
+    def f(root): os.symlink(target, os.path.join(root, rel))
+    return f
+def drop_module_json(root): p = os.path.join(root, "module.json"); os.path.exists(p) and os.unlink(p)   # tolerant: an assembled repository has no module.json
+def many(*fs):
+    def f(root):
+        for g in fs: g(root)
+    return f
+CO, CF, SH = S + "compose.yml", S + "conf/mssql.conf", S + "bootstrap/"
+R30, R10, D20, LED = SH + "30-roles.sql", SH + "10-server.sql", SH + "20-database.sql", SH + "ledger.sql"
+M1, M2, M5 = S + "migrations/0001_customers.sql", S + "migrations/0002_orders.sql", S + "migrations/0005_customer_order_totals.sql"
+LIVE, MUTS, RM = "scripts/sqlserver-live.sh", "scripts/tests/sqlserver-live-mutants.sh", S + "README.md"
+def mig(n, body): return write(S + "migrations/%04d_x_%d.sql" % (n, n), "SET XACT_ABORT ON;\n" + body)
+PWV = "ab" + "cd1234" + "efgh"
+# (name, rule, mutation, message fragment, manifest-only)
+RED = [
+ ("manifest names another unit", "MODULE-JSON", sub("module.json", '"unit_kind": "database"', '"unit_kind": "service"'), "module.json must be exactly", True),
+ ("a script placed by scripts/** that no rule scans", "MODULE-JSON", write("scripts/extra.sh", "echo hi\n"), "not on MODULE_SCRIPTS", True),
+ ("repo.yaml without this unit", "REPO-YAML", many(drop_module_json, write("repo.yaml", 'units:\n  - { id: "x", kind: "database", language: "mysql", path: "x" }\n')), "no unit database/sqlserver", False),
+ ("image digest differs from image.lock", "IMAGE-PIN", sub(CO, "sha256:4402d880dd4c", "sha256:aaaaaaaaaaaa", True), "differs from image.lock", False),
+ ("image.lock tag latest", "IMAGE-PIN", sub(S + "image.lock", "sqlserver.tag = 2022-CU27-ubuntu-22.04", "sqlserver.tag = latest"), "non-latest tag", False),
+ ("image.lock stale", "STALE", sub(S + "image.lock", "verified_utc = 2026-12-07", "verified_utc = 2020-01-01"), "over 365 days", False),
+ ("cap_drop emptied", "HARDENING", sub(CO, "cap_drop: [ALL]", "cap_drop: []"), "cap_drop", False),
+ ("a capability added back", "HARDENING", sub(CO, "cap_add: [NET_BIND_SERVICE]", "cap_add: [NET_BIND_SERVICE, SYS_ADMIN]"), "cap_add must be exactly", False),
+ ("a job gains a capability", "HARDENING", sub(CO, "    pids_limit: 200\n", "    pids_limit: 200\n    cap_add: [NET_RAW]\n"), "cap_add must be exactly", False),
+ ("a job loses read_only", "HARDENING", sub(CO, "    read_only: true\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    cpus: 1\n    mem_limit: 256m", "    read_only: false\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    cpus: 1\n    mem_limit: 256m"), "read_only must be true", False),
+ ("root user", "HARDENING", sub(CO, 'user: "10001:10001"', 'user: "0:0"'), "non-root", False),
+ ("privileged key", "HARDENING", sub(CO, "    read_only: true", "    privileged: true\n    read_only: true"), "'privileged'", False),
+ ("network_mode host", "HARDENING", sub(CO, 'network_mode: "service:sqlserver"', "network_mode: host"), "network_mode", False),
+ ("no pids_limit on a job", "HARDENING", sub(CO, "    pids_limit: 200\n", ""), "pids_limit is required", False),
+ ("docker socket mounted", "HARDENING", sub(CO, "      - ./migrations:/migrations:ro\n", "      - ./migrations:/migrations:ro\n      - /var/run/docker.sock:/var/run/docker.sock\n"), "volumes must be exactly", False),
+ ("conf mounted writable", "HARDENING", sub(CO, "mssql.conf:ro", "mssql.conf"), "volumes must be exactly", False),
+ ("licence preset in compose", "HARDENING", sub(CO, "ACCEPT_EULA: ${ACCEPT_EULA:-}", "ACCEPT_EULA: Y"), "accepted by the operator", False),
+ ("healthcheck without the wrapper", "HARDENING", sub(CO, '["CMD", "bash", "/bootstrap/healthcheck.sh"]', '["CMD", "true"]'), "healthcheck", False),
+ ("restart policy", "HARDENING", sub(CO, '    restart: "no"', "    restart: always"), "restart must be", False),
+ ("compose include", "HARDENING", sub(CO, "name: dbsqlserver", "include: [evil.yml]\nname: dbsqlserver"), "top-level key", False),
+ ("port published to all interfaces", "PORTS", sub(CO, '"127.0.0.1:${SQLSERVER_PORT:-}:1433"', '"0.0.0.0:${SQLSERVER_PORT:-}:1433"'), "ports must be exactly", False),
+ ("flow-style ports", "PORTS", sub(CO, '    ports:\n      - "127.0.0.1:${SQLSERVER_PORT:-}:1433"', '    ports: ["1433:1433"]'), "ports must be exactly", False),
+ ("password in environment", "SECRETS", sub(CO, "      MSSQL_PID: Developer\n", "      MSSQL_PID: Developer\n      MSSQL_SA_PASS" + "WORD: " + PWV + "\n"), "not on the allowlist", False),
+ ("password assignment in a script", "SECRETS", append(SH + "dc.sh", "DB_PASS" + "WORD=" + PWV), "a password", False),
+ ("credentialed URL in the README", "SECRETS", append(RM, "sqlserver://app_rw:" + PWV + "@host:1433/app"), "credentialed URL", False),
+ ("example secret holds a real-looking value", "SECRETS", write(S + "secrets/mssql_sa_password.example", "change-me\n" + PWV + "\n"), "placeholder change-me", False),
+ ("a real secret file in the unit", "SECRETS", write(S + "secrets/mssql_sa_password", "x\n"), "secret material", False),
+ ("duplicate config key", "CONF", sub(CF, "tcpport = 1433", "tcpport = 1433\ntcpport = 1434"), "duplicate key", False),
+ ("unknown config key", "CONF", sub(CF, "[memory]", "ipaddress = 0.0.0.0\n\n[memory]"), "not on the allowlist", False),
+ ("memory limit above the container", "CONF", sub(CF, "memorylimitmb = 2048", "memorylimitmb = 9999"), "memorylimitmb", False),
+ ("agent enabled", "CONF", sub(CF, "enabled = false", "enabled = true"), "sqlagent.enabled", False),
+ ("telemetry on", "CONF", sub(CF, "customerfeedback = false", "customerfeedback = true"), "customerfeedback", False),
+ ("TLS 1.0 allowed", "TLS", sub(CF, "tlsprotocols = 1.2", "tlsprotocols = 1.0"), "tlsprotocols", False),
+ ("encryption not forced", "TLS", sub(CF, "forceencryption = 1", "forceencryption = 0"), "forceencryption", False),
+ ("a CBC cipher added", "TLS", sub(CF, "ECDHE-RSA-AES128-GCM-SHA256", "ECDHE-RSA-AES128-GCM-SHA256:AES128-SHA"), "tlsciphers", False),
+ ("wrapper trusts the server certificate", "TLS", sub(SH + "sql.sh", "-N -U", "-N -C -U"), "trusting the server certificate", False),
+ ("wrapper loses the CA pin", "TLS", sub(SH + "sql.sh", "SSL_CERT_FILE=/run/secrets/mssql_ca", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"), "SSL_CERT_FILE", False),
+ ("sqlcmd outside the wrapper", "TLS", append(SH + "backup.sh", "/opt/mssql-tools18/bin/sqlcmd -S localhost -N -Q 'SELECT 1'"), "outside the one verified-TLS wrapper", False),
+ ("a second marked negative probe", "TLS", append(LIVE, "x=$(sqlcmd -N -S h) # tls-negative-probe\ny=$(sqlcmd -N -S h) # tls-negative-probe"), "ONE marked", True),
+ ("certificates valid for ten years", "TLS", sub(SH + "tls-init.sh", "-days 30 -subj \"/CN=dev-ca\"", "-days 3650 -subj \"/CN=dev-ca\""), "short-lived", False),
+ ("GRANT CONTROL", "ROLE", append(R30, "GRANT CONTROL ON SCHEMA::app TO r_app_rw;"), "forbidden privilege word", False),
+ ("lowercase grant control", "ROLE", append(R30, "grant control on schema::app to r_app_rw;"), "forbidden privilege word", False),
+ ("GRANT ALL", "ROLE", append(R30, "GRANT ALL ON SCHEMA::app TO r_app_ro;"), "forbidden privilege word", False),
+ ("GRANT ALTER ANY", "ROLE", append(R30, "GRANT ALTER ANY USER TO r_migrator;"), "forbidden privilege word", False),
+ ("WITH GRANT OPTION", "ROLE", sub(R30, "GRANT SELECT ON SCHEMA::app TO r_app_ro;", "GRANT SELECT ON SCHEMA::app TO r_app_ro WITH GRANT OPTION;"), "", False),
+ ("bracketed extra grant", "ROLE", append(R30, "GRANT INSERT ON SCHEMA::[app] TO [r_app_ro];"), "grant set differs", False),
+ ("multi-line extra grant", "ROLE", append(R30, "GRANT SELECT,\n  UPDATE\n  ON SCHEMA::app\n  TO r_app_ro;"), "grant set differs", False),
+ ("a grant removed", "ROLE", sub(R30, "GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::app TO r_app_rw;\n", ""), "grant set differs", False),
+ ("app_rw in db_owner", "ROLE", sub(R30, "ALTER ROLE r_app_rw ADD MEMBER app_rw;", "ALTER ROLE db_owner ADD MEMBER app_rw;"), "", False),
+ ("an application login", "ROLE", append(R30, "CREATE LOGIN backdoor WITH PASSWORD = 'x';"), "not on the allowlist", False),
+ ("monitor made sysadmin", "ROLE", append(R10, "ALTER SERVER ROLE sysadmin ADD MEMBER monitor;"), "sysadmin", False),
+ ("sa left enabled (ENABLE)", "SA-DISABLED", sub(R10, "ALTER LOGIN sa DISABLE;", "ALTER LOGIN sa ENABLE;"), "ALTER LOGIN sa DISABLE", False),
+ ("a second sa login in init.sh", "SA-DISABLED", sub(SH + "init.sh", "sq --subst ops_admin -i /bootstrap/10-server.sql", "sq sa -i /bootstrap/10-server.sql"), "sa exactly once", False),
+ ("sa used in the backup script", "SA-DISABLED", append(SH + "backup.sh", "bash /bootstrap/sql.sh sa -Q x"), "sa principal appears", False),
+ ("file growth as a percentage", "DB-FILES", sub(D20, "FILEGROWTH = 64MB)", "FILEGROWTH = 10%)"), "FILEGROWTH in MB", False),
+ ("no MAXSIZE", "DB-FILES", sub(D20, "MAXSIZE = 4096MB, ", ""), "FILEGROWTH in MB", False),
+ ("not contained", "DB-FILES", sub(D20, "CONTAINMENT = PARTIAL ", ""), "CONTAINMENT = PARTIAL", False),
+ ("auto-shrink on", "DBSETTINGS", sub(D20, "SET AUTO_SHRINK OFF", "SET AUTO_SHRINK ON"), "AUTO_SHRINK", False),
+ ("auto-close on", "DBSETTINGS", sub(D20, "SET AUTO_CLOSE OFF", "SET AUTO_CLOSE ON"), "AUTO_CLOSE", False),
+ ("Query Store off", "DBSETTINGS", sub(D20, "QUERY_STORE = ON", "QUERY_STORE = OFF"), "Query Store", False),
+ ("Query Store read-only", "DBSETTINGS", sub(D20, "OPERATION_MODE = READ_WRITE", "OPERATION_MODE = READ_ONLY"), "Query Store", False),
+ ("page verify none", "DBSETTINGS", sub(D20, "PAGE_VERIFY CHECKSUM", "PAGE_VERIFY NONE"), "PAGE_VERIFY", False),
+ ("trustworthy on", "DBSETTINGS", sub(D20, "TRUSTWORTHY OFF", "TRUSTWORTHY ON"), "TRUSTWORTHY", False),
+ ("an extra statement in the database file", "DBSETTINGS", append(D20, "ALTER DATABASE app SET AUTO_CLOSE ON;"), "not on the allowlist", False),
+ ("settings table row changed", "DBSETTINGS", sub(S + "conf/settings.table", "db.is_auto_shrink_on = 0", "db.is_auto_shrink_on = 1"), "settings.table", False),
+ ("snapshot isolation off", "ISOLATION", sub(D20, "SET READ_COMMITTED_SNAPSHOT ON", "SET READ_COMMITTED_SNAPSHOT OFF"), "READ_COMMITTED_SNAPSHOT", False),
+ ("allow snapshot isolation removed", "ISOLATION", sub(D20, "ALTER DATABASE app SET ALLOW_SNAPSHOT_ISOLATION ON;\n", ""), "ALLOW_SNAPSHOT_ISOLATION", False),
+ ("a DROP TABLE migration", "MIGRATION", mig(6, "DROP TABLE app.customers;\n"), "DROP is not allowed", False),
+ ("a GRANT in a migration", "MIGRATION", mig(6, "GRANT SELECT ON SCHEMA::app TO app_ro;\n"), "GRANT is not allowed", False),
+ ("USE in a migration", "MIGRATION", mig(6, "USE master;\n"), "USE is not allowed", False),
+ ("EXEC in a migration", "MIGRATION", mig(6, "EXEC sp_executesql N'DROP TABLE app.orders';\n"), "EXEC is not allowed", False),
+ ("transaction control in a migration", "MIGRATION", mig(6, "BEGIN TRANSACTION;\n"), "BEGIN is not allowed", False),
+ ("ALTER TABLE DROP COLUMN", "MIGRATION", mig(6, "ALTER TABLE app.orders DROP COLUMN status;\n"), "DROP is not allowed", False),
+ ("ALTER TABLE ALTER COLUMN", "MIGRATION", mig(6, "ALTER TABLE app.orders ALTER COLUMN status varchar(4);\n"), "ALTER TABLE app.<t> ADD", False),
+ ("TRUNCATE in a migration", "MIGRATION", mig(6, "TRUNCATE TABLE app.orders;\n"), "TRUNCATE is not allowed", False),
+ ("cascade delete in a foreign key", "MIGRATION", sub(M2, "REFERENCES app.customers (customer_id),", "REFERENCES app.customers (customer_id) ON DELETE CASCADE,"), "DELETE is not allowed", False),
+ ("UPDATE data in a migration", "MIGRATION", mig(6, "UPDATE app.orders SET status = 'x';\n"), "UPDATE is not allowed", False),
+ ("a migration file with a bad name", "MIGRATION", write(S + "migrations/0006-Bad.sql", "SET XACT_ABORT ON;\n"), "not NNNN_snake_case.sql", False),
+ ("a gap in the versions", "MIGRATION", mig(7, "CREATE TABLE app.t7 (id int NOT NULL, CONSTRAINT pk_t7 PRIMARY KEY CLUSTERED (id));\n"), "contiguous", False),
+ ("a heap table", "SCHEMA", mig(6, "CREATE TABLE app.heap (id int NOT NULL, v int NULL);\n"), "0 primary key constraints", False),
+ ("a primary key without CLUSTERED/NONCLUSTERED", "SCHEMA", sub(M1, "PRIMARY KEY CLUSTERED (customer_id)", "PRIMARY KEY (customer_id)"), "must say CLUSTERED or NONCLUSTERED", False),
+ ("an unnamed inline primary key", "SCHEMA", mig(6, "CREATE TABLE app.inl (id int NOT NULL PRIMARY KEY CLUSTERED);\n"), "inline key", False),
+ ("a float money column", "SCHEMA", sub(M2, "total_amount decimal(18,2)", "total_amount float"), "imprecise type", False),
+ ("a money type", "SCHEMA", sub(M2, "total_amount decimal(18,2)", "total_amount money"), "imprecise type", False),
+ ("datetime instead of datetime2", "SCHEMA", sub(M1, "created_at datetime2(3)", "created_at datetime"), "not on the allowlist", False),
+ ("a float column added by ALTER", "SCHEMA", mig(6, "ALTER TABLE app.orders ADD ratio float NULL;\n"), "imprecise type", False),
+ ("a table in schema dbo", "SCHEMA", mig(6, "CREATE TABLE dbo.t (id int NOT NULL, CONSTRAINT pk_t PRIMARY KEY CLUSTERED (id));\n"), "schema app", False),
+ ("a quoted schema-qualified heap", "SCHEMA", mig(6, 'CREATE TABLE [app].[Heap2] ("id" int NOT NULL);\n'), "0 primary key constraints", False),
+ ("the ledger loses its primary key", "SCHEMA", sub(LED, "CONSTRAINT pk_ledger PRIMARY KEY CLUSTERED (version)", "CONSTRAINT pk_ledger UNIQUE (version)"), "0 primary key", False),
+ ("migration without SET XACT_ABORT ON", "XACT-ABORT", sub(M1, "SET XACT_ABORT ON;\n", ""), "must be SET XACT_ABORT ON", False),
+ ("XACT_ABORT OFF", "XACT-ABORT", sub(M1, "SET XACT_ABORT ON;", "SET XACT_ABORT OFF;"), "must be SET XACT_ABORT ON", False),
+ ("SELECT * in a view", "VIEW-STAR", sub(M5, "SELECT o.customer_id AS customer_id, COUNT(*) AS order_count, SUM(o.total_amount) AS total_amount", "SELECT *"), "SELECT *", False),
+ ("alias.* in a view", "VIEW-STAR", sub(M5, "SELECT o.customer_id AS customer_id, COUNT(*) AS order_count, SUM(o.total_amount) AS total_amount", "SELECT o.*"), "SELECT *", False),
+ ("SELECT * in a query file", "VIEW-STAR", write(S + "queries/star.sql", "SELECT * FROM app.orders;\n"), "query file", False),
+ ("WITH (NOLOCK) in a view", "NOLOCK", sub(M5, "FROM app.orders AS o", "FROM app.orders AS o WITH (NOLOCK)"), "NOLOCK", False),
+ ("lowercase nolock in a query", "NOLOCK", write(S + "queries/dirty.sql", "SELECT o.order_id FROM app.orders AS o with (nolock);\n"), "NOLOCK", False),
+ ("READ UNCOMMITTED in a query", "NOLOCK", write(S + "queries/dirty2.sql", "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\nSELECT o.order_id FROM app.orders AS o;\n"), "UNCOMMITTED", False),
+ ("a compose override file", "TREE", write(S + "compose.override.yml", "services: {}\n"), "not on the unit's file allowlist", False),
+ ("a hostile .env", "TREE", write(S + ".env", "COMPOSE_FILE=/evil.yml\n"), "not on the unit's file allowlist", False),
+ ("an extra config file", "TREE", write(S + "conf/extra.conf", "[network]\n"), "not on the unit's file allowlist", False),
+ ("a symlink in the unit", "TREE", symlink(S + "queries/link.sql", "/etc/passwd"), "not a regular file", False),
+ ("dc() loses --env-file /dev/null", "COMPOSE", sub(SH + "lib.sh", " --env-file /dev/null", ""), "hostile env", False),
+ ("dc() keeps COMPOSE_FILE", "COMPOSE", sub(SH + "lib.sh", "env -u COMPOSE_FILE ", "env "), "hostile env", False),
+ ("a direct docker compose call", "COMPOSE", append(SH + "dc.sh", "docker compose up"), "calls docker compose directly", False),
+ ("runner loses the applock", "RUNNER", sub(SH + "migrate.sh", "sp_getapplock", "sp_noop"), "sp_getapplock", False),
+ ("runner loses the receipt comparison", "RUNNER", sub(SH + "migrate.sh", "MIGRATE_POLICY_RECEIPT", "MIGRATE_X", True), "MIGRATE_POLICY_RECEIPT", False),
+ ("runner acts as ops_admin", "RUNNER", append(SH + "migrate.sh", "bash /bootstrap/sql.sh ops_admin -Q x"), "only act as app_migrator", False),
+ ("ledger insert after COMMIT", "RUNNER", sub(SH + "migrate.sh", "'COMMIT TRANSACTION;' 'GO'", "'GO'"), "COMMIT TRANSACTION", False),
+ ("backup without CHECKSUM", "BACKUP", sub(SH + "backup.sh", "WITH CHECKSUM, COMPRESSION", "WITH COMPRESSION"), "CHECKSUM, COMPRESSION", False),
+ ("backup as the administrator", "BACKUP", sub(SH + "backup.sh", "sql.sh app_backup", "sql.sh ops_admin"), "app_backup only", False),
+ ("a probe deleted from the live script", "PROBE", sub(LIVE, "backup restore drill", "backup drill", True), "lacks the probe", False),
+ ("the live-mutants lane shrinks", "PROBE", many(*[sub(MUTS, 'mutant "%s' % n, '# m "%s' % n) for n in ("TLS 1.1", "read-only role", "migrator granted", "app role granted", "app_rw made", "backup user", "monitor granted")]), "at least eight", False),
+ ("a mutant that is not an anchored sub", "PROBE", append(MUTS, 'mutant "x" "y" rm -rf nothing'), "anchored", False),
+ ("an unbounded wait in the live script", "LIVE-WAITS", append(LIVE, "while true; do sleep 1; done"), "without a DEADLINE", False),
+ ("compose calls without a timeout", "LIVE-WAITS", sub(LIVE, "DC() { timeout 420 ", "DC() { "), "timeout", False),
+ ("README loses the production limit", "DOCS", sub(RM, "not licensed for production", "fine for anything"), "not licensed for production", False),
+ ("README loses the isolation decision", "DOCS", sub(RM, "READ_COMMITTED_SNAPSHOT", "RCS", True), "READ_COMMITTED_SNAPSHOT", False),
+ ("PRACTICES.md loses the NOLOCK section", "DOCS", sub(S + "PRACTICES.md", "NOLOCK", "no-lock", True), "NOLOCK", False),
+ ("client guidance trusts the certificate", "CLIENT", sub(RM, "TrustServerCertificate=False", "TrustServerCertificate=True"), "TrustServerCertificate", False),
+]
+
+OC, OL, OR_, OT, RB, OREQ = S + "compose.observability.yml", S + "observability/image.lock", S + "observability/alerts/mssql.rules.yml", S + "observability/alerts/mssql.rules.test.yml", S + "observability/RUNBOOK.md", S + "observability/required-metrics.txt"
+SQLSH, MIGSH, INITSH = SH + "sql.sh", SH + "migrate.sh", SH + "init.sh"
+RED += [
+ # --- the classifier is a grammar: each of the reviewer's four bypasses and their neighbours ---
+ ("smuggled ALTER COLUMN after an unterminated ADD", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 int\nALTER TABLE app.customers ALTER COLUMN x2 tinyint;\n"), "second statement-starting keyword ALTER", False),
+ ("smuggled ALTER INDEX ALL DISABLE", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 int\nALTER INDEX ALL ON app.customers DISABLE;\n"), "second statement-starting keyword ALTER", False),
+ ("smuggled ALTER DATABASE", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x4 int\nALTER DATABASE app SET AUTO_SHRINK ON;\n"), "second statement-starting keyword ALTER", False),
+ ("smuggled CREATE SYNONYM", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x5 int\nCREATE SYNONYM app.l FOR migrations.ledger;\n"), "second statement-starting keyword CREATE", False),
+ ("a statement without its semicolon", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 int\n"), "must end with `;`", False),
+ ("a sqlcmd shell escape inside a statement", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x3 int\n!! touch /tmp/pwn\n;\n"), "`!!`", False),
+ ("a sqlcmd :r include", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x3 int\n:r /run/secrets/mssql_sa_password\n;\n"), "directive", False),
+ ("a sqlcmd variable inside a view string", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_leak AS SELECT N'$(SQLCMDPASSWORD)' AS p FROM app.customers;\nGO\n"), "`$(`", False),
+ ("a sqlcmd variable inside a comment", "MIGRATION", mig(6, "-- $(SQLCMDPASSWORD)\nALTER TABLE app.customers ADD x2 int;\n"), "`$(`", False),
+ ("GO with a count", "MIGRATION", mig(6, "GO 5\nALTER TABLE app.customers ADD x2 int;\n"), "GO must stand alone", False),
+ ("GO with trailing text", "MIGRATION", mig(6, "GO -- x\nALTER TABLE app.customers ADD x2 int;\n"), "GO must stand alone", False),
+ ("a view over the ledger (ownership chain)", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_ledger AS SELECT version, checksum FROM migrations.ledger;\nGO\n"), "two-part app", False),
+ ("a view over the sys catalog", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_who AS SELECT name, type FROM sys.database_principals;\nGO\n"), "two-part app", False),
+ ("a view over INFORMATION_SCHEMA", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_cols AS SELECT TABLE_NAME AS t FROM INFORMATION_SCHEMA.COLUMNS;\nGO\n"), "two-part app", False),
+ ("a view with a three-part name", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_x AS SELECT c.customer_id AS id FROM app.dbo.customers AS c;\nGO\n"), "three-part", False),
+ ("a view through OPENROWSET", "MIGRATION", mig(6, "GO\nCREATE VIEW app.v_r AS SELECT a.x AS x FROM OPENROWSET('SQLNCLI', 'x', 'SELECT 1') AS a;\nGO\n"), "OPENROWSET", False),
+ ("a non-ASCII look-alike in code", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x2 іnt;\n"), "non-ASCII", False),
+ ("an unterminated block comment", "MIGRATION", mig(6, "/* open\nALTER TABLE app.customers ADD x2 int;\n"), "unterminated", False),
+ ("a view not alone in its batch", "MIGRATION", mig(6, "CREATE VIEW app.v_a AS SELECT c.customer_id AS id FROM app.customers AS c;\n"), "only statement of its batch", False),
+ ("SELECT INTO", "MIGRATION", mig(6, "SELECT customer_id INTO app.copy FROM app.customers;\n"), "INTO is not allowed", False),
+ ("ALTER DATABASE as its own statement", "MIGRATION", mig(6, "ALTER DATABASE app SET AUTO_SHRINK ON;\n"), "not on the allowlist", False),
+ ("a NONCLUSTERED primary key is a heap", "SCHEMA", mig(6, "CREATE TABLE app.h (id int NOT NULL, CONSTRAINT pk_h PRIMARY KEY NONCLUSTERED (id));\n"), "no clustered index", False),
+ ("a stray heap marker excuses nothing", "SCHEMA", mig(6, "-- heap: nothing follows this\nALTER TABLE app.customers ADD x2 int;\n"), "excuses nothing", False),
+ # --- sa, TLS, client, runner ---
+ ("an extra sa login in init.sh", "SA-DISABLED", sub(INITSH, "exec bash /bootstrap/migrate.sh", "bash /bootstrap/sql.sh sa -Q 'SELECT 1'\nexec bash /bootstrap/migrate.sh"), "sa principal appears", False),
+ ("sa through a shell variable in init.sh", "SA-DISABLED", sub(INITSH, "exec bash /bootstrap/migrate.sh", "A=sa; sq $A -Q 'SELECT 1'\nexec bash /bootstrap/migrate.sh"), "sa principal appears", False),
+ ("sa chosen by -U in migrate.sh", "SA-DISABLED", sub(MIGSH, 'echo "migrate: $applied applied', 'sqlcmd_x -U sa; echo "migrate: $applied applied'), "-U / SQLCMDUSER", False),
+ ("sql.sh stops refusing sa", "SA-DISABLED", sub(SQLSH, '[ "$allow_sa" = 1 ] || ', ''), "must refuse the sa principal", False),
+ ("sql.sh optional encryption (-N o)", "TLS", sub(SQLSH, "-N -U", "-N o -U"), "sql.sh must call", False),
+ ("sql.sh drops -N", "TLS", sub(SQLSH, " -N -U", " -U"), "sql.sh must call", False),
+ ("README Encrypt = False", "CLIENT", append(RM, "Local shortcut: `Encrypt = False`."), "never suggest", False),
+ ("README TrustServerCertificate = 1", "CLIENT", append(RM, "Or `TrustServerCertificate = 1`."), "never suggest", False),
+ ("README loses TrustServerCertificate=False", "CLIENT", sub(RM, "Encrypt=True;TrustServerCertificate=False;", "Encrypt=True;"), "client guidance", False),
+ ("sql.sh loses -x", "RUNNER", sub(SQLSH, "SUBST=(-x);", "SUBST=();"), "must pass -x", False),
+ ("migrate.sh turns substitution on", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh", "if out=$(bash /bootstrap/sql.sh --subst"), "may pass", False),
+ ("migrate.sh echoes the server's error text", "RUNNER", sub(MIGSH, 'echo "migrate: $applied applied, ${#files[@]} total"', 'echo "migrate: $applied applied, ${#files[@]} total"; echo "$out"'), "echoes the server", False),
+ ("migrate.sh loses the directive refusal", "RUNNER", sub(MIGSH, "grep -qE", "grep -qF"), "refuse client directives", False),
+ # --- ledger owner ---
+ ("migrations schema owned by dbo again", "OWNER", sub(LED, "CREATE SCHEMA migrations AUTHORIZATION mig_owner", "CREATE SCHEMA migrations AUTHORIZATION dbo"), "mig_owner", False),
+ ("mig_owner gets a grant", "OWNER", append(R30, "GRANT SELECT ON SCHEMA::app TO mig_owner;"), "mig_owner", False),
+ # --- observability ---
+ ("an alert on a metric nobody defines", "METRICS", sub(OR_, "mssql_unencrypted_connections > 0", "mssql_bogus_metric > 0"), "not in required-metrics.txt", False),
+ ("a required metric no alert uses", "METRICS", append(OREQ, "mssql_orphan_thing   # no reason"), "used by no alert", False),
+ ("a required metric the collector does not define", "METRICS", sub(OREQ, "mssql_connections ", "mssql_connections_x "), "not defined by mssql.collector.yml", False),
+ ("an alert without its firing test", "ALERT-TEST", sub(OT, "alertname: MssqlDown", "alertname: MssqlDownX"), "no test where it fires", False),
+ ("an alert whose runbook anchor is gone", "RUNBOOK", sub(RB, "## mssqlquerystoreoff", "## querystoreoff"), "runbook anchor", False),
+ ("observability image on latest", "IMAGE-PIN", sub(OL, "prometheus.tag = v3.16.0", "prometheus.tag = latest"), "prometheus", False),
+ ("overlay image drifts from the lock", "IMAGE-PIN", sub(OC, "prometheus:v3.16.0@", "prometheus:v3.15.0@"), "overlay prometheus image", False),
+ ("overlay writable root filesystem", "HARDENING", sub(OC, "    read_only: true\n", "    read_only: false\n"), "overlay", False),
+ ("overlay publishes a port", "PORTS", sub(OC, '    network_mode: "service:sqlserver"\n', '    network_mode: "service:sqlserver"\n    ports: ["9090:9090"]\n'), "publishes a port", False),
+ ("overlay carries a credential variable", "SECRETS", sub(OC, '    user: "65534:65534"\n', '    user: "65534:65534"\n    environment: {MSSQL_SA_PASSWORD: x}\n'), "credential", False),
+ ("an unlisted file in observability", "TREE", write(S + "observability/extra.yml", "x: 1\n"), "allowlist", False),
+ ("a live mutant that names no expected observation", "PROBE", sub(MUTS, 'mutant "TLS 1.1 allowed" "TLS 1.1 is refused" sub', 'mutant "TLS 1.1 allowed" sub'), "must name the observation", False),
+ ("README no longer opens with the licence", "DOCS", sub(RM, "## Licence and edition: read before you use it", "## Overview"), "FIRST section", False),
+]
+
+OKS = [
+ ("ordinary: a new table migration", mig(6, "CREATE TABLE app.notes (note_id bigint IDENTITY(1,1) NOT NULL, body nvarchar(400) NOT NULL, CONSTRAINT pk_notes PRIMARY KEY CLUSTERED (note_id));\n")),
+ ("ordinary: a new column migration", mig(6, "ALTER TABLE app.orders ADD note nvarchar(100) NULL;\n")),
+ ("ordinary: a new index migration", mig(6, "CREATE NONCLUSTERED INDEX ix_orders_status ON app.orders (status, created_at DESC) INCLUDE (total_amount);\n")),
+ ("ordinary: lowercase keywords and brackets", mig(6, "create table [app].[lower_t] ([id] int not null, constraint [pk_lower_t] primary key clustered ([id]));\n")),
+ ("ordinary: a comment that mentions NOLOCK and SELECT *", append(S + "queries/orders_by_customer.sql", "-- never use NOLOCK or SELECT * here")),
+ ("ordinary: a bigger data file", sub(D20, "SIZE = 256MB", "SIZE = 512MB")),
+ ("ordinary: a bigger Query Store", sub(D20, "MAX_STORAGE_SIZE_MB = 256", "MAX_STORAGE_SIZE_MB = 512")),
+ ("ordinary: a smaller memory limit", sub(CF, "memorylimitmb = 2048", "memorylimitmb = 1536")),
+ ("ordinary: more cpus for the server", sub(CO, "    cpus: 2\n", "    cpus: 3\n")),
+ ("ordinary: a new query file", write(S + "queries/customers_by_email.sql", "SELECT c.customer_id, c.email FROM app.customers AS c WHERE c.email = @email;\n")),
+ ("ordinary: COUNT(*) in a new view", mig(6, "GO\nCREATE VIEW app.status_counts AS SELECT o.status AS status, COUNT(*) AS n FROM app.orders AS o GROUP BY o.status;\n")),
+]
+
+OKS += [
+ ("ordinary: a heap with its stated reason", mig(6, "-- heap: staging rows are loaded once and scanned whole\nCREATE TABLE app.stage (id int NOT NULL, CONSTRAINT pk_stage PRIMARY KEY NONCLUSTERED (id));\n")),
+ ("ordinary: a nested comment and a join view", mig(6, "/* outer /* inner */ still a comment */\nGO\nCREATE VIEW app.v_j AS SELECT c.customer_id AS id, o.status AS s FROM app.customers AS c INNER JOIN app.orders AS o ON o.customer_id = c.customer_id;\nGO\n")),
+ ("ordinary: one added column", mig(6, "ALTER TABLE app.customers ADD nickname nvarchar(40) NULL;\n")),
+]
+
+CO2 = S + "observability/mssql.collector.yml"
+def view(body): return mig(6, "GO\n" + body + "\nGO\n")
+RED += [
+ # --- round 3: the control-character directive, the column tail, every table source, caller-checked opt-outs ---
+ ("a vertical tab leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\n\x0b:r /run/secrets/mssql_sa_password\n;\n"), "control or line-separator", False),
+ ("a form feed leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\n\x0c:r /run/secrets/mssql_sa_password\n;\n"), "control or line-separator", False),
+ ("a NUL leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\n\x00:r /run/secrets/mssql_sa_password\n;\n"), "control or line-separator", False),
+ ("a bare CR leads a :r directive", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int\r:r /run/secrets/mssql_sa_password\n;\n"), "bare CR", False),
+ ("a Unicode line separator", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int :r /x\n;\n"), "control or line-separator", False),
+ ("a BOM in the middle of a file", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int﻿;\n"), "control or line-separator", False),
+ ("a colon token that is not ::", "MIGRATION", mig(6, "ALTER TABLE app.customers ADD x int NULL : y;\n"), "`:` token", False),
+ ("free tokens in a column tail", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD x int NULL foo bar baz qux;\n"), "not allowed after the type", False),
+ ("a computed column", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD c AS (1);\n"), "type as is not on the allowlist", False),
+ ("a DEFAULT naming an unlisted function", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD x int NULL DEFAULT OBJECT_ID(N'x');\n"), "DEFAULT function", False),
+ ("a CHECK naming an unlisted function", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD CONSTRAINT ck_x CHECK (OBJECT_ID(N'migrations.ledger') IS NOT NULL);\n"), "contains the function", False),
+ ("a foreign key into the ledger", "SCHEMA", mig(6, "ALTER TABLE app.customers ADD CONSTRAINT fk_l FOREIGN KEY (customer_id) REFERENCES migrations.ledger (version);\n"), "must REFERENCES app", False),
+ ("a view with a comma join into msdb", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c, msdb..backupset AS b;"), "after a table source", False),
+ ("a view with a comma join into sysobjects", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c, sysobjects AS o;"), "after a table source", False),
+ ("a view with CROSS APPLY fn_dblog", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c CROSS APPLY fn_dblog(NULL, NULL) AS l;"), "APPLY is not allowed", False),
+ ("a view with an alias spelled app", "MIGRATION", view("CREATE VIEW app.v AS SELECT app.name AS n FROM app.customers AS c, sysusers AS app;"), "after a table source", False),
+ ("a view with UNION into sysusers", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.email AS n FROM app.customers AS c UNION SELECT name FROM sysusers;"), "two-part app", False),
+ ("a view with a function off the allowlist", "MIGRATION", view("CREATE VIEW app.v AS SELECT OBJECT_ID(N'x') AS n FROM app.customers AS c;"), "not on the view allowlist", False),
+ ("a view with a table hint", "MIGRATION", view("CREATE VIEW app.v AS SELECT c.customer_id AS id FROM app.customers AS c WITH (TABLOCKX);"), "WITH", False),
+ ("export SQLSH_ with a split name in migrate.sh", "RUNNER", sub(MIGSH, "set -uo pipefail", 'set -uo pipefail\nexport SQLSH_SUB""ST=1'), "SQLSH_", False),
+ ("declare -x with a split name in lib.sh", "RUNNER", append(SH + "lib.sh", 'declare -x "SQLSH_ALLOW"_SA=1'), "SQLSH_", False),
+ ("--subst passed by the backup script", "RUNNER", append(SH + "backup.sh", "bash /bootstrap/sql.sh --subst app_backup -Q x"), "may pass", False),
+ ("--allow-sa passed by migrate.sh", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh app_migrator", "if out=$(bash /bootstrap/sql.sh --allow-sa app_migrator"), "may pass", False),
+ ("sql.sh stops reading its caller", "RUNNER", sub(SQLSH, "/proc/$PPID/cmdline", "/proc/self/cmdline"), "by CALLER", False),
+ ("init.sh passes --subst to a non-bootstrap file", "RUNNER", sub(INITSH, "sq ops_admin -i /bootstrap/20-database.sql", "sq --subst ops_admin -i /bootstrap/20-database.sql"), "variable substitution is allowed only", False),
+ ("the collector runs EXEC", "METRICS", sub(CO2, "FROM sys.dm_exec_connections WHERE encrypt_option", "FROM sys.dm_exec_connections EXEC('x') WHERE encrypt_option"), "a query uses EXEC", False),
+ ("the collector reads msdb", "METRICS", sub(CO2, "FROM sys.databases WHERE database_id > 4", "FROM msdb.sys.databases WHERE database_id > 4"), "msdb", False),
+ ("README drops the live-lane statement", "DOCS", sub(RM, "the live lane has never been executed; it is owner-run; hermetic acceptance only.", "the live lane is fine."), "first section must say", False),
+]
+OKS += [
+ ("ordinary: a column with a named DEFAULT", mig(6, "ALTER TABLE app.customers ADD score int NOT NULL CONSTRAINT df_customers_score DEFAULT 0;\n")),
+ ("ordinary: a CRLF migration", write(S + "migrations/0006_x_6.sql", "SET XACT_ABORT ON;\r\nALTER TABLE app.customers ADD tagline nvarchar(80) NULL;\r\n")),
+ ("ordinary: a view with an explicit join and an aliased table", view("CREATE VIEW app.v_pairs AS SELECT c.customer_id AS id, COUNT(*) AS n FROM app.customers AS c LEFT JOIN app.orders AS o ON o.customer_id = c.customer_id GROUP BY c.customer_id;")),
+]
+
+MS15, CALLER = SH + "15-msdb.sql", SH + "caller.sh"
+RED += [
+ # --- round 4: the msdb grant, the backup-age alert, the exact caller check ---
+ ("the monitor msdb grant is missing", "ROLE", sub(MS15, "GRANT SELECT ON OBJECT::dbo.backupset TO monitor;", ""), "15-msdb.sql must hold exactly", False),
+ ("an extra msdb grant", "ROLE", append(MS15, "GRANT SELECT ON OBJECT::dbo.backupdevice TO monitor;"), "15-msdb.sql must hold exactly", False),
+ ("monitor joins an msdb role", "ROLE", append(MS15, "ALTER ROLE db_datareader ADD MEMBER monitor;"), "15-msdb.sql must hold exactly", False),
+ ("msdb mentioned in the roles file", "ROLE", append(R30, "-- msdb"), "only 15-msdb.sql may", False),
+ ("the collector reads another msdb table", "METRICS", sub(CO2, "msdb.dbo.backupset AS b", "msdb.dbo.backupfile AS b"), "outside the one pinned exception", False),
+ ("the backup alert has no firing test", "ALERT-TEST", sub(OT, "alertname: MssqlBackupStale", "alertname: MssqlBackupStaleX", True), "MssqlBackupStale has no test where it fires", False),
+ ("the backup alert drops its absent() arm", "ALERT-ABSENT", sub(OR_, ' or absent(mssql_backup_age_hours{db="app"})', ""), "MssqlBackupStale: expr must keep an", False),
+ ("the backup alert's absent() arm watches another metric", "ALERT-ABSENT", sub(OR_, 'or absent(mssql_backup_age_hours{db="app"})', 'or absent(up{job="mssql"})'), "MssqlBackupStale: expr must keep an", False),
+ ("the backup alert is removed", "ALERT-TEST", sub(OR_, "      - alert: MssqlBackupStale", "      - alert: MssqlBackupStaleRenamed"), "alert MssqlBackupStale is required", False),
+ ("the backup metric loses its required line", "METRICS", sub(OREQ, "mssql_backup_age_hours ", "mssql_backup_age_hours_x "), "not defined by mssql.collector.yml", False),
+ ("the caller check becomes a glob", "RUNNER", sub(CALLER, 'case "$flag:$2" in', 'case "$flag:$2" in\n    --subst:*/bootstrap/init.sh*) return 0;;'), "caller_ok --subst", False),
+ ("the caller check accepts any interpreter", "RUNNER", sub(CALLER, "bash|/bin/bash|/usr/bin/bash", "*"), "caller_ok --subst", False),
+ ("the caller check accepts extra fields", "RUNNER", sub(CALLER, '[ "$#" -eq 2 ] || return 1', ":"), "caller_ok --subst", False),
+ ("the caller check refuses a real caller", "RUNNER", sub(CALLER, "--allow-sa:/bootstrap/sa-probe.sh", "--allow-sa:/bootstrap/sa-probe2.sh"), "must accept", False),
+ ("the msdb live probe is deleted", "PROBE", sub(LIVE, "monitor's msdb grant", "monitors msdb grant", True), "monitor's msdb grant", False),
+]
+
+cases, n = [], 0
+for name, rule, mut, frag, mfonly in RED:
+    if ONLY and rule != ONLY: continue
+    if mfonly and not MF: continue
+    cases.append(("red", name, rule, mut, frag))
+if not ONLY:
+    cases += [("green", name, "", mut, "") for name, mut in OKS]
+    cases.append(("control", "control: the unmutated module is green", "", None, ""))
+elif True:
+    cases.append(("control", "control: the unmutated module is green", "", None, ""))
+ctrl = os.path.join(T, "pristine"); shutil.copytree(MOD, ctrl, symlinks=True)
+lines, meta = [], []
+for i, (kind, name, rule, mut, frag) in enumerate(cases):
+    d = os.path.join(T, "c%03d" % i); shutil.copytree(ctrl, d, symlinks=True)
+    before = digest(d)
+    if mut:
+        mut(d)
+        if digest(d) == before: print("FAIL [%s] %s: mutation did not change the tree" % (rule, name)); sys.exit(1)
+    lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
+# foreign scripts in the shared root scripts/ directory, in an ASSEMBLED-like tree (no module.json): offending shapes must not turn the unit red
+if not ONLY:
+    d = os.path.join(T, "foreign"); shutil.copytree(ctrl, d, symlinks=True); drop_module_json(d)
+    open(os.path.join(d, "scripts", "redis-foreign.sh"), "w").write("docker compose up -d\n" + "DB_PASS" + "WORD=" + PWV + "\n/opt/mssql-tools18/bin/sqlcmd -C -Q 'SELECT * FROM t WITH (NOLOCK)'\nGRANT CONTROL TO x\nwhile true; do sleep 1; done\n")
+    os.makedirs(os.path.join(d, "scripts", "tests"), exist_ok=True); open(os.path.join(d, "scripts", "tests", "redis-foreign-selftest.sh"), "w").write("docker compose down\n")
+    lines.append("%s\t0\t" % d); meta.append(("green", "foreign root scripts with offending shapes do not turn the unit red", "", "", d))
+    d = os.path.join(T, "repoyaml"); shutil.copytree(ctrl, d, symlinks=True); drop_module_json(d)
+    open(os.path.join(d, "repo.yaml"), "w").write('units:\n  - id: "catalog"\n    kind: "service"\n    language: "go"\n    path: "catalog"\n  - id: "sqlserver"\n    path: "sqlserver"\n    kind: "database"\n    language: "sqlserver"\n')
+    lines.append("%s\t0\t" % d); meta.append(("green", "repo.yaml in block style with reordered keys is read properly", "", "", d))
+open(os.path.join(T, "batch.txt"), "w").write("\n".join(lines) + "\n")
+r = subprocess.run(["bash", CHECK, "--batch", os.path.join(T, "batch.txt")], capture_output=True, text=True, timeout=120)
+res, cur = {}, None
+for ln in r.stdout.split("\n"):
+    if ln.startswith("### "): p = ln.split(); cur = p[1]; res[cur] = [int(p[2]), []]
+    elif cur is not None: res[cur][1].append(ln)
+ok = bad = 0
+for kind, name, rule, frag, d in meta:
+    rc, out = res.get(d, [None, []]); text = "\n".join(out)
+    if kind in ("control", "green"):
+        if rc == 0 and "FAIL 0" in text: ok += 1
+        else: print("FAIL [GREEN] %s: rc=%s %s" % (name, rc, text.strip()[:300])); bad += 1
+    else:
+        want = "FAIL %s:" % rule
+        if rc == 1 and want in text and (frag in text if frag else True): ok += 1
+        else: print("FAIL [%s] %s: rc=%s, wanted %r containing %r; got %s" % (rule, name, rc, want, frag, text.strip()[:300])); bad += 1
+print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
+PY
