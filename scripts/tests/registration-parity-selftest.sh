@@ -267,7 +267,8 @@ def run(overlay=None):
         for pat in ("scripts/*-check.sh", "scripts/*-live.sh", "scripts/tests/*-live-mutants.sh", "scripts/tests/*-neuter.sh"):
             for f in rel_files(u["dir"] + "/" + pat):
                 want["[" + f + "]="] = "module %s script" % u["mod"]
-    need("probe-wiring.EXCEPT", pw, want, "database-module scripts")
+    keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
+    need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "database-module scripts")
 
     # benchmarks: every module selftest and every assembled-unit suite has a suite-inputs row and a weights row
     si, sw = t.rd("benchmarks/suite-inputs.tsv"), t.rd("benchmarks/selftest-weights.tsv")
@@ -337,6 +338,8 @@ MUT = [
 MUT += [
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-opensearch/scripts/opensearch-check.sh]=", "[prod-new/modules/db-opensearch/scripts/opensearch-checkX.sh]=", "opensearch-check.sh", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-clickhouse/scripts/clickhouse-live.sh]=", "[prod-new/modules/db-clickhouse/scripts/clickhouse-liveX.sh]=", "clickhouse-live.sh", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "\n  [prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "\n  # [prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "opensearch-live.sh", "commented out (the old substring match stayed green)"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh.bak]=", "opensearch-live.sh", "a longer name does not satisfy it"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh\t", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftestX.sh\t", "opensearch-selftest.sh", "remove"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-opensearch-selftest.sh\t", "\nscripts/tests/assembled-unit-opensearch-selftestX.sh\t", "assembled-unit-opensearch-selftest.sh", "remove"),
     ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-clickhouse db-opensearch ", " db-clickhouse ", "db-opensearch", "remove"),

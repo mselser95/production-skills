@@ -321,8 +321,21 @@ def _main(R, MANIFEST, ONLY):
             if "--es.uri=https://opensearch:9200" not in cmd or "--es.ssl-skip-verify" in cmd or any(c.startswith("--es.uri=http:") for c in cmd): fail("COMPOSE", "exporter must use verified https")
             for f in ("--es.ca=/run/secrets/os_ca", "--es.client-cert=/run/secrets/os_monitor_cert", "--es.client-private-key=/run/secrets/os_monitor_key"):
                 if f not in cmd: fail("COMPOSE", "exporter lacks " + f)
+    # ---------- the files the WRAPPER and SECRETS rules read: this unit, plus THIS module's own scripts by name ----------
+    # In a monorepo R/scripts is shared with monorepo-root and every other module placed under scripts/**, so it is never walked there:
+    # the module's scripts are an explicit list. In the module tree (--manifest) the list is proven complete against the directory.
+    MODULE_SCRIPTS = ["scripts/opensearch-check.sh", "scripts/opensearch-live.sh", "scripts/tests/opensearch-selftest.sh", "scripts/tests/opensearch-live-mutants.sh", "scripts/tests/opensearch-neuter.sh"]
+    if MANIFEST:
+        for dp, dn, fn in os.walk(R + "/scripts"):
+            for f in fn:
+                rel = os.path.relpath(os.path.join(dp, f), R)
+                if rel not in MODULE_SCRIPTS: fail("WRAPPER", "%s is placed by module.json (scripts/**) but is not on the module's script list in this check: add it there so it is scanned" % rel)
+    def scan_dirs():
+        yield from os.walk(U)
+        for rel in MODULE_SCRIPTS:
+            if os.path.isfile(R + "/" + rel): yield (R + "/" + os.path.dirname(rel), [], [os.path.basename(rel)])
     # ---------- WRAPPER ----------
-    for dp, dn, fn in (w for top in (U, R + "/scripts") for w in os.walk(top)):  # the unit and the module's own scripts: never a sibling unit of the repository
+    for dp, dn, fn in scan_dirs():
         for f in fn:
             p = os.path.join(dp, f); rel = p[len(R)+1:]
             if (f.endswith((".sh", ".py")) or f == "Makefile") and not rel.endswith(("bootstrap/lib.sh", "scripts/opensearch-check.sh", "scripts/tests/opensearch-selftest.sh")):
@@ -332,7 +345,7 @@ def _main(R, MANIFEST, ONLY):
         if tok not in lib: fail("WRAPPER", "lib.sh dc() lost %r" % tok)
 
     # ---------- SECRETS (tree) ----------
-    for dp, dn, fn in (w for top in (U, R + "/scripts") for w in os.walk(top)):  # the unit and the module's own scripts: never a sibling unit of the repository
+    for dp, dn, fn in scan_dirs():
         for f in fn:
             p = os.path.join(dp, f); rel = p[len(R)+1:]
             if rel.startswith("scripts/tests/") or rel.endswith("opensearch-check.sh"): continue

@@ -47,8 +47,8 @@ scripts/tests/assembled-unit-mysql-verify-selftest.sh	4
 scripts/tests/assembled-unit-broker-cache-selftest.sh	10
 scripts/tests/assembled-unit-clickhouse-selftest.sh	14
 scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	19
-scripts/tests/assembled-unit-opensearch-selftest.sh	2
-scripts/tests/assembled-unit-opensearch-verify-selftest.sh	31
+scripts/tests/assembled-unit-opensearch-selftest.sh	4
+scripts/tests/assembled-unit-opensearch-verify-selftest.sh	40
 scripts/tests/assemble-parity-selftest.sh	22
 scripts/tests/changeset-check-selftest.sh	2
 scripts/tests/ds-gallery-selftest.sh	58

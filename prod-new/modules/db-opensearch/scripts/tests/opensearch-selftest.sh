@@ -60,6 +60,9 @@ docker_sock|COMPOSE|opensearch: mount '/var/run/docker.sock:/var/run/docker.sock
 extra_service|COMPOSE|service extra is not in the allowlist|sub opensearch/compose.observability.yml 'secrets: [os_ca, os_monitor_cert, os_monitor_key]' 'secrets: [os_ca, os_monitor_cert, os_monitor_key]\n  extra:\n    image: x'
 skip_verify|COMPOSE|exporter must use verified https|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --es.ssl-skip-verify'
 bare_compose|WRAPPER|opensearch/bootstrap/healthcheck.sh calls docker compose dir|printf 'docker compose up -d\n' >> opensearch/bootstrap/healthcheck.sh
+own_compose|WRAPPER|scripts/opensearch-live.sh calls docker compose|printf 'docker compose up -d\n' >> scripts/opensearch-live.sh
+own_cred|SECRETS|scripts/opensearch-live.sh puts a cred|printf 'curl -u $CRED https://x\n' >> scripts/opensearch-live.sh
+unlisted|WRAPPER|scripts/new-tool.sh is placed by module.json|printf 'echo hi\n' > scripts/new-tool.sh
 cred_inside|SECRETS|opensearch/bootstrap/healthcheck.sh puts a cred|printf 'curl -u $CRED https://x\n' >> opensearch/bootstrap/healthcheck.sh
 wrapper_env|WRAPPER|lib.sh dc() lost '--env-file /dev/null'|sub opensearch/bootstrap/lib.sh '--env-file /dev/null' '--env-file .env'
 sec_off|CONF|plugins.security.disabled is 'true', the table requires 'fal|sub opensearch/conf/opensearch.yml 'plugins.security.disabled: false' 'plugins.security.disabled: true'
@@ -204,16 +207,18 @@ client_tls|CLIENT|CLIENT.md lost 'VERIFY'|sub opensearch/CLIENT.md 'VERIFY' 'ski
 LIST
 )
 # the manifest case edits module.json, which the assembler never ships: in an assembled repository it is skipped, and the skip is printed
-if [ "${#MF[@]}" -eq 0 ]; then MUTS=$(grep -v '^manifest|' <<<"$MUTS"); echo "skip manifest: no module.json (assembled repository)"; fi
+if [ "${#MF[@]}" -eq 0 ]; then MUTS=$(grep -v '^manifest|\|^unlisted|' <<<"$MUTS"); echo "skip manifest: no module.json (assembled repository)"; fi
 # sibling cases: the check runs at the root of a REPOSITORY, where other units live. The two shapes the WRAPPER and SECRETS rules refuse inside
 # this unit must not turn the unit red when they sit in a sibling (services/catalog/...): the walk covers only this unit and the module's scripts.
 SIBS="sibling_compose|services/catalog/scripts/verify-standard.sh|docker compose up -d
-sibling_cred|services/catalog/scripts/tests/load-rows-selftest.sh|curl -u \$CRED https://x"
+sibling_cred|services/catalog/scripts/tests/load-rows-selftest.sh|curl -u \$CRED https://x
+foreign_compose|scripts/root-tool.sh|docker compose ps
+foreign_cred|scripts/cache-live.sh|curl -u \$CRED https://x"
 if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + 1 )) ok"; exit 0; fi
 ctl=$(bash "$CHECK" --root "$T/pristine" "${MF[@]}" 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
 run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending file in a sibling directory must stay green
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"; mkdir -p "$d/$(dirname "$2")"; printf '%s\n' "$3" > "$d/$2"
-  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  out=$(bash "$CHECK" --root "$d" 2>&1)  # no --manifest: a monorepo carries no module.json, and root scripts/ is other modules' files
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> a sibling's $(basename "$2") does not turn the unit red"; else echo "BAD $1: a sibling file turned the unit red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 while IFS='|' read -r name rel line; do [ -n "$name" ] && { run_sib "$name" "$rel" "$line" >"$T/m/$name.res" 2>&1; }; done <<<"$SIBS"

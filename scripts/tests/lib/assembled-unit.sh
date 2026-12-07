@@ -9,7 +9,10 @@
 
 # The monorepo layout is assembled WITH a real sibling service unit: a unit check that walks the repository root instead of its own directory
 # reads the service's scripts and goes red here, which a lone-unit repository never shows.
+# It also carries two modules that OWN root scripts/ files (cache-redis, broker-nats): a check that scans the shared root scripts/ judges their
+# files and goes red. A row for one of those two modules leaves it out of its own sibling list (no module twice).
 AU_SIBLING=(--unit service-go:catalog --slot OWNER=acme --slot SERVICE=catalog)
+au_siblings() { local x; printf '%s\n' "${AU_SIBLING[@]}"; for x in cache-redis broker-nats; do [ "$x" = "$1" ] || printf '%s\n%s\n' --module "$x"; done; }
 # `norepo:<reason>` is a deviation, so it is narrow: a non-empty reason, and only a module listed here (a unit whose check never reads repo.yaml).
 AU_NOREPO_ALLOW=" db-opensearch "
 # au_norepo_ok MODULE TOL: 0 when TOL is a well-formed norepo declaration of an allowed module
@@ -77,9 +80,10 @@ au_check_body() {
   [ -f "$mod/scripts/$chk" ] || { fail "$m: module present" "$mod"; return; }
   runchk() { local root=$1; shift; if [ "$style" = flag ]; then bash "$root/scripts/$chk" "$@" --root "$root"; else bash "$root/scripts/$chk" "$@" "$root"; fi; }
 
+  local sib; mapfile -t sib < <(au_siblings "$m")
   for layout in monorepo single; do
     asm="$tmp/$m-$layout"
-    if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo "${AU_SIBLING[@]}"); else extra=(--module "$m"); fi
+    if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo "${sib[@]}"); else extra=(--module "$m"); fi
     if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout "$layout" "${extra[@]}" >"$o.asm" 2>&1; then
       fail "$m/$layout: assemble" "$(tail -n 1 "$o.asm")"; return; fi
     [ ! -e "$asm/module.json" ] && [ ! -e "$asm/$u/module.json" ] || { fail "$m/$layout: premise: module.json is not placed"; return; }
@@ -213,10 +217,10 @@ ROWS=(
  "db-opensearch|opensearch|opensearch-selftest.sh|observability/image.lock|1|1|1"
 )
 au_verify_body() {
-  local row=$1
+  local row=$1 sib
   IFS='|' read -r m u st lock verify stinv cnt <<<"$row"
-  mod="$mods_dir/$m"; asm="$tmp/v-$m"
-  if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo "${AU_SIBLING[@]}" >"$tmp/$m.asmout" 2>&1; then
+  mod="$mods_dir/$m"; asm="$tmp/v-$m"; mapfile -t sib < <(au_siblings "$m")
+  if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo "${sib[@]}" >"$tmp/$m.asmout" 2>&1; then
     fail "$m: assemble" "$(tail -n 1 "$tmp/$m.asmout")"; return; fi
   cp -R "$mod" "$tmp/vt-$m"
   : >"$tmp/$m.dlog"
