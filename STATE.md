@@ -3231,3 +3231,12 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Follow-ups owed: near-copy rule should skip pairs linked by superseded_by (card-lint.py:283); shard denominator with a leading zero traces every suite (suite-inputs-ci.sh:49).
 - Cards batch 2 (.wt/arch-cards-2): 43 new cards staged, 126/126 sources covered, lint 112 ok, ledger down to 2 module rows. Gate red on thin 45 > 37; one agent adding genuine bullets, ratchet not raised. Then PR + Opus review of attributions and overlaps.
 - Modules: db-cassandra second review NOT OK (pin sits on ordinary changes; TLS downgrade survives a repin) → third pass, seventh lesson in brief-module-db.md. service-java second pass committed 11dc3cf0; stray file at unit root stays green → third pass (closed world). service-dotnet accepted, wiring in progress. PHP, Ruby second/third passes and OpenSearch live mutants in progress.
+
+### 2026-12-07 (later) — PRs #95, #96 merged; module reviews
+
+- #95 (a8f2e86d): 42 decision cards, 125/126 sources covered, max-thin 37 -> 25. Two Opus halves, two rounds; twelve misattributions corrected; twenty expert bullets added instead of raising the ratchet (a raise was refused by the permission check). Not validated against source text. Follow-up: reverse `related` links on pre-existing cards; paper:practical-byzantine-fault-tolerance on the ledger.
+- #96 (4ee72d11): near-copy exemption for a superseded pair; shard leading zero refused. Follow-up: `--shard ''` lists everything with rc 0 (suite-inputs-ci.sh:27).
+- db-cassandra: Opus OK to register on round three (ec7004e9). Carried to b12/db-cassandra-reg; agent closing three warnings + registering.
+- db-opensearch: ten live mutants RED (5f091aba). Old branch was stacked on squash-merged work; module carried to b11/db-opensearch-reg; agent registering.
+- service-java 4246dca9 (third pass, first full Opus review running). service-php NOT OK round two (11/58) -> third pass. service-ruby NOT OK round two (7/56) -> third pass. Fifth lesson in brief-module-service.md; seventh in brief-module-db.md.
+- Incident: a Java selftest run on the host copied a Gradle cache into each case dir, 40 GB of host temp; fixed at the source (one fixture, 50 MB guard, refuses to run outside a container). Agent briefs now forbid selftests on the host.
