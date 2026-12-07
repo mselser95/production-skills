@@ -213,6 +213,17 @@ module Suites
         def capture_exceptions(&) = nil
       end
     RUBY
+    CLEARS_FAILURES_B = <<~RUBY
+      require 'test_helper'
+      class TestB < Minitest::Test
+        def test_broken = assert_equal(1, 2)
+
+        def teardown
+          failures.clear
+          super
+        end
+      end
+    RUBY
     WRITES_GATES_B = <<~RUBY
       require 'test_helper'
       class TestB < Minitest::Test

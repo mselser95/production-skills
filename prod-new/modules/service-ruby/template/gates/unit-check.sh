@@ -63,7 +63,7 @@ def read(rel):
 
 REQUIRED = ["Gemfile", "Gemfile.lock", ".ruby-version", ".bundle/config", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk",
             "Dockerfile", "image.lock", "production.yaml", "README.md", "config.ru", "config/puma.rb", "gates/boundary.rb",
-            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/test_allowlist.rb", "test/support/sandbox.rb", "test/support/suites.rb", "test/support/mutant_driver.rb", "test/support/puma_slow.rb", "test/support/slow.ru", "observability/emitted-metrics.yaml", "observability/spans.yaml",
+            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/test_allowlist.rb", "test/support/sandbox.rb", "test/support/suites.rb", "test/support/mutant_driver.rb", "test/support/boundary_driver.rb", "test/support/puma_slow.rb", "test/support/slow.ru", "observability/emitted-metrics.yaml", "observability/spans.yaml",
             "sig/svc.rbs", "test/test_helper.rb", ".gitignore", ".dockerignore"]
 for r in REQUIRED:
     if read(r) is None: fail("files", "missing %s" % r)
@@ -84,7 +84,7 @@ def code_lines(src):
 # ---- pinned-infrastructure: files nobody edits are pinned by sha256 (parsers are NOT the control for them)
 INFRA = [".bundle/config", ".dockerignore", ".gitignore", ".rubocop.yml", ".ruby-version", "Dockerfile", "Makefile", "Steepfile", "image.lock",
          "unit.mk", "config.ru", "config/puma.rb", "gates/boundary.rb", "gates/child_run.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb", "gates/test_allowlist.rb",
-         "test/support/sandbox.rb", "test/support/suites.rb", "test/support/mutant_driver.rb", "test/support/puma_slow.rb", "test/support/slow.ru"]
+         "test/support/sandbox.rb", "test/support/suites.rb", "test/support/mutant_driver.rb", "test/support/boundary_driver.rb", "test/support/puma_slow.rb", "test/support/slow.ru"]
 WORKFLOW = ".github/workflows/ruby-unit.yml"
 def sha(rel):
     try:
@@ -103,21 +103,22 @@ PINS = {
     "Steepfile": "c118338844281e8b8b722d4da8b07a2e16da3cc0e5603fcbfe9de79e8249554a",
     "config.ru": "f4f36eed77be529866f6ad1c65f45eb9beef49dd515d3aae609f2b4b302a88d8",
     "config/puma.rb": "4daec400d4b3793366e8afcf8b645b63fa84110113fda83e4b3fc817e21c6049",
-    "gates/boundary.rb": "8406ae53a76eee10b934432c6e00eb3c8363b4f4e6a6af2d71983515c06dcf5c",
-    "gates/child_run.rb": "d2f8e83a44093fb37120c8d311f04a4443d5fb7bd8ec425181caea217947e852",
+    "gates/boundary.rb": "9a90ec12005b19ac0a122b64fddc3e3c108fd7fa9837d63b44b86d0e7e64594f",
+    "gates/child_run.rb": "eed820b34591e3c495d086aabba4805eedfa27d9a38db667895115a1d91111d1",
     "gates/coverage.rb": "ad92dfddded6e83a3ba9515686bd7ab2cb5e94d28210f8ea46cca649cc799418",
     "gates/coverage_floor.rb": "efacbf606a4b401028289eb6715cec107d72c797d2239a200fc1f84156c19fe3",
     "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
     "gates/in-ruby.sh": "377c868c48df8ddf9fbd7eda1239eaf61c7c19e00d345f3795dbd3bdd9fc87aa",
     "gates/live.sh": "cd65d8de33a75e63ac295d7c7009a9827cffd70bfb8665b6e222924411546296",
-    "gates/run_tests.rb": "013a5d9cfa458757d7f26ae82da2dadd5dedb470bf4582ca500dd75f3ba7449d",
-    "gates/test_allowlist.rb": "34e7ef939c3a83f3d63e46c181d11e3403ee495dcfe0d3446a7a25022e5468d2",
+    "gates/run_tests.rb": "3427e54ee9d82c6c6a9564d0b39efe11b9c883472f203fbefe80d747232ac7c0",
+    "gates/test_allowlist.rb": "7f672d34d4a13b05f608f35cd772881055b6a6303e9e2367d6d62d8e6046bc3a",
     "image.lock": "455b392d6a35f048813a7e897f031ef8b630b04ad142b095a97933a4c169e456",
-    "test/support/mutant_driver.rb": "d910c285512c95343ba92012e6bf6cfd853953df74d3543ada43514251db60fe",
+    "test/support/boundary_driver.rb": "42c3bdfb894e1a166c9a5d768cd1758650f48a63daa61911173540e484191ca1",
+    "test/support/mutant_driver.rb": "177102e141bafea9b85596880d8be655a75ceb9a3bbc689ace9e382ccbf24587",
     "test/support/puma_slow.rb": "3170375727d6b51ee76844738d1194d7279698d77d095f00611d3b5b501f766d",
-    "test/support/sandbox.rb": "70d56b4f2e698292d3d21076b1a9c26e1d3010c7474452aea76377ddfbdc7749",
+    "test/support/sandbox.rb": "00c222886e073c753deb891fc478e57319d070ddd4e0cc8106e46965a3c2d7af",
     "test/support/slow.ru": "f48cca98934e4dc112288217299db0ff619b1eed5d393427c643e25449a844ef",
-    "test/support/suites.rb": "27c47dc33dd4c38abc4cac9f5ad56a6fe607305b995d2fc67950cc80340bab07",
+    "test/support/suites.rb": "af0eb58492bb1556eee16622db276bf5856960011a05acfc02afd4893aac832a",
     "unit.mk": "8f0a84731901cfdde10f788588b66a49a40d3f43b2ff477b7e97a1ee76abb64b",
 }
 # PINS-END

@@ -94,7 +94,13 @@ Object or Kernel methods (a frozen list generated from the pinned Minitest, with
 `def self.`, `class << x`, alias or `Minitest::Test` outside a `class X < Minitest::Test` line. File, process, signal, environment and thread needs go
 through narrow named operations in `test/support/sandbox.rb`, the one place allowed to touch them, pinned by sha256; its ARGUMENTS are validated too
 (paths stay inside the sandbox directory and never follow a symlink, readers see only the manifests, Makefile and test files and NOT `lib/`, environment names
-are `SVC_[A-Z0-9_]+` with a one-line value, so a path hidden from the source rule by concatenation or an escape still reaches nothing). (ii) THE CANARY above. (iii) THE SANDBOX: the gate runs in a container with a read-only root, a private
+are `SVC_[A-Z0-9_]+` with a one-line value, so a path hidden from the source rule by concatenation or an escape still reaches nothing). (ii) THE CANARY above. What the canary proves, exactly: the suite AS A WHOLE can fail (one edit in `amount.rb`; some test notices). It does not prove
+that every test class can fail, and it does not neuter per class (one edit per owner class would cost a suite run each). Per-class neutering is covered by
+two independent layers instead: (a) no test may read or change the framework's record of its run (`failures`, `assertions`, `passed?`, `time`, `metadata`,
+`@failures`, `@assertions`, `@NAME` ... and the other non-assertion Minitest methods are refused by name), and (b) the child counts each failure when it is
+RAISED (a wrapper on `capture_exceptions`, installed by the pinned gate before any test file loads) and the parent requires `recorded == reported` per test:
+a test that raised a failure but reports a pass is red, naming it. Residual, stated: a teardown or helper in a separate class that swallows only ITS OWN
+class's failures is exactly what layer (b) catches; code past the pinned allowlist that replaces the wrapper itself is the documented limit. (iii) THE SANDBOX: the gate runs in a container with a read-only root, a private
 tmpfs, its own pid namespace, no capabilities and no-new-privileges, and the parent requires the end event to carry the pid it spawned. Nothing kept
 inside the test process is sealed against code running in it, and a test can detect the canary copy by reading the core; so an attacker who gets
 arbitrary Ruby past rule (i) can forge the verdict (a documented limit; there is still no mutation step, a named follow-up). That is why rule (i) is pinned infrastructure (the pins and the base-ref check in CI cover

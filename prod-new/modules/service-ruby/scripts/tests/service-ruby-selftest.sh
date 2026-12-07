@@ -199,6 +199,7 @@ fresh; add Makefile '# <SERVICE>'; expect "slot token in a pinned file" pinned-i
 pinned "test allowlist widened" gates/test_allowlist.rb '# widened'
 pinned "test/support helper edited" test/support/sandbox.rb '# edited'
 pinned "mutant driver edited" test/support/mutant_driver.rb '# edited'
+pinned "boundary driver edited" test/support/boundary_driver.rb '# edited'
 fresh; add test/support/extra.rb '# frozen_string_literal: true'; expect "an unpinned file in test/support (exempt from the allowlist)" pinned-infra 'test/support holds only pinned'
 # ---- build outputs and caches are escapes (lesson 13)
 for d in vendor/bundle coverage .steep .advisory-db tmp; do fresh; add "$d/x.rb" 'x'; expect "build output $d present" build-outputs 'not a git work tree'; done

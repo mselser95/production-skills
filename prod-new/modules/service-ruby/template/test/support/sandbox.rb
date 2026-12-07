@@ -180,6 +180,13 @@ module Sandbox
       Boundary.run(dir)
     end
 
+    # the source gate with the named rule methods switched off (test/support/boundary_driver.rb)
+    def boundary_off(dir, off)
+      inside(dir, '.')
+      out, = Open3.capture2e(RbConfig.ruby, File.join(__dir__, 'boundary_driver.rb'), dir, *off.map(&:to_s))
+      out.lines.map(&:chomp)
+    end
+
     # the source gate on a suite on disk: the same files judge_suite runs
     def boundary_of_suite(spec)
       tmpdir('suite') do |dir|

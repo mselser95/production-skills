@@ -262,6 +262,7 @@ module Boundary
     include Sources
     include TestAllowlist::Rules
     include TestAllowlist::Shape
+    include TestAllowlist::State
     include Requires
 
     def initialize(root)

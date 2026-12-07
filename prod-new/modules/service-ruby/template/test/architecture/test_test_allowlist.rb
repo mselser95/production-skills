@@ -36,7 +36,10 @@ class TestTestAllowlist < Minitest::Test
               'send(:x)', 'public_send(:x)', '__send__(:x)', 'method(:x)', 'instance_variable_get(:@x)', 'instance_variable_set(:@x, 1)',
               'self.class.const_get(:X)', 'define_method(:z) { 1 }', 'binding',
               'puts 1', 'print 1', 'p 1', 'warn "x"', 'printf("x")', 'require "socket"', 'require "ripper"', 'require_relative "../x"',
-              'x = ::Process', 'x = Marshal', 'raise Interrupt', 'raise SystemExit', "raise SignalException, 'TERM'", 'x = NoMemoryError'] +
+              'x = ::Process', 'x = Marshal', 'raise Interrupt', 'raise SystemExit', "raise SignalException, 'TERM'", 'x = NoMemoryError',
+              'failures.clear', 'self.failures.clear', '@failures = []', 'failures.replace([])', 'self.assertions = 0', '@assertions = 0',
+              'passed? ? 1 : 2', 'skipped?', 'result_code', 'time', 'metadata', '@NAME = 1', '@time = 0', '@metadata = {}',
+              'begin; 1; ensure; failures.clear; end', 'define_singleton_method(:x) { 1 }', 'capture_exceptions { 1 }'] +
              Suites::PATHS.map { |path| "x = \"#{path}\"" }).freeze
 
   def test_every_construct_a_test_may_not_express_is_refused_by_the_allowlist
@@ -95,7 +98,8 @@ class TestTestAllowlist < Minitest::Test
   end
 
   def test_setup_teardown_and_plain_helpers_keep_working_and_super_is_allowed_there
-    body = "  def setup = super\n  def teardown = super\n  def helper = 1\n  def test_a = assert_equal(1, helper)\n  private\n  def other = 2"
+    body = ['  def setup', '    @srv = Object.new', '    super', '  end', '  def teardown', '    @srv = nil', '    super', '  end', '  def helper = 1',
+            '  def test_a = assert_equal(1, helper)', '  private', '  def other = 2'].join("\n")
 
     assert_empty run_gate('test/unit/test_x.rb' => klass('TestX', body))
   end

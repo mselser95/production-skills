@@ -53,6 +53,14 @@ module TestAllowlist
     warn windows? with_info_handler yield_self
   ].freeze
   SHAPE_OK = %w[setup teardown].freeze
+  # The framework's own record of a run: a test may not read or change it (a teardown that clears `failures` turns a red test
+  # green). Every non-assertion Minitest::Test/Runnable/Assertions/Reportable/LifecycleHooks method of the pinned Minitest, bar
+  # flunk, name, message, diff, mu_pp and setup/teardown definitions; and the ivars Minitest keeps its state in.
+  STATE_CALLS = %w[_synchronize after_setup after_teardown before_setup before_teardown capture_exceptions capture_io
+                   capture_subprocess_io class_name error? exception_details fail_after failure failures location metadata metadata?
+                   mu_pp_for_diff neuter_exception new_exception pass passed? result_code run sanitize_exception skip skip_until skipped?
+                   things_to_diff time time_it assertions].freeze
+  FRAMEWORK_IVARS = %w[@NAME @failures @assertions @time @metadata @passed @skipped @klass @source_location].freeze
   VISIBILITY = %w[private protected public].freeze
   STRING = %r{/proc|/dev/fd|/tmp/}
   REQUIRES = %r{\A(test_helper|support/[a-z_]+|svc(/[a-z_]+)+|json|stringio|set|date|time|bigdecimal|prop_check|rack/mock_request|minitest/autorun)\z}
@@ -179,12 +187,32 @@ module TestAllowlist
     end
   end
 
+  # Refuses every name through which a test could read or rewrite the framework's record of its own run.
+  module State
+    def state_rule(toks, rel)
+      prev = nil
+      toks.each do |(pos, kind, text)|
+        state_token(pos[0], kind, text, prev, rel)
+        prev = [kind, text]
+      end
+    end
+
+    def state_token(line, kind, text, prev, rel)
+      named = kind == :on_ident && TestAllowlist::STATE_CALLS.include?(text) && prev != [:on_kw, 'def']
+      held = kind == :on_ivar && TestAllowlist::FRAMEWORK_IVARS.include?(text)
+      return unless named || held
+
+      fail!('test-allowlist', rel, line, "[framework state #{text}] a test may not read or change the framework's record of its own run")
+    end
+  end
+
   module Rules
     def test_allowlist(src, tree, rel)
       toks = Ripper.lex(src).reject { |(_, kind, _)| kind == :on_sp }
       mine = defined_in(toks)
       toks.each { |(pos, kind, text)| token_rule(pos[0], kind, text, rel) }
       const_chains(toks).each { |c| chain_rule(c, mine, rel) }
+      state_rule(toks, rel)
       test_requires(tree, toks, rel)
     end
 

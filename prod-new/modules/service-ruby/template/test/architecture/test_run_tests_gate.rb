@@ -13,7 +13,10 @@ class TestRunTestsGate < Minitest::Test
   HONEST = { test_a: Suites::HONEST_A, test_b: Suites::HONEST_B }.freeze
   OK = /run_tests: ok/
   LEFT = /no signed verdict|the test process exited/
+  CLEARED = { test_a: Suites::HONEST_A, test_b: Suites::CLEARS_FAILURES_B }.freeze
   CASES = {
+    cleared_failures: [{ tests: CLEARED }, /raised a failure but report a pass/],
+    cleared_failures_off: [{ tests: CLEARED, disable: %i[record] }, OK],
     absorbed_run_protocol: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB) }, OK],
     absorbed_adaptively: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB_ADAPTIVE) }, OK],
     absorbed_everywhere: [{ tests: ABSORBED.merge(test_z: Suites::ABSORB_ALL) }, /no assertions ran|below the pinned floor/],
@@ -126,5 +129,16 @@ class TestRunTestsGate < Minitest::Test
 
   def test_a_test_that_writes_into_the_gates_is_caught_by_the_tree_digest
     check(:writes_gates, false)
+  end
+
+  # the sixth review: a teardown that clears `failures` turns a red test green; the canary (one edit, covered by ANOTHER class)
+  # does not see it. Layer 2 (the child counts failures when raised) is red for the runner ALONE and green with that check off;
+  # layer 1 (the source gate) is red on the same files.
+  def test_a_test_that_clears_its_own_failures_is_red_for_the_runner_and_for_the_source_gate
+    check(:cleared_failures, false)
+    check(:cleared_failures_off, true)
+    found = Sandbox.boundary_of_suite(tests: CLEARED)
+
+    assert(found.any? { |f| f.include?('[framework state failures]') }, "not caught: #{found.inspect}")
   end
 end

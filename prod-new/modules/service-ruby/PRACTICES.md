@@ -214,3 +214,11 @@ decisions are the template's, the reasons are ours.
   tree digest (the unit is mounted read-only at /src and run from a writable copy, so the digest, not the mount, is what catches a write into the copy).
 - Residual, stated: arbitrary Ruby past the pinned allowlist can still forge the verdict (documented limit); no mutation step (named follow-up).
 
+## Ninth review lesson: the canary is one edit; per-class neutering needs its own layers
+- `def teardown; failures.clear; super; end` in a test class's own file turned a broken `authorized?` green: the canary edits only `amount.rb`, which another class
+  covers, so it still saw a failure. Two independent layers now, each proved alone: the source gate refuses every name that reads or rewrites Minitest's record of
+  a run (STATE_CALLS, FRAMEWORK_IVARS), and the child counts a failure when it is raised, so the parent's `recorded == reported` check is red for a test that
+  raised and reports a pass (mutant `record` in test_run_tests_gate.rb). The rule families of the source gate are neutered in test_gate_neuter.rb (the bash
+  neuter script cannot run Ruby): each hostile file is red with the rule on and not reported by that family with exactly that method off.
+- The README says what the canary proves (the suite as a whole can fail) and what it does not (every class); per-class neutering is the two layers.
+

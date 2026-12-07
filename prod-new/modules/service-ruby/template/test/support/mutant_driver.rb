@@ -6,7 +6,8 @@
 require File.join(Dir.pwd, 'gates', 'run_tests')
 
 OFF = { 'nonce' => [:nonce_ok?, true], 'pid' => [:pid_ok?, true], 'set' => [:set_problems, []], 'canary' => [:canary, []],
-        'tree' => [:tree_problems, []], 'coverage' => [:coverage_problems, []] }.freeze
+        'tree' => [:tree_problems, []], 'coverage' => [:coverage_problems, []],
+        'record' => [:record_problems, []] }.freeze
 ARGV.each do |name|
   method, value = OFF.fetch(name) { abort "unknown check #{name}" }
   abort "gates/run_tests.rb has no #{method}: the check was renamed" unless RunTests.respond_to?(method)

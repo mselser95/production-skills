@@ -128,6 +128,14 @@ module RunTests
       end
     end
 
+    # a test that RAISED a failure (counted by the child when it was raised) but reports a pass has cleared or swallowed its own record
+    def record_problems(tests)
+      cleared = tests.select { |t| t['recorded'].to_i.positive? && t['status'] == 'pass' }
+      return [] if cleared.empty?
+
+      ["#{cleared.length} test(s) raised a failure but report a pass (the test rewrote its own result): #{cleared.first(3).map { |t| t['test'] }.join(', ')}"]
+    end
+
     def tree_problems(before, after)
       before == after ? [] : ['the suite modified files of the unit (a test wrote into the tree)']
     end
@@ -141,6 +149,7 @@ module RunTests
         return problems
       end
       problems.concat(set_problems(tests.map { |t| t['test'] }.sort, declared))
+      problems.concat(record_problems(tests))
       bad = tests.reject { |t| t['status'] == 'pass' }
       problems << "#{bad.length} test(s) not passing: #{bad.first(3).map { |t| "#{t['test']}=#{t['status']}" }.join(', ')}" unless bad.empty?
       problems << 'no assertions ran' unless tests.sum { |t| t['assertions'].to_i }.positive?
