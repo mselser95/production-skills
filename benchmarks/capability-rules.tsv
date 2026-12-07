@@ -1,0 +1,54 @@
+# Capability rules for scripts/capability-matrix.py. One row per capability. Columns, tab separated:
+#   capability <TAB> kinds <TAB> probe <TAB> argument [<TAB> blocked-by:<task>]
+# kinds: comma list of module unit_kind values (database broker cache infra package service none), the group word
+# stateful (= database,broker,cache), or * for all. A module of another kind gets status na.
+# A module's TREE is its directory plus the directory its module.json `source` points at. A file counts for a probe only if
+# it is non-empty and, when it is a .sh or .py, starts with a shebang.
+# A module's SUITES are the suites THIS repo's runner executes: the SUITE_GLOBS of scripts/evidence-record.sh (parsed, not copied)
+# that sit under prod-new/modules/<module id>/ or are scripts/tests/<module id>-*, non-empty, with a shebang and an "N ok" style
+# summary. Template copies under a `source` tree are NOT suites of this repo. (A `suites` key in module.json is a follow-up.)
+# Probes (each a mechanical read of the tree):
+#   glob      ; separated globs relative to the module tree, ALL must match a file. ** spans directories.
+#             A glob starting with repo: is relative to the repo root; {module} is substituted.
+#   anyglob   | separated globs, ANY must match.
+#   jsonkey   | separated top-level keys of module.json, ANY present.
+#   suites    the module has at least one suite.
+#   suitereg  registry|path : EVERY suite has a registry row whose first column is its exact repo-relative path.
+#             registry|tick : EVERY suite sits in a directory the producer lists (the SUITES globs of scripts/mutation-baseline.sh,
+#             parsed) and its file name is a backticked cell of a registry row.
+#   secretfree  compose*.yml, .env, *.env and env/* (at least one must exist), comments stripped: a secret-named key (password,
+#             passwd, passphrase, requirepass, secret, token, key, credential; also `- KEY=v` lists and command args) may hold only
+#             ${VAR}, ${VAR:?msg}, $VAR, an empty value, a path, a boolean or a shell substitution; ${VAR:-default} with a default is a
+#             literal. *.example files are exempt but must hold no value of 12+ characters that is not a placeholder (changeme,
+#             example, placeholder, xxx, <...>, ${..}, your-, replace, dummy, todo).
+#   tlsconf   compose/conf/properties/yaml (not observability) of the module match the @tls row of the module id (below) and do
+#             not match its must-not-match regex. A module with no @tls row is a GAP (no tls probe for <engine>), never ok.
+#   rolesfile a file of the glob list that grants (GRANT, grantRolesToUser, createRole, createUser) and is referenced by another file
+#   runbook   a RUNBOOK.md with 20+ non-blank lines and one heading naming each `alert:` of the module's alerts/*.rules.yml
+# blocked-by: when a suitereg probe is false AND every suite of the module lies outside the producer's dirs, the cell is `blocked`
+# (one ledger row `*<TAB>capability` covers all of them); any other failure is a normal gap.
+# @tls <TAB> module id <TAB> must-match regex <TAB> must-not-match regex or -   (per-engine patterns for the tlsconf probe)
+unit-declared	*	jsonkey	units|unit|root_merge
+check-script	*	glob	scripts/*check*
+selftest	*	suites	-
+weights-row	*	suitereg	benchmarks/selftest-weights.tsv|path
+mutation-baseline-row	*	suitereg	benchmarks/mutation-baseline.md|tick	blocked-by:T9-mutation-suites
+docs-readme	*	glob	**/README.md
+live-demo	database,broker,cache,infra	glob	scripts/*live*
+required-metrics	stateful	glob	**/observability/required-metrics.txt
+alerts-with-tests	stateful	glob	**/alerts/*.rules.yml;**/alerts/*.rules.test.yml
+observability-image-pin	stateful	glob	**/observability/image.lock
+migrations	database	glob	**/migrations/*
+image-pin	database,broker,cache,infra	glob	**/image.lock
+secrets-example	stateful	glob	**/secrets/*.example
+no-secret-literal	stateful	secretfree	-
+tls	stateful	tlsconf	-
+least-privilege-roles	database	rolesfile	**/10-roles.*|**/roles*.sql
+lockfile	service,package	anyglob	**/pnpm-lock.yaml|**/package-lock.json|**/Cargo.lock|**/go.sum|**/uv.lock|**/poetry.lock
+runbook	stateful,service	runbook	-
+expert-skill	database	glob	repo:prod-db-expert/packs/{module}*
+@tls	broker-kafka	ssl\.enabled\.protocols|SASL_SSL|ssl\.keystore	-
+@tls	cache-memcached	"-Z"|ssl_chain_cert	-
+@tls	cache-redis	tls-port|--tls-port|tls-cert-file	-
+@tls	db-mongo	requireTLS	-
+@tls	db-postgres	ssl\s*=\s*on|ssl=on	-

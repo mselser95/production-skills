@@ -1,0 +1,38 @@
+# Capability gaps ledger: one row per gap cell (module, capability) of capability-matrix.tsv, or one '*' row per blocked capability.
+# max-rows: 34
+# The pin equals the row count; that the ledger only shrinks is enforced against origin/master by the shared gate T9-ledger-pins, not here.
+# module	capability	owner	reason	expires (YYYY-MM-DD, <= 90 days out; a stale, expired or unknown row FAILS capability-matrix.py --check)
+broker-kafka	observability-image-pin	mselser	kafka/observability has no image.lock for the exporter/prometheus images, unlike redis and mongo	2027-03-05
+broker-nats	observability-image-pin	mselser	nats/observability has no image.lock for the exporter image	2027-03-05
+broker-nats	secrets-example	mselser	nats/ has no secrets/*.example; credentials come from .env.example only	2027-03-05
+broker-nats	tls	mselser	no tls probe for nats: the @tls table has no row and nats/ ships no TLS config to match	2027-03-05
+broker-sqs	observability-image-pin	mselser	sqs/observability has no image.lock for its exporter image	2027-03-05
+broker-sqs	tls	mselser	no tls probe for sqs: the @tls table has no row and sqs/ ships no TLS config to match	2027-03-05
+cache-memcached	runbook	mselser	memcached RUNBOOK.md has 6 headings for 10 alerts; MemcachedConnectionsNearLimit and 3 others have no heading	2027-03-05
+db-mongo	secrets-example	mselser	mongo/secrets holds only a README, no *.example files for the role passwords 10-roles.js reads	2027-03-05
+db-mongo	expert-skill	mselser	prod-db-expert/packs/db-mongo* does not exist; the skill lands in the batch 9 expert wave	2027-02-28
+db-postgres	migrations	mselser	postgres module has db/bootstrap SQL but no migrations dir; schema evolution is left to the service	2027-03-05
+db-postgres	expert-skill	mselser	prod-db-expert/packs/db-postgres* does not exist; the skill lands in the batch 9 expert wave	2027-02-28
+design-system	check-script	mselser	design-system has no scripts/*check* entry point	2027-03-05
+design-system	lockfile	mselser	no pnpm-lock.yaml inside design-system; the lock only exists after assembly into a monorepo root	2027-03-05
+infra-kubernetes	image-pin	mselser	deploy/k8s pins tools in tools.lock but ships no image.lock for container images	2027-03-05
+service-go	selftest	mselser	service-go has no suite of its own: its tree is the shared template, whose selftest copies the runner's SUITE_GLOBS does not run	2027-03-05
+service-go	weights-row	mselser	service-go has no suite of its own to weigh; closes with its selftest	2027-03-05
+service-go	mutation-baseline-row	mselser	service-go has no suite of its own to list in mutation-baseline.md; closes with its selftest	2027-03-05
+service-node	runbook	mselser	service-node/template ships no RUNBOOK.md	2027-03-05
+service-python	check-script	mselser	service-python/template has no scripts/*check* entry point	2027-03-05
+service-python	runbook	mselser	service-python/template ships no RUNBOOK.md	2027-03-05
+service-rust	check-script	mselser	service-rust has no scripts/ dir	2027-03-05
+service-rust	selftest	mselser	service-rust has no *selftest* file	2027-03-05
+service-rust	weights-row	mselser	service-rust has no suite at all, so there is nothing to weigh; closes with its selftest row	2027-03-05
+service-rust	mutation-baseline-row	mselser	service-rust has no suite, so nothing can be listed in mutation-baseline.md; closes with its selftest	2027-03-05
+service-rust	runbook	mselser	service-rust has no RUNBOOK.md	2027-03-05
+web-react	check-script	mselser	web-react has no scripts/*check* entry point	2027-03-05
+web-react	selftest	mselser	no *selftest*.sh or .py under web-react or scripts/tests/web-react-*	2027-03-05
+web-react	weights-row	mselser	web-react has no suite at all, so there is nothing to weigh; closes with its selftest row	2027-03-05
+web-react	mutation-baseline-row	mselser	web-react has no suite, so nothing can be listed in mutation-baseline.md; closes with its selftest	2027-03-05
+web-react	lockfile	mselser	no pnpm-lock.yaml inside web-react; the lock only exists after assembly into a monorepo root	2027-03-05
+*	mutation-baseline-row	mselser	every suite of these modules sits under prod-new/modules, outside the dirs scripts/mutation-baseline.sh SUITES lists; fix is a follow-up widening SUITES	2027-03-05
+broker-sqs	mutation-baseline-row	mselser	sqs-terraform-contract-selftest.sh (credited by name) is a scripts/tests suite not yet in mutation-baseline.md, and sqs-selftest.sh sits outside the producer dirs, so the every-suite rule cannot close until SUITES widens	2027-03-05
+infra-terraform	mutation-baseline-row	mselser	sqs-terraform-contract-selftest.sh (credited by name) is a scripts/tests suite not yet in mutation-baseline.md, and infra-terraform-selftest.sh sits outside the producer dirs, so the every-suite rule cannot close until SUITES widens	2027-03-05
+cache-memcached	tls	mselser	tls only in overlay compose.tls.yml: the default compose.yml runs plaintext memcached	2027-03-05
