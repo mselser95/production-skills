@@ -23,3 +23,14 @@ Allowlisting by parsing closed the first 23 bypasses and 16 of 24 fresh ones sti
 14. The workflow never skips to green in the single-repo layout: a missing marker file is a failure. Say what protects the gate script and workflow from a PR that edits them (pins + CODEOWNERS/branch protection) and whether it is enforced by code.
 15. A mutation threshold met with zero margin is not met: kill the survivors or justify each; set the break value below the achieved score with real margin.
 16. README "Changing the unit": the steps and the regenerate command for adding a dependency, a source file, a project, an env var. A gate that blocks day-two work without a documented path gets disabled.
+
+## Third lesson (2026-12-07, third review of service-dotnet): close the file set
+
+Pinning infrastructure and parsing sources still left bypasses, all of one shape: a file the BUILD reads and the CHECK never looks at.
+
+- **Closed world.** Every tracked file of the unit is pinned, parsed, or in a named allowlisted class (docs, test data). Anything else FAILS. Directories the check skips while walking (build output, caches, tool output) must hold NO tracked file: skip-list and "tracked file here fails" are the same list.
+- **A file the check cannot read is a FAIL**, never an empty file: undecodable encoding, a symlink, a special file.
+- **Ancestors count.** In the monorepo layout the build tool walks UP for convention files (build props/targets/rsp, tool manifests, package-manager config, lint config). Ship a pinned stopper file in the unit where the tool supports one, and scan the ancestors to the repository root for the convention names.
+- **The tool's own notion of "generated" or "ignored"** (file-name patterns, header markers) is the list to refuse; take it from the tool's documentation, not from memory.
+- **Skips on cited tests.** A test named by production.yaml cannot carry the framework's skip marker.
+- Residual, documented not enforced: the check cannot pin itself; re-pinning is self-approving unless the workflow compares the pin table with the base ref and annotates.
