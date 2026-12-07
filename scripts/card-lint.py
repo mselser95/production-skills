@@ -283,6 +283,7 @@ def near_copy_check(parsed, findings):
     other card: copying a card under a new id, or adding a word to every bullet, is not a new card. Tripwire, not a proof."""
     from collections import Counter
     bl = []  # per card: (rel, [(nwords, frozenset)])
+    ids = [(h.get("id", ""), h.get("superseded_by", "")) for _, h, _ in parsed]  # per card: (id, superseded_by)
     for rel, hdr, body in parsed:
         sec, L = sections(body), []
         for s in ("Choose", "Avoid", "Failure modes"):
@@ -306,6 +307,8 @@ def near_copy_check(parsed, findings):
                 if c * 2 >= n and abs(bl[cj][1][bj][0] - n) <= 2 and len(S ^ bl[cj][1][bj][1]) <= 4:
                     hit.setdefault(cj, set()).add(bi)
         for cj, bis in sorted(hit.items()):
+            if (ids[ci][1] and ids[ci][1] == ids[cj][0]) or (ids[cj][1] and ids[cj][1] == ids[ci][0]):
+                continue  # a superseded card and its named successor resemble each other by design: only THAT pair is exempt
             if len(bis) > NEAR_COPY_MAX * len(L):
                 findings.append("%s: %d of %d decision bullets are identical or within 2 words of bullets of %s (%d%%, max %d%%): "
                                 "a near copy of another card covers nothing, write the card's own claims" % (rel, len(bis), len(L), bl[cj][0], 100 * len(bis) // len(L), int(NEAR_COPY_MAX * 100)))

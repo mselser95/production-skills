@@ -20,7 +20,7 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
 | `decision` | one line: the design decision the card informs |
 | `tools` | comma-separated module ids of `prod-new/modules/` that implement the choice; read from the tree; may be empty |
 | `related` | comma-separated ids of other cards; every one must exist; may be empty |
-| `superseded_by` | optional; an existing card id, never the card itself and never a cycle |
+| `superseded_by` | optional; an existing card id, never the card itself and never a cycle; the near-copy check skips that one pair (a card and the card it names), never a third card |
 | `alternatives` | optional; only the value `none`, which replaces the module-naming rule of `## Alternatives` (see below) |
 
 ## Body (second-level headings, each non-empty; headings inside a fence do not count)

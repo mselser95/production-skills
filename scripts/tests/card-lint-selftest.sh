@@ -397,6 +397,18 @@ printf '# max-filler: 99\n# max-header-unbacked: 99\n' > "$tmp/ncopy/ratchet.tsv
 expect near-copy-card 'near copy of another card covers nothing' "$tmp/ncopy" --index "$idx"
 fresh ncopy0; printf '# max-filler: 99\n' > "$tmp/ncopy0/ratchet.tsv"
 accepts two-different-cards-are-not-near-copies "$tmp/ncopy0" --index "$idx"
+# a superseded card and its named successor resemble each other by design: only THAT pair skips the near-copy check
+ncsup() { # NAME TARGET: the near copy of $b, declaring superseded_by TARGET
+  fresh "$1"; sed 's/^id: .*/id: copy-of-cache/;/^related: /s/$/\nsuperseded_by: '"$2"'/;/^- /{/^- \(Write-through\|Read replicas\|Materialized\|Cache-aside\)/!s/\. \[/ again. [/;}' "$tmp/$1/$b" > "$tmp/$1/copy-of-cache.md"
+  if ! grep -q "^superseded_by: $2" "$tmp/$1/copy-of-cache.md" || cmp -s "$tmp/$1/copy-of-cache.md" "$tmp/$1/$b"; then fail "$1: mutation not applied"; fi
+  printf '# max-filler: 99\n# max-header-unbacked: 99\n' > "$tmp/$1/ratchet.tsv"; }
+ncsup ncsup-pair cache-aside-invalidation
+accepts near-copy-of-its-successor-is-exempt "$tmp/ncsup-pair" --index "$idx"
+ncsup ncsup-third replication-lag-reads
+expect near-copy-of-a-third-card-still-fails 'near copy of another card covers nothing' "$tmp/ncsup-third" --index "$idx"
+ncsup ncsup-dangling no-such-card
+expect superseded-by-missing-card-disables-nothing 'near copy of another card covers nothing' "$tmp/ncsup-dangling" --index "$idx"
+expect superseded-by-missing-card-keeps-schema-finding 'broken superseded_by link no-such-card' "$tmp/ncsup-dangling" --index "$idx"
 
 wait
 res="$(python3 -I -B - "$lint" "$Q" <<'PY'
