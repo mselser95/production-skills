@@ -1,0 +1,6 @@
+<?php
+
+declare(strict_types=1);
+
+/** The FrankenPHP SAPI function (absent under the CLI); declared so the worker entry analyses at max. */
+function frankenphp_handle_request(callable $handler): bool {}

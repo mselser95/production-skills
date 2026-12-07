@@ -1,0 +1,30 @@
+# FrankenPHP worker mode, one worker thread: every metric lives in that worker's memory (see README,
+# "Runtime model"). No TLS, no admin socket exposed outside the container, no automatic redirects.
+{
+	skip_install_trust
+	auto_https off
+	admin localhost:2019
+	frankenphp {
+		num_threads 2
+		max_threads 3
+		worker {
+			file /app/public/index.php
+			num 1
+		}
+	}
+	servers {
+		timeouts {
+			read_header 5s
+			read_body 10s
+			idle 30s
+		}
+		max_header_size 16KB
+	}
+	grace_period 10s
+}
+
+:8080 {
+	root * /app/public
+	encode zstd gzip
+	php_server
+}

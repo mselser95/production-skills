@@ -25,7 +25,8 @@ F_MX = MR + "/scripts/monorepo-ci-matrix.py"
 F_WF = MR + "/.github/workflows/monorepo-ci.yml"
 # The only exception: a service language whose unit Makefile drives pinned containers (so the workflow installs no native
 # toolchain for it, only checks the Docker engine). go/rust/python install a native toolchain instead.
-SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain"}
+SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain",
+                            "php": "service-php's gates run through gates/in-php.sh in the PHP image pinned by image.lock (docker run); no native toolchain"}
 
 
 # directories under prod-new/modules that are not modules (none today; an entry needs a reason string)
@@ -267,12 +268,17 @@ def run(overlay=None):
         for pat in ("scripts/*-check.sh", "scripts/*-live.sh", "scripts/tests/*-live-mutants.sh", "scripts/tests/*-neuter.sh"):
             for f in rel_files(u["dir"] + "/" + pat):
                 want["[" + f + "]="] = "module %s script" % u["mod"]
+    for u in mods:  # a service module with the manual neuter lane (service-php): its check wrapper and neuter lane are not run by this repo's Makefile either
+        if u["kind"] == "service" and rel_files(u["dir"] + "/scripts/tests/*-neuter.sh"):
+            for pat in ("scripts/*-check.sh", "scripts/tests/*-neuter.sh"):
+                for f in rel_files(u["dir"] + "/" + pat):
+                    want["[" + f + "]="] = "module %s script" % u["mod"]
     keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
-    need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "database-module scripts")
+    need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "module scripts")
 
     # benchmarks: every module selftest and every assembled-unit suite has a suite-inputs row and a weights row
     si, sw = t.rd("benchmarks/suite-inputs.tsv"), t.rd("benchmarks/selftest-weights.tsv")
-    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
+    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("prod-new/modules/service-php/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
     need("suite-inputs.tsv", "\n" + si, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
     need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
 
@@ -295,6 +301,9 @@ def run(overlay=None):
     cells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| database |")]
     langs = "\n" + "\n".join(x.strip() for c in cells for x in c[2].split(",")) + "\n"
     paths = "\n" + "\n".join(x.strip().strip("`") for c in cells for x in c[3].split(",")) + "\n"
+    scells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| service |")]
+    slangs = "\n" + "\n".join(x.strip() for c in scells for x in c[2].split(",")) + "\n"
+    need("repo-schema.md service row (languages)", slangs, {"\n%s\n" % u["lang"]: "service language" for u in mods if u["kind"] == "service"}, "service languages")
     need("repo-schema.md kinds row (languages)", langs, {"\n%s\n" % u["lang"]: "database language" for u in mods if u["kind"] == "database"}, "database languages")
     need("repo-schema.md kinds row (paths)", paths, {"\n%s\n" % u["path"]: "database unit path" for u in mods if u["kind"] == "database"}, "database paths")
     sent = next((l for l in rs.split("\n") if l.startswith("A directory at a fixed path (")), "")
@@ -369,6 +378,17 @@ MUT += [
     ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-opensearch db-cassandra ", " db-opensearch ", "db-cassandra", "remove"),
     ("assembled-unit.sh RUN", "scripts/tests/lib/assembled-unit.sh", ' "db-cassandra|cassandra|cassandra-check.sh|', ' "db-cassandraX|cassandra|cassandra-check.sh|', "db-cassandra", "row renamed"),
     ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-cassandra|cassandra|cassandra-selftest.sh|', ' "db-cassandraX|cassandra|cassandra-selftest.sh|', "db-cassandra", "row renamed"),
+]
+# service-php: the service kinds had no removal mutation before; one per table a service language is registered in
+MUT += [
+    ("monorepo_check.KINDS", F_MC, '"node", "php")),', '"node")),', "php", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "php", "mongodb"', '"node", "mongodb"', "php", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|php|mongodb|", "|node|mongodb|", "php", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'php'", "if: matrix.language == 'php' && false", "php", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, php |", "go, rust, python, node |", "php", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-check.sh]=", "[prod-new/modules/service-php/scripts/service-php-checkX.sh]=", "service-php-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
 ]
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     src = open(os.path.join(ROOT, rel)).read()
